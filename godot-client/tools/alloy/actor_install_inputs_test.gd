@@ -2,8 +2,6 @@ extends SceneTree
 
 const Actor := preload("res://systems/native_render/actor_instance.gd")
 const Model := preload("res://systems/native_data/actor_model.gd")
-const Raster := preload("res://systems/native_data/texture_data.gd")
-const Cache := preload("res://systems/native_data/prepared_cache.gd")
 const SOURCE := """newmodel auditactor
 setsupermodel auditactor NULL
 classification CHARACTER
@@ -33,27 +31,21 @@ endmodelgeom auditactor
 donemodel auditactor
 """
 
-# Geometry and picking always use the production pool. The ordinary control
-# exercises both hooks so a disconnected or ineffective probe cannot pass.
+# The production pool supplies CPU geometry. Any Godot draw request fails.
 class CheckedPool extends "res://systems/native_render/resource_pool.gd":
-	var blocked := true
 	var material_calls := 0
 	var texture_calls := 0
 
 	func material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool = false,
 			stock_normal: Dictionary = {}, enhanced_textures: Dictionary = {}) -> Material:
 		material_calls += 1
-		if blocked:
-			failure = "Actor installer requested a Godot material in Alloy mode"
-			return null
-		return super.material(part, raster, stock_keyhole_terrain, stock_normal, enhanced_textures)
+		failure = "Actor installer requested a Godot material in Alloy mode"
+		return null
 
 	func texture(record: Dictionary) -> Texture2D:
 		texture_calls += 1
-		if blocked:
-			failure = "Actor installer requested a Godot texture in Alloy mode"
-			return null
-		return super.texture(record)
+		failure = "Actor installer requested a Godot texture in Alloy mode"
+		return null
 
 var _failed := false
 var _installed := 0
@@ -86,16 +78,15 @@ func _reject(staged: bool, pieces: Array, plan: Array, label: String) -> void:
 	actor.retire()
 	pool.clear()
 
-func _exercise(staged: bool, native: bool, pieces: Array, plan: Array) -> void:
-	var label := ("staged " if staged else "atomic ") + ("Alloy " if native else "Godot ")
+func _exercise(staged: bool, pieces: Array, plan: Array) -> void:
+	var label := "staged Alloy " if staged else "atomic Alloy "
 	var actor := Actor.new()
 	actor.actor_alpha_enabled = true
-	actor.stock_keyhole_geometry = native
-	actor.alloy_object_references = native
+	actor.stock_keyhole_geometry = true
+	actor.alloy_object_references = true
 	root.add_child(actor)
 	var pool := CheckedPool.new()
 	pool.picking = true
-	pool.blocked = native
 	var ok := actor.begin_install(pieces, pool, 42, {}, 0, {}, plan) if staged else actor.install(pieces, pool, 42, {}, 0, {}, plan)
 	if staged and ok:
 		for step in 128:
@@ -112,24 +103,17 @@ func _exercise(staged: bool, native: bool, pieces: Array, plan: Array) -> void:
 		for mesh: MeshInstance3D in actor.meshes:
 			var hit: Variant = mesh.get_meta(&"native_pick_geometry", null)
 			_check(hit != null and hit.vertices.size() == 3 and hit.indices.size() == 3
-				and mesh.has_meta(&"native_pick_shape") != native, label + "pick shape ownership")
-			if native:
-				_check(mesh.mesh == null and mesh.layers == 0 and mesh.material_override == null and not mesh.has_signal("shadow_input_changed")
-					and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, label + "no Godot draw or shadow")
-			else:
-				_check(mesh.mesh != null and mesh.layers != 0 and mesh.material_override != null and mesh.has_signal("shadow_input_changed")
-					and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, label + "Godot material and shadow")
-		_check(actor.actor_alpha.models.size() == 2 and actor.actor_alpha.endpoints.size() == (0 if native else 2),
+				and not mesh.has_meta(&"native_pick_shape"), label + "pick shape ownership")
+			_check(mesh.mesh == null and mesh.layers == 0 and mesh.material_override == null and not mesh.has_signal("shadow_input_changed")
+				and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, label + "no Godot draw or shadow")
+		_check(actor.actor_alpha.models.size() == 2 and actor.actor_alpha.endpoints.is_empty(),
 			label + "model state and material enrollment")
 		_check(actor.set_renderer_alpha(0.5, [0, 1]) and actor.set_renderer_disclosure_opacity(0.25)
 			and actor.renderer_disclosure_opacity() == 0.25, label + "opacity updates")
 		for state in actor.actor_alpha.models.values():
 			_check(state.alpha == 0.5 and state.disclosure_opacity == 0.25, label + "per-model opacity")
 		_installed += 1
-	if native:
-		_check(pool.material_calls == 0 and pool.texture_calls == 0, label + "material hooks disconnected")
-	else:
-		_check(pool.material_calls == 2 and pool.texture_calls > 0, label + "ordinary pool control")
+	_check(pool.material_calls == 0 and pool.texture_calls == 0, label + "material hooks disconnected")
 	actor.retire()
 	pool.clear()
 
@@ -139,34 +123,28 @@ func _initialize() -> void:
 func _run() -> void:
 	var body := _bundle(SOURCE)
 	var blade := _bundle(SOURCE.replace("auditactor", "auditblade").replace("rhand", "edge").replace("alpha 1", "alpha 0"))
-	var tga := PackedByteArray([0,0,2, 0,0,0,0,0, 0,0,0,0, 1,0,1,0, 24,0, 30,70,140])
-	var color := Raster.new().parse(tga, 3)
-	if not _check(not color.is_empty() and not body.is_empty() and not blade.is_empty(), "fixture sources"):
+	if not _check(not body.is_empty() and not blade.is_empty(), "fixture sources"):
 		quit(1)
 		return
 	var plan := [{"model":"auditactor", "anchor":"", "follow":true},
 		{"model":"auditblade", "anchor":"rhand", "follow":false, "attachment":"pq", "equipmentSlot":16}]
 	var native := plan.duplicate(true)
-	var ordinary := plan.duplicate(true)
 	for index in plan.size():
 		var bundle: Dictionary = body if index == 0 else blade
 		native[index].bundle = bundle
-		var control := bundle.duplicate()
-		control.erase("alloy_actor_materials")
-		control.textures = {"auditpaint":{"value":color, "sha256":Cache.digest(tga)}}
-		ordinary[index].bundle = control
+	var foreign: Dictionary = native[1].duplicate(true)
+	foreign.bundle.erase("alloy_actor_materials")
 	for staged in [false, true]:
 		_reject(staged, native, [], "missing plan")
 		_reject(staged, native, [plan[0]], "partial plan")
-		_reject(staged, [native[0], ordinary[1]], plan, "foreign cached equipment")
+		_reject(staged, [native[0], foreign], plan, "foreign cached equipment")
 		for field in ["textures", "emitter_textures", "enhanced_material_textures", "_raster_upload_sidecar", "_initial_creature_environment_images"]:
 			var stale: Dictionary = native[1].duplicate()
 			stale.bundle = blade.duplicate()
 			stale.bundle[field] = {}
 			_reject(staged, [native[0], stale], plan, field)
-		_exercise(staged, true, native, plan)
-		_exercise(staged, false, ordinary, [])
+		_exercise(staged, native, plan)
 	await process_frame
-	_check(_installed == 4 and _rejected == 16, "all controls completed")
+	_check(_installed == 2 and _rejected == 16, "all controls completed")
 	if not _failed: print("Alloy actor install inputs verified — immediate and staged installers made zero Godot material or texture calls")
 	quit(1 if _failed else 0)

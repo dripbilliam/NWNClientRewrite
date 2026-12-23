@@ -7,9 +7,6 @@ const Fade=preload("res://systems/native_render/visibility/reveal_fade.gd")
 const Perception=preload("res://systems/native_render/visibility/perception_latch.gd")
 const Alpha=preload("res://systems/native_render/visibility/alpha_program.gd")
 const Lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
-const ShadowHooks=preload("res://systems/native_render/native_scene_shadow_hooks.gd")
-const Template=preload("res://systems/native_render/model_template.gd")
-const ShadowMesh=preload("res://systems/native_render/actor_shadow_mesh.gd")
 const EFFECT_OWNER="res://systems/native_render/effect_world.gd"
 const LiveWorld = preload("res://systems/native_render/live_world.gd")
 const SessionWorld = preload("res://systems/native_render/live_world_pending_appearances.gd")
@@ -35,10 +32,9 @@ var _fade_objects: Callable
 var _checked_fade_state: Callable
 var _perception_inputs: Dictionary = {}
 var _owner
-var _shadow_models: Dictionary={} # Weak visual endpoints/Part baselines only.
 var _closed:=true
 var _issues: Array=[]
-var stats:={"targets":0,"fade_direct_targets":0,"fade_perception_reuses":0,"fade_empty_effect_reads":0,"effect_queries":0,"effect_members":0,"alpha_publications":0,"shadow_publications":0,"scene_publications":0,"fog_publications":0,"unavailable":0,"stale":0,"timing_unavailable":0}
+var stats:={"targets":0,"fade_direct_targets":0,"fade_perception_reuses":0,"fade_empty_effect_reads":0,"effect_queries":0,"effect_members":0,"alpha_publications":0,"scene_publications":0,"fog_publications":0,"unavailable":0,"stale":0,"timing_unavailable":0}
 
 static func _uint(value: Variant,maximum: int=4294967295) -> bool:
 	if value is int: return value >= 0 and value <= maximum
@@ -471,118 +467,11 @@ func publish(id: int,lifetime: Array,command: Dictionary) -> bool:
 		return command.get("scope") == 255 and _uint(command.get("alpha_word")) and publish_alpha_word(id,lifetime,int(command.alpha_word))
 	if _source(id,lifetime).is_empty():stats.stale+=1;return false
 	match str(command.get("kind")):
-		"native_shadow":
-			return command.get("enabled") is bool and set_native_shadow(id,lifetime,command.enabled).available
-		"native_reveal_hooks":
-			if _ports.get("native_shadow_detail") is Callable:return apply_native_scene_hooks(id,lifetime,command).available
-			# Explicit legacy fixture/provider seam; no fallback guessed mode.
-			var result: Variant=_port("scene_hook",[id,lifetime.duplicate(true),command.duplicate(true)])
-			if result!=true:_unavailable("native-scene-hook-unavailable/"+str(command.kind),id);return false
-			stats.scene_publications+=1;return not _source(id,lifetime).is_empty()
 		"render_owner_virtual8":
 			var result: Variant=_port("scene_hook",[id,lifetime.duplicate(true),command.duplicate(true)])
 			if result!=true:_unavailable("native-scene-hook-unavailable/"+str(command.kind),id);return false
 			stats.scene_publications+=1;return not _source(id,lifetime).is_empty()
 	_unavailable("unknown-native-visibility-command",id);return false
-
-func apply_native_scene_hooks(id: int,lifetime: Array,command: Dictionary) -> Dictionary:
-	if _source(id,lifetime).is_empty():return _unavailable("scene-hook-lifetime-retired",id)
-	var mode: Variant=_port("native_shadow_detail",[])
-	var selected:=ShadowHooks.plan(command,mode,id==_scope.controlled_id)
-	if not selected.available:return _unavailable(str(selected.reason),id)
-	var primary_available:=true
-	for operation in selected.commands:
-		if operation.kind=="native_shadow":
-			primary_available=set_native_shadow(id,lifetime,operation.enabled).available
-	stats.scene_publications+=1
-	return {"available":primary_available,"primary_available":primary_available,"plan":selected,"alpha_not_blocked":true}
-
-func _shadow_model_index(instance: Node3D,mesh: MeshInstance3D) -> Variant:
-	if mesh.has_meta("native_source_model_index"):return mesh.get_meta("native_source_model_index")
-	# The existing static factory installs exactly one original model, then
-	# packs/clones those Parts. It records ModelInstance's source provenance
-	# on both the original physical Part and its mesh. This authenticates its
-	# model0 ownership without classifying an arbitrary unknown mesh as model0.
-	if not instance is Template.Placement or not mesh.has_meta("native_mesh_source") or not instance.has_meta("native_model_name"):return null
-	var source: Variant=mesh.get_meta("native_mesh_source")
-	if not source is Dictionary or source.get("version")!=1 or not _uint(source.get("model_index")) or source.model_index!=0 or not _uint(source.get("part_index")) or source.get("resource")!=instance.get_meta("native_model_name"):return null
-	var parts: Array=instance.parts
-	if int(source.part_index)>=parts.size():return null
-	var part: Variant=parts[int(source.part_index)]
-	if not part is Node3D or not part.has_meta("native_part_index") or part.get_meta("native_part_index")!=source.part_index or not part.has_meta("native_mesh_source") or part.get_meta("native_mesh_source")!=source:return null
-	if mesh!=part and mesh.get_parent()!=part:return null
-	return 0
-
-func capture_shadow_model(id: int,lifetime: Array) -> Dictionary:
-	# Call exactly at the existing cold model-adoption boundary, before any
-	# bridge shadow operation. Gob on/off multiplies authored Part shadow flags;
-	# restoring ON indiscriminately would incorrectly enable authored noncasters.
-	if _scope_current_is_pure:
-		var world := _current()
-		if world == null or _source(id,lifetime,world).is_empty():
-			return _unavailable("shadow-model-lifetime-retired",id)
-		return _capture_admitted_shadow_model(id,lifetime,world)
-	if _source(id,lifetime).is_empty():return _unavailable("shadow-model-lifetime-retired",id)
-	return _capture_admitted_shadow_model(id,lifetime,_current())
-
-func _capture_admitted_shadow_model(id: int,lifetime: Array,world: Node) -> Dictionary:
-	if world == null:return _unavailable("shadow-model-not-admitted",id)
-	var installed: Variant=world.get("installed");var instances: Variant=world.get("instances")
-	if not installed is Dictionary or not instances is Dictionary or not installed.has(id) or str(installed[id])!=str(world.get("desired")[id].get("key","")):return _unavailable("shadow-model-not-admitted",id)
-	var instance: Variant=instances.get(id)
-	if not instance is Node3D or instance.get("retired")==true or not instance.has_method("renderer_alpha_model_indices") or not instance.get("meshes") is Array:return _unavailable("shadow-physical-actor-unavailable",id)
-	if _shadow_models.has(id):
-		var existing: Dictionary=_shadow_models[id]
-		if existing.lifetime==lifetime and existing.instance.get_ref()==instance:return {"available":true,"accepted":false,"reason":"existing-cold-shadow-baseline"}
-	var primary: Variant=instance.call("renderer_alpha_model_indices")
-	if not primary is Array or primary.is_empty():return _unavailable("shadow-primary-models-unavailable",id)
-	var endpoints: Array=[]
-	for mesh in instance.get("meshes"):
-		if not mesh is MeshInstance3D:return _unavailable("shadow-mesh-unavailable",id)
-		var model: Variant=_shadow_model_index(instance,mesh)
-		if not _uint(model):return _unavailable("shadow-original-model-index-unavailable",id)
-		if primary.has(int(model)):endpoints.append({"mesh":weakref(mesh),"setting":int(mesh.cast_shadow)})
-	if _source(id,lifetime).is_empty() or world.get("instances").get(id)!=instance:return _unavailable("shadow-model-retired-during-capture",id)
-	_shadow_models[id]={"lifetime":lifetime.duplicate(true),"instance":weakref(instance),"parts":endpoints}
-	return {"available":true,"accepted":true,"parts":endpoints.size()}
-
-func set_native_shadow(id: int,lifetime: Array,enabled: bool) -> Dictionary:
-	if _source(id,lifetime).is_empty() or not _shadow_models.has(id):return _unavailable("cold-shadow-model-baseline-unavailable",id)
-	var record: Dictionary=_shadow_models[id];var instance: Node3D=record.instance.get_ref();var world:=_current()
-	if record.lifetime!=lifetime or not is_instance_valid(instance) or instance.get("retired")==true or world.get("instances").get(id)!=instance:return _unavailable("shadow-visual-replaced",id)
-	if str(world.get("installed").get(id,""))!=str(world.get("desired")[id].get("key","")):return _unavailable("shadow-visual-not-admitted",id)
-	# Validate all actual endpoints before the first sparse publication.
-	for endpoint in record.parts:
-		if not endpoint.mesh.get_ref() is MeshInstance3D:return _unavailable("shadow-part-retired",id)
-	var withdrawn := false
-	var needs_fence := not _scope_current_is_pure
-	for endpoint in record.parts:
-		if needs_fence:
-			if _source(id,lifetime).is_empty() or world.get("instances").get(id)!=instance:return _unavailable("shadow-visual-retired-during-publication",id)
-			needs_fence = not _scope_current_is_pure
-		var mesh: MeshInstance3D = endpoint.mesh.get_ref()
-		if not is_instance_valid(mesh): return _unavailable("shadow-part-retired",id)
-		var setting: int = endpoint.setting if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if mesh.cast_shadow == setting: continue
-		if not withdrawn:
-			preload("res://systems/native_render/static_draw_invalidation.gd").withdraw(instance,"native-shadow-state")
-			withdrawn = true
-			if _source(id,lifetime).is_empty() or world.get("instances").get(id)!=instance:return _unavailable("shadow-visual-retired-during-publication",id)
-			mesh = endpoint.mesh.get_ref()
-			if not is_instance_valid(mesh): return _unavailable("shadow-part-retired",id)
-			if mesh.cast_shadow == setting: continue
-		mesh.cast_shadow = setting
-		# Exact ActorShadowMesh has no script setter. Its explicit state signal
-		# is the reentrant boundary for the plain native cast_shadow assignment.
-		if _scope_current_is_pure and mesh.get_script() == ShadowMesh:
-			var owned := mesh as ShadowMesh
-			needs_fence = owned.shadow_input_changed.has_connections()
-			if needs_fence: owned.shadow_input_changed.emit(true)
-		else:
-			ShadowMesh.invalidate(mesh)
-			needs_fence = true
-	stats.shadow_publications+=1
-	return {"available":not _source(id,lifetime).is_empty(),"parts":record.parts.size(),"native_virtual":"CNWC+210/GobTurnOnShadows" if enabled else "CNWC+218/GobTurnOffShadows"}
 
 func _tile_fog(event: Dictionary) -> bool:
 	var result: Variant=_port("tile_fog",[event.duplicate(true)])
@@ -605,18 +494,13 @@ func can_seed_creature_departure(id: int, lifetime: Array, instance: Node3D) -> 
 	return not _closed and _owner != null and _owner.can_seed_creature_departure(id,lifetime,instance)
 
 func can_rebind_actor_shell(id: int, lifetime: Array, instance: Node3D) -> bool:
-	if not _scope_current_is_pure or _owner == null or not is_instance_valid(instance): return false
-	var model: Dictionary = _shadow_models.get(id,{})
-	return not model.is_empty() and model.lifetime == lifetime and model.instance.get_ref() == instance \
-		and _owner.stable_actor_shell(id,lifetime,instance)
+	return _scope_current_is_pure and _owner != null and _owner.can_rebind_actor_shell(id,lifetime,instance)
 
 func rebind_actor_shell(id: int, old_lifetime: Array, new_lifetime: Array, instance: Node3D) -> bool:
 	var world := _current()
-	if world == null or world.get("instances").get(id) != instance or _source(id,new_lifetime,world).is_empty(): return false
+	if world == null or world.get("instances").get(id) != instance or _source(id,new_lifetime,world).is_empty() \
+			or not _installed_visual_current(world,id,instance): return false
 	if not can_rebind_actor_shell(id,old_lifetime,instance) or not _owner.rebind_actor_shell(id,old_lifetime,new_lifetime,instance): return false
-	# Preserve the cold authored caster values, even if reveal hooks installed
-	# a different live shadow state under the previous disclosure.
-	_shadow_models[id].lifetime = new_lifetime.duplicate(true)
 	_perception_inputs.erase(id)
 	return true
 
@@ -635,30 +519,7 @@ func model_ready(id: int,lifetime: Array,expected: Node3D=null) -> Dictionary:
 	var instance: Node3D = instances[id]
 	if (expected != null and instance != expected) or not _installed_visual_current(world,id,instance):
 		return _unavailable("model-key-or-instance-stale",id)
-	var captured: Dictionary = _shadow_models.get(id,{})
-	# The existing ready listener may capture authored flags before its reveal
-	# hook. Reuse only that exact live baseline after rechecking installation.
-	var prior_shadow: bool = _scope_current_is_pure and not captured.is_empty() \
-		and captured.lifetime == lifetime and captured.instance.get_ref() == instance
-	var shadows: Dictionary
-	if prior_shadow:
-		shadows={"available":true,"reason":"existing-cold-shadow-baseline"}
-	elif _scope_current_is_pure:
-		# The exact current world and source were checked above. Capture
-		# still revalidates them after resolving the live mesh endpoints.
-		shadows=_capture_admitted_shadow_model(id,lifetime,world)
-	else:
-		shadows=capture_shadow_model(id,lifetime)
-	# Shadow ownership is independent of the real model/alpha adoption. An
-	# unsupported secondary or missing authored baseline must stay partial
-	# without blocking the retained opacity's existing physical endpoint.
-	if _owner==null or instances.get(id)!=instance or not _installed_visual_current(world,id,instance):
-		return _unavailable("model-changed-during-ready",id)
-	var adopted: Dictionary=_owner.bind_instance(id,lifetime,instance)
-	adopted.shadow_available=shadows.available
-	adopted.shadow_reason=shadows.get("reason")
-	adopted.partial=shadows.available!=true
-	return adopted
+	return _owner.bind_instance(id,lifetime,instance)
 
 func receive_wire(frame: Dictionary) -> Dictionary:
 	return _owner.receive_wire(frame) if _owner!=null and not _closed else _unavailable("visibility-bridge-not-configured")
@@ -713,17 +574,16 @@ func advance() -> Dictionary:
 
 func remove(id: int,lifetime: Array) -> Dictionary:
 	_perception_inputs.erase(id)
-	if _shadow_models.has(id) and _shadow_models[id].lifetime==lifetime:_shadow_models.erase(id)
 	return _owner.remove(id,lifetime) if _owner!=null and not _closed else _unavailable("visibility-bridge-not-configured")
 
 func snapshot() -> Dictionary:
-	return {"closed":_closed,"scope":_scope.duplicate(true),"stats":stats.duplicate(),"issues":_issues.duplicate(true),"shadow_models":_shadow_models.size(),"owner":_owner.snapshot() if _owner!=null else {},"missing_lower_policy":"Explicit unavailable; no default creature fields, OS clock, generic Node.hide or no-op scene/fog success"}
+	return {"closed":_closed,"scope":_scope.duplicate(true),"stats":stats.duplicate(),"issues":_issues.duplicate(true),"owner":_owner.snapshot() if _owner!=null else {},"missing_lower_policy":"Explicit unavailable; no default creature fields, OS clock, generic Node.hide or no-op scene/fog success"}
 
 func close() -> void:
 	if _closed:return
 	_closed=true
 	if _owner!=null:_owner.close()
-	_shadow_models.clear();_ports.clear();_scope={};_world=null
+	_ports.clear();_scope={};_world=null
 	_perception_inputs.clear()
 	_checked_scope = Callable()
 	_fade_perception = Callable()

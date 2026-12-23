@@ -130,7 +130,6 @@ func configure(data: Dictionary, source: Dictionary, rig_nodes: Array, manual: D
 						var previous: Material = child.material_override
 						var unique = previous.duplicate()
 						child.material_override=unique
-						preload("res://systems/native_render/actor_shadow_mesh.gd").invalidate(child)
 						materials.append(_material_record(unique,original.transparencyHint))
 						continue
 					for surface in child.mesh.get_surface_count():

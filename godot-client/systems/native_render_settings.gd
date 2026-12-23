@@ -436,8 +436,6 @@ var fov_degrees:=CameraFov.DEFAULT_DEGREES
 var fov_control: HSlider
 var fov_value: Label
 var fov_reset: Button
-# The primary reveal hook still reads the saved detail level.
-var creature_shadow_detail:=2
 var tooltip_delay_usec:=TooltipPreferences.DEFAULT_USEC
 var tooltip_delay_control: SpinBox
 var tooltip_doubletap_ms:=TooltipPreferences.Highlight.DEFAULT_MS
@@ -911,8 +909,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	var saved_fov: Variant=config.get_value("rendering","fov_degrees",CameraFov.DEFAULT_DEGREES)
 	fov_degrees=float(saved_fov) if CameraFov.valid(saved_fov) else CameraFov.DEFAULT_DEGREES
 	if native_config: fov_degrees = roundf(fov_degrees)
-	var saved_shadows: Variant=config.get_value("rendering","creature_shadow_detail",2)
-	creature_shadow_detail=int(saved_shadows) if (saved_shadows is int or saved_shadows is float) and is_finite(float(saved_shadows)) and saved_shadows in [0,1,2] else 2
 	for key in radial_preferences:
 		var setting: Variant=config.get_value("interface","radial_"+str(key),radial_preferences[key])
 		if typeof(setting)==typeof(radial_preferences[key]) and (setting is bool or int(setting) in [0,1,2]): radial_preferences[key]=setting

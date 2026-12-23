@@ -204,9 +204,6 @@ func _creature_fields(id: int,lifetime: Array) -> Dictionary:
 	if _fields==null or Lifetime.token(source)!=lifetime:return {"available":false}
 	_fields.bind(source)
 	return _fields.fields(id,lifetime)
-func _shadow_detail() -> Variant:
-	var client:=_live_client();var settings: Variant=client.get("render_settings") if client!=null else null
-	return settings.get("creature_shadow_detail") if is_instance_valid(settings) else null
 func _fade_timing(settled: bool = false) -> Dictionary:
 	var client:=_live_client();var clock: Variant=client.get("native_clock_runtime") if client!=null else null
 	if not is_instance_valid(clock) or not clock.has_method("reveal_timing"):return {"available":false}
@@ -408,7 +405,7 @@ func accepted_world(data: Dictionary) -> Dictionary:
 			_states=[];_states.resize(int(width)*int(height));_states.fill(0);_area_scope=area_scope
 		_width=int(width);_height=int(height);_flags=int(flags)
 		_bridge=Bridge.new()
-		var bridge_ports := {"scope_current":_scope_current,"scope_current_reads_only":true,"scope_current_is_pure":_ports.get("scope_current_is_pure") == true,"tile_center":_tile_center,"stock_tile_grid":true,"tab_reveal_phase_changed":_tab_reveal_phase_changed,"player_info":_player_info,"creature_fields":_creature_fields,"native_shadow_detail":_shadow_detail,"fade_timing":_fade_timing,"tile_fog":_tile_fog}
+		var bridge_ports := {"scope_current":_scope_current,"scope_current_reads_only":true,"scope_current_is_pure":_ports.get("scope_current_is_pure") == true,"tile_center":_tile_center,"stock_tile_grid":true,"tab_reveal_phase_changed":_tab_reveal_phase_changed,"player_info":_player_info,"creature_fields":_creature_fields,"fade_timing":_fade_timing,"tile_fog":_tile_fog}
 		if bridge_ports.scope_current_is_pure:
 			bridge_ports.checked_scope = _checked_scope
 			bridge_ports.scene_fade_timing = _fade_timing

@@ -1564,7 +1564,6 @@ func _skin(mesh: MeshInstance3D, source: Dictionary, parts: Array) -> Dictionary
 	mesh.mesh = rebuilt
 	mesh.skin = bind
 	mesh.skeleton = mesh.get_path_to(skeleton)
-	preload("res://systems/native_render/actor_shadow_mesh.gd").invalidate(mesh)
 	mesh.custom_aabb = rebuilt.get_aabb().grow(maxf(1.0, rebuilt.get_aabb().size.length()))
 	stats.skin_meshes += 1
 	stats.skin_vertices += vertex_count

@@ -70,7 +70,6 @@ func enroll(mesh: MeshInstance3D,model_index: int) -> bool:
 	if source is StandardMaterial3D:target.actor_base_depth_draw=source.depth_draw_mode
 	target.actor_alpha_endpoint=endpoint;target.actor_alpha_context=models[model_index]
 	mesh.material_override=target
-	preload("res://systems/native_render/actor_shadow_mesh.gd").invalidate(mesh)
 	target.refresh_actor_alpha();return true
 func adopt_rigid_tier(previous: RefCounted, meshes: Array) -> bool:
 	if closed or previous==null or previous==self or previous.closed or not models.has(0) or not previous.models.has(0):

@@ -248,7 +248,7 @@ func observe_programmed_reveal(id: int,lifetime: Array,instance: Node3D,setter: 
 			_immediate(id,record,value==1,false)
 		&"chunk9693d0":
 			_immediate(id,record,false,false)
-			_set_target(id,record,false,false)
+			_set_target(id,record,false)
 
 func _immediate(id: int, record: Dictionary, revealed: bool, publish_render: bool=true, initial_opacity: Variant = null) -> void:
 	if record.field104 == 1: return
@@ -256,12 +256,6 @@ func _immediate(id: int, record: Dictionary, revealed: bool, publish_render: boo
 	record.revision += 1
 	var target_revision: int = record.revision
 	record.fade.status = int(revealed)
-	# The effect/gore owner already publishes its draw commands. It shares the
-	# same A8/A9/B0 stores with the tile owner without another render publication.
-	if publish_render:
-		_publish(id,record,{"kind":"native_reveal_hooks","setter":"immediate765c80","revealed":revealed,"render_owner_present":_instance(record) != null,"native_field108":record.field108})
-	if not _record_current(id,record) or record.revision != target_revision: return
-	# Native stores A8 first, calls its existing scene/link hooks, then stores A9.
 	record.fade.desired = int(revealed)
 	var alpha: Variant = initial_opacity if initial_opacity != null else _target(id,record,int(revealed))
 	if not _record_current(id,record) or record.revision != target_revision: return
@@ -277,7 +271,7 @@ func _immediate(id: int, record: Dictionary, revealed: bool, publish_render: boo
 	_update_active(id,record)
 	if _record_current(id,record) and was_hidden!=(record.fade.status==0):_notify_tab_reveal_phase(id,record)
 
-func _set_target(id: int, record: Dictionary, revealed: bool, publish_render: bool=true) -> void:
+func _set_target(id: int, record: Dictionary, revealed: bool) -> void:
 	if not _record_current(id,record) or record.field104 == 1 or record.field108 != 0: return
 	record.revision += 1
 	# A later authoritative tile transition can recover a source whose
@@ -288,8 +282,6 @@ func _set_target(id: int, record: Dictionary, revealed: bool, publish_render: bo
 	record.fade.desired = int(revealed)
 	record.fade.expiry_enabled = 0
 	record.fade.expiry_ms = 0
-	if publish_render:
-		_publish(id,record,{"kind":"native_reveal_hooks","setter":"target765920","revealed":revealed,"render_owner_present":_instance(record) != null,"native_field108":record.field108})
 	if _record_current(id,record): _update_active(id,record)
 
 func _begin_ready_disclosure(id: int, record: Dictionary) -> bool:
@@ -569,7 +561,7 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 		if prior != next:
 			recheck = true
 			_immediate(id,record,prior != 1,not awaiting_visual)
-			_set_target(id,record,prior != 1,not awaiting_visual)
+			_set_target(id,record,prior != 1)
 			if _record_current(id,record): record.prior_query230 = next
 			stats.query_transitions += 1
 	elif moved_prop and query.revealed:
@@ -579,11 +571,11 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 		var revision: int = record.revision
 		_immediate(id,record,false,not awaiting_visual)
 		if record.revision == revision + 1:
-			_set_target(id,record,true,not awaiting_visual)
+			_set_target(id,record,true)
 	elif reason in ["create","area-entry","mode"]:
 		var revealed: bool = query.revealed and position != [0.0,0.0,0.0]
 		_immediate(id,record,revealed and kind == 6,not awaiting_visual)
-		_set_target(id,record,revealed,not awaiting_visual)
+		_set_target(id,record,revealed)
 	if recheck and not _record_current(id,record): return _issue("object-retired-during-native-entry",id)
 	return {"available":true,"accepted":true,"id":id,"query":query,"reason":"native-existing-entry-boundary"}
 
@@ -603,8 +595,14 @@ func can_seed_creature_departure(id: int, lifetime: Array, instance: Node3D) -> 
 	# An outstanding disclosure fade or nonzero hidden target needs its own state.
 	return instance.renderer_disclosure_opacity() == 1.0 and _target(id,_records[id],0) == 0
 
+# Position updates can observe a shell while its replacement is loading.
+# Only the exact instance accepted by model_ready may cross a disclosure.
+func can_rebind_actor_shell(id: int, lifetime: Array, instance: Node3D) -> bool:
+	return is_instance_valid(instance) and not instance.is_queued_for_deletion() \
+		and stable_actor_shell(id,lifetime,instance) and _records[id].get("ready_instance",0) == instance.get_instance_id()
+
 func rebind_actor_shell(id: int, old_lifetime: Array, new_lifetime: Array, instance: Node3D) -> bool:
-	if not stable_actor_shell(id,old_lifetime,instance) or not _source_current(id,new_lifetime): return false
+	if not can_rebind_actor_shell(id,old_lifetime,instance) or not _source_current(id,new_lifetime): return false
 	var record: Dictionary = _records[id]
 	record.lifetime = new_lifetime.duplicate(true)
 	record.revision += 1
@@ -614,6 +612,7 @@ func bind_instance(id: int, lifetime: Array, instance: Node3D) -> Dictionary:
 	if not _records.has(id) or _records[id].lifetime != lifetime or not is_instance_valid(instance): return _issue("instance-lifetime-unavailable",id)
 	var record: Dictionary = _records[id]
 	if not _record_current(id,record): return _issue("instance-scope-retired",id)
+	record.ready_instance = instance.get_instance_id()
 	if _instance(record) == instance and record.get("disclosure_model",0) == instance.get_instance_id():
 		return {"available":true,"accepted":true}
 	record.instance = weakref(instance)
@@ -655,7 +654,7 @@ func _tile_objects(event: Dictionary, center: Array) -> void:
 		if record.is_empty() or not _source_current(id,record.lifetime): continue
 		if not Tiles.contains_native_xy(center,record.position).contains: continue
 		stats.object_notifications += 1
-		_set_target(id,record,bool(event.revealed),not record.get("disclosure_fade_pending",false))
+		_set_target(id,record,bool(event.revealed))
 
 func receive(event: Dictionary) -> Dictionary:
 	if not _current(): return _issue("scope-retired")

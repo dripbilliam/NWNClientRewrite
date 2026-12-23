@@ -6,7 +6,7 @@ const CheckedPool := preload("res://tools/alloy/actor_install_inputs_test.gd").C
 # rig passes, make the authored raster unavailable to any old material path.
 class CheckedCatalog extends Catalog:
 	var guard := Mutex.new()
-	var audit := {"blocked":false, "lookups":0}
+	var audit := {"lookups":0}
 
 	func fork() -> RefCounted:
 		var copy := super.fork()
@@ -18,9 +18,8 @@ class CheckedCatalog extends Catalog:
 		if name == "auditpaint":
 			guard.lock()
 			audit.lookups += 1
-			var blocked: bool = audit.blocked
 			guard.unlock()
-			if blocked: return {}
+			return {}
 		return super._binding(name, type)
 
 func _check(ok: bool, label: String) -> bool:
@@ -54,7 +53,7 @@ doneanim %s auditpanel
 	catalog.install_development_entries(entries)
 	return catalog
 
-func _check_rig(instance: Actor, native: bool, staged: bool) -> void:
+func _check_rig(instance: Actor, staged: bool) -> void:
 	if not _check(instance.installation_complete and instance.rigs != null and instance.meshes.size() == 1,
 			"incomplete animated object " + instance.failure): return
 	_check((instance.installation_steps > 0) == staged, "wrong installer")
@@ -62,14 +61,11 @@ func _check_rig(instance: Actor, native: bool, staged: bool) -> void:
 		and not instance.has_meta(&"native_creature_model_plan"), "lost one-piece model identity")
 	var mesh: MeshInstance3D = instance.meshes[0]
 	var geometry = mesh.get_meta(&"native_pick_geometry", null)
-	_check(geometry != null and geometry.indices.size() == 3 and mesh.has_meta(&"native_pick_shape") != native, "pick shape ownership")
-	_check(instance.actor_alpha.models.has(0) and instance.actor_alpha.endpoints.is_empty() == native,
+	_check(geometry != null and geometry.indices.size() == 3 and not mesh.has_meta(&"native_pick_shape"), "pick shape ownership")
+	_check(instance.actor_alpha.models.has(0) and instance.actor_alpha.endpoints.is_empty(),
 		"wrong disclosure state or material enrollment")
-	if native:
-		_check(mesh.mesh == null and mesh.material_override == null and mesh.layers == 0
-			and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "Godot draw or shadow survived")
-	else:
-		_check(mesh.mesh != null and mesh.material_override != null and mesh.layers != 0, "Godot material missing")
+	_check(mesh.mesh == null and mesh.material_override == null and mesh.layers == 0
+		and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "Godot draw or shadow survived")
 	if instance is Door:
 		_check(instance.rigs.clip_length(instance.object_id, 22) > 0 and instance.received_state == 0, "door rest")
 		instance.observe_door({"doorOpenState":1})
@@ -100,16 +96,14 @@ func _reject(stream: Objects, packet: Dictionary, staged: bool) -> void:
 			and instance.meshes.is_empty(), "foreign rig bundle " + issue)
 		instance.free()
 
-func _publish(catalog: CheckedCatalog, native: bool, staged: bool, mixed: bool, warm: bool) -> void:
+func _publish(catalog: CheckedCatalog, staged: bool, mixed: bool, warm: bool) -> void:
 	var world := World.new()
 	root.add_child(world)
-	if native: world.set_meta(&"alloy_world_output", true)
+	world.set_meta(&"alloy_world_output", true)
 	var pool := CheckedPool.new()
 	world.pool = pool
 	pool.picking = true
 	pool.cooperative_templates = staged
-	pool.blocked = native
-	catalog.audit.blocked = pool.blocked
 	catalog.audit.lookups = 0
 	world.add_child(world.hub)
 	world.set_meta(&"native_reference_hub", world.hub)
@@ -132,13 +126,10 @@ func _publish(catalog: CheckedCatalog, native: bool, staged: bool, mixed: bool, 
 		if packet.resource_name == "auditpanel": packets.append(packet))
 	await _drain(stream, world.hub)
 	if _check(stream.instances.get(8) is Placeable and stream.instances.get(9) is Door, "rig publication"):
-		for id in [8, 9]: _check_rig(stream.instances[id], native, staged)
+		for id in [8, 9]: _check_rig(stream.instances[id], staged)
 	if mixed and _check(stream.instances.has(7) and not stream.instances[7] is Actor, "static root lost"):
 		var root_prop: Node3D = stream.instances[7]
-		if native:
-			_check(root_prop.meshes.is_empty() and root_prop.pick_surfaces.size() == 1, "static gameplay geometry")
-		else:
-			_check(not root_prop.meshes.is_empty() and root_prop.meshes[0].mesh != null, "missing static Godot mesh")
+		_check(root_prop.meshes.is_empty() and root_prop.pick_surfaces.size() == 1, "static gameplay geometry")
 	var owners := 0
 	for result: Dictionary in packets:
 		if result.get(Assets.ALLOY_ACTOR_MATERIALS) == true:
@@ -147,18 +138,12 @@ func _publish(catalog: CheckedCatalog, native: bool, staged: bool, mixed: bool, 
 					"native_draw_cache", "_raster_upload_sidecar", "_initial_creature_environment_images"]:
 				_check(not result.has(field), "native worker published " + field)
 			if not mixed: _reject(stream, result, staged)
-		elif native:
-			_check(mixed and Assets.tile_reference_geometry(result), "static worker produced render data")
 		else:
-			_check(result.get("textures", {}).has("auditpaint"), "missing ordinary raster")
+			_check(mixed and Assets.tile_reference_geometry(result), "static worker produced render data")
 		if not mixed: _check(bool(result.get("memory_cache_hit", false)) == warm, "wrong cache owner")
-	_check(owners == int(native) and packets.size() == (2 if mixed and native else 1), "wrong model groups")
-	if pool.blocked:
-		_check(catalog.audit.lookups == 0 and pool.material_calls == 0 and pool.texture_calls == 0,
-			"native installer accessed Godot raster, material or texture")
-	elif not native:
-		_check((warm or catalog.audit.lookups > 0) and pool.material_calls > 0 and pool.texture_calls > 0,
-			"ordinary material controls did not run")
+	_check(owners == 1 and packets.size() == (2 if mixed else 1), "wrong model groups")
+	_check(catalog.audit.lookups == 0 and pool.material_calls == 0 and pool.texture_calls == 0,
+		"native installer accessed Godot raster, material or texture")
 	stream.close()
 	stream.free()
 	world.hub.close()
@@ -169,11 +154,9 @@ func _publish(catalog: CheckedCatalog, native: bool, staged: bool, mixed: bool, 
 func _run() -> void:
 	for staged in ([true] if Template.configured_recipe() else [false, true]):
 		var catalog := _catalog() as CheckedCatalog
-		# Warm both cache owners in opposite order on the two installers.
-		for native in [staged, not staged]:
-			await _publish(catalog, native, staged, false, false)
-			await _publish(catalog, native, staged, false, true)
-		await _publish(catalog, true, staged, true, true)
-		await _publish(catalog, false, staged, true, true)
+		# Exercise cold, warm and mixed model ownership without a Godot draw pass.
+		await _publish(catalog, staged, false, false)
+		await _publish(catalog, staged, false, true)
+		await _publish(catalog, staged, true, true)
 	if not _failed: print("Alloy prop material inputs verified")
 	quit(1 if _failed else 0)

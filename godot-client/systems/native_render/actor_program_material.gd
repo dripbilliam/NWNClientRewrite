@@ -3,7 +3,6 @@ extends RefCounted
 # together. Keep that binding intact while changing its texture reference.
 const Native=preload("res://systems/native_render/native_model_material.gd")
 const Sampler=preload("res://systems/native_render/native_texture_anisotropy.gd")
-const Shadows=preload("res://systems/native_render/actor_shadow_mesh.gd")
 
 static func sampler(material: Material) -> int:
 	return int(material.texture_filter) if material is StandardMaterial3D else int(material.filter_mode)
@@ -19,13 +18,12 @@ static func culling(material: Material) -> int:
 	if material is StandardMaterial3D: return int(material.cull_mode)
 	return BaseMaterial3D.CULL_DISABLED if material.programmed_two_sided else BaseMaterial3D.CULL_BACK
 
-static func apply_culling(mesh: MeshInstance3D,material: Material,value: int) -> void:
+static func apply_culling(material: Material,value: int) -> void:
 	if culling(material)==value: return
 	if material is StandardMaterial3D:
 		material.cull_mode=value
 	else:
 		material.programmed_two_sided=(value==BaseMaterial3D.CULL_DISABLED)
-	Shadows.invalidate(mesh)
 
 static func owned_material(mesh: MeshInstance3D) -> Material:
 	if not is_instance_valid(mesh) or mesh.is_queued_for_deletion(): return null
@@ -65,7 +63,7 @@ static func replace(actor: Node3D,pool,record: Dictionary,saved: Dictionary) -> 
 			# slot0 outranks the saved ordinary primary texture when present.
 			baseline.shared_primary=texture!=null
 			var two_sided: bool=record.recipe.twosided
-			apply_culling(mesh,material,BaseMaterial3D.CULL_DISABLED if two_sided else BaseMaterial3D.CULL_BACK)
+			apply_culling(material,BaseMaterial3D.CULL_DISABLED if two_sided else BaseMaterial3D.CULL_BACK)
 			if baseline.shared_primary: apply_binding(material,texture,filter)
 			else: apply_binding(material,baseline.texture,int(baseline.filter))
 		elif not baseline.shared_primary and baseline.texture!=null:
@@ -80,6 +78,6 @@ static func restore(saved: Dictionary) -> void:
 		var mesh: MeshInstance3D=row.mesh.get_ref()
 		var material:=owned_material(mesh)
 		if material!=null:
-			apply_culling(mesh,material,int(row.cull))
+			apply_culling(material,int(row.cull))
 			apply_binding(material,row.texture,row.filter)
 	saved.clear()

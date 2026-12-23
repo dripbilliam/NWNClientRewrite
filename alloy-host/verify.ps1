@@ -53,8 +53,13 @@ function Invoke-AlloyHostCheck([string]$Option, [string[]]$Parameters = @()) {
 
 function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]$Parameters = @(), [string]$LogSuffix = '') {
     $log = Join-Path $out "$Name$LogSuffix.log"
+    if ($Name -eq 'light_input_owner_check') {
+        $coreFlags = & node -e "process.stdout.write(JSON.stringify(require(process.argv[1]).acceptedRenderCore('builtin',true,true).flags))" (Join-Path $project 'tools/native-performance-runtime.cjs') | ConvertFrom-Json
+        if ($LASTEXITCODE -or '--light-input-read=typed' -notin $coreFlags) { throw 'Missing production light input flags' }
+        $Parameters = @('--','--light-input-registry=builtin') + $coreFlags
+    }
     $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"
-    if ($Name -in 'wardrobe_pixels_check','equipment_pixels_check','creature_pixels_check','actor_lifetime_check',
+    if ($Name -in 'light_input_owner_check','wardrobe_pixels_check','equipment_pixels_check','creature_pixels_check','actor_lifetime_check',
             'playback_pixels_check','playback_late_check','loose_item_check','foot_inputs_check','tile_pixels_check','keyhole_world_check','pick_segment_check','water_noise_check','program_texture_check') {
         # The live CX scene checks also start the HUD and require its font exports.
         $gui = Get-Content -LiteralPath "$project/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
@@ -233,6 +238,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'tile_light_inputs_check' 'Installed tile light inputs verified'
             Invoke-AlloyClientCheck 'tile_light_scope_check' 'Alloy tile light scope verified'
             Invoke-AlloyClientCheck 'caster_selection_check' 'retired shadow selection absent'
+            Invoke-AlloyClientCheck 'light_input_owner_check' 'Alloy client light reader accepted the current writer and released it'
             Invoke-AlloyClientCheck 'dm_scene_inputs_check' 'Alloy DM scene command gates verified'
             Invoke-AlloyClientCheck 'env_map_inputs_check' 'Alloy environment input activation verified'
             Invoke-AlloyClientCheck 'scene_sky_check' 'Alloy scene sky inputs verified'

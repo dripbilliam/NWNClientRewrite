@@ -20,6 +20,7 @@ donemodel auditbody
 """
 var _world := World.new()
 var _failed := false
+var _visibility := preload("res://systems/native_render/native_scene_visibility_bridge.gd").new()
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -125,11 +126,46 @@ func _exercise() -> void:
 	var proof := {"generation":9, "area_id":2, "physical_token":"body761", "lifecycle_epoch":3, "connection":7,
 		"motion_unchanged":true, "old_lifetime":World.EntityLifetime.token(_source(3, 3)),
 		"new_lifetime":World.EntityLifetime.token(same)}
+	# Mode adoption is complete only after the actual visibility owner has
+	# accepted the installed actor. No caster flags exist on this empty rig.
+	var controlled := _source(1)
+	controlled.id = 1
+	controlled.nativeClockOwner.physicalToken = "body1"
+	_world.desired[1] = {"object":controlled, "key":_world.signature(controlled)}
+	var scope := {"connection_epoch":7,"area_generation":9,"area_id":2,"controlled_id":1,
+		"controlled_lifetime":World.EntityLifetime.token(controlled)}
+	var area := {"width":1,"height":1,"flags":0,"states":[1]}
+	var ports := {"scope_current":func(value: Dictionary): return value == scope,
+		"scope_current_is_pure":true,"stock_tile_grid":true,
+		"tile_center":func(_index: int, x: int, y: int): return [float(x * 10 + 5),float(y * 10 + 5)]}
+	if not _check(_visibility.configure(_world,scope,area,ports).available, "visibility scope"): return
+	if not _check(_visibility.observe(_world.desired[ID].object,[5,5,0],"mode").available, "visibility entry"): return
+	var old: Array = proof.old_lifetime
+	var incoming: Array = proof.new_lifetime
+	var wrong := Actor.new()
+	var wrong_ready := _visibility.model_ready(ID,old,wrong)
+	wrong.free()
+	_check(not wrong_ready.available and not _visibility.can_rebind_actor_shell(ID,old,next.actor),
+			"observation or a different actor granted a lease")
+	var before: int = _visibility.stats.alpha_publications
+	_check(_visibility.model_ready(ID,old,next.actor).available and _visibility.stats.alpha_publications == before + 1
+			and _visibility.can_rebind_actor_shell(ID,old,next.actor), "model adoption without a shadow baseline")
 	_world.stage_same_packet_actor_shells(rows, {ID:proof})
 	_world.receive_delta(rows, [], 1)
 	var shells := _world.take_same_packet_actor_shells()
 	if not _check(shells.size() == 1 and not _world.alloy_placement_current(ID, next.actor),
 			"same-packet lease bypassed"): return
+	_check(not _visibility.model_ready(ID,old,next.actor).available
+			and not _visibility.rebind_actor_shell(ID,incoming,old,next.actor), "stale lifetime rebound")
+	var installed: String = _world.installed[ID]
+	_world.installed[ID] = "superseded"
+	_check(not _visibility.rebind_actor_shell(ID,old,incoming,next.actor), "uninstalled model rebound")
+	_world.installed[ID] = installed
+	_check(_visibility.rebind_actor_shell(ID,old,incoming,next.actor)
+			and not _visibility.rebind_actor_shell(ID,old,incoming,next.actor)
+			and _visibility.can_rebind_actor_shell(ID,incoming,next.actor), "shell identity transfer")
+	_visibility.close()
+	_world.desired.erase(1)
 	_check(_world.publish_same_packet_actor_shell(shells[0]) and _owns(next), "shell lost its models")
 	# An incoming appearance can change while its predecessor is being removed.
 	_world.receive_delta([_source(4, 4)], [], 1)
@@ -159,6 +195,7 @@ func _run() -> void:
 	effects.world = _world
 	_world.effects = effects
 	_exercise()
+	_visibility.close()
 	_world.effects = null
 	effects.free()
 	_world.close()

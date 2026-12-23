@@ -70,24 +70,19 @@ static func _data_only(value: Variant,depth: int=0) -> bool:
 			if not _data_only(key,depth+1) or not _data_only(value[key],depth+1):return false
 	return true
 
-static func pure_mesh(mesh: ArrayMesh) -> bool:return _pure_mesh(mesh,{})
-static func _pure_mesh(mesh: ArrayMesh,visited: Dictionary) -> bool:
+static func pure_mesh(mesh: ArrayMesh) -> bool:
 	if mesh==null or mesh.get_class()!="ArrayMesh" or mesh.get_script()!=null or not mesh.get_meta_list().is_empty() or mesh.get_surface_count()<1:return false
-	if visited.has(mesh.get_instance_id()):return false
-	visited[mesh.get_instance_id()]=true
+	if mesh.shadow_mesh!=null:return false
 	for index in mesh.get_surface_count():
 		if mesh.surface_get_material(index)!=null:return false
-	if mesh.shadow_mesh!=null and not _pure_mesh(mesh.shadow_mesh,visited):return false
 	return true
 
-func snapshot_draw_buffers(source: ArrayMesh) -> Dictionary:return _snapshot_draw_buffers(source,{},0)
-func _snapshot_draw_buffers(source: ArrayMesh,visited: Dictionary,depth: int) -> Dictionary:
+func snapshot_draw_buffers(source: ArrayMesh) -> Dictionary:
 	# Resource.duplicate first attaches the original Script and can clone large
 	# metadata graphs. Construct a private built-in duplicate from the native
 	# serialized draw buffers instead. No source Script or metadata is touched.
-	if source==null or source.get_surface_count()<1 or depth>4 or visited.has(source.get_instance_id()):failure="Unsupported or cyclic native mesh resource";return {}
+	if source==null or source.get_surface_count()<1 or source.shadow_mesh!=null:failure="Unsupported native mesh resource";return {}
 	if not source.get_aabb().position.is_finite() or not source.get_aabb().end.is_finite() or not source.custom_aabb.position.is_finite() or not source.custom_aabb.end.is_finite():failure="Invalid native mesh bounds";return {}
-	visited[source.get_instance_id()]=true
 	var surfaces: Variant=source.get("_surfaces")
 	if not surfaces is Array or surfaces.size()!=source.get_surface_count():failure="Native mesh surface representation unavailable";return {}
 	var clean_surfaces: Array=surfaces.duplicate(true)
@@ -97,31 +92,23 @@ func _snapshot_draw_buffers(source: ArrayMesh,visited: Dictionary,depth: int) ->
 		if not _data_only(surface):failure="Native mesh contains a non-data draw dependency";return {}
 	var names: Array=[]
 	for index in source.get_blend_shape_count():names.append(str(source.get_blend_shape_name(index)))
-	var result:={"surfaces":clean_surfaces,"blend_shape_names":names,"blend_shape_mode":source.blend_shape_mode,"custom_aabb":source.custom_aabb,"shadow":{}}
-	if source.shadow_mesh!=null:
-		var shadow:=_snapshot_draw_buffers(source.shadow_mesh,visited,depth+1)
-		if shadow.is_empty():return {}
-		result.shadow=shadow
-	return result
+	return {"surfaces":clean_surfaces,"blend_shape_names":names,"blend_shape_mode":source.blend_shape_mode,"custom_aabb":source.custom_aabb}
 
-static func valid_buffers(data: Dictionary,depth: int=0) -> bool:
-	if depth>4 or not data.get("surfaces") is Array or data.surfaces.is_empty() or data.surfaces.size()>4096 or not data.get("blend_shape_names") is Array or not data.get("blend_shape_mode") is int or not data.get("custom_aabb") is AABB or not data.get("shadow") is Dictionary:return false
+static func valid_buffers(data: Dictionary) -> bool:
+	if not data.get("surfaces") is Array or data.surfaces.is_empty() or data.surfaces.size()>4096 or not data.get("blend_shape_names") is Array or not data.get("blend_shape_mode") is int or not data.get("custom_aabb") is AABB:return false
 	if not data.custom_aabb.position.is_finite() or not data.custom_aabb.end.is_finite():return false
 	for name in data.blend_shape_names:
 		if not name is String:return false
 	for surface in data.surfaces:
 		if not surface is Dictionary or surface.has("material") or not surface.get("format") is int or not surface.get("primitive") is int or not surface.get("vertex_count") is int or surface.vertex_count<1 or not surface.get("vertex_data") is PackedByteArray or surface.vertex_data.is_empty() or not surface.get("aabb") is AABB or not _data_only(surface):return false
-	return data.shadow.is_empty() or valid_buffers(data.shadow,depth+1)
+	# Older v3 records stored an empty shadow field even for primary-only meshes.
+	return not data.has("shadow") or (data.shadow is Dictionary and data.shadow.is_empty())
 
 func restore_draw_buffers(data: Dictionary) -> ArrayMesh:
 	if not valid_buffers(data):failure="Native packed draw buffers are unavailable";return null
 	var result:=ArrayMesh.new()
 	for name in data.blend_shape_names:result.add_blend_shape(name)
 	result.blend_shape_mode=data.blend_shape_mode;result.custom_aabb=data.custom_aabb;result.set("_surfaces",data.surfaces)
-	if not data.shadow.is_empty():
-		var shadow:=restore_draw_buffers(data.shadow)
-		if shadow==null:return null
-		result.shadow_mesh=shadow
 	return result
 
 func private_draw_copy(source: ArrayMesh) -> ArrayMesh:

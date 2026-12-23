@@ -416,9 +416,6 @@ func steady_world_observation(ready: bool) -> Dictionary:
 			particles.suppressed_unregistered = maxi(0, int(state.native_particles.emitters) - int(particles.get("members", 0)))
 		state.native_particle_stream = particles
 	state.focus_lighting = world.focus_lighting.snapshot() if is_instance_valid(world.focus_lighting) else {}
-	var shadow_reference: WeakRef = world.get_meta(&"native_point_shadow_budget") if world.has_meta(&"native_point_shadow_budget") else null
-	var shadow_owner: Node = shadow_reference.get_ref() if shadow_reference != null else null
-	state.point_shadows = shadow_owner.snapshot() if is_instance_valid(shadow_owner) else {}
 	state.placeable_lights = world.placeable_lights.snapshot() if is_instance_valid(world.placeable_lights) else {}
 	return state
 func observed_camera_snapshot() -> Dictionary:

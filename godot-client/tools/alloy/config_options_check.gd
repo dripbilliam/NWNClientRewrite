@@ -104,9 +104,9 @@ func _run() -> void:
 	for key in ["stock_environment_shadows", "creature_shadow_detail"]:
 		_expect(not fields.has(key) and not draft.defaults.has(key) and not draft.setters.has(key)
 				and not owner.stock_edit_originals.has(key), "Retired shadow control " + key)
-	_expect(owner.creature_shadow_detail == 1 and not owner.has_signal("creature_shadow_detail_changed")
+	_expect(not ("creature_shadow_detail" in owner) and not owner.has_signal("creature_shadow_detail_changed")
 			and not owner.has_method("bind_stock_creature_shadow_scope") and not owner.has_method("bind_stock_environment_shadows"),
-			"Primary visibility detail was lost or a retired shadow receiver remains")
+			"A retired creature shadow input or receiver remains")
 	for preset in Settings.StockGraphicsPresets.IDS:
 		var changes := Settings.StockGraphicsPresets.changes(preset)
 		_expect(not changes.has("graphics.shadows.environment.enabled") and not changes.has("graphics.shadows.creatures.mode")

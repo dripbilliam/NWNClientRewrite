@@ -181,45 +181,6 @@ func clip_length(clip: String) -> float:
 	return 0.0
 func node_for(_id: int,name: String) -> Node3D: return rigs.node_for(0,0,name) if is_instance_valid(rigs) else null
 
-func stock_projection_light() -> Dictionary:
-	if not installed or retired or not is_inside_tree() or not is_instance_valid(rigs) or not rigs.entities.has(0):
-		return {"available": false}
-	var source: Array = bundle_data.value.nodes
-	var parts: Array = rigs.entities[0].model_parts[0]
-	if source.size() != parts.size(): return {"available": false}
-	var depths := PackedInt32Array()
-	var best_depth := source.size()
-	var selected: ProjectionLight
-	for index in source.size():
-		var row: Dictionary = source[index]
-		# A referenced model's independently admitted Part tree may insert an
-		# earlier candidate. Wait for that tree's projection owner.
-		if row.has("reference"): return {"available": false}
-		var parent: int = row.parent
-		var depth := depths[parent] + 1 if parent >= 0 else 0
-		depths.append(depth)
-		var light: Dictionary = row.light
-		if depth >= best_depth or light.is_empty() or bool(light.get("ambientonly", false)):
-			continue
-		# The selected program has already enabled shadowing. Stock
-		# SetShadows enables dynamic or affect-dynamic Parts and otherwise
-		# preserves the constructor's original shadow flag.
-		if not (light.get("isdynamic", 0) or light.get("affectdynamic", 0) or light.get("shadow", 0)):
-			continue
-		var part: Node3D = rigs.node_at(0, int(parts[index]))
-		if not is_instance_valid(part): return {"available": false}
-		var physical: ProjectionLight
-		for child in part.get_children():
-			if child is ProjectionLight:
-				physical = child
-				break
-		if not is_instance_valid(physical) or not physical.is_inside_tree() or physical.is_queued_for_deletion():
-			return {"available": false}
-		best_depth = depth
-		selected = physical
-	# Authored order breaks equal depths, matching Gob::CollectLights BFS.
-	return {"available": true, "light": selected}
-
 func set_focused_fixture_lights(enabled: bool) -> void:
 	for light in find_children("*", "OmniLight3D", true, false):
 		if light is ProjectionLight:

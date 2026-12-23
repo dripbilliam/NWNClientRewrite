@@ -89,11 +89,7 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 	var part: Node3D=MeshInstance3D.new() if compact else Node3D.new()
 	part.name = "part_"+str(index); part.set_meta("native_part_name",row.name); part.set_meta("native_part_index",index)
 	if not row.mesh.is_empty():
-		var provenance := MeshProvenance.capture(bundle,row,index)
-		var authored_shadow: Variant = row.mesh.get("shadow")
-		if authored_shadow is bool and not authored_shadow:
-			provenance[MeshProvenance.STATIC_SHADOW_OFF] = true
-		part.set_meta("native_mesh_source",provenance)
+		part.set_meta("native_mesh_source", MeshProvenance.capture(bundle,row,index))
 	part.set_meta("native_part_parent",int(row.parent)); part.set_meta("native_part_area",row.mesh.get("native_area") if (int(row.flags)&0x21)==0x21 or int(row.flags)==0 and not row.mesh.is_empty() else 0.0)
 	var parent := int(row.parent)
 	if parent >= index or parent < -1: part.free(); failure = "Invalid physical native model parent"; _clear_parts(); return false
@@ -184,7 +180,7 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 	if binding_began>0: install_timings.material_bind_ms=float(install_timings.get("material_bind_ms",0.0))+(Time.get_ticks_usec()-binding_began)/1000.0
 	if mesh.has_meta("native_pick_shape"): geometry.set_meta("native_pick_shape",mesh.get_meta("native_pick_shape"))
 	geometry.set_meta("native_pick_geometry",mesh.get_meta("native_pick_geometry"))
-	geometry.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if data.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	geometry.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	geometry.visible = data.render and float(row.alpha)>0
 	if not compact:
 		var flexible: Dictionary = data.get("dangly", {})

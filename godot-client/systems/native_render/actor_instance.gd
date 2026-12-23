@@ -6,7 +6,6 @@ const StockAppendTree=preload("res://systems/native_render/native_stock_append_m
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const SkinPreparation=preload("res://systems/native_data/skin_preparation.gd")
 const NameplateAnchor=preload("res://systems/native_data/nameplate_anchor.gd")
-const ShadowMesh=preload("res://systems/native_render/actor_shadow_mesh.gd")
 const VisualCurve=preload("res://systems/native_data/visual_curve.gd")
 var use_prepared_skins:=SkinPreparation.configured_enabled()
 # Assemble original native model data into the existing Godot rig/skin owner.
@@ -450,7 +449,8 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 	var geometry = shared_pool.hidden_geometry(bundle.sha256, index, data) if native else shared_pool.geometry(
 		bundle.sha256, index, data, use_skeleton and not row.has("skin"))
 	if geometry == null: failure = shared_pool.failure; return false
-	var mesh: MeshInstance3D = MeshInstance3D.new() if native else ShadowMesh.new()
+	var mesh := MeshInstance3D.new()
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mesh.name = "actor_mesh_" + str(object_id) + "_" + str(bindings.size())
 	mesh.visible = float(row.get("alpha", 1)) > 0
 	mesh.set_meta("native_source_part_index", index)
@@ -461,7 +461,6 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 		# Rig bindings and EntityRegistry keep a typed anchor, with only the
 		# shared CPU triangles. No draw surface, skeleton, material or caster.
 		mesh.layers = 0
-		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mesh.set_meta("native_pick_geometry", geometry)
 		mesh.set_meta("native_pick_bounds", geometry.bounds)
 		if not source_facts.is_empty(): provenance.back().pick_geometry = geometry
@@ -484,7 +483,6 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 		if actor_alpha != null:
 			if not actor_alpha.enroll(mesh, model_index): failure = actor_alpha.failure; mesh.free(); return false
 			preload("res://systems/native_render/native_stock_legacy_actor_material.gd").stamp(shared_pool, mesh, row, raster, model_index, piece, target, model.get("classification_flags"))
-		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if data.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_stamp_flexible_mesh(mesh, data, parts)
 		bind_keyhole = keyhole and material is ShaderMaterial and material.get("stock_keyhole_terrain") == true
 	holder.add_child(mesh)

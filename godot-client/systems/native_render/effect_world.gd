@@ -883,26 +883,6 @@ func _competing_entries(current: Dictionary) -> Array:
 	# fresh input walk is valid for competing removal as for normal selection.
 	return _selection_entries(int(current.actor),int(current.privateToken))
 
-func stock_selected_projection_source(world_id: int, generation: int) -> Dictionary:
-	if closed or not is_instance_valid(world) or not world.is_inside_tree() or world.get_instance_id() != world_id:
-		return {"available": false}
-	if world.closed or world.retiring or world.generation != generation or world_scope.get("ticket") != generation:
-		return {"available": false}
-	var actor: int = world.controlled_id
-	if actor >= 0:
-		if not is_instance_valid(host(actor)): return {"available": false}
-		for entry: Dictionary in _selection_entries(actor, 0):
-			var state: Dictionary = entry.runtime.state
-			if state.programType10d != 4 or state.finishedF4 or not state.attached114 or not state.shadow108:
-				continue
-			# Stock returns the first qualifying entry's Gob, even if that
-			# particular entry has no Gob. Do not advance to a later result.
-			var model: NativeModel = state.proceduralB8
-			if not is_instance_valid(model): break
-			var source := model.stock_projection_light()
-			return {"available": true, "effect": model, "light": source.light} if source.available else source
-	return {"available": true, "effect": null, "light": null}
-
 func _type_scoped_phase_selection() -> bool:
 	# Custom presentation owners and dummy hooks keep their generic call order.
 	if not type_scoped_phase_selection or get_script().resource_path != "res://systems/native_render/effect_world.gd":

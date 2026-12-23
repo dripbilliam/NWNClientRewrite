@@ -87,7 +87,7 @@ Copy-NuiInputs $shared (Join-Path $privateDotnet $framework) (@($runtimeFiles) +
 
 Copy-NuiInputs $project $client @(
     'project.godot','main.gd','main.tscn','default_bus_layout.tres',
-    'native_area_view.gd','native_capture_world.gd','native_live_world.gd','native_model_view.gd','native_session_world.gd',
+    'native_area_view.gd','native_live_world.gd','native_model_view.gd','native_session_world.gd',
     'data/native_text_codepages.json','systems/native_data/client_feature_registry.json','systems/native_data/feedback_descriptors.json',
     '.godot/global_script_class_cache.cfg','.godot/extension_list.cfg',
     '.cache/native-resource-index/nwn-resource-index.dll','.cache/native-resource-index/build-manifest.json',

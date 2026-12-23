@@ -76,7 +76,6 @@ static func private_mesh(source: ArrayMesh, vertices: PackedFloat32Array, rgba: 
 	if result.get_surface_count() != 1: return null
 	result.surface_set_material(0,source.surface_get_material(0))
 	result.surface_set_name(0,source.surface_get_name(0))
-	result.shadow_mesh = source.shadow_mesh
 	for key in source.get_meta_list(): result.set_meta(key,source.get_meta(key))
 	return result
 
