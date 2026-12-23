@@ -191,6 +191,83 @@ func _inventory_checks(ui, desk, presenter, world) -> void:
 	ui.inventory_windows = null
 	windows.free()
 
+# A server refresh or a hidden-bar preference can try to admit shortcuts
+# independently of the renderer. Neither may reactivate a minimized window.
+func _quickbar_checks(ui, desk, presenter, world) -> void:
+	var bar := preload("res://systems/server_quickbar.gd").new()
+	var skin := preload("res://systems/native_quickbar_frame.gd").new()
+	desk.quickbar = bar
+	desk.quickbar_frame = skin
+	bar.alloy_quickbar = true
+	bar.quickbar_position_locked = true
+	bar.native_skin = skin
+	skin.panel = bar
+	root.add_child(bar)
+	bar.setup()
+	bar.request.connect(func(message): events.append(message))
+	var key := InputEventKey.new()
+	key.keycode = KEY_F1
+	key.pressed = true
+	bar.quickbar_id = 13
+	bar.rows = [{"enabled":true, "empty":false, "label":"slot"}]
+	bar.quickbar_hidden_bindings = true
+	for hidden in [false, true]:
+		bar.quickbar_hidden = hidden
+		bar.admit_shortcuts()
+		bar._input(key)
+		_check(events.is_empty() and not bar.shortcut_input_admitted, "minimized shortcut admitted on refresh")
+		events.clear()
+	var quick := preload("res://tools/alloy/quickbar_panel.gd")
+	bar.quickbar_hidden = false
+	skin.layout_ready = true
+	skin.alloy_generation = desk.generation
+	skin.alloy_view = bar.quickbar_id
+	skin.alloy_owner = ACTOR
+	skin.alloy_page = bar.shown_page
+	for custom in [false, true]:
+		bar.quickbar_position_locked = not custom
+		if custom:
+			var group := preload("res://tools/alloy/cx_quickbar.gd").new(desk)
+			group.generation = desk.generation
+			group.owner = ACTOR
+			group.view = bar.quickbar_id
+			skin.cx_bar = group
+		bar.show()
+		bar.shortcut_input_admitted = true
+		skin.alloy_pick = func(_point): return 0
+		bar._input(key)
+		_check(events.is_empty(), "minimized bar handled a key before the hide notice")
+		var point := Vector2(20, 20)
+		if not custom:
+			bar.render(0)
+			var button = bar.buttons[0]
+			button.size = Vector2(30, 30)
+			point = button.get_global_rect().get_center()
+			_mouse(point, true)
+			_check(button.button_pressed, "missing held stock button")
+		var original = skin.cx_bar
+		_check(quick._can_retain(skin, bar, desk.generation, ACTOR), "lost admitted bar")
+		_check(not quick._can_retain(skin, bar, desk.generation + 1, ACTOR) and
+				not quick._can_retain(skin, bar, desk.generation, MEMBER), "wrong shortcut owner")
+		bar.quickbar_id += 1
+		_check(not quick._can_retain(skin, bar, desk.generation, ACTOR), "retained replaced quickbar view")
+		bar.quickbar_id -= 1
+		bar.quickbar_position_locked = custom
+		_check(not quick._can_retain(skin, bar, desk.generation, ACTOR), "retained a different bar mode")
+		bar.quickbar_position_locked = not custom
+		for i in 2:
+			_check(presenter._sync_party_panel(ui, world) and skin.alloy_view == bar.quickbar_id and
+					skin.cx_bar == original and skin.layout_ready and not skin.alloy_pick.is_valid() and
+					not bar.shortcut_input_admitted and not bar.visible and events.is_empty(), "minimize lost or admitted quickbar")
+		if not custom:
+			_mouse(point, false)
+			_check(not bar.buttons[0].button_pressed and events.is_empty(), "stale quickbar release activated a slot")
+		skin.cx_bar = null
+	desk.quickbar = null
+	desk.quickbar_frame = null
+	bar.free()
+	skin.free()
+
 # The headless Windows DisplayServer reports a visible minimized surface.
 # Use that real mode to distinguish owner validation from pointer admission.
 func _minimized_checks(ui, desk, panel) -> void:
@@ -216,6 +293,7 @@ func _minimized_checks(ui, desk, panel) -> void:
 	_check(presenter._sync_party_panel(ui, world) and presenter._party_card_id == panel.cards[0].get_instance_id(),
 			"minimized sync tried to draw or retire the player")
 	_inventory_checks(ui, desk, presenter, world)
+	_quickbar_checks(ui, desk, presenter, world)
 	panel.art_pending = true
 	_check(presenter._current_party(ui, world, true) == null, "unready party retained")
 	panel.art_pending = false

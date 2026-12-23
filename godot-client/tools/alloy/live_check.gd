@@ -800,6 +800,27 @@ func _check_window_changes(visit: Dictionary) -> bool:
 		return false
 	return true
 
+# The stock strip has its own scene and camera. The custom service instead
+# keeps the grouped view and its slots, even if focus loss ends a grab.
+func _window_quickbar(state: Dictionary, hidden: bool) -> Dictionary:
+	var desk = session.gameplay_ui.desktop
+	var skin = desk.quickbar_frame
+	var bar = desk.quickbar
+	if skin.alloy_view != bar.quickbar_id or skin.alloy_owner != desk.actor_id or skin.alloy_generation != desk.generation: return {}
+	if hidden:
+		if bar.visible or bar.shortcut_input_admitted or skin.alloy_pick.is_valid(): return {}
+	elif not bar.is_visible_in_tree() or not bar.shortcut_input_admitted or not skin.admission_ready(): return {}
+	var stock: Variant = state.get("quickbar")
+	var custom: Variant = state.get("cxBar")
+	if stock is Dictionary and custom == null and skin.cx_bar == null and stock.owner == desk.actor_id \
+			and stock.view == bar.quickbar_id and stock.scene and stock.camera:
+		return {"slotView":stock.view, "scene":stock.scene, "camera":stock.camera}
+	if custom is Dictionary and stock == null and skin.cx_bar != null and custom.owner == desk.actor_id \
+			and custom.view == bar.quickbar_id:
+		if hidden and (custom.moving or custom.dragging or custom.binding or custom.pointer.Focused): return {}
+		return {"slotView":custom.view, "group":skin.cx_bar.get_instance_id()}
+	return {}
+
 func _run_window_changes(visit: Dictionary) -> bool:
 	var window: Window = session.root
 	var world = session.world
@@ -885,12 +906,16 @@ func _run_window_changes(visit: Dictionary) -> bool:
 							or retained.tooltip != null:
 						issue = "Minimize lost the current party scene or retained its tooltip"
 						break
+					var hidden_bar := _window_quickbar(state, true)
+					if hidden_bar.is_empty() or hidden_bar != before_hide.quickbarOwner:
+						issue = "Minimize lost the current quickbar or kept its input active"
+						break
 					var hidden_map := MapCheck._button(session.gameplay_ui.desktop.party)
 					if not hidden_map or hidden_map.call(&"_has_point", hidden_map.size * 0.5):
 						issue = "Minimized Map control was removed or still accepted a hit"
 						break
 					visit.windowChanges.append({"stage":stage, "presents":0, "stable":stable, "visible":false,
-						"partyScene":retained.scene, "partyCamera":retained.camera, "mapHit":false})
+						"partyScene":retained.scene, "partyCamera":retained.camera, "mapHit":false, "quickbarOwner":hidden_bar})
 					break
 				continue
 			if not state.surfaceAligned or not state.surfaceVisible or not window.transparent_bg \
@@ -947,6 +972,10 @@ func _run_window_changes(visit: Dictionary) -> bool:
 						or hud.camera != visit.windowChanges.back().partyCamera):
 					issue = "Restore replaced the retained party scene or camera"
 					break
+				var live_bar := _window_quickbar(state, false)
+				if live_bar.is_empty() or (stage == "restore" and live_bar != visit.windowChanges.back().quickbarOwner):
+					issue = "Display change lost the quickbar owner or its presented controls"
+					break
 				var map_button := MapCheck._button(session.gameplay_ui.desktop.party)
 				if not map_button or not map_button.call(&"_has_point", map_button.size * 0.5):
 					issue = "Missing CX Map hit during " + stage
@@ -954,7 +983,7 @@ func _run_window_changes(visit: Dictionary) -> bool:
 				_capture_client(visit, stage)
 				visit.windowChanges.append({"stage":stage, "screen":window.current_screen, "width":state.width, "height":state.height,
 					"partyScene":hud.scene, "partyCamera":hud.camera, "mapHit":map_button.get("model_name"),
-					"quickbarScene":bar.scene if stock_ok else null,
+					"quickbarOwner":live_bar, "quickbarScene":bar.scene if stock_ok else null,
 					"quickbarDraws":bar.issued if stock_ok else null, "cxCommands":custom.cmds if cx_ok else null,
 					"x":window.position.x, "y":window.position.y, "aligned":state.surfaceAligned, "visible":state.surfaceVisible,
 					"presents":last-start, "stable":stable, "shadows":state.shadows.currentBound, "faults":state.faults,

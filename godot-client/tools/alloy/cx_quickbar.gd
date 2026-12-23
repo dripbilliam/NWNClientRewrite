@@ -195,7 +195,8 @@ func _state(event: InputEvent, focus_out := false) -> String:
 		int(nui), int(covered), int(creature), int(active), int(ui.playing_options_active), int(dragging))
 
 func pick(point: Vector2) -> int:
-	if not _current() or not skin.layout_ready or not panel.is_visible_in_tree(): return -1
+	if not _current() or not panel.shortcut_input_admitted or not skin.layout_ready \
+			or not panel.is_visible_in_tree() or panel.get_window().mode == Window.MODE_MINIMIZED: return -1
 	var at := _pixel(point)
 	var nui: bool = is_instance_valid(ui.nui) and ui.nui.blocks_pointer(point)
 	var hit: Variant = ClassDB.class_call_static(BACKEND, &"cx_bar_pick", generation, owner, view, at.x, at.y,

@@ -29,6 +29,33 @@ static func release(ui, generation: int) -> String:
 	skin.panel.shortcut_input_admitted = false
 	return ""
 
+# The caller has already verified the same live party card, area and generation.
+# An absent or replaced quickbar still follows the normal teardown path.
+static func suspend(ui, generation: int, owner: int) -> String:
+	var desktop = ui.desktop
+	var skin = desktop.quickbar_frame
+	if not is_instance_valid(skin): return ""
+	var panel = desktop.quickbar
+	if not _can_retain(skin, panel, generation, owner):
+		return release(ui, generation)
+	if skin.cx_bar != null:
+		skin.cx_bar.lost_focus()
+		if not skin.failure.is_empty(): return skin.failure
+	# Leave CX's resources attached. Only presented() can publish the next
+	# picker. Hiding the input controls also cancels a held stock button.
+	skin.alloy_pick = Callable()
+	panel.shortcut_input_admitted = false
+	panel.hide()
+	return ""
+
+static func _can_retain(skin, panel, generation: int, owner: int) -> bool:
+	if skin.closed or skin.alloy_view < 0 or skin.alloy_generation != generation or skin.alloy_owner != owner \
+			or not is_instance_valid(panel) or skin.panel != panel or panel.native_skin != skin or not panel.alloy_quickbar \
+			or skin.alloy_view != panel.quickbar_id: return false
+	# A hidden custom bar can still own bindings. A hidden stock strip has no view.
+	if skin.cx_bar != null: return skin.cx_bar._current()
+	return not panel.custom_quickbar() and not panel.quickbar_hidden
+
 static func sync(ui, world, generation: int) -> String:
 	if not is_instance_valid(ui) or ui.closed or not ui.presentation_enabled or not is_instance_valid(ui.desktop):
 		return release(ui, generation)
@@ -132,6 +159,7 @@ static func presented(ui, generation: int, pixel: Callable) -> String:
 static func _pick(point: Vector2, desktop, pixel: Callable) -> int:
 	var skin = desktop.quickbar_frame
 	if desktop.closed or skin.closed or not skin.layout_ready or not skin.panel.is_visible_in_tree() \
+			or not skin.panel.shortcut_input_admitted or skin.panel.get_window().mode == Window.MODE_MINIMIZED \
 			or desktop.generation != skin.alloy_generation or desktop.actor_id != skin.alloy_owner \
 			or skin.panel.quickbar_id != skin.alloy_view or skin.panel.shown_page != skin.alloy_page: return -1
 	var at: Vector2i = pixel.call(point)

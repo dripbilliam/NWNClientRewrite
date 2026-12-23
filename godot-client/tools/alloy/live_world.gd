@@ -1576,7 +1576,9 @@ func _clear_party_panel(ui, world, retained_owner := -1) -> bool:
 		elif suspended:
 			if not _accept(cx.sync(_generation)): return false
 		elif not _accept(cx.retire()): return false
-	if not _accept(QuickbarPanel.release(ui, _generation)): return false
+	if retained_owner >= 0:
+		if not _accept(QuickbarPanel.suspend(ui, _generation, retained_owner)): return false
+	elif not _accept(QuickbarPanel.release(ui, _generation)): return false
 	if not _accept(MapPanel.release(ui, _generation)): return false
 	if retained_owner >= 0:
 		# A minimized window has no hover, but the player scene is still

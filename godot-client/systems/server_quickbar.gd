@@ -111,6 +111,10 @@ func set_quickbar_extras(hover_bind: bool, spacing: float, hide_bar: bool, hidde
 
 func admit_shortcuts() -> void:
 	if quickbar_id < 0: return
+	if alloy_quickbar and get_window().mode == Window.MODE_MINIMIZED:
+		shortcut_input_admitted = false
+		hide()
+		return
 	if quickbar_hidden:
 		hide()
 		shortcut_input_admitted = true
@@ -524,6 +528,7 @@ func activate(index: int) -> void:
 		request.emit({"kind": "quickbar-activate", "quickbarId": quickbar_id, "index": index})
 
 func _input(event: InputEvent) -> void:
+	if alloy_quickbar and get_window().mode == Window.MODE_MINIMIZED: return
 	if event is InputEventKey and event.pressed and suppress_chords.is_valid() and suppress_chords.call():
 		return
 	if custom_quickbar():
