@@ -1,6 +1,5 @@
-extends Node3D
+extends Node
 
-const Reference = preload("res://systems/native_render/model_reference.gd")
 const FrameProfile = preload("res://systems/native_render/frame_profile.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const Appearance = preload("res://systems/native_data/visual_definition.gd")
@@ -9,6 +8,7 @@ const NEVER := 0
 const ONLY_WHEN_PAUSED := 1
 const ALWAYS := 2
 const INVALID_OBJECT := 0x7f000000
+const WALK := -1 # Replicated action widget serials start at zero.
 
 var mode := ALWAYS
 var pause_flags := 0
@@ -23,6 +23,8 @@ var walk_active := false
 var targets: Dictionary = {}
 var target_lifetimes: Dictionary = {}
 var appearance_ready := false
+# Serial -> attached actor, only until CX releases the previous marker.
+var _withdrawals: Dictionary = {}
 
 static func accepted_mode(value: int) -> bool:
 	return value >= NEVER and value <= ALWAYS
@@ -45,14 +47,13 @@ static func native_point(value: Variant) -> Variant:
 	for item in value:
 		if not (item is int or item is float) or not is_finite(float(item)):
 			return null
-	var point := Vector3(value[0], value[2], -value[1])
+	var point := Vector3(value[0], value[1], value[2])
 	return point if point.is_finite() else null
 
 func configure(world, initial_mode: int, flags: int) -> void:
 	source = weakref(world)
 	mode = initial_mode if accepted_mode(initial_mode) else ALWAYS
 	pause_flags = flags
-	set_meta("native_nonblocking_effect", true)
 	world.instance_ready.connect(_instance_ready)
 	world.instance_removed.connect(_instance_removed)
 	world.instance_state_changed.connect(_instance_changed)
@@ -85,7 +86,8 @@ func observe() -> void:
 	var actor_id: int = world.controlled_id
 	var actor: Dictionary = world.desired.get(actor_id, {}).get("object", {})
 	var next_scope: Array = []
-	if not actor.is_empty() and not actor.get("replicationRemoved", false):
+	if not actor.is_empty() and not actor.get("replicationRemoved", false) and not actor.get("destroyed", false) \
+			and actor.get("areaId", world.area_id) == world.area_id:
 		next_scope = [world.generation, world.area_id, actor_id, Lifetime.token(actor)]
 	if next_scope != controller_scope:
 		_release_all()
@@ -103,14 +105,13 @@ func observe() -> void:
 		queue = received.duplicate(true)
 		_update_walk_rows(false)
 	appearance_ready = has_appearance
-	_publish(world, table)
+	_refresh(world, table)
 
 func begin_walk(native_position: Array) -> void:
 	if retired: return
 	observe()
 	var point: Variant = native_point(native_position)
-	var world = _world()
-	if retired or controller_scope.is_empty() or not point is Vector3 or not is_instance_valid(world.references):
+	if retired or controller_scope.is_empty() or not point is Vector3:
 		return
 	# PerformLButtonDownAction applies the preference before activating its own
 	# destination model. Queue type 0 can only attach that same physical model.
@@ -118,17 +119,13 @@ func begin_walk(native_position: Array) -> void:
 	if not walk_active:
 		_set_walk_visible(false)
 		return
+	# Coalesce clicks before one publication, but a later click at the same
+	# destination still restarts the default clip on the same CX object.
 	if walk_marker.is_empty():
-		walk_marker = _make_marker({"name":"gui_walkto","target":INVALID_OBJECT,"position":point,"anchor":null},world.references)
-	else:
-		walk_marker.node.position = point
-		var reference: Node3D = walk_marker.reference
-		reference.synchronize_reference_pose()
-		var model: Node3D = reference.model68
-		if is_instance_valid(model) and is_instance_valid(model.rigs):
-			model.rigs.play_native(0,0,null,1.0,0,0.0)
-			model.rigs.play_native(0,0,"default",1.0,0,0.0)
-	_set_walk_visible(true)
+		walk_marker = {"name":"gui_walkto", "actor":INVALID_OBJECT, "owner":0}
+	walk_marker.point = point
+	walk_marker.dirty = true
+	walk_marker.visible = true
 
 func _update_walk_rows(rebuild: bool) -> void:
 	var current: Dictionary = {}
@@ -153,13 +150,12 @@ func _update_walk_rows(rebuild: bool) -> void:
 		_set_walk_visible(false)
 
 func _set_walk_visible(value: bool) -> void:
-	if walk_marker.is_empty() or walk_marker.node.visible == value: return
-	walk_marker.node.visible = value
-	walk_marker.node.process_mode = Node.PROCESS_MODE_INHERIT if value else Node.PROCESS_MODE_DISABLED
+	if walk_marker.is_empty() or walk_marker.visible == value: return
+	walk_marker.visible = value
 
 func _clear_walk() -> void:
 	if not walk_marker.is_empty():
-		_retire_marker(walk_marker)
+		_withdraw(WALK, walk_marker)
 		walk_marker.clear()
 	walk_rows.clear()
 	walk_active = false
@@ -170,7 +166,7 @@ func _rebuild() -> void:
 	var world = _world()
 	if is_instance_valid(world) and not world.closed and not world.retiring:
 		var table: Dictionary = world.effects.tables.get("appearance", {}) if is_instance_valid(world.effects) else {}
-		_publish(world, table)
+		_refresh(world, table)
 
 func _instance_ready(id: int, _object: Dictionary, _instance) -> void:
 	var began:=FrameProfile.begin()
@@ -188,67 +184,60 @@ func _instance_changed(id: int, _object: Dictionary) -> void:
 		observe()
 	if targets.has(id) and admitted(mode, pause_flags):
 		var table: Dictionary = world.effects.tables.get("appearance", {}) if is_instance_valid(world.effects) else {}
-		_publish(world, table)
+		_refresh(world, table)
 
 func _instance_removed(id: int) -> void:
 	for serial in markers.keys():
 		if markers[serial].target == id:
 			_release(serial)
 
-func _publish(world, table: Dictionary) -> void:
-	var projection: Dictionary = {}
+func _refresh(world, table: Dictionary) -> void:
+	var current := {}
 	targets.clear()
-	if admitted(mode, pause_flags) and is_instance_valid(world.references):
-		for record in queue:
-			if not record is Dictionary or not record.has("widgetSerial") or not record.has("type"):
-				continue
-			var action := int(record.type)
-			if action in [0, 0x11, 0x24]: continue
-			var serial := int(record.widgetSerial)
-			var target := int(record.get("target", INVALID_OBJECT))
-			var object: Dictionary = world.desired.get(target, {}).get("object", {})
-			if target != INVALID_OBJECT and target >= 0:
-				targets[target] = true
-			if object.get("replicationRemoved", false) or object.get("destroyed", false) or int(object.get("areaId", world.area_id)) != world.area_id:
-				object = {}
-			var witness: Array = [target, Lifetime.token(object)] if not object.is_empty() else []
-			var prior: Array = target_lifetimes.get(serial, [])
-			if not prior.is_empty() and prior[0] == target and prior != witness:
-				continue
-			if not witness.is_empty(): target_lifetimes[serial] = witness
-			var creature := int(object.get("objectType", 0)) == 5
-			if creature and table.is_empty():
-				continue
-			var variant := _variant(action, object, table)
-			if variant.is_empty():
-				continue
-			var prior_marker: Dictionary = markers.get(serial, {})
-			if not prior_marker.is_empty() and prior_marker.target == target:
-				variant = prior_marker.description.name
-			var position: Variant = native_point(record.get("position"))
-			var rendered = world.instances.get(target)
-			var anchor: Node3D
-			if is_instance_valid(rendered) and not object.is_empty():
-				if creature and is_instance_valid(rendered.rigs):
-					anchor = rendered.rigs.node_for(rendered.object_id, 0, "root")
-				elif not creature:
-					position = to_local(rendered.global_position)
-			if is_instance_valid(anchor) and not position is Vector3:
-				position = to_local(anchor.global_position)
-			if position is Vector3:
-				projection[serial] = {"name":variant,"target":target,"position":position,"anchor":anchor}
-	for serial in markers.keys():
-		if not projection.has(serial) or markers[serial].target != projection[serial].target:
-			_release(serial)
-	for serial in projection:
-		if not markers.has(serial):
-			markers[serial] = _make_marker(projection[serial], world.references)
-		elif markers[serial].description != projection[serial]:
-			_update_marker(markers[serial], projection[serial])
-	var current: Dictionary = {}
 	for record in queue:
-		if record is Dictionary and record.has("widgetSerial"):
-			current[int(record.widgetSerial)] = true
+		if not record is Dictionary or not record.has("widgetSerial") or not record.has("type"):
+			continue
+		var action := int(record.type)
+		var serial := int(record.widgetSerial)
+		if serial < 0 or action in [0, 0x11, 0x24]: continue
+		var target := int(record.get("target", INVALID_OBJECT))
+		var object: Dictionary = world.desired.get(target, {}).get("object", {})
+		if target != INVALID_OBJECT and target >= 0:
+			targets[target] = true
+		if object.get("replicationRemoved", false) or object.get("destroyed", false) or int(object.get("areaId", world.area_id)) != world.area_id:
+			object = {}
+		# A widget keeps its first disclosed target even across temporary
+		# withdrawal or a preference that currently suppresses feedback.
+		var witness: Array = [target, Lifetime.token(object)] if not object.is_empty() else []
+		var prior: Array = target_lifetimes.get(serial, [])
+		current[serial] = false
+		if not prior.is_empty() and prior[0] == target and prior != witness:
+			continue
+		if not witness.is_empty(): target_lifetimes[serial] = witness
+		if not admitted(mode, pause_flags): continue
+		var creature := int(object.get("objectType", 0)) == 5
+		if creature and table.is_empty(): continue
+		var point: Variant = native_point(record.get("position"))
+		if not creature and not object.is_empty() and is_instance_valid(world.instances.get(target)):
+			var live: Variant = world.motion_target_position(target)
+			if live is Vector3 and live.is_finite(): point = live
+		if not point is Vector3: continue
+		var actor := target if creature else INVALID_OBJECT
+		var marker: Dictionary = markers.get(serial, {})
+		if not marker.is_empty() and (marker.target != target or marker.actor != actor):
+			_release(serial)
+			marker = {}
+		if marker.is_empty():
+			var model := _variant(action, object, table)
+			if model.is_empty(): continue
+			markers[serial] = {"name":model, "target":target, "actor":actor, "point":point,
+				"owner":0, "dirty":true}
+		elif not creature and marker.point != point:
+			marker.point = point
+			marker.dirty = true
+		current[serial] = true
+	for serial in markers.keys():
+		if not current.get(serial, false): _release(serial)
 	for serial in target_lifetimes.keys():
 		if not current.has(serial): target_lifetimes.erase(serial)
 
@@ -261,50 +250,87 @@ func _variant(action: int, object: Dictionary, table: Dictionary) -> String:
 		if field.found: size = int(field.value)
 	return model_name(action, creature, int(object.get("replicated", {}).get("reaction", 0)), size, not object.is_empty())
 
-func _make_marker(description: Dictionary, hub) -> Dictionary:
-	var reference := Reference.new()
-	reference.original_header = {"model":description.name}
-	reference.hub = hub
-	var mount := Node3D.new()
-	add_child(mount)
-	mount.position = description.position
-	if is_instance_valid(description.anchor):
-		reference.external_anchor = weakref(description.anchor)
-	else:
-		reference.set_process(false)
-	mount.add_child(reference)
-	return {"node":mount,"reference":reference,"target":description.target,"description":description}
+func _withdraw(serial: int, marker: Dictionary) -> void:
+	if marker.owner == 0: return
+	_withdrawals[serial] = marker.actor
+	marker.owner = 0
 
-func _update_marker(marker: Dictionary, description: Dictionary) -> void:
-	var reference: Node3D = marker.reference
-	var anchor: Node3D = description.anchor
-	marker.node.position = description.position
-	marker.description = description
-	reference.external_anchor = weakref(anchor) if is_instance_valid(anchor) else null
-	reference.set_process(is_instance_valid(anchor))
-	reference.synchronize_reference_pose()
-
-func _release(serial: Variant) -> void:
-	var marker: Dictionary = markers[serial]
+func _release(serial: int) -> void:
+	_withdraw(serial, markers[serial])
 	markers.erase(serial)
-	_retire_marker(marker)
-
-func _retire_marker(marker: Dictionary) -> void:
-	marker.node.hide()
-	marker.reference.retire()
-	marker.node.queue_free()
 
 func _release_all() -> void:
 	for serial in markers.keys(): _release(serial)
 
+# The CX actor owner removes attached markers before freeing its root.
+# Keep the widget so a replacement for the same disclosed actor can rebind.
+func forget_actor(id: int) -> void:
+	if id == INVALID_OBJECT: return
+	for serial in _withdrawals.keys():
+		if _withdrawals[serial] == id: _withdrawals.erase(serial)
+	for marker in markers.values():
+		if marker.actor == id: marker.owner = 0
+
+func _write(generation: int, serial: int, model: String, actor: int, point: Vector3) -> String:
+	var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"action_marker", generation,
+		serial, model, actor, point.x, point.y, point.z)
+	return result if result is String else "Invalid CX action marker response"
+
+func _sync(generation: int, serial: int, marker: Dictionary, carrier: int) -> String:
+	if marker.owner == carrier and not marker.dirty: return ""
+	var issue := _write(generation, serial, marker.name, marker.actor, marker.point)
+	if issue.is_empty():
+		marker.owner = carrier
+		marker.dirty = false
+	return issue
+
+func publish(generation: int, renderer) -> String:
+	var world = _world()
+	if retired or not is_instance_valid(world) or world.closed or world.retiring or world.generation != generation:
+		return "Stale CX action marker world"
+	if not walk_marker.is_empty() and not walk_marker.visible: _withdraw(WALK, walk_marker)
+	if markers.is_empty() and _withdrawals.is_empty() and not walk_marker.get("visible", false): return ""
+	for serial in _withdrawals.keys():
+		var issue := _write(generation, serial, "", INVALID_OBJECT, Vector3.ZERO)
+		if not issue.is_empty(): return issue
+		_withdrawals.erase(serial)
+	var world_id: int = world.get_instance_id()
+	if not walk_marker.is_empty() and walk_marker.visible:
+		var issue := _sync(generation, WALK, walk_marker, world_id)
+		if not issue.is_empty(): return issue
+	for serial in markers:
+		var marker: Dictionary = markers[serial]
+		var carrier := world_id
+		var id: int = marker.actor
+		if id != INVALID_OBJECT:
+			# Actor admission can change without another queue packet.
+			var instance = world.instances.get(id)
+			var witness: Array = target_lifetimes.get(serial, [])
+			carrier = 0
+			if not witness.is_empty() and witness[0] == id and renderer.owns_actor(id, instance) \
+					and world.alloy_placement_current(id, instance) and Lifetime.matches(world.desired[id].object, witness[1]):
+				carrier = instance.get_instance_id()
+			if marker.owner != 0 and marker.owner != carrier:
+				var release := _write(generation, serial, "", INVALID_OBJECT, Vector3.ZERO)
+				if not release.is_empty(): return release
+				marker.owner = 0
+			if carrier == 0: continue
+		var issue := _sync(generation, serial, marker, carrier)
+		if not issue.is_empty(): return issue
+	return ""
+
 func retire() -> void:
-	if retired:
-		return
+	if retired: return
 	retired = true
-	_release_all()
-	_clear_walk()
+	# CX retires all remaining markers with its area.
+	markers.clear()
+	walk_marker.clear()
+	walk_rows.clear()
+	walk_active = false
+	_withdrawals.clear()
 	targets.clear()
 	target_lifetimes.clear()
+	controller_scope.clear()
 	queue.clear()
 
 func _exit_tree() -> void: retire()

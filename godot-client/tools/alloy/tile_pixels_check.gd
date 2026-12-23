@@ -316,7 +316,69 @@ func _publish(stream: AreaStream) -> void:
 			"native area did not receive both placements"): return
 	if not await _admission(stream.assets.catalog): return
 	# The final tile check removes a tile, leaving the scene unready for new panels.
-	_pixels_verified = _disclosure() and _party_inputs(stream.assets.catalog) and _call(&"check_tile_pixels")
+	_pixels_verified = _disclosure() and _party_inputs(stream.assets.catalog) and _action_markers() and _call(&"check_tile_pixels")
+
+# Exercise the live queue, pause and ground walk inputs. The managed check
+# that follows reads the resulting CX object and its rendered pixels.
+func _action_markers() -> bool:
+	var world := preload("res://systems/native_render/live_world.gd").new()
+	world.set_meta(&"alloy_world_output", true)
+	world.area_id = 2
+	world.generation = GENERATION
+	world.controlled_id = 81
+	var player := {"id":81, "areaId":2, "objectType":5, "nativeLifetime":1, "clientKnownLifetime":1,
+			"playerState":{"actionQueue":[]}}
+	world.desired[81] = {"object":player}
+	root.add_child(world)
+	world.set_process(false)
+	var presenter := preload("res://tools/alloy/live_world.gd").new()
+	presenter._generation = GENERATION
+	presenter._owner_id = world.get_instance_id()
+	var feedback := preload("res://systems/native_render/targeting_feedback.gd").new()
+	world.targeting_feedback = feedback
+	world.add_child(feedback)
+	feedback.configure(world, feedback.ONLY_WHEN_PAUSED, 0)
+	var destination := [7.0, 5.0, 1.0]
+	feedback.begin_walk(destination)
+	_check(feedback.walk_marker.is_empty(), "unpaused walk with paused-only policy")
+	feedback.set_pause_flags(2)
+	feedback.begin_walk(destination)
+	var issue: String = feedback.publish(GENERATION, presenter)
+	_check(issue.is_empty() and not feedback.walk_marker.dirty, "walk publication " + issue)
+	feedback.begin_walk(destination)
+	_check(feedback.walk_marker.dirty, "same-point walk was ignored")
+	player.playerState.actionQueue = [{"type":0,"widgetSerial":0},
+			{"type":4,"widgetSerial":1,"position":[5.0, 5.0, 1.0]}]
+	feedback.observe()
+	issue = feedback.publish(GENERATION, presenter)
+	_check(issue.is_empty() and feedback.markers.size() == 1 and feedback.get_child_count() == 0,
+			"walk and action feedback " + issue)
+	player.playerState.actionQueue = []
+	feedback.observe()
+	issue = feedback.publish(GENERATION, presenter)
+	_check(issue.is_empty() and feedback.markers.is_empty() and not feedback.walk_marker.visible,
+			"cancelled action marker " + issue)
+	# The same numeric object ID must not take over an old widget.
+	var target := {"id":82, "objectType":9, "areaId":2, "nativeLifetime":1, "clientKnownLifetime":1}
+	world.desired[82] = {"object":target}
+	player.playerState.actionQueue = [{"type":4,"widgetSerial":0,"target":82,"position":[2.0, 3.0, 1.0]}]
+	feedback.observe()
+	issue = feedback.publish(GENERATION, presenter)
+	_check(issue.is_empty() and feedback.markers.has(0), "first serial " + issue)
+	target.nativeLifetime = 2
+	world.instance_state_changed.emit(82, target)
+	issue = feedback.publish(GENERATION, presenter)
+	_check(issue.is_empty() and feedback.markers.is_empty(), "reused marker target " + issue)
+	player.playerState.actionQueue = []
+	feedback.observe()
+	feedback.begin_walk(destination)
+	_check(not feedback.publish(GENERATION + 1, presenter).is_empty() and feedback.walk_marker.dirty,
+			"stale generation consumed walk")
+	issue = feedback.publish(GENERATION, presenter)
+	_check(issue.is_empty(), "final walk " + issue)
+	presenter.free()
+	world.free()
+	return not _failed
 
 # Use the desktop's own layout before any Godot Control or art is built.
 # Require CX capture, Vulkan submission and retirement for each panel lifetime.
@@ -395,7 +457,7 @@ func _run(folder: String, install: String) -> void:
 	if not GDExtensionManager.is_extension_loaded(EXTENSION):
 		if not _check(GDExtensionManager.load_extension(EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
 				"load Alloy extension"): return
-	for method in [&"start_offscreen_check", &"hud_text_inputs", &"begin_area", &"grass_options", &"place_tile", &"check_admission", &"check_tile_pixels", &"check_party_panel", &"stats", &"retire", &"shutdown"]:
+	for method in [&"start_offscreen_check", &"hud_text_inputs", &"begin_area", &"grass_options", &"place_tile", &"check_admission", &"action_marker", &"check_tile_pixels", &"check_party_panel", &"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
 	if not _start_offscreen(0): return
 
@@ -417,9 +479,9 @@ func _run(folder: String, install: String) -> void:
 			_check(retired.get("generation") == -1 and retired.get("tiles") == 0
 					and retired.get("textureReferences") == 0, "area or texture references survived retirement")
 			var models: Dictionary = retired.get("modelRetirement", {})
-			# The original 44 world and HUD models plus pnl_compass and ctl_compass.
-			_check(models.get("before") == 46 and models.before == models.evicted and models.remaining == 0
-					and models.observed == 46 and models.indexed == 0 and models.held == [], "world or panel models survived " + str(models))
+			# 46 world and HUD models plus the nine installed action marker models.
+			_check(models.get("before") == 55 and models.before == models.evicted and models.remaining == 0
+					and models.observed == 55 and models.indexed == 0 and models.held == [], "world or panel models survived " + str(models))
 	var closed := _call(&"shutdown")
 	stream.free()
 	_finished = closed and _pixels_verified and not _failed
@@ -439,5 +501,5 @@ func _check_area() -> void:
 			_check(DirAccess.remove_absolute(path) == OK, "remove " + path)
 		_check(DirAccess.remove_absolute(folder) == OK, "remove fixture directory")
 	if not _failed and _check(_finished, "test exited before pixel verification and cleanup"):
-		print("Alloy tile pixels verified, left red to green to blue, right green, nested blue and red markers, animated object, lamp, disclosure, three authored LODs, zero retained texture references")
+		print("Alloy tile pixels verified, walk playback and pixels, eight attached action markers, left red to green to blue, right green, nested blue and red markers, animated object, lamp, disclosure, three authored LODs, zero retained texture references")
 	quit(1 if _failed else 0)

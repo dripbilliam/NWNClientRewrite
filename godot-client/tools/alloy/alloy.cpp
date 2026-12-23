@@ -245,6 +245,7 @@ struct Client {
  int (*blind_lights)(int, int);
  int (*check_blind_lights)(int, int, int);
  int (*place)(int, int64_t, const char*, int);
+ int (*action_marker)(int, int64_t, const char*, int64_t, double, double, double);
  int (*place_static)(int, int64_t, const char*, double, double, double, double, double, double, double);
  int (*check_static_scenery)(int, int64_t, const char*, double, double, double, double, double, double, double);
  int (*check_static_count)(int, int, int);
@@ -831,6 +832,7 @@ void bind_client() {
  bind("BlindLights", api.blind_lights);
  bind("CheckBlindLights", api.check_blind_lights);
  bind("Place", api.place);
+ bind("ActionMarker", api.action_marker);
  bind("PlaceStatic", api.place_static);
  bind("CheckStaticScenery", api.check_static_scenery);
  bind("CheckStaticCount", api.check_static_count);
@@ -2648,7 +2650,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiDebug, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
                 DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey,
                 ConfigOpen, ConfigSync, ConfigEvent, ConfigClose, ConfigPointer, ConfigKey, ConfigFlags, ConfigBounds,
-                CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, FocusLighting, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
+                CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, FocusLighting, CheckBlindLights, ActionMarker, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
                 CxInteractBegin, CxInteractKey, CxTabKey, CxTabClick, CxTabState,
@@ -2864,6 +2866,7 @@ Method methods[] = {
  {Op::CheckStaticCell, "check_static_cell", "i", {"generation"}},
  {Op::CheckStaticCount, "check_static_count", "iii", {"generation", "statics", "dynamic"}},
  {Op::Place, "place", "iusi", {"generation", "id", "resref", "kind"}},
+ {Op::ActionMarker, "action_marker", "ilsufff", {"generation", "serial", "model", "target", "x", "y", "z"}},
  {Op::Pose, "pose", "iuffffffff", {"generation", "id", "x", "y", "z", "qx", "qy", "qz", "qw", "scale"}},
  {Op::Remove, "remove", "iu", {"generation", "id"}},
  {Op::TriggerCreate, "trigger_create", "iuVI", {"generation", "id", "vertices", "indices"}},
@@ -3873,6 +3876,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CheckStaticCell: rc = client.check_static_cell(integers[0]); break;
   case Op::CheckStaticCount: rc = client.check_static_count(integers[0], integers[1], integers[2]); break;
   case Op::Place: rc = client.place(integers[0], id, text[0].c_str(), integers[3]); break;
+  case Op::ActionMarker:
+   rc = client.action_marker(integers[0], signed64, text[0].c_str(), id, numbers[4], numbers[5], numbers[6]); break;
   case Op::Pose:
    rc = client.pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5],
                     numbers[6], numbers[7], numbers[8], numbers[9]);

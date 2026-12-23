@@ -1,7 +1,7 @@
 extends RefCounted
 ## Compare the full captured frames, outside timing windows. Use the union
 ## of nonblack pixels so an omitted object cannot improve the result.
-const VIEWS := ["", ".t_door01", ".opening", ".opened", ".gi_armor01", ".gui_walkto"]
+const VIEWS := ["", ".t_door01", ".opening", ".opened", ".gi_armor01"]
 
 static func _stem(path: String) -> String:
 	if path.is_relative_path():

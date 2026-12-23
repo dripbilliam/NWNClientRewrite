@@ -605,7 +605,11 @@ internal sealed partial class LiveArea
     {
         ReleaseNuiEquipment(body);
         StopActorEvents(body);
-        if (!body.Root.IsNull) ClearViewLights(body.Root);
+        if (!body.Root.IsNull)
+        {
+            ClearActionMarkers(body.Root);
+            ClearViewLights(body.Root);
+        }
         if (!body.IsItem) RetirePoseOwner(body);
         FreePieces(body);
     }

@@ -50,82 +50,10 @@ static func run(world, renderer, camera: Camera3D, catalog, pool, png: String) -
 			break
 	service.close()
 	service.free()
-	if reason.is_empty():
-		reason = await _marker(world, renderer, camera, catalog, pool, png)
 	world.focus_lighting = previous
 	camera.global_transform = saved
 	await SkinCheck._capture(camera)
 	return reason
-
-# Exercise the normal asynchronous reference request, its top-level
-# model and the same controller lifetime rules as a real ground click.
-static func _marker(world, renderer, camera: Camera3D, catalog, pool, png: String) -> String:
-	var hub := preload("res://systems/native_render/reference_assets.gd").new()
-	world.references = hub
-	world.add_child(hub)
-	hub.configure(catalog.fork(), pool)
-	var feedback := preload("res://systems/native_render/targeting_feedback.gd").new()
-	world.targeting_feedback = feedback
-	world.add_child(feedback)
-	feedback.source = weakref(world)
-	var previous: int = world.controlled_id
-	var controller := SkinCheck.FixtureActor.new()
-	SkinCheck._admit(world, controller, Transform3D.IDENTITY)
-	world.controlled_id = controller.object_id
-	var center := Vector3(0, 250, 0)
-	camera.look_at_from_position(center + Vector3(0.3, 2.2, 1.0), center)
-	var empty := await SkinCheck._capture(camera)
-	var rebuilds: int = renderer.actor_rebuilds if renderer != null else 0
-	feedback.begin_walk([0.0, 0.0, 250.0])
-	var until := Time.get_ticks_msec() + 30000
-	while not hub.ready() and Time.get_ticks_msec() < until:
-		await world.get_tree().process_frame
-	var error := ""
-	var marker := feedback.walk_marker
-	if marker.is_empty() or not is_instance_valid(marker.reference.model68):
-		error = "Walk marker did not publish " + str(hub.snapshot())
-	else:
-		var model = marker.reference.model68
-		model.rigs.set_process(false)
-		model.rigs._update(0.1)
-		var frame := await SkinCheck._capture(camera)
-		if frame.get_data() == empty.get_data():
-			error = "Published walk marker was invisible"
-		elif renderer != null and (renderer.counts.walk_marker_parts == 0 or renderer._source.admitted.has(model.get_instance_id())):
-			error = "Walk marker missing or treated as a replicated actor"
-		elif not png.is_empty() and frame.save_png(png.get_basename() + ".gui_walkto.png") != OK:
-			error = "Cannot save marker image"
-		feedback.begin_walk([10.0, 0.0, 250.0])
-		if (await SkinCheck._capture(camera)).get_data() != empty.get_data() or marker.reference.model68 != model:
-			error = "A second click did not move the same walk model"
-		feedback.begin_walk([0.0, 0.0, 250.0])
-		model.rigs._update(0.1)
-		if (await SkinCheck._capture(camera)).get_data() == empty.get_data():
-			error = "Walk marker did not return on the second click"
-		if renderer != null:
-			world.hidden[controller.object_id] = true
-			if (await SkinCheck._capture(camera)).get_data() != empty.get_data():
-				error = "Walk marker outlived controller visibility"
-			world.hidden.clear()
-			var prior: Array = feedback.controller_scope
-			feedback.controller_scope = []
-			if (await SkinCheck._capture(camera)).get_data() != empty.get_data():
-				error = "Walk marker outlived the controller scope"
-			feedback.controller_scope = prior
-		feedback.set_mode(0)
-		if (await SkinCheck._capture(camera)).get_data() != empty.get_data():
-			error = "A hidden walk marker retained a draw"
-		if renderer != null and (renderer.actor_rebuilds != rebuilds or renderer.counts.walk_marker_parts != 0):
-			error = "Walk feedback left stale parts or changed actor membership"
-	feedback.retire()
-	feedback.free()
-	hub.close()
-	hub.free()
-	world.references = null
-	world.targeting_feedback = null
-	world.controlled_id = previous
-	SkinCheck._remove(world, controller)
-	return error
 
 static func _exercise(world, renderer, camera: Camera3D, pool, bundle: Dictionary, name: String, png: String) -> String:
 	var door := name == "t_door01"

@@ -318,6 +318,7 @@ internal sealed partial class LiveArea : IDisposable
         GrassField.HostEnd(Scene);
         WorldShaderInputs.ReleaseHostCamera(Camera);
         if (SceneDb.Cameras.Valid(Camera)) SceneDb.CamFollow[Camera.Index] = default;
+        ClearActionMarkers();
         ClearViewLights();
         try { ClearActors(); }
         finally { EndPoses(); }

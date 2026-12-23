@@ -216,7 +216,7 @@ var retirement_physics_scan:=OS.get_cmdline_user_args().has("--retirement-physic
 var stats:={"errors":[],"object_errors":[],"failed_admissions":0,"replacements":0,"stale_results":0,"removed":0,"pose_updates":0,"pose_evaluations":0,"static_pose_evaluations":0,"animation_changes":0,"completed_batches":0,"movement_records":0,"stale_movement_records":0,"simulated_motion_frames":0,"batches":[],"admissions":[]}
 var opened_at:=0
 var references
-var targeting_feedback: Node3D
+var targeting_feedback: Node
 var trap_presentation: Node3D
 var maximum_actor_batch:=32
 var maximum_static_batch:=64

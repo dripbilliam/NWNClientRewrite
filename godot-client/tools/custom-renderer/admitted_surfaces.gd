@@ -11,7 +11,6 @@ var packet := ActorPacket.new()
 var tiles: Array[MeshInstance3D] = []
 var props: Array[MeshInstance3D] = []
 var actors: Array[MeshInstance3D] = []
-var walk_marker: Array[MeshInstance3D] = []
 var outside := {}
 var _actor_ends := PackedInt32Array()
 var _actor_ids := PackedInt64Array()
@@ -147,42 +146,11 @@ func _collect_props(placements: Array[Node3D], mask: int, seen: Dictionary) -> i
 	_prop_mask = mask
 	return count
 
-# Local click feedback belongs to the current controller. The model is
-# installed asynchronously, independently of the replicated actor roster.
-func _collect_walk_marker(world, mask: int, seen: Dictionary) -> void:
-	var feedback = world.get("targeting_feedback")
-	if not is_instance_valid(feedback) or feedback.retired or feedback.walk_marker.is_empty() \
-			or not feedback.walk_active or not preload("res://systems/native_render/targeting_feedback.gd").admitted(feedback.mode, feedback.pause_flags) \
-			or feedback.get_parent() != world or feedback._world() != world or feedback.is_queued_for_deletion():
-		return
-	var id: int = world.controlled_id
-	var controller: Node3D = world.instances.get(id)
-	if not is_instance_valid(controller) or admitted.get(controller.get_instance_id()) != id:
-		return
-	var actor: Dictionary = world.desired[id].object
-	var lifetime := preload("res://systems/native_data/entity_presentation_lifetime.gd").token(actor)
-	if int(actor.get("objectType", -1)) != 5 or feedback.controller_scope != [world.generation, world.area_id, id, lifetime]:
-		return
-	var mount: Node3D = feedback.walk_marker.node
-	var reference = feedback.walk_marker.reference
-	if not is_instance_valid(mount) or mount.get_parent() != feedback or not mount.is_visible_in_tree() or mount.is_queued_for_deletion() \
-			or not is_instance_valid(reference) or reference.get_parent() != mount or not reference.is_visible_in_tree() \
-			or reference.retired or reference.is_queued_for_deletion() or not reference.failure.is_empty() \
-			or reference.original_header.get("model") != "gui_walkto":
-		return
-	var hub = world.references
-	if not is_instance_valid(hub) or hub.closed or hub.is_queued_for_deletion() or reference.hub != hub or reference.generation != hub.generation:
-		return
-	var model = reference.model68
-	if is_instance_valid(model) and model.installation_complete and model.failure.is_empty() and is_instance_valid(model.rigs):
-		_submit_placement(model, reference, mask, seen, walk_marker)
-
 func collect(world, camera: Camera3D, poses: PackedFloat32Array, measure := false) -> Dictionary:
 	var begin := Time.get_ticks_usec() if measure else 0
 	verified_tiles = false
 	verified_props = false
 	actors.clear()
-	walk_marker.clear()
 	outside.clear()
 	_actor_ends.clear()
 	_actor_ids.clear()
@@ -250,7 +218,6 @@ func collect(world, camera: Camera3D, poses: PackedFloat32Array, measure := fals
 					continue
 				allowed[actor.get_instance_id()] = actor
 				kinds[actor.get_instance_id()] = kind
-	_collect_walk_marker(world, mask, seen)
 	var ledger_end := Time.get_ticks_usec() if measure else 0
 	counts.placeables = _collect_props(placements, mask, seen)
 	counts.verified_props = verified_props

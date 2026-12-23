@@ -44,6 +44,7 @@ internal static class TilePixelCheck
         SceneDb.SceneFocus[area.Scene.Index] = new(10, 5, 0);
         PresentTarget.Ensure(Width, Height);
         var left = TileBuild.CellPos(0, 0, 0);
+        area.CheckActionMarkers(vk, log);
         int first = AlloyRenderer.FrameSeq;
         CheckFrame("initial", 2);
         LiveArea.ApplyTileTexture(area.Scene, left, "auditgreen");

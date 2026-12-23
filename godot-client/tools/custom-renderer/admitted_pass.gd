@@ -218,9 +218,8 @@ class Stream:
 	var response_base := 0
 	var response_bytes := 0
 
-# Terrain, placeables, actors and local walk feedback. Only the first
-# three contribute shadow geometry.
-var _streams: Array[Stream] = [Stream.new(), Stream.new(), Stream.new(), Stream.new()]
+# Terrain, placeables and actors.
+var _streams: Array[Stream] = [Stream.new(), Stream.new(), Stream.new()]
 var _lighting := Stream.new()
 var _standard := Standard.new()
 var _base := Base.new()
@@ -519,9 +518,7 @@ func _render(frame: Dictionary) -> String:
 			_rd.draw_list_bind_uniform_set(draw_list, stream.instances, 1)
 			# custom_rd_batch writes the other three push words for every draw.
 			view.encode_u32(76, stream.response_base)
-			var submitted := _submit(draw_list, view, words)
-			if stream == _streams[3] and submitted > 0 and frame.has("marker_probe"):
-				frame.marker_probe.call_deferred(submitted)
+			_submit(draw_list, view, words)
 			if _draw_failed:
 				_rd.draw_list_end()
 				return "Invalid custom color draw batch"
