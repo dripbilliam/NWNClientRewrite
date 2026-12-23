@@ -16,7 +16,6 @@ const ModelLodData=preload("res://systems/native_data/native_model_lod_data.gd")
 const ModelLodPublication=preload("res://systems/native_render/native_model_lod_publication.gd")
 const AnimatedModelLodPublication=preload("res://systems/native_render/native_model_lod_animated_publication.gd")
 const StaticRelightSources=preload("res://systems/native_render/native_static_mesh_relight_sources.gd")
-const StockGobShadow=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
 const STOCK_LOD_PREFERENCES_SCOPE:=&"native_stock_model_lod_preferences"
 const LOD_STATIC_GROUP:="lod:static:"
 const LOD_ANIMATED_GROUP:="lod:animated:"
@@ -693,12 +692,11 @@ func _model_options(animated: bool, allow_diffuse_recovery: bool = true) -> Dict
 		# Use the same CPU-only geometry as nested static references. No
 		# renderer quality options, raster jobs or shadow topology on this path.
 		if _alloy_world(): return {Assets.ALLOY_STATIC_GEOMETRY:true}
-		var options := {"stock_static_gob_shadow":true} if StockGobShadow.prepares(pool) else {}
+		var options := {}
 		if recover_invalid_visuals and allow_diffuse_recovery: options[Assets.OPAQUE_DIFFUSE_RECOVERY] = true
 		return options
 	var options: Dictionary={"relevant_tracks":true}
 	if _alloy_world(): options[Assets.ALLOY_ACTOR_MATERIALS] = true
-	elif StockGobShadow.prepares(pool):options.stock_dynamic_shadow_topology=true
 	return options
 
 func _request_model(name: String, animated: bool) -> int:
@@ -916,8 +914,6 @@ func _profile_process(_delta: float) -> void:
 			else:
 				if not native and is_instance_valid(admission_parent) and admission_parent.has_meta(StaticRelightSources.SCOPE):
 					StaticRelightSources.stage_object(instance,entry.bundle)
-				if not native and not door and not placeable and (not templates[name].stock_static_gob.is_empty() or instance.has_meta(ModelLodPublication.Owner.META_OWNER)):
-					StockGobShadow.capture_static(instance,templates[name].stock_static_gob,pool)
 				instances[placement.id]=instance; stats.rendered+=1
 		if not _stock_lod_entry.is_empty() and is_same(entry,_stock_lod_entry):_cancel_stock_lod_publication()
 		published+=1

@@ -4,7 +4,6 @@ extends Node
 signal request(message: Dictionary)
 signal options_requested
 signal target_changed(active: bool)
-signal dm_scene_capture_changed(active: bool)
 const Rules=preload("res://systems/native_data/game_ui_rules.gd")
 const Cursor=preload("res://systems/native_data/mouse_cursor.gd")
 const FeatRadial=preload("res://systems/native_data/feat_radial.gd")
@@ -137,7 +136,6 @@ var quick_chat
 var dm_creator
 var dm_chooser
 var dm_scene_query := Callable()
-var dm_scene_capture_active := false
 var dm_creator_text_prompt
 var dm_creator_layout:=""
 var dm_creator_commit_serial:=0
@@ -372,7 +370,6 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 		_retire_target_preview()
 	if is_instance_valid(dm_creator): dm_creator.observe_scope()
 	if is_instance_valid(dm_chooser): dm_chooser.observe_scope()
-	refresh_dm_scene_capture()
 	if is_instance_valid(level_owner):level_owner.observe_received()
 	if not world_context.is_empty() and not world_scope_valid():cancel()
 	if (not sheet_context.is_empty() and not sheet_scope_valid()) or (not _self_sheet.is_empty() and not _self_sheet_valid()):
@@ -451,38 +448,32 @@ func toggle_dm_chooser() -> bool:
 			command({"kind": "native-dm-chooser-areas", "requestId": request_id})
 		)
 	return dm_chooser.toggle()
-func refresh_dm_scene_capture() -> void:
-	if not dm_scene_query.is_valid():
-		return
-	var grant: Variant = state.get("gameMasterPermission")
-	var active: bool = grant is Dictionary and grant.get("source") == PlayerIdentity.RECEIVED_PERMISSION \
-		and grant.get("permission") == 1 and not dm_creator_scope().is_empty()
-	if dm_scene_capture_active != active:
-		dm_scene_capture_active = active
-		dm_scene_capture_changed.emit(active)
 func dispatch_dm_scene_action(action: int) -> bool:
 	if not dm_scene_query.is_valid() or not dm_creator_input_allowed() or dm_creator_scope().is_empty():
 		return false
 	var current := actor()
 	if not DmScenePick.allows_control_mode(current.get("replicated", {})):
 		return true
-	var hit: Dictionary = dm_scene_query.call(action, get_viewport().get_mouse_position())
-	if not hit.get("available", false):
-		return true
+	var hit: Dictionary = dm_scene_query.call()
+	if not hit.has("id"): return true
 	if action == 103:
-		if hit.get("kind") == DmScenePick.Kind.BSP and hit.get("position") is Vector3:
+		if hit.id == -1 and hit.get("position") is Vector3 and hit.position.is_finite():
 			var point: Vector3 = hit.position
 			command({"kind": "native-dm-jump-to-point", "x": point.x, "y": -point.z})
 		return true
-	if hit.get("kind") != DmScenePick.Kind.GOB or not hit.has("targetId") or int(hit.get("targetType", 0)) <= 4:
+	var target: Dictionary = hit.get("object", {})
+	if action not in [100,104] or not PlayerIdentity.integer(hit.id, 0xffffffff) or hit.id == PlayerIdentity.INVALID \
+			or target.get("id") != hit.id or target.get("areaId") != area_id or target.get("replicationRemoved", false) \
+			or not PlayerIdentity.integer(target.get("objectType"), 0xff) or int(target.objectType) <= 4 \
+			or not PlayerIdentity.integer(target.get("nativeLifetime"), 0x1fffffffffffff) or int(target.nativeLifetime) == 0:
 		return true
 	var lifetime: Variant = current.get("clientKnownLifetime")
 	if not PlayerIdentity.integer(lifetime, 0x1fffffffffffff) or int(lifetime) == 0:
 		return true
 	command({
 		"kind": "native-dm-instant-kill" if action == 100 else "native-dm-object-debug",
-		"actorLifetime": int(lifetime), "targetId": hit.targetId,
-		"targetType": hit.targetType, "targetLifetime": hit.targetLifetime,
+		"actorLifetime": int(lifetime), "targetId": hit.id,
+		"targetType": int(target.objectType), "targetLifetime": int(target.nativeLifetime),
 	})
 	return true
 func retire_dm_creator(request_id: int,previous: Array) -> void:
@@ -2521,9 +2512,6 @@ func close() -> void:
 	if is_instance_valid(dm_chooser): dm_chooser.dismiss()
 	self_cast_confirmation_query=Callable()
 	dm_scene_query=Callable()
-	if dm_scene_capture_active:
-		dm_scene_capture_active = false
-		dm_scene_capture_changed.emit(false)
 	if is_instance_valid(quick_chat): quick_chat.close()
 	if level_owner!=null:level_owner.close()
 	if is_instance_valid(alloy_menu): cancel()

@@ -10,7 +10,6 @@ const Recipe=preload("res://systems/native_render/native_model_recipe.gd")
 const PlacementJob=preload("res://systems/native_render/model_placement_job.gd")
 const SpellTarget=preload("res://systems/native_render/native_target_preview_shader.gd")
 const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
-const StaticGob=preload("res://systems/native_render/native_stock_static_gob_shadow.gd")
 static var _construction_counts: Dictionary={"templates_built":0,"recipe_capture_attempts":0,"recipe_templates_built":0,"recipe_capture_fallbacks":0,"recipe_clones":0,"packed_templates_built":0,"packed_clones":0,"first_root_reuses":0}
 static var _recipe_fallback_reasons: Dictionary={}
 static var _completion_diagnostics:=OS.get_cmdline_user_args().has("--publication-completion-diagnose")
@@ -39,7 +38,6 @@ var reference_rows: Array=[]
 var source_model_name:=""
 var gameplay_geometry := false
 var static_draw_proof: Dictionary={}
-var stock_static_gob: Dictionary={}
 var preparation_timings: Dictionary={}
 var _build_progress: Dictionary={}
 var staged_steps:=0
@@ -199,7 +197,6 @@ static func identity(bundle: Dictionary, pool) -> String:
 		policy.append(["authored-material-detail", bundle.enhanced_material_identity])
 	if bundle.value.has("stock_bumpy_shiny_parts"):policy.append(bundle.value.stock_bumpy_shiny_parts)
 	if bundle.value.has("stock_vertex_quality_parts"):policy.append(["stock-ordinary-vertex",bundle.value.stock_vertex_quality_parts])
-	if bundle.value.has("stock_static_gob"):policy.append("stock-static-gob-geometry-v1")
 	if bundle.value.has("dangly_metadata_revision"):
 		policy.append(["flexible-mesh-source", bundle.value.dangly_metadata_revision])
 	if bundle.value.has("stock_normal_quality_parts"):
@@ -229,7 +226,6 @@ func build(bundle: Dictionary, pool) -> bool:
 	var source:=Instance.new()
 	if not source.install(bundle,pool): failure=source.failure; source.free(); return false
 	gameplay_geometry = source.get_meta(&"alloy_static_geometry", false)
-	if bundle.value.has("stock_static_gob"):stock_static_gob=StaticGob.template_data(bundle)
 	source_model_name=str(source.get_meta("native_model_name",""))
 	if OS.get_cmdline_user_args().has("--base-scenery-draw=merged") and bundle.get("static_draw_proof") is Dictionary:static_draw_proof=bundle.static_draw_proof.duplicate(true)
 	if began>0: preparation_timings.source_install_ms=(Time.get_ticks_usec()-phase_began)/1000.0; preparation_timings.install=source.install_timings.duplicate(); phase_began=Time.get_ticks_usec()
@@ -469,7 +465,6 @@ func staged_build_step(maximum_units: int=8,budget_us: int=1500) -> Dictionary:
 				if error!=OK:scene=null;return _staged_failure("Native model template pack failed")
 				packed_template_creations+=1;_construction_counts.packed_templates_built+=1;state.phase="commit";units+=1
 			"commit":
-				if state.bundle.value.has("stock_static_gob"):stock_static_gob=StaticGob.template_data(state.bundle)
 				if state.candidate!=null:recipe=state.candidate;_construction_counts.recipe_templates_built+=1
 				_first_root=state.root;state.root=null;_construction_counts.templates_built+=1
 				_build_progress={};result={"status":"ready","units":units}

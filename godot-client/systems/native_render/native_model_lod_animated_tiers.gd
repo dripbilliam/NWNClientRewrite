@@ -1,6 +1,5 @@
 extends RefCounted
 
-const GobShadow := preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
 const AnimationOwner := preload("res://systems/model_native_animation.gd")
 
 var _owner: AnimationOwner
@@ -8,9 +7,6 @@ var _tiers: Array[Dictionary] = []
 var _bindings: Array[Dictionary] = []
 var _active := 0
 var _switching := false
-var _shadow_placement: WeakRef
-var _shadow_bounds: RefCounted
-var _shadow_tiers: Array[Dictionary] = []
 
 # The placements belong to a single world object. Incoming trees already
 # own their prepared physical Parts; none owns a second live animation clock.
@@ -62,40 +58,6 @@ static func park_rigid(body: Node3D, retained: Dictionary, placement: Node3D) ->
 	root.reparent(placement,false)
 	body.retire()
 
-func bind_stock_shadow(placement: Node3D, alternates: Array) -> void:
-	var source: Dictionary=placement.get_meta(GobShadow.SOURCE,{})
-	if source.is_empty() or placement.actor_alpha==null:
-		return
-	_shadow_placement=weakref(placement)
-	_shadow_bounds=source.bounds
-	_shadow_tiers.assign([{
-		"source":source,"binding":_shadow_bounds.model_binding()
-	},{},{}])
-	for index in alternates.size():
-		var alternate: Node3D=alternates[index]
-		if alternate==null:
-			continue
-		var incoming: Dictionary=alternate.get_meta(GobShadow.SOURCE,{})
-		if incoming.is_empty() or not placement.actor_alpha.adopt_rigid_tier(alternate.actor_alpha,alternate.meshes):
-			continue
-		var paired := incoming.duplicate()
-		paired.bounds=_shadow_bounds
-		paired.make_read_only()
-		_shadow_tiers[index+1]={"source":paired,"binding":incoming.bounds.model_binding()}
-
-func _publish_shadow_tier(tier: int) -> void:
-	if _shadow_placement==null:
-		return
-	var placement: Node3D=_shadow_placement.get_ref()
-	if not is_instance_valid(placement):
-		return
-	var current: Dictionary=_shadow_tiers[tier]
-	if current.is_empty():
-		if placement.has_meta(GobShadow.SOURCE):placement.remove_meta(GobShadow.SOURCE)
-		return
-	_shadow_bounds.retarget_model(current.binding)
-	placement.set_meta(GobShadow.SOURCE,current.source)
-
 func active_tier() -> int:
 	return _active
 
@@ -107,9 +69,7 @@ func activate(tier: int) -> bool:
 	_switching=true
 	var accepted:=_owner.retarget_rigid(_bindings[tier])
 	if accepted:
-		# Both visibility signals feed the existing FX/shadow watchers.
 		_active=tier
-		_publish_shadow_tier(tier)
 		if is_instance_valid(previous):previous.hide()
 		if is_instance_valid(incoming.root):incoming.root.show()
 	_switching=false
@@ -121,9 +81,6 @@ func clear() -> void:
 	_owner=null
 	_tiers.clear()
 	_bindings.clear()
-	_shadow_placement=null
-	_shadow_bounds=null
-	_shadow_tiers.clear()
 	_active=0
 
 static func _close_parked(bindings: Array[Dictionary], owner: AnimationOwner) -> void:

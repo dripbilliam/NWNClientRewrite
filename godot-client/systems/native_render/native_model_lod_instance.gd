@@ -11,7 +11,6 @@ var thresholds := PackedFloat32Array()
 var placement: Node3D
 var trees: Array[Node3D] = []
 var spheres: Array[Dictionary] = []
-var static_shadow_templates: Array[Dictionary] = []
 var preferences: Callable
 var _switch_model: Callable
 var _sample_bounds: Callable
@@ -62,9 +61,6 @@ func select_distance(distance_squared: float, enabled: bool, scale: float) -> bo
 	reset_count+=1
 	tier_changed.emit(next)
 	return true
-
-func static_shadow_sphere() -> Dictionary:
-	return spheres[_bounds_tier]
 
 func _observe_animation_visit() -> void:
 	# The stock cached sphere is updated by Gob::Animate, not Gob::Reset.

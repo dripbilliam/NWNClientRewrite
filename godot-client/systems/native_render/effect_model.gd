@@ -2,7 +2,6 @@ extends "res://systems/native_render/actor_instance.gd"
 # Private original model; native run/controller/skin owner, no GLB staging.
 const ProjectionLight = preload("res://systems/native_render/model_point_light.gd")
 const MeshSource = preload("res://systems/native_render/visibility/mesh_provenance.gd")
-const ShadowSource = preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
 const EffectMaterial = preload("res://systems/native_render/native_model_material.gd")
 const EffectTransform = preload("res://systems/native_data/effect_transform.gd")
 var _effect_transform: EffectTransform
@@ -50,7 +49,7 @@ func reload_development_surfaces(bundle: Dictionary, pool) -> String:
 	if not _changed_rasters(bundle_data.get("emitter_textures", {}), bundle.get("emitter_textures", {})).is_empty():
 		return "An emitter raster changed."
 	if old.nodes == next.nodes and changed_rasters.is_empty(): return ""
-	if use_skeleton or has_meta(ShadowSource.SOURCE): return "The effect uses skinning or a retained stock shadow model."
+	if use_skeleton: return "The effect uses skinning."
 	for clip: Dictionary in old.rig_asset.get("clips", []):
 		if not clip.get("meshTracks", []).is_empty(): return "The effect has animated mesh streams."
 	var mesh_by_part: Dictionary = {}
@@ -254,23 +253,6 @@ func detach() -> void:
 	binding_valid=false
 	if reuse_binding_inputs:set_process(false)
 	if has_meta("native_light_anchor"): remove_meta("native_light_anchor")
-
-func stock_shadow_gob_pose() -> Dictionary:
-	if not installed or retired or not is_inside_tree():
-		return {}
-	var pose := global_transform
-	if is_instance_valid(anchor_node):
-		if anchor_flags!=0 or anchor_inherit_scale or anchor_scale!=Vector3.ONE or not anchor_node.is_inside_tree():
-			return {}
-		var current := anchor_node.global_transform
-		# Stock Attach::Control writes the active Part world pose into the base
-		# Gob (0x140054cb0). Mode 0 has no separate Gob visual interpolation here.
-		var raw := Transform3D(Basis(current.basis.orthonormalized().get_rotation_quaternion()),current.origin)
-		if pose!=raw:
-			return {}
-	elif has_meta("native_light_anchor"):
-		return {}
-	return {"raw":pose,"adjusted":pose}
 
 func _process(_delta: float) -> void:
 	if not is_instance_valid(anchor_node):

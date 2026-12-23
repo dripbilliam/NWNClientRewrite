@@ -1,12 +1,4 @@
 extends Node
-const GobShadowShape=preload("res://systems/native_data/native_model_lod_sphere.gd")
-const GOB_SHADOW_DECODER="mdl-actor-packed-shadow-topology-v6"
-const GOB_SHADOW_ASCII_DECODER="mdl-actor-packed-shadow-topology-ascii-v7"
-const GOB_SHADOW_DOOR_DECODER="mdl-actor-packed-shadow-topology-door-v7"
-const GOB_SHADOW_EFFECT_DECODER="mdl-actor-packed-shadow-topology-effect-v8"
-const GOB_SHADOW_STATIC_DECODER="mdl-static-render-v1-class8-gob-shadow"
-const GOB_SHADOW_STATIC_DANGLY_REVISION="stock-static-dangly-shadow-1"
-const GOB_SHADOW_STATIC_ASCII_DECODER="mdl-static-render-v1-ascii-grass-stock-gob-v1"
 const HeldReflection:=preload("res://systems/native_render/native_stock_held_weapon_reflection.gd")
 const EnhancedMaterialSource := preload("res://systems/native_data/enhanced_material_source.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
@@ -239,7 +231,7 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 			return -1
 		for field in ["plt_candidates", "palette_colors", "item_plt", "metal_palette", "texture_overrides",
 				"garment_material_txi", "reflection_alpha", "reflection_map", HeldReflection.SOURCE,
-				"stock_dynamic_shadow_topology", "stock_static_gob_shadow", "stock_bow_shadow_source_revision"]:
+				"stock_dynamic_shadow_topology", "stock_static_gob_shadow", "stock_bow_shadow_source_revision", "stock_effect_shadow_source_revision"]:
 			if owned_options.has(field):
 				failure = "Godot material option on an Alloy actor request: " + field
 				return -1
@@ -383,10 +375,6 @@ func _work(job: Dictionary) -> void:
 	var bytes: PackedByteArray = named_bundle.bytes if named_hit else reader.get_resource(job.name, job.type)
 	var ascii_model: bool = job.decoder in ["actor-model","static-model"] and bytes.size() >= 4 and bytes.decode_u32(0) != 0
 	var ascii_static_grass: bool = ascii_model and job.decoder == "static-model"
-	var stock_static_ascii: bool = ascii_static_grass and job.options.get("stock_static_gob_shadow", false)
-	var stock_static_gob: bool = job.decoder == "static-model" and job.options.get("stock_static_gob_shadow", false) and _rigid_static_gob_header(bytes)
-	var stock_static_dangly: bool = stock_static_gob and bytes.decode_u8(12+0x72) == 2 and bytes.size() >= 244 \
-		and Binary.new(bytes).text(12+168,64,true).to_lower() in ["","null","****"]
 	var result := {"id": job.id, "epoch": job.epoch, "resource_name":str(job.name),"resource_error":reader.failure,"error": reader.failure, "thread": OS.get_thread_caller_id(), "bytes": bytes, "read_ms":0.0 if named_hit else (Time.get_ticks_usec()-began)/1000.0}
 	var digest_began:=Time.get_ticks_usec()
 	var source_sha:String=named_bundle.sha256 if named_hit else Cache.digest(bytes) if reader.failure.is_empty() else ""
@@ -407,8 +395,6 @@ func _work(job: Dictionary) -> void:
 		if not stock_quality_revision.is_empty():preparation_policy.append(stock_quality_revision)
 		if ascii_model: preparation_policy.append(AsciiAnimation.REVISION)
 		if ascii_static_grass: preparation_policy.append("ascii-static-grass-surfaces-1")
-		if stock_static_ascii: preparation_policy.append(GOB_SHADOW_STATIC_ASCII_DECODER)
-		if stock_static_dangly: preparation_policy.append(GOB_SHADOW_STATIC_DANGLY_REVISION)
 		if shared_animation_preparation_enabled: preparation_policy.append(SharedAnimation.REVISION)
 		if compact_inherited: preparation_policy.append(ActorModel.INHERITED_CONTROLLER_STORAGE_REVISION)
 		prework_key=Prework.request_key(str(job.name),int(job.type),str(job.decoder),job.options,source_sha,preparation_policy)
@@ -432,8 +418,6 @@ func _work(job: Dictionary) -> void:
 			if job.decoder=="actor-model":preparation_revision+=":"+ActorModel.BODY_SCALE_REVISION
 			if ascii_model: preparation_revision += ":"+AsciiAnimation.REVISION
 			if ascii_static_grass: preparation_revision += ":ascii-static-grass-surfaces-1"
-			if stock_static_ascii: preparation_revision += ":"+GOB_SHADOW_STATIC_ASCII_DECODER
-			if stock_static_dangly: preparation_revision += ":"+GOB_SHADOW_STATIC_DANGLY_REVISION
 			if job.options.get("garment_material_txi",false):preparation_revision+=":"+Prework.GARMENT_MATERIAL_REVISION
 			if not stock_quality_revision.is_empty():preparation_revision+=":"+stock_quality_revision
 			if shared_animation_preparation_enabled: preparation_revision+=":"+SharedAnimation.REVISION
@@ -481,9 +465,7 @@ func _work(job: Dictionary) -> void:
 		var decoder: String="mdl-static-render-v1" if job.decoder=="static-model" else str(job.decoder)
 		if alloy_tile:
 			decoder = TILE_GEOMETRY_DECODER
-		elif ascii_static_grass: decoder = GOB_SHADOW_STATIC_ASCII_DECODER if stock_static_ascii else "mdl-static-render-v1-ascii-grass"
-		elif stock_static_gob:
-			decoder = GOB_SHADOW_STATIC_DECODER
+		elif ascii_static_grass: decoder = "mdl-static-render-v1-ascii-grass"
 		var decoded: Dictionary
 		if decoder=="2da" and job.type==2017 and job.name=="spells" and job.options.has(StockSpellColumns.DETACH_COLUMNS):
 			decoded=_decode_stock_spell_projection(bytes,source_sha,job)
@@ -491,9 +473,9 @@ func _work(job: Dictionary) -> void:
 			# The ordinary speculative ancestor job requests full Godot meshes.
 			# Resolve this chain once using the same gameplay policy at every level.
 			decoded = actor_data_serial(reader, str(job.name), bytes, str(job.cache_directory), [],
-				{} if job.options.get("relevant_tracks", false) else null, source_sha, {}, false, compact_inherited, true)
+				{} if job.options.get("relevant_tracks", false) else null, source_sha, {}, compact_inherited, true)
 		else:
-			decoded=actor_data(reader,str(job.name),bytes,str(job.cache_directory),[],{} if job.options.get("relevant_tracks",false) else null,source_sha,{},job.decoder=="actor-model" and job.options.get("stock_dynamic_shadow_topology",false),compact_inherited) if job.decoder in ["actor-model","gui-icon-v1"] else decode(bytes,int(job.type),decoder,str(job.cache_directory),job.decoder_store,bool(job.options.get("immutable_source",false)),source_sha)
+			decoded=actor_data(reader,str(job.name),bytes,str(job.cache_directory),[],{} if job.options.get("relevant_tracks",false) else null,source_sha,{},compact_inherited) if job.decoder in ["actor-model","gui-icon-v1"] else decode(bytes,int(job.type),decoder,str(job.cache_directory),job.decoder_store,bool(job.options.get("immutable_source",false)),source_sha)
 		# The ordinary static model path retains pause/loop channels. CX
 		# already reads those from the original model in an Alloy world.
 		if alloy_tile:
@@ -501,13 +483,6 @@ func _work(job: Dictionary) -> void:
 				decoded = {"error":"Unexpected Godot rendering data in Alloy static geometry " + str(job.name)}
 		elif job.decoder=="static-model" and str(decoded.get("error","")).is_empty() and decoded.value.has("animations"):
 			decoded=actor_data(reader,str(job.name),bytes,str(job.cache_directory),[],{},source_sha,decoded)
-		# Other requests (including raw menu resources) can succeed without a model value.
-		if job.decoder=="static-model" and str(decoded.error).is_empty() and decoded.value.get("animations",[]).is_empty() \
-				and (decoder==GOB_SHADOW_STATIC_DECODER or decoded.value.get("stock_static_ascii_gob",false)):
-			var definitions:=GobShadowShape.rigid_definitions(decoded.value,bytes,true,stock_static_dangly)
-			var radius: Variant=decoded.value.get("stock_gob_shadow_model_radius") if stock_static_ascii else bytes.decode_float(0xac)
-			if not definitions.is_empty() and radius is float and is_finite(radius) and radius>=0.0:
-				decoded.value.stock_static_gob={"definitions":definitions,"radius":radius}
 		phases.model_ms=(Time.get_ticks_usec()-phase_began)/1000.0
 		phases.model_sources=decoded.get("preparation_sources",[])
 		if decoded.has("ancestor_preparation"): phases.ancestor_preparation=decoded.ancestor_preparation
@@ -1427,29 +1402,19 @@ func _compact_inherited_clip_request(job: Dictionary) -> bool:
 	var binding: Dictionary=mounted.location(str(job.name),2002)
 	return not binding.is_empty() and binding.layer.kind in ["key","nwsync"]
 
-func actor_data(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},retain_shadow_topology: bool=false,compact_inherited: bool=false) -> Dictionary:
+func actor_data(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},compact_inherited: bool=false) -> Dictionary:
 	# Only the required/high-priority actor can start helpers. Other sources may
 	# reuse its immutable decoded work, without spawning competing helper waves.
 	var prefetch: Dictionary={}
 	if ancestors.is_empty() and high_priority and ancestor_preparation_enabled: prefetch=Ancestors.start(reader,name,bytes,cache_path,decode)
-	var result:=actor_data_serial(reader,name,bytes,cache_path,ancestors,relevant_nodes,known_sha,prepared_source,retain_shadow_topology,compact_inherited)
+	var result:=actor_data_serial(reader,name,bytes,cache_path,ancestors,relevant_nodes,known_sha,prepared_source,compact_inherited)
 	# Join on every normal/error return before the asset owner can retire. Child
 	# results affect caching/timings only; authoritative parsing owns correctness.
 	if not prefetch.is_empty(): result.ancestor_preparation=Ancestors.finish(prefetch)
 	return result
-func actor_data_serial(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},retain_shadow_topology: bool=false,compact_inherited: bool=false,gameplay_rig: bool=false) -> Dictionary:
+func actor_data_serial(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},compact_inherited: bool=false,gameplay_rig: bool=false) -> Dictionary:
 	if ancestors.size()>=16 or ancestors.has(name.to_lower()): return {"error":"Original actor supermodel inheritance cycle/depth"}
 	var decoder := ALLOY_RIG_DECODER if gameplay_rig else ActorModel.SOURCE_DECODER
-	if retain_shadow_topology:
-		# Binary Model classification is serialized at byte 0x7e. Keep
-		# other classes on their existing prepared-cache identity.
-		decoder=GOB_SHADOW_DECODER
-		if bytes.size()>=4 and bytes.decode_u32(0)!=0:
-			decoder=GOB_SHADOW_ASCII_DECODER
-		elif bytes.size()>=0xb0:
-			match bytes[0x7e]:
-				1:decoder=GOB_SHADOW_EFFECT_DECODER
-				8:decoder=GOB_SHADOW_DOOR_DECODER
 	var decoded:=decode(bytes,2002,decoder,cache_path,decoded_store(reader),false,known_sha) if prepared_source.is_empty() else prepared_source
 	if not str(decoded.error).is_empty(): return decoded
 	decoded.preparation_sources=[{"name":name,"source_bytes":bytes.size(),"memory_hit":decoded.get("memory_decode_hit",false),"timings":decoded.get("timings",{})}]
@@ -1480,7 +1445,7 @@ func actor_data_serial(reader, name: String, bytes: PackedByteArray, cache_path:
 	var parent_bytes: PackedByteArray=reader.get_resource(parent_name,2002)
 	if not reader.failure.is_empty(): decoded.error=reader.failure; return decoded
 	var path:=ancestors.duplicate(); path.append(name.to_lower())
-	var parent := actor_data_serial(reader, parent_name, parent_bytes, cache_path, path, selected, "", {}, false, false, gameplay_rig)
+	var parent := actor_data_serial(reader, parent_name, parent_bytes, cache_path, path, selected, "", {}, false, gameplay_rig)
 	if not str(parent.error).is_empty(): decoded.error=parent.error; return decoded
 	decoded.animation_sources.append_array(parent.animation_sources)
 	decoded.preparation_sources.append_array(parent.get("preparation_sources",[]))
@@ -1578,10 +1543,6 @@ func _decode_stock_spell_projection(bytes: PackedByteArray,source_sha: String,jo
 		decoded.value=projected.metadata
 		decoded.stock_detached_spell_fields=projected.strings
 	return decoded
-static func _rigid_static_gob_header(bytes: PackedByteArray) -> bool:
-	return bytes.size()>=0xb0 and bytes.decode_u32(0)==0 and bytes.decode_u32(4)>=0xa4 \
-		and bytes.decode_u8(12+0x72) in [0,2,4,8] and bytes.decode_u32(12+124)==0
-
 static func _uses_ascii_animation_decoder(bytes: PackedByteArray, type: int, decoder: String) -> bool:
 	return type==2002 and bytes.size()>=4 and bytes.decode_u32(0)!=0 \
 		and (decoder.begins_with("mdl-actor-") or decoder.begins_with("mdl-static-render-"))
@@ -1685,31 +1646,21 @@ func decode_uncached(bytes: PackedByteArray, type: int, decoder: String, cache_p
 			var parser := Model.new(); result.value = parser.parse(bytes); result.error = parser.failure
 		"mdl-actor-v2":
 			var parser := ActorModel.new(); result.value = parser.parse(bytes); result.error = parser.failure
-		"mdl-actor-packed-v1", "mdl-actor-packed-v2", "mdl-actor-packed-v3", "mdl-actor-packed-v4", ActorModel.SOURCE_DECODER, ALLOY_RIG_DECODER, GOB_SHADOW_DECODER, GOB_SHADOW_DOOR_DECODER, GOB_SHADOW_ASCII_DECODER, GOB_SHADOW_EFFECT_DECODER:
-			var retain_shadow_topology := decoder in [GOB_SHADOW_DECODER,GOB_SHADOW_DOOR_DECODER,GOB_SHADOW_ASCII_DECODER,GOB_SHADOW_EFFECT_DECODER]
-			var parser:=ActorModel.new(); parser.packed_keys=true; result.value=parser.parse(bytes,false,retain_shadow_topology); result.error=parser.failure
-			if retain_shadow_topology and result.error.is_empty():
-				var definitions:=GobShadowShape.rigid_definitions(result.value,bytes,true)
-				if not definitions.is_empty():
-					var radius: Variant=result.value.get("stock_gob_shadow_model_radius")
-					if bytes.size()>=0xb0 and bytes.decode_u32(0)==0:
-						radius=bytes.decode_float(0xac) # Model loader 0x14007a077–7e.
-					if radius is float and is_finite(radius) and radius>=0.0:
-						result.value.stock_gob_shadow_definitions=definitions
-						result.value.stock_gob_shadow_model_radius=radius
-		"mdl-static-render-v1", "mdl-static-render-v1-ascii-grass", GOB_SHADOW_STATIC_DECODER, GOB_SHADOW_STATIC_ASCII_DECODER:
+		"mdl-actor-packed-v1", "mdl-actor-packed-v2", "mdl-actor-packed-v3", "mdl-actor-packed-v4", ActorModel.SOURCE_DECODER, ALLOY_RIG_DECODER:
+			var parser:=ActorModel.new(); parser.packed_keys=true; result.value=parser.parse(bytes); result.error=parser.failure
+		"mdl-static-render-v1", "mdl-static-render-v1-ascii-grass":
 			var parser:=ActorModel.new()
 			parser.packed_keys=true
-			result.value=parser.parse(bytes,true,decoder in [GOB_SHADOW_STATIC_DECODER, GOB_SHADOW_STATIC_ASCII_DECODER],decoder==GOB_SHADOW_STATIC_ASCII_DECODER)
+			result.value=parser.parse(bytes,true)
 			result.error=parser.failure
 			if not parser.failure.is_empty(): result[REJECTED_STATIC_MODEL] = true
 		# Physical triangles are required even when the walkmesh is valid.
 		# Keep REJECTED_STATIC_MODEL specific to the visual decoder above.
 		"mdl-original", TILE_GEOMETRY_DECODER:
 			if bytes.size()>=4 and bytes.decode_u32(0)==0:
-				var parser := Model.new(); result.value = parser.parse(bytes,false); result.error = parser.failure
+				var parser := Model.new(); result.value = parser.parse(bytes); result.error = parser.failure
 			else:
-				var parser := AsciiModel.new(); result.value = parser.parse(Binary.new(bytes).text(0,bytes.size()),false); result.error = parser.failure
+				var parser := AsciiModel.new(); result.value = parser.parse(Binary.new(bytes).text(0,bytes.size())); result.error = parser.failure
 		"raster":
 			var parser := Raster.new(); result.value = parser.parse(bytes,type); result.error = parser.failure; timings.raster_conversion=parser.stats.duplicate()
 			if type == 3 and not parser.failure.is_empty() and bytes.size() >= 18 and bytes[1] == 0 \

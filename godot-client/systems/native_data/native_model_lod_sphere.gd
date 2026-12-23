@@ -39,56 +39,31 @@ static func authored(model: Dictionary, mdl: PackedByteArray, direct_rigid_anima
 	if direct_rigid_animation:result.animated_parts=definitions
 	return result
 
-static func rigid_definitions(model: Dictionary, mdl: PackedByteArray, stock_gob_profile: bool=false, static_dangly: bool=false) -> Array[Dictionary]:
+static func rigid_definitions(model: Dictionary, mdl: PackedByteArray) -> Array[Dictionary]:
 	var parts: Array=model.get("nodes",[])
-	var binary:=mdl.size()>=140 and mdl.decode_u32(0)==0
-	if parts.is_empty() or not binary and not model.get("stock_gob_shadow_model_radius") is float:return []
-	var allow_terminal_emitters: bool=stock_gob_profile and binary and model.get("classification_flags") in [0,8]
-	var allow_skin_bounds: bool=stock_gob_profile and binary and model.get("classification_flags")==4
-	var allow_effect_dangly: bool=stock_gob_profile and binary and model.get("classification_flags")==1
+	if parts.is_empty() or mdl.size()<140 or mdl.decode_u32(0)!=0:return []
 	var definitions: Array[Dictionary]=[]
 	for index in parts.size():
 		var part: Dictionary=parts[index]
-		if part.has("reference") or part.has("light") and not part.light.is_empty():return []
-		if part.has("emitter"):
-			# Part::GetMinimumSphere only adds emitter radius when owner
-			# classification bit 0 is set. Binary class 0 items and class 8
-			# doors retain terminal emitter poses without mesh geometry.
-			if not allow_terminal_emitters or index==0 or part.flags!=5 or not part.mesh.is_empty():
-				return []
+		if part.has("reference") or part.has("emitter") or part.has("light") and not part.light.is_empty():return []
 		var flags: int=part.get("flags",0)
-		var skin_bounds_only: bool=allow_skin_bounds and flags==97 and part.has("skin") and part.mesh.get("render",false)
-		# Stock Dangly projection uses the authored TriMesh vertex pool.
-		var projectable_dangly: bool=(allow_effect_dangly or static_dangly) and flags==289 and part.mesh.get("render",false)
-		if flags & (64|128|256) and not skin_bounds_only and not projectable_dangly:return []
+		if flags & (64|128|256):return []
 		var parent:=int(part.get("parent",-1))
 		if index==0:
 			if parent!=-1:return []
 		else:
-			if parent<0 or parent>=index or (allow_terminal_emitters and parts[parent].has("emitter")) \
-				or definitions[parent].get("skin_bounds_only",false):return []
+			if parent<0 or parent>=index:return []
 			definitions[parent].children.append(index)
 		var row:={"children":[],"position":vector(part.position),"rotation":quaternion(part.orientation),"mesh":{}}
 		var mesh: Dictionary=part.get("mesh",{})
 		if not mesh.is_empty():
-			if binary:
-				# The serialized bounds follow the authored min at +0x14.
-				var radius_offset:=int(mesh.get("native_bounds_offset",-1))+0x18
-				if not mesh.get("native_bounds_available",false) or radius_offset<12 or radius_offset>mdl.size()-16:return []
-				var radius:=mdl.decode_float(radius_offset)
-				var center:=Vector3(mdl.decode_float(radius_offset+4),mdl.decode_float(radius_offset+8),mdl.decode_float(radius_offset+12))
-				if not center.is_finite() or not is_finite(radius) or radius<0.0:return []
-				row.mesh={"center":center,"radius":radius}
-			else:
-				var clothing: Dictionary=part.get("stock_ascii_shadow",{})
-				if not stock_gob_profile or clothing.is_empty():return []
-				row.mesh=clothing.sphere
-				skin_bounds_only=clothing.get("skin_bounds_only",false)
-		if skin_bounds_only:
-			if index==0 or row.mesh.is_empty():return []
-			# Skin shares the authored minimum sphere with TriMesh, but its
-			# own Project call is skipped by Gob::PartVolumeProject.
-			row.skin_bounds_only=true
+			# The serialized bounds follow the authored min at +0x14.
+			var radius_offset:=int(mesh.get("native_bounds_offset",-1))+0x18
+			if not mesh.get("native_bounds_available",false) or radius_offset<12 or radius_offset>mdl.size()-16:return []
+			var radius:=mdl.decode_float(radius_offset)
+			var center:=Vector3(mdl.decode_float(radius_offset+4),mdl.decode_float(radius_offset+8),mdl.decode_float(radius_offset+12))
+			if not center.is_finite() or not is_finite(radius) or radius<0.0:return []
+			row.mesh={"center":center,"radius":radius}
 		definitions.append(row)
 	return definitions
 

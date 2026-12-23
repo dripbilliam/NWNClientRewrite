@@ -394,7 +394,6 @@ func set_gameplay_visible(value: bool) -> void:
 	presentation_admitted=value
 	if not value and is_instance_valid(stock_window_slots): stock_window_slots.end_gameplay_scope()
 	apply_gameplay_visibility()
-	if is_instance_valid(desktop): desktop.refresh_dm_scene_capture()
 func set_gui_suspended(value: bool) -> void:
 	if closed or value==gui_suspended: return
 	gui_suspended=value

@@ -8,7 +8,6 @@ const KeyholePolicy := preload("res://systems/native_render/native_keyhole_polic
 var _tier := 0
 var _materializing = null
 var _models: Array[Node3D] = [null,null,null]
-var _shadow_templates: Array[Dictionary] = [{},{}]
 var _spheres: Array[Dictionary] = []
 var _thresholds := PackedFloat32Array()
 var _bundles: Array = []
@@ -56,7 +55,6 @@ func step(pool) -> bool:
 		_failed=true
 		return true
 	_models[_tier+1]=model
-	_shadow_templates[_tier]=_materializing.stock_static_gob
 	_materializing=null
 	_tier+=1
 	return _tier>=_bundles.size()
@@ -73,7 +71,6 @@ func commit(base: Node3D,preferences: Callable) -> void:
 		base.add_child(alternate)
 	var owner:=Owner.new()
 	owner.configure(base,_models,_spheres.duplicate(),_thresholds,preferences)
-	owner.static_shadow_templates.assign(_shadow_templates)
 	_models=[null,null,null]
 
 # The tile owner keeps a different primary Part root under its fixed terrain.
@@ -93,5 +90,4 @@ func clear(pool) -> void:
 	_models=[null,null,null]
 	_bundles.clear()
 	_spheres.clear()
-	_shadow_templates.assign([{},{}])
 	_materializing=null

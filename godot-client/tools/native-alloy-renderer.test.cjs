@@ -50,13 +50,13 @@ test('Every graphical launch prepares Alloy and prefers a secondary display',()=
 });
 
 test('Startup selects the supported process clock independently of old GPU receivers',()=>{
- const clock=host.match(/if\(runtimeSelection\.stockWaterMsaaAbi===1\)nativeArgs\.push\('--native-process-clock=true'\);/);
+ const clock=host.match(/if\(runtimeSelection\.nativeProcessClock===true\)nativeArgs\.push\('--native-process-clock=true'\);/);
  assert.ok(clock);
  assert.doesNotMatch(host,/--stock-(?:water-msaa-copy|second-story-receiver|raw-ao-|ao-)/);
- for(const abi of [undefined,0,1,2]){
+ for(const supported of [undefined,false,0,1,true]){
   const nativeArgs=[];
-  runInNewContext(clock[0],{nativeArgs,runtimeSelection:{stockWaterMsaaAbi:abi}});
-  assert.deepEqual(nativeArgs,abi===1?['--native-process-clock=true']:[]);
+  runInNewContext(clock[0],{nativeArgs,runtimeSelection:{nativeProcessClock:supported}});
+  assert.deepEqual(nativeArgs,supported===true?['--native-process-clock=true']:[]);
  }
  assert.throws(()=>validateHostOptions(['--native-process-clock=true']),/Unknown/);
 });

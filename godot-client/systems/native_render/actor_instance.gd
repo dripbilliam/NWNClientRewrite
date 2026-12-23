@@ -2,7 +2,6 @@ extends Node3D
 signal equipment_colour_changed(slot: int,scope: int,rgb: Variant)
 const MODEL_RESREF_META := &"native_model_resref"
 const ColourScopes=preload("res://systems/native_data/model_colour_scopes.gd")
-const StockGobShadow=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
 const StockAppendTree=preload("res://systems/native_render/native_stock_append_model_tree.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const SkinPreparation=preload("res://systems/native_data/skin_preparation.gd")
@@ -323,8 +322,6 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 		var owner_index:=int(nodes[int(part_indices[0])].parent); var graph:=ReferenceGraph.new()
 		if not graph.configure(rigs.node_at(id,owner_index),original.nodes,physical): failure=graph.failure; holder.queue_free(); return false
 		reference_graphs.append(graph)
-	if not pieces[0].bundle.get("alloy_actor_materials", false) and StockGobShadow.prepares(shared_pool):
-		StockGobShadow.capture(self,pieces,shared_pool)
 	holder.queue_free()
 	Timing.finish("actor_install_helpers_ms",began)
 	# Publish the same readiness flag as the final cooperative install step.
@@ -679,8 +676,6 @@ func install_step(maximum_units: int=8,budget_us: int=1500) -> Dictionary:
 			"commit":
 				accepted=_activate_install(state)
 				if accepted:
-					if not state.pieces[0].bundle.get("alloy_actor_materials", false) and StockGobShadow.prepares(state.pool):
-						StockGobShadow.capture(self,state.pieces,state.pool)
 					state.holder.queue_free();rigs.set_process(not rigs.idle_suspended);_actor_install={};installation_complete=true
 		units+=1
 		if not accepted:cancel_install();break

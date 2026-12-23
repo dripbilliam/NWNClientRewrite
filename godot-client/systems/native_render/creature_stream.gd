@@ -1,5 +1,4 @@
 extends Node3D
-const StockGobShadow=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
 const StockAppendTree=preload("res://systems/native_render/native_stock_append_model_tree.gd")
 const HeldReflection:=preload("res://systems/native_render/native_stock_held_weapon_reflection.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
@@ -292,15 +291,13 @@ func item_descriptors(item: Dictionary,anchor: String="",scale_value: float=1.0,
 	for selection in selected:
 		var piece:={"model":selection.name,"anchor":anchor,"scale":scale_value,"follow":false,"initial_clip":"default" if plan.defaultAnimation else "","nativeVisualScope":selection.selector}
 		piece.equipmentSlot=equipment_slot
-		if anchor.is_empty() and equipment_slot==0:
-			if plan.modelType==0:piece.stock_simple_ground_shadow=true
-			elif plan.modelType==2:
-				piece.nativeGroundCompound=true
-				if ground_bow:
-					# CreateItem applies the default environment map, leaving the bow at its authored rest.
-					piece.initial_clip=""
-					piece.nativeGroundBow=not selection.fallback
-				if StockAppendTree.dropped_compound_secondary(piece):piece.attachment="pq"
+		if anchor.is_empty() and equipment_slot==0 and plan.modelType==2:
+			piece.nativeGroundCompound=true
+			if ground_bow:
+				# CreateItem applies the default environment map, leaving the bow at its authored rest.
+				piece.initial_clip=""
+				piece.nativeGroundBow=not selection.fallback
+			if StockAppendTree.dropped_compound_secondary(piece):piece.attachment="pq"
 		if equipment_slot in [16,32]:
 			var original:=row("baseitems",int(item.baseItem))
 			piece.equipmentVisual={"baseItem":int(item.baseItem),"modelType":int(original.get("ModelType","0"))&255,"itemClass":str(original.get("ItemClass","")).left(10),"itemFlag2a8":int(item.get("field2a8",0))&255}
@@ -417,11 +414,6 @@ func _plan_object(object: Dictionary) -> void:
 				options.reflection_map=piece.reflectionMap
 			if kind==5 and (int(piece.get("nativeVisualScope",-1))==243 or int(piece.get("partIndex",-1))==18):
 				options.garment_material_txi=true
-			if (kind==5 or piece.get("stock_simple_ground_shadow",false) or piece.get("nativeGroundCompound",false)) and StockGobShadow.prepares(pool):
-				options.stock_dynamic_shadow_topology=true
-				if StockAppendTree.uses_ascii_bow_shadow(piece):
-					# Invalidate the prepared and named bundle keys as well as the decoded model.
-					options.stock_bow_shadow_source_revision=1
 			if kind==5 and HeldReflection.request(pool,piece):options[HeldReflection.SOURCE]=true
 		var key:=JSON.stringify([name,options]); piece.key=key
 		piece.source_model=name; piece.source_options=options

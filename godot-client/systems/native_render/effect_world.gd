@@ -4,7 +4,6 @@ extends "res://systems/visual_world.gd"
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Definition=preload("res://systems/native_data/visual_definition.gd")
 const NativeModel=preload("res://systems/native_render/effect_model.gd")
-const StockShadowModel=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const EffectClock = preload("res://systems/visual_clock.gd")
 const EffectPhases = preload("res://systems/visual_phases.gd")
@@ -42,9 +41,6 @@ var bundles: Dictionary={}
 var requested: Dictionary={}
 var _development_model_requests: Dictionary={}
 var records: Dictionary={}
-var _stock_shadow_area_models: Dictionary={}
-var _stock_shadow_no_caster_models: Dictionary={}
-var _stock_shadow_projectile_models: Dictionary={}
 var queue: Array=[]
 var last_serial:=-1
 var known: Dictionary={}
@@ -1213,8 +1209,7 @@ func ensure_models(resources: Dictionary) -> bool:
 	return resources.keys().all(func(name):return bundles.has(name))
 
 func _request_effect_model(name: String, development: bool) -> bool:
-	var options := {"stock_dynamic_shadow_topology":true,"stock_effect_shadow_source_revision":1} if StockShadowModel.prepares(world.pool) else {}
-	var job: int = assets.request(name, 2002, "actor-model", options)
+	var job: int = assets.request(name, 2002, "actor-model")
 	if job < 0: return false
 	requested[name] = job
 	jobs[job] = {"kind":"model", "name":name, "development":development}
@@ -1411,7 +1406,6 @@ func advance(delta: float) -> void:
 	if settled and Timing.enabled: Timing.count("count_effect_prepared_records_reused", records.size())
 	for effect_id in NO_RECORDS if settled else records.keys():
 		if not entries.has(effect_id):
-			_forget_stock_shadow_model(effect_id)
 			records.erase(effect_id)
 			continue
 		var row: Dictionary=records[effect_id]; var entry: Dictionary=entries[effect_id]
@@ -1464,95 +1458,8 @@ func _forget(id: int,reason: String) -> void:
 				blocked_effect_owners.erase(actor)
 	if entries.has(id) and reason=="failed": stats.failed+=1
 	if records.has(id) and records[id].area and is_instance_valid(client_dummies): client_dummies.remove(int(records[id].actor))
-	_forget_stock_shadow_model(id)
 	records.erase(id); super._forget(id,reason)
 
-func _forget_stock_shadow_model(id: int) -> void:
-	_stock_shadow_area_models.erase(id)
-	_stock_shadow_no_caster_models.erase(id)
-
-func stock_shadow_no_caster_count() -> int:
-	return _stock_shadow_no_caster_models.size()+_stock_shadow_projectile_models.size()
-
-func stock_shadow_records_ready() -> bool:
-	# Every ready ID belongs to one live physical model, and removing the
-	# record or its model also removes that ID. Equal counts prove membership
-	# without scanning effect records again during lighting.
-	return not closed and queue.is_empty() and records.size()==_stock_shadow_area_models.size()+_stock_shadow_no_caster_models.size()
-
-static func _stock_shadow_terminal_particles(model: Dictionary) -> bool:
-	if model.get("classification_flags")!=1 or not model.has("model_bytes") or not model.has("raw_bytes"):return false
-	var nodes: Array=model.get("nodes",[])
-	var has_emitter:=false
-	for index in nodes.size():
-		var node: Dictionary=nodes[index]
-		if not node.mesh.is_empty() or not node.light.is_empty() or node.has("reference"):return false
-		if index==0:
-			if node.flags!=1 or node.parent!=-1:return false
-		elif node.parent<0 or node.parent>=index or nodes[node.parent].flags!=1:return false
-		if node.flags==5:
-			# PartEmitter has the nonprojecting Part slot. An authored chunk
-			# could create a separate live Gob with its own shadow geometry.
-			if node.get("emitter",{}).get("chunkname")!="":return false
-			has_emitter=true
-		elif node.flags!=1 or node.has("emitter"):return false
-	return has_emitter
-
-static func _stock_shadow_terminal_recipient(record: Dictionary,definition: Dictionary,resource: String) -> bool:
-	var delivery: Dictionary=record.get("record",{})
-	var state: Dictionary=definition.get("state",{})
-	var instant: Variant=delivery.get("delivery",{}).get("instant")
-	# An ordinary recipient plays impact, duration and cessation on the same
-	# authored slot. Procedural effects and private dummies can add geometry.
-	if record.get("privateToken",-1)!=0 or delivery.get("sourceId",0)!=Routing.INVALID \
-		or not instant is int or instant not in [0,1] or state.get("durationFc",-1)!=1-int(instant) \
-		or not definition.get("programs",{}).is_empty():
-		return false
-	var resources: Dictionary=definition.get("resources",{})
-	var slots: Array=state.get("models88",[])
-	return resources.size()==1 and resources.has(resource) and slots.size()==3 and slots.count(null)==2 and slots.any(func(slot): return slot!=null and slot.resource==resource)
-
-func _capture_stock_shadow_model(effect_id: int,resource: String,instance: Node3D) -> void:
-	if not StockShadowModel.prepares(world.pool):
-		return
-	var record: Dictionary=records.get(effect_id,{})
-	var definition: Dictionary=record.get("definition",{})
-	var area: bool=record.get("area",false)
-	if area:
-		var authored: Variant=definition.get("state",{}).get("model")
-		if authored==null or authored.resource!=resource:
-			return
-	elif not _stock_shadow_terminal_recipient(record,definition,resource):
-		return
-	if _stock_shadow_area_models.has(effect_id) or _stock_shadow_no_caster_models.has(effect_id):
-		# This record admits one model. A competing physical publication
-		# cannot retain the first model's scoped readiness.
-		_forget_stock_shadow_model(effect_id)
-		return
-	var source: Dictionary=instance.get_meta(StockShadowModel.SOURCE,{})
-	var model: Dictionary=instance.bundle_data.value
-	if source.is_empty() and _stock_shadow_terminal_particles(model):
-		_stock_shadow_no_caster_models[effect_id]=instance.get_instance_id()
-		return
-	if not area or not source.get("fixed_effect",false) or source.get("flags")!=1 or source.get("shapes",[]).is_empty() \
-		or source.get("world")!=world.get_instance_id() or source.get("generation")!=world.generation:
-		return
-	var nodes: Array=model.nodes
-	if nodes.any(func(node):return node.has("emitter") or node.has("reference") or not node.get("light",{}).is_empty()):
-		return
-	_stock_shadow_area_models[effect_id]=instance.get_instance_id()
-func capture_stock_shadow_projectile(id: int, token: int, model: Node3D) -> void:
-	if closed or not StockShadowModel.prepares(world.pool) or not is_instance_valid(model) \
-		or client_dummies.host(id,token)!=model or model.has_meta(StockShadowModel.SOURCE):
-		return
-	var model_id:=int(model.get_meta("visual_model_id",-1))
-	var publication: Dictionary=models.get(model_id,{})
-	if publication.get("model")!=model or publication.get("effect")!=id:
-		return
-	# A terminal emitter Part contributes no projector or light. Count its
-	# live model independently of recipient and area record membership.
-	if _stock_shadow_terminal_particles(model.bundle_data.value):
-		_stock_shadow_projectile_models[model_id]=true
 func register_carried_light(model: NativeModel) -> void:
 	model.set_meta(&"native_carried_light", true)
 	if _focused_carried_lights:
@@ -1580,7 +1487,6 @@ func create_model(effect_id: int,resource: String,publishes_nameplate_height: bo
 	if not loaded:
 		diagnose("visual.native-model-failed",instance.failure,effect_id); instance.retire(); Timing.finish("effect_model_create",began); return null
 	next_model+=1; instance.set_meta("visual_model_id",next_model); models[next_model]={"model":instance,"effect":effect_id,"resource":resource}
-	_capture_stock_shadow_model(effect_id,resource,instance)
 	Timing.finish("effect_model_create",began)
 	return instance
 func _reload_resident_effect_surfaces(resource: String, bundle: Dictionary) -> void:
@@ -1591,11 +1497,6 @@ func _reload_resident_effect_surfaces(resource: String, bundle: Dictionary) -> v
 
 func release_model(model) -> void:
 	var id:=int(model.get_meta("visual_model_id",-1))
-	var effect: int=models.get(id,{}).get("effect",-1)
-	var physical: int=model.get_instance_id()
-	if effect>=0 and (_stock_shadow_area_models.get(effect)==physical or _stock_shadow_no_caster_models.get(effect)==physical):
-		_forget_stock_shadow_model(effect)
-	_stock_shadow_projectile_models.erase(id)
 	models.erase(id); model.retire()
 func sample() -> Dictionary:
 	return {"stats":stats.duplicate(true),"delivery":delivery.duplicate(),"entries":entries.size(),"models":models.size(),"pending":queue.size(),"jobs":jobs.size(),"resources":bundles.keys(),"persistent_area_visuals":persistent_area_visuals.snapshot(),"history":history.duplicate(true),"player_effect_history":player_effect_history.duplicate(true),"diagnostics":diagnostics.keys(),"dummies":client_dummies.sample() if is_instance_valid(client_dummies) else {},"projectiles":projectiles.snapshot() if is_instance_valid(projectiles) else {},"casts":casts.snapshot() if casts!=null else {},"blood":blood.snapshot() if blood!=null else {},"parries":parries.snapshot() if parries!=null else {},"special_attacks":special_attacks.snapshot() if special_attacks!=null else {},"equipped_attacks":equipped_attacks.snapshot() if equipped_attacks!=null else {},"attack_sounds":attack_sounds.snapshot() if attack_sounds!=null else {},"creature_voices":creature_voices.snapshot() if creature_voices!=null else {},"script_sounds":script_sounds.snapshot() if script_sounds!=null else {},"audio":world_audio.snapshot() if is_instance_valid(world_audio) else {}}
@@ -1646,9 +1547,6 @@ func close() -> void:
 	began=Timing.begin()
 	for profile in actor_gore_profiles.values():
 		if profile.has("materials"): ActorProgramMaterial.restore(profile.materials)
-	_stock_shadow_area_models.clear()
-	_stock_shadow_no_caster_models.clear()
-	_stock_shadow_projectile_models.clear()
 	_clear_visual_tables()
 	chunk_model = {}
 	chunk_job = -1

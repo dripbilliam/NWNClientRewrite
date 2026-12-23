@@ -84,9 +84,6 @@ var export_receipt_serial:=0
 var entity_api_binding: RefCounted
 var native_clock_runtime: RefCounted
 var _visibility_only_clock := false
-const StockGobShadowSource := preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
-const StockDmScenePick := preload("res://systems/native_render/stock_dm_scene_pick.gd")
-var _stock_gob_shadow_source: StockGobShadowSource
 var native_visibility_runtime: RefCounted
 var snapshot_preparation=preload("res://systems/native_data/world_snapshot_preparation.gd").new()
 var snapshot_backlog=preload("res://systems/native_data/snapshot_protocol_backlog.gd").new()
@@ -371,8 +368,7 @@ func native_gameplay_ui_ready() -> void:
 				and gameplay_ui.desktop.alloy_spells.keyboard) or
 				(is_instance_valid(gameplay_ui.inventory) and is_instance_valid(gameplay_ui.inventory.alloy_inventory)
 				and gameplay_ui.inventory.alloy_inventory.keyboard))
-	gameplay_ui.desktop.dm_scene_query = query_stock_dm_scene
-	gameplay_ui.desktop.dm_scene_capture_changed.connect(set_stock_dm_scene_capture)
+	gameplay_ui.desktop.dm_scene_query = query_dm_scene
 	if not render_settings.keyhole_available: return
 	gameplay_ui.key_bindings.keyhole_toggle = toggle_keyhole
 	gameplay_ui.key_bindings.highlight_changed.connect(keyhole_policy.tooltip_edge)
@@ -589,15 +585,20 @@ func apply_quickbar_layout(banks: int, side_by_side: bool) -> void:
 		render_settings.quickbar_slot_spacing, render_settings.quickbar_hidden,
 		render_settings.quickbar_hidden_bindings_enabled, render_settings.quickbar_compass_visible)
 
-func set_stock_dm_scene_capture(active: bool) -> void:
-	if _stock_gob_shadow_source != null:
-		_stock_gob_shadow_source.set_dm_scene_capture(active)
-
-func query_stock_dm_scene(action: int, pixel: Vector2) -> Dictionary:
-	if _stock_gob_shadow_source == null or not is_instance_valid(environment) or stock_debug_dm_scope().is_empty():
-		return StockDmScenePick.unavailable("The current world has no admitted stock Scene query")
-	return StockDmScenePick.query_live(world, camera, pixel, float(environment.range_state.get("far", 0.0)),
-		action, _stock_gob_shadow_source)
+func query_dm_scene() -> Dictionary:
+	if stock_debug_dm_scope().is_empty() or not is_instance_valid(world_input) \
+			or not is_instance_valid(world) or world.closed or world.retiring or world.generation != epoch \
+			or not is_instance_valid(registry) or world_input.registry != registry or not registry.alloy_pointer_bound:
+		return {}
+	# CX resolves the presented camera, pointer, eligibility, and nearest hit.
+	# Only a confirmed static hit has id -1. A miss or pending view has no id.
+	var hit: Dictionary = world_input.alloy_target_click().get("hit", {})
+	if not hit.has("id"): return {}
+	var id: int = hit.id
+	if id == -1: return hit
+	if not world.alloy_placement_current(id, registry.native_owners.get(id)): return {}
+	hit.object = world.desired[id].object
+	return hit
 
 func toggle_keyhole() -> bool:
 	if not gameplay_presentation_allowed(): return false

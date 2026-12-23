@@ -72,7 +72,7 @@ class Disconnected extends "res://systems/native_data/asset_service.gd":
 
 	func actor_data(_reader, _name: String, _bytes: PackedByteArray, _cache_path: String, _ancestors: Array,
 			_relevant_nodes: Variant=null, _known_sha: String="", _prepared_source: Dictionary={},
-			_retain_shadow_topology: bool=false, _compact_inherited: bool=false) -> Dictionary:
+			_compact_inherited: bool=false) -> Dictionary:
 		return {"error":"Alloy terrain called actor_data"}
 
 	func attach_shared_rig(_job: Dictionary, result: Dictionary, _phases: Dictionary) -> void:

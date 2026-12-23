@@ -178,10 +178,13 @@ func install_stock_model_lod(definition: Dictionary,alternates: Array,preference
 			player.seek(previous.player_time,true)
 			if not previous.playing:player.pause()
 		return false
-	presentation.bind_stock_shadow(self,alternates)
 	_stock_lod_tiers=presentation
 	for index in alternates.size():
-		if alternates[index]!=null:LodTiers.park_rigid(alternates[index],tiers[index+1],self)
+		var alternate = alternates[index]
+		if alternate == null: continue
+		if actor_alpha != null and alternate.actor_alpha != null and not alternate.meshes.is_empty():
+			actor_alpha.adopt_rigid_tier(alternate.actor_alpha, alternate.meshes)
+		LodTiers.park_rigid(alternate, tiers[index+1], self)
 	var bounds: Array[Dictionary]=[]
 	bounds.assign(definition.spheres)
 	var selection:=LodSelection.new()

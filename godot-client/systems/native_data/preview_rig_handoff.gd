@@ -20,9 +20,7 @@ static func recipe(pieces: Array) -> Array:
 		# Renderer policy is validated by the effective asset ticket. The
 		# complete ordered character appearance recipe is checked separately.
 		var options: Dictionary = data.get("source_options", {})
-		for field in ["stock_dynamic_shadow_topology", "stock_bow_shadow_source_revision",
-			"stock_held_weapon_reflection_v1"]:
-			options.erase(field)
+		options.erase("stock_held_weapon_reflection_v1")
 		result.append(data)
 	return result
 
