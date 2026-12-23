@@ -7,9 +7,14 @@ const Terrain := preload("res://tools/alloy/window_terrain.gd")
 const Props := preload("res://tools/alloy/window_placeables.gd")
 const Retirement := preload("res://systems/native_render/world_retirement.gd")
 const LightPolicy := preload("res://systems/native_render/native_light_policy.gd")
+const STOCK_FOV := 45.0
 var _presenter: Presenter
 var _cover := preload("res://systems/native_loading_screen.gd").new()
-var _controller := preload("res://systems/camera_controller.gd").new()
+var controller := preload("res://systems/camera_controller.gd").new()
+var camera_cutscene := false
+# This window has a test HUD, no gameplay menus and no software cursor.
+var gameplay_ui: Node
+var pregame_pointer: Node
 var _camera := Camera3D.new()
 var _keyhole := preload("res://systems/native_render/native_keyhole_policy.gd").new()
 var _hud := Button.new()
@@ -19,10 +24,15 @@ var _initial_ui := 0
 var _area := ""
 var _start := Vector3(5, 5, 0)
 
+func playing_options_blocks_gameplay() -> bool:
+	return false
+
 func _creature(id: int) -> Dictionary:
 	var row := super._creature(id)
 	row.areaId = _world.area_id
-	if id == WIZARD_ID: row.replicated.position = [_start.x, _start.y, _start.z]
+	if id == WIZARD_ID:
+		row.replicated.position = [_start.x, _start.y, _start.z]
+		row.replicated.field700 = 0 # This fixture walks outside combat.
 	return row
 
 func _step_motion(seconds: float) -> void:
@@ -65,6 +75,10 @@ func _load_population() -> bool:
 func _open_window() -> bool:
 	_presenter = Presenter.new()
 	if not _ok(_presenter.configure(root)): return false
+	# present_world reads this window's session and GUI lifetime. The test
+	# advances the scene itself so only one owner can request a draw.
+	root.add_child(_presenter)
+	_presenter.set_process(false)
 	root.add_child(_cover)
 	_cover.require_world_present(true)
 	_cover.set_show_world_while_loading(true)
@@ -114,11 +128,20 @@ func _frame() -> bool:
 	var dt := minf(root.get_process_delta_time(), 0.05)
 	_step_motion(dt)
 	var motion: Dictionary = _world.motion.objects[WIZARD_ID]
-	var facing: Vector3 = motion.orientation
-	_controller.follow_frame(_actor.global_position, rad_to_deg(atan2(facing.y, facing.x)), motion.animation, dt)
-	if not _ok(_controller.publish_alloy_camera(_world.generation, _camera.fov)): return false
-	if not _ok(Presenter.publish_keyhole_inputs(_world.generation, _presenter.free_active(), false, _keyhole)): return false
-	if not _check(_presenter._sync_props(_world) and _presenter._sync_actors(_world, dt, motion.render), "world publication " + _presenter._fault): return false
+	var previous := int(_presenter._follow_receipt.solves) if _presenter._follow_ready else 0
+	controller.follow_frame(_actor, dt, 1.0, {}, {})
+	if not _check(_presenter._sync_props(_world) and _presenter._sync_actors(_world, dt, motion.render,
+			Presenter.SecondStory.DEFAULT, self, STOCK_FOV), "world publication " + _presenter._fault): return false
+	# CX admits new bodies after the scene walk. Wait for its first follow solve.
+	if not _presenter._follow_ready:
+		_check(previous == 0 and _presenter.owns_actor(WIZARD_ID, _actor), "lost CX follow owner")
+		return false
+	var follow: Dictionary = _presenter._follow_receipt
+	if not _check(follow.generation == _world.generation and follow.controlled == WIZARD_ID
+			and follow.attached == WIZARD_ID and follow.lifetime == motion.lifetime
+			and follow.solves == previous + 1 and controller.follow_valid(_actor.position)
+			and is_equal_approx(_camera.fov, follow.fov), "stale or duplicate CX camera solve"): return false
+	if not _ok(Presenter.publish_keyhole_inputs(_world.generation, _presenter.free_active(), camera_cutscene, _keyhole)): return false
 	if not _ok(_world.placeable_lights.publish_alloy(_world.generation, _presenter._placed)): return false
 	var shown := _presenter.present_world(dt, WIZARD_ID, Time.get_ticks_msec(), [0.0, 0.0, 0.0])
 	_ok(_presenter._fault)
@@ -273,19 +296,19 @@ func _input_check() -> void:
 func _sequence() -> void:
 	if not await _open_window(): return
 	root.add_child(_camera)
-	root.add_child(_controller)
+	root.add_child(controller)
 	root.add_child(_hud)
 	_hud.position = Vector2(24, 24)
 	_hud.size = Vector2(260, 44)
 	_hud.pressed.connect(func():
 		_clicks += 1
-		_controller.orbit(Vector2(32, 0)))
+		controller.orbit(Vector2(32, 0)))
 	var focus := _actor.global_position + Vector3.UP
 	_camera.global_position = focus + Vector3(2, 3, 4)
 	_camera.look_at(focus)
-	_camera.fov = 45.0
-	_controller.configure(_camera, focus)
-	_controller.enable_follow(1, _actor.global_position)
+	_camera.fov = STOCK_FOV
+	controller.configure(_camera, focus)
+	controller.enable_follow(1, _actor.position)
 	var original := root.current_screen
 	var pos := root.position
 	var size := root.size
@@ -353,7 +376,7 @@ func _retire_area() -> bool:
 	if not _ok(_presenter._fault): return false
 	var state := _presenter.stats()
 	if not _check(state.generation == -1 and state.retired == count + 1 and not state.surfaceVisible
-			and not _presenter.world_presented(_world, _world.generation)
+			and not _presenter._follow_ready and not _presenter.world_presented(_world, _world.generation)
 			and not root.transparent_bg and state.catalog == null and state.controlled == null
 			and state.tiles == 0 and state.actors == 0 and state.pieces == 0 and state.poseOwners == 0
 			and state.props == 0 and state.placeableLights == 0 and state.textureReferences == 0
@@ -369,7 +392,7 @@ func _change_area(retirement: Retirement, next: String, stage: String, screen: i
 	# Release a populated world before reusing object IDs, as on a session area change.
 	var generation := _world.generation + 1
 	var area_id := AREA_ID + int(_world.area_id == AREA_ID)
-	var remembered := _controller.remembered_pose()
+	var remembered := controller.remembered_pose()
 	var window := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, root.get_window_id())
 	var old := [_world.get_instance_id(), _registry.get_instance_id(), _actor.get_instance_id(),
 			_world.instances[Props.FIRST_ID].get_instance_id()]
@@ -389,7 +412,7 @@ func _change_area(retirement: Retirement, next: String, stage: String, screen: i
 	var state := _presenter.stats()
 	if not _check(state.generation == generation and state.frames == 0 and state.presents == 0
 			and not state.surfaceVisible and not root.transparent_bg, "previous area shown before " + next): return false
-	_controller.enable_follow(1, _actor.global_position, 1.0, remembered)
+	controller.enable_follow(1, _actor.position, 1.0, remembered)
 	if not await _hold(stage + next, Window.MODE_WINDOWED, screen): return false
 	_input_check()
 	var deadline := Time.get_ticks_msec() + 3000
@@ -410,11 +433,12 @@ func _pose_removed() -> void:
 	if _presenter._started:
 		if _failed: _presenter.retire(_world)
 		else: _retire_area()
-		_ok(ClassDB.class_call_static(BACKEND, &"shutdown"))
+		root.remove_child(_presenter)
+		_ok(_presenter._fault)
 	root.transparent = false
 	_cover.free()
 	_presenter.free()
-	_controller.free()
+	controller.free()
 	_camera.free()
 	_hud.free()
 	if not _failed: print("ALLOY window check passed, walking=", _walked, " HUD clicks=", _clicks)

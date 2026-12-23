@@ -16,7 +16,6 @@ func _settings(path: String, layout: String, launch_override: bool) -> Settings:
 	var owner := Settings.new()
 	root.add_child(owner)
 	owner.native_config = true
-	owner.alloy_interact = true
 	owner.configure_alloy_point_shadows(launch_override)
 	owner.setup(path, layout)
 	return owner

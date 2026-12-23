@@ -43,7 +43,6 @@ signal camera_edge_turning_changed(enabled: bool)
 signal camera_turn_speed_changed(value: float)
 signal camera_wheel_sensitivity_changed(value: float)
 signal camera_limit_changed(field: String,value: float)
-signal camera_profiles_changed
 signal arelith_door_checks_changed(enabled: bool)
 signal arelith_crafting_changed(enabled: bool)
 signal arelith_door_character_rules_changed(block_pick: bool, block_bash: bool)
@@ -450,7 +449,6 @@ const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"context_drawer_customization_enabled": "enhancements",
 	"context_drawer_hover_enabled": "enhancements",
 	"audio_crossfade_enabled": "enhancements",
-	"camera_profiles_enabled": "enhancements",
 	"arelith_door_checks_enabled": "enhancements",
 	"arelith_crafting_enabled": "enhancements",
 	"chat_enhancements_enabled": "enhancements",
@@ -476,10 +474,6 @@ var arelith_door_block_bash := false
 var _arelith_door_character := ""
 var chat_enhancements_enabled := false
 var reduced_flash_enabled := false
-var alloy_interact := false
-var camera_profiles_enabled := false
-var camera_profiles: Dictionary = {}
-var camera_profile_editor := preload("res://systems/native_data/camera_profile_editor.gd").new()
 var audio_crossfade_enabled := false
 var audio_ducking_enabled := false
 var audio_source_loudness_enabled := false
@@ -813,7 +807,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		if _cx_owns_toggle(key): continue
 		value = config.get_value(CLIENT_FEATURE_TOGGLE_SECTIONS[key], key, false)
 		set(key, value if value is bool else false)
-	if not alloy_interact: camera_profiles = camera_profile_editor.Profiles.clean_profiles(config.get_value("enhancements", "camera_profiles", {}))
 	value = config.get_value("enhancements", "development_assets_enabled", false)
 	development_assets_enabled = value is bool and value
 	value = config.get_value("enhancements", "development_assets_folder", "")
@@ -861,8 +854,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.reparent(editor_scroll, false)
 	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(
-		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE, SCENE_RENDER_SCALES, SCENE_UPSCALER_LABELS,
-		alloy_interact))
+		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE, SCENE_RENDER_SCALES, SCENE_UPSCALER_LABELS))
 	assert(str(built.error).is_empty(),str(built.error))
 	client_option_nodes = built.nodes
 	var input_block_toggle: CheckBox = built.nodes.block_gameplay_input_in_options_toggle
@@ -895,11 +887,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	crossfade_control.get_line_edit().tooltip_text = crossfade_control.tooltip_text
 	crossfade_control.set_value_no_signal(audio_crossfade_duration)
 	crossfade_control.value_changed.connect(actions.audio_crossfade_duration)
-	if not alloy_interact:
-		camera_profile_editor.bind(built.nodes, camera_profiles, camera_profile_defaults, set_camera_profiles, camera_mode)
-		fov_changed.connect(func(_value: float): camera_profile_editor.refresh())
-		camera_wheel_sensitivity_changed.connect(func(_value: float): camera_profile_editor.refresh())
-		camera_limit_changed.connect(func(_field: String, _value: float): camera_profile_editor.refresh())
 	var ambience_control: SpinBox = built.nodes.audio_ambience_gain_control
 	ambience_control.suffix = "%"
 	ambience_control.get_line_edit().tooltip_text = ambience_control.tooltip_text
@@ -1213,15 +1200,6 @@ func set_window_appearance(value: Dictionary) -> void:
 	window_appearance = clean
 	persist("window_appearance", window_appearance, "enhancements")
 	window_appearance_changed.emit()
-
-func camera_profile_defaults() -> Dictionary:
-	return {"fov_degrees": fov_degrees, "minDist": camera_limits.minDist,
-		"maxDist": camera_limits.maxDist, "wheel_sensitivity": camera_wheel_sensitivity}
-
-func set_camera_profiles(value: Dictionary) -> void:
-	camera_profiles = camera_profile_editor.Profiles.clean_profiles(value)
-	persist("camera_profiles", camera_profiles, "enhancements")
-	camera_profiles_changed.emit()
 
 func set_camera_mode(value: int) -> void:
 	if value not in [0,1,2] or camera_mode == value: return
@@ -2413,8 +2391,7 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	radial_preferences_changed.emit(radial_preferences.duplicate())
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _cx_owns_toggle(key: String) -> bool:
-	if native_config and key in ["show_server_ping", "show_asset_streaming"]: return true
-	return alloy_interact and key == "camera_profiles_enabled"
+	return native_config and key in ["show_server_ping", "show_asset_streaming"]
 
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 	if not CLIENT_FEATURE_TOGGLE_SECTIONS.has(key) or _cx_owns_toggle(key): return
@@ -2432,8 +2409,6 @@ func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 			arelith_door_checks_changed.emit(enabled)
 		"arelith_crafting_enabled":
 			arelith_crafting_changed.emit(enabled)
-		"camera_profiles_enabled":
-			camera_profiles_changed.emit()
 		"audio_crossfade_enabled", "audio_ducking_enabled", "audio_source_loudness_enabled":
 			area_mix_changed.emit()
 		"show_server_ping", "show_asset_streaming":

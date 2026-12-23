@@ -8,7 +8,14 @@ const Chat = preload("res://systems/native_data/chat_preferences.gd")
 const Hud = preload("res://systems/native_data/hud_layout_profile.gd")
 const Appearance = preload("res://systems/native_data/window_appearance.gd")
 const Overhead = preload("res://systems/native_data/overhead_enhancements.gd")
-const Camera = preload("res://systems/native_data/camera_profiles.gd")
+# Archived profiles can round-trip without installing camera controls.
+const CAMERA_FIELDS := {
+	"fov_degrees":["num",20,120], "minDist":["num",0.1,200], "maxDist":["num",0.1,200],
+	"pitch_degrees":["num",1,89], "smoothing_seconds":["num",0,2],
+	"shoulder_offset":["num",-3,3], "height_offset":["num",-2,2],
+	"look_multiplier":["num",0.25,4], "wheel_sensitivity":["num",1,10],
+	"invert_look_y":"bool", "recenter":"bool", "camera_relative_steering":"bool",
+}
 const Postprocess = preload("res://systems/native_data/postprocess_preferences.gd")
 const Render = preload("res://systems/native_render_settings.gd")
 const WindowPolicy = preload("res://systems/native_window_settings.gd")
@@ -18,6 +25,7 @@ const Language = preload("res://systems/native_data/game_language.gd")
 # the runtime ignores it and always uses Enhanced Lighting.
 const SETTINGS_FLAGS := [
 	"enhancements/nearby_interaction_enabled", "enhancements/target_selection_enabled", "enhancements/detached_camera_enabled",
+	"enhancements/camera_profiles_enabled",
 	"interface/dialog_text_shadow", "interface/hide_host_and_single_player_options", "interface/native_window_placement",
 	"interface/manual_minimap_placement", "interface/show_world_while_loading", "interface/ui_scale_unconstrained",
 	"interface/radial_group_abilities", "interface/radial_group_spells", "interface/creature_slots",
@@ -196,13 +204,9 @@ static func canonical(rule: Variant, value: Variant, wire: bool) -> Variant:
 				var mode: Dictionary = value[key]
 				var fields := {}
 				for field in mode:
-					# Archived only. Live drive options belong to CX's camera modes.
-					if field == "camera_relative_steering":
-						if not mode[field] is bool: return null
-						fields[field] = mode[field]
-						continue
-					var clean: Variant = Camera.sanitize(str(field), mode[field])
-					if clean == null or clean != mode[field]: return null
+					if not field is String or not CAMERA_FIELDS.has(field): return null
+					var clean: Variant = canonical(CAMERA_FIELDS[field], mode[field], wire)
+					if clean == null: return null
 					fields[str(field)] = clean
 				if fields.has("minDist") and fields.has("maxDist") and fields.minDist > fields.maxDist: return null
 				if not fields.is_empty(): result[str(key)] = fields

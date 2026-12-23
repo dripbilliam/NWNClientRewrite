@@ -1,8 +1,5 @@
 extends Node
 signal camera_mode_toggle_requested
-signal camera_profile_changed
-const Profiles := preload("res://systems/native_data/camera_profiles.gd")
-const Timing=preload("res://systems/native_render/frame_profile.gd")
 const DEFAULT_TURN_SPEED:=1.0
 const MIN_TURN_SPEED:=1.0
 const MAX_TURN_SPEED:=10.0
@@ -10,7 +7,6 @@ const DEFAULT_WHEEL_SENSITIVITY:=3.0
 const MIN_WHEEL_SENSITIVITY:=1.0
 const MAX_WHEEL_SENSITIVITY:=10.0
 const Bounds=preload("res://systems/native_data/camera_limits.gd")
-const CameraSceneQuery=preload("res://systems/native_render/native_camera_scene_query.gd")
 const CAMERA_ACTIONS := [37,38,39,40,41,42,56,57,58,59,60]
 const HELD_CAMERA_ACTIONS := {37:KEY_HOME,38:KEY_END,39:KEY_PAGEUP,40:KEY_PAGEDOWN,41:KEY_INSERT,42:KEY_DELETE}
 const FULL_CAMERA_LIMITS := {56:"minDist",57:"maxDist",58:"minPitch",59:"maxPitch"}
@@ -21,27 +17,18 @@ var distance := 20.0
 var yaw := 0.0
 var pitch := 0.7
 var dragging := false
-var home: Transform3D
-var home_target: Vector3
 var old_mouse_mode := Input.MOUSE_MODE_VISIBLE
 var gameplay_input_blocked := false
 var pointer_input_block: Callable
 var alloy_mouse
 var alloy_free_active: Callable
-var keyboard_pan := true
 var edge_turning := false
 var turn_speed := DEFAULT_TURN_SPEED:
 	set(value): turn_speed = Color(value,0,0).r
 var wheel_sensitivity := DEFAULT_WHEEL_SENSITIVITY:
 	set(value): wheel_sensitivity = Color(value,0,0).r
 var follow_state
-var camera_obstruction_query:=CameraSceneQuery.new()
 var preferred_limits:=Bounds.DEFAULTS.duplicate()
-var _camera_profiles_enabled := false
-var _camera_profile_suspended := false
-var _camera_profiles: Dictionary = {}
-var _active_profile: Dictionary = {}
-var _profile_mode := -1
 var dialog_zoom_enabled:=true
 var dialog_speaker:=-1
 var pending_dialog_speaker: Variant=null
@@ -98,7 +85,6 @@ func binding_capture(active: bool) -> void:
 	if active: clear_binding_keys()
 
 func enable_follow(mode: int, position: Vector3, height: float = 1.0, remembered: Dictionary = {}, persistent: Variant = null) -> void:
-	camera_obstruction_query.retire()
 	_follow_owner = 0
 	_alloy_inputs.clear()
 	_alloy_prepared = false
@@ -122,13 +108,10 @@ func enable_follow(mode: int, position: Vector3, height: float = 1.0, remembered
 		if remembered.get("mode",-1) == mode:
 			for key in ["yaw","pitch","distance"]: follow_state.state[key] = remembered[key]
 		follow_state.state.quaternion = follow_state.quaternion(follow_state.state.yaw,follow_state.state.pitch)
-	if _camera_profiles_enabled:
-		_apply_camera_profile(persistent == null and remembered.get("mode", -1) != mode)
 	follow_state.dialog_zoom_enabled=dialog_zoom_enabled
 	if pending_dialog_speaker!=null:
 		follow_state.request_dialog_camera(int(pending_dialog_speaker),true)
 		pending_dialog_speaker=null
-	keyboard_pan = false
 	follow_height = height
 	clear_binding_keys()
 
@@ -137,77 +120,12 @@ func set_follow_mode(mode: int) -> bool:
 	var previous_mode: int = follow_state.state.mode
 	if not follow_state.set_mode(mode): return false
 	if previous_mode != mode: notify_camera_cut()
-	if _camera_profiles_enabled and not _camera_profile_suspended and previous_mode != mode:
-		cancel_manual_input()
-		follow_state.clear_profile_input()
-		_apply_camera_profile(true)
 	return true
-
-func set_camera_profiles(enabled: bool, profiles: Dictionary) -> void:
-	var clean := Profiles.clean_profiles(profiles)
-	if _camera_profiles_enabled == enabled and _camera_profiles == clean: return
-	var previous_pitch: Variant = _active_profile.get("pitch_degrees")
-	var previous_enabled := _camera_profiles_enabled
-	_camera_profiles_enabled = enabled
-	_camera_profiles = clean
-	if follow_state != null:
-		var profile: Dictionary = _profile_for_mode(int(follow_state.state.mode))
-		if profile == _active_profile: return
-		var reset_active_profile := not _active_profile.is_empty() and profile.is_empty()
-		if previous_enabled != enabled or reset_active_profile:
-			cancel_manual_input()
-			follow_state.clear_profile_input()
-		_apply_camera_profile(enabled and previous_pitch != profile.get("pitch_degrees"), previous_pitch != null)
-	else:
-		_active_profile = {}
-		camera_profile_changed.emit()
-
-func set_camera_profile_suspended(suspended: bool) -> void:
-	if _camera_profile_suspended == suspended: return
-	_camera_profile_suspended = suspended
-	if _camera_profiles_enabled and follow_state != null: _apply_camera_profile(false)
-
-func effective_profile_fov(stock: float) -> float:
-	return float(_active_profile.get("fov_degrees", stock))
-
-func _profile_for_mode(mode: int) -> Dictionary:
-	if _camera_profiles_enabled and not _camera_profile_suspended: return _camera_profiles.get(mode, {})
-	return {}
-
-func _apply_camera_profile(apply_pitch: bool, reset_pitch: bool = false) -> void:
-	_profile_mode = int(follow_state.state.mode)
-	var previous_fov: Variant = _active_profile.get("fov_degrees")
-	_active_profile = _profile_for_mode(_profile_mode)
-	if previous_fov != _active_profile.get("fov_degrees"):
-		notify_camera_cut()
-	follow_state.configure_profile(_active_profile)
-	_refresh_profile_limits()
-	if apply_pitch and (_active_profile.has("pitch_degrees") or reset_pitch):
-		follow_state.set_profile_pitch(float(_active_profile.get("pitch_degrees", Profiles.DEFAULT_PITCH)))
-		notify_camera_cut()
-	camera_profile_changed.emit()
-
-func _refresh_profile_limits() -> void:
-	var near_distance := float(_active_profile.get("minDist", preferred_limits.minDist))
-	var far_distance := float(_active_profile.get("maxDist", preferred_limits.maxDist))
-	if near_distance > far_distance and not _active_profile.is_empty():
-		if _active_profile.has("minDist"): far_distance = near_distance
-		elif _active_profile.has("maxDist"): near_distance = far_distance
-	for key: String in preferred_limits:
-		var value := float(preferred_limits[key])
-		match key:
-			"minDist": value = near_distance
-			"maxDist": value = far_distance
-		follow_state.set_preferred_limit(key, value)
-	follow_state.refresh_limits(false)
 
 func set_preferred_limit(key: String,value: float) -> void:
 	preferred_limits[key]=value
 	if follow_state==null: return
-	if _camera_profiles_enabled and key in ["minDist", "maxDist"]:
-		_refresh_profile_limits()
-	else:
-		follow_state.set_preferred_limit(key,value)
+	follow_state.set_preferred_limit(key,value)
 
 func set_dialog_zoom(enabled: bool) -> void:
 	dialog_zoom_enabled=enabled
@@ -278,39 +196,25 @@ func _held_follow_controls() -> void:
 	follow_state.apply_input_rate("yaw",turn); follow_state.rate(follow_state.state,"pitch",tilt)
 	if wheel != 0: follow_state.input({"zoom":wheel})
 
-func follow_frame(position: Vector3, facing: float, animation: int, delta: float, height: float = 1.0, dialog_inputs: Dictionary = {}, obstruction_inputs: Dictionary = {}, alloy_subject: Node3D = null) -> void:
+func follow_frame(subject: Node3D, delta: float, height: float, dialog_inputs: Dictionary, obstruction_inputs: Dictionary) -> void:
 	if follow_state == null: return
-	# A restored server camera can switch the Follow mode directly.
-	if _camera_profiles_enabled and not _camera_profile_suspended and _profile_mode != int(follow_state.state.mode):
-		_apply_camera_profile(false)
-	if follow_height != height: follow_state.set_height(height,true); follow_height = height
-	if is_instance_valid(alloy_subject):
-		_observe_follow_subject(alloy_subject)
-		# Admission can take several frames. Sample held controls and advance
-		# dialog/location only when the presenter actually requests a step.
-		_alloy_inputs = {"position":[position.x,-position.z,position.y], "seconds":delta}
-		_alloy_inputs.merge(dialog_inputs)
-		if _alloy_solved and not obstruction_inputs.is_empty():
-			var flags := int(follow_state.state.flags)
-			var policy := preload("res://systems/native_render/native_camera_obstruction.gd")
-			if (flags & 2) == 0 and not follow_state.state.findClearView and policy.enabled_with_keyhole(obstruction_inputs.keyhole_active,obstruction_inputs.disable_with_keyhole,flags):
-				_alloy_inputs.obstruction = {"position":_alloy_inputs.position, "cameraPosition":follow_state.state.position,
-					"flags":flags, "query":_alloy_obstruction.bind(obstruction_inputs.world.generation)}
+	if not is_instance_valid(subject):
+		_alloy_inputs.clear()
+		alloy_follow_error = "Missing CX follow subject"
 		return
-	_held_follow_controls()
-	var actor: Dictionary={"position":[position.x,-position.z,position.y],"facing":facing,"animation":animation}
-	if not dialog_inputs.is_empty(): actor.merge(dialog_inputs)
-	if not obstruction_inputs.is_empty():
+	if follow_height != height: follow_state.set_height(height,true); follow_height = height
+	var position := subject.position
+	_observe_follow_subject(subject)
+	# Admission can take several frames. Sample held controls and advance
+	# dialog/location only when the presenter actually requests a step.
+	_alloy_inputs = {"position":[position.x,-position.z,position.y], "seconds":delta}
+	_alloy_inputs.merge(dialog_inputs)
+	if _alloy_solved and not obstruction_inputs.is_empty():
 		var flags := int(follow_state.state.flags)
 		var policy := preload("res://systems/native_render/native_camera_obstruction.gd")
-		if (flags & 2) == 0 and not follow_state.state.findClearView and policy.enabled_with_keyhole(obstruction_inputs.keyhole_active,obstruction_inputs.disable_with_keyhole,flags) and CameraSceneQuery.available(obstruction_inputs.world):
-			var previous := camera.global_position
-			actor.obstruction = {"position":actor.position,"cameraPosition":[previous.x,-previous.z,previous.y],"flags":flags,"query":camera_obstruction_query.bind_query(obstruction_inputs.world)}
-	if not follow_state.update(actor,delta): return
-	var view := _follow_transform()
-	var center: Array = follow_state.state.focus
-	var follow_focus := Vector3(center[0], center[2], -center[1])
-	_apply_follow_view(view, follow_focus)
+		if (flags & 2) == 0 and not follow_state.state.findClearView and policy.enabled_with_keyhole(obstruction_inputs.keyhole_active,obstruction_inputs.disable_with_keyhole,flags):
+			_alloy_inputs.obstruction = {"position":_alloy_inputs.position, "cameraPosition":follow_state.state.position,
+				"flags":flags, "query":_alloy_obstruction.bind(obstruction_inputs.world.generation)}
 
 # Mode 1 only accepts static BSP triangles. With no dynamic object IDs the
 # CX ray still visits the world's static Parts, including tile walkmeshes.
@@ -353,7 +257,7 @@ func alloy_follow_controls() -> PackedFloat32Array:
 		return PackedFloat32Array()
 	if not _alloy_prepared:
 		if not alloy_free_active.is_valid() or not alloy_free_active.call(): _held_follow_controls()
-		if not follow_state.prepare_controls(_alloy_inputs, _alloy_inputs.seconds, true):
+		if not follow_state.prepare_controls(_alloy_inputs, _alloy_inputs.seconds):
 			alloy_follow_error = "Invalid Alloy camera input"
 		_alloy_prepared = true
 	if not alloy_follow_error.is_empty(): return PackedFloat32Array()
@@ -396,48 +300,16 @@ func _apply_follow_view(view: Transform3D, follow_focus: Vector3) -> void:
 		view_updates += 1
 	target = follow_focus; distance = s.distance; yaw = deg_to_rad(s.yaw); pitch = deg_to_rad(90-s.pitch)
 
-# Follow state is stored in NWN coordinates, with the scalar quaternion
-# component first. Preserve roll, shoulder offsets and obstruction corrections.
-func publish_alloy_camera(generation: int, stock_fov: float) -> String:
-	if _follow_owner != 0:
-		return "CX owns this follow camera"
-	var error := _submit_alloy_camera(generation, stock_fov)
-	if error.is_empty(): _alloy_cut_pending = false
-	return error
-
-func _submit_alloy_camera(generation: int, stock_fov: float) -> String:
-	if follow_state == null or not follow_state.state.get("position") is Array or not follow_state.state.get("quaternion") is Array:
-		return "Missing NWN follow camera"
-	var p: Array = follow_state.state.position
-	var orientation: Array = follow_state.state.quaternion
-	if p.size() != 3 or orientation.size() != 4: return "Invalid NWN follow camera"
-	var eye := Vector3(p[0], p[1], p[2])
-	return ClassDB.class_call_static(&"NwnAlloy", &"camera", generation,
-		eye.x, eye.y, eye.z, orientation[0], orientation[1], orientation[2], orientation[3], effective_profile_fov(stock_fov), int(_alloy_cut_pending))
-
 func follow_valid(position: Vector3) -> bool:
 	if follow_state == null or follow_state.state.get("position") == null: return false
-	if _follow_owner != 0:
-		if not _alloy_solved or not is_instance_id_valid(_follow_owner) or not alloy_follow_error.is_empty(): return false
-		var subject := instance_from_id(_follow_owner) as Node3D
-		return is_instance_valid(subject) and subject.position == position and camera.global_transform.is_finite()
-	var view := camera.global_transform
-	var follow_focus := target
-	var direction := (follow_focus-view.origin).normalized()
-	if follow_state.has_adjusted_profile_focus():
-		return follow_state.profile_following(position) and -view.basis.z.dot(direction) > 0.999
-	var desired := position + Vector3.UP*float(follow_state.state.height)
-	return follow_focus.distance_to(desired) < 0.05 and -view.basis.z.dot(direction) > 0.999
+	if not _alloy_solved or not is_instance_id_valid(_follow_owner) or not alloy_follow_error.is_empty(): return false
+	var subject := instance_from_id(_follow_owner) as Node3D
+	return is_instance_valid(subject) and subject.position == position and camera.global_transform.is_finite()
 
 func configure(value: Camera3D, focus: Vector3) -> void:
 	camera = value
 	follow_transform_set = false
 	target = focus
-	home = camera.global_transform
-	home_target = focus
-	_read_pose()
-
-func _read_pose() -> void:
 	var offset := camera.global_position - target
 	distance = maxf(0.01, offset.length())
 	yaw = atan2(offset.x, offset.z)
@@ -445,9 +317,9 @@ func _read_pose() -> void:
 
 func _input(event: InputEvent) -> void:
 	if alloy_free_active.is_valid() and alloy_free_active.call(): return
-	if camera == null or gameplay_input_blocked:
+	if camera == null or follow_state == null or gameplay_input_blocked:
 		return
-	if follow_state!=null and event is InputEventKey and is_instance_valid(key_bindings):
+	if event is InputEventKey and is_instance_valid(key_bindings):
 		var code: int=key_bindings.physical(event)
 		if not event.pressed and physical_camera_keys.has(code):
 			physical_camera_keys.erase(code); camera_keys.clear()
@@ -466,7 +338,7 @@ func _input(event: InputEvent) -> void:
 			camera_mode_toggle_requested.emit()
 		get_viewport().set_input_as_handled()
 		return
-	if follow_state != null and event is InputEventKey and event.keycode in [KEY_HOME,KEY_END,KEY_INSERT,KEY_DELETE,KEY_PAGEUP,KEY_PAGEDOWN]:
+	if event is InputEventKey and event.keycode in [KEY_HOME,KEY_END,KEY_INSERT,KEY_DELETE,KEY_PAGEUP,KEY_PAGEDOWN]:
 		if not event.pressed: camera_keys.erase(event.keycode)
 		else:
 			if not event.echo and not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed and not _typing():
@@ -493,7 +365,7 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if alloy_free_active.is_valid() and alloy_free_active.call(): return
 	if gameplay_input_blocked: return
-	if camera == null:
+	if camera == null or follow_state == null:
 		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
@@ -501,66 +373,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			var ticks: float=event.factor if event.button_index==MOUSE_BUTTON_WHEEL_UP else -event.factor
 			# Stock 0x1406f1480 multiplies wheel movement by 7.5 and the
 			# configured wheel factor. Keyboard zoom has its own fixed rate.
-			if follow_state!=null: follow_state.input({"zoom":follow_state.mul(7.5*ticks,float(_active_profile.get("wheel_sensitivity",wheel_sensitivity)))})
-			else: zoom(pow(1.12,-ticks))
-	if follow_state == null and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_HOME:
-		reset()
-
-func _process(delta: float) -> void:
-	if gameplay_input_blocked: return
-	var began:=Timing.begin()
-	_profile_process(delta)
-	Timing.finish("callback_camera",began)
-func _profile_process(delta: float) -> void:
-	if camera == null or not keyboard_pan or not get_window().has_focus():
-		return
-	if _typing():
-		return
-	var axis := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S)))
-	if axis != Vector2.ZERO:
-		pan(axis, minf(delta, 0.1), Input.is_physical_key_pressed(KEY_SHIFT))
-
-func pan(axis: Vector2, delta: float, fast: bool = false) -> void:
-	var forward := target - camera.global_position
-	forward.y = 0
-	forward = forward.normalized()
-	var right := forward.cross(Vector3.UP)
-	var offset := (right * axis.normalized().x + forward * axis.normalized().y) * delta * (20.0 if fast else 7.0)
-	target += offset
-	camera.global_position += offset
+			follow_state.input({"zoom":follow_state.mul(7.5*ticks,wheel_sensitivity)})
 
 func orbit(relative: Vector2) -> void:
-	if follow_state != null:
-		var physical_width:=get_viewport().get_stretch_transform().basis_xform(Vector2(get_viewport().get_visible_rect().size.x,0)).length()
-		if _active_profile.is_empty():
-			follow_state.input(follow_state.pointer(relative.x,relative.y,maxf(1,physical_width)))
-		else:
-			var sensitivity := float(_active_profile.get("look_multiplier", 1.0))
-			var vertical := -relative.y if _active_profile.get("invert_look_y", false) else relative.y
-			follow_state.input(follow_state.pointer(relative.x*sensitivity,vertical*sensitivity,maxf(1,physical_width)))
-		# Public input diagnostics expose the queued yaw; the quaternion changes
-		# only when the original Follow step consumes that impulse next frame.
-		yaw = deg_to_rad(float(follow_state.state.yaw)+float(follow_state.state.turnDelta))
-		return
-	yaw -= relative.x * 0.006
-	pitch = clampf(pitch + relative.y * 0.006, deg_to_rad(10), deg_to_rad(85))
-	_apply()
-
-func zoom(factor: float) -> void:
-	if follow_state != null:
-		follow_state.input({"zoom":7.5 if factor < 1 else -7.5})
-		return
-	distance = clampf(distance * factor, 2.0, 140.0)
-	_apply()
-
-func _apply() -> void:
-	camera.global_position = target + Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * distance
-	camera.look_at(target, Vector3.UP)
-
-func reset() -> void:
-	target = home_target
-	camera.global_transform = home
-	_read_pose()
+	if follow_state == null: return
+	var physical_width:=get_viewport().get_stretch_transform().basis_xform(Vector2(get_viewport().get_visible_rect().size.x,0)).length()
+	follow_state.input(follow_state.pointer(relative.x,relative.y,maxf(1,physical_width)))
+	# Public input diagnostics expose the queued yaw; the quaternion changes
+	# only when the original Follow step consumes that impulse next frame.
+	yaw = deg_to_rad(float(follow_state.state.yaw)+float(follow_state.state.turnDelta))
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:

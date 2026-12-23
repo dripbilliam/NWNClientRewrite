@@ -1023,7 +1023,6 @@ func run() -> void:
 	login_profiles.visibility_changed.connect(_profile_visibility_changed)
 	login_profiles.request.connect(send)
 	render_settings=RenderSettings.new(); render_settings_layer.add_child(render_settings)
-	render_settings.alloy_interact = true
 	render_settings.native_config = true
 	render_settings.set_log_debug_nui_available(is_instance_valid(_alloy_renderer))
 	render_settings.configure_alloy_point_shadows(args.has("native-shadow-lights"))

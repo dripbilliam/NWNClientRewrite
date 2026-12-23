@@ -270,7 +270,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 				camera=Camera3D.new();host.add_child(camera);camera.near=0.1;camera.far=150;camera.current=true;camera.position=Vector3(0,15,15)
 				controller=CameraController.new();host.add_child(controller);controller.configure(camera,Vector3.ZERO)
 				configure_camera_preferences()
-			controller.keyboard_pan=false;_native_entry_next(state,"registry")
+			_native_entry_next(state,"registry")
 		"registry":
 			registry=Registry.new()
 			if is_instance_valid(_alloy_renderer): _alloy_renderer.bind_camera(camera, registry, world)
@@ -734,7 +734,6 @@ func receive(message: Dictionary) -> void:
 					camera=Camera3D.new(); host.add_child(camera); camera.near=0.1; camera.far=150; camera.current=true; camera.position=Vector3(0,15,15)
 					controller=CameraController.new(); host.add_child(controller); controller.configure(camera,Vector3.ZERO)
 					configure_camera_preferences()
-				controller.keyboard_pan=false
 				creation_trace("snapshot:registry-hud-before")
 				FrameProfile.finish("transition_camera_setup_ms",transition_began);transition_began=FrameProfile.begin()
 				registry=Registry.new()
@@ -1483,10 +1482,8 @@ func _profile_tick() -> void:
 			var attached := _follow_subject_id()
 			var subject: Node3D = world.instances.get(attached)
 			if is_instance_valid(subject):
-				var native := is_instance_valid(_alloy_renderer)
-				var height := _follow_height(world.desired.get(attached, {}).get("object", {})) if native else 1.0
-				controller.follow_frame(subject.position,rad_to_deg(atan2(movement.orientation.y,movement.orientation.x)),int(movement.animation),root.get_process_delta_time(),height,dialog_inputs,native_camera_obstruction_inputs(),
-					subject if native else null)
+				var height := _follow_height(world.desired.get(attached, {}).get("object", {}))
+				controller.follow_frame(subject,root.get_process_delta_time(),height,dialog_inputs,native_camera_obstruction_inputs())
 		FrameProfile.finish("camera_follow_ms", camera_stage_began)
 		camera_stage_began = FrameProfile.begin()
 		native_camera_view_updated(position)

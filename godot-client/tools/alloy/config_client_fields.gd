@@ -123,8 +123,9 @@ func _debug(f: Fields, p: Options) -> void:
 	f.page = "Debug"
 	f.section = "Graphics"
 	f.resettable = true
-	f.number("fov_degrees", "Vertical field of view", p.fov_degrees,
-		Options.CameraFov.MIN_DEGREES, Options.CameraFov.MAX_DEGREES, 1)
+	f.number("fov_degrees", "Base vertical field of view", p.fov_degrees,
+		Options.CameraFov.MIN_DEGREES, Options.CameraFov.MAX_DEGREES, 1, false,
+		"Active CX camera modes use their own field of view. Cutscenes use this base setting.")
 	f.resettable = false
 	f.number("gamma", "Gamma", p.gamma_value, Layout.GammaPreference.MINIMUM, Layout.GammaPreference.MAXIMUM, Layout.GammaPreference.STEP)
 	f.add("tile_borders_enabled", "Show scenery beyond area edges", "check", p.tile_borders_enabled, false, "Applies on next load.")

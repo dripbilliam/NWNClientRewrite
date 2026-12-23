@@ -172,6 +172,8 @@ if ($WindowWorld) {
         Write-Warning 'Display discovery failed. Using the default display for the window check.'
     }
     & "$project/tools/alloy/ensure-alloy.ps1"
+    $oldProfile = $env:NWNANALOG_ALLOY_PROFILE
+    $oldFunctional = $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK
     Invoke-AlloyClientCheck 'first_reveal_check' 'Alloy first reveal loading checks passed'
     $oldInstall = $env:NWNANALOG_CATALOG_TEST_INSTALL
     try {
@@ -201,7 +203,13 @@ if ($WindowWorld) {
             $worldArgs += '--staged-dense'
             $log = Join-Path $out 'denseperf/window_world_check.log'
         }
-        & "$project/.tools/Godot_v4.7.2-stable_win64_console.exe" @screenArgs --windowed --resolution 1280x800 `
+        # UiHost must use the same font exports and isolated settings as a live client.
+        $gui = Get-Content -LiteralPath "$project/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
+        $windowExe = Join-Path $project $gui.relative
+        if ((Get-FileHash -LiteralPath $windowExe).Hash.ToLowerInvariant() -cne $gui.sha256) { throw 'Unverified Alloy window host' }
+        $env:NWNANALOG_ALLOY_PROFILE = Join-Path $out ('trial-profiles/window-follow-' + [guid]::NewGuid().ToString('N'))
+        $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK = '1'
+        & $windowExe @screenArgs --windowed --resolution 1280x800 `
             --path $project --max-fps 48 --quit-after 5600 --script res://tools/alloy/window_world_check.gd -- @worldArgs 2>&1 |
             Tee-Object -FilePath $log | Select-String '^ALLOY window (stable|verified|check passed)'
         if ($LASTEXITCODE -or (Select-String -LiteralPath $log -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
@@ -210,6 +218,8 @@ if ($WindowWorld) {
             !(Select-String -LiteralPath $log -Pattern 'ALLOY window check passed' -Quiet)) { throw "Window check failed. See $log" }
     } finally {
         $env:NWNANALOG_CATALOG_TEST_INSTALL = $oldInstall
+        $env:NWNANALOG_ALLOY_PROFILE = $oldProfile
+        $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK = $oldFunctional
     }
 }
 

@@ -34,11 +34,15 @@ func _run() -> void:
 	var rules: Dictionary = Portable.rules().settings
 	_check(rules.get("enhancements/detached_camera_enabled") == "bool", "Missing archived camera preference")
 	var profile_rule: String = rules["enhancements/camera_profiles"]
-	var profile := {"2":{"camera_relative_steering":true}}
+	var profile := {"2":{"camera_relative_steering":true, "fov_degrees":65.0, "smoothing_seconds":0.25,
+		"minDist":3.0, "maxDist":24.0, "recenter":false}}
 	var preserved: Variant = Portable.canonical(profile_rule, profile, true)
 	_check(preserved == profile and Portable.config_value(profile_rule, preserved) == {2:profile["2"]}
 			and Portable.canonical(profile_rule, {"2":{"camera_relative_steering":1}}, true) == null,
 			"Legacy camera steering archive was lost or accepted invalid data")
+	_check(rules.get("enhancements/camera_profiles_enabled") == "bool", "Legacy profile toggle missing")
+	for bad in [{"minDist":6,"maxDist":2}, {"invert_look_y":1}, {"fov_degrees":121}, {"unknown":false}]:
+		_check(Portable.canonical(profile_rule, {"2":bad}, true) == null, "Invalid archived camera fields " + str(bad))
 	var rule: String = rules["enhancements/target_selection"]
 	var archive: Variant = Portable.canonical(rule, targeting, true)
 	_check(rules.get("enhancements/target_selection_enabled") == "bool" and archive is Dictionary
@@ -67,7 +71,6 @@ func _run() -> void:
 	var settings := Settings.new()
 	root.add_child(settings)
 	settings.native_config = true
-	settings.alloy_interact = true
 	settings.setup(path, layout)
 	var options := Options.new()
 	root.add_child(options)
@@ -76,6 +79,9 @@ func _run() -> void:
 	var fields := {}
 	for row: Dictionary in JSON.parse_string(options._data()).fields: fields[row.id] = row
 	_check(settings.content == null and settings.client_option_nodes.is_empty(), "Legacy controls created")
+	_check("camera_profiles_enabled" not in settings and "camera_profile_editor" not in settings
+			and "alloy_interact" not in settings and not fields.has("client/camera_profiles_enabled"),
+			"Legacy camera profile editor installed")
 	_check(not settings.has_signal("nearby_interaction_changed") and not settings.has_method("set_nearby_interaction"),
 			"Legacy nearby edits are still installed")
 	_check(not settings.has_signal("target_selection_changed") and not settings.has_method("set_target_selection"),

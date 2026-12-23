@@ -38,7 +38,6 @@ func _run() -> void:
 	var settings := Settings.new()
 	root.add_child(settings)
 	settings.native_config = true
-	settings.alloy_interact = true
 	settings.setup(path, layout)
 	var options := Options.new()
 	root.add_child(options)

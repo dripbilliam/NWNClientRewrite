@@ -1,5 +1,4 @@
 extends "res://systems/native_data/menu_definition.gd"
-const CameraProfileEditor = preload("res://systems/native_data/camera_profile_editor.gd")
 const GammaPreference = preload("res://systems/native_data/gamma_preference.gd")
 const TooltipPreferences = preload("res://systems/native_data/tooltip_preferences.gd")
 const VIOLENCE_LABELS := ["Low", "Full", "Special"] # Stock TLK 66092, 66194, 66195
@@ -68,7 +67,7 @@ const CHECKS := {
 
 # Replacement-only Client Options: contents, not widget construction or actions.
 static func definition(atmosphere_min_distance: float, atmosphere_max_distance: float,
-		render_scales: Array, upscalers: Array, alloy_interact: bool = false) -> Array:
+		render_scales: Array, upscalers: Array) -> Array:
 	var spacing_help := "Adds space between quickbar slots before scaling. Set to 0 to use the standard spacing."
 	var quickbars: Array = [
 		label("Quickbars and compass"),
@@ -128,10 +127,8 @@ static func definition(atmosphere_min_distance: float, atmosphere_max_distance: 
 				]),
 				control("column", "enhancements_camera", {"name": "Camera controls"}, [
 					label("Camera controls"),
-				] + ([label("Camera profiles, steering and free camera are in CX settings.")] if alloy_interact else [
-					help_check("camera_profiles_enabled_toggle", "Use separate camera profiles",
-						"Applies your saved camera preferences separately in Chase, Top-down, and Driving modes."),
-				] + CameraProfileEditor.definition())),
+					label("Camera profiles, steering and free camera are in CX settings."),
+				]),
 			]),
 			control("column", "enhancements_group_interface_hud", {"name": "Interface and HUD"}, [
 				label("Interface and HUD"),

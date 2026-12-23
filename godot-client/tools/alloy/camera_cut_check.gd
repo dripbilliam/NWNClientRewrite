@@ -12,6 +12,7 @@ const STEP := 0.016
 const GEOMETRY := 2
 var _problem := false
 var _samples := 0
+var _requested_fov := 45.0
 var _previous_follow: Dictionary = {}
 
 func _require(ok: bool, stage: String) -> bool:
@@ -29,11 +30,9 @@ func _history(expected: int, stage: String) -> bool:
 func _sample_subject() -> void:
 	var id := _follow_subject_id()
 	var subject: Node3D = world.instances[id]
-	var motion: Dictionary = world.motion.objects[world.controlled_id]
 	var dialog := camera_dialog_inputs() if not controller.follow_state.dialog_camera.is_empty() else {}
-	controller.follow_frame(subject.position, rad_to_deg(atan2(motion.orientation.y, motion.orientation.x)),
-			int(motion.animation), STEP, _follow_height(world.desired[id].object), dialog,
-			{"world":world,"keyhole_active":false,"disable_with_keyhole":false}, subject)
+	controller.follow_frame(subject, STEP, _follow_height(world.desired[id].object), dialog,
+			{"world":world,"keyhole_active":false,"disable_with_keyhole":false})
 
 func _refused(generation: int, fov: float, stage: String, retire := false) -> bool:
 	# Use the actual inputs from this visit. A stale generation or invalid
@@ -58,7 +57,7 @@ func _refused(generation: int, fov: float, stage: String, retire := false) -> bo
 func _advance() -> bool:
 	var motion: Dictionary = world.motion.objects[world.controlled_id]
 	return _require(_alloy_renderer._advance_follow(self, world, STEP, world.controlled_id, GEOMETRY,
-			motion.render, controller.effective_profile_fov(45.0)), "CX follow " + _alloy_renderer._fault)
+			motion.render, _requested_fov), "CX follow " + _alloy_renderer._fault)
 
 func _publish(stage: String, cut: bool, gate := -1) -> bool:
 	for id in world.instances:
@@ -149,7 +148,12 @@ func _exercise(start: Vector3) -> bool:
 	if not _require(not initial.findClearView and initial.get("clearViewQueries", 0) in [1,2,3,4], "entry search"): return false
 	if not _publish("entry resume", false, 0) or not _publish("steady", false, 0): return false
 	if not _control_gap(): return false
-	if not _require(not controller.publish_alloy_camera(epoch, 45.0).is_empty(), "duplicate camera submission"): return false
+	if not _require(not controller.has_method("publish_alloy_camera") and not controller.has_method("_submit_alloy_camera")
+			and not controller.has_method("set_camera_profiles") and not controller.follow_state.has_method("update")
+			and not controller.follow_state.has_method("obstruction_prediction"), "Godot camera owner retained"): return false
+	var duplicate: String = ClassDB.class_call_static(Output.BACKEND, &"camera", epoch,
+			0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, _requested_fov, 0)
+	if not _require(duplicate.contains("CX follow owns this camera"), "duplicate camera admission " + duplicate): return false
 	var old_yaw: float = controller.follow_state.state.yaw
 	controller.orbit(Vector2(140, 10))
 	if not _publish("orbit", false) or not _require(old_yaw != controller.follow_state.state.yaw, "orbit ignored"): return false
@@ -160,14 +164,13 @@ func _exercise(start: Vector3) -> bool:
 	if not _publish("same mode", false): return false
 	set_camera_mode(1)
 	if not _publish("return to follow", true): return false
-	controller.set_camera_profiles(true, {1:{"fov_degrees":65.0}})
-	if not _publish("profile", true): return false
-	controller.set_camera_profile_suspended(true)
-	if not _publish("restore FOV", true): return false
-	controller.set_camera_profile_suspended(false)
-	if not _publish("resume FOV", true): return false
-	controller.set_camera_profiles(false, {})
-	if not _publish("disable profile", true): return false
+	# Active CX camera modes own their FOV. This offscreen run uses the
+	# unmodified Top-down mode, whose default is 45 degrees.
+	for angle in [65.0, 45.0]:
+		_requested_fov = angle
+		if not _publish("active mode FOV", false, 0) or not _require(is_equal_approx(camera.fov, 45.0),
+				"Base FOV displaced CX Top-down FOV " + str(camera.fov)): return false
+		if not _publish("steady FOV", false, 0): return false
 	_receive(SUBJECT, start + Vector3.RIGHT)
 	world.apply_pose(SUBJECT)
 	if not _publish("correction", false): return false
@@ -370,7 +373,10 @@ func _server_camera() -> bool:
 	if not _publish("locked", false, 7) or not _require(state.yaw == locked_yaw, "native lock ignored"): return false
 	_camera_command({"kind":"camera-lock","axis":"yaw","locked":false})
 	receive({"connection":session_connection,"kind":"raw-camera-cutscene","enabled":true})
-	if not _publish("cutscene", false, 4): return false
+	_requested_fov = 65.0
+	if not _publish("cutscene", false, 4) or not _require(is_equal_approx(camera.fov, _requested_fov),
+			"Cutscene did not use base FOV " + str(camera.fov)): return false
+	_requested_fov = 45.0
 	receive({"connection":session_connection,"kind":"raw-camera-cutscene","enabled":false})
 	receive_camera_dialog({"kind":"dialog-entry","speakerId":SUBJECT + 1}, epoch)
 	receive_camera_dialog({"kind":"dialog-replies","firstCount":1,"flag1":false}, epoch)
