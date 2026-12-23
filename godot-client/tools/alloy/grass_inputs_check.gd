@@ -107,9 +107,9 @@ func _check_pushers(generation: int, enabled: bool, expected: int, stage: String
 		if g.drawn > before and g.pushers == expected and g.cullers == 0: return true
 	return _check(false, "%s expected %d grass pushers, got %s" % [stage, expected, str(_stats().grass)])
 
-func _move_group(generation: int, owners: Array, plan: Array, appearance: int) -> bool:
+func _move_group(generation: int, owners: Array, plan: Array, appearance: int, gear_only: bool) -> bool:
 	if not _check_pushers(generation, true, 0, "unoccupied terrain"): return false
-	for index in GROUP_SIZE:
+	for index in (1 if gear_only else GROUP_SIZE):
 		var id := ActorCheck.WEARER + index
 		var actor := ActorCheck.wearer(id, plan.size())
 		var point := Vector3(3 + index, 5, 0)
@@ -120,6 +120,7 @@ func _move_group(generation: int, owners: Array, plan: Array, appearance: int) -
 			return false
 		owners.append(actor)
 	if not _check_pushers(generation, false, 0, "parting disabled"): return false
+	if gear_only: return _check_pushers(generation, true, 0, "bare skeleton with weapon")
 	if not _check_pushers(generation, true, GROUP_SIZE, "all nearby actors"): return false
 	var moving: ActorCheck.Actor = owners.back()
 	var far_pose := {"render":Vector3(95, 95, 0), "orientation":Vector3(1, 0, 0)}
@@ -130,11 +131,11 @@ func _move_group(generation: int, owners: Array, plan: Array, appearance: int) -
 	if not _check(error.is_empty(), "return to field " + error): return false
 	return _check_pushers(generation, true, GROUP_SIZE, "actor returned")
 
-func _parting(generation: int, catalog: Catalog, appearance: int) -> bool:
-	var plan := _grass_body(catalog, appearance)
+func _parting(generation: int, catalog: Catalog, appearance: int, gear_only := false) -> bool:
+	var plan := ActorCheck.weapon_plan("wswls") if gear_only else _grass_body(catalog, appearance)
 	if plan.is_empty(): return false
 	var owners := []
-	var ok := _move_group(generation, owners, plan, appearance)
+	var ok := _move_group(generation, owners, plan, appearance, gear_only)
 	for actor in owners:
 		actor.rigs.unbind_alloy_models(generation, actor.object_id)
 		var error: String = ClassDB.class_call_static(BACKEND, &"remove_actor", generation, actor.object_id)
@@ -142,7 +143,8 @@ func _parting(generation: int, catalog: Catalog, appearance: int) -> bool:
 		actor.free()
 	if not ok or not _check_pushers(generation, true, 0, "withdrawn actors"): return false
 	if not _check_pushers(generation, false, 0, "restored parting option"): return false
-	print("CX grass parting verified with five actors, range exit, return and withdrawal")
+	if gear_only: print("CX ignored the reused actor ID with only a weapon attached")
+	else: print("CX grass parting verified with five actors, range exit, return and withdrawal")
 	return true
 
 func _publish_grass(stream: AreaStream, generation: int, visit: Visit) -> bool:
@@ -170,9 +172,8 @@ func _publish_grass(stream: AreaStream, generation: int, visit: Visit) -> bool:
 	for mode in [Grass.FULL, Grass.FAST, Grass.DISABLED, Grass.FULL]:
 		if not _draw_grass(generation, mode, visit): return false
 	if not _parting(generation, stream.assets.catalog, OGRE): return false
-	if "--check-modular-grass" in OS.get_cmdline_user_args():
-		return _parting(generation, stream.assets.catalog, ActorCheck.HUMAN)
-	return true
+	if not _parting(generation, stream.assets.catalog, ActorCheck.HUMAN): return false
+	return _parting(generation, stream.assets.catalog, ActorCheck.HUMAN, true)
 
 func _visit_grass(catalog: Catalog, lights: Dictionary, data: Dictionary, generation: int, visit: Visit = Visit.NORMAL) -> bool:
 	var room := LiveWorld.new()

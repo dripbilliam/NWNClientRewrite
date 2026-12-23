@@ -555,6 +555,12 @@ Phase 2 reproduced a stale Move in the real CX InventoryWindow after UiHost.Clea
 
 After pushing and verifying this checkpoint and its bundle, permit only a standalone loss-of-pointer input to InventoryService on the separate branch. Let CX release the player and associate presses, drags, title and scrollbar gestures, the corresponding move latch and the prompt's slider and title gestures. Reuse the stock resets. Leave inventory membership, selection, search, page, automatic transfers, gold, server commands, drawing and original-game behavior intact. NWNAnalog must supply only real focus or surface loss and remove the window hide/show attempt.
 
+### 40. Standalone modular creature geometry in grass
+
+Self-approved for #25 after verifying project 2393a63c35a91433dd6aa45aa671b2ad7bffb8e9 and matching standalone bundle 315f51b18bba10aa73d9187c9da23994f37146c8. On the same DensePerf patch CX counted five single-model creatures, four after moving one away, five on return and zero after withdrawal. Supplying the production outfit with fifteen installed body grafts on each of five pmh0 skeletons still yielded zero. HitBounds.Refresh records bounds per object and the skeleton contains no mesh. Neither attaching equipment nor admitting the real grafts gives the skeleton geometry of its own. Supplying a synthetic box, changing the rig or preselecting actors in NWNAnalog would change collision or duplicate CX ownership.
+
+Permit only GrassField.WalkPushers on the separate standalone branch to recognize an otherwise eligible creature with empty root bounds when a visible graft belonging to that root in the active scene has valid CX geometry. Count the existing root once at its existing position. Keep empty rigs, references and held equipment excluded. Preserve original-game behavior, collision data, culling, field math, shaders and all lifetimes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -21,7 +21,7 @@ func _check(ok: bool, label: String) -> bool:
 		push_error("Alloy actor lifetime — " + label)
 	return ok
 
-func _plan(weapon: String) -> Array:
+static func weapon_plan(weapon: String) -> Array:
 	var plan := [{"model":"pmh0", "anchor":"", "parent_model":-1, "follow":false, "bitmap":"", "is_plt":false,
 			"plt_rows":[0, 1, 2, 3, 4, 5, 6, 7, 176, 1791]}]
 	for section: String in ["b", "m", "t"]:
@@ -48,7 +48,7 @@ func _counts(label: String, count: int) -> bool:
 				label, count, 4 * count, live.get("actors"), live.get("pieces")])
 
 func _admit(actor: Actor, motion: Dictionary, expected: String, count: int, plan: Array = []) -> bool:
-	var error := Presenter.admit_actor(_generation, actor.object_id, actor, _plan("wswls") if plan.is_empty() else plan,
+	var error := Presenter.admit_actor(_generation, actor.object_id, actor, weapon_plan("wswls") if plan.is_empty() else plan,
 			motion.merged(IDLE), HUMAN, 0, 0)
 	var accepted := expected.is_empty()
 	var matches := error.is_empty() if accepted else error.contains(expected) and not error.contains("rollback failed")
@@ -70,7 +70,7 @@ func _single_clip(actor: Actor) -> bool:
 	# unverified layered queue or overwritten with a Gob's active run.
 	var error: String = ClassDB.class_call_static(BACKEND, &"actor", _generation, WEARER)
 	if not _check(error.is_empty(), "single clip actor " + error): return false
-	error = Presenter._admit_alloy_pieces(_generation, WEARER, _plan("wswls"))
+	error = Presenter._admit_alloy_pieces(_generation, WEARER, weapon_plan("wswls"))
 	if error.is_empty(): error = Presenter.publish_actor_pose(_generation, WEARER, actor, REST)
 	if error.is_empty(): error = ClassDB.class_call_static(BACKEND, &"play_animation", _generation, WEARER, 0, "run", 1.2, 0, 0.0, 0)
 	if _check(error.is_empty(), "single clip " + error):
@@ -96,7 +96,7 @@ func _queue_rollback(actor: Actor) -> bool:
 	var playing := int(_stats().playingActors)
 	var error: String = ClassDB.class_call_static(BACKEND, &"actor", _generation, WEARER)
 	if not _check(error.is_empty(), "queue actor " + error): return false
-	error = Presenter._admit_alloy_pieces(_generation, WEARER, _plan("wswls"))
+	error = Presenter._admit_alloy_pieces(_generation, WEARER, weapon_plan("wswls"))
 	if error.is_empty(): error = Presenter.publish_actor_pose(_generation, WEARER, actor, REST)
 	if error.is_empty(): error = Presenter.publish_actor_motion(_generation, WEARER, IDLE, HUMAN, 0, 0)
 	if error.is_empty(): error = ClassDB.class_call_static(BACKEND, &"play_animation", _generation, WEARER, 0, "run", 1.2, 0, 0.0, 1)
@@ -189,7 +189,7 @@ func _exercise(actor: Actor, other: Actor, duplicate: Actor) -> bool:
 	var models: Array = actor.rigs.entities[WEARER].models
 	# Reject a bad socket and a late palette after a real Gob::Append. Reuse
 	# the actor immediately and leave the separately admitted neighbor live.
-	var grafts := _plan("wswls")
+	var grafts := weapon_plan("wswls")
 	grafts[1] = {"model":"pmh0_footr001", "anchor":"rfoot_g", "parent_model":0, "graft":true,
 		"follow":false, "bitmap":"", "is_plt":false}
 	grafts[2] = grafts[1].duplicate()
@@ -201,7 +201,7 @@ func _exercise(actor: Actor, other: Actor, duplicate: Actor) -> bool:
 	if not _admit(actor, REST, "PLT row 1792", 1, grafts): return false
 	for turn in SWAPS:
 		var weapon := "wswls" if turn % 2 == 0 else "wspsc"
-		var plan := _plan(weapon)
+		var plan := weapon_plan(weapon)
 		match turn % 4:
 			0:
 				# Two weapon sections already belong to CX when the third fails.
@@ -219,7 +219,7 @@ func _exercise(actor: Actor, other: Actor, duplicate: Actor) -> bool:
 				if not _admit(actor, REST, "Alloy model binding disagrees", 1, plan): return false
 				models.append({})
 		# Reuse this exact instance, ID and initial pose, including after a failed bind.
-		if not _admit(actor, REST, "", 2, _plan(weapon)): return false
+		if not _admit(actor, REST, "", 2, weapon_plan(weapon)): return false
 		if turn == 0 and not _late_updates(): return false
 		var pixels: String = ClassDB.class_call_static(BACKEND, &"check_equipment", WEARER, turn)
 		if not _check(pixels.is_empty(), "equipped weapon " + pixels): return false
