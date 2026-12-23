@@ -9,32 +9,12 @@ const ABILITY_LABELS := {"str":"lstrength", "dex":"ldexterity", "con":"lconstitu
 		"int":"lintelligence", "wis":"lwisdom", "cha":"lcharisma"}
 const BUTTONS := ["ctl_btn_x", "ctl_chr_btn_tab1", "ctl_chr_btn_tab2", "ctl_chr_btn_tab3", "ctl_chrsht_resiz"]
 
-# The previous inventory painter and its shared artwork cache are retired.
-static func _art_owners(desktop) -> Array:
-	return [desktop.art]
-
-static func stop_observing(desktop) -> void:
-	for art in _art_owners(desktop):
-		art.binding_requested.disconnect(art.get_meta(&"sheet_check_watch"))
-		art.remove_meta(&"sheet_check_watch")
-	desktop.sheet.remove_meta(&"sheet_art_proof")
+static func has_legacy_art(desktop) -> bool:
+	return "art" in desktop or not desktop.find_children("*", "SubViewport", true, false).is_empty()
 
 static func observe(desktop, visit: Dictionary) -> void:
-	var portrait: String = desktop.art.portrait_resource(desktop.sheet_portrait())
-	var watch := {"portrait":portrait, "existing":[], "requests":[]}
-	visit.sheetArt = watch
-	for art in _art_owners(desktop):
-		var image: Texture2D = art.textures.get(portrait)
-		watch.existing.append(str(image.get_instance_id()) if image != null else "")
-		var event := func(key: String):
-			if key == portrait or key.begins_with("gui_chrsht_") or key.begins_with("gui:pnl_chrsht_char:") \
-					or key.begins_with("gui:ctl_chrsht_lvlup:") or key.begins_with("gui:ctl_chrsht_lstbx:") \
-					or key.begins_with("gui:pnl_chrsht_skils:") or key.begins_with("gui:ctl_chrsht_desc:") \
-					or key.begins_with("gui:ctl_chr_btn"):
-				watch.requests.append(key)
-		art.binding_requested.connect(event)
-		art.set_meta(&"sheet_check_watch", event)
-	desktop.sheet.set_meta(&"sheet_art_proof", watch)
+	visit.sheetArt = {"portrait":desktop.portrait_resource(desktop.sheet_portrait()),
+			"legacyAtOpen":has_legacy_art(desktop)}
 
 static func _godot_clear(desktop, portrait: String) -> String:
 	var frame = desktop.sheet_frame
@@ -56,27 +36,8 @@ static func _godot_clear(desktop, portrait: String) -> String:
 			or level.get_parent() != sheet.alloy_inputs or level.slot != 8 or not level.hit.is_valid() \
 			or "frame_skin" in desktop.owner_ui.inventory:
 		return "Godot still prepared a level control or CX lost its input"
-	var watch: Dictionary = sheet.get_meta(&"sheet_art_proof")
-	if watch.portrait != portrait or not watch.requests.is_empty(): return "Unexpected Godot sheet bindings " + str(watch)
-	var keys: Array = []
-	var owners := _art_owners(desktop)
-	for index in owners.size():
-		var art = owners[index]
-		var image: Texture2D = art.textures.get(portrait)
-		if watch.existing[index] != (str(image.get_instance_id()) if image != null else ""):
-			return "Godot acquired or replaced the character portrait"
-		for key in art.textures:
-			if key != portrait: keys.append(key)
-		keys.append_array(art.models.textures.keys())
-		keys.append_array(art.models.pending.keys())
-		keys.append_array(art.jobs.values())
-		keys.append_array(art.binding_resources.values())
-	for key in keys:
-		if key == portrait or key.begins_with("gui_chrsht_") or key.begins_with("gui:pnl_chrsht_char:") \
-				or key.begins_with("gui:ctl_chrsht_lvlup:") or key.begins_with("gui:ctl_chrsht_lstbx:") \
-				or key.begins_with("gui:pnl_chrsht_skils:") or key.begins_with("gui:ctl_chrsht_desc:") \
-				or key.begins_with("gui:ctl_chr_btn"):
-			return "Godot prepared character sheet art " + key
+	if has_legacy_art(desktop) or portrait != desktop.portrait_resource(desktop.sheet_portrait()):
+		return "Legacy desktop art or an unexpected character portrait"
 	return ""
 
 static func _details(desktop, body: Dictionary) -> String:
@@ -84,8 +45,8 @@ static func _details(desktop, body: Dictionary) -> String:
 	var panel = desktop.sheet
 	var owner = frame.alloy_header.details
 	if owner == null or not owner.body.is_visible_in_tree() or not owner.bar.is_visible_in_tree() \
-			or not owner.bar.alloy_input or not owner.bar.alloy_bounds_ready or owner.bar.range_control.visible \
-			or owner.bar.rail != null or owner.bar.thumb != null or owner.bar.scroll != null \
+			or not owner.bar.alloy_pick.is_valid() or not owner.bar.alloy_bounds_ready or owner.bar.range_control.visible \
+			or "rail" in owner.bar or "thumb" in owner.bar or owner.bar.scroll != null \
 			or owner.body.get_parent() != frame.stage or owner.bar.get_parent() != frame.stage \
 			or not panel.find_children("*", "RichTextLabel", true, false).is_empty():
 		return "Character detail controls are missing or still use Godot text/scroll rendering"
@@ -123,8 +84,8 @@ static func _list_controls(desktop, current: Dictionary) -> String:
 			or doc.text == 0 or doc.scene == 0 or doc.camera == 0 or doc.viewport <= 0 or not doc.scrollbar is Dictionary:
 		return "Missing CX character description " + str(doc)
 	if owner == null or not owner.body.is_visible_in_tree() or not owner.bar.is_visible_in_tree() \
-			or not owner.bar.alloy_input or not owner.bar.alloy_bounds_ready or owner.bar.range_control.visible \
-			or owner.bar.rail != null or owner.bar.thumb != null or owner.bar.scroll != null:
+			or not owner.bar.alloy_pick.is_valid() or not owner.bar.alloy_bounds_ready or owner.bar.range_control.visible \
+			or "rail" in owner.bar or "thumb" in owner.bar or owner.bar.scroll != null:
 		return "Missing native description input or duplicate Godot scrollbar"
 	var list = frame.alloy_header.rows
 	var roster: Variant = entries.get("roster")
@@ -136,9 +97,9 @@ static func _list_controls(desktop, current: Dictionary) -> String:
 		return "Missing CX entry roster or clipped input region"
 	if not entries.rows.is_empty() and (roster.step <= 0 or roster.total <= 0):
 		return "Invalid CX linked row extent"
-	if roster.scrollbar != null and (not list.bar.is_visible_in_tree() or not list.bar.alloy_input \
-			or not list.bar.alloy_bounds_ready or list.bar.range_control.visible or list.bar.rail != null \
-			or list.bar.thumb != null or list.bar.scroll != null or roster.scrollbar.parent != roster.list):
+	if roster.scrollbar != null and (not list.bar.is_visible_in_tree() or not list.bar.alloy_pick.is_valid() \
+			or not list.bar.alloy_bounds_ready or list.bar.range_control.visible or "rail" in list.bar \
+			or "thumb" in list.bar or list.bar.scroll != null or roster.scrollbar.parent != roster.list):
 		return "The row list still has a Godot scroll renderer or lost its CX rail"
 	for i in entries.rows.size():
 		var row: Dictionary = panel.entry_data[i]
@@ -594,7 +555,7 @@ static func _statistics(desktop, current: Dictionary) -> String:
 	var sheet = desktop.sheet
 	var frame = desktop.sheet_frame
 	var model: Dictionary = sheet.state.model
-	var portrait: String = desktop.art.portrait_resource(desktop.sheet_portrait())
+	var portrait: String = desktop.portrait_resource(desktop.sheet_portrait())
 	var issue := _godot_clear(desktop, portrait)
 	if not issue.is_empty(): return issue
 	if not current.has("statistics") or not current.has("entries"): return "Missing CX character page observer"
@@ -987,8 +948,8 @@ static func run(check, world, visit: Dictionary, button: Callable) -> String:
 		if not refused is String or refused.is_empty() or session._alloy_renderer.stats().characterSheet != null \
 				or desktop.sheet.wanted or desktop.sheet.visible:
 			return "A retired view accepted another character page or reopened the sheet"
-		stop_observing(desktop)
-		if not visit.sheetArt.requests.is_empty(): return "Godot requested sheet art during close"
+		visit.sheetArt.legacyAtClose = has_legacy_art(desktop)
+		if visit.sheetArt.legacyAtOpen or visit.sheetArt.legacyAtClose: return "Godot artwork service still attached to desktop"
 		proof.staleCharacter = true
 		proof.detached = true
 	return ""

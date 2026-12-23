@@ -300,6 +300,5 @@ func close() -> void:
 	for owner in [main,options,keys,video,storage,bindings,assets,loader]:
 		if is_instance_valid(owner): owner.close()
 	if is_instance_valid(_child_order): _child_order.close()
-	if catalog!=null and catalog.has_method("release_ui_assets"): catalog.release_ui_assets()
 	text.close(); catalog=null
 func _exit_tree() -> void: close()

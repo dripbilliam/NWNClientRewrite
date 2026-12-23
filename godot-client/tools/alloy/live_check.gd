@@ -659,7 +659,7 @@ func _check_map(visit: Dictionary) -> bool:
 	visit.erase("partyOnly")
 	if not native is Dictionary or native.owner != player.id or native.presents < 2 or not native.capture \
 			or native.issued == null or native.issued < 4 or native.scene == 0 or native.camera == 0 or not native.visibleHealth \
-			or native.portrait != desktop.art.portrait_resource(str(player.portraitKey)) \
+			or native.portrait != desktop.portrait_resource(str(player.portraitKey)) \
 			or native.health != player.health.get("clip", "percentage") \
 			or Rect2i(native.x, native.y, native.width, native.height) != Rect2i(panel) \
 			or not " submits, " in native.vk or "REFUSED" in native.vk or "skipped" in native.vk \

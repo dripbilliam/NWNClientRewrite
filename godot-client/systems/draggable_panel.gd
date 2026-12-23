@@ -68,11 +68,11 @@ func configure(caption: String, key: String, initial: Vector2, storage: String =
 	bar.add_child(close)
 	content = VBoxContainer.new()
 	column.add_child(content)
-	apply_native_theme(MenuStyle.for_tree(get_tree() if is_inside_tree() else null))
+	apply_native_theme(MenuStyle.base_theme())
 
 func _ready() -> void:
 	add_to_group("native_client_windows")
-	if is_instance_valid(close_button): apply_native_theme(MenuStyle.for_tree(get_tree()))
+	if is_instance_valid(close_button): apply_native_theme(MenuStyle.base_theme())
 	get_viewport().size_changed.connect(_clamp)
 	call_deferred("_clamp")
 

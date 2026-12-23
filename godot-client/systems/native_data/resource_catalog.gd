@@ -6,7 +6,6 @@ const PreparationStore=preload("res://systems/native_data/preparation_store.gd")
 const NWSync=preload("res://systems/native_data/nwsync_store.gd")
 const Loose=preload("res://systems/native_data/loose_index.gd")
 const Residency=preload("res://systems/native_data/resource_residency.gd")
-const SessionUiAssets=preload("res://systems/native_data/session_ui_asset_owner.gd")
 const LookupLog=preload("res://systems/native_data/resource_lookup_log.gd")
 const ItemIconSources=preload("res://systems/native_data/item_icon_sources.gd")
 const SpellbookIconSources=preload("res://systems/native_data/spellbook_icon_sources.gd")
@@ -32,8 +31,6 @@ var _resource_alias_identity := ""
 const DEVELOPMENT_PRIORITY := 22500000
 var _development_entries: Dictionary = {}
 var _development_identity := ""
-var _ui_asset_owner
-var _ui_asset_scope_permitted:=true
 var prepared_store:=PreparationStore.new()
 var source_store: PreparationStore
 var decoder_store=Residency.decoded
@@ -60,21 +57,7 @@ func debug_mounted_sources() -> Array[Dictionary]:
 func invalidate() -> void:
 	_mount_revision += 1
 	# Detach bindings instead of mutating an index retained by existing forks.
-	_ui_asset_owner=null
 	resolved={}; resolved_ready=false; source_store=Residency.make_source_store(); prepared_store.clear()
-func ui_asset_owner():
-	# Generic forks are payload readers, often retired on worker threads. They
-	# must never hold or create the main-thread GPU texture owner.
-	if not _ui_asset_scope_permitted: return null
-	if _ui_asset_owner==null: _ui_asset_owner=SessionUiAssets.new()
-	if _ui_asset_owner.closed: return null
-	if _ui_asset_owner.binding_identities.is_empty():
-		var identities: Array=[]
-		for layer in layers: identities.append(str(layer.get("binding_identity","")))
-		_ui_asset_owner.configure(identities)
-	return _ui_asset_owner
-func release_ui_assets() -> void:
-	if _ui_asset_owner!=null: _ui_asset_owner.close()
 func build_resource_index() -> Dictionary:
 	var began:=Time.get_ticks_usec(); var identities: Array=[]
 	for layer in layers:
@@ -122,7 +105,6 @@ func reset() -> void:
 	_development_entries = {}
 	_development_identity = ""
 	clear_resource_aliases()
-	_ui_asset_owner=null
 	ambient_audio_catalog=null
 	prepared_store=PreparationStore.new()
 	decoder_store=Residency.decoded; _init()
@@ -162,7 +144,6 @@ func fork() -> RefCounted:
 	copy.source_store=source_store
 	copy.decoder_store=decoder_store
 	copy.recording=recording
-	copy._ui_asset_scope_permitted=false
 	copy.bif_store = bif_store; copy.bifs = bif_store.entries
 	return copy
 func mount_ambient_audio(directories: Array[String],profile_sources: int=0) -> void:

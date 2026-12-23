@@ -19,7 +19,7 @@ static func _current(check, world, visit: Dictionary, owner) -> bool:
 			and ui.alloy_interact == owner and owner._current() and owner.view == int(visit.interact.view) \
 			and owner.generation == visit.epoch and ui.desktop.target.is_empty() and not owner.mouse.action \
 			and is_instance_valid(input) and input.key_bindings == ui.key_bindings and not ui.key_bindings.blocked() \
-			and input._target_selection == null and input._target_frame == null and input._target_frame_parent == null \
+			and input._target_selection == null and "_target_frame" not in input and "_target_frame_parent" not in input \
 			and not ui.key_bindings.target_shortcut_claims.is_valid() and session.render_settings.target_options == null \
 			and not session.controller.target_tracking_focus.is_valid() and not session.controller._target_tracking_active
 

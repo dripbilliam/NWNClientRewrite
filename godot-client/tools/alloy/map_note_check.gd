@@ -239,7 +239,7 @@ static func run(check, world, visit: Dictionary) -> String:
 				or pin.presents <= old.presents or (pin.x == old.x and pin.y == old.y)):
 			issue = "The same native pin overlay did not follow the held pointer"
 			break
-		if skin.desktop.art.textures.has("ir_buy") or window.find_children("*", "TextureRect", true, false).any(
+		if "art" in skin.desktop or window.find_children("*", "TextureRect", true, false).any(
 				func(rect): return rect not in textures):
 			issue = "The map pin acquired a Godot icon or drag preview"
 			break

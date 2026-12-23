@@ -92,7 +92,9 @@ func _run() -> void:
 	await _request(ordinary, "static-model", {})
 	await _request(native, "static-model", {}, true)
 	await _request(ordinary, "actor-model", {}, true)
-	await _request(ui, "actor-model", {"gui_texture_info":1, "icon_descriptor":["audit"]})
+	_check(ui.request("auditflame", 2002, "gui-icon-v1", {}) == -1, "retired icon decoder")
+	_check(ui.request("auditflame", 2002, "actor-model", {"icon_descriptor":["audit"]}) == -1, "retired icon request")
+	await _request(ui, "actor-model", {"gui_texture_info":1})
 	_check(native.alloy_emitter_stats == {"models":4, "emitter_models":4, "textures":0, "cache_hits":2},
 		"fresh and warm world models were counted")
 	_check(ordinary.alloy_emitter_stats.models == 0 and ui.alloy_emitter_stats.models == 0,

@@ -120,7 +120,7 @@ func _field(hook: String, value: String, tone := Color.WHITE) -> String:
 func _statistics(skin) -> String:
 	var panel = skin.panel
 	var model: Dictionary = panel.state.model
-	var portrait: String = desktop.art.portrait_resource(desktop.sheet_portrait())
+	var portrait: String = desktop.portrait_resource(desktop.sheet_portrait())
 	var level := ""
 	if panel.state.get("canLevelUp", false):
 		level = skin.text_owner.raw({"strRef":0x209a})

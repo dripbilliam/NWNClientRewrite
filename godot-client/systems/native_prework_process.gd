@@ -4,7 +4,6 @@ extends "res://systems/native_asset_prework.gd"
 var child_pid:=-1
 var job_directory:=""
 var request: Dictionary={}
-var captures: Array=[]
 var control_serial:=0
 var stop_requested:=false
 var pending_clear:=false
@@ -32,14 +31,11 @@ func start_sources(sources: Dictionary,cache_path: String,all_models: bool=true)
 	if not store.configure(cache_path): state.message=store.failure; publish(true); return false
 	job_directory=OS.get_temp_dir().path_join("nwn-prework-job-"+str(OS.get_process_id())+"-"+str(Time.get_ticks_usec()))
 	if DirAccess.make_dir_recursive_absolute(job_directory)!=OK: state.message="Cannot create preparation job directory."; publish(true); return false
-	prepared_directory=cache_path; control_serial=0; stop_requested=false; pending_clear=false; remote_active=true; child_pid=-1; captures=[]
+	prepared_directory=cache_path; control_serial=0; stop_requested=false; pending_clear=false; remote_active=true; child_pid=-1
 	var variants_file:=job_directory.path_join("variants.bin"); var variants_output:=FileAccess.open(variants_file,FileAccess.WRITE)
 	if variants_output==null: remote_active=false; state.message="Cannot save the preparation request."; publish(true); return false
 	variants_output.store_buffer(var_to_bytes(extra_variants)); variants_output.close()
-	request={"version":1,"parent":OS.get_process_id(),"sources":sources.duplicate(true),"cache":cache_path,"all_models":all_models,"workers":worker_setting,"variants_file":variants_file,"icons":[],"model_limit":model_limit}
-	for owner in get_tree().get_nodes_in_group("native_prework_icons"):
-		if not owner.closed and owner.cache_directory==cache_path:
-			for key in owner.prework_records: captures.append({"owner":weakref(owner),"key":key})
+	request={"version":1,"parent":OS.get_process_id(),"sources":sources.duplicate(true),"cache":cache_path,"all_models":all_models,"workers":worker_setting,"variants_file":variants_file,"model_limit":model_limit}
 	state={"active":true,"completed":0,"total":0,"saved":0,"reused":0,"failed":0,"running":0,"workers":worker_count,"phase":"starting","message":"Starting background preparation…","worker_log":job_directory.path_join("engine.log")}
 	publish(true); return true
 func send_control() -> void:
@@ -62,13 +58,6 @@ func _process(delta: float) -> void:
 	if not remote_active: return
 	if child_pid<0:
 		if stop_requested: finish_remote(false,true); return
-		if not captures.is_empty():
-			var row: Dictionary=captures.pop_front(); var owner=row.owner.get_ref()
-			var packet: Dictionary=owner.prework_packet(str(row.key)) if is_instance_valid(owner) and not owner.closed else {}
-			if not packet.is_empty():
-				var path:=job_directory.path_join("icon-"+str(request.icons.size())+".bin"); var file:=FileAccess.open(path,FileAccess.WRITE)
-				if file!=null: file.store_buffer(var_to_bytes(packet)); file.close(); request.icons.append(path)
-			return
 		if not write_json(job_directory.path_join("request.json"),request): finish_remote(true,false); return
 		var args:=PackedStringArray(["--headless","--log-file",job_directory.path_join("engine.log")])
 		if OS.has_feature("editor"):
@@ -93,7 +82,7 @@ func _process(delta: float) -> void:
 	if not OS.is_process_running(child_pid):
 		finish_remote(not bool(status.get("done",false)),bool(status.get("cancelled",stop_requested)))
 func finish_remote(failed: bool,cancelled: bool) -> void:
-	remote_active=false; child_pid=-1; state.active=false; state.running=0; captures=[]; request={}
+	remote_active=false; child_pid=-1; state.active=false; state.running=0; request={}
 	state.worker_failed=failed
 	cleanup_packets()
 	if pending_clear:
@@ -104,7 +93,7 @@ func finish_remote(failed: bool,cancelled: bool) -> void:
 func cleanup_packets() -> void:
 	if not job_directory.is_absolute_path() or not job_directory.get_file().begins_with("nwn-prework-job-"+str(OS.get_process_id())+"-"): return
 	for filename in DirAccess.get_files_at(job_directory):
-		if filename in ["request.json","control.json","control.json.next","variants.bin"] or filename.begins_with("icon-") and filename.ends_with(".bin") and filename.trim_prefix("icon-").trim_suffix(".bin").is_valid_int(): DirAccess.remove_absolute(job_directory.path_join(filename))
+		if filename in ["request.json","control.json","control.json.next","variants.bin"]: DirAccess.remove_absolute(job_directory.path_join(filename))
 func publish(_force: bool=false) -> void: changed.emit(state.duplicate(true))
 func close() -> void:
 	if remote_active:
@@ -112,6 +101,6 @@ func close() -> void:
 		var deadline:=Time.get_ticks_msec()+1000
 		while child_pid>0 and OS.is_process_running(child_pid) and Time.get_ticks_msec()<deadline: OS.delay_msec(10)
 		if child_pid>0 and OS.is_process_running(child_pid): OS.kill(child_pid)
-	remote_active=false; child_pid=-1; captures=[]; request={}; pending_clear=false
+	remote_active=false; child_pid=-1; request={}; pending_clear=false
 	cleanup_packets()
 	super.close(); local_clear=false

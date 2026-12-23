@@ -187,7 +187,7 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	add_child(skin_owner)
 	skin_owner.fonts_ready.connect(func(): controls.theme=skin_owner.theme())
 	skin_owner.configure(catalog,cache_path)
-	desktop=Desktop.new(); add_child(desktop); desktop.configure(self,catalog,cache_path,layout); desktop.request.connect(request.emit); desktop.options_requested.connect(options_requested.emit)
+	desktop=Desktop.new(); add_child(desktop); desktop.configure(self,layout); desktop.request.connect(request.emit); desktop.options_requested.connect(options_requested.emit)
 	_font_settings = get_tree().get("render_settings")
 	if is_instance_valid(_font_settings):
 		_font_settings.large_dialog_font_changed.connect(_alloy_font_changed)

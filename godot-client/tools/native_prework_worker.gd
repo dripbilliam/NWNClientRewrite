@@ -23,7 +23,7 @@ func run() -> void:
 	if request.get("version")!=1 or not request.get("sources") is Dictionary or not str(request.get("cache","")).is_absolute_path(): quit(2); return
 	controller=Controller.new(); root.add_child(controller); controller.set_workers(int(request.get("workers",0)))
 	var variants: Variant=bytes_to_var(FileAccess.get_file_as_bytes(str(request.get("variants_file",""))))
-	controller.extra_variants=variants if variants is Array else []; controller.packet_files=request.get("icons",[]); controller.model_limit=int(request.get("model_limit",0))
+	controller.extra_variants=variants if variants is Array else []; controller.model_limit=int(request.get("model_limit",0))
 	controller.changed.connect(publish)
 	var journal:=FileAccess.open(directory.path_join("model-diagnostics.jsonl"),FileAccess.WRITE)
 	controller.diagnostic_event.connect(func(event: Dictionary):

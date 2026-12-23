@@ -14,7 +14,7 @@ func entry(ui, message: Dictionary, body: String) -> void:
 	var speaker := int(message.speakerId)
 	var object: Dictionary = ui.text.objects.get(speaker, {})
 	var portrait: String = ui.desktop.rules.portrait(object, 3) if not object.is_empty() else ""
-	if not portrait.is_empty(): portrait = ui.desktop.art.portrait_resource(portrait)
+	if not portrait.is_empty(): portrait = ui.desktop.portrait_resource(portrait)
 	_messages.append({"kind":"dialog-entry", "serial":ui.conversation.serial, "owner":int(message.ownerId),
 		"speaker":speaker, "name":ui.text.name(null, speaker), "portrait":portrait, "body":body})
 

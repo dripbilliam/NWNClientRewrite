@@ -294,7 +294,7 @@ func _open(generation: int) -> String:
 		if not issue.is_empty(): return issue
 	for slot in [10, 11]:
 		var character: int = _barter.actor if slot == 10 else state.partnerId
-		var portrait: String = _ui.desktop.art.portrait_resource(_ui.desktop.rules.portrait(_identities[character], 3))
+		var portrait: String = _ui.desktop.portrait_resource(_ui.desktop.rules.portrait(_identities[character], 3))
 		issue = ClassDB.class_call_static(BACKEND, &"barter_portrait", generation, view, slot, portrait)
 		if not issue.is_empty(): return issue
 	var gender := int(_barter.objects.get(_barter.actor, {}).get("appearance", {}).get("gender", 0))

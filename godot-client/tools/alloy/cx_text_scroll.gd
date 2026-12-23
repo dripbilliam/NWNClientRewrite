@@ -1,12 +1,13 @@
 extends "res://systems/native_scrollbar.gd"
 ## Window input for an original CX text document. The hidden range serves
 ## the existing repeat and drag handlers. Only the TextDoc lays out text.
+const Layout = preload("res://systems/native_data/scrollbar_layout.gd")
+const ThumbRange = preload("res://systems/native_data/gui_scroll_range.gd")
 const PartyScroll = preload("res://tools/alloy/party_scroll.gd")
 
 var updating_range := false
 
 func bind_document(picker: Callable, upper: BaseButton, lower: BaseButton, scrolled: Callable) -> void:
-	alloy_input = true
 	alloy_pick = picker
 	range_control = VScrollBar.new()
 	range_control.hide()

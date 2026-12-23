@@ -15,7 +15,6 @@ const NEARBY_CYCLE = 2
 const DetachedCamera = preload("res://systems/detached_camera.gd")
 const DetachedControls = preload("res://systems/detached_camera_panel.gd")
 const TargetSelection = preload("res://systems/native_data/target_selection.gd")
-const TargetFrame = preload("res://systems/native_data/target_selection_frame.gd")
 
 var _detached_camera: RefCounted
 var _detached_camera_enabled := false
@@ -45,11 +44,6 @@ var _nearby_pending: Dictionary = {}
 var _nearby_status: Label
 var _nearby_status_timer: Timer
 var _target_selection: TargetSelection
-var _target_frame: TargetFrame
-var _target_frame_parent: Control
-var _target_frame_art
-var _target_frame_text
-var _target_frame_layout := ""
 
 var registry
 var camera: Camera3D
@@ -298,15 +292,10 @@ func _detached_mouse_mode() -> Input.MouseMode:
 func _set_detached_mouse_mode(mode: Input.MouseMode) -> void:
 	Input.mouse_mode = mode
 
-func configure_target_selection(context_query: Callable, source_query: Callable, parent: Control, art, text, layout_path: String) -> void:
+func configure_target_selection(context_query: Callable, source_query: Callable) -> void:
 	if _target_selection == null: _target_selection = TargetSelection.new()
 	_target_selection.configure(registry, context_query, source_query)
-	_target_frame_parent = parent
-	_target_frame_art = art
-	_target_frame_text = text
-	_target_frame_layout = layout_path
 	_sync_target_tracking()
-	_sync_target_frame()
 
 func set_target_selection(enabled: bool, values: Dictionary) -> void:
 	if _target_selection == null: return
@@ -318,7 +307,6 @@ func set_target_selection(enabled: bool, values: Dictionary) -> void:
 	if is_instance_valid(key_bindings): key_bindings.set_target_shortcut_advisory(enabled, clean)
 	_bind_target_shortcut_priority()
 	_sync_target_tracking()
-	_sync_target_frame()
 
 func _sync_target_tracking() -> void:
 	if not is_instance_valid(camera_controller): return
@@ -361,23 +349,9 @@ func _target_camera_focus() -> Variant:
 		return null
 	return _target_selection.camera_focus()
 
-func _sync_target_frame() -> void:
-	if _target_selection == null or _target_selection.current.is_empty() or not _target_selection.values.show_frame:
-		if is_instance_valid(_target_frame) and _target_frame.visible: _target_frame.clear_target()
-		return
-	if not is_instance_valid(_target_frame):
-		if not is_instance_valid(_target_frame_parent) or _target_frame_text == null: return
-		_target_frame = TargetFrame.new()
-		_target_frame_parent.add_child(_target_frame)
-		_target_frame.setup(_target_frame_art, _target_frame_text, _target_frame_layout)
-		_target_frame.close_requested.connect(_clear_target_selection)
-	var current: Dictionary = _target_selection.current
-	_target_frame.show_target(current.source, current.name, current.actor_id, _target_selection.locked)
-
 func _clear_target_selection() -> void:
 	if _target_selection == null: return
 	_target_selection.clear()
-	_sync_target_frame()
 
 func configure_nearby_interaction(context_query: Callable, source_query: Callable, feedback: Callable = Callable()) -> void:
 	_nearby_context_query = context_query
@@ -679,15 +653,11 @@ func _physics_process(delta: float) -> void:
 				if previous_target != _target_selection.selected: camera_controller.notify_camera_cut()
 				var subject: Node3D = registry.native_owners.get(_target_selection.current.id)
 				if is_instance_valid(subject): camera_controller.observe_subject_snap(subject)
-			_sync_target_frame()
 	var phase_began:=FrameProfile.begin()
 	_pointer_step(delta)
 	FrameProfile.finish("physics_pointer",phase_began)
 func _pointer_surface_blocked(point: Vector2) -> bool:
-	return _target_frame_blocks(point) or (extra_pointer_block.is_valid() and extra_pointer_block.call(point))
-
-func _target_frame_blocks(point: Vector2) -> bool:
-	return is_instance_valid(_target_frame) and _target_frame.is_visible_in_tree() and _target_frame.get_global_rect().has_point(point)
+	return extra_pointer_block.is_valid() and extra_pointer_block.call(point)
 
 func _pointer_step(delta: float) -> void:
 	if registry == null:
@@ -823,7 +793,6 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 func _exit_tree() -> void:
 	stop_detached_camera()
 	_clear_target_selection()
-	if is_instance_valid(_target_frame): _target_frame.queue_free()
 	if is_instance_valid(camera_controller) and camera_controller.target_tracking_focus == _target_camera_focus:
 		camera_controller.target_tracking_focus = Callable()
 	if is_instance_valid(key_bindings) and key_bindings.target_shortcut_claims == _claims_target_key:

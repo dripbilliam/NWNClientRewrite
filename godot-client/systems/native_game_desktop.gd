@@ -18,7 +18,7 @@ const AssociateCreatureRadial=preload("res://systems/native_data/associate_creat
 const RecordTarget=preload("res://systems/native_data/character_record_target.gd")
 const PlayerIdentity=preload("res://systems/native_data/player_identity.gd")
 const DmScenePick=preload("res://systems/native_render/stock_dm_scene_pick.gd")
-const Art=preload("res://systems/native_ui_art.gd")
+const Portraits=preload("res://systems/native_data/portrait_resources.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
 const Draggable=preload("res://systems/draggable_panel.gd")
@@ -33,7 +33,6 @@ var ability_rules:=AbilityRadial.new()
 var spell_rules:=SpellRadial.new()
 var self_cast_confirmation_query:=Callable()
 var ability_tables_pending: Array=[]
-var art
 var owner_ui
 var objects: Dictionary={}
 var state: Dictionary={}
@@ -106,9 +105,14 @@ var dm_creator_commit_serial:=0
 const DM_CREATOR_TARGET:=-459
 var map_view:=-1
 var closed:=false
-func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-layout.cfg") -> void:
+func portrait_resource(resource: String) -> String:
+	var size := ["","t","s","m","l","h"].find(resource.right(1).to_lower())
+	if size <= 0: return resource
+	return Portraits.sized(resource.left(-1), size, owner_ui.catalog.has_resource)
+
+func configure(ui,layout: String="user://native-menu-layout.cfg") -> void:
 	dm_creator_layout=layout
-	owner_ui=ui; rules.text=ui.text; feat_rules.rules=rules; ability_rules.rules=rules; ability_rules.feats=feat_rules; spell_rules.rules=rules; spell_rules.abilities=ability_rules; art=Art.new(); add_child(art); art.configure(catalog,cache_path)
+	owner_ui=ui; rules.text=ui.text; feat_rules.rules=rules; ability_rules.rules=rules; ability_rules.feats=feat_rules; spell_rules.rules=rules; spell_rules.abilities=ability_rules
 	party=preload("res://systems/server_party.gd").new()
 	party.alloy_party_pick=ui.alloy_party_pick
 	ui.controls.add_child(party); party.setup(); party.panel_requested.connect(panel)
@@ -1849,7 +1853,7 @@ func snapshot() -> Dictionary:
 	for pair in [["character",sheet],["journal",journal],["map",area_map],["players",players]]: menus[pair[0]]=is_instance_valid(pair[1]) and pair[1].visible
 	menus["level_up"] = is_instance_valid(level_up) and level_up.wanted
 	if is_instance_valid(alloy_spells): menus.spells=alloy_spells.opened
-	return {"native_only":true,"menus":menus,"radial_diagnostics":radial_diagnostic(),"party_members":party.rows.size(),"party_skin":party_frame.snapshot(),"players_skin":players_frame.snapshot(),"quickbar_slots":quickbar.rows.size(),"quickbar_skin":quickbar_frame.snapshot(),"journal_skin":journal_frame.snapshot(),"buffs":buffs.buttons.size(),"queued_actions":action_queue.rows.size(),"cancel_pending":action_queue.pending.size(),"radial":radial_active(),"targeting":not target.is_empty(),"map_view":map_frame.alloy_view,"map_skin":map_frame.snapshot(),"art":art.models.snapshot(),"missing_art":art.failed.keys(),"raw_data_retirement_enabled":raw_data_retirement_enabled,"raw_data_retirements":raw_data_retirements,"stale_art_bindings":art.stale_bindings,"full_binary_parity":false}
+	return {"native_only":true,"menus":menus,"radial_diagnostics":radial_diagnostic(),"party_members":party.rows.size(),"party_skin":party_frame.snapshot(),"players_skin":players_frame.snapshot(),"quickbar_slots":quickbar.rows.size(),"quickbar_skin":quickbar_frame.snapshot(),"journal_skin":journal_frame.snapshot(),"buffs":buffs.buttons.size(),"queued_actions":action_queue.rows.size(),"cancel_pending":action_queue.pending.size(),"radial":radial_active(),"targeting":not target.is_empty(),"map_view":map_frame.alloy_view,"map_skin":map_frame.snapshot(),"raw_data_retirement_enabled":raw_data_retirement_enabled,"raw_data_retirements":raw_data_retirements,"full_binary_parity":false}
 func close() -> void:
 	if closed: return
 	clear_self_action()
@@ -1872,6 +1876,5 @@ func close() -> void:
 	if is_instance_valid(players_frame): players_frame.close()
 	if is_instance_valid(action_queue): action_queue.close()
 	if is_instance_valid(buffs): buffs.close()
-	if is_instance_valid(art): art.close()
 	if is_instance_valid(shortcut_dialogs):shortcut_dialogs.close()
 func _exit_tree() -> void: close()

@@ -187,9 +187,8 @@ func retired(desktop, current: Variant, epoch: int, withdrawn: bool) -> String:
 	if not withdrawn:
 		proof.closed = true
 		return ""
-	if desktop.open_character_record(proof.target) or panel.wanted or not _watch.sheetArt.requests.is_empty():
+	if desktop.open_character_record(proof.target) or panel.wanted or _watch.sheetArt.legacyAtOpen or Check.has_legacy_art(desktop):
 		return "The withdrawn creature reopened or requested Godot artwork"
-	Check.stop_observing(desktop)
 	proof.protected = true
 	proof.stale = true
 	proof.retired = true

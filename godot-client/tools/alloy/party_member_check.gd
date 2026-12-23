@@ -187,7 +187,7 @@ static func _summon(check, session, world, visit: Dictionary) -> String:
 		if panel.members.size() != 1 or panel.memberScene == 0 or not panel.scroll is Dictionary: continue
 		var member: Dictionary = panel.members[0]
 		if member.id != row.id or member.entry != 1 or member.model == 0 or panel.memberScene == panel.scene \
-				or member.portrait != desktop.art.portrait_resource(str(row.portraitKey)) or member.label == null or member.label <= 0 \
+				or member.portrait != desktop.portrait_resource(str(row.portraitKey)) or member.label == null or member.label <= 0 \
 				or member.state != row.get("indicators", {}).get("state", ""): continue
 		# The roster can arrive before the summon’s health. Verify the complete label and CX clip together.
 		result.waiting = "server health and matching native member clip"
@@ -202,7 +202,7 @@ static func _summon(check, session, world, visit: Dictionary) -> String:
 				or not context.actor is Vector2 or not context.position.call(int(row.id)) is Vector2: continue
 		if member.locator != "angle": continue
 		if not Tips._native_card(desktop, card) or party._alloy_card(1) != card \
-				or not bar.alloy_input or bar.art_ready or bar.alloy_owner != actor or panel.scroll.span <= 0 \
+				or not bar.alloy_pick.is_valid() or "art_ready" in bar or bar.alloy_owner != actor or panel.scroll.span <= 0 \
 				or not bar.find_children("*", "TextureRect", true, false).is_empty() \
 				or not card.find_children("*", "TextureRect", true, false).is_empty() or card.has_node("Box/Name") \
 				or card.has_node("Box/NativeHealth") or card.has_node("Box/NativeLocator") or card.has_node("Box/NativeState"):

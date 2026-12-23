@@ -57,12 +57,12 @@ static func processor_identity() -> String:
 					elif filename=="prework_sources.gd": digest=V1_SOURCE_DISCOVERY_FINGERPRINT
 					elif RESIDENCY_SOURCE_FINGERPRINTS.has(filename): digest=RESIDENCY_SOURCE_FINGERPRINTS[filename]
 				sources.append([filename,digest])
-		for path in ["res://systems/native_item_icons.gd","res://systems/model_rigs.gd","res://systems/model_native_pose.gd","res://systems/model_native_animation.gd","res://.cache/native-kernel/nwn-particle-kernel.dll"]:
+		for path in ["res://systems/model_rigs.gd","res://systems/model_native_pose.gd","res://systems/model_native_animation.gd","res://.cache/native-kernel/nwn-particle-kernel.dll"]:
 			if FileAccess.file_exists(path): sources.append([path,FileAccess.get_sha256(path)])
 		processor_fingerprint=Cache.digest(var_to_bytes(sources))
 	var result:=processor_fingerprint; processor_gate.unlock(); return result
 static func remember_request(catalog,name: String,type: int,decoder: String,options: Dictionary) -> void:
-	if decoder not in ["actor-model","static-model","gui-icon-v1"] or not catalog.has_method("preparation_cache"): return
+	if decoder not in ["actor-model","static-model"] or not catalog.has_method("preparation_cache"): return
 	var owner=catalog.preparation_cache()
 	if owner==null: return
 	var scope:=int(owner.get_instance_id())
@@ -70,10 +70,7 @@ static func remember_request(catalog,name: String,type: int,decoder: String,opti
 		if observed.size()>=8: observed.erase(observed.keys()[0])
 		observed[scope]={}
 	if observed[scope].size()>=8192: return
-	# The descriptor is deliberately absent from the request identity and saved
-	# options. Strip it before duplicating nested values for the retained row.
-	var settings:=options.duplicate();settings.erase("icon_descriptor")
-	if not settings.is_empty():settings=settings.duplicate(true)
+	var settings:=options.duplicate(true)
 	var identity:=Cache.digest(var_to_bytes([name,type,decoder,settings]))
 	observed[scope][identity]={"name":name,"type":type,"decoder":decoder,"options":settings}
 static func known_requests(catalog) -> Array:
@@ -97,17 +94,13 @@ static func current_generation(prepared_directory: String) -> int:
 	var path:=ProjectSettings.globalize_path(prepared_directory).simplify_path().path_join("saved-prework-v1").replace("\\","/").trim_suffix("/")
 	gate.lock(); var value:=int(generations.get(path,0)); gate.unlock(); return value
 static func request_key(name: String,type: int,decoder: String,options: Dictionary,source_sha: String,policy: Array) -> String:
-	var settings:=options.duplicate(); settings.erase("icon_descriptor")
-	var identity: Array=[name.to_lower(),type,decoder,settings,source_sha,policy,processor_identity()]
+	var identity: Array=[name.to_lower(),type,decoder,options,source_sha,policy,processor_identity()]
 	# Baked models must retain original Part selection/render metadata. Do not
 	# change unrelated bitmap/2DA cache identities to invalidate a model payload.
 	if decoder in ["actor-model","static-model"]:identity.append_array([MODEL_METADATA_REVISION,Palette.OUTPUT_REVISION])
-	if settings.get("garment_material_txi",false):identity.append(GARMENT_MATERIAL_REVISION)
+	if options.get("garment_material_txi",false):identity.append(GARMENT_MATERIAL_REVISION)
 	return Cache.key(Cache.digest(var_to_bytes(identity)),REVISION)
-static func valid_icon(data: Dictionary) -> bool:
-	var width:=int(data.get("width",0)); var height:=int(data.get("height",0)); var pixels: Variant=data.get("pixels")
-	return width>0 and height>0 and width<=4096 and height<=4096 and pixels is PackedByteArray and pixels.size()==width*height*4 and data.get("bounds") is Dictionary
-func load_entry(key: String,reader,with_inputs: bool=false) -> Dictionary:
+func load_entry(key: String,reader) -> Dictionary:
 	if directory.is_empty(): return {}
 	var entry:=cache.load_data(key,key,REVISION)
 	if not entry.get("inputs") is Array or not entry.get("data") is Dictionary: return {}
@@ -125,7 +118,7 @@ func load_entry(key: String,reader,with_inputs: bool=false) -> Dictionary:
 				var missing: bool=reader.has_method("recorded_texture_miss") and reader.recorded_texture_miss(str(row.name))
 				if missing!=bool(row.missing): return {}
 			_: return {}
-	return entry if with_inputs else entry.data
+	return entry.data
 func save_entry(key: String,inputs: Array,data: Dictionary,ticket: int) -> bool:
 	if directory.is_empty(): return false
 	var began:=Time.get_ticks_usec()

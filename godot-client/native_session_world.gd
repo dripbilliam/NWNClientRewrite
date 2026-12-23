@@ -2290,7 +2290,7 @@ func probe_native_desktop() -> void:
 	var presentation: Dictionary = _alloy_renderer.stats()
 	var party_state: Variant = presentation.get("partyPanel")
 	var map_state: Variant = presentation.get("mapPanel")
-	var portrait: String = "" if desktop.party.rows.is_empty() else desktop.art.portrait_resource(str(desktop.party.rows[0].portraitKey))
+	var portrait: String = "" if desktop.party.rows.is_empty() else desktop.portrait_resource(str(desktop.party.rows[0].portraitKey))
 	var party_ready: bool = party_state is Dictionary and party_state.owner == desktop.actor_id \
 			and not portrait.is_empty() and party_state.portrait == portrait and party_state.presents > 0
 	var map_tiles: int = int(map_state.tiles) if map_state is Dictionary and map_state.owner == desktop.actor_id \
@@ -2317,8 +2317,7 @@ func probe_native_desktop() -> void:
 		"windows":windows,"received_stats":stats_ready,"party_members":desktop.party.rows.size(),
 		"portrait_resource":portrait,"party_portrait_loaded":party_ready,"quickbar_slots":desktop.quickbar.rows.size(),
 		"map_art":map_tiles,"map_exploration":desktop.area_map.board.explored.size(),"radial":radial_ready,
-		"wasd_with_windows":movement,"server_skill_dialog":dialog,"ui_errors":ui.stats.errors.duplicate(true),
-		"missing_art":desktop.art.failed.keys()}
+		"wasd_with_windows":movement,"server_skill_dialog":dialog,"ui_errors":ui.stats.errors.duplicate(true)}
 	if is_instance_valid(spells) and spells.wanted: spells.toggle_book()
 	for view in [desktop.sheet,desktop.area_map,desktop.journal,desktop.players]: view.hide(); view.wanted=false
 	ui.inventory.ui.close_inventory()
@@ -2411,7 +2410,6 @@ func reset_session() -> void:
 	if is_instance_valid(world_input): world_input.process_mode=Node.PROCESS_MODE_DISABLED
 	if is_instance_valid(gameplay_ui): gameplay_ui.close()
 	if is_instance_valid(pregame_pointer): pregame_pointer.set_publishing(true)
-	if catalog!=null and catalog.has_method("release_ui_assets"): catalog.release_ui_assets()
 	if is_instance_valid(world):
 		native_scene_retiring(world)
 		world_retirement.retire(world)
@@ -2462,7 +2460,6 @@ func shutdown() -> void:
 	super.shutdown()
 	# The base shutdown closes gameplay UI before its first await. Release only
 	# this server catalog; the independent pregame catalog closed above.
-	if catalog!=null and catalog.has_method("release_ui_assets"): catalog.release_ui_assets()
 
 # Free camera gets first refusal, including Escape. A hidden HUD suspends
 # Interact shortcuts while the live world keeps its CX mouse input.
@@ -2496,8 +2493,7 @@ func configure_world_input() -> void:
 		if not gameplay_ui.alloy_party:
 			world_input.configure_nearby_interaction(nearby_interaction_context, nearby_interaction_object)
 			apply_nearby_interaction_preferences()
-			world_input.configure_target_selection(target_selection_context, nearby_interaction_object, gameplay_ui.controls,
-				gameplay_ui.desktop.art, gameplay_ui.text, str(args.get("menu-layout", "user://native-menu-layout.cfg")))
+			world_input.configure_target_selection(target_selection_context, nearby_interaction_object)
 			apply_target_selection_preferences()
 			world_input.configure_detached_camera(detached_camera_context, detached_camera_changed, set_detached_hud_hidden)
 			apply_detached_camera_preference(render_settings.detached_camera_enabled)

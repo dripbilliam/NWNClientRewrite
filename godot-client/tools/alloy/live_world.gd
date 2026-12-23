@@ -1853,7 +1853,7 @@ func _sync_party_panel(ui, world) -> bool:
 		return true
 	if party.art_pending or not party.is_visible_in_tree():
 		return _clear_party_panel(ui, world)
-	var portrait: String = ui.desktop.art.portrait_resource(str(player.portraitKey))
+	var portrait: String = ui.desktop.portrait_resource(str(player.portraitKey))
 	if portrait.is_empty(): return _accept("Missing portrait for the controlled party member")
 	var clip := ""
 	var sample := 0.0
@@ -1866,7 +1866,7 @@ func _sync_party_panel(ui, world) -> bool:
 	var rect := Rect2i(PartyLayout.panel_rect(_root.get_visible_rect()))
 	if not _accept(ClassDB.class_call_static(BACKEND, &"party_panel", _generation, player.id,
 			rect.position.x, rect.position.y, rect.size.x, rect.size.y, portrait, clip, sample)): return false
-	if not _sync_party_buttons(party, player) or not _sync_members(party, ui.desktop.art): return false
+	if not _sync_party_buttons(party, player) or not _sync_members(party, ui.desktop): return false
 	_party_card_id = party.cards[0].get_instance_id()
 	if not _accept(PartyScroll.sync(party, _generation)): return false
 	if not _accept(queue.sync(_generation)): return false
@@ -1904,7 +1904,7 @@ func _sync_party_panel(ui, world) -> bool:
 		if not _accept(editor.sync_frame(_generation, _hud_pixel)): return false
 	return _sync_party_tooltip(party)
 
-func _sync_members(party, art) -> bool:
+func _sync_members(party, desktop) -> bool:
 	var leader := -1
 	var layout = party.native_skin
 	var context: Dictionary = {}
@@ -1915,7 +1915,7 @@ func _sync_members(party, art) -> bool:
 		var entry := int(row.entryId)
 		if indicators.get("leader", false): leader = entry
 		if row.self: continue
-		var portrait: String = art.portrait_resource(str(row.portraitKey))
+		var portrait: String = desktop.portrait_resource(str(row.portraitKey))
 		var clip := ""
 		var sample := 0.0
 		var health: Variant = row.health

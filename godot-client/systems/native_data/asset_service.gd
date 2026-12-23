@@ -168,7 +168,10 @@ func _record_emitter_inputs(result: Dictionary) -> void:
 func request(name: String, type: int, decoder: String = "bytes", options: Dictionary = {}) -> int:
 	failure = ""
 	if closed or catalog == null: failure = "Native asset service is unavailable"; return -1
-	if decoder not in ["bytes", "gff", "2da", "mdl-binary", "mdl-original", "raster", "reflection-map", "static-model", "actor-model", "gui-icon-v1", "tile-surface-v1", "pwk-surface-v1", "dwk-surface-v1", "font-v1", "bitmap-font-v1", "wave-native-v1", "ssf-native-v1", "ltr-native-v1"]: failure = "Unknown native decoder"; return -1
+	if decoder not in ["bytes", "gff", "2da", "mdl-binary", "mdl-original", "raster", "reflection-map", "static-model", "actor-model", "tile-surface-v1", "pwk-surface-v1", "dwk-surface-v1", "font-v1", "bitmap-font-v1", "wave-native-v1", "ssf-native-v1", "ltr-native-v1"]: failure = "Unknown native decoder"; return -1
+	if options.has("icon_descriptor") or options.has("icon_layers"):
+		failure = "Godot icon requests are unsupported"
+		return -1
 	if pending.size() + running.size() >= maximum_pending: failure = "Native asset queue is full"; return -1
 	var owned_options:=options.duplicate(true)
 	# Every prepared model excludes emitter atlases. Version all named, memory
@@ -177,9 +180,7 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 	owned_options.erase("alloy_emitter_owner")
 	owned_options.erase(MODEL_SCOPE)
 	if decoder in ["actor-model", "static-model"]:
-		owned_options[MODEL_SCOPE] = type == 2002 and not owned_options.has("gui_texture_info") \
-			and not owned_options.has("icon_descriptor") and not owned_options.has("icon_layers") \
-			and _alloy_world() != null
+		owned_options[MODEL_SCOPE] = type == 2002 and not owned_options.has("gui_texture_info") and _alloy_world() != null
 	# Terrain, static objects and their nested references share one physical
 	# geometry policy. CX owns all their animation, lighting and draw data.
 	var alloy_tile := owned_options.has(ALLOY_STATIC_GEOMETRY)
@@ -229,15 +230,12 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 		# corrected GUI swatch row semantics, including in exported builds.
 		owned_options.gui_palette_output_revision = GuiPalette.OUTPUT_REVISION
 	var palette_owner = palette_publication_pool if palette_publication_pool!=null else completion_pool
-	if not native_materials and decoder in ["actor-model","static-model","gui-icon-v1"] and palette_owner is Object and is_instance_valid(palette_owner) and palette_owner.has_method("stock_plt_shader_enabled") and palette_owner.stock_plt_shader_enabled():
+	if not native_materials and decoder in ["actor-model","static-model"] and palette_owner is Object and is_instance_valid(palette_owner) and palette_owner.has_method("stock_plt_shader_enabled") and palette_owner.stock_plt_shader_enabled():
 		# Capture representation at request admission. The versioned option
 		# keeps model/warm/prework bundles separate while preserving the model's
 		# ordinary texture identity when it is already resident in the pool.
 		# Mesh names can resolve to PLT implicitly through model_raster.
-		# Inventory templates declare their replacement types at admission.
-		var layers: Variant = owned_options.get("icon_layers",[])
-		if decoder!="gui-icon-v1" or (layers is Array and layers.any(func(layer):return layer is Dictionary and int(layer.get("type",-1))==6)):
-			owned_options[Palette.SHADER_OPTION]=Palette.SHADER_REVISION
+		owned_options[Palette.SHADER_OPTION]=Palette.SHADER_REVISION
 	var job: Dictionary = {"id": serial, "name": name, "type": type, "decoder": decoder, "epoch": epoch, "cache_directory": cache_directory, "options":owned_options,"memory_store":store,"decoder_store":decoded_store(catalog),"memory_epoch":store.generation() if store!=null else -1,"requested_us":Time.get_ticks_usec(),"raster_upload_preparation":raster_upload_preparation_enabled and pool_ready,"worker_texture_creation":worker_texture_creation_enabled and pool_ready,"prework_write":prework_write,"prework_read":prework_read,"status_only":status_only,"prework_ticket":Prework.current_generation(cache_directory)}
 	_bind_job_resource_aliases(job)
 	pending.append(job)
@@ -339,11 +337,11 @@ func _work(job: Dictionary) -> void:
 	var neutral_memory_key:=""
 	var phases:={"service_queue_ms":(int(job.dispatched_us)-int(job.requested_us))/1000.0,"worker_queue_ms":(began-int(job.dispatched_us))/1000.0,"source_digest_ms":source_digest_ms,"memory_lookup_ms":0.0,"model_ms":0.0,"rig_ms":0.0,"textures_ms":0.0,"memory_save_ms":0.0}
 	var phase_began:=Time.get_ticks_usec()
-	var prework:=Prework.new(); var prework_key:=""; var icon_key:=""; var neutral_prework_key:=""
-	var eligible: bool=not alloy_tile and reader.failure.is_empty() and job.decoder in ["actor-model","static-model","gui-icon-v1"] and not str(job.cache_directory).is_empty()
+	var prework:=Prework.new(); var prework_key:=""; var neutral_prework_key:=""
+	var eligible: bool=not alloy_tile and reader.failure.is_empty() and job.decoder in ["actor-model","static-model"] and not str(job.cache_directory).is_empty()
 	if eligible and prework.configure(str(job.cache_directory)):
 		var preparation_policy: Array=[mesh_preparation_enabled,skin_preparation_enabled,mesh_revision()]
-		if job.decoder in ["actor-model","static-model"]:preparation_policy.append(EnvironmentMapping.REVISION)
+		preparation_policy.append(EnvironmentMapping.REVISION)
 		if job.decoder=="actor-model":preparation_policy.append(ActorModel.BODY_SCALE_REVISION)
 		if job.options.get("stock_texture_controllers",false):preparation_policy.append(ArturoSource.LAYOUT_REVISION)
 		if ascii_model: preparation_policy.append(AsciiAnimation.REVISION)
@@ -351,20 +349,13 @@ func _work(job: Dictionary) -> void:
 		if shared_animation_preparation_enabled: preparation_policy.append(SharedAnimation.REVISION)
 		if compact_inherited: preparation_policy.append(ActorModel.INHERITED_CONTROLLER_STORAGE_REVISION)
 		prework_key=Prework.request_key(str(job.name),int(job.type),str(job.decoder),job.options,source_sha,preparation_policy)
-		if check_neutral and not job.options.has("icon_descriptor"):
+		if check_neutral:
 			neutral_prework_key=Prework.request_key(str(job.name),int(job.type),str(job.decoder),neutral_options,source_sha,preparation_policy)
-		if job.options.has("icon_descriptor"): icon_key=Cache.key(prework_key,"finished-icon-v1:"+Cache.digest(var_to_bytes(job.options.icon_descriptor)))
-		if job.prework_read:
-			var saved: Dictionary=prework.load_entry(icon_key,reader,true) if not icon_key.is_empty() else {}
-			if Prework.valid_icon(saved.get("data",{})):
-				result.prework_icon=saved.data; result.prework_inputs=saved.inputs; result.prework_icon_key=icon_key; result.prework_hit=true; result.worker_ms=(Time.get_ticks_usec()-began)/1000.0
-				publish_result(job,result); return
 	# Track actual reads and format/absence decisions, including supermodels,
 	# and palette images. A later catalog must revalidate them.
-	reader.failure=str(result.error) # Restore the original read status after a rejected cache entry.
 	var inputs=Prework.Inputs.new(reader) if eligible else null
 	if inputs!=null:inputs.remember(str(job.name),int(job.type),bytes,source_sha);reader=inputs
-	if reader.failure.is_empty() and job.memory_store!=null and job.decoder in ["2da","actor-model","static-model","gui-icon-v1"] and not (job.decoder=="2da" and job.options.get("immutable_source",false)):
+	if reader.failure.is_empty() and job.memory_store!=null and job.decoder in ["2da","actor-model","static-model"] and not (job.decoder=="2da" and job.options.get("immutable_source",false)):
 		if not named_hit:
 			var preparation_revision:="native-preparation-5-vertex-colors"
 			if job.decoder in ["actor-model","static-model"]:preparation_revision+=":"+Prework.MODEL_METADATA_REVISION+":"+EnvironmentMapping.REVISION
@@ -391,7 +382,6 @@ func _work(job: Dictionary) -> void:
 				var save_key := neutral_prework_key if not neutral_prework_key.is_empty() and palette_mode_independent(result) else prework_key
 				result.prework_saved=prework.save_entry(save_key,result.prework_inputs,bundle_content(result),int(job.prework_ticket))
 				if not result.prework_saved: result.prework_error=prework.failure
-			result.prework_icon_key=icon_key
 			if shared_animation_preparation_enabled: result.worker_ms=(Time.get_ticks_usec()-began)/1000.0
 			publish_result(job,result); return
 	if job.prework_read and not prework_key.is_empty():
@@ -400,7 +390,7 @@ func _work(job: Dictionary) -> void:
 			var reused:=prework.load_entry(neutral_prework_key,job.catalog)
 			if palette_mode_independent(reused): saved=reused
 		if not saved.is_empty() and (not mesh_preparation_enabled or MeshPreparation.repair_saved_vertices(saved.get("value",{}))):
-			result.merge(saved,true); result.prework_hit=true; result.cache_hit=true; result.prework_icon_key=icon_key
+			result.merge(saved,true); result.prework_hit=true; result.cache_hit=true
 			if not alloy_tile: attach_shared_rig(job,result,phases)
 			if job.memory_store!=null and not memory_key.is_empty() and not job.status_only:
 				if not named_key.is_empty(): saved.bytes=bytes
@@ -423,7 +413,7 @@ func _work(job: Dictionary) -> void:
 			decoded = actor_data_serial(reader, str(job.name), bytes, str(job.cache_directory), [],
 				{} if job.options.get("relevant_tracks", false) else null, source_sha, {}, compact_inherited, true)
 		else:
-			decoded=actor_data(reader,str(job.name),bytes,str(job.cache_directory),[],{} if job.options.get("relevant_tracks",false) else null,source_sha,{},compact_inherited) if job.decoder in ["actor-model","gui-icon-v1"] else decode(bytes,int(job.type),decoder,str(job.cache_directory),job.decoder_store,bool(job.options.get("immutable_source",false)),source_sha)
+			decoded=actor_data(reader,str(job.name),bytes,str(job.cache_directory),[],{} if job.options.get("relevant_tracks",false) else null,source_sha,{},compact_inherited) if job.decoder=="actor-model" else decode(bytes,int(job.type),decoder,str(job.cache_directory),job.decoder_store,bool(job.options.get("immutable_source",false)),source_sha)
 		# The ordinary static model path retains pause/loop channels. CX
 		# already reads those from the original model in an Alloy world.
 		if alloy_tile:
@@ -438,12 +428,6 @@ func _work(job: Dictionary) -> void:
 			phases.compacted_inherited_controller_nodes=decoded.compacted_inherited_controller_nodes
 		if decoded.has("shared_animation_preparation"): phases.shared_animation_preparation=decoded.shared_animation_preparation
 		result.merge(decoded,true)
-		if job.decoder=="gui-icon-v1" and str(result.error).is_empty():
-			if not result.value.animations.is_empty(): result.error="Animated original GUI icon template needs a native up-pose adapter"
-			else:
-				var icon_textures_began:=Time.get_ticks_usec()
-				result.merge(icon_textures(reader,result.value,job.options.get("icon_layers",[]),str(job.cache_directory),job.options.has(Palette.SHADER_OPTION)),true)
-				phases.icon_textures_ms=(Time.get_ticks_usec()-icon_textures_began)/1000.0
 		phase_began=Time.get_ticks_usec()
 		if not alloy_tile and job.decoder in ["actor-model","static-model"] and str(result.error).is_empty() and result.value.has("animations"):
 			if shared_animation_preparation_enabled: attach_shared_rig(job,result,phases)
@@ -572,7 +556,6 @@ func _work(job: Dictionary) -> void:
 	if complete_bitmap_data and job.prework_write and not prework_key.is_empty() and str(result.error).is_empty():
 		result.prework_saved=prework.save_entry(prework_key,result.prework_inputs,bundle_content(result),int(job.prework_ticket))
 		if not result.prework_saved: result.prework_error=prework.failure
-	result.prework_icon_key=icon_key
 	if complete_bitmap_data and not memory_key.is_empty() and str(result.error).is_empty() and not job.status_only:
 		var content:=bundle_content(result)
 		for field in ["cache_hit","timings"]:
@@ -1119,27 +1102,6 @@ func attach_shared_rig(job: Dictionary,result: Dictionary,phases: Dictionary) ->
 	var prepared_rig:=shared_rig_data(result.value,result.get("animation_sources",[]),str(job.cache_directory),job.decoder_store,str(result.get("animation_view_identity","")),result.value.get("rig_asset",{}))
 	result.value.rig_asset=prepared_rig.value
 	phases.shared_rig_preparation={"hit":prepared_rig.hit,"wait_ms":int(prepared_rig.wait_us)/1000.0,"elapsed_ms":prepared_rig.elapsed_ms,"resident":prepared_rig.resident,"first_use":prepared_rig.first_use,"seeded":prepared_rig.seeded,"admitted":prepared_rig.admitted,"derived_cache":SharedAnimation.snapshot(job.decoder_store)}
-func icon_textures(reader,model: Dictionary,layers: Array,cache_path: String,generate_plt_with_shaders: bool=false) -> Dictionary:
-	var textures: Dictionary={}; var dependencies: Array=[]
-	for index in layers.size():
-		var layer: Dictionary=layers[index]; var raster: Dictionary={}
-		if int(layer.type)==6: raster=Palette.new().prepare(reader,str(layer.name),layer.get("palette",[]),cache_path,"pal_armor02",generate_plt_with_shaders)
-		else:
-			var selected: Dictionary=reader.raster_location(str(layer.name))
-			if selected.is_empty(): return {"error":"Original icon raster is absent: "+str(layer.name)}
-			var read_pair: Dictionary=reader.get_resource_with_digest(str(layer.name),int(selected.type)) if reader is Prework.Inputs else {"bytes":reader.get_resource(str(layer.name),int(selected.type)),"sha256":""}
-			var raw: PackedByteArray=read_pair.bytes
-			if not reader.failure.is_empty(): return {"error":reader.failure}
-			raster=decode(raw,int(selected.type),"raster",cache_path,decoded_store(reader),false,str(read_pair.sha256))
-		if not str(raster.get("error","")).is_empty(): return {"error":raster.error}
-		raster=GuiTextureInfo.attach(reader,str(layer.name),raster)
-		if not reader.failure.is_empty(): return {"error":reader.failure}
-		var replacement:="gui_replace"+str(index+1).pad_zeros(2); textures[replacement]=raster; dependencies.append({"name":layer.name,"sha256":raster.sha256,"cache_hit":raster.cache_hit})
-	for part in model.nodes:
-		if not part.mesh.get("render",false): continue
-		for name in part.mesh.get("textures",[]):
-			if str(name) not in ["","null"] and not textures.has(str(name).to_lower()): return {"error":"Original GUI icon has an unmatched replacement texture: "+str(name)}
-	return {"textures":textures,"dependencies":dependencies}
 func _compact_inherited_clip_request(job: Dictionary) -> bool:
 	if not compact_inherited_controller_storage or job.type!=2002 or job.decoder!="actor-model" or job.status_only:
 		return false

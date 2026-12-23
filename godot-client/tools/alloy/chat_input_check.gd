@@ -1,9 +1,7 @@
 extends SceneTree
 ## Supplementary boundary cases for the live chat check. No window, player or server.
 const Codec = preload("res://systems/native_data/native_text_encoding.gd")
-const Catalog = preload("res://systems/native_data/resource_catalog.gd")
-const Art = preload("res://systems/native_ui_art.gd")
-const Icons = preload("res://systems/native_item_icons.gd")
+const Desktop = preload("res://systems/native_game_desktop.gd")
 const Reply = preload("res://systems/native_data/chat_reply.gd")
 var failures: Array[String] = []
 var cases := 0
@@ -35,36 +33,11 @@ func run() -> void:
 		"Roster uses the original wire byte under CP1251")
 	Codec.legacy_codepage = previous
 
-	# A late second GUI job once changed the close button texture identity
-	# after Examine was bound, permanently blocking entry to the chat check.
-	var catalog := Catalog.new()
-	catalog.layers = [{"binding_identity":"chat-admission", "entries":{}}]
-	catalog.build_resource_index()
-	var first := Art.new()
-	var second := Art.new()
-	for panel in [first,second]:
-		root.add_child(panel)
-		panel.configure(catalog, "")
-	var target := TextureRect.new()
-	root.add_child(target)
-	var image := Image.create(8,8,false,Image.FORMAT_RGBA8)
-	var texture := ImageTexture.create_from_image(image)
-	var key := Icons.model_key("ctl_btn_x", "up")
-	var bounds := {"origin":Vector2.ONE, "size":Vector2(8,8)}
-	first.models.image_bounds[key] = bounds
-	first.models.publish_texture(key, texture, "")
-	first.bind(target, "ctl_btn_x", "texture", true, "up")
-	second.models.image_bounds[key] = {"origin":Vector2.ZERO}
-	second.models.publish_texture(key, ImageTexture.create_from_image(image), "")
-	check(target.texture == texture and second.textures.get(key) == texture and second.bounds.get(key) == bounds,
-		"Late GUI completion preserves the resident close button and its bounds")
-	var restored: bool = second.models.restore_prework(key, {"width":8,"height":8,"pixels":image.get_data(),"bounds":{}})
-	check(restored and second.models.textures.get(key) == texture and second.bounds.get(key) == bounds,
-		"Late disk read reuses the resident close button")
-	for panel in [first,second]:
-		panel.close()
-		panel.free()
-	target.free()
-	catalog.invalidate()
+	# Standalone chat and the game desktop share CX's catalog. A fresh
+	# desktop must not allocate a second artwork service.
+	var desktop := Desktop.new()
+	check("art" not in desktop and desktop.find_children("*", "SubViewport", true, false).is_empty(),
+		"No Godot desktop art owner")
+	desktop.free()
 	print(JSON.stringify({"checks":cases,"success":failures.is_empty(),"failures":failures}))
 	quit(0 if failures.is_empty() else 1)

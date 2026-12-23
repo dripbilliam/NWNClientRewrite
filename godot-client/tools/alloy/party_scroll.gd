@@ -21,7 +21,7 @@ static func sync(party, generation: int) -> String:
 	if party.rows.size() == 1:
 		if is_instance_valid(bar): return "Stale party scrollbar input after last member left"
 		return ClassDB.class_call_static(BACKEND, &"party_scroll", generation, owner, 0.0, 0.0, "", "")
-	if not is_instance_valid(bar) or bar.closed or not bar.alloy_input or bar.alloy_owner != owner:
+	if not is_instance_valid(bar) or bar.closed or not bar.alloy_pick.is_valid() or bar.alloy_owner != owner:
 		return "Missing party scrollbar input owner"
 	var size_time := Layout.size_time(Layout.size_pixels(layout.rail_length))
 	var span: Variant = ClassDB.class_call_static(BACKEND, &"party_scroll_span", generation, owner, size_time)
