@@ -1,12 +1,11 @@
+@abstract
 extends Node3D
 
-const Resources = preload("res://systems/visual_resources.gd")
 const Runtime = preload("res://systems/visual_runtime.gd")
 const AreaRuntime = preload("res://systems/area_visual_runtime.gd")
 const Selection = preload("res://systems/visual_selection.gd")
 const SelectionTiming=preload("res://systems/native_render/frame_profile.gd")
 var client
-var cache := Resources.new()
 var entries: Dictionary = {}
 var actor_effects: Dictionary = {}
 # Validated against original selection/lifetime traces and repeated full-scene
@@ -46,10 +45,10 @@ var closed := false
 var diagnostics: Dictionary = {}
 var stats := {"reserved": 0, "started": 0, "removed": 0, "retired": 0, "canceled": 0, "failed": 0, "rebound": 0}
 
-func configure(owner) -> void:
-	client = owner
-	cache.configure({"connection": client.connection, "areaId": client.area_id, "generation": client.generation, "transferId": client.world_scope.ticket})
-	process_priority = 45
+# The live effect owner supplies bindings and releases its registered models.
+@abstract func host(id: int, token: int) -> Node3D
+@abstract func anchor(id: int, token: int, part: String) -> Node3D
+@abstract func release_model(model) -> void
 
 # Pending reservations are live. A finished or ceasing runtime no longer
 # participates in either loop removal or retained-player travel.
@@ -69,20 +68,6 @@ func receive(message: Dictionary) -> void:
 			entries[id] = {"id": id, "actor": int(message.actorId), "privateToken":int(message.get("privateToken",0)), "areaVisual":bool(message.get("areaVisual",false)), "visual": int(message.visualId), "transient": bool(message.transient), "runtime": null, "definition": {}, "removed": false, "binding": null, "signature": ""}
 			if indexed_membership: _index_effect(entries[id])
 			stats.reserved += 1
-		"visual-ready":
-			var id := int(message.effectId)
-			if not entries.has(id) or entries[id].removed:
-				return
-			var definition := cache.prepare_definition(str(message.file), str(message.sha256))
-			var entry: Dictionary = entries[id]
-			var matches_entry: bool = not definition.is_empty() and ((entry.areaVisual and definition.kind == "area-visual-definition" and int(definition.state.visual180) == int(entry.visual)) or (not entry.areaVisual and definition.kind == "visual-definition" and int(definition.state.target54) == int(entry.actor) and int(definition.get("hosts",{}).get(str(entry.actor),{}).get("privateToken",0)) == int(entry.privateToken)))
-			if not matches_entry:
-				diagnose("visual.definition-rejected", cache.error, id)
-				stats.failed += 1
-				_forget(id, "failed")
-				return
-			entries[id].definition = definition
-			_begin(entries[id])
 		"visual-remove":
 			# Original client removal scans the physical HEAD, skipping effects
 			# already finished or in cessation. Pending reservations participate.
@@ -109,14 +94,6 @@ func receive(message: Dictionary) -> void:
 
 func _bound(entry: Dictionary) -> bool:
 	return host(entry.actor,entry.privateToken) != null
-
-func host(id: int,token: int = 0) -> Node3D:
-	if token != 0: return client.client_dummies.host(id,token) if is_instance_valid(client.client_dummies) else null
-	return client.pivots.get(id) if not client.removed_states.get(id,false) else null
-
-func anchor(id: int,token: int,part: String) -> Node3D:
-	if token != 0: return client.client_dummies.anchor(id,token,part) if is_instance_valid(client.client_dummies) else null
-	return client.model_rigs.node_for(id,0,part) if is_instance_valid(client.model_rigs) else null
 
 func _begin(entry: Dictionary) -> void:
 	if entry.areaVisual:
@@ -545,45 +522,12 @@ func _forget(id: int, reason: String) -> void:
 	if reason == "retired": stats.retired += 1
 	if not closed: client.command({"kind": "visual-status", "effectId": id, "stage": reason, "visualId": entry.visual})
 
-func create_model(effect_id: int, resource: String):
-	var model = cache.instantiate_model(resource, self)
-	if model == null:
-		diagnose("visual.model-instantiation-failed", cache.error, effect_id)
-		return null
-	next_model += 1
-	model.set_meta("visual_model_id", next_model)
-	models[next_model] = {"model": model, "effect": effect_id}
-	client.command({"kind": "visual-model-created", "effectId": effect_id, "modelId": next_model, "resource": resource})
-	return model
-
-func release_model(model) -> void:
-	var id := int(model.get_meta("visual_model_id"))
-	if not models.has(id): return
-	var effect_id: int = models[id].effect
-	models.erase(id)
-	if not closed: client.command({"kind": "visual-model-release", "effectId": effect_id, "modelId": id})
-	model.retire()
-
-func model_for(id: int):
-	return models[id].model if models.has(id) and is_instance_valid(models[id].model) and not models[id].model.retired else null
-
 func diagnose(code: String, detail: String, id: int) -> void:
 	var key := code + ":" + detail
 	if diagnostics.has(key): return
 	diagnostics[key] = true
 	if diagnostics.size() <= 128:
 		client.command({"kind": "visual-diagnostic", "effectId": id, "code": code, "detail": detail})
-
-func sample() -> Dictionary:
-	var native_animation := {"models": 0, "runs": 0, "diagnostics": []}
-	for record in models.values():
-		for model in record.model.rigs.entities[0].models:
-			if not model.has("native_owner"): continue
-			native_animation.models += 1
-			native_animation.runs += model.native_owner.gob.runsE0.size()
-			for detail in model.native_owner.diagnostics + model.native_owner.pose.diagnostics:
-				if not native_animation.diagnostics.has(detail): native_animation.diagnostics.append(detail)
-	return {"stats": stats.duplicate(true), "entries": entries.size(), "models": models.size(), "cache": cache.stats.duplicate(true), "diagnostics": diagnostics.keys(), "nativeAnimation": native_animation}
 
 func close() -> void:
 	if closed: return
@@ -594,7 +538,6 @@ func close() -> void:
 	phase_admissions.clear()
 	for row in models.values().duplicate(): release_model(row.model)
 	models.clear()
-	cache.clear()
 
 func _exit_tree() -> void:
 	close()

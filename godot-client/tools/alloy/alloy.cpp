@@ -285,6 +285,22 @@ struct Client {
  int (*unbind_actor_events)(int, int64_t, int64_t);
  int (*actor_runs)(int, int64_t, int, RunFn, void*);
  int (*actor_part_pose)(int, int64_t, int, const char*, float*);
+ int (*effect_model)(int, int, const char*);
+ int (*effect_prefetch)(int, const char*);
+ int (*check_effect_pixels)(int, int);
+ int (*effect_curves)(int, int, const uint8_t*, void*, int(*)(void*,int,float*), int(*)(void*));
+ int (*effect_pose)(int, int, double, double, double, double, double, double, double, double,
+                    int, int64_t, int, int, const char*, int);
+ int (*effect_reference)(int, int, int64_t, int, int, const char*);
+ int (*effect_play)(int, int, const char*, double, int, double);
+ int (*effect_info)(int, int, const char*, float*);
+ int (*effect_part)(int, int, const char*, int, float*);
+ int (*effect_set_part)(int, int, const char*, double, double, double, double, double, double, double, int);
+ int (*effect_colour)(int, int, int, double, double, double);
+ int (*equipment_colour)(int, int64_t, int, double, double, double);
+ int (*effect_advance)(int, int, double);
+ int (*effect_fades)(int, int*);
+ int (*effect_reset_textures)(int, const char*);
  int (*get_animation)(int, int64_t, int, const char*, float*);
  int (*load_add_in_animations)(int, int64_t, int, const char*);
  int (*remove_add_in_animations)(int, int64_t, int);
@@ -875,6 +891,21 @@ void bind_client() {
  bind("UnbindActorEvents", api.unbind_actor_events);
  bind("ActorRuns", api.actor_runs);
  bind("ActorPartPose", api.actor_part_pose);
+ bind("EffectModel", api.effect_model);
+ bind("EffectPrefetch", api.effect_prefetch);
+ bind("CheckEffectPixels", api.check_effect_pixels);
+ bind("EffectCurves", api.effect_curves);
+ bind("EffectPose", api.effect_pose);
+ bind("EffectReference", api.effect_reference);
+ bind("EffectPlay", api.effect_play);
+ bind("EffectInfo", api.effect_info);
+ bind("EffectPart", api.effect_part);
+ bind("EffectSetPart", api.effect_set_part);
+ bind("EffectColour", api.effect_colour);
+ bind("EquipmentColour", api.equipment_colour);
+ bind("EffectAdvance", api.effect_advance);
+ bind("EffectFades", api.effect_fades);
+ bind("EffectResetTextures", api.effect_reset_textures);
  bind("GetAnimation", api.get_animation);
  bind("LoadAddInAnimations", api.load_add_in_animations);
  bind("RemoveAddInAnimations", api.remove_add_in_animations);
@@ -2706,6 +2737,8 @@ enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, De
                 HudTextInputs, MapPanel, MapBounds, SoftwarePointer, MapDrag, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, DesktopNotices, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
+                EffectModel, EffectPrefetch, CheckEffectPixels, EffectCurves, EffectPose, EffectReference, EffectPlay, EffectInfo, EffectPart, EffectSetPart, EffectColour, EquipmentColour, EffectAdvance, EffectFades,
+                EffectResetTextures,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxFreeWindow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, ActorWind, AreaWind, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 21;
 struct Method {
@@ -2909,6 +2942,22 @@ Method methods[] = {
  {Op::BindActorEvents, "bind_actor_events", "iuol", {"generation", "id", "rig", "binding_serial"}},
  {Op::UnbindActorEvents, "unbind_actor_events", "iul", {"generation", "id", "binding_serial"}},
  {Op::ActorPartPose, "actor_part_pose", "iuis", {"generation", "id", "model_index", "part"}},
+ {Op::EffectCurves, "effect_curves", "iiBo", {"generation", "serial", "declaration", "curves"}},
+ {Op::EffectPrefetch, "effect_prefetch", "is", {"generation", "model"}},
+ {Op::CheckEffectPixels, "check_effect_pixels", "ii", {"generation", "serial"}},
+ {Op::EffectModel, "effect_model", "iis", {"generation", "serial", "model"}},
+ {Op::EffectPose, "effect_pose", "iiffffffffiuiisi", {"generation", "serial", "x", "y", "z", "w", "qx", "qy", "qz", "scale",
+                                                     "visible", "parent", "piece", "parent_effect", "part", "mode"}},
+ {Op::EffectReference, "effect_reference", "iiuiis", {"generation", "serial", "parent", "piece", "parent_effect", "part"}},
+ {Op::EffectPlay, "effect_play", "iisfif", {"generation", "serial", "clip", "speed", "flags", "time"}},
+ {Op::EffectInfo, "effect_info", "iis", {"generation", "serial", "clip"}},
+ {Op::EffectPart, "effect_part", "iisi", {"generation", "serial", "part", "world"}},
+ {Op::EffectSetPart, "effect_set_part", "iisfffffffi", {"generation", "serial", "part", "x", "y", "z", "w", "qx", "qy", "qz", "reset_world"}},
+ {Op::EquipmentColour, "equipment_colour", "iuifff", {"generation", "id", "piece", "r", "g", "b"}},
+ {Op::EffectColour, "effect_colour", "iiifff", {"generation", "serial", "scope", "r", "g", "b"}},
+ {Op::EffectAdvance, "effect_advance", "iif", {"generation", "serial", "seconds"}},
+ {Op::EffectFades, "effect_fades", "i", {"generation"}},
+ {Op::EffectResetTextures, "effect_reset_textures", "is", {"generation", "resource"}},
  {Op::ActorRuns, "actor_runs", "iui", {"generation", "id", "model_index"}},
  {Op::GetAnimation, "get_animation", "iuisa", {"generation", "id", "index", "clip", "times"}},
  {Op::LoadAddInAnimations, "load_add_in_animations", "iuis", {"generation", "id", "index", "resref"}},
@@ -4017,6 +4066,76 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) actor_events.erase(it);
    break;
   }
+  case Op::EffectCurves: {
+   Variant data(args[2]);
+   if (Variant(data, "size", nullptr, 0).integer() != 640) return "Invalid effect transform declaration";
+   PackedBytes storage(data);
+   auto curves = std::make_unique<Variant>(args[3]);
+   rc = client.effect_curves(integers[0], integers[1], byte_at(storage.data, 0), curves.get(), nui_curve_sample, nui_curve_release);
+   if (!rc) curves.release();
+   break;
+  }
+  case Op::EffectPrefetch: rc = client.effect_prefetch(integers[0], text[0].c_str()); break;
+  case Op::CheckEffectPixels: rc = client.check_effect_pixels(integers[0], integers[1]); break;
+  case Op::EffectModel:
+   rc = client.effect_model(integers[0], integers[1], text[0].c_str());
+   break;
+  case Op::EffectPose:
+   rc = client.effect_pose(integers[0], integers[1], numbers[2], numbers[3], numbers[4],
+       numbers[5], numbers[6], numbers[7], numbers[8], numbers[9], integers[10], object_ids[11],
+       integers[12], integers[13], text[0].c_str(), integers[15]);
+   break;
+  case Op::EffectReference:
+   rc = client.effect_reference(integers[0], integers[1], object_ids[2], integers[3], integers[4], text[0].c_str());
+   break;
+  case Op::EffectPlay:
+   rc = client.effect_play(integers[0], integers[1], text[0].c_str(), numbers[3], integers[4], numbers[5]);
+   break;
+  case Op::EffectInfo: {
+   float times[2]{};
+   rc = client.effect_info(integers[0], integers[1], text[0].c_str(), times);
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    for (float value : times) result->append(Variant(static_cast<double>(value)));
+   }
+   break;
+  }
+  case Op::EffectPart: {
+   float pose[7]{};
+   rc = client.effect_part(integers[0], integers[1], text[0].c_str(), integers[3], pose);
+   if (rc == 0 || rc == 2) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    if (!rc) for (float component : pose) result->append(Variant(static_cast<double>(component)));
+    rc = 0;
+   }
+   break;
+  }
+  case Op::EffectSetPart:
+   rc = client.effect_set_part(integers[0], integers[1], text[0].c_str(), numbers[3], numbers[4], numbers[5],
+       numbers[6], numbers[7], numbers[8], numbers[9], integers[10]);
+   break;
+  case Op::EquipmentColour:
+   rc = client.equipment_colour(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5]);
+   break;
+  case Op::EffectColour:
+   rc = client.effect_colour(integers[0], integers[1], integers[2], numbers[3], numbers[4], numbers[5]);
+   break;
+  case Op::EffectAdvance:
+   rc = client.effect_advance(integers[0], integers[1], numbers[2]);
+   break;
+  case Op::EffectFades: {
+   result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+   for (;;) {
+    int serial = 0;
+    rc = client.effect_fades(integers[0], &serial);
+    if (rc || !serial) break;
+    result->append(Variant(static_cast<int64_t>(serial)));
+   }
+   break;
+  }
+  case Op::EffectResetTextures:
+   rc = client.effect_reset_textures(integers[0], text[0].c_str());
+   break;
   case Op::ActorPartPose: {
    float pose[7]{};
    rc = client.actor_part_pose(integers[0], id, integers[2], text[0].c_str(), pose);
@@ -5733,6 +5852,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
   binding.arguments_info = args;
   binding.arguments_metadata = metadata;
   if (method.op == Op::CursorPixels || method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasureTooltip ||
+       method.op == Op::EffectInfo || method.op == Op::EffectPart || method.op == Op::EffectFades ||
        method.op == Op::NoteBounds ||
        method.op == Op::NoteInput || method.op == Op::NoteText ||
        method.op == Op::EditPopupInput || method.op == Op::EditPopupText ||

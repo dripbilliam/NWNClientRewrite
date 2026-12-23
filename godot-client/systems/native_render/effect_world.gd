@@ -1,6 +1,6 @@
 extends "res://systems/visual_world.gd"
-# Direct-native resources and event lifetime owner. The retained phase/selection
-# logic operates on private original models, without staged JSON/GLB assets.
+# Owns server effect records, phase selection and audio. The live CX area
+# owns every physical model and all of its geometry, motion and resources.
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Definition=preload("res://systems/native_data/visual_definition.gd")
 const NativeModel=preload("res://systems/native_render/effect_model.gd")
@@ -35,9 +35,10 @@ var _targetable: Dictionary = {}
 var persistent_area_visuals := PersistentAreaVisuals.new()
 var persistent_area_table_requested := false
 var jobs: Dictionary={}
-var bundles: Dictionary={}
-var requested: Dictionary={}
-var _development_model_requests: Dictionary={}
+var _model_generation := -1
+var _pending_textures := {}
+var _resources: Dictionary = {}
+var _weapon_events: Array[Dictionary] = []
 var records: Dictionary={}
 var queue: Array=[]
 var last_serial:=-1
@@ -112,6 +113,7 @@ func configure(owner) -> void:
 	parries=preload("res://systems/native_render/parry_world.gd").new(); parries.configure(self)
 	special_attacks=preload("res://systems/native_render/special_attack_world.gd").new(); special_attacks.configure(self)
 	equipped_attacks=preload("res://systems/native_render/equipped_attack_world.gd").new(); equipped_attacks.configure(self)
+	if is_instance_valid(combat): combat.engine.presentation_event.connect(_weapon_event)
 	creature_voices=preload("res://systems/native_render/creature_voice_world.gd").new(); creature_voices.configure(self)
 	script_sounds=preload("res://systems/native_render/script_sound_world.gd").new(); script_sounds.configure(self)
 func footstep_tables_pending() -> bool:
@@ -259,7 +261,6 @@ func command(value: Dictionary) -> void:
 func prepared(id: int,result: Dictionary) -> void:
 	if closed or not jobs.has(id): return
 	var job: Dictionary=jobs[id]; jobs.erase(id)
-	if not _development_model_requests.is_empty(): _request_development_model_updates()
 	if job.kind == "chunk-actor":
 		if id != chunk_job: return
 		chunk_job = -1
@@ -282,20 +283,6 @@ func prepared(id: int,result: Dictionary) -> void:
 			if job.name == "vfx_persistent": tables[job.name] = {}
 			diagnose("visual.table-unavailable",str(job.name)+": "+str(result.error),0)
 		if attack_sounds != null: attack_sounds.table_finished(job.name)
-	elif job.kind=="model":
-		if requested.get(job.name) != id or _development_model_requests.has(job.name): return
-		var development: bool = job.get("development", false)
-		if development:
-			var error := str(result.get("error", ""))
-			var candidate: Variant = result.get("value")
-			var rig: Variant = candidate.get("rig_asset") if candidate is Dictionary else null
-			if error.is_empty() and (not rig is Dictionary or rig.is_empty()): error = "Prepared effect rig unavailable"
-			if not error.is_empty():
-				if bundles.has(job.name): diagnose("visual.development-model-kept", str(job.name) + ": " + error, 0)
-				else: bundles[job.name] = {"error":error}
-				return
-		bundles[job.name] = result
-		if development: _reload_resident_effect_surfaces(job.name, result)
 # A client-area message reattaches the controlled creature. Its loop list is
 # updated by deltas and the server need not send a second add on travel.
 # Carry only the accepted gameplay records, never a runtime, model or CX ID.
@@ -1118,48 +1105,92 @@ func request_persistent_area_table() -> void:
 	else:
 		tables["vfx_persistent"] = {}
 
-func ensure_models(resources: Dictionary) -> bool:
-	for name: String in resources:
-		if not requested.has(name): _request_effect_model(name, false)
-	return resources.keys().all(func(name):return bundles.has(name))
+# The producer can run inside a CX animation event. Finish that walk
+# before adding or withdrawing riders. A reused object ID is not a match.
+func _weapon_event(value: Dictionary) -> void:
+	if closed or value.kind not in ["weapon-start", "weapon-end"]: return
+	var actor := host(value.id)
+	var source: Variant = object(value.id)
+	if not is_instance_valid(actor) or source == null: return
+	_weapon_events.append({"event":value, "binding":actor.get_instance_id(), "lifetime":source.get("nativeLifetime")})
 
-func _request_effect_model(name: String, development: bool) -> bool:
-	var job: int = assets.request(name, 2002, "actor-model")
-	if job < 0: return false
-	requested[name] = job
-	jobs[job] = {"kind":"model", "name":name, "development":development}
+func _deliver_weapon_events(presenter) -> String:
+	if _weapon_events.is_empty(): return ""
+	var pending := _weapon_events
+	_weapon_events = []
+	for row in pending:
+		var actor := host(row.event.id)
+		var source: Variant = object(row.event.id)
+		if not is_instance_valid(actor) or actor.get_instance_id() != row.binding or source == null \
+				or source.get("nativeLifetime") != row.lifetime: continue
+		special_attacks.combat_event(row.event)
+		equipped_attacks.combat_event(row.event)
+		if presenter.owns_actor(row.event.id, actor):
+			var error: String = actor.publish_equipment_colours(_model_generation)
+			if not error.is_empty(): return error
+	return ""
+
+func ensure_models(resources: Dictionary) -> bool:
+	if closed: return false
+	if resources.is_empty(): return true
+	if _model_generation < 0 or world.generation != _model_generation: return false
+	for resource: String in resources:
+		if _resources.has(resource): continue
+		_resources[resource] = true
+		# Preload hints use CX's own cache. The factory resolves the authored
+		# .lod, optional resources and references on actual admission.
+		if world.catalog.has_resource(resource, 2002) and not world.catalog.has_resource(resource, 2078):
+			var error: String = ClassDB.class_call_static(&"NwnAlloy", &"effect_prefetch", _model_generation, resource)
+			if not error.is_empty():
+				_resources.erase(resource)
+				diagnose("visual.effect-prefetch", error, 0)
+				return false
 	return true
 
+func model_available(resource: String) -> bool:
+	return world.catalog.has_resource(resource, 2002) or world.catalog.has_resource(resource, 2078)
+
 func refresh_development_models(resources: Dictionary) -> void:
-	# Allow the normal asset service to prepare a complete immutable bundle
-	# before admitting it to future instances and compatible resident surfaces.
-	if closed or not is_instance_valid(assets): return
-	for name: String in requested:
-		if _development_model_changed(name, resources):
-			_development_model_requests[name] = true
-	_request_development_model_updates()
+	# The live catalog and CX's ModelHotReload already own MDL changes.
+	# Texture edits also have to reach logical names remapped to that file.
+	if closed: return
+	for resource: String in resources:
+		for type: int in resources[resource]:
+			if type in DEVELOPMENT_RASTER_TYPES:
+				for key: String in world.catalog.resource_alias_sources(resource, type):
+					_pending_textures[key] = true
 
-func _development_model_changed(name: String, resources: Dictionary) -> bool:
-	if _changed_model_source(name, resources): return true
-	var bundle: Dictionary = bundles.get(name, {})
-	for source: Dictionary in bundle.get("animation_sources", []):
-		if _changed_model_source(str(source.get("name", "")), resources): return true
-	for raster: String in bundle.get("textures", {}):
-		for type in DEVELOPMENT_RASTER_TYPES:
-			var alias: String = world.catalog.resolve_resource_alias(raster, type)
-			if type in resources.get(raster, []) or type in resources.get(alias, []): return true
-	return false
+func sync_effect_models(ticket: int, presenter) -> String:
+	if closed or ticket != world_scope.ticket or ticket != world.generation: return "Stale CX effect scene"
+	_model_generation = ticket
+	var weapon_error := _deliver_weapon_events(presenter)
+	if not weapon_error.is_empty(): return weapon_error
+	for resource: String in _pending_textures.keys():
+		var error: String = ClassDB.class_call_static(&"NwnAlloy", &"effect_reset_textures", ticket, resource)
+		if not error.is_empty(): return error
+		_pending_textures.erase(resource)
+	if models.is_empty(): return ""
+	var finished: Variant = ClassDB.class_call_static(&"NwnAlloy", &"effect_fades", ticket)
+	if not finished is Array: return str(finished)
+	for id: int in finished:
+		var instance = model_for(id)
+		if instance != null: instance.done_fade.emit()
+	for record in models.values():
+		var error: String = record.model.publish(presenter)
+		if not error.is_empty(): return "%s/%d • %s" % [record.resource, record.effect, error]
+	return ""
 
-func _changed_model_source(name: String, resources: Dictionary) -> bool:
-	var resref := name.to_lower()
-	if 2002 in resources.get(resref, []): return true
-	var alias: String = world.catalog.resolve_resource_alias(resref, 2002)
-	return alias != resref and 2002 in resources.get(alias, [])
+func unbind_effect_models(ticket: int) -> void:
+	if ticket != _model_generation: return
+	_model_generation = -1
+	for record in models.values():
+		# LiveArea now releases them as a group before releasing their parents.
+		record.model.generation = -1
 
-func _request_development_model_updates() -> void:
-	for name: String in _development_model_requests.keys():
-		if not _request_effect_model(name, true): return
-		_development_model_requests.erase(name)
+func model_for(id: int):
+	var record: Dictionary = models.get(id, {})
+	return record.model if not record.is_empty() and is_instance_valid(record.model) and not record.model.retired else null
+
 func route(event: Dictionary) -> bool:
 	var receipt: Dictionary=event.get("bodyPartsReceipt",{})
 	if not receipt.is_empty() and world.desired.has(int(event.id)):
@@ -1343,11 +1374,14 @@ func advance(delta: float) -> void:
 		if started>=2: continue
 		if row.area:
 			var model: Variant=row.definition.state.model
-			if model!=null and not str(bundles[model.resource].get("error","")).is_empty(): diagnose("visual.area-model-unavailable",str(bundles[model.resource].error),effect_id); _forget(effect_id,"failed"); continue
+			if model != null and not model_available(model.resource):
+				diagnose("visual.area-model-unavailable", model.resource, effect_id)
+				_forget(effect_id, "failed")
+				continue
 		else:
 			for index in 3:
 				var model: Variant=row.definition.state.models88[index]
-				if model!=null and not str(bundles[model.resource].get("error","")).is_empty(): row.definition.state.models88[index]=null; row.definition.state.retiredDc[index]=1
+				if model!=null and not model_available(model.resource): row.definition.state.models88[index]=null; row.definition.state.retiredDc[index]=1
 		entry.definition=row.definition; delivery.prepared+=1; started+=1
 	Timing.finish("effect_records_ms",phase)
 	phase=Timing.begin()
@@ -1374,44 +1408,36 @@ func _forget(id: int,reason: String) -> void:
 	if records.has(id) and records[id].area and is_instance_valid(client_dummies): client_dummies.remove(int(records[id].actor))
 	records.erase(id); super._forget(id,reason)
 
-func create_model(effect_id: int,resource: String):
-	if not bundles.has(resource): return null
-	var began:=Timing.begin(); Timing.count("count_effect_models_created",1)
-	var instance:=NativeModel.new()
+func create_model(effect_id: int, resource: String):
+	if closed or _model_generation < 0 or _model_generation != world.generation: return null
+	next_model += 1
+	var instance := NativeModel.new()
+	var error := instance.admit(_model_generation, next_model, resource)
+	if not error.is_empty():
+		diagnose("visual.native-model-failed", error, effect_id)
+		instance.free()
+		return null
 	add_child(instance)
-	Timing.finish("effect_model_node_attach_ms",began)
-	var load_began:=Timing.begin()
-	var loaded:=instance.load_model(bundles[resource],world.pool)
-	Timing.finish("effect_model_load_ms",load_began)
-	if not loaded:
-		diagnose("visual.native-model-failed",instance.failure,effect_id); instance.retire(); Timing.finish("effect_model_create",began); return null
-	next_model+=1; instance.set_meta("visual_model_id",next_model); models[next_model]={"model":instance,"effect":effect_id,"resource":resource}
-	Timing.finish("effect_model_create",began)
+	models[next_model] = {"model":instance, "effect":effect_id, "resource":resource}
 	return instance
-func _reload_resident_effect_surfaces(resource: String, bundle: Dictionary) -> void:
-	for record: Dictionary in models.values():
-		if record.get("resource") != resource or not is_instance_valid(record.model): continue
-		var reason: String = record.model.reload_development_surfaces(bundle, world.pool)
-		if not reason.is_empty(): diagnose("visual.development-model-active-kept", resource + ": " + reason, record.effect)
 
 func release_model(model) -> void:
-	var id:=int(model.get_meta("visual_model_id",-1))
-	models.erase(id); model.retire()
+	if not is_instance_valid(model) or model_for(model.serial) != model: return
+	models.erase(model.serial)
+	model.retire()
+
 func sample() -> Dictionary:
-	return {"stats":stats.duplicate(true),"delivery":delivery.duplicate(),"entries":entries.size(),"models":models.size(),"pending":queue.size(),"jobs":jobs.size(),"resources":bundles.keys(),"persistent_area_visuals":persistent_area_visuals.snapshot(),"history":history.duplicate(true),"player_effect_history":player_effect_history.duplicate(true),"diagnostics":diagnostics.keys(),"dummies":client_dummies.sample() if is_instance_valid(client_dummies) else {},"projectiles":projectiles.snapshot() if is_instance_valid(projectiles) else {},"casts":casts.snapshot() if casts!=null else {},"blood":blood.snapshot() if blood!=null else {},"parries":parries.snapshot() if parries!=null else {},"special_attacks":special_attacks.snapshot() if special_attacks!=null else {},"equipped_attacks":equipped_attacks.snapshot() if equipped_attacks!=null else {},"attack_sounds":attack_sounds.snapshot() if attack_sounds!=null else {},"creature_voices":creature_voices.snapshot() if creature_voices!=null else {},"script_sounds":script_sounds.snapshot() if script_sounds!=null else {},"audio":world_audio.snapshot() if is_instance_valid(world_audio) else {}}
+	return {"stats":stats.duplicate(true),"delivery":delivery.duplicate(),"entries":entries.size(),"models":models.size(),"pending":queue.size(),"jobs":jobs.size(),"resources":_resources.keys(),"persistent_area_visuals":persistent_area_visuals.snapshot(),"history":history.duplicate(true),"player_effect_history":player_effect_history.duplicate(true),"diagnostics":diagnostics.keys(),"dummies":client_dummies.sample() if is_instance_valid(client_dummies) else {},"projectiles":projectiles.snapshot() if is_instance_valid(projectiles) else {},"casts":casts.snapshot() if casts!=null else {},"blood":blood.snapshot() if blood!=null else {},"parries":parries.snapshot() if parries!=null else {},"special_attacks":special_attacks.snapshot() if special_attacks!=null else {},"equipped_attacks":equipped_attacks.snapshot() if equipped_attacks!=null else {},"attack_sounds":attack_sounds.snapshot() if attack_sounds!=null else {},"creature_voices":creature_voices.snapshot() if creature_voices!=null else {},"script_sounds":script_sounds.snapshot() if script_sounds!=null else {},"audio":world_audio.snapshot() if is_instance_valid(world_audio) else {}}
 func detach_prepared_data() -> Dictionary:
-	# Worker outputs/rule tables contain only decoded data. Definitions, live
-	# effect records, physical models and audio/scene owners stay on this thread.
-	# Child controllers may clear their aliases of these top-level maps during
-	# close. A shallow retained container protects the immutable child graphs.
-	var payload:={"bundles":bundles.duplicate(),"tables":tables.duplicate()}
+	# CX objects never leave their area lifetime. Only data is transferable.
+	var payload := {"tables":tables.duplicate()}
 	if not chunk_model.is_empty():
 		payload.chunk_model = chunk_model
 		chunk_model = {}
 	if is_instance_valid(projectiles): payload.projectiles=projectiles.detach_prepared_data()
 	if creature_voices!=null: payload.creature_voices=creature_voices.detach_prepared_data()
 	_clear_visual_tables()
-	bundles={}; tables={}; return payload
+	tables={}; return payload
 func _clear_visual_tables() -> void:
 	_visual_loader = Definition.new()
 	_appearance_table = {}
@@ -1425,6 +1451,10 @@ func close() -> void:
 	_waiting_effect_resumes.clear()
 	blocked_effect_owners.clear()
 	if closed: return
+	_weapon_events.clear()
+	var combat = world.get("combat") if is_instance_valid(world) else null
+	if is_instance_valid(combat) and combat.engine.presentation_event.is_connected(_weapon_event):
+		combat.engine.presentation_event.disconnect(_weapon_event)
 	persistent_area_visuals.close()
 	close_controller(perception_visuals,"perception")
 	close_controller(projectiles,"projectiles"); close_controller(casts,"casts")
@@ -1445,5 +1475,5 @@ func close() -> void:
 	_clear_visual_tables()
 	chunk_model = {}
 	chunk_job = -1
-	records.clear(); queue.clear(); bundles.clear(); tables.clear(); jobs.clear(); requested.clear(); _development_model_requests.clear(); pivots={}; known.clear(); actor_gore_profiles.clear(); actor_chunk_requests.clear();actor_gore_waiters.clear()
+	records.clear(); queue.clear(); tables.clear(); jobs.clear(); _resources.clear(); _pending_textures.clear(); pivots={}; known.clear(); actor_gore_profiles.clear(); actor_chunk_requests.clear();actor_gore_waiters.clear()
 	Timing.finish("retirement_effect_data_clear",began)

@@ -49,7 +49,7 @@ func _expect(selected: int, count: int) -> bool:
 				and entry.runtime.models.is_empty() and not entry.definition.resources.has(LIGHT),
 				"Godot companion light"): return false
 	if not _check(_fx.queue.is_empty() and blackouts == count
-			and not _fx.requested.has(LIGHT) and not _fx.bundles.has(LIGHT) and _fx.models.is_empty(),
+			and not _fx._resources.has(LIGHT) and "bundles" not in _fx and _fx.models.is_empty(),
 			"effect membership or duplicate Godot light preparation " + str(_serial)): return false
 	if not _check(_presenter._sync_props(_world) and _presenter._sync_actors(_world, 0.0),
 			"blackout owners " + _presenter._fault): return false

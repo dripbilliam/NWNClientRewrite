@@ -77,15 +77,23 @@ func command(h: Dictionary,c: Dictionary) -> void:
 func bind(h: Dictionary) -> void:
 	if not is_instance_valid(h.model) or not h.attached: return
 	var host=manager.host(int(h.actor)); var identity: int=host.get_instance_id() if is_instance_valid(host) else 0
-	if identity==int(h.host): return
-	var node: Node3D=manager.anchor(int(h.actor),0,str(h.part))
-	if node==null: h.model.detach(); h.host=0; return
-	if h.model.attach_to(node): h.host=identity; stats.rebound+=1
+	if identity != 0 and identity == int(h.host) and is_instance_valid(h.model.anchor_node): return
+	var node: Node3D = manager.anchor(int(h.actor), 0, str(h.part)) if identity else null
+	if node == null or not h.model.attach_to(node):
+		h.model.detach()
+		h.model.visible = false
+		h.host = 0
+		return
+	h.model.visible = true
+	h.host = identity
+	stats.rebound += 1
 func apply(h: Dictionary,c: Dictionary) -> void:
 	if c.kind=="attach":
 		h.attached=bool(c.attached); h.part=c.part; h.host=0
 		if h.attached: bind(h)
-		else: h.model.detach()
+		else:
+			h.model.detach()
+			h.model.visible = false
 	else:
 		var played: bool=h.model.play_effect_clip(c.clip,float(c.speed),int(c.flags),float(c.time))
 		event("play",{"sourceId":h.actor,"resource":h.resource,"clip":c.clip,"played":played})
@@ -115,8 +123,7 @@ func pump() -> void:
 	for h in handles.values():
 		if not is_instance_valid(h.model):
 			if installed>=2 or not manager.ensure_models({h.resource:true}): continue
-			var bundle: Dictionary=manager.bundles[h.resource]
-			if str(bundle.get("error","")).is_empty(): h.model=manager.create_model(int(h.actor),h.resource)
+			h.model=manager.create_model(int(h.actor),h.resource)
 			if not is_instance_valid(h.model):
 				stats.failed+=1; manager.diagnose("cast.model-unavailable",str(h.resource),int(h.actor))
 				if records.has(int(h.actor)):
@@ -126,7 +133,8 @@ func pump() -> void:
 				destroy_handle(h); continue
 			installed+=1; stats.loaded+=1
 			var handle_id:=int(h.id)
-			h.model.rigs.model_event.connect(func(_actor,_index,name,_play_serial):model_event(handle_id,name))
+			h.model.visible = false
+			h.model.done_fade.connect(model_event.bind(handle_id, "donefade"))
 			event("loaded",{"sourceId":h.actor,"resource":h.resource})
 			for c in h.commands: apply(h,c)
 			h.commands.clear()

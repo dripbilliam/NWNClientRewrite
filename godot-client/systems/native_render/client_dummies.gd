@@ -58,9 +58,7 @@ func has(id: int,token: int) -> bool: return not closed and entries.has(id) and 
 func descriptor(id: int,token: int) -> Dictionary:
 	var model:=host(id,token)
 	if model==null: return {}
-	var parts: Array=[]; var rig: Dictionary=model.rigs.entities[0]
-	for index in rig.model_parts[0]: parts.append(rig.authored_names[int(index)])
-	return {"type":5,"privateToken":token,"parts":parts,"loadedName":"c_dummy"}
+	return {"type":5, "privateToken":token, "effect":model, "loadedName":"c_dummy"}
 func remove(id: int) -> void:
 	if not entries.has(id): return
 	var row: Dictionary=entries[id]; entries.erase(id)

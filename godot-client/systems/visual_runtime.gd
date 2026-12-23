@@ -113,7 +113,11 @@ func _new_model(resource: String):
 	var model = manager.create_model(effect_id, resource)
 	if model != null:
 		if _ordinary_phase_host_read and definition.has("effect_channels"):
-			model.configure_effect_transform(definition.effect_channels, null)
+			var error: String = model.configure_effect_transform(definition.effect_channels, manager.world._actor_visual_timer)
+			if not error.is_empty():
+				manager.diagnose("visual.effect-transform", error, effect_id)
+				manager.release_model(model)
+				return null
 		models[model.get_instance_id()] = model
 		model.visible = false
 	return model
@@ -445,8 +449,6 @@ func _play(model, name: String, speed: float, flags: int, time: float) -> int:
 	if not is_instance_valid(model):
 		return 0
 	var result: bool = model.play_effect_clip(name, speed, flags, time)
-	if result and not model.playback_limitations.is_empty():
-		_diagnose("visual.single-clip-profile", "original stacked runs/blend weights still pending")
 	return 1 if result else 0
 
 func type4_head(view: Dictionary) -> String:

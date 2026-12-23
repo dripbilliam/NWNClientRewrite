@@ -71,6 +71,7 @@ internal sealed partial class LiveArea
             if (!SceneDb.HitObjStatic[obj.Index] || TileBuild.At(Scene, SceneDb.ObjPos[obj.Index]) != tile) continue;
             if (_lamps.TryGetValue(id, out var lamp) && SceneDb.ObjAttachTo[lamp.Index] == obj) Unlight(id);
             if (_followTarget == obj) ReleaseCameraFollow();
+            ReleaseEffectAnchor(obj);
             ClearViewLights(obj);
             _placeables.Remove(obj);
             _props.Remove(id);

@@ -107,10 +107,6 @@ func advance() -> void:
 			continue
 		if not owner.ensure_models({resource: true}):
 			continue
-		var bundle: Dictionary = owner.bundles[resource]
-		if not str(bundle.get("error", "")).is_empty():
-			_skip(owner, id, "%s: %s" % [resource, bundle.error])
-			continue
 
 		# Use the ordinary model owner so the clip's emitters, Parts, and
 		# lights enter the same renderer and retire through the same path.

@@ -44,10 +44,13 @@ internal sealed unsafe class NuiCurveOwner : IDisposable
 
     internal NuiCurveOwner(long view, int physical, delegate* unmanaged<long, int, nint> acquire,
         delegate* unmanaged<nint, int, float*, int> sample, delegate* unmanaged<nint, int> release)
+        : this(acquire(view, physical), sample, release) { }
+
+    internal NuiCurveOwner(nint owner, delegate* unmanaged<nint, int, float*, int> sample, delegate* unmanaged<nint, int> release)
     {
         _sample = sample;
         _release = release;
-        _owner = acquire(view, physical);
+        _owner = owner;
         if (_owner == 0) throw new InvalidOperationException("Missing NUI effect curves for the current source.");
     }
 

@@ -75,8 +75,7 @@ func forget(id: int) -> void:
 	owners.erase(id)
 func play_info(entry: Dictionary,_clip: String="impact") -> float:
 	if not is_instance_valid(entry.model): return 0.0 # Pending load owns its slot.
-	var model: Dictionary=entry.model.rigs.entities[0].models[0]
-	return Blood.play_info(model.native_owner.gob.runsE0,"impact") if model.has("native_owner") else -1.0
+	return entry.model.animation_info(_clip)[0]
 func weapon_type(object: Dictionary,kind: int) -> Variant:
 	var slot:=int(ATTACK_WEAPON_SLOTS.get(kind,-1))
 	for entry in object.get("appearance",{}).get("equipment",[]):
@@ -117,8 +116,7 @@ func pump() -> void:
 		for index in 3:
 			var entry: Variant=owner.slots[index]
 			if entry==null or entry.removed or is_instance_valid(entry.model) or started>=2 or not manager.ensure_models({entry.resource:true}): continue
-			if str(manager.bundles[entry.resource].get("error","")).is_empty():
-				entry.model=manager.create_model(int(id),entry.resource)
+			entry.model=manager.create_model(int(id),entry.resource)
 			var host=manager.host(int(id)); var node: Node3D=host.physical_part(entry.part) if is_instance_valid(host) and host.has_method("physical_part") else manager.anchor(int(id),0,entry.part)
 			if not is_instance_valid(entry.model) or node==null or not entry.model.attach_to(node,3):
 				manager.diagnose("blood.model-or-anchor-unavailable",str(entry.resource)+" / "+str(entry.part),int(id)); stats.failed+=1; destroy(entry); owner.slots[index]=null; continue
@@ -147,7 +145,11 @@ func advance() -> void:
 func snapshot() -> Dictionary:
 	var slots: Array=[]
 	for id in owners:
-		slots.append({"actor":id,"slots":owners[id].slots.map(func(entry):return null if entry==null else {"resource":entry.resource,"part":entry.part,"ready":is_instance_valid(entry.model),"time":play_info(entry),"quaternion":entry.quaternion,"emitter_failures":entry.model.find_children("*","Node",true,false).filter(func(node):return node.has_method("detonate") and not node.failure.is_empty()).map(func(node):return node.failure) if is_instance_valid(entry.model) else []})})
+		var snapshots := []
+		for entry in owners[id].slots:
+			snapshots.append(null if entry == null else {"resource":entry.resource, "part":entry.part,
+				"ready":is_instance_valid(entry.model), "time":play_info(entry), "quaternion":entry.quaternion})
+		slots.append({"actor":id, "slots":snapshots})
 	return {"stats":stats.duplicate(),"pending":queue.size(),"owners":slots,"events":history.duplicate(true),"private_hp_constructor":hp_defaults.duplicate(),"scope":"Original mode1 blood selection/three-slot reuse and private constructor HP with native assets; render-override defaults, asynchronous preparation, shape/clock and complete mixed-client parity remain separate acceptance"}
 func close() -> void:
 	if closed: return

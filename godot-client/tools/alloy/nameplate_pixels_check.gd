@@ -48,8 +48,8 @@ func _part(part: String) -> Vector3:
 
 func _chunk_ready(effects: Effects) -> bool:
 	var bundle := effects.chunk_model
-	if not _check(effects.chunk_job < 0 and effects.jobs.is_empty() and effects.requested.is_empty()
-			and effects.bundles.is_empty() and bundle.get("alloy_actor_materials", false)
+	if not _check(effects.chunk_job < 0 and effects.jobs.is_empty() and effects._resources.is_empty()
+			and "bundles" not in effects and bundle.get("alloy_actor_materials", false)
 			and str(bundle.get("resource_name", "")).to_lower() == Program.Rule.DUMMY_MODEL
 			and bundle.get("value", {}).get("rig_asset") is Dictionary
 			and effects.ensure_chunk_model() and is_same(bundle, effects.chunk_model),

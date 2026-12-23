@@ -20,7 +20,6 @@ func configure(owner) -> void:
 	manager=owner; combat=manager.world.get("combat")
 	var owner_script: Variant = owner.get_script() if owner is Object else null
 	_canonical_pose_observation = owner_script is Script and owner_script.resource_path == "res://systems/native_render/effect_world.gd"
-	if is_instance_valid(combat): combat.engine.presentation_event.connect(combat_event)
 static func _single_class_rows(object: Dictionary) -> Variant:
 	var replicated: Variant = object.get("replicated", {})
 	if not replicated is Dictionary: return null
@@ -142,7 +141,7 @@ func create_handle(r: Dictionary,resource: String,name: String) -> Variant:
 	# NewCAurObject is synchronous on the original blur callback. When native
 	# data is already warm, attach/play in that callback too: delaying until
 	# priority45 can let a short blur_end overtake the first particle update.
-	if manager.ensure_models({resource:true}) and str(manager.bundles[resource].get("error","")).is_empty():
+	if manager.ensure_models({resource:true}):
 		h.model=manager.create_model(int(r.id),resource)
 		if is_instance_valid(h.model): stats.loaded+=1
 	event("create",{"actor":r.id,"resource":resource,"name":name}); return h
@@ -156,11 +155,11 @@ func apply(h: Dictionary,c: Dictionary) -> void:
 		if node==null or not h.model.attach_to(node,int(c.flags)): stats.failed+=1; manager.diagnose("weapon.special-attack-part-unavailable",str(h.part),int(h.actor))
 		event("attach",{"actor":h.actor,"resource":h.resource,"part":h.part,"flags":c.flags})
 	elif c.kind=="scale":
-		h.model.anchor_scale=Vector3.ONE*float(c.value); h.model.scale=h.model.anchor_scale
+		h.model.scale = Vector3.ONE * float(c.value)
 		event("scale",{"actor":h.actor,"resource":h.resource,"value":c.value,"flags":c.flags})
 	else:
 		var played: bool=h.model.play_effect_clip(c.clip,float(c.speed),int(c.flags),float(c.time))
-		var available: bool=h.model.bundle_data.value.rig_asset.clips.any(func(clip):return str(clip.name).to_lower()==str(c.clip).to_lower())
+		var available := float(h.model.animation_info(str(c.clip))[1]) >= 0.0
 		# Original8033c0 ignores the Gob request's return. Stock eye models have
 		# no clips; Gob052580 returns0 for that impact request.
 		# Keep that static model and record the absent clip, without inventing one.
@@ -191,7 +190,7 @@ func advance(delta: float=0.0) -> void:
 	for h in handles.values().duplicate():
 		if is_instance_valid(h.model): continue
 		if installed>=2 or not manager.ensure_models({h.resource:true}): continue
-		if str(manager.bundles[h.resource].get("error","")).is_empty(): h.model=manager.create_model(int(h.actor),str(h.resource))
+		h.model=manager.create_model(int(h.actor),str(h.resource))
 		if not is_instance_valid(h.model):
 			stats.failed+=1
 			if records.has(int(h.actor)):
@@ -207,7 +206,6 @@ func snapshot() -> Dictionary:
 func close() -> void:
 	if closed: return
 	closed=true
-	if is_instance_valid(combat) and combat.engine.presentation_event.is_connected(combat_event): combat.engine.presentation_event.disconnect(combat_event)
 	for id in records.keys(): forget(int(id))
 	for h in handles.values().duplicate(): destroy_handle(h)
 	_controlled_feat_sources.clear()

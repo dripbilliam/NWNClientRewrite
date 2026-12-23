@@ -69,6 +69,7 @@ static func prefix(model: Dictionary,type: int) -> String:
 	var name:=str(model.get("loadedName","")).to_lower()
 	return name.substr(4) if type==9 else name if type==10 else ""
 static func anchor(model: Dictionary,name: String) -> String:
+	if model.has("effect"): return name if model.effect.node_for(0, name) != null else "root"
 	return name if name=="root" or model.get("parts",[]).any(func(part):return str(part).to_lower()==name.to_lower()) else "root"
 # Resolve the original table cells before attaching anything to a target.
 # A viewport supplies the actual appearance row without a world object.

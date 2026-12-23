@@ -152,9 +152,8 @@ static func append_visual_models(result: Dictionary, published: Dictionary, entr
 		var registration: Dictionary = published.get(id, {})
 		if registration.get("model") != model or registration.get("effect") != entry.id: continue
 		var anchor: Node3D = model.anchor_node
-		var bundle: Dictionary = model.bundle_data
 		result.visual_models.append({"effect_id": entry.id, "visual_id": entry.visual, "model_id": id,
-			"model_instance_id": str(model.get_instance_id()), "resource": bundle.get("resource_name", bundle.get("value", {}).get("name")),
+			"model_instance_id": str(model.get_instance_id()), "resource": registration.resource,
 			"visible_in_tree": model.is_visible_in_tree(), "anchor_instance_id": str(anchor.get_instance_id()) if is_instance_valid(anchor) else null,
 			"anchor_part": anchor.get_meta("native_part_name") if is_instance_valid(anchor) and anchor.has_meta("native_part_name") else null,
 			"anchors_to_target": is_instance_valid(anchor) and (anchor == actor or actor.is_ancestor_of(anchor))})

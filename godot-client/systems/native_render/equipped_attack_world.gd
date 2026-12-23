@@ -14,7 +14,6 @@ func configure(owner) -> void:
 	manager=owner; combat=manager.world.get("combat")
 	var owner_script: Variant = owner.get_script() if owner is Object else null
 	_canonical_pose_observation = owner_script is Script and owner_script.resource_path == "res://systems/native_render/effect_world.gd"
-	if is_instance_valid(combat): combat.engine.presentation_event.connect(combat_event)
 func _held_weapon_entry(object: Dictionary) -> Variant:
 	for entry in object.get("appearance", {}).get("equipment", []):
 		if int(entry.get("slot", 0)) == 16 and not entry.get("item", {}).is_empty():
@@ -116,9 +115,11 @@ func combat_event(value: Dictionary) -> void:
 			"state": {"enabled": 0, "attackType": 0}, "wanted": false, "pending": false, "model": null}
 	var record: Dictionary=records[id]
 	if not record.has("colour_listener"):
-		record.colour_listener=func(slot,scope,rgb):
+		record.colour_listener=func(slot,_scope,_rgb):
 			if slot==16 and is_instance_valid(record.model):
-				if not record.model.rigs.set_model_colour_scope(0,0,scope,rgb): stats.failed+=1
+				var current: Object = record.host.get_ref()
+				if is_instance_valid(current) and not record.model.equipment_colour(current.equipment_colour_state(slot)):
+					stats.failed+=1
 		host.equipment_colour_changed.connect(record.colour_listener)
 	record.state.attackType=int(value.get("attackType",0))&65535; record.wanted=value.kind=="weapon-start"
 	if not record.wanted:
@@ -134,16 +135,14 @@ func load_model(record: Dictionary,resource: String) -> bool:
 	if not valid(record) or not record.wanted: return false
 	if not manager.ensure_models({resource:true}): record.pending=true; stats.deferred+=1; return false
 	record.pending=false
-	if not str(manager.bundles[resource].get("error","")).is_empty(): stats.failed+=1; manager.diagnose("weapon.equipped-model-unavailable",resource,int(record.id)); return false
 	var host: Object=record.host.get_ref(); var part: Node3D=host.equipment_part(16,"root")
 	if part==null: stats.failed+=1; manager.diagnose("weapon.equipped-root-unavailable",resource,int(record.id)); return false
 	var model=manager.create_model(int(record.id),resource)
 	if not is_instance_valid(model): stats.failed+=1; return false
-	if not model.attach_to(part,0,true): manager.release_model(model); stats.failed+=1; return false
+	if not model.attach_to(part,0): manager.release_model(model); stats.failed+=1; return false
 	record.model=model
 	var colours: Dictionary=host.equipment_colour_state(16)
-	for scope in 5:
-		if colours.active[scope] and not model.rigs.set_model_colour_scope(0,0,scope,colours.colours[scope]): stats.failed+=1
+	if not model.equipment_colour(colours): stats.failed+=1
 	stats.created+=1; event("load",int(record.id),{"resource":resource,"slot":251}); return true
 func apply_colour(record: Dictionary,scope: int,rgb: Variant) -> void:
 	var host: Object=record.host.get_ref()
@@ -175,6 +174,5 @@ func snapshot() -> Dictionary:
 func close() -> void:
 	if closed: return
 	closed=true
-	if is_instance_valid(combat) and combat.engine.presentation_event.is_connected(combat_event): combat.engine.presentation_event.disconnect(combat_event)
 	for id in records.keys(): forget(int(id))
 	warm.clear(); combat=null; manager=null

@@ -48,6 +48,7 @@ var random_part_model: Dictionary={}
 var equipment_models: Dictionary={}
 var equipment_visuals: Dictionary={}
 var equipment_colour_scopes: Dictionary={}
+var _equipment_colours_dirty := false
 var body_model_scopes: Dictionary={}
 var _visual_scale_input: Variant
 var _visual_scale_source: Dictionary={}
@@ -617,10 +618,24 @@ func equipment_colour_scope(slot: int,scope: int,rgb: Variant) -> bool:
 	if retired or rigs==null or not equipment_models.has(slot): return false
 	if not equipment_colour_scopes.has(slot): equipment_colour_scopes[slot]=ColourScopes.create()
 	if not ColourScopes.set_colour(equipment_colour_scopes[slot],scope,rgb): return false
-	var success:=true
-	for index in equipment_models[slot]: success=rigs.set_model_colour_scope(object_id,int(index),scope,rgb) and success
+	_equipment_colours_dirty = true
 	equipment_colour_changed.emit(slot,scope,rgb)
-	return success
+	return true
+
+func publish_equipment_colours(generation: int, admitted := false) -> String:
+	if not _equipment_colours_dirty and not admitted: return ""
+	for slot in equipment_colour_scopes:
+		var rgb: Variant = ColourScopes.selected(equipment_colour_scopes[slot])
+		if rgb == null:
+			if admitted: continue
+			rgb = [1.0, 1.0, 1.0]
+		for piece in equipment_models[slot]:
+			var error: String = ClassDB.class_call_static(&"NwnAlloy", &"equipment_colour",
+					generation, object_id, piece, rgb[0], rgb[1], rgb[2])
+			if not error.is_empty(): return error
+	_equipment_colours_dirty = false
+	return ""
+
 func equipment_colour_state(slot: int) -> Dictionary:
 	return equipment_colour_scopes[slot].duplicate(true) if equipment_colour_scopes.has(slot) else ColourScopes.create()
 func reference_binding_signature() -> Array:

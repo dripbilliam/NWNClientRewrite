@@ -66,6 +66,8 @@ var _root: Window
 # A full snapshot finishes installing its poses after its state signals.
 var _prop_dirty: Dictionary[int, bool] = {}
 var _placed: Dictionary[int, int] = {}
+# A withdrawn CX parent can be readmitted with the same node and network ID.
+var placement_revision := 0
 # CreatureStream delivers both creature rigs (5) and ground items (6).
 var _creatures: Dictionary[int, int] = {}
 var _actors: Dictionary[int, Dictionary] = {}
@@ -118,6 +120,9 @@ func configure(viewport: Window) -> String:
 			&"quickbar_bounds", &"quickbar_pick", &"quickbar_close",
 			&"action_queue_art", &"action_queue_open", &"action_queue_button", &"action_queue_bounds", &"action_queue_pick", &"action_queue_close",
 			&"effect_open", &"effect_button", &"effect_bounds", &"effect_pick", &"effect_close",
+			&"effect_model", &"effect_pose", &"effect_reference", &"effect_play", &"effect_part", &"effect_info",
+			&"effect_set_part", &"effect_curves", &"effect_prefetch", &"effect_advance", &"effect_reset_textures",
+			&"effect_colour", &"effect_fades", &"equipment_colour",
 			&"invite_open", &"invite_bounds", &"invite_ref", &"invite_label", &"invite_window", &"invite_pick", &"invite_close",
 			&"pvp_open", &"pvp_bounds", &"pvp_ref", &"pvp_label", &"pvp_action", &"pvp_window", &"pvp_pick", &"pvp_close",
 			&"pvp_row", &"pvp_rows", &"pvp_span", &"pvp_scroll",
@@ -1132,6 +1137,7 @@ func _unplace(id: int) -> bool:
 	if not _accept(ClassDB.class_call_static(BACKEND, &"remove", _generation, id)): return false
 	_glowing.erase(id)
 	_placed.erase(id)
+	placement_revision += 1
 	return true
 
 func _admitted(world, id: int, instance: Variant) -> bool:
@@ -1152,6 +1158,7 @@ func _remove_actor(id: int, resume_gameplay := false) -> bool:
 	var result: String = ClassDB.class_call_static(BACKEND, &"remove_actor", _generation, id)
 	_glowing.erase(id)
 	_actors.erase(id)
+	placement_revision += 1
 	var world = instance_from_id(_owner_id)
 	if is_instance_valid(world) and is_instance_valid(world.get("targeting_feedback")):
 		world.targeting_feedback.forget_actor(id)
@@ -1518,6 +1525,7 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 		# Animation, drive and path facts can change without a transform update.
 		if not _accept(publish_actor_motion(_generation, id, movement,
 				int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms)): return false
+		if not _accept(instance.publish_equipment_colours(_generation)): return false
 		if not _sync_actor_wind(world, id, instance): return false
 	# Advance existing queues exactly once. New actors already carry the
 	# current gameplay sample, even when the previous draw had to wait.
@@ -1537,6 +1545,7 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 		_actors[id] = {"owner": instance.get_instance_id(), "key": world.installed[id], "rigs": instance.rigs}
 		if _creatures[id] == 5 and not _sync_actor_wind(world, id, instance): return false
 		if _creatures[id] == 5 and not _plate_height(id, 5, instance, float(plan[0].get("scale", 1.0))): return false
+		if _creatures[id] == 5 and not _accept(instance.publish_equipment_colours(_generation, true)): return false
 		if _creatures[id] == 5 and not _resume_program_texture(world, id, instance): return false
 	return true
 
@@ -2188,6 +2197,8 @@ func retire(owner: Node = null) -> void:
 		_transition_targets.alloy_failed.disconnect(_accept)
 		_transition_targets.unbind_alloy(_generation)
 	_transition_targets = null
+	if is_instance_valid(world) and is_instance_valid(world.effects):
+		world.effects.unbind_effect_models(_generation)
 	if is_instance_valid(world) and world.instance_ready.is_connected(_object_changed):
 		world.instance_ready.disconnect(_object_changed)
 		world.instance_state_changed.disconnect(_object_changed)
@@ -2520,6 +2531,7 @@ func _area_frame(session, world, settings, delta: float) -> void:
 				wind_source.parameters.deviation, wind_source.parameters.pitch)): return
 		_area_wind_signature = wind_source.area_signature.duplicate()
 	if not _sync_actors(world, delta, focus, settings.second_story_mode, session, settings.fov_degrees): return
+	if is_instance_valid(world.effects) and not _accept(world.effects.sync_effect_models(_generation, self)): return
 	if is_instance_valid(world.targeting_feedback) and not _accept(world.targeting_feedback.publish(_generation, self)): return
 	if _free_camera.get("armed", false):
 		_free_window(FREE_POLL)

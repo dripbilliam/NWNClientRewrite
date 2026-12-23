@@ -603,6 +603,7 @@ internal sealed partial class LiveArea
 
     private void FreeBody(Body body)
     {
+        foreach (DbId piece in body.Pieces) ReleaseEffectAnchor(piece);
         ReleaseNuiEquipment(body);
         StopActorEvents(body);
         if (!body.Root.IsNull)

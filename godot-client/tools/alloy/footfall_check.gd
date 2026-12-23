@@ -145,7 +145,7 @@ func _walk(kind: int) -> bool:
 			"weather contact or paired mark " + str(wx)): return false
 	return _check(not _world._footstep_scene_enabled and not _world.has_meta(&"native_snow_footsteps")
 			and not _world.motion.objects[WIZARD_ID].has("footstep_surface") and _fx.models.is_empty()
-			and _fx.requested.is_empty(), "Godot footstep visuals remained active")
+			and _fx._resources.is_empty() and "bundles" not in _fx, "Godot footstep visuals remained active")
 
 func _withdraw() -> bool:
 	# Advance through the second authored pair using the hidden gameplay

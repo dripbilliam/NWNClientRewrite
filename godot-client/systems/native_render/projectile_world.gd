@@ -41,7 +41,7 @@ func configure(owner) -> void:
 		"basicMotion":func(s):move(s,"basic"),"spiralMotion":func(s):move(s,"spiral"),"initializeSpecial":linked,"unsupported":unsupported,"random":func():return manager.world.get_meta("native_particle_random").next(),
 		"setPosition":set_position,"setStage":func(s,value):var result:=State.stage(s,value,p); event("stage",s,{"stage":value}); return result,"getStage":func(s):return s.stage,
 		"animateExternal":func(model,_delta):
-			if is_instance_valid(model): model.rigs.advance_external(1.0) if model.rigs.has_method("advance_external") else unsupported("projectile.external-animation",1),
+			if is_instance_valid(model): model.advance_external(1.0),
 		"spawnNodeChildren":func(_s,n):unsupported("projectile.child-spawn",int(n.childPath)),
 		"playAnimation":func(model,name,speed,flags,time):
 			if is_instance_valid(model) and not model.play_effect_clip(name,speed,flags,time): manager.diagnose("projectile.clip-unavailable",str(name),0),
@@ -136,9 +136,11 @@ func item_view(id: int) -> Variant:
 	if item.is_empty(): return null
 	item.equipmentActor=actor; item.equipmentSlot=32; return item
 func local_node_pose(model,name: String,point: Array,q: Array) -> int:
-	var node: Node3D=model.node_for(0,name)
-	if node==null: return 0
-	point.assign([node.position.x,-node.position.z,node.position.y]); q.assign([node.quaternion.w,node.quaternion.x,-node.quaternion.z,node.quaternion.y]); return 1
+	var pose: Array = model.part_pose(name, false)
+	if pose.is_empty(): return 0
+	point.assign(pose.slice(0,3))
+	q.assign(pose.slice(3))
+	return 1
 func attach_impact(model,anchor,part: String,_flags: int) -> bool:
 	var node: Node3D=null
 	if anchor is Dictionary:
@@ -173,6 +175,12 @@ func object_view(id: int) -> Variant:
 func model_view(object: Dictionary,_part: int=255,_flags: int=1) -> Variant:
 	return object.model if object.has("model") else manager.host(int(object.id),int(object.get("privateToken",0)))
 func node_pose(model: Node3D,name: String,point: Array,q: Array) -> int:
+	if model.has_method("part_pose"):
+		var native: Array = model.part_pose(name, true)
+		if native.is_empty(): return 0
+		point.assign(native.slice(0,3))
+		q.assign(native.slice(3))
+		return 1
 	if model is ActorInstance and model.rigs is ModelRigs and model.rigs.alloy_actor_bound(model.object_id):
 		if model.retired: return 0
 		var pose: Array = model.rigs.alloy_actor_part_pose(model.object_id, 0, name)
@@ -247,7 +255,7 @@ func prepare_ranged(event_data: Dictionary,received: int) -> bool:
 	if missing: resources.c_dummy=true
 	if not manager.ensure_models(resources): return false
 	for name in resources:
-		if not str(manager.bundles[name].get("error","")).is_empty(): manager.diagnose("projectile.model-unavailable",name,0); stats.failed+=1; return true
+		if not manager.model_available(name): manager.diagnose("projectile.model-unavailable",name,0); stats.failed+=1; return true
 	if missing:
 		var dummy: Variant=manager.client_dummies.create("target",header.to,(int(header.duration)+500)&0xffffffff)
 		if dummy==null: stats.failed+=1; return true
@@ -286,7 +294,7 @@ func prepare(event_data: Dictionary,received: int,queued_entry: Variant=null) ->
 	if path==7: resources.ref=true
 	if not manager.ensure_models(resources): return false
 	for name in resources:
-		if not str(manager.bundles[name].get("error","")).is_empty(): manager.diagnose("projectile.model-unavailable",name,0); stats.failed+=1; return true
+		if not manager.model_available(name): manager.diagnose("projectile.model-unavailable",name,0); stats.failed+=1; return true
 	if not release_now:
 		source=object_view(int(header.sourceId)) if int(event_data.get("sourceLifetime",0))>0 else null
 	var target_id:=int(header.targetId)
