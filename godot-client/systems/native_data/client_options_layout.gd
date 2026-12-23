@@ -1,5 +1,4 @@
 extends "res://systems/native_data/menu_definition.gd"
-const NearbyOptions = preload("res://systems/native_data/nearby_interaction_options.gd")
 const CameraProfileEditor = preload("res://systems/native_data/camera_profile_editor.gd")
 const GammaPreference = preload("res://systems/native_data/gamma_preference.gd")
 const TooltipPreferences = preload("res://systems/native_data/tooltip_preferences.gd")
@@ -126,10 +125,7 @@ static func definition(atmosphere_min_distance: float, atmosphere_max_distance: 
 					preference_check("arelith_door_block_pick_toggle", "arelith_door_block_pick"),
 					preference_check("arelith_door_block_bash_toggle", "arelith_door_block_bash"),
 					preference_check("arelith_crafting_enabled_toggle", "arelith_crafting_enabled"),
-				] + ([] if alloy_interact else [
-					help_check("nearby_interaction_enabled_toggle", "Enable nearby interaction shortcuts",
-						"Bind keys or Mouse 4/5 to use or cycle nearby targets. Using a target sends the same request as a click."),
-				] + NearbyOptions.definition())),
+				]),
 				control("column", "enhancements_camera", {"name": "Camera controls"}, [
 					label("Camera controls"),
 				] + ([label("Camera profiles, steering and free camera are in CX settings.")] if alloy_interact else [

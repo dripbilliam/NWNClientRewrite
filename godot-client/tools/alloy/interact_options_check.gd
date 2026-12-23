@@ -40,6 +40,11 @@ func _run() -> void:
 	for invalid in [{"hostile":targeting.hostile, "clear":targeting.hostile},
 			{"all":{"key":KEY_TAB, "modifiers":0}}, {"hostile":null}, {"tracking":7}]:
 		_check(Portable.canonical(rule, invalid, true) == null, "Invalid archival binding " + str(invalid))
+	var nearby_rule: String = rules["enhancements/nearby_interaction"]
+	_check(rules.get("enhancements/nearby_interaction_enabled") == "bool"
+			and Portable.canonical(nearby_rule, original, true) == original, "Lost archived interaction data")
+	for invalid in [{"use":original.use, "cycle":original.use}, {"radius":0}, {"preferred":"missing"}, {"feedback":1}]:
+		_check(Portable.canonical(nearby_rule, invalid, true) == null, "Invalid archived interaction " + str(invalid))
 	var saved := ConfigFile.new()
 	saved.set_value("enhancements", "target_selection_enabled", true)
 	saved.set_value("enhancements", "block_gameplay_input_in_options", true)
@@ -63,20 +68,18 @@ func _run() -> void:
 	var fields := {}
 	for row: Dictionary in JSON.parse_string(options._data()).fields: fields[row.id] = row
 	_check(settings.content == null and settings.client_option_nodes.is_empty(), "Legacy controls created")
-	var changes := []
-	settings.nearby_interaction_changed.connect(func(): changes.append("nearby"))
+	_check(not settings.has_signal("nearby_interaction_changed") and not settings.has_method("set_nearby_interaction"),
+			"Legacy nearby edits are still installed")
 	_check(not settings.has_signal("target_selection_changed") and not settings.has_method("set_target_selection"),
 			"Legacy target edits are still installed")
 	for key in CONTROLS:
 		_check(not fields.has("client/" + key.trim_suffix("_toggle")), "Wrong interaction owner for " + key)
-	settings.set_nearby_interaction({"radius":1.0})
 	for key in ["nearby_interaction_enabled", "target_selection_enabled"]:
 		settings._set_client_feature_toggle(true, key)
 		settings._set_client_feature_toggle(false, key)
-	_check(settings.nearby_options == null and settings.nearby_interaction.is_empty()
-			and not settings.nearby_interaction_enabled and "target_options" not in settings
-			and "target_selection" not in settings and "target_selection_enabled" not in settings
-			and changes.is_empty(), "Obsolete editing or callbacks for targeting and interaction")
+	for key in ["nearby_options", "nearby_interaction", "nearby_interaction_enabled",
+			"target_options", "target_selection", "target_selection_enabled"]:
+		_check(key not in settings, "Obsolete interaction setting " + key)
 	options._action("client/block_gameplay_input_in_options", false)
 	options._action("@save", null)
 	_check(saved.load(path) == OK and saved.get_value("enhancements","block_gameplay_input_in_options") == false

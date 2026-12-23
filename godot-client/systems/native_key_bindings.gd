@@ -9,7 +9,6 @@ signal cancel_requested
 signal screen_capture_requested
 signal highlight_changed(enabled: bool)
 signal highlight_refresh_requested
-signal nearby_conflicts_changed
 const Rules=preload("res://systems/native_data/keymap_rules.gd")
 const Highlight=preload("res://systems/native_data/tooltip_highlight.gd")
 const TooltipPreferences=preload("res://systems/native_data/tooltip_preferences.gd")
@@ -18,8 +17,6 @@ const CTRL:=2
 const ALT:=4
 const META:=8
 const MOUSE_SHORTCUT_BUTTONS := [MOUSE_BUTTON_XBUTTON1, MOUSE_BUTTON_XBUTTON2]
-const NEARBY_CONFLICT_COLOR := Color(1.0, 0.72, 0.31)
-const DRIVE_ACTIONS := [87, 88, 89, 90, 91, 92, 93]
 # These standard actions have an installed gameplay input owner.
 const SUPPORTED_ACTIONS := [37,38,39,40,41,42,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,73,74,87,88,89,90,91,92,93,94,96,97,100,102,103,104,105,106,107]
 const NATIVE_KEYS=[KEY_LEFT,KEY_RIGHT,KEY_UP,KEY_DOWN,KEY_PAGEUP,KEY_PAGEDOWN,KEY_KP_SUBTRACT,KEY_KP_ADD,KEY_PRINT,KEY_INSERT,KEY_DELETE,KEY_HOME,KEY_END,KEY_KP_0,KEY_KP_1,KEY_KP_2,KEY_KP_3,KEY_KP_4,KEY_KP_5,KEY_KP_6,KEY_KP_7,KEY_KP_8,KEY_KP_9,KEY_KP_PERIOD,KEY_KP_MULTIPLY,KEY_KP_DIVIDE,KEY_KP_ENTER,KEY_APOSTROPHE,KEY_TAB,KEY_BACKSPACE,KEY_BRACKETLEFT,KEY_BRACKETRIGHT,KEY_BACKSLASH,KEY_SEMICOLON,KEY_QUOTELEFT,KEY_COMMA,KEY_PERIOD,KEY_SLASH,KEY_SPACE,KEY_A,KEY_B,KEY_C,KEY_D,KEY_E,KEY_F,KEY_G,KEY_H,KEY_I,KEY_J,KEY_K,KEY_L,KEY_M,KEY_N,KEY_O,KEY_P,KEY_Q,KEY_R,KEY_S,KEY_T,KEY_U,KEY_V,KEY_W,KEY_X,KEY_Y,KEY_Z]
@@ -42,9 +39,6 @@ var highlighted:=false
 var highlight_key:=0
 var _highlight_suppressed:=false
 var keyhole_toggle: Callable
-var nearby_shortcut_claims: Callable
-var _nearby_advisory_enabled := false
-var _nearby_advisory: Dictionary = {}
 func _ready() -> void:
 	get_viewport().gui_focus_changed.connect(highlight_focus)
 	get_window().focus_exited.connect(clear_highlight)
@@ -130,8 +124,7 @@ func defaults(ticket: int) -> void:
 	if not valid_transaction(ticket): return
 	stop_capture(); pending={"normal":Rules.populate(table,language,{},true),"hotbar":hotbar_defaults()}; edited.emit()
 func valid_transaction(ticket: int) -> bool: return bindings_ready and not closed and ticket==revision and not pending.is_empty()
-# The game owns its editable keymap and the localized descriptions of pending
-# changes. Both startup choices read the same transaction, including advisories.
+# The game owns its editable keymap and the localized descriptions of pending changes.
 func settings_rows(page: int, text) -> Array:
 	var rows := []
 	for row in pending.normal.rows:
@@ -143,7 +136,7 @@ func settings_rows(page: int, text) -> Array:
 			rows.append({"kind":"hotbar", "index":index, "text":hotbar_slot_caption(index)})
 	return rows
 
-func settings_entry(kind: String, index: int, text, advisories: Dictionary) -> Dictionary:
+func settings_entry(kind: String, index: int, text) -> Dictionary:
 	var resolve := func(ref): return text.raw({"strRef":ref})
 	var disabled := kind == "normal" and not supports_configurable_action(index)
 	var capture := capturing and capture_kind == kind and capture_index == index
@@ -151,16 +144,7 @@ func settings_entry(kind: String, index: int, text, advisories: Dictionary) -> D
 	# Key names are one line. The installed Right Arrow TLK entry ends in CRLF.
 	label = label.trim_suffix("\n").trim_suffix("\r")
 	var tooltip := "This action is not available in the native client yet." if disabled else "Click to bind. Right-click to clear." if kind == "hotbar" else "Click to bind."
-	var conflicts: Array = [] if disabled else advisories.get(kind + ":" + str(index), [])
-	if not conflicts.is_empty():
-		var shortcuts: PackedStringArray = []
-		for conflict in conflicts:
-			var shortcut := caption(conflict.chord, resolve)
-			var priority := "takes priority" if conflict.enabled else "will take priority if you enable " + str(conflict.feature)
-			shortcuts.append("%s (%s) %s during gameplay." % [conflict.name, shortcut, priority])
-		tooltip += "\n\n%s\nThis binding is still saved." % "\n".join(shortcuts)
-		label = "! " + label
-	return {"disabled":disabled, "capturing":capture, "conflict":not conflicts.is_empty(),
+	return {"disabled":disabled, "capturing":capture,
 		"binding":"" if capture else label, "tooltip":tooltip}
 
 func start_capture(kind: String,index: int,ticket: int) -> bool:
@@ -238,13 +222,11 @@ static func hotbar_page(event: InputEventKey, selected_page: int=0) -> int:
 	if shift_held: return 1
 	return clampi(selected_page,0,2)
 func hotbar_index(event: InputEventKey,page: int=0) -> int:
-	if blocked() or _enhancement_claims(event): return -1
+	if blocked(): return -1
 	return _mapped_hotbar_index(event, page)
 
 func _mapped_hotbar_index(event: InputEventKey, page: int = 0) -> int:
-	return _hotbar_index_for_mapping(event, page, active.hotbar)
-
-static func _hotbar_index_for_mapping(event: InputEventKey, page: int, hotbar: Array) -> int:
+	var hotbar: Array = active.hotbar
 	var value:=chord(event); var defaults_list:=hotbar_defaults()
 	# An explicit custom chord wins over the original active-page F-key alias.
 	for index in 36:
@@ -257,11 +239,9 @@ static func _hotbar_index_for_mapping(event: InputEventKey, page: int, hotbar: A
 	for index in 36:
 		if int(hotbar[index].key)!=0 and hotbar[index]==value: return index
 	return -1
-func _enhancement_claims(event: InputEventKey) -> bool:
-	return nearby_shortcut_claims.is_valid() and nearby_shortcut_claims.call(event)
 
 func action_matches(action: int,event: InputEventKey,movement: bool=false) -> bool:
-	if blocked() or _enhancement_claims(event) or _mapped_hotbar_index(event)>=0: return false
+	if blocked() or _mapped_hotbar_index(event)>=0: return false
 	return _matches_normal(int(active.normal.values.get(action,0)), chord(event), movement)
 
 static func _matches_normal(binding: int, value: Dictionary, movement: bool) -> bool:
@@ -278,84 +258,12 @@ static func mouse_shortcut_chord(value: Variant) -> Dictionary:
 			return {"mouse_button": value.mouse_button, "modifiers": modifiers}
 	return {}
 
-func set_nearby_shortcut_advisory(enabled: bool, values: Dictionary) -> void:
-	var assignments: Dictionary = {}
-	for role in ["use", "cycle"]:
-		var value: Variant = values.get(role)
-		if valid_chord(value) and int(value.key) != 0:
-			assignments[role] = {"key": int(value.key), "modifiers": int(value.modifiers)}
-		else:
-			var mouse_chord := mouse_shortcut_chord(value)
-			if not mouse_chord.is_empty(): assignments[role] = mouse_chord
-	if enabled == _nearby_advisory_enabled and assignments == _nearby_advisory: return
-	_nearby_advisory_enabled = enabled
-	_nearby_advisory = assignments
-	nearby_conflicts_changed.emit()
-	edited.emit()
-
-func nearby_advisory_enabled() -> bool:
-	return _nearby_advisory_enabled
-
-func claims_world_shortcut_chord(value: Dictionary) -> bool:
-	return _nearby_advisory_enabled and _nearby_advisory.values().has(value)
-
-func nearby_roles_for_chord(value: Dictionary) -> PackedStringArray:
-	var roles: PackedStringArray = []
-	for role: String in _nearby_advisory:
-		if value == _nearby_advisory[role]: roles.append(nearby_role_caption(role))
-	return roles
-
-static func nearby_role_caption(role: String) -> String:
-	return "Nearby Interact" if role == "use" else "Cycle Nearby Targets"
-
 static func hotbar_slot_caption(index: int) -> String:
 	return "Hotbar %d · Slot %d" % [index / 12 + 1, index % 12 + 1]
 
 func supports_configurable_action(action: int) -> bool:
 	return action in SUPPORTED_ACTIONS or (action == 108 and keyhole_toggle.is_valid())
 
-func conflicts_for_nearby(value: Dictionary, mapping: Dictionary = {}) -> Array[Dictionary]:
-	var conflicts: Array[Dictionary] = []
-	if not valid_chord(value) or int(value.key) == 0: return conflicts
-	if mapping.is_empty(): mapping = active
-	if not mapping.has_all(["normal", "hotbar"]): return conflicts
-
-	# F-key aliases follow the current bank, so list each slot the chord can
-	# claim across all selected banks. Custom slots use the normal precedence.
-	var event := InputEventKey.new()
-	event.physical_keycode = int(value.key)
-	event.shift_pressed = bool(int(value.modifiers) & SHIFT)
-	event.ctrl_pressed = bool(int(value.modifiers) & CTRL)
-	event.alt_pressed = bool(int(value.modifiers) & ALT)
-	event.meta_pressed = bool(int(value.modifiers) & META)
-	var slots: Array[int] = []
-	for page in 3:
-		var slot := _hotbar_index_for_mapping(event, page, mapping.hotbar)
-		if slot >= 0 and slot not in slots:
-			slots.append(slot)
-			conflicts.append({"kind": "hotbar", "index": slot})
-
-	# Stock dispatch checks hotbar bank zero before it tests a game action.
-	if _hotbar_index_for_mapping(event, 0, mapping.hotbar) >= 0: return conflicts
-	for row in mapping.normal.rows:
-		var index := int(row.action)
-		var binding := int(mapping.normal.values.get(index, 0))
-		if supports_configurable_action(index) and _matches_normal(binding, value, index in DRIVE_ACTIONS):
-			conflicts.append({"kind": "normal", "index": index, "strRef": int(row.strRef)})
-	return conflicts
-
-func enhancement_advisory_rows(mapping: Dictionary) -> Dictionary:
-	var rows: Dictionary = {}
-	for role: String in _nearby_advisory:
-		_add_advisories(rows, mapping, _nearby_advisory[role], nearby_role_caption(role),
-			_nearby_advisory_enabled, "Nearby Interaction")
-	return rows
-
-func _add_advisories(rows: Dictionary, mapping: Dictionary, value: Dictionary, label: String, enabled: bool, feature: String) -> void:
-	for conflict in conflicts_for_nearby(value, mapping):
-		var id := "%s:%d" % [conflict.kind, conflict.index]
-		if not rows.has(id): rows[id] = []
-		rows[id].append({"name": label, "chord": value, "enabled": enabled, "feature": feature})
 func action(event: InputEventKey,allowed: Array,movement: bool=false) -> int:
 	for id in allowed:
 		if action_matches(int(id),event,movement): return int(id)

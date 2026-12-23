@@ -767,8 +767,8 @@ func _interact_admission(current: Dictionary) -> String:
 	if cx == null or not before is Dictionary or before.generation != current.generation \
 			or before.player != session.world.controlled_id or not before.enabled \
 			or before.cycle == (OS.get_environment("NWNANALOG_ALLOY_INTERACT_DUPLICATE") == "1") \
-			or before.keys[1] != "F7" or before.keys[6] != "F9" or session.render_settings.nearby_options != null \
-			or input._nearby != null or input._nearby_context_query.is_valid() or ui.key_bindings.nearby_shortcut_claims.is_valid():
+			or before.keys[1] != "F7" or before.keys[6] != "F9" or "nearby_options" in session.render_settings \
+			or "_nearby" in input or "_nearby_context_query" in input or "nearby_shortcut_claims" in ui.key_bindings:
 		return "Missing exclusive CX Interact admission " + str(before)
 	if not result.visits.is_empty() and not is_same(result.visits[0], current):
 		var old: Dictionary = result.visits[0].interact
@@ -1960,6 +1960,7 @@ func _process(_delta: float) -> void:
 			# the window and live chat publish it before any test inputs.
 			if result.functional_only and result.endpoint == "127.0.0.1:5135" \
 					and (OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1" \
+					or OS.get_environment("NWNANALOG_ALLOY_INTERACT_CHECK") == "1" \
 					or OS.get_environment("NWNANALOG_ALLOY_MOUSE_TARGET_CHECK") == "1" \
 					or OS.get_environment("NWNANALOG_ALLOY_FREE_CAMERA_CHECK") == "1" \
 					or OS.get_environment("NWNANALOG_ALLOY_CAMERA_DRIVE_CHECK") == "1" \

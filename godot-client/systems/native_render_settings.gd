@@ -44,7 +44,6 @@ signal camera_turn_speed_changed(value: float)
 signal camera_wheel_sensitivity_changed(value: float)
 signal camera_limit_changed(field: String,value: float)
 signal camera_profiles_changed
-signal nearby_interaction_changed
 signal arelith_door_checks_changed(enabled: bool)
 signal arelith_crafting_changed(enabled: bool)
 signal arelith_door_character_rules_changed(block_pick: bool, block_bash: bool)
@@ -453,7 +452,6 @@ const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"context_drawer_hover_enabled": "enhancements",
 	"audio_crossfade_enabled": "enhancements",
 	"camera_profiles_enabled": "enhancements",
-	"nearby_interaction_enabled": "enhancements",
 	"arelith_door_checks_enabled": "enhancements",
 	"arelith_crafting_enabled": "enhancements",
 	"chat_enhancements_enabled": "enhancements",
@@ -473,7 +471,6 @@ var development_assets_folder := ""
 var development_assets_status := "Choose a local asset folder."
 var context_drawer_customization_enabled := false
 var context_drawer_hover_enabled := false
-var nearby_interaction_enabled := false
 var arelith_door_checks_enabled := false
 var arelith_crafting_enabled := false
 var arelith_door_block_pick := false
@@ -482,9 +479,6 @@ var _arelith_door_character := ""
 var chat_enhancements_enabled := false
 var detached_camera_enabled := false
 var reduced_flash_enabled := false
-var nearby_interaction: Dictionary = {}
-const NearbyOptions = preload("res://systems/native_data/nearby_interaction_options.gd")
-var nearby_options: NearbyOptions
 var alloy_interact := false
 var camera_profiles_enabled := false
 var camera_profiles: Dictionary = {}
@@ -822,9 +816,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		if _cx_owns_toggle(key): continue
 		value = config.get_value(CLIENT_FEATURE_TOGGLE_SECTIONS[key], key, false)
 		set(key, value if value is bool else false)
-	if not alloy_interact:
-		nearby_options = NearbyOptions.new()
-		nearby_interaction = NearbyOptions.clean(config.get_value("enhancements", "nearby_interaction", {}))
 	if not alloy_interact: camera_profiles = camera_profile_editor.Profiles.clean_profiles(config.get_value("enhancements", "camera_profiles", {}))
 	value = config.get_value("enhancements", "development_assets_enabled", false)
 	development_assets_enabled = value is bool and value
@@ -907,8 +898,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	crossfade_control.get_line_edit().tooltip_text = crossfade_control.tooltip_text
 	crossfade_control.set_value_no_signal(audio_crossfade_duration)
 	crossfade_control.value_changed.connect(actions.audio_crossfade_duration)
-	if not alloy_interact:
-		nearby_options.bind(built.nodes, nearby_interaction, set_nearby_interaction)
 	if not alloy_interact:
 		camera_profile_editor.bind(built.nodes, camera_profiles, camera_profile_defaults, set_camera_profiles, camera_mode)
 		fov_changed.connect(func(_value: float): camera_profile_editor.refresh())
@@ -1227,12 +1216,6 @@ func set_window_appearance(value: Dictionary) -> void:
 	window_appearance = clean
 	persist("window_appearance", window_appearance, "enhancements")
 	window_appearance_changed.emit()
-
-func set_nearby_interaction(value: Dictionary) -> void:
-	if alloy_interact: return
-	nearby_interaction = NearbyOptions.clean(value)
-	persist("nearby_interaction", nearby_interaction, "enhancements")
-	nearby_interaction_changed.emit()
 
 func camera_profile_defaults() -> Dictionary:
 	return {"fov_degrees": fov_degrees, "minDist": camera_limits.minDist,
@@ -2434,7 +2417,7 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _cx_owns_toggle(key: String) -> bool:
 	if native_config and key in ["show_server_ping", "show_asset_streaming"]: return true
-	return alloy_interact and key in ["nearby_interaction_enabled", "camera_profiles_enabled", "detached_camera_enabled"]
+	return alloy_interact and key in ["camera_profiles_enabled", "detached_camera_enabled"]
 
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 	if not CLIENT_FEATURE_TOGGLE_SECTIONS.has(key) or _cx_owns_toggle(key): return
@@ -2449,8 +2432,6 @@ func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 			reduced_flash_changed.emit(enabled)
 		"chat_enhancements_enabled":
 			chat_enhancements_changed.emit()
-		"nearby_interaction_enabled":
-			nearby_interaction_changed.emit()
 		"arelith_door_checks_enabled":
 			_refresh_arelith_door_character_controls()
 			arelith_door_checks_changed.emit(enabled)

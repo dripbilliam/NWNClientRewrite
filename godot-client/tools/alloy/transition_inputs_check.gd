@@ -277,26 +277,15 @@ func _no_pick_proxy(targets: Targets, picks: Registry, id: int) -> void:
 				"Godot transition physics " + str(id))
 
 func _travel_actions(targets: Targets, picks: Registry, id: int, present: bool) -> void:
-	var nearby := preload("res://systems/native_data/nearby_interaction.gd").new()
-	var source := func(key: int) -> Dictionary: return targets.objects.get(key, {})
-	# Just outside the west edge. The owner node alone has no meaningful position.
-	var ctx := {"position":Vector3(47.75, 0.05, -20), "actor_id":-1, "area_id":targets.area_id}
-	var candidates := nearby.candidates(picks, ctx, 0.3, nearby.DEFAULT_PRIORITY, source)
 	var box: Variant = picks.trigger_bounds(id)
 	if not present:
-		_expect(box == null and id not in picks.eligible_ids() and candidates.is_empty()
-				and not picks.native_owners.has(id), "withdrawn transition remained nearby")
+		_expect(box == null and id not in picks.eligible_ids()
+				and not picks.native_owners.has(id), "withdrawn transition remained selectable")
 		return
 	_expect(box is AABB and box.position.is_equal_approx(Vector3(48,0.05,-21))
 			and box.end.is_equal_approx(Vector3(52,0.05,-19)), "CX transition bounds " + str(box))
-	_expect(id in picks.eligible_ids() and candidates.size() == 1 and candidates[0].id == id
-			and candidates[0].category == "exit" and candidates[0].owner == targets.instances[id].get_instance_id()
-			and candidates[0].position.is_equal_approx(Vector3(48,0.05,-20))
-			and candidates[0].entity.destination == picks.entities[id].destination,
-			"nearby travel action " + str(candidates))
-	_expect("shape_query" not in nearby and "sphere" not in nearby and not nearby.has_method("_godot_targets")
-			and nearby.candidates(picks,ctx,0.2,nearby.DEFAULT_PRIORITY,source).is_empty(),
-			"nearby travel radius or Godot shape query")
+	_expect(id in picks.eligible_ids() and picks.native_owners.get(id) == targets.instances[id]
+			and not picks.entities[id].destination.is_empty(), "CX travel owner or destination " + str(id))
 	_expect(picks.label_position(id).is_equal_approx(Vector3(50,0.3,-20)) and not picks.has_method("nameplate_position"),
 			"transition bounds without a parallel nameplate projection")
 	_no_pick_proxy(targets,picks,id)

@@ -7,11 +7,7 @@ signal feedback_targets(ids: Array, hover: int, tab_held: bool, tab_sweep: bool)
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
 const DOUBLE_CLICK_MS := 350
 const DOUBLE_CLICK_PIXELS := 2
-const NearbyInteraction = preload("res://systems/native_data/nearby_interaction.gd")
-const NearbyOptions = preload("res://systems/native_data/nearby_interaction_options.gd")
-const NearbyKeyBindings = preload("res://systems/native_key_bindings.gd")
-const NEARBY_USE = 1
-const NEARBY_CYCLE = 2
+const KeyBindings = preload("res://systems/native_key_bindings.gd")
 const DetachedCamera = preload("res://systems/detached_camera.gd")
 const DetachedControls = preload("res://systems/detached_camera_panel.gd")
 
@@ -26,22 +22,6 @@ var _detached_controls_layer: CanvasLayer
 var _detached_controls_surface: Control
 var _detached_controls: DetachedControls
 var _detached_capture_hidden := false
-
-var _nearby: RefCounted
-var _nearby_use: Dictionary
-var _nearby_cycle: Dictionary
-var _nearby_radius := 4.0
-var _nearby_priority: Array = []
-var _nearby_feedback_enabled := true
-var _nearby_context_query: Callable
-var _nearby_source_query: Callable
-var _nearby_feedback: Callable
-var _nearby_requests: Array[Dictionary] = []
-var _nearby_selected: Dictionary = {}
-var _nearby_sequence := 0
-var _nearby_pending: Dictionary = {}
-var _nearby_status: Label
-var _nearby_status_timer: Timer
 
 var registry
 var camera: Camera3D
@@ -243,7 +223,7 @@ func _validate_detached_camera() -> Dictionary:
 
 func _detached_camera_input(event: InputEvent) -> bool:
 	if event is InputEventKey:
-		var code := NearbyKeyBindings.physical(event)
+		var code := KeyBindings.physical(event)
 		if code == KEY_F12 and event.ctrl_pressed and event.alt_pressed and not event.shift_pressed and not event.meta_pressed:
 			if event.echo: return true
 			if event.pressed:
@@ -290,178 +270,8 @@ func _detached_mouse_mode() -> Input.MouseMode:
 func _set_detached_mouse_mode(mode: Input.MouseMode) -> void:
 	Input.mouse_mode = mode
 
-func configure_nearby_interaction(context_query: Callable, source_query: Callable, feedback: Callable = Callable()) -> void:
-	_nearby_context_query = context_query
-	_nearby_source_query = source_query
-	_nearby_feedback = feedback
-	_clear_nearby_interaction()
-
-func set_nearby_interaction(enabled: bool, use_chord: Dictionary, cycle_chord: Dictionary, radius: float, priority: Array = [], feedback_enabled: bool = true) -> void:
-	var use := NearbyOptions.clean_chord(use_chord)
-	var cycle := NearbyOptions.clean_chord(cycle_chord)
-	if cycle == use:
-		cycle = {}
-	var reach := clampf(radius, 1.0, 12.0) if is_finite(radius) else 4.0
-	var order := NearbyInteraction.complete_priority(priority)
-	if (_nearby != null) == enabled and _nearby_use == use and _nearby_cycle == cycle and _nearby_radius == reach and _nearby_priority == order and _nearby_feedback_enabled == feedback_enabled:
-		return
-	_nearby = NearbyInteraction.new() if enabled else null
-	_nearby_use = use
-	_nearby_cycle = cycle
-	_nearby_radius = reach
-	_nearby_priority = order
-	_nearby_feedback_enabled = feedback_enabled
-	_bind_nearby_shortcut_priority()
-	_clear_nearby_interaction()
-
-func _clear_nearby_interaction() -> void:
-	_nearby_requests.clear()
-	_nearby_selected.clear()
-	_nearby_pending.clear()
-	if is_instance_valid(_nearby_status_timer):
-		_nearby_status_timer.stop()
-		_nearby_status.hide()
-
-func _nearby_context() -> Dictionary:
-	if _nearby == null or not _nearby_context_query.is_valid() or not _nearby_source_query.is_valid() or not action.is_valid() or not is_instance_valid(registry):
-		return {}
-	if is_detached_camera_active() or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		return {}
-	if is_instance_valid(key_bindings) and key_bindings.blocked():
-		return {}
-	var focus := get_viewport().gui_get_focus_owner()
-	if _editing_text(focus):
-		return {}
-	var state: Dictionary = _nearby_context_query.call()
-	if not state.get("scope") is Array or state.scope.is_empty() or not state.get("position") is Vector3 or not state.position.is_finite():
-		return {}
-	if int(state.get("actor_id", -1)) < 0 or int(state.get("area_id", -1)) < 0:
-		return {}
-	return state
-
-func _nearby_command(event: InputEvent) -> int:
-	if _nearby == null or not event.is_pressed() or event.is_echo(): return 0
-	var chord := NearbyOptions.event_chord(event)
-	if chord.is_empty(): return 0
-	if chord == _nearby_use: return NEARBY_USE
-	return NEARBY_CYCLE if chord == _nearby_cycle else 0
-
-func _claims_nearby_key(event: InputEventKey) -> bool:
-	return is_inside_tree() and can_process() and _nearby_command(event) != 0 and not _nearby_context().is_empty()
-
-func _bind_nearby_shortcut_priority() -> void:
-	if not is_instance_valid(key_bindings): return
-	if _nearby != null and (not _nearby_use.is_empty() or not _nearby_cycle.is_empty()):
-		key_bindings.nearby_shortcut_claims = _claims_nearby_key
-	elif key_bindings.nearby_shortcut_claims == _claims_nearby_key:
-		key_bindings.nearby_shortcut_claims = Callable()
-
-func _queue_nearby_interaction(event: InputEvent) -> bool:
-	var command := _nearby_command(event)
-	if command == 0: return false
-	if event is InputEventMouseButton and _pointer_surface_blocked(event.position):
-		return false
-	var state := _nearby_context()
-	if state.is_empty(): return false
-	_nearby_requests.append({"command": command, "scope": state.scope.duplicate()})
-	return true
-
-func _dispatch_nearby_interaction() -> void:
-	var requests := _nearby_requests
-	_nearby_requests = []
-	for request in requests:
-		_nearby_pending.clear()
-		var state := _nearby_context()
-		if state.is_empty() or state.scope != request.scope:
-			_nearby_selected.clear()
-			continue
-		var results: Array[Dictionary] = _nearby.candidates(registry, state, _nearby_radius, _nearby_priority, _nearby_source_query)
-		var selection := -1
-		var same_scope: bool = _nearby_selected.get("scope") == state.scope
-		if same_scope:
-			for index in results.size():
-				var candidate := results[index]
-				if candidate.id == _nearby_selected.id and candidate.owner == _nearby_selected.owner:
-					selection = index
-					break
-		if request.command == NEARBY_USE:
-			_nearby_selected.clear()
-			if same_scope and selection < 0:
-				_show_nearby_status("That target is no longer nearby.")
-				continue
-		if results.is_empty():
-			_show_nearby_status("No available interaction within %.1f m." % _nearby_radius)
-			continue
-		if request.command == NEARBY_CYCLE:
-			var next := results[(selection + 1) % results.size()]
-			_nearby_selected = {"scope": state.scope.duplicate(), "id": next.id, "owner": next.owner}
-			_show_nearby_status(_nearby_description(next))
-			continue
-		var target := results[maxi(0, selection)]
-		# The normal world action still owns admission, targeting and sending.
-		_nearby_sequence += 1
-		var request_id := _nearby_sequence
-		var description := _nearby_description(target)
-		_nearby_pending = {"id": request_id, "target": target.id, "scope": state.scope.duplicate(), "description": description}
-		if action.call({"id": target.id, "entity": target.entity, "position": target.position, "nearby_request_id": request_id}) == true:
-			_show_nearby_status("Requesting · " + description)
-		else:
-			_nearby_pending.clear()
-			_show_nearby_status("That interaction is no longer available.")
-
-func receive_nearby_result(message: Dictionary) -> void:
-	if _nearby_pending.is_empty(): return
-	var scope := [int(message.get("connection", -1)), int(message.get("generation", -1)),
-		int(message.get("areaId", -1)), int(message.get("actorId", -1))]
-	if int(message.get("requestId", -1)) != _nearby_pending.id or int(message.get("targetId", -1)) != _nearby_pending.target or scope != _nearby_pending.scope:
-		return
-	var description: String = _nearby_pending.description
-	_nearby_pending.clear()
-	if _nearby_context().get("scope") != scope: return
-	if message.get("sent") == true:
-		_show_nearby_status("Requested · " + description)
-	else:
-		_show_nearby_status("Could not interact · " + str(message.get("text", "Request unavailable.")))
-
-func _nearby_description(target: Dictionary) -> String:
-	var name := str(target.entity.get("name", "")).strip_edges()
-	return "%s %s · %.1f m" % [NearbyInteraction.LABELS[target.category], name if not name.is_empty() else "target", sqrt(float(target.distance))]
-
-func _show_nearby_status(message: String) -> void:
-	if not _nearby_feedback_enabled:
-		return
-	if _nearby_feedback.is_valid():
-		_nearby_feedback.call(message)
-		return
-	if not is_instance_valid(_nearby_status):
-		var layer := CanvasLayer.new()
-		layer.layer = 18
-		add_child(layer)
-		_nearby_status = Label.new()
-		_nearby_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		_nearby_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_nearby_status.clip_text = true
-		_nearby_status.add_theme_color_override("font_shadow_color", Color.BLACK)
-		_nearby_status.add_theme_constant_override("shadow_offset_x", 1)
-		_nearby_status.add_theme_constant_override("shadow_offset_y", 1)
-		layer.add_child(_nearby_status)
-		_nearby_status.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-		_nearby_status.offset_left = -260
-		_nearby_status.offset_right = 260
-		_nearby_status.offset_top = -120
-		_nearby_status.offset_bottom = -96
-		_nearby_status_timer = Timer.new()
-		_nearby_status_timer.one_shot = true
-		layer.add_child(_nearby_status_timer)
-		_nearby_status_timer.timeout.connect(_nearby_status.hide)
-	_nearby_status.text = message
-	_nearby_status.show()
-	_nearby_status_timer.start(2.5)
-
 func set_key_bindings(value) -> void:
 	if is_instance_valid(key_bindings):
-		if _nearby != null and key_bindings.nearby_shortcut_claims == _claims_nearby_key:
-			key_bindings.nearby_shortcut_claims = Callable()
 		if key_bindings.changed.is_connected(clear_binding_keys): key_bindings.changed.disconnect(clear_binding_keys)
 		if key_bindings.capture_changed.is_connected(binding_capture): key_bindings.capture_changed.disconnect(binding_capture)
 		if key_bindings.highlight_changed.is_connected(highlight_changed): key_bindings.highlight_changed.disconnect(highlight_changed)
@@ -470,7 +280,6 @@ func set_key_bindings(value) -> void:
 	if is_instance_valid(key_bindings):
 		key_bindings.changed.connect(clear_binding_keys); key_bindings.capture_changed.connect(binding_capture); key_bindings.highlight_changed.connect(highlight_changed)
 		key_bindings.highlight_refresh_requested.connect(request_tab_refresh)
-	if _nearby != null: _bind_nearby_shortcut_priority()
 	clear_binding_keys()
 	if is_instance_valid(key_bindings): highlight_changed(key_bindings.highlighted)
 func highlight_changed(enabled: bool) -> void:
@@ -487,7 +296,6 @@ func request_tab_refresh() -> void:
 func clear_binding_keys() -> void:
 	highlight_changed(false)
 	highlight_key=0
-	if _nearby != null: _clear_nearby_interaction()
 func binding_capture(active: bool) -> void:
 	if active:
 		stop_detached_camera()
@@ -514,9 +322,6 @@ func _input(event: InputEvent) -> void:
 	if _detached_camera_enabled and _detached_camera_input(event):
 		get_viewport().set_input_as_handled()
 		return
-	if event is InputEventKey and _nearby != null and _queue_nearby_interaction(event):
-		get_viewport().set_input_as_handled()
-		return
 	if event is InputEventKey and (event.keycode == KEY_CTRL or event.physical_keycode == KEY_CTRL):
 		# Both original Ctrl actions write the same modal slot. Use each
 		# edge, including release while the other Ctrl key is still held.
@@ -529,9 +334,6 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if is_detached_camera_active(): return
-	if event is InputEventMouseButton and _nearby != null and _queue_nearby_interaction(event):
-		get_viewport().set_input_as_handled()
-		return
 	if event is InputEventKey:
 		if not is_instance_valid(key_bindings) and event.keycode == KEY_TAB and not event.echo:
 			highlight_changed(event.pressed)
@@ -570,8 +372,6 @@ func _physics_process(delta: float) -> void:
 		# Suppress world hover while either mouse look or the panel owns the camera.
 		_pointer_step(delta)
 		return
-	if _nearby != null and not _nearby_requests.is_empty():
-		_dispatch_nearby_interaction()
 	var phase_began:=FrameProfile.begin()
 	_pointer_step(delta)
 	FrameProfile.finish("physics_pointer",phase_began)
@@ -716,7 +516,6 @@ func _notification(what: int) -> void:
 		alloy_free_lost.call()
 	if what == NOTIFICATION_DISABLED:
 		presented_hover = -1
-		if _nearby != null: _clear_nearby_interaction()
 		stop_detached_camera()
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		stop_detached_camera()

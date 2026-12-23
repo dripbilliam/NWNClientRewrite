@@ -11,7 +11,7 @@ internal sealed partial class LiveArea
     internal sealed partial class KeysPanel
     {
         private const string KeyRowModel = "ctl_opt_btn_key";
-        private const int KeyHeading = 1, KeyDisabled = 2, KeyCapture = 4, KeyConflict = 8;
+        private const int KeyHeading = 1, KeyDisabled = 2, KeyCapture = 4;
 
         private sealed class KeyRow
         {
@@ -129,7 +129,7 @@ internal sealed partial class LiveArea
         internal void SetKeysRow(int index, int flags, string name, string binding)
         {
             bool heading = (flags & KeyHeading) != 0;
-            if (_keysPage < 0 || (uint)index >= _keysCount || index > _keyRows.Count || (flags & ~15) != 0 ||
+            if (_keysPage < 0 || (uint)index >= _keysCount || index > _keyRows.Count || (flags & ~7) != 0 ||
                 string.IsNullOrWhiteSpace(name) || (heading && binding.Length != 0))
                 throw new InvalidDataException($"Invalid Controls row {index}.");
             if (index == _keyRows.Count) AddKeyRow(index, flags);
@@ -148,8 +148,7 @@ internal sealed partial class LiveArea
             SetStoreText(row.Name, name, false);
             TextSlots.RefreshDisplay(row.Name);
             bool capturing = (flags & KeyCapture) != 0;
-            Vector3 tint = (flags & KeyDisabled) != 0 ? new(.6f) :
-                (flags & KeyConflict) != 0 ? new(1f, .72f, .31f) : Vector3.One;
+            Vector3 tint = (flags & KeyDisabled) != 0 ? new(.6f) : Vector3.One;
             Vector3 action = capturing ? new(.8f, .1f, .1f) : tint;
             TextSlots.SetColorDefault(row.Name, action.X, action.Y, action.Z, 1);
             if (!heading) TextSlots.SetColorDefault(row.Binding, tint.X, tint.Y, tint.Z, 1);

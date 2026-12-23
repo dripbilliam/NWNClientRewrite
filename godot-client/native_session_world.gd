@@ -294,14 +294,9 @@ func native_gameplay_ui_ready() -> void:
 	gameplay_ui.request.connect(observe_arelith_skill_owner)
 	gameplay_ui.set_manual_minimap_placement(render_settings.manual_minimap_placement)
 	gameplay_ui.set_native_window_placement(render_settings.native_window_placement)
-	if gameplay_ui.alloy_party:
-		gameplay_ui.alloy_interact = preload("res://tools/alloy/cx_interact.gd").new()
-		gameplay_ui.alloy_interact.ui = gameplay_ui
-		gameplay_ui.alloy_interact.session = self
-	else:
-		render_settings.nearby_options.set_key_service(gameplay_ui.key_bindings,
-			func(reference: int): return gameplay_ui.text.raw({"strRef": reference}))
-		apply_nearby_interaction_preferences()
+	gameplay_ui.alloy_interact = preload("res://tools/alloy/cx_interact.gd").new()
+	gameplay_ui.alloy_interact.ui = gameplay_ui
+	gameplay_ui.alloy_interact.session = self
 	gameplay_ui.desktop.quickbar.quickbar_position_changed.connect(render_settings.set_quickbar_position)
 	apply_quickbar_layout(render_settings.quickbar_banks, render_settings.quickbar_side_by_side)
 	gameplay_ui.key_bindings.gameplay_capture_query = options_capture_active
@@ -1797,9 +1792,6 @@ func receive_profiled(message: Dictionary) -> void:
 			run_optional_live_probe("res://tests/native_creation_live_probe.gd")
 		"native-creation-result":
 			if is_instance_valid(gameplay_ui): gameplay_ui.creator.result(message)
-		"nearby-interaction-result":
-			if is_instance_valid(world_input) and not render_settings.alloy_interact:
-				world_input.receive_nearby_result(message)
 		"probe-live-actions":
 			if args.get("actions-check","")!="true": return
 			run_optional_live_probe("res://tests/native_live_actions_probe.gd")
@@ -2412,8 +2404,6 @@ func reset_session() -> void:
 		world_retirement.retire(world)
 	for owner in [environment,keyboard,world_input,hud,registry,gameplay_ui]:
 		if is_instance_valid(owner): owner.queue_free()
-	if is_instance_valid(render_settings):
-		if render_settings.nearby_options != null: render_settings.nearby_options.set_key_service(null)
 	world=null; environment=null; keyboard=null; world_input=null; hud=null; registry=null; transition_targets=null; gameplay_ui=null; catalog_loader=null
 	catalog=Catalog.new(); initialized=false; catalog_loading=false; epoch=-1; acknowledged=-1; previous=0
 	initial_controlled=null; maximum_distance=0.0; observed_at=0; presentation_stats={}; stats_at=0; walkmesh_registered=false
@@ -2487,8 +2477,6 @@ func configure_world_input() -> void:
 		# replaces any temporary pointer capture on this same input owner.
 		world_input.extra_pointer_block = native_pointer_blocked
 		if not gameplay_ui.alloy_party:
-			world_input.configure_nearby_interaction(nearby_interaction_context, nearby_interaction_object)
-			apply_nearby_interaction_preferences()
 			world_input.configure_detached_camera(detached_camera_context, detached_camera_changed, set_detached_hud_hidden)
 			apply_detached_camera_preference(render_settings.detached_camera_enabled)
 func apply_detached_camera_preference(enabled: bool) -> void:
@@ -2536,15 +2524,6 @@ func detached_camera_context() -> Dictionary:
 	return {"scope": [session_connection, epoch, world.area_id, world.controlled_id],
 		"anchor": Vector3(position.x, position.z, -position.y)}
 
-func apply_nearby_interaction_preferences() -> void:
-	if render_settings.alloy_interact: return
-	var settings: Dictionary = render_settings.nearby_interaction
-	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.key_bindings):
-		gameplay_ui.key_bindings.set_nearby_shortcut_advisory(render_settings.nearby_interaction_enabled, settings)
-	if not is_instance_valid(world_input): return
-	world_input.set_nearby_interaction(render_settings.nearby_interaction_enabled, settings.use,
-		settings.cycle, settings.radius, [settings.preferred], settings.feedback)
-
 func enhancement_world_input_allowed() -> bool:
 	if not is_instance_valid(gameplay_ui) or not gameplay_presentation_allowed() or not world.ready_for_control():
 		return false
@@ -2554,20 +2533,6 @@ func enhancement_world_input_allowed() -> bool:
 		return false
 	return not gameplay_ui.inventory.alloy_inventory.dragging \
 		and not gameplay_ui.inventory_windows.alternate.alloy_inventory.dragging
-
-func nearby_interaction_context() -> Dictionary:
-	if not enhancement_world_input_allowed(): return {}
-	var position: Variant = gameplay_ui.spell_target_origin()
-	if not position is Vector3: return {}
-	return {"scope": [session_connection, epoch, world.area_id, world.controlled_id],
-		"area_id": world.area_id, "actor_id": world.controlled_id, "position": position}
-
-func nearby_interaction_object(id: int) -> Dictionary:
-	if not is_instance_valid(world): return {}
-	var object: Dictionary = world.desired.get(id, {}).get("object", {})
-	if object.is_empty() and is_instance_valid(transition_targets):
-		return transition_targets.objects.get(id, {})
-	return object
 
 func native_pointer_blocked(point: Vector2) -> bool:
 	if closing or snapshot_transition_waiting() or not is_instance_valid(world) or alloy_entry_blocks_input(): return true

@@ -78,14 +78,13 @@ func _publish_rows() -> String:
 	if _new_page:
 		issue = ClassDB.class_call_static(BACKEND, &"keys_page", generation, view, page, rows.size())
 		if not issue.is_empty(): return issue
-	var advisories: Dictionary = bindings.enhancement_advisory_rows(bindings.pending)
 	for i in rows.size():
 		var row: Dictionary = rows[i]
 		var flags := 1
 		var caption := ""
 		if row.kind != "heading":
-			var state: Dictionary = bindings.settings_entry(row.kind, row.index, _text, advisories)
-			flags = (2 if state.disabled else 0) | (4 if state.capturing else 0) | (8 if state.conflict else 0)
+			var state: Dictionary = bindings.settings_entry(row.kind, row.index, _text)
+			flags = (2 if state.disabled else 0) | (4 if state.capturing else 0)
 			caption = state.binding
 			row.tooltip = state.tooltip
 			row.disabled = state.disabled

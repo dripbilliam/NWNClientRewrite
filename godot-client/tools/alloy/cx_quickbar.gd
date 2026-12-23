@@ -266,7 +266,6 @@ func input_event(event: InputEvent) -> void:
 	var handled: Variant = 0
 	if event is InputEventKey:
 		if not event.pressed or ui.chat.keyboard or panel.key_bindings.blocked(): return
-		if panel.key_bindings._enhancement_claims(event): return
 		var code := Bindings.physical(event)
 		if code <= 0: return
 		if not panel.quickbar_hidden or panel.quickbar_hidden_bindings:

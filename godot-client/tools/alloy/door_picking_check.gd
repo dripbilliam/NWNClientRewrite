@@ -91,18 +91,7 @@ func _picks() -> void:
 	var excluded := _registry.pick_from_segment(segment,DOOR_ID)
 	if not _check(ordinary.get("id") == DOOR_ID and excluded.get("id") == CHEST_ID,
 			"live CX registry " + str([ordinary,excluded])): return
-	var nearby := preload("res://systems/native_data/nearby_interaction.gd").new()
-	var source := func(id: int) -> Dictionary: return _world.desired[id].object
-	var ctx := {"position":Vector3(5,0,-5),"actor_id":-1,"area_id":AREA_ID}
-	var targets := nearby.candidates(_registry,ctx,4.0,nearby.DEFAULT_PRIORITY,source)
-	if not _check(targets.size()==2 and targets[0].id==DOOR_ID and targets[1].id==CHEST_ID,
-			"nearby candidates missing " + str(targets)): return
-	ctx.actor_id=DOOR_ID
-	targets=nearby.candidates(_registry,ctx,4.0,nearby.DEFAULT_PRIORITY,source)
-	if not _check(targets.size()==1 and targets[0].id==CHEST_ID, "nearby exclusion"): return
-	ctx.position=Vector3(10,0,-9)
-	if not _check(nearby.candidates(_registry,ctx,0.5,nearby.DEFAULT_PRIORITY,source).is_empty(), "nearby radius"): return
-	print("CX registry door and chest verified without target colliders including nearby actions")
+	print("CX registry door and chest verified without target colliders")
 	status = _pick(eligible, result, GENERATION - 1)
 	if not _check(status not in ["", "view_pending", "miss"] and result == [Vector3.ONE, 888],
 			"stale world pick " + status): return

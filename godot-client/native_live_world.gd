@@ -1911,11 +1911,6 @@ func world_action(hit: Dictionary, from_pointer := false) -> bool:
 	if is_instance_valid(desktop) and desktop.world_click(hit): return false
 	if not is_instance_valid(world) or not world.ready_for_control(): return false
 	var id:=int(hit.get("id",-1)); var kind:=int(hit.get("entity",{}).get("type",0)); var base:={"generation":epoch,"areaId":world.area_id}
-	if hit.has("nearby_request_id"):
-		if id < 0 or kind not in [5, 6, 7, 9, 10] or peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
-			return false
-		base.nearbyRequestId = hit.nearby_request_id
-		base.actorId = world.controlled_id
 	var selected_object: Dictionary=world.desired.get(id,{}).get("object",{})
 	if selected_object.is_empty() and is_instance_valid(transition_targets): selected_object=transition_targets.objects.get(id,{})
 	if id>=0 and not Interaction.eligible(selected_object,world.area_id): return false
@@ -1954,6 +1949,7 @@ func world_action(hit: Dictionary, from_pointer := false) -> bool:
 		base.merge({"kind":"walk","position":destination,"run":click_runs(hit)})
 		return dispatch_pointer_waypoint(base,hit)
 	else: return false
+	base.actorId = world.controlled_id
 	if base.get("action","") == "trigger.transition":
 		return dispatch_pointer_waypoint(base,hit)
 	if is_instance_valid(keyboard): keyboard.stop()

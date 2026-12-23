@@ -2919,14 +2919,6 @@ async function finish(reason){
  const {LoginProfileService}=await import('./login-profile-service.mjs');
  loginProfiles=new LoginProfileService({store:settings,connection:()=>lobby.connection,locked:()=>localCheck||actionCheck||creationCheck||(menuCheck&&loginTrial!=='draft')||!lobby.snapshot().canJoin||browser.busy,send,onChange:status=>browser.adoptLoginProfile(status)});
  if(selectedServer)browser.lastAttempt={...selectedServer,name:arg('player-name')??(await browser.store.load()).profileDefault};
- function nearbyInteractionReceipt(message,sent,text){
-  const {kind,connection,generation,areaId,actorId,targetId,nearbyRequestId:requestId}=message;
-  if((kind!=='interact'&&kind!=='pickup')||!Number.isSafeInteger(requestId)||requestId<1||
-     !session||connection!==lobby.connection||generation!==session.areaGeneration||areaId!==session.world.areaId||
-     actorId!==session.world.localObjectId)return;
-  // Local host admission only. Actual gameplay feedback still uses stock messages.
-  send({kind:'nearby-interaction-result',connection,generation,areaId,actorId,targetId,requestId,sent,text});
- }
  // The command captures the dispatching session for the life of its await.
  // Inspect the host's current owner separately after a cancellation.
  const joinCleared=()=>!lobby.session&&!session&&!lobby.joinWork&&lobby.phase==='menu'&&!lobby.busy;
@@ -3674,8 +3666,8 @@ async function finish(reason){
    send({kind:'drive-ack',connection:message.connection,generation:message.generation,areaId:message.areaId,actorId:message.actorId,lifetime:message.lifetime,requestId:message.requestId,...result});
   }
   else if(message.kind==='interact'||message.kind==='pickup'){
-   if(message.nearbyRequestId!==undefined&&message.actorId!==session.world.localObjectId)
-    throw Error('Nearby interaction belongs to a retired actor');
+   if(!Number.isSafeInteger(message.actorId)||message.actorId!==session.world.localObjectId)
+    throw Error('Interaction belongs to a retired actor');
    if(message.kind==='interact'){
     const exit=alloyLiveTrial&&message.action==='trigger.transition'
      ?require('./alloy/session_link.cjs').beginExit(report,traceHudTravel?session.world:null,message):null;
@@ -3683,7 +3675,6 @@ async function finish(reason){
      sequence:message.sequence,sequenceOwner:message.sequenceOwner,clientPath:message.clientPath,fractional:message.fractional});
     if(exit)exit.sent=reply?.sent===true;
    }else await session.itemAction({...scope,itemId:message.targetId,operation:'pickup'});
-   if(message.nearbyRequestId!==undefined)nearbyInteractionReceipt(message,true);
   }
   else if(message.kind==='examine'){
    const selected=alloyRenderer&&(message.sourceCell!==undefined||message.actorLifetime!==undefined);
@@ -3808,7 +3799,7 @@ async function finish(reason){
   }
   if(associateTrial&&['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))
    report.associateCommandRejected={kind:message.kind,operation:message.operation,request:message.requestId};
-  if(actionCheck){report.commandErrors??=[];if(report.commandErrors.length>=32)report.commandErrors.shift();report.commandErrors.push({at:Date.now(),kind:message.kind,operation:message.operation,error:error.message});}if(['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:false,reason:error.message}});if(message.nearbyRequestId!==undefined)nearbyInteractionReceipt(message,false,error.message);send({kind:'notice',generation:message.generation,text:error.message});lobby.error=error.message;lobby.emit();});
+  if(actionCheck){report.commandErrors??=[];if(report.commandErrors.length>=32)report.commandErrors.shift();report.commandErrors.push({at:Date.now(),kind:message.kind,operation:message.operation,error:error.message});}if(['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:false,reason:error.message}});send({kind:'notice',generation:message.generation,text:error.message});lobby.error=error.message;lobby.emit();});
  const token=crypto.randomBytes(32).toString('hex');temporary=await fs.mkdtemp(path.join(os.tmpdir(),'nwn-native-session-'));
  server=net.createServer(client=>{
   if(socket){client.destroy();return;}
