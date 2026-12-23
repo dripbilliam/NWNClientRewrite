@@ -126,7 +126,7 @@ func _editor_checks(ui, desk, presenter, world) -> void:
 	var dialogs := preload("res://systems/native_quickbar_context.gd").new()
 	desk.shortcut_dialogs = dialogs
 	root.add_child(dialogs)
-	dialogs.configure(desk, null, "")
+	dialogs.configure(desk)
 	var binding := {"type":18, "commandLabel":"Draft", "commandLine":"unsent"}
 	desk.quick_bindings = [binding]
 	dialogs.edit_macro({"generation":desk.generation, "area":desk.area_id, "actor":ACTOR, "index":0, "binding":binding}, "line")
@@ -265,18 +265,38 @@ func _quickbar_checks(ui, desk, presenter, world) -> void:
 	var skin := preload("res://systems/native_quickbar_frame.gd").new()
 	desk.quickbar = bar
 	desk.quickbar_frame = skin
-	bar.alloy_quickbar = true
 	bar.quickbar_position_locked = true
-	bar.native_skin = skin
-	skin.panel = bar
+	skin.configure(bar, ui.text, null)
 	root.add_child(bar)
 	bar.setup()
 	bar.request.connect(func(message): events.append(message))
 	var key := InputEventKey.new()
 	key.keycode = KEY_F1
 	key.pressed = true
-	bar.quickbar_id = 13
-	bar.rows = [{"enabled":true, "empty":false, "label":"slot"}]
+	var quick_check := preload("res://tools/alloy/quickbar_check.gd")
+	var rows: Array = []
+	for index in 36:
+		rows.append({"enabled":true,"empty":false,"label":"Slot %d" % index,"uses":index})
+	bar.receive({"kind":"quickbar-view","quickbarId":12,"rows":rows})
+	_check(quick_check.input_only(bar, skin) and bar.buttons.size() == 12, "duplicate stock quickbar")
+	for index in bar.buttons:
+		var slot = bar.buttons[index]
+		_check(quick_check._input_slot(slot, bar.cells) and slot.shortcut_caption == "F%d" % (index + 1)
+				and not slot.native_tooltip_content().is_empty(), "stock input or caption %s" % index)
+	var stale = bar.buttons[0]
+	var stale_data: Dictionary = stale.payload.duplicate()
+	bar.receive({"kind":"quickbar-view","quickbarId":13,"rows":rows})
+	stale.pressed.emit()
+	stale.dropped.emit(stale_data)
+	_check(events.is_empty() and not bar.buttons[1].accepts.call(stale_data), "retired stock slot accepted input")
+	var changed := rows.duplicate(true)
+	changed[0].uses = 1
+	var current = bar.buttons[0]
+	_check(bar.update_spell_counts(changed) and bar.buttons[0] == current and bar.rows[0].uses == 1,
+			"spell count replaced a current input")
+	bar.set_shown_page(2)
+	_check(bar.buttons.size() == 12 and bar.buttons.has(35) and not bar.buttons.has(0), "wrong modifier bank")
+	bar.set_shown_page(0)
 	bar.quickbar_hidden_bindings = true
 	for hidden in [false, true]:
 		bar.quickbar_hidden = hidden
@@ -294,6 +314,12 @@ func _quickbar_checks(ui, desk, presenter, world) -> void:
 	for custom in [false, true]:
 		bar.quickbar_position_locked = not custom
 		if custom:
+			bar.render(0)
+			_check(bar.buttons.size() == 36 and quick_check.input_only(bar, skin), "duplicate custom quickbar")
+			for index in bar.buttons:
+				var slot = bar.buttons[index]
+				_check(quick_check._input_slot(slot, bar.cells) and not slot.visible and slot.payload.is_empty()
+						and slot.native_tooltip_content().is_empty(), "custom slot preceded CX bounds")
 			var group := preload("res://tools/alloy/cx_quickbar.gd").new(desk)
 			group.generation = desk.generation
 			group.owner = ACTOR

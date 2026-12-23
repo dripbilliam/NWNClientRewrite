@@ -50,7 +50,7 @@ static func suspend(ui, generation: int, owner: int) -> String:
 
 static func _can_retain(skin, panel, generation: int, owner: int) -> bool:
 	if skin.closed or skin.alloy_view < 0 or skin.alloy_generation != generation or skin.alloy_owner != owner \
-			or not is_instance_valid(panel) or skin.panel != panel or panel.native_skin != skin or not panel.alloy_quickbar \
+			or not is_instance_valid(panel) or skin.panel != panel or panel.native_skin != skin \
 			or skin.alloy_view != panel.quickbar_id: return false
 	# A hidden custom bar can still own bindings. A hidden stock strip has no view.
 	if skin.cx_bar != null: return skin.cx_bar._current()
@@ -66,7 +66,6 @@ static func sync(ui, world, generation: int) -> String:
 		return release(ui, generation)
 	if desktop.generation != generation or desktop.actor_id != world.controlled_id or desktop.area_id != world.area_id:
 		return release(ui, generation)
-	if not panel.alloy_quickbar: return "Active Alloy quickbar still owns Godot artwork"
 	if not skin.failure.is_empty(): return skin.failure
 	if skin.alloy_view >= 0 and (skin.alloy_generation != generation or skin.alloy_owner != desktop.actor_id):
 		return "Alloy quickbar outlived its controlled player"

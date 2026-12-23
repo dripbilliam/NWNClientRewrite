@@ -192,7 +192,7 @@ static func _overlap(check, world, visit: Dictionary, chat: Dictionary, field: V
 	var transform := window.get_final_transform()
 	var index := -1
 	for slot in bar.buttons:
-		var button: Button = bar.buttons[slot]
+		var button: BaseButton = bar.buttons[slot]
 		if not button.is_visible_in_tree(): continue
 		var center := transform * button.get_global_transform_with_canvas() * (button.size * 0.5)
 		var pos := (field - (center - Vector2(hud.x, hud.y))) / travel
@@ -204,7 +204,7 @@ static func _overlap(check, world, visit: Dictionary, chat: Dictionary, field: V
 	sample = await _sample(check, world, visit, false, 0, chat.view)
 	if sample.is_empty() or sample.panel == null or skin.cx_bar == null: return "Chat lost its placement before overlap"
 	var point := transform.affine_inverse() * field
-	var target: Button = bar.buttons[index]
+	var target: BaseButton = bar.buttons[index]
 	var local := target.get_global_transform_with_canvas().affine_inverse() * point
 	if not Rect2(Vector2.ZERO, target.size).has_point(local) or not target.is_visible_in_tree():
 		return "CX did not position slot %d beneath %s (local %s)" % [index, field, local]

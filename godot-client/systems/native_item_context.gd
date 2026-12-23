@@ -29,7 +29,6 @@ var quickbar_valid:=Callable()
 var quickbar_clear:=Callable()
 var quickbar_owned:=false
 var quickbar_binding: Dictionary={}
-var quickbar_texture: Texture2D
 func configure(owner) -> void:
 	inventory=owner; rules.text=owner.text_owner; policy.rules=rules
 	if is_instance_valid(inventory.alloy_inventory):
@@ -48,7 +47,7 @@ func cancel() -> void:
 	if is_instance_valid(wheel): wheel.reset()
 	inventory_subject.clear()
 	selection.clear(); lifetime.clear(); history.clear(); entries.clear(); trade=null; trade_lock.clear()
-	quickbar_valid=Callable();quickbar_clear=Callable();quickbar_owned=false;quickbar_binding.clear();quickbar_texture=null
+	quickbar_valid=Callable();quickbar_clear=Callable();quickbar_owned=false;quickbar_binding.clear()
 func item() -> Dictionary: return inventory.objects.get(int(selection.get("entryId",-1)),{}).get("item",{})
 func _membership(id: int) -> Array:
 	var source: Dictionary=inventory.objects.get(id,{})
@@ -171,17 +170,11 @@ func open_inventory(id: int,point: Vector2,powers_only: bool=false,radial_flags:
 	wheel.set_drawer_context("item:powers" if powers_only else "item:%s" % str(row.get("channel", "")))
 	inventory.ui.select_item(id); opened.emit(); wheel.open_at(point,id,Vector3.ZERO,false)
 	history=[{"kind":"powers" if powers_only else "root"}]; refresh()
-func open_quickbar(id: int,point: Vector2,valid: Callable,clear_slot: Callable,binding: Dictionary={},texture: Texture2D=null) -> void:
-	if not valid.is_valid() or not valid.call():return
-	cancel();quickbar_owned=true;quickbar_valid=valid;quickbar_clear=clear_slot;quickbar_binding=binding.duplicate(true);quickbar_texture=texture
+func open_quickbar(id: int,point: Vector2,valid: Callable,clear_slot: Callable,binding: Dictionary={}) -> void:
+	if not is_instance_valid(alloy_menu) or not valid.is_valid() or not valid.call():return
+	cancel();quickbar_owned=true;quickbar_valid=valid;quickbar_clear=clear_slot;quickbar_binding=binding.duplicate(true)
 	selection={"entryId":id,"itemSnapshot":inventory.objects.get(id,{}).get("item",{}).duplicate(true),"equipmentOwnerSnapshot":inventory.objects.get(id,{}).get("equipmentOwnerId")};lifetime=[inventory.generation,inventory.area_id,inventory.controlled_id]
-	var row:=current_row()
-	if row.is_empty():cancel();return
-	if is_instance_valid(alloy_menu):
-		_open_alloy(row,point)
-		return
-	wheel.set_drawer_context("quickbar:item")
-	opened.emit();wheel.open_at(point,id,Vector3.ZERO,false);history=[{"kind":"root"}];refresh()
+	_open_alloy(current_row(),point)
 func open_trade(owner,id: int,point: Vector2) -> void:
 	cancel()
 	if not owner.active() or not owner.all_rows.has(id): return
@@ -285,7 +278,6 @@ func refresh() -> void:
 	wheel.receive({"kind":"action-menu","requestId":wheel.request_id,"menuId":serial,"depth":history.size()-1,"title":str(row.name),"entries":values})
 	wheel.set_center("ir_use")
 	var texture: Texture2D=inventory.ui.textures.get(int(row.entryId))
-	if quickbar_owned:texture=quickbar_texture
 	if is_instance_valid(trade) and trade.view.item_buttons.has(int(row.itemId)): texture=trade.view.item_buttons[int(row.itemId)].image.texture
 	if texture!=null:
 		inventory.frame_skin.art.bind(wheel.center_image,""); wheel.center_image.texture=texture; wheel.center_image.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED

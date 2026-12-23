@@ -8,7 +8,8 @@ const Chat = preload("res://tools/alloy/chat_check.gd")
 
 static func _idle(ui) -> bool:
 	var dialogs = ui.desktop.shortcut_dialogs
-	return is_instance_valid(dialogs) and dialogs.information == null and dialogs.stage.is_empty() \
+	return is_instance_valid(dialogs) and "information" not in dialogs and "surface" not in dialogs \
+			and dialogs.stage.is_empty() \
 			and dialogs.scope.is_empty() and Examine._native_only(ui, ui.examine, ui.examine_skin)
 
 static func _choose(desktop, kind: int) -> int:
@@ -16,7 +17,7 @@ static func _choose(desktop, kind: int) -> int:
 	var length := 0
 	for index in mini(36, desktop.quick_bindings.size()):
 		var binding: Dictionary = desktop.quick_bindings[index]
-		var control: Button = desktop.quickbar.buttons.get(index)
+		var control: BaseButton = desktop.quickbar.buttons.get(index)
 		if binding.get("type") != kind or not is_instance_valid(control) or not control.is_visible_in_tree(): continue
 		var info: Dictionary = desktop.shortcut_rules.information(binding)
 		if not info.get("ready", false) or str(info.name).is_empty(): continue
@@ -34,7 +35,7 @@ static func _open(check, world, visit: Dictionary, proof: Dictionary, click: Cal
 	var panel = ui.examine
 	var window: Window = session.root
 	var index: int = proof.index
-	var button: Button = desktop.quickbar.buttons[index]
+	var button: BaseButton = desktop.quickbar.buttons[index]
 	var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
 	if not button.call(&"_has_point", button.size * 0.5): return "No original CX hit on shortcut " + str(index)
 	Pointer._move(window, point)

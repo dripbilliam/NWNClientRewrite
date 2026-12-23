@@ -151,7 +151,7 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 				kind = "Quickbar"
 				expected = 0
 				evidence.shortcut = slot
-				var button: Button = desktop.quickbar.buttons[slot]
+				var button: BaseButton = desktop.quickbar.buttons[slot]
 				var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
 				if not button.call(&"_has_point", button.size * 0.5): return "No CX quickbar hit"
 				Tips._move(window, point)

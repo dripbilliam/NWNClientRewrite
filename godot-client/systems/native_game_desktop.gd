@@ -121,15 +121,6 @@ var world_context: Dictionary={}
 var world_radial_coverage: Dictionary={}
 var shortcut_dialogs
 var shortcut_timings: Array=[]
-var item_art: Dictionary={}
-var quickbar_item_keys: Dictionary={}
-var quickbar_secondary_keys: Dictionary={}
-var quickbar_item_retry: Array=[]
-var quickbar_retry_at:=0
-var quickbar_item_tables_wait:=false
-var quickbar_icon_errors: Dictionary={}
-var quickbar_art_view:=-1
-var quickbar_binding_art:=false
 var theme_ready:=false
 var quick_chat
 var dm_creator
@@ -169,22 +160,15 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	party_frame=preload("res://systems/native_party_frame.gd").new(); add_child(party_frame); party_frame.configure(party,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.popup_options,ui.popup_fonts)
 	party_frame.locator_context=party_locator_context
 	quickbar=preload("res://systems/server_quickbar.gd").new()
-	quickbar.alloy_quickbar=ui.alloy_party
 	ui.controls.add_child(quickbar)
-	quickbar.retained_item_icons=not quickbar.alloy_quickbar and ui.inventory.retained_item_icons
 	quickbar.setup()
 	quickbar.request.connect(input_request)
 	quickbar.set_key_bindings(ui.key_bindings)
-	quickbar.inventory_requested.connect(func(): panel("inventory")); quickbar.character_requested.connect(func(): panel("character")); quickbar.spellbook_requested.connect(func(): panel("spells")); quickbar.map_requested.connect(func(): panel("map")); quickbar.journal_requested.connect(func(): panel("journal")); quickbar.options_requested.connect(func(): options_requested.emit()); quickbar.level_requested.connect(func(): panel("level-up"))
+	quickbar.spellbook_requested.connect(func(): panel("spells"))
 	quickbar.assignment_requested.connect(shortcut_menu)
-	if not quickbar.alloy_quickbar: quickbar.rendered.connect(bind_quickbar_art)
 	shortcut_rules.rules=rules
-	shortcut_dialogs=preload("res://systems/native_quickbar_context.gd").new();add_child(shortcut_dialogs);shortcut_dialogs.configure(self,catalog,cache_path)
-	quickbar_frame=preload("res://systems/native_quickbar_frame.gd").new(); add_child(quickbar_frame); quickbar_frame.configure(quickbar,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.inventory.icons.pool if quickbar.retained_item_icons else null,ui.popup_options,ui.popup_fonts)
-	if not quickbar.alloy_quickbar: quickbar.admission_check=quickbar_item_icons_ready
-	if not quickbar.alloy_quickbar:
-		for button in quickbar.pages[0].get_parent().get_children():
-			if not button is Button or not quickbar.pages.has(button): button.hide()
+	shortcut_dialogs=preload("res://systems/native_quickbar_context.gd").new();add_child(shortcut_dialogs);shortcut_dialogs.configure(self)
+	quickbar_frame=preload("res://systems/native_quickbar_frame.gd").new(); add_child(quickbar_frame); quickbar_frame.configure(quickbar,ui.text,ui.inventory.frame_skin.tooltips,ui.popup_options)
 	sheet=preload("res://systems/server_character_sheet.gd").new(); ui.controls.add_child(sheet); sheet.setup(layout,ui.alloy_party); sheet.request.connect(input_request); sheet.level_requested.connect(func(): if sheet_context.is_empty() and _self_sheet_valid():panel("level-up"))
 	if not ui.alloy_party: sheet.rendered.connect(bind_sheet_art)
 	sheet_frame=preload("res://systems/native_character_sheet_frame.gd").new(); add_child(sheet_frame); sheet_frame.configure(sheet,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.popup_fonts,bool(ui.popup_preferences.largeFont),self if ui.alloy_party else null)
@@ -240,9 +224,6 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 		quickbar.radial_valid=func(data): return owner_ui.inventory.item_context.can_shortcut(data) if data.get("kind","")=="item-radial-entry" else can_radial_shortcut(data)
 	quickbar.record_valid=sheet.can_drag; quickbar.inventory_valid=func(data): return owner_ui.inventory.ui.can_shortcut(data)
 	owner_ui.inventory.ability_requested.connect(use_inventory_item)
-	if not quickbar.alloy_quickbar:
-		if owner_ui.inventory.retained_item_icons:owner_ui.inventory.icons.prepared.connect(item_icon_prepared)
-		else:owner_ui.inventory.icons.completed.connect(item_icon_ready)
 	if ui.alloy_party:
 		quick_chat = preload("res://systems/native_data/quick_chat_menu.gd").new()
 		add_child(quick_chat)
@@ -555,8 +536,6 @@ func dm_placement_world_click(hit: Dictionary) -> bool:
 func _process(_delta: float) -> void:
 	if not shortcut_context.is_empty() and not shortcut_scope_valid(shortcut_context):retire_shortcut_context()
 	if closed or not objects.has(actor_id) or not owner_ui.hud_ready: return
-	if not quickbar_item_retry.is_empty() and not quickbar_binding_art and is_instance_valid(quickbar_frame) and Time.get_ticks_msec()>=quickbar_retry_at:
-		quickbar_retry_at=Time.get_ticks_msec()+100;quickbar_frame.try_admit()
 	if text_revision!=int(rules.text.revision): text_revision=int(rules.text.revision); dirty=true
 	if dirty: ensure_ability_tables()
 	_set_preparing(not owner_ui.tables_ready)
@@ -602,7 +581,7 @@ func sync() -> void:
 	for binding in state.get("quickbar",[]):
 		if int(binding.get("type",0))==1:
 			shortcut_items.append(objects.get(int(binding.get("itemId",-1)),{}).get("item",{}))
-			if quickbar.alloy_quickbar: shortcut_items.append(objects.get(int(binding.get("secondaryItemId",-1)),{}).get("item",{}))
+			shortcut_items.append(objects.get(int(binding.get("secondaryItemId",-1)),{}).get("item",{}))
 	var effects: Dictionary = current.get("playerState", {})
 	var shortcut_inputs_changed := changed("shortcuts", [state.get("quickbar", []), effects.get("featUses", {}),
 		effects.get("specialAbilities", []), effects.get("playerFlags", 0), effects.get("fields9E8", []), shortcut_items])
@@ -975,51 +954,10 @@ func bind_book_art() -> void:
 	if not is_instance_valid(book): return
 	for id in book.widgets:
 		if book.widgets[id].is_visible_in_tree(): art.bind(book.widgets[id].image,str(book.rows[id].icon))
-func prewarm_quickbar_item_icons() -> void:
-	quickbar_item_keys.clear(); quickbar_secondary_keys.clear(); quickbar_item_retry.clear(); quickbar_icon_errors.clear(); quickbar_item_tables_wait=false
-	if not owner_ui.inventory.icon_tables_ready():
-		for binding in quick_bindings:
-			if int(binding.get("type",0))==1: quickbar_item_tables_wait=true; break
-		return
-	var gender:=int(actor().get("appearance",{}).get("gender",0))
-	for index in mini(36,quick_bindings.size()):
-		if int(quick_bindings[index].get("type",0))!=1: continue
-		request_quickbar_item(index,false,gender)
-		if owner_ui.inventory.retained_item_icons:request_quickbar_item(index,true,gender)
 func quickbar_item(index: int,secondary: bool=false) -> Dictionary:
 	if index<0 or index>=quick_bindings.size() or int(quick_bindings[index].get("type",0))!=1:return {}
 	var id:=int(quick_bindings[index].get("secondaryItemId",INVALID)) if secondary else int(quick_bindings[index].get("itemId",INVALID))
 	return objects.get(id,{}).get("item",{})
-func request_quickbar_item(index: int,secondary: bool,gender: int) -> void:
-	var item: Dictionary=quickbar_item(index,secondary)
-	if item.is_empty():return
-	var icons=owner_ui.inventory.icons
-	var key: String=icons.request(item,owner_ui.text.tables,gender,"small") if owner_ui.inventory.retained_item_icons else icons.request(item,owner_ui.text.tables,gender)
-	if not key.is_empty():
-		if secondary:quickbar_secondary_keys[index]=key
-		else:quickbar_item_keys[index]=key
-	elif icons.last_request_error=="Native asset queue is full":quickbar_item_retry.append({"index":index,"secondary":secondary})
-	elif not icons.last_request_error.is_empty():quickbar_icon_errors[str(index)+(":secondary" if secondary else "")]=icons.last_request_error
-func quickbar_item_icons_ready() -> bool:
-	if quickbar_item_tables_wait:
-		if not owner_ui.inventory.icon_tables_ready(): return false
-		prewarm_quickbar_item_icons(); call_deferred("bind_quickbar_art"); return false
-	if quickbar_binding_art or quickbar_art_view!=quickbar.quickbar_id: return false
-	if not quickbar_item_retry.is_empty():
-		var retry: Array=quickbar_item_retry.duplicate(); quickbar_item_retry.clear()
-		var gender:=int(actor().get("appearance",{}).get("gender",0))
-		for job in retry:request_quickbar_item(int(job.index),bool(job.secondary),gender)
-		if not quickbar_item_retry.is_empty(): return false
-	for key in quickbar_item_keys.values()+quickbar_secondary_keys.values():
-		if owner_ui.inventory.retained_item_icons:
-			if not owner_ui.inventory.icons.bundles.has(key) and not owner_ui.inventory.icons.failed.has(key):return false
-		else:
-			if not owner_ui.inventory.icons.textures.has(key) and not owner_ui.inventory.icons.failed.has(key): return false
-	if owner_ui.inventory.retained_item_icons:
-		for index in quickbar.buttons:
-			if quickbar_item_keys.has(index) and not quickbar_frame.item_icon_presented(int(index)):return false
-			if quickbar_secondary_keys.has(index) and not quickbar_frame.item_icon_presented(int(index),true):return false
-	return true
 func refresh_quickbar(reuse_unchanged: bool = false) -> void:
 	var bindings: Array = state.get("quickbar", [])
 	var rows: Array = []
@@ -1028,43 +966,8 @@ func refresh_quickbar(reuse_unchanged: bool = false) -> void:
 		rows.append(shortcut_row(binding))
 	if reuse_unchanged and bindings == quick_bindings and quickbar.update_spell_counts(rows): return
 	quick_bindings = bindings.duplicate(true)
-	if not quickbar.alloy_quickbar:
-		prewarm_quickbar_item_icons()
-		quickbar_art_view=-1
 	serial+=1; quickbar.receive({"kind":"quickbar-view","quickbarId":serial,"rows":rows})
 	if not shortcut_context.is_empty() and not shortcut_scope_valid(shortcut_context):retire_shortcut_context()
-func bind_quickbar_art() -> void:
-	quickbar_binding_art=true
-	item_art.clear()
-	for index in quickbar.buttons:
-		if owner_ui.inventory.icon_tables_ready():
-			for secondary in ([true,false] if owner_ui.inventory.retained_item_icons else [false]):
-				var item: Dictionary=quickbar_item(int(index),secondary)
-				if item.is_empty():continue
-				var key: String=owner_ui.inventory.icons.request(item,owner_ui.text.tables,int(actor().get("appearance",{}).get("gender",0)),"small") if owner_ui.inventory.retained_item_icons else owner_ui.inventory.icons.request(item,owner_ui.text.tables,int(actor().get("appearance",{}).get("gender",0)))
-				if key.is_empty():continue
-				if not item_art.has(key):item_art[key]=[]
-				item_art[key].append({"index":index,"view":quickbar.quickbar_id,"secondary":secondary})
-				if not owner_ui.inventory.retained_item_icons and owner_ui.inventory.icons.textures.has(key):item_icon_ready(key,owner_ui.inventory.icons.textures[key],"")
-		var row: Dictionary=quickbar.rows[index]
-		if not owner_ui.inventory.retained_item_icons or not bool(row.get("itemIcon",false)):art.bind(quickbar.buttons[index].image,str(row.get("icon","")))
-	quickbar_binding_art=false; quickbar_art_view=quickbar.quickbar_id
-	if owner_ui.inventory.retained_item_icons:call_deferred("bind_retained_quickbar_art")
-	if is_instance_valid(quickbar_frame): quickbar_frame.try_admit()
-func bind_retained_quickbar_art() -> void:
-	if closed or not owner_ui.inventory.retained_item_icons or not is_instance_valid(quickbar_frame):return
-	for secondary in [true,false]:
-		for key in item_art:
-			if not owner_ui.inventory.icons.bundles.has(key):continue
-			for job in item_art[key]:
-				if bool(job.secondary)!=secondary or int(job.view)!=quickbar.quickbar_id or not quickbar.buttons.has(int(job.index)):continue
-				var button: Button=quickbar.buttons[int(job.index)]
-				quickbar_frame.bind_item_icon(int(job.index),str(key),owner_ui.inventory.icons.bundles[key],button.modulate.a,secondary)
-	quickbar_frame.try_admit()
-func item_icon_prepared(key: String,_bundle: Dictionary,error: String) -> void:
-	if closed:return
-	if not error.is_empty() and (quickbar_item_keys.values().has(key) or quickbar_secondary_keys.values().has(key)): show_notice("Shortcut icon unavailable: "+error)
-	if item_art.has(key):call_deferred("bind_retained_quickbar_art")
 func shortcut_row(binding: Dictionary) -> Dictionary:
 	var type:=int(binding.get("type",0)); var id:=int(binding.get("intParam",0)); var table:="spells" if type in [2,44] else "feat" if type==4 else "skills" if type==3 else ""
 	if type==4: id&=65535
@@ -2029,13 +1932,6 @@ func item_menu_ability(binding: Dictionary) -> void:
 		if target_cursor(id).get("valid",false): cast_target(id,Vector3.ZERO)
 		else: cancel_target()
 	else: begin_target(item_binding(binding))
-func item_icon_ready(key: String,texture: Texture2D,error: String) -> void:
-	if closed: return
-	if not error.is_empty() and quickbar_item_keys.values().has(key): show_notice("Shortcut icon unavailable: "+error)
-	if texture!=null and error.is_empty():
-		for job in item_art.get(key,[]):
-			if int(job.view)==quickbar.quickbar_id and quickbar.buttons.has(int(job.index)): quickbar.buttons[int(job.index)].image.texture=texture
-	if not quickbar_binding_art and is_instance_valid(quickbar_frame): quickbar_frame.try_admit()
 func radial_active() -> bool:
 	if is_instance_valid(alloy_menu): return alloy_menu.active
 	return is_instance_valid(radial) and radial.active
@@ -2288,8 +2184,7 @@ func shortcut_menu(index: int,point: Vector2) -> void:
 	var binding: Dictionary=shortcut_context.binding;var type:=int(binding.get("type",0));shortcut_rules.rules=rules
 	if type==1:
 		var identity:=shortcut_context.duplicate(true)
-		var texture: Texture2D=quickbar.buttons[index].image.texture if is_instance_valid(quickbar) and not quickbar.alloy_quickbar and quickbar.buttons.has(index) else null
-		owner_ui.inventory.item_context.open_quickbar(int(binding.get("itemId",INVALID)),point,func():return shortcut_scope_valid(identity),func():if shortcut_scope_valid(identity):assign(index,{"type":0}),binding,texture)
+		owner_ui.inventory.item_context.open_quickbar(int(binding.get("itemId",INVALID)),point,func():return shortcut_scope_valid(identity),func():if shortcut_scope_valid(identity):assign(index,{"type":0}),binding)
 		if is_instance_valid(radial): finish_shortcut_timing(index,type,began,owner_ui.inventory.item_context.entries.size())
 		return
 	if is_instance_valid(radial):

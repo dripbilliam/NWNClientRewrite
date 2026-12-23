@@ -259,7 +259,7 @@ static func _binding_sample(run, world, visit: Dictionary, cx, index: int, kind:
 			if not native.active or not native.visible or native.slots != 36: continue
 		elif native.page != 1: continue
 		if not desktop.quickbar.buttons.has(index): continue
-		var button: Button = desktop.quickbar.buttons[index]
+		var button: BaseButton = desktop.quickbar.buttons[index]
 		if not button.is_visible_in_tree() or not desktop.quickbar_frame.alloy_pick.is_valid(): continue
 		var center := button.get_global_transform_with_canvas() * (button.size * 0.5)
 		if cx.blocks_pointer(center) or desktop.quickbar_frame.alloy_pick.call(center) != index: continue

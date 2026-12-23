@@ -430,7 +430,7 @@ static func _drop_slot(check, world, visit: Dictionary, desktop, trial: Dictiona
 
 static func _drop(check, world, visit: Dictionary, desktop, trial: Dictionary, payload: Dictionary) -> String:
 	var bar = desktop.quickbar
-	if bar.page != 0 or bar.shown_page != 0 or bar.quickbar_id < 0 or not bar.alloy_quickbar:
+	if bar.page != 0 or bar.shown_page != 0 or bar.quickbar_id < 0 or "alloy_quickbar" in bar:
 		return "Expected an unmodified Wizard shortcut bank"
 	var layout := [bar.quickbar_bank_count, bar.quickbar_side_by_side, bar.quickbar_scale, bar.quickbar_lock_slots,
 			bar.quickbar_position_locked, bar.quickbar_position, bar.quickbar_positions.duplicate(), bar.quickbar_labels_always]

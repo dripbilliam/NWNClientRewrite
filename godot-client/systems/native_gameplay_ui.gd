@@ -288,11 +288,6 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	script_floating.alloy_chat=alloy_party
 	script_floating.object_delta_ms_reader=script_floating_object_delta
 	script_floating.log_message.connect(func(row):chat.append_message(row))
-	if not alloy_party:
-		desktop.shortcut_dialogs.information.set_modal_order(modal_order)
-		modal_surfaces.bind_layer(desktop.shortcut_dialogs.information,desktop.shortcut_dialogs)
-		desktop.shortcut_dialogs.edit.set_modal_owner(modal_order,"other")
-		modal_surfaces.bind_layer(desktop.shortcut_dialogs.edit,desktop.shortcut_dialogs)
 	gui_panel_access=preload("res://systems/native_gui_panel_access.gd").new(); add_child(gui_panel_access); gui_panel_access.configure(self)
 	if not alloy_party:
 		chat_skin=preload("res://systems/native_chat_hud.gd").new(); add_child(chat_skin); chat_skin.context_prepared.connect(bind_modal_radials); chat_skin.configure(self,catalog,cache_path,layout)

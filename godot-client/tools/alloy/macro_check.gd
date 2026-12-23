@@ -78,7 +78,8 @@ func _owner() -> bool:
 func _current() -> bool:
 	return _owner() and desktop.quick_bindings == expected \
 			and sends.is_empty() and is_instance_valid(dialogs) and is_instance_valid(popup) and dialogs.edit == popup \
-			and dialogs.information == null and not desktop.owner_ui.chat.keyboard
+			and "information" not in dialogs and "surface" not in dialogs and popup.get_parent() == dialogs \
+			and not desktop.owner_ui.chat.keyboard
 
 func _idle() -> bool:
 	var focus := root.gui_get_focus_owner()
@@ -103,7 +104,7 @@ func _menu(slot := 0) -> String:
 	for frame in 120:
 		await RenderingServer.frame_post_draw
 		if not _current(): break
-		var button: Button = bar.buttons.get(index)
+		var button: BaseButton = bar.buttons.get(index)
 		if not is_instance_valid(button) or not button.is_visible_in_tree() or not bar.shortcut_input_admitted: continue
 		if not button.call(&"_has_point", button.size * 0.5): continue
 		var point := button.get_global_transform_with_canvas() * (button.size * 0.5)

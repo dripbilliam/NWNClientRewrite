@@ -857,6 +857,7 @@ func _window_quickbar(state: Dictionary, hidden: bool) -> Dictionary:
 	var desk = session.gameplay_ui.desktop
 	var skin = desk.quickbar_frame
 	var bar = desk.quickbar
+	if not preload("res://tools/alloy/quickbar_check.gd").input_only(bar, skin): return {}
 	if skin.alloy_view != bar.quickbar_id or skin.alloy_owner != desk.actor_id or skin.alloy_generation != desk.generation: return {}
 	if hidden:
 		if bar.visible or bar.shortcut_input_admitted or skin.alloy_pick.is_valid(): return {}

@@ -30,6 +30,24 @@ static func _wait_panel(check, world, visit: Dictionary, page: int) -> Dictionar
 			return state
 	return {}
 
+static func input_only(bar, skin) -> bool:
+	if bar.get_class() != "Control" or bar.cells.get_class() != "Control" or bar.cells.get_parent() != bar:
+		return false
+	for field in ["alloy_quickbar", "retained_item_icons", "admission_check", "textures", "secondary_textures",
+			"pages", "caption", "clear", "level_button", "hover_bind_button", "compass", "hover_bind_active"]:
+		if field in bar: return false
+	for field in ["frame", "assets", "stock_background", "endcaps", "item_icon_host", "bank_surfaces",
+			"models", "art_keys", "jobs", "resident_icons", "current_icons", "retained_item_icons"]:
+		if field in skin: return false
+	return true
+
+static func _input_slot(slot, cells) -> bool:
+	if not is_instance_valid(slot) or slot.get_class() != "BaseButton" or slot.get_parent() != cells \
+			or slot.get_child_count(true) != 0: return false
+	for field in ["image", "secondary_image", "caption", "counter", "text"]:
+		if field in slot: return false
+	return true
+
 static func _custom(check, world, visit: Dictionary, banks: int, side: bool) -> String:
 	var desktop = check.session.gameplay_ui.desktop
 	var bar = desktop.quickbar
@@ -50,16 +68,14 @@ static func _custom(check, world, visit: Dictionary, banks: int, side: bool) -> 
 			or native.vertices <= 0 or native.owner != world.controlled_id or native.view != bar.quickbar_id \
 			or native.types.get("Skin", 0) <= 0 or native.types.get("Text", 0) <= 0 \
 			or native.slots != banks * 12 or not bar.is_visible_in_tree() or not bar.shortcut_input_admitted \
-			or bar.buttons.size() != 36 or skin.cx_bar == null or not skin.bank_surfaces.is_empty() \
-			or is_instance_valid(skin.assets) or bar.retained_item_icons or is_instance_valid(bar.hover_bind_button):
+			or bar.buttons.size() != 36 or skin.cx_bar == null or not input_only(bar, skin):
 		return "Missing CX quickbar window or retained Godot owner " + str(native)
 	var hits := []
 	var blocked := []
 	var spell_hits := []
 	for index in bar.buttons:
 		var button = bar.buttons[index]
-		if is_instance_valid(button.image) or is_instance_valid(button.secondary_image) or is_instance_valid(button.caption) \
-				or is_instance_valid(button.counter) or button.get_child_count() or not button.text.is_empty():
+		if not _input_slot(button, bar.cells):
 			return "Duplicate custom quickbar slot renderer " + str(index)
 		if button.is_visible_in_tree():
 			var center: Vector2 = button.get_global_transform_with_canvas() * (button.size * 0.5)
@@ -120,8 +136,8 @@ static func _hover_spell(check, world, visit: Dictionary, index: int, proof: Dic
 	var renderer = check.session._alloy_renderer
 	var desktop = check.session.gameplay_ui.desktop
 	var bar = desktop.quickbar
-	var button: Button = bar.buttons[index]
-	var tips = desktop.quickbar_frame.frame.tooltips
+	var button: BaseButton = bar.buttons[index]
+	var tips = desktop.quickbar_frame.tooltips
 	var held := int(index / 12)
 	var center := button.get_global_transform_with_canvas() * (button.size * 0.5)
 	var away := window.get_visible_rect().get_center()
@@ -270,7 +286,7 @@ static func _item_menus(check, world, visit: Dictionary) -> String:
 				return "Lost live shortcut " + str(index)
 			if menu_owner.wheel != null or desktop.radial != null or menu_owner.active() or desktop.radial_active():
 				return "Competing menu at " + str(index)
-			var button: Button = bar.buttons.get(index)
+			var button: BaseButton = bar.buttons.get(index)
 			var cx: Variant = check.session._alloy_renderer.stats().get("cxBar")
 			if not views.has(bar.quickbar_id): views.append(bar.quickbar_id)
 			if is_instance_valid(button) and bar.shortcut_input_admitted and cx is Dictionary \
@@ -381,7 +397,7 @@ static func _compass(check, world, visit: Dictionary, mode: String) -> String:
 	for frame in 120:
 		await RenderingServer.frame_post_draw
 		if not check._same_visit(world, visit): return "Compass owner changed"
-		if is_instance_valid(bar.compass) or bar.is_processing(): return "Godot compass still active"
+		if "compass" in bar or bar.is_processing(): return "Godot compass still active"
 		var state: Dictionary = renderer.stats()
 		if state.presents < before + 2: continue
 		var compass: Variant = state.get("compass")
@@ -466,17 +482,10 @@ static func _stock(check, world, visit: Dictionary) -> String:
 	var desktop = check.session.gameplay_ui.desktop
 	var bar = desktop.quickbar
 	var skin = desktop.quickbar_frame
-	if not bar.alloy_quickbar or bar.quickbar_id < 0 or bar.quickbar_hidden or bar.rows.size() != 36 \
+	if bar.quickbar_id < 0 or bar.quickbar_hidden or bar.rows.size() != 36 \
 			or not bar.shortcut_input_admitted or not bar.is_visible_in_tree():
 		return "No live native quickbar input for the installed wizard"
-	if bar.retained_item_icons or bar.admission_check.is_valid() or not bar.textures.is_empty() \
-			or not bar.secondary_textures.is_empty() or not bar.pages.is_empty() or is_instance_valid(skin.assets) \
-			or is_instance_valid(skin.stock_background) or is_instance_valid(skin.endcaps) or is_instance_valid(skin.item_icon_host) \
-			or not skin.models.is_empty() or not skin.art_keys.is_empty() or not skin.jobs.is_empty():
-		return "Legacy quickbar preparation or controls still connected"
-	for bank in skin.bank_surfaces.values():
-		if is_instance_valid(bank.backdrop) or is_instance_valid(bank.icon_host):
-			return "Quickbar artwork still attached to the input layer"
+	if not input_only(bar, skin): return "Legacy quickbar preparation or controls still connected"
 	var first := int(bar.shown_page)
 	var pages := []
 	var total_icons := 0
@@ -498,9 +507,7 @@ static func _stock(check, world, visit: Dictionary) -> String:
 		for row in panel.buttons:
 			var index := int(row.index)
 			var slot = bar.buttons.get(index)
-			if index / 12 != page or not is_instance_valid(slot) or not slot.is_visible_in_tree() \
-					or is_instance_valid(slot.image) or is_instance_valid(slot.secondary_image) or is_instance_valid(slot.counter) \
-					or is_instance_valid(slot.caption) or not slot.text.is_empty() or slot.size.x <= 0 \
+			if index / 12 != page or not _input_slot(slot, bar.cells) or not slot.is_visible_in_tree() or slot.size.x <= 0 \
 					or not slot.call(&"_has_point", slot.size * 0.5) \
 					or slot.call(&"_has_point", slot.get_global_transform_with_canvas().affine_inverse() * Vector2.ZERO):
 				return "Inactive CX slot or duplicate Godot owner %d, page %d, presents %d, control %s" % [index, page, panel.presents, slot]
