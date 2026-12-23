@@ -102,9 +102,6 @@ func fields() -> Array:
 func _visuals(f: Fields, p: Options) -> void:
 	f.resettable = true
 	f.section = "World visuals"
-	f.add("weather_surfaces_enabled", "Weather-affected surfaces", "check", p.weather_surfaces_enabled, not p.weather_surfaces_available)
-	f.add("weather_surfaces_low_cost", "Low cost mode", "check", p.weather_surfaces_low_cost,
-		not p.weather_surfaces_available or not p.weather_surfaces_enabled)
 	f.add("atmosphere_enabled", "Outdoor atmosphere", "check", p.atmosphere_enabled, not p.atmosphere_available)
 	var no_atmosphere := not p.atmosphere_available or not p.atmosphere_enabled
 	f.number("atmosphere_density", "Outdoor atmosphere density", p.atmosphere_density, 0, 1, 0.01, no_atmosphere)

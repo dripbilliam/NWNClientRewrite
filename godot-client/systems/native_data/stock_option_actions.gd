@@ -70,8 +70,6 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 		"stock_shiny_water": preferences.set_stock_shiny_water,
 		"water_wave_quality": preferences.set_water_wave_quality,
 		"water_reflection_quality": preferences.set_water_reflection_quality,
-		"weather_surfaces_enabled": preferences.set_weather_surfaces_enabled,
-		"weather_surfaces_low_cost": preferences.set_weather_surfaces_low_cost,
 		"atmosphere_enabled": preferences.set_atmosphere_enabled,
 		"atmosphere_density": preferences.set_atmosphere_density,
 		"atmosphere_torch_dust_density": preferences.set_atmosphere_torch_dust_density,

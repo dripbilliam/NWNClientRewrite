@@ -109,9 +109,6 @@ function validateCommand(message,current){
   if(message.kind==='visual-status'&&!['started','phase','retired','canceled','failed'].includes(message.stage))throw Error('Invalid native visual status');
   if(message.kind==='visual-diagnostic'&&(typeof message.code!=='string'||message.code.length>128||typeof message.detail!=='string'||message.detail.length>1024))throw Error('Invalid native visual diagnostic');
   if(message.kind.startsWith('visual-model-')&&(!serial(message.modelId)||message.modelId<1||message.kind==='visual-model-created'&&(typeof message.resource!=='string'||!/^[a-z0-9_]{1,16}$/i.test(message.resource))))throw Error('Invalid native visual model');
- }else if(['weather-create','weather-release'].includes(message.kind)){
-  if(!serial(message.transferId)||!serial(message.batchId)||message.batchId<1)throw Error('Invalid native weather batch');
-  if(message.kind==='weather-create'&&(!serial(message.resourceId)||message.resourceId<1||!Number.isInteger(message.type)||message.type<1||message.type>255||!Array.isArray(message.ids)||message.ids.length!==6||new Set(message.ids).size!==6||message.ids.some(v=>!serial(v)||v<1||v>1e9)))throw Error('Invalid native weather model owners');
  }else if(message.kind==='particles-start'){
   const p=message.layout;if(!serial(message.epoch)||!p||p.vertexStride!==12||p.attributeStride!==12||p.colorOffset!==0||p.uvOffset!==4)throw Error('Invalid native particle layout');
  }else if(message.kind==='particle-frame'){

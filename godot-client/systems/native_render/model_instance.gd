@@ -167,9 +167,7 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 		stock_normal = {}
 	var material: Material
 	if row.has("enhanced_material"):
-		material = pool.material(row, raster, keyhole, stock_normal, bundle.get("weather_surface", false), bundle.get("enhanced_material_textures", {}))
-	elif bundle.get("weather_surface", false):
-		material = pool.material(row, raster, keyhole, stock_normal, true)
+		material = pool.material(row, raster, keyhole, stock_normal, bundle.get("enhanced_material_textures", {}))
 	else:
 		material = pool.material(row,raster,keyhole,stock_normal) if not stock_normal.is_empty() else (pool.material(row,raster,true) if keyhole else pool.material(row,raster))
 	if phase_began>0: install_timings.material_ms=float(install_timings.get("material_ms",0.0))+(Time.get_ticks_usec()-phase_began)/1000.0; phase_began=Time.get_ticks_usec()

@@ -503,7 +503,7 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 
 func _source_material(pool, row: Dictionary, raster: Dictionary, bundle: Dictionary, keyhole: bool) -> Material:
 	if row.has("enhanced_material"):
-		return pool.material(row, raster, keyhole, {}, false, bundle.get("enhanced_material_textures", {}))
+		return pool.material(row, raster, keyhole, {}, bundle.get("enhanced_material_textures", {}))
 	return pool.material(row, raster, true) if keyhole else pool.material(row, raster)
 
 func _stamp_flexible_mesh(mesh: MeshInstance3D, data: Dictionary, parts: Array) -> void:

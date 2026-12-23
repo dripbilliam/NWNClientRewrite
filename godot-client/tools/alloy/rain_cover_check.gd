@@ -56,6 +56,9 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: 
 	var gen := room.generation
 	var flags := int(room.terrain.definition.area.Flags)
 	var interior := flags & 1 != 0
+	if not _check(not clock.has_method("_publish_cx_precipitation") and not clock.has_method("set_weather_surfaces_enabled")
+			and not room.has_meta(&"native_particle_stream_group") and not room.has_meta(&"native_snow_footsteps"),
+			"Godot precipitation or depth capture still present"): return false
 	var initial := _stats()
 	if not _check(_areas[_visits].name == (INDOOR if interior else OUTDOOR)
 			and int(_areas[_visits].area.fields["8"]) == flags and interior == (_visits == 1)

@@ -16,7 +16,6 @@ const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
 const StockVertexLight=preload("res://systems/native_render/native_stock_vertex_light.gd")
 const StockVertexReflection=preload("res://systems/native_render/native_stock_reflection_quality.gd")
 const StockNormalDraw=preload("res://systems/native_render/native_stock_normal_draw.gd")
-const WeatherSurface=preload("res://systems/native_render/native_weather_surface_shader.gd")
 const MaterialDetail=preload("res://systems/native_render/native_material_detail.gd")
 const MaterialDetailState=preload("res://systems/native_render/material_detail_state.gd")
 # Forward+'s normal/roughness prepass carries the screen-space receiver
@@ -39,11 +38,6 @@ var _stock_vertex_light: Dictionary={}
 var _stock_normal: Dictionary={}
 @export_storage var _authored_detail: Dictionary = {}
 @export_storage var _diffuse_probe_supported := false
-@export var weather_surface := false:
-	set(value):
-		if weather_surface == value: return
-		weather_surface = value
-		refresh_shader()
 @export var native_surface_output:=false:
 	set(value): native_surface_output=value; set_meta("native_surface_output",value); refresh_shader()
 @export var native_tile_fog_enabled:=false:
@@ -114,8 +108,6 @@ var _albedo_color := Color.WHITE:
 		surface_revision += 1
 		set_shader_parameter("native_texture",value)
 		set_shader_parameter("native_has_texture",value!=null)
-		if weather_surface and (scissor or not _stock_vertex_light.is_empty()):
-			set_shader_parameter(WeatherSurface.CUTOUT_ALPHA_PARAMETER,value)
 		if revoke_modular or revoke_held: set_stock_legacy_actor_light(null)
 @export var ambient_color:=Vector3.ONE:
 	set(value):
@@ -143,9 +135,9 @@ func named_reflection() -> bool:
 	return reflection_alpha and (standard_specular or uses_godot_surface()) and reflection_texture!=null
 func uses_godot_surface() -> bool:
 	return godot_reflection or not godot_garment_shading.is_empty()
-func configure(source: StandardMaterial3D,ambient_value: Array,raw_emission: Array,standard: bool=false,quality: int=2,surface_policy: Variant=null,reflection_mask: bool=false,keyhole: bool=false,stock_vertex_light: Dictionary={},weather_surface_value: bool=false) -> void:
-	configure_values(source.albedo_color,source.albedo_texture,source.texture_filter,source.transparency,ambient_value,raw_emission,standard,quality,surface_policy,reflection_mask,false,null,{},false,keyhole,stock_vertex_light,{},weather_surface_value)
-func configure_values(diffuse_value: Color,texture_value: Texture2D,filter_value: int,transparency_value: int,ambient_value: Array,raw_emission: Array,standard: bool=false,quality: int=2,surface_policy: Variant=null,reflection_mask: bool=false,use_godot_reflection: bool=false,reflection_map: Texture=null,garment: Dictionary={},reflection_anisotropy: bool=false,keyhole: bool=false,stock_vertex_light: Dictionary={},stock_normal: Dictionary={},weather_surface_value: bool=false,authored_detail: Dictionary={}, diffuse_probe_supported := false) -> void:
+func configure(source: StandardMaterial3D,ambient_value: Array,raw_emission: Array,standard: bool=false,quality: int=2,surface_policy: Variant=null,reflection_mask: bool=false,keyhole: bool=false,stock_vertex_light: Dictionary={}) -> void:
+	configure_values(source.albedo_color,source.albedo_texture,source.texture_filter,source.transparency,ambient_value,raw_emission,standard,quality,surface_policy,reflection_mask,false,null,{},false,keyhole,stock_vertex_light)
+func configure_values(diffuse_value: Color,texture_value: Texture2D,filter_value: int,transparency_value: int,ambient_value: Array,raw_emission: Array,standard: bool=false,quality: int=2,surface_policy: Variant=null,reflection_mask: bool=false,use_godot_reflection: bool=false,reflection_map: Texture=null,garment: Dictionary={},reflection_anisotropy: bool=false,keyhole: bool=false,stock_vertex_light: Dictionary={},stock_normal: Dictionary={},authored_detail: Dictionary={}, diffuse_probe_supported := false) -> void:
 	# Configure one final shader variant. Intermediate setter combinations are
 	# never rendered, but compiling/binding them can drain unrelated render work.
 	_configuring_shader=true
@@ -153,7 +145,6 @@ func configure_values(diffuse_value: Color,texture_value: Texture2D,filter_value
 	_stock_normal=stock_normal
 	_authored_detail=authored_detail
 	_diffuse_probe_supported = diffuse_probe_supported
-	weather_surface=weather_surface_value
 	stock_keyhole_terrain=keyhole
 	standard_specular=standard; standard_quality=quality; reflection_alpha=reflection_mask
 	godot_reflection=use_godot_reflection; reflection_texture=reflection_map
@@ -194,12 +185,11 @@ func _refresh_stock_vertex_shader() -> void:
 	if native_surface_output:
 		preload("res://systems/native_render/native_surface_state.gd").ensure()
 		key+="|native-surface:"+str(native_tile_fog_enabled)
-	if weather_surface: key+="|weather-surface"
 	var shader_cached := shaders.has(key)
 	if not shader_cached:
 		var program:=Shader.new()
 		program.code=StockVertexLight.code(filter_name,culling,gamma,alpha_discard,live_scene,reflected,named_reflection_anisotropy,
-			SpellTarget.code() if target_preview else "",Keyhole.code() if keyhole else "",native_surface_output,native_tile_fog_enabled,weather_surface)
+			SpellTarget.code() if target_preview else "",Keyhole.code() if keyhole else "",native_surface_output,native_tile_fog_enabled)
 		if native_surface_output:
 			var keyhole_depth := keyhole and not alpha_discard and Keyhole.depth_program_verified() \
 				and (not target_preview or SpellTarget.preserves_opaque_depth())
@@ -252,7 +242,7 @@ func uses_local_material_probe() -> bool:
 		return true
 	return (_diffuse_probe_supported and standard_specular and standard_quality > 0
 		and not uses_godot_surface() and _stock_legacy_actor_lights == null
-		and garment_blend != "additive" and (reflection_alpha or weather_surface))
+		and garment_blend != "additive" and reflection_alpha)
 
 func uses_diffuse_material_probe() -> bool:
 	# Stock source bindings still use fragment lighting at Performance and High Quality.
@@ -270,7 +260,6 @@ func shader_variant_key() -> String:
 		if named_reflection_anisotropy: key+=":anisotropic"
 	if not garment_blend.is_empty(): key+=":garment:"+garment_blend+":"+godot_garment_shading
 	if programmed_two_sided: key+=":programmed-two-sided"
-	if weather_surface: key+=":weather-surface"
 	if has_material_detail(): key += ":detail:%d" % MaterialDetail.mask(_authored_detail.get("maps", {}))
 	if uses_local_material_probe(): key += ":local-probe" if uses_authored_material_probe() else ":stock-probe"
 	if uses_diffuse_material_probe(): key += ":diffuse-probe"
@@ -308,14 +297,13 @@ func private_baked_vertex_material(context: Dictionary) -> ShaderMaterial:
 	var key := "stock-ordinary-baked-vertex:"+filter_name+":"+culling+ (":planar-display" if fog != null else "")
 	if early != null: key += ":early-dynamic"
 	if cutout: key += ":stock-static-cutout"
-	if weather_surface: key += ":weather-surface"
 	if targeting:key+="|target:"+SpellTarget.source_identity()
 	if keyhole:key+="|keyhole:"+Keyhole.source_identity()
 	if mapped:
 		var detail_filter := filtering_name(normal.filter)
 		key += ":mapped-pair8:"+detail_filter+":"+str(standard_quality)
 		if not shaders.has(key):
-			var code := MappedLight.code(culling,filter_name,detail_filter,standard_quality,targeting,keyhole,weather_surface)
+			var code := MappedLight.code(culling,filter_name,detail_filter,standard_quality,targeting,keyhole)
 			if code.is_empty(): return null
 			var program := Shader.new()
 			program.code = code
@@ -354,10 +342,6 @@ void fragment(){
  ALBEDO=OUTPUT_IS_SRGB?result:sign(result)*pow(abs(result),vec3(2.2));
 }
 """ % [culling,filter_name]).strip_edges()
-		if weather_surface:
-			var weather_code := WeatherSurface.SHADER_CODE + (WeatherSurface.CUTOUT_ALPHA_CODE if cutout else "")
-			code = code.replace("void fragment(){", weather_code + "\nvoid fragment(){").replace(
-				"vec3 result=texel.rgb*stock_vertex_light;", WeatherSurface.fragment("texel.rgb", true, cutout) + " vec3 result=texel.rgb*stock_vertex_light;")
 		code = Overlay.apply(code,targeting,keyhole)
 		if code.is_empty():return null
 		if fog != null:
@@ -380,8 +364,6 @@ void fragment(){
 	if mapped: view.set_shader_parameter("nwn_stock_normal_slot1",normal.detail)
 	view.set_shader_parameter("native_texture",albedo_texture)
 	view.set_shader_parameter("native_has_texture",albedo_texture != null)
-	if weather_surface and cutout:
-		view.set_shader_parameter(WeatherSurface.CUTOUT_ALPHA_PARAMETER,albedo_texture)
 	view.set_shader_parameter("native_alpha",albedo_color.a)
 	view.set_shader_parameter("stock_material_diffuse",Vector3(albedo_color.r,albedo_color.g,albedo_color.b))
 	var raw := emission.linear_to_srgb()
@@ -398,16 +380,14 @@ void fragment(){
 	view.set_shader_parameter("stock_alpha_discard",0.2 if cutout else float(context.discard))
 	return view
 
-static func godot_surface_code(filtering: String,draw_modes: String,defines: String,alpha_code: String,reflection_anisotropy: bool=false,target_preview: bool=false,two_sided: bool=false,weather_surface_enabled: bool=false) -> String:
+static func godot_surface_code(filtering: String,draw_modes: String,defines: String,alpha_code: String,reflection_anisotropy: bool=false,target_preview: bool=false,two_sided: bool=false) -> String:
 	var target_fragment := """
  vec3 target_weight=nwn_target_overlay((INV_VIEW_MATRIX*vec4(VERTEX,1.0)).xyz);
  if(any(notEqual(target_weight,vec3(0.0)))){
   ALBEDO=mix(ALBEDO,vec3(1.0),target_weight);
  }
 """ if target_preview else ""
-	var weather_code := WeatherSurface.SHADER_CODE if weather_surface_enabled else ""
-	var weather_fragment := WeatherSurface.fragment("ALBEDO") + " ROUGHNESS=mix(mix(1.0-0.24*nwn_weather_amount.x*(1.0-nwn_weather_amount.y),0.22,nwn_weather_puddle),0.92,nwn_weather_amount.y);" if weather_surface_enabled else "ROUGHNESS=1.0;"
-	return "shader_type spatial;\nrender_mode "+("cull_disabled" if two_sided else "cull_back")+draw_modes+";\n"+defines+weather_code+"""
+	return "shader_type spatial;\nrender_mode "+("cull_disabled" if two_sided else "cull_back")+draw_modes+";\n"+defines+"""
 global uniform sampler2D nwn_native_environment;
 """+StandardLight.reflection_code(reflection_anisotropy)+(SpellTarget.code() if target_preview else "")+"""
 global uniform bool nwn_native_environment_ready;
@@ -439,11 +419,11 @@ void fragment(){
 #else
  ALBEDO=texel.rgb*native_godot_color.rgb;
 #endif
- %s
+ ROUGHNESS=1.0;
  if(native_emission_enabled){EMISSION=native_godot_emission.rgb;}
  %s
 }
-""" % [filtering,weather_fragment,alpha_code+target_fragment]
+""" % [filtering,alpha_code+target_fragment]
 const TARGET_MODEL_VARYING:="""
 varying vec3 nwn_model_target_weight;
 vec3 nwn_model_target_retain(vec3 source){
@@ -605,9 +585,6 @@ func refresh_shader() -> void:
 				local_probe, filtering, uses_authored_material_probe())
 		if diffuse_probe:
 			light_source += MaterialDetail.AMBIENT_PROBE
-		if weather_surface:
-			light_source += WeatherSurface.SHADER_CODE
-			if scissor: light_source += WeatherSurface.CUTOUT_ALPHA_CODE
 		var texture_matrix_vertex := ""
 		if stock_normal:
 			light_source+="\n#define NWN_STOCK_NORMAL_DRAW 1\n"+StockNormalDraw.shader_code(detail_filter)
@@ -656,7 +633,7 @@ func refresh_shader() -> void:
 			diffuse_ambient += "*nwn_material_ambient_shape(normalize(mat3(INV_VIEW_MATRIX)*NORMAL),nwn_world_vertex,CAMERA_VISIBLE_LAYERS)"
 		var material_ambient := "if(nwn_material_detail>0) EMISSION=ALBEDO*(%s*nwn_detail_terms.x*%s+(native_emission_enabled?native_emission:vec3(0.0)))+nwn_detail_emission;" % [diffuse_ambient, diffuse_weight] if material_detail else ""
 		var ambient_light_ao := "if(nwn_material_detail>0 && lighting.y>0.5) response*=nwn_detail_terms.x;" if material_detail else ""
-		var shader_code: String=godot_surface_code(filtering,godot_modes,reflection_define,alpha_code,reflected_sampler,target_preview,programmed_two_sided,weather_surface) if godot_surface else ("shader_type spatial;\nrender_mode diffuse_lambert,"+("" if standard_specular or native_surface_output else "specular_disabled,")+"ambient_light_disabled,"+culling+draw_modes+(",fog_disabled" if native_surface_output else "")+";\n"+reflection_define+light_source+(StandardLight.code(standard_quality,reflected_sampler,stock_normal,stock_normal and native_surface_output) if standard_specular else "")+(SurfaceTransfer.code(native_tile_fog_enabled) if native_surface_output else "")+target_source+keyhole_source+"""
+		var shader_code: String=godot_surface_code(filtering,godot_modes,reflection_define,alpha_code,reflected_sampler,target_preview,programmed_two_sided) if godot_surface else ("shader_type spatial;\nrender_mode diffuse_lambert,"+("" if standard_specular or native_surface_output else "specular_disabled,")+"ambient_light_disabled,"+culling+draw_modes+(",fog_disabled" if native_surface_output else "")+";\n"+reflection_define+light_source+(StandardLight.code(standard_quality,reflected_sampler,stock_normal,stock_normal and native_surface_output) if standard_specular else "")+(SurfaceTransfer.code(native_tile_fog_enabled) if native_surface_output else "")+target_source+keyhole_source+"""
 uniform sampler2D native_texture : repeat_enable,%s;
 uniform bool native_has_texture=false;
 uniform vec3 native_ambient=vec3(1.0);
@@ -669,7 +646,6 @@ void fragment(){
  vec4 texel=native_has_texture?texture(native_texture,UV):vec4(1.0);
  %s
  ALBEDO=sign(texel.rgb)*pow(abs(texel.rgb),vec3(2.2));
- %s
  %s
  EMISSION=ALBEDO*(%s*%s+(native_emission_enabled?native_emission:vec3(0.0)));
  %s%s
@@ -687,9 +663,8 @@ void light(){
 }
 """ % [
 	filtering,texture_matrix_vertex+(StandardLight.vertex_code(stock_reflection) if standard_specular else "")+(SurfaceTransfer.vertex_code() if native_surface_output else "")+(KEYHOLE_VERTEX_STAGE if keyhole else ""),
-	primary_reflection, WeatherSurface.fragment("ALBEDO", false, scissor) if weather_surface else "",
-	(StockNormalDraw.FRAGMENT if stock_normal else "")+(StandardLight.fragment_code(weather_surface,material_detail,local_probe) if standard_specular else "")+
-		("nwn_specular_color*=1.0+0.18*nwn_weather_amount.x*(1.0-nwn_weather_amount.y);" if weather_surface and standard_specular else "")
+	primary_reflection,
+	(StockNormalDraw.FRAGMENT if stock_normal else "")+(StandardLight.fragment_code(material_detail,local_probe) if standard_specular else "")
 		+(SCREEN_REFLECTION_RECEIVER if screen_receiver else ""),diffuse_ambient,"(1.0-nwn_environment_specularity)" if standard_specular else "1.0",
 	material_ambient,"EMISSION+=nwn_specular_color*nwn_environment_rgb*nwn_native_ambient*native_ambient*nwn_standard_environment_scale();" if standard_specular else "",
 	alpha_code+(TARGET_MODEL_FRAGMENT if target_preview else "")+keyhole_fragment,SurfaceTransfer.fragment_code() if native_surface_output else "",
@@ -738,8 +713,6 @@ func _assign_cached_shader(key: String, cache_hit: bool) -> void:
 		return
 	var began := Timing.begin()
 	shader = next_shader
-	if weather_surface and (scissor or not _stock_vertex_light.is_empty()) and albedo_texture != null:
-		set_shader_parameter(WeatherSurface.CUTOUT_ALPHA_PARAMETER,albedo_texture)
 	if began > 0: Timing.finish_material_shader_assignment(key, cache_hit, began)
 
 # Build the optional rim only for the ordinary program actually in use.

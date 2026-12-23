@@ -90,8 +90,6 @@ signal water_quality_changed
 signal flexible_mesh_wind_changed
 signal material_detail_changed(value: int)
 signal focused_fixture_lights_changed(enabled: bool)
-signal weather_surfaces_changed(enabled: bool)
-signal weather_surfaces_quality_changed(enabled: bool)
 signal atmosphere_changed
 signal creature_environment_mapping_changed(enabled: bool)
 signal creature_wind_changed(mode: int)
@@ -191,8 +189,6 @@ const STOCK_CONFIG_KEYS := {
 	"stock_shiny_water": ["graphics.water", "shiny"],
 	"water_wave_quality": ["graphics.water", "wave-quality"],
 	"water_reflection_quality": ["graphics.water", "reflection-quality"],
-	"weather_surfaces_enabled": ["graphics.weather-surfaces", "enabled"],
-	"weather_surfaces_low_cost": ["graphics.weather-surfaces", "low-cost"],
 	"atmosphere_enabled": ["graphics.atmosphere", "enabled"],
 	"atmosphere_density": ["graphics.atmosphere", "density"],
 	"atmosphere_torch_dust_density": ["graphics.atmosphere", "torch-dust-density"],
@@ -359,9 +355,6 @@ var water_reflection_quality := 0
 var stock_shiny_water_available := false
 var alloy_shiny_water := false
 var stock_shiny_water_receiver_ready := false
-var weather_surfaces_enabled := false
-var weather_surfaces_low_cost := false
-var weather_surfaces_available := false
 var atmosphere_enabled := false
 var atmosphere_density := ATMOSPHERE_DEFAULT_DENSITY
 var atmosphere_torch_dust_density := ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY
@@ -655,10 +648,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	stock_shiny_water = saved_shiny_water if saved_shiny_water is bool else true
 	water_wave_quality = _water_quality(config.get_value("graphics.water", "wave-quality", 0))
 	water_reflection_quality = _water_quality(config.get_value("graphics.water", "reflection-quality", 0))
-	var saved_weather_surfaces: Variant = config.get_value("graphics.weather-surfaces", "enabled", false)
-	weather_surfaces_enabled = saved_weather_surfaces is bool and saved_weather_surfaces
-	var saved_weather_low_cost: Variant = config.get_value("graphics.weather-surfaces", "low-cost", false)
-	weather_surfaces_low_cost = saved_weather_low_cost is bool and saved_weather_low_cost
 	var saved_atmosphere: Variant = config.get_value("graphics.atmosphere", "enabled", false)
 	atmosphere_enabled = saved_atmosphere is bool and saved_atmosphere
 	var saved_atmosphere_density: Variant = config.get_value("graphics.atmosphere", "density", ATMOSPHERE_DEFAULT_DENSITY)
@@ -1608,8 +1597,6 @@ func stock_values() -> Dictionary:
 		"stock_shiny_water": stock_shiny_water,
 		"water_wave_quality": water_wave_quality,
 		"water_reflection_quality": water_reflection_quality,
-		"weather_surfaces_enabled": weather_surfaces_enabled,
-		"weather_surfaces_low_cost": weather_surfaces_low_cost,
 		"atmosphere_enabled": atmosphere_enabled,
 		"atmosphere_density": atmosphere_density,
 		"atmosphere_torch_dust_density": atmosphere_torch_dust_density,
@@ -2326,36 +2313,6 @@ func _apply_atmosphere(enabled: bool, density: float, distance: float, torch_dus
 	atmosphere_changed.emit()
 	stock_values_changed.emit()
 
-func set_weather_surfaces_available(available: bool) -> void:
-	if available == weather_surfaces_available:
-		return
-	weather_surfaces_available = available
-	stock_values_changed.emit()
-
-func set_weather_surfaces_enabled(enabled: bool) -> void:
-	if stock_edit_originals.is_empty() or not weather_surfaces_available:
-		return
-	_apply_weather_surfaces(enabled)
-
-func _apply_weather_surfaces(enabled: bool) -> void:
-	if enabled == weather_surfaces_enabled:
-		return
-	weather_surfaces_enabled = enabled
-	weather_surfaces_changed.emit(enabled)
-	stock_values_changed.emit()
-
-func set_weather_surfaces_low_cost(enabled: bool) -> void:
-	if stock_edit_originals.is_empty() or not weather_surfaces_available or not weather_surfaces_enabled:
-		return
-	_apply_weather_surfaces_low_cost(enabled)
-
-func _apply_weather_surfaces_low_cost(enabled: bool) -> void:
-	if enabled == weather_surfaces_low_cost:
-		return
-	weather_surfaces_low_cost = enabled
-	weather_surfaces_quality_changed.emit(enabled)
-	stock_values_changed.emit()
-
 func water_quality_editable() -> bool:
 	return stock_shiny_water_available and stock_shiny_water and not alloy_shiny_water
 
@@ -2674,8 +2631,6 @@ func cancel_stock_edit() -> void:
 	apply_shader_quality(stock_edit_originals.shader_quality)
 	apply_stock_shiny_water(stock_edit_originals.stock_shiny_water)
 	_apply_water_quality(stock_edit_originals.water_wave_quality, stock_edit_originals.water_reflection_quality)
-	_apply_weather_surfaces(stock_edit_originals.weather_surfaces_enabled)
-	_apply_weather_surfaces_low_cost(stock_edit_originals.weather_surfaces_low_cost)
 	_apply_atmosphere(stock_edit_originals.atmosphere_enabled, stock_edit_originals.atmosphere_density,
 		stock_edit_originals.atmosphere_distance, stock_edit_originals.atmosphere_torch_dust_density)
 	_apply_scene_render_scale(stock_edit_originals.scene_render_scale_percent, stock_edit_originals.scene_upscaler)

@@ -567,8 +567,6 @@ func _development_tile_plan(name: String) -> Dictionary:
 
 func _development_tile_bundle(bundle: Dictionary) -> Dictionary:
 	if _alloy_world(): return bundle
-	if pool.get("weather_surface_supported") == true:
-		bundle = bundle.merged({"weather_surface": true})
 	return KeyholePolicy.ownerless_placement_bundle(bundle) if keyhole_renderer_available(pool) else bundle
 
 func _commit_development_tiles(job: Dictionary) -> String:
@@ -684,8 +682,6 @@ func accept_model(model_name: String, result: Dictionary) -> void:
 		if diagnostics.rejected_tile_textures.size() >= 32: break
 		diagnostics.rejected_tile_textures.append({"model":model_name, "texture":warning.texture, "reason":warning.reason})
 	if result.cache_hit: diagnostics.cache_hits+=1
-	if not _alloy_world() and pool.get("weather_surface_supported") == true:
-		result = result.merged({"weather_surface": true})
 	if use_terrain_batches:
 		var tiles: Array=[]
 		for index in definition.models[model_name]: tiles.append(definition.tiles[index])

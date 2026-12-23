@@ -1,35 +1,15 @@
 extends RefCounted
 
-# Original area requests1407e69a0/69e0, frame block1407e8f21..903a and
-# visual setter1407e63c0. This is state only; no invented rain/snow emitter.
+# Original area requests and fade clock. CX owns the visible weather and
+# returns the current row for the next request.
 const F = preload("res://systems/area_environment_state.gd")
 var current := 0
 var target := 0
 var remaining := 0
-var intensity := 0.0
-var instances := 0
-var created := 0
-var removed := 0
-var samples := 0
 
 func request(type: int, enabled: bool) -> void:
 	target = type if enabled else 0
 	remaining = 6000
-
-func set_visual(type: int, percent: float) -> void:
-	var value := F.f(percent)
-	if not value >= 0.0: value = 0.0
-	elif value > 100.0: value = 100.0
-	intensity = value
-	if value == 0.0 or current != type:
-		removed += instances;instances = 0;current = 0
-	if value != 0.0 and current != type:
-		if type != 0: instances = 6;created += 6
-		current = type
-	samples += 1
-
-func advance(milliseconds: int, fade_times: Dictionary) -> void:
-	advance_requests(milliseconds, fade_times, set_visual)
 
 # Area update 1407e8f21 supplies the raw percentage before the selected
 # receiver clamps it, changes the current emitter row or allocates models.
@@ -53,4 +33,4 @@ func advance_requests(milliseconds: int, fade_times: Dictionary, submit: Callabl
 	if feedback is int and feedback >= 0: current = feedback
 
 func snapshot() -> Dictionary:
-	return {"current":current,"target":target,"remainingMs":remaining,"intensity":intensity,"clipFraction":F.f(intensity/100.0),"plannedInstances":instances,"created":created,"removed":removed,"samples":samples,"presentationPending":true}
+	return {"current":current,"target":target,"remainingMs":remaining}

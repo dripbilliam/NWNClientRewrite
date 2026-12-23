@@ -58,7 +58,6 @@ func adopt(metadata: Dictionary, registry) -> void:
 		template.hide()
 		var material := template.get_active_material(0) as BaseMaterial3D
 		var surface := Surface.new()
-		if row.has("weatherModel"): surface.layers = 2
 		add_child(surface)
 		var double_sided: Variant = row.properties.get("twosidedtex", false)
 		surface.configure(material.albedo_texture if material != null else null, epoch, row.properties.get("blend") != "Normal", str(double_sided).to_lower() in ["true", "1"], row.get("engineLighting",false))
@@ -127,7 +126,7 @@ func _model_event(object_id: int, model_index: int, event: String, _serial: int)
 		return
 	for row in rows.values():
 		var binding: Variant = row.get("nativeParent")
-		if binding is Dictionary and not binding.has("visualModel") and not binding.has("weatherModel") and int(binding.objectId) == object_id and int(binding.modelIndex) == model_index and row.properties.get("update") == "Explosion":
+		if binding is Dictionary and not binding.has("visualModel") and int(binding.objectId) == object_id and int(binding.modelIndex) == model_index and row.properties.get("update") == "Explosion":
 			row["detonate"] = true
 
 func _process(delta: float) -> void:
@@ -136,9 +135,6 @@ func _process(delta: float) -> void:
 		var owner_visible: bool = not is_instance_valid(client) or not client.pivots.has(object_id) or client.pivots[object_id].visible
 		if rows[id].has("visualModel"):
 			var model = client.effects.model_for(int(rows[id].visualModel)) if is_instance_valid(client.effects) else null
-			owner_visible = model != null and model.is_visible_in_tree()
-		elif rows[id].has("weatherModel"):
-			var model = _private_model({"weatherModel":rows[id].weatherModel})
 			owner_visible = model != null and model.is_visible_in_tree()
 		surfaces[id].visible = worker_ready and surfaces[id].vertex_count > 0 and owner_visible and not diagnostic_hidden
 	if not worker_ready or not is_instance_valid(client) or client.generation < 0:
@@ -195,7 +191,6 @@ func _pose(binding: Variant, fallback: Array) -> Array:
 	return fallback
 
 func _valid_owner(binding: Dictionary) -> bool:
-	if binding.has("weatherModel"): return _private_model(binding) != null
 	if binding.has("visualModel"):
 		return is_instance_valid(client.effects) and client.effects.model_for(int(binding.visualModel)) != null
 	var id := int(binding.get("objectId", -1))
@@ -204,7 +199,7 @@ func _valid_owner(binding: Dictionary) -> bool:
 	return not client.removed_states.get(id, false)
 
 func _bound_node(binding: Variant):
-	if binding is Dictionary and (binding.has("visualModel") or binding.has("weatherModel")):
+	if binding is Dictionary and binding.has("visualModel"):
 		var model = _private_model(binding)
 		if model != null:
 			var nodes: Array = model.rigs.entities[0].nodes
@@ -221,7 +216,7 @@ func _bound_model(binding: Variant) -> Dictionary:
 	if not binding is Dictionary: return {}
 	var source = rigs
 	var id := int(binding.objectId)
-	if binding.has("visualModel") or binding.has("weatherModel"):
+	if binding.has("visualModel"):
 		var model = _private_model(binding)
 		if model == null: return {}
 		source = model.rigs
@@ -232,7 +227,6 @@ func _bound_model(binding: Variant) -> Dictionary:
 
 func _private_model(binding: Dictionary):
 	if binding.has("visualModel"): return client.effects.model_for(int(binding.visualModel)) if is_instance_valid(client.effects) else null
-	if binding.has("weatherModel") and is_instance_valid(client.owner_scene.environment_owner) and is_instance_valid(client.owner_scene.environment_owner.weather_world): return client.owner_scene.environment_owner.weather_world.model_for(int(binding.weatherModel))
 	return null
 
 func watch_visual_model(id: int, source) -> void:

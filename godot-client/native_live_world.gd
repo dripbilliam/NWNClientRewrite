@@ -1048,11 +1048,8 @@ func publish_area_environment(data: Dictionary,generation_value: int) -> bool:
 		if not environment.receive({"revision":maxi(0,environment.revision)+1,"state":state}):return false
 		environment.set_meta("native_header_scope",owner_scope)
 	# Weather packets can change while the rest of the area header holds still.
-	if data.area.get("weather") is Dictionary:
-		if world.get_meta(&"alloy_world_output", false):
-			if not environment.receive_alloy_weather(world, epoch, data.area.weather): return false
-		elif world.get_meta("native_cx_particles", false):
-			environment.receive_cx_weather(data.area.weather)
+	if world.get_meta(&"alloy_world_output", false) and data.area.get("weather") is Dictionary:
+		if not environment.receive_alloy_weather(world, epoch, data.area.weather): return false
 	if data.area.get("ambient") is Dictionary:
 		world.publish_area_audio(data.area.ambient,phase.timeOfDay,area_audio_paused,data.area.get("weather",{}),int(data.area.fields.get("e3",0)))
 		if is_instance_valid(world.effects) and is_instance_valid(world.effects.world_audio):

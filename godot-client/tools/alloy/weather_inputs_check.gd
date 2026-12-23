@@ -102,8 +102,8 @@ func _indoor_weather(room: LiveWorld, clock: AreaEnvironment) -> bool:
 		_sets += 1
 		var captured: Dictionary = _stats().weather
 		if not _check(_presenter._fault.is_empty() and captured.kind == "None" and captured.sets == _sets
-				and captured.type == step[2] and clock.weather.current == step[2] and clock.weather.samples == 0
-				and clock.weather.instances == 0, "unclassified feedback " + str(captured)): return false
+				and captured.type == step[2] and clock.weather.current == step[2],
+				"unclassified feedback " + str(captured)): return false
 	# Use raw native inputs to distinguish capture from the interior draw gate.
 	# The unclassified byte is not silenced. Stock rain is.
 	for args in [[255,125.0,255,"None",1.0],[1,-25.0,0,"Rain",0.0],[1,100.0,0,"Rain",1.0]]:
@@ -127,7 +127,7 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, sky: int, _replace: 
 	if not _check(not clock.receive_alloy_weather(room, generation - 1, area.weather)
 			and not clock.receive_alloy_weather(room, generation, {"type":256,"enabled":true})
 			and not clock.receive_alloy_weather(room, generation, {"type":1,"enabled":2})
-			and not clock.receive_cx_weather(area.weather)
+			and not clock.has_method("receive_cx_weather") and not clock.has_method("receive_weather")
 			and clock.weather.remaining == 0, "invalid owner or weather type admitted"): return false
 	var events := [area.weather]
 	for receipt in visit.changes:
@@ -156,16 +156,14 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, sky: int, _replace: 
 		if not _check(samples == values, "raw type/density %s got %s installed fades %s" % [request,samples,clock.weather_fades]): return false
 		if i == 0 and not _place_weather(): return false
 		if not _weather_view(target,n == 1): return false
-		clock.advance_weather(0.5)
-		if not _check(clock.weather.current == 0 and clock.weather.samples == 0 and clock.weather.instances == 0
-				and clock.weather.created == 0 and clock.weather.removed == 0 and clock.weather_rows.is_empty()
-				and clock.cx_weather_source.is_empty() and not clock.cx_weather_running and not clock.cx_weather_loaded_rows
-				and not is_instance_valid(clock.cx_weather_models) and not is_instance_valid(clock.weather_world)
+		if not _check(clock.weather.current == 0 and not clock.has_method("advance_weather")
+				and not clock.weather.has_method("set_visual") and not clock.weather.has_method("advance")
+				and "weather_rows" not in clock and "cx_weather_models" not in clock and "weather_world" not in clock
 				and not room.has_meta(&"native_particle_stream_group"), "Godot weather state ran in Alloy"): return false
 	if not _check(not clock.advance_alloy_weather(room, generation - 1, 1.0, _record).is_empty()
 			and _stats().presents == 0, "stale area or presentation"): return false
 	if n == 1 and not _indoor_weather(room,clock): return false
-	print("Weather inputs ", visit.name, " events=",events.size()," active Godot weather models=",clock.weather.instances)
+	print("Weather inputs ", visit.name, " events=",events.size()," current CX row=",clock.weather.current)
 	return true
 
 func _check_scene_retirement(retired: Dictionary) -> void:

@@ -10,10 +10,6 @@ const Effect=preload("res://systems/native_render/particle_stream_effect.gd")
 const Fog=preload("res://systems/native_render/particle_stream_fog.gd")
 const SceneBatches=preload("res://systems/native_render/particle_scene_batches.gd")
 const CameraEffects=preload("res://systems/native_render/camera_effects.gd")
-const DirectionalDepth=preload("res://systems/native_render/cx_directional_depth.gd")
-const WeatherSurface=preload("res://systems/native_render/native_weather_surface_state.gd")
-const SnowFootsteps=preload("res://systems/native_render/native_snow_footsteps.gd")
-const RainSplashes=preload("res://systems/native_render/native_weather_rain_splashes.gd")
 const Anisotropy=preload("res://systems/native_render/native_texture_anisotropy.gd")
 var pooled_lighting:=OS.get_cmdline_user_args().has("--particle-lighting=pooled") or OS.get_environment("NWN_PARTICLE_LIGHTING")=="pooled"
 var geometry_worker:=OS.get_cmdline_user_args().has("--particle-geometry-worker=on")
@@ -32,21 +28,7 @@ var scope_root: Node3D
 var camera: Camera3D
 var compositor: Compositor
 var particle_visibility: WeakRef
-var weather_cover: Node
-var weather_surfaces_enabled:=false
-var weather_surfaces_low_cost := false
-var weather_surface_published:=false
-var weather_particles_active:=false
-var snow_footsteps: SnowFootsteps
-var rain_splashes: RainSplashes
-var rain_impact_density := 0.0
-var rain_impact_focus := Vector3.INF
-var snow_track_visibility: Callable
 var shadows_enabled:=true
-var sun_depth: Node
-var sun_update_pending:=false
-var sun_focus:=Vector3.ZERO
-var sun_strength:=0.0
 var members: Dictionary={}
 var pending_controls: Dictionary={}
 var pending_removals: Dictionary={}
@@ -111,7 +93,6 @@ func configure(root_node: Node3D, use_cx_records: bool=false) -> bool:
 	if pooled_lighting and not native_surface_output: scene_batches=SceneBatches.new(); add_child(scene_batches)
 	collision_provider=root_node.get_meta("native_particle_collision_indices",Callable())
 	RenderingServer.frame_pre_draw.connect(refresh_visibility)
-	if cx_records: RenderingServer.frame_pre_draw.connect(_flush_sun_update)
 	return true
 func prepare_lit_pipeline_during_loading(screen: Node, generation: int) -> void:
 	if not cx_records or not native_surface_output or renderer == null or effect == null:
@@ -439,7 +420,6 @@ func step(delta: float) -> void:
 	# obtain it through the group while the native frame is running.
 	if cx_records or animation_snapshot: input.animation_snapshot=true
 	Profile.finish("particle_frame_inputs_ms",phase)
-	var sun: DirectionalLight3D
 	if native_surface_output:
 		phase=Profile.begin()
 		var reference: WeakRef=scope_root.get_meta("native_focus_light_owner") if scope_root.has_meta("native_focus_light_owner") else null
@@ -447,8 +427,6 @@ func step(delta: float) -> void:
 		if cx_records:
 			if is_instance_valid(owner):
 				input.cx_lighting = owner.cx_particle_lighting()
-				if shadows_enabled:
-					sun = owner.cx_particle_sun()
 			var cx_fog: Array=preload("res://systems/native_render/native_surface_state.gd").cx_packet(scope_root)
 			if not cx_fog.is_empty(): input.cx_fog=cx_fog
 		else:
@@ -465,10 +443,6 @@ func step(delta: float) -> void:
 	# construction. This span does not claim an exclusive simulation CPU cost.
 	Profile.finish("particle_frame_native_presentation_ms",phase)
 	if last.has("error"): failure=str(last.error); close(); return
-	if cx_records and shadows_enabled and not custom_target:
-		phase=Profile.begin()
-		_update_sun(current,sun)
-		Profile.finish("particle_cx_shadow_ms",phase)
 	if Profile.enabled:
 		for name in last.get("phases",{}): Profile.record(str(name),float(last.phases[name]))
 		Profile.count("count_particle_early_culled",int(last.get("early_culled",0)))
@@ -495,189 +469,18 @@ func step(delta: float) -> void:
 	if close_requested: close()
 func _process(delta: float) -> void:
 	var began:=Profile.begin(); step(delta); Profile.finish("callback_particles",began)
-	if rain_impact_density > 0.0 and is_instance_valid(rain_splashes):
-		var impact_start := Profile.begin()
-		rain_splashes.advance(delta, rain_impact_focus, rain_impact_density)
-		Profile.finish("weather_rain_splashes_ms", impact_start)
 func set_shadows_enabled(value: bool) -> void:
 	if closed or value==shadows_enabled: return
 	shadows_enabled=value
 	effect.set_shadows_enabled(value)
-	if not shadows_enabled: _release_sun_depth()
-
-func _release_sun_depth() -> void:
-	if effect != null: effect.clear_sun_shadow()
-	sun_update_pending=false
-	if is_instance_valid(sun_depth):
-		for viewport in sun_depth.viewports:
-			viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
-		for viewport in sun_depth.moving_views:
-			viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
-		sun_depth.queue_free()
-		sun_depth=null
-func _flush_sun_update() -> void:
-	if not sun_update_pending or closed or not is_instance_valid(sun_depth): return
-	sun_update_pending=false
-	# SceneTree has flushed world transforms by frame_pre_draw. Drain their
-	# notifications without moving fit selection or initial publication.
-	var phase:=Profile.begin()
-	if sun_depth.flush_observed_movers():
-		effect.set_sun_shadow(sun_depth.static_fits(),sun_depth.moving_fits(),sun_focus,sun_depth.radii,sun_strength)
-	Profile.finish("particle_cx_shadow_late_ms",phase)
-func _update_sun(view: Camera3D,sun: DirectionalLight3D) -> void:
-	sun_update_pending=false
-	var fits: Array[CompositorEffect]=[]
-	if last.get("cx_lit_draw",false) and is_instance_valid(sun) and sun.shadow_enabled and sun.shadow_opacity>0.0 and sun.light_energy>0.0:
-		if sun_depth==null:
-			sun_depth=DirectionalDepth.new()
-			add_child(sun_depth)
-			sun_depth.configure(scope_root,PackedFloat32Array([24.0,96.0]),PackedFloat32Array([1.2,4.8]),true)
-		var focus: Dictionary=scope_root.shadow_focus()
-		var position: Vector3=focus.get("position",view.global_position)
-		fits=sun_depth.update(position,-sun.global_basis.z.normalized())
-		sun_focus=position
-		sun_strength=sun.shadow_opacity
-		sun_update_pending=true
-		var moving: Array[CompositorEffect]=sun_depth.moving_fits()
-		if not fits.is_empty() or not moving.is_empty():
-			effect.set_sun_shadow(fits,moving,position,sun_depth.radii,sun.shadow_opacity)
-			return
-	effect.set_sun_shadow(fits)
-func set_weather_surfaces_enabled(enabled: bool) -> void:
-	var active: bool=enabled and cx_records and not closed and effect!=null and is_instance_valid(scope_root)
-	active=active and not scope_root.closed and not scope_root.retiring
-	if weather_surfaces_enabled==active: return
-	weather_surfaces_enabled=active
-	if active:
-		WeatherSurface.claim(self)
-	else:
-		_reset_weather_surface()
-		if is_instance_valid(weather_cover): weather_cover.set_surface_export(false)
-
-func set_weather_surfaces_low_cost(enabled: bool) -> void:
-	if weather_surfaces_low_cost == enabled:
-		return
-	weather_surfaces_low_cost = enabled
-	if enabled:
-		_clear_rain_splashes()
-
-func set_snow_track_visibility(visibility_phase: Callable) -> void:
-	snow_track_visibility=visibility_phase
-
-func _update_snow_footsteps(snow: float, wetness: float) -> void:
-	if snow<SnowFootsteps.MIN_SNOW or not snow_track_visibility.is_valid():
-		_clear_snow_footsteps()
-		return
-	if not is_instance_valid(snow_footsteps):
-		snow_footsteps=SnowFootsteps.new()
-		add_child(snow_footsteps)
-		snow_footsteps.configure(scope_root,snow_track_visibility)
-	snow_footsteps.set_weather(snow,wetness)
-
-func _clear_snow_footsteps() -> void:
-	if not is_instance_valid(snow_footsteps): return
-	snow_footsteps.close()
-	snow_footsteps.queue_free()
-	snow_footsteps=null
-
-func _update_rain_splashes(rain: float, focus: Vector3) -> void:
-	if rain <= 0.0 or weather_surfaces_low_cost or not focus.is_finite():
-		_clear_rain_splashes()
-		return
-	if not is_instance_valid(rain_splashes):
-		rain_splashes = RainSplashes.new()
-		add_child(rain_splashes)
-		rain_splashes.configure(scope_root)
-	rain_impact_density = rain
-	rain_impact_focus = focus
-
-func _clear_rain_splashes() -> void:
-	if rain_impact_density > 0.0 and is_instance_valid(rain_splashes):
-		rain_splashes.clear()
-	rain_impact_density = 0.0
-
-func _reset_weather_surface() -> void:
-	WeatherSurface.reset(self)
-	weather_surface_published=false
-	_clear_snow_footsteps()
-	_clear_rain_splashes()
-	if is_instance_valid(rain_splashes):
-		rain_splashes.close()
-		rain_splashes.queue_free()
-		rain_splashes = null
-
-func _publish_weather_surface(wetness: float, snow: float, puddle_fill: float, cover: CompositorEffect, sky: Vector3,
-		rain: float, focus: Vector3) -> void:
-	var snapshot: Dictionary=cover.snapshot() if cover!=null else {}
-	var material_depth: RID=snapshot.get("surface_depth",RID())
-	if WeatherSurface.owns(self) and material_depth.is_valid() and (wetness>0.0 or snow>0.0 or puddle_fill>0.0):
-		WeatherSurface.publish(self, wetness, snow, material_depth, snapshot.matrix, sky, rain, weather_surfaces_low_cost, puddle_fill)
-		weather_surface_published=true
-		_update_snow_footsteps(snow,wetness)
-		_update_rain_splashes(rain, focus)
-	elif weather_surface_published:
-		WeatherSurface.publish(self,0.0,0.0,RID(),Projection())
-		weather_surface_published=false
-		_clear_snow_footsteps()
-		_clear_rain_splashes()
-
-func set_weather(value: Dictionary) -> void:
-	# Weather cover uses dedicated Godot scene views. A custom world must
-	# supply its own depth before it can draw rain or snow.
-	if custom_target or not cx_records or closed or effect==null: return
-	var visibility=particle_visibility.get_ref() if particle_visibility!=null else null
-	var exterior:=not value.is_empty() and not bool(value.get("interior",false))
-	var density:=float(value.get("density",0.0))
-	var drips:=float(value.get("drip_wetness",0.0))
-	var draw_weather: bool=exterior and (density>0.0 or drips>0.0) and (not is_instance_valid(visibility) or visibility.enabled)
-	var draw_surfaces: bool=weather_surfaces_enabled and exterior and not scope_root.closed and not scope_root.retiring
-	var wetness:=float(value.get("surface_wetness",0.0)) if draw_surfaces else 0.0
-	var snow:=float(value.get("surface_snow",0.0)) if draw_surfaces else 0.0
-	var puddle_fill:=float(value.get("puddle_fill",0.0)) if draw_surfaces else 0.0
-	var export_surface:=wetness>0.0 or snow>0.0 or puddle_fill>0.0
-	var cover: CompositorEffect
-	var surface_focus := Vector3.INF
-	var view: Camera3D=get_viewport().get_camera_3d() if draw_weather or export_surface else null
-	if view!=null:
-		if weather_cover==null:
-			weather_cover=DirectionalDepth.new()
-			weather_cover.surface_export_retiring.connect(_reset_weather_surface)
-			add_child(weather_cover)
-			weather_cover.configure(scope_root,PackedFloat32Array([60.0]),PackedFloat32Array([15.0]))
-		weather_cover.set_surface_export(export_surface)
-		var focus: Dictionary=scope_root.shadow_focus()
-		surface_focus = focus.get("position", view.global_position)
-		var fall: Vector3=value.fall
-		var cover_kind:=int(value.kind) if draw_weather else int(value.get("surface_cover_kind",0))
-		if cover_kind==2:
-			var horizontal:=Vector3(fall.x,0.0,fall.z).normalized()
-			if horizontal==Vector3.ZERO: horizontal=Vector3.RIGHT
-			fall=horizontal*sin(deg_to_rad(3.0))+Vector3.DOWN*cos(deg_to_rad(3.0))
-		var fits: Array[CompositorEffect]=weather_cover.update(surface_focus,fall)
-		if not fits.is_empty(): cover=fits[0]
-	elif is_instance_valid(weather_cover):
-		weather_cover.set_surface_export(false)
-	var rain := density if draw_weather and int(value.get("kind", 0)) == 1 else 0.0
-	if weather_surfaces_enabled:
-		_publish_weather_surface(wetness, snow, puddle_fill, cover, value.get("surface_sky", Vector3.ZERO), rain, surface_focus)
-	if draw_weather and (cover!=null or density>0.0):
-		effect.set_weather(value,cover)
-		weather_particles_active=true
-	elif weather_particles_active:
-		effect.set_weather({})
-		weather_particles_active=false
 func snapshot() -> Dictionary:
 	return {"closed":closed,"failure":failure,"members":members.size(),"fast_members":fast_members,"channel_free_rig_clocks":channel_free_rig_clocks,"pending_registrations":pending_registrations.size(),"fallback_reasons":fallback_reasons.duplicate(),"geometry_worker":geometry_worker,"animation_snapshot":animation_snapshot,"suppressed_fallbacks":members.size()-fast_members if geometry_worker else 0,"native":native.call("dispatch",7,{}) if native!=null else {},"renderer":renderer.call("dispatch",2,{}) if renderer!=null else {},"scene_batches":scene_batches.snapshot() if scene_batches!=null else {}}
 func close() -> void:
 	if closed: return
-	set_weather_surfaces_enabled(false)
-	snow_track_visibility=Callable()
 	cancel_loading_pipeline_preparation()
 	if running: close_requested=true; return
 	if cx_records and not failure.is_empty(): push_error("CX particle presentation failed: "+failure)
 	if RenderingServer.frame_pre_draw.is_connected(refresh_visibility): RenderingServer.frame_pre_draw.disconnect(refresh_visibility)
-	if RenderingServer.frame_pre_draw.is_connected(_flush_sun_update): RenderingServer.frame_pre_draw.disconnect(_flush_sun_update)
-	sun_update_pending=false
 	for member in members.values().duplicate():
 		var emitter: Object=member.emitter.get_ref()
 		if is_instance_valid(emitter): unregister(emitter)
@@ -694,8 +497,6 @@ func close() -> void:
 	if is_instance_valid(scope_root) and scope_root.get_meta("native_particle_stream_group",null)==self: scope_root.remove_meta("native_particle_stream_group")
 	detach_camera()
 	if effect!=null: effect.enabled=false; effect.close()
-	if is_instance_valid(weather_cover): weather_cover.queue_free(); weather_cover=null
-	if is_instance_valid(sun_depth): sun_depth.queue_free(); sun_depth=null
 	closed=true; members.clear(); pending_controls.clear(); pending_removals.clear(); pending_registrations.clear(); collision_provider=Callable(); set_process(false)
 	_custom_owners.clear()
 func _exit_tree() -> void: close()

@@ -185,12 +185,6 @@ func configure_world_presentation(opening: Node3D) -> void:
 func configure_area_environment() -> void:
 	super.configure_area_environment()
 	if is_instance_valid(render_settings):
-		var available: bool = render_pool.weather_surface_supported and world.has_meta("native_particle_stream_group")
-		if available and native_visibility_runtime != null:
-			world.get_meta("native_particle_stream_group").set_snow_track_visibility(native_visibility_runtime.creature_wind_phase)
-		render_settings.set_weather_surfaces_available(available)
-		apply_weather_surfaces_quality(render_settings.weather_surfaces_low_cost)
-		apply_weather_surfaces(render_settings.weather_surfaces_enabled)
 		apply_atmosphere()
 		apply_flexible_mesh_wind()
 		apply_material_detail(render_settings.material_detail)
@@ -315,16 +309,6 @@ func close_atmosphere() -> void:
 	_atmosphere.close()
 	_atmosphere.queue_free()
 	_atmosphere = null
-
-func apply_weather_surfaces(enabled: bool) -> void:
-	if is_instance_valid(environment):
-		environment.set_weather_surfaces_enabled(enabled and render_settings.weather_surfaces_available)
-
-func apply_weather_surfaces_quality(low_cost: bool) -> void:
-	if is_instance_valid(world) and world.has_meta("native_particle_stream_group"):
-		var group: Node = world.get_meta("native_particle_stream_group")
-		if is_instance_valid(group):
-			group.set_weather_surfaces_low_cost(low_cost)
 
 func configure_keyhole_profile() -> void:
 	var available := is_instance_valid(_alloy_renderer)
@@ -650,7 +634,6 @@ func _configure_native_scene_visibility() -> void:
 func native_scene_retiring(owner: Node3D) -> void:
 	if is_instance_valid(_alloy_renderer): _alloy_renderer.retire(owner)
 	if is_instance_valid(environment) and environment.lighting_world != null and environment.lighting_world.get_ref() == owner:
-		environment.set_weather_surfaces_enabled(false)
 		close_atmosphere()
 	if is_instance_valid(development_assets) and development_assets.world == owner:
 		development_assets.set_world(null)
@@ -1149,9 +1132,6 @@ func run() -> void:
 	render_settings.use_alloy_shiny_water()
 	if is_instance_valid(_alloy_renderer):
 		render_settings.stock_shiny_water_changed.connect(_alloy_renderer.sync_shiny_water)
-	render_settings.set_weather_surfaces_available(render_pool.weather_surface_supported)
-	render_settings.weather_surfaces_changed.connect(apply_weather_surfaces)
-	render_settings.weather_surfaces_quality_changed.connect(apply_weather_surfaces_quality)
 	render_settings.set_atmosphere_available(NativeAtmosphere.supported())
 	render_settings.atmosphere_changed.connect(apply_atmosphere)
 	render_settings.dust_light_bounds_changed.connect(apply_dust_light_debug)

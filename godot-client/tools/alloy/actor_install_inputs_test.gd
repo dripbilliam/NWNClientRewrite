@@ -41,12 +41,12 @@ class CheckedPool extends "res://systems/native_render/resource_pool.gd":
 	var texture_calls := 0
 
 	func material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool = false,
-			stock_normal: Dictionary = {}, weather_candidate: bool = false, enhanced_textures: Dictionary = {}) -> Material:
+			stock_normal: Dictionary = {}, enhanced_textures: Dictionary = {}) -> Material:
 		material_calls += 1
 		if blocked:
 			failure = "Actor installer requested a Godot material in Alloy mode"
 			return null
-		return super.material(part, raster, stock_keyhole_terrain, stock_normal, weather_candidate, enhanced_textures)
+		return super.material(part, raster, stock_keyhole_terrain, stock_normal, enhanced_textures)
 
 	func texture(record: Dictionary) -> Texture2D:
 		texture_calls += 1

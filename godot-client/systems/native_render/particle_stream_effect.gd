@@ -16,16 +16,8 @@ var depth_copy_sampler:=RID()
 var depth_copy_failed:=false
 var failure:=""
 var projection_sample: Array=[]
-var precipitation: RefCounted
-var rain_haze: RefCounted
-var weather: Dictionary={}
-var weather_cover: CompositorEffect
-var sun_shadow: Dictionary={}
 var shadows_enabled:=true
 var omni_shadow_atlas_available:=false
-var precipitation_draws:=0
-var cover_bakes:=0
-var haze_builds:=0
 const COPY_DEPTH: String = """#version 450
 layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=0) uniform sampler2D scene_depth;
@@ -43,54 +35,14 @@ func _init() -> void:
 func configure(value: RefCounted,cx: bool=false) -> void:
 	state_lock.lock()
 	native=value
-	if cx:
-		omni_shadow_atlas_available=ClassDB.class_exists("NwnParticleShadowAtlas")
-		precipitation=preload("res://systems/native_render/cx_precipitation.gd").new()
-		rain_haze=preload("res://systems/native_render/cx_rain_haze.gd").new()
+	omni_shadow_atlas_available=cx and ClassDB.class_exists("NwnParticleShadowAtlas")
 	state_lock.unlock()
 func arm_loading_pipeline(armed: bool, _keepalive: RefCounted) -> void:
 	loading_pipeline_armed = armed and not loading_pipeline_finished
-func set_weather(value: Dictionary,cover: CompositorEffect=null) -> void:
-	state_lock.lock()
-	weather=value
-	weather_cover=cover
-	state_lock.unlock()
 func set_shadows_enabled(value: bool) -> void:
 	state_lock.lock()
 	shadows_enabled=value
 	state_lock.unlock()
-func set_sun_shadow(fits: Array[CompositorEffect],moving: Array[CompositorEffect]=[],focus: Vector3=Vector3.ZERO,radii: PackedFloat32Array=PackedFloat32Array(),strength: float=0.0) -> void:
-	state_lock.lock()
-	sun_shadow={} if fits.is_empty() and moving.is_empty() else {"fits":fits,"moving":moving,"focus":focus,"radii":radii,"strength":strength}
-	state_lock.unlock()
-func clear_sun_shadow() -> void:
-	state_lock.lock()
-	sun_shadow = {}
-	state_lock.unlock()
-func _sun_packet(state: Dictionary) -> Dictionary:
-	if state.is_empty(): return {}
-	var packed:=PackedFloat32Array()
-	var enabled:=PackedFloat32Array([0.0,0.0])
-	var result: Dictionary={}
-	for index in 2:
-		var fit: Dictionary={} if state.fits.is_empty() else state.fits[index].snapshot()
-		var moving: Dictionary={} if state.moving.is_empty() else state.moving[index].snapshot()
-		var matrix: Projection=fit.get("matrix",moving.get("matrix",Projection()))
-		if not fit.is_empty():
-			result["near" if index==0 else "far"]=fit.depth
-			enabled[index]+=1.0
-		# Sample moving depth only at the matrix under which it was rendered.
-		if not moving.is_empty() and moving.matrix==matrix:
-			result["moving_near" if index==0 else "moving_far"]=moving.depth
-			enabled[index]+=2.0
-		for column in [matrix.x,matrix.y,matrix.z,matrix.w]:
-			packed.append_array(PackedFloat32Array([column.x,column.y,column.z,column.w]))
-	if result.is_empty(): return result
-	var focus: Vector3=state.focus
-	packed.append_array(PackedFloat32Array([focus.x,focus.y,focus.z,state.strength,
-		state.radii[0],state.radii[1],enabled[0],enabled[1]]))
-	result.uniforms=packed.to_byte_array()
-	return result
 static func pack_view_matrices(projection: Projection, view: Projection) -> PackedFloat32Array:
 	return PackedFloat32Array([
 		projection.x.x, projection.x.y, projection.x.z, projection.x.w,
@@ -107,9 +59,6 @@ func _render_callback(stage: int,data: RenderData) -> void:
 	if stage!=EFFECT_CALLBACK_TYPE_POST_TRANSPARENT: return
 	state_lock.lock()
 	var consumer:=native
-	var active_weather:=weather
-	var active_cover:=weather_cover
-	var active_sun:=sun_shadow
 	var active_shadows:=shadows_enabled
 	state_lock.unlock()
 	if consumer==null: return
@@ -119,12 +68,9 @@ func _render_callback(stage: int,data: RenderData) -> void:
 	var scene:=data.get_render_scene_data()
 	if buffers==null or scene==null: return
 	var multisample:=buffers.get_msaa_3d()!=RenderingServer.VIEWPORT_MSAA_DISABLED
-	var cover: Dictionary=active_cover.snapshot() if active_cover!=null else {}
-	var draw_weather:=not active_weather.is_empty() and (active_cover==null or not cover.is_empty())
-	var rain: bool = draw_weather and active_weather.kind == 1 and active_weather.density > 0.0
-	var sun_packet := _sun_packet(active_sun) if active_shadows else {}
+	var shadows := {}
 	if omni_shadow_atlas_available and active_shadows and consumer.call("has_omni_shadow_draw"):
-		sun_packet.omni_atlas = ClassDB.class_call_static("NwnParticleShadowAtlas", "snapshot", data)
+		shadows.omni_atlas = ClassDB.class_call_static("NwnParticleShadowAtlas", "snapshot", data)
 	for view in buffers.get_view_count():
 		var color:=buffers.get_color_layer(view,multisample)
 		var depth:=buffers.get_depth_layer(view,multisample)
@@ -149,41 +95,25 @@ func _render_callback(stage: int,data: RenderData) -> void:
 		var packed:=pack_view_matrices(projection,view_matrix)
 		var target: Dictionary=framebuffers[key]
 		var soft_depth:=RID()
-		if (soft_depth_enabled and consumer.call("has_soft_draw")) or not active_weather.is_empty():
+		if soft_depth_enabled and consumer.call("has_soft_draw"):
 			# Resolved MSAA depth is already separate. A single-sample depth image
 			# cannot be sampled while attached, so keep a GPU copy for that pass.
 			soft_depth=buffers.get_depth_layer(view,false) if multisample else _copy_depth(target)
-		var haze_texture:=RID()
-		var haze_terms:=Vector4.ZERO
-		if rain_haze != null and rain:
-			haze_terms = rain_haze.draw_rain(rd, target, soft_depth, projection, camera_transform, active_weather, cover)
-			if haze_terms != Vector4.ZERO:
-				haze_texture = rain_haze.volume
-		consumer.call("draw",rd,target.rid,packed.to_byte_array(),int(target.samples),soft_depth if soft_depth_enabled else RID(),haze_texture,haze_terms,sun_packet if active_shadows else {})
+		# The shared particle draw signature reserves the two slots before shadows.
+		consumer.call("draw",rd,target.rid,packed.to_byte_array(),int(target.samples),soft_depth,RID(),Vector4.ZERO,shadows)
 		if loading_pipeline_armed and buffers.get_view_count() == 1:
 			loading_pipeline_finished = bool(consumer.call("prepare_lit_blend", rd, target.rid, int(target.samples)))
 			loading_pipeline_armed = not loading_pipeline_finished
-		if precipitation!=null and draw_weather:
-			var drawn: bool=precipitation.draw(rd,target,soft_depth,packed,camera_transform.origin,active_weather,cover)
-			state_lock.lock()
-			if drawn: precipitation_draws+=1
-			else: failure=str(precipitation.error)
-			cover_bakes=int(cover.get("bakes",0))
-			state_lock.unlock()
 		# Forward+ resolves before post-transparent compositor callbacks. Draw
 		# against real MSAA depth/color, then refresh the color used downstream.
 		if multisample:
 			var resolved_color := buffers.get_color_layer(view, false)
 			rd.texture_resolve_multisample(color, resolved_color)
-		if rain_haze != null and rain:
-			state_lock.lock()
-			haze_builds=rain_haze.builds
-			if not rain_haze.error.is_empty(): failure=str(rain_haze.error)
-			state_lock.unlock()
 func snapshot() -> Dictionary:
-	state_lock.lock(); var result:={"failure":failure,"projection_sample":str(projection_sample),"soft_depth_enabled":soft_depth_enabled,
-		"precipitation_draws":precipitation_draws,"precipitation_active":not weather.is_empty(),"weather_cover_bakes":cover_bakes,
-		"rain_haze_builds":haze_builds}; state_lock.unlock(); return result
+	state_lock.lock()
+	var result:={"failure":failure,"projection_sample":str(projection_sample),"soft_depth_enabled":soft_depth_enabled}
+	state_lock.unlock()
+	return result
 func _copy_depth(target: Dictionary) -> RID:
 	if depth_copy_failed: return RID()
 	if not depth_copy_pipeline.is_valid():
@@ -240,14 +170,12 @@ func _release_target(entry: Dictionary) -> void:
 	if rd.framebuffer_is_valid(entry.rid): rd.free_rid(entry.rid)
 func _release_gpu(_held: RefCounted) -> void:
 	if rd!=null:
-		if rain_haze!=null: rain_haze.release(rd)
-		if precipitation!=null: precipitation.release(rd)
 		for entry in framebuffers.values(): _release_target(entry)
 		for handle in [depth_copy_pipeline,depth_copy_sampler,depth_copy_shader]:
 			if handle.is_valid(): rd.free_rid(handle)
 		rd=null
 	framebuffers.clear()
 func close() -> void:
-	state_lock.lock(); var consumer:=native; native=null; weather={}; weather_cover=null; sun_shadow={}; state_lock.unlock()
+	state_lock.lock(); var consumer:=native; native=null; state_lock.unlock()
 	if consumer!=null: consumer.call("dispatch",3,{})
 	RenderingServer.call_on_render_thread(Callable(self,"_release_gpu").bind(self))

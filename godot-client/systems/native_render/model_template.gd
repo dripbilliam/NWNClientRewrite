@@ -195,7 +195,6 @@ static func identity(bundle: Dictionary, pool) -> String:
 			textures.append(["environment:"+str(dependency.name),false])
 	var reference_origin:=str(bundle.get("resource_name",bundle.value.name)) if bundle.value.nodes.any(func(row):return row.has("reference") or row.has("emitter")) else ""
 	var policy: Array=[bundle.sha256,textures,bundle.get("animation_sources",[]),reference_origin,pool.unshaded,pool.texture_filter,pool.picking]
-	if bundle.get("weather_surface", false): policy.append("weather-surface")
 	if bundle.has("enhanced_material_identity"):
 		policy.append(["authored-material-detail", bundle.enhanced_material_identity])
 	if bundle.value.has("stock_bumpy_shiny_parts"):policy.append(bundle.value.stock_bumpy_shiny_parts)

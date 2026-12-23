@@ -718,8 +718,6 @@ func request_base_retry(name: String,placement: Dictionary,animated: bool) -> vo
 	else:base_retry_requests[request_id]={"model":name,"placement":placement};stats.model_jobs+=1
 func _base_placement_bundle(bundle: Dictionary) -> Dictionary:
 	if _alloy_world() or bundle.has(Assets.ALLOY_ACTOR_MATERIALS): return bundle
-	if initial_static_tables_only and pool.get("weather_surface_supported") == true:
-		bundle = bundle.merged({"weather_surface": true})
 	return KeyholePolicy.ownerless_placement_bundle(bundle) if stock_keyhole_base else bundle
 
 func prepared_base_retry(id: int,result: Dictionary) -> void:

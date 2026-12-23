@@ -80,8 +80,6 @@ const DEFAULTS := {
 	"shader_quality": ShaderQuality.DEFAULT_QUALITY,
 	"high_quality_visuals": true,
 	"stock_shiny_water": true,
-	"weather_surfaces_enabled": false,
-	"weather_surfaces_low_cost": false,
 	"atmosphere_enabled": false,
 	"atmosphere_density": RenderSettings.ATMOSPHERE_DEFAULT_DENSITY,
 	"atmosphere_torch_dust_density": RenderSettings.ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY,

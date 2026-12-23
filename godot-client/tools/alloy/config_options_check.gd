@@ -57,6 +57,8 @@ func _run() -> void:
 	var layout := scratch.get_current_dir().path_join("layout.cfg")
 	var seed := ConfigFile.new()
 	seed.set_value("graphics.water", "shiny", false)
+	seed.set_value("graphics.weather-surfaces", "enabled", true)
+	seed.set_value("graphics.weather-surfaces", "low-cost", true)
 	seed.set_value("graphics.shadows", "max-casting-lights", 4)
 	seed.set_value("graphics.shadows", "forward-filter-quality", 3)
 	seed.set_value("graphics.shadows", "point-distance", 175.0)
@@ -97,6 +99,10 @@ func _run() -> void:
 			and not draft.setters.has("stock_grass_sorted") and not owner.stock_edit_originals.has("stock_grass_sorted")
 			and not Settings.StockGraphicsPresets.MEMBERS.has("graphics.experimental.render-grass-sorted"),
 			"Unsupported grass sorting still registered")
+	for key in ["weather_surfaces_enabled", "weather_surfaces_low_cost"]:
+		_expect(not fields.has(key) and not fields.has("client/" + key) and not draft.defaults.has(key)
+				and not draft.setters.has(key) and not owner.stock_edit_originals.has(key),
+				"Retired weather surface setting still registered " + key)
 	_expect(fields.stock_grass_mode.value == Settings.StockGrass.FULL and fields.stock_grass_distance.value == 50,
 			"Grass mode or distance did not load")
 	for key in ["stock_grass_mode", "stock_grass_distance", "client/grass_density_scale",
@@ -192,6 +198,8 @@ func _run() -> void:
 	owner.free()
 	_check_shadow_override(path, layout)
 	_expect(seed.load(path) == OK and seed.get_value("graphics.stats","enabled")
+			and seed.get_value("graphics.weather-surfaces", "enabled", false)
+			and seed.get_value("graphics.weather-surfaces", "low-cost", false)
 			and seed.get_value("graphics.experimental", "render-grass-sorted", true) == false
 			and seed.get_value("presentation","show_server_ping") and seed.get_value("presentation","show_asset_streaming")
 			and seed.get_value("graphics.shadows", "forward-filter-quality") == 3
