@@ -490,12 +490,6 @@ func _keep_main_image(keep: bool, retiring := false) -> void:
 	_main_image_size = Vector2i.ZERO
 	_root.transparent_bg = false
 
-func _hide_covered_menu() -> void:
-	# Client Tools is an opaque window page. Its background must be drawn
-	# before withdrawing the window below it. Never hide a newer presentation.
-	if _started and not _owner_id and _main_view < 0 and not _root.transparent_bg:
-		_keep_main_image(false)
-
 func _close_main(replacing := false) -> bool:
 	if _main_view < 0:
 		_keep_main_image(replacing)
@@ -631,15 +625,11 @@ func _main_frame(session, delta: float) -> void:
 	var shown: bool = page != null and (entry or options or ui.page == "main") and page.visible
 	# The original main-menu panel still exists underneath pregame Options.
 	# Movie playback, loading and the browser have no such lifetime.
-	var child: bool = not browsing and ui.page in ["options", "client-settings", "keys", "video", "storage"]
+	var child: bool = not browsing and ui.page in ["options", "client-settings", "client-tools", "keys", "video", "storage"]
 	var splash = ui.startup_splash if not browsing and ui.page == "main" else null
 	var splash_active: bool = is_instance_valid(splash) and splash.is_native_active()
 	if not shown and not child and dialog == null and not splash_active:
 		_close_main(not is_instance_valid(ui.startup_movies) or not ui.startup_movies.active)
-		if ui.page == "client-tools" and _main_image_size != Vector2i.ZERO:
-			_root.transparent_bg = false
-			if not RenderingServer.frame_post_draw.is_connected(_hide_covered_menu):
-				RenderingServer.frame_post_draw.connect(_hide_covered_menu, CONNECT_ONE_SHOT)
 		return
 	# The server browser has its own catalog lifetime and never owns the
 	# main-menu settings gear. A new browser context retires old picks.

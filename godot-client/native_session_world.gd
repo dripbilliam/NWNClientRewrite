@@ -56,7 +56,7 @@ var login_profiles_layer
 var window_settings
 var render_settings_layer: CanvasLayer
 var appearance_editor: Control
-var client_tools: ClientTools
+var client_tools
 var last_remembered_hud_character := ""
 var development_assets: Node
 var development_watch_revision := 0
@@ -2361,7 +2361,7 @@ func open_client_tools() -> void:
 		pregame.return_client_tools()
 		return
 	if not is_instance_valid(client_tools):
-		client_tools = ClientTools.new()
+		client_tools = preload("res://tools/alloy/cx_client_tools.gd").new() if is_instance_valid(_alloy_renderer) else ClientTools.new()
 		client_tools.hide()
 		pregame.attach_client_tools(client_tools)
 		client_tools.setup(render_settings.preference_path,

@@ -79,7 +79,8 @@ func _inspect_canvas() -> void:
 	if not root.visible or root.mode == Window.MODE_MINIMIZED: return
 	var stages: Dictionary = result.rootCanvas
 	if step == "local tools":
-		if root.transparent_bg or not is_instance_valid(session.client_tools) or not session.client_tools.is_visible_in_tree(): return
+		if not root.transparent_bg or not is_instance_valid(session.client_tools) or not session.client_tools.is_visible_in_tree(): return
+		if not session.client_tools.bounds("@cancel").has_area(): return
 	elif step in ["menu mouse overlay", "DM name editor", "walk", "orbit", "party tooltip"]:
 		if not root.transparent_bg: return
 		if not stages.has(step):
@@ -319,7 +320,8 @@ func _mouse_shapes(current: Dictionary, pointer, viewport: Vector2, owner: int) 
 	return true
 
 func _tools_trial(ui) -> bool:
-	var current: Dictionary = session._alloy_renderer.stats().preMain
+	var before: Dictionary = session._alloy_renderer.stats()
+	var current: Dictionary = before.preMain
 	var button: Dictionary = current.controls[6]
 	if is_instance_valid(ui.client_tools_button) or button.tag.to_lower() != "reponewsbutton" or button.caption != "Client Tools" or not button.enabled \
 			or button.visibleCaption != button.caption or button.vertices <= 0 or button.recipe < 0 or current.issued < 1:
@@ -336,18 +338,33 @@ func _tools_trial(ui) -> bool:
 			or not is_instance_valid(ui.client_tools) or not ui.client_tools.is_visible_in_tree():
 		_fail("Client Tools did not open from its CX control")
 		return false
-	for i in 4: await RenderingServer.frame_post_draw
-	if session.closing or not is_processing(): return false
+	var tools = ui.client_tools
+	if tools is CanvasItem or not tools.find_children("*","CanvasItem",true,false).is_empty():
+		_fail("Client Tools still has Godot controls")
+		return false
+	for attempt in 120:
+		await RenderingServer.frame_post_draw
+		if session.closing or not is_processing(): return false
+		if tools.visible and tools.bounds("@cancel").has_area(): break
+	var state: Dictionary = session._alloy_renderer.stats()
+	var local: Variant = state.localWindow
 	if ui.main.is_visible_in_tree() or ui.main.has_pointer_capture() or ui.main.button_admitted("reponewsbutton") \
-			or ui.main.pick(Vector2.ZERO) >= 0 or session.root.transparent_bg:
-		_fail("Retired CX main menu still owns Client Tools input")
+			or ui.main.pick(Vector2.ZERO) >= 0 or not session.root.transparent_bg or not state.surfaceAligned \
+			or state.surfaceHides != before.surfaceHides or not local is Dictionary or local.view != tools.view \
+			or not local.tools or not local.bound or local.commands <= 0 or not tools.bounds("@cancel").has_area() \
+			or not tools.bounds("@tab/0").has_area() or not tools.bounds("@tab/1").has_area() or not tools.bounds("@tab/2").has_area():
+		_fail("Client Tools lacks CX commands, coverage, controls or sole input")
 		return false
 	preload("res://tools/alloy/chat_check.gd")._key(session.root, KEY_ESCAPE)
 	if not await session.await_pregame_page(ui,ui.main,"main") or ui.client_tools.visible \
 			or not ui.main.button_admitted("reponewsbutton") or ui.main.view <= current.view:
 		_fail("No fresh CX page after leaving Client Tools")
 		return false
-	result.clientTools = {"view":current.view,"returnView":ui.main.view,"control":button.button,"recipe":button.recipe,
+	var after: Dictionary = session._alloy_renderer.stats()
+	if after.localWindow != null or not after.surfaceAligned or after.surfaceHides != before.surfaceHides:
+		_fail("Client Tools did not release cleanly back to the main menu")
+		return false
+	result.clientTools = {"view":current.view,"returnView":ui.main.view,"control":button.button,"recipe":button.recipe,"commands":local.commands,
 		"caption":button.visibleCaption,"viewport":[viewport.size.x,viewport.size.y],"scale":session.root.content_scale_factor}
 	return true
 
@@ -2920,7 +2937,7 @@ func _process(_delta: float) -> void:
 			if result.has("rootCanvas"):
 				RenderingServer.frame_post_draw.disconnect(_inspect_canvas)
 				var stages: Dictionary = result.rootCanvas
-				if not stages.get("local tools",false) or stages.get("menu mouse overlay",true) \
+				if stages.get("local tools",true) or stages.get("menu mouse overlay",true) \
 						or stages.get("walk",true) or stages.get("DM name editor",true) or stages.get("orbit",true):
 					_fail("Unexpected or unobserved Godot canvas ownership " + str(stages))
 					return

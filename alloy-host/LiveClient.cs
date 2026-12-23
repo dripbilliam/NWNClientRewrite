@@ -111,6 +111,12 @@ public static unsafe partial class LiveClient
                 loadingLastOwner = _loadingLastOwner, loadingLastEpoch = _loadingLastEpoch,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 surfaceHides = _window?.HideCount ?? 0,
+                localWindow = _config == null ? null : new
+                {
+                    view = _config.Window.View, tools = _config.Window.ClientTools,
+                    bound = CX.Alloy.NuiFlush.OwnsStandalone(_config.Context),
+                    commands = CX.Alloy.NuiFlush.StandaloneCommands
+                },
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 loginProfiles = _loginPanel?.Stats, loginRetired = _loginRetired,
                 levelPanel = _levelPanel?.Stats, levelRetired = _levelRetired, levelShown = _levelShown && _levelNotice == null,

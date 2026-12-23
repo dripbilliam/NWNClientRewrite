@@ -37,7 +37,7 @@ var storage
 var main
 var alloy_renderer
 var options
-var client_tools: Control
+var client_tools
 var client_tools_button: Button
 var status: Label
 var icon_loading_bar: ProgressBar
@@ -294,7 +294,7 @@ func open_client_tools() -> void:
 	refresh()
 	client_tools_requested.emit()
 
-func attach_client_tools(window: Control) -> void:
+func attach_client_tools(window) -> void:
 	client_tools = window
 	add_child(window)
 	window.visibility_changed.connect(func():

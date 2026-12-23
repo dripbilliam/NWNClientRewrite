@@ -963,6 +963,114 @@ internal static class NuiInputCheck
         Revision("@cancel", 10);
         RetireInput();
         Console.WriteLine($"NUI Storage view={storageView} filters=2 sort=1 row=1 stale=0 confirm=1 progress=1 retired=clean");
+
+        // No file picker, user preferences or profile store participates in
+        // these native control checks. Verify both revision domains.
+        static string Tools(int tab, int revision, int modRevision = 1, int profile = 0, bool busy = false,
+            bool queued = false, string draft = "") => JsonSerializer.Serialize(new {
+            title = "Client Tools", covered = false,
+            tools = new {
+                tab, revision, enabled = false, folder = "", developmentStatus = "",
+                targets = new[] { "Settings and keybindings only", "Include named HUD layouts" },
+                target = 0, preview = "Settings", status = "", canExport = true, canImport = true,
+                canApply = !queued, canRollback = true, canCancel = queued,
+                mods = new {
+                    profiles = new[] { "Original", "Custom" }, profile, name = draft,
+                    available = new[] { "Sounds" }, ordered = new[] { "Models", "Textures", "Portraits" },
+                    left = 0, right = 1, busy, status = "", details = "Sources", revision = modRevision
+                }
+            }
+        });
+        void RejectSwap(int activeView, string other)
+        {
+            try { window.Accept(ctx, activeView, other); }
+            catch (InvalidOperationException) { return; }
+            throw new InvalidOperationException("Swapped Client Tools and another live document.");
+        }
+        void ActionNumber(string action, int number)
+        {
+            Click(action);
+            if (Expect(action, JsonValueKind.Number).GetInt32() != number)
+                throw new InvalidOperationException($"Client Tools action {action} had the wrong revision.");
+        }
+        void IndexChoice(string id, int index, int revision)
+        {
+            Click(id + "/" + index);
+            var choice = Expect(id, JsonValueKind.Object);
+            if (choice.GetProperty("index").GetInt32() != index || choice.GetProperty("revision").GetInt32() != revision)
+                throw new InvalidOperationException($"Client Tools choice {id} lost its index or revision.");
+        }
+        RejectSwap(storageView, Tools(0, 1));
+        window = new ConfigWindow();
+        int toolsView = view + 6;
+        name = "ConfigWindow/" + toolsView;
+        window.Accept(ctx, toolsView, Tools(0, 1));
+        RejectSwap(toolsView, Settings(true));
+        Draw();
+        if (!window.ClientTools || window.BoundsFor("@save").W != 0)
+            throw new InvalidOperationException("Client Tools lost its identity.");
+        Click("@enabled");
+        Expect("@enabled", JsonValueKind.True);
+        ActionNumber("@folder", 1);
+        Click("@tab/1");
+        Revision("@tab", 1);
+        window.Accept(ctx, toolsView, Tools(1, 2));
+        Draw();
+        if (window.BoundsFor("@folder").W != 0) throw new InvalidOperationException("Local Content survived tab switch.");
+        Click("@target");
+        IndexChoice("@target", 1, 2);
+        Point("@preview");
+        Click("@cancelQueue");
+        if (window.Next() != null) throw new InvalidOperationException("Cancelled a missing queued change.");
+        foreach (string action in new[] { "@export", "@import", "@rollback", "@apply" }) ActionNumber(action, 2);
+        window.Accept(ctx, toolsView, Tools(1, 3, queued: true));
+        Draw();
+        Click("@apply");
+        if (window.Next() != null) throw new InvalidOperationException("Replaced a queued transfer.");
+        ActionNumber("@cancelQueue", 3);
+        Click("@tab/2");
+        Revision("@tab", 2);
+        window.Accept(ctx, toolsView, Tools(2, 4, 11));
+        Draw();
+        Click("@rename");
+        Click("@enable");
+        if (window.Next() != null) throw new InvalidOperationException("Edited the Original profile.");
+        Click("@profile");
+        IndexChoice("@profile", 1, 11);
+        window.Accept(ctx, toolsView, Tools(2, 4, 12, 1));
+        Draw();
+        (x, y) = Point("@available/0");
+        if (!window.Pointer(ctx, x, y, Left, true, 0)) throw new InvalidOperationException("Lost source press.");
+        window.Accept(ctx, toolsView, Tools(2, 4, 13, 1));
+        Draw();
+        window.Pointer(ctx, x, y, Left, false, 0);
+        Draw();
+        if (window.Next() != null) throw new InvalidOperationException("Replayed a stale mod source press.");
+        IndexChoice("@available", 0, 13);
+        IndexChoice("@ordered", 1, 13);
+        Click("@name");
+        if (!window.Key(ctx, 0, true, 'M', 0)) throw new InvalidOperationException("Missing profile edit focus.");
+        Draw();
+        if (Expect("@name", JsonValueKind.String).GetString() != "M")
+            throw new InvalidOperationException("Lost profile name edit.");
+        window.Accept(ctx, toolsView, Tools(2, 4, 14, 1, draft: "M"));
+        Draw();
+        Point("@details");
+        foreach (string action in new[] { "@new", "@rename", "@enable", "@disable", "@raise", "@lower",
+                                         "@modSave", "@original" })
+            ActionNumber(action, 14);
+        window.Accept(ctx, toolsView, Tools(2, 4, 15, 1, busy: true));
+        Draw();
+        Click("@modSave");
+        Click("@ordered/1");
+        if (window.Next() != null) throw new InvalidOperationException("Edited a busy profile.");
+        Click("@tab/0");
+        Revision("@tab", 0);
+        window.Accept(ctx, toolsView, Tools(0, 5));
+        Draw();
+        ActionNumber("@cancel", 5);
+        RetireInput();
+        Console.WriteLine($"NUI Client Tools view={toolsView} tabs=3 transfer=1 profiles=1 stale=0 busy=0 retired=clean");
         Console.WriteLine($"NUI ConfigWindow view={view} queued-search=1 change=1 disabled=0 covered-reset=0 inherited-press=0 notices=1 cancel=1 retired=clean");
     }
 

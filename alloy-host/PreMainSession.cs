@@ -206,7 +206,8 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException("Invalid pregame Options child presentation.");
             var vk = _vk!;
             bool splash = InputBit(splashActive);
-            if (_config != null && (_config.PreMainView != view || menu?.Options != true ||
+            if (_config != null && (_config.PreMainView != view || menu == null || menu.Multiplayer ||
+                menu.Options == _config.Window.ClientTools ||
                 show || keysView != 0 || videoView != 0 || splash))
                 throw new InvalidOperationException("Invalid pregame Game Options presentation.");
             if (splash)

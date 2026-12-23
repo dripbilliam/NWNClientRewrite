@@ -227,31 +227,12 @@ func _review_rollback() -> void:
 	import_source = ""
 	_review(transfer_store.inspect_rollback(), true)
 
-func _display_value(value: Variant) -> String:
-	return "Default" if value == null else JSON.stringify(value, "", true)
-
 func _review(value: Dictionary, rollback: bool) -> void:
 	plan = value
 	rollback_armed = rollback
-	preview.clear()
-	if not value.get("ok", false):
-		status.text = str(value.message)
-	else:
-		var sections := {"settings":"Settings", "layout":"Keybindings and window/chat layout", "hud_layouts":"Named HUD layouts"}
-		var prior_group := ""
-		var lines: Array[String] = []
-		for change in value.changes:
-			if change.group != prior_group:
-				if not lines.is_empty(): lines.append("")
-				lines.append(sections[change.group])
-				prior_group = change.group
-			if change.group == "hud_layouts":
-				var action := "Remove" if change.after == null else ("Add" if change.before == null else "Replace")
-				lines.append("%s %s" % [action, change.field])
-			else:
-				lines.append("%s   %s → %s" % [change.field, _display_value(change.before), _display_value(change.after)])
-		preview.text = "\n".join(lines)
-		status.text = "These values already match." if lines.is_empty() else "%d changes. Restart the client after scheduling to apply them." % value.changes.size()
+	var review := Transfer.preview(value)
+	preview.text = review.text
+	status.text = review.status
 	_controls()
 
 func _schedule() -> void:

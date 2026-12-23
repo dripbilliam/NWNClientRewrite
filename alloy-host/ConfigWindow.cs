@@ -20,7 +20,7 @@ internal sealed unsafe partial class ConfigWindow
         string Detail, string Status, bool CanExport, int Revision, int Selected = -1);
     private sealed record Settings(Field[]? Fields = null, bool CanSave = false, bool CanCancel = false,
         string Error = "", bool Covered = false, string Title = "Game Options", Notices? Licences = null,
-        bool Auxiliary = false, Inspection? Inspector = null, StorageData? Storage = null);
+        bool Auxiliary = false, Inspection? Inspector = null, StorageData? Storage = null, ToolData? Tools = null);
     private static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly Queue<string> _events = new();
     private readonly Queue<PointerEvent> _edges = new();
@@ -32,6 +32,7 @@ internal sealed unsafe partial class ConfigWindow
     private int _x, _y, _held;
     private bool _editing, _popup, _shown, _clearFocus;
     internal int View { get; private set; }
+    internal bool ClientTools => _settings.Tools != null;
     internal bool Covered => _settings.Covered;
     internal int Flags => !_shown || Covered ? 0 :
         1 | (_editing ? 2 : 0) | (_held != 0 ? 4 : 0) | (_popup ? 8 : 0) | (_bounds.ContainsKey("client/status") ? 16 : 0);
@@ -42,6 +43,15 @@ internal sealed unsafe partial class ConfigWindow
     {
         if (view <= 0 || (View != 0 && view != View)) throw new InvalidOperationException("Invalid ConfigWindow identity.");
         var settings = JsonSerializer.Deserialize<Settings>(data, Options);
+        if (View != 0 && ClientTools != (settings?.Tools != null))
+            throw new InvalidOperationException("Cannot exchange Client Tools and another local window.");
+        if (settings?.Tools is { } tools)
+        {
+            AcceptTools(ctx, settings, tools);
+            View = view;
+            _settings = settings;
+            return;
+        }
         if (settings?.Storage is { } storage)
         {
             AcceptStorage(ctx, settings, storage);
@@ -348,6 +358,11 @@ internal sealed unsafe partial class ConfigWindow
             if (!visible) return;
             if (_clearFocus) { nk_edit_unfocus(ctx); _clearFocus = false; }
             var content = nk_window_get_content_region(ctx);
+            if (_settings.Tools is { } tools)
+            {
+                DrawTools(ctx, tools, content);
+                return;
+            }
             if (_settings.Storage is { } storage)
             {
                 DrawStorage(ctx, storage, content);

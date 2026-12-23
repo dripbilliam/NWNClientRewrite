@@ -77,7 +77,7 @@ public static unsafe partial class LiveClient
         if (preMainView > 0)
         {
             var menu = RequirePreMain(preMainView);
-            if (connection != -1 || !menu.Options || _nui != null)
+            if (connection != -1 || menu.Multiplayer || _nui != null)
                 throw new InvalidOperationException("Stale pregame Game Options owner.");
             menu.CutHint();
             _preMainShown = false;

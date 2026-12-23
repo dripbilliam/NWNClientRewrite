@@ -140,6 +140,32 @@ func _normalized_groups(source: Dictionary, allow_removal: bool) -> Dictionary:
 	result.hud_layouts = layouts
 	return result
 
+static func _display_value(value: Variant) -> String:
+	return "Default" if value == null else JSON.stringify(value, "", true)
+
+static func preview(value: Dictionary) -> Dictionary:
+	var text := ""
+	var status := ""
+	if not value.get("ok", false):
+		status = str(value.message)
+	else:
+		var sections := {"settings":"Settings", "layout":"Keybindings and window/chat layout", "hud_layouts":"Named HUD layouts"}
+		var prior_group := ""
+		var lines: Array[String] = []
+		for change in value.changes:
+			if change.group != prior_group:
+				if not lines.is_empty(): lines.append("")
+				lines.append(sections[change.group])
+				prior_group = change.group
+			if change.group == "hud_layouts":
+				var action := "Remove" if change.after == null else ("Add" if change.before == null else "Replace")
+				lines.append("%s %s" % [action, change.field])
+			else:
+				lines.append("%s   %s → %s" % [change.field, _display_value(change.before), _display_value(change.after)])
+		text = "\n".join(lines)
+		status = "These values already match." if lines.is_empty() else "%d changes. Restart the client after scheduling to apply them." % value.changes.size()
+	return {"text":text, "status":status}
+
 func inspect_file(path: String, character: String = "", include_hud_layouts: bool = true) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null or file.get_length() > MAX_BYTES:

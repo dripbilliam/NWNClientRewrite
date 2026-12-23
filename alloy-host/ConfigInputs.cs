@@ -22,7 +22,14 @@ public static unsafe partial class LiveClient
             RequireOwner();
             if (view <= 0 || _config != null) throw new InvalidOperationException("Invalid Game Options admission.");
             OpenConfig(preMainView, connection);
-            try { _config!.Window.Accept(_config.Context, view, Text(settings)); }
+            try
+            {
+                var config = _config!;
+                config.Window.Accept(config.Context, view, Text(settings));
+                bool titlePage = preMainView > 0 && !RequirePreMain(preMainView).Options;
+                if (config.Window.ClientTools != titlePage)
+                    throw new InvalidOperationException("Local window does not belong to the active page.");
+            }
             catch { CloseConfig(); throw; }
             return 0;
         }
