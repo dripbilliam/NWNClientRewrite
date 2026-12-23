@@ -442,6 +442,9 @@ var _main_size := Vector2i.ZERO
 var _main_transform := Transform2D.IDENTITY
 
 func window_accepts_input() -> bool:
+	# Cancel belongs to the current load. A retired cover must not pass
+	# Escape or Options to the next page while its first draw waits.
+	if loading_covers_world and (not is_instance_valid(_loading_panel) or not _loading_panel.blocks_input()): return false
 	return is_instance_valid(_root) and _root.visible and _root.mode != Window.MODE_MINIMIZED \
 			and _root.has_focus() and not _main_presenting and not _presenting and _fault.is_empty()
 
@@ -450,6 +453,9 @@ func _menu_pixels_current() -> bool:
 
 func local_input_ready() -> bool:
 	if not window_accepts_input() or not _root.transparent_bg or _loading_owner: return false
+	# The session can begin loading before this node's late frame callback
+	# has assigned a loading ticket. Revoke pending local input first.
+	if is_inside_tree() and get_tree().loading_blocks_gameplay(): return false
 	if _main_view >= 0: return _menu_pixels_current()
 	return _owner_id != 0 and _root.size == _presented_size and _root.get_final_transform() == _presented_transform
 var _retired_observation: Dictionary
@@ -598,6 +604,13 @@ func movie_close() -> void:
 func movie_failed(reason: String) -> void:
 	_accept("Movie playback failed • " + reason)
 
+# Both upload and vault Play dismiss the chooser at "character".
+# The server sends the loading announcement later, even on a local join.
+func _waiting_for_lobby(session, lobby) -> bool:
+	return is_instance_valid(lobby) and lobby.connection == session.session_connection \
+			and lobby.connection != session.cancelled_connection \
+			and lobby.state.get("phase") in ["connecting", "resources", "resources-unavailable", "character-selection", "character-rejected", "character"]
+
 func _main_frame(session, delta: float) -> void:
 	var menu = session.get("render_menu")
 	var browser = session.get("server_browser")
@@ -672,9 +685,7 @@ func _main_frame(session, delta: float) -> void:
 		# Connection, creation and return can also precede their first dialog.
 		var pending: bool = current or session.return_to_browser or session.return_to_main_menu \
 				or not session.pending_creator.is_empty() or is_instance_valid(front) \
-				or (is_instance_valid(lobby) and lobby.connection == session.session_connection \
-					and lobby.connection != session.cancelled_connection \
-					and lobby.state.get("phase") in ["connecting", "resources", "resources-unavailable", "character-selection", "character-rejected"])
+				or _waiting_for_lobby(session, lobby)
 		_close_main(pending)
 		return
 	var options: bool = not browsing and ui.page == "options"

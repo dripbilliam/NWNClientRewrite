@@ -124,6 +124,12 @@ func _released(owner: int, epoch: int) -> void:
 			or _renderer._loading_size != Vector2i.ZERO or _renderer._loading_panel != null:
 		failure = "Loading input survived the old ticket"
 		return
+	if owner < 0 and _active.world and _renderer.loading_covers_world:
+		var session = _renderer.get_tree()
+		if _renderer.local_input_ready() or _renderer.window_accepts_input() or not session.loading_blocks_gameplay():
+			failure = "Loading retirement admitted controls before reveal"
+			return
+		_active.coverBlocked = true
 	if owner > 0 and _active.only and state.surfaceAligned and _renderer._root.transparent_bg \
 			and not _renderer.get_tree().get("closing") and _renderer._panel_image_size == _renderer._root.size:
 		_handoff = {"sample":_active, "size":_renderer._root.size, "hides":state.surfaceHides}

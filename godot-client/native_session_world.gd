@@ -3630,6 +3630,8 @@ func shutdown() -> void:
 # Interact shortcuts while the live world keeps its CX mouse input.
 func _alloy_window_input(event: InputEvent, source: Node) -> bool:
 	if source != keyboard or closing or not is_instance_valid(_alloy_renderer): return false
+	if alloy_entry_blocks_input() and not (event is InputEventKey and not event.pressed \
+			or event is InputEventMouseButton and not event.pressed): return false
 	if _alloy_renderer.free_input(event): return true
 	return is_instance_valid(gameplay_ui) and not gameplay_ui.closed and gameplay_ui.alloy_interact.mouse_input(event)
 

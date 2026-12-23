@@ -1630,6 +1630,12 @@ func _check_chooser(lobby, renderer) -> String:
 		if retired.preBrowser != null or retired.preBrowserRetired != view: return "CX retained character chooser ownership after Play"
 		var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_pick", view, 0, 0)
 		if not stale is String or not "Stale" in stale: return "Retired character chooser accepted a pick"
+		if _loading_probe != null:
+			if not retired.surfaceAligned or not session.root.transparent_bg \
+					or retired.surfaceHides != _chooser_sample.hidesAtPlay:
+				return "CX window disappeared between character selection and loading"
+			_chooser_sample.continuous = true
+			_chooser_sample.retiredPhase = lobby.state.get("phase", "")
 		_chooser_sample.retired = true
 		_chooser_sample.stale = true
 		_chooser_sample = {}
@@ -1767,6 +1773,7 @@ func _check_chooser(lobby, renderer) -> String:
 		return "CX Play button did not own the click"
 	proof.erase("last")
 	proof.picks.append(3)
+	if _loading_probe != null: proof.hidesAtPlay = state.surfaceHides
 	proof.play = true
 	return ""
 

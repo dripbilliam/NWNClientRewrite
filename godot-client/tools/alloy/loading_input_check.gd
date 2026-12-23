@@ -16,6 +16,7 @@ class Desktop extends RefCounted:
 		return true
 
 class Ui extends RefCounted:
+	var presentation_admitted := false
 	var desktop := Desktop.new()
 
 var _commands := []
@@ -32,6 +33,7 @@ func _expect(ok: bool, message: String) -> void:
 	if not ok: _errors.append(message)
 
 func _check_input(stage: String, blocked: bool) -> void:
+	_expect(gameplay_presentation_allowed() != blocked, stage + " gameplay HUD admission")
 	_commands.clear()
 	gameplay_ui.desktop.clicks = 0
 	_expect(keyboard_context().is_empty() == blocked, stage + " keyboard context")
@@ -39,6 +41,80 @@ func _check_input(stage: String, blocked: bool) -> void:
 	_expect(_commands.is_empty() == blocked, stage + " movement")
 	world_action({})
 	_expect((gameplay_ui.desktop.clicks == 0) == blocked, stage + " desktop click")
+
+# The headless OS window is always minimized. A focused embedded window
+# can receive actual menu events without creating a desktop surface.
+func _check_window() -> void:
+	var embedded := root.gui_embed_subwindows
+	root.gui_embed_subwindows = true
+	var window := Window.new()
+	window.visible = false
+	window.size = Vector2i(640, 360)
+	root.add_child(window)
+	window.popup()
+	window.grab_focus()
+	window.transparent_bg = true
+	_renderer._root = window
+	_renderer._owner_id = world.get_instance_id()
+	_renderer._presented_size = window.size
+	_renderer._presented_transform = window.get_final_transform()
+	_expect(window.has_focus() and window.mode == Window.MODE_WINDOWED, "embedded window did not receive focus")
+	var menu := preload("res://systems/native_main_menu.gd").new()
+	menu.alloy_renderer = _renderer
+	window.add_child(menu)
+	var escapes := []
+	menu.escape_override = func():
+		escapes.append(true)
+		return true
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	menu._input(escape)
+	menu._unhandled_key_input(escape)
+	_expect(escapes.is_empty(), "covered world received Escape")
+	escapes.clear()
+	_expect(not _renderer.local_input_ready(), "covered world local controls")
+	_renderer.loading_covers_world = false
+	_expect(_renderer.local_input_ready(), "uncovered world local controls")
+	menu._input(escape)
+	_expect(escapes.size() == 1, "uncovered world refused Escape")
+	loading_screen.begin(-2, "Return")
+	_renderer._loading_owner = -13
+	_renderer._loading_panel = loading_screen
+	_renderer.loading_covers_world = true
+	menu._input(escape)
+	_expect(escapes.size() == 2, "active Cancel lost Escape")
+	_renderer._loading_panel = null
+	_renderer._loading_owner = 0
+	_renderer.loading_covers_world = false
+	_expect(not _renderer.local_input_ready(), "new load accepted previous local commands before the renderer pump")
+	loading_screen.reset()
+	_expect(_renderer.local_input_ready(), "cancelled load blocked previous presentation")
+	menu.free()
+	_renderer._owner_id = 0
+	_renderer._root = root
+	window.free()
+	root.gui_embed_subwindows = embedded
+
+func _check_lobby() -> void:
+	var lobby := preload("res://systems/character_lobby.gd").new()
+	lobby.alloy = true
+	lobby.connection = 7
+	var session := {"session_connection":7, "cancelled_connection":-1}
+	for phase in ["connecting", "resources", "resources-unavailable", "character-selection", "character-rejected", "character"]:
+		lobby.state = {"phase":phase}
+		_expect(_renderer._waiting_for_lobby(session, lobby), "lost surface during " + phase)
+	_expect(not lobby.selecting_character(), "submitted character retained chooser")
+	session.cancelled_connection = 7
+	_expect(not _renderer._waiting_for_lobby(session, lobby), "cancelled join retained surface")
+	session.cancelled_connection = -1
+	lobby.connection = 6
+	_expect(not _renderer._waiting_for_lobby(session, lobby), "previous join retained surface")
+	lobby.connection = 7
+	for phase in ["menu", "closed", "playing"]:
+		lobby.state = {"phase":phase}
+		_expect(not _renderer._waiting_for_lobby(session, lobby), "retained inactive lobby " + phase)
+	lobby.free()
 
 func _run() -> void:
 	if DisplayServer.get_name() != "headless":
@@ -50,6 +126,9 @@ func _run() -> void:
 	_renderer = preload("res://tools/alloy/live_world.gd").new()
 	_renderer._root = root
 	_alloy_renderer = _renderer
+	root.add_child(_renderer)
+	_renderer.set_process(false)
+	_check_lobby()
 	_loading_events()
 	_renderer.free()
 	_alloy_renderer = null
@@ -119,7 +198,7 @@ func _loading_events() -> void:
 	_renderer._loading_epoch = -1
 	_renderer._loading_panel = null
 	_check_input("covered world", true)
-	_renderer.loading_covers_world = false
+	_check_window()
 	_check_input("uncovered world", false)
 	root.transparent_bg = was_transparent
 	panel.free()

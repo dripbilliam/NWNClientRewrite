@@ -1726,7 +1726,7 @@ func gameplay_presentation_allowed() -> bool:
 	# must not hide an admitted HUD or steal text focus. New epochs explicitly
 	# hide the canvases before opening their world, so this latch cannot cross
 	# an area boundary. Server phase/connection gates remain in the session owner.
-	return not closing and is_instance_valid(world) and (gameplay_ui.presentation_admitted or world.ready_for_control()) and not loading_screen.blocks_input()
+	return not closing and is_instance_valid(world) and (gameplay_ui.presentation_admitted or world.ready_for_control()) and not loading_blocks_gameplay()
 func capture_preview() -> void:
 	await RenderingServer.frame_post_draw
 	if closing: return
