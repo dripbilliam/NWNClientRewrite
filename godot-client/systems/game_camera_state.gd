@@ -55,9 +55,6 @@ func profile_following(position: Vector3) -> bool:
 func _profile_allowed() -> bool:
 	return not _profile.is_empty() and not _profile_script_position and state.heightOverride == null and dialog_camera.is_empty()
 
-func profile_steering_allowed() -> bool:
-	return _profile.get("camera_relative_steering", false) and _profile_allowed()
-
 func _apply_profile_recenter(actor: Dictionary, seconds: float) -> bool:
 	if not _profile.get("recenter", false) or not _profile_allowed() or actor.get("paused", false): return false
 	if state.manual:
@@ -509,9 +506,7 @@ func prepare_controls(actor: Dictionary,seconds: float,alloy: bool) -> bool:
 	if ordinary:
 		refresh_limits()
 		rate(state,"yaw",0); rate(state,"pitch",0)
-		# Camera-relative travel derives facing from this view. Following that
-		# facing immediately would feed the view's own rotation back into input.
-		if not alloy and not actor.get("camera_relative_drive", false):
+		if not alloy:
 			if _profile.is_empty() or not _apply_profile_recenter(actor,seconds): steering(state,actor,seconds)
 		if not searching and location(state, seconds, bool(actor.get("paused", false))) and state.scriptLocation != null:
 			state.scriptLocation.rate = 0

@@ -33,6 +33,12 @@ func _run() -> void:
 		"hostile":{"key":KEY_Y, "modifiers":0}}
 	var rules: Dictionary = Portable.rules().settings
 	_check(rules.get("enhancements/detached_camera_enabled") == "bool", "Missing archived camera preference")
+	var profile_rule: String = rules["enhancements/camera_profiles"]
+	var profile := {"2":{"camera_relative_steering":true}}
+	var preserved: Variant = Portable.canonical(profile_rule, profile, true)
+	_check(preserved == profile and Portable.config_value(profile_rule, preserved) == {2:profile["2"]}
+			and Portable.canonical(profile_rule, {"2":{"camera_relative_steering":1}}, true) == null,
+			"Legacy camera steering archive was lost or accepted invalid data")
 	var rule: String = rules["enhancements/target_selection"]
 	var archive: Variant = Portable.canonical(rule, targeting, true)
 	_check(rules.get("enhancements/target_selection_enabled") == "bool" and archive is Dictionary

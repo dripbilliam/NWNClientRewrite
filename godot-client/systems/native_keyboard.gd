@@ -2,7 +2,6 @@ extends Node
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 # Original keyboard scheduling plus native local preview. Canonical server
 # objects are never changed; preview geometry is supplied by the live world.
-const Driver=preload("res://systems/keyboard_drive.gd")
 const Motion=preload("res://systems/network_motion.gd")
 const DrivePreview=preload("res://systems/native_data/drive_preview.gd")
 const INVALID_OBJECT:=0x7f000000
@@ -51,32 +50,10 @@ var _stop_generation:=0
 var _preview_request_at:=-INF
 var _completed_preview_serial:=-1
 var _forward_ready_at_us:=-1
-var _camera_controller: WeakRef
-var _last_camera_heading := -1
-
-func set_camera_controller(value: Node) -> void:
-	_set_camera_drive_heading(-1)
-	_camera_controller = weakref(value) if is_instance_valid(value) else null
-
-func _set_camera_drive_heading(heading: int) -> void:
-	if not cx_drive_begin.is_null(): return
-	if heading == _last_camera_heading: return
-	_last_camera_heading = heading
-	var controller = _camera_controller.get_ref() if _camera_controller != null else null
-	if is_instance_valid(controller): controller.set_camera_relative_drive(heading >= 0)
-
-func _camera_heading(send_due: bool) -> int:
-	if _camera_controller == null: return -1
-	var controller = _camera_controller.get_ref()
-	if not is_instance_valid(controller): return -1
-	if send_due: return controller.profile_steering_heading()
-	# The intermediate local preview uses the last sent camera direction.
-	return _last_camera_heading if _last_camera_heading >= 0 and controller.profile_steering_allowed() else -1
-
 func preview_token(flags: int=-1) -> Dictionary:
 	# Captured only during predict.call after the request serial is assigned.
 	var current:=context()
-	return {"request_serial":request_serial,"owner_identity":owner_identity,"stop_generation":_stop_generation,"flags":flags if flags>=0 else last_flags if current.is_empty() else drive_flags(current),"actor_id":int(current.get("id",-1)),"lifetime":int(current.get("state",{}).get("lifetime",0)),"at_ms":_preview_request_at}
+	return {"request_serial":request_serial,"owner_identity":owner_identity,"stop_generation":_stop_generation,"flags":flags if flags>=0 else last_flags,"actor_id":int(current.get("id",-1)),"lifetime":int(current.get("state",{}).get("lifetime",0)),"at_ms":_preview_request_at}
 func complete_async_preview(token: Dictionary,result: Dictionary) -> bool:
 	# A later key, stop, owner change or server lifetime supersedes this preview.
 	# Never let an old worker completion change the next send deadline.
@@ -130,13 +107,9 @@ func _update_from_event(admit_only: bool)->void:
 	if not owner_identity.is_empty() and owner_identity!=identity or not _admitted_identity.is_empty() and _admitted_identity!=identity:
 		stats.admission_stale_scopes+=1;stop(false);return
 	_admitted_identity=identity;_admitted_events+=1;_admitted_dirty=_admitted_dirty or input_pending;stats.admission_events+=1
-	# Cancellation never waits for a frame or executes a path solve. Keep the
-	# existing opposing-key preservation in update_input's zero-flags branch.
-	var released:=held.is_empty() if not cx_drive_begin.is_null() else drive_flags(current)==0
-	if released:
-		update_input()
+	# The last release goes to CX immediately, even between admission frames.
+	if held.is_empty(): update_input()
 func _input_scope_continues(current: Dictionary,serial: int)->bool:
-	if not frame_input_admission and cx_drive_begin.is_null():return true
 	if serial!=_stop_generation:return false
 	var observed:=context()
 	if observed.is_empty() or str(observed.identity)!=str(current.identity) or int(observed.id)!=int(current.id) or not is_same(observed.state,current.state):
@@ -166,7 +139,7 @@ func enabled() -> bool:
 func stop(send_stop: bool=true) -> void:
 	var current:=context()
 	if not send_stop or current.is_empty(): cx_drive_stats={}
-	elif not cx_drive_begin.is_null() and not owner_identity.is_empty():
+	elif not owner_identity.is_empty():
 		if str(current.identity)!=owner_identity: cx_drive_stats={}
 		elif _cx_stepping:
 			_cx_release_pending=true
@@ -180,7 +153,6 @@ func stop(send_stop: bool=true) -> void:
 
 func _clear_input(current: Dictionary,send_stop: bool) -> void:
 	_stop_generation+=1
-	_set_camera_drive_heading(-1)
 	if (moving or last_flags!=0) and not current.is_empty() and str(current.identity)==owner_identity and end_prediction.is_valid(): end_prediction.call(current.id)
 	if moving and send_stop and not current.is_empty() and str(current.identity)==owner_identity:
 		moving=false
@@ -200,7 +172,7 @@ func request(current: Dictionary,value: Dictionary) -> bool:
 	request_serial+=1; value.requestId=request_serial; value.lifetime=int(current.state.get("lifetime",0))
 	if not transmit.is_valid(): return false
 	var accepted: Variant=transmit.call(value)
-	return cx_drive_begin.is_null() or (accepted is bool and accepted)
+	return accepted is bool and accepted
 # UpdateDriveMode reads the six held slots and the walk key separately,
 # before the stock sender encodes mutually exclusive directions.
 func drive_keys() -> PackedInt32Array:
@@ -209,11 +181,6 @@ func drive_keys() -> PackedInt32Array:
 			int(held.has(KEY_Q)), int(held.has(KEY_E))])
 func drive_walk() -> int:
 	return int(held.has(KEY_UP))
-func drive_flags(current: Dictionary) -> int:
-	if not cx_drive_begin.is_null(): return last_flags
-	if physical_held.is_empty(): return Driver.flags(held,walking)
-	return _stock_flags(current,drive_keys(),drive_walk())
-
 func _stock_flags(current: Dictionary,keys: PackedInt32Array,walk: int) -> int:
 	var forward:=0
 	if keys[0]:
@@ -236,7 +203,6 @@ func abort_mapped_translation(current: Dictionary) -> void:
 	minimum_serial=request_serial+1
 func retire_mapped_drive(current: Dictionary) -> void:
 	_stop_generation+=1
-	_set_camera_drive_heading(-1)
 	moving=false;last_flags=0;last_sent=-INF;preview_at=-INF
 	minimum_serial=request_serial+1
 	if end_prediction.is_valid(): end_prediction.call(int(current.id))
@@ -278,7 +244,7 @@ func _input(event: InputEvent) -> void:
 	if key(code,event.pressed,event.ctrl_pressed or event.alt_pressed or event.meta_pressed,frame_input_admission): get_viewport().set_input_as_handled()
 func mapped_input(event: InputEventKey,admit_only: bool=false) -> bool:
 	var code: int=key_bindings.physical(event)
-	if not cx_drive_begin.is_null() and event.pressed and event.echo:
+	if event.pressed and event.echo:
 		return physical_held.has(code)
 	if not event.pressed and physical_held.has(code):
 		var current:=context()
@@ -289,7 +255,7 @@ func mapped_input(event: InputEventKey,admit_only: bool=false) -> bool:
 		if released==KEY_UP: _forward_ready_at_us=-1
 		# CX sees the last release before the stock stop, including movement
 		# carried by a turn key. A partial release still precedes the next tick.
-		if released in TRANSLATION_KEYS and (cx_drive_begin.is_null() or (moving and not held.is_empty())):
+		if released in TRANSLATION_KEYS and moving and not held.is_empty():
 			abort_mapped_translation(current)
 		if released==KEY_W: _forward_ready_at_us=-1
 		input_pending=true; _update_from_event(admit_only); return true
@@ -338,9 +304,6 @@ func _update_input_scoped(current: Dictionary,now_ms: float) -> void:
 	# The calls after transmit/preview still verify synchronous changes.
 	if owner_identity.is_empty(): minimum_serial=request_serial+1
 	owner_identity=str(current.identity)
-	if cx_drive_begin.is_null() and cx_drive_end.is_null():
-		_schedule_input(current,now_ms,{})
-		return
 	if not cx_drive_begin.is_valid() or not cx_drive_end.is_valid():
 		push_error("Camera drive lost its native callbacks")
 		cx_drive_stats={}
@@ -371,21 +334,21 @@ func _update_input_scoped(current: Dictionary,now_ms: float) -> void:
 
 func _schedule_input(current: Dictionary,now_ms: float,step: Dictionary) -> bool:
 	var sent:=false
-	if not step.is_empty() and step.abort and moving:
+	if step.abort and moving:
 		abort_mapped_translation(current)
-	if (not physical_held.is_empty() or not step.is_empty() and not held.is_empty()) and not current.get("drive_allowed",true):
+	if (not physical_held.is_empty() or not held.is_empty()) and not current.get("drive_allowed",true):
 		if last_flags!=0:
-			if not step.is_empty() and moving: abort_mapped_translation(current)
+			if moving: abort_mapped_translation(current)
 			else: retire_mapped_drive(current)
 			input_pending=true
 		return false
 	var stop_generation:=_stop_generation
-	var native_active: bool=not step.is_empty() and step.active
+	var native_active: bool=step.active
 	if native_active:
 		current.state.orientation=step.direction
 		current.state.targetOrientation=step.direction
 		current.state.previewFacing=step.direction
-	var flags:=drive_flags(current) if step.is_empty() else _stock_flags(current,step["keys"],step.walk)
+	var flags:=_stock_flags(current,step["keys"],step.walk)
 	if flags==0:
 		var keys:=held.duplicate(); var walk:=walking
 		var physical_keys:=physical_held.duplicate()
@@ -393,18 +356,17 @@ func _schedule_input(current: Dictionary,now_ms: float,step: Dictionary) -> bool
 		held=keys; walking=walk; physical_held=physical_keys
 		# Turn-only mode can consume both turn slots while the camera is
 		# still being turned. A focus change must release that same owner.
-		if not step.is_empty() and not held.is_empty(): owner_identity=str(current.identity)
+		if not held.is_empty(): owner_identity=str(current.identity)
 		return false
 	var now:=Time.get_ticks_usec()/1000.0 if now_ms<0 else now_ms
 	var turn_only:=(flags&15)==0
-	var changed: bool=(input_pending if step.is_empty() else step.changed) or flags!=last_flags
+	var changed: bool=step.changed or flags!=last_flags
 	var send_due:=changed or now-last_sent>=(250 if turn_only else 500)
 	var preview_due:=changed or send_due or now-preview_at>=250
 	if not preview_due: return false
 	var state: Dictionary=current.state; var forward: Vector3=state.orientation
 	if send_due: last_sent=now
 	if turn_only:
-		_set_camera_drive_heading(-1)
 		if send_due:
 			if moving:
 				if not _request_stop(current): return false
@@ -418,8 +380,9 @@ func _schedule_input(current: Dictionary,now_ms: float,step: Dictionary) -> bool
 			if not _input_scope_continues(current,stop_generation):return false
 			if predict.is_valid(): predict.call(int(current.id),flags,-1)
 	else:
-		var camera_heading := _camera_heading(send_due) if step.is_empty() else int(step.tenths) if native_active else -1
-		var heading:=camera_heading if camera_heading>=0 else int(round(fposmod(atan2(forward.y,forward.x)*180.0/PI,360)*10))%3600
+		# CX can leave the stock keys intact with camera steering disabled.
+		# In that case the wire field carries the creature's current bearing.
+		var heading:=int(step.tenths) if native_active else int(round(fposmod(atan2(forward.y,forward.x)*180.0/PI,360)*10))%3600
 		var position: Vector3=state.position
 		var sequence := -1
 		if reserve_stock_sequence.is_valid():
@@ -428,15 +391,13 @@ func _schedule_input(current: Dictionary,now_ms: float,step: Dictionary) -> bool
 			if not _input_scope_continues(current,stop_generation): return false
 		var waypoint: Variant
 		if sequence >= 0 and current.get("ready_waypoint_mode",0)==2:
-			var ready_facing := DrivePreview.wire_facing(camera_heading) if camera_heading >= 0 and not native_active else forward
-			waypoint=_stock_ready_waypoint(current,flags,int(round(now*1000.0)),ready_facing)
+			waypoint=_stock_ready_waypoint(current,flags,int(round(now*1000.0)),forward)
 			if not _input_scope_continues(current,stop_generation): return false
 		if waypoint is Vector3:
 			sent=request(current,{"operation":"ready-waypoint","position":[waypoint.x,waypoint.y,waypoint.z],"sequence":sequence})
 			if not sent: return false
 			if not _input_scope_continues(current,stop_generation): return sent
 			state.driveSequence=sequence
-			_set_camera_drive_heading(camera_heading)
 			moving=true
 			stats.ready_waypoints+=1
 			last_flags=flags; input_pending=false; preview_at=now
@@ -451,12 +412,11 @@ func _schedule_input(current: Dictionary,now_ms: float,step: Dictionary) -> bool
 			# A local-only preview still supersedes its predecessor's worker.
 			request_serial += 1
 		if send_due:
-			_set_camera_drive_heading(camera_heading)
 			stats.drive+=1
 		stats.preview_ticks+=1; moving=true
 		if predict.is_valid():
 			_preview_request_at=now
-			var result: Dictionary=predict.call(int(current.id),flags,heading if not native_active and (send_due or camera_heading >= 0) else -1)
+			var result: Dictionary=predict.call(int(current.id),flags,heading if not native_active and send_due else -1)
 			if not _input_scope_continues(current,stop_generation):return sent
 			if not result.is_empty() and not result.get("deferred",false):
 				stats.previews+=1

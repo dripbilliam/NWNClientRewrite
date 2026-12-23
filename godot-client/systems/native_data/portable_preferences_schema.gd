@@ -196,6 +196,11 @@ static func canonical(rule: Variant, value: Variant, wire: bool) -> Variant:
 				var mode: Dictionary = value[key]
 				var fields := {}
 				for field in mode:
+					# Archived only. Live drive options belong to CX's camera modes.
+					if field == "camera_relative_steering":
+						if not mode[field] is bool: return null
+						fields[field] = mode[field]
+						continue
 					var clean: Variant = Camera.sanitize(str(field), mode[field])
 					if clean == null or clean != mode[field]: return null
 					fields[str(field)] = clean
@@ -272,7 +277,10 @@ static func config_value(rule: Variant, value: Variant) -> Variant:
 		var positions := {}
 		for key in value: positions[int(key)] = Vector2(value[key][0], value[key][1])
 		return positions
-	if rule == "camera_profiles": return Camera.clean_profiles(value)
+	if rule == "camera_profiles":
+		var profiles := {}
+		for mode in value: profiles[int(mode)] = value[mode].duplicate()
+		return profiles
 	return value
 
 static func encode_hud_profiles(value: Variant, wire: bool) -> Variant:

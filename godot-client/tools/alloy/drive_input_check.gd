@@ -74,6 +74,10 @@ static func run(check, world, visit: Dictionary) -> String:
 		if int(current.state.get("driveSentRequestId", -1)) <= before: continue
 		proof.sent = current.state.driveSentRequestId
 		proof.sequence = current.state.driveSentSequence
+		proof.cx = keyboard.cx_drive_stats.duplicate()
+		if not proof.cx.get("live", false) or not proof.cx.get("probeOk", false):
+			issue = "Movement bypassed CX drive"
+			break
 		proof.displacement = initial.position.distance_to(current.position)
 		if proof.displacement > 0.1: break
 	if is_instance_valid(keyboard):

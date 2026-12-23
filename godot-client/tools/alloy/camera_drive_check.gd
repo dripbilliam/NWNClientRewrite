@@ -168,7 +168,10 @@ static func _enter_flight(check, world, visit: Dictionary, keyboard, initial: Di
 	var start: Dictionary = renderer._free_camera
 	if not window.has_focus() or chat.editing or chat.keyboard or chat.length != 0 or not start.get("localEntry", false) \
 			or start.active or not keyboard.moving or not row.active.held or not row.has("sent"):
-		return "Expected active confirmed player movement before flight"
+		return "Expected active confirmed player movement before flight " + str({
+			"focus":window.has_focus(), "editing":chat.editing, "keyboard":chat.keyboard, "length":chat.length,
+			"localEntry":start.get("localEntry", false), "active":start.active, "moving":keyboard.moving,
+			"held":row.active.held, "sent":row.has("sent")})
 	var stops := int(keyboard.stats.stop)
 	Chat._key(window, KEY_ENTER)
 	if not ui.chat.keyboard: return "No chat editor while driving"
@@ -289,6 +292,10 @@ static func run(check, world, visit: Dictionary) -> String:
 		return "Camera drive requires the isolated 5135 functional Wizard rejoin"
 	var initial: Dictionary = session.keyboard_context()
 	var keyboard = session.keyboard
+	if not keyboard.cx_drive_begin.is_valid() or not keyboard.cx_drive_end.is_valid() \
+			or keyboard.has_method("_camera_heading") or keyboard.has_method("set_camera_controller") \
+			or session.controller.has_method("profile_steering_heading") or "_camera_relative_drive" in session.controller:
+		return "Missing exclusive CX drive ownership"
 	if initial.get("id") != world.controlled_id or not initial.drive_allowed or initial.object_type != 5 \
 			or keyboard.moving or not keyboard.held.is_empty() or not keyboard.physical_held.is_empty():
 		return "No idle drivable creature for CX"

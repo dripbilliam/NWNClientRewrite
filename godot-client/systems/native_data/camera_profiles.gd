@@ -17,7 +17,6 @@ const FIELDS := {
 	"look_multiplier": {"label":"Mouselook sensitivity", "minimum":0.25, "maximum":4.0, "step":0.05, "default":1.0},
 	"wheel_sensitivity": {"label":"Wheel sensitivity", "minimum":1.0, "maximum":10.0, "step":0.01, "default":3.0},
 	"invert_look_y": {"label":"Invert vertical mouselook", "default":false},
-	"camera_relative_steering": {"label":"Camera-relative steering", "default":false},
 	"recenter": {"label":"Extra recentering while moving", "default":false},
 }
 
@@ -32,7 +31,6 @@ const FIELD_HELP := {
 	"look_multiplier": "Multiplier for horizontal and vertical mouse orbit. 1.0 keeps the normal response.",
 	"wheel_sensitivity": "Mouse wheel zoom strength. Inherits the current Mouse Wheel Sensitivity setting until edited.",
 	"invert_look_y": "Reverse vertical mouse orbit. Default is off.",
-	"camera_relative_steering": "Held movement follows the horizontal view direction. Reverse and strafe use that same basis. Turn-in-place and click-to-move stay unchanged. Default is off.",
 	"recenter": "Steer behind the moving character after a brief pause in manual camera input. Off keeps the mode’s normal steering.",
 }
 

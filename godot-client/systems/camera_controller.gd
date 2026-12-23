@@ -39,7 +39,6 @@ var camera_obstruction_query:=CameraSceneQuery.new()
 var preferred_limits:=Bounds.DEFAULTS.duplicate()
 var _camera_profiles_enabled := false
 var _camera_profile_suspended := false
-var _camera_relative_drive := false
 var _camera_profiles: Dictionary = {}
 var _active_profile: Dictionary = {}
 var _profile_mode := -1
@@ -171,20 +170,6 @@ func set_camera_profile_suspended(suspended: bool) -> void:
 func effective_profile_fov(stock: float) -> float:
 	return float(_active_profile.get("fov_degrees", stock))
 
-func set_camera_relative_drive(active: bool) -> void:
-	_camera_relative_drive = active
-
-func profile_steering_allowed() -> bool:
-	return follow_state != null and follow_state.profile_steering_allowed()
-
-func profile_steering_heading() -> int:
-	if not is_instance_valid(camera) or not profile_steering_allowed(): return -1
-	var view := camera.global_basis
-	var forward := Vector2(-view.z.x, view.z.z)
-	# A straight overhead view has no projected forward vector.
-	if forward.length_squared() < 0.000001: forward = Vector2(view.x.z, view.x.x)
-	return posmod(roundi(rad_to_deg(forward.angle()) * 10.0), 3600)
-
 func _profile_for_mode(mode: int) -> Dictionary:
 	if _camera_profiles_enabled and not _camera_profile_suspended: return _camera_profiles.get(mode, {})
 	return {}
@@ -314,7 +299,6 @@ func follow_frame(position: Vector3, facing: float, animation: int, delta: float
 		return
 	_held_follow_controls()
 	var actor: Dictionary={"position":[position.x,-position.z,position.y],"facing":facing,"animation":animation}
-	if _camera_relative_drive and profile_steering_allowed(): actor.camera_relative_drive = true
 	if not dialog_inputs.is_empty(): actor.merge(dialog_inputs)
 	if not obstruction_inputs.is_empty():
 		var flags := int(follow_state.state.flags)

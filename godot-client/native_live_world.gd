@@ -296,15 +296,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			world.instance_removed.connect(func(id):
 				registry.clear_tab_reveal(id)
 				registry.forget_entity(id))
-			keyboard=Keyboard.new();host.add_child(keyboard);keyboard.context_query=keyboard_context;keyboard.transmit=send_drive_command if is_instance_valid(_alloy_renderer) else player_command;keyboard.predict=world.preview_drive;keyboard.end_prediction=world.end_drive
-			if is_instance_valid(_alloy_renderer): _alloy_renderer.bind_drive(keyboard)
-			else: keyboard.set_camera_controller(controller)
-			if native_text_connection() != null: keyboard.reserve_stock_sequence = reserve_stock_move_sequence
-			keyboard.ready_waypoint_ground = stock_ready_waypoint_ground
-			keyboard.ready_waypoint_target = stock_ready_waypoint_target
-			gameplay_ui.key_bindings.set_highlight_suppressed(camera_cutscene)
-			keyboard.set_key_bindings(gameplay_ui.key_bindings);world_input.set_key_bindings(gameplay_ui.key_bindings);controller.set_key_bindings(gameplay_ui.key_bindings)
-			keyboard.set_frame_input_admission(bool(ProjectSettings.get_setting("nwn/private/keyboard_frame_admission",true)))
+			if not _install_drive_input(): return
 			_native_entry_next(state,"environment")
 		"environment":
 			configure_area_environment()
@@ -771,15 +763,7 @@ func receive(message: Dictionary) -> void:
 					registry.clear_tab_reveal(id)
 					registry.forget_entity(id))
 				creation_trace("snapshot:input-after-keyboard-before")
-				keyboard=Keyboard.new(); host.add_child(keyboard); keyboard.context_query=keyboard_context; keyboard.transmit=send_drive_command if is_instance_valid(_alloy_renderer) else player_command; keyboard.predict=world.preview_drive; keyboard.end_prediction=world.end_drive
-				if is_instance_valid(_alloy_renderer): _alloy_renderer.bind_drive(keyboard)
-				else: keyboard.set_camera_controller(controller)
-				if native_text_connection() != null: keyboard.reserve_stock_sequence = reserve_stock_move_sequence
-				keyboard.ready_waypoint_ground = stock_ready_waypoint_ground
-				keyboard.ready_waypoint_target = stock_ready_waypoint_target
-				gameplay_ui.key_bindings.set_highlight_suppressed(camera_cutscene)
-				keyboard.set_key_bindings(gameplay_ui.key_bindings); world_input.set_key_bindings(gameplay_ui.key_bindings); controller.set_key_bindings(gameplay_ui.key_bindings)
-				keyboard.set_frame_input_admission(bool(ProjectSettings.get_setting("nwn/private/keyboard_frame_admission",true)))
+				if not _install_drive_input(): return
 				creation_trace("snapshot:keyboard-after-environment-before")
 				FrameProfile.finish("transition_input_keyboard_ms",transition_began);transition_began=FrameProfile.begin()
 				configure_area_environment()
@@ -1605,6 +1589,27 @@ func fail(reason: String) -> void:
 	report.failure=reason; shutdown()
 func cancel_loading() -> void:
 	shutdown()
+func _install_drive_input() -> bool:
+	if not is_instance_valid(_alloy_renderer):
+		fail("CX camera drive requires an active Alloy renderer")
+		return false
+	keyboard = Keyboard.new()
+	keyboard.context_query = keyboard_context
+	keyboard.transmit = send_drive_command
+	keyboard.predict = world.preview_drive
+	keyboard.end_prediction = world.end_drive
+	_alloy_renderer.bind_drive(keyboard)
+	if native_text_connection() != null: keyboard.reserve_stock_sequence = reserve_stock_move_sequence
+	keyboard.ready_waypoint_ground = stock_ready_waypoint_ground
+	keyboard.ready_waypoint_target = stock_ready_waypoint_target
+	host.add_child(keyboard)
+	gameplay_ui.key_bindings.set_highlight_suppressed(camera_cutscene)
+	keyboard.set_key_bindings(gameplay_ui.key_bindings)
+	world_input.set_key_bindings(gameplay_ui.key_bindings)
+	controller.set_key_bindings(gameplay_ui.key_bindings)
+	keyboard.set_frame_input_admission(bool(ProjectSettings.get_setting("nwn/private/keyboard_frame_admission",true)))
+	return true
+
 func keyboard_context() -> Dictionary:
 	if loading_blocks_gameplay(): return {}
 	if closing or not is_instance_valid(world) or not world.ready_for_control() or not world.motion.objects.has(world.controlled_id): return {}
