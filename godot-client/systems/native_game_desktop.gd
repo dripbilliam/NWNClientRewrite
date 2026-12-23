@@ -151,8 +151,8 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	journal_frame=preload("res://systems/native_journal_frame.gd").new(); add_child(journal_frame); journal_frame.configure(self)
 	area_map=preload("res://systems/server_map.gd").new(); ui.controls.add_child(area_map); area_map.setup(layout); area_map.request.connect(input_request)
 	map_frame=preload("res://systems/native_map_frame.gd").new(); add_child(map_frame); map_frame.configure(self,catalog,cache_path)
-	players=preload("res://systems/server_players.gd").new(); ui.controls.add_child(players); players.setup(layout,ui.alloy_party); players.request.connect(input_request)
-	players_frame=preload("res://systems/native_players_frame.gd").new(); add_child(players_frame); players_frame.configure(self,catalog,cache_path)
+	players=preload("res://systems/server_players.gd").new(); ui.controls.add_child(players); players.setup(layout); players.opened.connect(refresh_players)
+	players_frame=preload("res://systems/native_players_frame.gd").new(); add_child(players_frame); players_frame.configure(self)
 	level_up=preload("res://systems/server_level_up.gd").new(); ui.controls.add_child(level_up)
 	level_owner=preload("res://systems/native_level_up.gd").new(); level_owner.configure(self,level_up); level_up.request.connect(level_owner.input)
 	buffs=preload("res://tools/alloy/cx_effect_bar.gd").new()
@@ -1119,11 +1119,6 @@ func input_request(message: Dictionary) -> void:
 			var closing_lifetime: Variant=message.get("journalLifetime")
 			if not closed and objects.has(actor_id) and closing_lifetime is int and closing_lifetime>0 and not journal.wanted and closing_lifetime==journal.journal_lifetime:
 				command({"kind":"native-panel","panel":"journal","open":false,"journalLifetime":journal.journal_lifetime})
-		"players-open": refresh_players()
-		"players-attitude":
-			if int(message.viewId)==players.view_id and int(message.entryId)>=0 and int(message.entryId)<players.rows.size():
-				var player: Dictionary=players.rows[int(message.entryId)]
-				command({"kind":"native-player-attitude","playerId":player.playerId,"targetId":player.characterId,"likes":message.likes})
 		"map-open": refresh_map(true)
 func refresh_journal(page: int=0) -> void:
 	serial+=1; var entries: Array=[]; var data: Dictionary=state.get("journal",{})
@@ -1140,9 +1135,8 @@ func refresh_journal(page: int=0) -> void:
 			entries.append(row)
 	journal.receive({"kind":"journal-view","viewId":serial,"page":page,"entries":entries,"loaded":data.get("loaded",false)})
 func refresh_players() -> void:
-	serial+=1; var rows: Array=[]
-	rows=players_frame.rows()
-	players.receive({"kind":"players-view","viewId":serial,"rows":rows})
+	serial+=1
+	players_frame.accept_players(serial,players_frame.rows())
 func refresh_map(reopening: bool=false) -> void:
 	var area: Dictionary=state.get("area",{}); var exploration: Array=actor().get("playerState",{}).get("mapExploration",{}).get(str(area_id),[])
 	var area_changed:=changed("map-area",[area_id,area.get("width",0),area.get("height",0),area.get("tileset",""),area.get("tiles",[])])

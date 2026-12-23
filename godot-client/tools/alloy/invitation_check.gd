@@ -23,9 +23,8 @@ var _held := Vector2.ZERO
 func _current() -> bool:
 	return Players._scope(check,ui,world) and check.step == "players panel" and check.result.actor == world.controlled_id \
 			and ui.desktop.players_frame == skin and not skin.closed and not skin.panel.wanted \
-			and skin.popup == popup and popup.alloy == driver and driver != null \
-			and skin.panel.settings_path.replace("\\","/").contains("/players-trials/") and Players._legacy_idle(skin) \
-			and popup.check_button == null and popup.body == null and popup.checkbox_label == null and popup.buttons.is_empty()
+			and skin.popup == popup and popup.alloy == driver and driver != null and driver._popup == popup \
+			and skin.panel.settings_path.replace("\\","/").contains("/players-trials/") and Players._legacy_idle(skin)
 
 func _capture(message: Dictionary) -> void:
 	var kind: String = message.get("kind","")
@@ -75,7 +74,7 @@ func _presented(native: Dictionary, notice: Dictionary, held: bool) -> bool:
 			or native.owner != evidence.owner or native.inviter != evidence.characterId or native.notice != notice.serial \
 			or native.pending or native.checkedState or native.presents < 2 or native.recipe < 0 \
 			or native.buttons.size() != 4 or native.labels.size() != LABELS.size(): return false
-	for type in ["Label","RichTextLabel","TextureRect"]:
+	for type in ["Button","Label","RichTextLabel","TextureRect"]:
 		if not driver.panel.find_children("*",type,true,false).is_empty():
 			error = "Godot still owns invitation art"
 			return false
@@ -85,7 +84,7 @@ func _presented(native: Dictionary, notice: Dictionary, held: bool) -> bool:
 		var control: BaseButton = driver._buttons[slot]
 		if not b.enabled or b.recipe < 0 or control.disabled or not control.is_visible_in_tree() \
 				or control.get_class() != "BaseButton" or control.get_child_count(true) != 0 \
-				or skin.frame.button_geometry.has(control.get_instance_id()): return false
+				or control.slot != slot or not control.hit.is_valid() or not driver.panel.is_ancestor_of(control): return false
 		if held and b.slot == 0 and (b.clip != "down" or not control.is_pressed()): return false
 	for label in native.labels:
 		if label.labelRef != LABELS.get(int(label.slot),-1) or label.vertices <= 0: return false
@@ -137,6 +136,9 @@ func _settle(phase: String, opening := false) -> bool:
 			evidence.windows.append({"phase":phase,"name":notice.name,"native":native,"hits":[]})
 			return true
 		if native != null or popup.wanted or driver.view >= 0 or is_instance_valid(driver.panel) or not driver._buttons.is_empty(): continue
+		if driver._generation != -1 or driver._notice != -1 or driver._captured != -1 or driver._pixel.is_valid():
+			error = "Retired invitation retained its notice or input capture"
+			return false
 		if phase == "disabled":
 			if popup.enabled or not notice is Dictionary or notice.serial <= evidence.windows.back().native.notice \
 					or popup.seen != notice.serial or skin.invitation() != evidence.characterId: continue

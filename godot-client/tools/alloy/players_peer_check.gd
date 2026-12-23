@@ -85,9 +85,10 @@ func _peer(current: Dictionary, own: bool, incoming: bool, held: bool) -> bool:
 		elif slot in [2,5]:
 			if button.clip not in ["uncheckedup","hilite"]: return false
 		elif button.clip != ("up" if enabled else "disabled"): return false
-	for button in driver.rows._buttons:
+	for index in driver.rows._buttons.size():
+		var button: BaseButton = driver.rows._buttons[index]
 		if button.disabled or not button.is_visible_in_tree() or button.get_class() != "BaseButton" or button.get_child_count(true) != 0 \
-				or skin.frame.button_geometry.has(button.get_instance_id()): return false
+				or button.get_parent() != driver.rows.body or button.slot != 32 + index or not button.hit.is_valid(): return false
 	evidence.playerId = row.playerId
 	evidence.objectId = row.objectId
 	evidence.characterId = row.characterId
@@ -122,7 +123,8 @@ func _settle(phase: String, own := true, incoming := true) -> bool:
 			return false
 		if state.chat.roster != (1 if departed else 2) or state.chat.keyboard or state.chat.editing \
 				or ui.desktop.state.players.size() != state.chat.roster or not skin.pending.is_empty(): continue
-		if current == null or not skin.layout_ready or not skin.panel.is_visible_in_tree() or not driver.current_record(skin.panel.view_id) \
+		if current == null or not skin.layout_ready or not skin.admission_ready() \
+				or not skin.panel.is_visible_in_tree() or not driver.current_record(skin.panel.view_id) \
 				or current.owner != evidence.owner or current.view != driver.view or current.presents < 2 or current.recipe < 0 \
 				or current.rows == null or current.rows.rail == null or current.buttons.size() != 5 or driver.rows == null: continue
 		if departed:

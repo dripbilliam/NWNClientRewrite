@@ -196,6 +196,53 @@ func _journal_inputs(journal, skin) -> void:
 	desktop.journal_frame = null
 	skin.close()
 
+func _players_inputs(players, skin) -> void:
+	var actor := {"id":82, "objectType":5, "areaId":3, "nativeLifetime":5, "clientKnownLifetime":2,
+			"replicated":{"party":{"field7DC":true, "field7D8":83}}}
+	var peer := {"name":"test", "objectId":83, "character":{"id":83,"firstName":{"text":"Peer"}}}
+	var notice := {"serial":7, "inviter":83, "inviterPlayerId":9}
+	desktop.set_world(1, 3, 82, {82:actor}, {"players":[[9,peer]], "partyInviteNotice":notice})
+	players.opened.connect(desktop.refresh_players)
+	players.open()
+	var invite = skin.popup
+	invite.observe()
+	_check("list" not in players and "frame" not in skin and "panel" not in invite and "buttons" not in invite
+			and players.rows.size() == 1 and skin.selected_row().get("playerId") == 9
+			and not skin.admission_ready() and invite.current_notice(), "Players or independent invitation admission")
+	skin.accept_players(players.view_id, [])
+	skin.attitude_click(9)
+	desktop.input_request({"kind":"players-attitude", "viewId":players.view_id, "entryId":0, "likes":false})
+	_check(players.rows.size() == 1 and requests.is_empty(), "Duplicate roster or pre-admission attitude request")
+	invite.reply("ignore")
+	invite.reply("reject")
+	var id: int = invite.pending_id
+	players.close_players()
+	_check(requests.size() == 1 and requests[0].noticeSerial == 7 and requests[0].inviterPlayerId == 9
+			and skin.pending.has(id) and invite.current_notice() and players.rows.is_empty(),
+			"Closing Players lost or repeated a pending invitation")
+	var reply := {"requestId":id, "generation":2, "areaId":3, "actorId":82, "accepted":false, "text":"Rejected"}
+	skin.receive(reply)
+	_check(skin.pending.has(id) and invite.pending_id == id, "Cross-generation reply was accepted")
+	reply.generation = 1
+	skin.receive(reply)
+	_check(skin.pending.is_empty() and invite.pending_id == -1 and invite.current_notice()
+			and skin.help_text == "Rejected", "Server refusal did not release the pending invitation")
+	invite.reply("ignore")
+	reply.requestId = invite.pending_id
+	reply.accepted = true
+	notice.serial = 8
+	invite.observe()
+	skin.receive(reply)
+	_check(invite.current_notice() and invite.state.notice == 8 and skin.pending.is_empty(),
+			"Old acceptance consumed the new notice")
+	actor.clientKnownLifetime += 1
+	invite.observe()
+	_check(not invite.current_notice() and not invite.wanted, "Replacement actor inherited an invitation")
+	requests.clear()
+	skin.close()
+	desktop.players = null
+	desktop.players_frame = null
+
 # Headers share these hit-only controls and must accept them before any view exists.
 func _shared_inputs() -> void:
 	var sheet = preload("res://systems/server_character_sheet.gd").new()
@@ -207,7 +254,7 @@ func _shared_inputs() -> void:
 	var scratch := DirAccess.create_temp("alloy-journal-inputs")
 	if not _check(scratch != null, "Journal scratch directory"): return
 	journal.setup(scratch.get_current_dir().path_join("layout.cfg"))
-	players.setup("", true)
+	players.setup(scratch.get_current_dir().path_join("players.cfg"))
 	_check("body" not in journal and "scroll" not in journal and journal.window_column == null
 			and journal.alloy_inputs.get_parent() == journal and journal.tabs.size() == 4,
 			"Journal did not start with input-only tabs")
@@ -225,9 +272,10 @@ func _shared_inputs() -> void:
 			and "edit" not in log_skin and log_header.view == -1 and log_header._buttons.size() == 9,
 			"Journal prepared an old renderer or opened a view before admission")
 	var roster_skin = preload("res://systems/native_players_frame.gd").new()
-	roster_skin.desktop = desktop
-	roster_skin.panel = players
-	var roster_header = preload("res://tools/alloy/cx_players.gd").new(roster_skin)
+	desktop.players = players
+	desktop.players_frame = roster_skin
+	roster_skin.configure(desktop)
+	var roster_header = roster_skin.alloy_header
 	var details = preload("res://tools/alloy/cx_character_details.gd").new(skin, -1, -1, header.pick, Callable())
 	var controls: Array = header._buttons + [sheet.level_button, details.bar.up, details.bar.down]
 	controls.append_array(log_header._buttons.values())
@@ -237,6 +285,7 @@ func _shared_inputs() -> void:
 				and control.get_child_count(true) == 0 and control.hit.is_valid(), "Legacy shared widget")
 	details.close()
 	_journal_inputs(journal, log_skin)
+	_players_inputs(players, roster_skin)
 	for panel in [sheet, journal, players]: panel.free()
 	for frame in [skin, log_skin, roster_skin]: frame.free()
 

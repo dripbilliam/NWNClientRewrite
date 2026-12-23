@@ -15,18 +15,25 @@ static func _scope(check, ui, world) -> bool:
 			and ui.desktop.actor_id == world.controlled_id and ui.desktop.generation == check.session.epoch
 
 static func _legacy_idle(skin) -> bool:
+	if not is_instance_valid(skin) or skin.is_processing(): return false
 	var panel = skin.panel
 	var driver = skin.alloy_header
-	if driver == null or panel.alloy_inputs == null or panel.window_column != null or panel.list != null \
-			or skin.assets != null or skin.stage != null or skin.scroll != null or skin.bar != null \
-			or skin.tree != null or skin.help_label != null or skin.pvp_label != null or skin.is_processing() \
-			or skin.popup.panel != null or driver._buttons.size() != 6: return false
-	for work in [skin.models,skin.layouts,skin.jobs,skin.requested,skin.definition,skin.buttons,skin.cards,skin.images]:
-		if not work.is_empty(): return false
-	for button in driver._buttons.values():
-		if button.get_class() != "BaseButton" or button.get_child_count(true) != 0 \
-				or skin.frame.button_geometry.has(button.get_instance_id()): return false
-	for type in ["Label","RichTextLabel","TextureRect","ScrollContainer"]:
+	var popup = skin.popup
+	if not is_instance_valid(panel) or panel.native_skin != skin or "list" in panel or panel.has_method("clear_rows") \
+			or panel.window_column != null or panel.content != null or not is_instance_valid(panel.alloy_inputs) \
+			or panel.alloy_inputs.get_parent() != panel or not is_instance_valid(driver) or driver._buttons.size() != 6 \
+			or not is_instance_valid(popup) or popup.owner_frame != skin or not is_instance_valid(popup.alloy) \
+			or popup.is_processing_input() or popup.is_processing(): return false
+	for field in ["frame", "assets", "stage", "scroll", "bar", "tree", "help_label", "pvp_label",
+			"models", "layouts", "jobs", "requested", "definition", "buttons", "cards", "images"]:
+		if field in skin: return false
+	for field in ["panel", "body", "check_button", "checkbox_label", "buttons", "layout_ready"]:
+		if field in popup: return false
+	for slot in driver._buttons:
+		var button = driver._buttons[slot]
+		if not is_instance_valid(button) or button.get_class() != "BaseButton" or button.get_child_count(true) != 0 \
+				or button.get_parent() != panel.alloy_inputs or button.slot != slot or not button.hit.is_valid(): return false
+	for type in ["Button","Label","RichTextLabel","TextureRect","ScrollContainer"]:
 		if not panel.find_children("*", type, true, false).is_empty(): return false
 	return true
 
@@ -43,9 +50,12 @@ static func _wait(check, ui, world, opened: bool) -> Dictionary:
 		var current: Variant = check.session._alloy_renderer.stats().get("players")
 		if not opened:
 			if current == null and driver.view < 0 and driver.rows == null and not skin.layout_ready \
-					and not panel.visible and not panel.wanted and panel.view_id < 0: return {}
+					and not panel.visible and not panel.wanted and panel.view_id < 0:
+				if skin.admission_ready() or not driver._owner.is_empty() or driver._lifetime != -1 or driver._record != -1:
+					return {"failure":"A closed Players view retained its admission or player record"}
+				return {}
 			continue
-		if i == 0 or current == null or not panel.is_visible_in_tree() or not skin.layout_ready \
+		if i == 0 or current == null or not panel.is_visible_in_tree() or not skin.layout_ready or not skin.admission_ready() \
 				or not driver.current_record(panel.view_id) or driver.rows == null or current.view != driver.view \
 				or current.presents < 2 or current.rows == null or current.recipe < 0: continue
 		# A post-draw callback can still carry the view from before the title drag.

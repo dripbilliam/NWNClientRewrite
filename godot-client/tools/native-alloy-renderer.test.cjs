@@ -5,11 +5,11 @@ const path=require('node:path');
 const {runInNewContext}=require('node:vm');
 const {validateHostOptions,resolvePerformanceOptions}=require('./native-client-flags.cjs');
 
-test('journal navigation stays local and cannot reenter the retired JS service',()=>{
+test('journal and Players messages cannot reenter retired JS services',()=>{
  const {validateCommand}=require('./local-protocol.cjs');
  const current={connection:4,areaId:17,generation:3};
- for(const kind of ['journal-open','journal-close','journal-page']){
-  assert.throws(()=>validateCommand({...current,kind,viewId:1,page:3},current),/Unsupported native command/);
+ for(const kind of ['journal-open','journal-close','journal-page','players-open','players-close','players-attitude']){
+  assert.throws(()=>validateCommand({...current,kind,viewId:1,entryId:1,likes:true,page:3},current),/Unsupported native command/);
  }
 });
 
