@@ -110,6 +110,66 @@ func _scale_checks() -> void:
 	root.content_scale_factor = original
 	presenter.free()
 
+# The headless Windows DisplayServer reports a visible minimized surface.
+# Use that real mode to distinguish owner validation from pointer admission.
+func _minimized_checks(ui, desk, panel) -> void:
+	var presenter := preload("res://tools/alloy/live_world.gd").new()
+	var world := preload("res://systems/native_render/live_world.gd").new()
+	presenter._root = root
+	presenter._generation = desk.generation
+	ui.desktop = desk
+	desk.party_frame = preload("res://systems/native_party_frame.gd").new()
+	world.controlled_id = desk.actor_id
+	world.generation = desk.generation
+	world.area_id = desk.area_id
+	world.desired[ACTOR] = desk.objects[ACTOR]
+	panel.art_pending = false
+	desk.party_frame.layout_ready = true
+	panel.show()
+	_check(root.visible and root.mode == Window.MODE_MINIMIZED and panel.is_visible_in_tree(), "missing minimized window")
+	_check(presenter._current_party(ui, world, true) == panel, "minimize withdrew current party")
+	_check(presenter._current_party(ui, world) == null, "minimized pointer admitted")
+	_check(presenter._retained_party_owner(panel) == -1, "new owner admitted while minimized")
+	presenter._party_card_id = panel.cards[0].get_instance_id()
+	_check(presenter._retained_party_owner(panel) == ACTOR, "lost current minimized card")
+	_check(presenter._sync_party_panel(ui, world) and presenter._party_card_id == panel.cards[0].get_instance_id(),
+			"minimized sync tried to draw or retire the player")
+	panel.art_pending = true
+	_check(presenter._current_party(ui, world, true) == null, "unready party retained")
+	panel.art_pending = false
+	desk.party_frame.layout_ready = false
+	_check(presenter._current_party(ui, world, true) == null, "retired layout retained")
+	desk.party_frame.layout_ready = true
+	var layout = desk.party_frame
+	desk.party_frame = null
+	_check(presenter._current_party(ui, world, true) == null, "detached layout retained")
+	desk.party_frame = layout
+	world.desired.clear()
+	_check(presenter._current_party(ui, world, true) == null, "retained undisclosed party")
+	world.desired[ACTOR] = desk.objects[ACTOR]
+	world.area_id += 1
+	_check(presenter._current_party(ui, world, true) == null, "retained prior area")
+	world.area_id = desk.area_id
+	presenter._generation += 1
+	_check(presenter._current_party(ui, world, true) == null, "retained prior generation")
+	presenter._generation = desk.generation
+	ui.presentation_enabled = false
+	_check(presenter._current_party(ui, world, true) == null, "minimize retained suspended HUD")
+	ui.presentation_enabled = true
+	_check(presenter._current_party(ui, world, true) == panel, "current owner did not recover")
+	desk.party_frame.layout_ready = false
+	desk.objects[ACTOR].clientKnownLifetime += 1
+	desk.sync_party()
+	panel.art_pending = false
+	panel.show()
+	_check(presenter._retained_party_owner(panel) == -1, "minimize carried an old panel across ID reuse")
+	panel.hide()
+	desk.party_frame.free()
+	desk.party_frame = null
+	ui.desktop = null
+	world.free()
+	presenter.free()
+
 func _run() -> void:
 	_scale_checks()
 	var ui := Gameplay.new()
@@ -218,6 +278,7 @@ func _run() -> void:
 	await process_frame
 	_check(not is_instance_valid(before_travel) and not is_instance_valid(member) and panel.retired_alive() == 0, "old controls still live after travel")
 	_release_checks(panel)
+	_minimized_checks(ui, desk, panel)
 	panel.free()
 	desk.free()
 	ui.free()

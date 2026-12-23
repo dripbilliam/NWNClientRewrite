@@ -1050,13 +1050,15 @@ async function finish(reason){
     if(!start||!Array.isArray(rows)||rows.length!==5)return false;
     const [move,max,full,hidden,restore]=rows;
     const visible=(row,stage)=>row?.stage===stage&&row.aligned===true&&row.visible===true&&row.faults===0&&
-     Number.isSafeInteger(row.partyScene)&&row.partyScene>0&&row.mapHit==='pb_but_map'&&
+     Number.isSafeInteger(row.partyScene)&&row.partyScene>0&&Number.isSafeInteger(row.partyCamera)&&row.partyCamera>0&&
+     row.mapHit==='pb_but_map'&&
      [row.screen,row.x,row.y,row.width,row.height,row.presents,row.stable].every(Number.isSafeInteger)&&
      row.screen>=0&&row.width>0&&row.height>0&&row.stable>=24&&row.presents>=row.stable&&row.shadows===requestedShadows;
     return visible(move,'move')&&visible(max,'maximize')&&visible(full,'fullscreen')&&visible(restore,'restore')&&
      (move.x!==start.x||move.y!==start.y)&&move.screen===max.screen&&max.screen===full.screen&&
      (max.width!==start.width||max.height!==start.height)&&hidden?.stage==='minimize'&&hidden.visible===false&&
-     hidden.presents===0&&Number.isSafeInteger(hidden.stable)&&hidden.stable>=6&&
+     hidden.presents===0&&Number.isSafeInteger(hidden.stable)&&hidden.stable>=6&&hidden.mapHit===false&&
+     ['partyScene','partyCamera'].every(key=>hidden[key]===full[key]&&restore[key]===full[key])&&
      ['screen','x','y','width','height'].every(key=>restore[key]===start[key]);
    };
    const movement=visits?.[0]?.walk;

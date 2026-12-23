@@ -878,7 +878,19 @@ func _run_window_changes(visit: Dictionary) -> bool:
 					break
 				stable += 1
 				if stable >= 6:
-					visit.windowChanges.append({"stage":stage, "presents":0, "stable":stable, "visible":false})
+					var retained: Variant = state.get("partyPanel")
+					var before_hide: Dictionary = visit.windowChanges.back()
+					if not retained is Dictionary or retained.owner != world.controlled_id \
+							or retained.scene != before_hide.partyScene or retained.camera != before_hide.partyCamera \
+							or retained.tooltip != null:
+						issue = "Minimize lost the current party scene or retained its tooltip"
+						break
+					var hidden_map := MapCheck._button(session.gameplay_ui.desktop.party)
+					if not hidden_map or hidden_map.call(&"_has_point", hidden_map.size * 0.5):
+						issue = "Minimized Map control was removed or still accepted a hit"
+						break
+					visit.windowChanges.append({"stage":stage, "presents":0, "stable":stable, "visible":false,
+						"partyScene":retained.scene, "partyCamera":retained.camera, "mapHit":false})
 					break
 				continue
 			if not state.surfaceAligned or not state.surfaceVisible or not window.transparent_bg \
@@ -931,13 +943,18 @@ func _run_window_changes(visit: Dictionary) -> bool:
 						"panel": hud, "expectedRect": str(PartyLayout.panel_rect(window.get_visible_rect()))}
 					issue = "Could not verify the native HUD during " + stage + " " + str(visit.windowHudFailure)
 					break
+				if stage == "restore" and (hud.scene != visit.windowChanges.back().partyScene \
+						or hud.camera != visit.windowChanges.back().partyCamera):
+					issue = "Restore replaced the retained party scene or camera"
+					break
 				var map_button := MapCheck._button(session.gameplay_ui.desktop.party)
 				if not map_button or not map_button.call(&"_has_point", map_button.size * 0.5):
 					issue = "Missing CX Map hit during " + stage
 					break
 				_capture_client(visit, stage)
 				visit.windowChanges.append({"stage":stage, "screen":window.current_screen, "width":state.width, "height":state.height,
-					"partyScene":hud.scene, "mapHit":map_button.get("model_name"), "quickbarScene":bar.scene if stock_ok else null,
+					"partyScene":hud.scene, "partyCamera":hud.camera, "mapHit":map_button.get("model_name"),
+					"quickbarScene":bar.scene if stock_ok else null,
 					"quickbarDraws":bar.issued if stock_ok else null, "cxCommands":custom.cmds if cx_ok else null,
 					"x":window.position.x, "y":window.position.y, "aligned":state.surfaceAligned, "visible":state.surfaceVisible,
 					"presents":last-start, "stable":stable, "shadows":state.shadows.currentBound, "faults":state.faults,

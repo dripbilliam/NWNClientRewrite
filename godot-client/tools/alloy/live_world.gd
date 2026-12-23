@@ -38,6 +38,7 @@ var _presented_transform := Transform2D.IDENTITY
 var _options_ticket: Dictionary = {}
 var _options_tip: Dictionary = {}
 var _party_tip_input: Dictionary = {}
+var _party_card_id := 0
 var functional_check := OS.get_cmdline_user_args().has("--alloy-live-check") \
 	and OS.get_environment("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1"
 var _profile := false
@@ -1559,7 +1560,7 @@ func _release_hud_strips(ui, suspend := false) -> String:
 			if not error.is_empty(): return error
 	return ""
 
-func _clear_party_panel(ui, world) -> bool:
+func _clear_party_panel(ui, world, retained_owner := -1) -> bool:
 	var suspended: bool = is_instance_valid(ui) and ui.gui_suspended and not ui.closed \
 			and ui.generation == _generation and ui.presentation_admitted
 	if not _accept(_release_hud_strips(ui, suspended)): return false
@@ -1572,11 +1573,19 @@ func _clear_party_panel(ui, world) -> bool:
 		elif not _accept(ui.inventory.alloy_inventory.retire()): return false
 	if not _accept(QuickbarPanel.release(ui, _generation)): return false
 	if not _accept(MapPanel.release(ui, _generation)): return false
+	if retained_owner >= 0:
+		# A minimized window has no hover, but the player scene is still
+		# owned by the same server disclosure. Do not replace its camera.
+		if _party_tip_input.is_empty(): return true
+		_party_tip_input = {}
+		return _place_tooltip({}, retained_owner)
+	_party_card_id = 0
 	_party_tip_input = {}
 	return _accept(ClassDB.class_call_static(BACKEND, &"party_panel", _generation, -1, 0, 0, 0, 0, "", "", 0.0))
 
-func _current_desktop(ui, world):
-	if not _root.visible or _root.mode == Window.MODE_MINIMIZED or _root.size.x <= 0 or _root.size.y <= 0 \
+func _current_desktop(ui, world, preparing_party := false):
+	if not _root.visible or (_root.mode == Window.MODE_MINIMIZED and not preparing_party) \
+			or _root.size.x <= 0 or _root.size.y <= 0 \
 			or not is_instance_valid(ui) or ui.closed or not ui.presentation_enabled or not world.desired.has(world.controlled_id):
 		return null
 	var desktop = ui.desktop
@@ -1599,13 +1608,15 @@ func _sync_desktop_notices(ui, world) -> bool:
 # Use the current gameplay party view, including its disclosure and art gates.
 # The original layout and resource keys are independent of the button geometry.
 func _current_party(ui, world, preparing := false):
-	var desktop = _current_desktop(ui, world)
+	var desktop = _current_desktop(ui, world, preparing)
 	if desktop == null: return null
 	var party = desktop.party
 	if not is_instance_valid(party) or party.actor_id != world.controlled_id or party.view_id < 0 \
 			or party.rows.is_empty() or not party.art_error.is_empty():
 		return null
-	if not preparing and (party.art_pending or not desktop.party_frame.layout_ready or not party.is_visible_in_tree()):
+	if (not preparing or _root.mode == Window.MODE_MINIMIZED) \
+			and (party.art_pending or not is_instance_valid(desktop.party_frame) \
+			or not desktop.party_frame.layout_ready or not party.is_visible_in_tree()):
 		return null
 	var player: Dictionary = party.rows[0]
 	if not player.available or player.id != world.controlled_id: return null
@@ -1649,9 +1660,19 @@ func _pick_map(point: Vector2) -> String:
 		return ""
 	return hit
 
+# The player card changes even on same-ID readmission. Never admit a new
+# panel, run the visible input loop or authorize a hit while minimized.
+func _retained_party_owner(party) -> int:
+	if not _party_card_id: return -1
+	var card = party.cards.get(0)
+	if not is_instance_valid(card) or card.is_queued_for_deletion() or card.get_instance_id() != _party_card_id: return -1
+	return party.actor_id
+
 func _sync_party_panel(ui, world) -> bool:
 	var party = _current_party(ui, world, true)
 	if party == null: return _clear_party_panel(ui, world)
+	if _root.mode == Window.MODE_MINIMIZED:
+		return _clear_party_panel(ui, world, _retained_party_owner(party))
 	var player: Dictionary = party.rows[0]
 	if not ui.alloy_party or not party.alloy_player(player):
 		return _accept("Player panel still has a Godot artwork owner")
@@ -1693,6 +1714,7 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _accept(ClassDB.class_call_static(BACKEND, &"party_panel", _generation, player.id,
 			rect.position.x, rect.position.y, rect.size.x, rect.size.y, portrait, clip, sample)): return false
 	if not _sync_party_buttons(party, player) or not _sync_members(party, ui.desktop.art): return false
+	_party_card_id = party.cards[0].get_instance_id()
 	if not _accept(PartyScroll.sync(party, _generation)): return false
 	if not _accept(queue.sync(_generation)): return false
 	if not _accept(ui.desktop.buffs.sync(_generation)): return false
@@ -2014,6 +2036,7 @@ func retire(owner: Node = null) -> void:
 	_grass_mode = -1
 	_grass_distance = -1.0
 	_frames = 0
+	_party_card_id = 0
 	_presented_size = Vector2i.ZERO
 	if _accept(ClassDB.class_call_static(BACKEND, &"retire")) and (_profile or functional_check):
 		# Capture the actual area release before an independent pregame

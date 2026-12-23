@@ -79,6 +79,13 @@ static func _hover(check, visit: Dictionary, button: Button, model: String, labe
 			return "Party tooltip lost its owner or the map reopened"
 		var stats: Dictionary = renderer.stats()
 		var panel: Variant = stats.get("partyPanel")
+		# The tooltip trial needs a visible client. An unrelated minimize
+		# interrupts the trial even if CX retained the last scene correctly.
+		if window.mode == Window.MODE_MINIMIZED and stats.get("generation") == visit.generation and stats.get("faults") == 0:
+			result.windowInterruption = {"mode":window.mode, "stage":result.waiting, "presents":stats.get("presents"),
+				"previous":previous, "surfaceVisible":stats.get("surfaceVisible"), "scene":scene,
+				"retained":panel is Dictionary and panel.get("scene") == scene and panel.get("owner") == world.controlled_id}
+			return "Window minimized during party tooltip " + model + " " + str(result.windowInterruption)
 		if stats.get("generation") != visit.generation or stats.get("faults") != 0 or not panel is Dictionary \
 				or panel.scene != scene or panel.owner != world.controlled_id or not panel.capture or not panel.has("tooltip"):
 			# Keep the last successful owner and the admission gates at the failing
