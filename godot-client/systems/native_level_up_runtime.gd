@@ -2,7 +2,6 @@ extends Node
 # Runtime presentation adapter. Session remains the only network transaction
 # source_owner; this node emits typed intents with the captured area/actor identity.
 signal command_requested(message: Dictionary,identity: Array)
-signal fallback_requested(result: Dictionary,private_draft: Dictionary,stage: String,reason: String)
 signal cancelled
 signal changed
 const Front=preload("res://systems/native_level_up_frontend.gd")
@@ -28,10 +27,9 @@ var result: Dictionary={}
 var identity: Array=[]
 var module_context: Dictionary={}
 var text
-var art
 var tables: Dictionary={}
 var current_identity: Callable
-var fallback_pending:=false
+var refusal_pending:=false
 var rule_publication:=RulePublication.new()
 var rules_scope: Array=[]
 var rules_version:=-1
@@ -54,9 +52,14 @@ var recommendation_work
 var source_title_context:=TitleContext.new()
 var definitions_work
 var pending_class_completion: Dictionary={}
-func configure(painter,base_text,base_catalog,active_catalog,cache_path: String,order,surfaces,scope_reader: Callable,catalog_reader: Callable=Callable(),module_reader: Callable=Callable(),actor_reader: Callable=Callable(),alloy_owner=null) -> void:
+func configure(base_text,base_catalog,active_catalog,cache_path: String,order,scope_reader: Callable,catalog_reader: Callable,module_reader: Callable,actor_reader: Callable,alloy_owner) -> void:
 	if closed or is_instance_valid(frontend):return
-	current_identity=scope_reader;frontend=Front.new();frontend.alloy_owner=alloy_owner;add_child(frontend);frontend.configure(painter,base_text,base_catalog,cache_path);frontend.configure_owners(order,surfaces);source_owner.configure(frontend);source_owner.configure_jobs(active_catalog,cache_path)
+	current_identity = scope_reader
+	frontend = Front.new()
+	add_child(frontend)
+	frontend.configure(alloy_owner,base_text,base_catalog,order)
+	source_owner.configure(frontend)
+	source_owner.configure_jobs(active_catalog,cache_path)
 	self.active_catalog=active_catalog;current_catalog_reader=catalog_reader;current_module_reader=module_reader;cache_directory=cache_path
 	current_actor_reader=actor_reader;frontend.cancelled.connect(cancel_waiting)
 	frontend.configure_title_reader(source_title_payload)
@@ -164,49 +167,49 @@ func refresh_rule_view() -> bool:
 	if not owns() or rules_scope.is_empty():return false
 	if not current_catalog():
 		if source_owner.class_preparing:cancel(int(result.token),identity,false)
-		else:defer_fallback("Active level-up resources changed. Reopen Level Up to use them.")
+		else:defer_refusal("Active level-up resources changed. Reopen Level Up to use them.")
 		return false
 	var value:=rule_publication.publish(raw_tables,rules_scope)
-	if not value.ready:defer_fallback(str(value.reason));return false
+	if not value.ready:defer_refusal(str(value.reason));return false
 	if rules_version!=int(value.publication):
 		rules_version=int(value.publication);tables=value.tables;source_owner.tables=tables
 		warm_definitions()
 		if source_owner.wanted:
 			if source_owner.class_id<0:source_owner.show_class()
 	if source_owner.class_preparing and not source_owner.class_rules_current():cancel(int(result.token),identity,false);return false
-	if source_owner.wanted and source_owner.class_id>=0 and not source_owner.same_rules():defer_fallback("Active level-up rules changed. Reopen Level Up to use them.");return false
+	if source_owner.wanted and source_owner.class_id>=0 and not source_owner.same_rules():defer_refusal("Active level-up rules changed. Reopen Level Up to use them.");return false
 	return rule_publication.current(raw_tables,rules_scope,rules_version)
 func owns() -> bool:return not closed and active and not identity.is_empty() and current_identity.is_valid() and current_identity.call()==identity
-func begin(value: Dictionary,scope: Array,active_tables: Dictionary,active_text,active_art,module: Dictionary) -> bool:
+func begin(value: Dictionary,scope: Array,active_tables: Dictionary,active_text,module: Dictionary) -> bool:
 	retire()
 	if not is_instance_valid(frontend) or scope.size()!=3 or not current_identity.is_valid() or current_identity.call()!=scope or value.get("snapshot",{}).get("actorId")!=scope[2] or not Scalars.integer(value.get("token"),0,9007199254740991):return false
-	result=value.duplicate(true);identity=scope.duplicate();raw_tables=active_tables;tables=active_tables;text=active_text;art=active_art;module_context=Flags.compose(module);active=true;fallback_pending=false
-	if not capture_catalog():fallback("Active level-up resources are unavailable.");return false
+	result=value.duplicate(true);identity=scope.duplicate();raw_tables=active_tables;tables=active_tables;text=active_text;module_context=Flags.compose(module);active=true;refusal_pending=false
+	if not capture_catalog():refuse("Active level-up resources are unavailable.");return false
 	source_owner.configure_jobs(active_catalog,cache_directory)
 	if is_instance_valid(recommendation_work):recommendation_work.configure(active_catalog,cache_directory,publish_recommendation_dependency)
-	if not module_context.hideHitPointGain is bool:fallback("Received level-up display rules are still being prepared.");return false
+	if not module_context.hideHitPointGain is bool:refuse("Received level-up display rules are still being prepared.");return false
 	for cls in value.get("snapshot",{}).get("classes",[]):
-		if not cls is Dictionary or not Scalars.integer(cls.get("level"),1,254):fallback("Received class data is unavailable.");return false
+		if not cls is Dictionary or not Scalars.integer(cls.get("level"),1,254):refuse("Received class data is unavailable.");return false
 	rules_scope=identity+[int(value.token)];var published:=rule_publication.begin(raw_tables,rules_scope,active_catalog)
-	if not published.ready:fallback(str(published.reason));return false
+	if not published.ready:refuse(str(published.reason));return false
 	tables=published.tables;rules_version=int(published.publication);publication_text_revision=int(text.revision);warm_definitions()
 	var context: Variant=value.get("draftContext")
 	if not context is Dictionary or not Scalars.integer(context.get("baseFortitude"),-128,127):
-		frontend.present_waiting(text,art,rules_scope+["received-context"],"Waiting for character data…");context_ticket=frontend.ticket.duplicate()
+		frontend.present_waiting(text,rules_scope+["received-context"],"Waiting for character data…");context_ticket=frontend.ticket.duplicate()
 		var waiting:=context_wait.capture(result,identity,frontend.serial,read_actor())
-		if not context_wait.armed:fallback(str(waiting.reason));return false
+		if not context_wait.armed:refuse(str(waiting.reason));return false
 		observe_received();changed.emit();return owns()
 	return start_source()
 func start_source() -> bool:
 	if not owns() or not current_catalog():return false
 	module_context=read_module_context()
-	if not module_context.hideHitPointGain is bool:fallback("Received level-up display rules are still being prepared.");return false
-	if not hit_die_owner.begin(rules_scope,NativeRandom.acquire()):fallback("Native level-up random state is unavailable.");return false
+	if not module_context.hideHitPointGain is bool:refuse("Received level-up display rules are still being prepared.");return false
+	if not hit_die_owner.begin(rules_scope,NativeRandom.acquire()):refuse("Native level-up random state is unavailable.");return false
 	#837f60 copies the three private name strings. Their received projection is
 	# detached here; missing presentation fields never block source navigation.
 	source_title_context.capture(read_actor(),identity,int(result.token),text)
-	var started:=source_owner.begin(result,identity,tables,text,art)
-	if not started.ready:fallback(str(started.get("reason","Level-up choices are being prepared.")));return false
+	var started:=source_owner.begin(result,identity,tables,text)
+	if not started.ready:refuse(str(started.get("reason","Level-up choices are being prepared.")));return false
 	changed.emit();return true
 func observe_received() -> void:
 	# Called at accepted object-publication boundaries, never a frame scan.
@@ -220,23 +223,18 @@ func observe_received() -> void:
 func cancel_waiting(ticket: Array) -> void:
 	if owns() and context_wait.armed and ticket==context_ticket and frontend.owns(ticket):cancel(int(result.token),identity,false)
 func state_changed(_stage: String,ready: bool,reason: String) -> void:
-	if owns() and not ready:defer_fallback(reason)
+	if owns() and not ready:defer_refusal(reason)
 	changed.emit()
-func unbound_child(_stage: String,_model: Dictionary,_ticket: Array) -> void:defer_fallback("This class needs the standard level-up editor.")
-func unavailable(_stage: String,reason: String,_ticket: Array) -> void:defer_fallback(reason)
-func defer_fallback(reason: String) -> void:
-	if not owns() or fallback_pending:return
-	fallback_pending=true;var captured:=rules_scope.duplicate();apply_fallback.call_deferred(captured,reason)
-func apply_fallback(captured: Array,reason: String) -> void:
-	if owns() and rules_scope==captured:fallback(reason)
-func fallback(reason: String) -> void:
+func unbound_child(_stage: String,_model: Dictionary,_ticket: Array) -> void:defer_refusal("No CX level-up page is available for this class.")
+func unavailable(_stage: String,reason: String,_ticket: Array) -> void:defer_refusal(reason)
+func defer_refusal(reason: String) -> void:
+	if not owns() or refusal_pending:return
+	refusal_pending=true;var captured:=rules_scope.duplicate();apply_refusal.call_deferred(captured,reason)
+func apply_refusal(captured: Array,reason: String) -> void:
+	if owns() and rules_scope==captured:refuse(reason)
+func refuse(reason: String) -> void:
 	if not owns():retire();return
-	if frontend.alloy_owner != null:
-		# A resource refusal must not instantiate the legacy editor.
-		frontend.alloy_owner.refuse_level(reason)
-		return
-	var old_result:=result.duplicate(true);var draft:=source_owner.private_draft() if source_owner.wanted and source_owner.class_id>=0 else {};var stage:=source_owner.navigation.stage
-	retire();fallback_requested.emit(old_result,draft,stage,reason)
+	frontend.alloy_owner.refuse_level(reason)
 func primary_feats() -> Array:
 	var prepared: Dictionary=source_owner.snapshot(source_owner.feats.selected)
 	if not prepared.ready:return []
@@ -247,8 +245,8 @@ func primary_feats() -> Array:
 func finalize(_draft: Dictionary,ticket: Array) -> void:
 	if not owns() or not refresh_rule_view() or source_owner.navigation.submitted:return
 	var private:=source_owner.finalization_snapshot(ticket);var application:=read_module_context();var rolled:=hit_die_owner.roll(ticket,private,tables,application)
-	if not rolled.ready:defer_fallback(str(rolled.get("reason","Level-up final rules are unavailable.")));return
-	if not Scalars.integer(rolled.get("hitDie"),1,255):defer_fallback("Active native hit-die result cannot be submitted.");return
+	if not rolled.ready:defer_refusal(str(rolled.get("reason","Level-up final rules are unavailable.")));return
+	if not Scalars.integer(rolled.get("hitDie"),1,255):defer_refusal("Active native hit-die result cannot be submitted.");return
 	var known: Variant=null
 	if source_owner.spells.current(tables):known=source_owner.spells.state.known
 	elif private.get("ready",false):
@@ -257,14 +255,14 @@ func finalize(_draft: Dictionary,ticket: Array) -> void:
 		if before.ready:known=before.value
 	var primary: Array=primary_feats()
 	var review: Dictionary=Summary.compose(source_owner.received,private,source_owner.skills.ranks,primary,known,int(rolled.hitDie),application.hideHitPointGain,tables,text)
-	if not review.ready:defer_fallback(str(review.get("reason","Level-up review rules are unavailable.")));return
+	if not review.ready:defer_refusal(str(review.get("reason","Level-up review rules are unavailable.")));return
 	if not source_owner.set_summary(review,ticket):return
 	if diagnostic_scope==rules_scope:finalization_diagnostics=SourceWitness.capture(rules_scope,ticket,private,primary,application,review,Values.cfg(tables,"FEAT_TOUGHNESS_HP_BONUS",1))
 	changed.emit()
 func submit(proposal: Dictionary,token: int,scope: Array) -> void:
 	if not owns() or scope!=identity or token!=int(result.token) or not refresh_rule_view():return
 	var ticket: Array=source_owner.navigation.ticket;var private:=source_owner.finalization_snapshot(ticket)
-	if not hit_die_owner.current(ticket,private,tables,read_module_context()):defer_fallback("Active level-up die/display rules changed. Reopen Level Up to use them.");return
+	if not hit_die_owner.current(ticket,private,tables,read_module_context()):defer_refusal("Active level-up die/display rules changed. Reopen Level Up to use them.");return
 	command_requested.emit({"kind":"native-level-up","operation":"submit","token":token,"proposal":proposal.duplicate(true)},identity.duplicate());changed.emit()
 func cancel(token: int,scope: Array,_pending: bool) -> void:
 	if not owns() or scope!=identity or token!=int(result.token):return
@@ -276,8 +274,6 @@ func notice(message: String) -> void:
 func rejected(message: String) -> void:
 	if not owns() or not source_owner.navigation.submitted:return
 	source_owner.navigation.result_received=true;notice(message)
-func reopen() -> void:
-	if owns() and is_instance_valid(frontend.surface):frontend.surface.show()
 func retire() -> void:
 	diagnostic_scope=[];finalization_diagnostics={}
 	pending_class_completion={}
@@ -285,7 +281,7 @@ func retire() -> void:
 	hit_die_owner.retire()
 	source_title_context.close()
 	context_wait.close();context_ticket=[]
-	active=false;fallback_pending=false;identity=[];rules_scope=[];rules_version=-1;publication_text_revision=-1;rule_publication.retire();raw_tables={};result={};module_context={};tables={};text=null;art=null;catalog_cache=null;catalog_generation=-1;source_owner.close()
+	active=false;refusal_pending=false;identity=[];rules_scope=[];rules_version=-1;publication_text_revision=-1;rule_publication.retire();raw_tables={};result={};module_context={};tables={};text=null;catalog_cache=null;catalog_generation=-1;source_owner.close()
 	if is_instance_valid(definitions_work):definitions_work.retire()
 	changed.emit()
 func close() -> void:

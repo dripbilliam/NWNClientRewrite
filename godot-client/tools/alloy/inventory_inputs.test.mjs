@@ -77,7 +77,7 @@ function nativeActions(session,replies,report={},alloyLiveTrial=false,alloyRende
  assert.ok(sheetTrial,'sheet trial scope');
  const dispatch=compileFunction(`
   ${sheetTrial}
-  const actionQuickbarCheck=false,actionSpecialAttackCheck=false,actionFeatCheck=false,actionCheck=false,levelSourceCheck=false;
+  const actionQuickbarCheck=false,actionSpecialAttackCheck=false,actionFeatCheck=false,actionCheck=false;
   const levelClassTrial=false,levelSubmitTrial=false,voiceMenuTrial=false,actionRadialCheck=false,invitationFixture=false;
   return async message=>{${actions}};
  `,['session','send','report','alloyLiveTrial','alloyRenderer','macro','lobby'],{filename:'actual-native-action-dispatch.cjs'});

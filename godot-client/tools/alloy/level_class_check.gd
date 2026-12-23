@@ -3,7 +3,8 @@ extends RefCounted
 ## second Wizard visit can request Summary OK. Every other route must Cancel.
 const Summary = preload("res://tools/alloy/level_summary_check.gd")
 const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
-const PAGES := ["attributes", "skills", "feats", "spells", "domains", "school", "associate", "summary"]
+const PAGES := {"class":20, "attributes":22, "skills":24, "feats":25, "spells":28, "domains":29,
+		"school":30, "associate":31, "summary":36}
 const Sheet = preload("res://tools/alloy/sheet_check.gd")
 const AttributeText = preload("res://systems/native_data/creation_attributes_text.gd")
 const SkillText = preload("res://systems/native_data/creation_skill_text.gd")
@@ -59,6 +60,65 @@ static func _stale(view: int) -> bool:
 	var key: Variant = ClassDB.class_call_static(&"NwnAlloy", &"level_presented", view)
 	return pick is String and "Stale" in pick and key is String and "Stale" in key
 
+# Check every configured script without constructing pages that this class cannot reach.
+static func _bindings(front) -> bool:
+	if front.ALLOY_PAGES.size() != PAGES.size(): return false
+	for stage in PAGES:
+		var script: Script = front.ALLOY_PAGES.get(stage)
+		var prefix := "cx_level_" if stage in ["class", "summary"] else "cx_creation_"
+		if script == null or script.resource_path != "res://tools/alloy/" + prefix + stage + ".gd": return false
+	return true
+
+static func _no_editor(owner) -> bool:
+	var ui = owner.ui
+	var runtime = owner.source_runtime
+	var front = runtime.frontend
+	return runtime.get_parent() == ui and front.get_parent() == runtime and front.alloy_owner == owner \
+			and not ui is CanvasItem and not ui is CanvasLayer and not ui.is_processing_input() \
+			and not ui.is_in_group("native_client_windows") and not ui.has_signal("source_reopen") \
+			and "body" not in ui and "status" not in ui and "controls" not in ui and "alloy" not in ui \
+			and "surface" not in front and "painter" not in front and "source_title_binding" not in front \
+			and "alloy" not in owner and "class_publication" not in owner and "snapshot" not in owner \
+			and "draft" not in owner and "available" not in owner and "protocol_features" not in owner \
+			and ui.find_children("*", "CanvasItem", true, false).is_empty() \
+			and ui.find_children("*", "CanvasLayer", true, false).is_empty()
+
+static func _bound(owner, stage: String, pane, panel: Dictionary, proof: Dictionary) -> bool:
+	var front = owner.source_runtime.frontend
+	return owner.ui.source_active and owner.ui.request_serial == proof.request and pane._level_entry == proof.request \
+			and pane._level_identity == owner.source_identity() and front.owns(pane.scope) and front.stage == stage \
+			and front.panes.get(stage) == pane and pane.get_parent() == front and pane.level_stage == stage \
+			and pane.get_script() == front.ALLOY_PAGES[stage] and pane.role == PAGES[stage] and panel.role == pane.role \
+			and pane.view > 0 and panel.view == pane.view and pane.presented and pane.admitted_revision == pane.revision \
+			and ClassDB.class_call_static(&"NwnAlloy", &"level_presented", pane.view) == 1
+
+static func _released(pane) -> bool:
+	return is_instance_valid(pane) and pane.view == -1 and not pane.presented and not pane.wanted and not pane.is_processing() \
+			and not pane.modal_lease.active and pane.scope.is_empty() and pane._held == -1 and pane._pressed == -1 \
+			and pane._press_scope.is_empty() and pane.admitted_revision == -1
+
+static func _retired(owner, proof: Dictionary, draw: Dictionary) -> String:
+	var front = owner.source_runtime.frontend
+	if not _no_editor(owner) or owner.ui.wanted or owner.ui.source_active or owner.ui.request_serial <= proof.request \
+			or owner.reply_scope.is_open() or owner.reply_scope.pending_count() != 0 or owner.source_runtime.owns() \
+			or owner.submitting or owner.token >= 0 or not owner.requesting_ticket.is_empty() \
+			or front.wanted or not front.ticket.is_empty() or front.alloy_dialog() != null or front.alloy_notice() != null \
+			or draw.levelShown or draw.get("levelNotice") != null:
+		return "Level Up retained its request, editor or presentation"
+	for pane in front.panes.values():
+		if not _released(pane) or ("popup" in pane and not _released(pane.popup)):
+			return "Level %s retained a CX pane or input lease" % pane.level_stage
+	var last := 0
+	for stage in PAGES:
+		if stage != "class" and not proof.has(stage): continue
+		var receipt: Dictionary = proof if stage == "class" else proof[stage]
+		if receipt.view <= last or not _stale(receipt.view): return "Level %s did not reject its retired view" % stage
+		last = receipt.view
+		receipt.staleRejected = true
+		if stage != "class": receipt.step = "retired"
+	if draw.levelRetired != last: return "Expected retired Level Up view %s, got %s" % [last, draw.levelRetired]
+	return ""
+
 static func _title(runtime, pane, panel: Dictionary, controls: Dictionary, evidence: Dictionary, expected_ref: int) -> String:
 	var front = runtime.frontend
 	var ref: Variant = ClassDB.class_call_static(&"NwnAlloy", &"pre_browser_ref", pane.view, 4)
@@ -95,7 +155,7 @@ static func _attributes(check, world, visit: Dictionary, owner, before: Array) -
 	while check.is_processing() and not session.closing:
 		await RenderingServer.frame_post_draw
 		if not check._same_visit(world, visit) or session.closing or owner.token != proof.token \
-				or not runtime.owns() or not owner.ui.wanted or owner.ui.visible or owner.ui.body != null \
+				or not runtime.owns() or not owner.ui.wanted or owner.ui.request_serial != proof.request \
 				or owner.submitting or before != _facts(owner.desktop):
 			return "Level Up lost the original request or changed the actor before Cancel"
 		if draft.class_preparing: continue
@@ -106,8 +166,8 @@ static func _attributes(check, world, visit: Dictionary, owner, before: Array) -
 		var draw: Dictionary = session._alloy_renderer.stats()
 		var panel: Variant = draw.get("levelPanel")
 		if not panel is Dictionary or panel.view != pane.view or panel.presents <= 0: continue
-		if pane is Control or pane.level_stage != "attributes" or pane.modal_lease.active or front.modal_order.has_live_top() \
-				or not draw.levelShown or panel.role != 22 or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 \
+		if not _bound(owner, "attributes", pane, panel, proof) or pane.modal_lease.active or front.modal_order.has_live_top() \
+				or not draw.levelShown or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 \
 				or panel.issued <= 0 or draw.get("preBrowser") != null or not draft.current(front.ticket) \
 				or not pane.bounds("cg_levup_attrib").has_area() or pane.bounds("costedit").has_area():
 			return "Attributes did not own its nonmodal level-up panel"
@@ -215,7 +275,7 @@ static func _skills(check, world, visit: Dictionary, owner, before: Array) -> St
 	while check.is_processing() and not session.closing:
 		await RenderingServer.frame_post_draw
 		if not check._same_visit(world, visit) or session.closing or owner.token != proof.token \
-				or not runtime.owns() or not owner.ui.wanted or owner.ui.visible or owner.ui.body != null \
+				or not runtime.owns() or not owner.ui.wanted or owner.ui.request_serial != proof.request \
 				or owner.submitting or before != _facts(owner.desktop):
 			return "Level Skills lost the original request or changed the actor"
 		if front.stage != "skills" or draft.class_id != proof.chosen \
@@ -231,9 +291,9 @@ static func _skills(check, world, visit: Dictionary, owner, before: Array) -> St
 		if panel.presents == evidence.get("presents", -1) and pane._values_dirty:
 			evidence.awaitingEdit = int(evidence.get("awaitingEdit", 0)) + 1
 			continue
-		if pane is Control or "icons" in pane or "ranks" in pane or pane.level_stage != "skills" \
+		if not _bound(owner, "skills", pane, panel, proof) or "icons" in pane or "ranks" in pane \
 				or not pane.modal_lease.admits() or not draw.levelShown or draw.get("preBrowser") != null \
-				or panel.role != 24 or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 or panel.issued <= 0 \
+				or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 or panel.issued <= 0 \
 				or not panel.get("skills") is Dictionary or (evidence.has("view") and pane.view != evidence.view):
 			return "Level Skills did not retain the active CX modal"
 		var native: Dictionary = panel.skills
@@ -347,7 +407,6 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 	if through_spells: stage = "spells"
 	var previous = skills
 	var previous_stage := "skills"
-	var role: int = {"spells":28, "domains":29, "feats":25, "school":30}[stage]
 	var title_ref: int = {"spells":368, "domains":5982, "feats":397, "school":381}[stage]
 	var ranks: Array = draft.skills.ranks.duplicate()
 	if stage == "school":
@@ -380,7 +439,7 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 	while check.is_processing() and not session.closing:
 		await RenderingServer.frame_post_draw
 		if not check._same_visit(world, visit) or session.closing or owner.token != proof.token \
-				or not runtime.owns() or not owner.ui.wanted or owner.ui.visible or owner.ui.body != null \
+				or not runtime.owns() or not owner.ui.wanted or owner.ui.request_serial != proof.request \
 				or owner.submitting or before != _facts(owner.desktop):
 			return "Level %s lost the original request or changed the actor" % stage
 		if front.stage != stage or not draft.current(front.ticket) or draft.class_id != proof.chosen \
@@ -393,7 +452,7 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 		var panel: Variant = draw.get("levelPanel")
 		if not panel is Dictionary or panel.view != pane.view or panel.presents <= 0: continue
 		if pane is Control or pane.level_stage != stage or "assets" in pane or "icons" in pane \
-				or panel.role != role or panel.scene <= 0 or panel.panel <= 0 or panel.camera <= 0 \
+				or panel.role != PAGES[stage] or panel.scene <= 0 or panel.panel <= 0 or panel.camera <= 0 \
 				or not panel.get(stage) is Dictionary or draw.get("preBrowser") != null \
 				or (evidence.has("view") and pane.view != evidence.view):
 			return "Level %s lost its CX panel" % stage
@@ -419,6 +478,7 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 			if not issue.is_empty(): return issue
 			continue
 		if not pane.available() or panel.issued <= 0: continue
+		if not _bound(owner, stage, pane, panel, proof): return "Level %s lost the active CX binding" % stage
 		if stage not in ["feats", "summary"]:
 			if pane.modal_lease.active or front.modal_order.has_live_top(): return "Level %s unexpectedly claimed a modal" % stage
 		elif not pane.modal_lease.admits(): return "Level %s lost its modal" % stage
@@ -444,12 +504,10 @@ static func _after_skills(check, world, visit: Dictionary, owner, before: Array,
 			previous_stage = stage
 			if stage == "spells" and through_spells:
 				stage = "associate"
-				role = 31
 				title_ref = 5607
 				probe = preload("res://tools/alloy/level_associate_check.gd").new()
 			elif stage == "associate" and through_associate:
 				stage = "summary"
-				role = 36
 				probe = Summary.new()
 			else:
 				return "Unexpected attempt to advance beyond the tested page"
@@ -478,9 +536,8 @@ static func run(check, world, visit: Dictionary, submit := false) -> String:
 	var proof := {"success":false, "actor":world.controlled_id, "step":"sheet", "pending":false, "cancelled":false}
 	visit.levelClass = proof
 	print("ALLOY live • Level Up • sheet")
-	if not owner.source_configured or not ui.alloy or ui.wanted or ui.body != null or ui.status != null \
-			or ui.visible or ui.is_processing_input() or ui.is_in_group("native_client_windows") \
-			or desktop.sheet.wanted:
+	if not owner.source_configured or not _no_editor(owner) or not _bindings(owner.source_runtime.frontend) \
+			or ui.wanted or ui.source_active or desktop.sheet.wanted:
 		return "Unexpected Level Up owner, editor or record binding"
 	var player: Dictionary = desktop.party.rows[0]
 	var level: Button = desktop.party.cards[player.entryId].get_node("Box/Level")
@@ -514,17 +571,20 @@ static func run(check, world, visit: Dictionary, submit := false) -> String:
 				var at: Variant = Sheet._point(window, desktop, visit.epoch, 8)
 				if at is String: return at
 				proof.sheetView = record.view
+				var serial: int = ui.request_serial
 				for down in [true, false]: Pointer._button(window, at, down)
-				if not ui.wanted or not ui.source_active or not front.wanted: return "Level Up did not start a real request"
+				if not ui.wanted or not ui.source_active or not front.wanted or ui.request_serial != serial + 1:
+					return "Level Up did not start exactly one request"
+				proof.request = ui.request_serial
 				proof.step = "choices"
 				print("ALLOY live • Level Up • waiting for classes")
 			"choices":
-				if not ui.wanted or ui.visible or ui.body != null or front.stage != "class":
+				if not ui.wanted or ui.request_serial != proof.request or front.stage != "class":
 					return "Unexpected Level Up window during begin"
 				var pane = front.alloy_dialog()
 				if pane == null or not pane.available() or not panel is Dictionary or panel.presents <= 0: continue
 				if not draw.levelShown or pane is Control or "assets" in pane or "row_buttons" in pane or not pane.modal_lease.admits() \
-						or panel.view != pane.view or panel.role != 20 or panel.scene <= 0 or panel.camera <= 0 \
+						or not _bound(owner, "class", pane, panel, proof) or panel.scene <= 0 or panel.camera <= 0 \
 						or panel.panel <= 0 or panel.issued <= 0 or draw.get("preBrowser") != null:
 					proof.failedOwner = {"shown":draw.levelShown, "legacy":pane is Control or "assets" in pane or "row_buttons" in pane,
 							"modal":pane.modal_lease.admits(), "presented":pane.presented, "view":panel.view, "expected":pane.view,
@@ -538,9 +598,7 @@ static func run(check, world, visit: Dictionary, submit := false) -> String:
 					continue
 				if owner.token < 0 or not owner.source_runtime.owns() or not owner.source_runtime.source_owner.current(front.ticket):
 					return "Level Up failed to bind the active server token"
-				if owner.class_publication != null or not owner.snapshot.is_empty() or not owner.available.is_empty() \
-						or not owner.protocol_features.is_empty() or not owner.draft.is_empty():
-					return "Alloy started the legacy Level Up editor"
+				if not _no_editor(owner): return "Alloy started the legacy Level Up editor"
 				var rows: Array = pane.state.entries
 				var native: Dictionary = panel.classChoice
 				if rows.is_empty() or native.count != rows.size() or native.rows.size() != rows.size() \
@@ -661,29 +719,21 @@ static func run(check, world, visit: Dictionary, submit := false) -> String:
 					proof.step = "retired"
 					continue
 				if not session.probe_browser_click(pane, "cancelbutton", 1): return "Level Up Cancel missed"
-				if pane.is_current() or front.wanted or ui.wanted or ui.visible or owner.submitting or owner.token >= 0 \
+				if pane.is_current() or front.wanted or ui.wanted or ui.source_active or owner.submitting or owner.token >= 0 \
 						or before != _facts(desktop) or pane.modal_lease.active:
 					return "Cancel failed to clear the Level Up ticket or changed the actor"
 				proof.cancelled = true
 				proof.step = "retired"
 			"retired":
 				if panel != null: continue
-				var retired: int = proof.view
-				for page in PAGES:
-					if proof.has(page): retired = proof[page].view
-				if draw.levelRetired != retired or draw.levelShown or draw.get("levelNotice") != null or not _stale(retired):
-					return "Expected retired Level Up view %s, got %s" % [retired, draw.levelRetired]
-				for page in PAGES:
-					if proof.has(page):
-						proof[page].staleRejected = true
-						proof[page].step = "retired"
-				proof.staleRejected = true
+				var issue := _retired(owner, proof, draw)
+				if not issue.is_empty(): return issue
 				if sheet.wanted and not _record_key(desktop, window): return "Character sheet lost key binding"
 				proof.step = "closed"
 			"closed":
 				if sheet.wanted or draw.get("characterSheet") != null: continue
 				if submit:
-					if ui.wanted or ui.visible or front.wanted or panel != null or draw.levelNotice != null \
+					if ui.wanted or ui.source_active or front.wanted or panel != null or draw.levelNotice != null \
 							or owner.reply_scope.is_open() or owner.submitting or owner.token >= 0:
 						return "The submitted Wizard retained Level Up after sheet closure"
 					proof.submit.editorClosed = true

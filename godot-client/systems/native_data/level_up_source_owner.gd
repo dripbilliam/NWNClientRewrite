@@ -45,7 +45,6 @@ var context: Dictionary={}
 var class_context: Dictionary={}
 var tables: Dictionary={}
 var text
-var art
 var identity: Array=[]
 var token:=-1
 var class_id:=-1
@@ -85,14 +84,14 @@ func ensure_associate_jobs(ticket: Array) -> bool:
 	if not associate_jobs.current(ticket):
 		associate_jobs.configure(active_catalog,tables,text,ticket,asset_cache_path,frontend.get("alloy_owner")!=null)
 	return associate_jobs.current(ticket) and is_instance_valid(associate_jobs.assets)
-func begin(value: Dictionary,owner_identity: Array,active_tables: Dictionary,active_text,active_art) -> Dictionary:
+func begin(value: Dictionary,owner_identity: Array,active_tables: Dictionary,active_text) -> Dictionary:
 	close();reason="Private level-up begin context is unavailable."
 	if frontend==null or owner_identity.is_empty() or not Classes.integer(value.get("token"),0,9007199254740991) or not value.get("snapshot") is Dictionary or not value.get("available") is Array or not value.get("protocolFeatures") is Dictionary:return {"ready":false,"reason":reason}
 	if not value.protocolFeatures.get("multiclassRuleset") is bool:return {"ready":false,"reason":reason}
 	if not Classes.integer(value.snapshot.get("actorId"),0,4294967295):return {"ready":false,"reason":reason}
 	if active_text==null or not active_text.has_method("raw"):return {"ready":false,"reason":reason}
 	received=value.snapshot.duplicate(true);context=value.get("draftContext",{}).duplicate(true) if value.get("draftContext") is Dictionary else {}
-	identity=owner_identity.duplicate();token=int(value.token);tables=active_tables;text=active_text;art=active_art
+	identity=owner_identity.duplicate();token=int(value.token);tables=active_tables;text=active_text
 	class_context={"classes":received.get("classes"),"available":value.available.duplicate(),"currentClassIndex":received.get("fieldC0"),"multiclassRulesetFeature":value.protocolFeatures.multiclassRuleset}
 	wanted=true;attributes.selected=-1;navigation.begin(identity+[token]);show_class();return {"ready":class_model().get("ready",false),"reason":reason,"scope":navigation.scope.duplicate()}
 func class_model() -> Dictionary:return class_publication.read(tables,text,class_context)
@@ -103,7 +102,7 @@ func show_class() -> void:
 		if selected!=class_focus_id:class_error=""
 		class_focus_id=selected
 	var model:=class_model();reason=class_error if model.get("ready",false) else "Active mode1 class data is unavailable."
-	frontend.present_class(model,Values.cfg(tables,"CHARGEN_ENABLE_RECOMMENDED_BUTTON",1)!=0,text,art,navigation.ticket);state_changed.emit("class",model.get("ready",false),reason)
+	frontend.present_class(model,Values.cfg(tables,"CHARGEN_ENABLE_RECOMMENDED_BUTTON",1)!=0,text,navigation.ticket);state_changed.emit("class",model.get("ready",false),reason)
 	if class_focus_id>=0:frontend.class_selection(class_focus_id)
 	if not class_error.is_empty():frontend.class_problem(class_error,navigation.ticket)
 func current(ticket: Array) -> bool:return wanted and frontend!=null and frontend.owns(ticket) and frontend.scope==navigation.ticket and frontend.stage==navigation.stage
@@ -117,7 +116,7 @@ func attribute_model() -> Dictionary:
 func enter_skills() -> void:
 	var ready:=skills.configure(received,class_id,attributes.selected,tables)
 	var model:=skills.compose(tables,text);reason=str(model.get("reason",""))
-	frontend.present_middle("skills",model,recommendation_enabled(),text,art,navigation.ticket);state_changed.emit("skills",ready,reason)
+	frontend.present_middle("skills",model,recommendation_enabled(),text,navigation.ticket);state_changed.emit("skills",ready,reason)
 func recommendation_enabled() -> bool:return Values.cfg(tables,"CHARGEN_ENABLE_RECOMMENDED_BUTTON",1)!=0
 func class_rules_current() -> bool:
 	for name in class_inputs:
@@ -199,7 +198,7 @@ func recommendation_result(stage: String,value: Dictionary,ticket: Array) -> voi
 func enter_feats() -> void:
 	feats.configure(received,class_id,attributes.selected,skills.ranks,context)
 	var model:=feats.model(tables,text);reason=str(model.get("reason",""))
-	frontend.present_middle("feats",model,recommendation_enabled(),text,art,navigation.ticket);state_changed.emit("feats",model.get("ready",false),reason)
+	frontend.present_middle("feats",model,recommendation_enabled(),text,navigation.ticket);state_changed.emit("feats",model.get("ready",false),reason)
 func accepted(stage: String,id: int,ticket: Array) -> void:
 	if not current(ticket) or stage!=navigation.stage:return
 	if recommendation_pending or class_preparing:return
@@ -214,7 +213,7 @@ func accepted(stage: String,id: int,ticket: Array) -> void:
 		if not same_rules() or not skills.current_tables(tables):return
 		var prepared:=snapshot()
 		if not prepared.get("ready",false):
-			reason=str(prepared.get("reason",""));frontend.present_middle("skills",{"ready":false,"reason":reason},false,text,art,navigation.ticket);state_changed.emit("skills",false,reason);return
+			reason=str(prepared.get("reason",""));frontend.present_middle("skills",{"ready":false,"reason":reason},false,text,navigation.ticket);state_changed.emit("skills",false,reason);return
 		var next:=navigation.after_skills(navigation.ticket,{"normal":prepared.source.normal,"bonus":prepared.source.bonus},tables)
 		if next.ready and next.stage=="feats":enter_feats()
 		elif next.ready:show_post()
@@ -296,13 +295,13 @@ func show_post() -> void:
 	if stage=="spells":
 		var prepared_source:=snapshot()
 		var prepared:=spells.configure(received,prepared_source,tables,text,selected_school)
-		var model:=spells.model(tables);reason=str(prepared.get("reason",""));frontend.present_middle(stage,model,recommendation_enabled(),text,art,navigation.ticket);state_changed.emit(stage,prepared.get("ready",false),reason);return
+		var model:=spells.model(tables);reason=str(prepared.get("reason",""));frontend.present_middle(stage,model,recommendation_enabled(),text,navigation.ticket);state_changed.emit(stage,prepared.get("ready",false),reason);return
 	var model: Dictionary={"ready":false,"reason":"Original mode1 child adapter is unavailable."}
 	if stage=="domains":model=Children.domains(received,tables,text,class_id)
 	elif stage=="school":model=Children.school(received,tables,class_id)
 	elif stage=="associate":model=Children.associate(received,class_id,tables,text)
 	if stage in ["domains","school"] or stage=="associate" and active_catalog!=null:
-		frontend.present_child(stage,model,recommendation_enabled(),text,art,navigation.ticket);state_changed.emit(stage,model.get("ready",false),str(model.get("reason","")));return
+		frontend.present_child(stage,model,recommendation_enabled(),text,navigation.ticket);state_changed.emit(stage,model.get("ready",false),str(model.get("reason","")));return
 	# Associate preview/name jobs remain an explicit integration boundary.
 	child_requested.emit(stage,model,navigation.ticket.duplicate());state_changed.emit(stage,false,str(model.get("reason","Mode1 child controls are not bound.")))
 func private_draft() -> Dictionary:
@@ -378,6 +377,6 @@ func close() -> void:
 	class_publication.reset()
 	if frontend!=null:frontend.dismiss()
 	if is_instance_valid(associate_jobs):associate_jobs.retire()
-	wanted=false;navigation.close();received={};context={};class_context={};tables={};text=null;art=null;identity=[];token=-1;class_id=-1;attributes.selected=-1;skills=Skills.new();feats=Feats.new();spells=Spells.new();known_delta={};removed_delta={};selected_domains=[];selected_school=-1;domain_grants=[];associate_value={};finalization={};initial_tables={}
+	wanted=false;navigation.close();received={};context={};class_context={};tables={};text=null;identity=[];token=-1;class_id=-1;attributes.selected=-1;skills=Skills.new();feats=Feats.new();spells=Spells.new();known_delta={};removed_delta={};selected_domains=[];selected_school=-1;domain_grants=[];associate_value={};finalization={};initial_tables={}
 	recommendation_pending=false;recommendation_diagnostics={}
 	class_preparing=false;pending_class_id=-1;pending_class_ticket=[];class_inputs={};class_focus_id=-1;class_error="";class_diagnostics={}

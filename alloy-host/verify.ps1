@@ -248,7 +248,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'tile_light_scope_check' 'Alloy tile light scope verified'
             Invoke-AlloyClientCheck 'caster_selection_check' 'retired shadow selection absent'
             Invoke-AlloyClientCheck 'light_input_owner_check' 'Alloy client verified animated light facts without a Godot light or registry'
-            Invoke-AlloyClientCheck 'creation_bindings_check' 'Alloy creation bindings verified across 17 panels, refusal, reopening and teardown'
+            Invoke-AlloyClientCheck 'creation_bindings_check' 'Alloy bindings verified across 17 creation and 9 level-up panels, refusal, reopening and teardown'
             Invoke-AlloyClientCheck 'dm_scene_inputs_check' 'Alloy DM scene command gates verified'
             Invoke-AlloyClientCheck 'env_map_inputs_check' 'Alloy environment input activation verified'
             Invoke-AlloyClientCheck 'scene_sky_check' 'Alloy scene sky inputs verified'

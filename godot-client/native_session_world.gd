@@ -1640,7 +1640,7 @@ func _profile_tick() -> void:
 	if not pending_creator.is_empty():open_pending_creation()
 	if not closing and is_instance_valid(gameplay_ui) and gameplay_ui.desktop.level_owner!=null and not gameplay_ui.desktop.level_owner.source_configured and is_instance_valid(render_menu):
 		var level_pregame=render_menu.pregame
-		if is_instance_valid(level_pregame) and level_pregame.catalog!=null:gameplay_ui.desktop.level_owner.configure_source(null,level_pregame.text,level_pregame.catalog,level_pregame.cache_path)
+		if is_instance_valid(level_pregame) and level_pregame.catalog!=null:gameplay_ui.desktop.level_owner.configure_source(level_pregame.text,level_pregame.catalog,level_pregame.cache_path)
 	if is_instance_valid(stock_options) and stock_options.visible and is_instance_valid(render_settings.content) and render_settings.content.is_visible_in_tree() and Time.get_ticks_msec()-settings_at>=500:
 		settings_at=Time.get_ticks_msec(); var began:=FrameProfile.begin()
 		render_settings.update_performance(frame_profile.snapshot() if is_instance_valid(frame_profile) else {})
@@ -1939,9 +1939,6 @@ func receive_profiled(message: Dictionary) -> void:
 		"nearby-interaction-result":
 			if is_instance_valid(world_input) and not render_settings.alloy_interact:
 				world_input.receive_nearby_result(message)
-		"probe-level-source":
-			if args.get("level-source-check","")!="true":return
-			run_optional_live_probe("res://tests/native_live_level_up_source_probe.gd")
 		"probe-live-actions":
 			if args.get("actions-check","")!="true": return
 			run_optional_live_probe("res://tests/native_live_actions_probe.gd")

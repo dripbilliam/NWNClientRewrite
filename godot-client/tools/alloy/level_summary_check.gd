@@ -82,7 +82,7 @@ static func submit_once(check, world, visit: Dictionary, owner, pane) -> String:
 					or owner.reply_scope.pending_count() != 1:
 				return "Summary submission refused or no longer pending"
 			continue
-		if owner.ui.source_active or owner.ui.visible or runtime.frontend.wanted or runtime.owns() \
+		if owner.ui.source_active or owner.ui is CanvasItem or owner.ui is CanvasLayer or runtime.frontend.wanted or runtime.owns() \
 				or owner.submitting or owner.token >= 0 or owner.reply_scope.is_open() \
 				or owner.reply_scope.pending_count() != 0 or pane.modal_lease.active:
 			return "Level request survived the server reply"

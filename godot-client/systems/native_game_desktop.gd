@@ -76,7 +76,6 @@ var buff_frame
 var action_queue
 var level_up
 var level_owner
-var level_rules_waiting:=false
 var radial
 var alloy_menu
 enum MenuRoot { PLAIN=1, CREATURE=2, TRAP=5, ITEM=6, PLACEABLE=7, DOOR=8, QUICKBAR=9 }
@@ -209,7 +208,7 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	map_frame=preload("res://systems/native_map_frame.gd").new(); add_child(map_frame); map_frame.configure(self,catalog,cache_path)
 	players=preload("res://systems/server_players.gd").new(); ui.controls.add_child(players); players.setup(layout,ui.alloy_party); players.request.connect(input_request)
 	players_frame=preload("res://systems/native_players_frame.gd").new(); add_child(players_frame); players_frame.configure(self,catalog,cache_path)
-	level_up=preload("res://systems/server_level_up.gd").new(ui.alloy_party); ui.controls.add_child(level_up); level_up.setup(layout)
+	level_up=preload("res://systems/server_level_up.gd").new(); ui.controls.add_child(level_up)
 	level_owner=preload("res://systems/native_level_up.gd").new(); level_owner.configure(self,level_up); level_up.request.connect(level_owner.input)
 	if ui.alloy_party:
 		buffs=preload("res://tools/alloy/cx_effect_bar.gd").new()
@@ -570,8 +569,6 @@ func _process(_delta: float) -> void:
 			for index in 36: rows.append({"empty":true,"label":"Loading shortcut rules…","enabled":false,"uses":null,"icon":"","itemIcon":false})
 			serial+=1; quickbar.receive({"kind":"quickbar-view","quickbarId":serial,"rows":rows})
 		return
-	if level_rules_waiting and not level_owner.draft.is_empty() and class_tables_ready(int(level_owner.draft.classId)):
-		level_rules_waiting=false; level_owner.render()
 	if is_instance_valid(radial) and not theme_ready and owner_ui.skin_owner.announced:
 		theme_ready=true; radial.stage.theme=owner_ui.skin_owner.theme()
 	if not party.alloy_party: pump_map_art()
@@ -2368,7 +2365,7 @@ func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 	if is_instance_valid(journal_frame) and journal_frame.blocks_pointer(point): return true
 	if action_queue.blocks_pointer(point) or party.blocks_pointer(point) or buffs.blocks_pointer(point) or (alloy_menu.blocks_pointer(point) if is_instance_valid(alloy_menu) else radial.blocks_pointer(point)): return true
 	if not for_cx_bar and quickbar.blocks_pointer(point): return true
-	for view in [sheet,book,journal,area_map,players,level_up]:
+	for view in [sheet,book,journal,area_map,players]:
 		if is_instance_valid(view) and view.visible and view.get_global_rect().has_point(point): return true
 	return false
 func panel_input_ready() -> bool:
@@ -2447,18 +2444,6 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	else:
 		var panels:={KEY_C:"character",KEY_M:"map",KEY_J:"journal",KEY_O:"options",KEY_R:"rest"}
 		if panels.has(event.keycode): panel(str(panels[event.keycode])); get_viewport().set_input_as_handled()
-func class_tables_ready(class_id: int) -> bool:
-	var ready:=true; var cls:=rules.row("classes",class_id)
-	for field in ["StatGainTable","SpellGainTable","SpellKnownTable","AttackBonusTable","SavingThrowTable","SkillsTable","FeatsTable","BonusFeatsTable"]:
-		var name:=str(Rules.cell(cls,field,"")).to_lower()
-		if name.is_empty() or name=="****" or owner_ui.text.tables.has(name): continue
-		ready=false
-		if not owner_ui.table_jobs.values().has(name) and owner_ui.catalog.has_resource(name,2017):
-			var id: int=owner_ui.assets.request(name,2017,"2da")
-			if id>=0: owner_ui.table_jobs[id]=name
-		elif not owner_ui.catalog.has_resource(name,2017): owner_ui.text.tables[name]={}
-	if not ready: level_rules_waiting=true
-	return ready
 func receive(message: Dictionary) -> void:
 	if message.kind!="native-action-result": return
 	if is_instance_valid(quickcast) and quickcast.receive(message): return
@@ -2502,7 +2487,8 @@ func radial_diagnostic() -> Dictionary:
 	return {"actor_id":actor_id,"area_id":area_id,"generation":generation,"classes":ability_rules.classes(current).duplicate(true),"feats":rules.feats(current).slice(0,512),"innate":current.get("playerState",{}).get("specialAbilities",[]).slice(0,512),"class_tables":tables,"pending_class_tables":ability_tables_pending.duplicate(),"errors":ability_rules.errors+spell_rules.errors,"active":radial_active(),"path":radial_stack.map(func(menu):return str(menu.get("title",menu.get("kind","Menu")))),"history":radial_history.duplicate(true),"worldContext":world_radial_coverage.duplicate(true)}
 func snapshot() -> Dictionary:
 	var menus: Dictionary={}
-	for pair in [["character",sheet],["spells",book],["journal",journal],["map",area_map],["players",players],["level_up",level_up]]: menus[pair[0]]=is_instance_valid(pair[1]) and pair[1].visible
+	for pair in [["character",sheet],["spells",book],["journal",journal],["map",area_map],["players",players]]: menus[pair[0]]=is_instance_valid(pair[1]) and pair[1].visible
+	menus["level_up"] = is_instance_valid(level_up) and level_up.wanted
 	if is_instance_valid(alloy_spells): menus.spells=alloy_spells.opened
 	return {"native_only":true,"menus":menus,"radial_diagnostics":radial_diagnostic(),"party_members":party.rows.size(),"party_skin":party_frame.snapshot(),"players_skin":players_frame.snapshot(),"quickbar_slots":quickbar.rows.size(),"quickbar_skin":quickbar_frame.snapshot(),"journal_skin":journal_frame.snapshot(),"buffs":buffs.buttons.size(),"queued_actions":action_queue.rows.size(),"cancel_pending":action_queue.pending.size(),"radial":radial_active(),"targeting":not target.is_empty(),"map_art":area_map.board.art.size(),"map_skin":map_frame.snapshot(),"art":art.models.snapshot(),"missing_art":art.failed.keys(),"raw_data_retirement_enabled":raw_data_retirement_enabled,"raw_data_retirements":raw_data_retirements,"radial_skin":radial.skin_snapshot() if is_instance_valid(radial) else {},"stale_art_bindings":art.stale_bindings,"full_binary_parity":false}
 func close() -> void:
