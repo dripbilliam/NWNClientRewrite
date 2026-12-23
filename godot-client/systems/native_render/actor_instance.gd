@@ -10,7 +10,6 @@ var use_prepared_skins:=SkinPreparation.configured_enabled()
 # Assemble original native model data into the existing Godot rig/skin owner.
 # The adapter itself performs no JS export, GLB import or asset transfer.
 const Rigs=preload("res://systems/model_rigs.gd")
-const SkeletalRigs=preload("res://systems/native_render/skeletal_rigs.gd")
 const PointLight=preload("res://systems/native_render/model_point_light.gd")
 const ModelReference=preload("res://systems/native_render/model_reference.gd")
 const MeshProvenance=preload("res://systems/native_render/visibility/mesh_provenance.gd")
@@ -30,7 +29,6 @@ var model_names: Array=[]
 var source_dependencies: Array=[]
 var registry: Dictionary={"meshes_by_name":{}}
 var retired:=false
-var use_skeleton:=false
 # The world object stream marks CX-owned models before installation.
 # Keep the authored Part as an anchor, without creating another child model.
 var alloy_object_references := false
@@ -95,7 +93,7 @@ func sync_creature_visual_scale(input: Variant,world_timer: Variant=null, timer_
 	_visual_scale=value
 	alloy_pose_pending = true
 	scale=_visual_base_scale*value
-	if not use_skeleton and is_instance_valid(rigs) and rigs.entities.has(object_id):
+	if is_instance_valid(rigs) and rigs.entities.has(object_id):
 		rigs.entities[object_id]["wearer_visual_scale"]=value
 
 func vector(values: PackedFloat32Array,index: int) -> Vector3:
@@ -263,9 +261,8 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 	var source:={"id":id,"nodes":nodes,"models":models,"attachments":attachments,"clipMap":maps.get("0",{}),"sideMaps":maps,"animationSource":0,"context":animation_context,"bodyType":int(animation_context.get("fieldDE",0)),"model18":pieces.any(func(piece):return int(piece.get("partIndex",-1))==18)}
 	_configure_look(animation_context)
 	Timing.finish("actor_install_bindings_ms",began); began=Timing.begin()
-	rigs=SkeletalRigs.new() if use_skeleton else Rigs.new()
-	if not use_skeleton:
-		rigs.set_meta("_nwn_rig_phase_owner", true)
+	rigs=Rigs.new()
+	rigs.set_meta("_nwn_rig_phase_owner", true)
 	add_child(rigs)
 	rigs.configure(registry,{id:self},{"rigs":{"version":1,"assets":assets,"entities":[source]},"meshes":bindings})
 	Timing.finish("actor_install_rigs_ms",began); began=Timing.begin()
@@ -387,11 +384,11 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 		failure = "Original ASCII skin data requires native decoding: " + str(model.name)
 		return false
 	var native: bool = bundle.get("alloy_actor_materials", false)
-	if native and (use_skeleton or data.has("native_upload") or data.has("native_draw_buffers") or row.get("skin", {}).has("native_upload")):
+	if native and (data.has("native_upload") or data.has("native_draw_buffers") or row.get("skin", {}).has("native_upload")):
 		failure = "Unexpected Godot draw or skin data on an Alloy rig"
 		return false
 	var geometry = shared_pool.hidden_geometry(bundle.sha256, index, data) if native else shared_pool.geometry(
-		bundle.sha256, index, data, use_skeleton and not row.has("skin"))
+		bundle.sha256, index, data)
 	if geometry == null: failure = shared_pool.failure; return false
 	var mesh := MeshInstance3D.new()
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -477,9 +474,8 @@ func _install_rigs_begin(state: Dictionary) -> bool:
 	var bindings: Array=state.bindings
 	var attachments: Array=state.attachments
 	var source:={"id":id,"nodes":nodes,"models":models,"attachments":attachments,"clipMap":maps.get("0",{}),"sideMaps":maps,"animationSource":0,"context":animation_context,"bodyType":int(animation_context.get("fieldDE",0)),"model18":pieces.any(func(piece):return int(piece.get("partIndex",-1))==18)}
-	rigs=SkeletalRigs.new() if use_skeleton else Rigs.new()
-	if not use_skeleton:
-		rigs.set_meta("_nwn_rig_phase_owner", true)
+	rigs=Rigs.new()
+	rigs.set_meta("_nwn_rig_phase_owner", true)
 	add_child(rigs)
 	return rigs.begin_configure(registry,{id:self},{"rigs":{"version":1,"assets":assets,"entities":[source]},"meshes":bindings})
 func _publish_actor_source(part: Node3D, source_row: Dictionary) -> void:
@@ -603,7 +599,7 @@ func reattach_references(target: Node3D,model_index: int=0) -> bool:
 func _configure_look(context: Dictionary) -> void:
 	look_part = context.get("look_part", "head_g")
 	look_index = impact_lookup.get(look_part, -1)
-	look_enabled = look_index >= 0 and context.has("look_arcs") and not use_skeleton
+	look_enabled = look_index >= 0 and context.has("look_arcs")
 	look_arcs = context.get("look_arcs", Vector2.ZERO)
 	look_requested = false
 

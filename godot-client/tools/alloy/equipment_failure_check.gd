@@ -37,12 +37,12 @@ func _catalog() -> Catalog:
 	catalog.install_development_entries(entries)
 	return catalog
 
-func _exercise(native: bool, controlled: int) -> void:
+func _exercise(controlled: int) -> void:
 	var world := World.new()
 	world.area_id = AREA
 	world.generation = 1
 	world.recover_invalid_visuals = true
-	if native: world.set_meta(&"alloy_world_output", true)
+	world.set_meta(&"alloy_world_output", true)
 	root.add_child(world)
 	world.set_process(false)
 	var gear := [{"slot":16, "id":900, "item":{"baseItem":0, "modelType":2, "parts":[1,1,1]}}]
@@ -52,7 +52,7 @@ func _exercise(native: bool, controlled: int) -> void:
 	world.receive_delta([row], [], controlled)
 	var key: String = world.desired[ID].key
 	var stream := Stream.new()
-	stream.recover_invalid_visuals = world.recover_invalid_visuals
+	_check("recover_invalid_visuals" not in stream, "legacy held equipment recovery still exposed")
 	stream.publication_keys = {ID:key}
 	stream.admission_parent = world
 	stream.entry_publication_allowed = world.can_publish_entry_object
@@ -63,24 +63,17 @@ func _exercise(native: bool, controlled: int) -> void:
 	while not stream.done and Time.get_ticks_msec() < deadline:
 		await process_frame
 	if _check(stream.done and stream.stats.model_jobs == 4, "missing worker request " + str(stream.stats.errors)):
-		if native:
-			var failure: Dictionary = stream.stats.object_failures.get(ID, {})
-			_check(failure.get("model") == BAD and not str(failure.get("reason", "")).is_empty()
-				and stream.stats.errors.size() == 1, "lost malformed model diagnostic " + str(stream.stats.errors))
-			_check(stream.actors.is_empty() and stream.alloy_creature_models.is_empty()
-				and stream.stats.rendered_creatures == 0, "published partial Alloy wearer")
-		else:
-			_check(stream.stats.errors.is_empty() and stream.stats.warnings.any(func(w):
-				return w.get("model") == BAD and w.get("slot") == 16 and w.get("recovered") == true),
-				"ordinary Godot recovery " + str(stream.stats.errors))
+		var failure: Dictionary = stream.stats.object_failures.get(ID, {})
+		_check(failure.get("model") == BAD and not str(failure.get("reason", "")).is_empty()
+			and stream.stats.errors.size() == 1, "lost malformed model diagnostic " + str(stream.stats.errors))
+		_check(stream.actors.is_empty() and stream.alloy_creature_models.is_empty()
+			and stream.stats.rendered_creatures == 0, "published partial Alloy wearer")
+		_check(stream.stats.publications.is_empty() and not stream.stats.warnings.any(func(w):
+			return w.get("recovered") == true), "malformed held component was recovered")
 		world._profile_process(0.0)
-		if native:
-			_check(world.failed_objects.get(ID, {}).get("key") == key and world.stats.errors.size() == int(controlled == ID)
-				and world.instances.is_empty() and world.installed.is_empty() and world.alloy_creature_models.is_empty(),
-				"wrong failure scope or partial world adoption")
-		else:
-			_check(world.instances.has(ID) and world.instances[ID].model_names == ["auditactor"]
-				and world.instances[ID].equipment_models.is_empty(), "ordinary Godot recovery did not isolate the damaged slot")
+		_check(world.failed_objects.get(ID, {}).get("key") == key and world.stats.errors.size() == int(controlled == ID)
+			and world.instances.is_empty() and world.installed.is_empty() and world.alloy_creature_models.is_empty(),
+			"wrong failure scope or partial world adoption")
 		_check(world.desired[ID].object.appearance.equipment == gear and world.signature(row) == key,
 			"received equipment changed")
 	world.close()
@@ -89,8 +82,7 @@ func _exercise(native: bool, controlled: int) -> void:
 
 func _run() -> void:
 	root.disable_3d = true
-	await _exercise(true, ID)
-	await _exercise(true, -1)
-	await _exercise(false, ID)
+	await _exercise(ID)
+	await _exercise(-1)
 	if not _failed: print("Held equipment failure scope verified")
 	quit(1 if _failed else 0)

@@ -46,7 +46,6 @@ func reload_development_surfaces(bundle: Dictionary, pool) -> String:
 	var next_rasters: Dictionary = bundle.get("textures", {})
 	var changed_rasters := _changed_rasters(previous_rasters, next_rasters)
 	if old.nodes == next.nodes and changed_rasters.is_empty(): return ""
-	if use_skeleton: return "The effect uses skinning."
 	for clip: Dictionary in old.rig_asset.get("clips", []):
 		if not clip.get("meshTracks", []).is_empty(): return "The effect has animated mesh streams."
 	var mesh_by_part: Dictionary = {}

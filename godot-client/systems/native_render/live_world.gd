@@ -187,7 +187,6 @@ func observe_facing_target(object: Dictionary) -> void:
 	var id:=int(object.id)
 	if int(object.objectType)==5 and motion.objects.has(id): motion.objects[id].facingTarget=int(object.get("replicated",{}).get("facingTarget",0x7f000000))
 var minutes_per_hour:=5
-var use_skeleton:=false
 var closed:=false
 var retiring:=false
 var retirement_physics_scan:=OS.get_cmdline_user_args().has("--retirement-physics=scan")
@@ -1333,7 +1332,7 @@ func _emit_instance_ready(id: int,source: Dictionary,instance: Node3D) -> void:
 func publish_programmed_actor_model(lease: Dictionary,replacement: Node3D,native_models: Array) -> bool:
 	if not is_instance_valid(replacement) or replacement.is_queued_for_deletion() or replacement.get_parent()!=self or not GoreModel.current(self,lease): return false
 	if not is_same(replacement.get_meta(GoreModel.PREPARED,{}),lease): return false
-	var native_body: bool = get_meta(&"alloy_world_output",false) and not replacement.has_meta(GoreModel.UNLOADED)
+	var native_body: bool = not replacement.has_meta(GoreModel.UNLOADED)
 	if native_body != (not native_models.is_empty()): return false
 	var id:=int(lease.actor)
 	var previous: Node3D=instances[id]
@@ -2042,7 +2041,7 @@ func _profile_process(delta: float) -> void:
 		var install_began:=Time.get_ticks_usec()
 		adoption_attempts+=1
 		var instance: Node3D=prepared[id]
-		var creature_stream: Creatures = owner if batch.actors and owner is Creatures and get_meta(&"alloy_world_output", false) else null
+		var creature_stream: Creatures = owner if batch.actors and owner is Creatures else null
 		var adoption_key := str(batch.keys.get(id, ""))
 		var adoption_generation := generation
 		if not desired.has(id) or str(desired[id].key)!=adoption_key \
@@ -2195,9 +2194,8 @@ func _profile_process(delta: float) -> void:
 	if not actor_objects.is_empty():
 		var owner_began:=FrameProfile.begin()
 		var owner:=Creatures.new()
-		owner.publication_keys=actor_keys;owner.use_skeleton=use_skeleton;owner.admission_parent=self
+		owner.publication_keys=actor_keys;owner.admission_parent=self
 		owner.render_cloaks_query=render_cloaks_query
-		owner.recover_invalid_visuals = recover_invalid_visuals
 		owner.entry_publication_allowed=can_publish_entry_object
 		if not npc_prep.is_empty():
 			owner.entry_publication_allowed=_entry_npc_publication_allowed

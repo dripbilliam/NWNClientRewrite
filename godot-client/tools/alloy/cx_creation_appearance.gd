@@ -156,20 +156,20 @@ func present_preview(race_id: int, appearance_id: int, value: Dictionary, docume
 	var tables: Dictionary = _creator.rules.tables
 	var source := State.preview_facts(race_id, appearance_id, value, document)
 	var planner := Appearance.new()
-	var body := planner.plan(source, tables, false, true)
+	var body := planner.plan(source, tables, false)
 	if body.is_empty(): return planner.failure
 	var lookup := Animations.new()
 	var context := lookup.context(source, tables)
 	if context.is_empty(): return lookup.failure
 	_animation = lookup.name_for(source.replicated.animation, context)
 	if not lookup.failure.is_empty(): return lookup.failure
-	var pieces := Appearance.body_pieces(body, true)
+	var pieces := Appearance.body_pieces(body)
 	preview_revision += 1
 	var issue: String = ClassDB.class_call_static(BACKEND, &"pre_appearance_begin", view, preview_revision)
 	if not issue.is_empty(): return issue
 	for index in pieces.size():
 		var piece: Dictionary = pieces[index]
-		var model := Appearance.available_model(piece, catalog, true)
+		var model := Appearance.available_model(piece, catalog)
 		if model.is_empty(): return "Missing character creation model " + str(piece.model)
 		Appearance.select_bitmap(piece, catalog)
 		issue = ClassDB.class_call_static(BACKEND, &"pre_appearance_piece", view, preview_revision, model,

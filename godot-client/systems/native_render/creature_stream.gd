@@ -57,8 +57,7 @@ func resume_actor_publication() -> void:
 		_actor_pending={}
 		if pool.has_method("publication_finished"):pool.publication_finished(unit_began,priority)
 func _finish_actor(plan: Dictionary,actor) -> void:
-	if actor.alloy_object_references:
-		alloy_creature_models[int(plan.id)] = plan.pieces
+	alloy_creature_models[int(plan.id)] = plan.pieces
 	if plan.has("combat_actor"):actor.set_meta("native_combat_actor",plan.combat_actor)
 	actor.position=plan.position;actor.rotation.y=plan.rotation;actor.set_meta("world_object_id",plan.id);actors[plan.id]=actor
 	for diagnostic in actor.unattached_equipment + actor.unattached_appearance:
@@ -128,9 +127,7 @@ var alloy_creature_models: Dictionary[int, Array] = {}
 var waiting: Array=[]
 var plans: Array=[]
 var done:=false
-var use_skeleton:=false
 var render_cloaks_query: Callable
-var recover_invalid_visuals := false
 var admission_parent: Node3D
 var entry_publication_allowed: Callable
 var entry_resume_publication_allowed: Callable
@@ -261,14 +258,10 @@ static func pose(object: Dictionary, native_item := false) -> Dictionary:
 func row(name: String,index: int) -> Dictionary:
 	var rows: Array=tables.get(name,{}).get("orderedRows",[])
 	return rows[index] if index>=0 and index<rows.size() else {}
-func _alloy_actor_materials() -> bool:
-	return is_instance_valid(admission_parent) and admission_parent.get_meta(&"alloy_world_output", false) == true
-
 func item_descriptors(item: Dictionary,anchor: String="",scale_value: float=1.0,equipment_slot: int=0,owner_id: int=-1) -> Array:
-	var native_materials := _alloy_actor_materials()
-	var parser:=Items.new(); var plan:=parser.plan(item,tables,native_materials)
+	var parser:=Items.new(); var plan:=parser.plan(item,tables)
 	if plan.is_empty(): object_failed(owner_id,parser.failure); return []
-	var selected:=parser.select(plan,catalog,native_materials)
+	var selected:=parser.select(plan,catalog)
 	if not parser.failure.is_empty(): object_failed(owner_id,parser.failure); return []
 	var ground_bow: bool=anchor.is_empty() and equipment_slot==0 and plan.modelType==2 and int(item.baseItem) in [8,11]
 	var output: Array=[]
@@ -287,9 +280,7 @@ func item_descriptors(item: Dictionary,anchor: String="",scale_value: float=1.0,
 			piece.equipmentVisual={"baseItem":int(item.baseItem),"modelType":int(original.get("ModelType","0"))&255,"itemClass":str(original.get("ItemClass","")).left(10),"itemFlag2a8":int(item.get("field2a8",0))&255}
 			if plan.modelType==2:piece.nativeCompoundFallback=selection.fallback
 		if not anchor.is_empty(): piece.attachment="pq"
-		if native_materials:
-			if plan.plt_rows != null: piece.plt_rows = plan.plt_rows
-		elif plan.palette!=null: piece.paletteColors=plan.palette
+		if plan.plt_rows != null: piece.plt_rows = plan.plt_rows
 		if plan.modelType==1 and catalog.has_resource(selection.name,6): piece.itemPalette=selection.name
 		output.append(piece)
 	return output
@@ -331,15 +322,14 @@ func _plan_object(object: Dictionary) -> void:
 	var placement:=pose(object)
 	if placement.is_empty(): return # Equipped/non-world item registry rows.
 	var pieces: Array=[]; var maps: Dictionary={}; var kind:=int(object.objectType)
-	var native_materials := _alloy_actor_materials()
 	var cloak_hidden_scopes: Array=[]
 	if kind==5:
 		stats.planned_creatures+=1
 		var render_cloaks: bool=not render_cloaks_query.is_valid() or render_cloaks_query.call()
-		var planner:=Appearance.new(); var plan:=planner.plan(object,tables,render_cloaks,native_materials)
+		var planner:=Appearance.new(); var plan:=planner.plan(object,tables,render_cloaks)
 		if plan.is_empty(): object_failed(int(object.id),planner.failure); return
-		pieces = Appearance.body_pieces(plan, native_materials)
-		cloak_hidden_scopes = planner.append_attachments(plan, pieces, catalog, native_materials)
+		pieces = Appearance.body_pieces(plan)
+		cloak_hidden_scopes = planner.append_attachments(plan, pieces, catalog)
 		for warning in planner.warnings: stats.warnings.append({"id":object.id,"reason":warning})
 		var original: Dictionary=row("appearance",int(object.appearance.appearance))
 		pieces.append_array(equipment(object,original,planner))
@@ -363,7 +353,7 @@ func _plan_object(object: Dictionary) -> void:
 	var resolved_pieces: Array=[]
 	for piece in pieces:
 		var covered_by_cloak:=int(piece.get("partIndex",piece.get("nativeVisualScope",-1))) in cloak_hidden_scopes
-		var name := Appearance.available_model(piece, catalog, native_materials)
+		var name := Appearance.available_model(piece, catalog)
 		if name.is_empty():
 			if covered_by_cloak: continue
 			var part_index:=int(piece.get("partIndex",-1))
@@ -373,29 +363,17 @@ func _plan_object(object: Dictionary) -> void:
 				continue
 			object_failed(int(object.id),"Original actor model and fallback are absent",str(piece.model))
 			return
-		var options: Dictionary
-		if native_materials:
-			piece.model = name
-			# Retain the original appearance name for CX admission. The CPU
-			# rig and its request key use the actual level-zero model.
-			name = assets.alloy_primary_model(name)
-			if name.is_empty():
-				object_failed(int(object.id), assets.failure, str(piece.model))
-				return
-			Appearance.select_bitmap(piece, catalog)
-			# No dye, texture or material state contributes to the gameplay
-			# model cache. Different wearers can share one decoded skeleton.
-			options = {"relevant_tracks":true, "alloy_actor_materials":true}
-		else:
-			options = {"plt_candidates":piece.get("pltCandidates",[]),"relevant_tracks":true}
-			if piece.has("paletteColors"): options.palette_colors=piece.paletteColors
-			if piece.has("itemPalette"): options.item_plt=piece.itemPalette
-			if piece.has("metalPalette"): options.metal_palette=piece.metalPalette
-			if piece.get("reflectionAlpha",false):
-				options.reflection_alpha=true
-				options.reflection_map=piece.reflectionMap
-			if kind==5 and (int(piece.get("nativeVisualScope",-1))==243 or int(piece.get("partIndex",-1))==18):
-				options.garment_material_txi=true
+		piece.model = name
+		# Retain the original appearance name for CX admission. The CPU
+		# rig and its request key use the actual level-zero model.
+		name = assets.alloy_primary_model(name)
+		if name.is_empty():
+			object_failed(int(object.id), assets.failure, str(piece.model))
+			return
+		Appearance.select_bitmap(piece, catalog)
+		# No dye, texture or material state contributes to the gameplay
+		# model cache. Different wearers can share one decoded skeleton.
+		var options := {"relevant_tracks":true, "alloy_actor_materials":true}
 		var key:=JSON.stringify([name,options]); piece.key=key
 		piece.source_model=name; piece.source_options=options
 		if covered_by_cloak: piece.covered_by_cloak=true
@@ -486,7 +464,6 @@ func _profile_process(_delta: float) -> void:
 			plans.remove_at(index); stats.stale_publications=int(stats.get("stale_publications",0))+1
 			break
 		if not resolve_cloak_coverage(plan): continue
-		var rejected_held: Variant = null
 		for piece: Dictionary in plan.pieces:
 			if not bundles.has(piece.key):
 				ready = false
@@ -494,51 +471,33 @@ func _profile_process(_delta: float) -> void:
 			var error := str(bundles[piece.key].error)
 			if error.is_empty():
 				continue
-			var failure := {"model": model_specs[piece.key].name, "reason": error}
-			var slot := int(piece.get("equipmentSlot", 0))
-			# The Alloy plan is also the input to CX. A worker failure must
-			# reject this appearance before it can publish an unequipped actor.
-			if recover_invalid_visuals and not _alloy_actor_materials() and int(plan.kind) == 5 and slot in [16, 32] and piece.has("equipmentVisual"):
-				if rejected_held == null:
-					rejected_held = {}
-				if not rejected_held.has(slot):
-					rejected_held[slot] = failure.merged({"id": plan.id, "slot": slot, "recovered": true})
-			else:
-				failures.append(failure)
+			# A broken held piece rejects the whole appearance before CX admission.
+			failures.append({"model": model_specs[piece.key].name, "reason": error})
 		if not failures.is_empty():
 			object_failed(int(plan.id),str(failures[0].reason),str(failures[0].model),failures); plans.remove_at(index); break
-		if rejected_held != null:
-			# Keep the rig coherent by dropping the entire damaged held visual.
-			# Equipment and combat state remain in the received actor snapshot.
-			plan.pieces = plan.pieces.filter(func(piece: Dictionary) -> bool:
-				return not rejected_held.has(int(piece.get("equipmentSlot", 0))))
-			stats.warnings.append_array(rejected_held.values())
-			ready = plan.pieces.all(func(piece: Dictionary) -> bool:
-				return bundles.has(piece.key))
 		if not ready: continue
 		if entry_publication_allowed.is_valid() and not entry_publication_allowed.call(int(plan.id)):continue
 		if pool.has_method("can_publish") and not pool.can_publish(int(plan.id)==controlled_priority): break
 		plans.remove_at(index)
 		var began:=Time.get_ticks_usec()
 		var pieces: Array=[]
-		for source in plan.pieces:
-			var piece: Dictionary=source.duplicate(); piece.bundle=bundles[source.key]; pieces.append(piece)
-		# Ground items and creatures both admit the renderer's selection channels.
-		var actor:=Actor.new();actor.actor_alpha_enabled=true; actor.use_skeleton=use_skeleton; actor.position=plan.position; actor.rotation.y=plan.rotation
-		var native_models: Array = []
-		if _alloy_actor_materials():
-			for piece: Dictionary in plan.pieces:
-				if bundles[piece.key].get("alloy_actor_materials", false) != true:
-					object_failed(int(plan.id), "Unexpected Godot material bundle", piece.model)
-					actor.free()
-					return
-			native_models = plan.pieces
-			actor.use_skeleton = false
-			actor.alloy_object_references = true
+		for source: Dictionary in plan.pieces:
+			var bundle: Dictionary = bundles[source.key]
+			if bundle.get("alloy_actor_materials", false) != true:
+				object_failed(int(plan.id), "Unexpected Godot material bundle", source.model)
+				return
+			var piece := source.duplicate()
+			piece.bundle = bundle
+			pieces.append(piece)
+		var actor := Actor.new()
+		actor.actor_alpha_enabled = true
+		actor.alloy_object_references = true
+		actor.position = plan.position
+		actor.rotation.y = plan.rotation
 		if is_instance_valid(admission_parent): actor.hide(); admission_parent.add_child(actor)
 		else: add_child(actor)
 		if Template.cooperative(pool):
-			if not actor.begin_install(pieces,pool,int(plan.id),plan.maps,int(plan.animation),plan.get("animation_context",{}),native_models):object_failed(int(plan.id),actor.failure);actor.retire()
+			if not actor.begin_install(pieces,pool,int(plan.id),plan.maps,int(plan.animation),plan.get("animation_context",{}),plan.pieces):object_failed(int(plan.id),actor.failure);actor.retire()
 			else:
 				var initial_ms:=(Time.get_ticks_usec()-began)/1000.0
 				stats.publication_ms+=initial_ms;stats.max_publication_ms=maxf(stats.max_publication_ms,initial_ms)
@@ -546,7 +505,7 @@ func _profile_process(_delta: float) -> void:
 				if pool.has_method("construction_finished"):pool.construction_finished(began)
 				resume_actor_publication()
 			break
-		if not actor.install(pieces,pool,int(plan.id),plan.maps,int(plan.animation),plan.get("animation_context",{}),native_models): object_failed(int(plan.id),actor.failure); actor.retire()
+		if not actor.install(pieces,pool,int(plan.id),plan.maps,int(plan.animation),plan.get("animation_context",{}),plan.pieces): object_failed(int(plan.id),actor.failure); actor.retire()
 		else: _finish_actor(plan, actor)
 		var elapsed:=(Time.get_ticks_usec()-began)/1000.0
 		if pool.has_method("publication_finished"): pool.publication_finished(began,int(plan.id)==controlled_priority)

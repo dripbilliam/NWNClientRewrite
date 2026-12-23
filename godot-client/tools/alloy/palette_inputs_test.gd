@@ -50,7 +50,7 @@ func _check_native_rows() -> void:
 	object.appearance.equipment.append({"slot":64,"item":{"parts":[1],"colors":[0,1,2,3,4,255]}})
 	var before := object.duplicate(true)
 	var planner := Appearance.new()
-	var plan := planner.plan(object, tables, true, true)
+	var plan := planner.plan(object, tables)
 	if not _check(plan.get("parts", []).size() == 20 and plan.attachments.size() == 1, "complete modular body " + planner.failure): return
 	_check(plan.get("plt_rows") == [255,275,562,1023,1054,1064,1290,1300,1536,1791], "full root scheme")
 	_check(plan.parts[0].get("plt_rows") == plan.plt_rows, "bare head")
@@ -59,17 +59,15 @@ func _check_native_rows() -> void:
 	_check(plan.attachments[0].get("plt_rows") == [255,275,516,767,1026,1027,1280,1281,1536,1791], "worn cloak")
 	for piece: Dictionary in plan.parts + plan.attachments:
 		_check(not piece.has("paletteColors") and not piece.has("metalPalette"), "no legacy palette alongside native rows")
-	var normal := planner.plan(object, tables)
-	_check(normal.parts[2].paletteColors == [255,19,13,255,30,253,0,254,0,255] and normal.parts[2].metalPalette == "pal_armor01" and not normal.has("plt_rows"), "separate Godot plan")
 	_check(object == before, "replicated data unchanged")
 	var item := {"baseItem":0,"parts":[7],"colors":[10,20,30,40,50,255]}
 	var items := Items.new()
-	_check(items.plan(item,tables,true).get("plt_rows") == [0,256,562,1023,1054,1064,1290,1300,1536,1536], "world item rows")
-	_check(items.plan(item,tables).palette == [0,0,50,255,30,40,10,20,0,0], "Godot item colors")
+	_check(items.plan(item,tables).get("plt_rows") == [0,256,562,1023,1054,1064,1290,1300,1536,1536], "world item rows")
+	_check(not items.plan(item,tables).has("palette"), "no second item palette")
 	item.colors[0] = 256
-	_check(items.plan(item,tables,true).is_empty() and not items.failure.is_empty(), "item index cannot spill into another bank")
+	_check(items.plan(item,tables).is_empty() and not items.failure.is_empty(), "item index cannot spill into another bank")
 	object.appearance.equipment[0].item.partColors[1][2] = -1
-	_check(planner.plan(object,tables,true,true).is_empty() and not planner.failure.is_empty(), "reject invalid part dye")
+	_check(planner.plan(object,tables).is_empty() and not planner.failure.is_empty(), "reject invalid part dye")
 
 # Exercise the same body inputs with a declared cloak, an intentionally
 # invisible table row, a missing model, and the ordinary cloak preference.
@@ -90,7 +88,7 @@ func _check_dressing() -> void:
 			"pmh0_cloak_001:2002", "cloak_002:6"]:
 		inputs[key] = {"identity":key, "bytes":PackedByteArray([1])}
 	catalog.install_development_entries(inputs)
-	var admitted := Appearance.body_pieces(planner.plan(actor, tables, true, true), true)
+	var admitted := Appearance.body_pieces(planner.plan(actor, tables))
 	if not _check(admitted.size() == 4, "root, head and both shoulders"): return
 	var prior := admitted.duplicate(true)
 	var original := actor.duplicate(true)
@@ -164,7 +162,7 @@ func _captured_rows() -> int:
 		armor.colors = sample.base
 		armor.partColors = sample.overrides
 		for key in ["skin","hair","tattoo1","tattoo2"]: a[key] = sample[key]
-		var plan := Appearance.new().plan(object, tables, true, true)
+		var plan := Appearance.new().plan(object, tables)
 		for part: Dictionary in plan.get("parts", []):
 			if not part.has("partIndex"): continue
 			var expected := PackedInt32Array(sample.palettes[part.partIndex])

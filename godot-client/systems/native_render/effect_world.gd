@@ -717,8 +717,6 @@ func advance_actor_gore_waiters() -> void:
 			diagnose("visual.actor-program-unavailable",str(outcome.reason),request.effect)
 func ensure_chunk_model() -> bool:
 	if closed: return false
-	if not world.get_meta(&"alloy_world_output", false):
-		return ensure_models({ActorGoreProgram.DUMMY_MODEL:true})
 	# Only the gameplay rig is needed here. A regular effect with the same
 	# resref has a different material owner and must not share this request.
 	if not chunk_model.is_empty(): return true
@@ -732,18 +730,16 @@ func ensure_chunk_model() -> bool:
 func advance_gore_models() -> void:
 	advance_actor_gore_waiters()
 	if actor_chunk_requests.is_empty(): return
-	var alloy := bool(world.get_meta(&"alloy_world_output", false))
 	if not ensure_chunk_model():
-		if (chunk_job < 0 if alloy else not requested.has(ActorGoreProgram.DUMMY_MODEL)):
-			var reason := "Cannot request the original c_dummy replacement model"
-			if alloy: reason += ": " + str(assets.failure)
+		if chunk_job < 0:
+			var reason := "Cannot request the original c_dummy replacement model: " + str(assets.failure)
 			for request in actor_chunk_requests:
 				diagnose("visual.actor-program-unavailable",reason,request.effect)
 			actor_chunk_requests.clear()
 		return
 	var pending:=actor_chunk_requests
 	actor_chunk_requests=[]
-	var dummy: Dictionary = chunk_model if alloy else bundles[ActorGoreProgram.DUMMY_MODEL]
+	var dummy: Dictionary = chunk_model
 	var published: Dictionary={}
 	for request: Dictionary in pending:
 		var original: Dictionary=request.lease

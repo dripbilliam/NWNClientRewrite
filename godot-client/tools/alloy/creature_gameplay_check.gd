@@ -124,7 +124,6 @@ func _admit_population(rows: Array) -> bool:
 	for row in rows: keys[row.id] = _world.desired[row.id].key
 	stream.publication_keys = keys
 	stream.admission_parent = _world
-	stream.recover_invalid_visuals = _world.recover_invalid_visuals
 	stream.entry_publication_allowed = _world.can_publish_entry_object
 	_world.add_child(stream)
 	stream.configure(_catalog, _world.pool, rows, _world.area_id, "", WIZARD_ID)

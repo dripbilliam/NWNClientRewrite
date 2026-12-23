@@ -94,7 +94,7 @@ func _actor(actor: Actor, native: bool, staged: bool, count: int) -> void:
 		var hit = actor.meshes[index].get_meta(&"native_pick_geometry", null)
 		_check(hit != null and hit.indices.size() == 3, "lost physical pick geometry")
 
-func _creature(world: World, catalog: Catalog, native: bool, staged: bool) -> void:
+func _creature(world: World, catalog: Catalog, staged: bool) -> void:
 	# Supply the two resolved model choices only. Let CreatureStream request
 	# the actual assets, choose the owner and publish the actor and equipment.
 	var stream := Creatures.new()
@@ -112,28 +112,28 @@ func _creature(world: World, catalog: Catalog, native: bool, staged: bool) -> vo
 		piece.key = piece.model
 		piece.source_model = piece.model
 		piece.source_options = {"relevant_tracks":true}
-		if native: piece.source_options[Assets.ALLOY_ACTOR_MATERIALS] = true
+		piece.source_options[Assets.ALLOY_ACTOR_MATERIALS] = true
 		stream.queue_piece(piece)
 	stream.plans.append({"kind":5, "id":42, "position":Vector3.ZERO, "rotation":0.0, "maps":{},
 		"animation":0, "pieces":pieces})
 	await _drain(stream, world.hub)
 	if _check(stream.actors.has(42), "creature not published"):
-		_actor(stream.actors[42], native, staged, 2)
-	_check(world.hub.stats.requested == (0 if native else 2), "unexpected creature reference request")
+		_actor(stream.actors[42], true, staged, 2)
+	_check(world.hub.stats.requested == 0, "unexpected creature reference request")
 	if staged:
 		var canceled := Actor.new()
-		canceled.alloy_object_references = native
+		canceled.alloy_object_references = true
 		world.add_child(canceled)
 		var prepared := pieces.duplicate(true)
 		for piece: Dictionary in prepared: piece.bundle = stream.bundles[piece.key]
-		var started := canceled.begin_install(prepared, world.pool, 43, {}, 0, {}, pieces if native else [])
+		var started := canceled.begin_install(prepared, world.pool, 43, {}, 0, {}, pieces)
 		if _check(started, canceled.failure):
 			for step in 128:
 				if canceled.install_step(1, 0).status != "pending" or canceled.rigs != null: break
 			_check(canceled.rigs != null and not canceled.installation_complete, "no cancellation window")
 			canceled.cancel_install()
 			_check(canceled.rigs == null and canceled.reference_graphs.is_empty() and canceled.meshes.is_empty()
-				and world.hub.ready() and world.hub.stats.requested == (0 if native else 2), "canceled owner published")
+				and world.hub.ready() and world.hub.stats.requested == 0, "canceled owner published")
 		canceled.retire()
 	stream.close()
 	stream.free()
@@ -201,7 +201,7 @@ func _run() -> void:
 			world.add_child(world.hub)
 			world.set_meta(&"native_reference_hub", world.hub)
 			world.hub.configure(catalog, world.pool)
-			await _creature(world, catalog, native, staged)
+			if native: await _creature(world, catalog, staged)
 			await _objects(world, catalog, native, staged)
 			world.hub.close()
 			world.pool.clear()

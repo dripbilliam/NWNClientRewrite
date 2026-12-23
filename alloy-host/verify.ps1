@@ -69,7 +69,7 @@ function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]
         $Parameters = @('--') + $coreFlags
     }
     $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"
-    if ($Name -in 'light_input_owner_check','wardrobe_pixels_check','equipment_pixels_check','creature_pixels_check','actor_lifetime_check',
+    if ($Name -in 'light_input_owner_check','wardrobe_pixels_check','equipment_pixels_check','creature_pixels_check','actor_lifetime_check','nameplate_pixels_check','pose_pixels_check',
             'playback_pixels_check','playback_late_check','loose_item_check','foot_inputs_check','tile_pixels_check','keyhole_world_check','pick_segment_check','water_noise_check','program_texture_check') {
         # The live CX scene checks also start the HUD and require its font exports.
         $gui = Get-Content -LiteralPath "$project/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
@@ -220,7 +220,7 @@ if ($TilePixels -or $ModelLifetime) {
     try {
         $env:NWNANALOG_CATALOG_TEST_INSTALL = Split-Path -Parent (Split-Path -Parent $keyPath)
         $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = '1'
-        $checks = @('actor_inputs_test', 'catalog_inputs_test', 'area_wind_inputs_check')
+        $checks = @('actor_inputs_test', 'actor_install_inputs_test', 'catalog_inputs_test', 'area_wind_inputs_check')
         if ($TilePixels) {
             $checks += 'tile_pixels_check', 'tile_animation_inputs_check', 'tile_reference_inputs_check', 'object_reference_inputs_check', 'object_lod_inputs_check', 'palette_inputs_test', 'tile_motion_check'
             $checks += 'prop_material_inputs_check', 'placeable_light_inputs_check'
@@ -309,6 +309,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'wardrobe_pixels_check' 'Alloy remote equipment arrival verified'
             Invoke-AlloyClientCheck 'pose_clock_check' 'Alloy pose clock verified'
             Invoke-AlloyClientCheck 'pose_pixels_check' 'Alloy pose pixels verified'
+            Invoke-AlloyClientCheck 'nameplate_pixels_check' 'CX Wizard hook retired through c_dummy and unload'
             Invoke-AlloyClientCheck 'foot_inputs_check' 'Alloy foot placement verified'
             Invoke-AlloyClientCheck 'footfall_check' 'Alloy footfall contacts verified' @('--', '--stock-footstep-scene-bsp')
             Invoke-AlloyClientCheck 'footfall_gait_check' 'Alloy footfall contacts verified'
