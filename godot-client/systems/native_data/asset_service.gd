@@ -170,7 +170,7 @@ func _record_emitter_inputs(result: Dictionary) -> void:
 func request(name: String, type: int, decoder: String = "bytes", options: Dictionary = {}) -> int:
 	failure = ""
 	if closed or catalog == null: failure = "Native asset service is unavailable"; return -1
-	if decoder not in ["bytes", "gff", "2da", "mdl-binary", "mdl-original", "raster", "reflection-map", "programmed-material", "static-model", "actor-model", "gui-icon-v1", "tile-surface-v1", "pwk-surface-v1", "dwk-surface-v1", "font-v1", "bitmap-font-v1", "wave-native-v1", "ssf-native-v1", "ltr-native-v1"]: failure = "Unknown native decoder"; return -1
+	if decoder not in ["bytes", "gff", "2da", "mdl-binary", "mdl-original", "raster", "reflection-map", "static-model", "actor-model", "gui-icon-v1", "tile-surface-v1", "pwk-surface-v1", "dwk-surface-v1", "font-v1", "bitmap-font-v1", "wave-native-v1", "ssf-native-v1", "ltr-native-v1"]: failure = "Unknown native decoder"; return -1
 	if pending.size() + running.size() >= maximum_pending: failure = "Native asset queue is full"; return -1
 	var owned_options:=options.duplicate(true)
 	# Every prepared model excludes emitter atlases. Version all named, memory
@@ -288,11 +288,6 @@ func _work(job: Dictionary) -> void:
 		return
 	var began := Time.get_ticks_usec()
 	var reader = job.catalog
-	if job.decoder=="programmed-material":
-		var programmed:=programmed_material(reader,job,str(job.name))
-		programmed.merge({"id":job.id,"epoch":job.epoch,"resource_name":str(job.name),"thread":OS.get_thread_caller_id(),"worker_ms":(Time.get_ticks_usec()-began)/1000.0},true)
-		publish_result(job,programmed)
-		return
 	if job.decoder=="reflection-map":
 		var reflection:=reflection_raster(reader,job,str(job.name))
 		var error:=str(reader.failure)
@@ -811,26 +806,6 @@ func attach_model_txi(reader,name: String,raster: Dictionary,owned_txi: Variant=
 		named.stock_environment_txi = true
 	return GuiTextureInfo.with_stock_anisotropy_flags(named,txi)
 
-func programmed_material(reader,job: Dictionary,name: String) -> Dictionary:
-	# ReplaceTexture checks the named SharedMaterial before a same-name
-	# texture. Reuse the installed-resource precedence and native raster cache.
-	if reader.has_resource(name,2072):
-		var raw: PackedByteArray=reader.get_resource(name,2072)
-		if not reader.failure.is_empty(): return {"error":reader.failure}
-		const Recipe=preload("res://systems/native_data/programmed_material_recipe.gd")
-		var recipe:=Recipe.parse(raw.get_string_from_ascii())
-		var unavailable:=Recipe.unavailable(recipe)
-		if not unavailable.is_empty(): return {"error":"Programmed shared material %s requires %s"%[name,unavailable]}
-		var slot0:=str(recipe.textures.get(0,"null"))
-		var raster: Dictionary={}
-		if slot0!="null":
-			raster=model_raster(reader,job,slot0).get("raster",{})
-			if raster.is_empty() or not str(raster.get("error","")).is_empty(): return {"error":"Programmed shared material %s could not resolve texture0 %s"%[name,slot0]}
-		return {"error":"","raster":raster,"shared_material":true,"recipe":recipe}
-	var raster: Dictionary=model_raster(reader,job,name).get("raster",{})
-	var error:=str(raster.get("error",""))
-	if raster.is_empty(): error=reader.failure if not reader.failure.is_empty() else "Programmed replacement texture unavailable: "+name
-	return {"error":error,"raster":raster,"shared_material":false}
 func mark_environment_images(reader,model: Dictionary,textures: Dictionary) -> void:
 	var marked: Dictionary = {}
 	var original_txi: Dictionary = {}

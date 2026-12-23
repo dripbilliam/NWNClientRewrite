@@ -250,7 +250,7 @@ In alloy-live-b21 the camera followed the active player on first join, area chan
 
 ## Live creatures
 
-For type 1 ProgFX, run `res://tools/alloy/program_texture_check.gd` with the installed catalog and offscreen checks enabled. Use `-- --skins` for the two Wizards, Satyr, Drow, chest and door. Append `--model-template=packed` for packed admission. The check reads actual CX texture IDs after Vulkan submission. It requires a deliberate missing-resource refusal for `no_such_vdu_48` and zero retained texture references at teardown. Pass `-- --godot` alone to check the independent Godot material owner on Ice Skin. All three runs are included in `verify.ps1 -ModelLifetime`.
+For type 1 ProgFX, run `res://tools/alloy/program_texture_check.gd` with the installed catalog and offscreen checks enabled. Use `-- --skins` for the two Wizards, Satyr, Drow, chest and door. Append `--model-template=packed` for packed admission. The check reads actual CX texture IDs after Vulkan submission. It requires a deliberate missing-resource refusal for `no_such_vdu_48` and zero retained texture references at teardown. Both CX runs are included in `verify.ps1 -ModelLifetime`.
 
 The backend retains the original ordered appearance plan before the normal actor is installed. Admission follows the session's instance identity, visibility and removal signals. The host acquires original MDLs and supermodels, grafts the pieces at their named parts, sets dye rows per piece and invokes Alloy's animation playback with the selected NWN clip and signed speed. The session supplies interpolated positions in NWN coordinates. Alloy computes its own joint transforms and shadow geometry.
 

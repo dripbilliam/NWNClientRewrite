@@ -27,11 +27,6 @@ var _configuring_shader:=false
 @export var garment_authored_transparency:=false
 @export var godot_garment_shading:="":
 	set(value): godot_garment_shading=value; refresh_shader()
-@export var programmed_two_sided:=false:
-	set(value):
-		if programmed_two_sided==value: return
-		programmed_two_sided=value
-		refresh_shader()
 @export var standard_quality:=2:
 	set(value):
 		standard_quality=clampi(value,1,2)
@@ -136,11 +131,10 @@ func shader_variant_key() -> String:
 		key+=":cube-reflection" if reflection_texture is Cubemap else ":named-reflection"
 		if named_reflection_anisotropy: key+=":anisotropic"
 	if not garment_blend.is_empty(): key+=":garment:"+garment_blend+":"+godot_garment_shading
-	if programmed_two_sided: key+=":programmed-two-sided"
 	return key
 
-static func godot_surface_code(filtering: String,draw_modes: String,defines: String,alpha_code: String,reflection_anisotropy: bool=false,two_sided: bool=false) -> String:
-	return "shader_type spatial;\nrender_mode "+("cull_disabled" if two_sided else "cull_back")+draw_modes+";\n"+defines+"""
+static func godot_surface_code(filtering: String,draw_modes: String,defines: String,alpha_code: String,reflection_anisotropy: bool=false) -> String:
+	return "shader_type spatial;\nrender_mode cull_back"+draw_modes+";\n"+defines+"""
 global uniform sampler2D nwn_native_environment;
 """+StandardLight.reflection_code(reflection_anisotropy)+"""
 global uniform bool nwn_native_environment_ready;
@@ -223,8 +217,7 @@ func refresh_shader() -> void:
 		var cosine_term:="nwn_standard_cosine(dot(NORMAL,LIGHT))" if standard_specular else "max(dot(NORMAL,LIGHT),0.0)"
 		var specular_output:=("vec3 nwn_surface_specular=" if native_surface_output else "SPECULAR_LIGHT+=")+specular_result+";" if standard_specular else ("vec3 nwn_surface_specular=vec3(0.0);" if native_surface_output else "")
 		var primary_reflection:="texel.rgb=mix(texel.rgb,vec3(0.666667),1.0-texel.a);" if reflection_alpha and standard_specular else ""
-		var culling:="cull_disabled" if programmed_two_sided else "cull_back"
-		var shader_code: String=godot_surface_code(filtering,godot_modes,reflection_define,alpha_code,reflected_sampler,programmed_two_sided) if godot_surface else ("shader_type spatial;\nrender_mode diffuse_lambert,"+("" if standard_specular or native_surface_output else "specular_disabled,")+"ambient_light_disabled,"+culling+draw_modes+(",fog_disabled" if native_surface_output else "")+";\n"+reflection_define+light_source+(StandardLight.code(standard_quality,reflected_sampler) if standard_specular else "")+(SurfaceTransfer.code(native_tile_fog_enabled) if native_surface_output else "")+"""
+		var shader_code: String=godot_surface_code(filtering,godot_modes,reflection_define,alpha_code,reflected_sampler) if godot_surface else ("shader_type spatial;\nrender_mode diffuse_lambert,"+("" if standard_specular or native_surface_output else "specular_disabled,")+"ambient_light_disabled,cull_back"+draw_modes+(",fog_disabled" if native_surface_output else "")+";\n"+reflection_define+light_source+(StandardLight.code(standard_quality,reflected_sampler) if standard_specular else "")+(SurfaceTransfer.code(native_tile_fog_enabled) if native_surface_output else "")+"""
 uniform sampler2D native_texture : repeat_enable,%s;
 uniform bool native_has_texture=false;
 uniform vec3 native_ambient=vec3(1.0);

@@ -200,7 +200,7 @@ func _arrivals() -> int:
 func _run() -> void:
 	root.disable_3d = true
 	var install := OS.get_environment("NWNANALOG_CATALOG_TEST_INSTALL")
-	if not _check(DisplayServer.get_name() == "headless" and not _godot_control and not install.is_empty()
+	if not _check(DisplayServer.get_name() == "headless" and not install.is_empty()
 			and OS.get_environment("NWNANALOG_ALLOY_OFFSCREEN_CHECK") == "1" and _catalog.mount_install(install),
 			"headless installed catalog " + _catalog.failure):
 		quit(1)

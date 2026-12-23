@@ -236,7 +236,6 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'blind_lights_check' 'Alloy installed blackout ownership verified'
             Invoke-AlloyClientCheck 'program_texture_check' 'CX actor texture ownership verified' @('--','--skins')
             Invoke-AlloyClientCheck 'program_texture_check' 'CX actor texture ownership verified' @('--','--skins','--model-template=packed') '-packed'
-            Invoke-AlloyClientCheck 'program_texture_check' 'Godot Ice Skin ownership verified' @('--','--godot') '-godot'
             $checks += 'object_identity_check', 'session_motion_check', 'actor_lifetime_check'
         }
         foreach ($name in $checks) { Invoke-AlloyClientCheck $name }
@@ -309,9 +308,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'equipment_pixels_check' 'Alloy equipment pixels verified'
             Invoke-AlloyClientCheck 'wardrobe_pixels_check' 'Alloy remote equipment arrival verified'
             Invoke-AlloyClientCheck 'pose_clock_check' 'Alloy pose clock verified'
-            Invoke-AlloyClientCheck 'pose_gameplay_check' 'Installed Godot actor pose verified' @('--', '--godot') '-godot'
             Invoke-AlloyClientCheck 'pose_pixels_check' 'Alloy pose pixels verified'
-            Invoke-AlloyClientCheck 'foot_inputs_check' 'Installed Godot actor pose verified' @('--', '--godot') '-godot'
             Invoke-AlloyClientCheck 'foot_inputs_check' 'Alloy foot placement verified'
             Invoke-AlloyClientCheck 'footfall_check' 'Alloy footfall contacts verified' @('--', '--stock-footstep-scene-bsp')
             Invoke-AlloyClientCheck 'footfall_gait_check' 'Alloy footfall contacts verified'

@@ -182,8 +182,6 @@ func install_stock_model_lod(definition: Dictionary,alternates: Array,preference
 	for index in alternates.size():
 		var alternate = alternates[index]
 		if alternate == null: continue
-		if actor_alpha != null and alternate.actor_alpha != null and not alternate.meshes.is_empty():
-			actor_alpha.adopt_rigid_tier(alternate.actor_alpha, alternate.meshes)
 		LodTiers.park_rigid(alternate, tiers[index+1], self)
 	var bounds: Array[Dictionary]=[]
 	bounds.assign(definition.spheres)

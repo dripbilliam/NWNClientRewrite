@@ -14,7 +14,6 @@ const PersistentAreaVisuals = preload("res://systems/native_render/area_effect_v
 const PresentationLifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const ActorGoreProgram=preload("res://systems/native_data/actor_gore_program.gd")
 const GoreModel=preload("res://systems/native_render/actor_gore_model.gd")
-const ActorProgramMaterial=preload("res://systems/native_render/actor_program_material.gd")
 const FootstepRandom=preload("res://systems/native_render/particle_random.gd")
 const FootstepPlacement=preload("res://systems/native_render/footstep_surface_placement.gd")
 const ACTOR_PROGRAM_TOUCHED := &"native_actor_program_touched"
@@ -75,8 +74,6 @@ var actor_chunk_requests: Array[Dictionary]=[]
 var chunk_model: Dictionary = {}
 var chunk_job := -1
 var actor_gore_waiters: Array[Dictionary]=[]
-var actor_program_materials: Dictionary={}
-var actor_program_waiters: Dictionary={}
 func _selection_view_gate() -> bool:
 	var reference: WeakRef=world.get_meta("native_focus_light_owner") if world.has_meta("native_focus_light_owner") else null
 	var owner=reference.get_ref() if reference!=null else null
@@ -112,8 +109,6 @@ func configure(owner) -> void:
 	casts=preload("res://systems/native_render/cast_visual_world.gd").new(); casts.configure(self)
 	blood=preload("res://systems/native_render/blood_world.gd").new(); blood.configure(self)
 	if world.has_signal("instance_removed"): world.instance_removed.connect(retire_actor_gore_profile)
-	if not world.get_meta(&"alloy_world_output", false) and world.has_signal("instance_ready"):
-		world.instance_ready.connect(rebind_actor_program_texture)
 	parries=preload("res://systems/native_render/parry_world.gd").new(); parries.configure(self)
 	special_attacks=preload("res://systems/native_render/special_attack_world.gd").new(); special_attacks.configure(self)
 	equipped_attacks=preload("res://systems/native_render/equipped_attack_world.gd").new(); equipped_attacks.configure(self)
@@ -279,14 +274,6 @@ func prepared(id: int,result: Dictionary) -> void:
 		if name == "baseitems" and attack_sounds != null: attack_sounds.table_finished(name)
 		return
 	if job.kind=="audio": world_audio.resource_ready(int(job.id),result); return
-	if job.kind=="actor-program-material":
-		actor_program_materials[job.name]=result
-		var waiting: Dictionary=actor_program_waiters.get(job.name,{})
-		actor_program_waiters.erase(job.name)
-		for request: Dictionary in waiting.values():
-			var outcome:=publish_actor_program_texture(request.lease,job.name,result)
-			if not outcome.available: diagnose("visual.actor-program-unavailable",str(outcome.reason),request.effect)
-		return
 	if job.kind=="table":
 		if str(result.get("error","")).is_empty():
 			tables[job.name]=result.value
@@ -609,42 +596,6 @@ func active_actor_texture(actor_id: int) -> String:
 	if not actor_gore_profiles.has(actor_id): return ""
 	return actor_gore_profiles[actor_id].state.texture
 
-func rebind_actor_program_texture(actor_id: int,_object: Dictionary,instance: Node3D) -> void:
-	var began:=Timing.begin()
-	retire_actor_gore_profile(actor_id)
-	if not actor_gore_profiles.has(actor_id):
-		Timing.finish("instance_ready_effect_texture_ms",began)
-		return
-	var profile: Dictionary=actor_gore_profiles[actor_id]
-	if profile.model!=instance.get_instance_id():
-		profile.model=instance.get_instance_id()
-		profile.materials.clear()
-	var result:=request_actor_program_texture(actor_id,instance,profile,0)
-	if not result.available: diagnose("visual.actor-program-unavailable",str(result.reason),0)
-	Timing.finish("instance_ready_effect_texture_ms",began)
-func request_actor_program_texture(actor_id: int,model: Node3D,profile: Dictionary,effect_id: int) -> Dictionary:
-	var name:=str(profile.state.texture).to_lower()
-	if name.is_empty(): return {"available":true}
-	var lease:=GoreModel.capture(world,actor_id,model)
-	if lease.is_empty(): return {"available":false,"reason":"Texture override target retired before preparation"}
-	if actor_program_materials.has(name): return publish_actor_program_texture(lease,name,actor_program_materials[name])
-	if not actor_program_waiters.has(name):
-		var job: int=assets.request(name,2072,"programmed-material")
-		if job<0: return {"available":false,"reason":assets.failure}
-		jobs[job]={"kind":"actor-program-material","name":name}
-		actor_program_waiters[name]={}
-	actor_program_waiters[name][actor_id]={"lease":lease,"effect":effect_id}
-	return {"available":true}
-func publish_actor_program_texture(lease: Dictionary,name: String,record: Dictionary) -> Dictionary:
-	if not GoreModel.current(world,lease) or not actor_gore_profiles.has(lease.actor): return {"available":true}
-	var profile: Dictionary=actor_gore_profiles[lease.actor]
-	if str(profile.state.texture).to_lower()!=name: return {"available":true}
-	if not str(record.get("error","")).is_empty(): return {"available":false,"reason":record.error}
-	var model: Node3D=lease.expected.get_ref()
-	_mark_actor_program_touched(model)
-	if not ActorProgramMaterial.replace(model,world.pool,record,profile.materials):
-		return {"available":false,"reason":"Actor model has no supported private stock texture receiver"}
-	return {"available":true}
 func actor_gore_program(effect_id: int,actor_id: int,token: int,type: int,program: Dictionary,active: bool) -> Dictionary:
 	if closed or token!=0 or not entries.has(effect_id): return {"available":false,"reason":"Actor program lifetime is unavailable"}
 	var entry: Dictionary=entries[effect_id]
@@ -669,28 +620,18 @@ func actor_gore_program(effect_id: int,actor_id: int,token: int,type: int,progra
 	var profile: Dictionary=actor_gore_profiles.get(actor_id,{})
 	var state: Dictionary=profile.get("state",ActorGoreProgram.empty())
 	if type==1:
-		var alloy := bool(world.get_meta(&"alloy_world_output", false))
 		if profile.is_empty():
 			if not active: return {"available":true}
 			profile={"lifetime":int(actor.get("nativeLifetime",0)),"presentation":PresentationLifetime.token(actor),"state":state}
-			if not alloy:
-				profile.model=model.get_instance_id()
-				profile.materials={}
 			actor_gore_profiles[actor_id]=profile
-		elif not alloy and profile.model!=model.get_instance_id():
-			profile.model=model.get_instance_id()
-			profile.materials.clear()
 		if active:
 			ActorGoreProgram.activate(state,program,creature)
 		else:
-			if not alloy: ActorProgramMaterial.restore(profile.materials)
 			var previous:=ActorGoreProgram.deactivate(state,int(program.id))
 			if previous!=0: ActorGoreProgram.activate(state,state.rows[previous],creature)
-		if alloy:
-			_mark_actor_program_touched(model)
-			world.alloy_program_texture.emit(actor_id,model,not active,state.texture)
-			return {"available":true}
-		return request_actor_program_texture(actor_id,model,profile,effect_id)
+		_mark_actor_program_touched(model)
+		world.alloy_program_texture.emit(actor_id,model,not active,state.texture)
+		return {"available":true}
 	return {"available":false,"reason":"Unknown actor appearance program"}
 
 func apply_actor_gore_request(request: Dictionary) -> Dictionary:
@@ -1502,16 +1443,11 @@ func close() -> void:
 	_footstep_rigs = null
 	if is_instance_valid(world) and world.has_signal("instance_removed") and world.instance_removed.is_connected(retire_actor_gore_profile):
 		world.instance_removed.disconnect(retire_actor_gore_profile)
-	if is_instance_valid(world) and world.has_signal("instance_ready") and world.instance_ready.is_connected(rebind_actor_program_texture):
-		world.instance_ready.disconnect(rebind_actor_program_texture)
 	var began:=Timing.begin(); super.close(); Timing.finish("retirement_effect_models",began)
 	close_controller(client_dummies,"dummies"); close_controller(world_audio,"audio"); close_controller(assets,"assets")
 	began=Timing.begin()
-	for profile in actor_gore_profiles.values():
-		if profile.has("materials"): ActorProgramMaterial.restore(profile.materials)
 	_clear_visual_tables()
 	chunk_model = {}
 	chunk_job = -1
 	records.clear(); queue.clear(); bundles.clear(); tables.clear(); jobs.clear(); requested.clear(); _development_model_requests.clear(); pivots={}; known.clear(); actor_gore_profiles.clear(); actor_chunk_requests.clear();actor_gore_waiters.clear()
-	actor_program_materials.clear(); actor_program_waiters.clear()
 	Timing.finish("retirement_effect_data_clear",began)

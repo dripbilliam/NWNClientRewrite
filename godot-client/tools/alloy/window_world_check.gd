@@ -31,7 +31,7 @@ func _step_motion(seconds: float) -> void:
 		if owner is Actor: owner.rigs._update(seconds)
 
 func _run() -> void:
-	if _godot_control or DisplayServer.get_name() == "headless":
+	if DisplayServer.get_name() == "headless":
 		push_error("The window check requires a graphical Alloy session")
 		quit(1)
 		return

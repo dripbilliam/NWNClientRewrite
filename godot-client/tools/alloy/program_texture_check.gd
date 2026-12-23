@@ -58,7 +58,6 @@ func _event(id: int, visual: int, action: String, stale := false) -> bool:
 		"changes":[{"action":action, "visualId":visual}]}]})
 	_fx.advance(0.016)
 	if not _check(int(_fx.delivery.stale) == before + int(stale), "Disclosure was not honored"): return false
-	if _godot_control: return true
 	if not stale and action == "A":
 		var program := 1050 if visual == PETRIFY else 1060
 		var entry: Dictionary = _fx.entries.get(_fx.next_effect, {})
@@ -72,10 +71,10 @@ func _event(id: int, visual: int, action: String, stale := false) -> bool:
 func _clean() -> bool:
 	for profile: Dictionary in _fx.actor_gore_profiles.values():
 		if not _check(not profile.has("materials"), "Duplicate material owner"): return false
-	return _check(_fx.queue.is_empty() and _fx.actor_program_materials.is_empty()
-			and _fx.actor_program_waiters.is_empty() and not _fx.jobs.values().any(
-				func(job): return job.kind == "actor-program-material")
-			and not _world.instance_ready.is_connected(_fx.rebind_actor_program_texture)
+	return _check(_fx.queue.is_empty() and "actor_program_materials" not in _fx
+			and "actor_program_waiters" not in _fx and not _fx.has_method("rebind_actor_program_texture")
+			and not _fx.has_method("request_actor_program_texture") and not _fx.has_method("publish_actor_program_texture")
+			and not _fx.assets.has_method("programmed_material")
 			and _presenter._fault.is_empty(), "Legacy actor texture work or native error " + _presenter._fault)
 
 func _expect(id: int, expected := "") -> bool:
@@ -85,23 +84,6 @@ func _expect(id: int, expected := "") -> bool:
 	if not _check(actor.actor_alpha.endpoints.is_empty() and _fx.active_actor_texture(id).to_lower() == expected,
 			"Actor " + str(id) + " program " + _fx.active_actor_texture(id) + ", wanted " + expected): return false
 	return _clean() and _ok(ClassDB.class_call_static(BACKEND, &"check_program_texture", GENERATION, id, expected))
-
-func _godot_program() -> void:
-	if not _check(_world.instance_ready.is_connected(_fx.rebind_actor_program_texture)
-			and not _world.has_meta(&"alloy_world_output"), "Independent Godot owner"): return
-	if not _event(WIZARD_ID, ICE, "A"): return
-	for attempt in 1800:
-		if _fx.actor_program_waiters.is_empty(): break
-		await process_frame
-	var profile: Dictionary = _fx.actor_gore_profiles.get(WIZARD_ID, {})
-	if not _check(_fx.actor_program_materials.has("vdu_tex_ice") and not profile.get("materials", {}).is_empty()
-			and _fx.actor_program_waiters.is_empty(), "Independent Ice Skin admission"): return
-	var saved: Dictionary = profile.materials.duplicate()
-	if not _event(WIZARD_ID, ICE, "D") or not _check(profile.materials.is_empty(), "Godot restore"): return
-	for row: Dictionary in saved.values():
-		var mesh: MeshInstance3D = row.mesh.get_ref()
-		if not _check(mesh.material_override.albedo_texture == row.texture, "Original Godot texture"): return
-	if not _failed: print("Godot Ice Skin ownership verified")
 
 func _populate() -> bool:
 	_world.catalog = _catalog
@@ -115,7 +97,7 @@ func _populate() -> bool:
 	return await _props()
 
 func _sequence() -> void:
-	if not _godot_control and not await _populate(): return
+	if not await _populate(): return
 	_fx = Effects.new()
 	_world.effects = _fx
 	_world.add_child(_fx)
@@ -125,9 +107,6 @@ func _sequence() -> void:
 		if _fx.tables_ready(): break
 		await process_frame
 	if not _check(_fx.tables_ready(), "Installed visualeffects, progfx and appearance tables"): return
-	if _godot_control:
-		await _godot_program()
-		return
 	if not _open_pose() or not _check(_presenter._sync_props(_world) and _presenter._sync_actors(_world, 0.0), _presenter._fault): return
 	if not _expect(WIZARD_ID) or not _expect(TRANSFER_ID): return
 	if not _event(WIZARD_ID, PETRIFY, "A") or not _expect(WIZARD_ID, "vdu_tex_stone"): return
@@ -135,8 +114,10 @@ func _sequence() -> void:
 	if not _event(WIZARD_ID, ICE, "A") or not _expect(WIZARD_ID, "vdu_tex_ice"): return
 	if not _event(WIZARD_ID, ICE, "D") or not _expect(WIZARD_ID, "vdu_tex_stone"): return
 	if not _event(WIZARD_ID, PETRIFY, "D") or not _expect(WIZARD_ID): return
-	for id in [SATYR, FIXED_ROBE, DOOR, CHEST]:
-		if not _world.instances.has(id): continue
+	var other_owners := [DOOR, CHEST]
+	if "--skins" in OS.get_cmdline_user_args(): other_owners.append_array([SATYR, FIXED_ROBE])
+	if not _check(_world.instances.has_all(other_owners), "Missing programmed texture test owner"): return
+	for id in other_owners:
 		if not _expect(id) or not _event(id, ICE, "A") or not _expect(id, "vdu_tex_ice"): return
 		if not _event(id, ICE, "D") or not _expect(id): return
 	for request in [[GENERATION-1,WIZARD_ID,0,"vdu_tex_ice"],[GENERATION,999,0,"vdu_tex_ice"],

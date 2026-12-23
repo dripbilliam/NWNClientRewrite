@@ -70,9 +70,6 @@ func _closed(hit: Array) -> bool:
 			"duplicate admission " + str([play, seed, seal]))
 
 func _sequence() -> void:
-	if _godot_control:
-		await super._sequence()
-		return
 	if not _open_pose(): return
 	_baseline = _stats().cxCallbacks
 	var rigs = _actor.rigs

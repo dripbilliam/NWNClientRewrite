@@ -120,9 +120,6 @@ func _playback() -> bool:
 			and combat.engine.failures.is_empty(), "gameplay weapon events " + str(_weapons))
 
 func _sequence() -> void:
-	if _godot_control:
-		await super._sequence()
-		return
 	_world.catalog = _catalog
 	if not _open_pose(): return
 	_baseline = _stats().cxCallbacks

@@ -36,22 +36,21 @@ func _sequence() -> void:
 	_world.catalog = _catalog
 	_world.receive_delta([_creature(WIZARD_ID)], [], WIZARD_ID)
 	_check(_actor.model_names[0] == "pmh0", "expected installed human")
-	if _godot_control: _check(_actor.rigs._foot_placement != null, "missing Godot control solver")
-	await _sample("feet-ramp", RAMP, NORTH)
+	_sample("feet-ramp", RAMP, NORTH)
 	_movement(1, WIZARD_ID, {"orientation":[1,0,0]})
 	_step_motion(0.064)
 	var midway: Vector3 = _world.motion.objects[WIZARD_ID].orientation
 	_check(midway.x > 0 and midway.y > 0 and midway.is_normalized(), "missing partial turn on ramp")
-	await _sample("feet-turn", RAMP, midway)
+	_sample("feet-turn", RAMP, midway)
 	for tick in TURN_TICKS:
 		_step_motion(0.016)
-		if not _godot_control and tick + 1 < TURN_TICKS:
+		if tick + 1 < TURN_TICKS:
 			_pose_stage("feet-settle")
 			if _failed: return
 			_pose_delta = 0.0
 	var state: Dictionary = _world.combat.engine.states[WIZARD_ID]
 	_check(state.current.is_empty() and state.visual == 0, "idle did not resume after turn " + str(state.visual))
-	await _sample("feet-turned", RAMP, EAST)
+	_sample("feet-turned", RAMP, EAST)
 	_movement(2, WIZARD_ID, {"position":[STEP.x,STEP.y,STEP.z], "orientation":[1,0,0], "animation":0, "path":[]})
 	_step_motion(0.0)
-	await _sample("feet-stairs", STEP, EAST)
+	_sample("feet-stairs", STEP, EAST)
