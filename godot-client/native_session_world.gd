@@ -2106,7 +2106,16 @@ func run() -> void:
 	particle_visibility.set_shadows_enabled(render_settings.particle_shadows_enabled)
 	particle_visibility.set_collision_enabled(render_settings.particle_collision_enabled)
 	render_settings.profiling_changed.connect(set_profiling)
-	entity_inspector=preload("res://systems/native_entity_inspector.gd").new(); render_settings_layer.add_child(entity_inspector)
+	if is_instance_valid(_alloy_renderer):
+		entity_inspector=preload("res://tools/alloy/cx_entity_inspector.gd").new()
+		root.add_child(entity_inspector)
+		entity_inspector.visibility_changed.connect(func():
+			if not entity_inspector.visible and not is_instance_valid(world) and is_instance_valid(render_menu):
+				render_menu.child_closed()
+			apply_playing_options_input())
+	else:
+		entity_inspector=preload("res://systems/native_entity_inspector.gd").new()
+		render_settings_layer.add_child(entity_inspector)
 	entity_inspector.setup(func():return {"world":world,"generation":epoch,"connection":session_connection,"registry":registry,"camera":camera,"known_objects":gameplay_ui.text.objects if is_instance_valid(gameplay_ui) and gameplay_ui.text!=null else {}},object_name,str(args.report).trim_suffix(".json"),str(args.get("menu-layout","user://native-menu-layout.cfg")))
 	render_settings.entity_inspector_requested.connect(open_entity_inspector)
 	set_profiling(render_settings.profiling_enabled)
@@ -2166,7 +2175,7 @@ func run() -> void:
 		return false
 	render_menu.options_requested.connect(open_render_settings)
 	stock_options.visibility_changed.connect(func():
-		if not stock_options.visible: render_menu.child_closed()
+		if not stock_options.visible and not _opening_inspector: render_menu.child_closed()
 		apply_playing_options_input())
 	stock_options.licences_visibility_changed.connect(apply_playing_options_input)
 	render_settings.block_gameplay_input_in_options_changed.connect(func(_enabled: bool):
@@ -2462,6 +2471,7 @@ func playing_options_changed(active: bool) -> void:
 	if not active and is_instance_valid(stock_options) and stock_options.visible: stock_options.request_cancel()
 
 func playing_options_blocks_gameplay() -> bool:
+	if is_instance_valid(_alloy_renderer) and is_instance_valid(entity_inspector) and entity_inspector.visible: return true
 	if is_instance_valid(_alloy_renderer) and is_instance_valid(login_profiles) and login_profiles.visible: return true
 	if not (render_menu is MainMenu and render_menu.playing_options_active): return false
 	# The parent menu and its modal children keep their normal input ownership.
@@ -2505,7 +2515,26 @@ func set_camera_cutscene(enabled: bool) -> void:
 func apply_camera_profiles() -> void:
 	if not is_instance_valid(_alloy_renderer) and is_instance_valid(controller):
 		controller.set_camera_profiles(render_settings.camera_profiles_enabled, render_settings.camera_profiles)
+var _opening_inspector := false
+
 func open_entity_inspector() -> void:
+	if is_instance_valid(_alloy_renderer):
+		if closing or _opening_inspector or entity_inspector.visible: return
+		# Keep the pregame Options parent alive until the local window closes.
+		# A pending display rollback can finish on a later tick.
+		if stock_options.visible:
+			_opening_inspector = true
+			var source: int = stock_options.view
+			var generation: int = _alloy_renderer._generation
+			var menu: int = _alloy_renderer._main_view
+			stock_options.request_cancel()
+			while not closing and stock_options.visible and stock_options.view == source and stock_options.cancelling():
+				await process_frame
+			_opening_inspector = false
+			if closing or stock_options.visible or generation != _alloy_renderer._generation or menu != _alloy_renderer._main_view: return
+		if is_instance_valid(world): render_menu.dismiss()
+		entity_inspector.open()
+		return
 	if stock_options.visible:
 		stock_options.request_cancel()
 		if stock_options.visible: return

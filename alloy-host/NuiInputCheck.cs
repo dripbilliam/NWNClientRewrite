@@ -702,14 +702,15 @@ internal static class NuiInputCheck
             }
         }
 
-        void Expect(string id, JsonValueKind kind)
+        JsonElement Expect(string id, JsonValueKind kind)
         {
             using var message = JsonDocument.Parse(window.Next() ??
-                throw new InvalidOperationException($"Missing Game Options {id} event."));
+                throw new InvalidOperationException($"Missing ConfigWindow {id} event."));
             var root = message.RootElement;
             if (root.GetProperty("id").GetString() != id || root.GetProperty("value").ValueKind != kind ||
                 window.Next() != null)
-                throw new InvalidOperationException($"Unexpected or duplicate Game Options event for {id}.");
+                throw new InvalidOperationException($"Unexpected or duplicate ConfigWindow event for {id}.");
+            return root.GetProperty("value").Clone();
         }
 
         void RetireInput()
@@ -780,6 +781,69 @@ internal static class NuiInputCheck
         Click("@cancel");
         Expect("@cancel", JsonValueKind.Null);
         RetireInput();
+
+        // A separate local document shares the native context, but has no
+        // settings, server window or save action. Exercise both CX owners.
+        static string Inspector(int revision, int selected = -1, string filter = "") => JsonSerializer.Serialize(new {
+            title = "Entity inspector", covered = false,
+            inspector = new {
+                labels = new[] { "Creature", "Scenery" }, selected, filter, creaturesOnly = false,
+                detail = selected < 0 ? "" : "{\n  \"kind\": \"Scenery\"\n}",
+                status = "2 results", canExport = selected >= 0, revision
+            }
+        });
+        window = new ConfigWindow();
+        int inspectorView = view + 2;
+        name = "ConfigWindow/" + inspectorView;
+        window.Accept(ctx, inspectorView, Inspector(1));
+        Draw();
+        if (window.BoundsFor(field).W != 0 || window.BoundsFor("@save").W != 0)
+            throw new InvalidOperationException("Inspector inherited a preference control.");
+        Click("@export");
+        if (window.Next() != null) throw new InvalidOperationException("Export without a selection.");
+
+        // Replace results while both pointer edges are waiting for a frame.
+        (x, y) = Point("@select/1");
+        if (!window.Pointer(ctx, x, y, Left, true, 0) || !window.Pointer(ctx, x, y, Left, false, 0))
+            throw new InvalidOperationException("Missing queued inspector selection.");
+        window.Accept(ctx, inspectorView, Inspector(2));
+        Draw();
+        Draw();
+        if (window.Next() != null || nk_input_is_mouse_down(nwn_nui_input(ctx), Left) != 0)
+            throw new InvalidOperationException("Inspector replayed a selection on refreshed results.");
+        Click("@select/1");
+        var pick = Expect("@select", JsonValueKind.Object);
+        if (pick.GetProperty("index").GetInt32() != 1 || pick.GetProperty("revision").GetInt32() != 2)
+            throw new InvalidOperationException("Inspector selection lost its row or revision.");
+        window.Accept(ctx, inspectorView, Inspector(3, 1));
+        Draw();
+        Point("@detail");
+        Click("@export");
+        if (Expect("@export", JsonValueKind.Number).GetInt32() != 3)
+            throw new InvalidOperationException("Inspector exported a stale revision.");
+        Click("@export");
+        window.Accept(ctx, inspectorView, Inspector(4));
+        Draw();
+        if (window.Next() != null) throw new InvalidOperationException("Inspector retained an undelivered export.");
+        Click("@filter");
+        if (!window.Key(ctx, 0, true, 'c', 0))
+            throw new InvalidOperationException("Inspector filter did not acquire keyboard input.");
+        Draw();
+        if (Expect("@filter", JsonValueKind.String).GetString() != "c")
+            throw new InvalidOperationException("Inspector filter lost its native edit.");
+        window.Accept(ctx, inspectorView, Inspector(5, filter: "c"));
+        Draw();
+        if ((window.Flags & 2) == 0) throw new InvalidOperationException("Refreshing results blurred the filter.");
+        Click("@creatures");
+        Expect("@creatures", JsonValueKind.True);
+        Click("@refresh");
+        Expect("@refresh", JsonValueKind.Null);
+        Click("@scenery");
+        Expect("@scenery", JsonValueKind.Null);
+        Click("@cancel");
+        Expect("@cancel", JsonValueKind.Null);
+        RetireInput();
+        Console.WriteLine($"NUI Inspector view={inspectorView} select=1 stale=0 filter=1 export=1 retired=clean");
         Console.WriteLine($"NUI ConfigWindow view={view} queued-search=1 change=1 disabled=0 covered-reset=0 inherited-press=0 notices=1 cancel=1 retired=clean");
     }
 

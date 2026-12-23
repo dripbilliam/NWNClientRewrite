@@ -16,14 +16,17 @@ internal sealed unsafe class ConfigWindow
         string Section = "", string Help = "", string Search = "", bool Disabled = false, bool Reset = false,
         float Min = 0, float Max = 0, float Step = 1, Choice[]? Choices = null);
     private sealed record Notices(string[] Names, string Body, bool External, int Selected);
-    private sealed record Settings(Field[] Fields, bool CanSave, bool CanCancel,
-        string Error = "", bool Covered = false, string Title = "Game Options", Notices? Licences = null, bool Auxiliary = false);
+    private sealed record Inspection(string[] Labels, string Filter, bool CreaturesOnly,
+        string Detail, string Status, bool CanExport, int Revision, int Selected = -1);
+    private sealed record Settings(Field[]? Fields = null, bool CanSave = false, bool CanCancel = false,
+        string Error = "", bool Covered = false, string Title = "Game Options", Notices? Licences = null,
+        bool Auxiliary = false, Inspection? Inspector = null);
     private static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly Queue<string> _events = new();
     private readonly Queue<PointerEvent> _edges = new();
     private readonly Dictionary<string, Bounds> _bounds = new();
     private string[] _pages = [];
-    private Settings _settings = new([], false, false);
+    private Settings _settings = new();
     private Bounds _window;
     private string _page = "", _search = "";
     private int _x, _y, _held;
@@ -39,6 +42,22 @@ internal sealed unsafe class ConfigWindow
     {
         if (view <= 0 || (View != 0 && view != View)) throw new InvalidOperationException("Invalid ConfigWindow identity.");
         var settings = JsonSerializer.Deserialize<Settings>(data, Options);
+        if (settings?.Inspector is { } inspection)
+        {
+            if (settings.Fields != null || settings.Licences != null || settings.Auxiliary ||
+                inspection.Labels == null || inspection.Labels.Any(label => label == null) ||
+                inspection.Selected < -1 || inspection.Selected >= inspection.Labels.Length ||
+                inspection.Filter == null || inspection.Detail == null || inspection.Status == null)
+                throw new InvalidDataException("Invalid entity inspector data.");
+            if (_settings.Inspector is not { } old || (settings.Covered && !Covered))
+                CancelInput(ctx);
+            else if (inspection.Revision != old.Revision || inspection.Selected != old.Selected ||
+                     inspection.CanExport != old.CanExport || !inspection.Labels.SequenceEqual(old.Labels))
+                CancelPointer(ctx);
+            View = view;
+            _settings = settings;
+            return;
+        }
         if (settings?.Fields is not { Length: > 0 }) throw new InvalidDataException("Missing local settings.");
         foreach (Field f in settings.Fields)
         {
@@ -57,8 +76,8 @@ internal sealed unsafe class ConfigWindow
         // An immediate button can change pages while the native button
         // is down. Retire both already submitted presses and queued edges.
         if (settings.Auxiliary != _settings.Auxiliary) _search = "";
-        if (settings.Auxiliary != _settings.Auxiliary || settings.Licences?.Selected != _settings.Licences?.Selected ||
-            (settings.Covered && !Covered))
+        if (_settings.Inspector != null || settings.Auxiliary != _settings.Auxiliary ||
+            settings.Licences?.Selected != _settings.Licences?.Selected || (settings.Covered && !Covered))
             CancelInput(ctx);
         View = view;
         _settings = settings;
@@ -71,14 +90,22 @@ internal sealed unsafe class ConfigWindow
     private void Send(string id, object? value = null) =>
         _events.Enqueue(JsonSerializer.Serialize(new { id, value }));
 
-    internal void CancelInput(nint ctx)
+    // A new result set invalidates pointer actions without interrupting a
+    // filter edit. The native pointer reset preserves the keyboard queue.
+    private void CancelPointer(nint ctx)
     {
         _edges.Clear();
         _events.Clear();
         _held = 0;
-        _shown = _editing = _popup = false;
-        _clearFocus = true;
+        _shown = false;
         nwn_nui_cancel_pointer(ctx, _x, _y);
+    }
+
+    internal void CancelInput(nint ctx)
+    {
+        CancelPointer(ctx);
+        _editing = _popup = false;
+        _clearFocus = true;
         for (int i = 1; i < 43; ++i) nk_input_key(ctx, i, 0);
         nk_input_end(ctx);
         nk_input_begin(ctx);
@@ -141,7 +168,7 @@ internal sealed unsafe class ConfigWindow
                 result = nk_edit_string(ctx, flags, p, &n, capacity, 0);
             _editing |= (result & 1) != 0;
             submitted = (result & (1u << 4)) != 0;
-            return Encoding.UTF8.GetString(scratch, 0, n);
+            return readOnly ? value : Encoding.UTF8.GetString(scratch, 0, n);
         }
         finally { ArrayPool<byte>.Shared.Return(scratch, clearArray: true); }
     }
@@ -243,6 +270,52 @@ internal sealed unsafe class ConfigWindow
         if (Button(ctx, "@back", "Back")) Send("@back");
     }
 
+    private void DrawInspector(nint ctx, Inspection data, Bounds content)
+    {
+        nk_layout_row_template_begin(ctx, 28);
+        nk_layout_row_template_push_static(ctx, 48);
+        nk_layout_row_template_push_dynamic(ctx);
+        nk_layout_row_template_push_static(ctx, 150);
+        nk_layout_row_template_end(ctx);
+        nk_label(ctx, "Filter", TextLeft);
+        _bounds["@filter"] = nk_widget_bounds(ctx);
+        string filter = Edit(ctx, data.Filter, out _);
+        if (filter != data.Filter) Send("@filter", filter);
+        _bounds["@creatures"] = nk_widget_bounds(ctx);
+        int creatures = data.CreaturesOnly ? 1 : 0;
+        if (nk_checkbox_label(ctx, "Creatures only", &creatures) != 0) Send("@creatures", creatures != 0);
+
+        nk_layout_row_template_begin(ctx, Math.Max(60, content.H - 111));
+        nk_layout_row_template_push_static(ctx, MathF.Round(content.W * .36f));
+        nk_layout_row_template_push_dynamic(ctx);
+        nk_layout_row_template_end(ctx);
+        if (nk_group_begin(ctx, "Entities", Border) != 0)
+        {
+            try
+            {
+                nk_layout_row_dynamic(ctx, 25, 1);
+                for (int i = 0; i < data.Labels.Length; ++i)
+                {
+                    string label = data.Labels[i];
+                    if (Button(ctx, "@select/" + i, i == data.Selected ? "> " + label : label))
+                        Send("@select", new { index = i, revision = data.Revision });
+                }
+                if (data.Labels.Length == 0) nk_label(ctx, "No matching entities.", TextLeft);
+            }
+            finally { nk_group_end(ctx); }
+        }
+        _bounds["@detail"] = nk_widget_bounds(ctx);
+        Edit(ctx, data.Detail, out _, readOnly: true);
+        nk_layout_row_dynamic(ctx, 24, 1);
+        _bounds["@status"] = nk_widget_bounds(ctx);
+        nk_label(ctx, data.Status, TextLeft);
+        nk_layout_row_dynamic(ctx, 29, 4);
+        if (Button(ctx, "@refresh", "Refresh")) Send("@refresh");
+        if (Button(ctx, "@scenery", "Inspect scenery")) Send("@scenery");
+        if (Button(ctx, "@export", "Export", data.CanExport)) Send("@export", data.Revision);
+        if (Button(ctx, "@cancel", "Close")) Send("@cancel");
+    }
+
     internal void Draw(nint ctx, int width, int height)
     {
         if (View <= 0 || Covered || width <= 0 || height <= 0) throw new InvalidOperationException("Invalid local NUI draw.");
@@ -268,6 +341,11 @@ internal sealed unsafe class ConfigWindow
             if (!visible) return;
             if (_clearFocus) { nk_edit_unfocus(ctx); _clearFocus = false; }
             var content = nk_window_get_content_region(ctx);
+            if (_settings.Inspector is { } inspection)
+            {
+                DrawInspector(ctx, inspection, content);
+                return;
+            }
             if (_settings.Licences is { } licences)
             {
                 DrawNotices(ctx, licences, content.H);
@@ -310,7 +388,7 @@ internal sealed unsafe class ConfigWindow
                 {
                     string? heading = null;
                     bool Matches(string s) => s.Contains(term, StringComparison.OrdinalIgnoreCase);
-                    foreach (Field field in _settings.Fields)
+                    foreach (Field field in _settings.Fields!)
                     {
                         if (term.Length == 0 ? _page != field.Page :
                             !Matches(field.Label) && !Matches(field.Search) && !Matches(field.Id)) continue;
@@ -333,7 +411,7 @@ internal sealed unsafe class ConfigWindow
             nk_layout_row_dynamic(ctx, 24, 1);
             string help = _settings.Error;
             if (help.Length == 0)
-                foreach (var f in _settings.Fields)
+                foreach (var f in _settings.Fields!)
                     if (_bounds.TryGetValue(f.Id, out var b) && _y >= b.Y && _y < b.Y + b.H)
                     { help = f.Help; break; }
             nk_label(ctx, help, TextLeft);
