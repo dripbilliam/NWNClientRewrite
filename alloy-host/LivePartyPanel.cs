@@ -76,8 +76,9 @@ public static unsafe partial class LiveClient
         try
         {
             RequireOwner();
-            string name = _ui != 0 && _area is { CameraPresented: true } area && area.Generation == generation &&
-                          area.HasPresentedPanel(owner) ? area.PickPartyModel(x, y) : "";
+            string name = _ui != 0 && _area is { CameraPresented: true, WorldShown: true } area &&
+                          area.Generation == generation && area.HasPresentedPanel(owner) &&
+                          _window?.Aligned == true ? area.PickPartyModel(x, y) : "";
             Write(dst, capacity, name);
             return 0;
         }
@@ -113,6 +114,9 @@ internal sealed partial class LiveArea
     private string _partyImage = "", _partyClip = "";
     private float _partySample;
     private int _partyPresents;
+    // A texture wait can leave the previous surface visible after the CX
+    // cameras or controls have moved. Only a submitted layout accepts hits.
+    private bool _partyLayoutPresented;
     private int? _lastPartyIssued;
 
     internal object? PartyStats => _partyScene.IsNull || _partyImage.Length == 0 ? null : new
@@ -158,19 +162,24 @@ internal sealed partial class LiveArea
 
     internal bool HasPlayerPanel(long owner) => owner >= 0 && owner == _partyOwner && !_partyScene.IsNull;
 
-    internal bool HasPresentedPanel(long owner) => HasPlayerPanel(owner) && _partyPresents > 0;
+    internal bool HasPresentedPanel(long owner) => HasPlayerPanel(owner) && _partyLayoutPresented;
 
     internal void SetPartyButton(string model, string hook, string clip)
     {
         if (clip.Length == 0)
         {
-            if (_partyButtons.Remove(model, out var old)) DestroyModelObject(old);
+            if (_partyButtons.Remove(model, out var old))
+            {
+                _partyLayoutPresented = false;
+                DestroyModelObject(old);
+            }
             return;
         }
         if (!_partyButtons.TryGetValue(model, out var button))
         {
             button = PartyControl(model, _partyScene, _partyBacking, hook);
             _partyButtons.Add(model, button);
+            _partyLayoutPresented = false;
         }
         // The level-up badge is a static model attached only while available.
         if (model == "ctl_btn_pb_lvlup" || DbAnim.CurrentAnimation(button) == clip) return;
@@ -273,6 +282,7 @@ internal sealed partial class LiveArea
         // Conversation and level-up windows are submitted after the HUD.
         _lastPartyIssued = CX.Services.Dialog.DialogService.StandaloneStock || LiveClient.LevelActive ? null : DbGui.LastIssued;
         ++_partyPresents;
+        _partyLayoutPresented = true;
         CustomBar?.Presented();
         if (!_quickScene.IsNull) ++_quickPresents;
         if (!_effectScene.IsNull)
@@ -425,6 +435,7 @@ internal sealed partial class LiveArea
     private void PlacePartyPanel(int x, int y, int width, int height)
     {
         AdmitPartyPanel();
+        _partyLayoutPresented = false;
         // The panel origin is the upper left. One Aurora GUI unit spans 100 logical pixels.
         DbCamera.SetViewPort(_partyCamera, x, y, width, height);
         DbCamera.SetPosition(_partyCamera, new Vector3(0, -height / 100f, 10));
@@ -466,6 +477,7 @@ internal sealed partial class LiveArea
         _partyImage = _partyClip = "";
         _partySample = 0;
         _partyPresents = 0;
+        _partyLayoutPresented = false;
         _lastPartyIssued = null;
     }
 

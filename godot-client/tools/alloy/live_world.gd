@@ -34,6 +34,7 @@ var _area_acknowledged := false
 var _weather_placed_generation := -1
 var _frames := 0
 var _presented_size := Vector2i.ZERO
+var _presented_transform := Transform2D.IDENTITY
 var _options_ticket: Dictionary = {}
 var _options_tip: Dictionary = {}
 var _party_tip_input: Dictionary = {}
@@ -1617,7 +1618,7 @@ func pick_party_control(owner: int, point: Vector2) -> String:
 	if session.get("epoch") != _generation or not world_presented(world, _generation) \
 			or owner != world.controlled_id or _current_party(session.gameplay_ui, world) == null:
 		return ""
-	var pixel := _pointer_pixel(point, _root.get_final_transform(), _presented_size)
+	var pixel := _hud_pixel(point)
 	if pixel.x < 0: return ""
 	var reply: String = ClassDB.class_call_static(BACKEND, &"pick_party", _generation, owner, pixel.x, pixel.y)
 	if reply.begins_with("pick_party_error "):
@@ -1626,7 +1627,11 @@ func pick_party_control(owner: int, point: Vector2) -> String:
 	return reply
 
 func _hud_pixel(point: Vector2) -> Vector2i:
-	return _pointer_pixel(point, _root.get_final_transform(), _presented_size)
+	# A pending draw retains the previous CX image. Never apply a new UI
+	# scale or extent to the picks for that image.
+	if _root.size != _presented_size or _root.get_final_transform() != _presented_transform:
+		return Vector2i(-1, -1)
+	return _pointer_pixel(point, _presented_transform, _presented_size)
 
 func _pick_map(point: Vector2) -> String:
 	if not is_inside_tree() or not _owner_id: return ""
@@ -1636,7 +1641,7 @@ func _pick_map(point: Vector2) -> String:
 			or _current_party(session.gameplay_ui, world) == null: return ""
 	var skin = session.gameplay_ui.desktop.map_frame
 	if not skin.panel.visible or skin.alloy_view < 0 or skin.alloy_view != skin.panel.view_id: return ""
-	var pixel := _pointer_pixel(point, _root.get_final_transform(), _presented_size)
+	var pixel := _hud_pixel(point)
 	if pixel.x < 0: return ""
 	var hit: String = ClassDB.class_call_static(BACKEND, &"pick_map", _generation, skin.alloy_view, pixel.x, pixel.y)
 	if hit.begins_with("pick_map_error "):
@@ -2461,6 +2466,7 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 	if not _sync_level(epoch, controlled_id): return false
 	if not _sync_profiles(epoch, true): return false
 	if not _sync_software_pointer(-1 - epoch): return false
+	var viewport_transform := _root.get_final_transform()
 	_presenting = true
 	var options_shown := options_active and _login_view < 0 and _options_parent(menu)
 	var ticket: Dictionary = menu.modal_lease.ticket if options_shown else {}
@@ -2504,6 +2510,7 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 	if not _loading_owner and is_instance_valid(active) and active != frame: active.on_presented()
 	published_world_ms = now_ms
 	_presented_size = size
+	_presented_transform = viewport_transform
 	if not _root.transparent_bg: _root.transparent_bg = true
 	if _frames == 0: print("ALLOY first world present ", stats())
 	_frames += 1

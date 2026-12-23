@@ -140,6 +140,7 @@ internal sealed partial class LiveArea
         row.Root = entry == 1 ? MemberRoot() :
             PartyControl("pb_pnl_member", _memberScene, _members[^1].Root, "nextlink");
         _members.Add(row);
+        _partyLayoutPresented = false;
         row.Portrait = PartyControl("pb_mbr_pic", _memberScene, row.Root, "partymember");
         row.Health = PartyControl("ctl_party_health", _memberScene, row.Root, "health");
         row.NameTag = PartyControl("pb_nametag", _memberScene, row.Root, "text");
@@ -178,6 +179,7 @@ internal sealed partial class LiveArea
             // expose a prior portrait or the model's replaceable texture.
             if (SceneDb.ObjVisible[row.Portrait.Index] != (portrait.Length != 0))
             {
+                _partyLayoutPresented = false;
                 SceneDb.ObjVisible[row.Portrait.Index] = portrait.Length != 0;
                 SceneDb.Touch(row.Portrait, Dirty.Visible);
             }
@@ -222,6 +224,7 @@ internal sealed partial class LiveArea
     private void SetLeader(int entry)
     {
         if (entry == _leaderEntry) return;
+        _partyLayoutPresented = false;
         if (!_leaderIcon.IsNull) DestroyModelObject(_leaderIcon);
         _leaderIcon = default;
         _leaderEntry = -1;
@@ -246,7 +249,9 @@ internal sealed partial class LiveArea
         float h = Math.Max(1, SceneDb.CamViewH[c] - top - 2);
         float width = SceneDb.CamViewW[c] - left;
         DbCamera.SetViewPort(_memberCamera, SceneDb.CamViewX[c] + left, SceneDb.CamViewY[c] + 2, width, h);
-        DbCamera.SetPosition(_memberCamera, new Vector3(0, -(h + offset) * TextObjects.UnitPerPixel, 10));
+        Vector3 eye = new(0, -(h + offset) * TextObjects.UnitPerPixel, 10);
+        if (DbCamera.PosOf(_memberCamera) != eye) _partyLayoutPresented = false;
+        DbCamera.SetPosition(_memberCamera, eye);
         DbAnim.ComposeFor(SceneDb.CamObj[_memberCamera.Index]);
     }
 
@@ -267,6 +272,7 @@ internal sealed partial class LiveArea
         while (_members.Count > count)
         {
             var row = _members[^1];
+            _partyLayoutPresented = false;
             _members.RemoveAt(_members.Count - 1);
             if (SceneDb.Objects.Valid(row.Name)) TextObjects.Destroy(row.Name);
             foreach (DbId child in new[] { row.Locator, row.State, row.NameTag, row.Health, row.Portrait, row.Root })

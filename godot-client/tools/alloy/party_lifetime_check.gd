@@ -19,7 +19,99 @@ func _creature(id: int, area: int) -> Dictionary:
 func _check(condition: bool, issue: String) -> void:
 	if not condition: errors.append(issue)
 
+# Route real viewport events to the rejoined player's actual Map control.
+# This is an input lifetime check. Supply only the result of the pick here.
+# The live map trial exercises the actual CX camera and hit test.
+func _mouse(point: Vector2, down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = point
+	event.global_position = point
+	event.pressed = down
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	root.push_input(event, true)
+
+func _release_checks(panel) -> void:
+	var map := panel.action_buttons[0] as Party.AlloyButton
+	var layout := preload("res://systems/native_data/party_bar_layout.gd")
+	var action: String = layout.ACTIONS["map"][0]
+	var query := {"model":action, "point":Vector2.INF}
+	map.pick = func(owner, point):
+		query.point = point
+		return query.model if owner == ACTOR else ""
+	# The headless desktop has no artwork. Give just this control a visible
+	# parent for the duration of the test and keep its actual action callback.
+	var parent := map.get_parent()
+	map.reparent(root, false)
+	map.position = Vector2(30, 20)
+	map.size = Vector2(40, 30)
+	map.model_name = action
+	map.bounds_ready = true
+	var center := map.get_global_rect().get_center()
+	for edge in ["outside", "other model", "no bounds", "window", "application", "both"]:
+		events.clear()
+		_mouse(center, true)
+		_check(map.button_pressed, "missing press for " + edge)
+		var point := center
+		if edge == "outside":
+			point += Vector2(120, 0)
+			query.model = ""
+		if edge == "other model": query.model = layout.ACTIONS["rest"][0]
+		if edge == "no bounds": map.bounds_ready = false
+		if edge in ["window", "both"]: root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+		if edge in ["application", "both"]: root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+		if edge in ["window", "application", "both"]:
+			_check(not map.button_pressed, "retained down clip on " + edge)
+		if edge in ["window", "both"]: root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
+		if edge in ["application", "both"]: root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+		_mouse(point, false)
+		_check(events.is_empty() and not map.button_pressed, "accepted stale release after " + edge)
+		if edge == "outside": _check(query.point == point, "ignored release position")
+		query.model = action
+		map.bounds_ready = true
+		events.clear()
+		_mouse(center, true)
+		_mouse(center, false)
+		_check(events == ["map"] and not map.disabled, "fresh click failed after " + edge)
+	events.clear()
+	var trial := preload("res://tools/custom-renderer/live_map_check.gd")
+	map.button_down.connect(func(): query.model = "pb_portrait", CONNECT_ONE_SHOT)
+	_check(trial._activate(panel, map, center + Vector2(10, -25)) and events.is_empty(),
+			"private viewport check missed the cancelled Map press")
+	query.model = action
+	_check(trial._activate(panel, map) and events == ["map"], "private viewport check missed the fresh Map click")
+	events.clear()
+	_mouse(center, true)
+	map.disabled = true
+	root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+	root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
+	_mouse(center, false)
+	_check(map.disabled and events.is_empty(), "focus change re-enabled a disabled action")
+	map.reparent(parent, false)
+	events.clear()
+
+# A scale change can alter the logical viewport without resizing the surface.
+func _scale_checks() -> void:
+	var presenter := preload("res://tools/alloy/live_world.gd").new()
+	presenter._root = root
+	presenter._presented_size = root.size
+	presenter._presented_transform = root.get_final_transform()
+	var at := Vector2(12, 16)
+	var initial := presenter._hud_pixel(at)
+	var original := root.content_scale_factor
+	root.content_scale_factor = original * 1.25
+	_check(initial.x >= 0 and root.size == presenter._presented_size and presenter._hud_pixel(at).x < 0,
+			"unpresented HUD scale accepted")
+	presenter._presented_transform = root.get_final_transform()
+	var scaled := presenter._hud_pixel(at)
+	_check(scaled.x >= 0 and scaled != initial, "new HUD scale missed")
+	presenter._presented_size.x += 1
+	_check(presenter._hud_pixel(at).x < 0, "unpresented resize accepted")
+	root.content_scale_factor = original
+	presenter.free()
+
 func _run() -> void:
+	_scale_checks()
 	var ui := Gameplay.new()
 	ui.alloy_party = true
 	ui.hud_ready = true
@@ -125,6 +217,7 @@ func _run() -> void:
 	_check(events == [1], "new portrait rejected after a generation change")
 	await process_frame
 	_check(not is_instance_valid(before_travel) and not is_instance_valid(member) and panel.retired_alive() == 0, "old controls still live after travel")
+	_release_checks(panel)
 	panel.free()
 	desk.free()
 	ui.free()

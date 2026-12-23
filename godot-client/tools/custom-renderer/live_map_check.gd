@@ -12,24 +12,27 @@ static func _button(party) -> Button:
 				return button
 	return null
 
-static func _activate(party, button: Button) -> void:
+static func _activate(party, button: Button, release_at := Vector2.INF) -> bool:
 	if not party.alloy_party:
 		button.pressed.emit()
-		return
+		return true
 	# Route both button edges through the real client viewport and CX pick.
 	# The system cursor and other windows are untouched.
 	var hover := InputEventMouseMotion.new()
 	hover.position = button.get_global_transform_with_canvas() * (button.size * 0.5)
 	hover.global_position = hover.position
 	button.get_viewport().push_input(hover, true)
+	var held := false
 	for down in [true, false]:
 		var event := InputEventMouseButton.new()
-		event.position = hover.position
-		event.global_position = hover.position
+		event.position = hover.position if down or not release_at.is_finite() else release_at
+		event.global_position = event.position
 		event.button_index = MOUSE_BUTTON_LEFT
 		event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
 		event.pressed = down
 		button.get_viewport().push_input(event, true)
+		if down: held = button.button_pressed
+	return held
 
 # The stock map and the CX chat surface use different input routes. Put the
 # real close button under chat's gear and the board under its scrollable body.
@@ -181,6 +184,22 @@ static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String
 		if not opened:
 			if button == null or skin.scope() != scope: continue
 			if panel.wanted or panel.visible: return "Map was already open before HUD input"
+			if alloy and OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1" \
+					and check.result.functional_only and check.result.endpoint == "127.0.0.1:5135":
+				# A coalesced move can leave just the two button edges. Release
+				# over a different known CX hit, then require a fresh click below.
+				var face := desktop.party.cards[0].get_node("Box/Portrait") as Button
+				var at := face.get_global_transform_with_canvas() * (face.size * 0.5)
+				if not button.call(&"_has_point", button.size * 0.5):
+					return "Missing CX Map hit before press"
+				if not face.call(&"_has_point", face.size * 0.5) \
+						or button.call(&"_has_point", button.get_global_transform_with_canvas().affine_inverse() * at):
+					return "Missing distinct portrait hit before release"
+				if not _activate(desktop.party, button, at):
+					return "Viewport did not deliver the Map press"
+				if button.button_pressed or panel.wanted or panel.visible or panel.view_id != prior:
+					return "Map press did not cancel on release over the portrait"
+				result.cancelledOnPortrait = true
 			_activate(desktop.party, button)
 			if not panel.wanted: return "HUD map button did not open the map"
 			if alloy:

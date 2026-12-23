@@ -208,7 +208,8 @@ test('opt-in window checks prove movement and restoration without requiring a se
  const verify=change=>{
   const check=completeCheck(),visit=check.visits[0];
   const origin={screen:0,x:-1600,y:64,width:1280,height:800};
-  const shown=(stage,patch)=>({...origin,stage,visible:true,aligned:true,stable:24,presents:24,shadows:4,faults:0,...patch});
+  const shown=(stage,patch)=>({...origin,stage,visible:true,aligned:true,stable:24,presents:24,shadows:4,faults:0,
+   partyScene:4194306,mapHit:'pb_but_map',...patch});
   visit.windowStart=origin;
   visit.windowChanges=[shown('move',{x:-1550}),shown('maximize',{width:1920,height:1009}),
    shown('fullscreen',{width:1920,height:1080}),{stage:'minimize',stable:6,presents:0,visible:false},shown('restore')];
@@ -219,6 +220,7 @@ test('opt-in window checks prove movement and restoration without requiring a se
  assert.equal(verify(()=>{}),true);
  for(const reject of [r=>r.pop(),r=>r.reverse(),r=>r[0].x=-1600,r=>r[1].aligned=false,
   r=>r[2].presents=23,r=>r[3].visible=true,r=>r[3].presents=1,r=>r[3].stable=5,
+  r=>r[0].partyScene=0,r=>delete r[1].mapHit,r=>r[2].mapHit='',r=>r[4].mapHit='pb_portrait',
   r=>r[4].x++,r=>r[4].width--,r=>r[4].shadows--])assert.equal(verify(reject),false);
 });
 

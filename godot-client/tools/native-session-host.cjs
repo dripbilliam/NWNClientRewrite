@@ -1050,6 +1050,7 @@ async function finish(reason){
     if(!start||!Array.isArray(rows)||rows.length!==5)return false;
     const [move,max,full,hidden,restore]=rows;
     const visible=(row,stage)=>row?.stage===stage&&row.aligned===true&&row.visible===true&&row.faults===0&&
+     Number.isSafeInteger(row.partyScene)&&row.partyScene>0&&row.mapHit==='pb_but_map'&&
      [row.screen,row.x,row.y,row.width,row.height,row.presents,row.stable].every(Number.isSafeInteger)&&
      row.screen>=0&&row.width>0&&row.height>0&&row.stable>=24&&row.presents>=row.stable&&row.shadows===requestedShadows;
     return visible(move,'move')&&visible(max,'maximize')&&visible(full,'fullscreen')&&visible(restore,'restore')&&

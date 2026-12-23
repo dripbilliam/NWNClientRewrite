@@ -931,9 +931,13 @@ func _run_window_changes(visit: Dictionary) -> bool:
 						"panel": hud, "expectedRect": str(PartyLayout.panel_rect(window.get_visible_rect()))}
 					issue = "Could not verify the native HUD during " + stage + " " + str(visit.windowHudFailure)
 					break
+				var map_button := MapCheck._button(session.gameplay_ui.desktop.party)
+				if not map_button or not map_button.call(&"_has_point", map_button.size * 0.5):
+					issue = "Missing CX Map hit during " + stage
+					break
 				_capture_client(visit, stage)
 				visit.windowChanges.append({"stage":stage, "screen":window.current_screen, "width":state.width, "height":state.height,
-					"partyScene":hud.scene, "quickbarScene":bar.scene if stock_ok else null,
+					"partyScene":hud.scene, "mapHit":map_button.get("model_name"), "quickbarScene":bar.scene if stock_ok else null,
 					"quickbarDraws":bar.issued if stock_ok else null, "cxCommands":custom.cmds if cx_ok else null,
 					"x":window.position.x, "y":window.position.y, "aligned":state.surfaceAligned, "visible":state.surfaceVisible,
 					"presents":last-start, "stable":stable, "shadows":state.shadows.currentBound, "faults":state.faults,

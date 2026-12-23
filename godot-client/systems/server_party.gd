@@ -35,11 +35,29 @@ class AlloyButton extends Button:
 		owner_id=id
 		entry_id=entry
 		pick=query
+		gui_input.connect(_check_release)
 		visibility_changed.connect(func():
 			if not is_visible_in_tree(): bounds_ready=false)
 		for state in ["normal","hover","pressed","hover_pressed","disabled","focus"]:
 			add_theme_stylebox_override(state,StyleBoxEmpty.new())
 		add_theme_font_size_override("font_size",1)
+
+	# BaseButton can activate from its last motion even when the release
+	# targets a different CX model. Recheck that exact edge before it fires.
+	func _check_release(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT \
+				and not event.pressed and button_pressed and not _has_point(event.position):
+			_cancel_press()
+
+	func _notification(what: int) -> void:
+		if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+			_cancel_press()
+
+	func _cancel_press() -> void:
+		if disabled or not button_pressed: return
+		# Disabling a held momentary button ends its press without activation.
+		disabled = true
+		disabled = false
 
 	func native_tooltip_content() -> Dictionary:
 		if not bounds_ready or tooltip_text.is_empty(): return {}
