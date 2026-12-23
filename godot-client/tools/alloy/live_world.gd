@@ -6,7 +6,7 @@ signal pregame_retired(view: int)
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
 const SecondStory := preload("res://systems/native_data/stock_second_story_preferences.gd")
-const GrassGeometry := preload("res://systems/native_render/native_grass_geometry.gd")
+const GrassOptions := preload("res://systems/native_data/grass_options.gd")
 const AnimatedModel := preload("res://systems/native_render/actor_instance.gd")
 const Lifetime := preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const GoreModel := preload("res://systems/native_render/actor_gore_model.gd")
@@ -2395,7 +2395,7 @@ func _area_frame(session, world, settings, delta: float) -> void:
 		_grass_wind = settings.grass_wind_scale
 		_grass_parting = settings.grass_character_parting
 		if not _accept(ClassDB.class_call_static(BACKEND, &"grass_options", _generation, _grass_mode,
-				_grass_distance, GrassGeometry.NEAR_SQUARED, _grass_density, _grass_wind, int(_grass_parting))): return
+				_grass_distance, GrassOptions.NEAR_SQUARED, _grass_density, _grass_wind, int(_grass_parting))): return
 	if not world.terrain.alloy_tiles_ready:
 		if not _accept(world.terrain.publish_alloy_tiles(_generation)) or not world.terrain.alloy_tiles_ready: return
 	var publication_start := Time.get_ticks_usec() if _profile else 0

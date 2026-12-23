@@ -29,13 +29,15 @@ func _plan(weapon: String) -> Array:
 				"follow":false, "bitmap":"", "is_plt":false})
 	return plan
 
-func _wearer(id: int) -> Actor:
+static func wearer(id: int, piece_count := 4) -> Actor:
 	var actor := Actor.new()
 	actor.object_id = id
 	# This check needs the actual binding callbacks but no active animation runs.
 	actor.rigs = Actor.Rigs.new()
 	actor.add_child(actor.rigs)
-	actor.rigs.entities[id] = {"models":[{}, {}, {}, {}]}
+	var models := []
+	for index in piece_count: models.append({})
+	actor.rigs.entities[id] = {"models":models}
 	return actor
 
 func _counts(label: String, count: int) -> bool:
@@ -239,9 +241,9 @@ func _publish_motion(stream: AreaStream, generation: int) -> bool:
 			and stream.assets.serial == 0, "expected two CX tiles without Godot terrain work"): return false
 	var clock := _publish_day(generation)
 	if not _check(clock.is_empty(), "environment " + clock): return false
-	var actor := _wearer(WEARER)
-	var other := _wearer(NEIGHBOR)
-	var duplicate := _wearer(WEARER)
+	var actor := wearer(WEARER)
+	var other := wearer(NEIGHBOR)
+	var duplicate := wearer(WEARER)
 	var verified := _exercise(actor, other, duplicate)
 	for owner: Actor in [actor, other, duplicate]:
 		owner.rigs.unbind_alloy_models(generation, owner.object_id)

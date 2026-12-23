@@ -42,11 +42,7 @@ var owns_pool:=true
 var stock_shader_quality_pilot:=false
 var stock_shader_quality_surface_pilot:=false
 var stock_legacy_mapped_bake_pilot:=false
-const StockGrassWorld := preload("res://systems/native_render/native_grass_world.gd")
-var stock_grass_source_requested := false
-var retain_development_tile_grass_sources := false
 var recover_invalid_visuals := false
-var stock_grass_world: StockGrassWorld
 var flexible_mesh_wind: Node
 var material_reflection_probe: Node
 var material_screen_reflections: CompositorEffect
@@ -496,8 +492,6 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	# latest server state, independently of immutable shared render resources.
 	pool.picking=false
 	terrain=Terrain.new(); terrain.use_terrain_batches=false; terrain.native_tile_order=true; add_child(terrain)
-	terrain.stock_grass_source_requested = stock_grass_source_requested
-	terrain.retain_development_tile_grass_sources = retain_development_tile_grass_sources
 	terrain.recover_invalid_visuals = recover_invalid_visuals
 	terrain.stock_shader_quality_pilot=stock_quality_bound or stock_legacy_mapped_bound
 	terrain.environment_shadow_casters = _environment_shadow_casters
@@ -508,12 +502,6 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 		set_priority_origin(Vector3(float(entry_position[0]),float(entry_position[2]),-float(entry_position[1])))
 	terrain.definition_ready.connect(_terrain_definition_ready)
 	terrain.open_network_area(catalog,area,pool,cache_path)
-	if stock_grass_source_requested and not get_meta(&"alloy_world_output", false):
-		stock_grass_world = StockGrassWorld.new()
-		add_child(stock_grass_world)
-		if not stock_grass_world.watch(self):
-			stock_grass_world.queue_free()
-			stock_grass_world = null
 	drive_collision=_new_drive_collision(); add_child(drive_collision); drive_collision.configure(self,catalog,cache_path)
 static func border_disabled_from_network(area: Dictionary) -> Variant:
 	# Original received CNWCArea+10c, not Interior or a guessed default. Older
@@ -1501,37 +1489,6 @@ func _material_reflection_focus() -> Variant:
 	if not is_instance_valid(actor) or not actor.visible:
 		return null
 	return actor.global_position + Vector3.UP * 2.15
-
-func grass_parting_roots(focus: Vector3) -> PackedVector3Array:
-	const MAX_ACTORS := 4
-	const REACH_SQUARED := 32.0 * 32.0
-	var roots := PackedVector3Array()
-	var distances := PackedFloat32Array()
-	if closed or retiring:
-		return roots
-	for id: int in _creature_wind_order:
-		var gob: Dictionary = _creature_wind_gobs[id]
-		var instance: Node3D = gob.instance.get_ref()
-		if (not is_instance_valid(instance) or instances.get(id) != instance or instance.is_queued_for_deletion()
-				or hidden.has(id) or not instance.is_visible_in_tree()):
-			continue
-		var position := instance.global_position
-		var distance := focus.distance_squared_to(position)
-		if not is_finite(distance) or distance > REACH_SQUARED:
-			continue
-		var received: Dictionary = desired.get(id, {}).get("object", {})
-		if (received.get("areaId", -1) != area_id or received.get("replicationRemoved", false)
-				or not EntityLifetime.matches(received, gob.lifetime)):
-			continue
-		var index := distances.bsearch(distance, false)
-		if index >= MAX_ACTORS:
-			continue
-		roots.insert(index, position)
-		distances.insert(index, distance)
-		if roots.size() > MAX_ACTORS:
-			roots.resize(MAX_ACTORS)
-			distances.resize(MAX_ACTORS)
-	return roots
 
 func _animate_creature_wind() -> void:
 	if _creature_wind_order.is_empty() or not is_instance_valid(point_wind) or point_wind.closed:
@@ -3134,7 +3091,6 @@ func begin_retirement() -> void:
 	set_flexible_mesh_wind(false)
 	_atmosphere_dust_observer = Callable()
 	_clear_departing_creatures()
-	if is_instance_valid(stock_grass_world): stock_grass_world.close()
 	if _environment_shadow_casters != null:
 		_environment_shadow_casters.retire()
 	if is_instance_valid(targeting_feedback): targeting_feedback.retire()
@@ -3265,7 +3221,6 @@ func close() -> void:
 	set_flexible_mesh_wind(false)
 	_atmosphere_dust_observer = Callable()
 	_clear_departing_creatures()
-	if is_instance_valid(stock_grass_world): stock_grass_world.close()
 	if _environment_shadow_casters != null:
 		_environment_shadow_casters.retire()
 	if is_instance_valid(targeting_feedback): targeting_feedback.retire()

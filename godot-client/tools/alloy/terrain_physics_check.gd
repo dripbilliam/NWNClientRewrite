@@ -228,7 +228,6 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	terrain.native_tile_order = true
 	terrain.use_terrain_batches = true
 	terrain.static_scenery_mode = "merged"
-	terrain.stock_grass_source_requested = true
 	terrain.stock_shader_quality_pilot = true
 	terrain.stock_tile_lod_preferences = func():
 		_failures.append("Godot selected a terrain LOD")
@@ -253,7 +252,9 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	_expect(pool.unexpected.is_empty() and pool.stats.prepared_hidden_uses == 0 and pool.stats.prepared_mesh_uses == 0
 		and pool.stats.meshes_created == 0 and pool.stats.textures_created == 0 and pool.stats.materials_created == 0,
 		"render work reached collision path " + str(pool.unexpected) + " prepared hidden " + str(pool.stats.prepared_hidden_uses))
-	_expect(terrain._tile_lod == null and terrain.diagnostics.tile_lights.is_empty() and terrain.stock_grass_source().is_empty()
+	_expect(terrain._tile_lod == null and terrain.diagnostics.tile_lights.is_empty()
+		and not terrain.has_method("stock_grass_source") and "_stock_grass_source" not in terrain
+		and "stock_grass_source_requested" not in terrain
 		and not is_instance_valid(terrain.batcher) and not is_instance_valid(terrain.static_scenery_batches)
 		and grid.find_children("*", "VisualInstance3D", true, false).is_empty(), "Godot terrain renderer is still connected")
 	for index in 2:

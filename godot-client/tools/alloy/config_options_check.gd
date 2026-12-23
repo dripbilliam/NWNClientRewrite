@@ -60,6 +60,9 @@ func _run() -> void:
 	seed.set_value("graphics.shadows", "max-casting-lights", 4)
 	seed.set_value("graphics.shadows", "forward-filter-quality", 3)
 	seed.set_value("graphics.shadows", "point-distance", 175.0)
+	seed.set_value("graphics.experimental", "render-grass-sorted", false)
+	seed.set_value("graphics.grass", "mode", Settings.StockGrass.FULL)
+	seed.set_value("graphics.grass", "render-distance", 2500.0)
 	seed.set_value("graphics.stats", "enabled", true)
 	seed.set_value("presentation", "show_server_ping", true)
 	seed.set_value("presentation", "show_asset_streaming", true)
@@ -68,6 +71,7 @@ func _run() -> void:
 		quit(1)
 		return
 	var owner := _settings(path, layout, false)
+	owner.set_stock_grass_available(true)
 	var panel := Config.new()
 	root.add_child(panel)
 	panel.setup(owner, layout)
@@ -89,6 +93,15 @@ func _run() -> void:
 			"number": _expect(row.value is float and row.step >= 0, "Invalid number " + row.id)
 			"action": pass
 			_: _expect(false, "Unknown setting " + row.id)
+	_expect(not fields.has("stock_grass_sorted") and not draft.defaults.has("stock_grass_sorted")
+			and not draft.setters.has("stock_grass_sorted") and not owner.stock_edit_originals.has("stock_grass_sorted")
+			and not Settings.StockGraphicsPresets.MEMBERS.has("graphics.experimental.render-grass-sorted"),
+			"Unsupported grass sorting still registered")
+	_expect(fields.stock_grass_mode.value == Settings.StockGrass.FULL and fields.stock_grass_distance.value == 50,
+			"Grass mode or distance did not load")
+	for key in ["stock_grass_mode", "stock_grass_distance", "client/grass_density_scale",
+			"client/grass_wind_scale", "client/grass_character_parting"]:
+		_expect(not fields[key].disabled, "Missing grass setting " + key)
 	var limit: Dictionary = fields.stock_shadow_light_limit
 	_expect(limit.kind == "number" and limit.value == 4 and limit.min == 0 and limit.max == 4 and limit.step == 1
 			and not limit.disabled and limit.reset and "restart" in limit.help, "Incorrect startup shadow setting")
@@ -128,6 +141,14 @@ func _run() -> void:
 	var old: int = requests[0].requestId
 	panel._action("stock_shiny_water", true)
 	panel._action("client/block_gameplay_input_in_options", false)
+	panel._action("stock_grass_mode", Settings.StockGrass.FAST)
+	panel._action("stock_grass_distance", 60.0)
+	panel._action("client/grass_density_scale", 0.5)
+	panel._action("client/grass_wind_scale", 1.5)
+	panel._action("client/grass_character_parting", true)
+	_expect(owner.stock_grass_mode == Settings.StockGrass.FAST and owner.stock_grass_distance == 3600.0
+			and owner.grass_density_scale == 0.5 and owner.grass_wind_scale == 1.5 and owner.grass_character_parting,
+			"Grass settings did not reach the live draft")
 	panel._action("@reset", "stock_shadow_light_limit")
 	_expect(owner.stock_shadow_light_limit == 1, "Shadow reset lost the startup default")
 	panel._action("stock_shadow_light_limit", 2)
@@ -135,6 +156,9 @@ func _run() -> void:
 			"Shadow edit was not staged")
 	_expect(owner.stock_shiny_water and not owner.block_gameplay_input_in_options, "Missing live draft")
 	draft.request_cancel()
+	_expect(owner.stock_grass_mode == Settings.StockGrass.FULL and owner.stock_grass_distance == 2500.0
+			and owner.grass_density_scale == 1.0 and owner.grass_wind_scale == 1.0 and not owner.grass_character_parting,
+			"Cancelled grass settings leaked")
 	_expect(owner.stock_edit_originals.is_empty() and not owner.stock_shiny_water and owner.block_gameplay_input_in_options
 			and owner.stock_shadow_light_limit == 4 and FileAccess.get_file_as_bytes(path) == snapshot, "Cancelled options leaked")
 	draft.open()
@@ -144,6 +168,7 @@ func _run() -> void:
 	_expect(draft.identity_ready and draft.values().player_name == "Current", "Missing new player name")
 	panel._action("stock_shiny_water", true)
 	panel._action("stock_shadow_light_limit", 0)
+	panel._action("stock_grass_mode", Settings.StockGrass.DISABLED)
 	panel._action("player_name", "New")
 	draft.save()
 	_expect(draft.identity_saving and not draft.can_cancel() and requests.back().operation == "save"
@@ -154,7 +179,8 @@ func _run() -> void:
 	draft.save()
 	draft.receive_player_name({"requestId":requests.back().requestId, "accepted":true, "name":"New"})
 	_expect(owner.stock_edit_originals.is_empty() and seed.load(path) == OK and seed.get_value("graphics.water", "shiny")
-			and seed.get_value("graphics.shadows", "max-casting-lights") == 0,
+			and seed.get_value("graphics.shadows", "max-casting-lights") == 0
+			and seed.get_value("graphics.grass", "mode") == Settings.StockGrass.DISABLED,
 			"Accepted save did not commit the setting")
 	draft.open()
 	panel._action("client/window_appearance", true)
@@ -166,6 +192,7 @@ func _run() -> void:
 	owner.free()
 	_check_shadow_override(path, layout)
 	_expect(seed.load(path) == OK and seed.get_value("graphics.stats","enabled")
+			and seed.get_value("graphics.experimental", "render-grass-sorted", true) == false
 			and seed.get_value("presentation","show_server_ping") and seed.get_value("presentation","show_asset_streaming")
 			and seed.get_value("graphics.shadows", "forward-filter-quality") == 3
 			and seed.get_value("graphics.shadows", "point-distance") == 175.0,

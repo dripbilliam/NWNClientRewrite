@@ -4,7 +4,6 @@ extends RefCounted
 const Shadows = preload("res://tools/custom-renderer/admitted_shadows.gd")
 const Particles = preload("res://tools/custom-renderer/admitted_particles.gd")
 const Commands = preload("res://tools/custom-renderer/admitted_commands.gd")
-const Grass = preload("res://tools/custom-renderer/admitted_grass.gd")
 const Highlight = preload("res://tools/custom-renderer/admitted_highlight.gd")
 const Standard = preload("res://tools/custom-renderer/admitted_standard.gd")
 const Base = preload("res://tools/custom-renderer/admitted_base.gd")
@@ -196,7 +195,6 @@ var _owned: Array[RID] = []
 var _color: RID
 var _depth: RID
 var _particles := Particles.new()
-var _grass := Grass.new()
 var _highlight := Highlight.new()
 var linear_blend := false
 var _framebuffer: RID
@@ -528,13 +526,6 @@ func _render(frame: Dictionary) -> String:
 				_rd.draw_list_end()
 				return "Invalid custom color draw batch"
 	_rd.draw_list_end()
-	var test_grass: bool = frame.has("grass_probe")
-	var preceding := _rd.texture_get_data(_color, 0) if test_grass else PackedByteArray()
-	var grass_error := _grass.draw(_rd, _framebuffer, frame)
-	if not grass_error.is_empty():
-		return grass_error
-	if test_grass:
-		frame.grass_probe.call_deferred(preceding, _rd.texture_get_data(_color, 0))
 	# The opt-in live check reads both sides of this exact draw outside
 	# the timing windows. Ordinary frames never read the render target.
 	var probe: bool = frame.has("particle_probe")
@@ -556,7 +547,6 @@ func _render(frame: Dictionary) -> String:
 func release() -> void:
 	_standard.release(_rd)
 	_highlight.release()
-	_grass.release()
 	_shadows.solid.release()
 	if _lighting.storage.is_valid():
 		_rd.free_rid(_lighting.storage)

@@ -13,7 +13,6 @@ const MEMBERS := {
 	"graphics.creature-wind.mode": [0, 1, 2],
 	"graphics.effects.creature-environment-mapping": [false, true, true],
 	"graphics.effects.high-quality": [false, true, true],
-	"graphics.experimental.render-grass-sorted": [false, true, true],
 	"graphics.fbo.dof.enabled": [false],
 	"graphics.fbo.hdr-bloom.enabled": [false, true, true],
 	"graphics.fbo.sharpen.enabled": [false, true, true],

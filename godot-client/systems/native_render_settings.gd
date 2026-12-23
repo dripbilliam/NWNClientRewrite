@@ -145,7 +145,7 @@ const STOCK_PRESET_AO := "graphics.fbo.ssao.enabled"
 const POINT_SHADOW_MIN := 0
 const POINT_SHADOW_MAX := 4
 const POINT_SHADOW_DEFAULT := 1
-const StockGrass = preload("res://systems/native_render/native_grass_geometry.gd")
+const StockGrass = preload("res://systems/native_data/grass_options.gd")
 const KEYHOLE_KEYS := {
 	"keyhole_enabled": "enabled", "keyhole_min_diameter": "min-diameter",
 	"keyhole_max_diameter": "max-diameter", "keyhole_min_z_offset": "min-z-offset",
@@ -155,7 +155,6 @@ const KEYHOLE_KEYS := {
 const SCENE_RENDER_SCALES := [100, 85, 75, 67, 50]
 const SCENE_UPSCALER_LABELS := [["Linear", 0], ["AMD FSR (spatial)", 1]]
 const SCENE_UPSCALER_DEFAULT := 1
-const StockGrassDraw = preload("res://systems/native_render/native_grass_draw_receiver.gd")
 const SELF_CAST_OPTIONS := ["confirm_self_cast_spells", "confirm_self_cast_feats", "confirm_self_cast_items"]
 const STOCK_CONFIG_KEYS := {
 	"exposure": ["graphics.exposure", "value"],
@@ -208,7 +207,6 @@ const STOCK_CONFIG_KEYS := {
 	"flexible_mesh_wind_enabled": ["graphics.wind", "flexible-meshes"],
 	"material_detail": ["graphics.materials", "detail"],
 	"focused_fixture_lights": ["graphics.lighting", "focused-fixture-lights"],
-	"stock_grass_sorted": ["graphics.experimental", "render-grass-sorted"],
 	"creature_environment_mapping": ["graphics.effects", "creature-environment-mapping"],
 	"creature_wind": ["graphics.creature-wind", "mode"],
 	"facelifts_mode": [Facelifts.SECTION, "mode"],
@@ -372,7 +370,6 @@ var atmosphere_available := false
 var stock_grass_available := false
 var stock_grass_mode := StockGrass.DEFAULT_MODE
 var stock_grass_distance := StockGrass.DEFAULT_FAR_SQUARED
-var stock_grass_sorted := StockGrass.DEFAULT_SORTED
 var grass_density_scale := 1.0
 var grass_wind_scale := 1.0
 var grass_character_parting := false
@@ -704,8 +701,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	focused_fixture_lights = saved_focused_fixtures is bool and saved_focused_fixtures
 	var saved_material_detail: Variant = config.get_value("graphics.materials", "detail", 0)
 	material_detail = saved_material_detail if saved_material_detail is int and saved_material_detail in [0, 1, 2, 3] else 0
-	var saved_grass_sort: Variant = config.get_value("graphics.experimental", "render-grass-sorted", StockGrass.DEFAULT_SORTED)
-	stock_grass_sorted = saved_grass_sort if saved_grass_sort is bool else StockGrass.DEFAULT_SORTED
 	texture_animations_available = TextureCycleView.native_cycle_version() == 1 and TextureArturoView.native_version() == 1
 	if texture_animations_available:
 		_apply_texture_animations()
@@ -1623,7 +1618,6 @@ func stock_values() -> Dictionary:
 		"scene_upscaler": scene_upscaler,
 		"stock_grass_mode": stock_grass_mode,
 		"stock_grass_distance": stock_grass_distance,
-		"stock_grass_sorted": stock_grass_sorted,
 		"grass_density_scale": grass_density_scale,
 		"grass_wind_scale": grass_wind_scale,
 		"grass_character_parting": grass_character_parting,
@@ -2395,22 +2389,17 @@ func set_stock_grass_available(available: bool) -> void:
 
 func set_stock_grass_mode(value: int, allow_unavailable: bool = false) -> void:
 	if not stock_edit_originals.is_empty() and (allow_unavailable or stock_grass_available) and value in [StockGrass.DISABLED, StockGrass.FAST, StockGrass.FULL]:
-		_apply_stock_grass(value, stock_grass_distance, stock_grass_sorted)
+		_apply_stock_grass(value, stock_grass_distance)
 
 func set_stock_grass_distance(value: float) -> void:
 	if not stock_edit_originals.is_empty() and stock_grass_available and is_finite(value):
-		_apply_stock_grass(stock_grass_mode, _stock_grass_distance(value), stock_grass_sorted)
+		_apply_stock_grass(stock_grass_mode, _stock_grass_distance(value))
 
-func set_stock_grass_sorted(value: bool, allow_unavailable: bool = false) -> void:
-	if not stock_edit_originals.is_empty() and (allow_unavailable or stock_grass_available):
-		_apply_stock_grass(stock_grass_mode, stock_grass_distance, value)
-
-func _apply_stock_grass(mode: int, distance: float, sorted: bool) -> void:
-	if mode == stock_grass_mode and distance == stock_grass_distance and sorted == stock_grass_sorted:
+func _apply_stock_grass(mode: int, distance: float) -> void:
+	if mode == stock_grass_mode and distance == stock_grass_distance:
 		return
 	stock_grass_mode = mode
 	stock_grass_distance = distance
-	stock_grass_sorted = sorted
 	stock_values_changed.emit()
 
 func set_grass_density_scale(value: float) -> void:
@@ -2551,7 +2540,6 @@ func stage_stock_graphics_preset(preset: int) -> Error:
 		"graphics.creature-wind.mode": set_creature_wind_mode,
 		"graphics.effects.creature-environment-mapping": set_creature_environment_mapping,
 		"graphics.effects.high-quality": set_high_quality_visuals,
-		"graphics.experimental.render-grass-sorted": set_stock_grass_sorted.bind(true),
 		"graphics.fbo.dof.enabled": _apply_postprocess_preference.bind("dof_enabled"),
 		"graphics.fbo.hdr-bloom.enabled": _apply_postprocess_preference.bind("hdr_bloom_enabled"),
 		"graphics.fbo.sharpen.enabled": _apply_postprocess_preference.bind("sharpen_enabled"),
@@ -2691,8 +2679,7 @@ func cancel_stock_edit() -> void:
 	_apply_atmosphere(stock_edit_originals.atmosphere_enabled, stock_edit_originals.atmosphere_density,
 		stock_edit_originals.atmosphere_distance, stock_edit_originals.atmosphere_torch_dust_density)
 	_apply_scene_render_scale(stock_edit_originals.scene_render_scale_percent, stock_edit_originals.scene_upscaler)
-	_apply_stock_grass(stock_edit_originals.stock_grass_mode, stock_edit_originals.stock_grass_distance,
-		stock_edit_originals.stock_grass_sorted)
+	_apply_stock_grass(stock_edit_originals.stock_grass_mode, stock_edit_originals.stock_grass_distance)
 	_apply_grass_enhancements(stock_edit_originals.grass_density_scale, stock_edit_originals.grass_wind_scale,
 		stock_edit_originals.grass_character_parting)
 	_apply_flexible_mesh_wind(stock_edit_originals.flexible_mesh_wind_enabled)

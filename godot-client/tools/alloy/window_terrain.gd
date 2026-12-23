@@ -1,7 +1,7 @@
 extends RefCounted
 
 const AreaStream := preload("res://systems/native_render/area_stream.gd")
-const Grass := preload("res://systems/native_render/native_grass_geometry.gd")
+const Grass := preload("res://systems/native_data/grass_options.gd")
 
 # The window check owns the live catalog and retires the area, including on failure.
 static func prepare(tree: SceneTree, world, catalog, area_name: String) -> String:

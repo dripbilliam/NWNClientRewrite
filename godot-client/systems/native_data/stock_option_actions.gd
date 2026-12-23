@@ -78,7 +78,6 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 		"atmosphere_distance": preferences.set_atmosphere_distance,
 		"stock_grass_mode": preferences.set_stock_grass_mode,
 		"stock_grass_distance": func(metres: float): preferences.set_stock_grass_distance(metres * metres),
-		"stock_grass_sorted": preferences.set_stock_grass_sorted,
 		"grass_density_scale": preferences.set_grass_density_scale,
 		"grass_wind_scale": preferences.set_grass_wind_scale,
 		"grass_character_parting": preferences.set_grass_character_parting,

@@ -205,10 +205,7 @@ static func availability(preferences: ClientOptions, values: Dictionary) -> Dict
 	_rule(rules, "stock_shiny_water", water_available, water_help)
 	var grass_available := preferences.stock_grass_available
 	var grass_hint := "" if grass_available else "Requires the native grass renderer and a compatible area view."
-	var exact_grass_sort := grass_available and ClientOptions.StockGrassDraw.exact_sort_available()
 	_rule(rules, "stock_grass_mode", grass_available, grass_hint)
-	_rule(rules, "stock_grass_sorted", exact_grass_sort,
-		"This renderer sorts grass by patch. Exact blade ordering is unavailable." if grass_available and not exact_grass_sort else grass_hint)
 	_rule(rules, "stock_grass_distance", grass_available,
 		"Distance from the camera where authored grass fades out." if grass_available else grass_hint)
 	var quality_status := "Applies to supported terrain materials."

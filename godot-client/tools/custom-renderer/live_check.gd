@@ -513,27 +513,6 @@ func _particle_pixels(before: PackedByteArray, after: PackedByteArray, state: Di
 	output.vertices = state.get("last_submitted_vertices", 0)
 	output.generation = state.get("generation", 0)
 
-func _grass(world, visit: Dictionary) -> bool:
-	const Geometry = preload("res://systems/native_render/native_grass_geometry.gd")
-	var settings = session.render_settings
-	var enabled: bool = settings.stock_grass_mode != Geometry.DISABLED and settings.grass_density_scale > 0.0
-	visit.grass = {"enabled": enabled, "mode": settings.stock_grass_mode, "density": settings.grass_density_scale}
-	if not enabled or not custom:
-		return true
-	var evidence: Dictionary = visit.grass
-	session._custom_renderer.grass_probe = _changed_pixels.bind(evidence)
-	for i in 20:
-		await get_tree().process_frame
-		if session.closing: return false
-		if not is_instance_valid(world) or session.world != world or world.retiring or world.closed:
-			_fail("World changed during the grass check")
-			return false
-		if evidence.has("rgb_pixels"): break
-	if evidence.get("rgb_pixels", 0) <= 0:
-		_fail("Grass pass changed no RGB pixels")
-		return false
-	return true
-
 # A simulation count alone does not prove that its packet reached the
 # visible target. Read one frame outside the idle and motion intervals.
 func _particles(world, visit: Dictionary) -> bool:
@@ -619,7 +598,6 @@ func _capture(world) -> void:
 						if lamp is OmniLight3D:
 							entry.shadow_enabled = lamp.shadow_enabled
 							entry.rid = lamp.get_base().get_id()
-	if not await _grass(world, visit): return
 	if not await _particles(world, visit): return
 	result.visits.append(visit)
 	print("DENSE_RENDER • ", visit)
@@ -720,7 +698,6 @@ func _travel(visit: Dictionary) -> void:
 		if image == null or image.is_empty() or image.save_png(str(session.args.report).trim_suffix(".json") + ".travel.png") != OK:
 			_fail("Area capture failed")
 			return
-		if not await _grass(next, visit.travel): return
 		if not await _particles(next, visit.travel): return
 		visit.travel.merge({"success": true, "connection": session.session_connection, "area_id": next_id,
 			"controlled_id": next.controlled_id,

@@ -30,7 +30,7 @@ const ShaderQuality = preload("res://systems/native_render/native_stock_vertex_l
 const Anisotropy = preload("res://systems/native_render/native_texture_anisotropy.gd")
 const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
 const CreatureWind = preload("res://systems/native_render/native_creature_wind.gd")
-const Grass = preload("res://systems/native_render/native_grass_geometry.gd")
+const Grass = preload("res://systems/native_data/grass_options.gd")
 const Facelifts = preload("res://systems/native_data/stock_facelifts.gd")
 const SQLiteTrace = preload("res://systems/native_data/nwsync_reader.gd")
 const ResourceResidency = preload("res://systems/native_data/resource_residency.gd")
@@ -88,7 +88,6 @@ const DEFAULTS := {
 	"atmosphere_distance": RenderSettings.ATMOSPHERE_DEFAULT_DISTANCE,
 	"stock_grass_mode": Grass.DEFAULT_MODE,
 	"stock_grass_distance": Grass.DEFAULT_FAR_SQUARED,
-	"stock_grass_sorted": Grass.DEFAULT_SORTED,
 	"water_wave_quality": 0,
 	"water_reflection_quality": 0,
 	"scene_render_scale_percent": 100,
@@ -368,8 +367,6 @@ func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false) -> Arr
 			group("advanced_graphics_controls", [
 				setting("graphics.experimental.render-cloaks", edit_row("Visible Cloaks", control("check", "render_cloaks", {
 					"tooltip_text": "Applies when a character model is built."})), "Visible Cloaks", "Render Cloaks"),
-				setting("graphics.experimental.render-grass-sorted", edit_row("Render Grass Sorted", check("stock_grass_sorted", "")),
-					"Render Grass Sorted", "Experimental"),
 				setting("graphics.experimental.generate-plt-with-shaders", edit_row("Generate Plt With Shaders",
 					check("generate_plt_with_shaders", "")), "Generate Plt With Shaders", "Experimental")
 			]),

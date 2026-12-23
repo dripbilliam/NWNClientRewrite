@@ -247,11 +247,9 @@ func geometry(source: Dictionary, owner_part: int) -> Array:
 		var group: Dictionary=groups.back()
 		group.ambient=source.ambient
 		if source.kind=="aabb":
-			if not group.has("stock_grass_surface_types"):
-				group.stock_grass_surface_types=PackedInt32Array()
+			if not group.has("native_surface_types"):
 				group.native_surface_types=PackedInt32Array()
 			var surface := int(face[7]) if face.size()>7 else 0
-			group.stock_grass_surface_types.append(surface)
 			group.native_surface_types.append(surface)
 		if source.kind=="animmesh" and not group.has("animation_vertices"): group.animation_vertices=[]; group.animation_uv=[]
 		if not dangly.is_empty():

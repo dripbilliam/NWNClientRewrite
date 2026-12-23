@@ -24,17 +24,13 @@ const Priority=preload("res://systems/native_render/stream_priority.gd")
 const SupportCandidates=preload("res://systems/native_render/native_support_part_candidates.gd")
 const TileLodPublication = preload("res://systems/native_render/native_tile_model_lod_publication.gd")
 const EnvironmentShadowCasters = preload("res://systems/native_render/native_environment_shadow_casters.gd")
-const StockGrassAreaSource = preload("res://systems/native_render/native_grass_area_source.gd")
 const StockSceneBsp = preload("res://systems/native_render/visibility/bsp_collector.gd")
 const TileDevelopmentReload = preload("res://systems/native_render/native_tile_development_reload.gd")
 var _development_tile_reload: TileDevelopmentReload
 var environment_shadow_casters: EnvironmentShadowCasters
 var stock_tile_lod_preferences: Callable
 var stock_shader_quality_pilot:=false
-var stock_grass_source_requested := false
-var retain_development_tile_grass_sources := false
 var recover_invalid_visuals := false
-var _stock_grass_source: StockGrassAreaSource
 var _tile_lod: TileLodPublication
 var _template_pending: Dictionary={}
 var _template_entry: Dictionary={}
@@ -452,8 +448,6 @@ func poll_definition() -> void:
 			definition=result.value; waiting=definition.models.keys(); diagnostics.unique_models=waiting.size(); priority_dirty=true
 			_stock_scene_bsp=result.get("stock_scene_bsp")
 			_stock_bsp_definition=definition if result.has("stock_scene_bsp") else {}
-			if stock_grass_source_requested and not _alloy_world():
-				_stock_grass_source = StockGrassAreaSource.new(generation, definition, retain_development_tile_grass_sources)
 			definition_ready.emit(definition)
 	start_definition()
 static func _prepare_stock_scene_bsp(area_definition: Dictionary) -> StockSceneBsp:
@@ -554,8 +548,6 @@ func _development_tile_plan(name: String) -> Dictionary:
 		return {"error":"Alloy owns live model replacement."}
 	if use_terrain_batches or static_scenery_mode != "individual" or not diagnostics.errors.is_empty():
 		return {"error":"Re-enter the area to apply terrain outside the individual-tile renderer."}
-	if _stock_grass_source != null and not _stock_grass_source.can_prepare_replacement(generation):
-		return {"error":"Re-enter the area with development asset reload enabled to prepare its grass sources."}
 	var world := get_parent()
 	var surface: Variant = world.get("surface") if is_instance_valid(world) else null
 	if is_instance_valid(surface) and not surface.closed and not surface.done:
@@ -580,24 +572,12 @@ func _development_tile_bundle(bundle: Dictionary) -> Dictionary:
 	return KeyholePolicy.ownerless_placement_bundle(bundle) if keyhole_renderer_available(pool) else bundle
 
 func _commit_development_tiles(job: Dictionary) -> String:
-	var world := get_parent()
 	var current := _development_tile_plan(job.name)
 	if current.has("error"): return str(current.error)
 	if current.get("waiting", false): return "The walkmesh is still being prepared."
 	if current.previous != job.previous or current.surface != job.surface or job.replacements.size() != job.previous.size():
 		return "The live tile cohort changed during preparation."
 	var bundle: Dictionary = job.bundle
-	var grass: Dictionary = {}
-	var grass_draw: Dictionary = {}
-	var grass_world: Node
-	if _stock_grass_source != null:
-		grass = _stock_grass_source.prepare_replacement(job.name, bundle.value, generation)
-		if grass.is_empty(): return "The replacement grass source is unavailable."
-		if not grass.get("unchanged", false):
-			grass_world = world.get("stock_grass_world")
-			if is_instance_valid(grass_world):
-				grass_draw = grass_world.stage_development_terrain_grass(grass.draw)
-				if grass_draw.is_empty(): return "The replacement grass draw receiver could not be staged."
 	# Keep the exact prepared bundle visible to ordinary publication consumers.
 	# Every replacement has already been cloned and the old scope re-proved.
 	var old_generation := generation
@@ -634,9 +614,6 @@ func _commit_development_tiles(job: Dictionary) -> String:
 	for slot in diagnostics.tile_lights.size():
 		var index: int = diagnostics.tile_lights[slot].index
 		if new_light_rows.has(index): diagnostics.tile_lights[slot] = new_light_rows[index]
-	if not grass.is_empty():
-		_stock_grass_source.commit_replacement(grass)
-		if is_instance_valid(grass_world): grass_world.commit_development_terrain_grass(grass_draw)
 	for row_index in job.previous.size():
 		var index: int = job.previous[row_index].index
 		var replacement: Node3D = replacements[row_index]
@@ -699,7 +676,6 @@ func accept_model(model_name: String, result: Dictionary) -> void:
 		result = result.merged({"error":"Expected gameplay-only tile geometry for " + model_name}, true)
 	if not str(result.error).is_empty():
 		if not _alloy_world() and recover_invalid_visuals and native_order_active() and result.get(Assets.REJECTED_STATIC_MODEL, false):
-			if _stock_grass_source != null: _stock_grass_source.accept_model(model_name, {}, generation)
 			queue_model_rows(model_name, str(result.error).left(256))
 			return
 		if native_order_active():failed_models[model_name]=true
@@ -708,8 +684,6 @@ func accept_model(model_name: String, result: Dictionary) -> void:
 		if diagnostics.rejected_tile_textures.size() >= 32: break
 		diagnostics.rejected_tile_textures.append({"model":model_name, "texture":warning.texture, "reason":warning.reason})
 	if result.cache_hit: diagnostics.cache_hits+=1
-	if _stock_grass_source != null:
-		_stock_grass_source.accept_model(model_name, result.value, generation)
 	if not _alloy_world() and pool.get("weather_surface_supported") == true:
 		result = result.merged({"weather_surface": true})
 	if use_terrain_batches:
@@ -900,17 +874,12 @@ func complete() -> void:
 	if recovered_tiles > 0 and completed_tiles == 0 and diagnostics.errors.is_empty():
 		failure = "No valid tile visuals could be loaded in this area."
 		diagnostics.errors.append(failure)
-	if _stock_grass_source != null:
-		_stock_grass_source.seal(generation, failed_tiles == 0 and diagnostics.errors.is_empty())
 	done=true; diagnostics.complete_ms=(Time.get_ticks_usec()-load_started)/1000.0
 	var deferred := server_texture_deferred
 	server_texture_deferred = {}
 	for source in deferred:
 		refresh_server_texture(source,bool(deferred[source]))
 	finished.emit(snapshot())
-
-func stock_grass_source() -> Dictionary:
-	return _stock_grass_source.read(generation) if not closed and _stock_grass_source != null else {}
 
 func collision_candidates(start: Vector3,end: Vector3) -> Array: return collision_index.query(start,end)
 func invalidate_support_tile(index: int) -> void:
@@ -929,9 +898,6 @@ func retire_scope() -> void:
 	_development_tile_reload = null
 	_stock_scene_bsp=null
 	_stock_bsp_definition={}
-	if _stock_grass_source != null:
-		_stock_grass_source.close()
-		_stock_grass_source = null
 	if _tile_lod != null: _tile_lod.clear(pool)
 	generation+=1; definition_wait={}; waiting.clear(); requests.clear(); publish_queue.clear(); bundles.clear(); template_keys.clear(); definition={}; light_table={}; light_table_job=-1; failure=""; done=false; completed_tiles=0; failed_tiles=0; recovered_tiles=0;native_tile_cursor=0;native_tile_failure_index=-1;native_tile_batch_forced_off=false;failed_models.clear()
 	batch_queue.clear(); batch_remaining.clear()

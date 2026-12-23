@@ -1975,8 +1975,9 @@ func _process(_delta: float) -> void:
 			if not world.get_meta("alloy_world_output", false) or is_instance_valid(world.particle_stream_group) \
 					or is_instance_valid(world.model_environment) or "gamma_controller" in session \
 					or world.focus_lighting.history != null or world.focus_lighting.input_registry_snapshot().operations.polls != 0 \
-					or world.has_meta("native_point_shadow_budget") or world.stock_grass_source_requested \
-					or is_instance_valid(world.stock_grass_world) or is_instance_valid(world.material_reflection_probe) \
+					or world.has_meta("native_point_shadow_budget") or "stock_grass_source_requested" in world \
+					or "stock_grass_world" in world or world.has_method("grass_parting_roots") \
+					or is_instance_valid(world.material_reflection_probe) \
 					or world.material_screen_reflections != null:
 				_fail("Duplicate world renderer resources in the Alloy session")
 				return

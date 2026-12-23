@@ -3,7 +3,6 @@ extends SceneTree
 const Extent := preload("res://systems/native_render/spatial_render_extent.gd")
 const Highlight := preload("res://systems/native_render/highlighting/native_highlight_bounds_kernel.gd")
 const CameraBoundary := preload("res://systems/native_render/visibility/camera_boundary.gd")
-const Grass := preload("res://systems/native_render/native_grass_world.gd")
 
 var checks: Dictionary
 
@@ -88,7 +87,7 @@ func _run() -> void:
 	var pinned_planes := Highlight._spatial_planes(pinned_width, Transform3D.IDENTITY)
 	_check("Keep Width fixes horizontal extent instead", _scaled_clip_accepts(pinned_planes, Vector3(side * 0.9, 0.0, -5.0))
 		and not _scaled_clip_accepts(pinned_planes, Vector3(0.0, side * 0.65, -5.0)))
-	_check("grass and strict camera boundary compile", Grass != null and CameraBoundary != null)
+	_check("strict camera boundary compiles", CameraBoundary != null)
 
 	var failures := checks.values().count(false)
 	print("SPATIAL_RENDER_EXTENT " + JSON.stringify({"checks": checks, "failure_count": failures}))

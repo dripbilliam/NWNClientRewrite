@@ -3,7 +3,7 @@ extends "res://tools/alloy/tile_pixels_check.gd"
 # Use the staged module and installed SET. Check native catalog inputs before
 # starting the renderer, then require real CX draws on two area boundaries.
 const LiveWorld := preload("res://systems/native_render/live_world.gd")
-const Grass := preload("res://systems/native_render/native_grass_geometry.gd")
+const Grass := preload("res://systems/native_data/grass_options.gd")
 const AREAS := ["dense_a", "dense_b", "dense_a"]
 enum Visit { NORMAL, EARLY, MISSING }
 
@@ -27,6 +27,7 @@ func _atlas_refused(error: String) -> bool:
 			"missing atlas reused the previous scene " + str(g))
 
 func _draw_grass(generation: int, mode: int, visit: Visit) -> bool:
+	var draws_before := int(_stats().grass.drawn)
 	var error := _options(generation, mode)
 	if not _check(error.is_empty(), "grass option " + error): return false
 	var g := {}
@@ -48,15 +49,101 @@ func _draw_grass(generation: int, mode: int, visit: Visit) -> bool:
 			print("DensePerf grass first atlas ready ", g.ready, " pending at retirement ", g.pending)
 			return _check(g.ready == 1 and (g.pending or g.classified == 1),
 					"first grass read " + str(g))
-		if mode == Grass.DISABLED: return _check(not g.active and g.patches == 0, "grass disabled " + str(g))
+		if mode == Grass.DISABLED:
+			return _check(not g.active and g.patches == 0 and g.drawn == draws_before, "grass disabled " + str(g))
 		if not g.active or g.enrolled != 100 or g.ready != 1 or g.patches <= 0: continue
 		if not _check(not _options(generation - 1, Grass.DISABLED).is_empty(), "stale active options"): return false
 		if not _check(_stats().grass.mode == mode, "stale options changed active grass"): return false
-		if g.pending: continue
-		if mode == Grass.FULL and g.classified == 1 and g.kinds == 15 and g.near > 0: return true
-		if mode == Grass.FAST and g.cards > 0 and g.near + g.far == 0: return true
+		if g.pending or g.drawn <= draws_before: continue
+		if mode == Grass.FULL and g.procedural and g.ground and g.classified == 1 and g.kinds == 15 and g.near > 0: return true
+		if mode == Grass.FAST and not g.procedural and g.cards > 0 and g.near + g.far == 0: return true
 	if visit == Visit.MISSING: return _check(false, "CX silently accepted a missing grass atlas")
 	return _check(false, "CX grass receipt " + str(g))
+
+# Move installed creatures through the edge of CX's grass field.
+# The former Godot path selected at most four roots.
+const ActorCheck := preload("res://tools/alloy/actor_lifetime_check.gd")
+const Appearance := preload("res://systems/native_data/creature_appearance.gd")
+const GROUP_SIZE := 5
+const OGRE := 127
+
+func _grass_body(catalog: Catalog, appearance: int) -> Array:
+	var tables := {}
+	for name in ["appearance", "gender", "racialtypes", "phenotype", "capart", "parts_robe"]:
+		var raw := catalog.get_resource(name, 2017)
+		var table := Definition.TwoDA.new()
+		var rows := table.parse(Definition.Binary.new(raw).text(0, raw.size()))
+		if not _check(not rows.get("orderedRows", []).is_empty(), name + " " + table.failure): return []
+		tables[name] = rows
+	var parts := PackedInt32Array()
+	var colors := PackedInt32Array()
+	var channels := PackedInt32Array()
+	if appearance == ActorCheck.HUMAN:
+		# DensePerf's modular crowd outfit. Use the production dressing path.
+		parts = PackedInt32Array([1,1,1,1,1,1,1,1,0,1,1,1,1,1,0,0,1,1,0])
+		colors.resize(Appearance.MATERIALS.size())
+		channels.resize(parts.size() * Appearance.CHANNELS.size())
+		channels.fill(255)
+	var planner := Appearance.new()
+	var plan := planner.armored_models(null, tables, catalog, [], parts, colors, channels,
+			-1, PackedInt32Array(), false, appearance)
+	if not _check(plan.size() > 1 if appearance == ActorCheck.HUMAN else plan.size() == 1,
+			"installed grass actor " + planner.failure + str(planner.warnings)): return []
+	print("Installed grass actor ", plan[0].model, " pieces ", plan.size())
+	return plan
+
+func _check_pushers(generation: int, enabled: bool, expected: int, stage: String) -> bool:
+	var error: String = ClassDB.class_call_static(BACKEND, &"grass_options", generation, Grass.FULL,
+			Grass.DEFAULT_FAR_SQUARED, Grass.NEAR_SQUARED, 1.0, 1.0, int(enabled))
+	if not _check(error.is_empty(), stage + " options " + error): return false
+	var before := int(_stats().grass.drawn)
+	for attempt in 8:
+		error = ClassDB.class_call_static(BACKEND, &"check_environment_frame", generation)
+		if not _check(error.is_empty(), stage + " draw " + error): return false
+		var state := _stats()
+		var g: Dictionary = state.grass
+		if not _check(state.generation == generation and state.faults == 0 and state.presents == 0
+				and g.held == 1 and g.parting == enabled, stage + " ownership " + str(g)): return false
+		if g.drawn > before and g.pushers == expected and g.cullers == 0: return true
+	return _check(false, "%s expected %d grass pushers, got %s" % [stage, expected, str(_stats().grass)])
+
+func _move_group(generation: int, owners: Array, plan: Array, appearance: int) -> bool:
+	if not _check_pushers(generation, true, 0, "unoccupied terrain"): return false
+	for index in GROUP_SIZE:
+		var id := ActorCheck.WEARER + index
+		var actor := ActorCheck.wearer(id, plan.size())
+		var point := Vector3(3 + index, 5, 0)
+		var move := {"position":point, "render":point, "orientation":Vector3(0, 1, 0)}.merged(ActorCheck.IDLE)
+		var error := ActorCheck.Presenter.admit_actor(generation, id, actor, plan, move, appearance, 0, 0)
+		if not _check(error.is_empty(), "grass actor " + error):
+			actor.free()
+			return false
+		owners.append(actor)
+	if not _check_pushers(generation, false, 0, "parting disabled"): return false
+	if not _check_pushers(generation, true, GROUP_SIZE, "all nearby actors"): return false
+	var moving: ActorCheck.Actor = owners.back()
+	var far_pose := {"render":Vector3(95, 95, 0), "orientation":Vector3(1, 0, 0)}
+	var error := ActorCheck.Presenter.publish_actor_pose(generation, moving.object_id, moving, far_pose)
+	if not _check(error.is_empty(), "leave field " + error): return false
+	if not _check_pushers(generation, true, GROUP_SIZE - 1, "actor outside field"): return false
+	error = ActorCheck.Presenter.publish_actor_pose(generation, moving.object_id, moving, ActorCheck.MOVED)
+	if not _check(error.is_empty(), "return to field " + error): return false
+	return _check_pushers(generation, true, GROUP_SIZE, "actor returned")
+
+func _parting(generation: int, catalog: Catalog, appearance: int) -> bool:
+	var plan := _grass_body(catalog, appearance)
+	if plan.is_empty(): return false
+	var owners := []
+	var ok := _move_group(generation, owners, plan, appearance)
+	for actor in owners:
+		actor.rigs.unbind_alloy_models(generation, actor.object_id)
+		var error: String = ClassDB.class_call_static(BACKEND, &"remove_actor", generation, actor.object_id)
+		if not _check(error.is_empty(), "withdraw grass actor " + error): ok = false
+		actor.free()
+	if not ok or not _check_pushers(generation, true, 0, "withdrawn actors"): return false
+	if not _check_pushers(generation, false, 0, "restored parting option"): return false
+	print("CX grass parting verified with five actors, range exit, return and withdrawal")
+	return true
 
 func _publish_grass(stream: AreaStream, generation: int, visit: Visit) -> bool:
 	var m: Dictionary = stream.definition.grass_materials[3]
@@ -72,7 +159,9 @@ func _publish_grass(stream: AreaStream, generation: int, visit: Visit) -> bool:
 	if visit == Visit.MISSING and not error.is_empty(): return _atlas_refused(error)
 	if not _check(error.is_empty() and stream.alloy_tiles_ready, "grass terrain " + error): return false
 	if not _check(not _material(generation, 4, m).is_empty(), "accepted a material after terrain"): return false
-	if not _check(stream.assets.serial == 0 and stream.instances.is_empty() and stream.requests.is_empty(),
+	if not _check(not stream.has_method("stock_grass_source") and "_stock_grass_source" not in stream
+			and "stock_grass_source_requested" not in stream and "retain_development_tile_grass_sources" not in stream
+			and stream.assets.serial == 0 and stream.instances.is_empty() and stream.requests.is_empty(),
 			"Godot prepared terrain resources in Alloy mode"): return false
 	error = ClassDB.class_call_static(BACKEND, &"area_lights", generation, int(stream.definition.area.Flags), 0, 1,
 			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
@@ -80,10 +169,17 @@ func _publish_grass(stream: AreaStream, generation: int, visit: Visit) -> bool:
 	if visit != Visit.NORMAL: return _draw_grass(generation, Grass.FULL, visit)
 	for mode in [Grass.FULL, Grass.FAST, Grass.DISABLED, Grass.FULL]:
 		if not _draw_grass(generation, mode, visit): return false
+	if not _parting(generation, stream.assets.catalog, OGRE): return false
+	if "--check-modular-grass" in OS.get_cmdline_user_args():
+		return _parting(generation, stream.assets.catalog, ActorCheck.HUMAN)
 	return true
 
 func _visit_grass(catalog: Catalog, lights: Dictionary, data: Dictionary, generation: int, visit: Visit = Visit.NORMAL) -> bool:
 	var room := LiveWorld.new()
+	if not _check("stock_grass_world" not in room and "stock_grass_source_requested" not in room
+			and not room.has_method("grass_parting_roots"), "Godot still owns grass or character selection"):
+		room.free()
+		return false
 	room.set_meta(&"alloy_world_output", true)
 	room.generation = generation
 	room.catalog = catalog
