@@ -178,6 +178,8 @@ public static unsafe partial class LiveClient
             if (prior && !chat.Focused)
             {
                 CX.Services.Camera.TabTargetFrame.CancelStandaloneDrag();
+                // CX clears the route here. Its window still owns the pending press.
+                if (CX.Ui.UiHost.HasPointerGrab) _area?.SuspendInventoryInput();
                 ChatService.StandaloneFocusLost();
                 VoiceMenu.Panel.CancelGrab();
             }

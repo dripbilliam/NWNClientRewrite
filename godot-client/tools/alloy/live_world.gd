@@ -1568,9 +1568,14 @@ func _clear_party_panel(ui, world, retained_owner := -1) -> bool:
 		if ui.alloy_interact != null and not _accept(ui.alloy_interact.suspend(_generation, world)): return false
 		if not _accept(ui.desktop.alloy_spells.suspend(_generation, world)): return false
 	if is_instance_valid(ui) and is_instance_valid(ui.inventory) and ui.inventory.alloy_inventory != null:
-		if suspended:
-			if not _accept(ui.inventory.alloy_inventory.sync(_generation)): return false
-		elif not _accept(ui.inventory.alloy_inventory.retire()): return false
+		var cx = ui.inventory.alloy_inventory
+		if retained_owner >= 0:
+			if not _accept(cx.suspend(_generation, retained_owner, world.area_id)): return false
+		elif suspended and _root.mode == Window.MODE_MINIMIZED:
+			if not _accept(cx.suspend(_generation, world.controlled_id, world.area_id)): return false
+		elif suspended:
+			if not _accept(cx.sync(_generation)): return false
+		elif not _accept(cx.retire()): return false
 	if not _accept(QuickbarPanel.release(ui, _generation)): return false
 	if not _accept(MapPanel.release(ui, _generation)): return false
 	if retained_owner >= 0:

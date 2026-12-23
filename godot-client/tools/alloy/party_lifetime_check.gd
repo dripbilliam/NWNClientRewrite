@@ -110,6 +110,87 @@ func _scale_checks() -> void:
 	root.content_scale_factor = original
 	presenter.free()
 
+# Exercise the actual hidden sync without attaching the native renderer. Only
+# stable records are used here. The live trial verifies the C# view identity.
+func _inventory_checks(ui, desk, presenter, world) -> void:
+	var windows := preload("res://systems/native_inventory_windows.gd").new()
+	ui.generation = desk.generation
+	ui.controlled_id = ACTOR
+	ui.area_id = desk.area_id
+	ui.inventory_windows = windows
+	var owners := []
+	for id in [ACTOR, MEMBER]:
+		var inventory := preload("res://systems/native_inventory.gd").new()
+		var cx := preload("res://tools/alloy/cx_inventory.gd").new()
+		var view := preload("res://systems/server_inventory.gd").new()
+		owners.append(inventory)
+		view.deferred_window = true
+		view.cx_inventory = true
+		inventory.ui = view
+		inventory.alloy_session = true
+		inventory.alloy_inventory = cx
+		inventory.objects = desk.objects
+		inventory.generation = desk.generation
+		inventory.area_id = desk.area_id
+		inventory.controlled_id = ACTOR
+		if id == ACTOR:
+			ui.inventory = inventory
+		else:
+			windows.alternate = inventory
+			inventory.window_role = "alternate"
+			inventory.set_displayed_owner(id, 4, 7)
+			windows.handled.alternate = 7
+			windows.metadata.alternate = {"ownerId":id, "actorId":ACTOR, "receivedOpen":true,
+					"open":true, "areaId":desk.area_id, "serial":4, "receiptSerial":7}
+		view.wanted = true
+		cx.setup(inventory, ui)
+		root.add_child(cx)
+		_check(cx.suspend(desk.generation, ACTOR, desk.area_id).is_empty() and cx.generation < 0,
+				"hidden inventory admitted a new owner")
+		cx.generation = desk.generation
+		cx.player = id
+		cx.opened = true
+		cx.view = owners.size()
+		cx._window_serial = inventory.window_serial
+		cx._player_lifetime = [desk.objects[id].nativeLifetime, desk.objects[id].clientKnownLifetime]
+		cx._dirty = false
+		cx._revision = ui.text.revision
+		inventory.request.connect(func(command): events.append(command))
+		_check(cx._can_retain(desk.generation, ACTOR, desk.area_id) and not cx._current(),
+				"minimize did not separate inventory ownership from input")
+		_check(not cx.key_input(KEY_ESCAPE, false, false, false, "") and not cx.blocks_pointer(Vector2.ZERO),
+				"hidden inventory accepted input")
+		_check(not cx._can_retain(desk.generation + 1, ACTOR, desk.area_id) and
+				not cx._can_retain(desk.generation, MEMBER, desk.area_id) and
+				not cx._can_retain(desk.generation, ACTOR, desk.area_id + 1), "inventory retained across travel")
+		for key in ["clientKnownLifetime", "nativeLifetime"]:
+			desk.objects[id][key] += 1
+			_check(not cx._can_retain(desk.generation, ACTOR, desk.area_id), "inventory survived new " + key)
+			desk.objects[id][key] -= 1
+		desk.objects[id].replicationRemoved = true
+		_check(not cx._can_retain(desk.generation, ACTOR, desk.area_id), "inventory retained removed owner")
+		desk.objects[id].erase("replicationRemoved")
+	var other = windows.alternate.alloy_inventory
+	windows.metadata.alternate.receiptSerial += 1
+	_check(not other._can_retain(desk.generation, ACTOR, desk.area_id), "accepted unhandled associate receipt")
+	windows.handled.alternate += 1
+	windows.alternate.window_receipt += 1
+	_check(other._can_retain(desk.generation, ACTOR, desk.area_id), "duplicate open replaced the associate")
+	windows.metadata.alternate.open = false
+	_check(not other._can_retain(desk.generation, ACTOR, desk.area_id), "retained withdrawn associate")
+	windows.metadata.alternate.open = true
+	_check(presenter._sync_party_panel(ui, world) and ui.inventory.alloy_inventory.view == 1 and other.view == 2
+			and ui.inventory.alloy_inventory.opened and other.opened and events.is_empty(),
+			"hidden inventory posted an action or lost an owner")
+	for inventory in owners: inventory.alloy_inventory.generation = -1
+	for inventory in owners:
+		inventory.alloy_inventory.free()
+		inventory.ui.free()
+		inventory.free()
+	ui.inventory = null
+	ui.inventory_windows = null
+	windows.free()
+
 # The headless Windows DisplayServer reports a visible minimized surface.
 # Use that real mode to distinguish owner validation from pointer admission.
 func _minimized_checks(ui, desk, panel) -> void:
@@ -134,6 +215,7 @@ func _minimized_checks(ui, desk, panel) -> void:
 	_check(presenter._retained_party_owner(panel) == ACTOR, "lost current minimized card")
 	_check(presenter._sync_party_panel(ui, world) and presenter._party_card_id == panel.cards[0].get_instance_id(),
 			"minimized sync tried to draw or retire the player")
+	_inventory_checks(ui, desk, presenter, world)
 	panel.art_pending = true
 	_check(presenter._current_party(ui, world, true) == null, "unready party retained")
 	panel.art_pending = false

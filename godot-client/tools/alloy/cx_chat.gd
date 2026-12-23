@@ -935,6 +935,9 @@ func _input(event: InputEvent) -> void:
 			var hit: Variant = ClassDB.class_call_static(BACKEND, &"cx_chat_hit", generation, view, pixel.x, pixel.y)
 			if not hit is int: _failure = str(hit)
 			if hit != 2: return
+	# Window focus notifications can trail minimize. UiHost owns both the
+	# regular HUD and the independently revealed inventory.
+	if get_window().mode == Window.MODE_MINIMIZED: return
 	var inventory = null if voice_only else ui.inventory.alloy_inventory
 	# The installed PNL_DIALOG can be admitted during HUD suspension.
 	# Keep all unrelated shortcuts and hidden HUD widgets inactive.

@@ -545,6 +545,12 @@ Self-approved #58 standalone movie display dimensions after verifying project e2
 
 ShowStandalone has one pair for both the row extent and MoviePlate.Fit. RgbaVk requires the real pixel extent. The WebCodecs copy returns the visible rows without resampling. Resizing the decoded picture in NWNAnalog, fabricating screen dimensions or changing playback to use a second renderer would duplicate or bypass CX presentation. After the pre-change checkpoint, permit only the real, positive display width and height on the pending standalone frame and use them as the frame inputs to the existing MoviePlate.Fit. Preserve the row dimensions, byte checks, original game hook, actual screen size, fit calculation, upload, shaders, ordering and release.
 
+### 39. Standalone inventory pointer cancellation on focus loss
+
+Phase 2 reproduced a stale Move in the real CX InventoryWindow after UiHost.ClearPointerGrabs. With only a press before focus loss, motion and release afterward moved item 101 to column 4, row 12. The NWNAnalog attempt to call Hide and Show on the same CX views preserved the page and search text and prevented that move. These calls also blur search, interrupt Take All and change the scroll target. They cannot reach the private GoldPrompt. The isolated --check-inventory-focus run changed its amount from 617 to 1188 on motion alone after capture loss. Closing the repository would lose server and window state. A synthetic release can commit a move, purchase or drop. A focus change is not an item withdrawal.
+
+After pushing and verifying this checkpoint and its bundle, permit only a standalone loss-of-pointer input to InventoryService on the separate branch. Let CX release the player and associate presses, drags, title and scrollbar gestures, the corresponding move latch and the prompt's slider and title gestures. Reuse the stock resets. Leave inventory membership, selection, search, page, automatic transfers, gold, server commands, drawing and original-game behavior intact. NWNAnalog must supply only real focus or surface loss and remove the window hide/show attempt.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -247,6 +247,80 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException("CX associate release affected the player or retained a resource.");
     }
 
+    // Exercise CX's actual press, drag and release handlers without starting a GPU or a session.
+    internal static string CheckInventoryFocus()
+    {
+        var actions = new List<InvAction>();
+        var window = new InventoryWindow { Act = actions.Add, Word = id => id.ToString(), NameOf = _ => "Sword" };
+        const int row = 2 * InventoryModel.Rows;
+        window.Model.Items[0] = new InvItem { Oid = 101, X = 0, Y = row, W = 1, H = 1, BaseId = 1 };
+        window.Model.Count = 1;
+        Array.Fill(window.Model.Fresh, true);
+        window.Layout(1f, false, true, 1280, 800);
+        window.Show(2);
+        var search = FindInventoryHit(window, InvHitKind.Search, (_, _) => true);
+        window.MouseButton(true, 1, search.X, search.Y, 0);
+        window.MouseButton(false, 1, search.X, search.Y, 0);
+        window.Type("Sword");
+        (int X, int Y) Cell(int col) => FindInventoryHit(window, InvHitKind.Cell,
+            (x, y) => window.HitTest(x, y) is { Y: row } h && h.X == col);
+        var item = Cell(0);
+        var free = Cell(4);
+        foreach (bool drag in new[] { false, true })
+        {
+            window.MouseButton(true, 1, item.X, item.Y, 0);
+            if (drag) window.MouseMove(free.X, free.Y);
+            if (window.Dragging != drag) throw new InvalidOperationException("CX did not begin the expected gesture.");
+            SuspendInventoryWindow(window);
+            UiHost.ClearPointerGrabs();
+            window.MouseMove(free.X, free.Y);
+            window.MouseButton(false, 1, free.X, free.Y, 0);
+            if (actions.Count != 0 || window.Dragging)
+                throw new InvalidOperationException($"Stale inventory {(drag ? "drag" : "press")} reached release: {string.Join(", ", actions)}");
+            if (!window.Open || window.Page != 2 || window.Search != "Sword" || window.Model.Count != 1)
+                throw new InvalidOperationException("The current CX view lost its page, search or item.");
+        }
+
+        window.MouseButton(true, 1, item.X, item.Y, 0);
+        window.MouseMove(free.X, free.Y);
+        window.MouseButton(false, 1, free.X, free.Y, 0);
+        if (actions.Count != 1 || actions[0] != new InvAction(InvActKind.Move, 101, X: 4, Y: row))
+            throw new InvalidOperationException("CX failed to move the item on a fresh press.");
+        var title = FindInventoryHit(window, InvHitKind.Title, (_, _) => true);
+        window.MouseButton(true, 1, title.X, title.Y, 0);
+        if (!window.Moving) throw new InvalidOperationException("CX did not capture the title.");
+        SuspendInventoryWindow(window);
+        var position = (window.X, window.Y);
+        window.MouseMove(title.X + 25, title.Y + 10);
+        window.MouseButton(false, 1, title.X + 25, title.Y + 10, 0);
+        if (window.Moving || position != (window.X, window.Y) || actions.Count != 1)
+            throw new InvalidOperationException("Stale motion moved the inventory after restore.");
+        window.Hide();
+        SuspendInventoryWindow(window);
+        if (window.Open) throw new InvalidOperationException("A closed inventory was reopened.");
+        var prompt = new GoldPrompt();
+        int confirmed = 0;
+        prompt.Confirm = _ => ++confirmed;
+        prompt.Show(1234, 1f, 500f, 400f, 1280f, 800f);
+        prompt.MouseButton(true, 1, 500, 390, 0);
+        int entered = prompt.Amount;
+        if (entered <= 1 || entered >= prompt.Max) throw new InvalidOperationException("Missed CX gold slider.");
+        UiHost.ClearPointerGrabs();
+        prompt.MouseMove(600, 390);
+        if (prompt.Amount != entered || !prompt.Open || confirmed != 0)
+            throw new InvalidOperationException($"CX gold changed after focus loss: {entered} to {prompt.Amount}");
+        prompt.MouseButton(true, 1, 500, 315, 0);
+        var origin = (prompt.X, prompt.Y);
+        prompt.MouseMove(510, 325);
+        if ((prompt.X, prompt.Y) == origin) throw new InvalidOperationException("Missed CX gold title.");
+        origin = (prompt.X, prompt.Y);
+        UiHost.ClearPointerGrabs();
+        prompt.MouseMove(550, 355);
+        if ((prompt.X, prompt.Y) != origin || confirmed != 0)
+            throw new InvalidOperationException("Gold prompt moved on stale motion.");
+        return "CX inventory retained page, search and item, cancelled press and drag, then accepted one fresh move.";
+    }
+
     private static (int X, int Y) FindInventoryHit(InventoryWindow window, InvHitKind kind, Func<int, int, bool> eligible)
     {
         for (int y = (int)window.Y; y < window.Y + window.H; y += 4)

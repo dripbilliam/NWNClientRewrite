@@ -58,6 +58,9 @@ func observe_inventory() -> void:
 	_dirty = true
 
 func _current() -> bool:
+	return is_inside_tree() and get_window().mode != Window.MODE_MINIMIZED and _owns_view()
+
+func _owns_view() -> bool:
 	if generation < 0 or not is_instance_valid(inventory) or inventory.closed \
 			or not is_instance_valid(ui) or ui.closed or ui.generation != generation \
 			or inventory.generation != generation or inventory.controlled_id != ui.controlled_id \
@@ -128,6 +131,34 @@ func close() -> void:
 func _exit_tree() -> void:
 	close()
 
+# A minimized surface cannot admit a new panel or send input. Keep publishing
+# repository changes to the exact same CX views, including item withdrawals.
+func _retain(epoch: int, owner: int, area: int) -> String:
+	if not _failure.is_empty(): return _failure
+	if generation < 0: return ""
+	if not _can_retain(epoch, owner, area): return retire()
+	return _publish_changes(inventory.objects[player])
+
+func _can_retain(epoch: int, owner: int, area: int) -> bool:
+	if epoch != generation or not _owns_view() or owner != inventory.controlled_id \
+			or area != inventory.area_id or area != ui.area_id: return false
+	var actor: Dictionary = inventory.objects[player]
+	return actor.get("id") == player and not actor.get("destroyed", false) and not _player_lifetime.has(null)
+
+func suspend(epoch: int, owner: int, area: int) -> String:
+	var error := _retain(epoch, owner, area)
+	if not error.is_empty() or generation < 0: return error
+	var other = _other()
+	return other._retain(epoch, owner, area) if is_instance_valid(other) else ""
+
+func _publish_changes(actor: Dictionary) -> String:
+	if _dirty or _revision != ui.text.revision:
+		var error := _publish(actor)
+		if not error.is_empty(): return error
+		_dirty = false
+		_revision = ui.text.revision
+	return ""
+
 func sync(epoch: int) -> String:
 	var error := _sync_view(epoch)
 	if not error.is_empty() or generation < 0: return error
@@ -171,11 +202,8 @@ func _sync_view(epoch: int) -> String:
 	if generation < 0:
 		error = _begin(epoch, id, lifetime)
 		if not error.is_empty(): return error
-	if _dirty or _revision != ui.text.revision:
-		error = _publish(actor)
-		if not error.is_empty(): return error
-		_dirty = false
-		_revision = ui.text.revision
+	error = _publish_changes(actor)
+	if not error.is_empty(): return error
 	if not _associate:
 		error = _state(get_viewport().get_mouse_position())
 		if not error.is_empty(): return error
@@ -491,6 +519,7 @@ func _target(point: Vector2) -> String:
 			kind, id, object_type, position.x, position.y, position.z, associate_type, master, int(container))
 
 func receive() -> String:
+	if is_inside_tree() and get_window().mode == Window.MODE_MINIMIZED: return ""
 	var error := _receive_view(false)
 	if not error.is_empty(): return error
 	var other = _other()
