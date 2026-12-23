@@ -575,11 +575,16 @@ func release_chooser(chooser, gameplay) -> void:
 	var front = gameplay.creator.source_frontend if is_instance_valid(gameplay) and is_instance_valid(gameplay.creator) else null
 	if _dialog == chooser or (is_instance_valid(front) and _dialog.get_parent() == front): _close_main(not get_tree().get("closing"))
 
+# While CX owns the movie rows, PanelSurface cannot inspect this image.
+# Only a successful release can hand its last aligned extent to the menu.
+var _movie_image_size := Vector2i.ZERO
+
 # The decoder's clock drives startup, even before a menu catalog exists.
 # An unavailable surface consumes no CX frame. The next decode can try again.
 func movie_frame(rows: PackedByteArray, width: int, height: int, display: Vector2i, delta: float) -> bool:
 	if not _fault.is_empty() or not _close_startup() or not _ensure_started(): return false
 	# Playback owns the surface from this point, including release.
+	_movie_image_size = Vector2i.ZERO
 	_panel_image_size = Vector2i.ZERO
 	var size := _root.size
 	if _root.mode == Window.MODE_MINIMIZED or not _root.visible or size.x <= 0 or size.y <= 0:
@@ -594,12 +599,21 @@ func movie_frame(rows: PackedByteArray, width: int, height: int, display: Vector
 		_root.transparent_bg = false
 		return false
 	_root.transparent_bg = _accept(reply)
+	if _root.transparent_bg: _movie_image_size = size
 	return _root.transparent_bg
 
 func movie_close() -> void:
 	if not _started: return
-	_root.transparent_bg = false
-	_accept(ClassDB.class_call_static(BACKEND, &"movie_close"))
+	var last := _movie_image_size
+	_movie_image_size = Vector2i.ZERO
+	if not _accept(ClassDB.class_call_static(BACKEND, &"movie_close")):
+		_panel_image_size = Vector2i.ZERO
+		_root.transparent_bg = false
+		return
+	# The worker sends clip-ended and then closes the queue separately.
+	# A second close has no new image and must not discard the first one.
+	if last != Vector2i.ZERO: _panel_image_size = last
+	_keep_panel_image(not get_tree().get("closing"), true)
 
 func movie_failed(reason: String) -> void:
 	_accept("Movie playback failed • " + reason)
@@ -675,6 +689,9 @@ func _main_frame(session, delta: float) -> void:
 	# presentation under the transparent input window as the menu opens.
 	var indicator: Dictionary = {}
 	if not browsing and not current and _device_connection < 0 and is_instance_valid(ui):
+		if is_instance_valid(ui.startup_movies) and ui.startup_movies.active:
+			_close_main(true)
+			return
 		indicator = ui.startup_indicator()
 		if not indicator.is_empty() and ui.page == "main" and (not is_instance_valid(ui.main) or not ui.main.visible):
 			_startup_frame(indicator, delta)
@@ -697,7 +714,7 @@ func _main_frame(session, delta: float) -> void:
 	var splash = ui.startup_splash if not browsing and ui.page == "main" else null
 	var splash_active: bool = is_instance_valid(splash) and splash.is_native_active()
 	if not shown and not child and dialog == null and not splash_active:
-		_close_main(not is_instance_valid(ui.startup_movies) or not ui.startup_movies.active)
+		_close_main(true)
 		return
 	# The server browser has its own catalog lifetime and never owns the
 	# main-menu settings gear. A new browser context retires old picks.

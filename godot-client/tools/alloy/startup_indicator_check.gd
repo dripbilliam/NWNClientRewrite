@@ -107,8 +107,39 @@ func _window_events(menu) -> void:
 	owner.pregame = null
 	owner.free()
 
+# Stop at the window boundary in headless mode. The graphical intro test
+# checks the corresponding release, alignment and actual window hides.
+class MovieWait extends Renderer:
+	var requests := []
+	func _keep_panel_image(keep: bool, _retiring := false) -> void:
+		requests.append(keep)
+
+func _movie_wait(menu, phase: String) -> void:
+	var target := MovieWait.new()
+	target._root = root
+	var owner := preload("res://systems/native_main_menu.gd").new()
+	owner.pregame = menu
+	var movie := preload("res://systems/native_movie_player.gd").new()
+	menu.add_child(movie)
+	movie.configure({}, target)
+	menu.startup_movies = movie
+	movie.active = true
+	menu.refresh()
+	var session := {"render_menu":owner, "return_to_browser":false, "return_to_main_menu":false, "pending_creator":{}}
+	target._main_frame(session, 0.0)
+	_expect(target.requests == [true] and target._main_view == -1 and menu.startup_indicator().is_empty()
+			and movie.get_child_count() == 0, phase + " dropped the previous clip while waiting for rows")
+	movie.close()
+	menu.startup_movies = null
+	menu.refresh()
+	owner.pregame = null
+	movie.free()
+	owner.free()
+	target.free()
+
 func _installed(install: String) -> void:
 	var menu = _begin(install)
+	_movie_wait(menu, "catalog loading")
 	menu.loader.completed.connect(_published.bind(menu), CONNECT_ONE_SHOT)
 	var deadline := Time.get_ticks_msec() + 120000
 	while menu.failure.is_empty() and Time.get_ticks_msec() < deadline:
@@ -133,6 +164,7 @@ func _installed(install: String) -> void:
 	menu.open()
 	_expect(menu.startup_indicator().is_empty() and menu.main.visible and not menu.is_processing(),
 		"reopening ready menu restarted bootstrap")
+	_movie_wait(menu, "catalog ready")
 	_window_events(menu)
 	_retire(menu)
 

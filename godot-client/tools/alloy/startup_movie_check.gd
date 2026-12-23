@@ -11,6 +11,7 @@ var _sizes: Array[Vector2i] = []
 var _frames := 0
 var _skipping := false
 var _worker := -1
+var _hides := -1
 
 func run(session, ui) -> void:
 	_client = session
@@ -65,8 +66,16 @@ func _changed(event: Dictionary) -> void:
 			_clip.rowWidth = _clip.rows.x
 			_clip.rowHeight = _clip.rows.y
 			_clip.erase("rows")
-			var movie: Variant = _renderer.stats().get("movie")
-			if not movie is Dictionary or movie.drawn < data.drawn + _clip.drawn:
+			var state: Dictionary = _renderer.stats()
+			var movie: Variant = state.get("movie")
+			if not _continuous(state) or _renderer._movie_image_size != Vector2i.ZERO \
+					or _renderer._panel_image_size != _client.root.size or _renderer._main_size != Vector2i.ZERO \
+					or _renderer.local_input_ready() or not movie is Dictionary or movie.active or movie.onscreen \
+					or movie.staged or movie.retired != index + 1 or movie.width != 0 or movie.height != 0:
+				failure = "Lost the movie image or retained active CX rows at " + CLIPS[index]
+				return
+			_clip.continuous = true
+			if movie.drawn < data.drawn + _clip.drawn:
 				failure = "Lost CX movie draws at clip retirement"
 				return
 			_clip.drawn = int(movie.drawn) - int(data.drawn)
@@ -104,6 +113,10 @@ func _skip(index: int) -> void:
 		_client.root.push_input(key, true)
 	if not _movie.skip_waiting: failure = "Startup movie did not consume the window skip"
 
+func _continuous(state: Dictionary) -> bool:
+	return _hides >= 0 and state.surfaceHides == _hides and state.surfaceVisible \
+			and state.surfaceAligned and _client.root.transparent_bg
+
 func poll(ui) -> void:
 	if not failure.is_empty() or data.released or not is_instance_valid(ui): return
 	if _movie == null:
@@ -118,6 +131,10 @@ func poll(ui) -> void:
 	var state: Dictionary = _renderer.stats()
 	var movie: Variant = state.get("movie")
 	var index: int = data.clips.size()
+	if _hides < 0: _hides = int(state.surfaceHides)
+	if not _continuous(state) or _renderer._movie_image_size != _client.root.size:
+		failure = "CX movie presentation interrupted at " + CLIPS[index]
+		return
 	if not movie is Dictionary or not movie.active or not movie.onscreen or not movie.staged \
 			or not _movie.first_frame or movie.retired != index or movie.width <= 0 or movie.height <= 0 \
 			or not state.surfaceAligned or state.inModule or state.mainGate or state.get("startupSplash") != null:
@@ -147,6 +164,9 @@ func menu_ready(ui) -> bool:
 	var state: Dictionary = _renderer.stats()
 	if not state.get("preMain") is Dictionary or state.preMain.issued <= 0: return false
 	var movie: Variant = state.get("movie")
+	if not _continuous(state) or _renderer._movie_image_size != Vector2i.ZERO:
+		failure = "Startup movie to main menu handoff lost the window"
+		return false
 	if _worker <= 0 or not is_instance_valid(_movie) or ui.startup_movies != _movie or not _legacy_idle() or not _enabled() \
 			or _movie._movie_display != Vector2i.ZERO or _movie.active or _movie.is_processing() or _movie.task >= 0 or _movie.presented_frames != _frames \
 			or not _clip.is_empty() or data.clips.size() != CLIPS.size() or _sizes.size() < 2 or not state.mainGate \
