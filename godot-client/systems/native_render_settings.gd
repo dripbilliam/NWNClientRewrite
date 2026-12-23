@@ -69,7 +69,6 @@ signal high_quality_visuals_changed(enabled: bool)
 signal stock_shiny_water_changed(enabled: bool)
 signal focused_fixture_lights_changed(enabled: bool)
 signal atmosphere_changed
-signal creature_environment_mapping_changed(enabled: bool)
 signal creature_wind_changed(mode: int)
 signal anisotropy_changed(level: int)
 signal targeting_feedback_changed(mode: int)
@@ -96,13 +95,10 @@ const MoviePlayer = preload("res://systems/native_movie_player.gd")
 const PostprocessPreferences = preload("res://systems/native_data/postprocess_preferences.gd")
 const LightPolicy = preload("res://systems/native_render/native_light_policy.gd")
 const Anisotropy = preload("res://systems/native_render/native_texture_anisotropy.gd")
-const TextureCycleView = preload("res://systems/native_render/native_texture_frame_view.gd")
-const TextureArturoView = preload("res://systems/native_render/native_texture_arturo_view.gd")
 const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
 const CreatureWind = preload("res://systems/native_data/creature_wind.gd")
 const Facelifts = preload("res://systems/native_data/stock_facelifts.gd")
 const SecondStory = preload("res://systems/native_data/stock_second_story_preferences.gd")
-const PltRenderPool = preload("res://systems/native_render/resource_pool.gd")
 const StockGraphicsPresets = preload("res://systems/native_data/stock_graphics_presets.gd")
 const EXPOSURE_MIN := 0.25
 const EXPOSURE_MAX := 4.0
@@ -151,7 +147,6 @@ const STOCK_CONFIG_KEYS := {
 	"vsync_mode": ["graphics.video", "vsync_mode"],
 	"msaa_samples": ["graphics.video", "msaa_samples"],
 	"anisotropy": ["graphics.video.anisotropic-filtering", "mode"],
-	"texture_animations": ["graphics.texture-animations", "enabled"],
 	"maximum_dynamic_lights": ["graphics.lighting", "max-lights"],
 	"stock_shadow_light_limit": ["graphics.shadows", "max-casting-lights"],
 	"stock_cast_all_shadow_types": ["graphics.shadows", "all-types-can-cast-dynamic"],
@@ -169,7 +164,6 @@ const STOCK_CONFIG_KEYS := {
 	"grass_wind_scale": ["graphics.grass", "wind-scale"],
 	"grass_character_parting": ["graphics.grass", "character-parting"],
 	"focused_fixture_lights": ["graphics.lighting", "focused-fixture-lights"],
-	"creature_environment_mapping": ["graphics.effects", "creature-environment-mapping"],
 	"creature_wind": ["graphics.creature-wind", "mode"],
 	"facelifts_mode": [Facelifts.SECTION, "mode"],
 	"frame_limiter_enabled": ["graphics.framelimiter", "frame_limiter_enabled"],
@@ -183,7 +177,6 @@ const STOCK_CONFIG_KEYS := {
 	"movies_enabled": ["graphics.movies", "enabled"],
 	"intro_movie_enabled": ["graphics.movies.intro", "enabled"],
 	"render_cloaks": ["graphics.experimental", "render-cloaks"],
-	"generate_plt_with_shaders": ["graphics.experimental", "generate-plt-with-shaders"],
 	"sort_creation_classes": ["ui.chargen", "sort-classes"],
 	"party_invite_popup": ["ui.party.invite-popup", "enabled"],
 	"can_click_self": ["ui", "can-click-self-while-walking"],
@@ -291,8 +284,6 @@ var stock_cast_all_shadow_types := true
 var _stock_cast_all_shadow_types_scope: Callable
 var anisotropy_available := false
 var anisotropy := Anisotropy.DEFAULT
-var texture_animations_enabled := true
-var texture_animations_available := false
 var enhanced_light_curve_available := false
 var enhanced_light_curve_values: Dictionary = {}
 var scene_render_scale_percent := 100
@@ -303,8 +294,6 @@ var movies_enabled := true
 var intro_movie_enabled := true
 var movie_playback_available := false
 var render_cloaks_enabled := true
-var generate_plt_with_shaders := true
-var plt_shaders_available := false
 var high_quality_visuals := true
 var stock_shiny_water := true
 var atmosphere_enabled := false
@@ -320,7 +309,6 @@ var grass_wind_scale := 1.0
 var grass_character_parting := false
 var focused_fixture_lights := false
 var focused_fixture_lights_available := false
-var creature_environment_mapping := true
 var creature_wind_mode := CreatureWind.DEFAULT_MODE
 var facelifts_mode := Facelifts.DEFAULT
 var creature_wind_available := false
@@ -517,8 +505,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	stock_tracy_enabled = saved_tracy if saved_tracy is bool else false
 	stock_tracy_port = saved_tracy_port if saved_tracy_port is int and saved_tracy_port >= 1 and saved_tracy_port <= 65535 else 8086
 	stock_tracy_available = OS.get_environment("NWN_STOCK_TRACY_AVAILABLE") == "1"
-	var saved_texture_animations: Variant = config.get_value("graphics.texture-animations", "enabled", true)
-	texture_animations_enabled = saved_texture_animations if saved_texture_animations is bool else true
 	var saved_shiny_water: Variant = config.get_value("graphics.water", "shiny", true)
 	stock_shiny_water = saved_shiny_water if saved_shiny_water is bool else true
 	var saved_atmosphere: Variant = config.get_value("graphics.atmosphere", "enabled", false)
@@ -559,9 +545,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	grass_character_parting = saved_grass_parting is bool and saved_grass_parting
 	var saved_focused_fixtures: Variant = config.get_value("graphics.lighting", "focused-fixture-lights", false)
 	focused_fixture_lights = saved_focused_fixtures is bool and saved_focused_fixtures
-	texture_animations_available = TextureCycleView.native_cycle_version() == 1 and TextureArturoView.native_version() == 1
-	if texture_animations_available:
-		_apply_texture_animations()
 	var saved_maximum: Variant = config.get_value("graphics.lighting", "max-lights", LightPolicy.DEFAULT_MAXIMUM)
 	if LightPolicy.valid_maximum(saved_maximum): maximum_dynamic_lights = saved_maximum
 	var saved_shadow_limit: Variant = config.get_value("graphics.shadows", "max-casting-lights", POINT_SHADOW_DEFAULT)
@@ -662,12 +645,8 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	debug_selector_visible = saved_selector is bool and saved_selector
 	var saved_cloaks: Variant=config.get_value("graphics.experimental","render-cloaks",true)
 	render_cloaks_enabled=saved_cloaks if saved_cloaks is bool else true
-	var saved_plt_shaders: Variant = config.get_value("graphics.experimental", "generate-plt-with-shaders", true)
-	generate_plt_with_shaders = saved_plt_shaders if saved_plt_shaders is bool else true
 	var saved_visual_quality: Variant = config.get_value("graphics.effects", "high-quality", true)
 	high_quality_visuals = saved_visual_quality if saved_visual_quality is bool else true
-	var saved_creature_environment: Variant = config.get_value("graphics.effects", "creature-environment-mapping", true)
-	creature_environment_mapping = saved_creature_environment if saved_creature_environment is bool else true
 	var saved_creature_wind: Variant = config.get_value("graphics.creature-wind", "mode", CreatureWind.DEFAULT_MODE)
 	creature_wind_mode = saved_creature_wind if saved_creature_wind is int and saved_creature_wind in [CreatureWind.OFF, CreatureWind.PLAYER, CreatureWind.VISIBLE_CREATURES] else CreatureWind.DEFAULT_MODE
 	var saved_facelifts: Variant = config.get_value(Facelifts.SECTION, "mode", Facelifts.DEFAULT)
@@ -1319,7 +1298,6 @@ func stock_values() -> Dictionary:
 		"grass_wind_scale": grass_wind_scale,
 		"grass_character_parting": grass_character_parting,
 		"focused_fixture_lights": focused_fixture_lights,
-		"creature_environment_mapping": creature_environment_mapping,
 		"creature_wind": creature_wind_mode,
 		"facelifts_mode": Facelifts.VALUES.find(facelifts_mode),
 		"debug_selector_visible": debug_selector_visible,
@@ -1327,7 +1305,6 @@ func stock_values() -> Dictionary:
 		"movies_enabled": movies_enabled,
 		"intro_movie_enabled": intro_movie_enabled,
 		"render_cloaks": render_cloaks_enabled,
-		"generate_plt_with_shaders": generate_plt_with_shaders,
 		"sort_creation_classes": sort_creation_classes,
 		"party_invite_popup": party_invite_popup,
 		"can_click_self": can_click_self,
@@ -1357,7 +1334,6 @@ func stock_values() -> Dictionary:
 		"group_abilities": radial_preferences.group_abilities,
 		"sky_boxes": sky_boxes_enabled,
 		"tile_borders": tile_borders_enabled,
-		"texture_animations": texture_animations_enabled,
 		"second_story_mode": second_story_mode,
 		"large_dialog_font": large_dialog_font,
 		"targeting_feedback": targeting_feedback_mode,
@@ -1520,16 +1496,6 @@ func set_anisotropy(level: int, allow_unavailable: bool = false) -> void:
 	anisotropy_changed.emit(level)
 	stock_values_changed.emit()
 
-func set_texture_animations(enabled: bool, allow_unavailable: bool = false) -> void:
-	if stock_edit_originals.is_empty() or (not allow_unavailable and not texture_animations_available) or texture_animations_enabled == enabled: return
-	texture_animations_enabled = enabled
-	if texture_animations_available:
-		_apply_texture_animations()
-	stock_values_changed.emit()
-
-func _apply_texture_animations() -> void:
-	RenderingServer.call(&"nwn_stock_cycle_set_enabled", texture_animations_enabled)
-
 func set_frame_limit(value: Variant, field: String) -> void:
 	if stock_edit_originals.is_empty() or not is_instance_valid(window_settings) or not WindowSettings.FRAME_LIMIT_DEFAULTS.has(field): return
 	var limit: Variant=WindowSettings.clean_frame_limit(field,value)
@@ -1589,12 +1555,6 @@ func set_targeting_feedback(mode: int) -> void:
 	targeting_feedback_changed.emit(mode)
 	stock_values_changed.emit()
 
-func set_creature_environment_mapping(enabled: bool) -> void:
-	if stock_edit_originals.is_empty() or creature_environment_mapping == enabled: return
-	creature_environment_mapping = enabled
-	creature_environment_mapping_changed.emit(enabled)
-	stock_values_changed.emit()
-
 func set_creature_wind_mode(mode: int) -> void:
 	if stock_edit_originals.is_empty() or mode not in [CreatureWind.OFF, CreatureWind.PLAYER, CreatureWind.VISIBLE_CREATURES] or creature_wind_mode == mode: return
 	creature_wind_mode = mode
@@ -1617,16 +1577,6 @@ func set_high_quality_visuals(enabled: bool) -> void:
 func set_render_cloaks(enabled: bool) -> void:
 	if stock_edit_originals.is_empty() or render_cloaks_enabled==enabled: return
 	render_cloaks_enabled=enabled
-	stock_values_changed.emit()
-
-func configure_stock_plt_shaders() -> void:
-	plt_shaders_available = PltRenderPool.stock_plt_shaders_available()
-	PltRenderPool.set_stock_plt_shader_default(plt_shaders_available and generate_plt_with_shaders)
-
-func set_generate_plt_with_shaders(enabled: bool) -> void:
-	if stock_edit_originals.is_empty() or not plt_shaders_available or generate_plt_with_shaders == enabled: return
-	generate_plt_with_shaders = enabled
-	PltRenderPool.set_stock_plt_shader_default(enabled)
 	stock_values_changed.emit()
 
 func set_sort_creation_classes(enabled: bool) -> void:
@@ -2066,7 +2016,6 @@ func stage_stock_graphics_preset(preset: int) -> Error:
 	# decides whether it can apply the requested value in the current view.
 	var receivers := {
 		"graphics.creature-wind.mode": set_creature_wind_mode,
-		"graphics.effects.creature-environment-mapping": set_creature_environment_mapping,
 		"graphics.effects.high-quality": set_high_quality_visuals,
 		"graphics.fbo.dof.enabled": _apply_postprocess_preference.bind("dof_enabled"),
 		"graphics.fbo.hdr-bloom.enabled": _apply_postprocess_preference.bind("hdr_bloom_enabled"),
@@ -2076,7 +2025,6 @@ func stage_stock_graphics_preset(preset: int) -> Error:
 		"graphics.lighting.max-lights": set_maximum_dynamic_lights.bind(true),
 		"graphics.shadows.max-casting-lights": set_stock_shadow_light_limit,
 		"graphics.skyboxes.enabled": set_sky_boxes,
-		"graphics.texture-animations.enabled": set_texture_animations.bind(true),
 		"graphics.video.anisotropic-filtering.mode": set_anisotropy.bind(true),
 		"graphics.water.shiny": apply_stock_shiny_water,
 	}
@@ -2215,7 +2163,6 @@ func cancel_stock_edit() -> void:
 	set_vsync_mode(stock_edit_originals.vsync_mode)
 	set_msaa_samples(stock_edit_originals.msaa_samples)
 	set_anisotropy(stock_edit_originals.anisotropy, true)
-	set_texture_animations(stock_edit_originals.texture_animations, true)
 	set_maximum_dynamic_lights(stock_edit_originals.maximum_dynamic_lights, true)
 	set_stock_shadow_light_limit(stock_edit_originals.stock_shadow_light_limit)
 	_apply_stock_cast_all_shadow_types(stock_edit_originals.stock_cast_all_shadow_types)
@@ -2226,7 +2173,6 @@ func cancel_stock_edit() -> void:
 	if not native_config: set_graphics_statistics(stock_edit_originals.graphics_statistics)
 	set_debug_selector_visible(stock_edit_originals.debug_selector_visible)
 	set_high_quality_visuals(stock_edit_originals.high_quality_visuals)
-	set_creature_environment_mapping(stock_edit_originals.creature_environment_mapping)
 	set_creature_wind_mode(stock_edit_originals.creature_wind)
 	set_facelifts_mode(stock_edit_originals.facelifts_mode)
 	for field: String in WindowSettings.FRAME_LIMIT_DEFAULTS: set_frame_limit(stock_edit_originals[field],field)
@@ -2235,7 +2181,6 @@ func cancel_stock_edit() -> void:
 	set_movies_enabled(stock_edit_originals.movies_enabled)
 	set_intro_movie_enabled(stock_edit_originals.intro_movie_enabled)
 	set_render_cloaks(stock_edit_originals.render_cloaks)
-	set_generate_plt_with_shaders(stock_edit_originals.generate_plt_with_shaders)
 	set_sort_creation_classes(stock_edit_originals.sort_creation_classes)
 	set_party_invite_popup(stock_edit_originals.party_invite_popup)
 	set_can_click_self(stock_edit_originals.can_click_self)

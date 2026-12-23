@@ -2,7 +2,6 @@ extends SceneTree
 const Actor := preload("res://systems/native_render/actor_instance.gd")
 
 const Objects = preload("res://systems/native_render/object_stream.gd")
-const Assets = preload("res://systems/native_data/asset_service.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
 
 const AreaDefinition = preload("res://systems/native_data/area_definition.gd")
@@ -234,18 +233,25 @@ func _check_placement() -> bool:
 	return door.model.point == Vector3(9,12,3) and door.model.scale == 1.0 and door.visual == Transform3D.IDENTITY
 
 func _check_item_slots() -> bool:
-	var mesh := {"render":true, "uv":[[Vector2.ZERO]], "textures":[""]}
-	var named := mesh.duplicate(true)
-	named.material_name = "silver"
-	var textured := mesh.duplicate(true)
-	textured.textures[0] = "leather"
-	var parts := [{"name":"blade","mesh":named}, {"name":"grip","mesh":textured}]
-	var authored := {"nodes":parts}
-	if not is_same(Assets.bind_item_palette(authored, "paint"), authored): return false
-	parts.append({"name":"guard","mesh":mesh})
-	var prepared := Assets.bind_item_palette(authored, "paint")
-	return prepared.nodes[2].mesh.textures == ["paint"] \
-		and mesh.textures == [""] and is_same(prepared.nodes[0], parts[0]) and is_same(prepared.nodes[1], parts[1])
+	# The backend supplies the named palette and dye rows. The authored
+	# bitmap slots themselves belong to the model in CX.
+	var stream := preload("res://systems/native_render/creature_stream.gd").new()
+	stream.catalog = preload("res://systems/native_data/resource_catalog.gd").new()
+	stream.tables = {"baseitems":{"orderedRows":[{"ModelType":"1","ItemClass":"blade"}]}}
+	var sources := {}
+	for key in ["blade_001:2002", "blade_001:6", "blade_002:2002"]:
+		sources[key] = {"identity":key, "bytes":PackedByteArray([1])}
+	stream.catalog.install_development_entries(sources)
+	var item := {"baseItem":0, "parts":[1], "colors":[10,20,30,40,50,255]}
+	var before := item.duplicate(true)
+	var dyed := stream.item_descriptors(item, "left", 1.0, 32)
+	var plain := stream.item_descriptors(item.merged({"parts":[2]}, true), "right", 1.0, 16)
+	stream.free()
+	return item == before and dyed.size() == 1 and plain.size() == 1 \
+		and dyed[0].model == "blade_001" and dyed[0].get("itemPalette") == "blade_001" \
+		and plain[0].model == "blade_002" and not plain[0].has("itemPalette") \
+		and dyed[0].plt_rows == [0,256,562,1023,1054,1064,1290,1300,1536,1536] \
+		and plain[0].plt_rows == dyed[0].plt_rows
 
 func _check_pose() -> bool:
 	var a := {"generation":2, "frame":17, "id":3, "x":1, "y":2, "z":3, "forwardX":0.5, "forwardY":0}

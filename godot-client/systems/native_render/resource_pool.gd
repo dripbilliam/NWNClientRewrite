@@ -1,52 +1,10 @@
 extends RefCounted
-# Native GPU resources shared by content identity, not scene instances.
+# Bounded gameplay geometry and placement templates. CX owns all GPU resources.
 const Cache = preload("res://systems/native_data/prepared_cache.gd")
 const Template = preload("res://systems/native_render/model_template.gd")
 const PickGeometry=preload("res://systems/native_render/pick_geometry.gd")
 const SceneGeometry=preload("res://systems/native_render/scene_geometry.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
-const MeshPreparation=preload("res://systems/native_data/mesh_preparation.gd")
-const RasterUpload=preload("res://systems/native_data/raster_upload_preparation.gd")
-const Anisotropy=preload("res://systems/native_render/native_texture_anisotropy.gd")
-const EnvironmentMapping=preload("res://systems/native_data/creature_environment_mapping.gd")
-const CycleFrames=preload("res://systems/native_data/native_texture_cycle_frames.gd")
-const TextureFrameView=preload("res://systems/native_render/native_texture_frame_view.gd")
-const TextureArturoView=preload("res://systems/native_render/native_texture_arturo_view.gd")
-const PltShader=preload("res://systems/native_render/native_plt_shader.gd")
-static var _stock_plt_shader_default := false
-var _stock_plt_shader_override: Variant = null
-var _stock_plt_shader_renderer: PltShader
-var _stock_texture_cycles: Dictionary[RID,WeakRef] = {}
-var _stock_texture_cycles_by_source: Dictionary[String,WeakRef] = {}
-var _stock_texture_cycle_registrations := 0
-var _stock_texture_cycle_generation := 1
-var _stock_arturo_by_source: Dictionary[String,WeakRef] = {}
-var _stock_arturo_generation := 1
-var _stock_arturo_registrations := 0
-const IMMUTABLE_RASTER_KEY := &"native_immutable_raster_key"
-const RASTER_UPLOAD_BYTES := &"native_raster_upload_bytes"
-const MAX_EVICTED_RASTERS := 512
-const ENVIRONMENT_SOURCE := &"nwn_creature_environment_source"
-const ENVIRONMENT_ENABLED := &"nwn_creature_environment_enabled"
-var creature_environment_mapping_enabled := EnvironmentMapping.DEFAULT
-var _environment_generation := 0
-var _environment_service: WeakRef
-var _environment_inflight := -1
-var _environment_textures: Dictionary = {}
-var _environment_refresh: Array[String] = []
-var _environment_registered := 0
-var _initial_environment_images: Dictionary = {}
-var _initial_environment_bytes := 0
-var use_prepared_geometry:=MeshPreparation.configured_enabled()
-var use_raster_upload_preparation:=RasterUpload.configured_enabled()
-var use_worker_texture_creation:=RasterUpload.configured_worker_texture_creation() and RenderingServer.get_rendering_device()!=null
-var ready_raster_uploads: Dictionary={}
-var ready_worker_textures: Dictionary={}
-var ready_raster_order: Array[String]=[]
-var ready_raster_bytes:=0
-var raster_upload_counts:={"worker_jobs":0,"worker_rows":0,"worker_declined":0,"accepted":0,"consumed":0,"fallbacks":0,"cached_skips":0,"evictions":0,"invalid_sidecars":0,"invalid_packets":0,"peak_ready_bytes":0}
-var raster_upload_threads: Array[int]=[]
-const MAX_READY_RASTER_BYTES:=16*1024*1024
 const DEFAULT_PUBLICATION_BUDGET_US:=3000
 const MAX_LOADING_PUBLICATION_BUDGET_US:=15000
 # Keep full publication throughput until the last batch of known props.
@@ -171,15 +129,6 @@ func publication_finished(began: int,priority: bool=false) -> void:
 	publications+=1
 	if priority: priority_publications+=1
 var failure := ""
-var meshes: Dictionary = {}
-var textures: Dictionary = {}
-var materials: Dictionary = {}
-var unshaded := false
-var native_lighting:=false
-var native_standard:=false # Only after the active native shader profile matches.
-var native_surface_output:=false # Research carrier, never selected implicitly.
-var texture_filter := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-var compact_static_parts:=OS.get_cmdline_user_args().has("--static-parts=compact")
 var hidden_hit_geometry: Dictionary={}
 var hidden_hit_order: Array=[]
 var templates: Dictionary = {}
@@ -192,79 +141,7 @@ var completion_template_logged:=0
 var template_order: Array=[]
 var maximum_templates:=512
 var maximum_meshes:=4096
-var maximum_textures:=512
-var maximum_materials:=2048
-class Recency:
-	extends RefCounted
-	# Cache hits used Array.erase(), which scanned and shifted every retained
-	# binding. Material hits are frequent while publishing repeated models.
-	var links: Dictionary={}
-	var first: Variant=null
-	var last: Variant=null
-	func is_empty() -> bool:return links.is_empty()
-	func size() -> int:return links.size()
-	func clear() -> void:links.clear();first=null;last=null
-	func touch(key: String) -> void:
-		if links.has(key):
-			var old: Dictionary=links[key]
-			var previous: Variant=old.prev;var following: Variant=old.next
-			if previous==null:first=following
-			else:
-				var prior: Dictionary=links[previous];prior.next=following
-			if following==null:last=previous
-			else:
-				var next_row: Dictionary=links[following];next_row.prev=previous
-		var row: Dictionary={"prev":last,"next":null}
-		links[key]=row
-		if last==null:first=key
-		else:
-			var previous_last: Dictionary=links[last];previous_last.next=key
-		last=key
-	func pop_front() -> String:
-		if first==null:return ""
-		var key: String=first
-		var following: Variant=links[key].next
-		links.erase(key);first=following
-		if following==null:last=null
-		else:
-			var row: Dictionary=links[following];row.prev=null
-		return key
-var resource_order:={"mesh":Recency.new(),"texture":Recency.new(),"material":Recency.new()}
-var _evicted_raster_order := Recency.new()
-var _evicted_rasters: Dictionary[String, WeakRef]
 var stats := {"meshes_created":0,"textures_created":0,"materials_created":0,"mesh_hits":0,"texture_hits":0,"material_hits":0,"native_decompressions":0,"templates_created":0,"template_hits":0,"template_evictions":0,"mesh_evictions":0,"texture_evictions":0,"material_evictions":0,"prepared_mesh_uses":0,"main_mesh_preparations":0,"prepared_hidden_uses":0}
-func touch(kind: String,key: String) -> void:
-	resource_order[kind].touch(key)
-func retain(kind: String,entries: Dictionary,key: String,value: Resource,limit: int) -> void:
-	# These bounds cover cache bindings, not resources still referenced by live
-	# models/templates. Dropping a binding never changes an admitted instance.
-	if limit<=0: return
-	while not resource_order[kind].is_empty() and entries.size()>=limit:
-		var oldest: String=resource_order[kind].pop_front()
-		if kind == "texture":
-			var texture := entries.get(oldest) as ImageTexture
-			if texture != null and texture.get_meta(IMMUTABLE_RASTER_KEY, "") == oldest:
-				_park_evicted_raster(oldest, texture)
-		entries.erase(oldest); stats[kind+"_evictions"]+=1
-	entries[key]=value; touch(kind,key)
-
-func _park_evicted_raster(key: String, texture: ImageTexture) -> void:
-	# Existing scene or material owners can keep the original GPU image alive after LRU eviction.
-	_evicted_rasters[key] = weakref(texture)
-	_evicted_raster_order.touch(key)
-	if _evicted_raster_order.size() > MAX_EVICTED_RASTERS:
-		_evicted_rasters.erase(_evicted_raster_order.pop_front())
-
-func _take_evicted_raster(key: String) -> ImageTexture:
-	var reference: WeakRef = _evicted_rasters.get(key)
-	if reference == null:
-		return null
-	_evicted_rasters.erase(key)
-	var texture := reference.get_ref() as ImageTexture
-	if texture != null and texture.get_meta(IMMUTABLE_RASTER_KEY, "") == key and texture.get_rid().is_valid():
-		return texture
-	return null
-
 func main_thread() -> bool:
 	if OS.get_thread_caller_id() != OS.get_main_thread_id(): failure = "Native render resources must be published on the main thread"; return false
 	return true
@@ -362,386 +239,22 @@ func model_template_step(bundle: Dictionary,pending: Dictionary,maximum_units: i
 func cancel_template_step(pending: Dictionary) -> void:
 	if pending.has("template"):pending.template.cancel_staged_build()
 	pending.clear()
-func raster_upload_preparation_active() -> bool:return use_raster_upload_preparation or use_worker_texture_creation
-func accept_raster_upload_sidecar(sidecar: Dictionary) -> int:
-	if not (use_raster_upload_preparation or use_worker_texture_creation) or not main_thread():return 0
-	if sidecar.get("revision")!=RasterUpload.REVISION or not sidecar.get("rows") is Dictionary or not sidecar.get("stats") is Dictionary or not sidecar.get("thread") is int or int(sidecar.thread)<=0 or int(sidecar.thread)==OS.get_main_thread_id():raster_upload_counts.invalid_sidecars+=1;return 0
-	var rows: Dictionary=sidecar.rows
-	var gpu_rows: Dictionary={}
-	if use_worker_texture_creation:
-		if sidecar.get("gpu_revision")!=RasterUpload.WORKER_TEXTURE_REVISION or not sidecar.get("gpu_rows") is Dictionary:raster_upload_counts.invalid_sidecars+=1;return 0
-		gpu_rows=sidecar.gpu_rows
-		if gpu_rows.size()>rows.size():raster_upload_counts.invalid_sidecars+=1;return 0
-	if rows.size()>RasterUpload.MAX_RETAINED_ENTRIES:raster_upload_counts.invalid_sidecars+=1;return 0
-	raster_upload_counts.worker_jobs+=1;raster_upload_counts.worker_rows+=rows.size();raster_upload_counts.worker_declined+=int(sidecar.stats.get("declined",0))
-	if not raster_upload_threads.has(int(sidecar.thread)) and raster_upload_threads.size()<64:raster_upload_threads.append(int(sidecar.thread))
-	var accepted:=0
-	for key in rows:
-		if not key is String or not rows[key] is Dictionary:raster_upload_counts.invalid_packets+=1;continue
-		if textures.has(key):raster_upload_counts.cached_skips+=1;continue
-		if ready_raster_uploads.has(key):continue
-		var packet: Dictionary=rows[key]
-		if packet.get("source_sha256")!=key or not RasterUpload.packet_supported(packet) or RasterUpload.retained_size(packet)>MAX_READY_RASTER_BYTES:raster_upload_counts.invalid_packets+=1;continue
-		var worker_texture: ImageTexture=null
-		if use_worker_texture_creation and gpu_rows.has(key) and gpu_rows[key] is ImageTexture:
-			var candidate: ImageTexture=gpu_rows[key]
-			if candidate.get_rid().is_valid() and candidate.get_width()==int(packet.width) and candidate.get_height()==int(packet.height) and candidate.get_format()==int(packet.format) and candidate.has_mipmaps()==bool(packet.mipmaps):worker_texture=candidate
-		var bytes: int=RasterUpload.retained_size(packet)+(packet.bytes.size() if worker_texture!=null else 0)
-		if bytes>MAX_READY_RASTER_BYTES:raster_upload_counts.invalid_packets+=1;continue
-		while not ready_raster_order.is_empty() and (ready_raster_order.size()>=RasterUpload.MAX_RETAINED_ENTRIES or ready_raster_bytes+bytes>MAX_READY_RASTER_BYTES):_take_ready_raster(ready_raster_order[0]);raster_upload_counts.evictions+=1
-		ready_raster_uploads[key]=packet;ready_raster_order.append(key);ready_raster_bytes+=bytes;accepted+=1
-		if worker_texture!=null:ready_worker_textures[key]=worker_texture;raster_upload_counts["worker_created_accepted"]=int(raster_upload_counts.get("worker_created_accepted",0))+1
-	raster_upload_counts.accepted+=accepted;raster_upload_counts.peak_ready_bytes=maxi(int(raster_upload_counts.peak_ready_bytes),ready_raster_bytes)
-	return accepted
-func _take_ready_raster(key: String) -> Dictionary:
-	var had_worker_texture:=ready_worker_textures.has(key)
-	if had_worker_texture:ready_worker_textures.erase(key)
-	if not ready_raster_uploads.has(key):return {}
-	var packet: Dictionary=ready_raster_uploads[key];ready_raster_bytes-=RasterUpload.retained_size(packet)+(packet.bytes.size() if had_worker_texture else 0);ready_raster_uploads.erase(key);ready_raster_order.erase(key);return packet
-func texture(record: Dictionary) -> Texture2D:
-	var began:=Timing.begin(); var result:=prepare_texture(record)
-	Timing.finish("publication_texture_cpu_ms",began); return result
-static func stock_plt_shaders_available() -> bool:
-	return PltShader.supports_device()
-static func set_stock_plt_shader_default(enabled: bool) -> void:
-	# All pools in the active client follow the stock process setting. Owned
-	# probes may explicitly select a mode on a particular pool.
-	_stock_plt_shader_default = enabled
-func set_stock_plt_shader_enabled(enabled: bool) -> bool:
-	if not main_thread() or (enabled and not PltShader.supports_device()):
-		return false
-	_stock_plt_shader_override = enabled
-	return true
-func stock_plt_shader_enabled() -> bool:
-	return _stock_plt_shader_default if _stock_plt_shader_override == null else _stock_plt_shader_override
-func _publish_stock_plt_texture(record: Dictionary) -> Texture2D:
-	if _stock_plt_shader_renderer==null:
-		_stock_plt_shader_renderer=PltShader.new()
-	var publication: Dictionary = _stock_plt_shader_renderer.publish(record)
-	if not publication.has("texture"):
-		failure = str(publication.get("error","Indexed palette publication did not return a texture."))
-		return null
-	return publication.texture
-func bind_creature_environment_mapping_service(assets: Node) -> void:
-	var previous = _environment_service.get_ref() if _environment_service!=null else null
-	if previous==assets:return
-	if is_instance_valid(previous):previous.environment_mapping_bound=false
-	_environment_service=weakref(assets) if is_instance_valid(assets) else null
-	_environment_inflight=-1
-	if is_instance_valid(assets):
-		assets.environment_mapping_bound=true
-		_queue_environment_images()
-		pump_creature_environment_images(assets)
-func retire_creature_environment_service(assets: Node) -> void:
-	if _environment_service!=null and _environment_service.get_ref()==assets:
-		bind_creature_environment_mapping_service(null)
-func set_creature_environment_mapping(enabled: bool) -> void:
-	if not main_thread() or creature_environment_mapping_enabled==enabled:return
-	creature_environment_mapping_enabled=enabled
-	_environment_generation+=1
-	_initial_environment_images.clear();_initial_environment_bytes=0
-	_queue_environment_images()
-	if _environment_service!=null: pump_creature_environment_images(_environment_service.get_ref())
-func _queue_environment_images() -> void:
-	_environment_refresh.clear()
-	for key in _environment_textures.keys():
-		var texture: ImageTexture=_environment_image(key)
-		if texture!=null and texture.has_meta(ENVIRONMENT_SOURCE) and bool(texture.get_meta(ENVIRONMENT_ENABLED))!=creature_environment_mapping_enabled:
-			_environment_refresh.append(key)
-func _environment_image(key: String) -> ImageTexture:
-	var reference: WeakRef=_environment_textures.get(key)
-	if reference==null:return null
-	var texture: ImageTexture=reference.get_ref()
-	if texture==null:_environment_textures.erase(key)
-	return texture
-func needs_initial_creature_environment_images() -> bool:
-	return not creature_environment_mapping_enabled
-func accept_initial_creature_environment_images(images: Dictionary) -> void:
-	if creature_environment_mapping_enabled:return
-	for key in images:
-		if _initial_environment_images.has(key):continue
-		var existing:=_environment_image(key)
-		if existing!=null and existing.has_meta(ENVIRONMENT_SOURCE):continue
-		var image: Image=images[key]
-		var bytes:=image.get_data_size()
-		if bytes>RasterUpload.MAX_JOB_BYTES:continue
-		while _initial_environment_bytes+bytes>RasterUpload.MAX_JOB_BYTES or _initial_environment_images.size()>=64:
-			_take_initial_environment_image(_initial_environment_images.keys()[0])
-		_initial_environment_images[key]=image
-		_initial_environment_bytes+=bytes
-func _take_initial_environment_image(key: String) -> Image:
-	var image: Image=_initial_environment_images.get(key)
-	if image!=null:
-		_initial_environment_bytes-=image.get_data_size()
-		_initial_environment_images.erase(key)
-	return image
-func _make_initial_environment_image(key: String,record: Dictionary) -> Image:
-	var image:=_take_initial_environment_image(key)
-	if image!=null:
-		stats["environment_initial_worker_images_used"]=int(stats.get("environment_initial_worker_images_used",0))+1
-		return image
-	# Oversized images or an in-flight settings change can miss the bounded
-	# handoff. Preserve the correct first visible image in those cases too.
-	stats["environment_initial_direct_images"]=int(stats.get("environment_initial_direct_images",0))+1
-	return EnvironmentMapping.image_for_setting(record.value,false)
-func _register_environment_image(key: String,record: Dictionary,texture: ImageTexture,uploaded_mode: bool=EnvironmentMapping.DEFAULT) -> void:
-	# Environment-owned images can be rewritten when the live setting changes.
-	_evicted_rasters.erase(key)
-	if texture.has_meta(IMMUTABLE_RASTER_KEY):
-		texture.remove_meta(IMMUTABLE_RASTER_KEY)
-		texture.remove_meta(RASTER_UPLOAD_BYTES)
-	if not _environment_textures.has(key):
-		_environment_textures[key]=weakref(texture)
-		_environment_registered+=1
-		# Retire dead weak keys independently of changes to the setting.
-		if _environment_registered>=128:
-			_environment_registered=0
-			for old_key in _environment_textures.keys():_environment_image(old_key)
-	if record.get("stock_environment_marked",false) and not texture.has_meta(ENVIRONMENT_SOURCE):
-		# The live Basic owns source bytes only once a material marks it. The
-		# resource dies with its last rendering consumer, even after an LRU hit.
-		texture.set_meta(ENVIRONMENT_SOURCE,record.value)
-		texture.set_meta(ENVIRONMENT_ENABLED,uploaded_mode)
-		if not creature_environment_mapping_enabled and uploaded_mode:
-			var initial:=_make_initial_environment_image(key,record)
-			if initial!=null:
-				texture.update(initial)
-				texture.set_meta(ENVIRONMENT_ENABLED,false)
-		else:_take_initial_environment_image(key)
-func pump_creature_environment_images(assets: Node) -> void:
-	if _environment_inflight>=0 or not is_instance_valid(assets) or _environment_service==null or _environment_service.get_ref()!=assets:return
-	while not _environment_refresh.is_empty():
-		var key: String=_environment_refresh.back()
-		var texture:=_environment_image(key)
-		if texture!=null and texture.has_meta(ENVIRONMENT_SOURCE) and bool(texture.get_meta(ENVIRONMENT_ENABLED))!=creature_environment_mapping_enabled:
-			_environment_inflight=assets.request_environment_image(key,texture.get_meta(ENVIRONMENT_SOURCE),creature_environment_mapping_enabled,_environment_generation)
-			if _environment_inflight<0:return
-			_environment_refresh.pop_back()
-			return
-		_environment_refresh.pop_back()
-func accept_creature_environment_image(assets: Node,result: Dictionary) -> void:
-	if _environment_service==null or _environment_service.get_ref()!=assets or result.id!=_environment_inflight:return
-	_environment_inflight=-1
-	if result.generation!=_environment_generation or result.enabled!=creature_environment_mapping_enabled:return
-	var texture:=_environment_image(result.identity)
-	var image: Image=result.environment_image
-	if texture==null or image==null or texture.get_width()!=image.get_width() or texture.get_height()!=image.get_height() or texture.get_format()!=image.get_format():return
-	# Both images use the same original mip layout. ImageTexture.has_mipmaps()
-	# can report false for a texture created from a mipmapped Image.
-	texture.update(image)
-	texture.set_meta(ENVIRONMENT_ENABLED,result.enabled)
-func prepare_texture(record: Dictionary) -> Texture2D:
-	if not main_thread(): return null
-	var controller_key:=texture_controller_identity(record)
-	if not controller_key.is_empty():
-		if record.get("stock_texture_arturo_publication",0)==1:
-			return _prepare_stock_texture_arturo(controller_key,record)
-		return _prepare_stock_texture_cycle(controller_key,record)
-	return _prepare_raster_texture(record)
-
-func _prepare_raster_texture(record: Dictionary) -> Texture2D:
-	var raw_key := str(record.sha256)
-	var key := Cache.key(raw_key,"stock-arturo-without-mips") if record.get("stock_arturo_no_mips",false) else raw_key
-	var environment_basic := record.has("stock_environment_name")
-	var initial_low_end: bool = environment_basic and record.get("stock_environment_marked",false) and not creature_environment_mapping_enabled
-	if textures.has(key):
-		stats.texture_hits += 1; touch("texture",key)
-		if use_raster_upload_preparation or use_worker_texture_creation:_take_ready_raster(raw_key)
-		if environment_basic:_register_environment_image(key,record,textures[key])
-		return textures[key]
-	if record.has("stock_plt_shader"):
-		var generated:=_publish_stock_plt_texture(record)
-		if generated!=null:
-			if use_raster_upload_preparation or use_worker_texture_creation:_take_ready_raster(raw_key)
-			retain("texture",textures,key,generated,maximum_textures);stats.textures_created+=1
-		return generated
-	var immutable_raster: bool = (not environment_basic and not record.has("stock_texture_controller_identity")
-		and int(record.value.get("type", -1)) != 6)
-	if environment_basic:
-		var existing:=_environment_image(key)
-		if existing!=null:
-			_register_environment_image(key,record,existing)
-			retain("texture",textures,key,existing,maximum_textures)
-			return existing
-	elif immutable_raster and maximum_textures > 0:
-		var existing := _take_evicted_raster(key)
-		if existing != null:
-			if use_raster_upload_preparation or use_worker_texture_creation:
-				_take_ready_raster(raw_key)
-			retain("texture", textures, key, existing, maximum_textures)
-			stats.texture_hits += 1
-			stats["textures_reused_after_eviction"] = int(stats.get("textures_reused_after_eviction", 0)) + 1
-			stats["texture_upload_bytes_avoided"] = int(stats.get("texture_upload_bytes_avoided", 0)) + int(existing.get_meta(RASTER_UPLOAD_BYTES, 0))
-			return existing
-	# Worker-created texture resources can be shared across world pools. A
-	# Basic subject to live setting changes needs an instance owned by its pool.
-	if not environment_basic and use_worker_texture_creation and ready_worker_textures.has(raw_key):
-		var prepared: Dictionary=ready_raster_uploads.get(raw_key,{})
-		var precreated: ImageTexture=ready_worker_textures[raw_key]
-		var valid_worker:=RasterUpload.valid(record,prepared) and precreated.get_rid().is_valid() and precreated.get_width()==int(prepared.width) and precreated.get_height()==int(prepared.height) and precreated.get_format()==int(prepared.format) and precreated.has_mipmaps()==bool(prepared.mipmaps)
-		_take_ready_raster(raw_key)
-		if valid_worker:
-			retain("texture",textures,key,precreated,maximum_textures);stats.textures_created+=1
-			stats["worker_textures_used"]=int(stats.get("worker_textures_used",0))+1
-			if str(record.value.get("format",""))=="etc1":stats.native_decompressions+=1
-			return precreated
-		raster_upload_counts["worker_invalid_fallbacks"]=int(raster_upload_counts.get("worker_invalid_fallbacks",0))+1
-	var data: Dictionary = record.value; var mips: Array = data.mips
-	if mips.is_empty(): failure = "Native raster has no image levels"; return null
-	var width := int(data.width); var height := int(data.height)
-	var image_format: int = {"rgba8":Image.FORMAT_RGBA8,"dxt1_rgb":Image.FORMAT_DXT1,"dxt1_rgba":Image.FORMAT_DXT1,"dxt3":Image.FORMAT_DXT3,"dxt5":Image.FORMAT_DXT5,"etc1":Image.FORMAT_ETC,"bc6h_signed":Image.FORMAT_BPTC_RGBF,"bc6h_unsigned":Image.FORMAT_BPTC_RGBFU}.get(data.format,-1)
-	if image_format < 0: failure = "Native upload format is unavailable"; return null
-	if mips.size() > 1 and (int(mips.back().width) != 1 or int(mips.back().height) != 1): failure = "Partial native mip chain needs completion before upload"; return null
-	var image: Image=null
-	if initial_low_end:
-		image=_make_initial_environment_image(key,record)
-		if image==null: failure="Marked environment raster construction failed";return null
-		if use_raster_upload_preparation or use_worker_texture_creation:_take_ready_raster(raw_key)
-	elif use_raster_upload_preparation or use_worker_texture_creation:
-		var packet:=_take_ready_raster(raw_key)
-		if not packet.is_empty():image=RasterUpload.image(record,packet)
-	if image==null:
-		if use_raster_upload_preparation or use_worker_texture_creation:raster_upload_counts.fallbacks+=1
-		var bytes := PackedByteArray()
-		for mip in mips: bytes.append_array(mip.data)
-		image = Image.create_from_data(width,height,mips.size()>1,image_format,bytes)
-		if image == null or image.is_empty(): failure = "Native image construction failed"; return null
-		# Native desktop fallback avoids an unsupported compressed-format readback.
-		if image_format == Image.FORMAT_ETC:
-			if image.decompress() != OK: failure = "Native ETC decompression failed"; return null
-			stats.native_decompressions += 1
-		if bool(data.get("generate_mips",false)) and image.generate_mipmaps() != OK: failure = "Native mip generation failed"; return null
-	elif not initial_low_end:
-		raster_upload_counts.consumed+=1
-		stats["prepared_raster_uses"]=int(stats.get("prepared_raster_uses",0))+1
-		if image_format==Image.FORMAT_ETC:stats.native_decompressions+=1
-	var result := ImageTexture.create_from_image(image)
-	if environment_basic:
-		_register_environment_image(key, record, result, not initial_low_end)
-	elif immutable_raster and maximum_textures > 0 and result != null:
-		result.set_meta(IMMUTABLE_RASTER_KEY, key)
-		result.set_meta(RASTER_UPLOAD_BYTES, image.get_data_size())
-	retain("texture",textures,key,result,maximum_textures); stats.textures_created += 1
-	return result
-
-static func texture_controller_identity(record: Dictionary) -> String:
-	if not record.has("stock_texture_controller_identity"):return ""
-	var profile: Dictionary=record.stock_texture_controller
-	return str(record.stock_texture_controller_identity) if profile.controller.kind=="cycle" or record.get("stock_texture_arturo_publication",0)==1 else ""
-
-func stock_texture_cycle_publication_version() -> int:
-	return TextureFrameView.native_cycle_version()
-
-func stock_texture_arturo_publication_version() -> int:
-	return TextureArturoView.native_version()
-
-func _prepare_stock_texture_arturo(identity: String, record: Dictionary) -> Texture2D:
-	var key := "stock-arturo:"+identity
-	if textures.has(key):
-		stats.texture_hits += 1
-		touch("texture",key)
-		return textures[key]
-	var reference: WeakRef = _stock_arturo_by_source.get(identity)
-	var existing: TextureArturoView = reference.get_ref() if reference!=null else null
-	if existing!=null:
-		stats.texture_hits += 1
-		retain("texture",textures,key,existing,maximum_textures)
-		return existing
-	var base := _prepare_raster_texture(record)
-	var view := TextureArturoView.create(base,record,_stock_arturo_generation) as TextureArturoView
-	if view==null:
-		return base
-	_stock_arturo_by_source[identity] = weakref(view)
-	_stock_arturo_registrations += 1
-	if _stock_arturo_registrations>=128:
-		_stock_arturo_registrations = 0
-		for source: String in _stock_arturo_by_source.keys():
-			if _stock_arturo_by_source[source].get_ref()==null:
-				_stock_arturo_by_source.erase(source)
-	retain("texture",textures,key,view,maximum_textures)
-	return view
-
-func _prepare_stock_texture_cycle(identity: String,record: Dictionary) -> Texture2D:
-	var key:="stock-cycle:"+identity
-	if textures.has(key):
-		stats.texture_hits+=1
-		touch("texture",key)
-		return textures[key]
-	var previous: WeakRef=_stock_texture_cycles_by_source.get(identity)
-	var existing: TextureFrameView=previous.get_ref() if previous!=null else null
-	if existing!=null:
-		stats.texture_hits+=1
-		retain("texture",textures,key,existing,maximum_textures)
-		return existing
-	var profile: Dictionary=record.stock_texture_controller
-	var images:=CycleFrames.build(record.value,profile,bool(profile.mipmap))
-	var frames: Array[Texture2D]=[]
-	for image: Image in images:
-		frames.append(ImageTexture.create_from_image(image))
-	var view:=TextureFrameView.create(frames) as TextureFrameView
-	if view==null:
-		failure="Original Cycle texture has no supported sampler frames"
-		return null
-	if record.get("stock_texture_cycle_publication",0)==1:
-		if not view.configure_native_cycle(float(profile.controller.fps),_stock_texture_cycle_generation):
-			failure="The native Cycle texture owner could not register the sampler"
-			return null
-	else:
-		view.configure_cycle(float(profile.controller.fps))
-	var reference: WeakRef=weakref(view)
-	_stock_texture_cycles[view.get_rid()]=reference
-	_stock_texture_cycles_by_source[identity]=reference
-	_stock_texture_cycle_registrations+=1
-	if _stock_texture_cycle_registrations>=128:
-		_stock_texture_cycle_registrations=0
-		for rid: RID in _stock_texture_cycles.keys():
-			if _stock_texture_cycles[rid].get_ref()==null:_stock_texture_cycles.erase(rid)
-		for source: String in _stock_texture_cycles_by_source.keys():
-			if _stock_texture_cycles_by_source[source].get_ref()==null:_stock_texture_cycles_by_source.erase(source)
-	retain("texture",textures,key,view,maximum_textures)
-	stats.textures_created+=1
-	return view
-
-func submit_stock_texture_bind(rid: RID,frame: int,elapsed: float,global_enabled: bool,bind_zero: bool=false) -> bool:
-	# The texture clock observes an admitted render bind for this exact RID.
-	# Preparing a material or processing a scene frame cannot advance it.
-	if bind_zero or not main_thread():return false
-	var view:=_stock_texture_cycle(rid)
-	return view!=null and view.bind_cycle(frame,elapsed,global_enabled)
-
-func set_stock_texture_bind_enabled(rid: RID,enabled: bool,global_enabled: bool) -> void:
-	if not main_thread():return
-	var view:=_stock_texture_cycle(rid)
-	if view!=null:view.set_local_animation_enabled(enabled,global_enabled)
-
-func _stock_texture_cycle(rid: RID) -> TextureFrameView:
-	var reference: WeakRef=_stock_texture_cycles.get(rid)
-	if reference==null:return null
-	var view: TextureFrameView=reference.get_ref()
-	if view==null:_stock_texture_cycles.erase(rid)
-	return view
-static func valid_prepared(value: Dictionary,count: int,indices: int) -> bool:
-	return value.get("revision")==MeshPreparation.REVISION and value.get("positions") is PackedVector3Array and value.positions.size()==count and value.get("normals") is PackedVector3Array and value.normals.size()==count and value.get("uv") is PackedVector2Array and value.uv.size()==count and value.get("indices") is PackedInt32Array and value.indices.size()==indices and value.get("pick_bounds") is AABB and value.get("source_bounds") is AABB and value.get("planes") is PackedFloat32Array
 func hidden_geometry(source_sha: String,index: int,data: Dictionary) -> Resource:
 	if not main_thread(): return null
 	var key:=Cache.key(source_sha,"hidden-hit:"+str(index))
 	if hidden_hit_geometry.has(key): hidden_hit_order.erase(key); hidden_hit_order.append(key); return hidden_hit_geometry[key]
 	var vertices: PackedFloat32Array=data.vertices; var indices: PackedInt32Array=data.indices
 	if vertices.size()%3!=0 or indices.size()%3!=0: failure="Invalid native hidden hit geometry"; return null
-	var hit:=PickGeometry.new(); var prepared: Dictionary=data.get("native_upload",{}) if use_prepared_geometry else {}
-	if not prepared.is_empty():
-		if not valid_prepared(prepared,vertices.size()/3,indices.size()): failure="Invalid prepared native geometry"; return null
-		hit.vertices=prepared.positions; hit.indices=prepared.indices; hit.bounds=prepared.pick_bounds; stats.prepared_hidden_uses+=1
-	else:
-		hit.vertices.resize(vertices.size()/3); hit.indices=indices.duplicate()
-		for vertex in hit.vertices.size():
-			hit.vertices[vertex]=point(vertices,vertex)
-			hit.bounds=hit.bounds.expand(hit.vertices[vertex]) if vertex>0 else AABB(hit.vertices[vertex],Vector3.ZERO)
-		for face in range(0,hit.indices.size(),3):
-			for corner in 3:
-				if int(hit.indices[face+corner])<0 or int(hit.indices[face+corner])>=hit.vertices.size(): failure="Native hidden triangle exceeds vertices"; return null
-			var second: int=hit.indices[face+1]; hit.indices[face+1]=hit.indices[face+2]; hit.indices[face+2]=second
-	var scene_faces:=SceneGeometry.new(); scene_faces.configure(data,prepared); hit.set_meta("native_scene_geometry",scene_faces)
+	var hit:=PickGeometry.new()
+	hit.vertices.resize(vertices.size()/3); hit.indices=indices.duplicate()
+	for vertex in hit.vertices.size():
+		hit.vertices[vertex]=point(vertices,vertex)
+		hit.bounds=hit.bounds.expand(hit.vertices[vertex]) if vertex>0 else AABB(hit.vertices[vertex],Vector3.ZERO)
+	for face in range(0,hit.indices.size(),3):
+		for corner in 3:
+			if int(hit.indices[face+corner])<0 or int(hit.indices[face+corner])>=hit.vertices.size(): failure="Native hidden triangle exceeds vertices"; return null
+		var second: int=hit.indices[face+1]; hit.indices[face+1]=hit.indices[face+2]; hit.indices[face+2]=second
+	var scene_faces:=SceneGeometry.new(); scene_faces.configure(data,{}); hit.set_meta("native_scene_geometry",scene_faces)
 	if maximum_meshes>0:
 		while hidden_hit_geometry.size()>=maximum_meshes and not hidden_hit_order.is_empty(): hidden_hit_geometry.erase(hidden_hit_order.pop_front())
 		hidden_hit_geometry[key]=hit; hidden_hit_order.append(key)
@@ -750,9 +263,8 @@ func snapshot() -> Dictionary:
 	var state:=stats.duplicate()
 	state.static_part_layout="separate"
 	state.lighting_policy="alloy"
-	state.retained={"templates":templates.size(),"meshes":meshes.size(),"textures":textures.size(),"materials":materials.size(),"hidden_hit_geometry":hidden_hit_geometry.size()}
-	state.limits={"templates":maximum_templates,"meshes":maximum_meshes,"textures":maximum_textures,"materials":maximum_materials}
-	state.evicted_raster_bindings = {"tracked": _evicted_rasters.size(), "limit": MAX_EVICTED_RASTERS}
+	state.retained={"templates":templates.size(),"hidden_hit_geometry":hidden_hit_geometry.size()}
+	state.limits={"templates":maximum_templates,"hidden_hit_geometry":maximum_meshes}
 	state.mesh_preparation={"enabled":false,"policy":"CPU triangles for gameplay. CX owns draw meshes."}
 	var publication_owner: Node=publication_world.get_ref() if publication_world!=null else null
 	state.publication_budget={"frame":publication_frame,"used_us":publication_us,"units":publications,"completion_units":completion_units,"completion_us":completion_us,"budget_us":publication_budget_us,"effective_budget_us":publication_budget_limit_us(),"entry_budget_configured_us":entry_publication_budget_us,"scenery_budget_configured_us":scenery_publication_budget_us,"scenery_loading_active":is_instance_valid(publication_owner) and publication_owner.get_meta("native_publication_loading",false),"maximum_units":maximum_publications_per_frame,"cooperative_templates":cooperative_templates,"scope":"Shared completion callback and scene/GPU submission CPU budget with nested accounting; asynchronous GPU work and indivisible API calls remain separate"}
@@ -760,42 +272,16 @@ func snapshot() -> Dictionary:
 	state.publication_budget.maximum_completion_units=maximum_completion_units_per_frame
 	state.publication_budget.effective_maximum_completion_units=_taper_publication_capacity(ORDINARY_COMPLETIONS_PER_FRAME,maximum_completion_units_per_frame)
 	state.publication_budget.scenery_transitions={"activations":_scenery_budget_activations,"clears":_scenery_budget_clears,"active":_scenery_budget_active}
-	state.raster_upload_preparation={"enabled":use_raster_upload_preparation,"counts":raster_upload_counts.duplicate(),"threads":raster_upload_threads.duplicate(),"ready_entries":ready_raster_uploads.size(),"ready_bytes":ready_raster_bytes,"maximum_ready_bytes":MAX_READY_RASTER_BYTES,"memo":RasterUpload.snapshot()}
-	if use_worker_texture_creation:state.worker_texture_creation={"enabled":true,"ready_entries":ready_worker_textures.size(),"memo":RasterUpload.worker_texture_snapshot()}
-	state.scope="Cumulative immutable GPU/template cache bindings; not live draw counts or a hard VRAM budget"
+	state.scope="CPU gameplay geometry and placement templates"
 	state.template_preparation_peaks=template_preparation_peaks.duplicate(true)
 	if Template.configured_staged_diagnostics():state.template_diagnostic_peaks=template_diagnostic_peaks.duplicate(true) if template_diagnostic_peaks!=null else []
 	if completion_diagnose:state.completion_template_peaks=completion_template_peaks.duplicate(true)
 	state.template_construction=Template.construction_totals()
 	return state
 func clear() -> void:
-	bind_creature_environment_mapping_service(null)
-	if _stock_plt_shader_renderer!=null:
-		_stock_plt_shader_renderer.retire()
-		_stock_plt_shader_renderer=null
-	for reference: WeakRef in _stock_texture_cycles.values():
-		var view := reference.get_ref() as TextureFrameView
-		if view != null:
-			view.retire_native_cycle()
-	_stock_texture_cycle_generation += 1
-	_stock_texture_cycles.clear(); _stock_texture_cycles_by_source.clear(); _stock_texture_cycle_registrations=0
-	for reference: WeakRef in _stock_arturo_by_source.values():
-		var view := reference.get_ref() as TextureArturoView
-		if view!=null:
-			view.retire()
-	_stock_arturo_generation += 1
-	_stock_arturo_by_source.clear()
-	_stock_arturo_registrations = 0
-	_environment_generation+=1
-	_environment_textures.clear();_environment_refresh.clear();_environment_registered=0
-	_initial_environment_images.clear();_initial_environment_bytes=0
 	if completion_diagnose and not completion_template_peaks.is_empty():
 		print("NWN62_TEMPLATE_SUMMARY ",JSON.stringify({"top":completion_template_peaks}))
 		completion_template_peaks.clear();completion_template_max_us=0;completion_template_logged=0
-	ready_worker_textures.clear();ready_raster_uploads.clear();ready_raster_order.clear();ready_raster_bytes=0
-	templates.clear(); template_order.clear(); meshes.clear(); textures.clear(); materials.clear()
+	templates.clear(); template_order.clear()
 	hidden_hit_geometry.clear(); hidden_hit_order.clear()
-	for order in resource_order.values(): order.clear()
-	_evicted_raster_order.clear()
-	_evicted_rasters.clear()
 	if template_diagnostic_peaks!=null:template_diagnostic_peaks.clear();template_diagnostic_peaks=null

@@ -1,12 +1,9 @@
 extends RefCounted
 
 const Controls = preload("res://systems/model_controllers.gd")
-const EnhancedMaterial=preload("res://systems/native_render/native_model_material.gd")
-const ColourScopes=preload("res://systems/native_data/model_colour_scopes.gd")
 const PoseTiming=preload("res://systems/native_render/frame_profile.gd")
 const ControllerPlan=preload("res://systems/native_data/model_control_plan.gd")
 var profile_parts:=OS.get_environment("NWN_PROFILE_MODEL_PARTS")=="1"
-var colour_scopes:=ColourScopes.create()
 var _parts: Array = []
 var _root_part: Dictionary
 # Debugger/export reads materialize snapshots. The frame path uses private
@@ -118,30 +115,7 @@ func configure(data: Dictionary, source: Dictionary, rig_nodes: Array, manual: D
 			storage.encode_float(0xe8, 1.0)
 			for offset in [0x224, 0x225, 0x226]: storage[offset] = 255
 		var object: Node3D = nodes[int(source.parts[index])]
-		var materials: Array = []
-		if original.type == "trimesh":
-			for child in object.get_children():
-				# A physical pick anchor in an Alloy rig has no Godot draw surfaces.
-				if child is MeshInstance3D and child.mesh != null:
-					# A geometry-wide override wins over surface overrides. Animate
-					# a private copy of the binding that is actually drawn; leaving
-					# the shared pool override in place hides all controller changes.
-					if child.material_override is StandardMaterial3D or child.material_override is EnhancedMaterial:
-						var previous: Material = child.material_override
-						var unique = previous.duplicate()
-						child.material_override=unique
-						materials.append(_material_record(unique,original.transparencyHint))
-						continue
-					for surface in child.mesh.get_surface_count():
-						var material: Material = child.get_active_material(surface)
-						if material is StandardMaterial3D or material is EnhancedMaterial:
-							var unique=material.duplicate()
-							child.set_surface_override_material(surface, unique)
-							materials.append(_material_record(unique,original.transparencyHint))
-		_parts.append({"_native_index":index,"source": original, "object": object, "id30": original.node.id34, "dirty60": 0, "field8c": int(original.properties.get("isdynamic", 0)), "owner50": null, "children38": [], "childCount40": original.children.size(), "view": storage, "fields": fields, "materials": materials})
-		if original.type=="light":
-			for child in object.get_children():
-				if child.has_method("publish_native_light"): _parts.back().light=child; break
+		_parts.append({"_native_index":index,"source": original, "object": object, "id30": original.node.id34, "dirty60": 0, "children38": [], "childCount40": original.children.size(), "view": storage, "fields": fields})
 	for part in _parts:
 		for index in part.source.children: part.children38.append(_parts[int(index)])
 		# Static node controllers initialize their Part before placement.
@@ -162,13 +136,6 @@ func configure(data: Dictionary, source: Dictionary, rig_nodes: Array, manual: D
 			native_failures+=1;diagnose("native model storage configuration failed: "+str(result.error));return
 		native_context=context;native_revision=int(result.revision);snapshot_revision=native_revision
 
-func _material_record(material,source_hint: bool) -> Dictionary:
-	# A lazy Part owner can arrive after actor alpha/vector publication. Capture
-	# its raw Part input, not the already composed renderer colour/pass, or the
-	# factor would be applied twice and a temporary fade would become a hint.
-	if material.has_method("publish_actor_part_pose"):
-		return {"material":material,"color":material.actor_part_color,"hint":source_hint or material.actor_part_blended or material.actor_base_transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED}
-	return {"material":material,"color":material.albedo_color,"hint":source_hint or material.transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED}
 func _owned_index(part: Dictionary) -> int:
 	var index:=int(part.get("_native_index",-1))
 	return index if index>=0 and index<_parts.size() and is_same(part,_parts[index]) else -1
@@ -185,7 +152,7 @@ func _sync_views() -> void:
 	native_revision=snapshot_revision
 
 func _native_dispatch(operation: int,input: Dictionary) -> Dictionary:
-	# Retain the owner across synchronous Node/material callbacks. Closing during
+	# Retain the owner across synchronous Node callbacks. Closing during
 	# publication requests deferred cleanup; never retry a partial mutation.
 	var context:=native_context
 	if context==null: return {"error":"Native model storage is closed"}
@@ -278,7 +245,7 @@ func apply(tree: Dictionary, previous: float, time: float, weight: float, scale_
 				direct_plan=acquired.value
 			plan=direct_plan
 		native_calls+=1;native_publish_calls+=1;bulk_calls+=1;prepared_calls+=1
-		var result:=_native_dispatch(1,{"plan":plan.blob,"time":time,"weight":weight,"scale":scale_value,"manual":manual,"scope":ColourScopes.selected(colour_scopes),"profile":timed})
+		var result:=_native_dispatch(1,{"plan":plan.blob,"time":time,"weight":weight,"scale":scale_value,"manual":manual,"profile":timed})
 		position_scale=float(result.get("scale",position_scale))
 		bulk_controls+=int(result.get("controls",0));bulk_empty_controls+=int(result.get("empty_controls",0))
 		if timed and not result.has("error"):
@@ -309,23 +276,18 @@ func apply(tree: Dictionary, previous: float, time: float, weight: float, scale_
 		bulk_controls+=int(result.controls); bulk_empty_controls+=int(result.empty_controls)
 		for message in result.diagnostics: diagnose(str(message))
 		flush(manual); return
-	var providers:={"control": control, "light": func(part): return part if part.source.type == "light" else null,
-		"animateStaticLight": func(_owner, light):
-			if not is_instance_valid(light.get("light")): diagnose("native static-light invalidation unavailable")}
+	var providers := {"control": control}
 	if root_hierarchy:
 		root_hierarchy_calls+=1
 		Controls.hierarchy_root(_root_part,tree,previous,time,weight,{"depth":0},providers)
 	else: Controls.hierarchy(_root_part,tree,previous,time,weight,{"depth":0},providers)
 	flush(manual)
 
-static func srgb(value: float) -> float:
-	return value * 0.0773993808 if value < 0.04045 else pow(value * 0.9478672986 + 0.0521327014, 2.4)
-
 func flush(manual: Dictionary = {}) -> void:
 	if native_context!=null:
 		native_publish_calls+=1
 		var timed:=profile_parts and PoseTiming.enabled
-		var result:=_native_dispatch(2,{"manual":manual,"scope":ColourScopes.selected(colour_scopes),"profile":timed})
+		var result:=_native_dispatch(2,{"manual":manual,"profile":timed})
 		if timed and not result.has("error"): PoseTiming.record("model_parts_publish_ms",float(result.publish_ms))
 		return
 	var began:=Time.get_ticks_usec() if profile_parts and PoseTiming.enabled else 0
@@ -333,7 +295,6 @@ func flush(manual: Dictionary = {}) -> void:
 		_flush_direct(manual)
 		if began>0: PoseTiming.finish("model_parts_publish_ms",began)
 		return
-	var scoped: Variant=ColourScopes.selected(colour_scopes)
 	for index in _parts.size():
 		var part: Dictionary = _parts[index]
 		if manual.has(int(binding.parts[index])): continue
@@ -344,20 +305,6 @@ func flush(manual: Dictionary = {}) -> void:
 		object.position = Vector3(position[0], position[2], -position[1])
 		object.quaternion = Quaternion(q[1], q[3], -q[2], q[0])
 		object.scale = Vector3.ONE * scale_value
-		if part.source.type == "trimesh":
-			var alpha := clampf(read(part, 168, 1)[0], 0.0, 1.0)
-			var color := read(part, 128, 3)
-			if scoped!=null: color=scoped
-			for row in part.materials:
-				var material=row.material
-				if material.has_method("publish_actor_part_pose"):
-					material.publish_actor_part_pose(Color(scoped[0],scoped[1],scoped[2],alpha) if scoped!=null else Color(row.color.r,row.color.g,row.color.b,alpha),Color(srgb(color[0]),srgb(color[1]),srgb(color[2])),row.hint or alpha<1.0);continue
-				material.albedo_color = Color(scoped[0],scoped[1],scoped[2],alpha) if scoped!=null else Color(row.color.r, row.color.g, row.color.b, alpha)
-				material.emission_enabled = color.any(func(value): return value != 0)
-				material.emission = Color(srgb(color[0]), srgb(color[1]), srgb(color[2]))
-				material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if row.hint or alpha < 1 else BaseMaterial3D.TRANSPARENCY_DISABLED
-		elif part.source.type == "light":
-			_publish_light(part)
 	if began>0: PoseTiming.finish("model_parts_publish_ms",began)
 
 func _flush_direct(manual: Dictionary) -> void:
@@ -365,7 +312,6 @@ func _flush_direct(manual: Dictionary) -> void:
 	# controller publication preserves that storage layout and byte length.
 	# Decode the same floats without constructing three temporary read Arrays.
 	direct_flush_calls+=1
-	var scoped: Variant=ColourScopes.selected(colour_scopes)
 	for index in _parts.size():
 		var part: Dictionary=_parts[index]
 		if manual.has(int(binding.parts[index])): continue
@@ -373,30 +319,6 @@ func _flush_direct(manual: Dictionary) -> void:
 		object.position=Vector3(view.decode_float(16),view.decode_float(24),-view.decode_float(20))
 		object.quaternion=Quaternion(view.decode_float(32),view.decode_float(40),-view.decode_float(36),view.decode_float(28))
 		object.scale=Vector3.ONE*view.decode_float(44)
-		if part.source.type=="trimesh":
-			var alpha:=clampf(view.decode_float(168),0.0,1.0)
-			var red:=view.decode_float(128); var green:=view.decode_float(132); var blue:=view.decode_float(136)
-			if scoped!=null: red=float(scoped[0]); green=float(scoped[1]); blue=float(scoped[2])
-			for row in part.materials:
-				var material=row.material
-				if material.has_method("publish_actor_part_pose"):
-					material.publish_actor_part_pose(Color(red,green,blue,alpha) if scoped!=null else Color(row.color.r,row.color.g,row.color.b,alpha),Color(srgb(red),srgb(green),srgb(blue)),row.hint or alpha<1.0);continue
-				material.albedo_color=Color(red,green,blue,alpha) if scoped!=null else Color(row.color.r,row.color.g,row.color.b,alpha)
-				material.emission_enabled=red!=0.0 or green!=0.0 or blue!=0.0
-				material.emission=Color(srgb(red),srgb(green),srgb(blue))
-				material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA if row.hint or alpha<1.0 else BaseMaterial3D.TRANSPARENCY_DISABLED
-		elif part.source.type=="light": _publish_light(part)
-
-func _publish_light(part: Dictionary) -> void:
-	var light=part.get("light")
-	if not is_instance_valid(light): diagnose("native animated-light renderer binding unavailable"); return
-	var view: PackedByteArray=part.view
-	light.publish_native_light(Color(view.decode_float(104),view.decode_float(108),view.decode_float(112)),view.decode_float(116),view.decode_float(124),view.decode_float(128),view.decode_float(168))
-
-func set_colour_scope(scope: int,rgb: Variant,manual: Dictionary={}) -> bool:
-	if not ColourScopes.set_colour(colour_scopes,scope,rgb): return false
-	flush(manual); return true
-
 func emitter_properties(rig_node: int) -> Dictionary:
 	var part_index := part_for(rig_node)
 	if part_index < 0 or _parts[part_index].source.type != "emitter": return {}

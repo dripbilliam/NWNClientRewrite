@@ -11,7 +11,6 @@ const IDS := [LOW, GOOD, BEST]
 const LABELS := {LOW: 67585, GOOD: 67584, BEST: 67583}
 const MEMBERS := {
 	"graphics.creature-wind.mode": [0, 1, 2],
-	"graphics.effects.creature-environment-mapping": [false, true, true],
 	"graphics.effects.high-quality": [false, true, true],
 	"graphics.fbo.dof.enabled": [false],
 	"graphics.fbo.hdr-bloom.enabled": [false, true, true],
@@ -22,7 +21,6 @@ const MEMBERS := {
 	"graphics.lighting.max-lights": [8, 16, 32],
 	"graphics.shadows.max-casting-lights": [1, 2, 3],
 	"graphics.skyboxes.enabled": [false, true, true],
-	"graphics.texture-animations.enabled": [false, true, true],
 	"graphics.video.anisotropic-filtering.mode": [1, 4, 16],
 	"graphics.video.anti-aliasing.mode": [0, 2, 4],
 	"graphics.water.shiny": [false, true, true],

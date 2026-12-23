@@ -255,7 +255,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			world.set_meta("native_entry_loading",true);world.set_meta("native_entry_commit_pending",true)
 			state.playable_connection=native_text_connection()
 			if render_pool.scenery_publication_budget_us>render_pool.publication_budget_us:world.set_meta("native_publication_loading",true)
-			world.tile_borders_enabled=native_tile_borders_enabled();world.set_meta("native_enhanced_lighting",render_pool.native_lighting)
+			world.tile_borders_enabled=native_tile_borders_enabled()
 			world.render_cloaks_query=native_render_cloaks_enabled
 			configure_world_presentation(world)
 			configure_area_audio_transition(world)
@@ -713,7 +713,7 @@ func receive(message: Dictionary) -> void:
 				if is_instance_valid(controller): controller.clear_dialog_camera()
 				epoch=int(message.generation); acknowledged=-1; initial_controlled=null; entry_camera=preload("res://systems/native_render/entry_camera.gd").new(); walkmesh_registered=false; presentation_stats={}; stats_at=0
 				loading_screen.begin(epoch,str(data.area.get("resRef",module_name)),data.get("entry",{}),int(data.get("module",{}).get("officialCampaign",0)))
-				world=World.new();world.tile_borders_enabled=native_tile_borders_enabled(); world.set_meta("native_enhanced_lighting",render_pool.native_lighting)
+				world=World.new();world.tile_borders_enabled=native_tile_borders_enabled()
 				world.render_cloaks_query=native_render_cloaks_enabled
 				configure_world_presentation(world)
 				configure_area_audio_transition(world)

@@ -11,7 +11,6 @@ var _visits: Array[Dictionary] = []
 func _watch_terrain(node: Node) -> void:
 	if node is Terrain:
 		node.definition_ready.connect(func(_definition):
-			node.assets.mesh_preparation_enabled = true
 			node.assets.completed.connect(_received)
 		, CONNECT_ONE_SHOT)
 
@@ -72,7 +71,7 @@ func _visit(area: String, pool: PhysicalPool) -> void:
 			data.starts.append(_sample(grid,picks,actor.XPosition,actor.YPosition))
 		for i in 81: data.route.append(_sample(grid,picks,50,40-i/4.0))
 		for i in range(-6,7): data.route.append(_sample(grid,picks,50+i/4.0,40))
-		_expect(pool.unexpected.is_empty() and pool.stats.prepared_hidden_uses == 0 and _uploads == 0
+		_expect(not pool.has_method("material") and not pool.has_method("texture") and not pool.has_method("geometry") and pool.stats.prepared_hidden_uses == 0 and _uploads == 0
 			and grid.find_children("*","VisualInstance3D",true,false).is_empty(), "Godot draw data " + area)
 		_expect(picks.stats.walkmesh_colliders == 0 and data.starts.size() == 48 and data.route.size() == 94,
 			"incomplete walkmesh coverage " + area)

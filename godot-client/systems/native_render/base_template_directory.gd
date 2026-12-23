@@ -1,4 +1,8 @@
 extends RefCounted
+
+const Template = preload("res://systems/native_render/model_template.gd")
+const Assets = preload("res://systems/native_data/asset_service.gd")
+
 # B2 experiment only: a bounded name -> current-pool-key directory, not another
 # bundle/template store. Every hit must still exist in the authoritative pool.
 # Unsupported catalog invalidation contracts always take the ordinary job path.
@@ -22,10 +26,6 @@ func _generation(store) -> int:
 	var value: Variant = store.generation()
 	return value if value is int and value >= 0 else -1
 
-func _policy(pool) -> Array:
-	return [pool.unshaded,pool.texture_filter,pool.compact_static_parts,
-		pool.native_lighting,pool.native_standard,pool.native_surface_output]
-
 func _capture(service, pool, target_area: int) -> Dictionary:
 	if target_area < 0 or not is_instance_valid(service) or service.closed or not is_instance_valid(pool): return {}
 	var catalog = service.catalog
@@ -43,8 +43,7 @@ func _capture(service, pool, target_area: int) -> Dictionary:
 		"prepared":prepared,"prepared_generation":prepared_generation,
 		"source":source,"source_generation":source_generation,"explicit_scope":explicit_scope,"decoded":decoded,"decoded_generation":decoded_generation,"pool":pool,
 		"area":target_area,"cache_directory":str(service.cache_directory),
-		"mesh_preparation":service.mesh_preparation_enabled,"skin_preparation":service.skin_preparation_enabled,
-		"policy":_policy(pool),"decoder":"static-model","options":{}}
+		"cooperative":Template.cooperative(pool),"decoder":"static-model","options":{Assets.ALLOY_STATIC_GEOMETRY:true}}
 
 func _same(a: Dictionary, b: Dictionary) -> bool:
 	if a.is_empty() or b.is_empty(): return false
@@ -78,7 +77,7 @@ func _valid() -> bool:
 	# the already-verified provider/script plus exact generation and policy.
 	var valid: bool = is_instance_valid(service) and not service.closed and service.epoch == scope.service_epoch and service.catalog == catalog and is_instance_valid(catalog) and catalog.get_script() == scope.catalog_script and is_instance_valid(pool)
 	if valid:
-		valid = catalog.preparation_cache() == scope.prepared and _generation(scope.prepared) == scope.prepared_generation and _source_current(catalog) and str(service.cache_directory) == scope.cache_directory and service.mesh_preparation_enabled == scope.mesh_preparation and service.skin_preparation_enabled == scope.skin_preparation and _policy(pool) == scope.policy
+		valid = catalog.preparation_cache() == scope.prepared and _generation(scope.prepared) == scope.prepared_generation and _source_current(catalog) and str(service.cache_directory) == scope.cache_directory and Template.cooperative(pool) == scope.cooperative
 	if not valid:
 		entries.clear(); order.clear(); metadata_bytes = 0; accepting = false; stats.scope_invalidations += 1
 	return valid

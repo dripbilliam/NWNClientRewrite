@@ -23,18 +23,7 @@ class Grid extends Node3D:
 	var retiring := false
 	var generation := 41
 
-# Keep the actual CPU pick resource path. A call to any draw path fails the test.
-class PhysicalPool extends "res://systems/native_render/resource_pool.gd":
-	var unexpected: Array[String] = []
-	func geometry(_sha: String, _index: int, _data: Dictionary, _rigid: bool = false) -> ArrayMesh:
-		unexpected.append("geometry")
-		return null
-	func texture(_record: Dictionary) -> Texture2D:
-		unexpected.append("texture")
-		return null
-	func material(_part: Dictionary, _raster: Dictionary = {}) -> Material:
-		unexpected.append("material")
-		return null
+const PhysicalPool = preload("res://systems/native_render/resource_pool.gd")
 
 var _failures: Array[String] = []
 var _checked := 0
@@ -244,8 +233,6 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 		surface.configure(_catalog, data, "")
 	, CONNECT_ONE_SHOT)
 	terrain.open_network_area(_catalog, state, pool)
-	terrain.assets.mesh_preparation_enabled = true
-	terrain.assets.skin_preparation_enabled = true
 	terrain.assets.completed.connect(_received)
 	_expect(TerrainChecks.physical_only(terrain), "Godot terrain rendering or refresh hooks still present")
 	for _iteration in 2400:
@@ -257,9 +244,9 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 			"Unexpected terrain publication order " + str(published))
 	_expect(_admission(grid,true), "valid area blocked server acknowledgment")
 	_expect(_models == 2 and _uploads == 0, "worker built render uploads " + str(_uploads) + " across " + str(_models) + " models")
-	_expect(pool.unexpected.is_empty() and pool.stats.prepared_hidden_uses == 0 and pool.stats.prepared_mesh_uses == 0
+	_expect(not pool.has_method("material") and not pool.has_method("texture") and not pool.has_method("geometry") and pool.stats.prepared_hidden_uses == 0 and pool.stats.prepared_mesh_uses == 0
 		and pool.stats.meshes_created == 0 and pool.stats.textures_created == 0 and pool.stats.materials_created == 0,
-		"render work reached collision path " + str(pool.unexpected) + " prepared hidden " + str(pool.stats.prepared_hidden_uses))
+		"render work reached collision path " + " prepared hidden " + str(pool.stats.prepared_hidden_uses))
 	_expect(not terrain.diagnostics.has("tile_lights")
 		and not terrain.has_method("stock_grass_source") and "_stock_grass_source" not in terrain
 		and "stock_grass_source_requested" not in terrain
@@ -375,7 +362,7 @@ func _invalid_input(state: Dictionary, resource_type: int) -> void:
 		_expect(not surface.ready() and not surface.stats.errors.is_empty() and terrain.completed_tiles == 2
 			and surface.height(Vector3(X,5,0),-100) == -100 and not CameraQuery.available(grid),
 			"bad walkmesh admitted by visual geometry")
-	_expect(pool.unexpected.is_empty(), "invalid input entered the draw path")
+	_expect(not pool.has_method("material") and not pool.has_method("texture") and not pool.has_method("geometry"), "invalid input entered the draw path")
 	terrain.close()
 	surface.close()
 	if not surface.is_inside_tree(): surface.free()

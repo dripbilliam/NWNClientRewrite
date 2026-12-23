@@ -22,19 +22,6 @@ const WEIGHTS := """  weights 3
     auditactor 1
 """
 
-class DrawGuard extends Pool:
-	var calls := 0
-
-	func geometry(_sha: String, _index: int, _data: Dictionary, _rigid_skin: bool = false) -> ArrayMesh:
-		calls += 1
-		failure = "Alloy creature requested Godot draw geometry"
-		return null
-
-	func material(_part: Dictionary, _raster: Dictionary = {}) -> Material:
-		calls += 1
-		failure = "Alloy creature requested Godot draw material"
-		return null
-
 func _check(ok: bool, label: String) -> bool:
 	if not ok:
 		push_error("Alloy creature helpers failed — " + label)
@@ -93,7 +80,7 @@ func _verify_pick(actor: Actor) -> void:
 		"target release")
 	registry.free()
 
-func _inspect(actor: Actor, bundle: Dictionary, pool: DrawGuard, staged: bool, warm: bool) -> void:
+func _inspect(actor: Actor, bundle: Dictionary, pool: Pool, staged: bool, warm: bool) -> void:
 	if not _check(actor.installation_complete and actor.meshes.size() == 1 and actor.rigs != null,
 			"incomplete creature " + actor.failure): return
 	_check((actor.installation_steps > 0) == staged, "unexpected installer")
@@ -124,7 +111,7 @@ func _inspect(actor: Actor, bundle: Dictionary, pool: DrawGuard, staged: bool, w
 	_check(entity.skins.is_empty() and actor.rigs.stats.skin_meshes == 0
 		and actor.find_children("*", "Skeleton3D", true, false).is_empty(), "Godot skin binding")
 	_check(mesh.mesh == null and mesh.skin == null and mesh.material_override == null and mesh.layers == 0
-		and pool.calls == 0 and pool.stats.meshes_created == 0 and pool.stats.textures_created == 0
+		and not pool.has_method("material") and not pool.has_method("texture") and not pool.has_method("geometry") and pool.stats.meshes_created == 0 and pool.stats.textures_created == 0
 		and pool.stats.materials_created == 0, "draw work")
 	actor.show()
 	_verify_pick(actor)
@@ -133,7 +120,7 @@ func _publish(catalog: Catalog, staged: bool, warm: bool) -> void:
 	var world := World.new()
 	root.add_child(world)
 	world.set_meta(&"alloy_world_output", true)
-	var pool := DrawGuard.new()
+	var pool := Pool.new()
 	_check("picking" not in pool and "pick_shapes" not in pool, "obsolete selection shape cache")
 	pool.cooperative_templates = staged
 	world.pool = pool
@@ -149,8 +136,7 @@ func _publish(catalog: Catalog, staged: bool, warm: bool) -> void:
 	stream.add_child(stream.assets)
 	stream.assets.configure(catalog)
 	stream.assets.high_priority = true
-	stream.assets.mesh_preparation_enabled = true
-	stream.assets.skin_preparation_enabled = true
+	_check("mesh_preparation_enabled" not in stream.assets and "skin_preparation_enabled" not in stream.assets, "retired worker upload settings")
 	stream.assets.completed.connect(stream.prepared)
 	var piece := {"model":"auditactor","anchor":"","follow":true,"key":"auditactor","source_model":"auditactor",
 		"source_options":{"relevant_tracks":true}}

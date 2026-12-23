@@ -112,7 +112,8 @@ func _ready() -> void:
 		OS.set_environment("NWNANALOG_ALLOY_TRACE_TEXTURE", "wspsc_031_s")
 	if "label" in session or "native_output" in session or "material_prewarm" in session \
 			or "model_pipeline_warmup" in session or "glow_pipeline_warmup" in session \
-			or session.render_pool.native_lighting or session.render_pool.native_surface_output:
+			or "native_lighting" in session.render_pool or "native_surface_output" in session.render_pool \
+			or session.render_pool.has_method("texture") or session.render_pool.has_method("material"):
 		_fail("Unexpected Godot world preparation during Alloy startup")
 		return
 	result.functional_only = session._alloy_renderer.functional_check

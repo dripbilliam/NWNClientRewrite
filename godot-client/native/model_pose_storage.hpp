@@ -1,12 +1,11 @@
 // Opt-in main-thread fixed Part state and pose publication. Snapshots allocate
-// only on explicit reads. Nodes are weak IDs; material resources are retained.
+// only on explicit reads. The backend retains weak transform targets only.
 namespace model_pose_storage {
 bool registered=false;
-GDExtensionMethodBindPtr set_position=nullptr,set_quaternion=nullptr,set_scale=nullptr,set_albedo=nullptr,set_emission=nullptr,set_feature=nullptr,set_transparency=nullptr;
-struct Material {Var retained;std::array<float,4> color{};bool hint=false,native_shader=false;};
+GDExtensionMethodBindPtr set_position=nullptr,set_quaternion=nullptr,set_scale=nullptr;
 struct Part {
- std::array<uint8_t,0x240> values{},fields{};std::vector<uint32_t> children;std::vector<Material> materials;Var rig_key;
- int64_t id=0,rig=0,dynamic=0;uint64_t object=0,light=0;int kind=0;bool manual=false;
+ std::array<uint8_t,0x240> values{},fields{};std::vector<uint32_t> children;Var rig_key;
+ int64_t id=0,rig=0;uint64_t object=0;int kind=0;bool manual=false;
  void field(int64_t offset,int64_t count)const{if(offset<0||offset>=0x240||count<1||count>4||offset+count*4>0x240||fields[static_cast<size_t>(offset)]!=count)throw std::runtime_error("Native pose field does not match its private storage");}
 };
 struct EmitterField {int64_t offset=0,width=0;bool byte=false;std::string name;};
@@ -105,13 +104,10 @@ GDExtensionObjectPtr bound_node(uint64_t id){
  if(!object)throw std::runtime_error("Native pose scene binding is no longer alive");
  return object;
 }
-GDExtensionObjectPtr material(const Var& value){GDExtensionObjectPtr object=nullptr;to[GDEXTENSION_VARIANT_TYPE_OBJECT](&object,const_cast<uint8_t*>(value.data));if(!object)throw std::runtime_error("Native pose material is absent");return object;}
-double srgb(double value){return value<0.04045?value*0.0773993808:std::pow(value*0.9478672986+0.0521327014,2.4);}
-Var color_variant(const std::array<float,4>& value){auto copy=value;Var out;destroy(out.data);from[GDEXTENSION_VARIANT_TYPE_COLOR](out.data,copy.data());return out;}
 struct Owner {
  std::vector<Part> parts;std::vector<EmitterField> emitter_fields;uint32_t root=0;bool configured=false,closed=false,running=false,close_requested=false;
  std::unordered_map<const uint8_t*,std::unique_ptr<BoundClip>> bound_clips;
- bool sparse_channels=false,has_manual=false,full_publish_pending=false,has_publication_callbacks=false;
+ bool sparse_channels=false,has_manual=false,full_publish_pending=false;
  bool errors_only=false;
  GDExtensionMethodBindPtr apply_body_pose=nullptr,apply_body_batch=nullptr;
  int64_t batch_calls=0,batched_poses=0;
@@ -123,13 +119,12 @@ struct Owner {
  void configure(const Var& input){
   if(configured||closed)throw std::runtime_error("Native pose storage configures once");auto records=get(input,"parts"),binding=get(input,"binding");const auto count=size(records),root_index=i(input,"root");
   if(count<=0||count>1000000||size(binding)!=count||root_index<0||root_index>=count)throw std::runtime_error("Native pose topology is invalid");std::vector<Part> next;next.reserve(static_cast<size_t>(count));
-  for(int64_t index=0;index<count;++index){auto record=at(records,index);Part part;part.id=static_cast<int64_t>(get(record,"id30").number());part.rig_key=at(binding,index);part.rig=part.rig_key.integer();part.dynamic=i(record,"field8c");part.manual=i(record,"dirty60")!=0;part.object=object_id(get(record,"object"));node(part.object);
+  for(int64_t index=0;index<count;++index){auto record=at(records,index);Part part;part.id=static_cast<int64_t>(get(record,"id30").number());part.rig_key=at(binding,index);part.rig=part.rig_key.integer();part.manual=i(record,"dirty60")!=0;part.object=object_id(get(record,"object"));node(part.object);
    auto source=get(record,"source");const auto kind=engine_string(get(source,"type"));part.kind=kind=="trimesh"?1:kind=="light"?2:kind=="emitter"?3:0;
-   auto light=has(record,"light")?get(record,"light"):Var();if(part.kind==2&&!light.nil()&&method(light,"has_method",{Var::text("publish_native_light")}).boolean())part.light=object_id(light);
    const auto view=get(record,"view");if(view.type()!=GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY)throw std::runtime_error("Native pose initial Part is not packed storage");raster_conversion::Bytes bytes(view.data);if(bytes.size()!=part.values.size())throw std::runtime_error("Native pose initial Part size is invalid");std::memcpy(part.values.data(),bytes.data(),part.values.size());
    auto fields=get(record,"fields"),field_keys=method(fields,"keys");for(int64_t n=0;n<size(field_keys);++n){const auto key_value=at(field_keys,n);const auto offset=key_value.integer();Var width;destroy(width.data);GDExtensionBool valid=0;get_keyed(fields.data,key_value.data,width.data,&valid);const auto components=width.integer();if(!valid||offset<0||offset>=0x240||components<1||components>4||offset+components*4>0x240)throw std::runtime_error("Native pose field layout is invalid");part.fields[static_cast<size_t>(offset)]=static_cast<uint8_t>(components);}
    auto children=get(source,"children");for(int64_t n=0;n<size(children);++n){const auto child=at(children,n).integer();if(child<0||child>=count)throw std::runtime_error("Native pose physical child is invalid");part.children.push_back(static_cast<uint32_t>(child));}
-   auto materials=get(record,"materials");for(int64_t n=0;n<size(materials);++n){const auto row=at(materials,n);Material m;m.retained=get(row,"material");material(m.retained);const auto color=get(row,"color");to[GDEXTENSION_VARIANT_TYPE_COLOR](m.color.data(),const_cast<uint8_t*>(color.data));m.hint=get(row,"hint").boolean();m.native_shader=method(m.retained,"has_method",{Var::text("publish_native_pose")}).boolean();part.materials.push_back(std::move(m));}next.push_back(std::move(part));
+   next.push_back(std::move(part));
   }
   auto emitters=get(input,"emitter_fields"),emitter_keys=method(emitters,"keys");for(int64_t n=0;n<size(emitter_keys);++n){const auto key_value=at(emitter_keys,n);Var name;destroy(name.data);GDExtensionBool valid=0;get_keyed(emitters.data,key_value.data,name.data,&valid);if(!valid)throw std::runtime_error("Native pose emitter mapping is invalid");EmitterField f;f.name=engine_string(name);f.offset=key_value.type()==GDEXTENSION_VARIANT_TYPE_INT?key_value.integer():std::stoll(engine_string(key_value));f.byte=f.name.rfind("percent",0)==0||f.name=="detonate";f.width=f.name.rfind("color",0)==0?3:1;if(f.offset<0||f.offset+f.width*4>0x240)throw std::runtime_error("Native pose emitter offset is invalid");emitter_fields.push_back(std::move(f));}
   finish_configure(input,std::move(next),static_cast<uint32_t>(root_index),
@@ -202,7 +197,6 @@ struct Owner {
   }
   full_publish_pending=true;
   has_manual=std::any_of(parts.begin(),parts.end(),[](const Part& part){return part.manual;});
-  has_publication_callbacks=std::any_of(parts.begin(),parts.end(),[](const Part& part){return part.kind==2||!part.materials.empty();});
  }
  void open()const{if(!configured||closed)throw std::runtime_error("Native pose storage is closed or unconfigured");}
  static bool manually_owned(const Var& manual,const Part& part){
@@ -255,7 +249,7 @@ struct Owner {
   model_plan::Keys pool{};
   // The body builder emits dummy nodes with flags98 == 1. Do not eagerly
   // reject bad pools or fields: a manual mask can suppress this entire node.
-  bool typed=sparse_channels&&part.kind==0&&part.materials.empty()&&animation.flags==1
+  bool typed=sparse_channels&&part.kind==0&&animation.flags==1
     &&animation.control_count&&animation.control_count<=model_plan::record_limit-first
     &&clip.plan.try_keys(animation.pool,pool);
   if(sparse_channels&&!(animation.flags&128)){
@@ -305,12 +299,11 @@ struct Owner {
   bind_node(*clip,root,0,1,channels);
   if(sparse_channels){
    for(size_t index=0;index<parts.size();++index){
-    const auto& part=parts[index];
     auto mask=channels[index];
     // Godot reconstructs the local basis through the quaternion setter and
     // the stored scale. Keep their publication order when either is animated.
     if(mask&(rotation_channel|scale_channel))mask|=rotation_channel|scale_channel;
-    if(mask||part.kind==2||!part.materials.empty())clip->publications.push_back({static_cast<uint32_t>(index),mask});
+    if(mask)clip->publications.push_back({static_cast<uint32_t>(index),mask});
    }
   }
   ++binding_builds;
@@ -322,7 +315,6 @@ struct Owner {
    auto& part=parts[entry.part];
    if(part.manual)continue;
    control(part,clip,entry);
-   if(part.kind==2&&!part.dynamic&&!part.light)diagnose("native static-light invalidation unavailable");
   }
  }
  // LookAtAnimation::Control (0x140050650), before the body is advanced.
@@ -535,21 +527,15 @@ struct Owner {
   transform_writes+=clip.batch_writes;
   return true;
  }
- void publish(const Var& input,const Var& manual,bool manual_empty,const BoundClip* clip){
-  ++publish_calls;const auto scope=input.nil()?Var():get(input,"scope");std::array<double,3> tint{};const bool scoped=!scope.nil();if(scoped)for(size_t n=0;n<3;++n)tint[n]=at(scope,static_cast<int64_t>(n)).number();
-  const bool consult_manual=!manual_empty||has_publication_callbacks;
-  if(apply_body_batch&&clip&&!consult_manual&&!scoped&&publish_body_batch(*clip))return;
+ void publish(const Var& manual,bool manual_empty,const BoundClip* clip){
+  ++publish_calls;
+  if(apply_body_batch&&clip&&manual_empty&&publish_body_batch(*clip))return;
   const auto publish_part=[&](Part& part,uint8_t channels){
    // A scalar setter can synchronously assign a later Part to a manual
    // owner, even if there were no overrides at entry. Re-read the live
    // binding for the callback-capable character path.
-   if((consult_manual||(sparse_channels&&errors_only))&&manually_owned(manual,part))return;
+   if((!manual_empty||(sparse_channels&&errors_only))&&manually_owned(manual,part))return;
    publish_transform(part,channels);
-   if(close_requested)return;
-   const auto* p=part.values.data();
-   if(part.kind==1){const float alpha=std::clamp(model_control::read(p,168),0.0f,1.0f);const double red=scoped?tint[0]:model_control::read(p,128),green=scoped?tint[1]:model_control::read(p,132),blue=scoped?tint[2]:model_control::read(p,136);const std::array<float,4> emission{static_cast<float>(srgb(red)),static_cast<float>(srgb(green)),static_cast<float>(srgb(blue)),1.0f};GDExtensionInt feature=0;GDExtensionBool enabled=(red!=0||green!=0||blue!=0)?1:0;
-    for(auto& m:part.materials){const std::array<float,4> color{scoped?static_cast<float>(red):m.color[0],scoped?static_cast<float>(green):m.color[1],scoped?static_cast<float>(blue):m.color[2],alpha};GDExtensionInt transparency=(m.hint||alpha<1)?1:0;const GDExtensionConstTypePtr color_args[]={color.data()},enabled_args[]={&feature,&enabled},emission_args[]={emission.data()},transparency_args[]={&transparency};const auto object=material(m.retained);if(m.native_shader){method(m.retained,"publish_native_pose",{color_variant(color),color_variant(emission),Var::boolean(transparency==1)});if(close_requested)break;continue;}ptrcall(set_albedo,object,color_args,nullptr);if(close_requested)break;ptrcall(set_feature,object,enabled_args,nullptr);if(close_requested)break;ptrcall(set_emission,object,emission_args,nullptr);if(close_requested)break;ptrcall(set_transparency,object,transparency_args,nullptr);if(close_requested)break;}
-   }else if(part.kind==2){auto target=part.light?instance_from_id(part.light):nullptr;if(!target){diagnose("native animated-light renderer binding unavailable");return;}Var light;destroy(light.data);from[GDEXTENSION_VARIANT_TYPE_OBJECT](light.data,&target);method(light,"publish_native_light",{color_variant({model_control::read(p,104),model_control::read(p,108),model_control::read(p,112),1.0f}),Var::number(model_control::read(p,116)),Var::number(model_control::read(p,124)),Var::number(model_control::read(p,128)),Var::number(model_control::read(p,168))});}
   };
   if(clip){
    for(const auto& row:clip->publications){if(close_requested)break;publish_part(parts[row.part],row.channels);}
@@ -591,7 +577,7 @@ struct Owner {
   if(profile){auto now=Clock::now();evaluate_ms=std::chrono::duration<double,std::milli>(now-began).count();began=now;}
   const bool full_publication=!sparse_channels||full_publish_pending;
   full_publish_pending=false;
-  publish(input,manual,manual_empty,full_publication?nullptr:clip);
+  publish(manual,manual_empty,full_publication?nullptr:clip);
   if(body)return Var();
   // Creature playback consumes only failure reports outside the optional
   // profiler. Explicit snapshots still expose all counters and revisions.
@@ -644,7 +630,11 @@ void apply_body(void*,GDExtensionClassInstancePtr instance,const GDExtensionCons
  }
 }
 template<class Property>void register_owner(Property property){
- Name node_name("Node3D"),material_name("BaseMaterial3D"),pos("set_position"),quat("set_quaternion"),scale_name("set_scale"),albedo("set_albedo"),emission("set_emission"),feature("set_feature"),transparency("set_transparency");set_position=class_method(node_name.data,pos.data,3460891852);set_quaternion=class_method(node_name.data,quat.data,1727505552);set_scale=class_method(node_name.data,scale_name.data,3460891852);set_albedo=class_method(material_name.data,albedo.data,2920490490);set_emission=class_method(material_name.data,emission.data,2920490490);set_feature=class_method(material_name.data,feature.data,2819288693);set_transparency=class_method(material_name.data,transparency.data,3435651667);if(!set_position||!set_quaternion||!set_scale||!set_albedo||!set_emission||!set_feature||!set_transparency)return;
+ Name node_name("Node3D"),pos("set_position"),quat("set_quaternion"),scale_name("set_scale");
+ set_position=class_method(node_name.data,pos.data,3460891852);
+ set_quaternion=class_method(node_name.data,quat.data,1727505552);
+ set_scale=class_method(node_name.data,scale_name.data,3460891852);
+ if(!set_position||!set_quaternion||!set_scale)return;
  Name name("NwnModelPoseStorage"),base("RefCounted"),method_name("dispatch"),empty(""),operation("operation"),input("input");GDExtensionClassCreationInfo6 info{};info.is_exposed=true;info.is_runtime=true;info.create_instance_func=create;info.free_instance_func=free;register_class(library,name.data,base.data,&info);registered=true;
  auto ret=property(GDEXTENSION_VARIANT_TYPE_DICTIONARY,empty);GDExtensionPropertyInfo args[]={property(GDEXTENSION_VARIANT_TYPE_INT,operation),property(GDEXTENSION_VARIANT_TYPE_DICTIONARY,input)};GDExtensionClassMethodArgumentMetadata metadata[2]{};GDExtensionClassMethodInfo method{};method.name=method_name.data;method.call_func=dispatch;method.method_flags=GDEXTENSION_METHOD_FLAG_NORMAL;method.has_return_value=true;method.return_value_info=&ret;method.argument_count=2;method.arguments_info=args;method.arguments_metadata=metadata;register_method(library,name.data,&method);
  Name bind_body("configure_body");

@@ -160,7 +160,6 @@ func _run() -> void:
 	root.add_child(ordinary)
 	for service in [native, other, ordinary]:
 		service.configure(catalog)
-		service.mesh_preparation_enabled = true
 	_check(ordinary.request("audittile", 2002, "static-model", TILE) == -1, "outside Alloy world")
 	_check(native.request("audittile", 2002, "actor-model", TILE) == -1, "actor claiming terrain")
 	_check(native.request("audittile", 2002, "static-model", TILE.merged({"gui_texture_info":1})) == -1,

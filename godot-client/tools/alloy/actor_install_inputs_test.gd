@@ -31,20 +31,7 @@ endmodelgeom auditactor
 donemodel auditactor
 """
 
-# The production pool supplies CPU geometry. Any Godot draw request fails.
-class CheckedPool extends "res://systems/native_render/resource_pool.gd":
-	var material_calls := 0
-	var texture_calls := 0
-
-	func material(part: Dictionary, raster: Dictionary = {}) -> Material:
-		material_calls += 1
-		failure = "Actor installer requested a Godot material in Alloy mode"
-		return null
-
-	func texture(record: Dictionary) -> Texture2D:
-		texture_calls += 1
-		failure = "Actor installer requested a Godot texture in Alloy mode"
-		return null
+const CheckedPool = preload("res://systems/native_render/resource_pool.gd")
 
 var _failed := false
 var _installed := 0
@@ -70,8 +57,8 @@ func _reject(staged: bool, pieces: Array, plan: Array, label: String) -> void:
 	var pool := CheckedPool.new()
 	var ok := actor.begin_install(pieces, pool, 41, {}, 0, {}, plan) if staged else actor.install(pieces, pool, 41, {}, 0, {}, plan)
 	if _check(not ok and not actor.failure.is_empty() and actor.actor_alpha == null and actor.rigs == null
-			and actor.meshes.is_empty() and pool.stats.meshes_created == 0 and pool.material_calls == 0
-			and pool.texture_calls == 0, label + " refused before installation"):
+			and actor.meshes.is_empty() and pool.stats.meshes_created == 0
+			and not pool.has_method("material") and not pool.has_method("texture") and not pool.has_method("geometry"), label + " refused before installation"):
 		_rejected += 1
 	actor.retire()
 	pool.clear()
@@ -111,7 +98,7 @@ func _exercise(staged: bool, pieces: Array, plan: Array) -> void:
 		for state in actor.actor_alpha.models.values():
 			_check(state.alpha == 0.5 and state.disclosure_opacity == 0.25, label + "per-model opacity")
 		_installed += 1
-	_check(pool.material_calls == 0 and pool.texture_calls == 0, label + "material hooks disconnected")
+	_check(not pool.has_method("material") and not pool.has_method("texture") and not pool.has_method("geometry"), label + "material hooks disconnected")
 	actor.retire()
 	pool.clear()
 

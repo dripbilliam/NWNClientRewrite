@@ -49,13 +49,26 @@ func start_sources(sources: Dictionary,cache_path: String,all_models: bool=true)
 		if start(prepared,cache_path,all_models): owned_catalog=prepared
 		else: release_catalog(prepared))
 	source_loader.start(sources); changed.emit(state.duplicate()); return true
+static func model_request(name: String, actor: bool) -> Dictionary:
+	var options := {"relevant_tracks":true, Assets.ALLOY_ACTOR_MATERIALS:true} if actor else {Assets.ALLOY_STATIC_GEOMETRY:true}
+	return {"name":name, "type":2002, "decoder":"actor-model" if actor else "static-model", "options":options}
+
 func start(catalog,cache_path: String,all_models: bool=true) -> bool:
 	if state.active or task>=0: return false
 	if not store.configure(cache_path): state.message=store.failure; changed.emit(state.duplicate()); return false
 	close_service()
 	names=catalog.resource_names(2002) if all_models else []; names.sort()
 	if model_limit>0: names=names.slice(0,mini(model_limit,names.size()))
-	variants=Store.known_requests(catalog)+extra_variants; cursor=0; stopping=false; clearing=false
+	# Admit only the two gameplay request shapes, including for explicit worker variants.
+	variants.clear()
+	for variant in extra_variants:
+		if not variant is Dictionary or not variant.get("name") is String or variant.name.is_empty() \
+				or variant.get("type") != 2002 or variant.get("decoder") not in ["actor-model", "static-model"]:
+			continue
+		var job := model_request(variant.name, variant.decoder == "actor-model")
+		if variant.get("options") is Dictionary and variant.options == job.options:
+			variants.append(job)
+	cursor=0; stopping=false; clearing=false
 	Store.diagnostics_enabled=true
 	service=preload("res://systems/native_prework_assets.gd").new(); add_child(service); service.maximum_workers=worker_count; service.maximum_pending=worker_count; service.cache_directory=cache_path; service.prework_write=true; service.status_only=true; service.configure(catalog); service.completed.connect(completed)
 	prepared_directory=cache_path; started_usec=Time.get_ticks_usec(); worker_threads={}; active_jobs={}
@@ -109,7 +122,7 @@ func pump_workers() -> void:
 		if not variants.is_empty(): job=variants.pop_front()
 		elif cursor<names.size()*2:
 			var name:=str(names[cursor/2]); var actor:=cursor%2==1; cursor+=1
-			job={"name":name,"type":2002,"decoder":"actor-model" if actor else "static-model","options":{"relevant_tracks":true} if actor else {}}
+			job=model_request(name, actor)
 		else: break
 		state.current=str(job.name); state.message="Preparing "+str(job.name)+"…"
 		var id: int=service.request(str(job.name),int(job.type),str(job.decoder),job.options)

@@ -2,11 +2,9 @@ extends RefCounted
 # Explicitly generated, data-only artifacts. Never contains game downloads or
 # live nodes. Dependency bytes, lookup decisions and engine/schema identify reuse.
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
-const Palette=preload("res://systems/native_data/palette_texture.gd")
 const REVISION:="session-prework-v2"
 const DanglyMeshData = preload("res://systems/native_data/dangly_mesh_data.gd")
 const MODEL_METADATA_REVISION := "native-part-bounds-1-tilefade-1-material-name-1-ascii-normals-1-stock-sampler-2-authored-aabb-1:" + DanglyMeshData.REVISION
-const GARMENT_MATERIAL_REVISION:="garment-shared-material-5"
 # Preserve v1's identity across changes to cache locking/scheduling. This is
 # the original v1 store fingerprint, not a model processor. Format changes
 # bump REVISION; actual decoder/render source hashes remain tracked below.
@@ -35,7 +33,6 @@ static var directory_writes: Dictionary={}
 static var clearing_directories: Dictionary={}
 static var clear_waiters: Dictionary={}
 static var generations: Dictionary={}
-static var observed: Dictionary={}
 static var processor_fingerprint:=""
 static var diagnostics_enabled:=false
 static var save_timings: Dictionary={}
@@ -61,24 +58,6 @@ static func processor_identity() -> String:
 			if FileAccess.file_exists(path): sources.append([path,FileAccess.get_sha256(path)])
 		processor_fingerprint=Cache.digest(var_to_bytes(sources))
 	var result:=processor_fingerprint; processor_gate.unlock(); return result
-static func remember_request(catalog,name: String,type: int,decoder: String,options: Dictionary) -> void:
-	if decoder not in ["actor-model","static-model"] or not catalog.has_method("preparation_cache"): return
-	var owner=catalog.preparation_cache()
-	if owner==null: return
-	var scope:=int(owner.get_instance_id())
-	if not observed.has(scope):
-		if observed.size()>=8: observed.erase(observed.keys()[0])
-		observed[scope]={}
-	if observed[scope].size()>=8192: return
-	var settings:=options.duplicate(true)
-	var identity:=Cache.digest(var_to_bytes([name,type,decoder,settings]))
-	observed[scope][identity]={"name":name,"type":type,"decoder":decoder,"options":settings}
-static func known_requests(catalog) -> Array:
-	var owner=catalog.preparation_cache() if catalog.has_method("preparation_cache") else null
-	return observed.get(int(owner.get_instance_id()),{}).values().duplicate(true) if owner!=null else []
-static func forget(catalog) -> void:
-	var owner=catalog.preparation_cache() if catalog.has_method("preparation_cache") else null
-	if owner!=null: observed.erase(int(owner.get_instance_id()))
 var cache:=Cache.new()
 var directory:=""
 var failure:=""
@@ -95,10 +74,8 @@ static func current_generation(prepared_directory: String) -> int:
 	gate.lock(); var value:=int(generations.get(path,0)); gate.unlock(); return value
 static func request_key(name: String,type: int,decoder: String,options: Dictionary,source_sha: String,policy: Array) -> String:
 	var identity: Array=[name.to_lower(),type,decoder,options,source_sha,policy,processor_identity()]
-	# Baked models must retain original Part selection/render metadata. Do not
-	# change unrelated bitmap/2DA cache identities to invalidate a model payload.
-	if decoder in ["actor-model","static-model"]:identity.append_array([MODEL_METADATA_REVISION,Palette.OUTPUT_REVISION])
-	if options.get("garment_material_txi",false):identity.append(GARMENT_MATERIAL_REVISION)
+	# Only gameplay model metadata affects this payload. CX owns PLT and materials.
+	if decoder in ["actor-model","static-model"]: identity.append(MODEL_METADATA_REVISION)
 	return Cache.key(Cache.digest(var_to_bytes(identity)),REVISION)
 func load_entry(key: String,reader) -> Dictionary:
 	if directory.is_empty(): return {}
@@ -112,11 +89,6 @@ func load_entry(key: String,reader) -> Dictionary:
 				if not reader.failure.is_empty() or Cache.digest(bytes)!=str(row.sha256): return {}
 			"exists":
 				if reader.has_resource(str(row.name),int(row.type))!=bool(row.present): return {}
-			"raster":
-				if reader.raster_location(str(row.name))!=row.selected: return {}
-			"missing":
-				var missing: bool=reader.has_method("recorded_texture_miss") and reader.recorded_texture_miss(str(row.name))
-				if missing!=bool(row.missing): return {}
 			_: return {}
 	return entry.data
 func save_entry(key: String,inputs: Array,data: Dictionary,ticket: int) -> bool:
@@ -207,15 +179,6 @@ class Inputs:
 	func has_resource(name: String,type: int) -> bool:
 		var present: bool=source.has_resource(name,type)
 		rows["exists:"+name.to_lower()+":"+str(type)]={"operation":"exists","name":name.to_lower(),"type":type,"present":present}; return present
-	func raster_location(name: String) -> Dictionary:
-		var selected: Dictionary=source.raster_location(name)
-		remember_raster(name,selected)
-		return selected
-	func remember_raster(name: String,selected: Dictionary) -> void:
-		rows["raster:"+name.to_lower()]={"operation":"raster","name":name.to_lower(),"selected":selected}
-	func recorded_texture_miss(name: String) -> bool:
-		var missing: bool=source.has_method("recorded_texture_miss") and source.recorded_texture_miss(name)
-		rows["missing:"+name.to_lower()]={"operation":"missing","name":name.to_lower(),"missing":missing}; return missing
 	func snapshot() -> Array:
 		var keys: Array=rows.keys(); keys.sort(); var output: Array=[]
 		for key in keys: output.append(rows[key])

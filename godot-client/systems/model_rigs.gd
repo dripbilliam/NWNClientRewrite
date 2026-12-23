@@ -623,28 +623,6 @@ func sample_native_clip_fraction(id: int,model_index: int,clip: String,fraction:
 	_native_clock(model)
 	return play_native(id,model_index,clip,0,0,0)
 
-func set_model_colour_scope(id: int,model_index: int,scope: int,rgb: Variant) -> bool:
-	if not entities.has(id) or model_index<0 or model_index>=entities[id].models.size(): return false
-	var entry: Dictionary=entities[id]; var model: Dictionary=entry.models[model_index]
-	if model.has("stock_body_owner") or not model.asset_source.get("nativeAnimation") is Dictionary: return false
-	if not model.has("native_owner"):
-		if rgb==null: return true
-		# Preserve the held model's current clock when admitting its native Part
-		# owner; this is a colour change, not another attack/animation event.
-		var playing: bool=model.player!=null and model.player.is_playing() and not model.player.current_animation.is_empty()
-		var at: float=model.player.current_animation_position if playing else float(model.get("last_time",0.0))
-		var owner:=NativeAnimation.new(); owner.configure(model.asset_source,model.part_source,entry)
-		if playing:
-			if not owner.play(model.clip,float(model.speed),0 if model.loop else 1,at): owner.close(); return false
-			owner.events.clear()
-		model.native_owner=owner
-		if model.has("play_animation"): owner.gob.play_animation = model.play_animation
-		if model.player!=null: model.player.stop()
-		if not entry.animated_models.has(model_index): entry.animated_models.append(model_index)
-		_refresh_processing()
-		_native_clock(model)
-	return model.native_owner.pose.set_colour_scope(scope,rgb,entry.manual_poses)
-
 func _emit_native_events(id: int, model_index: int, model: Dictionary) -> void:
 	var pending: Array = model.native_owner.events.duplicate()
 	model.native_owner.events.clear()

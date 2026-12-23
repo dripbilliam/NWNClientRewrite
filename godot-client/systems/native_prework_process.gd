@@ -1,5 +1,5 @@
 extends "res://systems/native_asset_prework.gd"
-# Model/texture preparation lives in a separate headless engine. The client
+# Gameplay model preparation lives in a separate headless engine. The client
 # receives JSON counters only, never worker-owned model graphs or native handles.
 var child_pid:=-1
 var job_directory:=""
@@ -67,6 +67,7 @@ func _process(delta: float) -> void:
 		# the editor's loose-project/script overrides; retain the same worker.
 		if not OS.has_feature("editor"): args.append("--release-entry=res://tools/native_prework_worker.gd")
 		args.append("--job="+job_directory)
+		if Assets.SharedAnimation.configured_enabled(): args.append("--shared-animation-preparation=true")
 		child_pid=OS.create_process(OS.get_executable_path(),args,false)
 		if child_pid<0: finish_remote(true,false); return
 		request.clear(); send_control(); state.worker_pid=child_pid; publish(true); return

@@ -8,9 +8,6 @@ const ClientOptions = preload("res://systems/native_render_settings.gd")
 const CAPTIONS := {
 	"language_caption": [10431, 0, "game.language.override"],
 	"msaa_caption": [67538, 1, "graphics.video.anti-aliasing.mode"],
-	"texture_animations_caption": [5192, 1, "graphics.texture-animations.enabled"],
-	"texture_animations_group": [112155, 1, "graphics.texture-animations.enabled"],
-	"creature_environment_mapping_label": [10497, 1, "graphics.effects.creature-environment-mapping"],
 	"stock_shadow_light_limit_caption": [67454, 1, "graphics.shadows.max-casting-lights"],
 	"dof_enabled_caption": [112025, 1, "graphics.fbo.dof.enabled"],
 	"large_dialog_font_caption": [2653, 2, Layout.LargeDialogFont.KEY],
@@ -166,8 +163,6 @@ static func availability(preferences: ClientOptions, values: Dictionary) -> Dict
 		"" if modes_ready else "Window modes require a graphical display.")
 	_rule(rules, "anisotropy", preferences.anisotropy_available,
 		"" if preferences.anisotropy_available else "Requires a RenderingDevice renderer.")
-	_rule(rules, "texture_animations", preferences.texture_animations_available,
-		"" if preferences.texture_animations_available else "Requires the native texture controllers on Forward+ Vulkan.")
 	_rule(rules, "creature_wind", preferences.creature_wind_available,
 		"" if preferences.creature_wind_available else "Requires the native scene wind owner.")
 	_rule(rules, "maximum_dynamic_lights", preferences.maximum_dynamic_lights_available,
@@ -201,8 +196,6 @@ static func availability(preferences: ClientOptions, values: Dictionary) -> Dict
 	for field: String in ["movies_enabled", "intro_movie_enabled"]:
 		_rule(rules, field, preferences.movie_playback_available,
 			"Applies the next time the client starts." if preferences.movie_playback_available else "Movie playback is unavailable in this build.")
-	_rule(rules, "generate_plt_with_shaders", preferences.plt_shaders_available,
-		"Applies to newly created palette textures." if preferences.plt_shaders_available else "Requires a compatible rendering device.")
 	var frame_limit_available := is_instance_valid(preferences.window_settings) and preferences.window_settings.frame_limit_context.is_valid()
 	for field: String in Layout.WindowSettings.FRAME_LIMIT_DEFAULTS:
 		_rule(rules, field, frame_limit_available)

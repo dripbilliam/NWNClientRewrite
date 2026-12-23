@@ -52,7 +52,6 @@ var surface
 var batches: Array=[]
 const ENTRY_NPC_PREP_WORKERS:=Creatures.DEFAULT_ASSET_WORKERS
 const ENTRY_NPC_HEADSTART_WORKERS := 2
-const EntryRaster = preload("res://systems/native_data/raster_upload_preparation.gd")
 var entry_npc_precontrol_enabled: bool = ProjectSettings.get_setting("nwn/private/npc_precontrol_prepare",true) == true
 var entry_npc_plan_ahead_enabled: bool = ProjectSettings.get_setting("nwn/private/npc_entry_plan_ahead", true) == true
 var _entry_npc_early_player: Array = []
@@ -395,7 +394,6 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	if area_wind != null: area_wind.set_area(area.get("fields",{}))
 	opened_at=Time.get_ticks_usec()
 	references=ReferenceAssets.new(); add_child(references); references.configure(catalog,pool,cache_path); set_meta("native_reference_hub",references)
-	pool.bind_creature_environment_mapping_service(references.assets)
 	effects=preload("res://systems/native_render/effect_world.gd").new(); add_child(effects); effects.configure(self)
 	placeable_lights=preload("res://systems/native_render/placeable_lights.gd").new(); add_child(placeable_lights); placeable_lights.configure(self,catalog,cache_path,area.get("placeableLights",[]))
 	# Selection shapes are lazy and instance eligibility is decided from the
@@ -2350,7 +2348,7 @@ func planning_source_ids() -> Dictionary:
 	return desired
 func _entry_npc_controlled_stream():
 	if not entry_npc_precontrol_enabled or not entry_prefetch_enabled or closed or retiring or stats.has("playable_ms"): return null
-	if EntryRaster.configured_worker_texture_creation() or not stats.errors.is_empty() or not desired.has(controlled_id): return null
+	if not stats.errors.is_empty() or not desired.has(controlled_id): return null
 	var player_key: String = desired[controlled_id].key
 	if not _entry_npc_early_player.is_empty() and _entry_npc_early_player != [controlled_id, player_key]: return null
 	for batch in batches:
@@ -2847,13 +2845,11 @@ func snapshot(details: bool=true) -> Dictionary:
 	FrameProfile.finish("snapshot_combat_effects",snapshot_began); snapshot_began=FrameProfile.begin()
 	state.static_collision_index=static_collision_index.snapshot()
 	state.data_retirement=data_retirement.snapshot() if is_instance_valid(data_retirement) else {}
-	state.ancestor_preparation=Assets.Ancestors.snapshot()
 	state.raster_conversion=Assets.Raster.Conversion.snapshot()
 	state.ascii_key_write="typed" if Assets.ActorModel.configured_typed_ascii_keys() else "arrays"
 	state.prepared_cache_writes=Cache.configured_writes_enabled()
 	state.prepared_cache_lock="path" if Cache.new().path_publication else "global"
 	state.prepared_write_queue=Assets.CacheWrites.snapshot()
-	state.skin_preparation={"enabled":Assets.SkinPreparation.configured_enabled(),"revision":Assets.SkinPreparation.REVISION,"scope":"Immutable worker skin streams; per-instance skeleton/bind validation and GPU publication stay main"}
 	state.retirement_physics_scan=retirement_physics_scan
 	state.area_wind=area_wind.snapshot() if area_wind != null else {}
 	state.drive_collision=drive_collision.snapshot() if is_instance_valid(drive_collision) else {}

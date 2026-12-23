@@ -49,6 +49,8 @@ func _request(service: Assets, decoder: String, options: Dictionary, warm := fal
 			and not result.has("emitter_textures") and not result.has("value"), "rejected stale emitter atlas")
 		return
 	if not _check(result.get("error", "no result") == "", decoder + " " + str(result.get("error", service.failure))): return
+	var owner := Assets.ALLOY_ACTOR_MATERIALS if decoder == "actor-model" else Assets.ALLOY_STATIC_GEOMETRY
+	_check(result.get(owner) == true and not result.has("textures"), decoder + " lost model ownership")
 	var emitter: Dictionary = result.value.nodes[1].get("emitter", {})
 	_check(emitter.get("texture") == "auditatlas" and emitter.get("birthrate") == 8,
 		decoder + " preserved the authored emitter")
@@ -84,18 +86,26 @@ func _run() -> void:
 	for service in [native, ordinary, ui, stale]:
 		service.configure(catalog)
 		_check(not service.has_method("prepare_emitter_textures"), "legacy atlas decoder is still available")
-	await _request(ordinary, "actor-model", {"alloy_emitter_owner":1, Assets.MODEL_SCOPE:true})
-	await _request(native, "actor-model", {"alloy_emitter_owner":false, Assets.MODEL_SCOPE:false})
-	await _request(stale, "actor-model", {})
-	await _request(native, "actor-model", {}, true)
+	var actor := {"relevant_tracks":true, Assets.ALLOY_ACTOR_MATERIALS:true}
+	var forged := {"alloy_emitter_owner":1, Assets.MODEL_SCOPE:true}
+	_check(ordinary.request("auditflame", 2002, "actor-model", actor.merged(forged)) < 0,
+		"caller forged a world owner")
+	_check(native.request("auditflame", 2002, "actor-model", forged) < 0,
+		"caller omitted the native actor stamp")
+	await _request(native, "actor-model", actor)
+	await _request(stale, "actor-model", actor)
+	await _request(native, "actor-model", actor, true)
 	var geometry := {Assets.ALLOY_STATIC_GEOMETRY:true}
 	await _request(native, "static-model", geometry)
 	_check(ordinary.request("auditflame", 2002, "static-model", {}) < 0, "unscoped static worker")
 	await _request(native, "static-model", geometry, true)
-	await _request(ordinary, "actor-model", {}, true)
+	_check(ordinary.request("auditflame", 2002, "actor-model", {}) < 0, "unscoped actor cache lookup")
 	_check(ui.request("auditflame", 2002, "gui-icon-v1", {}) == -1, "retired icon decoder")
 	_check(ui.request("auditflame", 2002, "actor-model", {"icon_descriptor":["audit"]}) == -1, "retired icon request")
-	await _request(ui, "actor-model", {"gui_texture_info":1})
+	_check(ui.request("auditflame", 2002, "actor-model", {"gui_texture_info":1}) < 0,
+		"GUI borrowed an actor cache entry")
+	_check(ordinary.serial == 0 and ui.serial == 0 and native.serial == 4 and stale.serial == 1,
+		"unowned actor reached the worker queue")
 	_check(native.alloy_emitter_stats == {"models":4, "emitter_models":4, "textures":0, "cache_hits":2},
 		"fresh and warm world models were counted")
 	_check(ordinary.alloy_emitter_stats.models == 0 and ui.alloy_emitter_stats.models == 0,

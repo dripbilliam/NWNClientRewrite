@@ -1045,10 +1045,8 @@ func run() -> void:
 	render_settings.atmosphere_changed.connect(apply_atmosphere)
 	render_settings.dust_light_bounds_changed.connect(apply_dust_light_debug)
 	render_settings.set_local_server_options_editable(args.get("offline-replay", "") != "true")
-	render_settings.configure_stock_plt_shaders()
 	render_settings.anisotropy_available = RenderSettings.Anisotropy.apply(root, render_settings.anisotropy)
 	if render_settings.anisotropy_available:
-		render_pool.texture_filter = RenderSettings.Anisotropy.MATERIAL_FILTER
 		render_settings.anisotropy_changed.connect(func(level: int): RenderSettings.Anisotropy.apply(root, level))
 	var installed_sources: Dictionary=ticket.get("preworkSources",{})
 	var install:=str(installed_sources.get("install",""))
@@ -1112,8 +1110,6 @@ func run() -> void:
 		if is_instance_valid(world):world.set_show_blockers(enabled))
 	host.set_meta("native_gore",render_settings.gore)
 	render_settings.gore_changed.connect(func(value):host.set_meta("native_gore",value))
-	render_pool.set_creature_environment_mapping(render_settings.creature_environment_mapping)
-	render_settings.creature_environment_mapping_changed.connect(render_pool.set_creature_environment_mapping)
 	render_settings.high_quality_visuals_changed.connect(set_high_quality_visuals)
 	render_settings.targeting_feedback_changed.connect(set_targeting_feedback)
 	apply_spell_targeting_preferences()
@@ -2374,7 +2370,6 @@ func reset_session() -> void:
 	if is_instance_valid(character_lobby):
 		if is_instance_valid(_alloy_renderer): _alloy_renderer.release_chooser(character_lobby.native_chooser,gameplay_ui)
 		character_lobby.close_native()
-	preload("res://systems/native_data/prework_store.gd").forget(catalog)
 	pending_combat.clear(); pending_visual.clear(); pending_voice.clear(); pending_script_sounds.clear()
 	pending_area_audio.clear(); pending_area_weather.clear(); area_audio_pause_flags=0; area_audio_paused=false
 	pending_area_shadow_directions.clear()
@@ -2731,9 +2726,6 @@ func entry_snapshot_tail_unit(state: Dictionary,tail: Dictionary) -> Dictionary:
 			return {"done":true}
 	return {"done":false}
 func apply_raw_snapshot(snapshot: Dictionary,presentation: Dictionary) -> void:
-	# Apply the persisted render policy only at the next area boundary.
-	# Existing placements and in-flight batches keep their original layout.
-	if int(snapshot.generation)!=epoch: render_pool.compact_static_parts=render_settings.compact_scenery_enabled
 	var received_before:=received
 	var before_context:=raw_snapshot_context()
 	creation_trace("raw-world:super-before")

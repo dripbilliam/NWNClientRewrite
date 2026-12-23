@@ -19,15 +19,11 @@ struct Walk {
   else{const auto result=model_control::apply(node,get(part,"view"),get(part,"fields"),time,weight,scale,trace_allocations?&allocations:nullptr);partial=true;set(part,"view",get(result,"view"));}
   if(flags&256)diagnose("native dangly solver unavailable");
  }
- void light(Var& part){
-  if(generic){partial=true;auto value=invoke(providers,"light",{part});if(!value.nil()&&i(value,"field8c")==0)invoke(providers,"animateStaticLight",{get(part,"owner50"),value});return;}
-  if(engine_string(get(get(part,"source"),"type"))=="light"&&i(part,"field8c")==0&&(!has(part,"light")||get(part,"light").nil()))diagnose("native static-light invalidation unavailable");
- }
  void visit(Var part,const Var& node){
   // Preserve callback-visible context updates, fixed range bounds, live child
   // lookups, rotated physical-ID matching and the original 1000-depth gate.
   partial=true;set(context,"depth",Var::integer(i(context,"depth")+1));
-  if(i(part,"dirty60")==0){control(node,part);light(part);}
+  if(i(part,"dirty60")==0){control(node,part);}
   if(i(context,"depth")<1000){
    const auto physical_count=i(part,"childCount40");
    for(int64_t index=0;index<physical_count;++index){
@@ -43,7 +39,6 @@ struct Walk {
   if(i(part,"dirty60")==0){
    if(node.flags&128)diagnose("native animated-vertex solver unavailable");
    else{++controls;if(!node.control_count)++empty;else{const auto view=model_plan::apply(plan,node,get(part,"view"),get(part,"fields"),time,weight,scale,trace_allocations?&allocations:nullptr);set(part,"view",view);}if(node.flags&256)diagnose("native dangly solver unavailable");}
-   light(part);
   }
   if(i(context,"depth")<1000){const auto physical_count=i(part,"childCount40");for(int64_t n=0;n<physical_count;++n){
    if(!node.child_count)continue;auto child=at(get(part,"children38"),n);

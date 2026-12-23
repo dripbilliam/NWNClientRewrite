@@ -47,7 +47,6 @@ func prepare_rigid_tier(asset: Dictionary, source: Dictionary, nodes: Array, sca
 	if use_current and (not is_same(pose.binding,source) or not is_same(pose.nodes,nodes)):return {}
 	var binding:=pose if use_current else Pose.new()
 	if not use_current:
-		binding.colour_scopes=pose.colour_scopes
 		binding.configure(asset.nativeAnimation,source,nodes,{})
 	if closed or binding.native_failures>0 or binding.root_part.is_empty():
 		if not use_current:binding.close()

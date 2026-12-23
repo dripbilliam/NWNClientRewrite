@@ -11,7 +11,8 @@ func _work(submitted: Dictionary) -> void:
 	var bytes: PackedByteArray=tracked.get_resource(str(job.name),int(job.type))
 	var memo:=Prework.new(); job.rejection_store=memo; job.rejection_key=""
 	if job.prework_read and tracked.failure.is_empty() and memo.configure(str(job.cache_directory)):
-		var identity:=Prework.request_key(str(job.name),int(job.type),str(job.decoder),job.options,Cache.digest(bytes),[mesh_preparation_enabled,skin_preparation_enabled,mesh_revision()])
+		var ascii_model := bytes.size() >= 4 and bytes.decode_u32(0) != 0
+		var identity:=Prework.request_key(str(job.name),int(job.type),str(job.decoder),job.options,Cache.digest(bytes),model_prework_policy(job, ascii_model))
 		job.rejection_key=Cache.key(identity,"prework-rejection-v1")
 		var saved:=memo.load_entry(str(job.rejection_key),tracked.source)
 		if not str(saved.get("error","")).is_empty():

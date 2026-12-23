@@ -142,8 +142,6 @@ static func hierarchy(part: Dictionary, node: Dictionary, previous: float, time:
 	previous = f(previous); time = f(time); weight = f(weight)
 	if int(part.dirty60) == 0:
 		p.control.call(node, part, previous, time, weight)
-		var light: Variant = p.light.call(part)
-		if light != null and int(light.field8c) == 0: p.animateStaticLight.call(part.owner50, light)
 	if context.depth < 1000:
 		for index in int(part.childCount40):
 			var count := int(node.childCount70)
@@ -166,8 +164,6 @@ static func _hierarchy_quantized(part: Dictionary,node: Dictionary,previous: flo
 	context.depth=int(context.depth)+1
 	if int(part.dirty60)==0:
 		p.control.call(node,part,previous,time,weight)
-		var light: Variant=p.light.call(part)
-		if light!=null and int(light.field8c)==0: p.animateStaticLight.call(part.owner50,light)
 	if context.depth<1000:
 		for index in int(part.childCount40):
 			var count:=int(node.childCount70)

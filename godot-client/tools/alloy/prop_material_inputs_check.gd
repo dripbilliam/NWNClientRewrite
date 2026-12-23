@@ -1,6 +1,6 @@
 extends "res://tools/alloy/object_reference_inputs_check.gd"
 
-const CheckedPool := preload("res://tools/alloy/actor_install_inputs_test.gd").CheckedPool
+const CheckedPool := preload("res://systems/native_render/resource_pool.gd")
 
 # Count catalog lookups across the production worker forks. During the native
 # rig passes, make the authored raster unavailable to any old material path.
@@ -154,7 +154,7 @@ func _publish(catalog: CheckedCatalog, staged: bool, mixed: bool, warm: bool) ->
 	_check(owners == 1 and packets.size() == (2 if mixed else 1), "wrong model groups")
 	_check(pool.stats.meshes_created == 0 and pool.stats.materials_created == 0 and pool.stats.textures_created == 0,
 		"Godot draw resources on a prop")
-	_check(catalog.audit.lookups == 0 and pool.material_calls == 0 and pool.texture_calls == 0,
+	_check(catalog.audit.lookups == 0 and not pool.has_method("material") and not pool.has_method("texture"),
 		"native installer accessed Godot raster, material or texture")
 	stream.close()
 	stream.free()

@@ -135,10 +135,6 @@ class Disconnected extends "res://systems/native_data/asset_service.gd":
 			return {"error":"Unexpected nested model decode " + decoder}
 		return super.decode(bytes, type, decoder, cache_path, store, immutable_source, known_sha)
 
-	func model_raster(_reader, _job: Dictionary, _name: String, _fetch_sampler: bool=true) -> Dictionary:
-		forbidden = true
-		return {"error":"Nested model requested Godot raster"}
-
 	func attach_shared_rig(_job: Dictionary, result: Dictionary, _phases: Dictionary) -> void:
 		forbidden = true
 		result.error = "Nested model requested Godot rig"
@@ -244,7 +240,7 @@ func _worker(world: World, catalog: Catalog) -> void:
 	var service := Disconnected.new()
 	world.add_child(service)
 	service.configure(catalog)
-	service.mesh_preparation_enabled = true
+	_check(not service.has_method("model_raster"), "Godot raster preparation still installed")
 	_check(service.request("auditleaf", 2002, "actor-model", OPTIONS) < 0, "actor misuse accepted")
 	_check(service.request("auditleaf", 2002, "static-model", {Assets.ALLOY_STATIC_GEOMETRY:false}) < 0,
 		"disabled static geometry request accepted")
