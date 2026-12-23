@@ -96,6 +96,10 @@ if(movieTrial&&(!menuExitCheck||!alloyRenderer||arg('server')||arg('player-name'
    process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||!process.argv.includes('--detailed-profiling=off')))
  throw Error('Installed movie check requires the offline, untimed Alloy Exit trial');
 const preMainTrial=menuCheck&&alloyRenderer&&process.env.NWNANALOG_ALLOY_PRE_MAIN_CHECK==='1';
+const menuDisplayTrial=process.env.NWNANALOG_ALLOY_PRE_MAIN_DISPLAY_CHECK==='1';
+if(menuDisplayTrial&&(!preMainTrial||!localOnly||arg('server')||arg('player-name')||portableData||
+   process.env.NWNANALOG_ALLOY_LOGIN_CHECK||process.env.NWNANALOG_ALLOY_DETAILS_CHECK||process.argv.includes('--public-servers')))
+ throw Error('Menu display check requires the isolated offline Alloy menu trial');
 const loginTrial=process.env.NWNANALOG_ALLOY_LOGIN_CHECK;
 if(loginTrial&&(!['locked','draft'].includes(loginTrial)||!preMainTrial||arg('server')||arg('player-name')||portableData))
  throw Error('Login profile checks require the offline menu trial');
@@ -596,7 +600,10 @@ async function finish(reason){
     notice(profile.notices[0],66256,profile.view)&&notice(profile.notices[1],66104,profile.notices[0].view)&&
     preMainBrowser.profiles===1&&preMainBrowser.joins===0&&preMainBrowser.saves===0&&entry?.checks?.profile&&entry.checks.profile_commit;
    const order=['admitted','disabled','hover','held','cancelled','gearHover','pressed','released','closed','resumed'];
-   report.preMainVerified=!!(main?.success&&main.hintVertices>0&&main.controlsReleased&&main.focusReleased&&main.focused&&main.legacyIdle&&main.disabled&&main.cancelled&&main.hits?.length===7&&
+   const pending=main?.pendingDisplay;
+   const verifiedDisplay=!menuDisplayTrial||(preMainBrowser.restored&&pending?.view>main?.view&&pending.hides===1&&pending.before>0&&
+    pending.restored>pending.before&&pending.matched?.length===2&&pending.matched.every(n=>Number.isInteger(n)&&n>=2432&&n<=2560));
+   report.preMainVerified=!!(verifiedDisplay&&main?.success&&main.hintVertices>0&&main.controlsReleased&&main.focusReleased&&main.focused&&main.legacyIdle&&main.disabled&&main.cancelled&&main.hits?.length===7&&
     main.hits.every((v,i)=>v.slot===i)&&stages?.length===order.length&&stages.every((s,i)=>
      s.stage===order[i]&&s.mainGate&&!s.inModule&&s.gear?.visible&&s.gear.vertices>0&&!s.gear.shown&&
      s.main?.view===main.view&&s.main.issued>0&&s.main.controls?.length===7&&s.main.controls.every(c=>c.vertices>0)&&
@@ -2922,6 +2929,7 @@ async function finish(reason){
  // The command captures the dispatching session for the life of its await.
  // Inspect the host's current owner separately after a cancellation.
  const joinCleared=()=>!lobby.session&&!session&&!lobby.joinWork&&lobby.phase==='menu'&&!lobby.busy;
+ let heldMenuOpen;
  async function command(message,sessionAtDispatch=session,sendAtDispatch=send){
   if(isCxCommand(message.kind))return cxDevice.dispatch(sessionAtDispatch,message);
   if(message.kind==='native-player-dm-login'||message.kind==='native-player-dm-logout'){
@@ -3073,6 +3081,16 @@ async function finish(reason){
    }
    if(localCancelCheck&&cancellationStage!==2)return;
    send({kind:'browser-closed',connection:lobby.connection});await lobby.join({connection:lobby.connection,details:{host:'127.0.0.1',port:localPort,name:'GodotNativeLocalTest',credentials:{password:''}}});if(lobby.error)void finish('Local admission failed: '+lobby.error);}return;}
+  if(menuDisplayTrial&&message.kind==='menu-check-restored'){
+   if(!heldMenuOpen||session||ending||!Number.isSafeInteger(message.connection)||
+      heldMenuOpen.connection!==message.connection||message.connection!==lobby.connection)
+    throw Error('Unexpected test-window restore');
+   const pending=heldMenuOpen;
+   heldMenuOpen=null;
+   preMainBrowser.restored=true;
+   await browser.command(pending);
+   return;
+  }
   if(message.kind==='browser-input'){
    if(preMainTrial){
     // Only the ordinary final, unsaved profile commit may leave the chooser.
@@ -3120,6 +3138,13 @@ async function finish(reason){
     }
    }
    if(message.operation==='join'&&loginProfiles.busy){browser.status='Wait for the login profile to finish saving';await browser.render();return;}
+   // Hold only the private invalid-store open. Release that exact request
+   // after observing the restored, still-empty window, regardless of speed.
+   if(menuDisplayTrial&&message.operation==='open'&&preMainBrowser.invalidStore&&!preMainBrowser.repaired){
+    if(heldMenuOpen||preMainBrowser.restored)throw Error('Unexpected repeat menu open');
+    heldMenuOpen=message;
+    return;
+   }
    await browser.command(message);
    if(preMainTrial&&message.operation==='advanced-filter'){
     const persisted=await new ServerBrowserStore(browserPath).load();

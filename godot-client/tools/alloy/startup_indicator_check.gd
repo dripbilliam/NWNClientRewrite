@@ -82,6 +82,31 @@ func _window_events(menu) -> void:
 		_expect(not page.has_pointer_capture() and page.pressed == -1, "held menu press survived focus loss %d" % loss)
 		page.cancel_input()
 		owner.notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN if loss == Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT else Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	# Lose the display without a focus notification. A minimized window can
+	# still have the exact size and transform of the last interactive view.
+	_renderer._main_view = page.view
+	_renderer._main_page = page
+	_renderer._main_size = root.size
+	_renderer._main_transform = root.get_final_transform()
+	_expect(page.pointer(down, slot) and page.has_pointer_capture(), "missing press before minimize")
+	_renderer._main_frame({"render_menu":owner}, 0.0)
+	var up := InputEventMouseButton.new()
+	up.button_index = MOUSE_BUTTON_LEFT
+	_expect(not _renderer.local_input_ready() and not _renderer._menu_pixels_current()
+			and not page.has_pointer_capture() and not page.presented and not page.pointer(up, slot)
+			and page.view == _renderer._main_view and menu.wanted, "minimize retained a press or lost the catalog")
+	_renderer._main_view = -1
+	_renderer._main_page = null
+	# A page request can arrive before CX selects the replacement. Neither
+	# the previous page nor its successor may accept the late button-up.
+	page.presented = true
+	_expect(page.pointer(down, slot), "missing press before Options")
+	menu.main_action("optionsbutton")
+	_expect(menu.page == "options" and menu.options.visible and not menu.options.button_admitted("xbutton")
+			and not page.has_pointer_capture() and not page.pointer(up, slot) and not page.button_admitted("multibutton")
+			and menu.wanted, "late main press reached pending Options")
+	menu.options_action("xbutton")
+	_expect(menu.page == "main" and not page.button_admitted("multibutton"), "return reused a retired Main")
 	page.presented = false
 	page.view = -1
 	page.admitted_revision = -1
@@ -280,6 +305,20 @@ func _rejected() -> void:
 	_expect(menu.startup_indicator().is_empty(), "hidden menu retained a failure notice")
 	_retire(menu)
 
+# Exercise the pixel comparison independently of the desktop. A solid
+# starting frame must fail even if a second blank image matches exactly.
+func _check_sample_rejection() -> void:
+	const Check := preload("res://tools/alloy/pre_main_check.gd")
+	var sample := Image.create(64, 40, false, Image.FORMAT_RGB8)
+	sample.fill(Color.BLACK)
+	_expect(Check._held_pixels(sample, sample) < 0 and Check._held_pixels(sample, null) < 0, "blank sample accepted")
+	var blank := sample.duplicate()
+	sample.fill_rect(Rect2i(0, 0, 32, 40), Color.WHITE)
+	var other := sample.duplicate()
+	other.flip_x()
+	_expect(Check._held_pixels(sample, sample) == 2560 and Check._held_pixels(sample, blank) == 1280
+			and Check._held_pixels(sample, other) == 0, "lost menu image was indistinguishable from held pixels")
+
 func _run() -> void:
 	var install := OS.get_environment("NWNANALOG_CATALOG_TEST_INSTALL")
 	var base := ProjectSettings.globalize_path("res://../.cache/alloy-host").simplify_path()
@@ -290,6 +329,7 @@ func _run() -> void:
 		printerr("Startup indicator needs headless mode, NWNANALOG_CATALOG_TEST_INSTALL and a fresh repo cache directory")
 		quit(1)
 		return
+	_check_sample_rejection()
 	_renderer = Renderer.new()
 	_retire(_begin("")) # Close synchronously before the worker can publish.
 	await _rejected()

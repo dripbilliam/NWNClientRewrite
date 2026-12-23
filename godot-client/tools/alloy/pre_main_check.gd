@@ -989,6 +989,106 @@ static func _after_browser_command(session, tab: String, old: int) -> bool:
 			return await _list_presented(session,tab)
 	return false
 
+# Opt-in, offline MenuCheck only. Read the interior of this focused test
+# window and retain counts only. A visible HWND alone does not prove that
+# the compositor kept the last menu image while the catalog was absent.
+static func _menu_sample(window: Window, bounds: Rect2i) -> Image:
+	if not window.has_focus() or not window.transparent_bg or window.mode != Window.MODE_WINDOWED \
+			or Rect2i(window.position, window.size) != bounds: return null
+	var interior := bounds.grow(-mini(bounds.size.x, bounds.size.y) / 8)
+	var image := DisplayServer.screen_get_image_rect(interior)
+	if image == null or image.get_size() != interior.size or not window.has_focus() \
+			or Rect2i(window.position, window.size) != bounds: return null
+	image.resize(64, 40, Image.INTERPOLATE_BILINEAR)
+	return image
+
+static func _held_pixels(before: Image, held: Image) -> int:
+	if before == null or held == null or before.get_size() != held.get_size(): return -1
+	var lightest := 0.0
+	var darkest := 1.0
+	var matched := 0
+	for y in before.get_height():
+		for x in before.get_width():
+			var original := before.get_pixel(x, y)
+			var current := held.get_pixel(x, y)
+			lightest = maxf(lightest, original.get_luminance())
+			darkest = minf(darkest, original.get_luminance())
+			if maxf(absf(original.r - current.r), maxf(absf(original.g - current.g), absf(original.b - current.b))) < 0.04:
+				matched += 1
+	return matched if lightest - darkest > 0.2 else -1
+
+static func _pending_display(session, ui) -> String:
+	var window: Window = session.root
+	var renderer = session._alloy_renderer
+	var browser = session.server_browser
+	# Let the returning Main replace the list before sampling its artwork.
+	for i in 2: await RenderingServer.frame_post_draw
+	if session.closing or not ui.main.is_visible_in_tree() or not renderer.local_input_ready():
+		return "Missing active Main before pending browser check"
+	var view: int = ui.main.view
+	var bounds := Rect2i(window.position, window.size)
+	var start: Dictionary = renderer.stats()
+	if not start.surfaceAligned or not start.surfaceVisible or start.faults or start.presents <= 0:
+		return "Main has no aligned presentation"
+	var baseline := _menu_sample(window, bounds)
+	if baseline == null: return "No focused Main sample"
+	if not session.probe_pre_main_click(ui, "multibutton") or not browser.wanted or browser.view_id >= 0 \
+			or ui.wanted or ui.main.button_admitted("multibutton"):
+		return "Multiplayer did not revoke Main while opening"
+	var matches := []
+	for i in 2:
+		await RenderingServer.frame_post_draw
+		if session.closing: return "Closed while waiting for Multiplayer"
+		var state: Dictionary = renderer.stats()
+		if not browser.wanted or browser.view_id >= 0 or browser.opening_failed or state.presents != start.presents \
+				or state.surfaceHides != start.surfaceHides or not state.surfaceAligned or not state.surfaceVisible \
+				or state.preMainRetired != view or state.preMain != null or state.catalog != null or renderer.local_input_ready():
+			return "Browser wait lost the held image or retained menu ownership"
+		var count := _held_pixels(baseline, _menu_sample(window, bounds))
+		if count < 64 * 40 * 0.95: return "Main changed during catalog release (%d of 2560 matched)" % count
+		matches.append(count)
+	var stale: Variant = ClassDB.class_call_static(Main.BACKEND, &"pre_main_pick", view, 0, 0)
+	if not stale is String or "Stale pregame menu owner" not in stale: return "Retired Main accepted a pick"
+	# No owner exists to draw or hide a new page. Exercise this gap before
+	# the isolated invalid-store response brings up the real error dialog.
+	window.mode = Window.MODE_MINIMIZED
+	var hidden := false
+	var deadline := Time.get_ticks_msec() + 4000
+	while not session.closing and Time.get_ticks_msec() < deadline:
+		await session.process_frame
+		if session.closing: break
+		var state: Dictionary = renderer.stats()
+		if state.presents != start.presents or state.faults or browser.opening_failed: break
+		if window.mode == Window.MODE_MINIMIZED and not state.surfaceVisible and not state.surfaceAligned \
+				and state.surfaceHides == start.surfaceHides + 1 and not window.transparent_bg and not renderer.window_accepts_input():
+			hidden = true
+			break
+	if session.closing: return "Closed while minimized"
+	window.mode = Window.MODE_WINDOWED
+	if not hidden: return "Did not withdraw the held image during pending minimize"
+	if not window.has_focus(): window.grab_focus()
+	var released := false
+	deadline = Time.get_ticks_msec() + 5000
+	while not session.closing and Time.get_ticks_msec() < deadline:
+		await session.process_frame
+		if session.closing: break
+		var state: Dictionary = renderer.stats()
+		if state.faults or state.surfaceHides != start.surfaceHides + 1: break
+		if state.presents == start.presents:
+			if state.surfaceVisible or window.transparent_bg or renderer.local_input_ready(): break
+			if not released and window.mode == Window.MODE_WINDOWED and window.has_focus() \
+					and Rect2i(window.position, window.size) == bounds and not browser.opening_failed:
+				session.send({"kind":"menu-check-restored"})
+				released = true
+			continue
+		if released and state.presents > start.presents and browser.opening_failed \
+				and browser.profile_dialog.notice.is_visible_in_tree() and renderer.local_input_ready() \
+				and state.surfaceAligned and state.surfaceVisible and Rect2i(window.position, window.size) == bounds:
+			session.report.pre_main_check.pendingDisplay = {"matched":matches, "view":view,
+				"before":start.presents, "restored":state.presents, "hides":state.surfaceHides - start.surfaceHides}
+			return ""
+	return "Restored browser did not present a fresh CX notice"
+
 static func check_open_failure(session,ui) -> String:
 	var browser=session.server_browser
 	if not _list_click(session,12): return "List Back unavailable"
@@ -997,7 +1097,11 @@ static func check_open_failure(session,ui) -> String:
 		await session.process_frame
 	if not session.probe_pre_main_click(browser,"cancelbutton"): return "Multiplayer Cancel unavailable"
 	if not await session.await_pregame_page(ui,ui.main,"main"): return "List did not retire to Main"
-	if not session.probe_pre_main_click(ui,"multibutton"): return "Could not reopen Multiplayer"
+	if OS.get_environment("NWNANALOG_ALLOY_PRE_MAIN_DISPLAY_CHECK") == "1":
+		var problem := await _pending_display(session, ui)
+		if not problem.is_empty(): return problem
+		deadline = Time.get_ticks_msec() + 10000
+	elif not session.probe_pre_main_click(ui,"multibutton"): return "Could not reopen Multiplayer"
 	var dialog=browser.profile_dialog.notice
 	while not session.closing and Time.get_ticks_msec()<deadline and not dialog.visible:
 		await session.process_frame
