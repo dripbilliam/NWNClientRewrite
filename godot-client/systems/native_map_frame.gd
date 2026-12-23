@@ -198,7 +198,7 @@ func pan(relative: Vector2) -> void:
 	if not layout_ready: return
 	auto_center=false; panel.scroll.scroll_horizontal-=roundi(relative.x); panel.scroll.scroll_vertical-=roundi(relative.y)
 func valid_drag(data: Dictionary) -> bool:
-	if panel.board.alloy_view and (alloy_view<0 or alloy_view!=panel.view_id or not is_instance_valid(editor) or not editor.state.is_empty()): return false
+	if panel.board.alloy_view and (alloy_view<0 or alloy_view!=panel.view_id or not is_instance_valid(editor) or not editor.state.is_empty() or not desktop.panel_input_ready()): return false
 	return panel.wanted and layout_ready and data.get("kind","")=="native-map-note" and int(data.get("viewId",-1))==panel.view_id and data.get("scope",[])==scope()
 func drop_note(at: Vector2,data: Dictionary) -> void:
 	if not valid_drag(data) or not editor.layout_ready: return

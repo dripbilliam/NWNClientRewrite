@@ -180,6 +180,11 @@ try {
             $proof.cleared -ne $proof.enabled) {throw 'Incomplete CX resident texture or streaming bar evidence.'}
     }
     if ($Display) {
+        $note = $live.visits[0].map.note
+        if (!$note.success -or !$note.retired -or $note.commands -ne 0 -or $note.restore.hidden -ne 6 -or
+            !$note.restore.lost -or !$note.restore.restored -or $note.restore.edit -ne $note.edit) {
+            throw 'Missing map note selection or cleanup evidence across minimize.'
+        }
         $changes = $live.visits[0].windowChanges
         if (!$live.visits[0].windowFocus.lost -or !$live.visits[0].windowFocus.restored -or
             ($changes.stage -join ',') -ne 'move,maximize,fullscreen,minimize,restore' -or

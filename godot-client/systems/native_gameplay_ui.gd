@@ -1485,7 +1485,7 @@ func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 	return examine.blocks_pointer(point) if alloy_party else examine.get_global_rect().has_point(point)
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not presentation_admitted or playing_options_active: return
-	if alloy_party and (inventory.alloy_inventory.keyboard or desktop.alloy_spells.keyboard): return
+	if alloy_party and (not desktop.panel_input_ready() or inventory.alloy_inventory.keyboard or desktop.alloy_spells.keyboard): return
 	if is_instance_valid(creator) and creator.phase!="closed": return
 	if not event is InputEventKey or not event.pressed or event.echo: return
 	if is_instance_valid(key_bindings) and key_bindings.blocked(): return

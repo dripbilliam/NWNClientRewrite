@@ -1578,14 +1578,14 @@ func _clear_party_panel(ui, world, retained_owner := -1) -> bool:
 		elif not _accept(cx.retire()): return false
 	if retained_owner >= 0:
 		if not _accept(QuickbarPanel.suspend(ui, _generation, retained_owner)): return false
-	elif not _accept(QuickbarPanel.release(ui, _generation)): return false
-	if not _accept(MapPanel.release(ui, _generation)): return false
-	if retained_owner >= 0:
+		if not _accept(MapPanel.suspend(ui, _generation, retained_owner)): return false
 		# A minimized window has no hover, but the player scene is still
 		# owned by the same server disclosure. Do not replace its camera.
 		if _party_tip_input.is_empty(): return true
 		_party_tip_input = {}
 		return _place_tooltip({}, retained_owner)
+	if not _accept(QuickbarPanel.release(ui, _generation)): return false
+	if not _accept(MapPanel.release(ui, _generation)): return false
 	_party_card_id = 0
 	_party_tip_input = {}
 	return _accept(ClassDB.class_call_static(BACKEND, &"party_panel", _generation, -1, 0, 0, 0, 0, "", "", 0.0))

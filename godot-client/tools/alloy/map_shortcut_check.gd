@@ -1,0 +1,174 @@
+extends SceneTree
+## Run headless with -- --install=<NWN install>. Use the installed default map
+## action without loading a profile or opening a network or rendering session.
+const Codec = preload("res://systems/native_data/native_text_encoding.gd")
+const Catalog = preload("res://systems/native_data/resource_catalog.gd")
+const Table = preload("res://systems/native_data/two_da.gd")
+const Bindings = preload("res://systems/native_key_bindings.gd")
+const Gameplay = preload("res://systems/native_gameplay_ui.gd")
+const Desktop = preload("res://systems/native_game_desktop.gd")
+const Map = preload("res://systems/server_map.gd")
+const MapPanel = preload("res://tools/alloy/map_panel.gd")
+var requests: Array[String] = []
+var failures: Array[String] = []
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _check(ok: bool, message: String) -> void:
+	if not ok: failures.append(message)
+
+func _key(chord: Dictionary, echo := false) -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = chord.key
+		event.physical_keycode = chord.key
+		event.shift_pressed = bool(chord.modifiers & Bindings.SHIFT)
+		event.ctrl_pressed = bool(chord.modifiers & Bindings.CTRL)
+		event.pressed = down
+		event.echo = echo and down
+		root.push_input(event, true)
+
+# Optional input file for the offline host probe. Keep installed font data
+# local to the test, outside both checkouts.
+func _write_inputs(catalog, editor) -> void:
+	var path := ""
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--note-inputs="): path = arg.trim_prefix("--note-inputs=")
+	if path.is_empty(): return
+	var font: String = editor._controls.pintextedit.Obj_Caption.AurString_Font.to_lower()
+	var metrics: PackedByteArray = catalog.read_resource(font, 2022)
+	var table := Codec.codepage_table(Codec.LANGUAGE_CODES[0])
+	_check(not metrics.is_empty() and not table.is_empty(), "Missing note font or language table")
+	if metrics.is_empty() or table.is_empty(): return
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if not file:
+		failures.append("Could not create private note inputs")
+		return
+	var inputs := {"font":font, "txi":metrics.get_string_from_ascii(), "single":PackedInt32Array(table.single),
+			"keys":preload("res://tools/alloy/cx_note_input.gd").KEYS, "shift":KEY_MASK_SHIFT, "ctrl":KEY_MASK_CTRL}
+	_check(file.store_string(JSON.stringify(inputs)), "Could not write private note inputs")
+	file.close()
+
+func _note(catalog, ui, desktop, panel) -> void:
+	var parser := preload("res://systems/native_data/gff_document.gd").new()
+	var gui := parser.parse(catalog.read_resource("map_pin_text", 2047), "GUI ")
+	_check(parser.failure.is_empty(), "Installed map note layout unavailable " + parser.failure)
+	if not parser.failure.is_empty(): return
+	ui.controls = Control.new()
+	root.add_child(ui.controls)
+	var skin := preload("res://systems/native_map_frame.gd").new()
+	var editor := preload("res://tools/alloy/map_note.gd").new()
+	desktop.map_frame = skin
+	desktop.add_child(skin)
+	skin.set_process(false)
+	skin.desktop = desktop
+	skin.panel = panel
+	skin.editor = editor
+	panel.native_skin = skin
+	panel.board.alloy_view = true
+	skin.add_child(editor)
+	editor.configure(skin, gui.root)
+	_check(editor.layout_ready, "Map note controls unavailable " + editor.failure)
+	if editor.layout_ready:
+		_write_inputs(catalog, editor)
+		desktop.generation = 7
+		desktop.actor_id = 23
+		desktop.area_id = 41
+		desktop.map_view = 5
+		panel.receive({"kind":"map-view", "viewId":desktop.map_view, "width":1, "height":1, "cells":[0], "controls":{}})
+		# Open a new note before its first native draw. No document or
+		# synthetic native handles are needed to exercise the modal.
+		editor.open({"type":-1, "scope":skin.scope(), "viewId":panel.view_id})
+		var serial := editor.serial
+		# Exercise the input stage with the map serial, without allocating
+		# a renderer, a native scene or a note document.
+		skin.alloy_view = panel.view_id
+		skin.stage = Control.new()
+		panel.add_child(skin.stage)
+		var source := MapPanel.PinButton.new()
+		source.owner_ref = weakref(skin)
+		skin.stage.add_child(source)
+		skin.buttons.pinbutton = source
+		panel.dragging = true
+		editor.panel.dragging = true
+		panel.board.panning = true
+		panel.board.pressed_pin = 0
+		_check(MapPanel._can_retain(skin, panel, 7, 23), "Same owner lost the live map")
+		_check(not MapPanel._can_retain(skin, panel, 7, 24) and not MapPanel._can_retain(skin, panel, 8, 23), "Wrong owner retained a map")
+		desktop.area_id += 1
+		_check(not MapPanel._can_retain(skin, panel, 7, 23), "Area change retained a map")
+		desktop.area_id -= 1
+		desktop.map_view += 1
+		_check(not MapPanel._can_retain(skin, panel, 7, 23), "New map view retained old controls")
+		desktop.map_view -= 1
+		for sample in 2:
+			_check(MapPanel.suspend(ui, 7, 23).is_empty(), "Map suspension failed")
+			_check(not panel.dragging and not panel.board.panning and panel.board.pressed_pin < 0 and not skin.stage.visible, "Map kept a pointer gesture")
+			_check(not editor.panel.dragging and editor.edit.has_focus() and serial == editor.serial, "Note lost focus or continued dragging")
+		_check(editor.modal_lease.active and editor.modal_lease.admits() and not editor.state.is_empty(), "No live note modal")
+		_key({"key":KEY_ESCAPE, "modifiers":0})
+		_check(editor.modal_lease.active and serial == editor.serial and not editor.state.is_empty(), "Hidden Escape discarded the note")
+		panel.close_map()
+		_check(not MapPanel._can_retain(skin, panel, 7, 23), "Closed map still eligible for retention")
+		_check(not panel.wanted and editor.state.is_empty() and not editor.modal_lease.active, "Explicit close kept a stale editor")
+		editor.close()
+	desktop.map_frame = null
+	skin.free()
+	ui.controls.free()
+
+func _run() -> void:
+	var install := ""
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--install="): install = arg.trim_prefix("--install=")
+	var catalog := Catalog.new()
+	if install.is_empty() or not catalog.mount_install(install):
+		print("Missing installation ", catalog.failure)
+		quit(2)
+		return
+	var ui := Gameplay.new()
+	var desktop := Desktop.new()
+	var panel := Map.new()
+	var keys := Bindings.new()
+	ui.key_bindings = keys
+	ui.modal_order = preload("res://systems/native_data/modal_order.gd").new()
+	ui.desktop = desktop
+	ui.hud_ready = true
+	desktop.owner_ui = ui
+	desktop.area_map = panel
+	root.add_child(desktop)
+	desktop.set_process(false)
+	root.add_child(panel)
+	panel.setup("")
+	panel.request.connect(func(command): requests.append(command.kind))
+	keys.install(Table.new().parse(catalog.read_resource("keymap", 2017).get_string_from_ascii()))
+	_check(keys.bindings_ready and not keys.blocked(), "Installed keymap unavailable")
+	_check(root.mode == Window.MODE_MINIMIZED, "Test requires a minimized headless window")
+	if failures.is_empty():
+		var chord := Bindings.native_chord(keys.active.normal.values.get(68, 0))
+		_check(chord.key != 0, "Missing installed Map action")
+		# Positive control through the independently selected desktop.
+		ui.alloy_party = false
+		_key(chord, true)
+		_check(requests.is_empty(), "Echo or key-up toggled the map")
+		_key(chord)
+		_key(chord)
+		_check(requests == ["map-open", "map-close"] and not panel.wanted, "Map binding did not toggle")
+		ui.alloy_party = true
+		_check(not desktop.panel_input_ready(), "Hidden desktop admitted panel input")
+		requests.clear()
+		_key(chord, true)
+		_key(chord)
+		_check(requests.is_empty() and not panel.wanted, "Hidden Map key opened the map")
+		panel.open()
+		requests.clear()
+		_key(chord)
+		_check(requests.is_empty() and panel.wanted, "Hidden Map key closed an existing map")
+		_note(catalog, ui, desktop, panel)
+		print("Installed Map key ", OS.get_keycode_string(chord.key), " window mode ", root.mode)
+	desktop.free()
+	panel.free()
+	keys.free()
+	ui.free()
+	print("Map shortcut lifetime ", "PASS" if failures.is_empty() else str(failures))
+	quit(0 if failures.is_empty() else 1)

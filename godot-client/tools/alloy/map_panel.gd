@@ -70,6 +70,32 @@ class PinButton extends MapButton:
 		if error.is_empty(): drag_shown = visible_drag
 		return error
 
+# The live party has already checked the controlled actor and area. Only the
+# exact open map can keep its CX scene, note document and modal lease.
+static func _can_retain(skin, panel, generation: int, owner: int) -> bool:
+	return not skin.closed and skin.alloy_view >= 0 and is_instance_valid(panel) \
+			and panel.wanted and skin.panel == panel and panel.native_skin == skin \
+			and panel.board.alloy_view and skin.alloy_view == panel.view_id \
+			and panel.view_id == skin.desktop.map_view and skin.context == skin.scope() \
+			and skin.desktop.generation == generation and skin.desktop.actor_id == owner \
+			and is_instance_valid(skin.stage) and is_instance_valid(skin.editor)
+
+static func suspend(ui, generation: int, owner: int) -> String:
+	var skin = ui.desktop.map_frame
+	if not is_instance_valid(skin): return ""
+	if not _can_retain(skin, ui.desktop.area_map, generation, owner):
+		return release(ui, generation)
+	# Hide only the input controls. Keeping the panel open avoids a new view,
+	# a scroll reset and a stock window slot change on restore.
+	var issue: String = skin.editor.suspend(generation, skin.alloy_view)
+	if not issue.is_empty() or not skin.stage.visible: return issue
+	issue = skin.buttons.pinbutton.sync_drag(generation, skin.alloy_view, true)
+	if not issue.is_empty(): return issue
+	skin.panel.dragging = false
+	skin.panel.board.reset_pointer()
+	skin.stage.hide()
+	return ""
+
 static func release(ui, generation: int) -> String:
 	if not is_instance_valid(ui) or not is_instance_valid(ui.desktop): return ""
 	var skin = ui.desktop.map_frame
@@ -128,6 +154,7 @@ static func sync(ui, world, generation: int, pixel: Callable) -> String:
 		if not result.is_empty(): return result
 		skin.shape_signature = shape
 		panel.present_if_ready()
+	skin.stage.show()
 	var at: Vector2 = panel.get_global_transform_with_canvas().origin
 	var height := roundi(panel.get_viewport().get_visible_rect().size.y)
 	result = ClassDB.class_call_static(BACKEND, &"map_viewport", generation, view,

@@ -2380,8 +2380,19 @@ func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 	for view in [sheet,book,journal,area_map,players,level_up]:
 		if is_instance_valid(view) and view.visible and view.get_global_rect().has_point(point): return true
 	return false
+func panel_input_ready() -> bool:
+	if not owner_ui.alloy_party: return true
+	# Logical gameplay admission survives minimize. Resume panel input only
+	# after CX has presented the current world at the restored window size.
+	var window:=get_window()
+	if window.mode==Window.MODE_MINIMIZED or not window.has_focus(): return false
+	var session:=get_tree()
+	var renderer=session.get("_alloy_renderer")
+	return is_instance_valid(renderer) and renderer.world_presented(session.get("world"),generation)
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo: return
+	if not panel_input_ready(): return
 	if is_instance_valid(alloy_spells) and alloy_spells.keyboard: return
 	var bindings=owner_ui.key_bindings
 	if is_instance_valid(bindings) and bindings.blocked(): return

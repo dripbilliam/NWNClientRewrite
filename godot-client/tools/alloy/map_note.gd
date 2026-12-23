@@ -138,7 +138,7 @@ func _admission_changed(admitted: bool) -> void:
 
 func allows_pointer_capture() -> bool:
 	return layout_ready and is_instance_valid(panel) and panel.is_visible_in_tree() and not state.is_empty() \
-			and _bound == serial and modal_lease.admits()
+			and _bound == serial and modal_lease.admits() and owner_frame.desktop.panel_input_ready()
 
 func has_pointer_capture() -> bool:
 	return allows_pointer_capture() and (_events.selecting or button_capture.active() or bar.has_pointer_capture())
@@ -222,6 +222,17 @@ func _retire(generation: int, view: int) -> String:
 		_view = -1
 		_pixel = Callable()
 	return issue
+
+func suspend(generation: int, view: int) -> String:
+	# A server confirmation can end an edit on a later hidden frame.
+	if _bound >= 0 and _bound != serial: return _retire(generation, view)
+	if not owner_frame.stage.visible: return ""
+	panel.dragging = false
+	reset_pointer_capture()
+	if _bound < 0: return ""
+	# The modal may already have lost its mouse capture. CX still needs the
+	# release. Its up path ends EditSelect's drag without casting or blurring.
+	return ClassDB.class_call_static(BACKEND, &"note_pointer", generation, view, _bound, 0, 0, "up")
 
 func release(generation: int, view: int) -> String:
 	cancel()
@@ -396,7 +407,7 @@ func _edit_input(event: InputEvent) -> void:
 
 func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not layout_ready or state.is_empty() \
-			or not panel.is_visible_in_tree() or not modal_lease.admits(): return
+			or not panel.is_visible_in_tree() or not modal_lease.admits() or not owner_frame.desktop.panel_input_ready(): return
 	if event.keycode == KEY_ESCAPE:
 		if event.pressed and not event.echo: cancel()
 		get_viewport().set_input_as_handled()
