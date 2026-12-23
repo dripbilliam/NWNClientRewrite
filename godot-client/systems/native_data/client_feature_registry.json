@@ -200,10 +200,7 @@
       "choices": [
         "ordinary",
         "packed",
-        "streamed",
-        "static-merged",
-        "base-merged",
-        "merged"
+        "streamed"
       ],
       "owner": "tools/native-loading-pipeline.cjs",
       "description": "Named loading family. It does not select a faster engine, render thread or collision owner.",
@@ -338,35 +335,6 @@
       ],
       "owner": "systems/native_render/model_template.gd",
       "description": "PackedScene or known-property model construction, with explicit unsupported-graph fallback.",
-      "status": "selectable",
-      "forwarder": "pipeline-output",
-      "directHost": false
-    },
-    {
-      "name": "static-scenery",
-      "target": "native",
-      "default": "individual",
-      "choices": [
-        "individual",
-        "batched",
-        "merged"
-      ],
-      "owner": "systems/native_render/static_scenery_batches.gd",
-      "description": "Terrain batching selection; exact eligible geometry only.",
-      "status": "selectable",
-      "forwarder": "pipeline-output",
-      "directHost": false
-    },
-    {
-      "name": "base-scenery-draw",
-      "target": "native",
-      "default": "individual",
-      "choices": [
-        "individual",
-        "merged"
-      ],
-      "owner": "systems/native_render/base_static_draw_context.gd",
-      "description": "Verified immutable BASE draw-leaf merging.",
       "status": "selectable",
       "forwarder": "pipeline-output",
       "directHost": false

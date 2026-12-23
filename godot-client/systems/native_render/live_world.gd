@@ -130,13 +130,6 @@ var entry_terrain_published:=false
 var entry_player_placed:=false
 var focus_lighting
 var placeable_lights
-var base_draw_merge
-var base_draw_merge_enabled:=OS.get_cmdline_user_args().has("--base-scenery-draw=merged")
-func invalidate_static_draw(id: int,reason: String) -> void:
-	if is_instance_valid(base_draw_merge) and instances.has(id):
-		preload("res://systems/native_render/static_draw_invalidation.gd").withdraw(instances[id],reason)
-func admit_static_draw(id: int) -> void:
-	if is_instance_valid(base_draw_merge) and instances.has(id):base_draw_merge.consider_instance(id,instances[id])
 func _init() -> void:
 	motion.track_display_changes = true
 	motion.facing_target_query=motion_target_position
@@ -415,11 +408,6 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	_entry_prop_priority_pending.clear()
 	_entry_prop_grants = 0
 	stats.erase("placeable_visual_upgrades")
-	if get_meta(&"alloy_world_output", false): base_draw_merge_enabled = false
-	if base_draw_merge_enabled:
-		base_draw_merge=preload("res://systems/native_render/base_static_draw_merge.gd").new();add_child(base_draw_merge)
-		var context: Variant=get_meta("native_static_draw_context_provider",Callable())
-		if not base_draw_merge.configure(self,context if context is Callable else Callable()):base_draw_merge.close();base_draw_merge.queue_free();base_draw_merge=null
 	border_disabled=border_disabled_from_network(area)
 	if is_instance_valid(point_wind): point_wind.set_area(area.get("fields",{}))
 	opened_at=Time.get_ticks_usec()
@@ -902,7 +890,6 @@ func _receive_base_scenery_boundary(objects: Array,controlled: int,prepared_rows
 			if area_visuals.observe(object): area_seen[int(object.get("id",-1))] = true
 			continue
 		base_scenery_forget_omitted(int(object.get("id",-1)))
-		invalidate_static_draw(int(object.get("id",-1)),"received-full-state")
 		if int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or int(object.get("objectType",0)) not in [5,6,9,10] \
 				or _nonworld_alloy_item(object):
 			if object.get("replicationRemoved",false):
@@ -957,10 +944,7 @@ func _receive_base_scenery_boundary(objects: Array,controlled: int,prepared_rows
 	for id in hidden.keys():
 		if not desired.has(id): installed.erase(id); hidden.erase(id); stats.removed+=1
 	apply_poses(true)
-	FrameProfile.finish("world_receive_lifetimes_and_poses_ms",rows_began);rows_began=FrameProfile.begin()
-	if is_instance_valid(base_draw_merge):
-		for id in instances:admit_static_draw(int(id))
-	FrameProfile.finish("world_receive_draw_admission_ms",rows_began)
+	FrameProfile.finish("world_receive_lifetimes_and_poses_ms",rows_began)
 func forget_motion_source(id: int) -> void:
 	_stock_pending_path_repairs.erase(id)
 	motion.objects.erase(id)
@@ -1184,7 +1168,6 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 			area_visuals.observe(object)
 			continue
 		base_scenery_forget_omitted(id)
-		invalidate_static_draw(id,"received-delta-state")
 		if int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or int(object.get("objectType",0)) not in [5,6,9,10] \
 				or _nonworld_alloy_item(object) or object_pose(object).is_empty():
 			remove[id] = _creature_departure_source(object) if object.get("replicationRemoved",false) else {}
@@ -1223,7 +1206,7 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 		if not publish_transform:
 			FrameProfile.count("count_raw_world_poses_already_published", 1)
 		apply_pose(id, publish_transform)
-		if instances.has(id) and shell.is_empty(): instance_state_changed.emit(id,object);admit_static_draw(id)
+		if instances.has(id) and shell.is_empty(): instance_state_changed.emit(id,object)
 	for id in remove:
 		_forget_entry_prop_upgrade(id)
 		combat.forget(int(id),true)
@@ -1452,7 +1435,6 @@ func publish_programmed_actor_model(lease: Dictionary,replacement: Node3D,native
 	if native_body != (not native_models.is_empty()): return false
 	var id:=int(lease.actor)
 	var previous: Node3D=instances[id]
-	invalidate_static_draw(id,"programmed-model-replacement")
 	instance_removed.emit(id)
 	if not GoreModel.current(self,lease) or not is_instance_valid(replacement) or replacement.is_queued_for_deletion() or replacement.get_parent()!=self:
 		if not closed and not retiring and desired.has(id) and instances.get(id)==previous:
@@ -1848,7 +1830,6 @@ func _remove_instance_base_scenery_boundary(id: int, departure: Dictionary = {})
 	var removal_began:=FrameProfile.begin()
 	var leaving: Variant = instances.get(id)
 	if is_instance_valid(combat): combat.forget(id,not desired.has(id))
-	invalidate_static_draw(id,"world-instance-removal")
 	_remove_creature_wind(id)
 	# Same-packet leases also emit instance_removed, but keep the physical
 	# actor. Release its appearance here only on actual removal.
@@ -1975,7 +1956,6 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 		if visual != Transform3D.IDENTITY or has_visual_pose:
 			var rendered := Transform3D(Basis(Vector3.UP, rotation), position) * visual
 			if not instance.transform.is_equal_approx(rendered):
-				invalidate_static_draw(id, "world-pose-change")
 				instance.transform = rendered
 				stats.pose_updates += 1
 			if visual == Transform3D.IDENTITY:
@@ -1983,7 +1963,6 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 			elif not has_visual_pose:
 				instance.set_meta("native_placeable_visual_pose", true)
 		elif moved or not is_equal_approx(instance.rotation.y, rotation):
-			invalidate_static_draw(id, "world-pose-change")
 			instance.position = position
 			instance.rotation.y = rotation
 			stats.pose_updates += 1
@@ -2240,7 +2219,6 @@ func _profile_process(delta: float) -> void:
 		var registration_began:=Time.get_ticks_usec(); _emit_instance_ready(id,desired[id].object,instance); adoption_timing("registration",registration_began)
 		if is_instance_valid(instance) and instance.has_meta("native_disclosure_handoff_opacity"):
 			instance.remove_meta("native_disclosure_handoff_opacity")
-		admit_static_draw(id)
 		if stats.admissions.size()<512: stats.admissions.append({"id":id,"kind":int(desired[id].object.objectType),"elapsed_ms":(Time.get_ticks_usec()-opened_at)/1000.0})
 		release_base_reservation(batch,id)
 		if pool.has_method("publication_finished"):pool.publication_finished(install_began,id==controlled_id)
@@ -2261,10 +2239,6 @@ func _profile_process(delta: float) -> void:
 			adoption_timing("statistics",stats_began)
 			finish_stream_owner(batch)
 	FrameProfile.finish("world_adoption",phase_began)
-	var base_draw_began:=FrameProfile.begin()
-	if is_instance_valid(base_draw_merge) and base_draw_merge.has_pending() and pool.can_publish():
-		var draw_began:=Time.get_ticks_usec();base_draw_merge.flush(0.5,1);pool.publication_finished(draw_began)
-	FrameProfile.finish("world_base_draw_flush_ms",base_draw_began)
 	phase_began=FrameProfile.begin()
 	var pose_evaluations_before:=int(stats.pose_evaluations) if FrameProfile.enabled else 0
 	var pose_updates_before:=int(stats.pose_updates) if FrameProfile.enabled else 0
@@ -2923,12 +2897,8 @@ func asset_owners() -> Array:
 	return owners
 func worker_tasks() -> Array:
 	var tasks: Array=[]
-	if is_instance_valid(base_draw_merge):tasks.append_array(base_draw_merge.worker_tasks())
 	for owner in asset_owners(): tasks.append_array(owner.running.values())
 	if is_instance_valid(terrain) and terrain.definition_task>=0: tasks.append(int(terrain.definition_task))
-	if is_instance_valid(terrain) and is_instance_valid(terrain.static_scenery_batches) and terrain.static_scenery_batches.has_method("worker_tasks"):
-		for task in terrain.static_scenery_batches.worker_tasks():
-			if not tasks.has(task):tasks.append(task)
 	if is_instance_valid(borders):
 		for task in borders.worker_tasks():
 			if not tasks.has(task):tasks.append(task)
@@ -2946,8 +2916,6 @@ func begin_retirement() -> void:
 	_clear_departing_creatures()
 	if is_instance_valid(targeting_feedback): targeting_feedback.retire()
 	if is_instance_valid(trap_presentation): trap_presentation.retire()
-	if is_instance_valid(base_draw_merge):base_draw_merge.retire_scope()
-	if is_instance_valid(terrain) and is_instance_valid(terrain.static_scenery_batches) and terrain.static_scenery_batches.has_method("retire_scope"):terrain.static_scenery_batches.retire_scope()
 	if is_instance_valid(drive_collision) and drive_collision.has_method("retire_index"):drive_collision.retire_index()
 	if is_instance_valid(focus_lighting): focus_lighting.close()
 	var disable_began:=Time.get_ticks_usec()
@@ -2992,7 +2960,6 @@ func snapshot(details: bool=true) -> Dictionary:
 	state.base_admission.max_adoptions_per_callback=adoption_peak_per_callback
 	state.base_admission.effective_adoption_limit=pool.publication_capacity_limit(ORDINARY_ADOPTIONS_PER_FRAME,maximum_adoptions_per_frame)
 	state.base_admission.scenery_workers_after_control=base_scenery_workers
-	state.base_draw_merge=base_draw_merge.snapshot() if is_instance_valid(base_draw_merge) else {"enabled":false,"mode":"individual"}
 	state.continuous_base_stream={"enabled":continuous_base_stream,"mode":"continuous" if continuous_base_stream else "waves","reservation_limit":maxi(0,maximum_base_static_batch),"effective_reservation_limit":base_scenery_reservation_limit(),"refills":int(stats.get("base_stream_refills",0)),"schedule":base_stream_schedule.snapshot()}
 	for field in stats:
 		if field=="base_scenery_progress":continue # Internal cached counts; state.base_scenery is the sole current view.
@@ -3047,7 +3014,6 @@ func snapshot(details: bool=true) -> Dictionary:
 func close() -> void:
 	look_targets.reset()
 	cancel_received_snapshot()
-	if is_instance_valid(base_draw_merge):base_draw_merge.close()
 	preload("res://systems/native_render/native_surface_state.gd").retire(self)
 	if closed: return
 	closed=true

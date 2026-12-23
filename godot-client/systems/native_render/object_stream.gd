@@ -276,9 +276,7 @@ func configure(catalog, shared_pool, objects: Array, target_area: int, cache_pat
 	elif not stock_model_lod_preferences.is_valid() and is_instance_valid(admission_parent) and admission_parent.has_meta(STOCK_LOD_PREFERENCES_SCOPE):
 		var receiver: Variant=admission_parent.get_meta(STOCK_LOD_PREFERENCES_SCOPE)
 		if receiver is Callable:stock_model_lod_preferences=receiver
-	var launch_args:=OS.get_cmdline_user_args()
-	if (stock_model_lod_preferences.is_valid() and not reuse_base_templates
-			and not launch_args.has("--static-scenery=merged") and not launch_args.has("--static-scenery=batched") and not launch_args.has("--base-scenery-draw=merged")):
+	if stock_model_lod_preferences.is_valid() and not reuse_base_templates:
 		_stock_lod_requests=ModelLodRequests.new()
 	if continuous_base_stream and initial_static_tables_only:
 		for object in objects:continuous_rows[int(object.id)]=true

@@ -1,6 +1,7 @@
 'use strict';
 // Configuration/source inventory only. Never imports Electron, decoders or renderers.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {rejectRetiredSceneryOption}=require('./native-loading-pipeline.cjs');
 const registryFile=path.resolve(__dirname,'../systems/native_data/client_feature_registry.json');
 const registry=JSON.parse(fs.readFileSync(registryFile,'utf8'));
 if(registry.version!==1)throw Error('Unsupported native feature registry');
@@ -23,6 +24,7 @@ function parseManagedOptions(argv=[],{native=false}={}){
   if(retiredLightOptions.has(name))throw Error('Retired Godot light option --'+name);
   if(name==='particle-animation-snapshot'||name==='particle-sim-reuse')throw Error('Retired Godot particle option --'+name);
   if(name==='combined-backpack')throw Error('Retired Godot inventory option --'+name);
+  rejectRetiredSceneryOption(name);
   if(!definition)continue;
   if(!native&&definition.directHost===false)throw Error('--'+name+' is a native output; select --loading-pipeline instead');
   if(explicit.includes(name))throw Error('Repeated client option --'+name);

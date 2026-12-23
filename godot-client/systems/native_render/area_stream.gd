@@ -17,8 +17,6 @@ const Template = preload("res://systems/native_render/model_template.gd")
 const Keyhole = preload("res://systems/native_render/native_keyhole_shader.gd")
 const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
 const TerrainBatches = preload("res://systems/native_render/terrain_batches.gd")
-const StaticSceneryBatches = preload("res://systems/native_render/static_scenery_batches.gd")
-const StaticSceneryMerge = preload("res://systems/native_render/static_scenery_merge.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const SupportCandidates=preload("res://systems/native_render/native_support_part_candidates.gd")
 const TileLodPublication = preload("res://systems/native_render/native_tile_model_lod_publication.gd")
@@ -152,8 +150,6 @@ var bundles := {}
 var templates := {}
 var template_keys := {}
 var use_terrain_batches := false
-var static_scenery_mode:="merged" if OS.get_cmdline_user_args().has("--static-scenery=merged") else "batched" if OS.get_cmdline_user_args().has("--static-scenery=batched") else "individual"
-var static_scenery_batches
 var batcher
 var batch_queue: Array=[]
 var batch_remaining: Dictionary={}
@@ -392,12 +388,9 @@ func open_source(catalog, area_name: String, shared_pool, cache_path: String, ne
 	if _alloy_world():
 		# Keep per-tile collision and query data. Only CX owns the visible grid.
 		use_terrain_batches = false
-		static_scenery_mode = "individual"
 	if not is_instance_valid(assets):
 		assets=Assets.new(); add_child(assets); assets.completed.connect(model_prepared)
 	if not _alloy_world() and not is_instance_valid(batcher): batcher=TerrainBatches.new(); add_child(batcher)
-	if static_scenery_mode!="individual" and not is_instance_valid(static_scenery_batches):
-		static_scenery_batches=StaticSceneryMerge.new() if static_scenery_mode=="merged" else StaticSceneryBatches.new();add_child(static_scenery_batches)
 	assets.configure(catalog);assets.completion_pool=pool; assets.cache_directory=cache_path
 	definition_wait={"catalog":catalog.fork(),"name":area_name,"generation":generation,"network_area":network_area,
 		"alloy_tile_inputs":is_instance_valid(world) and world.get_meta("alloy_world_output", false)}
@@ -499,9 +492,7 @@ func _complete_server_texture_refresh(source: String, result: Dictionary, develo
 			var copy: Material = previous.duplicate()
 			ServerTextureBinding.apply_binding(copy, replacement, filter)
 			variants[key] = copy
-		if not changed_tiles.has(row.tile):
-			invalidate_static_scenery_tile(int(row.tile), "server-texture-override")
-			changed_tiles[row.tile] = true
+		changed_tiles[row.tile] = true
 		mesh.material_override = variants[key]
 	if not changed_tiles.is_empty():
 		diagnostics.server_texture_refreshes = int(diagnostics.get("server_texture_refreshes", 0)) + 1
@@ -526,7 +517,7 @@ func refresh_development_tile_model(name: String) -> bool:
 func _development_tile_plan(name: String) -> Dictionary:
 	if _alloy_world() or _alloy_generation >= 0:
 		return {"error":"Alloy owns live model replacement."}
-	if use_terrain_batches or static_scenery_mode != "individual" or not diagnostics.errors.is_empty():
+	if use_terrain_batches or not diagnostics.errors.is_empty():
 		return {"error":"Re-enter the area to apply terrain outside the individual-tile renderer."}
 	var world := get_parent()
 	var surface: Variant = world.get("surface") if is_instance_valid(world) else null
@@ -633,7 +624,7 @@ func model_prepared(id: int, result: Dictionary) -> void:
 		return
 	if closed or not requests.has(id): return
 	var model_name := str(requests[id]); requests.erase(id)
-	if not _alloy_world() and str(result.error).is_empty() and stock_tile_lod_preferences.is_valid() and not use_terrain_batches and static_scenery_mode == "individual":
+	if not _alloy_world() and str(result.error).is_empty() and stock_tile_lod_preferences.is_valid() and not use_terrain_batches:
 		if _tile_lod == null: _tile_lod = TileLodPublication.new()
 		if _tile_lod.request(assets, model_name, result, stock_tile_lod_preferences): return
 	accept_model(model_name, result)
@@ -665,7 +656,7 @@ func accept_model(model_name: String, result: Dictionary) -> void:
 		if prepared.groups.is_empty(): completed_tiles+=tiles.size(); batch_remaining.erase(model_name)
 		for group in prepared.groups: group.model_name=model_name; batch_queue.append(group)
 		return
-	if not _alloy_world() and static_scenery_mode == "individual" and keyhole_renderer_available(pool):
+	if not _alloy_world() and keyhole_renderer_available(pool):
 		result = KeyholePolicy.ownerless_placement_bundle(result)
 	bundles[model_name]=result
 	template_keys[model_name]=Template.identity(result,pool)
@@ -679,12 +670,6 @@ func _process(_delta: float) -> void:
 func _profile_process(_delta: float) -> void:
 	if closed: return
 	poll_definition()
-	# One bounded static draw-group publication, using the same shared pool gate.
-	# This continues after tiles finish; the original tile owners stay complete.
-	var static_pending: bool=is_instance_valid(static_scenery_batches) and (static_scenery_batches.has_pending() if static_scenery_batches.has_method("has_pending") else not static_scenery_batches.dirty.is_empty())
-	if static_pending and pool!=null and (not pool.has_method("can_publish") or pool.can_publish()):
-		var batch_begin:=Time.get_ticks_usec();static_scenery_batches.flush(0.5,1)
-		if pool.has_method("publication_finished") and Time.get_ticks_usec()!=batch_begin:pool.publication_finished(batch_begin)
 	if done:
 		if _development_tile_reload != null: _development_tile_reload.tick(self)
 		return
@@ -791,7 +776,6 @@ func _profile_process(_delta: float) -> void:
 				if generation != row_generation: return
 			tile_published.emit(int(row.index),model)
 			if native_order_active() and generation!=row_generation:return
-			if not _alloy_world() and is_instance_valid(static_scenery_batches):static_scenery_batches.consider_tile(int(row.index),model)
 			for feature in model.limitations:
 				if not diagnostics.limitations.has(feature): diagnostics.limitations.append(feature)
 		published+=1
@@ -826,7 +810,6 @@ func publish_batches() -> void:
 func snapshot() -> Dictionary:
 	var state := diagnostics.duplicate(true)
 	state.collision_index=collision_index.snapshot()
-	state.static_scenery=static_scenery_batches.snapshot() if is_instance_valid(static_scenery_batches) else {"enabled":false,"mode":static_scenery_mode}
 	state.streaming_priority={"player_centered":has_priority_origin,"origin":[priority_origin.x,priority_origin.y,priority_origin.z],"policy":"native ascending tile index; unique model work ranked by first tile" if native_order_active() else "nearest ready tile; unique model work ranked by nearest placement","native_tile_order_requested":native_tile_order,"native_tile_order_active":native_order_active(),"native_tile_cursor":native_tile_cursor,"native_tile_failure_index":native_tile_failure_index,"native_tile_batch_forced_off":native_tile_batch_forced_off}
 	state.merge({"complete":done,"success":done and diagnostics.errors.is_empty(),"tiles":definition.get("tiles",[]).size(),"rendered_tiles":completed_tiles,"recovered_tiles":recovered_tiles,"failed_tiles":failed_tiles,"instances":instances.size(),"elapsed_ms":(Time.get_ticks_usec()-load_started)/1000.0,"rendering_native":true,"full_world":false})
 	return state
@@ -848,10 +831,6 @@ func invalidate_support_tile(index: int) -> void:
 	# support view. Any root/bounds changes still need collision_index.put().
 	var model: Variant=instances.get(index)
 	if is_instance_valid(model):SupportCandidates.withdraw(model)
-func invalidate_static_scenery_tile(index: int,reason: String="authored-tile-draw-change") -> void:
-	# Required before any future caller mutates a tile's immutable draw bindings
-	# or enables per-instance fog/fade; physical/query owners stay unchanged.
-	if is_instance_valid(static_scenery_batches) and instances.get(index) is Node3D:static_scenery_batches.withdraw_model(instances[index],reason)
 func retire_scope() -> void:
 	_reset_tile_inputs()
 	_cancel_staged_publication()
@@ -864,7 +843,6 @@ func retire_scope() -> void:
 	batch_queue.clear(); batch_remaining.clear()
 	publication_remaining.clear(); priority_dirty=true
 	if is_instance_valid(batcher): batcher.retire_scope()
-	if is_instance_valid(static_scenery_batches):static_scenery_batches.clear()
 	server_texture_requests.clear()
 	server_texture_latest.clear()
 	server_texture_deferred.clear()
@@ -881,7 +859,6 @@ func close() -> void:
 	definition_mutex.lock(); definition_result={}; definition_mutex.unlock()
 	templates.clear()
 	if is_instance_valid(batcher): batcher.close()
-	if is_instance_valid(static_scenery_batches):static_scenery_batches.close()
 	pool=null
 func detach_prepared_data() -> Dictionary:
 	_reset_tile_inputs()

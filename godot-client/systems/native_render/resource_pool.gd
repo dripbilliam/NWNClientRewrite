@@ -841,7 +841,6 @@ func prepare_geometry(source_sha: String, index: int, data: Dictionary, rigid_sk
 				mesh.set_meta(&"stock_normal_draw_source_vertices",stock_tangent.source_indices)
 	# Optional merge workers reuse the immutable prepared CPU draw streams;
 	# retrieving them must not force a GPU buffer readback per placement.
-	if OS.get_cmdline_user_args().has("--static-scenery=merged") or OS.get_cmdline_user_args().has("--base-scenery-draw=merged"):mesh.set_meta("native_cpu_draw_streams",arrays)
 	Timing.finish("publication_mesh_submit_ms",phase_began); phase_began=Timing.begin()
 	var hit:=PickGeometry.new(); hit.vertices=positions; hit.indices=indices; hit.bounds=mesh.get_aabb(); mesh.set_meta("native_pick_geometry",hit)
 	var scene_faces:=SceneGeometry.new(); scene_faces.configure(data,prepared); mesh.set_meta("native_scene_geometry",scene_faces)
@@ -939,7 +938,6 @@ func stock_normal_binding(part: Dictionary,textures: Dictionary,_stock_keyhole_t
 	var path := stock_normal_material_path(source.get("program",""))
 	if path.is_empty() or not native_lighting or not native_standard or unshaded: return {}
 	if texture_filter<0 or texture_filter>=BaseMaterial3D.TEXTURE_FILTER_MAX: return {}
-	if OS.get_cmdline_user_args().has("--static-scenery=merged") or OS.get_cmdline_user_args().has("--base-scenery-draw=merged"): return {}
 	var primary: Dictionary=textures.get(source.get("bitmap",""),{})
 	var companion: Dictionary=textures.get(source.get("normal",""),{})
 	var reflection: Dictionary=textures.get(source.get("reflection",""),{})

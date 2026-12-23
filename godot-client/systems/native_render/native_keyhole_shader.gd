@@ -173,11 +173,7 @@ static func depth_offer_current(offer: Dictionary, camera: RID) -> bool:
 		and offer.get("world_height") == Policy._f32(_last_uniforms.nwn_keyhole_world_height))
 
 static func renderer_available(pool) -> bool:
-	if not loaded() or pool == null or not pool.native_lighting or pool.unshaded:
-		return false
-	# The opt-in scenery combiners do not retain individual Part bounds.
-	var args := OS.get_cmdline_user_args()
-	return not args.has("--static-scenery=merged") and not args.has("--static-scenery=batched") and not args.has("--base-scenery-draw=merged")
+	return loaded() and pool != null and pool.native_lighting and not pool.unshaded
 
 static func source_identity() -> String:
 	return "inc_keyhole:2069:" + str(profile.sha256) if loaded() else ""

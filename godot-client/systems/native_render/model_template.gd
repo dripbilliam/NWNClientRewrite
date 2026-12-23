@@ -5,7 +5,6 @@ const Instance=preload("res://systems/native_render/model_instance.gd")
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
 const ReferenceGraph=preload("res://systems/native_render/reference_graph.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
-const StaticDrawInvalidation=preload("res://systems/native_render/static_draw_invalidation.gd")
 const Recipe=preload("res://systems/native_render/native_model_recipe.gd")
 const PlacementJob=preload("res://systems/native_render/model_placement_job.gd")
 const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
@@ -36,7 +35,6 @@ var failure:=""
 var reference_rows: Array=[]
 var source_model_name:=""
 var gameplay_geometry := false
-var static_draw_proof: Dictionary={}
 var preparation_timings: Dictionary={}
 var _build_progress: Dictionary={}
 var staged_steps:=0
@@ -73,7 +71,6 @@ class Placement:
 	var meshes: Array=[]
 	var pick_surfaces: Array=[]
 	var limitations: Array=[]
-	var static_draw_proof: Dictionary={}
 	var renderer_alpha
 	var _highlight_clip_certificate: Dictionary={}
 	func renderer_highlight_clip_certificate(rows: Array) -> Dictionary:
@@ -124,7 +121,6 @@ class Placement:
 	func _ensure_renderer_alpha() -> bool:
 		if retired:return false
 		if renderer_alpha!=null:return true
-		StaticDrawInvalidation.withdraw(self,"alpha-owner-enrollment")
 		# Nonanimated template clones have private MeshInstances and no native
 		# pose owner caching their materials. Enroll only on first alpha command.
 		var owner:=preload("res://systems/native_render/actor_alpha/actor-alpha-owner.gd").new();owner.begin_model(0)
@@ -136,16 +132,15 @@ class Placement:
 		if _draw_listener.is_valid(): owner.watch_draw_admission(_draw_listener)
 		renderer_alpha=owner;return true
 	func set_renderer_visibility_fade_word(word: int) -> bool:
-		StaticDrawInvalidation.withdraw(self, "renderer-alpha")
 		return _ensure_renderer_alpha() and renderer_alpha.set_visibility_fade_word(word)
 
 	func renderer_alpha_model_indices() -> Array[int]:return [0] if not retired else []
 	func set_renderer_alpha(value: float,indices: Array=[0]) -> bool:
-		StaticDrawInvalidation.withdraw(self,"renderer-alpha");return _ensure_renderer_alpha() and renderer_alpha.set_alpha(value,indices)
+		return _ensure_renderer_alpha() and renderer_alpha.set_alpha(value,indices)
 	func set_renderer_vector(channel: int,value: Variant,indices: Array=[0],request_glow: Variant=null) -> bool:
-		StaticDrawInvalidation.withdraw(self,"renderer-vector");return _ensure_renderer_alpha() and renderer_alpha.set_vector(channel,value,indices,request_glow)
+		return _ensure_renderer_alpha() and renderer_alpha.set_vector(channel,value,indices,request_glow)
 	func set_presentation_draw_enabled(value: bool,indices: Array=[0]) -> bool:
-		StaticDrawInvalidation.withdraw(self,"presentation-draw");return _ensure_renderer_alpha() and renderer_alpha.set_presentation_draw_enabled(value,indices)
+		return _ensure_renderer_alpha() and renderer_alpha.set_presentation_draw_enabled(value,indices)
 	var retired:=false
 	var reference_graph
 	var random_part_model: Dictionary={}
@@ -161,11 +156,9 @@ class Placement:
 		return random_part_model
 	func reattach_references(target: Node3D) -> bool:
 		invalidate_renderer_highlight_clip_certificate()
-		StaticDrawInvalidation.withdraw(self,"reference-reattachment")
 		return not retired and (reference_graph==null or reference_graph.reattach(target))
 	func retire() -> void:
 		if retired: return
-		StaticDrawInvalidation.withdraw(self,"placement-retirement")
 		retired=true
 		invalidate_renderer_highlight_clip_certificate()
 		if renderer_alpha!=null:renderer_alpha.close();renderer_alpha=null
@@ -207,7 +200,6 @@ static func identity(bundle: Dictionary, pool) -> String:
 	if pool.native_standard: policy.append("native-standard-retail-v1")
 	if pool.native_surface_output: policy.append("native-surface-gamma-v1")
 	if bundle.get("stock_keyhole_terrain",false) and Keyhole.loaded() and pool.native_lighting and not pool.unshaded:policy.append(Keyhole.source_identity())
-	if OS.get_cmdline_user_args().has("--base-scenery-draw=merged"):policy.append("base-static-draw-proof-v1")
 	if cooperative(pool):policy.append(Recipe.REVISION)
 	return Cache.digest(var_to_bytes(policy))
 func build(bundle: Dictionary, pool) -> bool:
@@ -220,7 +212,6 @@ func build(bundle: Dictionary, pool) -> bool:
 	if not source.install(bundle,pool): failure=source.failure; source.free(); return false
 	gameplay_geometry = source.get_meta(&"alloy_static_geometry", false)
 	source_model_name=str(source.get_meta("native_model_name",""))
-	if OS.get_cmdline_user_args().has("--base-scenery-draw=merged") and bundle.get("static_draw_proof") is Dictionary:static_draw_proof=bundle.static_draw_proof.duplicate(true)
 	if began>0: preparation_timings.source_install_ms=(Time.get_ticks_usec()-phase_began)/1000.0; preparation_timings.install=source.install_timings.duplicate(); phase_began=Time.get_ticks_usec()
 	var collision_bounds:=scene_bounds(source)
 	if began>0: preparation_timings.bounds_ms=(Time.get_ticks_usec()-phase_began)/1000.0; phase_began=Time.get_ticks_usec()
@@ -280,7 +271,6 @@ func prepare_instance() -> Placement:
 func _placement_from_root(root_node: Node) -> Placement:
 	var placement:=Placement.new()
 	placement.set_meta("native_model_name",source_model_name)
-	placement.static_draw_proof=static_draw_proof
 	placement.add_child(root_node)
 	if root_node.has_meta("native_scene_bounds"): placement.set_meta("native_scene_bounds",root_node.get_meta("native_scene_bounds"))
 	placement.parts=root_node.find_children("part_*","Node3D",true,false)
@@ -349,7 +339,6 @@ func staged_build_step(maximum_units: int=8,budget_us: int=1500) -> Dictionary:
 					if diagnose_staged:_record_staged_phase(diagnostic_phase,diagnostic_began,diagnostic_phases)
 					break
 				source_model_name=str(source.get_meta("native_model_name",""));limitations=source.limitations.duplicate()
-				if OS.get_cmdline_user_args().has("--base-scenery-draw=merged") and state.bundle.get("static_draw_proof") is Dictionary:static_draw_proof=state.bundle.static_draw_proof.duplicate(true)
 				if Timing.enabled:preparation_timings.install=source.install_timings.duplicate()
 				state.surfaces=source.meshes.duplicate();state.surfaces.append_array(source.pick_surfaces);state.phase="bounds";state.index=0
 			"bounds":
@@ -508,7 +497,7 @@ func create_step(pending: Dictionary,maximum_nodes: int=8,budget_us: int=1500) -
 	var placement:=create()
 	return {"status":"ready" if placement!=null else "failed","instance":placement,"fallback":recipe_fallback_reason}
 func _begin_placement_job(root_node: Node3D,pending: Dictionary,clone_index: Dictionary={})->void:
-	var job:=PlacementJob.new();job.configure(root_node,Placement.new(),source_model_name,limitations,reference_rows,static_draw_proof,clone_index)
+	var job:=PlacementJob.new();job.configure(root_node,Placement.new(),source_model_name,limitations,reference_rows,clone_index)
 	pending.placement_job=job;pending.owner=get_instance_id();pending.recipe=recipe.get_instance_id()
 func _placement_job_step(pending: Dictionary,maximum_nodes: int,budget_us: int)->Dictionary:
 	var result: Dictionary=pending.placement_job.step(maximum_nodes,budget_us)

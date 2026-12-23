@@ -40,7 +40,6 @@ const StockNormalMaterial=preload("res://systems/native_data/native_stock_normal
 const EnvironmentMapping=preload("res://systems/native_data/creature_environment_mapping.gd")
 const SharedAnimation=preload("res://systems/native_data/shared_animation_preparation.gd")
 const NativeDrawCache=preload("res://systems/native_render/native_draw_cache_runtime.gd")
-const BaseStaticDrawProof=preload("res://systems/native_render/base_static_draw_proof.gd")
 const RESOURCE_ALIAS_IDENTITY := "resource_alias_identity"
 const MODEL_SCOPE := "cx_model_scope_v1"
 const ALLOY_ACTOR_MATERIALS := "alloy_actor_materials"
@@ -1156,8 +1155,6 @@ func publish_result(job: Dictionary,result: Dictionary) -> void:
 		upload_stats.merge({"enabled":true,"thread":OS.get_thread_caller_id(),"cpu_ms":upload_ms,"maximum_job_bytes":RasterUpload.MAX_JOB_BYTES});upload_phases.raster_upload_preparation=upload_stats;result.phases=upload_phases
 	if not native_materials and not job.status_only:
 		_publish_enhanced_material_sources(job, result)
-		if OS.get_cmdline_user_args().has("--base-scenery-draw=merged") and job.decoder=="static-model" and str(result.get("error","")).is_empty() and result.get("value") is Dictionary:
-			result.static_draw_proof=BaseStaticDrawProof.capture(result.get("bytes",PackedByteArray()),result.value,str(result.get("sha256","")))
 		if native_draw_cache_lease:
 			var draw_began:=Time.get_ticks_usec();NativeDrawCache.attach_on_worker(job,result)
 			result.worker_ms=float(result.get("worker_ms",0.0))+(Time.get_ticks_usec()-draw_began)/1000.0

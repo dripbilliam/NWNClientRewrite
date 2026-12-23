@@ -227,7 +227,6 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	grid.add_child(terrain)
 	terrain.native_tile_order = true
 	terrain.use_terrain_batches = true
-	terrain.static_scenery_mode = "merged"
 	terrain.stock_shader_quality_pilot = true
 	terrain.stock_tile_lod_preferences = func():
 		_failures.append("Godot selected a terrain LOD")
@@ -255,7 +254,7 @@ func _exercise(grid: Grid, pool: PhysicalPool, state: Dictionary) -> void:
 	_expect(terrain._tile_lod == null and not terrain.diagnostics.has("tile_lights")
 		and not terrain.has_method("stock_grass_source") and "_stock_grass_source" not in terrain
 		and "stock_grass_source_requested" not in terrain
-		and not is_instance_valid(terrain.batcher) and not is_instance_valid(terrain.static_scenery_batches)
+		and not is_instance_valid(terrain.batcher) and "static_scenery_batches" not in terrain and "static_scenery_mode" not in terrain
 		and grid.find_children("*", "VisualInstance3D", true, false).is_empty(), "Godot terrain renderer is still connected")
 	for index in 2:
 		var model: Node3D = terrain.instances[index]

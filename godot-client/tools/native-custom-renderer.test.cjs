@@ -33,6 +33,29 @@ test('the inventory uses CX without the retired backpack selector',()=>{
  }
 });
 
+test('Alloy accepts loading selections without Godot scenery batching',()=>{
+ const {resolveNativeLoadingPipeline}=require('./native-loading-pipeline.cjs');
+ const launcher=fs.readFileSync(path.join(__dirname,'../join-native.ps1'),'utf8');
+ assert.match(launcher,/\[ValidateSet\('ordinary','streamed'\)\]\[string\]\$LoadingPipeline/);
+ const {features}=require('../systems/native_data/client_feature_registry.json');
+ assert.deepEqual(features.find(row=>row.name==='loading-pipeline').choices,['ordinary','packed','streamed']);
+ assert.equal(features.some(row=>['static-scenery','base-scenery-draw'].includes(row.name)),false);
+ for(const parse of [validateHostOptions,resolvePerformanceOptions,resolveNativeLoadingPipeline]){
+  for(const option of ['static-scenery=merged','static-scenery=batched','base-scenery-draw=merged'])
+   assert.throws(()=>parse(['--'+option]),/Retired Godot scenery option/);
+  for(const value of ['static-merged','base-merged','merged'])
+   assert.throws(()=>parse(['--loading-pipeline='+value]),/Invalid .*loading[ -]pipeline/);
+ }
+ assert.deepEqual(resolveNativeLoadingPipeline([]).arguments,[]);
+ assert.deepEqual(resolveNativeLoadingPipeline(['--loading-pipeline=packed']).arguments,['--model-template=packed']);
+ const streamed=['--loading-pipeline=streamed'];
+ validateHostOptions(streamed);
+ assert.deepEqual(resolveNativeLoadingPipeline(streamed).arguments,[
+  '--base-scenery-owner=retained','--base-scenery-templates=retained','--base-scenery-template-probe=ready',
+  '--base-scenery-admission=timed','--base-scenery-stream=continuous','--model-template=recipe'
+ ]);
+});
+
 test('retired Godot light options cannot be requested',()=>{
  for(const option of ['light-input-registry=builtin','light-input-registry=script','light-input-read=typed',
    'light-input-proof=segments','light-pair-layer-repair=exact','light-pair-filter=consumers',

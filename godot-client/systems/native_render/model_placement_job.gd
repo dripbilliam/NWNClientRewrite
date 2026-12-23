@@ -10,9 +10,9 @@ var index:=0
 var graph
 var status:="pending"
 var failure:=""
-func configure(root: Node3D,target,model_name: String,limitations: Array,references: Array,proof: Dictionary,clone_index: Dictionary={})->void:
+func configure(root: Node3D,target,model_name: String,limitations: Array,references: Array,clone_index: Dictionary={})->void:
 	root_node=root;placement=target;reference_rows=references
-	placement.set_meta("native_model_name",model_name);placement.static_draw_proof=proof;placement.limitations=limitations.duplicate();placement.add_child(root)
+	placement.set_meta("native_model_name",model_name);placement.limitations=limitations.duplicate();placement.add_child(root)
 	if root.has_meta("native_scene_bounds"):placement.set_meta("native_scene_bounds",root.get_meta("native_scene_bounds"))
 	if clone_index.is_empty():
 		var children:=root.get_children()

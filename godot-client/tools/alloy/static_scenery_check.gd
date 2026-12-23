@@ -94,8 +94,19 @@ func _publish_statics(stream: AreaStream, generation: int, rows: Array, original
 		if not _count(generation, 0, 0): return false
 		error = stream.publish_alloy_statics(generation, rows)
 		if not _check(error.is_empty(), "GIT static scenery " + error): return false
+	# A dormant merge owner would also do no work during an Alloy visit.
+	# Require the old admission paths to be gone on both server and GIT input.
+	var room := stream.get_parent()
+	if not _check("base_draw_merge" not in room and "base_draw_merge_enabled" not in room
+			and not room.has_method("admit_static_draw") and not room.has_method("invalidate_static_draw"),
+			"Godot base scenery merge is still available"): return false
+	var constants: Dictionary = stream.get_script().get_script_constant_map()
+	if not _check("static_scenery_batches" not in stream and "static_scenery_mode" not in stream
+			and not stream.has_method("invalidate_static_scenery_tile")
+			and not constants.has("StaticSceneryBatches") and not constants.has("StaticSceneryMerge"),
+			"Godot terrain scenery batching is still available"): return false
 	if not _check(stream.assets.serial == 0 and stream.instances.is_empty() and stream.requests.is_empty()
-			and not is_instance_valid(stream.static_scenery_batches), "Godot scenery work"): return false
+			and room.find_children("*", "VisualInstance3D", true, false).is_empty(), "Godot scenery work"): return false
 	return _check_static_owners(generation)
 
 func _area(catalog: Catalog, lights: Dictionary, generation: int, rows: Array, original: bool) -> bool:

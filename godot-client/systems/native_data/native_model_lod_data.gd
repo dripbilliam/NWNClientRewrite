@@ -10,11 +10,8 @@ const ABSENT_THRESHOLD := 99999.0
 const PREFERENCE_SECTION := "graphics.lod"
 
 static func supports_client_profile(arguments: PackedStringArray) -> bool:
-	# These explicit paths replace or retain the physical roots that the stock
-	# LOD selector must be able to retire as a unit.
-	for option in ["--static-scenery=merged", "--static-scenery=batched", "--base-scenery-draw=merged", "--base-scenery-templates=retained"]:
-		if arguments.has(option): return false
-	return true
+	# A retained template keeps the physical root beyond one placement.
+	return not arguments.has("--base-scenery-templates=retained")
 
 static func valid_scale(value: Variant) -> bool:
 	return (value is float or value is int) and is_finite(float(value)) and float(value) >= MINIMUM_SCALE and float(value) <= MAXIMUM_SCALE
