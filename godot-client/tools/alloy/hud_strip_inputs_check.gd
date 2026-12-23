@@ -426,6 +426,60 @@ func _map_inputs(catalog) -> void:
 	ui.assets = null
 	await process_frame
 
+func _examine_inputs(catalog) -> void:
+	var table: Dictionary = Table.new().parse(catalog.get_resource("portraits", 2017).get_string_from_ascii())
+	ui.text.publish_table("portraits", table)
+	ui.catalog = catalog
+	var portrait := ""
+	var index := -1
+	for i in table.get("orderedRows", []).size():
+		var base := str(table.orderedRows[i].get("BaseResRef", ""))
+		if base in ["", "****"]: continue
+		var name := "po_" + base + "l"
+		if not catalog.raster_location(name).is_empty():
+			index = i
+			portrait = name
+			break
+	if not _check(index >= 0, "No installed large portrait"): return
+	var panel := preload("res://tools/alloy/cx_examine_panel.gd").new()
+	var skin := preload("res://tools/alloy/cx_examine.gd").new()
+	ui.controls.add_child(panel)
+	panel.setup("")
+	ui.examine = panel
+	ui.examine_skin = skin
+	skin.configure(ui)
+	var caption: String = ui.text.raw({"strRef":0x2940})
+	var record := {"kind":"examine","type":"creature","targetId":88,"name":{"text":"Local"},
+			"description":{"text":caption},"portraitId":index}
+	ui.begin_examine_request(88)
+	ui.present_examine(record)
+	_check("portrait_jobs" not in ui and "pool" not in ui and not panel.has_method("set_native_portrait")
+			and panel.window_column == null and skin.panel == panel and ui.inventory.examine_owner == skin,
+			"Old Examine owner or portrait upload path remained")
+	_check(panel.admission_pending and not panel.visible and panel.state.get("cx_portrait") == portrait
+			and not caption.is_empty() and panel.state.get("cx_body") == caption, "Installed Examine record not ready for CX")
+	ui.begin_examine_request(89)
+	ui.begin_examine_request(90)
+	record.targetId = 89
+	ui.present_examine(record)
+	_check(panel.state.is_empty(), "Superseded Examine reopened the old panel")
+	record.targetId = 90
+	record.portraitId = 65535
+	record.portrait = "zz_no_portrait"
+	ui.present_examine(record)
+	_check(panel.state.get("cx_portrait") == "" and panel.state.targetId == 90,
+			"Missing portrait reused another disclosure")
+	record.close = true
+	ui.present_examine(record)
+	_check(not panel.admission_pending and panel.state.is_empty(), "Examine close retained pending disclosure")
+	skin.close()
+	_check(ui.inventory.examine_owner == null and panel.native_skin == null, "Examine owner survived close")
+	ui.examine_message.clear()
+	ui.examine = null
+	ui.examine_skin = null
+	panel.free()
+	skin.free()
+
 func _run() -> void:
 	var catalog := Catalog.new()
 	var passed := false
@@ -450,6 +504,7 @@ func _run() -> void:
 		_check(tips.controls.is_empty(), "Header tooltip registration survived deferred exit")
 		_party_inputs()
 		await _map_inputs(catalog)
+		_examine_inputs(catalog)
 		for strip in [actions, effects]:
 			ui.controls.add_child(strip)
 			strip.setup(desktop)

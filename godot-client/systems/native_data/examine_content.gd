@@ -1,13 +1,12 @@
 extends RefCounted
 # Original Examine ordering and TLK/2DA presentation.
 # Never computes identification, cost, charges, properties or use permission.
-const Rich=preload("res://systems/native_data/rich_text.gd")
 const Item=preload("res://systems/native_data/item_icon.gd")
 const Numbers=preload("res://systems/native_data/game_numbers.gd")
 # Exact float32 constants used by stock 0x1407f0e50.
 const FRACTIONAL_RATING_THRESHOLDS=[0.15000000596046448,0.20000000298023224,0.30000001192092896,0.44999998807907104]
 
-static func challenge_rating(message: Dictionary,text,actor_id: int,engine_text:=false) -> Dictionary:
+static func challenge_rating(message: Dictionary,text,actor_id: int) -> Dictionary:
 	var rating: Variant=message.get("challengeRating")
 	if not (rating is int or rating is float) or not is_finite(float(rating)) or rating==-1.0: return {}
 	var classes: Variant=text.objects.get(actor_id,{}).get("replicated",{}).get("stats",{}).get("classes")
@@ -26,7 +25,7 @@ static func challenge_rating(message: Dictionary,text,actor_id: int,engine_text:
 	var excess:=score-(level&255)
 	var category:=0 if excess<0 else mini(6,1+(excess>>1))
 	var ref:={"strRef":0x1910+category}
-	return {"name":text.raw({"strRef":0x1428}),"rich":text.resolve(ref,int(message.targetId)) if engine_text else text.rich(ref,int(message.targetId))}
+	return {"name":text.raw({"strRef":0x1428}),"rich":text.resolve(ref,int(message.targetId))}
 
 static func string_ref(value: Variant) -> int: return Item.number(value,4294967295)
 static func cell(row: Dictionary,column: String) -> Variant:
@@ -35,7 +34,7 @@ static func cell(row: Dictionary,column: String) -> Variant:
 	return null
 static func localized(text,ref: int,target: int) -> String:
 	return text.resolve({"strRef":ref},target) if ref>=0 and ref!=4294967295 else ""
-static func item(message: Dictionary,text,target: int,engine_text:=false) -> Dictionary:
+static func item(message: Dictionary,text,target: int) -> Dictionary:
 	var object_item: Dictionary=text.objects.get(target,{}).get("item",{})
 	var base:=int(object_item.get("baseItem",-1)); var definition:=Item.row(text.tables,"baseitems",base)
 	var description: String=text.resolve(message.get("description",{}),target)
@@ -60,4 +59,4 @@ static func item(message: Dictionary,text,target: int,engine_text:=false) -> Dic
 		lines.append(localized(text,0x1a97,target)+" "+str(int(message.minimumLevel))); lines.append("")
 	var body:="\n".join(lines)
 	var heading:=localized(text,0x1a96,target)
-	return {"rich":body if engine_text else Rich.parse(body),"property_heading":heading if engine_text else Rich.parse(heading)}
+	return {"rich":body,"property_heading":heading}

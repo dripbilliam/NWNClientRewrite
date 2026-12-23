@@ -1,7 +1,6 @@
 extends RefCounted
 # Examine AddProperty1408965e0: original active 2DA/TLK lookups only.
 # This formats disclosed properties; it never computes or grants item effects.
-const Rich=preload("res://systems/native_data/rich_text.gd")
 static func row(tables: Dictionary,name: String,index: int) -> Dictionary:
 	var rows: Array=tables.get(name,{}).get("orderedRows",[])
 	return rows[index] if index>=0 and index<rows.size() else {}
@@ -36,7 +35,7 @@ static func label(data: Dictionary,column: String,text,context: int) -> String:
 	var reference:=integer(data,column)
 	if not reference.found or int(reference.value)<0 or int(reference.value)==4294967295: return ""
 	return text.resolve({"strRef":int(reference.value)},context)
-static func project(properties: Array,text,context: int,engine_text:=false) -> Dictionary:
+static func project(properties: Array,text,context: int) -> Dictionary:
 	var output:={"properties":[],"warnings":[],"missing":dependencies(properties,text.tables)}
 	var incomplete:=false
 	for property in properties:
@@ -53,7 +52,7 @@ static func project(properties: Array,text,context: int,engine_text:=false) -> D
 			if value.is_empty(): incomplete=true
 			else: parts.append(value)
 		var line:=" ".join(parts)
-		output.properties.append({"rich":line if engine_text else Rich.parse(line),"usable":bool(property.get("usable",false)),"type":int(property.get("type",0))&65535})
+		output.properties.append({"rich":line,"usable":bool(property.get("usable",false)),"type":int(property.get("type",0))&65535})
 	if not output.missing.is_empty(): output.warnings.append("Loading item properties…")
 	if incomplete: output.warnings.append("Some item property details could not be loaded.")
 	return output

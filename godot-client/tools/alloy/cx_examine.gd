@@ -47,7 +47,7 @@ var _failure := ""
 var _positions := {}
 var _closed := false
 
-func configure(ui, _catalog, _cache_path: String) -> void:
+func configure(ui) -> void:
 	owner_ui = ui
 	panel = ui.examine
 	panel.native_skin = self

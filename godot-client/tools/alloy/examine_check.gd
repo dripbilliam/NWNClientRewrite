@@ -8,10 +8,22 @@ const Encoding = preload("res://systems/native_data/native_text_encoding.gd")
 const Pointer = preload("res://tools/alloy/party_tooltip_check.gd")
 
 static func _native_only(ui, panel, skin) -> bool:
-	if not ui.portrait_jobs.is_empty() or ui.inventory.examine_owner != skin: return false
-	if panel.get_script() != ExaminePanel or skin.get_script() != Driver or panel.native_skin != skin \
-			or skin.panel != panel or not is_instance_valid(panel.alloy_inputs): return false
-	for type in ["TextureRect", "RichTextLabel", "Label", "ScrollContainer"]:
+	if "portrait_jobs" in ui or "pool" in ui or ui.stats.has("portraits") or ui.has_method("_examine_text"): return false
+	if panel.get_script() != ExaminePanel or skin.get_script() != Driver or ui.inventory.examine_owner != skin \
+			or skin.owner_ui != ui or skin.panel != panel or panel.native_skin != skin or not skin.layout_ready \
+			or not is_instance_valid(panel.alloy_inputs) or panel.alloy_inputs.get_parent() != panel \
+			or panel.window_column != null or panel.heading != null or panel.content != null or panel.close_button != null:
+		return false
+	for field in ["portrait", "body", "title_text", "scroll", "admission_notice"]:
+		if field in panel: return false
+	for field in ["frame", "assets", "jobs", "models", "layouts", "stages", "scrollbars", "item_icon_host"]:
+		if field in skin: return false
+	if panel.has_method("set_native_portrait") or panel.has_method("render_details") or skin.has_method("request_art_admission"):
+		return false
+	for button in skin.buttons.values():
+		if button.get_parent() != panel.alloy_inputs or button.get_class() != "BaseButton" or button.get_child_count(true) != 0:
+			return false
+	for type in ["TextureRect", "RichTextLabel", "Label", "ScrollContainer", "Button"]:
 		if not panel.find_children("*", type, true, false).is_empty(): return false
 	return true
 
@@ -58,7 +70,8 @@ static func _window(native: Dictionary, record: Dictionary, kind: String) -> Str
 		if native.image == null or native.image.id == 0 or native.image.model.is_empty() \
 				or native.image.parent != native.panel or native.image.recipe < 0 \
 				or (information and (native.image.model != "gui_icon_0x0l" or str(native.image.resref).to_lower() != str(record.cx_icon).to_lower())) \
-				or (not information and not item and native.image.model != "ctl_portr_64x128"):
+				or (not information and not item and (native.image.model != "ctl_portr_64x128" \
+						or str(native.image.resref).to_lower() != str(record.cx_portrait).to_lower())):
 			return "Missing CX Examine image for " + kind
 	elif native.image != null: return "Unexpected Examine artwork for " + kind
 	return _controls(native, item, information)
