@@ -421,13 +421,17 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static int PreMainSurface(int keep)
+    public static int PanelSurface(int generation, int keep)
     {
         try
         {
             RequireOwner();
-            if (_ui == 0 || _area != null || MovieFrame.StandaloneRows.Ok)
-                throw new InvalidOperationException("No pregame window.");
+            // A panel-only present can bridge the switch to a live area.
+            // A world presentation supersedes it, even with loading UI on top.
+            bool panel = generation == -1 ? _area == null :
+                _area != null && _area.Generation == generation && !_area.CameraPresented;
+            if (_ui == 0 || !panel || MovieFrame.StandaloneRows.Ok)
+                throw new InvalidOperationException("Stale panel surface.");
             bool retain = InputBit(keep);
             // Never reveal or move a hidden window here. Only a new CX
             // present can show it again after placement was lost.

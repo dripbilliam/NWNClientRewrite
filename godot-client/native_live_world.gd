@@ -1297,8 +1297,14 @@ func capture_screen(profile: String) -> void:
 	if screenshot_input != null: screenshot_input.set_detached_controls_capture_hidden(true)
 	await screen_capture.capture(root,destination,caption)
 	if is_instance_valid(screenshot_input): screenshot_input.set_detached_controls_capture_hidden(false)
+# The loading owner can retire before the first uncovered CX presentation.
+# Keep commands behind the same visible cover as the pointer and camera.
+func loading_blocks_gameplay() -> bool:
+	return is_instance_valid(loading_screen) and (loading_screen.blocks_input() or \
+			(is_instance_valid(_alloy_renderer) and _alloy_renderer.loading_covers_world))
+
 func alloy_entry_blocks_input() -> bool:
-	return is_instance_valid(_alloy_renderer) and is_instance_valid(loading_screen) and (loading_screen.blocks_input() or _alloy_renderer.loading_covers_world)
+	return is_instance_valid(_alloy_renderer) and loading_blocks_gameplay()
 
 func camera_input_blocked() -> bool:
 	return alloy_entry_blocks_input()
@@ -1757,7 +1763,7 @@ func fail(reason: String) -> void:
 func cancel_loading() -> void:
 	shutdown()
 func keyboard_context() -> Dictionary:
-	if is_instance_valid(loading_screen) and loading_screen.blocks_input(): return {}
+	if loading_blocks_gameplay(): return {}
 	if closing or not is_instance_valid(world) or not world.ready_for_control() or not world.motion.objects.has(world.controlled_id): return {}
 	var state: Dictionary=world.motion.objects[world.controlled_id]
 	var object: Dictionary=world.desired.get(world.controlled_id,{}).get("object",{})
@@ -1824,7 +1830,7 @@ func send_drive_command(value: Dictionary) -> bool:
 	return _drive_enqueued
 
 func player_command(value: Dictionary) -> void:
-	if is_instance_valid(loading_screen) and loading_screen.blocks_input(): return
+	if loading_blocks_gameplay(): return
 	if not is_instance_valid(world) or not world.ready_for_control() or not stamp_stock_movement(value): return
 	value.generation=epoch; value.areaId=world.area_id; send(value)
 
@@ -2090,7 +2096,7 @@ func dispatch_ground_waypoint(command: Dictionary, show_marker: bool = true) -> 
 	return true
 
 func world_action(hit: Dictionary, from_pointer := false) -> bool:
-	if is_instance_valid(loading_screen) and loading_screen.blocks_input(): return false
+	if loading_blocks_gameplay(): return false
 	var desktop=gameplay_ui.desktop if is_instance_valid(gameplay_ui) else null
 	if is_instance_valid(desktop) and desktop.world_click(hit): return false
 	if not is_instance_valid(world) or not world.ready_for_control(): return false

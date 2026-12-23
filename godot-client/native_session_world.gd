@@ -3551,7 +3551,7 @@ func reset_session() -> void:
 	_stock_shadow_projection_history = null
 	pending_creator.clear()
 	loading_announced=false
-	if is_instance_valid(_alloy_renderer): _alloy_renderer.release_loading()
+	if is_instance_valid(_alloy_renderer): _alloy_renderer.release_loading(not closing)
 	if is_instance_valid(loading_screen): loading_screen.reset()
 	if is_instance_valid(render_menu): render_menu.dismiss()
 	if is_instance_valid(stock_options) and stock_options.visible: stock_options.request_cancel()

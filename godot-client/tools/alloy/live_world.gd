@@ -89,7 +89,7 @@ func configure(viewport: Window) -> String:
 			&"loading_update", &"loading_draw", &"loading_pick", &"loading_art_ready", &"loading_close",
 			&"debug_sync", &"debug_event", &"debug_pointer", &"debug_key", &"debug_close",
 			&"startup_draw", &"startup_close", &"movie_draw", &"movie_close", &"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
-			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close", &"pre_main_surface",
+			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close", &"panel_surface",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
 			&"level_open", &"level_presented", &"pre_login_open", &"pre_login_place", &"pre_login_drop",
 			&"pre_record_begin", &"pre_record_field", &"pre_record_details", &"pre_record_row", &"pre_record_description", &"pre_lobby_info", &"pre_creation_place", &"pre_radio_place", &"pre_skills_place", &"pre_feats_place", &"pre_information_voice", &"pre_appearance_place", &"pre_appearance_begin", &"pre_appearance_piece", &"pre_appearance_pose", &"pre_appearance_color", &"pre_domains_place", &"pre_spells_place", &"pre_portrait_begin",
@@ -492,18 +492,19 @@ func _admit_dialog(dialog, view: int) -> bool:
 	dialog.view = view
 	return _accept(dialog.admit())
 
-# The last CX presentation can outlive its catalog. It has no click owner.
-# _main_size stays zero until the replacement view has actually presented.
-var _main_image_size := Vector2i.ZERO
+# The window can retain a CX panel image across catalog and area admission.
+# It grants neither a menu or loading hit nor world camera readiness.
+var _panel_image_size := Vector2i.ZERO
 
-func _keep_main_image(keep: bool, retiring := false) -> void:
-	if _main_image_size == Vector2i.ZERO and not retiring: return
-	keep = keep and _main_image_size != Vector2i.ZERO and _root.visible and _root.mode != Window.MODE_MINIMIZED \
-			and _root.size == _main_image_size and _root.transparent_bg and _fault.is_empty()
-	var reply: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_surface", int(keep))
+func _keep_panel_image(keep: bool, retiring := false) -> void:
+	if _panel_image_size == Vector2i.ZERO and not retiring: return
+	keep = keep and _panel_image_size != Vector2i.ZERO and _root.visible and _root.mode != Window.MODE_MINIMIZED \
+			and _root.size == _panel_image_size and _root.transparent_bg and _fault.is_empty()
+	var reply: Variant = ClassDB.class_call_static(BACKEND, &"panel_surface", _generation if _owner_id else -1, int(keep))
 	if reply != "window_pending" and _accept(reply) and keep: return
-	_main_image_size = Vector2i.ZERO
+	_panel_image_size = Vector2i.ZERO
 	_root.transparent_bg = false
+	if _loading_owner: _loading_lost()
 
 var _startup_active := false
 
@@ -516,7 +517,7 @@ func _startup_frame(indicator: Dictionary, delta: float) -> void:
 	if _main_view >= 0 and not _close_main(true): return
 	var size := _root.size
 	if _root.mode == Window.MODE_MINIMIZED or not _root.visible or size.x <= 0 or size.y <= 0:
-		_keep_main_image(false)
+		_keep_panel_image(false)
 		return
 	if not _ensure_started(): return
 	if not _root.transparent:
@@ -528,16 +529,16 @@ func _startup_frame(indicator: Dictionary, delta: float) -> void:
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"startup_draw", size.x, size.y,
 		delta, _root.content_scale_factor, indicator.text, indicator.completed, indicator.total)
 	if reply == "window_pending" or not _accept(reply):
-		_keep_main_image(false)
+		_keep_panel_image(false)
 		_root.transparent_bg = false
 		return
-	_main_image_size = size
+	_panel_image_size = size
 	_root.transparent_bg = true
 
 func _close_main(replacing := false) -> bool:
 	if not _close_startup(): return false
 	if _main_view < 0:
-		_keep_main_image(replacing)
+		_keep_panel_image(replacing)
 		return _fault.is_empty()
 	var released := _loading_owner <= 0 or _close_loading_panel()
 	released = _release_profiles(true) and released
@@ -554,7 +555,7 @@ func _close_main(replacing := false) -> bool:
 		_main_page.presented = false
 	_main_page = null
 	if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_close", view)): return false
-	_keep_main_image(replacing and released, true)
+	_keep_panel_image(replacing and released, true)
 	pregame_retired.emit(view)
 	return released and _fault.is_empty()
 
@@ -573,7 +574,7 @@ func release_chooser(chooser, gameplay) -> void:
 func movie_frame(rows: PackedByteArray, width: int, height: int, display: Vector2i, delta: float) -> bool:
 	if not _fault.is_empty() or not _close_startup() or not _ensure_started(): return false
 	# Playback owns the surface from this point, including release.
-	_main_image_size = Vector2i.ZERO
+	_panel_image_size = Vector2i.ZERO
 	var size := _root.size
 	if _root.mode == Window.MODE_MINIMIZED or not _root.visible or size.x <= 0 or size.y <= 0:
 		_root.transparent_bg = false
@@ -714,7 +715,7 @@ func _main_frame(session, delta: float) -> void:
 		if not _release_main_child(): return
 	var size := _root.size
 	if _root.mode == Window.MODE_MINIMIZED or not _root.visible or size.x <= 0 or size.y <= 0:
-		_keep_main_image(false)
+		_keep_panel_image(false)
 		_profiles_presented(false)
 		if is_instance_valid(_main_child): _main_child.presented = false
 		if _main_view >= 0:
@@ -806,8 +807,8 @@ func _main_frame(session, delta: float) -> void:
 			and (dialog == null or dialog.presented or notice != null and notice.presented or _login_view >= 0): return
 	if reply in ["textures_pending", "window_pending", "art_pending"] or not _accept(reply):
 		_profiles_presented(false)
-		_keep_main_image(reply in ["textures_pending", "art_pending"])
-		if _main_image_size == Vector2i.ZERO: _root.transparent_bg = false
+		_keep_panel_image(reply in ["textures_pending", "art_pending"])
+		if _panel_image_size == Vector2i.ZERO: _root.transparent_bg = false
 		_main_size = Vector2i.ZERO
 		if _main_page != null: _main_page.presented = false
 		if dialog != null: dialog.presented = false
@@ -816,7 +817,7 @@ func _main_frame(session, delta: float) -> void:
 		return
 	_main_size = size
 	_main_transform = viewport_transform
-	_main_image_size = size
+	_panel_image_size = size
 	_startup_splash = splash if splash_active else null
 	if splash_active: splash.native_presented()
 	_profiles_presented(true)
@@ -2101,6 +2102,7 @@ func retire(owner: Node = null) -> void:
 		_accept(_release_hud_strips(ui))
 		_accept(QuickbarPanel.release(ui, _generation))
 		_accept(MapPanel.release(ui, _generation))
+	_panel_image_size = Vector2i.ZERO
 	_root.transparent_bg = false
 	var world = instance_from_id(_owner_id)
 	_owner_id = 0
@@ -2179,10 +2181,15 @@ var _loading_owner := 0
 var _loading_epoch := -1
 var _loading_panel
 var _loading_size := Vector2i.ZERO
+var _loading_transform := Transform2D.IDENTITY
 var _loading_compact := false
 var _loading_hover := false
 var _loading_pressed := false
 var _world_requested := false
+
+func _loading_pixels_current() -> bool:
+	return _loading_size != Vector2i.ZERO and _root.transparent_bg and _root.size == _loading_size \
+			and _root.get_final_transform() == _loading_transform
 
 func _loading_lost() -> void:
 	_loading_size = Vector2i.ZERO
@@ -2190,8 +2197,8 @@ func _loading_lost() -> void:
 	_loading_hover = false
 	if is_instance_valid(_loading_panel): _loading_panel.native_lost()
 
-func release_loading() -> bool:
-	if _loading_owner > 0: return _close_main()
+func release_loading(replacing := true) -> bool:
+	if _loading_owner > 0: return _close_main(replacing)
 	return _close_loading_panel()
 
 func _close_loading_panel() -> bool:
@@ -2220,7 +2227,7 @@ func _sync_loading(panel) -> bool:
 			if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_open", _main_serial, panel.ui.catalog, 35)): return false
 			_main_view = _main_serial
 			owner = _main_view
-	if _loading_compact != panel.compact or _loading_size != _root.size or not panel.modal_lease.admits():
+	if _loading_compact != panel.compact or not _loading_pixels_current() or not panel.modal_lease.admits():
 		_loading_lost()
 	_loading_compact = panel.compact
 	if not _accept(ClassDB.class_call_static(BACKEND, &"loading_update", owner, panel.epoch,
@@ -2233,9 +2240,10 @@ func _sync_loading(panel) -> bool:
 	if opened: loading_opened.emit(panel, owner, _loading_epoch)
 	return true
 
-func _loading_presented(size: Vector2i, art_ready: bool) -> void:
+func _loading_presented(size: Vector2i, transform: Transform2D, art_ready: bool) -> void:
 	if not is_instance_valid(_loading_panel) or _loading_panel.epoch != _loading_epoch: return
 	_loading_size = size
+	_loading_transform = transform
 	# Keep the last aligned cover blocking gameplay even after the panel
 	# retires, until CX has replaced it with the first uncovered image.
 	if _loading_owner < 0: loading_covers_world = not _loading_compact
@@ -2248,7 +2256,7 @@ func _loading_frame(delta: float) -> void:
 	if not _loading_owner or _loading_compact or not _fault.is_empty(): return
 	var size := _root.size
 	if not _root.visible or _root.mode == Window.MODE_MINIMIZED or size.x <= 0 or size.y <= 0:
-		if _loading_owner > 0: _keep_main_image(false)
+		_keep_panel_image(false)
 		_loading_lost()
 		return
 	if not _root.transparent:
@@ -2258,28 +2266,29 @@ func _loading_frame(delta: float) -> void:
 			_accept("The game UI window refused transparency")
 			return
 	if not _sync_software_pointer(_loading_owner): return
+	var viewport_transform := _root.get_final_transform()
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"loading_draw", _loading_owner, _loading_epoch,
 			size.x, size.y, delta, _root.content_scale_factor)
-	if reply == "textures_pending" and _loading_size == size: return
 	if reply in ["textures_pending", "window_pending"] or (reply != "art_pending" and not _accept(reply)):
-		if _loading_owner > 0: _keep_main_image(reply == "textures_pending")
-		if _main_image_size == Vector2i.ZERO: _root.transparent_bg = false
+		_keep_panel_image(reply == "textures_pending")
+		if reply == "textures_pending" and _loading_pixels_current(): return
+		if _panel_image_size == Vector2i.ZERO: _root.transparent_bg = false
 		_loading_lost()
 		return
-	if _loading_owner > 0: _main_image_size = size
+	_panel_image_size = size
 	_presented_size = Vector2i.ZERO
 	_root.transparent_bg = true
-	_loading_presented(size, reply != "art_pending")
+	_loading_presented(size, viewport_transform, reply != "art_pending")
 
 func _loading_input(event: InputEventMouse) -> bool:
 	var panel = _loading_panel
 	if not is_instance_valid(panel) or panel.epoch != _loading_epoch or not panel.blocks_input() \
-			or panel.compact != _loading_compact or _root.size != _loading_size or not _root.transparent_bg \
+			or panel.compact != _loading_compact or not _loading_pixels_current() \
 			or not panel.modal_lease.admits() or not _fault.is_empty():
 		_loading_pressed = false
 		_loading_hover = false
 		return true
-	var at := _pointer_pixel(event.position, _root.get_final_transform(), _loading_size)
+	var at := _pointer_pixel(event.position, _loading_transform, _loading_size)
 	var hit: Variant = 0
 	if at.x >= 0: hit = ClassDB.class_call_static(BACKEND, &"loading_pick", _loading_owner, _loading_epoch, at.x, at.y)
 	if not hit is int or hit not in [0, 1]:
@@ -2325,9 +2334,11 @@ func _process(delta: float) -> void:
 		if loading:
 			if _sync_loading(panel): _loading_frame(delta)
 		elif not is_instance_valid(world): _main_frame(session, delta)
-		else: _close_main()
+		else: _close_main(true)
 		return
-	if not _close_main(): return
+	# Retire controls and resources before area admission. Only a new CX
+	# presentation replaces the last aligned loading image.
+	if not _close_main(true): return
 	var settings = session.get("render_settings")
 	if not is_instance_valid(settings):
 		_accept("Missing session render settings")
@@ -2464,14 +2475,14 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	var draw_start := Time.get_ticks_usec() if _profile else 0
 	_world_requested = true
 	if not present_world(delta, int(world.controlled_id), timing.now_ms, wind):
-		if _loading_owner and (_root.size != _loading_size or not _root.transparent_bg): _loading_lost()
+		if _loading_owner and not _loading_pixels_current(): _loading_lost()
 		return
 	if _loading_owner:
 		var ready: Variant = ClassDB.class_call_static(BACKEND, &"loading_art_ready", _loading_owner, _loading_epoch)
 		if not ready is int:
 			_accept(ready)
 			return
-		_loading_presented(_presented_size, ready == 1)
+		_loading_presented(_presented_size, _presented_transform, ready == 1)
 		return
 	if loading_covers_world:
 		loading_covers_world = false
@@ -2500,6 +2511,7 @@ func _area_frame(session, world, settings, delta: float) -> void:
 			checked_player = int(world.controlled_id)
 
 func _hide_world() -> void:
+	_panel_image_size = Vector2i.ZERO
 	_profiles_presented(false)
 	_root.transparent_bg = false
 	if _accept(ClassDB.class_call_static(BACKEND, &"hide_world", _generation)):
@@ -2611,11 +2623,12 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 		# CX has cleared LevelPresented until the next submission. A
 		# retained picture cannot authorize a keyboard or pointer command.
 		_level_presented(false)
-		# Retain an aligned image while the next one waits for residency.
-		if size != _presented_size:
-			_root.transparent_bg = false
-			_profiles_presented(false)
+		# The first draw can wait without having presented a camera yet.
+		if _panel_image_size != Vector2i.ZERO: _keep_panel_image(true)
+		elif size != _presented_size: _root.transparent_bg = false
+		if not _root.transparent_bg: _profiles_presented(false)
 		return false
+	_panel_image_size = Vector2i.ZERO
 	if result == "window_pending":
 		_profiles_presented(false)
 		_root.transparent_bg = false

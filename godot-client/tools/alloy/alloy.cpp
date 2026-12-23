@@ -185,7 +185,7 @@ struct Client {
  int (*pre_keys_open)(int, int);
  int (*pre_video_open)(int, int);
  int (*pre_main_close)(int);
- int (*pre_main_surface)(int);
+ int (*panel_surface)(int,int);
  int (*pre_main_keys)(int, int64_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
                       int (*)(int64_t, const char*), int (*)(int64_t, char*, int));
  int (*pre_main_key)(int, int, int, int, int, int, const char*, int*);
@@ -739,7 +739,7 @@ void bind_client() {
  bind("PreKeysOpen", api.pre_keys_open);
  bind("PreVideoOpen", api.pre_video_open);
  bind("PreMainClose", api.pre_main_close);
- bind("PreMainSurface", api.pre_main_surface);
+ bind("PanelSurface", api.panel_surface);
  bind("PreMainKeys", api.pre_main_keys);
  bind("PreMainKey", api.pre_main_key);
  bind("PreMainDraw", api.pre_main_draw);
@@ -2674,7 +2674,7 @@ enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, De
                 DmTreeLine, DmTreeSelect, DmTreeSpan, DmTreeScroll, DmTreeMetrics,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 LoadingUpdate, LoadingDraw, LoadingArtReady, LoadingPick, LoadingClose,
-                StartupDraw, StartupClose, MovieDraw, MovieClose, PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainSurface, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
+                StartupDraw, StartupClose, MovieDraw, MovieClose, PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PanelSurface, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
                 PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreResourceProgress, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, LevelOpen, LevelPresented, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreInformationVoice, PreAppearanceBegin, PreAppearancePiece, PreAppearancePose, PreAppearanceColor, PreAppearancePlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
@@ -2762,7 +2762,7 @@ Method methods[] = {
  {Op::PreKeysOpen, "pre_keys_open", "ii", {"parent_view", "view"}},
  {Op::PreVideoOpen, "pre_video_open", "ii", {"parent_view", "view"}},
  {Op::PreMainClose, "pre_main_close", "i", {"view"}},
- {Op::PreMainSurface, "pre_main_surface", "i", {"keep"}},
+ {Op::PanelSurface, "panel_surface", "ii", {"generation","keep"}},
  {Op::PreMainKeys, "pre_main_keys", "ioI", {"view", "source", "keys"}},
  {Op::PreMainKey, "pre_main_key", "iiiiiis", {"view", "focused", "shift", "ctrl", "alt", "key", "entered"}},
  {Op::PreMainDraw, "pre_main_draw", "iiiffiiiiiiifs", {"view", "width", "height", "delta", "gui_scale", "visible", "keys_view", "video_view", "covered", "browser_view", "notice_view", "splash_active", "splash_alpha", "startup_notice"}},
@@ -3539,7 +3539,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     if (!invocation.failure.empty()) {
      rc = client.pre_main_close(integers[0]);
      invocation.drop_catalog = !rc;
-     if (!rc) rc = client.pre_main_surface(0);
+     if (!rc) rc = client.panel_surface(-1,0);
     }
    }
    break;
@@ -3557,8 +3557,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.pre_main_close(integers[0]);
    invocation.drop_catalog = !rc;
    break;
-  case Op::PreMainSurface:
-   rc = client.pre_main_surface(integers[0]);
+  case Op::PanelSurface:
+   rc = client.panel_surface(integers[0],integers[1]);
    break;
   case Op::PreMainKeys: {
    if (!catalog || !catalog->pre_main || catalog->key_source)
@@ -5620,7 +5620,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  if (method.op == Op::NameplateHook && rc == 3) return "no_hook";
  if ((method.op == Op::CastGround || method.op == Op::PickWorld || method.op == Op::CastSight) && rc == 2) return "miss";
  if ((method.op == Op::CastGround || method.op == Op::PickWorld) && rc == 3) return "view_pending";
- if (method.op == Op::PreMainSurface && rc == 3) return "window_pending";
+ if (method.op == Op::PanelSurface && rc == 3) return "window_pending";
  if ((method.op == Op::LoadingDraw || method.op == Op::PreMainDraw) && rc == 4) return "art_pending";
  if (method.op == Op::Draw || method.op == Op::PreMainDraw || method.op == Op::LoadingDraw || method.op == Op::StartupDraw || method.op == Op::MovieDraw) {
   if (rc == 2) return "textures_pending";

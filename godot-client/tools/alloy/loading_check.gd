@@ -4,12 +4,14 @@ var samples := []
 var failure := ""
 var _active := {}
 var _renderer
+var _handoff := {}
 
 func bind(session) -> void:
 	_renderer = session._alloy_renderer
 	_renderer.loading_opened.connect(_opened)
 	_renderer.loading_presented.connect(_observe)
 	_renderer.loading_released.connect(_released)
+	_renderer.pregame_retired.connect(_retired)
 
 func _opened(panel, owner: int, epoch: int) -> void:
 	if not failure.is_empty(): return
@@ -19,6 +21,14 @@ func _opened(panel, owner: int, epoch: int) -> void:
 		return
 	var state: Dictionary = _renderer.stats()
 	var view: Variant = state.get("loading")
+	if not _handoff.is_empty():
+		if owner < 0 and _renderer._root.size == _handoff.size and not _renderer.get_tree().get("closing"):
+			if not _retained(state):
+				failure = "The loading image was hidden before area admission"
+				return
+			_handoff.sample.admitted = true
+		else:
+			_handoff = {}
 	if not _active.is_empty() or not view is Dictionary or state.loadingOwner != owner or state.loadingEpoch != epoch \
 			or not state.loadingPanelUp or not view.panelUp or not view.barMatched or state.loadingShown \
 			or view.presents != 0 or view.issued != 0 or state.loadingRetired != samples.size():
@@ -52,6 +62,13 @@ func _observe(panel, owner: int, epoch: int, world: bool, ready: bool) -> void:
 			or not state.surfaceAligned or state.mainGate or (owner < 0) != state.inModule:
 		failure = "Wrong catalog or load presentation owner"
 		return
+	if not _handoff.is_empty():
+		if _renderer._root.size == _handoff.size:
+			if state.surfaceHides != _handoff.hides or not _renderer._root.transparent_bg:
+				failure = "CX surface withdrawn before the first replacement presentation"
+				return
+			_handoff.sample.replaced = true
+		_handoff = {}
 	if not state.loadingPanelUp or not view.panelUp or not view.barMatched:
 		failure = "CX does not recognize its active load bar"
 		return
@@ -103,6 +120,30 @@ func _released(owner: int, epoch: int) -> void:
 			or _active.owner != owner or _active.epoch != epoch:
 		failure = "CX loading controls remained live after release"
 		return
+	if _renderer._loading_owner or _renderer._loading_pressed or _renderer._loading_hover \
+			or _renderer._loading_size != Vector2i.ZERO or _renderer._loading_panel != null:
+		failure = "Loading input survived the old ticket"
+		return
+	if owner > 0 and _active.only and state.surfaceAligned and _renderer._root.transparent_bg \
+			and not _renderer.get_tree().get("closing") and _renderer._panel_image_size == _renderer._root.size:
+		_handoff = {"sample":_active, "size":_renderer._root.size, "hides":state.surfaceHides}
 	_active.barCleared = true
 	_active.released = true
 	_active = {}
+
+func _retained(state: Dictionary) -> bool:
+	return state.surfaceAligned and state.surfaceVisible and state.surfaceHides == _handoff.hides \
+			and _renderer._root.transparent_bg and _renderer._panel_image_size == _handoff.size \
+			and _renderer._presented_size == Vector2i.ZERO and _renderer._main_size == Vector2i.ZERO \
+			and _renderer._loading_size == Vector2i.ZERO and not _renderer.local_input_ready()
+
+func _retired(view: int) -> void:
+	if not failure.is_empty() or _handoff.is_empty(): return
+	if view != _handoff.sample.owner:
+		_handoff = {}
+		return
+	var state: Dictionary = _renderer.stats()
+	if state.catalog != null or state.loading != null or _renderer._main_view >= 0 or not _retained(state):
+		failure = "Releasing the pre-area catalog lost the image or retained controls"
+		return
+	_handoff.sample.retained = true
