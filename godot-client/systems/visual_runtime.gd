@@ -254,9 +254,7 @@ func attach_models() -> void:
 	state.attached114 = 1
 	_geometry(view)
 	var type := _type(current_program())
-	if type == 4:
-		_attach_type4(view)
-	elif type == 7:
+	if type == 7:
 		_attach_beam()
 	elif type == 5:
 		_alpha_apply(AlphaProgram.attach(_alpha_state(),_program(current_program()),_view(int(state.target54))!=null))
@@ -314,7 +312,7 @@ func _load_program(_effect: Dictionary, id: int) -> int:
 		# The program has no Godot procedural model. The physical owner
 		# is admitted after its target by the native scene publisher.
 		return 1
-	if type in [4, 7, 12]:
+	if type in [7, 12]:
 		var resource: Variant = _program(id).get("resource")
 		state.proceduralB8 = _new_model(str(resource)) if resource != null else null
 		return 1 if is_instance_valid(state.proceduralB8) else 0
@@ -457,45 +455,21 @@ func type4_head(view: Dictionary) -> String:
 func type4_offset(view: Dictionary) -> Vector2:
 	return Definition.CREATURE_LIGHT_OFFSET if view.type == 5 else Vector2(0.375, 0.25)
 
-func _attach_type4(view: Dictionary) -> void:
-	var model = state.proceduralB8
-	if not is_instance_valid(model):
-		return
-	var name := type4_head(view)
-	var offset := type4_offset(view)
-	var position := [0.0, 0.0, 0.0]
-	var quaternion := [1.0, 0.0, 0.0, 0.0]
-	if name != "":
-		var node := _anchor(view, name)
-		if node != null:
-			position = [node.position.x, -node.position.z, node.position.y]
-			quaternion = [node.quaternion.w, node.quaternion.x, -node.quaternion.z, node.quaternion.y]
-		position[1] = Phases.f32(Phases.f32(position[1]) + offset.x)
-		position[2] = Phases.f32(Phases.f32(position[2]) + offset.y)
-	model.set_part_local_pose("root", position, quaternion)
-	_attach(model, view, _slot_anchor(view, 0), 0)
-
 func _start_program(_effect: Dictionary, id: int) -> void:
 	if not state.updateProgramD8:
 		return
 	var type := _type(id)
 	var view_light: bool = definition.get("alloy_view_programs", {}).has(id)
 	if not view_light: _release_view_light()
-	if type == 4 and (view_light or is_instance_valid(state.proceduralB8)):
+	if type == 4 and view_light:
 		var view: Variant = _view(int(state.target54))
 		if view == null:
 			return
 		if _ordinary_phase_host_read:
 			manager.phase_admissions.erase(_target_id)
 		Definition.light_fields(state, _program(id))
-		if view_light:
-			_release_view_light()
-			manager.alloy_view_lights[effect_id] = self
-			return
-		_attach_type4(view)
-		_play(state.proceduralB8, str(_query(id, "string", "param1", "")), float(_query(id, "float", "param2")), 3, 0)
-		if int(_query(id, "integer", "param6")):
-			_diagnose("visual.selected-view-gui-unimplemented", "native view context registration pending")
+		_release_view_light()
+		manager.alloy_view_lights[effect_id] = self
 	elif type == 7 and is_instance_valid(state.proceduralB8):
 		Beam.start(state,id,_beam_providers())
 		beam_signature = _beam_signature()
@@ -528,8 +502,6 @@ func _stop_program(_effect: Dictionary, id: int) -> void:
 		Beam.stop(state,_beam_providers());beam_signature.clear()
 	elif _type(id) == 4:
 		_release_view_light()
-		_unparent(state.proceduralB8)
-		_unscene(state.proceduralB8)
 	elif _type(id) == 5:
 		_alpha_apply(AlphaProgram.stop(_program(id),bool(state.updateProgramD8),_view(int(state.target54))!=null),AlphaPublication.STOP)
 	elif _type(id) == 6:

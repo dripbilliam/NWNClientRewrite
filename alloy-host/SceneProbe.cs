@@ -419,6 +419,7 @@ internal static class SceneProbe
 
         FrameRegistryProbe.Check();
         CheckParticleRecords();
+        Require(SceneFeedLightingSelfCheck.SelfCheck(new ExtenderLog()), "CX focus lighting and creature-light exclusion");
         Require(SceneDb.Scenes.Live == 0 && SceneDb.Cameras.Live == 0 &&
                 SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 DbFeed.Retrying == 0 && DbGrid.Filed == 0, "empty database");

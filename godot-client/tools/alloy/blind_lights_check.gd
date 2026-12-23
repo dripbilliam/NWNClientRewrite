@@ -56,6 +56,17 @@ func _expect(selected: int, count: int) -> bool:
 	if not _ok(_world.placeable_lights.publish_alloy(GENERATION, _presenter._placed)): return false
 	if not _check(_presenter._sync_blind_lights(_world), "blackout sync " + _presenter._fault): return false
 	if not _ok(ClassDB.class_call_static(BACKEND, &"check_blind_lights", GENERATION, selected, count)): return false
+	if selected != 0:
+		var result: Array[Vector3] = [Vector3.INF]
+		var player := int(_world.controlled_id)
+		if not _ok(ClassDB.class_call_static(BACKEND, &"focus_lighting", GENERATION, player, selected, result)): return false
+		if not _check(result[0].is_finite(), "missing CX focus sample"): return false
+		var before := result[0]
+		for invalid in [[GENERATION + 1, player, selected], [GENERATION, player, 999999],
+				[GENERATION, TRANSFER_ID if player == WIZARD_ID else WIZARD_ID, selected]]:
+			var error: String = ClassDB.class_call_static(BACKEND, &"focus_lighting",
+					invalid[0], invalid[1], invalid[2], result)
+			if not _check(not error.is_empty() and result[0] == before, "stale CX focus sample accepted"): return false
 	# These installed exterior tiles have no precipitation or residual wetness.
 	# This is only the dry control for the weather bracket.
 	var lighting: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats")).lighting
@@ -86,13 +97,13 @@ func _sequence() -> void:
 		if _fx.tables_ready(): break
 		await process_frame
 	if not _check(_fx.tables_ready(), "installed visualeffects, progfx and appearance tables"): return
-	# The independently selected Godot client still requests its own model.
-	var godot := Effects.Definition.new()
+	var loader := Effects.Definition.new()
 	var input: Dictionary = _world.desired[WIZARD_ID].object
-	var definition := godot.prepare(input, {"visualId":BLACKOUT, "sourceId":0x7f000000},
+	var definition := loader.prepare(input, {"visualId":BLACKOUT, "sourceId":0x7f000000},
 			_fx.tables, {WIZARD_ID:_fx.descriptor(WIZARD_ID)})
-	if not _check(definition.get("resources", {}).has(LIGHT) and not definition.has("alloy_view_programs"),
-			"independent Godot blackout definition"): return
+	if not _check(not definition.get("resources", {}).has(LIGHT)
+			and definition.get("alloy_view_programs", {}).has(333),
+			"blackout definition requested a second model"): return
 	var focus := preload("res://systems/native_render/focus_lighting.gd").new()
 	_world.add_child(focus)
 	focus.configure(_world)

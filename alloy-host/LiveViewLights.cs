@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
 
@@ -24,6 +25,18 @@ public static unsafe partial class LiveClient
     public static int RemoveViewLight(int generation, int effect)
     {
         try { CurrentArea(generation, 0).RemoveViewLight(effect); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int FocusLighting(int generation, long controlled, int effect, Vector3* color)
+    {
+        try
+        {
+            if (color == null) throw new ArgumentNullException(nameof(color));
+            *color = CurrentArea(generation, controlled).FocusLighting((uint)controlled, effect);
+            return 0;
+        }
         catch (Exception error) { return Fail(error); }
     }
 
@@ -110,6 +123,24 @@ internal sealed partial class LiveArea
         ObjectSlots.AttachAt(rider, Facade.ObjectShell(rider), parent, at, ObjectSlots.Mode(0));
         if (SceneDb.ObjScene[rider.Index] != scene)
             throw new InvalidOperationException($"Unattached view effect {rider.Value} on {parent.Value}.");
+    }
+
+    // CNWCArea asks about the last submitted world. CX owns both the focus
+    // and the complete light list, including the active vision effect.
+    internal Vector3 FocusLighting(uint controlled, int effect)
+    {
+        if (controlled != ControlledId || FrameInputs.LightScene != Scene.Value)
+            throw new InvalidOperationException("Focus lighting belongs to a different player or scene.");
+        DbId exclude = default;
+        if (effect != 0)
+        {
+            if (!_viewLights.TryGetValue(effect, out var view) || !_actors.TryGetValue(controlled, out var actor) ||
+                view.Parent != actor.Root || !SceneDb.Objects.Valid(view.Parent) || !SceneDb.Objects.Valid(view.Object) ||
+                SceneDb.ObjScene[view.Object.Index] != Scene || SceneDb.ObjAttachTo[view.Object.Index] != view.Parent)
+                throw new InvalidOperationException($"No active vision light for effect {effect} on {controlled}.");
+            exclude = view.Object;
+        }
+        return SceneFeed.LightingAt(Scene, exclude);
     }
 
     internal void SelectViewLight(int effect)

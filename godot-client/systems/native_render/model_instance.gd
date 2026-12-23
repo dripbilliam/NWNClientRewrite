@@ -39,7 +39,6 @@ func begin_install(bundle: Dictionary,pool) -> bool:
 		failure="Pool does not support cooperative native capture";return false
 	if not str(bundle.get("error","")).is_empty():failure=str(bundle.error);return false
 	if gameplay_only: set_meta(&"alloy_static_geometry", true)
-	else: set_meta("native_light_source", true)
 	var model: Dictionary=bundle.value
 	set_meta("native_model_name",str(bundle.get("resource_name",model.name)))
 	limitations.append_array(model.get("rig_asset",{}).get("unsupported",[]))

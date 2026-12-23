@@ -338,7 +338,12 @@ func prepare(actor: Dictionary,record: Dictionary,tables: Dictionary,hosts: Dict
 		# light model in CX. Neither requires a Godot model for that program.
 		if settings.get("alloy", false) and (int(data.type.value) & 255) == 1:
 			definition.alloy_actor_texture = true
-		elif settings.get("alloy", false) and (int(data.type.value) & 255) == 4:
+		elif (int(data.type.value) & 255) == 4:
+			# A private target has no public scene identity. Never mistake a
+			# coincident numeric ID for an admitted actor or prop.
+			if int(hosts[id].get("privateToken", 0)) != 0:
+				failure="Private visual target has no CX attachment for light program " + str(program)
+				return {}
 			if not definition.has("alloy_view_programs"): definition.alloy_view_programs = {}
 			definition.alloy_view_programs[program] = data
 		elif not data.get("resource", "").is_empty(): resources[data.resource]=true

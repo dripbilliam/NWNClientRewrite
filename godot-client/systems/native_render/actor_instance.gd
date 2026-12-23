@@ -218,7 +218,6 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 	if rigs!=null or retired or pieces.is_empty(): failure="Native actor owner is unavailable/already used"; return false
 	if not _validate_actor_materials(pieces, native_models): return false
 	if actor_alpha_enabled:actor_alpha=ActorAlpha.new()
-	set_meta("native_light_source",true)
 	var began:=Timing.begin()
 	object_id=id
 	pieces=admitted_pieces(pieces, native_models)
@@ -336,7 +335,7 @@ func begin_install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_an
 	if rigs!=null or retired or pieces.is_empty() or not _actor_install.is_empty() or OS.get_thread_caller_id()!=OS.get_main_thread_id():failure="Native actor owner is unavailable/already used";return false
 	if not _validate_actor_materials(pieces, native_models): return false
 	if actor_alpha_enabled:actor_alpha=ActorAlpha.new()
-	set_meta("native_light_source",true);object_id=id;pieces=admitted_pieces(pieces, native_models);renderer_alpha_primary_models=ActorAlpha.primary_model_indices(pieces)
+	object_id=id;pieces=admitted_pieces(pieces, native_models);renderer_alpha_primary_models=ActorAlpha.primary_model_indices(pieces)
 	var holder:=Node3D.new();add_child(holder)
 	_actor_install={"pieces":pieces,"pool":shared_pool,"id":id,"maps":maps,"initial_animation":initial_animation,"animation_context":animation_context,"holder":holder,"phase":"model","model_index":0,"index":0,"nodes":[],"models":[],"assets":[],"bindings":[],"anchors":{},"lights":[],"attachments":[],"emitters":[],"references":[],"provenance":[],"current":{},"reference_models":{},"helper_lights":[],"helper_references":[],"helper_emitters":[],"helper_refs":{},"helper_listeners":[]}
 	return true

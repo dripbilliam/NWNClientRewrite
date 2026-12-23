@@ -155,7 +155,6 @@ func advance(delta: float) -> void:
 	var focus_owner=reference.get_ref() if reference!=null else null
 	if is_instance_valid(focus_owner):
 		focus_owner.set_area(sample.ambient,sample.diffuse)
-		if is_instance_valid(controller): focus_owner.focus=controller.target
 	var distance: float = float(controller.distance) if is_instance_valid(controller) else 20.0
 	if is_instance_valid(controller) and controller.follow_state != null: distance = controller.follow_state.state.distance
 	range_state = Core.fog_range(camera.near,fields["108"],distance,sample.amount,int(fields.e0) != 0,sky_boxes_enabled)

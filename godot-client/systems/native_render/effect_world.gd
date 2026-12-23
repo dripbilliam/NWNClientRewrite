@@ -81,8 +81,7 @@ func _selection_view_gate() -> bool:
 	var reference: WeakRef=world.get_meta("native_focus_light_owner") if world.has_meta("native_focus_light_owner") else null
 	var owner=reference.get_ref() if reference!=null else null
 	if not is_instance_valid(owner): diagnose("visual.native-view-light-sample-unavailable","Missing native scene focus owner",0); return false
-	owner.set_controlled(host(world.controlled_id))
-	return owner.view_gate()
+	return owner.view_gate(host(world.controlled_id))
 func tables_ready() -> bool:
 	# Blood/voice controllers may add rules tables to this shared cache. Their
 	# arrival must not stop ordinary effects that already have their dependencies.

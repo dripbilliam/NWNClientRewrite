@@ -4,6 +4,48 @@ const Focus := preload("res://systems/native_render/focus_lighting.gd")
 const Lamp := preload("res://systems/native_render/model_point_light.gd")
 const Report := preload("res://systems/native_render/native_feature_report.gd")
 
+const Catalog := preload("res://systems/native_data/resource_catalog.gd")
+const Area := preload("res://systems/native_data/area_definition.gd")
+const Visual := preload("res://systems/native_data/visual_definition.gd")
+
+func _check_installed() -> bool:
+	var catalog := Catalog.new()
+	var install := OS.get_environment("NWNANALOG_CATALOG_TEST_INSTALL")
+	if install.is_empty() or not catalog.mount_install(install): return false
+	catalog.build_resource_index()
+	var tables := {}
+	for table in ["appearance", "visualeffects", "progfx"]:
+		var raw := catalog.get_resource(table, 2017)
+		if not catalog.failure.is_empty() or raw.is_empty(): return false
+		var parser := Area.TwoDA.new()
+		tables[table] = parser.parse(Area.Binary.new(raw).text(0, raw.size()))
+		if not parser.failure.is_empty(): return false
+	var loader := Visual.new()
+	var target := {"id":9,"objectType":5,"appearance":{"appearance":0}}
+	var hosts := {9:{"type":5,"parts":["root","headconjure"]}}
+	var programs := {}
+	var gates := {}
+	var blackout := false
+	for index in tables.visualeffects.orderedRows.size():
+		var record := {"visualId":index}
+		var plan := loader.prepare(target, record, tables, hosts)
+		for program: Dictionary in plan.get("programs", {}).values():
+			if (int(program.type.value) & 255) != 4: continue
+			var id := int(program.id)
+			if not plan.get("alloy_view_programs", {}).has(id) or plan.resources.has(program.resource):
+				push_error("Second renderer requested for light " + str(id))
+				return false
+			var fields := {}
+			Visual.light_fields(fields, program)
+			if fields.field110: gates[id] = true
+			if int(program.integer.param6.value): blackout = true
+			programs[id] = true
+			# A temporary private target cannot borrow the same numeric player ID.
+			var private_plan := loader.prepare(target, record, tables, {9:{"type":5,"privateToken":1}})
+			if not private_plan.is_empty() or not loader.failure.contains("Private visual target"): return false
+	print("Installed CX view programs ", programs.size(), ", vision gates ", gates.size(), ", blackout ", blackout)
+	return not programs.is_empty() and not gates.is_empty() and blackout
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -16,7 +58,7 @@ func _run() -> void:
 	world.add_child(focus)
 	focus.configure(world)
 	var report := Report.new()
-	var accepted := report.configure(OS.get_cmdline_user_args())
+	var accepted := report.configure(OS.get_cmdline_user_args()) and _check_installed()
 	var counters := Report.feature_totals()
 	accepted = accepted and typeof(counters.get("available")) == TYPE_BOOL \
 		and not report.resolved.has("light-input-registry") and not report.capabilities.has("light_input_registry") \
@@ -30,9 +72,21 @@ func _run() -> void:
 	accepted = accepted and rows.size() == 1 and rows[0].color == [1.0, 0.0, 0.0] and rows[0].radius == 6.0 \
 		and focus.members.has(lamp.get_instance_id()) and not lamp.is_class("Light3D") \
 		and not lamp.has_method("get_rid") and world.find_children("*", "Light3D", true, false).is_empty()
+	var actor := Node3D.new()
+	world.add_child(actor)
+	var replacement := Node3D.new()
+	world.add_child(replacement)
+	accepted = accepted and not focus.view_gate(actor) and not focus.accept_focus(replacement, Vector3.ZERO, 0)
+	accepted = accepted and focus.accept_focus(actor, Vector3.ZERO, 7) and focus.view_gate(actor)
+	# Hysteresis holds in the transition band, even with a bright helper lamp.
+	accepted = accepted and focus.accept_focus(actor, Vector3.ONE * 0.42, 7) and focus.view_gate(actor)
+	accepted = accepted and not focus.view_gate(replacement) and not focus.accept_focus(actor, Vector3.ONE, 7)
+	accepted = accepted and focus.accept_focus(replacement, Vector3.ONE, 0) and not focus.view_gate(replacement)
+	accepted = accepted and not focus.has_method("refresh") and not focus.has_method("own_light")
 	lamp.free()
 	accepted = accepted and focus.members.is_empty() and focus.particle_lighting().lights.is_empty()
 	focus.close()
+	accepted = accepted and not focus.accept_focus(replacement, Vector3.ZERO, 0) and not focus.view_gate(replacement)
 	world.free()
 	if not accepted:
 		push_error("Unexpected light owner or startup receipt " + str(report.errors) + " counters=" + str(counters.keys()))

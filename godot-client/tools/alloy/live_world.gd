@@ -73,6 +73,8 @@ var _glowing: Dictionary[int, Vector3] = {}
 var _placeable_lights
 var _transition_targets
 var _view_lights: Dictionary[int, bool] = {}
+var _vision_effect := 0
+var _focus_color: Array[Vector3] = [Vector3.ZERO]
 
 func configure(viewport: Window) -> String:
 	if DisplayServer.get_name() == "headless":
@@ -125,7 +127,7 @@ func configure(viewport: Window) -> String:
 			&"sheet_detail_span", &"sheet_detail_scroll", &"sheet_bounds", &"sheet_window", &"sheet_pick", &"sheet_close",
 			&"cursor_pixels", &"software_pointer", &"hud_text_inputs", &"map_panel", &"map_bounds", &"map_drag", &"map_viewport", &"map_tile", &"map_button",
 			&"map_pin", &"map_player", &"map_bar", &"pick_map", &"close_map",
-			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"cx_options_pointer", &"cx_options_press_lost",
+			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"focus_lighting", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"cx_options_pointer", &"cx_options_press_lost",
 			&"options_open", &"options_ref", &"options_label", &"options_window", &"options_pick", &"options_bounds",
 			&"options_close", &"keys_open", &"keys_ref", &"keys_label", &"keys_window", &"keys_pick", &"keys_bounds",
 			&"keys_close", &"keys_rail", &"keys_page", &"keys_row",
@@ -1608,6 +1610,7 @@ func _sync_props(world) -> bool:
 	return true
 
 func _sync_blind_lights(world) -> bool:
+	_vision_effect = 0
 	var active: Dictionary = world.effects.alloy_view_lights if is_instance_valid(world.effects) else {}
 	if active.is_empty() and _view_lights.is_empty(): return true
 	var selected := 0
@@ -1627,7 +1630,10 @@ func _sync_blind_lights(world) -> bool:
 				runtime._slot_anchor(view, 0), runtime.type4_head(view), offset.x, offset.y, int(attached))):
 			return false
 		live[effect] = true
-		if attached and id == world.controlled_id and int(program.integer.param6.value) != 0: selected = effect
+		if attached and id == world.controlled_id:
+			# The darkness gate (param5) and blackout (param6) are independent.
+			if runtime.state.field110: _vision_effect = effect
+			if int(program.integer.param6.value) != 0: selected = effect
 	for effect: int in _view_lights:
 		if not live.has(effect) and not _accept(ClassDB.class_call_static(BACKEND, &"remove_view_light", _generation, effect)):
 			return false
@@ -2155,6 +2161,7 @@ func retire(owner: Node = null) -> void:
 	_placed.clear()
 	_glowing.clear()
 	_view_lights.clear()
+	_vision_effect = 0
 	_follow_ready = false
 	_drive_ticket = 0
 	_generation = -1
@@ -2502,9 +2509,22 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	var wind: Array = wind_source.parameters.wind
 	var draw_start := Time.get_ticks_usec() if _profile else 0
 	_world_requested = true
-	if not present_world(delta, int(world.controlled_id), timing.now_ms, wind):
+	var submitted_id := int(world.controlled_id)
+	var submitted_generation := _generation
+	if not present_world(delta, submitted_id, timing.now_ms, wind):
 		if _loading_owner and not _loading_pixels_current(): _loading_lost()
 		return
+	# Only a completed presentation has the corresponding CX light walk.
+	if not is_instance_valid(world) or submitted_generation != _generation or world.generation != _generation: return
+	var lighting = world.focus_lighting
+	if is_instance_valid(lighting) and lighting.requested and submitted_id == world.controlled_id:
+		var actor: Node3D = world.instances.get(submitted_id)
+		if is_instance_valid(actor) and lighting.controlled != null and lighting.controlled.get_ref() == actor:
+			if not _accept(ClassDB.class_call_static(BACKEND, &"focus_lighting", _generation,
+					submitted_id, _vision_effect, _focus_color)): return
+			if not lighting.accept_focus(actor, _focus_color[0], _vision_effect):
+				_accept("Invalid CX focus lighting sample")
+				return
 	if _loading_owner:
 		var ready: Variant = ClassDB.class_call_static(BACKEND, &"loading_art_ready", _loading_owner, _loading_epoch)
 		if not ready is int:

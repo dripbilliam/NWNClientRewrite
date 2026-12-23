@@ -240,6 +240,7 @@ struct Client {
  int (*unlight)(int, int64_t);
  int (*view_light)(int, int64_t, int, int, const char*, const char*, double, const char*, const char*, double, double, int);
  int (*remove_view_light)(int, int);
+ int (*focus_lighting)(int, int64_t, int, float*);
  int (*blind_lights)(int, int);
  int (*check_blind_lights)(int, int, int);
  int (*place)(int, int64_t, const char*, int);
@@ -824,6 +825,7 @@ void bind_client() {
  bind("Unlight", api.unlight);
  bind("ViewLight", api.view_light);
  bind("RemoveViewLight", api.remove_view_light);
+ bind("FocusLighting", api.focus_lighting);
  bind("BlindLights", api.blind_lights);
  bind("CheckBlindLights", api.check_blind_lights);
  bind("Place", api.place);
@@ -2644,7 +2646,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
                 DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey,
                 ConfigOpen, ConfigSync, ConfigEvent, ConfigClose, ConfigPointer, ConfigKey, ConfigFlags, ConfigBounds,
-                CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
+                CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, FocusLighting, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
                 CxInteractBegin, CxInteractKey, CxTabKey, CxTabClick, CxTabState,
@@ -2852,6 +2854,7 @@ Method methods[] = {
  {Op::ViewLight, "view_light", "iuiissfssffi", {"generation", "id", "effect", "program", "model", "clip", "speed", "anchor", "head", "forward", "up", "attached"}},
  {Op::RemoveViewLight, "remove_view_light", "ii", {"generation", "effect"}},
  {Op::BlindLights, "blind_lights", "ii", {"generation", "effect"}},
+ {Op::FocusLighting, "focus_lighting", "iuia", {"generation", "controlled", "effect", "color"}},
  {Op::CheckBlindLights, "check_blind_lights", "iii", {"generation", "selected", "count"}},
  {Op::PlaceStatic, "place_static", "iusfffffff", {"generation", "id", "model", "x", "y", "z", "qx", "qy", "qz", "qw"}},
  {Op::CheckStaticScenery, "check_static_scenery", "iusfffffff", {"generation", "id", "model", "x", "y", "z", "qx", "qy", "qz", "qw"}},
@@ -4051,6 +4054,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.check_camera_cut(integers[0], integers[1]);
    break;
   case Op::TriggerBounds:
+  case Op::FocusLighting:
   case Op::NameplateHook:
   case Op::MapToScreen:
   case Op::PickSegment:
@@ -4079,6 +4083,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    int64_t picked = -2;
    if (bounds) {
     rc = client.trigger_bounds(integers[0], id, xyz);
+   } else if (method.op == Op::FocusLighting) {
+    rc = client.focus_lighting(integers[0], id, integers[2], xyz);
    } else if (method.op == Op::NameplateHook) {
     rc = client.nameplate_hook(integers[0], id, integers[2], xyz);
    } else if (project) {
