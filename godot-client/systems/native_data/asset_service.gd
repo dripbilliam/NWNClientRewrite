@@ -340,18 +340,11 @@ static func _tile_geometry_only(bundle: Dictionary) -> bool:
 			or model.has("native_ascii_preparation") or bundle.has("animation_sources") \
 			or bundle.has("animation_view_identity") or bundle.has("shared_animation_preparation"):
 		return false
-	for part in model.nodes:
-		if not part is Dictionary or not part.get("mesh") is Dictionary or part.mesh.has("native_upload") or part.mesh.has("native_draw_buffers") \
-				or (part.get("skin") is Dictionary and part.skin.has("native_upload")):
-			return false
-	return true
+	return ActorModel.gameplay_bundle(bundle)
 
 static func tile_reference_geometry(bundle: Dictionary) -> bool:
 	return bundle.get(ALLOY_STATIC_GEOMETRY) is bool and bundle[ALLOY_STATIC_GEOMETRY] \
-		and _tile_geometry_only(bundle) and not bundle.has(ALLOY_ACTOR_MATERIALS) \
-		and not bundle.has("textures") and not bundle.has("emitter_textures") \
-		and not bundle.has("enhanced_material_textures") and not bundle.has("native_draw_cache") \
-		and not bundle.has("_raster_upload_sidecar") and not bundle.has("_initial_creature_environment_images")
+		and _tile_geometry_only(bundle) and not bundle.has(ALLOY_ACTOR_MATERIALS)
 
 func publish_result(job: Dictionary,result: Dictionary) -> void:
 	# Validate cold, cached and offline outputs before releasing any result.
@@ -367,11 +360,7 @@ func publish_result(job: Dictionary,result: Dictionary) -> void:
 	var alloy_actor: bool = job.options.has(ALLOY_ACTOR_MATERIALS)
 	if str(result.get("error", "")).is_empty() and (alloy_actor or result.has(ALLOY_ACTOR_MATERIALS)):
 		if not alloy_actor or not admitted or not result.get(ALLOY_ACTOR_MATERIALS) is bool \
-				or not result.alloy_actor_materials or not result.get("value") is Dictionary \
-				or result.has("textures") or result.has("enhanced_material_textures") \
-				or result.has("native_draw_cache") or result.has("_raster_upload_sidecar") or result.has("_initial_creature_environment_images"):
-			# Discard the entire foreign bundle before completion can consume
-			# any image sidecars, even on the error path.
+				or not result.alloy_actor_materials or not ActorModel.gameplay_bundle(result):
 			result = {"id":job.id, "epoch":job.epoch, "resource_name":job.name, "worker_ms":result.get("worker_ms", 0.0),
 				"read_ms":result.get("read_ms", 0.0), "error":"Actor material ownership mismatch for " + str(job.name)}
 	if not job.status_only and job.get("model_scope", false) and str(result.get("error", "")).is_empty() \

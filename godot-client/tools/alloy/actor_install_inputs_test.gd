@@ -129,8 +129,16 @@ func _run() -> void:
 			stale.bundle = blade.duplicate()
 			stale.bundle[field] = {}
 			_reject(staged, [native[0], stale], plan, field)
+		for field in ["native_upload", "native_draw_buffers", "skin"]:
+			var stale: Dictionary = native[1].duplicate(true)
+			# A dormant dummy can later become an attachment. Reject legacy
+			# payloads before creating even the first piece of this actor.
+			var part: Dictionary = stale.bundle.value.nodes[0]
+			if field == "skin": part.skin = {"native_upload": {}}
+			else: part.mesh[field] = {}
+			_reject(staged, [native[0], stale], plan, "nested " + field)
 		_exercise(staged, native, plan)
 	await process_frame
-	_check(_installed == 2 and _rejected == 18, "all controls completed")
+	_check(_installed == 2 and _rejected == 24, "all controls completed")
 	if not _failed: print("Alloy actor install inputs verified — immediate and staged installers made zero Godot material or texture calls")
 	quit(1 if _failed else 0)

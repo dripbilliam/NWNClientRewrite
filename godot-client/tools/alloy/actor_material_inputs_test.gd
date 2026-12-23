@@ -57,6 +57,11 @@ class CheckedAssets extends "res://systems/native_data/asset_service.gd":
 			match corrupt:
 				"unstamped": result.erase(ALLOY_ACTOR_MATERIALS)
 				"wrong_type": result[ALLOY_ACTOR_MATERIALS] = 1
+				"stale_skin", "stale_mesh", "missing_nodes":
+					result.value = result.value.duplicate(true)
+					if corrupt == "missing_nodes": result.value.erase("nodes")
+					elif corrupt == "stale_skin": result.value.nodes[0].skin = {"native_upload": {}}
+					else: result.value.nodes[0].mesh.native_draw_buffers = {}
 				_: result[corrupt] = {}
 		super.publish_result(job, result)
 
@@ -162,7 +167,7 @@ func _run() -> void:
 	_refuse(shared, "auditbody", dyed.merged({"gui_texture_info":1}))
 	await _request(shared, "auditarm", true)
 	for fault in ["unstamped", "wrong_type", "textures", "enhanced_material_textures", "native_draw_cache",
-			"_raster_upload_sidecar", "_initial_creature_environment_images"]:
+			"_raster_upload_sidecar", "_initial_creature_environment_images", "stale_skin", "stale_mesh", "missing_nodes"]:
 		native.corrupt = fault
 		await _request(native, "auditbody", true, fault)
 	native.corrupt = ""

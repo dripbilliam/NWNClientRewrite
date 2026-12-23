@@ -11,6 +11,24 @@ const AsciiNative=preload("res://systems/native_data/ascii_native_animation.gd")
 const Emitter=preload("res://systems/native_data/emitter_data.gd")
 const PackedKeys=preload("res://systems/native_data/packed_animation_keys.gd")
 var packed_keys:=false
+
+# Both worker publication and rig admission accept only CPU model data.
+# Dormant nodes can still become anchors when CX appends another body part.
+static func gameplay_geometry(model: Variant) -> bool:
+	if not model is Dictionary or not model.get("nodes") is Array: return false
+	for part in model.nodes:
+		if not part is Dictionary or not part.get("mesh") is Dictionary \
+				or part.mesh.has("native_upload") or part.mesh.has("native_draw_buffers") \
+				or (part.has("skin") and (not part.skin is Dictionary or part.skin.has("native_upload"))):
+			return false
+	return true
+
+static func gameplay_bundle(bundle: Dictionary) -> bool:
+	return not bundle.has("textures") and not bundle.has("emitter_textures") \
+		and not bundle.has("enhanced_material_textures") and not bundle.has("native_draw_cache") \
+		and not bundle.has("_raster_upload_sidecar") and not bundle.has("_initial_creature_environment_images") \
+		and gameplay_geometry(bundle.get("value"))
+
 static func configured_typed_ascii_keys() -> bool: return not OS.get_cmdline_user_args().has("--ascii-key-write=arrays")
 var typed_ascii_keys:=configured_typed_ascii_keys()
 var failure:=""

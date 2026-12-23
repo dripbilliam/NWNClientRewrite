@@ -6,6 +6,7 @@ const StockAppendTree=preload("res://systems/native_render/native_stock_append_m
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const VisualCurve=preload("res://systems/native_data/visual_curve.gd")
 # Game-side Parts retain authored anchors and picking geometry. CX owns all draw resources.
+const ActorModel=preload("res://systems/native_data/actor_model.gd")
 const Rigs=preload("res://systems/model_rigs.gd")
 const MeshProvenance=preload("res://systems/native_render/visibility/mesh_provenance.gd")
 const ActorAlpha=preload("res://systems/native_render/actor_alpha/actor-alpha-owner.gd")
@@ -166,9 +167,8 @@ func _validate_actor_materials(pieces: Array, plan: Array) -> bool:
 		if not owned is bool or not owned:
 			failure = "Actor material owner does not match the Alloy model plan"
 			return false
-		if (bundle.has("textures") or bundle.has("enhanced_material_textures") or bundle.has("emitter_textures")
-				or bundle.has("native_draw_cache") or bundle.has("_raster_upload_sidecar") or bundle.has("_initial_creature_environment_images")):
-			failure = "Alloy actor bundle contains Godot texture data"
+		if not ActorModel.gameplay_bundle(bundle):
+			failure = "Alloy actor requires gameplay-only model data"
 			return false
 	return true
 
@@ -330,9 +330,6 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 	var model: Dictionary = bundle.value
 	if row.features.has("skin") and not row.has("skin"):
 		failure = "Original ASCII skin data requires native decoding: " + str(model.name)
-		return false
-	if data.has("native_upload") or data.has("native_draw_buffers") or row.get("skin", {}).has("native_upload"):
-		failure = "Unexpected Godot draw or skin data on an Alloy rig"
 		return false
 	var geometry = shared_pool.hidden_geometry(bundle.sha256, index, data)
 	if geometry == null: failure = shared_pool.failure; return false
