@@ -924,8 +924,6 @@ func _profile_process(_delta: float) -> void:
 						environment_shadow_casters.track_stamped_model(instance, entry.bundle.value)
 				if not native and is_instance_valid(admission_parent) and admission_parent.has_meta(StaticRelightSources.SCOPE):
 					StaticRelightSources.stage_object(instance,entry.bundle)
-				if not native and is_instance_valid(admission_parent) and admission_parent.has_meta(preload("res://systems/native_render/stock_ambient_occlusion_placeable_order.gd").SCOPE):
-					preload("res://systems/native_render/stock_ambient_occlusion_placeable_order.gd").stage(admission_parent,instance,entry.bundle)
 				if not native and not door and not placeable and (not templates[name].stock_static_gob.is_empty() or instance.has_meta(ModelLodPublication.Owner.META_OWNER)):
 					StockGobShadow.capture_static(instance,templates[name].stock_static_gob,pool)
 				instances[placement.id]=instance; stats.rendered+=1

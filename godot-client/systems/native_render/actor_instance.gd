@@ -18,7 +18,6 @@ const PointLight=preload("res://systems/native_render/model_point_light.gd")
 const ParticleEmitter=preload("res://systems/native_render/particle_emitter.gd")
 const ModelReference=preload("res://systems/native_render/model_reference.gd")
 const MeshProvenance=preload("res://systems/native_render/visibility/mesh_provenance.gd")
-const StockDynamicParts=preload("res://systems/native_render/stock_second_story_dynamic_parts.gd")
 const ReferenceGraph=preload("res://systems/native_render/reference_graph.gd")
 const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
 const ActorAlpha=preload("res://systems/native_render/actor_alpha/actor-alpha-owner.gd")
@@ -488,7 +487,6 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 		if actor_alpha != null:
 			if not actor_alpha.enroll(mesh, model_index): failure = actor_alpha.failure; mesh.free(); return false
 			preload("res://systems/native_render/native_stock_legacy_actor_material.gd").stamp(shared_pool, mesh, row, raster, model_index, piece, target, model.get("classification_flags"))
-		if model_index == 0: StockDynamicParts.stamp(shared_pool, mesh, row, raster, model.get("classification_flags"))
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if data.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_stamp_flexible_mesh(mesh, data, parts)
 		bind_keyhole = keyhole and material is ShaderMaterial and material.get("stock_keyhole_terrain") == true

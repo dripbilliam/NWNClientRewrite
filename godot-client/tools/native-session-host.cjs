@@ -8,7 +8,6 @@ const featureManifest=require('./native-feature-manifest.cjs');let startupFeatur
 const nuiInboundNumbers=require('./native-nui-inbound-numbers.cjs');
 const {requestChatTellNotice}=require('./chat-tell-notice.cjs');
 const project=path.resolve(__dirname,'..'),root=path.dirname(project),loaded=new Set();
-const {previewProofMatches}=require('./native-character-preview-proof.cjs');
 registerHooks({resolve(specifier,context,next){const value=next(specifier,context);if(specifier==='three'||specifier.startsWith('three/')||/\/(?:character_creation|character_creation_assets|model_parser|model_hierarchy|prepared_model_geometry|network_scene|native_ui_assets|native_rich_text|network_text|nui_skin|inventory_layout|item_icon|main|model_particles|particle_[^/]+|fountain_emitter|fountain_particle_providers|burst_single_emitter|lightning_emitter|emitter_target|model_reference_assets|model_reference_scene|model_references)\.js$/.test(value.url)||/\/(?:export-room|export-rigs|export-particles|particle-simulation|particle-workers|particle-worker|staging-area|staging-content|creation-service|gameplay-text|nui-service|inventory-service)\./.test(value.url))throw Error('Rendering dependency forbidden in native session owner: '+specifier);if(value.url.startsWith('file:'))loaded.add(fileURLToPath(value.url));return value;}});
 const arg=name=>process.argv.find(v=>v.startsWith('--'+name+'='))?.slice(name.length+3);
 const loadingPipeline=require('./native-loading-pipeline.cjs').resolveNativeLoadingPipeline(process.argv.slice(2));
@@ -76,6 +75,9 @@ const creationDirectory=arg('creation-directory'),creationReconnectFrom=arg('cre
 if((creationDirectory||arg('creation-port')||creationReconnectFrom)&&(!creationCheck||!creationDirectory||arg('creation-port')!=='5129'))throw Error('Vault parameters require isolated creation5129');
 const actionCheck=process.argv.includes('--action-check'),localPort=directHandoffCheck||scriptFloatingOwned||levelSourceCheck||creationDirectory?5129:actionAssociateRecordCheck?5127:actionCheck?5125:5121;
 const headlessPlayersCheck=actionCheck&&(actionPlayersCheck||actionQuickbarCheck||actionPolymorphCheck||actionWorldRadialCheck||actionCombatPresentationCheck||actionAssociateRecordCheck||actionNpcCombatCheck||actionNuiObserverCheck)&&headless;
+// The old action fixture required a graphical Godot record and its input receipt.
+// Named headless fixtures and the separate creation trial have their own checks.
+if(actionCheck&&!creationCheck&&!headlessPlayersCheck)throw Error('The Godot character preview test was retired. Use the Alloy connection trial for the rendered chooser.');
 if(actionNuiObserverCheck){
  const selected=new Set(['--action-check','--action-nui-check','--action-nui-observer-fixture','--action-nui-observer-version']);
  const conflicts=process.argv.some(value=>value.startsWith('--action-')&&!selected.has(value.split('=',1)[0])||
@@ -1993,7 +1995,7 @@ async function finish(reason){
    }
   }
   if(menuExitCheck){report.menuExitCheck=value.menu_exit_check;report.success=report.success&&value.menu_exit_check?.success===true&&value.clean_exit===true&&value.gameplay_success===false;}
-  if(actionCheck&&(!report.actions?.success||!report.exportedCharacter||!creationCheck&&!headlessPlayersCheck&&!report.characterPreviewProof?.success))report.success=false;
+  if(actionCheck&&(!report.actions?.success||!report.exportedCharacter))report.success=false;
  if(actionNuiObserverCheck&&nuiObserverLogStart&&report.actions?.success){
   const log=nuiObserverLogStart.file;
   const bytes=await fs.realpath(log)===log&&(await fs.stat(log)).size<=4194304?await fs.readFile(log):Buffer.alloc(0);
@@ -2308,7 +2310,6 @@ async function finish(reason){
  // Pin those dependencies too; hashing only the service cannot certify them.
  sourceFiles.push('tools/server-browser-store.mjs','tools/server-browser-filters.mjs','tools/server-browser-sort.mjs','tools/server-endpoint.mjs','tools/local-protocol.cjs','../src/server_discovery.js','../src/gff_text.js');
  sourceFiles.push('tools/private-login.cjs','../src/network_barter.js','../src/network_world.js','../src/network_game_messages.js');
- sourceFiles.push('tools/native-character-preview-proof.cjs');
  sourceFiles.push('tools/native-local-character-files.mjs');
  sourceFiles.push('tools/native-local-character-discovery.mjs','../electron/workshop_content.mjs');
  sourceFiles.push('../src/network_map_input.js','../src/network_area.js','../src/network_hud_messages.js','tools/native-map-fixture.mjs','tools/native-journal-fixture.mjs');
@@ -2534,7 +2535,7 @@ async function finish(reason){
   // and before Session.connect can deliver its first accepted packet.
   nativeClockOwner=current;nativeClockConnection=connection;report.nativeClockAttach=nativeClockBridge.attach(current,connection);
   if(scriptFloatingCheck)current.peer.on('message',bytes=>{if(ending||session!==current||lobby.connection!==connection)return;try{scriptFloatingHarness.packet(current,connection,bytes);}catch{scriptFloatingHarness.failure??='ScriptFloating original packet observation failed';}});
-  if(localCheck){localPlaying=false;localWork=null;localWalk=false;localWalkAt=0;localWalkProof=null;localWalkOrigin=null;localWalkGeneration=-1;authoritativeDistance=0;localCycleEnding=false;report.firstPlayable=null;report.movementWhileStreaming=null;report.nativeChooserReady=null;report.characterPreviewProof=null;}
+  if(localCheck){localPlaying=false;localWork=null;localWalk=false;localWalkAt=0;localWalkProof=null;localWalkOrigin=null;localWalkGeneration=-1;authoritativeDistance=0;localCycleEnding=false;report.firstPlayable=null;report.movementWhileStreaming=null;report.nativeChooserReady=null;}
   if(creationCheck){const originalSend=current.peer.sendGameMessage.bind(current.peer);report.creationWireSent=[];current.peer.sendGameMessage=async(bytes,...options)=>{if(bytes[0]===112&&bytes[1]===2&&[1,2,14,17,19].includes(bytes[2])){if(report.creationWireSent.length>=8)throw Error('Owned creation wire evidence exceeded its bound');const row={at:Date.now(),major:bytes[1],minor:bytes[2],bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')};if([2,14,17].includes(bytes[2])){const selected=current.selectedServerCharacter;row.source=selected?.source;row.resref=selected?.resref;row.generation=current.characterListGeneration;if(selected){const canonical=creationSelectionCodec.serverCharacterPlayRequest(selected);row.canonical=Buffer.from(bytes).equals(Buffer.from(canonical));}else row.canonical=false;}report.creationWireSent.push(row);}return originalSend(bytes,...options);};}
   if(connectTrial){
    // Only count successful sends belonging to this exact isolated join.
@@ -2906,8 +2907,6 @@ async function finish(reason){
  const {readCatalogCharacter}=await import('./native-local-character-files.mjs');
  lobby=new NativeLobby({listLocal:async()=>{localCatalog.clear();const status=await settings.status(),{discoverLocalCharacterFiles}=await import('./native-local-character-discovery.mjs');const discovered=await discoverLocalCharacterFiles({install,profileDirectory:userDirectory,modsDirectory:status.modsDirectory,disabledMods:status.disabledMods}),rows=discovered.rows;localCharacterRoots=[...discovered.roots,path.join(vault.directory,'blobs')];if(!localCheck)for(const entry of await vault.list())rows.push({key:'vault:'+entry.id,label:entry.name+' (saved)',source:'vault',vaultId:entry.id,file:path.join(vault.directory,'blobs',entry.sha256+'.bic'),catalogStem:entry.id});const {localCharacterFile}=await import('./native-local-character-files.mjs');for(const row of rows){row.nativeFile=await localCharacterFile(row.file);if(row.storageSource)row.nativeFile.storageSource=row.storageSource;localCatalog.set(row.key,row);}report.localDiscovery={rows:rows.length,roots:localCharacterRoots.length,profile:rows.filter(row=>row.source==='local').length,workshop:rows.filter(row=>row.source==='workshop').length};return rows;},readLocal:async (key,expectedFile)=>{const row=localCatalog.get(key);if(!row)throw Error('Unknown local character');if(directHandoffCheck){if(key!=='installed:wizard.bic'||path.resolve(row.file)!==path.join(install,'data/lcv/wizard.bic'))throw Error('Direct handoff installed character identity differs');const bytes=await fs.readFile(row.file);directHandoffHarness.readCharacter(session,lobby.connection,key,bytes);return bytes;}if(scriptFloatingOwned){if(key!=='installed:wizard.bic'||path.resolve(row.file)!==path.join(install,'data/lcv/wizard.bic'))throw Error('ScriptFloating installed Wizard identity differs');const bytes=await fs.readFile(row.file);report.scriptFloatingInstalledCharacter={sha256:crypto.createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length,unchanged:true};return bytes;}if(levelSourceCheck){const recipe=levelSourceHarness.recipe;if(key!==checkedCharacterKey||path.resolve(row.file)!==path.join(install,'data/lcv',recipe.file)||!session?.resolver||session.closed)throw Error('Owned source level-up installed file/scope differs');const original=await fs.readFile(row.file),{parse2da}=await import('../../src/area.js'),{decodeResourceText}=await import('../../src/resource_archive.js'),xp=parse2da(decodeResourceText(await session.resolver.getResource('exptable',2017))),fixture=(await import('./native-level-up-source-fixture.mjs')).xpOnlyLevelSourceCharacter(original,xp,levelSourceName);report.levelUpSourceFixture=fixture.metadata;return fixture.bytes;}if(actionNpcCombatCheck){const fixture=require('./native-npc-combat-character.cjs').exactNpcCharacter(await fs.readFile(row.file));report.actionCharacter=fixture.metadata;return fixture.bytes;}if(actionCheck){const input=await fs.readFile(row.file),fixture=await(await import('./native-actions-fixture.mjs')).actionTestCharacter(input,{rangedWeapon});report.actionCharacter=fixture.metadata;
   if(radialCaster!=='standard'){const spellFixture=await(await import('./native-radial-spell-fixture.mjs')).radialSpellCharacter(fixture.bytes,radialCaster);fixture.bytes=spellFixture.bytes;fixture.metadata.radial=spellFixture.metadata;fixture.metadata.uploadedSha256=spellFixture.metadata.uploadedSha256;}
-  const {parseGff}=await import('../../src/gff.js'),c=parseGff(fixture.bytes,'BIC ').root;
-  report.characterPreviewExpected={sha256:fixture.metadata.uploadedSha256,abilities:Object.fromEntries(['Str','Dex','Con','Int','Wis','Cha'].filter(k=>Number.isInteger(c[k])).map(k=>[k,c[k]])),classes:c.ClassList.filter(v=>Number.isInteger(v.Class)&&Number.isInteger(v.ClassLevel)).map(v=>({id:v.Class,level:v.ClassLevel})),skill_count:(c.SkillList??[]).filter(v=>Number.isInteger(v.Rank)).length,feat_count:(c.FeatList??[]).filter(v=>Number.isInteger(v.Feat)).length,spell_count:c.ClassList.flatMap(v=>Array.from({length:10},(_,level)=>v['KnownList'+level]??[]).flat()).filter(v=>Number.isInteger(v.Spell)).length};
   return fixture.bytes;}return readCatalogCharacter(row,{vault,expectedFile});},resolveName:async value=>value?.text??value?.entries?.[0]?.text??'',publish:send,
   connect:async(connection,details,{signal}={})=>{
    signal?.throwIfAborted();
@@ -3167,7 +3166,7 @@ async function finish(reason){
   if(message.kind==='main-menu-observed'){
    if(startupFeatureManifest){startupFeatureManifest.nativeStartup=message.runtimeFeatures;startupFeatureManifest.verification=featureManifest.verifyNativeObservation(startupFeatureManifest,message.runtimeFeatures,{requireObservedThread:true});await fs.writeFile(output.replace(/\.json$/,'.startup.json'),JSON.stringify(startupFeatureManifest,null,2)+'\n');if(startupFeatureManifest.verification.status==='rejected'){void finish('Native startup feature verification failed: '+startupFeatureManifest.verification.errors.join('; '));return;}}
    report.startupMainMenu={ready:message.ready,mainVisible:message.mainVisible,browserHidden:message.browserHidden,lobbyHidden:message.lobbyHidden};
-   if(startupFeatureCheck&&!menuCheckFinishing){menuCheckFinishing=true;if(!message.ready||!message.browserHidden||!message.lobbyHidden){void finish('Headless startup ownership/readiness check failed');return;}report.headlessStartupScope='Logical menu readiness and capability handshake; headless visibility/pixels are not graphical acceptance';send({kind:'finish'});return;}
+   if(startupFeatureCheck&&!menuCheckFinishing){menuCheckFinishing=true;if(!message.ready||message.mainVisible!==false||!message.browserHidden||!message.lobbyHidden){void finish('Headless startup ownership/readiness check failed');return;}report.headlessStartupScope='Logical menu readiness and capability handshake; headless visibility/pixels are not graphical acceptance';send({kind:'finish'});return;}
    if(menuCheck&&!menuCheckFinishing){menuCheckFinishing=true;if(!message.ready||!message.mainVisible||!message.browserHidden||!message.lobbyHidden){void finish('Native startup did not show Main Menu');return;}send({kind:menuExitCheck?'probe-original-menu-exit':'finish-menu-check'});}return;
   }
   if(message.kind==='browser-observed'){report.browserReady=true;if(menuCheck&&!menuCheckFinishing){menuCheckFinishing=true;send({kind:'finish-menu-check'});}else if(!menuCheck&&localCheck&&!session){
@@ -3238,12 +3237,6 @@ async function finish(reason){
    if(!localCheck||!ownsConnection(message)||!lobby.selectable()||typeof message.key!=='string'||!message.key||message.key!==lobby.selected||message.key!==message.firstKey||message.unadmitted!==true)throw Error('Native chooser readiness is not owned');
    lobby.row({connection:message.connection,key:message.key});
    report.nativeChooserReady={...message,success:true};return;
-  }
-  if(message.kind==='native-character-preview-proof'){
-   if(!actionCheck)throw Error('Native preview proof requires the owned action fixture');
-   if(!ownsConnection(message)||!lobby.selectable()||message.key!==lobby.selected||message.sha256!==lobby.preview?.sha256){report.staleCharacterPreviewProofs=(report.staleCharacterPreviewProofs??0)+1;return;}
-   const valid=previewProofMatches(message,{connection:lobby.connection,key:lobby.selected,sha256:lobby.preview?.sha256},report.characterPreviewExpected);
-   report.characterPreviewProof={...message,success:Boolean(valid)};if(!valid)void finish('Native preview did not match the owned BIC');return;
   }
   if(message.kind==='lobby-page'){await lobby.setPage(message);return;}
   if(message.kind==='lobby-choose'){await lobby.choose(message);return;}
@@ -4029,6 +4022,7 @@ async function finish(reason){
   nativeArgs.unshift('--audio-driver','Dummy');
  }
  if(menuCheck)nativeArgs.push('--menu-check=true');
+ if(startupFeatureCheck)nativeArgs.push('--startup-feature-check=true');
  if(menuExitCheck)nativeArgs.push('--menu-exit-check=true');
  if(!headless&&nativeScreen!==undefined)nativeArgs.unshift('--screen',nativeScreen);
  if(serverNuiModelFixture||(connectTrial&&process.env.NWNANALOG_ALLOY_INFORMATION_CHECK==='1'))nativeArgs.unshift('--audio-driver','Dummy');
@@ -4065,7 +4059,6 @@ async function finish(reason){
  if(!loginTrial&&(localCheck||menuCheck||alloyLiveTrial))nativeArgs.push('--lobby-preferences='+path.join(project,'reports',run+'.lobby.cfg'));
  if(localCheck&&!directHandoffCheck)nativeArgs.push('--local-ui-check=true');
  if(directHandoffCheck)nativeArgs.push('--direct-handoff-check=true','--direct-handoff-progress=true');
- if(actionCheck)nativeArgs.push('--preview-check-key='+checkedCharacterKey);
  if(actionNuiObserverCheck)nativeArgs.push('--actions-nui-observer-version='+actionNuiObserverVersion);
  nativeArgs.push('--preview-directory='+characterPreviewStore.directory);
  if(creationReconnectFrom)nativeArgs.push('--creation-reconnect-report='+report.creationReconnectReference.file,'--creation-reconnect-sha='+report.creationReconnectReference.sha256);
@@ -4335,12 +4328,6 @@ async function finish(reason){
     if(creationCheck)send({kind:'probe-native-creation'});
     else localWork=(async()=>{
      const connection=lobby.connection,key=checkedCharacterKey;if(lobby.selected!==key||!lobby.preview?.sha256)await lobby.choose({connection,key});
-     if(actionCheck&&!headlessPlayersCheck){
-      const sha256=lobby.preview?.sha256,scope={connection,key,sha256},deadline=Date.now()+45000;
-      const ready=()=>report.characterPreviewProof?.success&&lobby.connection===connection&&lobby.selected===key&&lobby.preview?.sha256===sha256&&previewProofMatches(report.characterPreviewProof,scope,report.characterPreviewExpected);
-      while(!ending&&!ready()&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,25));
-      if(ending)return;if(!ready())throw Error('Current native character preview did not become ready');
-     }
      await lobby.play({connection,key});
     })().catch(error=>finish(error.message));
    }
@@ -4354,6 +4341,6 @@ async function finish(reason){
  // The isolated profile trial also exercises the local settings editor,
  // two overlay lifetimes and browser-store rejection and recovery. Keep
  // each step's existing timeout and the ordinary menu watchdog intact.
- if(menuCheck){const deadline=setTimeout(()=>void finish('Native menu check timed out'),preMainTrial?120000:60000);deadline.unref();}
+ if(menuCheck||startupFeatureCheck){const deadline=setTimeout(()=>void finish('Native menu check timed out'),preMainTrial?120000:60000);deadline.unref();}
  if(localCheck){const deadline=setTimeout(()=>void finish('Native localhost check timed out'),(directHandoffCheck||actionCheck||creationCheck||levelSourceCheck||scriptFloatingOwned?360000:120000)*localCycles);deadline.unref();}
 })().catch(error=>void finish(error.message));

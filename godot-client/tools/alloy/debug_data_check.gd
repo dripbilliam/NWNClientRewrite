@@ -298,24 +298,18 @@ func _root_input() -> void:
 	selector.free()
 	under.free()
 
-func _independent_controls() -> void:
-	_scope = _scope_for_login()
-	var dm := preload("res://systems/stock_debug_dm.gd").new()
-	dm.configure(func(): return _scope)
-	dm.request.connect(_capture)
-	root.add_child(dm)
-	var before := _requests
-	dm._password.text = "x".repeat(254)
-	dm._submit(dm._scope)
-	_expect(_received_sample and _requests == before + 1 and dm._password.text.is_empty() and not _delivered.has("password"),
-		"independent DM submission")
-	dm.free()
-	var resman := preload("res://systems/stock_debug_resman.gd").new()
-	resman.configure(func(): return null)
-	root.add_child(resman)
-	resman._refresh()
-	_expect(resman._labels.size() == 9 and resman._labels["Used"].text == "—", "independent cache panel")
-	resman.free()
+func _secondary_input() -> void:
+	var selector := Selector.new()
+	for button in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_XBUTTON1, MOUSE_BUTTON_XBUTTON2]:
+		_expect(not selector._secondary_button(button, true, false), "debug stole an outside press")
+		_expect(not selector._secondary_button(button, false, true), "debug swallowed a foreign release")
+		_expect(selector._secondary_button(button, true, true), "debug press leaked through")
+		_expect(selector._secondary_button(button, false, false), "debug release leaked outside")
+		_expect(not selector._secondary_button(button, false, true), "debug consumed the same release twice")
+	_expect(selector._secondary_button(MOUSE_BUTTON_RIGHT, true, true), "debug press before close")
+	selector._close()
+	_expect(not selector._secondary_button(MOUSE_BUTTON_RIGHT, false, true), "debug retained press after close")
+	selector.free()
 
 func _run() -> void:
 	var base := ProjectSettings.globalize_path("res://../.cache/alloy-host").simplify_path()
@@ -335,7 +329,7 @@ func _run() -> void:
 	_shortcut_focus("window", Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT, Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
 	_shortcut_focus("application", Node.NOTIFICATION_APPLICATION_FOCUS_OUT, Node.NOTIFICATION_APPLICATION_FOCUS_IN)
 	_root_input()
-	_independent_controls()
+	_secondary_input()
 	for name in ["trial_table.2da", "options.cfg", "layout.cfg"]:
 		var path := _folder.path_join(name)
 		if FileAccess.file_exists(path): _expect(DirAccess.remove_absolute(path) == OK, "test file cleanup")

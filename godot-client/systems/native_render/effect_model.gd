@@ -117,8 +117,6 @@ func reload_development_surfaces(bundle: Dictionary, pool) -> String:
 				impact_parts[row.index].area = row.area
 		if row.has("material") and mesh.material_override != row.material:
 			mesh.material_override = row.material
-			if mesh.has_meta(StockDynamicParts.SOURCE): mesh.remove_meta(StockDynamicParts.SOURCE)
-			StockDynamicParts.stamp(pool, mesh, next.nodes[row.index], row.raster, next.get("classification_flags"))
 		mesh.set_meta("native_mesh_source", row.source)
 		row.part.set_meta("native_mesh_source", row.source)
 	bundle_data = bundle

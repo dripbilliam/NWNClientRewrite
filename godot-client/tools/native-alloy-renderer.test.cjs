@@ -27,6 +27,17 @@ function forwarded(argv,portableData=null){
  return nativeArgs;
 }
 
+test('A removed Godot preview cannot satisfy an action test or leave the launcher waiting for a packet',()=>{
+ assert.doesNotMatch(host,/native-character-preview-proof|characterPreviewProof|preview-check-key/);
+ const gate=host.match(/^if\(actionCheck&&!creationCheck&&!headlessPlayersCheck\)throw Error\(.*?\);$/m);
+ assert.ok(gate&&gate.index<host.indexOf('async function finish('));
+ const run=(actionCheck,creationCheck,headlessPlayersCheck)=>runInNewContext(gate[0],{actionCheck,creationCheck,headlessPlayersCheck});
+ assert.throws(()=>run(true,false,false),/Godot character preview test was retired/);
+ run(false,false,false);
+ run(true,false,true);
+ run(true,true,false);
+});
+
 test('Every graphical launch prepares Alloy and prefers a secondary display',()=>{
  assert.match(join,/\[switch\]\$AlloyRenderer\b/);
  assert.match(join,/\[switch\]\$AlloyLiveCheck\b/);

@@ -216,6 +216,7 @@ func _menu_owner(install: String) -> void:
 	owner.configure_pregame({"install":install, "language":"en", "modsDirectory":"", "disabledMods":[]},
 			_scratch, "", false)
 	var menu = owner.pregame
+	_expect(not menu.startup_ready(false), "unopened menu reported data readiness")
 	var browser := preload("res://systems/server_browser.gd").new()
 	root.add_child(browser)
 	menu.source_ready.connect(browser.configure_native.bind(owner.play_menu_click, _renderer))
@@ -226,6 +227,7 @@ func _menu_owner(install: String) -> void:
 		await process_frame
 	if _expect(menu.failure.is_empty() and menu.main is PreMain and menu.main.visible and menu.bindings.bindings_ready,
 			"installed pregame not admitted through the main menu"):
+		_expect(menu.startup_ready(false) and not menu.startup_ready(true), "data readiness admitted a graphical view or lost the installed keymap")
 		_expect(not menu is CanvasItem and not "painter" in menu and menu.find_children("*", "Button", true, false).is_empty(),
 				"Godot artwork or buttons reached CX pregame")
 		_expect(owner.menu_click_stream != null and menu.button_audio_ready and menu.button_audio_failure.is_empty(),

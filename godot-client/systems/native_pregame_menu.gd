@@ -144,6 +144,13 @@ func catalog_ready(_serial: int,value: RefCounted,error: String,stats: Dictionar
 	if is_instance_valid(startup_splash): startup_splash.native_catalog_ready()
 	refresh()
 
+# A data-only startup can publish the installed keymap, but it never
+# admits a CX view. A graphical client must have the current CX page.
+func startup_ready(graphical: bool) -> bool:
+	if closed or not wanted or page != "main" or not failure.is_empty() or not is_instance_valid(main): return false
+	if graphical: return main.is_visible_in_tree() and main.art_ready()
+	return is_instance_valid(catalog) and menu_startup_status().ready and text.tables.has("keymap")
+
 func menu_startup_status() -> Dictionary:
 	# The keymap is the only asynchronous menu input left after catalog discovery.
 	# CX verifies page resources when that page is admitted.

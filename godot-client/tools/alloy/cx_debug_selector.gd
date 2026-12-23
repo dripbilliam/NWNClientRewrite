@@ -20,6 +20,7 @@ var _lost := false
 var _focus_out := 0
 var _dirty := false
 var _held_keys := {}
+var _blocked_buttons := {}
 
 func configure(layout_path: String, frame_admitted: Callable, shortcut: Callable, catalog_source: Callable,
 		stream_source: Callable, read_scope: Callable, sender: Callable) -> void:
@@ -85,6 +86,7 @@ func _close() -> void:
 	_view = 0
 	_lost = false
 	_held_keys.clear()
+	_blocked_buttons.clear()
 	_data.reset()
 	_save_layout()
 
@@ -99,6 +101,7 @@ func pump(renderer) -> bool:
 			_pointer(Vector2.ZERO, -3)
 			_lost = false
 			_held_keys.clear()
+			_blocked_buttons.clear()
 		while wanted:
 			var events: Variant = ClassDB.class_call_static(BACKEND, &"debug_event", _view)
 			if not events is Array: return _renderer._accept(events)
@@ -135,6 +138,13 @@ func _pointer(point: Vector2, button: int, down := false, wheel := 0) -> bool:
 func blocks_pointer(point: Vector2) -> bool:
 	return wanted and _active() and not _lost and not _focus_out and _renderer.local_input_ready() and _pointer(point, -1)
 
+# These buttons have no debug action. Preserve the owner of the down
+# event when a drag crosses the window edge in either direction.
+func _secondary_button(button: int, pressed: bool, covered: bool) -> bool:
+	if not pressed: return _blocked_buttons.erase(button)
+	if covered: _blocked_buttons[button] = true
+	return covered
+
 func handle_input(event: InputEvent) -> bool:
 	if _lost or _focus_out or not _frame_admitted.is_valid() or not _frame_admitted.call(): return false
 	if is_instance_valid(_renderer) and not _renderer.local_input_ready(): return false
@@ -149,6 +159,8 @@ func handle_input(event: InputEvent) -> bool:
 	if event is InputEventMouseButton:
 		match event.button_index:
 			MOUSE_BUTTON_LEFT: return _pointer(event.position, 0, event.pressed)
+			MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_XBUTTON1, MOUSE_BUTTON_XBUTTON2:
+				return _secondary_button(event.button_index, event.pressed, event.pressed and blocks_pointer(event.position))
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 				return _pointer(event.position, -2, false, (1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1) if event.pressed else 0)
 		return blocks_pointer(event.position)

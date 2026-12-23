@@ -1816,6 +1816,11 @@ func _process(_delta: float) -> void:
 			if renderer._startup_active or renderer.stats().get("startupStatus") != null:
 				_fail("Startup status survived menu presentation")
 				return
+			# A viewport press cannot activate a non-activating OS window.
+			# Wait for the same input gate the player must pass before a click.
+			if not renderer.local_input_ready():
+				if not session.request_menu_probe_focus(): _fail("Cannot focus the local CX menu")
+				return
 			if _startup_probe != null and not _startup_probe.menu_ready(menu.pregame): return
 			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_DM_CHECK") == "1" \
 					and OS.get_environment("NWNANALOG_MOUSE_TRIAL") == "1" and not result.has("menuPointer"):

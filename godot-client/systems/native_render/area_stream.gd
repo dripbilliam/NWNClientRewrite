@@ -24,7 +24,6 @@ const Priority=preload("res://systems/native_render/stream_priority.gd")
 const SupportCandidates=preload("res://systems/native_render/native_support_part_candidates.gd")
 const TileLodPublication = preload("res://systems/native_render/native_tile_model_lod_publication.gd")
 const EnvironmentShadowCasters = preload("res://systems/native_render/native_environment_shadow_casters.gd")
-const StockWaterView = preload("res://systems/native_render/native_stock_water_view.gd")
 const StockGrassAreaSource = preload("res://systems/native_render/native_grass_area_source.gd")
 const StockSceneBsp = preload("res://systems/native_render/visibility/bsp_collector.gd")
 const TileDevelopmentReload = preload("res://systems/native_render/native_tile_development_reload.gd")
@@ -36,8 +35,6 @@ var stock_grass_source_requested := false
 var retain_development_tile_grass_sources := false
 var recover_invalid_visuals := false
 var _stock_grass_source: StockGrassAreaSource
-var _stock_water_companions := false
-var _pending_stock_water_parts: Array[Dictionary] = []
 var _tile_lod: TileLodPublication
 var _template_pending: Dictionary={}
 var _template_entry: Dictionary={}
@@ -419,8 +416,6 @@ func open_source(catalog, area_name: String, shared_pool, cache_path: String, ne
 		# Keep per-tile collision and query data. Only CX owns the visible grid.
 		use_terrain_batches = false
 		static_scenery_mode = "individual"
-	_stock_water_companions = (not _alloy_world() and static_scenery_mode == "individual" and not use_terrain_batches
-		and is_instance_valid(world) and world.get_meta(StockWaterView.PREPARE_COMPANIONS, false))
 	if not is_instance_valid(assets):
 		assets=Assets.new(); add_child(assets); assets.completed.connect(model_prepared)
 	if not _alloy_world() and not is_instance_valid(batcher): batcher=TerrainBatches.new(); add_child(batcher)
@@ -647,8 +642,6 @@ func _commit_development_tiles(job: Dictionary) -> String:
 		var replacement: Node3D = replacements[row_index]
 		tile_part_source_ready.emit(index, replacement, bundle.value, false)
 		if generation != old_generation: return "The terrain retired during publication."
-		if _stock_water_companions and bundle.value.has("stock_bumpy_shiny_parts"):
-			_offer_stock_water_parts(replacement, bundle.value, int(definition.tiles[index].orientation))
 		tile_published.emit(index, replacement)
 		if generation != old_generation: return "The terrain retired during publication."
 	bundles.erase(job.name)
@@ -667,7 +660,6 @@ func _tile_model_options() -> Dictionary:
 		return {Assets.ALLOY_STATIC_GEOMETRY:true}
 	var options := {}
 	if recover_invalid_visuals: options[Assets.OPAQUE_DIFFUSE_RECOVERY] = true
-	if _stock_water_companions: options.stock_bumpy_shiny_companions = true
 	if stock_shader_quality_pilot: options.stock_vertex_plain = true
 	if environment_shadow_casters != null and environment_shadow_casters.has_retained_source():
 		options.stock_retained_shadow_topology = true
@@ -744,40 +736,6 @@ func _process(_delta: float) -> void:
 	var began:=Timing.begin()
 	_profile_process(_delta)
 	Timing.finish("callback_terrain",began)
-func _offer_stock_water_parts(model: Node3D, authored: Dictionary, orientation: int) -> void:
-	var world := get_parent()
-	if not is_instance_valid(world):
-		return
-	var owner: Variant = world.get_meta(StockWaterView.PART_OWNER, false)
-	var parts: Array = model.get("parts")
-	for index: int in authored.stock_bumpy_shiny_parts:
-		if index < 0 or index >= parts.size() or index >= authored.nodes.size():
-			continue
-		var part: Node3D = parts[index]
-		if not is_instance_valid(part) or int(part.get_meta("native_part_index", -1)) != index:
-			continue
-		var geometry := part as MeshInstance3D
-		if geometry == null:
-			geometry = part.get_node_or_null("mesh") as MeshInstance3D
-		if geometry == null or geometry.material_override == null:
-			continue
-		if owner is StockWaterView:
-			owner.offer_part(geometry, geometry.material_override, authored.nodes[index], orientation)
-		else:
-			_pending_stock_water_parts.append({"geometry": weakref(geometry), "ordinary": geometry.material_override,
-				"part": authored.nodes[index], "orientation": orientation})
-
-func publish_pending_stock_water_parts(owner: StockWaterView) -> void:
-	var world := get_parent()
-	if (closed or _pending_stock_water_parts.is_empty() or not is_instance_valid(world)
-		or world.get_meta(StockWaterView.PART_OWNER, false) != owner):
-		return
-	var pending := _pending_stock_water_parts
-	_pending_stock_water_parts = []
-	for row in pending:
-		var geometry: MeshInstance3D = row.geometry.get_ref()
-		if is_instance_valid(geometry) and geometry.material_override == row.ordinary:
-			owner.offer_part(geometry, row.ordinary, row.part, row.orientation)
 func _profile_process(_delta: float) -> void:
 	if closed: return
 	poll_definition()
@@ -896,8 +854,6 @@ func _profile_process(_delta: float) -> void:
 			if tile_part_source_ready.has_connections():
 				tile_part_source_ready.emit(int(row.index), model, bundles[row.model].value, has_tile_gob)
 				if generation != row_generation: return
-			if _stock_water_companions and not has_tile_gob and bundles[row.model].value.has("stock_bumpy_shiny_parts"):
-				_offer_stock_water_parts(model, bundles[row.model].value, int(tile.orientation))
 			tile_published.emit(int(row.index),model)
 			if native_order_active() and generation!=row_generation:return
 			if not _alloy_world() and is_instance_valid(static_scenery_batches):static_scenery_batches.consider_tile(int(row.index),model)
@@ -976,7 +932,6 @@ func retire_scope() -> void:
 	if _stock_grass_source != null:
 		_stock_grass_source.close()
 		_stock_grass_source = null
-	_pending_stock_water_parts.clear()
 	if _tile_lod != null: _tile_lod.clear(pool)
 	generation+=1; definition_wait={}; waiting.clear(); requests.clear(); publish_queue.clear(); bundles.clear(); template_keys.clear(); definition={}; light_table={}; light_table_job=-1; failure=""; done=false; completed_tiles=0; failed_tiles=0; recovered_tiles=0;native_tile_cursor=0;native_tile_failure_index=-1;native_tile_batch_forced_off=false;failed_models.clear()
 	batch_queue.clear(); batch_remaining.clear()

@@ -151,7 +151,7 @@ var placeable_lights
 var base_draw_merge
 var base_draw_merge_enabled:=OS.get_cmdline_user_args().has("--base-scenery-draw=merged")
 func invalidate_static_draw(id: int,reason: String) -> void:
-	if (is_instance_valid(base_draw_merge) or has_meta(preload("res://systems/native_render/stock_ambient_occlusion_placeable_order.gd").SCOPE)) and instances.has(id):
+	if is_instance_valid(base_draw_merge) and instances.has(id):
 		preload("res://systems/native_render/static_draw_invalidation.gd").withdraw(instances[id],reason)
 func admit_static_draw(id: int) -> void:
 	if is_instance_valid(base_draw_merge) and instances.has(id):base_draw_merge.consider_instance(id,instances[id])

@@ -407,6 +407,18 @@ static func _compass(check, world, visit: Dictionary, mode: String) -> String:
 	return "No live compass draw for " + mode
 
 static func run(check, world, visit: Dictionary) -> String:
+	# The untimed loopback trial sends viewport input without an activating
+	# desktop click. Ask once at HUD handoff and require the actual focus.
+	var window: Window = check.session.root
+	if check.result.functional_only and check.result.endpoint == "127.0.0.1:5123" and not window.has_focus():
+		visit.quickbarFocusRequested = true
+		window.unfocusable = false
+		window.grab_focus()
+		var deadline := Time.get_ticks_msec() + 3000
+		while not window.has_focus() and Time.get_ticks_msec() < deadline:
+			await window.get_tree().process_frame
+			if not check._same_visit(world, visit): return "Changed area before quickbar input"
+		if not window.has_focus(): return "Window did not accept focus for the CX quickbar"
 	var bar = check.session.gameplay_ui.desktop.quickbar
 	var saved := [bar.quickbar_bank_count, bar.quickbar_side_by_side, bar.quickbar_scale, bar.quickbar_lock_slots,
 		bar.quickbar_position_locked, bar.quickbar_position, bar.quickbar_positions.duplicate(), bar.quickbar_labels_always]

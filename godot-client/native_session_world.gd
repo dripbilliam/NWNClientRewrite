@@ -1328,7 +1328,7 @@ func run() -> void:
 		render_menu.configure_pregame(pregame_sources,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))),render_settings.sound_main_menu_theme,render_settings.startup_splash_enabled)
 		render_menu.pregame.stock_general_work=stock_general_work
 		render_menu.pregame.client_tools_requested.connect(open_client_tools)
-		render_menu.pregame.source_ready.connect(configure_pregame_pointer)
+		if is_instance_valid(_alloy_renderer): render_menu.pregame.source_ready.connect(configure_pregame_pointer)
 		render_menu.pregame.source_ready.connect(func(text, _source, _cache):
 			stock_options.localize_stock_captions(text)
 			if not initialized and not catalog_loading:
@@ -1585,11 +1585,11 @@ func open_startup_menu() -> void:
 	if OS.get_cmdline_user_args().has("--alloy-live-check") and OS.get_environment("NWNANALOG_ALLOY_NUI_CHECK") == "1":
 		deadline = Time.get_ticks_msec() + 60000
 	var graphical := DisplayServer.get_name()!="headless"
-	while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(ui) and ui.failure.is_empty() and (not is_instance_valid(ui.main) or not ui.main.layout_ready or graphical and (not ui.main.art_ready() or not ui.main.is_visible_in_tree())): await process_frame
+	while not closing and Time.get_ticks_msec()<deadline and is_instance_valid(ui) and ui.failure.is_empty() and not ui.startup_ready(graphical): await process_frame
 	if closing: return
 	if is_instance_valid(ui): ui.refresh()
-	var ready: bool=is_instance_valid(ui) and ui.failure.is_empty() and is_instance_valid(ui.main) and ui.main.layout_ready and (not graphical or (ui.main.art_ready() and ui.main.is_visible_in_tree()))
-	report.startup_menu={"ready":ready,"mainVisible":ready and ui.main.is_visible_in_tree(),"browserHidden":not server_browser.wanted,"lobbyHidden":not character_lobby.lobby_visible()}
+	var ready: bool=is_instance_valid(ui) and ui.startup_ready(graphical)
+	report.startup_menu={"ready":ready,"mainVisible":ready and graphical and ui.main.is_visible_in_tree(),"browserHidden":not server_browser.wanted,"lobbyHidden":not character_lobby.lobby_visible()}
 	send({"kind":"main-menu-observed","ready":ready,"mainVisible":report.startup_menu.mainVisible,"browserHidden":report.startup_menu.browserHidden,"lobbyHidden":report.startup_menu.lobbyHidden,"runtimeFeatures":runtime_features_snapshot()})
 	if ready: print("NATIVE_STARTUP_MAIN_MENU_READY")
 func open_render_settings() -> void:
@@ -2042,7 +2042,7 @@ func receive_profiled(message: Dictionary) -> void:
 		"main-menu-open":
 			if not development_assets_started:
 				development_assets_started = true
-				if render_settings.development_assets_enabled: request_development_watch()
+				if render_settings.development_assets_enabled and args.get("startup-feature-check","") != "true" and args.get("menu-check","") != "true": request_development_watch()
 			open_startup_menu()
 		"development-assets-watch-result":
 			accept_development_watch(message)
@@ -2162,14 +2162,19 @@ func receive_profiled(message: Dictionary) -> void:
 # real menu. A window can retire its page synchronously on button release.
 # The isolated probes push viewport events. They cannot trigger the OS
 # click that normally gives this non-activating window its first focus.
-func focus_menu_probe(page) -> bool:
-	if closing or initialized or is_instance_valid(world) or not is_instance_valid(_alloy_renderer) \
-			or not is_instance_valid(page) or page != render_menu.pregame or not is_instance_valid(page.main): return false
-	if not root.has_focus():
-		if args.get("menu-check", "") != "true": return false
+func request_menu_probe_focus() -> bool:
+	if args.get("menu-check", "") != "true" and not OS.get_cmdline_user_args().has("--alloy-live-check"): return false
+	if closing or initialized or is_instance_valid(world) or not is_instance_valid(_alloy_renderer): return false
+	if not root.has_focus() and not report.has("menu_probe_focus_requested"):
 		report.menu_probe_focus_requested = true
 		root.unfocusable = false
 		root.grab_focus()
+	return true
+
+func focus_menu_probe(page) -> bool:
+	if closing or initialized or is_instance_valid(world) or not is_instance_valid(_alloy_renderer) \
+			or not is_instance_valid(page) or page != render_menu.pregame or not is_instance_valid(page.main): return false
+	if not request_menu_probe_focus(): return false
 	var deadline := Time.get_ticks_msec() + 3000
 	while Time.get_ticks_msec() < deadline:
 		if closing or initialized or is_instance_valid(world) or not is_instance_valid(page) or page.closed \
