@@ -49,6 +49,9 @@ func _admitted() -> bool:
 	return current() and not ui.modal_order.has_live_top() and not ui.chat.keyboard \
 			and not ui.inventory.alloy_inventory.keyboard and not _skin.desktop.alloy_spells.keyboard
 
+func _input_ready() -> bool:
+	return _admitted() and _skin.alloy_header._pixel.is_valid() and _skin.desktop.panel_input_ready()
+
 func _focus() -> String:
 	var focus := _editable and body.has_focus() and _admitted()
 	var message: String = _skin.notes.failure if not _skin.notes.failure.is_empty() else _notice
@@ -71,7 +74,7 @@ func sync() -> String:
 	return _focus()
 
 func _send(action: String, text := "", value := 0, mods := 0) -> void:
-	if not _issue.is_empty() or not _editable or not _admitted(): return
+	if not _issue.is_empty() or not _editable or not _input_ready(): return
 	if action != "scroll" and not body.has_focus(): return
 	if action == "insert":
 		if text.is_empty(): return
@@ -97,7 +100,7 @@ func _send(action: String, text := "", value := 0, mods := 0) -> void:
 		_issue = "Journal edit lost its active character"
 
 func _input_event(event: InputEvent) -> void:
-	if _view < 0 or not _editable or not _issue.is_empty() or not _admitted(): return
+	if _view < 0 or not _editable or not _issue.is_empty() or not _input_ready(): return
 	if event is InputEventKey:
 		if not body.has_focus() or event.keycode == KEY_ESCAPE: return
 		body.accept_event()
@@ -111,6 +114,11 @@ func _input_event(event: InputEvent) -> void:
 	_issue = _focus()
 	if _issue.is_empty():
 		_issue = ClassDB.class_call_static(BACKEND, &"journal_note_pointer", _generation, _view, _page, at.x, at.y, mode)
+
+func suspend_pointer() -> String:
+	_events.stop(body)
+	super.cancel_input()
+	return ClassDB.class_call_static(BACKEND, &"journal_note_pointer", _generation, _view, _page, 0, 0, "up")
 
 func cancel_input() -> void:
 	_events.stop(body)

@@ -61,15 +61,33 @@ static func _present(check, world, visit: Dictionary, before: int, serial: int, 
 # before hiding, while hidden, and again after the real window is focused.
 static func restore_editor(check, world, visit: Dictionary, editor, before: Dictionary,
 		field: String, result: Dictionary, draft: String, selected: String) -> String:
+	var on_map := field == "mapNote"
+	if not before.get(field) is Dictionary: return "No initial CX editor in " + field
+	var note: Dictionary = before[field]
+	var same := func(state: Dictionary) -> bool:
+		var map: Variant = state.get("mapPanel")
+		var live: Variant = state.get(field)
+		return is_instance_valid(editor) and live is Dictionary and live.view == note.view and live.serial == note.serial \
+				and live.scene == note.scene and live.edit == note.edit and editor.modal_lease.active and editor.serial == note.serial \
+				and (not on_map or (map is Dictionary and map.view == note.view and map.scene == before.mapPanel.scene and not editor.pending))
+	var hidden := func() -> bool:
+		return not editor.allows_pointer_capture() and not (editor.owner_frame.stage.visible if on_map else editor._pixel.is_valid())
+	var resumed := func(state: Dictionary) -> bool:
+		var live: Dictionary = state[field]
+		return (live.focus if on_map else live.focused) and editor.edit.has_focus() and editor.allows_pointer_capture() \
+				and (not on_map or editor.owner_frame.stage.visible) and live.issued != null and live.issued > 0
+	var intact := func() -> bool: return editor._text(false) == [draft] and editor._text(true) == [selected]
+	result.restore = {"scene":note.scene, "edit":note.edit}
+	return await check_selection(check, world, visit, result.restore, same, hidden, resumed, intact)
+
+static func check_selection(check, world, visit: Dictionary, proof: Dictionary,
+		same: Callable, hidden: Callable, resumed: Callable, intact: Callable) -> String:
 	var window: Window = check.session.root
 	var renderer = check.session._alloy_renderer
 	if window.mode != Window.MODE_WINDOWED or not window.has_focus(): return "Editor check needs its own focused window"
-	var on_map := field == "mapNote"
-	if not before.get(field) is Dictionary or editor._text(false) != [draft] or editor._text(true) != [selected]:
-		return "No initial CX selection in " + field
-	var note: Dictionary = before[field]
-	var proof := {"hidden":0, "lost":false, "restored":false, "scene":note.scene, "edit":note.edit}
-	result.restore = proof
+	if not intact.call(): return "No initial CX selection"
+	var last_hidden := -1
+	proof.merge({"hidden":0, "lost":false, "restored":false})
 	var lost := func(): proof.lost = true
 	var requested := false
 	var issue := ""
@@ -78,42 +96,36 @@ static func restore_editor(check, world, visit: Dictionary, editor, before: Dict
 	for sample in 240:
 		await check.get_tree().process_frame
 		if check.session.closing or not check.is_processing(): break
-		if not check._same_visit(world, visit) or renderer != check.session._alloy_renderer or not is_instance_valid(editor):
+		if not check._same_visit(world, visit) or renderer != check.session._alloy_renderer:
 			issue = "Lost the editor visit during minimize"
 			break
 		var state: Dictionary = renderer.stats()
-		var map: Variant = state.get("mapPanel")
-		var live: Variant = state.get(field)
-		if state.get("generation", -1) != visit.epoch or state.get("faults", -1) != 0 \
-				or (on_map and (not map is Dictionary or map.view != note.view or map.scene != before.mapPanel.scene or editor.pending)) \
-				or not live is Dictionary or live.view != note.view or live.serial != note.serial or live.scene != note.scene or live.edit != note.edit \
-				or not editor.modal_lease.active or editor.serial != note.serial:
-			issue = "CX lost the active document during minimize " + field
+		if state.get("generation", -1) != visit.epoch or state.get("faults", -1) != 0 or not same.call(state):
+			issue = "CX lost the active document during minimize"
 			break
 		if not window.has_focus(): proof.lost = true
 		if proof.hidden < 6:
 			if window.mode != Window.MODE_MINIMIZED or state.surfaceVisible or window.transparent_bg: continue
-			if editor.allows_pointer_capture() or (editor.owner_frame.stage.visible if on_map else editor._pixel.is_valid()):
-				issue = "Hidden editor still allowed input " + field
+			if not hidden.call():
+				issue = "Hidden editor still allowed input"
 				break
 			proof.hidden += 1
 			if proof.hidden == 1:
 				_key(window, KEY_X, 120)
 				_key(window, KEY_ESCAPE)
 			if proof.hidden < 6: continue
-			if editor._text(false) != [draft] or editor._text(true) != [selected]:
+			if not intact.call():
 				issue = "Hidden input changed the CX draft or selection"
 				break
+			last_hidden = state.presents
 			window.mode = Window.MODE_WINDOWED
 			continue
 		if not proof.lost or window.mode != Window.MODE_WINDOWED or not renderer.world_presented(world, visit.epoch): continue
 		if not window.has_focus() and not requested:
 			requested = true
 			window.grab_focus()
-		if not (live.focus if on_map else live.focused) or not editor.edit.has_focus() or not editor.allows_pointer_capture(): continue
-		if on_map and not editor.owner_frame.stage.visible: continue
-		if live.issued == null or live.issued <= 0 or state.presents <= before.presents: continue
-		proof.restored = editor._text(false) == [draft] and editor._text(true) == [selected]
+		if state.presents <= last_hidden or not resumed.call(state): continue
+		proof.restored = intact.call()
 		break
 	if is_instance_valid(window) and window.focus_exited.is_connected(lost): window.focus_exited.disconnect(lost)
 	if check.session.closing or not check.is_processing() or proof.restored: return ""

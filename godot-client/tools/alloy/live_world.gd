@@ -1547,7 +1547,8 @@ func _release_hud_strips(ui, suspend := false, minimized_owner := -1) -> String:
 		if not error.is_empty(): return error
 	var journal = ui.desktop.journal_frame
 	if is_instance_valid(journal) and journal.alloy_header != null:
-		var release_error: String = journal.alloy_header.release(_generation)
+		var header = journal.alloy_header
+		var release_error: String = header.minimize(_generation, minimized_owner) if minimized_owner >= 0 else header.release(_generation)
 		if not release_error.is_empty(): return release_error
 	var skin = ui.desktop.sheet_frame
 	if is_instance_valid(skin) and skin.alloy_header != null:

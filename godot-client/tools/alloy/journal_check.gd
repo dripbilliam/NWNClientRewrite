@@ -196,6 +196,27 @@ func _note_key(code: Key, unicode := 0, shift := false, ctrl := false) -> void:
 		event.pressed = down
 		session.root.push_input(event,true)
 
+# Only runs inside the disposable journal-trials profile checked on entry.
+func _restore_selection(world, before: Dictionary) -> String:
+	var header = _skin.alloy_header
+	var editor = header.notes
+	var identity: String = _skin.notes.key
+	var same := func(state: Dictionary) -> bool:
+		var live: Variant = state.get("journal")
+		return live is Dictionary and live.view == before.view and live.scene == before.scene and live.camera == before.camera \
+				and live.notes is Dictionary and live.notes.text == before.notes.text and live.notes.editor == before.notes.editor \
+				and is_instance_valid(editor) and header.notes == editor and editor.current() and _skin.notes.key == identity \
+				and _panel.journal_lifetime == _receipt.lifetime and _receipt.sends == 1
+	var hidden := func() -> bool: return not header._pixel.is_valid() and not editor._input_ready()
+	var resumed := func(state: Dictionary) -> bool:
+		return state.journal.presents > before.presents and state.journal.notes.focus and state.journal.notes.vertices > 0 \
+				and editor.body.has_focus() and editor._input_ready()
+	var intact := func() -> bool:
+		return _note_text(before, "ij") and _note_text(before, "j", true) and _skin.notes.value == "ij"
+	_receipt.restore = {"scene":before.scene, "edit":before.notes.text}
+	return await preload("res://tools/alloy/map_note_check.gd").check_selection(
+			self, world, _visit, _receipt.restore, same, hidden, resumed, intact)
+
 func _edit_notes(current: Dictionary) -> String:
 	var control: Control = _skin.alloy_header.notes.body
 	var note: Dictionary = current.notes
@@ -411,6 +432,7 @@ func _process(delta: float) -> void:
 	if Time.get_ticks_msec() >= deadline:
 		_fail("Journal timeout waiting for " + step)
 		return
+	if step == "restoring note": return
 	if step == "return to menu":
 		_finish_journal()
 		return
@@ -436,6 +458,13 @@ func _process(delta: float) -> void:
 			or not _skin.display_ready() or state.chat.keyboard or state.chat.editing: return
 	if not _ready_page(current):
 		if current.presents >= 120: _fail("Missing CX journal page after presentation " + str(current))
+		return
+	if step == "selected note" and not _receipt.has("restore"):
+		_advance("restoring note", 20)
+		var error := await _restore_selection(world, current)
+		if session.closing or not is_processing(): return
+		if not error.is_empty(): _fail(error)
+		else: _advance("selected note")
 		return
 	var issue := _header(current)
 	if issue.is_empty(): issue = _act(current)

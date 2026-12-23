@@ -63,9 +63,12 @@ func _up(slot: int) -> void:
 	if _pressed == slot: _pressed = -1
 
 func cancel_input() -> void:
-	_hover = -1
 	if rows != null: rows.cancel_input()
 	if notes != null: notes.cancel_input()
+	_cancel_controls()
+
+func _cancel_controls() -> void:
+	_hover = -1
 	_pressed = -1
 	if is_instance_valid(_frame) and is_instance_valid(_frame.panel): _frame.panel.dragging = false
 	for button: HudButton in _buttons.values():
@@ -158,6 +161,28 @@ func _activate() -> String:
 	panel.present_if_ready()
 	return ""
 
+# A quest update can replace the server record while the personal page stays
+# open. Keep only the document that still belongs to this character.
+func _retain_notes() -> bool:
+	var panel = _frame.panel
+	if notes == null or panel.page != 2 or panel.view_id < 0 or notes.identity != _frame.notes.key \
+			or not current_record(_record): return false
+	_record = panel.view_id
+	notes.retain_record(_record)
+	_frame.layout_ready = true
+	return true
+
+func minimize(generation: int, owner: int) -> String:
+	if view < 0: return ""
+	if generation != _generation or owner != _owner or not is_instance_valid(_frame) or _frame.closed \
+			or not is_instance_valid(_frame.desktop) or _frame.desktop.closed \
+			or not is_instance_valid(_frame.panel) or not _frame.panel.is_visible_in_tree() or not _retain_notes():
+		return release(generation)
+	if not _pixel.is_valid(): return ""
+	_pixel = Callable()
+	_cancel_controls()
+	return notes.suspend_pointer()
+
 func sync(generation: int, pixel: Callable) -> String:
 	if not _failure.is_empty(): return _failure
 	if not is_instance_valid(_frame) or _frame.closed or not is_instance_valid(_frame.desktop):
@@ -170,11 +195,7 @@ func sync(generation: int, pixel: Callable) -> String:
 	if view >= 0 and (_lifetime != panel.journal_lifetime or _owner != desktop.actor_id):
 		var error := release(generation)
 		if not error.is_empty(): return error
-	# A quest update does not replace a local document or its selection.
-	if notes != null and panel.page == 2 and notes.identity == _frame.notes.key and current_record(_record):
-		_record = panel.view_id
-		notes.retain_record(_record)
-		_frame.layout_ready = true
+	_retain_notes()
 	if not current_record(panel.view_id) or (notes != null and notes.identity != _frame.notes.key):
 		var error := _open(generation)
 		if not error.is_empty(): return error

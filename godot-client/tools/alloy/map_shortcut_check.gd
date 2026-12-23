@@ -117,6 +117,82 @@ func _note(catalog, ui, desktop, panel) -> void:
 	skin.free()
 	ui.controls.free()
 
+# A non-encodable key reaches the same input method as an ordinary edit,
+# stopping before an actual CX write. The test never opens a profile file.
+func _journal(ui, desktop) -> void:
+	var frame := preload("res://systems/native_journal_frame.gd").new()
+	var journal := preload("res://systems/server_journal.gd").new()
+	var header_type = preload("res://tools/alloy/cx_journal.gd")
+	ui.inventory = preload("res://systems/native_inventory.gd").new()
+	ui.inventory.item_tooltips = preload("res://systems/native_item_tooltip.gd").new()
+	ui.inventory.alloy_inventory = preload("res://tools/alloy/cx_inventory.gd").new()
+	ui.chat = preload("res://tools/alloy/cx_chat.gd").new()
+	desktop.alloy_spells = preload("res://tools/alloy/cx_spellbook.gd").new()
+	root.add_child(journal)
+	journal.setup("", true)
+	journal.native_skin = frame
+	frame.panel = journal
+	frame.desktop = desktop
+	frame.notes.key = "private-headless"
+	frame.alloy_header = header_type.new(frame)
+	var header = frame.alloy_header
+	journal.open()
+	journal.receive({"kind":"journal-view", "page":2, "viewId":17})
+	header.view = 1
+	header._record = journal.view_id
+	header._generation = desktop.generation
+	header._owner = desktop.actor_id
+	header._lifetime = journal.journal_lifetime
+	frame.layout_ready = true
+	journal.show()
+	var notes := preload("res://tools/alloy/cx_journal_notes.gd").new(frame, desktop.generation, header.view, header.pick, header._bounds)
+	header.notes = notes
+	notes._editable = true
+	notes.body.focus_mode = Control.FOCUS_ALL
+	notes.body.show()
+	notes.body.grab_focus()
+	_check(notes.body.has_focus() and notes._admitted(), "No journal keyboard owner")
+	var renderer := preload("res://tools/alloy/live_world.gd").new()
+	header._pixel = renderer._hud_pixel
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.keycode = KEY_UNKNOWN
+	key.unicode = 0x1f30d
+	root.push_input(key, true)
+	_check(notes._notice.is_empty(), "Hidden journal handled a typed character")
+	_check(frame.notes.drafts.is_empty() and frame.notes.writes == 0, "Hidden journal wrote a draft")
+	header._pixel = Callable()
+	renderer.free()
+	journal.receive({"kind":"journal-view", "page":2, "viewId":18})
+	_check(header.minimize(desktop.generation, desktop.actor_id).is_empty() and header.current_record(18)
+			and notes.current() and notes.body.has_focus(), "Journal refresh replaced the current note")
+	frame.notes.key = "different-headless"
+	_check(not header._retain_notes() and not notes.current(), "Another character inherited personal notes")
+	frame.notes.key = notes.identity
+	desktop.actor_id += 1
+	_check(not header._retain_notes() and not notes.current(), "Another actor inherited personal notes")
+	desktop.actor_id -= 1
+	desktop.generation += 1
+	_check(not header._retain_notes() and not notes.current(), "Another generation inherited personal notes")
+	desktop.generation -= 1
+	journal.receive({"kind":"journal-view", "page":1, "viewId":19})
+	_check(not header._retain_notes() and not notes.current(), "A quest page retained the note editor")
+	journal.receive({"kind":"journal-view", "page":2, "viewId":20})
+	_check(header._retain_notes() and notes.current(), "Current owner did not reacquire personal notes")
+	journal.close_journal()
+	_check(not header._retain_notes() and not notes.current(), "Closed journal retained personal notes")
+	journal.open()
+	journal.receive({"kind":"journal-view", "page":2, "viewId":20})
+	_check(not header._retain_notes() and not notes.current(), "Reopened journal inherited a retired document")
+	header._clear_page()
+	journal.free()
+	frame.free()
+	desktop.alloy_spells.free()
+	ui.chat.free()
+	ui.inventory.alloy_inventory.free()
+	ui.inventory.item_tooltips.free()
+	ui.inventory.free()
+
 func _run() -> void:
 	var install := ""
 	for arg in OS.get_cmdline_user_args():
@@ -165,6 +241,7 @@ func _run() -> void:
 		_key(chord)
 		_check(requests.is_empty() and panel.wanted, "Hidden Map key closed an existing map")
 		_note(catalog, ui, desktop, panel)
+		_journal(ui, desktop)
 		print("Installed Map key ", OS.get_keycode_string(chord.key), " window mode ", root.mode)
 	desktop.free()
 	panel.free()
