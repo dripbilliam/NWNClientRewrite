@@ -314,7 +314,9 @@ if($PlayerName){$nativeStart.ArgumentList.Add('--player-name='+$PlayerName)}
 if($Server){$nativeStart.ArgumentList.Add('--server='+$Server)}
 if($MenuCheck){
  $nativeStart.ArgumentList.Add('--menu-check')
- if(-not $Headless -and $LocalOnly -and $Server -ceq '127.0.0.1:5135' -and $env:NWNANALOG_ALLOY_DETAILS_CHECK -eq '1'){
+ if(-not $Headless -and $LocalOnly -and (
+    ($Server -ceq '127.0.0.1:5135' -and $env:NWNANALOG_ALLOY_DETAILS_CHECK -eq '1') -or
+    ($env:NWNANALOG_ALLOY_PRE_MAIN_DISPLAY_CHECK -eq '1' -and -not $Server))){
   $nativeStart.ArgumentList.Add('--local-only')
  }
 }

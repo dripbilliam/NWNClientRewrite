@@ -40,6 +40,37 @@ const join=fs.readFileSync(path.join(__dirname,'../join-native.ps1'),'utf8');
 const normal=['--local-only','--server=127.0.0.1:5123','--native-screen=1','--run=alloy-smoke'];
 const trial=[...normal,'--alloy-renderer','--alloy-live-trial'];
 
+test('the recorded-load notice follows the actual recorder flag, even with inherited overrides',()=>{
+ const enabled=host.match(/^const recordLoading=process\.argv\.includes\('--record-loading'\);/m);
+ const title=host.match(/^ if\(recordLoading\)nativeArgs\.push\([^\n]*'--recording=true'\);/m);
+ const notice=host.match(/^ nativeEnvironment\.NWNANALOG_ALLOY_RECORDING_NOTICE=.*;$/m);
+ assert.ok(enabled&&title&&notice);
+ for(const on of [true,false]){
+  const nativeEnvironment={NWNANALOG_ALLOY_RECORDING_NOTICE:on?'0':'1'},nativeArgs=[];
+  runInNewContext([enabled[0],title[0],notice[0]].join('\n'),{
+   process:{argv:on?['--record-loading']:[]},path,temporary:'test',nativeArgs,nativeEnvironment
+  });
+  assert.equal(nativeArgs.includes('--recording=true'),on);
+  assert.equal(nativeEnvironment.NWNANALOG_ALLOY_RECORDING_NOTICE,on?'1':'0');
+ }
+});
+
+test('a pregame display check must stay offline and local',()=>{
+ const guard=host.match(/const preMainTrial=menuCheck&&alloyRenderer&&[^;]+;[\s\S]*?throw Error\('Menu display check requires [^;]+;/);
+ assert.ok(guard);
+ const run=(extra={},env={},argv=[])=>runInNewContext(guard[0],{
+  localOnly:true,menuCheck:true,alloyRenderer:true,portableData:null,arg:()=>undefined,
+  process:{env:{NWNANALOG_ALLOY_PRE_MAIN_CHECK:'1',NWNANALOG_ALLOY_PRE_MAIN_DISPLAY_CHECK:'1',...env},argv},...extra
+ });
+ run();
+ for(const change of [{localOnly:false},{menuCheck:false},{alloyRenderer:false},{portableData:'dir'},
+   {arg:name=>name==='server'?'127.0.0.1:5135':undefined},{arg:name=>name==='player-name'?'test':undefined}])
+  assert.throws(()=>run(change),/isolated offline/);
+ for(const env of [{NWNANALOG_ALLOY_LOGIN_CHECK:'draft'},{NWNANALOG_ALLOY_DETAILS_CHECK:'1'},{NWNANALOG_ALLOY_PRE_MAIN_CHECK:'0'}])
+  assert.throws(()=>run({},env),/isolated offline/);
+ assert.throws(()=>run({}, {}, ['--public-servers']),/isolated offline/);
+});
+
 // Exercise just the real option guards and forwarding without launching a client.
 function forwarded(argv,portableData=null){
  validateHostOptions(argv);

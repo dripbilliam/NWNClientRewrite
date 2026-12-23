@@ -106,6 +106,7 @@ public static unsafe partial class LiveClient
                 catalog = _resources?.Stats, modelRetirement = _modelRetirement, streaming = TexRegistry.StreamingStats, textureWorkMs = _textureWorkMs,
                 presents = (_vk?.Presents ?? 0) - _areaStart - (_loadingOnly - _loadingAtAreaStart), retired = _retired,
                 loading = _loading?.Stats, loadingOwner = _loadingOwner, loadingEpoch = _loadingEpoch,
+                recordingNotice = CX.Ui.LoadScreen.PanelUp || MovieService.OnScreen ? null : _recordingNotice?.Vertices,
                 loadingRetired = _loadingRetired, loadingOnly = _loadingOnly, loadingShown = _loadingShown,
                 loadingPanelUp = CX.Ui.LoadScreen.PanelUp,
                 loadingLastOwner = _loadingLastOwner, loadingLastEpoch = _loadingLastEpoch,

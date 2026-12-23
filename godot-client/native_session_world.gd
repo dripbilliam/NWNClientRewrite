@@ -1004,15 +1004,12 @@ func run() -> void:
 	print("NATIVE_SESSION_PROTOCOL_OPEN ",host!=null)
 	if closing or host==null: return
 	catalog_retirement=WorldRetirement.new(); host.add_child(catalog_retirement)
-	root.title="NWN · Alloy"
+	root.title = client_window_title()
 	if DisplayServer.get_name() != "headless" and args.get("offline-replay", "") != "true":
 		var imported: Dictionary = preload("res://systems/native_data/portable_preferences.gd").activate_pending(
 			str(args.get("render-preferences", "user://native-options.cfg")),
 			str(args.get("menu-layout", "user://native-menu-layout.cfg")))
 		report.preference_transfer = {"ok": imported.get("ok", false), "applied": imported.get("applied", false)}
-	if args.get("recording","")=="true":
-		var banner_layer:=CanvasLayer.new(); banner_layer.layer=120; host.add_child(banner_layer)
-		var banner:=Label.new(); banner.text="RECORDING AREA LOADS · Quit through Main Menu when finished"; banner.position=Vector2(12,40); banner.add_theme_color_override("font_color",Color.YELLOW); banner.add_theme_color_override("font_outline_color",Color.BLACK); banner.add_theme_constant_override("outline_size",5); banner.mouse_filter=Control.MOUSE_FILTER_IGNORE; banner_layer.add_child(banner)
 	var login_layout:=str(args.get("menu-layout","user://native-menu-layout.cfg"))
 	login_profiles=load("res://tools/alloy/cx_login_profiles.gd").new()
 	root.add_child(login_profiles)
@@ -2332,6 +2329,7 @@ func clear_server_audio() -> void:
 		server_audio_streams.queue_free()
 		server_audio_streams=null
 func reset_session() -> void:
+	root.title = client_window_title()
 	if is_instance_valid(_alloy_renderer): _alloy_renderer.close_device(session_connection)
 	if is_instance_valid(arelith_door_skill_idle): arelith_door_skill_idle.stop()
 	arelith_door_skill_idle = null

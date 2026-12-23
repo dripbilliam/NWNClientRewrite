@@ -3993,6 +3993,9 @@ async function finish(reason){
   NWN_CLIENT_NOTICE_ELECTRON_DIRECTORY:portableData?'':process.env.NWN_CLIENT_NOTICE_ELECTRON_DIRECTORY??'',
  };
  const nativeEnvironment={...process.env,...renderConfiguration.environment,...noticeEnvironment};
+ // Match the recorder actually started by this host. An inherited flag
+ // cannot turn the recording notice on or off independently of it.
+ nativeEnvironment.NWNANALOG_ALLOY_RECORDING_NOTICE=recordLoading?'1':'0';
  if(alloyRenderer){
   // Do not pass inherited legacy render overrides into the native client.
   for(const key of Object.keys(nativeEnvironment))if(/^NWN_(?:PARTICLE_(?:PRESENTATION|LIGHTING)|NATIVE_(?:LIGHTING|LIGHT_HISTORY|MAX_LIGHTS|SURFACE_OUTPUT|POSTPROCESS_(?:MASK|MIDPOINT|INTENSITY|VIBRANCE)|GAMMA|SHADOW_LIGHTS))$/i.test(key))delete nativeEnvironment[key];

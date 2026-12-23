@@ -17,6 +17,8 @@ public static unsafe partial class LiveClient
         Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_OFFSCREEN_CHECK") == "1";
 
     private static Window? _fpsWindow, _streamingWindow;
+    private static RecordingNotice? _recordingNotice;
+    internal static bool RecordingLoads => _recordingNotice != null;
 
     internal static void InstallUi(ExtenderLog log)
     {
@@ -49,6 +51,8 @@ public static unsafe partial class LiveClient
             bar.DrawContent?.Method.DeclaringType != typeof(StreamingBarService))
             throw new InvalidOperationException("CX did not register its streaming bar.");
         _streamingWindow = bar;
+        if (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_RECORDING_NOTICE") == "1")
+            _recordingNotice = new RecordingNotice();
         Theme.Apply();
         // Register the same settings window for the lifetime of this UiHost.
         // Its startup self-check runs before the first viewport and catalog.
@@ -58,6 +62,8 @@ public static unsafe partial class LiveClient
 
     internal static void ReleaseUi()
     {
+        _recordingNotice?.Dispose();
+        _recordingNotice = null;
         if (!UiHostService.StandaloneActive) return;
         ServerPing.ReleaseStandalone();
         KnobPanelService.ReleaseStandalone();

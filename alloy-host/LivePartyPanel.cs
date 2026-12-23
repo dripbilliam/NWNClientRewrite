@@ -235,7 +235,8 @@ internal sealed partial class LiveArea
     private static DbId CastPanel(DbId scene, DbId camera, int px, int py, out int part, DbId ignore = default)
         => CastPanel(scene, camera, px, py, out part, out _, ignore);
 
-    private static DbId CastPanel(DbId scene, DbId camera, int px, int py, out int part, out Vector3 point, DbId ignore = default)
+    private static DbId CastPanel(DbId scene, DbId camera, int px, int py, out int part, out Vector3 point,
+        DbId ignore = default, DbId notice = default)
     {
         part = -1;
         point = default;
@@ -247,7 +248,8 @@ internal sealed partial class LiveArea
         // A null-info CX pick with the actual part retained for scrollbar input.
         HitFeed.Sync();
         var query = HitQuery.Pick(scene, from, to);
-        if (!ignore.IsNull) { query.Ignore = [ignore]; query.IgnoreCount = 1; }
+        if (!notice.IsNull) { query.Ignore = [ignore, notice]; query.IgnoreCount = 2; }
+        else if (!ignore.IsNull) { query.Ignore = [ignore]; query.IgnoreCount = 1; }
         if (!HitTest.Cast(in query, out var hit) || !SceneDb.Objects.Valid(hit.Obj) ||
             SceneDb.ObjScene[hit.Obj.Index] != scene) return default;
         part = hit.Part;

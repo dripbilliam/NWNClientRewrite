@@ -432,6 +432,9 @@ func dispatch_protocol_messages(messages: Array,_wire_sizes: PackedInt32Array) -
 func native_material_policy_ready() -> void: pass
 func native_scene_retiring(_owner: Node3D) -> void: pass
 func carry_area_audio_for_transition(_owner: Node3D, _next_generation: int) -> void: pass
+func client_window_title(base_title: String = "NWN · Alloy") -> String:
+	return base_title + " · RECORDING AREA LOADS" if args.get("recording", "") == "true" else base_title
+
 func configure_area_audio_transition(_opening: Node3D) -> void: pass
 func configure_world_presentation(opening: Node3D) -> void:
 	# Both the staged and synchronous admission paths publish the same owner.
@@ -607,7 +610,8 @@ func receive(message: Dictionary) -> void:
 				return
 			var install:=str(message.install)
 			interactive=bool(message.get("interactive",false)); report.interactive=interactive
-			module_name=str(message.get("moduleName","Prelude")); server_label=str(message.get("serverLabel","LOCAL")); root.title="Alloy · "+module_name+" · "+server_label
+			module_name=str(message.get("moduleName","Prelude")); server_label=str(message.get("serverLabel","LOCAL"))
+			root.title = client_window_title("Alloy · " + module_name + " · " + server_label)
 			catalog_loading=true
 			var sources: Dictionary=message.get("resourceSources",{"install":install,"archives":[{"path":str(message.get("moduleFile",install.path_join("data/nwm/Prelude.nwm"))),"priority":100000000}]})
 			var language:=str(sources.get("language","en"))

@@ -86,6 +86,11 @@ public static unsafe partial class LiveClient
                 TexRegistry.CheckCatalogTextures();
                 source.InstallModels();
                 RegisterObjectFactory(FrameRegistry.Global, new ExtenderLog());
+                if (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_RECORDING_NOTICE") == "1")
+                {
+                    RecordingNotice.Check(log);
+                    if (source.HasFixture("pmh0", 2002)) LiveArea.CheckLoadingNotice(source);
+                }
                 CatalogModelProbe.Check(source);
                 if (source.HasFixture("pmh0", 2002)) ModelChurnProbe.Check(source);
                 TileReferenceCheck.Check(source);

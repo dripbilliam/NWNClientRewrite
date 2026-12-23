@@ -69,9 +69,9 @@ function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]
         $Parameters = @('--') + $coreFlags
     }
     $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"
-    if ($Name -in 'light_input_owner_check','wardrobe_pixels_check','equipment_pixels_check','creature_pixels_check','actor_lifetime_check','effect_models_check','nameplate_pixels_check','pose_pixels_check',
+    if ($Name -in 'catalog_inputs_test','light_input_owner_check','wardrobe_pixels_check','equipment_pixels_check','creature_pixels_check','actor_lifetime_check','effect_models_check','nameplate_pixels_check','pose_pixels_check',
             'playback_pixels_check','playback_late_check','loose_item_check','foot_inputs_check','tile_pixels_check','keyhole_world_check','pick_segment_check','water_noise_check','program_texture_check') {
-        # The live CX scene checks also start the HUD and require its font exports.
+        # The notice and live HUD checks require the GUI runtime's font exports.
         $gui = Get-Content -LiteralPath "$project/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
         $exe = Join-Path $project $gui.relative
         if ($Name -eq 'tile_pixels_check') { $Marker = 'Alloy tile pixels verified' }
@@ -248,7 +248,21 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'program_texture_check' 'CX actor texture ownership verified' @('--','--skins','--model-template=packed') '-packed'
             $checks += 'object_identity_check', 'session_motion_check', 'actor_lifetime_check'
         }
-        foreach ($name in $checks) { Invoke-AlloyClientCheck $name }
+        foreach ($name in $checks) {
+            if ($name -ne 'catalog_inputs_test') { Invoke-AlloyClientCheck $name; continue }
+            # The catalog test has no session or recorder. Exercise the CX
+            # notice against the real font exports without recording a game.
+            $oldNotice = $env:NWNANALOG_ALLOY_RECORDING_NOTICE
+            try {
+                $env:NWNANALOG_ALLOY_RECORDING_NOTICE = '1'
+                Invoke-AlloyClientCheck $name 'Alloy catalog inputs verified'
+                foreach ($proof in 'CX recording notice verified', 'CX loading notice wrapped') {
+                    if (!(Select-String -LiteralPath (Join-Path $out "$name.log") -SimpleMatch $proof -Quiet)) {
+                        throw "Missing notice evidence for $proof"
+                    }
+                }
+            } finally { $env:NWNANALOG_ALLOY_RECORDING_NOTICE = $oldNotice }
+        }
         if ($TilePixels) {
             if (!(Select-String -LiteralPath (Join-Path $out 'catalog_inputs_test.log') -SimpleMatch 'Alloy tile main lights verified' -Quiet)) {
                 throw 'Missing installed tile main light evidence'

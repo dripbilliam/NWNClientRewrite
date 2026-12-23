@@ -18,7 +18,7 @@ internal sealed partial class LiveArea
         private const float Unit = TextObjects.UnitPerPixel;
         private readonly SessionCatalog _source;
         private readonly DbId[] _labels = new DbId[Tags.Length];
-        private DbId _scene, _camera, _panel, _bar, _cancel, _caption, _badge;
+        private DbId _scene, _camera, _panel, _bar, _cancel, _caption, _badge, _recording;
         private Vector4 _buttonBox;
         private int _width, _height, _parts, _presents, _issued;
         private string _art = "";
@@ -84,6 +84,18 @@ internal sealed partial class LiveArea
                 _buttonBox = SheetBox(SceneDb.HitObjBMin[_cancel.Index], SceneDb.HitObjBMax[_cancel.Index]);
                 TextSlots.SetMaxHeight(_badge, _buttonBox.W * Unit);
                 SetStoreText(_badge, WindowInputs.EncodeChat("Loading area…"), false);
+                // CX suppresses UiHost windows while the loading bar owns the
+                // screen. Put the same notice on LOAD_SCREEN for that interval.
+                if (LiveClient.RecordingLoads)
+                {
+                    _recording = TextObjects.Create(_scene, -1);
+                    if (_recording.IsNull || TextSlots.SetFont(_recording, JournalName(caption, "AurString_Font")) < 0)
+                        throw new InvalidDataException("Missing loading notice font.");
+                    TextSlots.SetColorDefault(_recording, 1, 1, 0, 1);
+                    TextSlots.SetTextWrapping(_recording, true);
+                    TextSlots.SetAlignment(_recording, 0);
+                    TextSlots.SetAlignmentVertical(_recording, 0);
+                }
                 RequireActive();
                 nint shell = Facade.ObjectShell(_bar);
                 if (!RustHost.LoadBarStandalone(shell, true))
@@ -101,6 +113,8 @@ internal sealed partial class LiveArea
                 !Attached(_panel, default) || !Attached(_bar, _panel) || !Attached(_cancel, default) ||
                 !Attached(_caption, _cancel) || !Attached(_badge, _cancel) || Facade.ObjectShell(_bar) == 0)
                 throw new InvalidOperationException("Stale CX loading panel.");
+            if (LiveClient.RecordingLoads ? !Attached(_recording, default) : !_recording.IsNull)
+                throw new InvalidOperationException("Stale loading recording notice.");
             foreach (var id in _labels)
                 if (!Attached(id, _panel)) throw new InvalidOperationException("Detached LOAD_SCREEN label.");
 
@@ -207,11 +221,30 @@ internal sealed partial class LiveArea
                 MapPose(_cancel, new((left - _buttonBox.X) * Unit, (_buttonBox.Y - top) * Unit, 2), Quaternion.Identity);
                 DbAnim.ComposeFor(_caption);
                 DbAnim.ComposeFor(_badge);
+                if (!_recording.IsNull)
+                {
+                    PlaceNotice(_recording, WindowInputs.EncodeChat(RecordingNotice.Message), width, height,
+                        _compact ? 16 + _buttonBox.W + 8 : 40);
+                }
                 HitFeed.Fold();
                 _placed = true;
             }
             RequestGuiView(_scene, _camera);
             _requested = true;
+        }
+
+        internal static void PlaceNotice(DbId id, ReadOnlySpan<byte> message, int width, int height, float y)
+        {
+            TextSlots.SetPosition(id, new((12 - width * .5f) * Unit, (height * .5f - y) * Unit, 2));
+            TextSlots.SetMaxWidth(id, Math.Max(1, width - 24) * Unit);
+            TextSlots.SetMaxHeight(id, Math.Max(1, height - y) * Unit);
+            // RefreshDisplay only remeasures existing lines. Supply the message
+            // after sizing so CX wraps it afresh on compact and resize edges.
+            TextSlots.SetText(id, message);
+            if (TextObjects.Of(id) is not { } doc || !EditSelect.Joined(doc).SequenceEqual(message))
+                throw new InvalidDataException("Incomplete loading notice.");
+            TextSlots.RefreshDisplay(id);
+            DbAnim.ComposeFor(id);
         }
 
         internal void Presented()
@@ -232,7 +265,7 @@ internal sealed partial class LiveArea
         {
             RequireActive();
             if (!_canHit || !_placed || _requested) return false;
-            var target = CastPanel(_scene, _camera, x, y, out _, _panel);
+            var target = CastPanel(_scene, _camera, x, y, out _, out _, _panel, _recording);
             return target == _cancel || target == _caption;
         }
 
@@ -256,6 +289,7 @@ internal sealed partial class LiveArea
                     clip = DbAnim.CurrentAnimation(_bar), sample, length,
                     panelUp = LoadScreen.PanelUp, barMatched = LoadScreen.Bar() == Facade.ObjectShell(_bar),
                     issued = _issued, presents = _presents,
+                    recordingVertices = _recording.IsNull ? 0 : TextObjects.Of(_recording)!.QuadVerts,
                     labels = _labels.Select((id, i) => new
                     {
                         tag = Tags[i], text = id.Value, vertices = TextObjects.Of(id)!.QuadVerts,
@@ -287,6 +321,7 @@ internal sealed partial class LiveArea
             }
             foreach (DbId id in _labels)
                 if (SceneDb.Objects.Valid(id)) TextObjects.Destroy(id);
+            if (SceneDb.Objects.Valid(_recording)) TextObjects.Destroy(_recording);
             if (SceneDb.Objects.Valid(_badge)) TextObjects.Destroy(_badge);
             if (SceneDb.Objects.Valid(_caption)) TextObjects.Destroy(_caption);
             if (SceneDb.Objects.Valid(_cancel)) DestroyModelObject(_cancel);
