@@ -123,7 +123,7 @@ public static unsafe partial class LiveClient
                 levelNotice = _levelNotice?.Stats, levelNoticeRetired = _levelNoticeRetired, levelNoticeShown = _levelShown && _levelNotice != null,
                 preBrowser = _preBrowser?.Stats, preBrowserRetired = _preBrowserRetired,
                 preNotice = _preNotice?.Stats, preNoticeRetired = _preNoticeRetired,
-                movie = MovieStats, startupSplash = _startupSplash?.Stats, preMain = _preMain?.Stats, mainGate = GameGate.AtMainMenu, inModule = GameGate.InModule,
+                movie = MovieStats, startupStatus = _startupStatus?.Receipt, startupSplash = _startupSplash?.Stats, preMain = _preMain?.Stats, mainGate = GameGate.AtMainMenu, inModule = GameGate.InModule,
                 preMainRetired = _preMainRetired, preMainGrab = _preMain != null && CX.Ui.UiHost.HasPointerGrab,
                 preMainGear = _preMain == null ? null : SpellbookCheck.OptionsGear(),
                 preMainSettings = _preMain == null ? null : SpellbookCheck.SettingsPanel(),
@@ -759,6 +759,7 @@ public static unsafe partial class LiveClient
             if (_owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Shutdown on wrong thread.");
             try
             {
+                ReleaseStartupStatus();
                 if (_preMain != null || _preBrowser != null || _preLoadingView > 0) ReleasePreMain();
                 else ReleaseArea();
             }

@@ -17,6 +17,45 @@ namespace NWNAnalog.AlloyHost;
 // Nothing from the last module, even a camera, is valid here.
 public static unsafe partial class LiveClient
 {
+    private static StartupStatus? _startupStatus;
+
+    private static void ReleaseStartupStatus()
+    {
+        var status = _startupStatus;
+        _startupStatus = null;
+        status?.Dispose();
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int StartupDraw(int width, int height, double delta, double scale, byte* text, int completed, int total)
+    {
+        try
+        {
+            RequireOwner();
+            if (_ui == 0 || _resources != null || _area != null || GameGate.InModule || _deviceConnection >= 0 ||
+                _nui != null || _config != null || MovieFrame.StandaloneRows.Ok)
+                throw new InvalidOperationException("Invalid startup status admission.");
+            var vk = _vk!;
+            int status = BeginPanelFrame(vk, ref width, ref height, delta, scale, false, beforeCatalog: true);
+            if (status != 0) return status;
+            _startupStatus ??= new StartupStatus(_log!);
+            _startupStatus.Update(Text(text), completed, total);
+            _startupStatus.Queue(width, height);
+            int frames = PresentPanelFrame(vk, false, false);
+            try { _startupStatus.Presented(); }
+            finally { EndPanelFrame(vk, frames); }
+            return _window!.TryPlaceBelow(ref width, ref height, true) ? 0 : 3;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int StartupClose()
+    {
+        try { RequireOwner(); ReleaseStartupStatus(); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
     // Movie playback precedes catalog admission. It has a window and an
     // actual decode, but no menu, area, or fabricated scene to submit.
     private static int _moviesRetired;
@@ -35,10 +74,10 @@ public static unsafe partial class LiveClient
         try
         {
             RequireOwner();
-            if (_ui == 0 || _resources != null || _area != null || GameGate.InModule || rgba == null || bytes <= 0)
+            if (_ui == 0 || _resources != null || _area != null || GameGate.InModule || _startupStatus != null || rgba == null || bytes <= 0)
                 throw new InvalidOperationException("Invalid startup movie admission.");
             var vk = _vk!;
-            int status = BeginPanelFrame(vk, ref width, ref height, delta, scale, false, movie: true);
+            int status = BeginPanelFrame(vk, ref width, ref height, delta, scale, false, beforeCatalog: true);
             if (status != 0) return status;
             int before = MovieService.StandaloneDraws;
             MovieService.ShowStandalone(new ReadOnlySpan<byte>(rgba, bytes), w, h, displayWidth, displayHeight);
@@ -92,7 +131,7 @@ public static unsafe partial class LiveClient
         try
         {
             RequireOwner();
-            if (_ui == 0 || MovieFrame.StandaloneRows.Ok || _preMain != null || _preBrowser != null || _resources != null || _area != null || _settingsIcons != null ||
+            if (_ui == 0 || _startupStatus != null || MovieFrame.StandaloneRows.Ok || _preMain != null || _preBrowser != null || _resources != null || _area != null || _settingsIcons != null ||
                 GameGate.InModule || view <= Math.Max(_preMainRetired, Math.Max(_preBrowserRetired, _preNoticeRetired)) || !UiHostService.StandaloneActive || !GuiPass.Capturing)
                 throw new InvalidOperationException("Invalid pregame menu admission.");
             if (role is not (>= 0 and <= 10 or 12 or 13 or 15 or 16 or 17 or 18 or 19 or 20 or 21 or 22 or 23 or 24 or 25 or 28 or 29 or 30 or 31 or 33 or 34 or LoadingRole)) throw new InvalidOperationException("Invalid pregame role.");
@@ -139,12 +178,12 @@ public static unsafe partial class LiveClient
 
     // Menu and area loading both submit real GuiPass views on the active
     // presentation surface. Neither requires a world camera or actor.
-    private static int BeginPanelFrame(VkBackend vk, ref int width, ref int height, double delta, double guiScale, bool main, bool movie = false)
+    private static int BeginPanelFrame(VkBackend vk, ref int width, ref int height, double delta, double guiScale, bool main, bool beforeCatalog = false)
     {
         AttachSurface(vk, width, height);
         if (!_window!.TryPlaceBelow(ref width, ref height, false)) return 3;
-        // The movie's decoded rows precede all catalog-backed views.
-        if (movie) FrameRegistry.Global.Run(FramePhase.Start);
+        // The loader and movie have no catalog or panel pointer yet.
+        if (beforeCatalog) FrameRegistry.Global.Run(FramePhase.Start);
         else if (!TexRegistry.TexturesReady()) return 2;
         EnsureTarget(width, height);
         if (!GuiPass.Capturing || AlloyGate.Failed || vk.HostFrameHeld || !vk.HostWindowAttached ||
@@ -152,7 +191,7 @@ public static unsafe partial class LiveClient
             throw new InvalidOperationException($"No CX panel frame. {GuiPass.Stats()} {AlloyGate.CapabilityReason} " +
                 $"held={vk.HostFrameHeld} attached={vk.HostWindowAttached} views={RenderSnapshot.Building.ViewCount}/{DbFeed.ViewCount}");
         WindowInputs.Publish((float)guiScale, (float)delta, atMainMenu: main);
-        if (!movie) RequestPointer();
+        if (!beforeCatalog) RequestPointer();
         return 0;
     }
 
@@ -182,7 +221,7 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreMainDraw(int view, int width, int height, double delta, double guiScale, int visible, int keysView, int videoView, int covered, int browserView, int noticeView,
-                                  int splashActive, double splashAlpha)
+                                  int splashActive, double splashAlpha, byte* startupNotice)
     {
         try
         {
@@ -225,6 +264,8 @@ public static unsafe partial class LiveClient
             if (status == 2) return status;
             _preNoticeShown = _preBrowserShown = _preMainShown = _preKeysShown = _preVideoShown = false;
             if (status != 0) return status;
+            if (menu != null) menu.StartupNotice = show && !blocked && !splash && !menu.Multiplayer
+                ? Text(startupNotice) : "";
             if (show) menu!.RequestView();
             else if (keysView > 0) menu!.RequestKeys(keysView);
             else if (videoView > 0) menu!.RequestVideo(videoView);

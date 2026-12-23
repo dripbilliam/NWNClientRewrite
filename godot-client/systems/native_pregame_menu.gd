@@ -74,8 +74,11 @@ func configure(source: Dictionary,cache: String,layout: String,settings,splash_s
 	sources=source.duplicate(true); cache_path=cache; layout_path=layout; window_settings=settings
 	started_at=Time.get_ticks_usec()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); mouse_filter=Control.MOUSE_FILTER_IGNORE; hide()
-	status=Label.new(); add_child(status); status.text="Preparing menu resources…"; status.position=Vector2(24,24); status.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	icon_loading_bar=ProgressBar.new(); add_child(icon_loading_bar); icon_loading_bar.position=Vector2(24,54); icon_loading_bar.custom_minimum_size=Vector2(320,18); icon_loading_bar.size=Vector2(320,18); icon_loading_bar.show_percentage=false; icon_loading_bar.mouse_filter=Control.MOUSE_FILTER_IGNORE; icon_loading_bar.hide()
+	if not is_instance_valid(alloy_renderer):
+		status=Label.new(); add_child(status); status.text="Preparing menu resources…"; status.position=Vector2(24,24); status.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		icon_loading_bar=ProgressBar.new(); add_child(icon_loading_bar); icon_loading_bar.position=Vector2(24,54); icon_loading_bar.custom_minimum_size=Vector2(320,18); icon_loading_bar.size=Vector2(320,18); icon_loading_bar.show_percentage=false; icon_loading_bar.mouse_filter=Control.MOUSE_FILTER_IGNORE; icon_loading_bar.hide()
+	else:
+		set_process(false)
 	var show_splash: bool=splash_setting if splash_setting is bool else Splash.enabled(str(sources.get("profileDirectory","")))
 	if show_splash:
 		startup_splash=Splash.new()
@@ -89,29 +92,70 @@ func configure(source: Dictionary,cache: String,layout: String,settings,splash_s
 		startup_movies.finished.connect(finish_startup_movies)
 	loader=Loader.new(); add_child(loader); loader.completed.connect(catalog_ready); loader.start(sources)
 	get_viewport().size_changed.connect(place)
+# Query current work directly. Catalog discovery has no denominator until
+# the loader reports a counted phase or the actual menu cohort is known.
+func _startup_work() -> Dictionary:
+	var progress: Dictionary
+	if is_instance_valid(loader) and loader.task >= 0:
+		progress = loader.progress()
+		if int(progress.total) == 0:
+			return {"text": "Preparing resource catalog…", "completed": 0, "total": 0}
+	else:
+		progress = menu_startup_status()
+		if progress.ready: return {}
+	var completed := int(progress.completed)
+	var total := int(progress.total)
+	var message := "Preparing menu resources…"
+	if not progress.get("failures", []).is_empty():
+		message = "Menu resources unavailable: " + str(progress.failures[0])
+	elif total > 0:
+		message = "Preparing menu UI: %d / %d" % [completed, total]
+	return {"text": message, "completed": completed, "total": total}
+
+func startup_indicator() -> Dictionary:
+	if closed or not wanted or external_child or page not in ["main", "options"]: return {}
+	if is_instance_valid(startup_movies) and startup_movies.active: return {}
+	# PREPARING before the catalog is available cannot cover a load failure.
+	if is_instance_valid(startup_splash) and startup_splash.is_native_active(): return {}
+	if not failure.is_empty():
+		return {"text": "Menu resources unavailable: " + failure, "completed": 0, "total": 0}
+	if not button_audio_failure.is_empty():
+		return {"text": "Menu sound unavailable: " + button_audio_failure, "completed": 0, "total": 0}
+	var work := _startup_work()
+	if not work.is_empty(): return work
+	if not button_audio_ready:
+		return {"text": "Preparing menu sound…", "completed": 0, "total": 0}
+	return {}
+
 func _process(_delta: float) -> void:
 	if closed or not wanted or (is_instance_valid(startup_movies) and startup_movies.active): return
-	var progress: Dictionary={}
-	if is_instance_valid(loader) and loader.task>=0: progress=loader.progress()
-	if str(progress.get("phase",""))=="catalog":
-		if is_instance_valid(icon_loading_bar): icon_loading_bar.max_value=1; icon_loading_bar.value=0; icon_loading_bar.show()
-		if is_instance_valid(status): status.text="Preparing resource catalog…"
-		return
-	var ui_progress: Dictionary=menu_startup_status()
-	if ui_progress.ready: set_process(false); return
-	if is_instance_valid(icon_loading_bar): icon_loading_bar.max_value=maxi(1,int(ui_progress.total)); icon_loading_bar.value=int(ui_progress.completed); icon_loading_bar.show()
-	if is_instance_valid(status): status.text="Preparing menu UI: %d / %d"%[int(ui_progress.completed),int(ui_progress.total)] if ui_progress.failures.is_empty() else "Menu resources unavailable: "+str(ui_progress.failures[0])
+	if not failure.is_empty() or not button_audio_failure.is_empty(): return
+	var work := _startup_work()
+	if work.is_empty(): set_process(false); return
+	if is_instance_valid(icon_loading_bar):
+		icon_loading_bar.max_value = maxi(1, work.total)
+		icon_loading_bar.value = work.completed
+		icon_loading_bar.show()
+	if is_instance_valid(status): status.text = work.text
+
 func catalog_ready(_serial: int,value: RefCounted,error: String,stats: Dictionary) -> void:
 	if closed: return
-	if not error.is_empty(): failure=error; status.text="Menu resources unavailable: "+error; return
+	if not error.is_empty():
+		failure = error
+		if is_instance_valid(status): status.text = "Menu resources unavailable: " + error
+		return
 	catalog=value; catalog_stats=stats; startup_status_cache={}
 	var install:=str(sources.get("install","")); var language:=str(sources.get("language","en"))
 	var locale=preload("res://systems/native_data/game_language.gd")
-	if not text.base.open_file(locale.talk_path(install,language)): failure=text.base.failure; status.text=failure; return
+	if not text.base.open_file(locale.talk_path(install,language)):
+		failure = text.base.failure
+		if is_instance_valid(status): status.text = failure
+		return
 	var female_path: String=locale.talk_path(install,language,true)
 	var female_absent:=not FileAccess.file_exists(female_path)
 	if female_absent or text.female.open_file(female_path): text.publish_native_family(false,female_absent)
-	painter=preload("res://systems/native_gui_painter.gd").new(); add_child(painter); painter.configure_source(catalog,cache_path); painter.fonts.bind(status,"fnt_galahad14")
+	painter=preload("res://systems/native_gui_painter.gd").new(); add_child(painter); painter.configure_source(catalog,cache_path)
+	if is_instance_valid(status): painter.fonts.bind(status,"fnt_galahad14")
 	source_ready.emit(painter,text,catalog,cache_path)
 	bindings=preload("res://systems/native_key_bindings.gd").new(); add_child(bindings); bindings.configure(layout_path)
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.completed.connect(table_ready); assets.request("keymap",2017,"2da")
@@ -185,7 +229,7 @@ func open() -> void:
 	revision+=1; wanted=true; page="main"; external_child=false
 	for child in [keys,video]:
 		if child is CxOptionsChild and child.visible: child.retire_scope()
-	show(); set_process(not bool(startup_status_cache.get("ready",false)))
+	show(); set_process(is_instance_valid(status) and not bool(startup_status_cache.get("ready",false)))
 	var showing_movies := is_instance_valid(startup_movies) and (startup_movies.active or startup_movies.start_intro(
 		bool(sources.get("moviesEnabled",true)),bool(sources.get("introMovieEnabled",true))))
 	if showing_movies:
@@ -219,16 +263,16 @@ func refresh() -> void:
 	var menu_status: Dictionary=menu_startup_status()
 	var movies_covering := is_instance_valid(startup_movies) and startup_movies.active
 	if is_instance_valid(icon_loading_bar): icon_loading_bar.visible=wanted and not movies_covering and (source_loading or not menu_status.ready)
-	if not button_audio_failure.is_empty():status.text="Menu sound unavailable: "+button_audio_failure
-	elif not failure.is_empty(): status.text="Menu resources unavailable: "+failure
-	elif not button_audio_ready:status.text="Preparing menu sound…"
-	elif page in ["main","options"]:
-		var active=main if page=="main" else options
-		if active is CxPreMain: status.text="Preparing menu resources…"
-		elif is_instance_valid(active):
-			var cohort: Dictionary=active.cohort_snapshot()
-			if not cohort.failures.is_empty(): status.text="Menu resources unavailable ("+str(cohort.scope)+"): "+str(cohort.failures[0])
-			else: status.text="Preparing menu resources…"
+	if is_instance_valid(status):
+		if not button_audio_failure.is_empty():status.text="Menu sound unavailable: "+button_audio_failure
+		elif not failure.is_empty(): status.text="Menu resources unavailable: "+failure
+		elif not button_audio_ready:status.text="Preparing menu sound…"
+		elif page in ["main","options"]:
+			var active=main if page=="main" else options
+			if is_instance_valid(active):
+				var cohort: Dictionary=active.cohort_snapshot()
+				if not cohort.failures.is_empty(): status.text="Menu resources unavailable ("+str(cohort.scope)+"): "+str(cohort.failures[0])
+				else: status.text="Preparing menu resources…"
 	if is_instance_valid(main):
 		var splash_covered: bool=is_instance_valid(startup_splash) and startup_splash.covers_menu()
 		var admitted: bool=wanted and page=="main" and not movies_covering and not splash_covered and bool(menu_status.get("ready",false)) and (button_audio_ready or not button_audio_failure.is_empty())
@@ -263,7 +307,8 @@ func refresh() -> void:
 			options.visible=requested and options.art_ready()
 	# The startup indicator covers catalog and audio preparation only. CX
 	# owns normal page changes after admission, including pending textures.
-	status.visible=wanted and not movies_covering and (not failure.is_empty() or not button_audio_failure.is_empty() or not button_audio_ready or not bool(menu_status.get("ready",false)) or page=="options" and not options is CxPreMain and not options.art_ready())
+	if is_instance_valid(status):
+		status.visible=wanted and not movies_covering and (not failure.is_empty() or not button_audio_failure.is_empty() or not button_audio_ready or not bool(menu_status.get("ready",false)) or page=="options" and not options is CxPreMain and not options.art_ready())
 	if layout_ready_ms<0 and is_instance_valid(main) and main.layout_ready and is_instance_valid(options) and (options is CxPreMain or options.layout_ready): layout_ready_ms=(Time.get_ticks_usec()-started_at)/1000.0
 	place()
 func _cx_main_changed() -> void:

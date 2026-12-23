@@ -263,6 +263,8 @@ internal sealed partial class LiveArea
             else _hint.Leave();
         }
 
+        internal string StartupNotice { get; set; } = "";
+
         private void DrawHint()
         {
             _hintVertices = 0;
@@ -275,6 +277,10 @@ internal sealed partial class LiveArea
             if (TextRig.Atlas is not { } face || !TextRig.Ready) return;
             var batch = _hintBatch ??= new VertexBatch(face.SolidU, face.SolidV);
             batch.Reset(face.SolidU, face.SolidV);
+            // A missing button sound is nonfatal. The menu stays interactive.
+            if (StartupNotice.Length > 0)
+                UiText.Draw(batch, face, StartupNotice, 24, 24 + face.Ascent, PanelChrome.Tx,
+                    Math.Max(1, TextRig.ViewportW - 48));
             _hint.Draw(batch, face, face.Ascent, PanelChrome.C(PanelChrome.ListBg), PanelChrome.Tx,
                 TextRig.ViewportW, TextRig.ViewportH);
             if (batch.VertexCount == 0) return;

@@ -97,7 +97,7 @@ func _inspect_canvas() -> void:
 			RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME) != 0
 	if step == "menu mouse overlay" and stages[step]:
 		var ui = session.render_menu.pregame
-		result.activeControls = [ui.page, ui.main.presented, ui.status.is_visible_in_tree(), ui.icon_loading_bar.is_visible_in_tree()]
+		result.activeControls = [ui.page, ui.main.presented, is_instance_valid(ui.status), is_instance_valid(ui.icon_loading_bar)]
 		for node in root.find_children("*","CanvasItem",true,false):
 			if node.is_visible_in_tree() and node.get_viewport() == root: result.activeControls.append(node.get_class())
 
@@ -1759,9 +1759,24 @@ func _process(_delta: float) -> void:
 	var lobby = session.character_lobby
 	match step:
 		"main menu":
+			if is_instance_valid(menu) and is_instance_valid(menu.pregame):
+				if is_instance_valid(menu.pregame.status) or is_instance_valid(menu.pregame.icon_loading_bar):
+					_fail("Godot startup controls exist in the Alloy menu")
+					return
+				if renderer._startup_active and session.root.transparent_bg and not result.has("startupStatus"):
+					var receipt = renderer.stats().get("startupStatus")
+					if receipt != null and receipt.commands > 0:
+						if not receipt.active or receipt.queued != 0 or receipt.completed < 0 or receipt.completed > receipt.total:
+							_fail("Invalid CX startup status presentation")
+							return
+						result.startupStatus = receipt
 			if not session.report.get("startup_menu", {}).get("ready", false) or not is_instance_valid(menu) or not is_instance_valid(menu.pregame):
 				return
 			if not is_instance_valid(menu.pregame.main) or not menu.pregame.main.is_visible_in_tree():
+				return
+			if not menu.pregame.main.presented: return
+			if renderer._startup_active or renderer.stats().get("startupStatus") != null:
+				_fail("Startup status survived menu presentation")
 				return
 			if _startup_probe != null and not _startup_probe.menu_ready(menu.pregame): return
 			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_DM_CHECK") == "1" \

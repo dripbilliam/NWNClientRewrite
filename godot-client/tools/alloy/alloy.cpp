@@ -171,6 +171,8 @@ struct Client {
  int (*loading_art_ready)(int, int, int*);
  int (*loading_pick)(int, int, int, int, int*);
  int (*loading_close)(int, int);
+ int (*startup_draw)(int, int, double, double, const char*, int, int);
+ int (*startup_close)();
  int (*movie_draw)(int, int, double, double, int, int, int, int, const uint8_t*, int);
  int (*movie_close)();
  int (*pre_main_open)(int, ReadFn, KindFn, LocateFn, int);
@@ -182,7 +184,7 @@ struct Client {
  int (*pre_main_keys)(int, int64_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
                       int (*)(int64_t, const char*), int (*)(int64_t, char*, int));
  int (*pre_main_key)(int, int, int, int, int, int, const char*, int*);
- int (*pre_main_draw)(int, int, int, double, double, int, int, int, int, int, int, int, double);
+ int (*pre_main_draw)(int, int, int, double, double, int, int, int, int, int, int, int, double, const char*);
  int (*pre_main_ref)(int, int, int*);
  int (*pre_main_label)(int, int, const char*);
  int (*pre_main_place)(int, int, int, int, int, int);
@@ -718,6 +720,8 @@ void bind_client() {
  bind("LoadingArtReady", api.loading_art_ready);
  bind("LoadingPick", api.loading_pick);
  bind("LoadingClose", api.loading_close);
+ bind("StartupDraw", api.startup_draw);
+ bind("StartupClose", api.startup_close);
  bind("MovieDraw", api.movie_draw);
  bind("MovieClose", api.movie_close);
  bind("PreMainOpen", api.pre_main_open);
@@ -2659,7 +2663,7 @@ enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, De
                 DmTreeLine, DmTreeSelect, DmTreeSpan, DmTreeScroll, DmTreeMetrics,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 LoadingUpdate, LoadingDraw, LoadingArtReady, LoadingPick, LoadingClose,
-                MovieDraw, MovieClose, PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainSurface, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
+                StartupDraw, StartupClose, MovieDraw, MovieClose, PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PreMainSurface, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
                 PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreResourceProgress, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, LevelOpen, LevelPresented, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreInformationVoice, PreAppearanceBegin, PreAppearancePiece, PreAppearancePose, PreAppearanceColor, PreAppearancePlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
@@ -2733,6 +2737,8 @@ Method methods[] = {
  {Op::LoadingArtReady, "loading_art_ready", "ii", {"owner", "epoch"}},
  {Op::LoadingPick, "loading_pick", "iiii", {"owner", "epoch", "x", "y"}},
  {Op::LoadingClose, "loading_close", "ii", {"owner", "epoch"}},
+ {Op::StartupDraw, "startup_draw", "iiffsii", {"width", "height", "delta", "gui_scale", "text", "completed", "total"}},
+ {Op::StartupClose, "startup_close", "", {}},
  {Op::MovieDraw, "movie_draw", "iiffiiiiB", {"width", "height", "delta", "gui_scale", "frame_width", "frame_height", "display_width", "display_height", "rgba"}},
  {Op::MovieClose, "movie_close", "", {}},
  {Op::PreMainOpen, "pre_main_open", "ioi", {"view", "catalog", "role"}},
@@ -2743,7 +2749,7 @@ Method methods[] = {
  {Op::PreMainSurface, "pre_main_surface", "i", {"keep"}},
  {Op::PreMainKeys, "pre_main_keys", "ioI", {"view", "source", "keys"}},
  {Op::PreMainKey, "pre_main_key", "iiiiiis", {"view", "focused", "shift", "ctrl", "alt", "key", "entered"}},
- {Op::PreMainDraw, "pre_main_draw", "iiiffiiiiiiif", {"view", "width", "height", "delta", "gui_scale", "visible", "keys_view", "video_view", "covered", "browser_view", "notice_view", "splash_active", "splash_alpha"}},
+ {Op::PreMainDraw, "pre_main_draw", "iiiffiiiiiiifs", {"view", "width", "height", "delta", "gui_scale", "visible", "keys_view", "video_view", "covered", "browser_view", "notice_view", "splash_active", "splash_alpha", "startup_notice"}},
  {Op::PreMainRef, "pre_main_ref", "ii", {"view", "slot"}},
  {Op::PreMainLabel, "pre_main_label", "iis", {"view", "slot", "text"}},
  {Op::PreMainPlace, "pre_main_place", "iiiiii", {"view", "x", "y", "pressed", "hover", "enabled_mask"}},
@@ -3475,6 +3481,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::LoadingClose:
    rc = client.loading_close(integers[0], integers[1]);
    break;
+  case Op::StartupDraw:
+   rc = client.startup_draw(integers[0], integers[1], numbers[2], numbers[3], text[0].c_str(), integers[5], integers[6]);
+   break;
+  case Op::StartupClose:
+   rc = client.startup_close();
+   break;
   case Op::MovieDraw: {
    Variant data(args[8]);
    const auto length = Variant(data, "size", nullptr, 0).integer();
@@ -3541,7 +3553,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::PreMainDraw:
-   rc = client.pre_main_draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], integers[5], integers[6], integers[7], integers[8], integers[9], integers[10], integers[11], numbers[12]);
+   rc = client.pre_main_draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], integers[5], integers[6], integers[7], integers[8], integers[9], integers[10], integers[11], numbers[12], text[0].c_str());
    break;
   case Op::PreBrowserOpen:
    rc = client.pre_browser_open(integers[0], integers[1], integers[2]);
@@ -5581,7 +5593,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  if ((method.op == Op::CastGround || method.op == Op::PickWorld) && rc == 3) return "view_pending";
  if (method.op == Op::PreMainSurface && rc == 3) return "window_pending";
  if ((method.op == Op::LoadingDraw || method.op == Op::PreMainDraw) && rc == 4) return "art_pending";
- if (method.op == Op::Draw || method.op == Op::PreMainDraw || method.op == Op::LoadingDraw || method.op == Op::MovieDraw) {
+ if (method.op == Op::Draw || method.op == Op::PreMainDraw || method.op == Op::LoadingDraw || method.op == Op::StartupDraw || method.op == Op::MovieDraw) {
   if (rc == 2) return "textures_pending";
   if (rc == 3) return "window_pending";
  }

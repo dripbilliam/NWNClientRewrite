@@ -86,7 +86,7 @@ func configure(viewport: Window) -> String:
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
 			&"loading_update", &"loading_draw", &"loading_pick", &"loading_art_ready", &"loading_close",
-			&"movie_draw", &"movie_close", &"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
+			&"startup_draw", &"startup_close", &"movie_draw", &"movie_close", &"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close", &"pre_main_surface",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
 			&"level_open", &"level_presented", &"pre_login_open", &"pre_login_place", &"pre_login_drop",
@@ -266,7 +266,7 @@ func device_message(connection: int, message: Dictionary) -> void:
 			if not endpoint is String or endpoint.is_empty():
 				_accept("Missing CX server endpoint")
 				return
-			if not _ensure_started(): return
+			if not _close_startup() or not _ensure_started(): return
 			var minors: Variant = message.get("feedbackMinors")
 			if not minors is Array or minors.size() != 6:
 				_accept("Missing CX player request IDs")
@@ -490,7 +490,37 @@ func _keep_main_image(keep: bool, retiring := false) -> void:
 	_main_image_size = Vector2i.ZERO
 	_root.transparent_bg = false
 
+var _startup_active := false
+
+func _close_startup() -> bool:
+	if not _startup_active: return true
+	_startup_active = false
+	return _accept(ClassDB.class_call_static(BACKEND, &"startup_close"))
+
+func _startup_frame(indicator: Dictionary, delta: float) -> void:
+	if _main_view >= 0 and not _close_main(true): return
+	var size := _root.size
+	if _root.mode == Window.MODE_MINIMIZED or not _root.visible or size.x <= 0 or size.y <= 0:
+		_keep_main_image(false)
+		return
+	if not _ensure_started(): return
+	if not _root.transparent:
+		_root.transparent = true
+		if not _root.transparent:
+			_accept("The startup window refused transparency")
+			return
+	_startup_active = true
+	var reply: Variant = ClassDB.class_call_static(BACKEND, &"startup_draw", size.x, size.y,
+		delta, _root.content_scale_factor, indicator.text, indicator.completed, indicator.total)
+	if reply == "window_pending" or not _accept(reply):
+		_keep_main_image(false)
+		_root.transparent_bg = false
+		return
+	_main_image_size = size
+	_root.transparent_bg = true
+
 func _close_main(replacing := false) -> bool:
+	if not _close_startup(): return false
 	if _main_view < 0:
 		_keep_main_image(replacing)
 		return _fault.is_empty()
@@ -526,7 +556,9 @@ func release_chooser(chooser, gameplay) -> void:
 # The decoder's clock drives startup, even before a menu catalog exists.
 # An unavailable surface consumes no CX frame. The next decode can try again.
 func movie_frame(rows: PackedByteArray, width: int, height: int, display: Vector2i, delta: float) -> bool:
-	if not _fault.is_empty() or not _ensure_started(): return false
+	if not _fault.is_empty() or not _close_startup() or not _ensure_started(): return false
+	# Playback owns the surface from this point, including release.
+	_main_image_size = Vector2i.ZERO
 	var size := _root.size
 	if _root.mode == Window.MODE_MINIMIZED or not _root.visible or size.x <= 0 or size.y <= 0:
 		_root.transparent_bg = false
@@ -610,6 +642,15 @@ func _main_frame(session, delta: float) -> void:
 			notice = null
 	var browsing: bool = entry or dialog != null
 	var ui = creation if creating else chooser if selecting else browser if browsing and not joining else (menu.pregame if is_instance_valid(menu) else null)
+	# Only the initial page has a pre-catalog lifetime. Keep its last
+	# presentation under the transparent input window as the menu opens.
+	var indicator: Dictionary = {}
+	if not browsing and not current and _device_connection < 0 and is_instance_valid(ui):
+		indicator = ui.startup_indicator()
+		if not indicator.is_empty() and ui.page == "main" and (not is_instance_valid(ui.main) or not ui.main.visible):
+			_startup_frame(indicator, delta)
+			return
+	if not _close_startup(): return
 	if not browsing and (not is_instance_valid(ui) or ui.closed or not ui.wanted or not ui.main is PreMain):
 		# The browser clears its pages before asking for the new list.
 		# Connection, creation and return can also precede their first dialog.
@@ -732,7 +773,7 @@ func _main_frame(session, delta: float) -> void:
 	_main_presenting = true
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_draw", _main_view, size.x, size.y,
 		delta, _root.content_scale_factor, int(shown), keys_view, video_view, int(covered), maxi(0, _dialog_view), maxi(0, _notice_view),
-		int(splash_active), splash.alpha if splash_active else 0.0)
+		int(splash_active), splash.alpha if splash_active else 0.0, indicator.get("text", ""))
 	_main_presenting = false
 	if _main_lost_view >= 0:
 		var lost := _main_lost_view
