@@ -27,10 +27,13 @@ test('the Alloy launcher preserves the ordinary runtime and explicit shadow budg
   assert.deepEqual(runtime.engineArguments,['--render-thread','separate']);
   const config=resolveNativeRenderConfiguration({arg:name=>args.find(v=>v.startsWith('--'+name+'='))?.split('=')[1]});
   assert.equal(config.summary.point_shadow_lights,4);
-  assert.deepEqual(config.arguments.filter(v=>v.startsWith('--native-shadow-lights=')),['--native-shadow-lights=4']);
+  assert.deepEqual(config.arguments,['--native-shadow-lights=4']);
+  assert.equal(config.summary.point_shadow_source,'argument');
  }
  const ordinary=resolveNativeRenderConfiguration();
- assert.equal(ordinary.summary.point_shadow_lights,1);
+ assert.equal(ordinary.summary.point_shadow_default,1);
+ assert.equal(ordinary.summary.point_shadow_source,'client preference');
+ assert.equal(Object.hasOwn(ordinary.summary,'point_shadow_lights'),false);
  assert.equal(ordinary.summary.engine,'alloy');
  assert.equal(ordinary.summary.shadow_selection,'CX Alloy');
  assert.equal(resolveNativeRenderConfiguration({headless:true}).summary.engine,'none');
@@ -42,7 +45,57 @@ test('the Alloy launcher preserves the ordinary runtime and explicit shadow budg
  for(const value of ['','-1','5','8','1.5']){
   assert.throws(()=>resolveNativeRenderConfiguration({arg:name=>name==='native-shadow-lights'?value:undefined}),/Invalid native point-shadow limit/);
  }
- assert.ok(!ordinary.arguments.some(v=>v.startsWith('--native-shadow-lights=')));
+
+ assert.deepEqual(ordinary.arguments,[]);
+ const env={NWN_NATIVE_SHADOW_LIGHTS:'3'};
+ const fromEnvironment=resolveNativeRenderConfiguration({env});
+ assert.deepEqual(fromEnvironment.arguments,['--native-shadow-lights=3']);
+ assert.equal(fromEnvironment.summary.point_shadow_source,'environment');
+ assert.deepEqual(resolveNativeRenderConfiguration({arg:name=>name==='native-shadow-lights'?'0':undefined,env}).arguments,['--native-shadow-lights=0']);
+});
+
+test('Graphical menu and live launches ignore old renderer defaults and reject explicit overrides',()=>{
+ const stale={NWN_NATIVE_LIGHTING:'godot',NWN_NATIVE_LIGHT_HISTORY:'1',NWN_NATIVE_SURFACE_OUTPUT:'false',NWN_NATIVE_MAX_LIGHTS:'128',
+  NWN_NATIVE_POSTPROCESS_MASK:'29',NWN_NATIVE_GAMMA:'64',NWN_PARTICLE_PRESENTATION:'shared',NWN_PARTICLE_LIGHTING:'pooled'};
+ for(const args of [[],['--public-servers'],['--menu-check'],['--local-only','--server=127.0.0.1:5135','--alloy-renderer','--alloy-live-trial','--native-shadow-lights=4','--detailed-profiling=off']]){
+  validateHostOptions(args);
+  const arg=name=>args.find(v=>v.startsWith('--'+name+'='))?.split('=')[1];
+  const config=resolveNativeRenderConfiguration({arg,env:stale,isolated:args.includes('--menu-check')});
+  assert.deepEqual(config.arguments,args.includes('--alloy-live-trial')?['--native-shadow-lights=4']:[]);
+  assert.deepEqual(config.environment,{});
+  for(const name of ['lighting','light_history','maximum_lights','surface_output','particle_presentation','particle_lighting','particle_soft_depth','postprocess','gamma'])
+   assert.equal(Object.hasOwn(config.summary,name),false);
+ }
+ const obsolete={'render-profile':'gameplay','native-lighting':'enhanced','native-light-history':'1','native-max-lights':'32','native-surface-output':'true',
+  'native-postprocess-mask':'29','native-postprocess-midpoint':'0.4','native-postprocess-intensity':'0.15','native-postprocess-vibrance':'0.7',
+  'particle-presentation':'cx','particle-lighting':'pooled','particle-soft-depth':'off','native-gamma':'1','light-fade-view':'script'};
+ for(const [key,value] of Object.entries(obsolete)){
+  assert.throws(()=>validateHostOptions(['--'+key+'='+value]),/headless/);
+  assert.throws(()=>resolveNativeRenderConfiguration({arg:name=>name===key?value:undefined}),/headless/);
+ }
+ const headless=['--native-headless',...Object.entries(obsolete).map(([key,value])=>'--'+key+'='+value)];
+ validateHostOptions(headless);
+ const fixture=resolveNativeRenderConfiguration({headless:true,arg:name=>obsolete[name]});
+ assert.ok(fixture.arguments.includes('--native-lighting=enhanced'));
+ assert.ok(fixture.arguments.includes('--light-fade-view=script'));
+ assert.ok(fixture.arguments.includes('--native-gamma=1'));
+ assert.equal(fixture.environment.NWN_PARTICLE_PRESENTATION,'cx');
+});
+
+test('Retired lobby probes cannot request a private peer or hold current chooser admission',()=>{
+ const read=name=>fs.readFileSync(path.join(__dirname,name),'utf8');
+ const host=read('native-session-host.cjs'),bootstrap=read('native-session-bootstrap.cjs'),launcher=read('../join-native.ps1');
+ assert.doesNotMatch(launcher,/LobbyPagesCheck|LocalDeleteCheck/);
+ assert.doesNotMatch(bootstrap,/--action-lobby-pages-check/);
+ assert.doesNotMatch(host,/actionLobbyPagesCheck|actionLocalDeleteCheck|lobbyParticipant|native-local-delete-proof|native-lobby-pages-proof/);
+ for(const option of ['--action-lobby-pages-check','--action-local-delete-check']){
+  assert.throws(()=>validateHostOptions(['--action-check',option]),/Unknown/);
+  assert.throws(()=>validateHostOptions(['--action-check',option],undefined,false),/Unknown/);
+ }
+ validateHostOptions(['--action-check','--action-local-vault-check']);
+ validateHostOptions(['--action-check','--action-barter-check','--action-players-check']);
+ assert.match(host,/if\(connectTrial\)throw Error\('Unexpected character mutation during isolated cancellation checks'\);\s*await lobby\.refreshLocal\(message\)/);
+ assert.match(host,/verifiedLobbyPages\(p\./);
 });
 function completeTrial(custom=true){
  const particles=()=>({custom,enabled:true,members:336,draws:30,vertices:9600,generation:12,...(custom?{rgb_pixels:1024}:{})});

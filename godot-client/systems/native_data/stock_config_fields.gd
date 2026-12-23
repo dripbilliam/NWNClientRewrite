@@ -90,8 +90,8 @@ static func fields(preferences, values: Dictionary, defaults: Dictionary, setter
 				field.choices = _choices(preferences, row, talk, field.disabled)
 				if restricted: initial = field.choices[row.initial_index].value
 			elif row.kind == "number":
-				field.min = float(preferences.shadow_light_limit_min) if id == "stock_shadow_light_limit" else row.min
-				field.max = float(preferences.shadow_light_limit_max) if id == "stock_shadow_light_limit" else row.max
+				field.min = row.min
+				field.max = row.max
 				field.step = row.step
 			elif row.has("max"):
 				field.max = row.max
@@ -102,9 +102,7 @@ static func fields(preferences, values: Dictionary, defaults: Dictionary, setter
 		result.append(field)
 	return result
 
-# Capability changes are queried at refresh, for both the independently
-# selected Godot panel and the native editor. Missing help keeps the
-# setting's authored hint.
+# Missing help keeps the setting's authored hint.
 static func _rule(rules: Dictionary, field: String, available: bool, hint: Variant = null) -> void:
 	var rule := {"disabled":not available}
 	if hint != null: rule.help = hint
@@ -178,11 +176,9 @@ static func availability(preferences: ClientOptions, values: Dictionary) -> Dict
 	var environment_shadows_available := preferences.stock_environment_shadows_available()
 	_rule(rules, "stock_environment_shadows", environment_shadows_available,
 		"" if environment_shadows_available else "Requires the stock shadow renderer.")
-	var shadow_limit_available := preferences.stock_shadow_light_limit_available()
-	var shadow_limit_help := "" if shadow_limit_available else "Requires a supported shadow renderer."
-	if preferences.shadow_light_limit_overridden:
-		shadow_limit_help = "A launch override controls the number of shadow-casting lights."
-	_rule(rules, "stock_shadow_light_limit", shadow_limit_available, shadow_limit_help)
+	_rule(rules, "stock_shadow_light_limit", not preferences.shadow_light_limit_overridden,
+		"A launch override is active. This shows your saved limit." if preferences.shadow_light_limit_overridden
+		else "Point lights that can cast shadows. Changes take effect on restart.")
 	var detail_available := preferences.stock_creature_shadow_detail_available()
 	_rule(rules, "creature_shadow_detail", detail_available,
 		"" if detail_available else "Requires the stock creature shadow renderer for the current scene.")

@@ -56,7 +56,7 @@ app.whenReady().then(async()=>{
  const partnerPipe=process.argv.find(value=>value.startsWith('--barter-peer-key-pipe='))?.slice('--barter-peer-key-pipe='.length);
  let barterPeerCdKey='';
  if(partnerPipe){
-  if(!process.argv.includes('--action-check')||!process.argv.includes('--action-barter-check')&&!process.argv.includes('--action-lobby-pages-check'))throw Error('Participant credentials require an owned two-participant test');
+  if(!process.argv.includes('--action-check')||!process.argv.includes('--action-barter-check'))throw Error('Participant credentials require an owned two-participant test');
   const privateLogin=require('./private-login.cjs');barterPeerCdKey=await privateLogin.readPrivateKey(privateLogin.connectPrivatePipe(partnerPipe));
  }
  const status=await settings.status();

@@ -38,6 +38,18 @@ test('Every graphical launch prepares Alloy and prefers a secondary display',()=
  assert.match(host,/if\(!loginTrial&&\(localCheck\|\|menuCheck\|\|alloyLiveTrial\)\)nativeArgs\.push\('--lobby-preferences='/);
 });
 
+test('Startup selects the supported process clock independently of old GPU receivers',()=>{
+ const clock=host.match(/if\(runtimeSelection\.stockWaterMsaaAbi===1\)nativeArgs\.push\('--native-process-clock=true'\);/);
+ assert.ok(clock);
+ assert.doesNotMatch(host,/--stock-(?:water-msaa-copy|second-story-receiver|raw-ao-|ao-)/);
+ for(const abi of [undefined,0,1,2]){
+  const nativeArgs=[];
+  runInNewContext(clock[0],{nativeArgs,runtimeSelection:{stockWaterMsaaAbi:abi}});
+  assert.deepEqual(nativeArgs,abi===1?['--native-process-clock=true']:[]);
+ }
+ assert.throws(()=>validateHostOptions(['--native-process-clock=true']),/Unknown/);
+});
+
 test('Alloy and its live check use the font-enabled client and retain normal gameplay flags',()=>{
  assert.deepEqual(forwarded(normal),['--alloy-renderer']);
  assert.deepEqual(forwarded(normal,'portable'),['--alloy-renderer']);
@@ -127,7 +139,7 @@ function completeCheck(){
 }
 
 const triggerSend={connection:1,areaId:2147483649,generation:1,targetId:37,position:[50,20,0],sequence:4,sent:true};
-function receipt(overrides={},active=true,hostState={},functional=false,display=false,items=false,chatTrial=false,selfTellCheck=false,traceHudTravel=false){
+function receipt(overrides={},active=true,hostState={},functional=false,display=false,items=false,chatTrial=false,selfTellCheck=false,traceHudTravel=false,shadowOverride='4'){
  const finish=host.slice(host.indexOf('async function finish('));
  // The pregame checks between these two blocks await files and do not
  // execute in this trial. Exercise just the two production guards.
@@ -139,7 +151,7 @@ function receipt(overrides={},active=true,hostState={},functional=false,display=
   areas:entries.map(([connection,generation,id])=>({connection,generation,id})),
   entryPlayerArrivals:entries.map(([connection,generation,areaId,serial])=>({connection,generation,areaId,
    controlledId:21,controlledBridgeId:21,controlledBridgeSerial:serial,areaReadyPeerAcceptedUsec:1})),...hostState};
- const value={success:true,alloy_renderer:true,alloy_live_check:completeCheck(),clean_exit:true,
+ const value={success:true,alloy_renderer:true,alloy_live_check:completeCheck(),launch_shadow_limit:4,clean_exit:true,
   entry_player_arrivals:entries.map(([connection,generation,area_id,serial])=>({connection,generation,area_id,
    controlled_chunk_id:21,controlled_chunk_serial:serial,controlled_canonical_id:21,controlled_canonical_serial:serial})),
   data_retirement:{pending:0,waiting_frames:0,submitted:5,completed:5,deferred:97,worker_payloads:95,shutdown_payloads:2,min_release_frames:2},
@@ -147,11 +159,13 @@ function receipt(overrides={},active=true,hostState={},functional=false,display=
  const env=functional?{NWNANALOG_ALLOY_FUNCTIONAL_CHECK:'1'}:{};
  if(display)env.NWNANALOG_ALLOY_DISPLAY_CHECK='1';
  if(items)env.NWNANALOG_ALLOY_ITEM_CHECK='1';
+ const arg=k=>k==='native-shadow-lights'?shadowOverride:undefined;
+ const renderConfiguration=require('./native-render-configuration.cjs').resolveNativeRenderConfiguration({arg});
  runInNewContext(renderer[0]+'\n'+live[0],{process:{env},require,chatTrial,traceHudTravel,
   flightTrial:false,driveTrial:false,serverNuiFixture:false,combatTextFixture:false,conversationFixture:false,
   levelClassTrial:false,levelSchoolTrial:false,levelStockTrial:false,levelSubmitTrial:false,
   voiceMenuTrial:false,optionsGearTrial:false,connectTrial:false,selfTellCheck,playersFixture:false,journalFixture:false,storeFixture:false,
-  identifyFixture:false,associateTrial:false,effectFixture:false,sheetTrial:false,macroTrial:false,alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg:k=>k==='native-shadow-lights'?'4':undefined,report,value});
+  identifyFixture:false,associateTrial:false,effectFixture:false,sheetTrial:false,macroTrial:false,alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg,renderConfiguration,report,value});
  return report;
 }
 
@@ -170,6 +184,15 @@ test('ordinary close cannot satisfy an Alloy smoke check, and Alloy cannot claim
  for(const fault of [{nativeExit:1},{forcedNativeStop:true}])assert.equal(receipt({},true,fault).success,false);
  assert.equal(receipt({alloy_live_check:null},false).success,true);
  assert.equal(receipt({alloy_renderer:false},false).success,false);
+});
+
+test('Alloy validates the saved point-shadow limit at launch and honors explicit overrides',()=>{
+ const launch=(limit,override)=>receipt({launch_shadow_limit:limit},true,{},false,false,false,false,false,false,override).success;
+ // The fixture contains four requested, drawn point lights. An omitted
+ // override must work even when the saved limit differs from the default.
+ assert.equal(launch(4,null),true);
+ assert.equal(launch(4,'1'),false);
+ for(const bad of [undefined,null,0,1,'4',-1,5,3.5])assert.equal(launch(bad,null),false);
 });
 
 test('DensePerf requires the two-frame data hold and a drained worker queue after travel',()=>{

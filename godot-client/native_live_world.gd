@@ -8,7 +8,6 @@ const Frames=preload("res://systems/bridge_frames.gd")
 const AreaEnvironment=preload("res://systems/area_environment.gd")
 const CameraController=preload("res://systems/camera_controller.gd")
 const CreatureFields=preload("res://systems/native_data/combat_actor.gd")
-const Lights=preload("res://systems/native_render/model_light_budget.gd")
 const Registry=preload("res://systems/native_render/door_entity_registry.gd")
 const Hud=preload("res://systems/native_hud.gd")
 const InputOwner=preload("res://systems/world_input.gd")
@@ -35,9 +34,6 @@ var resource_recordings: Array=[]
 var world
 var environment
 var sky_boxes_enabled := true
-var gamma_controller
-var native_output
-var native_output_settings: Dictionary={}
 var camera: Camera3D
 var _alloy_renderer: Node
 var controller
@@ -264,16 +260,12 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			if render_pool.scenery_publication_budget_us>render_pool.publication_budget_us:world.set_meta("native_publication_loading",true)
 			world.tile_borders_enabled=native_tile_borders_enabled();world.set_meta("native_enhanced_lighting",render_pool.native_lighting)
 			world.render_cloaks_query=native_render_cloaks_enabled
-			configure_stock_shader_quality_world(world)
-			configure_stock_model_lod_world(world)
-			if render_pool.native_surface_output:world.set_meta("native_surface_output",true)
+			configure_world_presentation(world)
 			configure_area_audio_transition(world)
 			world.entry_prefetch_enabled=args.get("entry-prefetch","")!="false";world.minutes_per_hour=int(data.get("module",{}).get("minutesPerHour",5));world.use_skeleton=args.get("skeleton","")=="true"
 			host.add_child(world)
 			world.open(catalog,data.area,epoch,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))),render_pool,data.get("entry",{}))
 			bind_area_tile_lights()
-			if is_instance_valid(world.particle_stream_group):
-				world.particle_stream_group.prepare_lit_pipeline_during_loading(loading_screen, epoch)
 			if not native_entry_snapshot_current(state):return
 			native_material_policy_ready();_native_entry_next(state,"camera")
 		"camera":
@@ -317,7 +309,6 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			gameplay_ui.key_bindings.set_highlight_suppressed(camera_cutscene)
 			keyboard.set_key_bindings(gameplay_ui.key_bindings);world_input.set_key_bindings(gameplay_ui.key_bindings);controller.set_key_bindings(gameplay_ui.key_bindings)
 			keyboard.set_frame_input_admission(bool(ProjectSettings.get_setting("nwn/private/keyboard_frame_admission",true)))
-			_install_native_point_shadow_budget()
 			_native_entry_next(state,"environment")
 		"environment":
 			configure_area_environment()
@@ -372,7 +363,9 @@ var initial_controlled: Variant=null
 var entry_camera:=preload("res://systems/native_render/entry_camera.gd").new()
 var maximum_distance:=0.0
 var received:=0
-var _alloy_functional_check: bool = OS.get_environment("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1" and OS.get_cmdline_user_args().has("--alloy-live-check")
+var _alloy_functional_check: bool = OS.get_environment("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1" and (\
+	OS.get_cmdline_user_args().has("--alloy-live-check") or OS.get_cmdline_user_args().has("--menu-exit-check=true") \
+	or OS.get_environment("NWNANALOG_ALLOY_PRE_MAIN_CHECK") == "1")
 var samples:=PackedFloat64Array()
 var previous:=0
 var report:={"success":false,"native_rendering":true,"full_migration":false,"performance_accepted":false,"scope":"Live original Prelude through protocol-only JS; native original resource selection/loading, terrain/objects/actors, animation and authoritative motion. Player UI/input/effects integration incomplete."}
@@ -460,23 +453,12 @@ func native_clock_post_receive() -> void: pass
 func dispatch_protocol_messages(messages: Array,_wire_sizes: PackedInt32Array) -> void:
 	for message in messages:receive(message)
 func native_material_policy_ready() -> void: pass
-func native_point_shadow_limit() -> int:
-	return int(args.get("native-shadow-lights", Lights.DEFAULT_MAXIMUM))
-
-func _install_native_point_shadow_budget() -> void:
-	if is_instance_valid(_alloy_renderer): return
-	var budget := Lights.new()
-	budget.camera = camera
-	budget.set_limit(native_point_shadow_limit())
-	budget.focus_query = world.shadow_focus
-	world.add_child(budget)
-	world.set_meta("native_point_shadow_budget", weakref(budget))
-
 func native_scene_retiring(_owner: Node3D) -> void: pass
 func carry_area_audio_for_transition(_owner: Node3D, _next_generation: int) -> void: pass
 func configure_area_audio_transition(_opening: Node3D) -> void: pass
-func configure_stock_shader_quality_world(_opening: Node3D) -> void: pass
-func configure_stock_model_lod_world(_opening: Node3D) -> void: pass
+func configure_world_presentation(opening: Node3D) -> void:
+	# Both the staged and synchronous admission paths publish the same owner.
+	if is_instance_valid(_alloy_renderer): opening.set_meta("alloy_world_output", true)
 func native_world_catalog_ready() -> void: pass
 func native_gameplay_ui_ready() -> void: pass
 func native_camera_obstruction_inputs() -> Dictionary: return {}
@@ -544,8 +526,6 @@ func run() -> void:
 	host=Node3D.new(); root.add_child(host)
 	# The host supplies camera geometry and settings. Alloy owns the scene.
 	root.disable_3d = true
-	gamma_controller=preload("res://systems/native_render/native_gamma.gd").new(); host.add_child(gamma_controller)
-	if args.has("native-gamma") and str(args["native-gamma"]).is_valid_float(): gamma_controller.set_gamma(float(args["native-gamma"]))
 	world_retirement=WorldRetirement.new(); host.add_child(world_retirement)
 	data_retirement=preload("res://systems/native_data/data_retirement.gd").new(); host.add_child(data_retirement)
 	loading_screen=preload("res://systems/native_loading_screen.gd").new()
@@ -760,19 +740,13 @@ func receive(message: Dictionary) -> void:
 				loading_screen.begin(epoch,str(data.area.get("resRef",module_name)),data.get("entry",{}),int(data.get("module",{}).get("officialCampaign",0)))
 				world=World.new();world.tile_borders_enabled=native_tile_borders_enabled(); world.set_meta("native_enhanced_lighting",render_pool.native_lighting)
 				world.render_cloaks_query=native_render_cloaks_enabled
-				configure_stock_shader_quality_world(world)
-				configure_stock_model_lod_world(world)
+				configure_world_presentation(world)
 				configure_area_audio_transition(world)
 				world.set_meta("native_entry_loading",true)
 				if render_pool.scenery_publication_budget_us>render_pool.publication_budget_us:world.set_meta("native_publication_loading",true)
-				# Absence is the established ordinary-world contract. In particular,
-				# emitter ancestor lookup must not acquire a new scope on rollback.
-				if render_pool.native_surface_output: world.set_meta("native_surface_output",true)
 				creation_trace("snapshot:world-open-before")
 				world.entry_prefetch_enabled=args.get("entry-prefetch","")!="false"; world.minutes_per_hour=int(data.get("module",{}).get("minutesPerHour",5)); world.use_skeleton=args.get("skeleton","")=="true"; host.add_child(world); world.open(catalog,data.area,epoch,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))),render_pool,data.get("entry",{}))
 				bind_area_tile_lights()
-				if is_instance_valid(world.particle_stream_group):
-					world.particle_stream_group.prepare_lit_pipeline_during_loading(loading_screen, epoch)
 				native_material_policy_ready()
 				creation_trace("snapshot:world-open-after")
 				FrameProfile.finish("transition_world_open",transition_began)
@@ -821,7 +795,6 @@ func receive(message: Dictionary) -> void:
 				gameplay_ui.key_bindings.set_highlight_suppressed(camera_cutscene)
 				keyboard.set_key_bindings(gameplay_ui.key_bindings); world_input.set_key_bindings(gameplay_ui.key_bindings); controller.set_key_bindings(gameplay_ui.key_bindings)
 				keyboard.set_frame_input_admission(bool(ProjectSettings.get_setting("nwn/private/keyboard_frame_admission",true)))
-				_install_native_point_shadow_budget()
 				creation_trace("snapshot:keyboard-after-environment-before")
 				FrameProfile.finish("transition_input_keyboard_ms",transition_began);transition_began=FrameProfile.begin()
 				configure_area_environment()
@@ -1699,8 +1672,6 @@ func profile_control(command: Dictionary) -> void:
 					body.set_meta("profile_local",body.transform); body.reparent(world,true); body.collision_layer=0
 				elif mode!="no-actor-picking" and body.get_parent()!=mesh:
 					body.reparent(mesh,false); body.transform=body.get_meta("profile_local",Transform3D.IDENTITY); body.collision_layer=Registry.TARGET_LAYER
-	for child in world.get_children():
-		if child.get_script()==Lights: child.set_limit(0 if mode=="no-point-shadows" else native_point_shadow_limit())
 	if mode=="capture": capture_preview.call_deferred()
 func fail(reason: String) -> void:
 	report.failure=reason; shutdown()
@@ -2263,7 +2234,6 @@ func retain_world_diagnostics(reason: String,connection: int=0) -> void:
 	if not is_instance_valid(world): return
 	var value:={"reason":reason,"connection":connection,"generation":world.generation,"area_id":world.area_id,"ticks_ms":Time.get_ticks_msec(),"world":world.snapshot(),"interactive":interactive,"controlled_distance":maximum_distance,"environment_accepted":report.get("environment_accepted",false)}
 	if is_instance_valid(environment): value.environment=environment.snapshot(); value.environment_source=environment.source
-	if is_instance_valid(gamma_controller): value.gamma=gamma_controller.snapshot()
 	if world.desired.has(world.controlled_id): value.controlled=world.desired[world.controlled_id].object
 	if is_instance_valid(camera) and is_instance_valid(controller): value.camera={"position":[camera.position.x,camera.position.y,camera.position.z],"target":[controller.target.x,controller.target.y,controller.target.z],"quaternion":[camera.quaternion.x,camera.quaternion.y,camera.quaternion.z,camera.quaternion.w]}
 	# One detailed last-world packet, with a bounded compact history. Do not retain
@@ -2321,7 +2291,6 @@ func shutdown() -> void:
 	if is_instance_valid(world): report.world=world.snapshot()
 	report.accepted_render_bundle=accepted_bundle_shutdown_snapshot()
 	if is_instance_valid(environment): report.environment=environment.snapshot(); report.environment_source=environment.source.duplicate(true)
-	if is_instance_valid(gamma_controller): report.gamma=gamma_controller.snapshot()
 	if is_instance_valid(registry): report.picking=registry.stats.duplicate(true)
 	if is_instance_valid(world) and world.instances.has(world.controlled_id):
 		var player: Vector3=world.instances[world.controlled_id].global_position

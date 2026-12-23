@@ -26,7 +26,6 @@ const SecondStory = preload("res://systems/native_data/stock_second_story_prefer
 const MouseCursor = preload("res://systems/native_data/mouse_cursor.gd")
 const Postprocess = preload("res://systems/native_data/postprocess_preferences.gd")
 const LightPolicy = preload("res://systems/native_render/native_light_policy.gd")
-const ShadowClock = preload("res://systems/native_render/stock_shadow_area_clock.gd")
 const ShaderQuality = preload("res://systems/native_render/native_stock_vertex_light.gd")
 const Anisotropy = preload("res://systems/native_render/native_texture_anisotropy.gd")
 const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
@@ -74,7 +73,7 @@ const DEFAULTS := {
 	"texture_animations": true,
 	"maximum_dynamic_lights": LightPolicy.DEFAULT_MAXIMUM,
 	"stock_environment_shadows": true,
-	"stock_shadow_light_limit": ShadowClock.DEFAULT_LIMIT,
+	"stock_shadow_light_limit": RenderSettings.POINT_SHADOW_DEFAULT,
 	"focused_fixture_lights": false,
 	"creature_shadow_detail": 2,
 	"stock_cast_all_shadow_types": true,
@@ -340,7 +339,7 @@ func pages(alloy_spellbook: bool = false, alloy_nameplates: bool = false) -> Arr
 				choice("creature_shadow_detail", [["Best", 2], ["Fast", 1], ["Off", 0]]), "creature_shadow_detail_caption"),
 				"Creature Shadow Detail", "Lighting"),
 			setting("graphics.shadows.max-casting-lights", bounded_row("Shadow Casting Lights", "stock_shadow_light_limit",
-				ShadowClock.MIN_LIMIT, ShadowClock.MAX_LIMIT, 1, 0.0, "stock_shadow_light_limit_caption"),
+				RenderSettings.POINT_SHADOW_MIN, RenderSettings.POINT_SHADOW_MAX, 1, 0.0, "stock_shadow_light_limit_caption"),
 				"Shadow Casting Lights", "Lighting"),
 			setting("graphics.effects.high-quality", edit_row("Visual Effects High Enabled",
 				check("high_quality_visuals", "")), "Visual Effects High Enabled", "Lighting"),

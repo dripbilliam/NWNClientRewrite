@@ -4,7 +4,6 @@ const NearbyOptions = preload("res://systems/native_data/nearby_interaction_opti
 const CameraProfileEditor = preload("res://systems/native_data/camera_profile_editor.gd")
 const GammaPreference = preload("res://systems/native_data/gamma_preference.gd")
 const TooltipPreferences = preload("res://systems/native_data/tooltip_preferences.gd")
-const ShadowTuning = preload("res://systems/native_render/shadow_tuning.gd")
 const VIOLENCE_LABELS := ["Low", "Full", "Special"] # Stock TLK 66092, 66194, 66195
 # Source captions shared with the local Game Options editor.
 const CHOICES := {
@@ -90,13 +89,6 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 		render_scales: Array, upscalers: Array, alloy_spellbook: bool = false, alloy_interact: bool = false, alloy_nameplates: bool = false) -> Array:
 	var items_title := "Items" if alloy_spellbook else "Items and spells"
 	var water_choices: Array = CHOICES.water
-	var shadows: Array = [label("Soft shadows")]
-	for field: String in ShadowTuning.ROWS:
-		var row: Dictionary = ShadowTuning.ROWS[field]
-		if field == "shadow_filter_quality":
-			shadows.append(world_visual_choice(row.label, field, ShadowTuning.FILTER_CHOICES))
-		else:
-			shadows.append(world_visual_range(row.label, field, row.min, row.max, row.step, false))
 	var inventory: Array = [
 		label("Inventory"),
 		preference_check("backpack_search_enabled_toggle", "backpack_search_enabled"),
@@ -320,7 +312,6 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 					world_visual_choice("Water wave detail", "water_wave_quality", water_choices),
 					world_visual_choice("Water reflection detail", "water_reflection_quality", water_choices),
 				]),
-				control("column", "enhancements_soft_shadows", {"name": "Soft shadows"}, shadows),
 			]),
 			control("column", "enhancements_group_audio_accessibility", {"name": "Audio and accessibility"}, [
 				label("Audio and accessibility"),

@@ -82,7 +82,6 @@ signal postprocess_preferences_changed
 signal tone_mapping_changed
 signal maximum_dynamic_lights_changed(value: int)
 signal enhanced_light_curve_changed(value: Vector3)
-signal shadow_tuning_changed(field: String)
 signal scene_render_scale_changed
 signal shader_quality_changed(value: int)
 signal high_quality_visuals_changed(enabled: bool)
@@ -143,8 +142,9 @@ const ATMOSPHERE_MIN_DISTANCE := 8.0
 const ATMOSPHERE_MAX_DISTANCE := 80.0
 const STOCK_PRESET_MSAA := "graphics.video.anti-aliasing.mode"
 const STOCK_PRESET_AO := "graphics.fbo.ssao.enabled"
-const ShadowClock = preload("res://systems/native_render/stock_shadow_area_clock.gd")
-const PointShadowBudget = preload("res://systems/native_render/model_light_budget.gd")
+const POINT_SHADOW_MIN := 0
+const POINT_SHADOW_MAX := 4
+const POINT_SHADOW_DEFAULT := 1
 const StockGrass = preload("res://systems/native_render/native_grass_geometry.gd")
 const KEYHOLE_KEYS := {
 	"keyhole_enabled": "enabled", "keyhole_min_diameter": "min-diameter",
@@ -152,7 +152,6 @@ const KEYHOLE_KEYS := {
 	"keyhole_with_tooltip": "with-tooltip",
 	"keyhole_disables_camera_collisions": "disables-camera-collisions",
 }
-const ShadowTuning = preload("res://systems/native_render/shadow_tuning.gd")
 const SCENE_RENDER_SCALES := [100, 85, 75, 67, 50]
 const SCENE_UPSCALER_LABELS := [["Linear", 0], ["AMD FSR (spatial)", 1]]
 const SCENE_UPSCALER_DEFAULT := 1
@@ -186,11 +185,6 @@ const STOCK_CONFIG_KEYS := {
 	"maximum_dynamic_lights": ["graphics.lighting", "max-lights"],
 	"stock_environment_shadows": ["graphics.shadows.environment", "enabled"],
 	"stock_shadow_light_limit": ["graphics.shadows", "max-casting-lights"],
-	"shadow_sun_distance": ["graphics.shadows", "sun-distance"],
-	"shadow_sun_angle": ["graphics.shadows", "sun-angular-size"],
-	"shadow_point_distance": ["graphics.shadows", "point-distance"],
-	"shadow_point_size": ["graphics.shadows", "point-source-radius"],
-	"shadow_filter_quality": ["graphics.shadows", "forward-filter-quality"],
 	"creature_shadow_detail": ["rendering", "creature_shadow_detail"],
 	"stock_cast_all_shadow_types": ["graphics.shadows", "all-types-can-cast-dynamic"],
 	"shader_quality": ["graphics.general", "shader-quality"],
@@ -337,13 +331,8 @@ var maximum_dynamic_lights := LightPolicy.DEFAULT_MAXIMUM
 var maximum_dynamic_lights_available := false
 var stock_environment_shadows := true
 var _stock_environment_shadow_receiver: Callable
-var stock_shadow_light_limit := ShadowClock.DEFAULT_LIMIT
-var shadow_light_limit_default := ShadowClock.DEFAULT_LIMIT
-var shadow_light_limit_min := ShadowClock.MIN_LIMIT
-var shadow_light_limit_max := ShadowClock.MAX_LIMIT
-var forward_plus_point_shadow_control := false
+var stock_shadow_light_limit := POINT_SHADOW_DEFAULT
 var shadow_light_limit_overridden := false
-var _stock_shadow_light_receiver: Callable
 var stock_cast_all_shadow_types := true
 var _stock_cast_all_shadow_types_scope: Callable
 var shader_quality := ShaderQuality.DEFAULT_QUALITY
@@ -355,7 +344,6 @@ var texture_animations_enabled := true
 var texture_animations_available := false
 var enhanced_light_curve_available := false
 var enhanced_light_curve_values: Dictionary = {}
-var shadow_tuning_values: Dictionary = {}
 var scene_render_scale_percent := 100
 var scene_upscaler := SCENE_UPSCALER_DEFAULT
 var scene_render_scale_unavailable_reason := "Requires the Vulkan Forward+ renderer."
@@ -729,17 +717,14 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	if LightPolicy.valid_maximum(saved_maximum): maximum_dynamic_lights = saved_maximum
 	var saved_environment_shadows: Variant = config.get_value("graphics.shadows.environment", "enabled", true)
 	stock_environment_shadows = saved_environment_shadows if saved_environment_shadows is bool else true
-	var saved_shadow_limit: Variant = config.get_value("graphics.shadows", "max-casting-lights", shadow_light_limit_default)
-	stock_shadow_light_limit = clampi(saved_shadow_limit, shadow_light_limit_min, shadow_light_limit_max) \
-		if saved_shadow_limit is int else shadow_light_limit_default
+	var saved_shadow_limit: Variant = config.get_value("graphics.shadows", "max-casting-lights", POINT_SHADOW_DEFAULT)
+	stock_shadow_light_limit = clampi(saved_shadow_limit, POINT_SHADOW_MIN, POINT_SHADOW_MAX) \
+		if saved_shadow_limit is int else POINT_SHADOW_DEFAULT
 	var saved_cast_all: Variant = config.get_value("graphics.shadows", "all-types-can-cast-dynamic", true)
 	stock_cast_all_shadow_types = saved_cast_all if saved_cast_all is bool else true
 	for field: String in LightPolicy.CURVE_OPTIONS:
 		var row: Dictionary = LightPolicy.CURVE_OPTIONS[field]
 		enhanced_light_curve_values[field] = LightPolicy.clean_curve_value(field, config.get_value("graphics.lighting", row.key, LightPolicy.DEFAULT_CURVE[row.axis]))
-	for field: String in ShadowTuning.ROWS:
-		var row: Dictionary = ShadowTuning.ROWS[field]
-		shadow_tuning_values[field] = ShadowTuning.clean(field, config.get_value("graphics.shadows", row.key, row.default))
 	var saved_exposure: Variant = config.get_value("graphics.exposure", "value", EXPOSURE_DEFAULT)
 	if (saved_exposure is float or saved_exposure is int) and is_finite(float(saved_exposure)):
 		exposure = clampf(float(saved_exposure), EXPOSURE_MIN, EXPOSURE_MAX)
@@ -1720,7 +1705,6 @@ func stock_values() -> Dictionary:
 	values.exposure = exposure
 	values.tone_mapping_mode = tone_mapping_mode
 	values.merge(enhanced_light_curve_values)
-	values.merge(shadow_tuning_values)
 	values.spell_targeting_effect_enabled = spell_targeting_effect_enabled
 	for role: String in hilite_colors:
 		values[HighlightPalette.PREFIX + role]=hilite_colors[role]
@@ -2221,20 +2205,9 @@ func _apply_stock_environment_shadows(enabled: bool, retain_request: bool = fals
 		stock_environment_shadows = enabled
 	stock_values_changed.emit()
 
-func configure_forward_plus_point_shadows(receiver: Callable, launch_override: bool) -> void:
-	forward_plus_point_shadow_control = true
+# CX takes the limit once at startup. A launch override never replaces the saved value.
+func configure_alloy_point_shadows(launch_override: bool) -> void:
 	shadow_light_limit_overridden = launch_override
-	shadow_light_limit_min = PointShadowBudget.MINIMUM
-	shadow_light_limit_max = PointShadowBudget.MAXIMUM
-	shadow_light_limit_default = PointShadowBudget.DEFAULT_MAXIMUM
-	if not launch_override:
-		bind_stock_shadow_light_limit(receiver)
-
-func bind_stock_shadow_light_limit(receiver: Callable) -> void:
-	if _stock_shadow_light_receiver == receiver:
-		return
-	_stock_shadow_light_receiver = receiver
-	stock_values_changed.emit()
 
 func bind_stock_creature_shadow_scope(current: Callable) -> void:
 	if _stock_creature_shadow_scope == current:
@@ -2278,21 +2251,11 @@ func _apply_stock_cast_all_shadow_types(enabled: bool) -> void:
 	stock_cast_all_shadow_types = enabled
 	stock_values_changed.emit()
 
-func stock_shadow_light_limit_available() -> bool:
-	return _stock_shadow_light_receiver.is_valid()
-
-func set_stock_shadow_light_limit(value: int, allow_unavailable: bool = false) -> void:
-	if shadow_light_limit_overridden or stock_edit_originals.is_empty() \
-		or (not allow_unavailable and not stock_shadow_light_limit_available()):
-		return
-	_apply_stock_shadow_light_limit(clampi(value, shadow_light_limit_min, shadow_light_limit_max), allow_unavailable)
-
-func _apply_stock_shadow_light_limit(value: int, retain_request: bool = false) -> void:
-	if stock_shadow_light_limit == value:
-		return
-	var applied: bool = _stock_shadow_light_receiver.is_valid() and _stock_shadow_light_receiver.call(value) == true
-	if applied or retain_request:
-		stock_shadow_light_limit = value
+func set_stock_shadow_light_limit(value: int) -> void:
+	if shadow_light_limit_overridden or stock_edit_originals.is_empty(): return
+	var limit := clampi(value, POINT_SHADOW_MIN, POINT_SHADOW_MAX)
+	if stock_shadow_light_limit == limit: return
+	stock_shadow_light_limit = limit
 	stock_values_changed.emit()
 
 func set_scene_render_scale_percent(value: int) -> void:
@@ -2309,16 +2272,6 @@ func _apply_scene_render_scale(percent: int, upscaler: int) -> void:
 	scene_render_scale_percent = percent
 	scene_upscaler = upscaler
 	scene_render_scale_changed.emit()
-	stock_values_changed.emit()
-
-func set_shadow_tuning_value(value: Variant, field: String) -> void:
-	if not forward_plus_point_shadow_control or stock_edit_originals.is_empty():
-		return
-	var accepted: Variant = ShadowTuning.clean(field, value)
-	if shadow_tuning_values[field] == accepted:
-		return
-	shadow_tuning_values[field] = accepted
-	shadow_tuning_changed.emit(field)
 	stock_values_changed.emit()
 
 func enhanced_light_curve() -> Vector3:
@@ -2608,7 +2561,7 @@ func stage_stock_graphics_preset(preset: int) -> Error:
 		"graphics.lighting.max-lights": set_maximum_dynamic_lights.bind(true),
 		"graphics.shadows.creatures.mode": set_creature_shadow_detail,
 		"graphics.shadows.environment.enabled": set_stock_environment_shadows.bind(true),
-		"graphics.shadows.max-casting-lights": set_stock_shadow_light_limit.bind(true),
+		"graphics.shadows.max-casting-lights": set_stock_shadow_light_limit,
 		"graphics.skyboxes.enabled": set_sky_boxes,
 		"graphics.texture-animations.enabled": set_texture_animations.bind(true),
 		"graphics.video.anisotropic-filtering.mode": set_anisotropy.bind(true),
@@ -2762,11 +2715,9 @@ func cancel_stock_edit() -> void:
 	set_texture_animations(stock_edit_originals.texture_animations, true)
 	set_maximum_dynamic_lights(stock_edit_originals.maximum_dynamic_lights, true)
 	_apply_stock_environment_shadows(stock_edit_originals.stock_environment_shadows, true)
-	_apply_stock_shadow_light_limit(stock_edit_originals.stock_shadow_light_limit, true)
+	set_stock_shadow_light_limit(stock_edit_originals.stock_shadow_light_limit)
 	set_creature_shadow_detail(stock_edit_originals.creature_shadow_detail)
 	_apply_stock_cast_all_shadow_types(stock_edit_originals.stock_cast_all_shadow_types)
-	for field: String in ShadowTuning.ROWS:
-		set_shadow_tuning_value(stock_edit_originals[field], field)
 	var old_curve := enhanced_light_curve()
 	for field: String in LightPolicy.CURVE_OPTIONS:
 		enhanced_light_curve_values[field] = stock_edit_originals[field]

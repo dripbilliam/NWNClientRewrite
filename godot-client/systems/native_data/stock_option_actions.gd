@@ -1,22 +1,18 @@
 extends RefCounted
 
-# Game Options edits go through the preference owner in both clients. Values
-# and defaults are in stored units, while a setter accepts the edited value.
+# Defaults and saved values use stored units. Setters receive the edited value.
 const Layout = preload("res://systems/native_data/stock_options_layout.gd")
 const ClientOptions = preload("res://systems/native_render_settings.gd")
 
 static func defaults_for(preferences) -> Dictionary:
 	var defaults := Layout.DEFAULTS.duplicate()
 	if preferences.native_config: defaults.erase("graphics_statistics")
-	defaults.stock_shadow_light_limit = preferences.shadow_light_limit_default
 	for field: String in Layout.KEYHOLE_ROWS:
 		defaults[field] = Layout.KeyholePolicy.DEFAULTS[Layout.KEYHOLE_ROWS[field][0]]
 	for field: String in Layout.Postprocess.ROWS:
 		defaults[field] = Layout.Postprocess.ROWS[field].initial
 	for field: String in Layout.LightPolicy.CURVE_OPTIONS:
 		defaults[field] = Layout.LightPolicy.clean_curve_value(field, null)
-	for field: String in ClientOptions.ShadowTuning.ROWS:
-		defaults[field] = ClientOptions.ShadowTuning.ROWS[field].default
 	for role: String in Layout.HighlightPalette.DEFAULTS:
 		defaults[Layout.HighlightPalette.PREFIX + role] = Layout.HighlightPalette.DEFAULTS[role]
 	for channel: String in Layout.HIGHLIGHT_CHANNEL_CAPTIONS:
@@ -166,8 +162,6 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 		setters[field] = preferences.set_postprocess_preference.bind(field)
 	for field: String in Layout.LightPolicy.CURVE_OPTIONS:
 		setters[field] = preferences.set_enhanced_light_curve_value.bind(field)
-	for field: String in ClientOptions.ShadowTuning.ROWS:
-		setters[field] = preferences.set_shadow_tuning_value.bind(field)
 	for field: String in ClientOptions.SELF_CAST_OPTIONS:
 		setters[field]=preferences.set_self_cast_confirmation.bind(field)
 	for role: String in Layout.HighlightPalette.DEFAULTS:

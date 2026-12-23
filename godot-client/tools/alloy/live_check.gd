@@ -110,7 +110,7 @@ func _ready() -> void:
 	if not OS.get_environment("NWNANALOG_ALLOY_RASTER_CHECK").is_empty():
 		# Select the diagnostic before the standalone runtime starts.
 		OS.set_environment("NWNANALOG_ALLOY_TRACE_TEXTURE", "wspsc_031_s")
-	if "label" in session or is_instance_valid(session.native_output) or "material_prewarm" in session \
+	if "label" in session or "native_output" in session or "material_prewarm" in session \
 			or "model_pipeline_warmup" in session or "glow_pipeline_warmup" in session \
 			or session.render_pool.native_lighting or session.render_pool.native_surface_output:
 		_fail("Unexpected Godot world preparation during Alloy startup")
@@ -1968,7 +1968,7 @@ func _process(_delta: float) -> void:
 				_fail("Godot sun active during Alloy output")
 				return
 			if not world.get_meta("alloy_world_output", false) or is_instance_valid(world.particle_stream_group) \
-					or is_instance_valid(world.model_environment) or is_instance_valid(session.gamma_controller.camera) \
+					or is_instance_valid(world.model_environment) or "gamma_controller" in session \
 					or world.focus_lighting.history != null or world.focus_lighting.input_registry_snapshot().operations.polls != 0 \
 					or world.has_meta("native_point_shadow_budget") or world.stock_grass_source_requested \
 					or is_instance_valid(world.stock_grass_world) or is_instance_valid(world.material_reflection_probe) \

@@ -1,11 +1,33 @@
-// Launch configuration only. Rendering and resource preparation remain native.
-// Keep the room-validated lighting and particle options together so a normal
-// launch cannot accidentally revert to the older dark material/output path.
+// Graphical startup supplies only the optional native shadow override.
+// The client resolves the saved preference before CX starts its window.
+const headlessRenderOptions=Object.freeze([
+ 'render-profile','native-lighting','native-light-history','native-max-lights','native-surface-output',
+ 'native-postprocess-mask','native-postprocess-midpoint','native-postprocess-intensity','native-postprocess-vibrance',
+ 'particle-presentation','particle-lighting','particle-soft-depth','native-gamma','light-fade-view'
+]);
+function shadowLimit(requested){
+ const value=Number(requested??1);
+ if(String(requested??1).trim()===''||!Number.isInteger(value)||value<0||value>4)throw Error('Invalid native point-shadow limit');
+ return value;
+}
+function resolveNativeRenderConfiguration({arg=()=>undefined,env={},isolated=false,headless=false}={}){
+ if(headless)return headlessConfiguration(arg,env,isolated);
+ for(const name of headlessRenderOptions)if(arg(name)!==undefined)throw Error('--'+name+' is available only for headless data checks');
+ const override=arg('native-shadow-lights'),value=override??env.NWN_NATIVE_SHADOW_LIGHTS;
+ const summary={engine:'alloy',shadow_selection:'CX Alloy'};
+ if(value===undefined)return {arguments:[],environment:{},summary:{...summary,
+  point_shadow_source:'client preference',point_shadow_default:shadowLimit()}};
+ const count=shadowLimit(value);
+ return {arguments:['--native-shadow-lights='+count],environment:{},summary:{...summary,
+  point_shadow_source:override===undefined?'environment':'argument',point_shadow_lights:count}};
+}
+
+// Preserve the older input contract only for non-rendering data fixtures.
 const profiles=Object.freeze({
  gameplay:Object.freeze({lighting:'enhanced',history:'1',surface:'true',presentation:'cx',particleLighting:'pooled'}),
  legacy:Object.freeze({lighting:'godot',history:'0',surface:'false',presentation:'individual',particleLighting:'scene'})
 });
-function resolveNativeRenderConfiguration({arg=()=>undefined,env={},isolated=false,headless=false}={}){
+function headlessConfiguration(arg,env,isolated){
  const explicit=arg('render-profile');
  if(explicit!==undefined&&!Object.hasOwn(profiles,explicit))throw Error('Invalid native render profile');
  // Preserve explicit historical research commands. An individual lighting flag
@@ -37,8 +59,7 @@ function resolveNativeRenderConfiguration({arg=()=>undefined,env={},isolated=fal
  }
  let maximumLights;
  const requestedShadows=arg('native-shadow-lights')??inherited.NWN_NATIVE_SHADOW_LIGHTS;
- const shadowLights=Number(requestedShadows??1);
- if(String(requestedShadows??1).trim()===''||!Number.isInteger(shadowLights)||shadowLights<0||shadowLights>4)throw Error('Invalid native point-shadow limit');
+ const shadowLights=shadowLimit(requestedShadows);
  if(requestedShadows!==undefined)args.push('--native-shadow-lights='+shadowLights);
  const postprocess={mask:16,midpoint:.4,intensity:0,vibrance:0};
  if(lighting==='enhanced')args.push('--native-lighting=enhanced');
@@ -79,6 +100,11 @@ function resolveNativeRenderConfiguration({arg=()=>undefined,env={},isolated=fal
   if(String(gamma).trim()===''||!Number.isFinite(gammaValue)||gammaValue<0||gammaValue>1000)throw Error('Invalid native gamma setting');
   args.push('--native-gamma='+gammaValue);
  }
+ const lightFadeView=arg('light-fade-view');
+ if(lightFadeView!==undefined){
+  if(!['script','native'].includes(lightFadeView))throw Error('Invalid light fade view mode');
+  args.push('--light-fade-view='+lightFadeView);
+ }
  const selected={lighting,history,surface,presentation,particleLighting};
  let effective=Object.keys(profiles).find(name=>Object.entries(profiles[name]).every(([key,value])=>selected[key]===value))??'custom';
  if(effective==='gameplay'&&(maximumLights!==32||postprocess.mask!==29||postprocess.midpoint!==.4||postprocess.intensity!==.15||postprocess.vibrance!==.7))effective='custom';
@@ -86,7 +112,7 @@ function resolveNativeRenderConfiguration({arg=()=>undefined,env={},isolated=fal
  return {
   arguments:args,
   environment:{NWN_PARTICLE_PRESENTATION:presentation,NWN_PARTICLE_LIGHTING:particleLighting},
-  summary:{profile:effective,base_profile:profile,selection:explicit!==undefined?'explicit':lightingOverrides?'lighting overrides':isolated?'isolated check':'normal gameplay',engine:headless?'none':'alloy',lighting,light_history:history==='1',...(maximumLights!==undefined?{maximum_lights:maximumLights}:{}),point_shadow_lights:shadowLights,shadow_selection:headless?'none':'CX Alloy',surface_output:surface==='true',particle_presentation:presentation,particle_lighting:particleLighting,particle_soft_depth:surface==='true'&&presentation!=='individual'&&softParticleDepth!=='off',postprocess,...(gammaValue!==undefined?{gamma:gammaValue}:{})}
+  summary:{profile:effective,base_profile:profile,selection:explicit!==undefined?'explicit':lightingOverrides?'lighting overrides':isolated?'isolated check':'normal gameplay',engine:'none',lighting,light_history:history==='1',...(maximumLights!==undefined?{maximum_lights:maximumLights}:{}),point_shadow_lights:shadowLights,shadow_selection:'none',surface_output:surface==='true',particle_presentation:presentation,particle_lighting:particleLighting,particle_soft_depth:surface==='true'&&presentation!=='individual'&&softParticleDepth!=='off',postprocess,...(gammaValue!==undefined?{gamma:gammaValue}:{})}
  };
 }
-module.exports={resolveNativeRenderConfiguration};
+module.exports={resolveNativeRenderConfiguration,headlessRenderOptions};

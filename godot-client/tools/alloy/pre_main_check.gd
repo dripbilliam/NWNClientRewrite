@@ -417,15 +417,22 @@ static func _storage(session, ui) -> String:
 			or not storage.find_children("*", "CanvasItem", true, false).is_empty():
 		return "Storage did not enter the native local window"
 	var view: int = storage.view
-	for attempt in 180:
+	# Close remains usable during the real asynchronous directory scan.
+	# The host also checks the post-close worker count after owner teardown.
+	var deadline := Time.get_ticks_msec() + 30000
+	var missing: Array[String] = []
+	while true:
 		await RenderingServer.frame_post_draw
-		if session.closing or not storage.visible or storage.view != view: return "Storage retired early"
-		if storage.task < 0 and storage.bounds("@cancel").has_area() and storage.bounds("@sort").has_area(): break
+		if session.closing or not is_instance_valid(storage) or not storage.visible or storage.view != view: return "Storage retired early"
+		if ui.options.button_admitted("nwsyncbutton"): return "Covered Options still accepts Storage"
+		missing.clear()
+		for id in ["@cancel", "@sort", "@modules", "@servers", "@delete", "@clean"]:
+			if not storage.bounds(id).has_area(): missing.append(id)
+		if missing.is_empty(): break
+		if Time.get_ticks_msec() >= deadline:
+			return "Storage scan pending=%s, missing controls=%s" % [storage.task >= 0, str(missing)]
+	var scanning: bool = storage.task >= 0
 	var box: Rect2 = storage.bounds("@cancel")
-	if storage.task >= 0 or not box.has_area() or not storage.bounds("@sort").has_area() or not storage.bounds("@modules").has_area() \
-			or not storage.bounds("@servers").has_area() or not storage.bounds("@delete").has_area() \
-			or not storage.bounds("@clean").has_area() or ui.options.button_admitted("nwsyncbutton"):
-		return "Missing native Storage controls or Options still clickable"
 	var window: Window = session.root
 	var point := window.get_final_transform().affine_inverse() * box.get_center()
 	Pointer.Tips._move(window, point)
@@ -442,7 +449,7 @@ static func _storage(session, ui) -> String:
 	if not stale is String or "Stale local" not in stale or state.surfaceHides != hides \
 			or not state.surfaceAligned or not window.transparent_bg:
 		return "Storage kept input or lost the presenting window"
-	session.report.pre_main_check.storage = {"view":view,"retired":true,"legacyIdle":true}
+	session.report.pre_main_check.storage = {"view":view,"retired":true,"legacyIdle":true,"scanAtClose":scanning}
 	return ""
 
 static func _settings_profiles(session, ui) -> String:

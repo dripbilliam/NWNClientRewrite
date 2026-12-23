@@ -96,13 +96,15 @@ function resolvePerformanceOptions(argv=[],context={}){
 function validateHostOptions(argv=[],project=path.resolve(__dirname,'..'),includeBootstrap=true){
  const parsed=parseManagedOptions(argv),inputs=parserInputs(project,includeBootstrap),inputMap=new Map(inputs.map(row=>[row.name,row])),known=new Set(inputMap.keys()),seen=new Set();
  for(const row of registry.features)known.add(row.name);
- for(const name of ['list-flags','native-postprocess-mask','native-postprocess-midpoint','native-postprocess-intensity','native-postprocess-vibrance'])known.add(name);
+ const headless=argv.includes('--native-headless');
+ known.add('list-flags');
  for(const argument of argv){
   if(!argument.startsWith('--'))continue;
   const name=argument.slice(2).split('=',1)[0];
   if(seen.has(name))throw Error('Repeated native client option --'+name);seen.add(name);
   const research=registry.researchOnly.find(row=>row.name===name);
   if(research)throw Error('--'+name+' is '+research.status+': '+research.reason);
+  if(inputMap.get(name)?.headlessOnly&&!headless)throw Error('--'+name+' is available only for headless data checks');
   if(!known.has(name))throw Error('Unknown native client option --'+name+'; use --list-flags');
   const form=inputMap.get(name)?.forms??[];
   if(!definitions.has(name)&&form.length===1&&form[0]==='switch'&&argument.includes('='))throw Error('--'+name+' is a bare switch; scalar values are unsupported');
@@ -123,6 +125,13 @@ function parserInputs(project=path.resolve(__dirname,'..'),includeBootstrap=true
   const add=(name,index,form)=>{if(!/^[a-z][a-z0-9-]*$/.test(name))return;const record=rows.get(name)??{name,forms:[],parserSources:[]};if(!record.forms.includes(form))record.forms.push(form);const line=source.slice(0,index).split('\n').length;if(!record.parserSources.some(row=>row.file===relative&&row.line===line))record.parserSources.push({file:relative,line});rows.set(name,record);};
   for(const match of source.matchAll(/\barg\(['"]([a-z][a-z0-9-]*)['"]\)/g))add(match[1],match.index,'value');
   for(const match of source.matchAll(/process\.argv\.(?:includes|indexOf)\(['"]--([a-z][a-z0-9-]*)['"]\)/g))add(match[1],match.index,'switch');
+  if(relative==='tools/native-render-configuration.cjs'){
+   for(const name of require('./native-render-configuration.cjs').headlessRenderOptions){
+    // The postprocess parser constructs its field names dynamically.
+    if(!rows.has(name))add(name,source.indexOf(name),'value');
+    rows.get(name).headlessOnly=true;
+   }
+  }
   // Protected bootstrap inputs are accepted before the protocol host starts.
   for(const match of source.matchAll(/(?:startsWith|includes)\(['"]--((?:private-login-pipe|barter-peer-key-pipe))=/g))add(match[1],match.index,'value');
  }
@@ -139,14 +148,14 @@ function nativeSourceFlags(project=path.resolve(__dirname,'..')){
 function catalogue(project=path.resolve(__dirname,'..')){
  const ingress=parserInputs(project),parameters=fs.readFileSync(path.join(project,'join-native.ps1'),'utf8').split(/\r?\n\$ErrorActionPreference/)[0];
  const powershell=[...new Set([...parameters.matchAll(/\$([A-Za-z][A-Za-z0-9]*)(?=\s*(?:=|,|\)))/g)].map(match=>match[1]))].sort();
- return {version:registry.version,scope:registry.scope,registrySha256:hash(fs.readFileSync(registryFile)),features:structuredClone(registry.features),normalGameplayDefaults:structuredClone(registry.normalGameplayDefaults),researchOnly:structuredClone(registry.researchOnly),applicationIngress:ingress,nativeSourceFlags:nativeSourceFlags(project),powershellParameters:powershell,defaultsNote:'Base registry defaults preserve direct/isolated routes; normalGameplayDefaults supplies the accepted normal gameplay policy, while explicit choices remain authoritative. Existing render-profile isolation/overrides and saved UI/graphics preferences remain separate and are reported at runtime. Parser-only diagnostic options have no invented default. Native source entries list definitions; parser locations identify supported entry points, and runtime capability reports identify binary support.'};
+ return {version:registry.version,scope:registry.scope,registrySha256:hash(fs.readFileSync(registryFile)),features:structuredClone(registry.features),normalGameplayDefaults:structuredClone(registry.normalGameplayDefaults),researchOnly:structuredClone(registry.researchOnly),applicationIngress:ingress,nativeSourceFlags:nativeSourceFlags(project),powershellParameters:powershell,defaultsNote:'Base registry defaults preserve direct/isolated routes; normalGameplayDefaults supplies the accepted normal gameplay policy, while explicit choices remain authoritative. Graphical startup uses Alloy and preserves the saved shadow limit unless explicitly overridden. Older rendering options apply only to headless data checks. Parser-only diagnostic options have no invented default. Native source entries list definitions; parser locations identify supported entry points, and runtime capability reports identify binary support.'};
 }
 function markdown(project){
  const data=catalogue(project),lines=['# Client flags and actual feature selection','','Generated by `node tools/native-client-flags.cjs --markdown`. The registry is `systems/native_data/client_feature_registry.json`. Startup and world reports record the selected implementation and available capabilities.','','Use `./join-native.ps1 -ListFlags` or `node tools/native-client-flags.cjs --list-flags`; both list options without starting a client or building native outputs. Add `--json` to the Node command for structured output.','','Ordinary gameplay through `join-native.ps1` selects the verified Core E runtime and movement DLL, separate rendering, built-in light input, and detailed profiling off. Explicit runtime selections are honored. The table shows the base defaults used by isolated checks.','','| Option | Default | Values | Owner |','| --- | --- | --- | --- |'];
  for(const row of data.features)lines.push('| `--'+row.name+'` | `'+row.default+'` | '+(row.choices?row.choices.map(value=>'`'+value+'`').join(', '):row.minimum+'..'+row.maximum)+' | `'+row.owner+'` |');
  lines.push('','## Research options outside normal launch','','These options belong to the diagnostic entry points described below.');
  for(const row of data.researchOnly)lines.push('','- `--'+row.name+'` ('+row.status+'): '+row.reason);
- lines.push('','## Application ingress inventory','','This inventory lists options parsed by the host/bootstrap, including isolated test controls. The managed selections above supply validation and defaults. Use the owning parser to check which entry point accepts an option.','',data.applicationIngress.map(row=>'`--'+row.name+'`').join(', '),'','## Native source option inventory','','This inventory lists literal options in GDScript/native source. Structured output includes their source locations. Managed entries use the defaults above; other entries require their owning diagnostic or native entry point. Check runtime capabilities for binary support.','',data.nativeSourceFlags.map(row=>'`--'+row.name+'`'+(row.managed?'':' (not managed)')).join(', '),'','## PowerShell launcher parameters','',data.powershellParameters.map(name=>'`-'+name+'`').join(', '),'','## Verification contract','','Startup manifests record requested selections, actual executable SHA, current-source signature, engine arguments, forwarded native arguments and native capability/thread/owner observations. Unavailable explicit capabilities return an error. World admission reports the active collision/light owners. Engine, render-thread, and loading selections are configured independently.','');
+ lines.push('','## Application ingress inventory','','This inventory lists options parsed by the host/bootstrap, including isolated test controls. The managed selections above supply validation and defaults. Use the owning parser to check which entry point accepts an option.','',data.applicationIngress.map(row=>'`--'+row.name+'`'+(row.headlessOnly?' (headless only)':'')).join(', '),'','## Native source option inventory','','This inventory lists literal options in GDScript/native source. Structured output includes their source locations. Managed entries use the defaults above; other entries require their owning diagnostic or native entry point. Check runtime capabilities for binary support.','',data.nativeSourceFlags.map(row=>'`--'+row.name+'`'+(row.managed?'':' (not managed)')).join(', '),'','## PowerShell launcher parameters','',data.powershellParameters.map(name=>'`-'+name+'`').join(', '),'','## Verification contract','','Startup manifests record requested selections, actual executable SHA, current-source signature, engine arguments, forwarded native arguments and native capability/thread/owner observations. Unavailable explicit capabilities return an error. World admission reports the active collision/light owners. Engine, render-thread, and loading selections are configured independently.','');
  return lines.join('\n');
 }
 module.exports={catalogue,markdown,parseManagedOptions,resolvePerformanceOptions,canonicalPerformanceArguments,validateHostOptions,registryFile};

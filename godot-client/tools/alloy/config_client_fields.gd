@@ -133,16 +133,6 @@ func _visuals(f: Fields, p: Options) -> void:
 		not p.water_quality_editable(), water_help, "graphics.water.wave-quality")
 	f.choice("water_reflection_quality", "Reflection quality", p.water_reflection_quality, Layout.CHOICES.water,
 		not p.water_quality_editable(), water_help, "graphics.water.reflection-quality")
-	f.section = "Soft shadows"
-	for key: String in Options.ShadowTuning.ROWS:
-		var row: Dictionary = Options.ShadowTuning.ROWS[key]
-		var search := "graphics.shadows." + str(row.key)
-		if key == "shadow_filter_quality":
-			f.choice(key, row.label, p.shadow_tuning_values[key], Options.ShadowTuning.FILTER_CHOICES,
-				not p.forward_plus_point_shadow_control, "", search)
-		else:
-			f.number(key, row.label, p.shadow_tuning_values[key], row.min, row.max, row.step,
-				not p.forward_plus_point_shadow_control, "", search)
 	f.resettable = false
 
 func _debug(f: Fields, p: Options) -> void:

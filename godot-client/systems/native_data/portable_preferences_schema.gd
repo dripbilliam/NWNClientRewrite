@@ -64,7 +64,7 @@ const SETTINGS_VALUES := {
 	"graphics.grass/wind-scale":["num",0.0,Render.StockGrass.MAX_WIND_SCALE],
 	"graphics.creature-wind/mode":["int",0,2],
 	"graphics.lighting/max-lights":["choice",Render.LightPolicy.MAXIMUM_LIGHT_CHOICES],
-	"graphics.shadows/max-casting-lights":["int",Render.PointShadowBudget.MINIMUM,Render.PointShadowBudget.MAXIMUM],
+	"graphics.shadows/max-casting-lights":["int",Render.POINT_SHADOW_MIN,Render.POINT_SHADOW_MAX],
 	"graphics.shadows/sun-distance":["num",20,400], "graphics.shadows/sun-angular-size":["num",0,5],
 	"graphics.shadows/point-distance":["num",0,200], "graphics.shadows/point-source-radius":["num",0,0.5],
 	"graphics.shadows/forward-filter-quality":["int",0,4],

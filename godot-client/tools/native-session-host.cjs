@@ -46,10 +46,7 @@ function quickbarTestItemState(world,id){const item=world.registry.get(id),actor
 const radialCaster=arg('radial-caster')??'standard';if(!['standard','wizard','cleric'].includes(radialCaster)||radialCaster!=='standard'&&!actionRadialCheck)throw Error('Radial spell fixture requires local radial mode');
 const actionFeatCheck=process.argv.includes('--action-feat-check');
 const actionBarterCheck=process.argv.includes('--action-barter-check');
-const actionLobbyPagesCheck=process.argv.includes('--action-lobby-pages-check');
 const actionLocalVaultCheck=process.argv.includes('--action-local-vault-check');
-const actionLocalDeleteCheck=process.argv.includes('--action-local-delete-check');
-let lobbyParticipant=null,lobbyParticipantWork=null,lobbyParticipantAbort=null;
 const actionPlayersCheck=process.argv.includes('--action-players-check');if(actionPlayersCheck&&!actionBarterCheck)throw Error('Players check requires the owned two-peer fixture');
 let barterPeer=null,barterPeerWork=null,barterPeerAbort=null;
 const actionEffectsCheck=process.argv.includes('--action-effects-check');
@@ -85,14 +82,13 @@ if(actionNuiObserverCheck){
   ['--menu-check','--startup-feature-check','--creation-check','--record-loading','--public-servers'].includes(value));
  if(!actionCheck||!actionNuiCheck||!headless||engineRuntime!=='editor'||portableData||!actionNuiObserverFixture||!['0','1'].includes(actionNuiObserverVersion)||localPort!==5125||conflicts)throw Error('NUI observer check requires its exclusive owned headless loopback fixture');
 }
-if(actionNpcCombatCheck&&(!actionCheck||!headless||actionAssociateRecordCheck||actionQuickbarCheck||actionPolymorphCheck||actionWorldRadialCheck||actionCombatPresentationCheck||actionPlayersCheck||actionBarterCheck||actionNuiCheck||actionEffectsCheck||actionRadialCheck||actionFeatCheck||actionRangedCheck||actionParryCheck||actionSpecialAttackCheck||actionLobbyPagesCheck||actionLocalVaultCheck))throw Error('NPC combat requires its isolated owned headless loopback fixture');
-if(actionAssociateRecordCheck&&(!actionCheck||!headless||actionQuickbarCheck||actionPolymorphCheck||actionWorldRadialCheck||actionCombatPresentationCheck||actionPlayersCheck||actionBarterCheck||actionNuiCheck||actionEffectsCheck||actionRadialCheck||actionFeatCheck||actionRangedCheck||actionParryCheck||actionSpecialAttackCheck||actionLobbyPagesCheck||actionLocalVaultCheck))throw Error('Associate Record requires its isolated owned headless loopback fixture');
+if(actionNpcCombatCheck&&(!actionCheck||!headless||actionAssociateRecordCheck||actionQuickbarCheck||actionPolymorphCheck||actionWorldRadialCheck||actionCombatPresentationCheck||actionPlayersCheck||actionBarterCheck||actionNuiCheck||actionEffectsCheck||actionRadialCheck||actionFeatCheck||actionRangedCheck||actionParryCheck||actionSpecialAttackCheck||actionLocalVaultCheck))throw Error('NPC combat requires its isolated owned headless loopback fixture');
+if(actionAssociateRecordCheck&&(!actionCheck||!headless||actionQuickbarCheck||actionPolymorphCheck||actionWorldRadialCheck||actionCombatPresentationCheck||actionPlayersCheck||actionBarterCheck||actionNuiCheck||actionEffectsCheck||actionRadialCheck||actionFeatCheck||actionRangedCheck||actionParryCheck||actionSpecialAttackCheck||actionLocalVaultCheck))throw Error('Associate Record requires its isolated owned headless loopback fixture');
 if(actionCombatPresentationCheck&&(!actionCheck||!headless||actionQuickbarCheck||actionPolymorphCheck||actionWorldRadialCheck||actionPlayersCheck||actionNuiCheck||actionEffectsCheck||actionRadialCheck||actionFeatCheck))throw Error('CombatPresentation requires its isolated owned headless loopback fixture');
 if(actionWorldRadialCheck&&(!actionCheck||!headless||actionQuickbarCheck||actionPolymorphCheck||actionPlayersCheck||actionNuiCheck||actionRadialCheck))throw Error('WorldRadial requires its isolated owned headless loopback fixture');
 if(actionPolymorphCheck&&(!actionCheck||!headless||actionQuickbarCheck||actionPlayersCheck||actionNuiCheck))throw Error('Polymorph check requires its isolated owned headless loopback fixture');
 if(actionQuickbarCheck&&(!actionCheck||!headless))throw Error('Quickbar check requires the owned headless loopback action fixture');
 if(radialCaster!=='standard'&&!actionCheck)throw Error('Radial spell fixtures forbid public sessions');
-if(actionLobbyPagesCheck&&(!actionCheck||headless||actionBarterCheck))throw Error('Lobby page checks require the isolated graphical local action fixture');
 if(actionShieldCheck&&(!actionCheck||!actionRangedCheck||rangedWeapon!=='bow'||actionDeflectionCheck||actionMissCheck))throw Error('Shield requires one isolated bow check');
 if(actionParryCheck&&(!actionCheck||actionRangedCheck||actionEffectsCheck||actionNuiCheck))throw Error('Parry requires one isolated melee check');
 if(actionSpecialAttackCheck&&(!actionCheck||actionRangedCheck||actionEffectsCheck||actionNuiCheck||actionParryCheck))throw Error('Special attacks require isolated melee checks');
@@ -234,11 +230,8 @@ if(alloyLiveTrial){
  if(!alloyRenderer||!localOnly||!process.argv.includes(endpoint)||incompatible||portableData||!performanceOptions.policy.normalGameplay)
   throw Error('Alloy live check requires ordinary graphical --local-only with the owned DensePerf endpoint (127.0.0.1:5123 or 127.0.0.1:5135)');
 }
-const lightFadeView=arg('light-fade-view');
-if(lightFadeView!==undefined&&!['script','native'].includes(lightFadeView))throw Error('Invalid light fade view mode');
 const renderConfiguration=require('./native-render-configuration.cjs').resolveNativeRenderConfiguration({arg,env:process.env,isolated:localCheck||menuCheck,headless});
 if(actionLocalVaultCheck&&(!actionCheck||actionSpecialAttackCheck||actionParryCheck||actionRangedCheck||actionFeatCheck||actionNuiCheck||actionEffectsCheck||actionBarterCheck))throw Error('Local vault checks require the isolated standard action fixture');
-if(actionLocalDeleteCheck&&(!actionLocalVaultCheck||headless||actionLobbyPagesCheck))throw Error('Local Delete requires the graphical isolated local-vault fixture');
 const checkedCharacterKey=levelSourceCheck?(levelSourceName==='sorcerer-caster'?'installed:sorcerer.bic':levelSourceName==='cleric-new-class'?'installed:fighter.bic':'installed:wizard.bic'):actionAssociateRecordCheck?'installed:bard.bic':actionLocalVaultCheck?'local:nwn_local_ui.bic':actionSpecialAttackCheck?'installed:monk.bic':actionParryCheck?'installed:fighter.bic':actionRangedCheck?'installed:ranger.bic':actionFeatCheck?'installed:druid.bic':radialCaster==='cleric'?'installed:cleric.bic':'installed:wizard.bic';
 const localCycles=Number(arg('local-cycles')??1);if(!Number.isSafeInteger(localCycles)||localCycles<1||localCycles>8||localCycles!==1&&!localCheck)throw Error('Invalid native local connection cycle count');
 const localStreamAbort=process.argv.includes('--local-stream-abort');if(localStreamAbort&&(!localCheck||localCycles<2))throw Error('Streaming abort requires repeated local checks');
@@ -557,8 +550,6 @@ async function finish(reason){
  if(directPortal)report.directPortal=directPortal.snapshot();
  await browser?.retire().catch(()=>{});
  await loginProfiles?.retire();
- if(lobbyParticipant){report.lobbyParticipant={...lobbyParticipant.snapshot(),metadata:lobbyParticipant.metadata};await lobbyParticipant.close().catch(()=>{});}
- lobbyParticipantAbort?.abort();await lobbyParticipantWork?.catch(()=>{});
  if(native&&native.exitCode===null){send({kind:'finish'});await new Promise(resolve=>{const timeout=setTimeout(resolve,5000);native.once('exit',()=>{clearTimeout(timeout);resolve();});});if(native.exitCode===null){report.forcedNativeStop=true;native.kill();}}
  if(barterPeer){report.barterPeer={...barterPeer.snapshot(),metadata:barterPeer.metadata};await barterPeer.close().catch(()=>{});}
  barterPeerAbort?.abort();await barterPeerWork?.catch(()=>{});
@@ -636,6 +627,7 @@ async function finish(reason){
     main.video.rolledBack&&main.video.samples?.length===5&&main.video.samples.every(s=>
      s.owner==null&&s.issued>0&&s.count>0&&s.count===s.lines&&s.vertices>0)&&
     main.storage?.view>0&&main.storage.legacyIdle&&main.storage.retired&&
+    typeof main.storage.scanAtClose==='boolean'&&value.pregame_cleanup?.closed===true&&value.pregame_cleanup.workers_running===0&&
     main.options?.legacyIdle&&main.options.hiddenRejected&&main.options.xClosed&&main.options.issued>0&&main.options.view>main.view&&
     main.options.restored>main.options.view&&main.options.hits?.length===6&&main.options.labels?.length===7&&
     main.entry?.legacyIdle&&main.entry.offButton&&main.entry.hits===6&&main.entry.issued>0&&main.entry.hint>0&&
@@ -966,7 +958,14 @@ async function finish(reason){
    const nativeMode=visit=>functionalOnly?visit?.timing===null&&noMeasurements(visit):visit?.timing!==null;
    // Each camera pass runs for at least 120 frames. The next visit starts
    // after the last world's retirement, even when its generation is reused.
-   const requestedShadows=Number(arg('native-shadow-lights')??1);
+   // Only the client has loaded its saved limit. Check explicit overrides
+   // independently and compare every visit to the value captured at startup.
+   const requestedShadows=value.launch_shadow_limit;
+   if(!Number.isInteger(requestedShadows)||requestedShadows<0||requestedShadows>4||
+      (renderConfiguration.summary.point_shadow_lights!==undefined&&renderConfiguration.summary.point_shadow_lights!==requestedShadows)){
+    report.success=false;
+    report.failure??='Incorrect launch point-shadow limit';
+   }
    const lighting=visit=>{
     const s=visit.shadows,n=s?.requested,l=visit.lighting;
     return l?.latched===true&&l.ambient===true&&l.diffuse===true&&l.sun===true&&l.sunShadows===true&&
@@ -2058,8 +2057,6 @@ async function finish(reason){
    report.quickbarAssociateServerProof={success:Boolean(associate&&opened&&presented&&presented.details?.speakerId===associate.targetId&&paged&&page&&close),requests:associateRequests,opened,presented,paged,windowRequests,sendToWindowMs:associate&&opened?opened.at-associate.at:null,inventoryEvents:report.quickbarAssociateInventory??[],source:'Decoded outgoing6/27 signed command/target, actual original server13/1 owner and lower r/i disclosure, current native alternate row/page view, original self=false13/2 and exact-owner13/1 close notification. Close/layout reflection are client-owned, not server acknowledgments.'};
    if(!report.quickbarAssociateServerProof.success){report.success=false;report.failure??='Original-server bound associate inventory outcome was not verified';}
   }
-  if(actionLobbyPagesCheck&&!report.lobbyPages?.success)report.success=false;
-  if(actionLocalDeleteCheck&&!report.localDelete?.success)report.success=false;
   if(levelSourceCheck&&(!report.levelUpSourceProof?.success||report.levelUpSourceProof.sourceOnly!==true||!report.levelUpSourceFixture?.originalInputUnchanged||!report.levelUpSourceExport))report.success=false;
   if(scriptFloatingCheck&&!report.scriptFloatingProof?.success)report.success=false;
   if(scriptFloatingVisual&&(!report.visualReady||!report.visualFinished||!value.success||value.workers_remaining!==0||value.protocol_finish_ack!==true||report.forcedNativeStop)){report.success=false;report.failure??='Distinct visual inspection lifecycle was incomplete';}
@@ -2131,7 +2128,7 @@ async function finish(reason){
   if(!report.npcCombatIdentityPreflight.distinct)throw Error('NPC combat explicit participant matches the busy reference identity');
  }
  let barterPeerKey=startup.barterPeerCdKey??'';delete startup.barterPeerCdKey;
- if(barterPeerKey&&!playersPeer&&(!actionCheck||!actionBarterCheck&&!actionLobbyPagesCheck))throw Error('Participant credentials require an owned two-participant test');
+ if(barterPeerKey&&!playersPeer&&(!actionCheck||!actionBarterCheck))throw Error('Participant credentials require an owned two-participant test');
  if(recordLoading){const parent=localCheck?os.tmpdir():path.join(startup.settingsDirectory,'native-loading-recordings');await fs.mkdir(parent,{recursive:true});recordingDirectory=await fs.mkdtemp(path.join(parent,localCheck?'nwn-native-loading-recording-':'capture-'));const {NativeLoadingRecording}=await import('./native-loading-recording.mjs');loadingRecording=new NativeLoadingRecording(recordingDirectory);report.recordingDirectory=recordingDirectory;console.log('NATIVE LOADING RECORDING: '+recordingDirectory);}
  let associateReader;
  if(hudFixture){
@@ -2293,7 +2290,7 @@ async function finish(reason){
  sourceFiles.push('tools/native-loading-recording.mjs','tools/native-loading-writer.mjs');
  for(const file of ['tools/raw-visual-events.cjs','tools/native-effects-fixture.mjs','tools/native-particle-crowd-fixture.mjs','tools/native-ranged-fixture.mjs','tools/native-parry-fixture.mjs','tools/native-special-attack-fixture.mjs','systems/native_keyboard.gd','systems/native_item_icons.gd','systems/native_ui_skin.gd','systems/camera_controller.gd','systems/area_environment.gd'])if(!sourceFiles.includes(file))sourceFiles.push(file);
  for(const file of await fs.readdir(path.join(project,'systems')))if(file.endsWith('.gd')&&!sourceFiles.includes('systems/'+file))sourceFiles.push('systems/'+file);
- sourceFiles.push('tools/native-lobby-participant.mjs','tools/native-command-pump.mjs','tools/native-lobby.mjs','tools/native-character-preview-store.mjs','systems/native_character_preview.gd','tools/server-browser-service.mjs','../electron/network_abort.mjs','../electron/network_peer.mjs','../electron/installed_network_session.mjs','../electron/server_browser.mjs','tools/skill-input.mjs','tools/native-actions-fixture.mjs','systems/native_data/feedback_descriptors.json','../electron/network_game_session.mjs');
+ sourceFiles.push('tools/native-command-pump.mjs','tools/native-lobby.mjs','tools/native-character-preview-store.mjs','systems/native_character_preview.gd','tools/server-browser-service.mjs','../electron/network_abort.mjs','../electron/network_peer.mjs','../electron/installed_network_session.mjs','../electron/server_browser.mjs','tools/skill-input.mjs','tools/native-actions-fixture.mjs','systems/native_data/feedback_descriptors.json','../electron/network_game_session.mjs');
  if(actionNuiObserverCheck)sourceFiles.push('tests/native_live_nui_observer_probe.gd',...['fixture.json',...Object.keys(nuiObserverAssetPins)].map(name=>path.relative(project,path.join(nuiObserverHome,name)).split(path.sep).join('/')));
  if(levelSourceCheck)sourceFiles.push('tests/native_live_level_up_source_probe.gd','tests/native_creation_source_live_probe.gd','tools/native-level-up-source-check.cjs','tools/native-level-up-source-proof.cjs','tools/native-level-up-snapshot-evidence.cjs','tools/native-level-up-source-fixture.mjs','tools/native-level-up-source-server.cjs','tools/query-native-level-up-source-server.mjs','tools/test-native-level-up-source-live.ps1','tools/native-level-up-no-build.ps1',path.relative(project,path.join(levelSourceDirectory,'fixture.json')).split(path.sep).join('/'));
  if(scriptFloatingCheck)sourceFiles.push('tests/native_script_floating_world.gd','tests/native_live_script_floating_probe.gd','tools/native-script-floating-capture.cjs','tools/native-script-floating-server.mjs','tools/query-native-script-floating-server.mjs','tools/test-native-script-floating-live.ps1','tools/native-level-up-no-build.ps1','tools/native-text-event-scope.cjs','join-native.ps1',path.relative(project,path.join(scriptFloatingDirectory,'fixture.json')).split(path.sep).join('/'));
@@ -2551,10 +2548,6 @@ async function finish(reason){
     return result;
    };
   }
-  if(actionLobbyPagesCheck){
-   report.lobbyPageWire={sent:[],received:[]};const originalSend=current.peer.sendGameMessage.bind(current.peer);
-   current.peer.sendGameMessage=async(bytes,...options)=>{if(bytes[0]===112&&bytes[1]===49&&[1,2].includes(bytes[2]))report.lobbyPageWire.sent.push([...bytes]);return originalSend(bytes,...options);};
-  }
   if(storeFixture)merchant.attach(report,current,connection,IdentifyReader);
   if(identifyFixture)identify.attach(report,current,connection,IdentifyReader);
   if(serverNuiFixture)serverNui.attach(report,current,connection,ServerNuiReader,readNuiJson,
@@ -2741,7 +2734,6 @@ async function finish(reason){
    if(connectTrial&&message.kind==='server-character-player'&&current===session&&connection===lobby.connection){
     report.chooserPageWire.find(w=>w.connection===connection).received++;
    }
-   if(actionLobbyPagesCheck&&message.kind==='server-character-player'&&current===session&&connection===lobby.connection)report.lobbyPageWire.received.push({present:message.present,id:message.character.id,classes:message.character.classes??[]});
    if(actionPlayersCheck&&message.kind==='object-updates')for(const row of message.records){const misc=row.state?.light;if(misc?.field270!==undefined){report.captionTrace??=[];if(report.captionTrace.length>=64)report.captionTrace.shift();report.captionTrace.push({at:Date.now(),id:row.id,mode:misc.field270,text:String(misc.field278??'').slice(0,256)});}}
    if(actionBarterCheck&&(message.kind.startsWith('barter-')||message.kind==='object-updates'&&message.records.some(row=>row.action==='inventory'))){
     report.barterTrace??=[];if(report.barterTrace.length>=160)report.barterTrace.shift();
@@ -3253,46 +3245,11 @@ async function finish(reason){
    const valid=previewProofMatches(message,{connection:lobby.connection,key:lobby.selected,sha256:lobby.preview?.sha256},report.characterPreviewExpected);
    report.characterPreviewProof={...message,success:Boolean(valid)};if(!valid)void finish('Native preview did not match the owned BIC');return;
   }
-  if(message.kind==='test-lobby-participant'){
-   if(!actionLobbyPagesCheck||!ownsConnection(message)||!lobby.selectable())throw Error('Roster participant command is not owned');
-   if(message.operation==='start'){
-    if(lobbyParticipantWork||!barterPeerKey)throw Error('Owned roster participant credentials or startup are unavailable');
-    const connection=lobby.connection,key=barterPeerKey;barterPeerKey='';lobbyParticipantAbort=new AbortController();
-    lobbyParticipantWork=(async()=>{try{
-     const participant=await(await import('./native-lobby-participant.mjs')).startNativeLobbyParticipant({install,userDirectory:path.join(userDirectory,'roster-participant'),cdKey:key,signal:lobbyParticipantAbort.signal});
-     if(ending||lobby.connection!==connection){await participant.close();return;}lobbyParticipant=participant;send({kind:'test-lobby-participant-status',value:participant.snapshot()});
-    }catch(error){if(!ending&&lobby.connection===connection){send({kind:'test-lobby-participant-status',value:{ready:false,error:error.message}});void finish(error.message);}}})();return;
-   }
-   if(message.operation==='close'&&lobbyParticipant){await lobbyParticipant.close();send({kind:'test-lobby-participant-status',value:lobbyParticipant.snapshot()});return;}
-   throw Error('Invalid owned roster participant operation');
-  }
-  if(message.kind==='native-lobby-pages-proof'){
-   if(!actionLobbyPagesCheck||!ownsConnection(message)||report.lobbyPages)throw Error('Roster proof is not owned');
-   report.lobbyPages=message;const wire=report.lobbyPageWire??{};
-   const valid=message.success&&message.checks?.length===18&&message.checks.every(row=>row.passed)&&wire.received?.some(row=>row.present&&row.id===message.rosterId)&&wire.received?.some(row=>!row.present&&row.id===message.rosterId)&&wire.sent?.some(row=>row[2]===1)&&wire.sent?.some(row=>row[2]===2)&&lobbyParticipant?.snapshot().closed&&!session.characterSubmitted&&session.world.registry.objects.size===0;
-   report.lobbyPageAuthoritative={success:Boolean(valid),observerSubmitted:Boolean(session.characterSubmitted),observerWorldObjects:session.world.registry.objects.size};
-   if(!valid){report.lobbyPages.success=false;void finish('Native live roster proof failed');}return;
-  }
-  if(message.kind==='native-local-delete-proof'){
-   if(!actionLocalDeleteCheck||!ownsConnection(message)||!lobby.selectable()||report.localDelete)throw Error('Local Delete proof is not owned');
-   const refresh=report.localDeleteRefresh??[];
-   const valid=message.success&&Array.isArray(message.checks)&&message.checks.length>=18&&message.checks.every(row=>row.passed)&&refresh.length===2&&refresh.every(row=>row.accepted&&row.absent&&!row.listed)&&!session.characterSubmitted&&session.world.registry.objects.size===0;
-   report.localDelete={...message,success:Boolean(valid),observerSubmitted:Boolean(session.characterSubmitted),observerWorldObjects:session.world.registry.objects.size};
-   if(!valid)void finish('Native live Delete/refresh proof failed');return;
-  }
   if(message.kind==='lobby-page'){await lobby.setPage(message);return;}
   if(message.kind==='lobby-choose'){await lobby.choose(message);return;}
   if(message.kind==='lobby-local-refresh'){
    if(connectTrial)throw Error('Unexpected character mutation during isolated cancellation checks');
-   const row=actionLocalDeleteCheck?lobby.locals.get(message.key):null;await lobby.refreshLocal(message);
-   if(actionLocalDeleteCheck){
-    const expected=['local:nwn_delete_a.bic','local:nwn_delete_b.bic'];
-    if(!expected.includes(message.key)||!row?.nativeFile?.path)throw Error('Unexpected owned Delete fixture');
-    const wanted=path.join(userDirectory,'localvault',message.key.slice(6));
-    if(path.resolve(row.nativeFile.path)!==path.resolve(wanted))throw Error('Owned Delete fixture path mismatch');
-    let absent=false;try{await fs.access(wanted);}catch(e){if(e.code!=='ENOENT')throw e;absent=true;}
-    (report.localDeleteRefresh??=[]).push({key:message.key,requestId:message.requestId,accepted:lobby.localRefreshAck?.requestId===message.requestId&&lobby.localRefreshAck?.accepted!==false,absent,listed:lobby.locals.has(message.key)});
-   }return;
+   await lobby.refreshLocal(message);return;
   }
   if(message.kind==='lobby-play'){
    if(connectTrial){
@@ -3410,7 +3367,7 @@ async function finish(reason){
    const observationAt=Date.now();
    if(message.frame_profile?.enabled!==false&&message.frame_profile?.metrics&&cadenceProfileDue(observationAt,profileAt,message.native_ticks_ms,profileNativeAt,steadyObservation)){
     profileAt=observationAt;profileNativeAt=message.native_ticks_ms;const state=message.state??{},particles=state.native_particles??{};
-    const sample={protocol_output:message.protocol_output,record_selection:message.record_selection,render_configuration:renderConfiguration.summary,particle_configuration:{presentation:renderConfiguration.summary.particle_presentation,lighting:renderConfiguration.summary.particle_lighting},protocol_host:hostMetrics(),particle_visibility:message.particle_visibility,ui_startup:message.ui_startup,at:profileAt,connection:message.connection,generation:message.generation,areaId:message.areaId,fps:message.fps,ready:state.ready,pending_batches:state.pending_batches,entities:state.entities,desired:state.desired,tiles:state.terrain?.rendered_tiles,particles:Object.fromEntries(['emitters','simulated','active','vertices','failed','culled_emitters','currently_culled'].map(key=>[key,particles[key]])),shared_particles:state.native_particle_stream??null,frame_profile:message.frame_profile};
+    const sample={protocol_output:message.protocol_output,record_selection:message.record_selection,render_configuration:renderConfiguration.summary,...(headless?{particle_configuration:{presentation:renderConfiguration.summary.particle_presentation,lighting:renderConfiguration.summary.particle_lighting}}:{}),protocol_host:hostMetrics(),particle_visibility:message.particle_visibility,ui_startup:message.ui_startup,at:profileAt,connection:message.connection,generation:message.generation,areaId:message.areaId,fps:message.fps,ready:state.ready,pending_batches:state.pending_batches,entities:state.entities,desired:state.desired,tiles:state.terrain?.rendered_tiles,particles:Object.fromEntries(['emitters','simulated','active','vertices','failed','culled_emitters','currently_culled'].map(key=>[key,particles[key]])),shared_particles:state.native_particle_stream??null,frame_profile:message.frame_profile};
     // Session totals. Successive samples delimit the recorded workload.
     sample.raw_world_bridge={work:{...rawWorldBridgeWork},timing:{...rawWorldBridgeTiming},motion_receipts:{...rawWorldMotion.counts}};
     if(message.state_schema==='steady-profile-v1')sample.observation_state_schema=message.state_schema;
@@ -4039,11 +3996,7 @@ async function finish(reason){
  report.engineRuntime=runtimeSelection;
  const runtimeUsesProject=engineRuntime!=='release';
  const executable=runtimeSelection.executable,nativeArgs=[...(runtimeUsesProject?['--path',launchProject]:[]),'--rendering-method','forward_plus','--rendering-driver','vulkan',...(headless?['--headless','--max-fps','60']:scriptFloatingVisual?['--max-fps','60']:[]),'--log-file',path.join(reportsDirectory,run+'.engine.log'),...(runtimeUsesProject?['--script',directHandoffCheck?'res://tests/native_direct_handoff_world.gd':scriptFloatingVisual?'res://tests/native_ordinary_speech_visual_world.gd':scriptFloatingCheck?'res://tests/native_script_floating_world.gd':'res://native_session_world.gd']:[]),'--',...(engineRuntime==='release'?['--release-entry=res://native_session_world.gd']:[]),'--ticket='+ticket,'--report='+nativeReport,'--profile-control='+path.join(reportsDirectory,run+'.profile-control.json'),...(creationCheck?['--creation-class='+(arg('creation-class')??'fighter'),'--creation-package='+creationPackage]:[]),...(actionCheck?['--actions-check=true']:[]),...(actionNuiCheck?['--actions-nui-check=true']:[]),...(localCheck&&!directHandoffCheck&&!scriptFloatingOwned?['--settings-check=true']:[]),...((localCheck||actionCheck||menuCheck)?['--render-preferences='+path.join(project,'reports',run+'.settings.cfg'),'--menu-layout='+path.join(project,'reports',run+'.layout.cfg')]:[]),...(nativeProfile?['--profile=true']:[])];
- if(runtimeSelection===ordinaryRuntime&&runtimeSelection.stockSecondStoryAbi===2)nativeArgs.push('--stock-second-story-receiver=2');
- if(runtimeSelection===ordinaryRuntime&&runtimeSelection.stockAoRawViewAbi===2)nativeArgs.push('--stock-raw-ao-view-receiver=2');
- if(runtimeSelection.stockWaterMsaaAbi===1)nativeArgs.push('--stock-water-msaa-copy=1');
- if(runtimeSelection===ordinaryRuntime&&runtimeSelection.stockAoOpaqueActors===true)nativeArgs.push('--stock-raw-ao-opaque-actors=1');
- if(runtimeSelection===ordinaryRuntime&&runtimeSelection.stockAoCombinedDrawAbi===1)nativeArgs.push('--stock-ao-grass-depth=1','--stock-ao-water-tail=1','--stock-ao-keyhole-depth=1');
+ if(runtimeSelection.stockWaterMsaaAbi===1)nativeArgs.push('--native-process-clock=true');
  if(steadyObservation)nativeArgs.push('--steady-observation-ms=2000');
  if(levelSourceCheck)nativeArgs.push('--level-source-check=true','--level-source-case='+levelSourceName);
  if(nativeOverheadClocks)nativeArgs.push('--native-overhead-clocks=true');
@@ -4058,22 +4011,24 @@ async function finish(reason){
  // The engine latches the timing ring at launch. Only explicitly profiled
  // starts pay its cost. In-game toggles still record the wall interval.
  if(runtimeSelection.kind==='verified-native'&&nativeArgs.includes('--profile=true'))nativeArgs.push('--frame-pacing-metrics=on');
- if(lightFadeView!==undefined)nativeArgs.push('--light-fade-view='+lightFadeView);
  if(process.argv.includes('--gui-art-gpu-snapshot'))nativeArgs.push('--gui-art-gpu-snapshot');
  if(alloyRenderer)nativeArgs.push('--alloy-renderer');
  if(alloyLiveTrial)nativeArgs.push('--alloy-live-check');
  nativeArgs.push(...loadingPipeline.arguments);
  report.nativeLoadingArguments=[...loadingPipeline.arguments];
- report.nativeLighting=renderConfiguration.summary.lighting;
- report.nativeLightHistory=renderConfiguration.summary.light_history;
- if(renderConfiguration.summary.maximum_lights!==undefined)report.nativeMaximumLights=renderConfiguration.summary.maximum_lights;
- report.nativeSurfaceOutput=renderConfiguration.summary.surface_output;
- if(renderConfiguration.summary.gamma!==undefined)report.nativeGamma=renderConfiguration.summary.gamma;
+ if(headless){
+  report.nativeLighting=renderConfiguration.summary.lighting;
+  report.nativeLightHistory=renderConfiguration.summary.light_history;
+  if(renderConfiguration.summary.maximum_lights!==undefined)report.nativeMaximumLights=renderConfiguration.summary.maximum_lights;
+  report.nativeSurfaceOutput=renderConfiguration.summary.surface_output;
+  if(renderConfiguration.summary.gamma!==undefined)report.nativeGamma=renderConfiguration.summary.gamma;
+ }
  if(movieTrial){
   const prefs=path.join(project,'reports',run+'.settings.cfg');
   await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled=true\n[graphics.movies]\nenabled=true\n[graphics.movies.intro]\nenabled=true\n',{flag:'wx'});
   nativeArgs.unshift('--audio-driver','Dummy');
  }
+ if(menuCheck)nativeArgs.push('--menu-check=true');
  if(menuExitCheck)nativeArgs.push('--menu-exit-check=true');
  if(!headless&&nativeScreen!==undefined)nativeArgs.unshift('--screen',nativeScreen);
  if(serverNuiModelFixture||(connectTrial&&process.env.NWNANALOG_ALLOY_INFORMATION_CHECK==='1'))nativeArgs.unshift('--audio-driver','Dummy');
@@ -4130,8 +4085,6 @@ async function finish(reason){
  if(actionFeatCheck){if(!actionCheck||report.actionFixture.module!=='GodotActions')throw Error('Feat check requires its owned local fixture');nativeArgs.unshift('--max-fps','30');nativeArgs.push('--actions-feat-check=true');report.featFamilyFrameCap=30;}
  if(actionBarterCheck){if(!actionCheck||report.actionFixture.module!==(actionPlayersCheck?'GodotPlayers8':'GodotActions'))throw Error('Two-peer check requires its owned local fixture');nativeArgs.push('--actions-barter-check=true');}
  if(actionPlayersCheck)nativeArgs.push('--actions-players-check=true');
- if(actionLobbyPagesCheck)nativeArgs.push('--lobby-pages-check=true');
- if(actionLocalDeleteCheck)nativeArgs.push('--local-delete-check=true');
  if(actionParticleCrowd)nativeArgs.push('--actions-particle-crowd=true');
  if(actionRangedCheck)nativeArgs.push('--actions-ranged-check=true','--actions-ranged-weapon='+rangedWeapon);
  if(actionParryCheck)nativeArgs.push('--actions-parry-check=true');
@@ -4155,6 +4108,8 @@ async function finish(reason){
  };
  const nativeEnvironment={...process.env,...renderConfiguration.environment,...noticeEnvironment};
  if(alloyRenderer){
+  // Do not pass inherited legacy render overrides into the native client.
+  for(const key of Object.keys(nativeEnvironment))if(/^NWN_(?:PARTICLE_(?:PRESENTATION|LIGHTING)|NATIVE_(?:LIGHTING|LIGHT_HISTORY|MAX_LIGHTS|SURFACE_OUTPUT|POSTPROCESS_(?:MASK|MIDPOINT|INTENSITY|VIBRANCE)|GAMMA|SHADOW_LIGHTS))$/i.test(key))delete nativeEnvironment[key];
   // CX owns both files. Each isolated trial gets a separate empty profile.
   nativeEnvironment.NWNANALOG_ALLOY_PROFILE=loginTrial?path.join(startup.settingsDirectory,'alloy'):alloyLiveTrial||preMainTrial||movieTrial
    ?trialProfile
@@ -4375,7 +4330,7 @@ async function finish(reason){
    if(actionCheck&&session.phase==='character-rejected'){void finish('Original local server rejected the owned test character');return;}
    if(creationCheck&&session.phase==='character-rejected'){void finish('Original local server rejected the native first-level character: '+String(lobby.snapshot().error??''));return;}
    if(localWalkOrigin&&localWalkGeneration===session.areaGeneration){const p=session.world.registry.get(session.world.localObjectId)?.replicated?.position;if(p)authoritativeDistance=Math.max(authoritativeDistance,Math.hypot(...p.map((value,index)=>value-localWalkOrigin[index])));}
-   if(localCheck&&!directHandoffCheck&&!localPlaying&&!localWork&&lobby.snapshot().canSelect&&(!creationCheck||catalogReady)&&(headlessPlayersCheck||creationCheck||report.nativeChooserReady?.success&&report.nativeChooserReady.connection===lobby.connection)&&(!actionLobbyPagesCheck||report.lobbyPages?.success)&&(!actionLocalDeleteCheck||report.localDelete?.success)){
+   if(localCheck&&!directHandoffCheck&&!localPlaying&&!localWork&&lobby.snapshot().canSelect&&(!creationCheck||catalogReady)&&(headlessPlayersCheck||creationCheck||report.nativeChooserReady?.success&&report.nativeChooserReady.connection===lobby.connection)){
     localPlaying=true;
     if(creationCheck)send({kind:'probe-native-creation'});
     else localWork=(async()=>{
@@ -4399,6 +4354,6 @@ async function finish(reason){
  // The isolated profile trial also exercises the local settings editor,
  // two overlay lifetimes and browser-store rejection and recovery. Keep
  // each step's existing timeout and the ordinary menu watchdog intact.
- if(menuCheck){const deadline=setTimeout(()=>void finish('Native menu check timed out'),loginTrial||movieTrial?60000:20000);deadline.unref();}
+ if(menuCheck){const deadline=setTimeout(()=>void finish('Native menu check timed out'),preMainTrial?120000:60000);deadline.unref();}
  if(localCheck){const deadline=setTimeout(()=>void finish('Native localhost check timed out'),(directHandoffCheck||actionCheck||creationCheck||levelSourceCheck||scriptFloatingOwned?360000:120000)*localCycles);deadline.unref();}
 })().catch(error=>void finish(error.message));

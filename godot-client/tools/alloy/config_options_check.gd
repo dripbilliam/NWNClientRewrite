@@ -12,6 +12,42 @@ func _expect(ok: bool, reason: String) -> void:
 	_failed = true
 	printerr(reason)
 
+func _settings(path: String, layout: String, launch_override: bool) -> Settings:
+	var owner := Settings.new()
+	root.add_child(owner)
+	owner.native_config = true
+	owner.alloy_spellbook = true
+	owner.alloy_nameplates = true
+	owner.alloy_interact = true
+	owner.configure_alloy_point_shadows(launch_override)
+	owner.setup(path, layout)
+	owner.use_alloy_shiny_water()
+	return owner
+
+func _check_shadow_override(path: String, layout: String) -> void:
+	var owner := _settings(path, layout, true)
+	var panel := Config.new()
+	root.add_child(panel)
+	panel.setup(owner, layout)
+	panel._draft.open()
+	var settings: Dictionary = JSON.parse_string(panel._data())
+	var limit := {}
+	for row: Dictionary in settings.fields:
+		if row.id == "stock_shadow_light_limit": limit = row
+	_expect(not limit.is_empty() and limit.disabled and not limit.reset and limit.value == 0
+			and "launch override" in limit.help, "Launch override obscured or unlocked the saved shadow limit")
+	panel._action("stock_shadow_light_limit", 4)
+	panel._action("@reset", "stock_shadow_light_limit")
+	_expect(owner.stock_shadow_light_limit == 0, "Launch override allowed a shadow edit or reset")
+	panel._action("stock_shiny_water", false)
+	panel._draft.save()
+	var saved := ConfigFile.new()
+	_expect(saved.load(path) == OK and not saved.get_value("graphics.water", "shiny")
+			and saved.get_value("graphics.shadows", "max-casting-lights") == 0,
+			"Saving another setting overwrote the saved shadow limit")
+	panel.free()
+	owner.free()
+
 func _run() -> void:
 	var scratch := DirAccess.create_temp("alloy-local-options")
 	if scratch == null:
@@ -21,6 +57,9 @@ func _run() -> void:
 	var layout := scratch.get_current_dir().path_join("layout.cfg")
 	var seed := ConfigFile.new()
 	seed.set_value("graphics.water", "shiny", false)
+	seed.set_value("graphics.shadows", "max-casting-lights", 4)
+	seed.set_value("graphics.shadows", "forward-filter-quality", 3)
+	seed.set_value("graphics.shadows", "point-distance", 175.0)
 	seed.set_value("graphics.stats", "enabled", true)
 	seed.set_value("presentation", "show_server_ping", true)
 	seed.set_value("presentation", "show_asset_streaming", true)
@@ -28,14 +67,7 @@ func _run() -> void:
 	if seed.save(path) != OK:
 		quit(1)
 		return
-	var owner := Settings.new()
-	root.add_child(owner)
-	owner.native_config = true
-	owner.alloy_spellbook = true
-	owner.alloy_nameplates = true
-	owner.alloy_interact = true
-	owner.setup(path, layout)
-	owner.use_alloy_shiny_water()
+	var owner := _settings(path, layout, false)
 	var panel := Config.new()
 	root.add_child(panel)
 	panel.setup(owner, layout)
@@ -57,6 +89,12 @@ func _run() -> void:
 			"number": _expect(row.value is float and row.step >= 0, "Invalid number " + row.id)
 			"action": pass
 			_: _expect(false, "Unknown setting " + row.id)
+	var limit: Dictionary = fields.stock_shadow_light_limit
+	_expect(limit.kind == "number" and limit.value == 4 and limit.min == 0 and limit.max == 4 and limit.step == 1
+			and not limit.disabled and limit.reset and "restart" in limit.help, "Incorrect startup shadow setting")
+	for key in ["shadow_sun_distance", "shadow_sun_angle", "shadow_point_distance", "shadow_point_size", "shadow_filter_quality"]:
+		_expect(not fields.has("client/" + key) and not draft.defaults.has(key) and not draft.setters.has(key)
+				and not owner.stock_edit_originals.has(key), "Obsolete soft shadow control " + key)
 	_expect(not fields.stock_shiny_water.disabled and not fields.stock_shiny_water.value
 			and fields["client/water_wave_quality"].disabled and fields["client/water_reflection_quality"].disabled,
 			"Incorrect water availability")
@@ -90,16 +128,22 @@ func _run() -> void:
 	var old: int = requests[0].requestId
 	panel._action("stock_shiny_water", true)
 	panel._action("client/block_gameplay_input_in_options", false)
+	panel._action("@reset", "stock_shadow_light_limit")
+	_expect(owner.stock_shadow_light_limit == 1, "Shadow reset lost the startup default")
+	panel._action("stock_shadow_light_limit", 2)
+	_expect(owner.stock_shadow_light_limit == 2 and FileAccess.get_file_as_bytes(path) == snapshot,
+			"Shadow edit was not staged")
 	_expect(owner.stock_shiny_water and not owner.block_gameplay_input_in_options, "Missing live draft")
 	draft.request_cancel()
 	_expect(owner.stock_edit_originals.is_empty() and not owner.stock_shiny_water and owner.block_gameplay_input_in_options
-			and FileAccess.get_file_as_bytes(path) == snapshot, "Cancelled options leaked")
+			and owner.stock_shadow_light_limit == 4 and FileAccess.get_file_as_bytes(path) == snapshot, "Cancelled options leaked")
 	draft.open()
 	draft.receive_player_name({"requestId":old, "accepted":true, "name":"Previous"})
 	_expect(draft.identity_loading and not draft.identity_ready, "Late name reached the reopened editor")
 	draft.receive_player_name({"requestId":requests.back().requestId, "accepted":true, "name":"Current"})
 	_expect(draft.identity_ready and draft.values().player_name == "Current", "Missing new player name")
 	panel._action("stock_shiny_water", true)
+	panel._action("stock_shadow_light_limit", 0)
 	panel._action("player_name", "New")
 	draft.save()
 	_expect(draft.identity_saving and not draft.can_cancel() and requests.back().operation == "save"
@@ -109,7 +153,8 @@ func _run() -> void:
 			"A rejected save changed preferences")
 	draft.save()
 	draft.receive_player_name({"requestId":requests.back().requestId, "accepted":true, "name":"New"})
-	_expect(owner.stock_edit_originals.is_empty() and seed.load(path) == OK and seed.get_value("graphics.water", "shiny"),
+	_expect(owner.stock_edit_originals.is_empty() and seed.load(path) == OK and seed.get_value("graphics.water", "shiny")
+			and seed.get_value("graphics.shadows", "max-casting-lights") == 0,
 			"Accepted save did not commit the setting")
 	draft.open()
 	panel._action("client/window_appearance", true)
@@ -119,8 +164,11 @@ func _run() -> void:
 	draft.request_cancel()
 	panel.free()
 	owner.free()
+	_check_shadow_override(path, layout)
 	_expect(seed.load(path) == OK and seed.get_value("graphics.stats","enabled")
-			and seed.get_value("presentation","show_server_ping") and seed.get_value("presentation","show_asset_streaming"),
+			and seed.get_value("presentation","show_server_ping") and seed.get_value("presentation","show_asset_streaming")
+			and seed.get_value("graphics.shadows", "forward-filter-quality") == 3
+			and seed.get_value("graphics.shadows", "point-distance") == 175.0,
 			"Saving CX options modified retired preferences")
 	if not _failed: print("Local settings verified ", fields.size(), " declarations, cancel, stale identity, reject and commit")
 	quit(1 if _failed else 0)
