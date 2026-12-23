@@ -176,11 +176,15 @@ namespace NWNAnalog.AlloyHost
             }
         }
 
+        internal int HideCount { get; private set; }
+
         internal void Hide()
         {
             RequireOwner();
-            if (_shown) ShowWindow(_hwnd, 0);
+            if (!_shown) return;
+            ShowWindow(_hwnd, 0);
             _shown = false;
+            ++HideCount;
         }
 
         internal nint Handle => _hwnd;

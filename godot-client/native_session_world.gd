@@ -3208,6 +3208,7 @@ func probe_pregame_entry() -> bool:
 		else: ui.options.buttons.closebutton.pressed.emit()
 		checks.return_main=ui.main.is_visible_in_tree() and ui.page=="main"
 		var previous: int=server_browser.view_id
+		var hides: int=_alloy_renderer.stats().surfaceHides if cx else -1
 		if cx:
 			var departing: int=ui.main.view
 			# A saved profile can admit a fresh catalog on the very same frame.
@@ -3225,9 +3226,10 @@ func probe_pregame_entry() -> bool:
 			var retired: Dictionary=boundary
 			var stale: Variant=ClassDB.class_call_static(&"NwnAlloy", &"pre_main_pick", departing, 0, 0)
 			checks.menu_retired=not retired.mainGate and not retired.inModule and retired.preMain==null \
-				and retired.preMainRetired==departing and retired.catalog==null and not retired.surfaceVisible \
+				and retired.preMainRetired==departing and retired.catalog==null and retired.surfaceVisible and retired.surfaceAligned \
+				and retired.surfaceHides==hides and retired.transparent_bg \
 				and not retired.waterNoise.asked and not retired.waterNoise.resident and retired.waterNoise.id==0 \
-				and not retired.transparent_bg and stale is String and "Stale pregame menu owner" in stale
+				and stale is String and "Stale pregame menu owner" in stale
 		else: ui.main.buttons.multibutton.pressed.emit()
 		while server_browser.view_id<=previous and Time.get_ticks_msec()<deadline: await process_frame
 		while not closing and Time.get_ticks_msec()<deadline and (not is_instance_valid(server_browser.profile_dialog) \
@@ -3301,7 +3303,8 @@ func probe_pregame_entry() -> bool:
 				var after: Dictionary=_alloy_renderer.stats()
 				var late: Variant=ClassDB.class_call_static(&"NwnAlloy",&"pre_main_pick",old_view,0,0)
 				checks.entry_retired=after.preMain==null and after.preMainRetired==old_view and after.catalog!=null \
-					and not after.mainGate and after.surfaceVisible and root.transparent_bg and late is String and "Stale pregame" in late \
+					and after.surfaceHides==hides and restored.surfaceHides==hides and after.surfaceAligned and after.surfaceVisible \
+					and not after.mainGate and root.transparent_bg and late is String and "Stale pregame" in late \
 					and page.is_visible_in_tree() and after.preBrowser is Dictionary and after.preBrowser.role==8 and after.preBrowser.view==page.view
 				deadline=Time.get_ticks_msec()+10000
 			else: entry.buttons.intjoinbutton.pressed.emit()

@@ -360,15 +360,35 @@ public static unsafe partial class LiveClient
         {
             if (view > 0 && view == _preLoadingView) RequireLoadingSource(view);
             else RequirePregame(view);
-            ReleasePreMain();
+            // Retire all input and catalog ownership now. The last presented
+            // image belongs to the window, independently of the next page.
+            ReleasePreMain(keepSurface: true);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
     }
 
-    private static void ReleasePreMain()
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int PreMainSurface(int keep)
     {
-        _window?.Hide();
+        try
+        {
+            RequireOwner();
+            if (_ui == 0 || _area != null || MovieFrame.StandaloneRows.Ok)
+                throw new InvalidOperationException("No pregame window.");
+            bool retain = InputBit(keep);
+            // Never reveal or move a hidden window here. Only a new CX
+            // present can show it again after placement was lost.
+            if (retain && _window?.Aligned == true) return 0;
+            _window?.Hide();
+            return retain ? 3 : 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    private static void ReleasePreMain(bool keepSurface = false)
+    {
+        if (!keepSurface) _window?.Hide();
         _preNoticeShown = _preBrowserShown = _preMainShown = _preKeysShown = _preVideoShown = false;
         var menu = _preMain;
         _preMain = null;

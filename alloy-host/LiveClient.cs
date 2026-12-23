@@ -110,6 +110,7 @@ public static unsafe partial class LiveClient
                 loadingPanelUp = CX.Ui.LoadScreen.PanelUp,
                 loadingLastOwner = _loadingLastOwner, loadingLastEpoch = _loadingLastEpoch,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
+                surfaceHides = _window?.HideCount ?? 0,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 loginProfiles = _loginPanel?.Stats, loginRetired = _loginRetired,
                 levelPanel = _levelPanel?.Stats, levelRetired = _levelRetired, levelShown = _levelShown && _levelNotice == null,

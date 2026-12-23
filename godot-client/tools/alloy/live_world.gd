@@ -87,7 +87,7 @@ func configure(viewport: Window) -> String:
 			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
 			&"loading_update", &"loading_draw", &"loading_pick", &"loading_art_ready", &"loading_close",
 			&"movie_draw", &"movie_close", &"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
-			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close",
+			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close", &"pre_main_surface",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
 			&"level_open", &"level_presented", &"pre_login_open", &"pre_login_place", &"pre_login_drop",
 			&"pre_record_begin", &"pre_record_field", &"pre_record_details", &"pre_record_row", &"pre_record_description", &"pre_lobby_info", &"pre_creation_place", &"pre_radio_place", &"pre_skills_place", &"pre_feats_place", &"pre_information_voice", &"pre_appearance_place", &"pre_appearance_begin", &"pre_appearance_piece", &"pre_appearance_pose", &"pre_appearance_color", &"pre_domains_place", &"pre_spells_place", &"pre_portrait_begin",
@@ -477,8 +477,29 @@ func _admit_dialog(dialog, view: int) -> bool:
 	dialog.view = view
 	return _accept(dialog.admit())
 
-func _close_main() -> bool:
-	if _main_view < 0: return true
+# The last CX presentation can outlive its catalog. It has no click owner.
+# _main_size stays zero until the replacement view has actually presented.
+var _main_image_size := Vector2i.ZERO
+
+func _keep_main_image(keep: bool, retiring := false) -> void:
+	if _main_image_size == Vector2i.ZERO and not retiring: return
+	keep = keep and _main_image_size != Vector2i.ZERO and _root.visible and _root.mode != Window.MODE_MINIMIZED \
+			and _root.size == _main_image_size and _root.transparent_bg and _fault.is_empty()
+	var reply: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_surface", int(keep))
+	if reply != "window_pending" and _accept(reply) and keep: return
+	_main_image_size = Vector2i.ZERO
+	_root.transparent_bg = false
+
+func _hide_covered_menu() -> void:
+	# Client Tools is an opaque window page. Its background must be drawn
+	# before withdrawing the window below it. Never hide a newer presentation.
+	if _started and not _owner_id and _main_view < 0 and not _root.transparent_bg:
+		_keep_main_image(false)
+
+func _close_main(replacing := false) -> bool:
+	if _main_view < 0:
+		_keep_main_image(replacing)
+		return _fault.is_empty()
 	var released := _loading_owner <= 0 or _close_loading_panel()
 	released = _release_profiles(true) and released
 	released = _release_main_child() and released
@@ -488,15 +509,15 @@ func _close_main() -> bool:
 	_splash_only = false
 	_startup_splash = null
 	_main_size = Vector2i.ZERO
-	_root.transparent_bg = false
 	if is_instance_valid(_main_page):
 		_main_page.cancel_input()
 		_main_page.view = -1
 		_main_page.presented = false
 	_main_page = null
 	if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_close", view)): return false
+	_keep_main_image(replacing and released, true)
 	pregame_retired.emit(view)
-	return released
+	return released and _fault.is_empty()
 
 func _entry_covered(session, page: PreMain) -> bool:
 	var profiles = session.get("login_profiles")
@@ -506,7 +527,7 @@ func release_chooser(chooser, gameplay) -> void:
 	# The session catalog is retired synchronously, before the next UI tick.
 	if not is_instance_valid(_dialog): return
 	var front = gameplay.creator.source_frontend if is_instance_valid(gameplay) and is_instance_valid(gameplay.creator) else null
-	if _dialog == chooser or (is_instance_valid(front) and _dialog.get_parent() == front): _close_main()
+	if _dialog == chooser or (is_instance_valid(front) and _dialog.get_parent() == front): _close_main(not get_tree().get("closing"))
 
 # The decoder's clock drives startup, even before a menu catalog exists.
 # An unavailable surface consumes no CX frame. The next decode can try again.
@@ -554,7 +575,7 @@ func _main_frame(session, delta: float) -> void:
 	if (joining and not status.is_current()) or (selecting and not chooser.is_current()) or (creating and not creation.is_current()):
 		# A direct join can precede the base catalog. Retire the last
 		# interactive browser view while the status screen is waiting.
-		_close_main()
+		_close_main(true)
 		return
 	var current: bool = not joining and not selecting and not creating and is_instance_valid(browser) and browser.wanted and browser.entry_menu is PreMain
 	var entry: bool = current and browser.entry_menu.visible
@@ -596,7 +617,14 @@ func _main_frame(session, delta: float) -> void:
 	var browsing: bool = entry or dialog != null
 	var ui = creation if creating else chooser if selecting else browser if browsing and not joining else (menu.pregame if is_instance_valid(menu) else null)
 	if not browsing and (not is_instance_valid(ui) or ui.closed or not ui.wanted or not ui.main is PreMain):
-		_close_main()
+		# The browser clears its pages before asking for the new list.
+		# Connection, creation and return can also precede their first dialog.
+		var pending: bool = current or session.return_to_browser or session.return_to_main_menu \
+				or not session.pending_creator.is_empty() or is_instance_valid(front) \
+				or (is_instance_valid(lobby) and lobby.connection == session.session_connection \
+					and lobby.connection != session.cancelled_connection \
+					and lobby.state.get("phase") in ["connecting", "resources", "resources-unavailable", "character-selection", "character-rejected"])
+		_close_main(pending)
 		return
 	var options: bool = not browsing and ui.page == "options"
 	var page: PreMain = (browser.entry_menu if entry else null) if browsing else (ui.options if options else ui.main)
@@ -607,7 +635,11 @@ func _main_frame(session, delta: float) -> void:
 	var splash = ui.startup_splash if not browsing and ui.page == "main" else null
 	var splash_active: bool = is_instance_valid(splash) and splash.is_native_active()
 	if not shown and not child and dialog == null and not splash_active:
-		_close_main()
+		_close_main(not is_instance_valid(ui.startup_movies) or not ui.startup_movies.active)
+		if ui.page == "client-tools" and _main_image_size != Vector2i.ZERO:
+			_root.transparent_bg = false
+			if not RenderingServer.frame_post_draw.is_connected(_hide_covered_menu):
+				RenderingServer.frame_post_draw.connect(_hide_covered_menu, CONNECT_ONE_SHOT)
 		return
 	# The server browser has its own catalog lifetime and never owns the
 	# main-menu settings gear. A new browser context retires old picks.
@@ -621,7 +653,7 @@ func _main_frame(session, delta: float) -> void:
 		elif entry: keep = _main_page == page and page.layout_ready
 		else: keep = _main_page == null and same_dialog
 		if not keep:
-			if not _close_main(): return
+			if not _close_main(true): return
 		elif _dialog_view > 0 and not same_dialog:
 			if not _accept(ClassDB.class_call_static(BACKEND, &"pre_browser_close", _dialog_view)): return
 			_forget_dialog()
@@ -633,6 +665,7 @@ func _main_frame(session, delta: float) -> void:
 		if not _release_main_child(): return
 	var size := _root.size
 	if _root.mode == Window.MODE_MINIMIZED or not _root.visible or size.x <= 0 or size.y <= 0:
+		_keep_main_image(false)
 		_profiles_presented(false)
 		if is_instance_valid(_main_child): _main_child.presented = false
 		if _main_view >= 0:
@@ -720,7 +753,8 @@ func _main_frame(session, delta: float) -> void:
 			and (dialog == null or dialog.presented or notice != null and notice.presented or _login_view >= 0): return
 	if reply in ["textures_pending", "window_pending", "art_pending"] or not _accept(reply):
 		_profiles_presented(false)
-		_root.transparent_bg = false
+		_keep_main_image(reply in ["textures_pending", "art_pending"])
+		if _main_image_size == Vector2i.ZERO: _root.transparent_bg = false
 		_main_size = Vector2i.ZERO
 		if _main_page != null: _main_page.presented = false
 		if dialog != null: dialog.presented = false
@@ -728,6 +762,7 @@ func _main_frame(session, delta: float) -> void:
 		if active != null: active.presented = false
 		return
 	_main_size = size
+	_main_image_size = size
 	_startup_splash = splash if splash_active else null
 	if splash_active: splash.native_presented()
 	_profiles_presented(true)
@@ -2122,7 +2157,7 @@ func _sync_loading(panel) -> bool:
 		if _owner_id:
 			owner = -(_generation + 1)
 		else:
-			if not _close_main() or not _ensure_started() or not _publish_text_inputs(): return false
+			if not _close_main(true) or not _ensure_started() or not _publish_text_inputs(): return false
 			_main_serial += 1
 			if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_open", _main_serial, panel.ui.catalog, 35)): return false
 			_main_view = _main_serial
@@ -2155,6 +2190,7 @@ func _loading_frame(delta: float) -> void:
 	if not _loading_owner or _loading_compact or not _fault.is_empty(): return
 	var size := _root.size
 	if not _root.visible or _root.mode == Window.MODE_MINIMIZED or size.x <= 0 or size.y <= 0:
+		if _loading_owner > 0: _keep_main_image(false)
 		_loading_lost()
 		return
 	if not _root.transparent:
@@ -2168,9 +2204,11 @@ func _loading_frame(delta: float) -> void:
 			size.x, size.y, delta, _root.content_scale_factor)
 	if reply == "textures_pending" and _loading_size == size: return
 	if reply in ["textures_pending", "window_pending"] or (reply != "art_pending" and not _accept(reply)):
-		_root.transparent_bg = false
+		if _loading_owner > 0: _keep_main_image(reply == "textures_pending")
+		if _main_image_size == Vector2i.ZERO: _root.transparent_bg = false
 		_loading_lost()
 		return
+	if _loading_owner > 0: _main_image_size = size
 	_presented_size = Vector2i.ZERO
 	_root.transparent_bg = true
 	_loading_presented(size, reply != "art_pending")
