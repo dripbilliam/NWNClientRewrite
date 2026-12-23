@@ -62,7 +62,8 @@ func _check_rig(instance: Actor, staged: bool) -> void:
 	var mesh: MeshInstance3D = instance.meshes[0]
 	var geometry = mesh.get_meta(&"native_pick_geometry", null)
 	_check(geometry != null and geometry.indices.size() == 3 and not mesh.has_meta(&"native_pick_shape"), "pick shape ownership")
-	_check(instance.actor_alpha.models.has(0) and instance.actor_alpha.endpoints.is_empty(),
+	_check(instance.actor_alpha != null and instance.actor_alpha.models.has(0)
+		and "endpoints" not in instance.actor_alpha and not instance.actor_alpha.has_method("enroll"),
 		"wrong disclosure state or material enrollment")
 	_check(mesh.mesh == null and mesh.skin == null and mesh.material_override == null and mesh.layers == 0
 		and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "Godot draw or shadow survived")
@@ -97,7 +98,6 @@ func _reject(stream: Objects, packet: Dictionary, staged: bool) -> void:
 	for issue in ["unstamped", "textures", "native_draw_cache", "missing placement"]:
 		var bad := packet.duplicate()
 		var instance := Door.new()
-		instance.alloy_object_references = true
 		if issue != "missing placement": instance.set_meta(Objects.MODEL_RESREF_META, "auditpanel")
 		if issue == "unstamped": bad.erase(Assets.ALLOY_ACTOR_MATERIALS)
 		elif issue != "missing placement": bad[issue] = {}

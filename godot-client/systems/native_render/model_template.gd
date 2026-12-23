@@ -120,14 +120,8 @@ class Placement:
 	func _ensure_renderer_alpha() -> bool:
 		if retired:return false
 		if renderer_alpha!=null:return true
-		# Nonanimated template clones have private MeshInstances and no native
-		# pose owner caching their materials. Enroll only on first alpha command.
+		# Track disclosure for the CX placement without creating any material.
 		var owner:=preload("res://systems/native_render/actor_alpha/actor-alpha-owner.gd").new();owner.begin_model(0)
-		# A native placement needs the reveal state, without attaching
-		# Godot materials to its gameplay geometry.
-		if not get_meta(&"alloy_static_references", false):
-			for mesh in meshes:
-				if not owner.enroll(mesh,0):owner.close();return false
 		if _draw_listener.is_valid(): owner.watch_draw_admission(_draw_listener)
 		renderer_alpha=owner;return true
 	func set_renderer_visibility_fade_word(word: int) -> bool:

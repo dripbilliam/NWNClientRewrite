@@ -491,7 +491,6 @@ func _profile_process(_delta: float) -> void:
 			pieces.append(piece)
 		var actor := Actor.new()
 		actor.actor_alpha_enabled = true
-		actor.alloy_object_references = true
 		actor.position = plan.position
 		actor.rotation.y = plan.rotation
 		if is_instance_valid(admission_parent): actor.hide(); admission_parent.add_child(actor)

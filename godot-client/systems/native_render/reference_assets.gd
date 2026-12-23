@@ -55,24 +55,30 @@ func configure(catalog,shared_pool,cache_path: String="") -> void:
 	_refresh_processing()
 # A static prop and terrain share the same geometry-only reference path.
 # Only a separate CX object can select a different authored primary.
-enum GeometryOwner { ORDINARY, TILE, OBJECT }
+enum GeometryOwner { UNSCOPED, TILE, OBJECT }
 # Tile helpers can enter the tree before AreaStream stamps native_tile_index.
 func _geometry_owner(reference: Node3D) -> GeometryOwner:
 	var world := get_parent()
-	if not is_instance_valid(world) or not world.get_meta(&"alloy_world_output", false): return GeometryOwner.ORDINARY
+	if not is_instance_valid(world) or not world.get_meta(&"alloy_world_output", false): return GeometryOwner.UNSCOPED
 	var terrain: Variant = world.get("terrain")
 	var ancestor := reference.get_parent()
 	while ancestor != null and ancestor != world:
 		# An effect or private rig can be mounted inside a static placement.
-		if ancestor is Actor or ancestor.has_meta(&"native_nonblocking_effect"): return GeometryOwner.ORDINARY
+		if ancestor is Actor or ancestor.has_meta(&"native_nonblocking_effect"): return GeometryOwner.UNSCOPED
 		if ancestor == terrain: return GeometryOwner.TILE
 		if ancestor.get_meta(&"alloy_static_references", false) == true: return GeometryOwner.OBJECT
 		ancestor = ancestor.get_parent()
-	return GeometryOwner.ORDINARY
+	return GeometryOwner.UNSCOPED
 
 func request_reference(reference: Node3D,resource: String) -> void:
 	if closed or not is_instance_valid(assets): reference.reject("Native reference preparation scope is closed"); return
 	var owner := _geometry_owner(reference)
+	if owner == GeometryOwner.UNSCOPED:
+		var reason := "Unscoped model reference: " + resource
+		stats.failed += 1
+		if stats.errors.size() < 512: stats.errors.append({"resource":resource, "reason":reason})
+		reference.reject(reason)
+		return
 	if owner == GeometryOwner.OBJECT:
 		var primary: String = assets.alloy_primary_model(resource)
 		if primary.is_empty():
@@ -81,9 +87,7 @@ func request_reference(reference: Node3D,resource: String) -> void:
 			reference.reject(assets.failure)
 			return
 		resource = primary
-	# A prop or ordinary reference may concurrently use exactly the same resref. Only
-	# preparation keys differ, the resource catalog always sees the real name.
-	var key := "tile/" + resource if owner != GeometryOwner.ORDINARY else resource
+	var key := "tile/" + resource
 	if not requests.has(key) and requests.size()+jobs.size()>maximum_names: reference.reject("Native reference preparation exceeds name bound"); return
 	stats.requested+=1; reference.generation=generation
 	priority_dirty=true
@@ -153,11 +157,7 @@ func _profile_process(_delta: float) -> void:
 		waiting.erase(key)
 		var first: Dictionary = requests[key][0]
 		var resource: String = first.resource
-		var id: int
-		if first.geometry_owner != GeometryOwner.ORDINARY:
-			id = assets.request(resource, 2002, "static-model", {Assets.ALLOY_STATIC_GEOMETRY:true})
-		else:
-			id = assets.request(resource, 2002, "actor-model", {"relevant_tracks":true})
+		var id: int = assets.request(resource, 2002, "static-model", {Assets.ALLOY_STATIC_GEOMETRY:true})
 		if id<0:
 			stats.failed+=1; stats.errors.append({"resource":resource,"reason":assets.failure})
 			for request in requests.get(key,[]):
@@ -172,31 +172,17 @@ func _profile_process(_delta: float) -> void:
 		var unit_began:=Time.get_ticks_usec()
 		var entry: Dictionary=publication.pop_front(); var reference=current(entry.request)
 		if reference==null: stats.stale+=1; continue
-		var gameplay_only: bool = entry.request.geometry_owner != GeometryOwner.ORDINARY
-		if _geometry_owner(reference) != entry.request.geometry_owner \
-				or (gameplay_only and not Assets.tile_reference_geometry(entry.bundle)) \
-				or (not gameplay_only and entry.bundle.has(Assets.ALLOY_STATIC_GEOMETRY)):
+		if _geometry_owner(reference) != entry.request.geometry_owner or not Assets.tile_reference_geometry(entry.bundle):
 			var reason := "Static reference ownership mismatch for " + str(entry.request.resource)
 			reference.reject(reason)
 			stats.failed += 1
 			stats.errors.append({"resource":entry.request.resource, "reason":reason})
 			continue
 		var phase:=Profile.begin()
-		var model
-		if gameplay_only:
-			model = TerrainModel.new()
-		else:
-			model = Actor.new()
+		var model := TerrainModel.new()
 		if not reference.install_model(model,generation): model.free(); stats.stale+=1; continue
-		var installed: bool
-		if gameplay_only:
-			installed = model.install(entry.bundle, pool)
-		else:
-			installed = model.install([{"bundle":entry.bundle,"initial_clip":"default","follow":false}],pool,0,{})
-		if not installed:
+		if not model.install(entry.bundle, pool):
 			reference.reject(model.failure); stats.failed+=1; stats.errors.append({"resource":entry.request.resource,"reason":model.failure}); model.free(); continue
-		if not gameplay_only:
-			CameraCollision.remember_hidden_reference(reference,model,entry.bundle,get_parent())
 		var world:=get_parent()
 		if world!=null and world.has_method("publish_stock_support_reference"):
 			world.publish_stock_support_reference(reference,model,entry.bundle)

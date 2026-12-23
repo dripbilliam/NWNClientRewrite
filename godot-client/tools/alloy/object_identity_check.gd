@@ -109,7 +109,8 @@ func _proxy_visibility(world: World, presenter: Presenter, label: String) -> voi
 		_check(not proxy.meshes.is_empty() and proxy.meshes[0].mesh == null, label + " door pick anchor")
 	var alpha_field := &"renderer_alpha" if kind == 9 else &"actor_alpha"
 	var previous: Variant = proxy.get(alpha_field)
-	var enrolled: int = previous.endpoints.size() if previous != null else 0
+	_check(previous == null or ("endpoints" not in previous and not previous.has_method("enroll")),
+		label + " enrolled gameplay alpha materials")
 	await physics_frame
 	var bounds: AABB = registry.native_bounds[OBJECT_ID]
 	var anchor := registry.label_position(OBJECT_ID)
@@ -153,9 +154,9 @@ func _proxy_visibility(world: World, presenter: Presenter, label: String) -> voi
 		label + " restored visibility and selection")
 	var alpha_owner: Variant = proxy.get(alpha_field)
 	_check(alpha_owner != null and alpha_owner.models.has(0) and (previous == null or previous == alpha_owner)
-		and alpha_owner.endpoints.size() == enrolled and proxy.meshes.all(func(mesh): return mesh.mesh == null and mesh.material_override == null),
+		and "endpoints" not in alpha_owner and not alpha_owner.has_method("enroll")
+		and proxy.meshes.all(func(mesh): return mesh.mesh == null and mesh.material_override == null),
 		label + " visibility rebound gameplay materials")
-	_check(enrolled == 0, label + " enrolled gameplay alpha materials")
 	registry.forget_entity(OBJECT_ID)
 	_check(registry.native_owners.is_empty() and "native_bodies" not in registry
 		and registry.native_bounds.is_empty() and registry.eligible_ids().is_empty(), label + " selection retirement")

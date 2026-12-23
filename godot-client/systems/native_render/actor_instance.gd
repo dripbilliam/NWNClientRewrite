@@ -4,19 +4,11 @@ const MODEL_RESREF_META := &"native_model_resref"
 const ColourScopes=preload("res://systems/native_data/model_colour_scopes.gd")
 const StockAppendTree=preload("res://systems/native_render/native_stock_append_model_tree.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
-const SkinPreparation=preload("res://systems/native_data/skin_preparation.gd")
 const VisualCurve=preload("res://systems/native_data/visual_curve.gd")
-var use_prepared_skins:=SkinPreparation.configured_enabled()
-# Assemble original native model data into the existing Godot rig/skin owner.
-# The adapter itself performs no JS export, GLB import or asset transfer.
+# Game-side Parts retain authored anchors and picking geometry. CX owns all draw resources.
 const Rigs=preload("res://systems/model_rigs.gd")
-const PointLight=preload("res://systems/native_render/model_point_light.gd")
-const ModelReference=preload("res://systems/native_render/model_reference.gd")
 const MeshProvenance=preload("res://systems/native_render/visibility/mesh_provenance.gd")
-const ReferenceGraph=preload("res://systems/native_render/reference_graph.gd")
 const ActorAlpha=preload("res://systems/native_render/actor_alpha/actor-alpha-owner.gd")
-# Explicit world-owner enrollment only. GUI/preview and ordinary actors retain
-# their existing materials until the caller opts in before install().
 var actor_alpha_enabled:=false
 var actor_alpha
 var _renderer_disclosure_tween: Tween
@@ -29,11 +21,6 @@ var model_names: Array=[]
 var source_dependencies: Array=[]
 var registry: Dictionary={"meshes_by_name":{}}
 var retired:=false
-# The world object stream marks CX-owned models before installation.
-# Keep the authored Part as an anchor, without creating another child model.
-var alloy_object_references := false
-var reference_graphs: Array=[]
-var _install_activating:=false
 var unattached_equipment: Array=[]
 var unattached_appearance: Array = []
 var impact_parts: Array=[]
@@ -97,26 +84,6 @@ func sync_creature_visual_scale(input: Variant,world_timer: Variant=null, timer_
 	if is_instance_valid(rigs) and rigs.entities.has(object_id):
 		rigs.entities[object_id]["wearer_visual_scale"]=value
 
-func vector(values: PackedFloat32Array,index: int) -> Vector3:
-	return Vector3(values[index*3],values[index*3+2],-values[index*3+1])
-func skin_source(row: Dictionary,model_index: int,part_index: int) -> Dictionary:
-	var began:=Timing.begin()
-	var source: Dictionary=row.skin; var data: Dictionary=row.mesh; var indices: PackedInt32Array=data.indices
-	var prepared: Dictionary=source.get("native_upload",{})
-	if use_prepared_skins and str(prepared.get("revision",""))==SkinPreparation.REVISION:
-		Timing.finish("actor_install_skin_source_ms",began)
-		return {"model":model_index,"part":part_index,"position":prepared.position,"normal":prepared.normal,"uv":prepared.source_uv,"weights":prepared.source_weights,"bones":prepared.source_bones,"slots":Array(source.boneConstantSlots),"inversePositions":source.tboneRefInv,"inverseQuaternions":source.qboneRefInv,"groups":[],"native_upload":prepared}
-	var positions: Array=[]; var normals: Array=[]; var uv: Array=[]; var weights: Array=[]; var bones: Array=[]
-	var authored: PackedFloat32Array=data.normals; var texcoords: PackedFloat32Array=data.uv[0] if not data.uv.is_empty() else PackedFloat32Array()
-	for face in range(0,indices.size(),3):
-		var a:=vector(data.vertices,int(indices[face])); var b:=vector(data.vertices,int(indices[face+1])); var c:=vector(data.vertices,int(indices[face+2])); var normal:=(b-a).cross(c-a).normalized()
-		for corner in [0,2,1]:
-			var index:=int(indices[face+corner]); var p:=vector(data.vertices,index); var n:=vector(authored,index) if not authored.is_empty() else normal
-			positions.append_array([p.x,p.y,p.z]); normals.append_array([n.x,n.y,n.z])
-			uv.append_array([texcoords[index*2],texcoords[index*2+1]] if not texcoords.is_empty() else [0.0,0.0])
-			for component in 4: weights.append(source.weights[index*4+component]); bones.append(source.boneIndices[index*4+component])
-	Timing.finish("actor_install_skin_source_ms",began)
-	return {"model":model_index,"part":part_index,"position":positions,"normal":normals,"uv":uv,"weights":weights,"bones":bones,"slots":Array(source.boneConstantSlots),"inversePositions":source.tboneRefInv,"inverseQuaternions":source.qboneRefInv,"groups":[]}
 func asset(model: Dictionary) -> Dictionary:
 	return model.get("rig_asset",{})
 static func _earlier_body_anchor(admitted: Array, anchor: String) -> Array[int]:
@@ -185,22 +152,21 @@ func admitted_pieces(pieces: Array, models: Array = []) -> Array:
 # A CX creature has a model plan. A door or animated placeable has a single
 # appearance-table resref. Neither can borrow a cached Godot material bundle.
 func _validate_actor_materials(pieces: Array, plan: Array) -> bool:
-	var native := not plan.is_empty() or alloy_object_references
-	if alloy_object_references and plan.is_empty():
+	if plan.is_empty():
 		var placement: Variant = get_meta(MODEL_RESREF_META, "")
 		if not placement is String or placement.is_empty() or pieces.size() != 1:
 			failure = "Missing Alloy model placement for animated object"
 			return false
-	elif not plan.is_empty() and (plan.size() != pieces.size() or has_meta(MODEL_RESREF_META)):
+	elif plan.size() != pieces.size() or has_meta(MODEL_RESREF_META):
 		failure = "Alloy actor model plan does not match the prepared pieces"
 		return false
 	for piece: Dictionary in pieces:
 		var bundle: Dictionary = piece.bundle
 		var owned: Variant = bundle.get("alloy_actor_materials", false)
-		if not owned is bool or owned != native:
+		if not owned is bool or not owned:
 			failure = "Actor material owner does not match the Alloy model plan"
 			return false
-		if native and (bundle.has("textures") or bundle.has("enhanced_material_textures") or bundle.has("emitter_textures")
+		if (bundle.has("textures") or bundle.has("enhanced_material_textures") or bundle.has("emitter_textures")
 				or bundle.has("native_draw_cache") or bundle.has("_raster_upload_sidecar") or bundle.has("_initial_creature_environment_images")):
 			failure = "Alloy actor bundle contains Godot texture data"
 			return false
@@ -214,7 +180,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 	object_id=id
 	pieces=admitted_pieces(pieces, native_models)
 	renderer_alpha_primary_models=ActorAlpha.primary_model_indices(pieces)
-	var nodes: Array=[]; var models: Array=[]; var assets: Array=[]; var bindings: Array=[]; var anchors: Dictionary={}; var lights: Array=[]; var attachments: Array=[]; var references: Array=[]
+	var nodes: Array=[]; var models: Array=[]; var assets: Array=[]; var bindings: Array=[]; var anchors: Dictionary={}; var attachments: Array=[]
 	var provenance: Array=[]
 	var holder:=Node3D.new(); add_child(holder)
 	for model_index in pieces.size():
@@ -252,8 +218,6 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 			if not impact_lookup.has(str(row.name).to_lower()): impact_lookup[str(row.name).to_lower()]=target
 			nodes.append({"name":row.name,"parent":root_index if original_parent<0 else parts[original_parent],"position":rest.position,"quaternion":rest.quaternion,"scale":rest.scale,"visible":true})
 			if model_index==0 and not anchors.has(str(row.name).to_lower()): anchors[str(row.name).to_lower()]=target
-			if not bundle.get("alloy_actor_materials", false) and row.features.has("light") and not row.get("light",{}).is_empty(): lights.append({"node":target,"data":row.light})
-			if not alloy_object_references and row.has("reference"): references.append({"node":target,"data":row.reference,"origin":bundle.get("resource_name",model.name)})
 			if not _install_actor_mesh(shared_pool, piece, row, provenance, model_index, index, target, holder, bindings):
 				holder.free()
 				return false
@@ -271,17 +235,6 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 	for source_row in provenance:
 		var part: Node3D=rigs.node_at(id,int(source_row.node))
 		_publish_actor_source(part, source_row)
-	for row in lights:
-		var light:=PointLight.new(); light.configure(row.data); rigs.node_at(id,int(row.node)).add_child(light)
-	for row in references:
-		var reference:=ModelReference.new(); reference.name="native_reference"; reference.original_header=row.data; reference.origin_resource=str(row.origin); rigs.node_at(id,int(row.node)).add_child(reference)
-	for model_index in pieces.size():
-		var original: Dictionary=pieces[model_index].bundle.value; var physical: Array=[]; var part_indices: Array=models[model_index].parts
-		if alloy_object_references or not original.nodes.any(func(row):return row.has("reference")): reference_graphs.append(null); continue
-		for index in part_indices: physical.append(rigs.node_at(id,int(index)))
-		var owner_index:=int(nodes[int(part_indices[0])].parent); var graph:=ReferenceGraph.new()
-		if not graph.configure(rigs.node_at(id,owner_index),original.nodes,physical): failure=graph.failure; holder.queue_free(); return false
-		reference_graphs.append(graph)
 	holder.queue_free()
 	Timing.finish("actor_install_helpers_ms",began)
 	# Publish the same readiness flag as the final cooperative install step.
@@ -293,13 +246,12 @@ var installation_complete:=false
 var installation_steps:=0
 var installation_max_step_us:=0
 func begin_install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animation: int=0,animation_context: Dictionary={},native_models: Array=[]) -> bool:
-	if _install_activating:failure="Actor installation cannot restart during helper activation";return false
 	if rigs!=null or retired or pieces.is_empty() or not _actor_install.is_empty() or OS.get_thread_caller_id()!=OS.get_main_thread_id():failure="Native actor owner is unavailable/already used";return false
 	if not _validate_actor_materials(pieces, native_models): return false
 	if actor_alpha_enabled:actor_alpha=ActorAlpha.new()
 	object_id=id;pieces=admitted_pieces(pieces, native_models);renderer_alpha_primary_models=ActorAlpha.primary_model_indices(pieces)
 	var holder:=Node3D.new();add_child(holder)
-	_actor_install={"pieces":pieces,"pool":shared_pool,"id":id,"maps":maps,"initial_animation":initial_animation,"animation_context":animation_context,"holder":holder,"phase":"model","model_index":0,"index":0,"nodes":[],"models":[],"assets":[],"bindings":[],"anchors":{},"lights":[],"attachments":[],"references":[],"provenance":[],"current":{},"reference_models":{},"helper_lights":[],"helper_references":[],"helper_refs":{}}
+	_actor_install={"pieces":pieces,"pool":shared_pool,"id":id,"maps":maps,"initial_animation":initial_animation,"animation_context":animation_context,"holder":holder,"phase":"model","model_index":0,"index":0,"nodes":[],"models":[],"assets":[],"bindings":[],"anchors":{},"attachments":[],"provenance":[],"current":{}}
 	return true
 func _install_model_begin(state: Dictionary) -> bool:
 	var pieces: Array=state.pieces
@@ -341,8 +293,6 @@ func _install_model_part(state: Dictionary) -> bool:
 	var nodes: Array=state.nodes
 	var bindings: Array=state.bindings
 	var anchors: Dictionary=state.anchors
-	var lights: Array=state.lights
-	var references: Array=state.references
 	var provenance: Array=state.provenance
 	var holder: Node3D=state.holder
 	var model_index:=int(state.model_index)
@@ -360,8 +310,6 @@ func _install_model_part(state: Dictionary) -> bool:
 	if not impact_lookup.has(str(row.name).to_lower()): impact_lookup[str(row.name).to_lower()]=target
 	nodes.append({"name":row.name,"parent":root_index if original_parent<0 else parts[original_parent],"position":rest.position,"quaternion":rest.quaternion,"scale":rest.scale,"visible":true})
 	if model_index==0 and not anchors.has(str(row.name).to_lower()): anchors[str(row.name).to_lower()]=target
-	if not bundle.get("alloy_actor_materials", false) and row.features.has("light") and not row.get("light",{}).is_empty(): lights.append({"node":target,"data":row.light})
-	if not alloy_object_references and row.has("reference"):state.reference_models[model_index]=true;references.append({"node":target,"data":row.reference,"origin":bundle.get("resource_name",model.name)})
 	if not _install_actor_mesh(shared_pool, state.current.piece, row, provenance, model_index, index, target, holder, bindings):
 		holder.free()
 		return false
@@ -373,23 +321,20 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 	var data: Dictionary = row.mesh
 	var source_facts: Dictionary = MeshProvenance.capture(bundle, row, index, model_index) if not data.is_empty() else {}
 	if not source_facts.is_empty():
-		if bundle.get("alloy_actor_materials", false):
-			# Physical source metadata still serves gameplay and resource invalidation.
-			# Absence from a Godot texture cache says nothing about CX availability.
-			source_facts.texture_resolution = "not_available"
-			source_facts.missing_texture = null
+		# Physical source metadata still serves gameplay and resource invalidation.
+		# Absence from a Godot texture cache says nothing about CX availability.
+		source_facts.texture_resolution = "not_available"
+		source_facts.missing_texture = null
 		provenance.append({"node":target, "facts":source_facts})
 	if data.is_empty() or not data.get("render", false) or data.indices.is_empty(): return true
 	var model: Dictionary = bundle.value
 	if row.features.has("skin") and not row.has("skin"):
 		failure = "Original ASCII skin data requires native decoding: " + str(model.name)
 		return false
-	var native: bool = bundle.get("alloy_actor_materials", false)
-	if native and (data.has("native_upload") or data.has("native_draw_buffers") or row.get("skin", {}).has("native_upload")):
+	if data.has("native_upload") or data.has("native_draw_buffers") or row.get("skin", {}).has("native_upload"):
 		failure = "Unexpected Godot draw or skin data on an Alloy rig"
 		return false
-	var geometry = shared_pool.hidden_geometry(bundle.sha256, index, data) if native else shared_pool.geometry(
-		bundle.sha256, index, data)
+	var geometry = shared_pool.hidden_geometry(bundle.sha256, index, data)
 	if geometry == null: failure = shared_pool.failure; return false
 	var mesh := MeshInstance3D.new()
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -398,45 +343,19 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 	mesh.set_meta("native_source_part_index", index)
 	mesh.set_meta("native_source_model_index", model_index)
 	mesh.set_meta("native_mesh_source", source_facts)
-	if native:
-		# Rig bindings and EntityRegistry keep a typed anchor, with only the
-		# shared CPU triangles. No draw surface, skeleton, material or caster.
-		mesh.layers = 0
-		mesh.set_meta("native_pick_geometry", geometry)
-		mesh.set_meta("native_pick_bounds", geometry.bounds)
-		if not source_facts.is_empty(): provenance.back().pick_geometry = geometry
-	else:
-		mesh.mesh = geometry
-		mesh.set_meta("native_pick_geometry", geometry.get_meta("native_pick_geometry"))
-		var raster: Dictionary = {}
-		var texture_name := primary_raster_name(row)
-		if not texture_name.is_empty():
-			if not bundle.get("textures", {}).has(texture_name):
-				failure = "Original actor texture is not prepared: " + texture_name
-				mesh.free()
-				return false
-			raster = bundle.textures[texture_name]
-		var material: Material = shared_pool.material(row, raster)
-		if material == null: failure = shared_pool.failure; mesh.free(); return false
-		mesh.material_override = material
-		if actor_alpha != null:
-			if not actor_alpha.enroll(mesh, model_index): failure = actor_alpha.failure; mesh.free(); return false
+	# Rig bindings and EntityRegistry keep a typed anchor, with only the
+	# shared CPU triangles. No draw surface, skeleton, material or caster.
+	mesh.layers = 0
+	mesh.set_meta("native_pick_geometry", geometry)
+	mesh.set_meta("native_pick_bounds", geometry.bounds)
+	if not source_facts.is_empty(): provenance.back().pick_geometry = geometry
 	holder.add_child(mesh)
 	meshes.append(mesh)
 	registry.meshes_by_name[str(mesh.name)] = mesh
 	var binding := {"name":str(mesh.name), "objectId":object_id, "rigNode":target, "rigLocal":{"position":[0.0,0.0,0.0],"quaternion":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}}
-	# Bind the physical Part for picking on both renderers. Only Godot
-	# consumes an expanded skin, bind palette and rendering skeleton.
-	if not native and row.has("skin"): binding.skin = skin_source(row, model_index, index)
 	bindings.append(binding)
 	return true
 
-func primary_raster_name(row: Dictionary) -> String:
-	var garment: Dictionary=row.get("garment_material",{})
-	if garment.has("raster_name"): return garment.raster_name
-	var slots: Array=row.mesh.textures
-	var name:=str(slots[0]).to_lower() if not slots.is_empty() else ""
-	return "" if name=="null" else name
 func _install_model_finish(state: Dictionary) -> void:
 	var maps: Dictionary=state.maps
 	var initial_animation:=int(state.initial_animation)
@@ -485,36 +404,6 @@ func _publish_actor_source(part: Node3D, source_row: Dictionary) -> void:
 	# rendered surface. Share the exact geometry registered on its anchor.
 	if source_row.has("pick_geometry"): part.set_meta("native_pick_geometry", source_row.pick_geometry)
 
-func _install_helper_provenance(state: Dictionary) -> bool:
-	var id:=int(state.id)
-	var source_row: Dictionary=state.provenance[int(state.index)]
-	var part: Node3D=rigs.node_at(id,int(source_row.node))
-	_publish_actor_source(part, source_row)
-	return true
-func _install_helper_light(state: Dictionary) -> bool:
-	var shared_pool=state.pool
-	var id:=int(state.id)
-	var row: Dictionary=state.lights[int(state.index)]
-	var light:=PointLight.new(); light.configure(row.data); state.helper_lights.append({"target":rigs.node_at(id,int(row.node)),"helper":light})
-	return true
-func _install_helper_reference(state: Dictionary) -> bool:
-	var id:=int(state.id)
-	var row: Dictionary=state.references[int(state.index)]
-	var reference:=ModelReference.new(); reference.name="native_reference"; reference.original_header=row.data; reference.origin_resource=str(row.origin); var target: Node3D=rigs.node_at(id,int(row.node));state.helper_references.append({"target":target,"helper":reference});state.helper_refs[target.get_instance_id()]=reference
-	return true
-func _activate_install(state: Dictionary) -> bool:
-	_install_activating=true
-	var accepted:=_activate_install_helpers(state)
-	_install_activating=false
-	if bool(state.get("cancelled",false)):_discard_install_state(state)
-	return accepted
-func _activate_install_helpers(state: Dictionary) -> bool:
-	for kind in ["helper_lights","helper_references"]:
-		for row in state[kind]:
-			if retired or not is_same(_actor_install,state) or not is_instance_valid(row.target) or not is_instance_valid(row.helper):failure="Actor publication retired during helper activation";return false
-			row.target.add_child(row.helper)
-			if retired or not is_same(_actor_install,state):failure="Actor publication retired during helper activation";return false
-	return true
 func install_step(maximum_units: int=8,budget_us: int=1500) -> Dictionary:
 	if OS.get_thread_caller_id()!=OS.get_main_thread_id():return {"status":"failed","reason":"Actor publication requires main thread","units":0}
 	if _actor_install.is_empty():return {"status":"ready" if installation_complete else "failed","reason":failure,"units":0}
@@ -539,32 +428,16 @@ func install_step(maximum_units: int=8,budget_us: int=1500) -> Dictionary:
 				elif not rigs.stats.failures.is_empty():failure=str(rigs.stats.failures);accepted=false
 				else:rigs.set_process(false);state.phase="provenance";state.index=0
 				if accepted:continue
-			"graphs":
-				if index>=state.pieces.size():state.phase="commit";continue
-				if not state.reference_models.has(index):reference_graphs.append(null);state.index=index+1;units+=1;continue
-				var part_indices: Array=state.models[index].parts
-				if not state.has("graph_parts"):state.graph_parts=[];state.graph_cursor=0
-				if int(state.graph_cursor)<part_indices.size():state.graph_parts.append(rigs.node_at(object_id,int(part_indices[int(state.graph_cursor)])));state.graph_cursor=int(state.graph_cursor)+1;units+=1;continue
-				if not state.has("graph_job"):
-					var owner_index:=int(state.nodes[int(part_indices[0])].parent);var graph:=ReferenceGraph.new()
-					if not graph.begin_configure(rigs.node_at(object_id,owner_index),state.pieces[index].bundle.value.nodes,state.graph_parts,state.helper_refs):failure=graph.failure;accepted=false;cancel_install();break
-					state.graph_job=graph
-				var graph_progress: Dictionary=state.graph_job.configure_step(maxi(1,maximum_units-units),maxi(1,budget_us-(Time.get_ticks_usec()-began)) if budget_us>0 else 0);units+=int(graph_progress.units)
-				if graph_progress.status=="pending":break
-				if graph_progress.status=="failed":failure=str(graph_progress.reason);accepted=false;cancel_install();break
-				reference_graphs.append(state.graph_job);state.erase("graph_job");state.erase("graph_parts");state.erase("graph_cursor");state.index=index+1;continue
-			"provenance","lights","references":
-				var phase:=str(state.phase);var collection: Array=state[phase]
-				if index>=collection.size():
-					state.phase={"provenance":"lights","lights":"references","references":"graphs"}[phase];state.index=0;continue
-				if phase=="provenance":accepted=_install_helper_provenance(state)
-				elif phase=="lights":accepted=_install_helper_light(state)
-				elif phase=="references":accepted=_install_helper_reference(state)
-				state.index=index+1
-			"commit":
-				accepted=_activate_install(state)
-				if accepted:
-					state.holder.queue_free();rigs.set_process(not rigs.idle_suspended);_actor_install={};installation_complete=true
+			"provenance":
+				if index >= state.provenance.size():
+					state.holder.queue_free()
+					rigs.set_process(not rigs.idle_suspended)
+					_actor_install = {}
+					installation_complete = true
+				else:
+					var source_row: Dictionary = state.provenance[index]
+					_publish_actor_source(rigs.node_at(object_id, int(source_row.node)), source_row)
+					state.index += 1
 		units+=1
 		if not accepted:cancel_install();break
 	var elapsed:=Time.get_ticks_usec()-began;installation_steps+=1;installation_max_step_us=maxi(installation_max_step_us,elapsed)
@@ -572,16 +445,7 @@ func install_step(maximum_units: int=8,budget_us: int=1500) -> Dictionary:
 func cancel_install() -> void:
 	if _actor_install.is_empty():return
 	var state: Dictionary=_actor_install;_actor_install={}
-	# add_child() invokes helper service callbacks synchronously. Keep its parent
-	# alive until the callback unwinds, then dispose the cancelled private graph.
-	if _install_activating:state.cancelled=true;return
-	_discard_install_state(state)
-func _discard_install_state(state: Dictionary) -> void:
 	if actor_alpha!=null:actor_alpha.close();actor_alpha=null
-	if state.has("graph_job"):state.graph_job.cancel_configure()
-	for kind in ["helper_lights","helper_references"]:
-		for row in state[kind]:
-			if is_instance_valid(row.helper) and row.helper.get_parent()==null:row.helper.free()
 	if is_instance_valid(rigs):
 		rigs.cancel_configure()
 		var entry: Dictionary=rigs.entities.get(object_id,{})
@@ -589,13 +453,11 @@ func _discard_install_state(state: Dictionary) -> void:
 		if not entry.is_empty() and is_instance_valid(entry.root):entry.root.free()
 		rigs.free();rigs=null
 	if is_instance_valid(state.holder):state.holder.free()
-	renderer_alpha_primary_models.clear();registry.meshes_by_name.clear();meshes.clear();model_names.clear();source_dependencies.clear();reference_graphs.clear();unattached_equipment.clear();unattached_appearance.clear();impact_parts.clear();impact_lookup.clear();equipment_models.clear();equipment_visuals.clear();equipment_colour_scopes.clear();body_model_scopes.clear()
+	renderer_alpha_primary_models.clear();registry.meshes_by_name.clear();meshes.clear();model_names.clear();source_dependencies.clear();unattached_equipment.clear();unattached_appearance.clear();impact_parts.clear();impact_lookup.clear();equipment_models.clear();equipment_visuals.clear();equipment_colour_scopes.clear();body_model_scopes.clear()
 func _exit_tree() -> void:
 	_cancel_renderer_disclosure_fade()
 	if not _actor_install.is_empty():cancel_install()
 
-func reattach_references(target: Node3D,model_index: int=0) -> bool:
-	return not retired and model_index>=0 and model_index<reference_graphs.size() and (reference_graphs[model_index]==null or reference_graphs[model_index].reattach(target))
 func _configure_look(context: Dictionary) -> void:
 	look_part = context.get("look_part", "head_g")
 	look_index = impact_lookup.get(look_part, -1)
@@ -638,15 +500,6 @@ func publish_equipment_colours(generation: int, admitted := false) -> String:
 
 func equipment_colour_state(slot: int) -> Dictionary:
 	return equipment_colour_scopes[slot].duplicate(true) if equipment_colour_scopes.has(slot) else ColourScopes.create()
-func reference_binding_signature() -> Array:
-	var result: Array=[]
-	for graph in reference_graphs:
-		if graph==null: continue
-		for row in graph.rows:
-			if not is_instance_valid(row.helper): continue
-			var model=row.helper.model68
-			result.append([row.helper.get_instance_id(),int(row.helper.revision),model.get_instance_id() if is_instance_valid(model) and not model.is_queued_for_deletion() else 0])
-	return result
 func set_retained_animation_suspended(value: bool) -> bool:
 	if retired or is_queued_for_deletion() or not is_inside_tree() or not _actor_install.is_empty():
 		return false
@@ -662,9 +515,6 @@ func set_retained_animation_suspended(value: bool) -> bool:
 		# Only the actor's own rig and its internal attachments share this lifetime.
 		for attachment: Dictionary in entry.attachments:
 			if attachment.has("external_anchor"):
-				return false
-		for graph in reference_graphs:
-			if graph != null:
 				return false
 	rigs.set_pose_advancement_suspended(value)
 	return true
@@ -728,15 +578,12 @@ func retain_decoded_data() -> Dictionary:
 	# Keep only immutable parser/rig source graphs alive through main-thread
 	# teardown. Their final destruction can then run on the data-disposal worker.
 	# Never transfer scene Parts, animation players, materials or native owners.
-	var sources: Array=[]; var skin_sources: Array=[]
+	var sources: Array=[]
 	if is_instance_valid(rigs) and rigs.entities.has(object_id):
 		for model in rigs.entities[object_id].models:
 			if model.has("asset_source"): sources.append(model.asset_source)
-		for skin in rigs.entities[object_id].get("skins",[]):
-			if skin.has("source"): skin_sources.append(skin.source)
 	var payload: Dictionary={}
 	if not sources.is_empty(): payload.rig_sources=sources
-	if not skin_sources.is_empty(): payload.skin_sources=skin_sources
 	return payload
 func retire() -> void:
 	cancel_install()
@@ -746,4 +593,4 @@ func retire() -> void:
 	renderer_alpha_primary_models.clear()
 	if actor_alpha!=null:actor_alpha.close();actor_alpha=null
 	if is_instance_valid(rigs): rigs.forget_entity(object_id)
-	registry.meshes_by_name.clear(); meshes.clear(); model_names.clear(); source_dependencies.clear(); reference_graphs.clear(); unattached_equipment.clear();unattached_appearance.clear(); impact_parts.clear(); impact_lookup.clear(); random_part_model.clear(); equipment_models.clear(); equipment_visuals.clear(); equipment_colour_scopes.clear(); body_model_scopes.clear(); queue_free()
+	registry.meshes_by_name.clear(); meshes.clear(); model_names.clear(); source_dependencies.clear(); unattached_equipment.clear();unattached_appearance.clear(); impact_parts.clear(); impact_lookup.clear(); random_part_model.clear(); equipment_models.clear(); equipment_visuals.clear(); equipment_colour_scopes.clear(); body_model_scopes.clear(); queue_free()

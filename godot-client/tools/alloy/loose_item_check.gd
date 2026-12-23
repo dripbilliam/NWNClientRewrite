@@ -62,8 +62,9 @@ func _item_models(id: int, names: Array, colored: bool) -> bool:
 	var actor: Actor = _world.instances[id]
 	var models: Array = _world.alloy_creature_models.get(id, [])
 	if not _check(_presenter.owns_actor(id, actor) and _world.alloy_placement_current(id, actor)
-			and actor.alloy_object_references and "use_skeleton" not in actor and not actor.alloy_pose_pending
-			and actor.actor_alpha.endpoints.is_empty() and models.size() == names.size(), "item owner " + str(id)): return false
+			and "alloy_object_references" not in actor and "use_skeleton" not in actor and not actor.alloy_pose_pending
+			and actor.actor_alpha != null and "endpoints" not in actor.actor_alpha and not actor.actor_alpha.has_method("enroll")
+			and models.size() == names.size(), "item owner " + str(id)): return false
 	for i in models.size():
 		var part: Dictionary = models[i]
 		if not _check((part.model == names[i] if id != ARMOR else part.model in ["gi_armor01","gi_armor02","gi_armor03","gi_armor04"])

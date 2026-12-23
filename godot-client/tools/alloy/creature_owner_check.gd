@@ -55,7 +55,6 @@ func _prepare(name: String) -> Dictionary:
 	piece.bundle = {"resource_name":name, "value":mdl, "sha256":name.sha256_text(), "alloy_actor_materials":true}
 	var actor := Actor.new()
 	actor.actor_alpha_enabled = true
-	actor.alloy_object_references = true
 	_world.add_child(actor)
 	if not _check(actor.install([piece], _world.pool, ID, {}, 0, {}, models), "install " + actor.failure): return {}
 	stream._finish_actor({"id":ID, "kind":5, "pieces":models, "position":Vector3.ZERO, "rotation":0.0}, actor)

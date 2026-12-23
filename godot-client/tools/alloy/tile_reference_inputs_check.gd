@@ -5,7 +5,6 @@ const Catalog := preload("res://systems/native_data/resource_catalog.gd")
 const Hub := preload("res://systems/native_render/reference_assets.gd")
 const Reference := preload("res://systems/native_render/model_reference.gd")
 const Model := preload("res://systems/native_render/model_instance.gd")
-const Actor := preload("res://systems/native_render/actor_instance.gd")
 const Pool := preload("res://systems/native_render/resource_pool.gd")
 const CameraQuery := preload("res://systems/native_render/native_camera_scene_query.gd")
 const Support := preload("res://systems/native_render/native_support_part_trace_box.gd")
@@ -208,9 +207,8 @@ func _worker(world: World, catalog: Catalog) -> void:
 	_check(not service.forbidden, "Godot rendering work ran for a gameplay reference")
 	service.free()
 
-func _stage(world: World, alloy: bool):
-	var options := OPTIONS if alloy else {}
-	var bundle := await _request(world.hub.assets, "audittile", options)
+func _stage(world: World):
+	var bundle := await _request(world.hub.assets, "audittile", OPTIONS)
 	if not _check(bundle.get("error") == "", "tile request " + str(bundle.get("error"))): return null
 	var template = world.pool.model_template(bundle)
 	if not _check(template != null, "template " + world.pool.failure): return null
@@ -218,64 +216,90 @@ func _stage(world: World, alloy: bool):
 	if not _check(tile != null and tile.reference_graph != null and world.stage(tile), "support placement"): return null
 	return tile
 
-func _exercise(world: World, catalog: Catalog, alloy: bool) -> void:
-	if alloy: world.set_meta(&"alloy_world_output", true)
+func _refuse_unscoped(world: World, resource: String) -> void:
+	var hub := world.hub
+	var failed: int = hub.stats.failed
+	var jobs: int = hub.stats.jobs
+	var hits: int = hub.stats.cache_hits
+	var published: int = hub.stats.published
+	var keys := hub.prepared.keys()
+	var listeners: int = hub.requests.get("tile/" + resource, []).size()
+	var rejected := _listen(world, resource)
+	_check(rejected.failure == "Unscoped model reference: " + resource and rejected.model68 == null
+		and rejected.get_child_count() == 0 and hub.stats.failed == failed + 1
+		and hub.stats.jobs == jobs and hub.stats.cache_hits == hits and hub.stats.published == published
+		and hub.prepared.keys() == keys and not hub.requests.has(resource)
+		and hub.requests.get("tile/" + resource, []).size() == listeners
+		and hub.ready_for(rejected), "unscoped reference " + resource + " " + str(hub.snapshot()))
+	rejected.free()
+
+func _exercise(world: World, catalog: Catalog) -> void:
 	world.add_child(world.terrain)
 	world.add_child(world.hub)
 	world.set_meta(&"native_reference_hub", world.hub)
 	var hub := world.hub
 	hub.configure(catalog, world.pool)
-	if alloy:
-		await _worker(world, catalog)
-	else:
-		_check(hub.assets.request("auditleaf", 2002, "static-model", OPTIONS) < 0, "Godot accepted Alloy ownership")
-
-	var tile = await _stage(world, alloy)
+	_check(hub.assets.request("auditleaf", 2002, "static-model", OPTIONS) < 0, "unscoped geometry request")
+	world.set_meta(&"alloy_world_output", true)
+	await _worker(world, catalog)
+	var tile = await _stage(world)
 	if tile == null: return
 	var first = tile.parts[1].get_node("native_reference")
-	# These physical owners ask for the same name before either job has run.
-	var prop := _listen(world, "auditmid")
+	# An unscoped owner must not join the real tile's pending work.
+	_refuse_unscoped(world, "auditmid")
 	var canceled := _listen(world.terrain, "auditmid")
 	hub._profile_process(0)
 	canceled.retire()
 	_check(not hub.ready_for(tile), "canceling one owner canceled its sibling")
 	await _drain(hub)
 	_check(not is_instance_valid(canceled.model68) and canceled.retired, "canceled owner published")
-	_check(hub.stats.jobs == (4 if alloy else 2) and hub.stats.published == 4 and hub.stats.failed == 0,
+	_check(hub.stats.jobs == 2 and hub.stats.published == 2 and hub.stats.failed == 1
+		and hub.prepared.size() == 2 and hub.prepared.has_all(["tile/auditmid", "tile/auditleaf"]),
 		"reference job ownership " + str(hub.snapshot()))
-	_check(prop.model68 is Actor and prop.model68.rigs != null, "nonterrain actor")
-	if not _check(first.model68 is Model if alloy else first.model68 is Actor, "terrain ownership"): return
-	if alloy:
-		var second = first.model68.parts[2].get_node("native_reference")
-		if not _check(second.model68 is Model, "nested model"): return
-		var leaf = second.model68
-		_check(leaf.global_position.is_equal_approx(Vector3(1, 3, -3)) and leaf.meshes.is_empty() and
-			leaf.pick_surfaces.size() == 2 and leaf.find_children("*", "MeshInstance3D", true, false).is_empty(),
-			"nested geometry or placement")
-		_check(CameraQuery.reference_origin(second, world) == tile, "nested camera owner")
-		var hit: Variant = CameraQuery._reference_hit(second, [1.125, 3.125, 4.0], [1.125, 3.125, 2.5])
-		_check(hit is Array and is_equal_approx(hit[2], 3.0), "camera triangle " + str(hit))
-		_check(world.admitted == [true, true], "nested support membership")
-		var floor_hit := world.support.trace(world, [1.125, 3.125, 4.0], [1.125, 3.125, 1.0])
-		_check(floor_hit.get("hit") == true and is_equal_approx(floor_hit.position[2], 2.0),
-			"support surface " + str(floor_hit))
+	if not _check(first.model68 is Model, "terrain ownership"): return
+	var second = first.model68.parts[2].get_node("native_reference")
+	if not _check(second.model68 is Model, "nested model"): return
+	var leaf = second.model68
+	_check(leaf.global_position.is_equal_approx(Vector3(1, 3, -3)) and leaf.meshes.is_empty() and
+		leaf.pick_surfaces.size() == 2 and leaf.find_children("*", "MeshInstance3D", true, false).is_empty(),
+		"nested geometry or placement")
+	_check(CameraQuery.reference_origin(second, world) == tile, "nested camera owner")
+	var hit: Variant = CameraQuery._reference_hit(second, [1.125, 3.125, 4.0], [1.125, 3.125, 2.5])
+	_check(hit is Array and is_equal_approx(hit[2], 3.0), "camera triangle " + str(hit))
+	_check(world.admitted == [true, true], "nested support membership")
+	var floor_hit := world.support.trace(world, [1.125, 3.125, 4.0], [1.125, 3.125, 1.0])
+	_check(floor_hit.get("hit") == true and is_equal_approx(floor_hit.position[2], 2.0),
+		"support surface " + str(floor_hit))
 
-	# ASCII MDL does not provide binary subtype flags. Both renderers must
-	# retain the stock rejection, never claim an empty or inferred floor.
+	# ASCII MDL does not provide binary subtype flags. Preserve the rejection.
 	var start := Vector3(1.125, 4.0, -3.125)
 	var finish := Vector3(1.125, 1.0, -3.125)
 	var step := world.footsteps.trace(start, finish, 1, 0, 0)
 	_check(not step.available and step.get("reason") == "Unsupported static collision Part subtype",
 		"ASCII footstep scope " + str(step))
 	var jobs: int = hub.stats.jobs
+	_refuse_unscoped(world, "auditleaf")
+	var hits: int = hub.stats.cache_hits
 	var withdrawn := _listen(world.terrain, "auditleaf")
 	withdrawn.retire()
-	var again := _listen(world, "auditleaf")
+	var again := _listen(tile.parts[1], "auditleaf")
 	await _drain(hub)
-	_check(hub.stats.jobs == jobs and hub.stats.published == 5 and withdrawn.model68 == null and
-		again.model68 is Actor and again.model68.meshes.size() == 1, "cached owner routing and cancellation")
+	_check(hub.stats.jobs == jobs and hub.stats.cache_hits == hits + 2 and hub.stats.published == 3
+		and withdrawn.model68 == null and again.model68 is Model and again.model68 != leaf
+		and again.model68.meshes.is_empty() and again.model68.pick_surfaces.size() == 2
+		and world.admitted == [true, true, true], "cached owner routing and cancellation")
+
+	# Revalidate the original owner at publication even after a cache hit.
+	var changed := _listen(tile.parts[1], "auditleaf")
+	_check(not hub.ready_for(tile), "cached reference did not wait for publication")
+	world.remove_meta(&"alloy_world_output")
+	await _drain(hub)
+	world.set_meta(&"alloy_world_output", true)
+	_check(not changed.failure.is_empty() and changed.model68 == null and changed.get_child_count() == 0
+		and hub.stats.failed == 3 and hub.stats.jobs == jobs and hub.stats.published == 3
+		and hub.ready_for(tile), "lost owner published cached geometry " + str(hub.snapshot()))
 	var absent := _listen(world.terrain, "auditabsent")
-	_check(not absent.failure.is_empty() and absent.model68 == null and hub.stats.failed == 1 and
+	_check(not absent.failure.is_empty() and absent.model68 == null and hub.stats.failed == 4 and
 		hub.stats.jobs == jobs and hub.ready(), "missing nested model must fail explicitly")
 	tile.free()
 	var empty := world.footsteps.trace(start, finish, 0, 0, 0)
@@ -304,7 +328,7 @@ func _installed(install: String) -> void:
 	hub.add_child(service)
 	service.configure(catalog)
 	service.completed.connect(hub.completed)
-	var tile = await _stage(world, true)
+	var tile = await _stage(world)
 	if tile == null:
 		world.free()
 		return
@@ -345,13 +369,12 @@ func _run() -> void:
 		"auditmid:2002":{"identity":"mid", "bytes":MID.to_ascii_buffer()},
 		"auditleaf:2002":{"identity":"leaf", "bytes":LEAF.to_ascii_buffer()},
 		"auditpaint:3":{"identity":"paint", "bytes":tga}})
-	for alloy in [true, false]:
-		var world := World.new()
-		root.add_child(world)
-		await _exercise(world, catalog, alloy)
-		world.hub.close()
-		world.pool.clear()
-		world.free()
+	var world := World.new()
+	root.add_child(world)
+	await _exercise(world, catalog)
+	world.hub.close()
+	world.pool.clear()
+	world.free()
 	var install := OS.get_environment("NWNANALOG_CATALOG_TEST_INSTALL")
 	if not install.is_empty(): await _installed(install)
 	if not _failed: print("Alloy tile reference inputs verified")

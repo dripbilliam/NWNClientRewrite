@@ -112,7 +112,8 @@ func _replace(effects: Effects, bundle: Dictionary) -> bool:
 	if not _check(models.size() == 1 and models[0].model == Program.Rule.DUMMY_MODEL
 			and models[0].anchor == "" and models[0].bitmap == "" and not models[0].is_plt
 			and not models[0].has("plt_rows") and models[0].programmed_positions == lease.positions
-			and current.meshes.is_empty() and current.actor_alpha.endpoints.is_empty()
+			and current.meshes.is_empty() and current.actor_alpha != null
+			and "endpoints" not in current.actor_alpha and not current.actor_alpha.has_method("enroll")
 			and current.rigs.alloy_actor_bound(WIZARD_ID) and _world.combat.rigs.targets.get(WIZARD_ID) == current.rigs,
 			"Expected just the native dummy and its gameplay rig"): return false
 	for generation in [GENERATION, GENERATION - 1]:

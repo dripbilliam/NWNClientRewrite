@@ -182,7 +182,6 @@ GDExtensionInterfaceObjectSetInstance set_instance;
 #include "world_motion_batch.hpp"
 #include "visual_clock_batch.hpp"
 #include "scene_visibility_fade.hpp"
-#include "actor_opacity_batch.hpp"
 
 namespace grass_bsp_api {
 
@@ -367,12 +366,10 @@ void initialize(void*,GDExtensionInitializationLevel level){
  world_motion_batch::register_methods(name,property);
  visual_clock_batch::register_method_info(name,property);
  scene_visibility_fade::register_method_info(name,property);
- actor_opacity_batch::register_method_info(name,property);
  ptr_destructor(GDEXTENSION_VARIANT_TYPE_STRING)(hint);
 }
 void deinitialize(void*,GDExtensionInitializationLevel level){
  if(level!=GDEXTENSION_INITIALIZATION_SCENE)return;
- actor_opacity_batch::unbind();
  torch_dust::unregister_owner();
  rig_bounds::unregister_owner();
  model_pose_storage::unregister_owner();
@@ -400,7 +397,6 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_particle_kernel_init(GDExte
  set_indexed=reinterpret_cast<GDExtensionInterfaceVariantSetIndexed>(address("variant_set_indexed"));if(!set_indexed)return false;
  for(int t=1;t<GDEXTENSION_VARIANT_TYPE_VARIANT_MAX;++t){from[t]=from_type(static_cast<GDExtensionVariantType>(t));to[t]=to_type(static_cast<GDExtensionVariantType>(t));}
  if(!animation_keys::bind(address))return false;
- actor_opacity_batch::bind(address);
  if(!raster_conversion::bind(address))return false;
  if(!visual_selection::bind(address))return false;
 

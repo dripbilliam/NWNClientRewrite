@@ -96,7 +96,8 @@ func _verify_pick(actor: Actor) -> void:
 func _inspect(actor: Actor, bundle: Dictionary, pool: DrawGuard, staged: bool, warm: bool) -> void:
 	if not _check(actor.installation_complete and actor.meshes.size() == 1 and actor.rigs != null,
 			"incomplete creature " + actor.failure): return
-	_check((actor.installation_steps > 0) == staged and actor.alloy_object_references, "unexpected installer")
+	_check((actor.installation_steps > 0) == staged, "unexpected installer")
+	_check("reference_graphs" not in actor and not actor.has_method("skin_source"), "Godot actor renderer is still present")
 	_check(bundle.get(Assets.ALLOY_ACTOR_MATERIALS) == true and not bundle.has("textures")
 		and not bundle.has("emitter_textures") and not bundle.has("enhanced_material_textures")
 		and not bundle.has("native_draw_cache"), "Godot draw payload reached the rig")

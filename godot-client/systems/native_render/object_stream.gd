@@ -29,7 +29,6 @@ func _cancel_animated_publication() -> void:
 	if is_instance_valid(instance):instance.cancel_install();instance.retire()
 func _animated_instance_for(entry: Dictionary, door: bool):
 	var instance = preload("res://systems/native_render/door_instance.gd").new() if door else Placeable.new()
-	instance.alloy_object_references = true
 	instance.set_meta(MODEL_RESREF_META, requested_model(entry.model))
 	return instance
 

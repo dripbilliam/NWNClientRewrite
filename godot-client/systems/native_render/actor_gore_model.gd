@@ -71,7 +71,6 @@ static func prepare(world,lease: Dictionary,bundle: Dictionary={}) -> Dictionary
 	var replacement:=Actor.new()
 	var native_models: Array = []
 	replacement.set_meta(&"world_object_id",int(lease.actor))
-	replacement.alloy_object_references = true
 	replacement.actor_alpha_enabled = true
 	replacement.hide()
 	world.add_child(replacement)

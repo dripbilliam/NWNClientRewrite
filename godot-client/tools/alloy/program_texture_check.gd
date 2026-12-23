@@ -81,7 +81,8 @@ func _expect(id: int, expected := "") -> bool:
 	var actor = _world.instances[id]
 	for anchor in actor.meshes:
 		if not _check(anchor.layers == 0 and anchor.material_override == null, "Godot material is still connected"): return false
-	if not _check(actor.actor_alpha.endpoints.is_empty() and _fx.active_actor_texture(id).to_lower() == expected,
+	if not _check(actor.actor_alpha != null and "endpoints" not in actor.actor_alpha and not actor.actor_alpha.has_method("enroll")
+			and _fx.active_actor_texture(id).to_lower() == expected,
 			"Actor " + str(id) + " program " + _fx.active_actor_texture(id) + ", wanted " + expected): return false
 	return _clean() and _ok(ClassDB.class_call_static(BACKEND, &"check_program_texture", GENERATION, id, expected))
 

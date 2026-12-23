@@ -91,7 +91,8 @@ func _load() -> bool:
 		_check(model.get_meta(Objects.MODEL_RESREF_META, "") == key and model.installation_complete
 			and not model.meshes.is_empty(), key + " model admission")
 		_check(model.actor_alpha != null and model.actor_alpha.models.has(0)
-			and model.actor_alpha.endpoints.is_empty(), key + " material publication")
+			and "endpoints" not in model.actor_alpha and not model.actor_alpha.has_method("enroll"),
+			key + " material publication")
 		for mesh: MeshInstance3D in model.meshes:
 			_check(mesh.layers == 0 and mesh.material_override == null
 				and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, key + " Godot draw or caster")

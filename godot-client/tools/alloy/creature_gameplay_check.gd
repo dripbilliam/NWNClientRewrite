@@ -159,7 +159,8 @@ func _admit_population(rows: Array) -> bool:
 			and pieces.size() == actor.model_names.size() and actor.rigs.entities[row.id].skins.is_empty()
 			and _world.combat.rigs.targets.get(row.id) == actor.rigs and _world.motion.objects.has(row.id),
 			"model, combat or motion ownership " + str(row.id))
-		_check(actor.actor_alpha != null and actor.actor_alpha.endpoints.is_empty(), "material ownership " + str(row.id))
+		_check(actor.actor_alpha != null and "endpoints" not in actor.actor_alpha and not actor.actor_alpha.has_method("enroll"),
+			"material ownership " + str(row.id))
 		for mesh: MeshInstance3D in actor.meshes:
 			if not _check(mesh.mesh == null and mesh.layers == 0 and mesh.material_override == null
 				and mesh.has_meta("native_pick_bounds") and not mesh.has_meta("native_pick_shape")

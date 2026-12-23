@@ -84,10 +84,12 @@ func _check_stream(stream: Objects) -> void:
 		"animated request ownership")
 
 func _actor(actor: Actor, staged: bool, count: int) -> void:
-	if not _check(actor.installation_complete and actor.rigs != null and actor.reference_graphs.size() == count
-			and actor.meshes.size() == count, "actor installation " + actor.failure): return
+	if not _check(actor.installation_complete and actor.rigs != null and actor.meshes.size() == count,
+			"actor installation " + actor.failure): return
 	_check((actor.installation_steps > 0) == staged, "wrong actor installer")
-	_check(actor.alloy_object_references and actor.reference_binding_signature().is_empty(), "unexpected reference binding")
+	_check("alloy_object_references" not in actor and "reference_graphs" not in actor
+		and not actor.has_method("reference_binding_signature") and not actor.has_method("reattach_references"),
+		"Godot reference ownership survived")
 	_check("emitter_listeners" not in actor and actor.find_children("native_emitter", "", true, false).is_empty(),
 		"Godot emitter or detonation listener survived")
 	for index in count:
@@ -95,8 +97,7 @@ func _actor(actor: Actor, staged: bool, count: int) -> void:
 		if not _check(anchor != null, "missing physical reference anchor"): continue
 		var spray := actor.physical_part("spray") if index == 0 else actor.equipment_part(16, "spray")
 		_check(spray != null and anchor.get_parent() == spray, "lost authored emitter reference anchor")
-		var helper := anchor.get_node_or_null("native_reference")
-		_check(helper == null and actor.reference_graphs[index] == null, "Godot reference helper survived")
+		_check(anchor.get_node_or_null("native_reference") == null, "Godot reference helper survived")
 		var mesh: MeshInstance3D = actor.meshes[index]
 		_check(mesh.mesh == null and mesh.material_override == null and mesh.layers == 0, "animated draw surface")
 		var hit = mesh.get_meta(&"native_pick_geometry", null)
@@ -130,7 +131,6 @@ func _creature(world: World, catalog: Catalog, staged: bool) -> void:
 	_check(world.hub.stats.requested == 0, "unexpected creature reference request")
 	if staged:
 		var canceled := Actor.new()
-		canceled.alloy_object_references = true
 		world.add_child(canceled)
 		var prepared := pieces.duplicate(true)
 		for piece: Dictionary in prepared: piece.bundle = stream.bundles[piece.key]
@@ -140,7 +140,8 @@ func _creature(world: World, catalog: Catalog, staged: bool) -> void:
 				if canceled.install_step(1, 0).status != "pending" or canceled.rigs != null: break
 			_check(canceled.rigs != null and not canceled.installation_complete, "no cancellation window")
 			canceled.cancel_install()
-			_check(canceled.rigs == null and canceled.reference_graphs.is_empty() and canceled.meshes.is_empty()
+			_check(canceled.rigs == null and canceled.meshes.is_empty()
+				and canceled.find_children("native_reference", "", true, false).is_empty()
 				and world.hub.ready() and world.hub.stats.requested == 0, "canceled owner published")
 		canceled.retire()
 	stream.close()
@@ -175,8 +176,11 @@ func _objects(world: World, catalog: Catalog, staged: bool) -> void:
 			_check(hit is Array and is_equal_approx(hit[2], 3.0), "prop camera triangle " + str(hit))
 			_check(reference.model68.meshes.is_empty() and reference.model68.pick_surfaces.size() == 1,
 				"static reference must retain CPU geometry only")
-		# An independently owned effect may be attached to the static object.
-		# Sharing the target resref cannot make it a static pick surface.
+		# A private effect mounted on the prop cannot borrow its cached model.
+		var hub := world.hub
+		var jobs: int = hub.stats.jobs
+		var hits: int = hub.stats.cache_hits
+		var published: int = hub.stats.published
 		var effect := Node3D.new()
 		effect.set_meta(&"native_nonblocking_effect", true)
 		prop.add_child(effect)
@@ -184,9 +188,14 @@ func _objects(world: World, catalog: Catalog, staged: bool) -> void:
 		other.origin_resource = "auditeffect"
 		other.original_header = {"model":"auditglow"}
 		effect.add_child(other)
-		await _drain(stream, world.hub)
-		_check(other.model68 is Actor and other.model68.meshes.size() == 1 and reference is Reference
-			and other.model68 != reference.model68, "same-name attached effect inherited static ownership")
+		await process_frame
+		_check(other.failure == "Unscoped model reference: auditglow" and other.model68 == null
+			and other.get_child_count() == 0 and hub.stats.failed == 1 and hub.ready()
+			and hub.requests.is_empty() and hub.stats.jobs == jobs and hub.stats.cache_hits == hits
+			and hub.stats.published == published and hub.prepared.keys() == ["tile/auditglow"],
+			"unscoped attached effect consumed a static reference " + str(hub.snapshot()))
+		_check(reference is Reference and reference.model68 is Model and not reference.retired
+			and CameraQuery.reference_origin(reference, world) == prop, "refusal damaged the static owner")
 	stream.close()
 	stream.free()
 	await process_frame

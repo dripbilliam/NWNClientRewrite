@@ -66,7 +66,6 @@ func _bundle(source: String) -> Dictionary:
 func _reject(staged: bool, pieces: Array, plan: Array, label: String) -> void:
 	var actor := Actor.new()
 	actor.actor_alpha_enabled = true
-	actor.alloy_object_references = not plan.is_empty()
 	root.add_child(actor)
 	var pool := CheckedPool.new()
 	var ok := actor.begin_install(pieces, pool, 41, {}, 0, {}, plan) if staged else actor.install(pieces, pool, 41, {}, 0, {}, plan)
@@ -82,7 +81,6 @@ func _exercise(staged: bool, pieces: Array, plan: Array) -> void:
 	var actor := Actor.new()
 	actor.actor_alpha_enabled = true
 	_check("stock_keyhole_geometry" not in actor and "stock_keyhole_owned_parts" not in actor, label + "legacy keyhole owner")
-	actor.alloy_object_references = true
 	root.add_child(actor)
 	var pool := CheckedPool.new()
 	_check("picking" not in pool and "pick_shapes" not in pool, "Godot picking cache was not retired")
@@ -105,7 +103,8 @@ func _exercise(staged: bool, pieces: Array, plan: Array) -> void:
 				and not mesh.has_meta(&"native_pick_shape"), label + "pick shape ownership")
 			_check(mesh.mesh == null and mesh.layers == 0 and mesh.material_override == null and not mesh.has_signal("shadow_input_changed")
 				and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, label + "no Godot draw or shadow")
-		_check(actor.actor_alpha.models.size() == 2 and actor.actor_alpha.endpoints.is_empty(),
+		_check(actor.actor_alpha != null and actor.actor_alpha.models.size() == 2
+			and "endpoints" not in actor.actor_alpha and not actor.actor_alpha.has_method("enroll"),
 			label + "model state and material enrollment")
 		_check(actor.set_renderer_alpha(0.5, [0, 1]) and actor.set_renderer_disclosure_opacity(0.25)
 			and actor.renderer_disclosure_opacity() == 0.25, label + "opacity updates")
@@ -134,6 +133,7 @@ func _run() -> void:
 	var foreign: Dictionary = native[1].duplicate(true)
 	foreign.bundle.erase("alloy_actor_materials")
 	for staged in [false, true]:
+		_reject(staged, [foreign], [], "unstamped actor without a plan")
 		_reject(staged, native, [], "missing plan")
 		_reject(staged, native, [plan[0]], "partial plan")
 		_reject(staged, [native[0], foreign], plan, "foreign cached equipment")
@@ -144,6 +144,6 @@ func _run() -> void:
 			_reject(staged, [native[0], stale], plan, field)
 		_exercise(staged, native, plan)
 	await process_frame
-	_check(_installed == 2 and _rejected == 16, "all controls completed")
+	_check(_installed == 2 and _rejected == 18, "all controls completed")
 	if not _failed: print("Alloy actor install inputs verified — immediate and staged installers made zero Godot material or texture calls")
 	quit(1 if _failed else 0)
