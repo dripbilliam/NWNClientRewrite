@@ -118,9 +118,7 @@ function validateCommand(message,current){
   if(!serial(message.viewId)||message.kind!=='party-rest'&&!serial(message.entryId)||message.kind==='party-menu'&&!serial(message.requestId)||message.kind==='party-target'&&!serial(message.token))throw Error('Invalid native party selection');
  }else if(message.kind==='players-attitude'){
   if(!serial(message.viewId)||!serial(message.entryId)||typeof message.likes!=='boolean')throw Error('Invalid native player attitude');
- }else if(['map-open','map-close','journal-open','journal-close','players-open','players-close'].includes(message.kind)){
- }else if(message.kind==='journal-page'){
-  if(!serial(message.viewId)||!Number.isInteger(message.page)||message.page<0||message.page>3)throw Error('Invalid native journal category');
+ }else if(['map-open','map-close','players-open','players-close'].includes(message.kind)){
  }else if(['inventory-open','inventory-close'].includes(message.kind)){
   if(message.windowOnly!==undefined&&(message.kind!=='inventory-open'||message.windowOnly!==true||message.inventoryRole!==undefined&&message.inventoryRole!=='primary'))throw Error('Invalid native inventory visibility refresh');
  }else if(message.kind==='sheet-close'){

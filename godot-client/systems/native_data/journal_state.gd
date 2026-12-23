@@ -32,7 +32,7 @@ func observe(data: Dictionary) -> bool:
 			records[key].source=source.duplicate(true); changed=true
 	if changed: revision+=1
 	return changed
-func rows(page: int,text,actor_id: int,day_length: int,engine_text:=false) -> Array:
+func rows(page: int,text,actor_id: int,day_length: int) -> Array:
 	var projected: Array=[]
 	if page<0 or page>1: return projected
 	for key in lists[page]:
@@ -40,12 +40,8 @@ func rows(page: int,text,actor_id: int,day_length: int,engine_text:=false) -> Ar
 		row.key=key; row.expanded=record.expanded; row.unread=record.unread
 		row.sortTitle=text.resolve(source.get("title",{"text":str(source.get("tag",""))}),actor_id)
 		var description: Dictionary=source.get("description",{"strRef":source.get("strRef",-1)})
-		if engine_text:
-			row.title=row.sortTitle
-			row.description=text.resolve(description,actor_id)
-		else:
-			row.title=text.Rich.parse(row.sortTitle)
-			row.description=text.rich(description,actor_id)
+		row.title=row.sortTitle
+		row.description=text.resolve(description,actor_id)
 		projected.append(row)
 	var sorted: Array=[]
 	for index in Order.indices(projected,modes[page],day_length): sorted.append(projected[index])

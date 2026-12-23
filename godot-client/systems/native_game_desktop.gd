@@ -147,8 +147,8 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	alloy_spells=preload("res://tools/alloy/cx_spellbook.gd").new()
 	add_child(alloy_spells)
 	alloy_spells.setup(self)
-	journal=preload("res://systems/server_journal.gd").new(); ui.controls.add_child(journal); journal.setup(layout,ui.alloy_party); journal.request.connect(input_request)
-	journal_frame=preload("res://systems/native_journal_frame.gd").new(); add_child(journal_frame); journal_frame.configure(self,catalog,cache_path)
+	journal=preload("res://systems/server_journal.gd").new(); ui.controls.add_child(journal); journal.setup(layout); journal.request.connect(input_request)
+	journal_frame=preload("res://systems/native_journal_frame.gd").new(); add_child(journal_frame); journal_frame.configure(self)
 	area_map=preload("res://systems/server_map.gd").new(); ui.controls.add_child(area_map); area_map.setup(layout); area_map.request.connect(input_request)
 	map_frame=preload("res://systems/native_map_frame.gd").new(); add_child(map_frame); map_frame.configure(self,catalog,cache_path)
 	players=preload("res://systems/server_players.gd").new(); ui.controls.add_child(players); players.setup(layout,ui.alloy_party); players.request.connect(input_request)
@@ -1128,16 +1128,15 @@ func input_request(message: Dictionary) -> void:
 func refresh_journal(page: int=0) -> void:
 	serial+=1; var entries: Array=[]; var data: Dictionary=state.get("journal",{})
 	journal_frame.observe()
-	var engine_text: bool=journal.alloy_inputs!=null
-	if page<2: entries=journal_frame.model.rows(page,owner_ui.text,actor_id,(journal_frame.minutes_per_hour*1440000)&0xffffffff,engine_text)
+	if page<2: entries=journal_frame.model.rows(page,owner_ui.text,actor_id,(journal_frame.minutes_per_hour*1440000)&0xffffffff)
 	elif page==3:
 		for entry in data.get("worldEntries",[]):
 			var source: Dictionary=entry[1] if entry is Array else entry; var row:=source.duplicate(true)
 			row.key="world:"+str(entry[0] if entry is Array else source.get("id",0))
 			var title: Dictionary=source.get("title",{"text":str(source.get("tag","Journal entry"))})
 			var description: Dictionary=source.get("description",{"strRef":source.get("strRef",-1)})
-			row.title=owner_ui.text.resolve(title,actor_id) if engine_text else owner_ui.text.rich(title,actor_id)
-			row.description=owner_ui.text.resolve(description,actor_id) if engine_text else owner_ui.text.rich(description,actor_id)
+			row.title=owner_ui.text.resolve(title,actor_id)
+			row.description=owner_ui.text.resolve(description,actor_id)
 			entries.append(row)
 	journal.receive({"kind":"journal-view","viewId":serial,"page":page,"entries":entries,"loaded":data.get("loaded",false)})
 func refresh_players() -> void:

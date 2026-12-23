@@ -33,8 +33,7 @@ func _enter(world, ui, state: Dictionary) -> void:
 	result.generation = session.epoch
 	_panel = ui.desktop.journal
 	_skin = ui.desktop.journal_frame
-	if _panel.wanted or _skin.assets != null or not _skin.jobs.is_empty() or not _skin.models.is_empty() \
-			or state.get("journal") != null or _skin.alloy_header == null or _panel.alloy_inputs == null:
+	if _panel.wanted or state.get("journal") != null or not _legacy_idle() or _skin.alloy_header.view != -1:
 		_fail("The hidden journal started legacy asset preparation or a native scene")
 		return
 	if not _panel.settings_path.replace("\\","/").contains("/journal-trials/"):
@@ -61,16 +60,21 @@ func _open() -> void:
 	_advance("journal open")
 
 func _legacy_idle() -> bool:
-	if _panel.window_column != null or _panel.body != null or _panel.scroll != null or _skin.title != null \
-			or _skin.layouts.has("jnl_panel") or _skin.models.has("pnl_jnl_panel") or _skin.definition.has("main"): return false
-	if _skin.quest_scroll != null or _skin.quest_bar != null or _skin.quest_bar_host != null or _skin.page_image != null \
-			or _skin.tree != null or not _skin.row_controls.is_empty() or not _skin.sort_controls.is_empty(): return false
-	if _skin.assets != null or _skin.requested or not _skin.jobs.is_empty() or not _skin.layouts.is_empty() \
-			or not _skin.models.is_empty() or not _skin.image_requests.is_empty() or _skin.edit != null or _skin.notes_ready \
-			or _skin.notes_bar != null or _skin.notes_scroll != null or _skin.stage != null or _skin.notes_image != null: return false
+	if not is_instance_valid(_panel) or not is_instance_valid(_skin) or _skin.panel != _panel \
+			or _panel.native_skin != _skin or _panel.window_column != null or _panel.content != null \
+			or not is_instance_valid(_panel.alloy_inputs) or _panel.alloy_inputs.get_parent() != _panel \
+			or not is_instance_valid(_skin.alloy_header) or _skin.alloy_header._buttons.size() != 9: return false
+	for field in ["body", "scroll", "scroll_restore_pending", "scroll_restore_revision"]:
+		if field in _panel: return false
+	if _panel.has_method("clear_body") or _panel.has_method("defer_scroll_restore"): return false
+	for field in ["frame", "assets", "requested", "jobs", "layouts", "models", "definition", "image_requests",
+			"title", "stage", "page_image", "notes_image", "quest_scroll", "tree", "notes_scroll", "edit",
+			"notes_ready", "note_notice", "quest_bar", "notes_bar", "quest_bar_host", "notes_bar_host",
+			"row_controls", "sort_controls"]:
+		if field in _skin: return false
 	for button in _skin.alloy_header._buttons.values():
-		if button.get_class() != "BaseButton" or button.get_child_count(true) != 0 \
-				or _skin.frame.button_geometry.has(button.get_instance_id()): return false
+		if not is_instance_valid(button) or button.get_class() != "BaseButton" or button.get_child_count(true) != 0 \
+				or button.get_parent() != _panel.alloy_inputs or not button.hit.is_valid(): return false
 	return true
 
 func _header(current: Dictionary) -> String:
@@ -380,6 +384,9 @@ func _closed(current: Variant) -> void:
 	# on this lifetime before reopening or retiring the connection.
 	if _receipt.sends != 2: return
 	if current != null or _panel.visible or _skin.alloy_header.view != -1: return
+	if not _legacy_idle() or _skin.alloy_header.rows != null or _skin.alloy_header.notes != null:
+		_fail("Closed journal retained its document, list or a legacy renderer")
+		return
 	for old in _receipt.views:
 		var old_doc: Variant = ClassDB.class_call_static(&"NwnAlloy", &"journal_note_text", session.epoch, int(old), 2, 0)
 		if not old_doc is String or old_doc.is_empty():

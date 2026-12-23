@@ -5,6 +5,14 @@ const path=require('node:path');
 const {runInNewContext}=require('node:vm');
 const {validateHostOptions,resolvePerformanceOptions}=require('./native-client-flags.cjs');
 
+test('journal navigation stays local and cannot reenter the retired JS service',()=>{
+ const {validateCommand}=require('./local-protocol.cjs');
+ const current={connection:4,areaId:17,generation:3};
+ for(const kind of ['journal-open','journal-close','journal-page']){
+  assert.throws(()=>validateCommand({...current,kind,viewId:1,page:3},current),/Unsupported native command/);
+ }
+});
+
 test('retired Godot spellbook messages cannot reach shortcut or preparation handlers',()=>{
  const {validateCommand}=require('./local-protocol.cjs');
  const current={connection:4,areaId:17,generation:3};

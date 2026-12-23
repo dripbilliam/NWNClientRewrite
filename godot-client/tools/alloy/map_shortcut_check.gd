@@ -129,7 +129,7 @@ func _journal(ui, desktop) -> void:
 	ui.chat = preload("res://tools/alloy/cx_chat.gd").new()
 	desktop.alloy_spells = preload("res://tools/alloy/cx_spellbook.gd").new()
 	root.add_child(journal)
-	journal.setup("", true)
+	journal.setup("")
 	journal.native_skin = frame
 	frame.panel = journal
 	frame.desktop = desktop

@@ -152,6 +152,50 @@ func _exercise() -> bool:
 	return _check(tips.controls.is_empty() and tips.plate == null and tips.get_child_count(true) == 0,
 			"Legacy tooltip surface or registration survived")
 
+func _journal_inputs(journal, skin) -> void:
+	var actor := {"id":82, "objectType":5, "areaId":3, "replicated":{"name":{"text":"Journal check"}}}
+	ui.text.objects = {82:actor}
+	var quest := {"tag":"test", "title":{"strRef":0xf809}, "description":{"text":"Quest detail"}}
+	var message := {"id":12, "title":{"text":"From the server"}, "description":{"text":"Message body"}}
+	var state := {"journal":{"entries":[quest], "worldEntries":[message], "loaded":true}}
+	desktop.set_world(1, 3, 82, {82:actor}, state)
+	journal.request.connect(desktop.input_request)
+	journal.open()
+	var key: String = skin.notes.key
+	_check(not key.is_empty() and not journal.visible and skin.snapshot().pending == 1
+			and journal.state.entries.size() == 1 and journal.state.entries[0].title == ui.text.raw({"strRef":0xf809})
+			and journal.state.entries[0].description == "Quest detail", "Journal category or installed title lost")
+	var prior: int = journal.view_id
+	journal.tabs[3].pressed.emit()
+	_check(journal.page == 3 and journal.state.entries.size() == 1
+			and journal.state.entries[0].description == "Message body", "Server messages tab lost")
+	skin.expand("world:12", prior)
+	_check(skin.message_expanded.is_empty(), "Retired journal modified a message")
+	skin.expand("world:12", journal.view_id)
+	_check(skin.message_expanded.get("world:12") == false, "Current message did not collapse")
+	journal.tabs[2].pressed.emit()
+	_check(not skin.edit_alloy_notes("Premature", key), "Unpresented notes accepted input")
+	# Exercise the storage boundary without simulating an admitted editor.
+	skin.notes.edit("Private draft")
+	journal.tabs[0].pressed.emit()
+	_check(skin.notes.writes == 1 and skin.notes.drafts.is_empty(), "Journal page exit left an unsaved note")
+	actor.replicated.name.text = "Different actor"
+	skin.observe()
+	_check(skin.notes.key != key and skin.notes.value.is_empty() and skin.message_expanded.is_empty(),
+			"Journal state crossed characters")
+	actor.replicated.name.text = "Journal check"
+	skin.observe()
+	_check(skin.notes.key == key and skin.notes.value == "Private draft", "Personal notes did not reload")
+	journal.close_journal()
+	_check(requests.size() == 2 and requests[0].kind == "native-panel" and requests[0].open
+			and not requests[1].open and requests[0].journalLifetime == requests[1].journalLifetime,
+			"Journal request lifetime changed")
+	requests.clear()
+	ui.text.objects = {}
+	desktop.journal = null
+	desktop.journal_frame = null
+	skin.close()
+
 # Headers share these hit-only controls and must accept them before any view exists.
 func _shared_inputs() -> void:
 	var sheet = preload("res://systems/server_character_sheet.gd").new()
@@ -159,16 +203,27 @@ func _shared_inputs() -> void:
 	var players = preload("res://systems/server_players.gd").new()
 	for panel in [sheet, journal, players]:
 		ui.controls.add_child(panel)
-		panel.setup("", true)
+	sheet.setup("", true)
+	var scratch := DirAccess.create_temp("alloy-journal-inputs")
+	if not _check(scratch != null, "Journal scratch directory"): return
+	journal.setup(scratch.get_current_dir().path_join("layout.cfg"))
+	players.setup("", true)
+	_check("body" not in journal and "scroll" not in journal and journal.window_column == null
+			and journal.alloy_inputs.get_parent() == journal and journal.tabs.size() == 4,
+			"Journal did not start with input-only tabs")
 	var skin = preload("res://systems/native_character_sheet_frame.gd").new()
 	skin.panel = sheet
 	skin.stage = sheet.alloy_inputs
 	var header = preload("res://tools/alloy/cx_character_header.gd").new(desktop)
 	header.attach(skin)
 	var log_skin = preload("res://systems/native_journal_frame.gd").new()
-	log_skin.desktop = desktop
-	log_skin.panel = journal
-	var log_header = preload("res://tools/alloy/cx_journal.gd").new(log_skin)
+	desktop.journal = journal
+	desktop.journal_frame = log_skin
+	log_skin.configure(desktop)
+	var log_header = log_skin.alloy_header
+	_check("assets" not in log_skin and "frame" not in log_skin and "stage" not in log_skin
+			and "edit" not in log_skin and log_header.view == -1 and log_header._buttons.size() == 9,
+			"Journal prepared an old renderer or opened a view before admission")
 	var roster_skin = preload("res://systems/native_players_frame.gd").new()
 	roster_skin.desktop = desktop
 	roster_skin.panel = players
@@ -181,6 +236,7 @@ func _shared_inputs() -> void:
 		_check(is_instance_valid(control) and control.get_class() == "BaseButton"
 				and control.get_child_count(true) == 0 and control.hit.is_valid(), "Legacy shared widget")
 	details.close()
+	_journal_inputs(journal, log_skin)
 	for panel in [sheet, journal, players]: panel.free()
 	for frame in [skin, log_skin, roster_skin]: frame.free()
 
