@@ -74,7 +74,6 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 		"grass_density_scale": preferences.set_grass_density_scale,
 		"grass_wind_scale": preferences.set_grass_wind_scale,
 		"grass_character_parting": preferences.set_grass_character_parting,
-		"flexible_mesh_wind_enabled": preferences.set_flexible_mesh_wind_enabled,
 		"focused_fixture_lights": preferences.set_focused_fixture_lights,
 		"creature_environment_mapping": preferences.set_creature_environment_mapping,
 		"creature_wind": preferences.set_creature_wind_mode,

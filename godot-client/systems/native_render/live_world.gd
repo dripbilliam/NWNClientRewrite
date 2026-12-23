@@ -21,8 +21,8 @@ const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
 const ParticleRandom=preload("res://systems/native_render/particle_random.gd")
 const ReferenceAssets=preload("res://systems/native_render/reference_assets.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
-const PointWind=preload("res://systems/native_render/scene_point_wind.gd")
-const CreatureWind=preload("res://systems/native_render/native_creature_wind.gd")
+const AreaWind=preload("res://systems/native_data/area_wind.gd")
+const CreatureWind=preload("res://systems/native_data/creature_wind.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const BaseScenery=preload("res://systems/native_render/base_world_scenery.gd")
 const EntityLifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
@@ -37,14 +37,11 @@ signal whirlwind_feedback(message: Dictionary, epoch: int)
 var pool:=Pool.new()
 var owns_pool:=true
 var recover_invalid_visuals := false
-var flexible_mesh_wind: Node
-var point_wind
+var area_wind: AreaWind
 var _creature_wind_configured := false
 var _creature_wind_mode := CreatureWind.DEFAULT_MODE
 var _creature_wind_visibility: Callable
 var _creature_wind_client_mode: Callable
-var _creature_wind_gobs: Dictionary = {}
-var _creature_wind_order: Array[int] = []
 var _atmosphere_dust_observer: Callable
 var catalog
 var terrain
@@ -375,7 +372,7 @@ func _enter_tree() -> void:
 		data_retirement=preload("res://systems/native_data/data_retirement.gd").new(); add_child(data_retirement); owns_data_retirement=true
 	# One local visual stream per admitted world, never canonical gameplay RNG.
 	set_meta("native_particle_random",ParticleRandom.new())
-	point_wind=PointWind.new(); add_child(point_wind); set_meta("native_point_wind_owner",point_wind)
+	area_wind=AreaWind.new()
 	combat=preload("res://systems/native_render/combat_presentation.gd").new(); add_child(combat)
 	combat.engine.whirlwind_cue.connect(present_whirlwind_cue)
 func configure_stock_model_lod(preferences: Callable) -> void:
@@ -407,7 +404,7 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	_entry_prop_grants = 0
 	stats.erase("placeable_visual_upgrades")
 	border_disabled=border_disabled_from_network(area)
-	if is_instance_valid(point_wind): point_wind.set_area(area.get("fields",{}))
+	if area_wind != null: area_wind.set_area(area.get("fields",{}))
 	opened_at=Time.get_ticks_usec()
 	references=ReferenceAssets.new(); add_child(references); references.configure(catalog,pool,cache_path); set_meta("native_reference_hub",references)
 	pool.bind_creature_environment_mapping_service(references.assets)
@@ -1179,10 +1176,6 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 		base_scenery_replace_desired(id,received_desired_row(object,key,late_prop_candidate)); remove.erase(id)
 		if not shell.is_empty():
 			installed[id]=key
-			if shell.get("animation_return", false):
-				_register_creature_wind(id,shell.instance)
-			elif _creature_wind_gobs.get(id,{}).get("instance") is WeakRef and _creature_wind_gobs[id].instance.get_ref()==shell.instance:
-				_creature_wind_gobs[id].lifetime=shell.proof.new_lifetime
 			_same_packet_shell_leases[id]=shell
 			_same_packet_shell_results.append(shell)
 		if instances.has(id): sync_combat(id)
@@ -1291,71 +1284,21 @@ func configure_creature_wind(mode: int, visibility_phase: Callable, client_mode:
 	_creature_wind_visibility = visibility_phase
 	_creature_wind_client_mode = client_mode
 	set_creature_wind_mode(mode)
-	for id in instances:
-		_register_creature_wind(int(id), instances[id])
 
 func set_creature_wind_mode(mode: int) -> void:
 	if mode in [CreatureWind.OFF, CreatureWind.PLAYER, CreatureWind.VISIBLE_CREATURES]:
 		_creature_wind_mode = mode
 
-func _register_creature_wind(id: int, instance: Node3D) -> void:
-	if not _creature_wind_configured or not is_instance_valid(instance):
-		return
-	var object: Dictionary = desired.get(id, {}).get("object", {})
-	if int(object.get("objectType", 0)) != 5:
-		return
-	_remove_creature_wind(id)
-	if instance.has_meta(GoreModel.UNLOADED):
-		return
-	_creature_wind_gobs[id] = {"instance": weakref(instance), "source": CreatureWind.new(),
-		"lifetime": EntityLifetime.token(object)}
-	_creature_wind_order.append(id)
-
-func _remove_creature_wind(id: int) -> void:
-	if _creature_wind_gobs.erase(id):
-		_creature_wind_order.erase(id)
-
-func set_flexible_mesh_wind(enabled: bool, camera: Camera3D = null) -> void:
-	if not enabled:
-		if is_instance_valid(flexible_mesh_wind):
-			flexible_mesh_wind.close()
-			flexible_mesh_wind.queue_free()
-			flexible_mesh_wind = null
-		return
-	if closed or retiring or not is_instance_valid(camera) or is_instance_valid(flexible_mesh_wind):
-		return
-	flexible_mesh_wind = preload("res://systems/native_render/flexible_mesh_wind.gd").new()
-	add_child(flexible_mesh_wind)
-	flexible_mesh_wind.configure(self, camera)
-	flexible_mesh_wind.set_enabled(true)
-
-func _animate_creature_wind() -> void:
-	if _creature_wind_order.is_empty() or not is_instance_valid(point_wind) or point_wind.closed:
-		return
-	var scene_step := Engine.get_process_frames()
-	var client_mode := int(_creature_wind_client_mode.call()) if _creature_wind_mode != CreatureWind.OFF and _creature_wind_client_mode.is_valid() else 0
-	var add_point: Callable = point_wind.add_source
-	# Stock Scene::Animate visits installed Gobs in reverse scene order.
-	for index in range(_creature_wind_order.size() - 1, -1, -1):
-		var id := _creature_wind_order[index]
-		var gob: Dictionary = _creature_wind_gobs[id]
-		var instance: Node3D = gob.instance.get_ref()
-		if not is_instance_valid(instance) or instances.get(id) != instance or instance.is_queued_for_deletion():
-			continue
-		var local := instance.position
-		var position := Vector3(local.x, -local.z, local.y)
-		var emits := false
-		var eligible := _creature_wind_mode == CreatureWind.VISIBLE_CREATURES \
-			or (_creature_wind_mode == CreatureWind.PLAYER and id == controlled_id)
-		if eligible and client_mode != 2 and gob.source.has_displacement(scene_step, position):
-			var received: Dictionary = desired.get(id, {}).get("object", {})
-			if received.get("areaId", -1) == area_id and not received.get("replicationRemoved", false) and EntityLifetime.matches(received, gob.lifetime):
-				var visibility_phase := -1
-				if _creature_wind_mode == CreatureWind.VISIBLE_CREATURES and _creature_wind_visibility.is_valid():
-					visibility_phase = int(_creature_wind_visibility.call(id, instance))
-				emits = CreatureWind.enabled(_creature_wind_mode, id == controlled_id, visibility_phase, client_mode)
-		# Even a disabled source retains its pose for the next scene step.
-		gob.source.animate(scene_step, position, emits, add_point)
+# Only gameplay eligibility belongs here. CX samples the actual actor transform
+# and decides whether it moved far enough to produce a gust.
+func creature_wind_enabled(id: int, instance: Node3D) -> bool:
+	if not _creature_wind_configured or _creature_wind_mode == CreatureWind.OFF or instance.has_meta(GoreModel.UNLOADED):
+		return false
+	if _creature_wind_client_mode.is_valid() and int(_creature_wind_client_mode.call()) == 2:
+		return false
+	if _creature_wind_mode == CreatureWind.PLAYER:
+		return id == controlled_id
+	return _creature_wind_visibility.is_valid() and int(_creature_wind_visibility.call(id, instance)) == 1
 
 func _nonworld_alloy_item(object: Dictionary) -> bool:
 	return int(object.get("objectType", 0)) == 6 and get_meta(&"alloy_world_output", false) \
@@ -1409,7 +1352,6 @@ func publish_programmed_actor_model(lease: Dictionary,replacement: Node3D,native
 	else:
 		alloy_creature_models.erase(id)
 	instances[id]=replacement
-	_register_creature_wind(id,replacement)
 	replacement.remove_meta(GoreModel.PREPARED)
 	previous.retire()
 	if is_instance_valid(data_retirement): data_retirement.defer_release(retained)
@@ -1789,7 +1731,6 @@ func _remove_instance_base_scenery_boundary(id: int, departure: Dictionary = {})
 	var removal_began:=FrameProfile.begin()
 	var leaving: Variant = instances.get(id)
 	if is_instance_valid(combat): combat.forget(id,not desired.has(id))
-	_remove_creature_wind(id)
 	# Same-packet leases also emit instance_removed, but keep the physical
 	# actor. Release its appearance here only on actual removal.
 	if not is_same(instances.get(id), leaving): return
@@ -2172,7 +2113,6 @@ func _profile_process(delta: float) -> void:
 		if disclosure_opacity < 1.0 and instance.has_method("start_renderer_disclosure_fade"):
 			instance.start_renderer_disclosure_fade(1.0, disclosure_opacity)
 		instance.show()
-		_register_creature_wind(id,instance)
 		if id==controlled_id:entry_player_placed=true
 		note_base_scenery_publication(id)
 		var registration_began:=Time.get_ticks_usec(); _emit_instance_ready(id,desired[id].object,instance); adoption_timing("registration",registration_began)
@@ -2204,10 +2144,6 @@ func _profile_process(delta: float) -> void:
 	var animation_changes_before:=int(stats.animation_changes) if FrameProfile.enabled else 0
 	var pose_input_began:=FrameProfile.begin()
 	apply_poses(false, true)
-	# These displacement points feed only Godot's visual effects. Keep area
-	# wind, visibility and the actor lifetime records available to the session.
-	if not get_meta("alloy_world_output", false):
-		_animate_creature_wind()
 	FrameProfile.finish("world_pose_inputs_ms",pose_input_began)
 	if FrameProfile.enabled:
 		var pose_evaluations_this_frame:=int(stats.pose_evaluations)-pose_evaluations_before
@@ -2870,7 +2806,6 @@ func begin_retirement() -> void:
 	var began:=FrameProfile.begin()
 	retiring=true
 	alloy_creature_models.clear()
-	set_flexible_mesh_wind(false)
 	_atmosphere_dust_observer = Callable()
 	_clear_departing_creatures()
 	if is_instance_valid(targeting_feedback): targeting_feedback.retire()
@@ -2952,7 +2887,7 @@ func snapshot(details: bool=true) -> Dictionary:
 	state.prepared_write_queue=Assets.CacheWrites.snapshot()
 	state.skin_preparation={"enabled":Assets.SkinPreparation.configured_enabled(),"revision":Assets.SkinPreparation.REVISION,"scope":"Immutable worker skin streams; per-instance skeleton/bind validation and GPU publication stay main"}
 	state.retirement_physics_scan=retirement_physics_scan
-	state.native_point_wind=point_wind.snapshot() if is_instance_valid(point_wind) else {}
+	state.area_wind=area_wind.snapshot() if area_wind != null else {}
 	state.drive_collision=drive_collision.snapshot() if is_instance_valid(drive_collision) else {}
 	state.received_metadata=received_metadata_stats.duplicate()
 	state.drive_collision_configuration=drive_collision_selection_snapshot()
@@ -2977,7 +2912,6 @@ func close() -> void:
 	if closed: return
 	closed=true
 	alloy_creature_models.clear()
-	set_flexible_mesh_wind(false)
 	_atmosphere_dust_observer = Callable()
 	_clear_departing_creatures()
 	if is_instance_valid(targeting_feedback): targeting_feedback.retire()
@@ -3012,7 +2946,7 @@ func close() -> void:
 	batches.clear()
 	close_retained_base_owner()
 	for id in instances.keys(): remove_instance(id)
-	if is_instance_valid(point_wind): point_wind.close()
+	if area_wind != null: area_wind.close()
 	desired.clear(); installed.clear(); animations.clear(); failed_objects.clear(); motion.objects.clear(); motion_revisions.clear(); _raw_motion_receipts.clear(); _raw_motion_revisions.clear()
 	_staged_received_objects=[];_staged_received_metadata={};_boundary_received_metadata={}
 	_staged_same_packet_shell_objects=[];_staged_same_packet_shell_proofs={};_same_packet_shell_leases.clear();_same_packet_shell_results=[]

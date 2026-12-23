@@ -2159,7 +2159,13 @@ func _process(_delta: float) -> void:
 			current.fogVerified = true
 			current.cameraChecks = _shadow_samples
 			var flags := int(session.environment.source.fields["8"])
-			var wind: Array = session.world.point_wind.parameters.wind
+			var wind: Array = session.world.area_wind.parameters.wind
+			if not current.wind.owned or current.wind.scene != current.worldScene \
+					or not Vector3(current.wind.x, current.wind.y, current.wind.z).is_equal_approx(Vector3(wind[0], wind[1], wind[2])) \
+					or "point_wind" in session.world or "flexible_mesh_wind" in session.world \
+					or ClassDB.class_exists("NwnWindManager") or ClassDB.class_exists("NwnCharacterFlex"):
+				_fail("Wind ownership disagrees with the live area")
+				return
 			var lighting: Dictionary = current.lighting
 			if _start_world_ms < 0 or lighting.timeOfDay == _start_world_ms \
 					or lighting.timeOfDay != renderer.published_world_ms \

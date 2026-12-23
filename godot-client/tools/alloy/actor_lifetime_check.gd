@@ -63,6 +63,8 @@ func _remove(actor: Actor) -> bool:
 	actor.rigs.unbind_alloy_models(_generation, actor.object_id)
 	var error: String = ClassDB.class_call_static(BACKEND, &"remove_actor", _generation, actor.object_id)
 	var removed := _check(error.is_empty(), "remove_actor " + error)
+	var gust: String = ClassDB.class_call_static(BACKEND, &"actor_wind", _generation, actor.object_id, 1)
+	if not _check(gust.contains("No current CX creature wind owner"), "withdrawn actor accepted wind " + gust): return false
 	return _counts("removal", 1) and removed
 
 func _single_clip(actor: Actor) -> bool:
@@ -171,13 +173,15 @@ func _late_updates() -> bool:
 		ClassDB.class_call_static(BACKEND, &"advance_world_scene", old, 1.0 / 60.0, WEARER, 2, 0.0, 0.0, 0.0),
 		ClassDB.class_call_static(BACKEND, &"begin_look_at", old, WEARER, NEIGHBOR, "", "", 0, 0, 5),
 		ClassDB.class_call_static(BACKEND, &"end_look_at", old, WEARER),
+		ClassDB.class_call_static(BACKEND, &"actor_wind", old, WEARER, 1),
+		ClassDB.class_call_static(BACKEND, &"area_wind", old, 1.0, 0.0, 0.0, 0.0, 0.0),
 		ClassDB.class_call_static(BACKEND, &"remove_actor", old, WEARER),
 	]
 	for message: String in results:
 		if not _check(message.contains("targets an inactive area %d." % old), "stale generation returned " + message): return false
 	_stale_requests += results.size()
 	var after := _stats()
-	for key: String in ["generation", "actors", "pieces", "props", "placeableLights", "actorMoves", "playingActors", "textureReferences"]:
+	for key: String in ["generation", "actors", "pieces", "props", "placeableLights", "actorMoves", "playingActors", "textureReferences", "wind"]:
 		if not _check(before[key] == after[key], "stale update changed " + key): return false
 	return _check(after.props == 1 and after.placeableLights == 1 and after.actors == 2, "owners lost after stale input")
 
@@ -185,6 +189,13 @@ func _exercise(actor: Actor, other: Actor, duplicate: Actor) -> bool:
 	if not _prop_rollback(): return false
 	if not _counts("empty area", 0): return false
 	if not _admit(other, {"position":Vector3(15, 5, 0), "render":Vector3(15, 5, 0), "orientation":Vector3(0, 1, 0)}, "", 1): return false
+	var wind_error: String = ClassDB.class_call_static(BACKEND, &"area_wind", _generation, 0.25, -0.125, 0.5, 1.0, 0.5)
+	var current := _stats()
+	if not _check(wind_error.is_empty() and current.wind.owned and current.wind.scene == current.worldScene
+			and current.wind.x == 0.25 and current.wind.y == -0.125 and current.wind.z == 0.5, "area wind " + wind_error): return false
+	for enabled in [1, 0]:
+		wind_error = ClassDB.class_call_static(BACKEND, &"actor_wind", _generation, NEIGHBOR, enabled)
+		if not _check(wind_error.is_empty(), "creature wind " + wind_error): return false
 	if not _single_clip(actor) or not _queue_rollback(actor): return false
 	var models: Array = actor.rigs.entities[WEARER].models
 	# Reject a bad socket and a late palette after a real Gob::Append. Reuse
@@ -278,6 +289,7 @@ func _run_actors(install: String) -> void:
 	var retired := _stats()
 	var closed := _call(&"shutdown")
 	if not _check(retired.get("generation") == -1 and retired.get("tiles") == 0 and retired.get("actors") == 0
+			and not retired.wind.owned and retired.wind.scene == 0
 			and retired.get("pieces") == 0 and retired.get("textureReferences") == 0, "area owners survived retirement"): return
 	var models: Variant = retired.get("modelRetirement")
 	if not _check(models is Dictionary and models.get("before", 0) > 0 and models.before == models.get("evicted")

@@ -22,4 +22,3 @@ godot-client/native/model_pose_storage.hpp text eol=crlf
 godot-client/native/particle_kernel.cpp text eol=lf
 godot-client/native/model_control.hpp text eol=lf
 godot-client/native/scene_geometry.hpp text eol=lf
-godot-client/native/character_flex.hpp text eol=lf

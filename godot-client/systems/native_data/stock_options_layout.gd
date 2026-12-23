@@ -27,7 +27,7 @@ const Postprocess = preload("res://systems/native_data/postprocess_preferences.g
 const LightPolicy = preload("res://systems/native_render/native_light_policy.gd")
 const Anisotropy = preload("res://systems/native_render/native_texture_anisotropy.gd")
 const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
-const CreatureWind = preload("res://systems/native_render/native_creature_wind.gd")
+const CreatureWind = preload("res://systems/native_data/creature_wind.gd")
 const Grass = preload("res://systems/native_data/grass_options.gd")
 const Facelifts = preload("res://systems/native_data/stock_facelifts.gd")
 const SQLiteTrace = preload("res://systems/native_data/nwsync_reader.gd")
@@ -86,7 +86,6 @@ const DEFAULTS := {
 	"grass_density_scale": 1.0,
 	"grass_wind_scale": 1.0,
 	"grass_character_parting": false,
-	"flexible_mesh_wind_enabled": false,
 	"graphics_statistics": false,
 	"debug_selector_visible": false,
 	"frame_limiter_enabled": WindowSettings.FRAME_LIMIT_DEFAULTS.frame_limiter_enabled,

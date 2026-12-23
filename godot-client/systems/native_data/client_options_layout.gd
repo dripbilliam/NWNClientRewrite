@@ -199,13 +199,6 @@ static func definition(atmosphere_min_distance: float, atmosphere_max_distance: 
 						{"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
 					control("button", "grass_character_parting_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
 				]),
-				control("row", "", {}, [
-					control("label", "", {"text": "Wind on flexible models", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
-					check("flexible_mesh_wind_enabled", ""),
-					control("label", "flexible_mesh_wind_enabled_status",
-						{"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
-					control("button", "flexible_mesh_wind_enabled_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
-				]),
 				control("column", "enhancements_render_scale", {"name": "Render scale"}, [
 					label("Render scale"),
 					world_visual_choice("3D render scale", "scene_render_scale_percent",

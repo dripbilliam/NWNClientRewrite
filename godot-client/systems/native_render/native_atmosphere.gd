@@ -168,8 +168,8 @@ func _update(delta: float) -> void:
 		return
 	var encoded: bool = area.native_surface_output
 	var wind := Vector2.ZERO
-	if is_instance_valid(world.point_wind):
-		var direction: Array = world.point_wind.parameters.get("wind", [0.0, 0.0, 0.0])
+	if world.area_wind != null:
+		var direction: Array = world.area_wind.parameters.get("wind", [0.0, 0.0, 0.0])
 		wind = Vector2(direction[0], -direction[1])
 
 	var ambient := LightPolicy.linear_rgb(area.sample.ambient)

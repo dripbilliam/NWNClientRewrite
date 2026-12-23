@@ -70,6 +70,7 @@ var _placed: Dictionary[int, int] = {}
 var _creatures: Dictionary[int, int] = {}
 var _actors: Dictionary[int, Dictionary] = {}
 var _glowing: Dictionary[int, Array] = {}
+var _area_wind_signature: Array = []
 var _placeable_lights
 var _transition_targets
 var _view_lights: Dictionary[int, bool] = {}
@@ -86,6 +87,7 @@ func configure(viewport: Window) -> String:
 			&"nui_receive", &"nui_event", &"nui_debug", &"nui_pointer", &"nui_key",
 			&"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"action_marker", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
+			&"actor_wind", &"area_wind",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"particle_options", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
 			&"loading_update", &"loading_draw", &"loading_pick", &"loading_art_ready", &"loading_close",
@@ -1457,6 +1459,13 @@ func _advance_follow(session, world, delta: float, controlled: int, geometry: in
 			"gate":result[2], "solves":result[6], "eye":result.slice(7,10), "fov":result[14]}
 	return true
 
+func _sync_actor_wind(world, id: int, instance: Node3D) -> bool:
+	var enabled: bool = world.creature_wind_enabled(id, instance)
+	if _actors[id].get("wind", false) == enabled: return true
+	if not _accept(ClassDB.class_call_static(BACKEND, &"actor_wind", _generation, id, int(enabled))): return false
+	_actors[id].wind = enabled
+	return true
+
 func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStory.DEFAULT, session = null, fov := 0.0) -> bool:
 	if not is_instance_valid(world) or _owner_id != world.get_instance_id() or _generation != world.generation \
 			or world.closed or world.retiring:
@@ -1497,6 +1506,7 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 		# Animation, drive and path facts can change without a transform update.
 		if not _accept(publish_actor_motion(_generation, id, movement,
 				int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms)): return false
+		if not _sync_actor_wind(world, id, instance): return false
 	# Advance existing queues exactly once. New actors already carry the
 	# current gameplay sample, even when the previous draw had to wait.
 	if session != null:
@@ -1513,6 +1523,7 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 			if not _accept(admit_actor(_generation, id, instance, plan, movement,
 					int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms)): return false
 		_actors[id] = {"owner": instance.get_instance_id(), "key": world.installed[id], "rigs": instance.rigs}
+		if _creatures[id] == 5 and not _sync_actor_wind(world, id, instance): return false
 		if _creatures[id] == 5 and not _plate_height(id, 5, instance, float(plan[0].get("scale", 1.0))): return false
 		if _creatures[id] == 5 and not _resume_program_texture(world, id, instance): return false
 	return true
@@ -2181,6 +2192,7 @@ func retire(owner: Node = null) -> void:
 	for id in _placed: _unbind_prop(id)
 	_placed.clear()
 	_glowing.clear()
+	_area_wind_signature.clear()
 	_view_lights.clear()
 	_vision_effect = 0
 	_follow_ready = false
@@ -2486,6 +2498,18 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	elif _free_camera.get("armed", false):
 		_free_window(FREE_CLOSE)
 		if not _fault.is_empty(): return
+	var wind_source = world.area_wind
+	if not is_instance_valid(wind_source) or wind_source.closed:
+		_accept("The current area has no wind owner")
+		return
+	if not wind_source.failure.is_empty() or wind_source.area_signature.size() != 7:
+		_accept("Area wind initialization failed • " + wind_source.failure)
+		return
+	var wind: Array = wind_source.parameters.wind
+	if wind_source.area_signature != _area_wind_signature:
+		if not _accept(ClassDB.class_call_static(BACKEND, &"area_wind", _generation, wind[0], wind[1], wind[2],
+				wind_source.parameters.deviation, wind_source.parameters.pitch)): return
+		_area_wind_signature = wind_source.area_signature.duplicate()
 	if not _sync_actors(world, delta, focus, settings.second_story_mode, session, settings.fov_degrees): return
 	if is_instance_valid(world.targeting_feedback) and not _accept(world.targeting_feedback.publish(_generation, self)): return
 	if _free_camera.get("armed", false):
@@ -2514,21 +2538,7 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	if not _accept(session.gameplay_ui.chat.sync(_generation, timing)): return
 	if not _accept(session.gameplay_ui.alloy_plates.sync_frame(world, _generation, session.camera_cutscene,
 			session.gameplay_ui.playing_options_active)): return
-	var wind_source = world.point_wind
-	if not is_instance_valid(wind_source) or wind_source.closed:
-		_accept("The current area has no wind owner")
-		return
-	if wind_source.native_owner == null or not wind_source.failure.is_empty():
-		_accept("Area wind initialization failed • " + wind_source.failure)
-		return
-	var signature: Array = wind_source.area_signature
-	if signature.size() != 7 or not (signature[0] is int or signature[0] is float) \
-			or signature[0] != int(signature[0]) or int(signature[0]) not in [0, 1, 2, 3] \
-			or wind_source.parameters.get("wind", []).size() != 3:
-		_accept("Invalid accepted area wind • " + str(signature))
-		return
 	if not _sync_target(session, world): return
-	var wind: Array = wind_source.parameters.wind
 	var draw_start := Time.get_ticks_usec() if _profile else 0
 	_world_requested = true
 	var submitted_id := int(world.controlled_id)

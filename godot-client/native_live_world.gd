@@ -336,7 +336,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			gameplay_ui.set_world(epoch,world.area_id,int(data.controlledId),data.objects,data.get("inventory",{}),data)
 			_native_entry_next(state,"wind_voice")
 		"wind_voice":
-			if is_instance_valid(world.point_wind):world.point_wind.set_area(data.area.get("fields",{}))
+			if is_instance_valid(world.area_wind):world.area_wind.set_area(data.area.get("fields",{}))
 			if data.get("ui",{}).has("players"):world.effects.creature_voices.set_players(data.ui.players)
 			_sync_creature_look(true)
 			_native_entry_next(state,"targets")
@@ -812,7 +812,7 @@ func receive(message: Dictionary) -> void:
 				FrameProfile.finish("snapshot_ui_apply",ui_began)
 			FrameProfile.finish("snapshot_world_and_ui_apply",state_began)
 			var post_began:=FrameProfile.begin()
-			if is_instance_valid(world.point_wind): world.point_wind.set_area(data.area.get("fields",{}))
+			if is_instance_valid(world.area_wind): world.area_wind.set_area(data.area.get("fields",{}))
 			if data.get("ui",{}).has("players"): world.effects.creature_voices.set_players(data.ui.players)
 			_sync_creature_look(true)
 			FrameProfile.finish("snapshot_wind_voice_ms",post_began)

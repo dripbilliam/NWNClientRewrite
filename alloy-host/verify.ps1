@@ -220,7 +220,7 @@ if ($TilePixels -or $ModelLifetime) {
     try {
         $env:NWNANALOG_CATALOG_TEST_INSTALL = Split-Path -Parent (Split-Path -Parent $keyPath)
         $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = '1'
-        $checks = @('actor_inputs_test', 'catalog_inputs_test')
+        $checks = @('actor_inputs_test', 'catalog_inputs_test', 'area_wind_inputs_check')
         if ($TilePixels) {
             $checks += 'tile_pixels_check', 'tile_animation_inputs_check', 'tile_reference_inputs_check', 'object_reference_inputs_check', 'object_lod_inputs_check', 'palette_inputs_test', 'tile_motion_check'
             $checks += 'prop_material_inputs_check', 'placeable_light_inputs_check'

@@ -73,11 +73,9 @@ internal sealed partial class LiveArea
             if (i >= 1800) throw new TimeoutException("Pose textures did not become resident.");
             Thread.Sleep(1);
         }
-        bool windCheck = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_GUST_CHECK") == "1";
-        if (windCheck && stage == "initial")
+        if (stage == "initial")
         {
             var root = _actors[id].Root;
-            SetCreatureWind(root, true);
             Require((SceneDb.ObjSeamFlags[root.Index] & (uint)SeamFlag.Wind) != 0 &&
                     SceneDb.ObjSeamWind[root.Index] == 2.5f, "CX rejected the wind setting");
         }
@@ -88,7 +86,7 @@ internal sealed partial class LiveArea
         var ray = Vector3.Normalize(new Vector3(0, -1, .76f));
         var camera = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, -ray, Vector3.UnitZ));
         var pixels = TilePixelCheck.ReadFrame(this, vk, target + ray * 11.5f, camera, 40, delta);
-        if (windCheck && stage is "stationary" or "correction")
+        if (stage is "stationary" or "correction")
         {
             Span<Vector3> positions = stackalloc Vector3[4];
             Span<float> radius = stackalloc float[4], life = stackalloc float[4],

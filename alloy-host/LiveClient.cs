@@ -190,6 +190,8 @@ public static unsafe partial class LiveClient
                 actorEventOwners = area?.ActorEventOwners ?? 0, actorEventDeliveries = area?.ActorEventDeliveries ?? 0,
                 cxCallbacks = CX.Alloy.Seam.CallbackList.Alive,
                 piecePlays = area?.PiecePlays ?? 0, playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(_frames),
+                wind = new { owned = AlloyWind.Owned, scene = AlloyWind.StandaloneScene.Value,
+                    x = AlloyWind.Base.X, y = AlloyWind.Base.Y, z = AlloyWind.Base.Z, status = AlloyWind.Describe() },
                 grass = GrassField.HostStats(), worldCamera = area?.Camera.Value ?? 0, targetPreview = WorldShaderInputs.TargetStats, lighting = area?.LightStats(), particles = EmitterSim.HostStats, worldScene = area?.Scene.Value ?? 0, glow = GlowStats(),
                 bake = new { pages = LightmapBake.VkLivePages, hasSet = LightmapBake.SetHash != 0, cubes = !CasterPass.VkBakeCubes.IsNull,
                     refused = LightmapBake.LoadRefusals, loaded = area?.AreaAcknowledged == true },
@@ -367,6 +369,7 @@ public static unsafe partial class LiveClient
             }
             GrassField.HostBegin(_area.Scene);
             AttachGlow(_area);
+            WindowInputs.BindWind(_log!, _area.Scene);
             FrameSnapshot.OwnNoise();
             _timing = timing;
             _file!.WriteLine($"Area generation {generation}, {width}x{height} tiles.");
@@ -643,6 +646,7 @@ public static unsafe partial class LiveClient
             {
                 try
                 {
+                    if (!AlloyWind.StandaloneScene.IsNull) AlloyWind.ReleaseStandalone(_area.Scene);
                     if (!GobGlow.StandaloneScene.IsNull) GobGlow.ReleaseStandalone(_area.Scene);
                     if (GobGlow.TexName(out _, out string held) != 0 || held.Length != 0)
                         throw new InvalidOperationException("CX retained the outgoing scene's glow texture.");

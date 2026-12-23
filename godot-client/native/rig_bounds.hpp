@@ -1,6 +1,34 @@
 // Gob::GetMinimumSphere 14008ee60. Bind only model data and generational
 // Node IDs. Every fifth admitted pose still reads the live physical Parts.
 namespace rig_bounds {
+static_assert(sizeof(V3) == 12 && sizeof(Q4) == 16);
+
+V3 native(const V3& p) { return {p[0], -p[2], p[1]}; }
+bool sentinel(const Q4& q) { return q[1] == 0 && q[2] == 0 && q[3] == 0; }
+
+struct Rotation {
+ const V3 x, y, z;
+ const bool identity;
+ explicit Rotation(const Q4& q)
+     : x(axis_x(q)), y(axis_y(q)), z(axis_z(q)), identity(q[0] == 1 || sentinel(q)) {}
+ V3 operator()(const V3& v) const {
+  if (identity || v == V3{}) return v;
+  V3 out;
+  for (size_t i = 0; i != 3; ++i)
+   out[i] = (x[i]*v[0] + y[i]*v[1]) + z[i]*v[2];
+  return out;
+ }
+};
+
+template<class T> bool finite(const T& value) {
+ return std::all_of(value.begin(), value.end(), [](float component) { return std::isfinite(component); });
+}
+template<class T> T unpack(const void* arg, GDExtensionVariantType type) {
+ T out{};
+ to[type](out.data(), const_cast<void*>(arg));
+ return out;
+}
+
 struct Sphere {
  V3 center{};
  float radius = 0.0f;
@@ -27,7 +55,7 @@ struct Part {
 // Part 14008ef40 starts at the incoming child, whereas TriMesh 14008f250
 // starts at the accumulated sphere. Equal containment selects the end.
 Sphere merge(const Sphere& start, const Sphere& end) {
- const auto d = character_flex::difference(end.center, start.center);
+ const auto d = subtract(end.center, start.center);
  const float squared = (d[0]*d[0] + d[1]*d[1]) + d[2]*d[2];
  const float distance = std::sqrt(squared);
  const float r0 = start.radius, r1 = end.radius;
@@ -84,9 +112,9 @@ struct Owner {
    if (size(mesh)==0) continue;
    const auto center = get(mesh,"center");
    if (center.type()!=GDEXTENSION_VARIANT_TYPE_VECTOR3) return false;
-   record.mesh.center = character_flex::unpack<V3>(center.data,GDEXTENSION_VARIANT_TYPE_VECTOR3);
+   record.mesh.center = unpack<V3>(center.data,GDEXTENSION_VARIANT_TYPE_VECTOR3);
    record.mesh.radius = f(mesh,"radius");
-   if (!character_flex::finite(record.mesh.center) || !std::isfinite(record.mesh.radius) ||
+   if (!finite(record.mesh.center) || !std::isfinite(record.mesh.radius) ||
        record.mesh.radius<0) return false;
   }
   if (edges.size()+1 != records.size()) return false;
@@ -146,22 +174,22 @@ struct Owner {
     if (!same_basis) {
      alignas(8) Q4 q{};
      basis_quaternion(pose.basis.data(),nullptr,q.data(),0);
-     if (!character_flex::finite(q)) return invalid;
+     if (!finite(q)) return invalid;
      part.rotation = {q[3],q[0],-q[2],q[1]};
     }
     part.previous = pose;
     position = pose.origin;
-    merged.center = character_flex::Rotation(part.rotation)(merged.center);
+    merged.center = Rotation(part.rotation)(merged.center);
    } else {
     // Root orientation is applied by the world query, outside this cache.
     ptrcall(position_getter,node,nullptr,position.data());
     if (!rebuild && std::memcmp(position.data(),part.previous.origin.data(),sizeof(V3))==0) continue;
     part.previous.origin = position;
    }
-   if (!character_flex::finite(position)) return invalid;
-   const auto translation = character_flex::native(position);
+   if (!finite(position)) return invalid;
+   const auto translation = native(position);
    for (size_t axis=0; axis!=3; ++axis) merged.center[axis] += translation[axis];
-   if (!character_flex::finite(merged.center) || !std::isfinite(merged.radius)) return invalid;
+   if (!finite(merged.center) || !std::isfinite(merged.radius)) return invalid;
    if (k && (!warm || std::memcmp(&part.posed,&merged,sizeof(Sphere))!=0))
     parts[part.parent].children_changed = true;
    part.posed = merged;

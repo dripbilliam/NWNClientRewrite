@@ -108,7 +108,6 @@ func _visuals(f: Fields, p: Options) -> void:
 	f.number("grass_density_scale", "Grass density", p.grass_density_scale, 0, 4, 0.05, not p.stock_grass_available)
 	f.number("grass_wind_scale", "Grass wind", p.grass_wind_scale, 0, 4, 0.05, not p.stock_grass_available)
 	f.add("grass_character_parting", "Grass parts around characters", "check", p.grass_character_parting, not p.stock_grass_available)
-	f.add("flexible_mesh_wind_enabled", "Flexible mesh wind", "check", p.flexible_mesh_wind_enabled, not p.flexible_mesh_wind_available)
 	f.section = "Render scale"
 	var reason := p.scene_render_scale_unavailable_reason
 	var scales: Array = []

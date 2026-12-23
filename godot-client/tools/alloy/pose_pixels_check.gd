@@ -33,6 +33,8 @@ func _open_pose() -> bool:
 func _pose_stage(stage: String) -> void:
 	if _failed: return
 	if _presenter == null and not _open_pose(): return
+	if stage == "initial":
+		_world.configure_creature_wind(_world.CreatureWind.PLAYER, Callable(), Callable())
 	if stage in ["stationary", "stale"] and not _check(not _actor.alloy_pose_pending, "unexpected pose update " + stage): return
 	# The gameplay rig participates in picking. Give it an unrelated transform
 	# during publication to detect any dependency on its position, yaw or scale.

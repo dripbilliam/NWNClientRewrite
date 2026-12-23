@@ -164,7 +164,6 @@ bool count_ok(GDExtensionInt actual,GDExtensionInt expected,GDExtensionVariantPt
 void free_instance(void*,GDExtensionClassInstancePtr){}
 GDExtensionInterfaceClassdbConstructObject3 construct_object;
 GDExtensionInterfaceObjectSetInstance set_instance;
-#include "scene_wind.hpp"
 #include "particle_counters.hpp"
 #include "scene_geometry.hpp"
 #include "scene_model.hpp"
@@ -178,7 +177,6 @@ GDExtensionInterfaceObjectSetInstance set_instance;
 #include "model_plan.hpp"
 #include "model_hierarchy.hpp"
 #include "model_pose_storage.hpp"
-#include "character_flex.hpp"
 #include "rig_bounds.hpp"
 #include "torch_dust.hpp"
 #include "world_motion_batch.hpp"
@@ -351,7 +349,6 @@ void initialize(void*,GDExtensionInitializationLevel level){
  GDExtensionClassCreationInfo6 info{};info.is_abstract=true;info.is_exposed=true;info.is_runtime=true;info.free_instance_func=free_instance;register_class(library,name.data,base.data,&info);
  const auto property=[&](GDExtensionVariantType type,Name& n){GDExtensionPropertyInfo p{};p.type=type;p.name=n.data;p.class_name=empty.data;p.hint_string=hint;p.usage=6;return p;};
  particle_counters::register_owner(property);
- register_scene_wind(property);
  register_scene_geometry(property);
  register_scene_model(property);
  register_scene_index(property);
@@ -363,7 +360,6 @@ void initialize(void*,GDExtensionInitializationLevel level){
  model_control::register_methods(name,property);
  model_plan::register_method_info(name,property);
  model_pose_storage::register_owner(property);
- character_flex::register_owner(property);
  rig_bounds::register_owner(property);
  torch_dust::register_owner(property);
  model_hierarchy::register_method_info(name,property);
@@ -379,11 +375,9 @@ void deinitialize(void*,GDExtensionInitializationLevel level){
  actor_opacity_batch::unbind();
  torch_dust::unregister_owner();
  rig_bounds::unregister_owner();
- character_flex::unregister_owner();
  model_pose_storage::unregister_owner();
  keys.clear();
  particle_counters::unregister_owner();
- Name wind("NwnWindManager");unregister_class(library,wind.data);
  fixed_terrain_support::unregister_owner();
  Name index("NwnSceneIndex");unregister_class(library,index.data);
  Name scene("NwnSceneModel");unregister_class(library,scene.data);

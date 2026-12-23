@@ -10,7 +10,6 @@ const SoundOptions := preload("res://systems/native_data/sound_options.gd")
 const MainMenu=preload("res://systems/native_main_menu.gd")
 const HudLayoutStore = preload("res://systems/native_data/hud_layout_profile.gd")
 const LoadingScreen=preload("res://systems/native_loading_screen.gd")
-const ParticleKernel=preload("res://systems/native_render/particle_kernel.gd")
 const Facelifts=preload("res://systems/native_data/stock_facelifts.gd")
 const SQLiteTrace=preload("res://systems/native_data/nwsync_reader.gd")
 const GeneralWorkQueue=preload("res://systems/native_data/native_general_work.gd")
@@ -175,7 +174,6 @@ func configure_area_environment() -> void:
 	super.configure_area_environment()
 	if is_instance_valid(render_settings):
 		apply_atmosphere()
-		apply_flexible_mesh_wind()
 	environment.direction_calendar_source = direction_calendar_snapshot.bind(
 		weakref(environment), weakref(world), epoch)
 
@@ -229,10 +227,6 @@ func native_world_catalog_ready() -> void:
 	pending_resource_overrides.clear()
 	configure_spell_targeting_profile()
 	configure_keyhole_profile()
-
-func apply_flexible_mesh_wind() -> void:
-	if is_instance_valid(world) and is_instance_valid(render_settings):
-		world.set_flexible_mesh_wind(render_settings.flexible_mesh_wind_available and render_settings.flexible_mesh_wind_enabled, camera)
 
 func apply_atmosphere() -> void:
 	if (not is_instance_valid(environment) or not is_instance_valid(world) or world.closed or world.retiring
@@ -1096,10 +1090,7 @@ func run() -> void:
 	window_settings=WindowSettings.new(); host.add_child(window_settings); window_settings.configure(root,render_settings.preference_path,stock_frame_limit_context,sound_profile)
 	window_settings.changed.connect(publish_ui_scale)
 	render_settings.window_settings=window_settings
-	render_settings.creature_wind_available = ParticleKernel.available() and ClassDB.class_exists("NwnWindManager")
-	render_settings.flexible_mesh_wind_available = (render_settings.creature_wind_available
-		and RenderingServer.get_rendering_device() != null)
-	render_settings.flexible_mesh_wind_changed.connect(apply_flexible_mesh_wind)
+	render_settings.creature_wind_available = _alloy_renderer != null
 	render_settings.visible_creature_wind_available = (not _visibility_only_clock and render_settings.creature_wind_available
 		and native_clock_runtime != null and native_clock_runtime.ready)
 	render_settings.creature_wind_changed.connect(func(mode: int):

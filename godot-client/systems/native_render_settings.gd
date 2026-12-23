@@ -71,7 +71,6 @@ signal enhanced_light_curve_changed(value: Vector3)
 signal scene_render_scale_changed
 signal high_quality_visuals_changed(enabled: bool)
 signal stock_shiny_water_changed(enabled: bool)
-signal flexible_mesh_wind_changed
 signal focused_fixture_lights_changed(enabled: bool)
 signal atmosphere_changed
 signal creature_environment_mapping_changed(enabled: bool)
@@ -104,7 +103,7 @@ const Anisotropy = preload("res://systems/native_render/native_texture_anisotrop
 const TextureCycleView = preload("res://systems/native_render/native_texture_frame_view.gd")
 const TextureArturoView = preload("res://systems/native_render/native_texture_arturo_view.gd")
 const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
-const CreatureWind = preload("res://systems/native_render/native_creature_wind.gd")
+const CreatureWind = preload("res://systems/native_data/creature_wind.gd")
 const Facelifts = preload("res://systems/native_data/stock_facelifts.gd")
 const ModelLod = preload("res://systems/native_data/native_model_lod_data.gd")
 const SecondStory = preload("res://systems/native_data/stock_second_story_preferences.gd")
@@ -174,7 +173,6 @@ const STOCK_CONFIG_KEYS := {
 	"grass_density_scale": ["graphics.grass", "density-scale"],
 	"grass_wind_scale": ["graphics.grass", "wind-scale"],
 	"grass_character_parting": ["graphics.grass", "character-parting"],
-	"flexible_mesh_wind_enabled": ["graphics.wind", "flexible-meshes"],
 	"focused_fixture_lights": ["graphics.lighting", "focused-fixture-lights"],
 	"creature_environment_mapping": ["graphics.effects", "creature-environment-mapping"],
 	"creature_wind": ["graphics.creature-wind", "mode"],
@@ -327,8 +325,6 @@ var stock_grass_distance := StockGrass.DEFAULT_FAR_SQUARED
 var grass_density_scale := 1.0
 var grass_wind_scale := 1.0
 var grass_character_parting := false
-var flexible_mesh_wind_enabled := false
-var flexible_mesh_wind_available := false
 var focused_fixture_lights := false
 var focused_fixture_lights_available := false
 var creature_environment_mapping := true
@@ -589,8 +585,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	grass_wind_scale = _grass_scale(config.get_value("graphics.grass", "wind-scale", 1.0), StockGrass.MAX_WIND_SCALE)
 	var saved_grass_parting: Variant = config.get_value("graphics.grass", "character-parting", false)
 	grass_character_parting = saved_grass_parting is bool and saved_grass_parting
-	var saved_mesh_wind: Variant = config.get_value("graphics.wind", "flexible-meshes", false)
-	flexible_mesh_wind_enabled = saved_mesh_wind is bool and saved_mesh_wind
 	var saved_focused_fixtures: Variant = config.get_value("graphics.lighting", "focused-fixture-lights", false)
 	focused_fixture_lights = saved_focused_fixtures is bool and saved_focused_fixtures
 	texture_animations_available = TextureCycleView.native_cycle_version() == 1 and TextureArturoView.native_version() == 1
@@ -1391,7 +1385,6 @@ func stock_values() -> Dictionary:
 		"grass_density_scale": grass_density_scale,
 		"grass_wind_scale": grass_wind_scale,
 		"grass_character_parting": grass_character_parting,
-		"flexible_mesh_wind_enabled": flexible_mesh_wind_enabled,
 		"focused_fixture_lights": focused_fixture_lights,
 		"creature_environment_mapping": creature_environment_mapping,
 		"creature_wind": creature_wind_mode,
@@ -2073,17 +2066,6 @@ func _apply_grass_enhancements(density: float, wind: float, parting: bool) -> vo
 	grass_character_parting = parting
 	stock_values_changed.emit()
 
-func set_flexible_mesh_wind_enabled(enabled: bool) -> void:
-	if not stock_edit_originals.is_empty() and flexible_mesh_wind_available:
-		_apply_flexible_mesh_wind(enabled)
-
-func _apply_flexible_mesh_wind(enabled: bool) -> void:
-	if flexible_mesh_wind_enabled == enabled:
-		return
-	flexible_mesh_wind_enabled = enabled
-	flexible_mesh_wind_changed.emit()
-	stock_values_changed.emit()
-
 func set_focused_fixture_lights(enabled: bool) -> void:
 	if not stock_edit_originals.is_empty() and focused_fixture_lights_available:
 		_apply_focused_fixture_lights(enabled)
@@ -2302,7 +2284,6 @@ func cancel_stock_edit() -> void:
 	_apply_stock_grass(stock_edit_originals.stock_grass_mode, stock_edit_originals.stock_grass_distance)
 	_apply_grass_enhancements(stock_edit_originals.grass_density_scale, stock_edit_originals.grass_wind_scale,
 		stock_edit_originals.grass_character_parting)
-	_apply_flexible_mesh_wind(stock_edit_originals.flexible_mesh_wind_enabled)
 	_apply_focused_fixture_lights(stock_edit_originals.focused_fixture_lights)
 	var restore_postprocess := false
 	for field: String in PostprocessPreferences.ROWS:

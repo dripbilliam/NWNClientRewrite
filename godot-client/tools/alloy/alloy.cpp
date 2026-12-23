@@ -291,6 +291,8 @@ struct Client {
  int (*check_add_in)(int, int64_t, int, const char*, const char*, int);
  int (*check_chunk_retirement)(int, int64_t, int);
  int (*play_animation)(int, int64_t, int, const char*, double, int, double, int);
+ int (*actor_wind)(int, int64_t, int);
+ int (*area_wind)(int, double, double, double, double, double);
  int (*highlight)(int, int64_t, int, double, double, double, int, const int32_t*, const int32_t*);
  int (*target)(int, int, int, int, int, int, double, double, double, double, double, double, double, double, double, double);
  int (*camera)(int, double, double, double, double, double, double, double, double, int);
@@ -879,6 +881,8 @@ void bind_client() {
  bind("CheckAddIn", api.check_add_in);
  bind("CheckChunkRetirement", api.check_chunk_retirement);
  bind("PlayAnimationWithAdmission", api.play_animation);
+ bind("ActorWind", api.actor_wind);
+ bind("AreaWind", api.area_wind);
  bind("Highlight", api.highlight);
  bind("Target", api.target);
  bind("CameraWithCut", api.camera);
@@ -2702,7 +2706,7 @@ enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, De
                 HudTextInputs, MapPanel, MapBounds, SoftwarePointer, MapDrag, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, DesktopNotices, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
-                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxFreeWindow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
+                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxFreeWindow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, ActorWind, AreaWind, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 21;
 struct Method {
  Op op;
@@ -2913,6 +2917,8 @@ Method methods[] = {
  {Op::CheckChunkRetirement, "check_chunk_retirement", "iui", {"generation", "object_id", "step"}},
  {Op::RequestAnimation, "request_animation", "iuisfif", {"generation", "id", "index", "clip", "speed", "flags", "start"}},
  {Op::PlayAnimation, "play_animation", "iuisfifi", {"generation", "id", "index", "clip", "speed", "flags", "start", "initial_run"}},
+ {Op::ActorWind, "actor_wind", "iui", {"generation", "id", "enabled"}},
+ {Op::AreaWind, "area_wind", "ifffff", {"generation", "x", "y", "z", "yaw", "pitch"}},
  {Op::Highlight, "highlight", "iuifffiII", {"generation", "id", "enabled", "red", "green", "blue", "outline", "active", "glow"}},
  {Op::Target, "target", "iiiiiiffffffffff", {"generation", "type", "shape", "flags", "spell", "feat",
     "size_x", "size_y", "range", "x", "y", "z", "r", "g", "b", "a"}},
@@ -4055,6 +4061,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PlayAnimation:
    rc = client.play_animation(integers[0], id, integers[2], text[0].c_str(), numbers[4], integers[5], numbers[6],
                               method.op == Op::PlayAnimation ? integers[7] : 0); break;
+  case Op::ActorWind: rc = client.actor_wind(integers[0], id, integers[2]); break;
+  case Op::AreaWind: rc = client.area_wind(integers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5]); break;
   case Op::Highlight: {
    PackedInput channels(args[7], as_indices), glow(args[8], as_indices);
    const int size = integers[2] ? 5 : 0;

@@ -561,6 +561,12 @@ Self-approved for #25 after verifying project 2393a63c35a91433dd6aa45aa671b2ad7b
 
 Permit only GrassField.WalkPushers on the separate standalone branch to recognize an otherwise eligible creature with empty root bounds when a visible graft belonging to that root in the active scene has valid CX geometry. Count the existing root once at its existing position. Keep empty rigs, references and held equipment excluded. Preserve original-game behavior, collision data, culling, field math, shaders and all lifetimes.
 
+### 41. Standalone world wind lifetime and inputs
+
+Self-approved for #24 after verifying project e82776db4dc2e8da49b00406191b0c61ea2c24e2 on origin/perf/alloy-renderer with matching CX bundle 55bc385a74e9654acabaeec853ea70640fc9144f. An installed wizard received CX's SetWind flag and strength 2.5 through the live Gob. With zero sources at rest, a move from (5,5,0) to (5.25,5,0) still yielded zero. AlloyWind reported that AddPointSourceWind was unhooked. The service requires two original game hooks and the engine delta clock before accepting even CX's own movement sources. The slot input alone cannot start it.
+
+Permit only standalone AlloyWind attachment to the real CX world and frame clock, field initialization, area vector and angle updates, and revocation at scene release. CX retains its tick, movement detection, gust simulation, sampling and drawing. No synthetic sources, changes to the original game's hooks or modifications to shaders. Standalone commit 45b3b227e2b721d7b564d9b19d3f9c2373c611db.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
