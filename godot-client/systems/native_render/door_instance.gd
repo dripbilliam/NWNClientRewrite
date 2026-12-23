@@ -2,7 +2,6 @@ extends "res://systems/native_render/actor_instance.gd"
 # Private animated physical Parts for received door state. No optimistic open
 # state or local rule result is written back into the authoritative object.
 const Names=preload("res://systems/native_data/object_animation.gd")
-var _door_regions=preload("res://systems/native_render/door_pick_regions.gd").new()
 var received_state:=-1
 var received_animation:=-1
 var pending_rest:=-1
@@ -16,8 +15,7 @@ func begin_install_door(bundle: Dictionary,shared_pool,id: int,state: Dictionary
 	for code in [0,14,22,50,51,72,77,99,100,213,214,215,216,300,301,302,303,304]:map[str(code)]=Names.name(10,code,int(state.get("destroyedModel",0)))
 	var initial:=int(state.get("animation",{0:22,1:50,2:51,3:72}.get(Names.door_state(state),22)))
 	return begin_install([{"bundle":bundle,"anchor":"","follow":true}],shared_pool,id,{"0":map},initial)
-func finish_install_door(bundle: Dictionary,state: Dictionary) -> void:
-	if not bundle.get("alloy_actor_materials",false): _door_regions.configure(self,bundle,rigs,object_id)
+func finish_install_door(state: Dictionary) -> void:
 	observe_door(state)
 func install_door(bundle: Dictionary,shared_pool,id: int,state: Dictionary) -> bool:
 	actor_alpha_enabled=true
@@ -25,13 +23,9 @@ func install_door(bundle: Dictionary,shared_pool,id: int,state: Dictionary) -> b
 	for code in [0,14,22,50,51,72,77,99,100,213,214,215,216,300,301,302,303,304]: map[str(code)]=Names.name(10,code,int(state.get("destroyedModel",0)))
 	var initial:=int(state.get("animation",{0:22,1:50,2:51,3:72}.get(Names.door_state(state),22)))
 	if not install([{"bundle":bundle,"anchor":"","follow":true}],shared_pool,id,{"0":map},initial): return false
-	if not bundle.get("alloy_actor_materials",false): _door_regions.configure(self,bundle,rigs,id)
 	observe_door(state); return true
-func native_door_pick(origin: Vector3,end: Vector3) -> Dictionary:return _door_regions.pick(origin,end)
-func native_door_pick_snapshot() -> Dictionary:return _door_regions.snapshot()
 func retire() -> void:
 	_transition_hover_active=false # Actor retirement closes all native runs.
-	_door_regions.retire()
 	super.retire()
 func play_door(code: int,loop: bool) -> float:
 	var length: float=rigs.clip_length(object_id,code)

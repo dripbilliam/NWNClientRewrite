@@ -148,7 +148,6 @@ func _prepare_pose_world(generation: int, area_id: int = AREA_ID) -> void:
 	_world.set_meta(&"alloy_world_output", true)
 	_world.pool.picking = true
 	_world.pool.cooperative_templates = true
-	_world.recover_invalid_visuals = true
 	root.add_child(_registry)
 	root.add_child(_world)
 	_world.set_process(false)

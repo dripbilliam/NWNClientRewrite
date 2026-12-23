@@ -113,8 +113,6 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 		"group_abilities": preferences.set_radial_preference.bind("group_abilities"),
 		"sky_boxes": preferences.set_sky_boxes,
 		"tile_borders": preferences.set_tile_borders_enabled,
-		"lod_enabled": preferences.set_stock_lod_enabled,
-		"lod_scale": preferences.set_stock_lod_scale,
 		"second_story_mode": preferences.set_stock_second_story_mode,
 		"large_dialog_font": preferences.set_large_dialog_font,
 		"targeting_feedback": preferences.set_targeting_feedback,

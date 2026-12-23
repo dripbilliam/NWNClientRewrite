@@ -36,7 +36,6 @@ signal instance_state_changed(id: int,source: Dictionary)
 signal whirlwind_feedback(message: Dictionary, epoch: int)
 var pool:=Pool.new()
 var owns_pool:=true
-var recover_invalid_visuals := false
 var area_wind: AreaWind
 var _creature_wind_configured := false
 var _creature_wind_mode := CreatureWind.DEFAULT_MODE
@@ -374,10 +373,6 @@ func _enter_tree() -> void:
 	area_wind=AreaWind.new()
 	combat=preload("res://systems/native_render/combat_presentation.gd").new(); add_child(combat)
 	combat.engine.whirlwind_cue.connect(present_whirlwind_cue)
-func configure_stock_model_lod(preferences: Callable) -> void:
-	if is_instance_valid(terrain) or not preferences.is_valid(): return
-	set_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE, preferences)
-
 func _terrain_definition_ready(value: Dictionary) -> void:
 	surface=Surface.new(); add_child(surface); surface.configure(catalog,value,cache_path)
 	if has_priority_origin: surface.set_priority_origin(priority_origin)
@@ -2245,7 +2240,6 @@ func _profile_process(delta: float) -> void:
 			stats.entry_prefetch_batches=int(stats.get("entry_prefetch_batches",0))+1
 			stats.entry_prefetch_objects=int(stats.get("entry_prefetch_objects",0))+static_objects.size()
 		var owner:=Objects.new();owner.publication_keys=static_keys;owner.admission_parent=self
-		owner.recover_invalid_visuals = recover_invalid_visuals
 		owner.entry_publication_allowed=can_publish_entry_object.bind(-1)
 		if entry_prop_upgrade_trace:
 			for object in static_objects:
@@ -2348,7 +2342,6 @@ func base_scenery_stream(objects: Array,before_control: bool):
 		stats.base_owner_reuse_refusals=int(stats.get("base_owner_reuse_refusals",0))+1
 		close_retained_base_owner()
 	var owner:=Objects.new()
-	owner.recover_invalid_visuals = recover_invalid_visuals
 	owner.continuous_base_stream=continuous_base_stream
 	owner.maximum_continuous_rows=reservation_limit
 	owner.maximum_asset_workers=entry_base_workers if before_control else base_scenery_workers

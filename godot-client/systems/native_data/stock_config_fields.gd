@@ -178,12 +178,6 @@ static func availability(preferences: ClientOptions, values: Dictionary) -> Dict
 	var cast_all_available := preferences.stock_cast_all_shadow_types_available()
 	_rule(rules, "stock_cast_all_shadow_types", cast_all_available,
 		"" if cast_all_available else "Applies when stock dynamic shadow casting is active.")
-	var lod_available := preferences.stock_model_lod_available
-	var lod_hint := (
-		"Applies to supported tile models and placeables. Models loaded while off pick up LOD on their next load after enabling."
-		if lod_available else "LOD is unavailable with this loading profile.")
-	for field: String in ["lod_enabled", "lod_scale"]:
-		_rule(rules, field, lod_available, lod_hint)
 	_rule(rules, "second_story_mode", preferences.second_story_available,
 		"" if preferences.second_story_available else "Requires a supported scene renderer.")
 	_rule(rules, "stock_shiny_water", true,

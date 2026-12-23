@@ -1,6 +1,6 @@
 extends "res://tools/alloy/object_reference_inputs_check.gd"
 
-const Registry := preload("res://systems/native_render/door_entity_registry.gd")
+const Registry := preload("res://systems/entity_registry.gd")
 const Scene := preload("res://systems/native_render/projectile_scene.gd")
 const ID := 42
 

@@ -7,7 +7,7 @@ const Objects := preload("res://systems/native_render/object_stream.gd")
 const Door := preload("res://systems/native_render/door_instance.gd")
 const Chest := preload("res://systems/native_render/placeable_instance.gd")
 const Catalog := preload("res://systems/native_data/resource_catalog.gd")
-const Registry := preload("res://systems/native_render/door_entity_registry.gd")
+const Registry := preload("res://systems/entity_registry.gd")
 const Interaction := preload("res://systems/native_interaction_policy.gd")
 const Collision := preload("res://systems/native_render/drive_collision_indexed.gd")
 const AREA_ID := 37
@@ -119,9 +119,9 @@ func _picks() -> void:
 	await physics_frame
 	# door_picking_check runs the installed positive rays after CX admission.
 	# This gameplay-only fixture must never activate a Godot pick region.
-	_check(_registry.stats.target_colliders == 0 and _registry._door_targets.is_empty()
-			and _registry._loot_targets.is_empty() and _door_model.native_door_pick_snapshot().hits == 0
-			and _chest_model.pick_surfaces.is_empty(), "duplicate prop picker")
+	_check(_registry.stats.target_colliders == 0 and "_door_targets" not in _registry
+			and "_loot_targets" not in _registry and not _door_model.has_method("native_door_pick")
+			and "pick_surfaces" not in _chest_model, "duplicate prop picker")
 
 func _step(stage: String, delta: float, door_clip: String, chest_clip: String) -> void:
 	_door_model.rigs._update(delta)

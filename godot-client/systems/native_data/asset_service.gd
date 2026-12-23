@@ -49,8 +49,6 @@ const EMITTER_COUNTS := {"models":0, "emitter_models":0, "textures":0, "cache_hi
 var alloy_emitter_stats := EMITTER_COUNTS.duplicate()
 const DECORATIVE_BITMAP_RECOVERY := "decorative_bitmap_recovery"
 const REJECTED_STATIC_MODEL := "rejected_static_model"
-const OPAQUE_DIFFUSE_RECOVERY := "opaque_diffuse_recovery"
-const REJECTED_OPAQUE_TGA := "rejected_opaque_tga"
 var prework_write:=false # Only the explicit preparation action publishes bundles.
 var prework_read:=true
 var status_only:=false # Preparation jobs keep/dispose large model graphs on workers.
@@ -528,11 +526,8 @@ func _work(job: Dictionary) -> void:
 					if not reader.failure.is_empty(): result.error = reader.failure; break
 					var raster: Dictionary=loaded.raster
 					if not str(raster.error).is_empty():
-						var recover: bool = job.decoder == "static-model" and (job.options.get(DECORATIVE_BITMAP_RECOVERY, false)
-							or job.options.get(OPAQUE_DIFFUSE_RECOVERY, false) and raster_name == name
-								and _optional_opaque_diffuse(reader, result.value, name, raster))
-						if recover:
-							# Retain original geometry and untextured diffuse color when the owner allows it.
+						if job.decoder == "static-model" and job.options.get(DECORATIVE_BITMAP_RECOVERY, false):
+							# The separate area-border stream reports damaged decoration.
 							textures[name] = {}
 							if not result.has("rejected_decorative_textures"): result.rejected_decorative_textures = []
 							if result.rejected_decorative_textures.size() < 32:
@@ -1124,22 +1119,6 @@ func attach_shared_rig(job: Dictionary,result: Dictionary,phases: Dictionary) ->
 	var prepared_rig:=shared_rig_data(result.value,result.get("animation_sources",[]),str(job.cache_directory),job.decoder_store,str(result.get("animation_view_identity","")),result.value.get("rig_asset",{}))
 	result.value.rig_asset=prepared_rig.value
 	phases.shared_rig_preparation={"hit":prepared_rig.hit,"wait_ms":int(prepared_rig.wait_us)/1000.0,"elapsed_ms":prepared_rig.elapsed_ms,"resident":prepared_rig.resident,"first_use":prepared_rig.first_use,"seeded":prepared_rig.seeded,"admitted":prepared_rig.admitted,"derived_cache":SharedAnimation.snapshot(job.decoder_store)}
-static func _optional_opaque_diffuse(reader, model: Dictionary, name: String, raster: Dictionary) -> bool:
-	# The intact source header proves the damaged bitmap carries no cutout
-	# alpha. Restrict this to an ordinary diffuse reference on every mesh.
-	if not raster.get(REJECTED_OPAQUE_TGA, false) or reader.has_resource(name, 2022): return false
-	var matched_diffuse := false
-	for part: Dictionary in model.nodes:
-		var mesh: Dictionary = part.mesh
-		var slots: Array = mesh.get("textures", [])
-		if not mesh.get("render", false) or not slots.any(func(slot): return str(slot).to_lower() == name): continue
-		if slots.size() != 1 or bool(mesh.get("transparency_hint", false)) or float(part.get("alpha", 1.0)) != 1.0 \
-			or str(mesh.get("material_name", "")) not in ["", "null"] \
-			or part.features.any(func(feature): return feature in ["skin", "animated-mesh", "dangly"]):
-			return false
-		matched_diffuse = true
-	return matched_diffuse
-
 func icon_textures(reader,model: Dictionary,layers: Array,cache_path: String,generate_plt_with_shaders: bool=false) -> Dictionary:
 	var textures: Dictionary={}; var dependencies: Array=[]
 	for index in layers.size():
@@ -1430,10 +1409,6 @@ func decode_uncached(bytes: PackedByteArray, type: int, decoder: String, cache_p
 				var parser := AsciiModel.new(); result.value = parser.parse(Binary.new(bytes).text(0,bytes.size())); result.error = parser.failure
 		"raster":
 			var parser := Raster.new(); result.value = parser.parse(bytes,type); result.error = parser.failure; timings.raster_conversion=parser.stats.duplicate()
-			if type == 3 and not parser.failure.is_empty() and bytes.size() >= 18 and bytes[1] == 0 \
-				and bytes[2] in [2, 10] and bytes[16] == 24 and (bytes[17] & 15) == 0 \
-				and parser.dimensions(bytes.decode_u16(12), bytes.decode_u16(14)):
-				result[REJECTED_OPAQUE_TGA] = true
 			if EnvironmentMapping.source_has_four_byte_pixels(bytes,type):result.stock_environment_four_bytes = true
 	timings.decode_ms = (Time.get_ticks_usec()-began)/1000.0
 	if prepare_upload and str(result.error).is_empty():

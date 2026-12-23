@@ -215,7 +215,6 @@ func _run() -> void:
 	_world.generation = GENERATION
 	_world.set_meta(&"alloy_world_output", true)
 	_world.pool.picking = true
-	_world.recover_invalid_visuals = true
 	_world.pool.cooperative_templates = true
 	root.add_child(_registry)
 	root.add_child(_world)

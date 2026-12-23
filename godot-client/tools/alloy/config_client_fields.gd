@@ -132,7 +132,6 @@ func _debug(f: Fields, p: Options) -> void:
 	f.toggle(p, "show_dust_light_bounds")
 	f.choice("gore", "Violence", p.gore, Layout.VIOLENCE_LABELS)
 	f.section = "World loading"
-	f.toggle(p, "recover_invalid_visuals")
 	f.section = "Performance"
 	f.add("profiling_enabled", "Detailed frame profiling", "check", p.profiling_enabled, false,
 		"Profiling has overhead. Timings are saved to the session log. CPU spans and asynchronous GPU timings overlap.")

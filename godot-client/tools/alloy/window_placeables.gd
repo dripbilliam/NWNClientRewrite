@@ -66,7 +66,6 @@ static func publish(tree: SceneTree, world, presenter, catalog, area_name: Strin
 	stream.publication_keys = keys
 	stream.admission_parent = world
 	stream.entry_publication_allowed = world.can_publish_entry_object.bind(-1)
-	stream.recover_invalid_visuals = world.recover_invalid_visuals
 	world.add_child(stream)
 	stream.configure(catalog, world.pool, rows, world.area_id, "")
 	world.batches.append({"owner":stream, "actors":false, "keys":keys})

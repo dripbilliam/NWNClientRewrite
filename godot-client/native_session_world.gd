@@ -166,10 +166,6 @@ func native_material_policy_ready() -> void:
 			world.add_child(trap_owner)
 			trap_owner.configure(world, render_settings.trap_colors)
 
-func configure_world_presentation(opening: Node3D) -> void:
-	super.configure_world_presentation(opening)
-	opening.recover_invalid_visuals = not is_instance_valid(render_settings) or render_settings.recover_invalid_visuals
-
 func configure_area_environment() -> void:
 	super.configure_area_environment()
 	if is_instance_valid(render_settings):

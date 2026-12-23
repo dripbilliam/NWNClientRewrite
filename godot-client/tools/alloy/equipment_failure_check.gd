@@ -41,7 +41,6 @@ func _exercise(controlled: int) -> void:
 	var world := World.new()
 	world.area_id = AREA
 	world.generation = 1
-	world.recover_invalid_visuals = true
 	world.set_meta(&"alloy_world_output", true)
 	root.add_child(world)
 	world.set_process(false)

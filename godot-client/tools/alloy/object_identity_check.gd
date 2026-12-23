@@ -4,7 +4,7 @@ extends SceneTree
 # and presenter admission before native placement. No device or area is opened.
 const World := preload("res://systems/native_render/live_world_pending_appearances.gd")
 const Presenter := preload("res://tools/alloy/live_world.gd")
-const Registry := preload("res://systems/native_render/door_entity_registry.gd")
+const Registry := preload("res://systems/entity_registry.gd")
 const Alpha := preload("res://systems/native_render/visibility/alpha_program.gd")
 const Objects := preload("res://systems/native_render/object_stream.gd")
 const Creatures := preload("res://systems/native_render/creature_stream.gd")

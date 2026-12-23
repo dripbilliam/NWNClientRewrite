@@ -105,7 +105,6 @@ const TextureArturoView = preload("res://systems/native_render/native_texture_ar
 const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
 const CreatureWind = preload("res://systems/native_data/creature_wind.gd")
 const Facelifts = preload("res://systems/native_data/stock_facelifts.gd")
-const ModelLod = preload("res://systems/native_data/native_model_lod_data.gd")
 const SecondStory = preload("res://systems/native_data/stock_second_story_preferences.gd")
 const PltRenderPool = preload("res://systems/native_render/resource_pool.gd")
 const StockGraphicsPresets = preload("res://systems/native_data/stock_graphics_presets.gd")
@@ -218,8 +217,6 @@ const STOCK_CONFIG_KEYS := {
 	"group_abilities": ["interface", "radial_group_abilities"],
 	"sky_boxes": ["rendering", "sky_boxes_enabled"],
 	"tile_borders": ["rendering", "tile_borders_enabled"],
-	"lod_enabled": [ModelLod.PREFERENCE_SECTION, "enabled"],
-	"lod_scale": [ModelLod.PREFERENCE_SECTION, "scale-factor"],
 	"second_story_mode": [SecondStory.SECTION, "mode"],
 	"large_dialog_font": ["ui", "large-font"],
 	"keyhole_enabled": ["graphics.keyholing", "enabled"],
@@ -436,8 +433,6 @@ var particles_enabled:=true
 var particle_shadows := -1 # Leave CX's quality setting alone unless a preference exists.
 var tile_borders_enabled:=true
 var tile_borders_toggle: CheckBox
-var stock_model_lod_available := false
-var _stock_model_lod := {"enabled": ModelLod.DEFAULT_ENABLED, "scale": ModelLod.DEFAULT_SCALE}
 var second_story_available := false
 var second_story_mode := SecondStory.DEFAULT
 var show_blockers_enabled:=false
@@ -466,7 +461,6 @@ const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"chat_enhancements_enabled": "enhancements",
 	"detached_camera_enabled": "enhancements",
 	"reduced_flash_enabled": "enhancements",
-	"recover_invalid_visuals": "enhancements",
 	"audio_ducking_enabled": "enhancements",
 	"audio_source_loudness_enabled": "enhancements",
 	"quickbar_hover_bind_enabled": "enhancements",
@@ -494,7 +488,6 @@ var target_options: TargetOptions
 var chat_enhancements_enabled := false
 var detached_camera_enabled := false
 var reduced_flash_enabled := false
-var recover_invalid_visuals := true
 var nearby_interaction: Dictionary = {}
 const NearbyOptions = preload("res://systems/native_data/nearby_interaction_options.gd")
 var nearby_options: NearbyOptions
@@ -807,8 +800,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	# A server area's separate TileBorderDisabled state still takes priority.
 	value=config.get_value("rendering","tile_borders_enabled",true)
 	tile_borders_enabled=value if value is bool else true
-	_stock_model_lod = ModelLod.preferences(config, installed_profile)
-	stock_model_lod_available = ModelLod.supports_client_profile(OS.get_cmdline_user_args())
 	second_story_mode = SecondStory.load_mode(config, installed_profile)
 	value=config.get_value("rendering","show_blockers",false)
 	show_blockers_enabled=value if value is bool else false
@@ -835,9 +826,8 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	quickbar_position_locked=value if value is bool else false
 	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
 		if _cx_owns_toggle(key): continue
-		var default_enabled: bool = key == "recover_invalid_visuals"
-		value = config.get_value(CLIENT_FEATURE_TOGGLE_SECTIONS[key], key, default_enabled)
-		set(key, value if value is bool else default_enabled)
+		value = config.get_value(CLIENT_FEATURE_TOGGLE_SECTIONS[key], key, false)
+		set(key, value if value is bool else false)
 	if not alloy_interact:
 		nearby_options = NearbyOptions.new()
 		nearby_interaction = NearbyOptions.clean(config.get_value("enhancements", "nearby_interaction", {}))
@@ -1425,8 +1415,6 @@ func stock_values() -> Dictionary:
 		"sky_boxes": sky_boxes_enabled,
 		"tile_borders": tile_borders_enabled,
 		"texture_animations": texture_animations_enabled,
-		"lod_enabled": _stock_model_lod.enabled,
-		"lod_scale": _stock_model_lod.scale,
 		"second_story_mode": second_story_mode,
 		"large_dialog_font": large_dialog_font,
 		"targeting_feedback": targeting_feedback_mode,
@@ -2101,21 +2089,6 @@ func set_enhanced_light_curve_value(value: float, field: String, allow_unavailab
 	enhanced_light_curve_changed.emit(enhanced_light_curve())
 	stock_values_changed.emit()
 
-func stock_model_lod_options() -> Dictionary:
-	return _stock_model_lod
-
-func set_stock_lod_enabled(enabled: bool) -> void:
-	if stock_edit_originals.is_empty() or not stock_model_lod_available or enabled == _stock_model_lod.enabled: return
-	_stock_model_lod.enabled = enabled
-	stock_values_changed.emit()
-
-func set_stock_lod_scale(scale: float) -> void:
-	if stock_edit_originals.is_empty() or not stock_model_lod_available or not is_finite(scale): return
-	var accepted := clampf(scale, ModelLod.MINIMUM_SCALE, ModelLod.MAXIMUM_SCALE)
-	if accepted == _stock_model_lod.scale: return
-	_stock_model_lod.scale = accepted
-	stock_values_changed.emit()
-
 func set_stock_second_story_available(available: bool) -> void:
 	if available != second_story_available:
 		second_story_available = available
@@ -2347,8 +2320,6 @@ func cancel_stock_edit() -> void:
 	set_radial_preference(stock_edit_originals.group_spells,"group_spells")
 	set_radial_preference(stock_edit_originals.group_abilities,"group_abilities")
 	set_tile_borders_enabled(stock_edit_originals.tile_borders)
-	set_stock_lod_enabled(stock_edit_originals.lod_enabled)
-	set_stock_lod_scale(stock_edit_originals.lod_scale)
 	_apply_stock_second_story_mode(stock_edit_originals.second_story_mode)
 	set_large_dialog_font(stock_edit_originals.large_dialog_font)
 	set_hide_host_and_single_player_options(stock_edit_originals.hide_host_and_single_player_options)
@@ -2491,8 +2462,6 @@ func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 			detached_camera_changed.emit(enabled)
 		"reduced_flash_enabled":
 			reduced_flash_changed.emit(enabled)
-		"recover_invalid_visuals":
-			pass # The next area snapshots this policy before queuing terrain.
 		"chat_enhancements_enabled":
 			chat_enhancements_changed.emit()
 		"target_selection_enabled":

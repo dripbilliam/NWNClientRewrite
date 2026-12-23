@@ -20,7 +20,6 @@ const CameraLimits = preload("res://systems/native_data/camera_limits.gd")
 const CharacterPreferences = preload("res://systems/native_data/character_lobby_preferences.gd")
 const GameLanguage = preload("res://systems/native_data/game_language.gd")
 const WindowSettings = preload("res://systems/native_window_settings.gd")
-const ModelLod = preload("res://systems/native_data/native_model_lod_data.gd")
 const SecondStory = preload("res://systems/native_data/stock_second_story_preferences.gd")
 const MouseCursor = preload("res://systems/native_data/mouse_cursor.gd")
 const Postprocess = preload("res://systems/native_data/postprocess_preferences.gd")
@@ -133,8 +132,6 @@ const DEFAULTS := {
 	"group_abilities": false,
 	"sky_boxes": true,
 	"tile_borders": true,
-	"lod_enabled": ModelLod.DEFAULT_ENABLED,
-	"lod_scale": ModelLod.DEFAULT_SCALE,
 	"second_story_mode": SecondStory.DEFAULT,
 	"large_dialog_font": LargeDialogFont.DEFAULT,
 	"targeting_feedback": 2,
@@ -351,13 +348,6 @@ func pages() -> Array:
 			]),
 			heading("Advanced Frame-Buffer Effects", "advanced_framebuffer", true),
 			group("advanced_framebuffer_controls", framebuffer_rows()),
-			group("stock_lod_group", [
-				heading("LOD"),
-				setting("graphics.lod.enabled", edit_row("Enabled", check("lod_enabled", "")), "LOD Enabled", "LOD"),
-				setting("graphics.lod.scale-factor", bounded_row("Scale Factor", "lod_scale",
-					ModelLod.MINIMUM_SCALE, ModelLod.MAXIMUM_SCALE, 0.0), "LOD Scale Factor", "LOD"),
-				control("label", "stock_lod_status", {"autowrap_mode": TextServer.AUTOWRAP_WORD_SMART})
-			]),
 			heading("Facelifts", "facelifts_group"),
 			setting("graphics.facelifts.mode", edit_row("Facelifts Mode", choice("facelifts_mode", [
 				[Facelifts.NONE, 0], [Facelifts.DEFAULT, 1]

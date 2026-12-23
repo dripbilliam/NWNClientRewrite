@@ -62,8 +62,6 @@ const CHECKS := {
 		"Softens bright effects and bloom during play while preserving their timing."],
 	"show_dust_light_bounds": ["Show torch dust light bounds",
 		"Cyan marks the selected light and amber outlines its dust bounds. Dim rose marks lights with no valid dust placement."],
-	"recover_invalid_visuals": ["Recover from damaged visuals",
-		"On the next area load, skips some damaged tile models or held item visuals and uses the base color for certain corrupt tile or static placeable textures. The area still needs valid walkmesh data."],
 	"show_server_ping": ["Show server ping",
 		"Shows an estimate of your round-trip time to the game server. A dash means a recent estimate is unavailable."],
 	"show_asset_streaming": ["Show asset streaming status",
@@ -256,7 +254,6 @@ static func definition(atmosphere_min_distance: float, atmosphere_max_distance: 
 				choice("gore_select",VIOLENCE_LABELS),
 				control("column", "graphics_world_loading", {"name": "World loading"}, [
 					label("World loading"),
-					preference_check("recover_invalid_visuals_toggle", "recover_invalid_visuals"),
 				]),
 			]),
 			control("column","diagnostics",{"name":"Performance"},[

@@ -73,11 +73,21 @@ func _drain(stream, hub: Hub) -> void:
 	_check(stream.done and hub.ready() and stream.stats.errors.is_empty() and hub.stats.failed == 0,
 		"publication " + str(stream.stats.errors) + " " + str(hub.snapshot()))
 
-func _actor(actor: Actor, native: bool, staged: bool, count: int) -> void:
+func _check_stream(stream: Objects) -> void:
+	for field in ["stock_model_lod_preferences", "_stock_lod_requests", "_stock_lod_entry",
+			"_stock_lod_publication", "_stock_animated_lod_publication", "recover_invalid_visuals"]:
+		_check(field not in stream, "retired object stream member " + field)
+	for method in ["_alloy_world", "_cancel_stock_lod_publication"]:
+		_check(not stream.has_method(method), "retired object stream method " + method)
+	_check(stream._model_options(false) == {Assets.ALLOY_STATIC_GEOMETRY:true}, "static request ownership")
+	_check(stream._model_options(true) == {Assets.ALLOY_ACTOR_MATERIALS:true, "relevant_tracks":true},
+		"animated request ownership")
+
+func _actor(actor: Actor, staged: bool, count: int) -> void:
 	if not _check(actor.installation_complete and actor.rigs != null and actor.reference_graphs.size() == count
 			and actor.meshes.size() == count, "actor installation " + actor.failure): return
 	_check((actor.installation_steps > 0) == staged, "wrong actor installer")
-	_check(actor.reference_binding_signature().size() == (0 if native else count), "unexpected reference binding")
+	_check(actor.alloy_object_references and actor.reference_binding_signature().is_empty(), "unexpected reference binding")
 	_check("emitter_listeners" not in actor and actor.find_children("native_emitter", "", true, false).is_empty(),
 		"Godot emitter or detonation listener survived")
 	for index in count:
@@ -86,12 +96,10 @@ func _actor(actor: Actor, native: bool, staged: bool, count: int) -> void:
 		var spray := actor.physical_part("spray") if index == 0 else actor.equipment_part(16, "spray")
 		_check(spray != null and anchor.get_parent() == spray, "lost authored emitter reference anchor")
 		var helper := anchor.get_node_or_null("native_reference")
-		if native:
-			_check(helper == null and actor.reference_graphs[index] == null, "Godot reference helper survived")
-		else:
-			_check(helper is Reference and helper.model68 is Actor and actor.reference_graphs[index] != null,
-				"ordinary target missing")
-		var hit = actor.meshes[index].get_meta(&"native_pick_geometry", null)
+		_check(helper == null and actor.reference_graphs[index] == null, "Godot reference helper survived")
+		var mesh: MeshInstance3D = actor.meshes[index]
+		_check(mesh.mesh == null and mesh.material_override == null and mesh.layers == 0, "animated draw surface")
+		var hit = mesh.get_meta(&"native_pick_geometry", null)
 		_check(hit != null and hit.indices.size() == 3, "lost physical pick geometry")
 
 func _creature(world: World, catalog: Catalog, staged: bool) -> void:
@@ -118,7 +126,7 @@ func _creature(world: World, catalog: Catalog, staged: bool) -> void:
 		"animation":0, "pieces":pieces})
 	await _drain(stream, world.hub)
 	if _check(stream.actors.has(42), "creature not published"):
-		_actor(stream.actors[42], true, staged, 2)
+		_actor(stream.actors[42], staged, 2)
 	_check(world.hub.stats.requested == 0, "unexpected creature reference request")
 	if staged:
 		var canceled := Actor.new()
@@ -139,7 +147,7 @@ func _creature(world: World, catalog: Catalog, staged: bool) -> void:
 	stream.free()
 	await process_frame
 
-func _objects(world: World, catalog: Catalog, native: bool, staged: bool) -> void:
+func _objects(world: World, catalog: Catalog, staged: bool) -> void:
 	var stream := Objects.new()
 	stream.admission_parent = world
 	world.add_child(stream)
@@ -151,22 +159,22 @@ func _objects(world: World, catalog: Catalog, native: bool, staged: bool) -> voi
 	world.instances = stream.instances
 	var before: int = world.hub.stats.requested
 	stream.configure(catalog, world.pool, rows, 1, "")
+	_check_stream(stream)
 	await _drain(stream, world.hub)
-	_check(world.hub.stats.requested - before == (1 if native else 3), "static/animated reference routing")
+	_check(world.hub.stats.requested - before == 1, "static/animated reference routing")
 	if _check(stream.instances.get(8) is Placeable and stream.instances.get(9) is Door, "animated publication"):
-		_actor(stream.instances[8], native, staged, 1)
-		_actor(stream.instances[9], native, staged, 1)
+		_actor(stream.instances[8], staged, 1)
+		_actor(stream.instances[9], staged, 1)
 		_check(stream.instances[8].received_animation == 73 and stream.instances[9].received_state == 0, "replicated state")
 	if _check(stream.instances.has(7), "static publication"):
 		var prop = stream.instances[7]
-		var reference = prop.parts[2].get_node("native_reference")
-		if _check(reference.model68 is Model if native else reference.model68 is Actor, "static reference owner"):
+		var reference = prop.parts[2].get_node_or_null("native_reference")
+		if _check(reference is Reference and reference.model68 is Model, "static reference owner"):
 			_check(CameraQuery.reference_origin(reference, world) == prop, "camera ownership")
 			var hit: Variant = CameraQuery._reference_hit(reference, [2.1, 2.1, 4.0], [2.1, 2.1, 2.0])
 			_check(hit is Array and is_equal_approx(hit[2], 3.0), "prop camera triangle " + str(hit))
-			if native:
-				_check(reference.model68.meshes.is_empty() and reference.model68.pick_surfaces.size() == 1,
-					"static reference must retain CPU geometry only")
+			_check(reference.model68.meshes.is_empty() and reference.model68.pick_surfaces.size() == 1,
+				"static reference must retain CPU geometry only")
 		# An independently owned effect may be attached to the static object.
 		# Sharing the target resref cannot make it a static pick surface.
 		var effect := Node3D.new()
@@ -177,8 +185,8 @@ func _objects(world: World, catalog: Catalog, native: bool, staged: bool) -> voi
 		other.original_header = {"model":"auditglow"}
 		effect.add_child(other)
 		await _drain(stream, world.hub)
-		_check(other.model68 is Actor and other.model68.meshes.size() == 1 and other.model68 != reference.model68,
-			"same-name attached effect inherited static ownership")
+		_check(other.model68 is Actor and other.model68.meshes.size() == 1 and reference is Reference
+			and other.model68 != reference.model68, "same-name attached effect inherited static ownership")
 	stream.close()
 	stream.free()
 	await process_frame
@@ -190,21 +198,20 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var catalog := _catalog()
-	for native in [false, true]:
-		# Recipe templates always force cooperative publication.
-		for staged in ([true] if Template.configured_recipe() else [false, true]):
-			var world := World.new()
-			root.add_child(world)
-			if native: world.set_meta(&"alloy_world_output", true)
-			world.pool.picking = true
-			world.pool.cooperative_templates = staged
-			world.add_child(world.hub)
-			world.set_meta(&"native_reference_hub", world.hub)
-			world.hub.configure(catalog, world.pool)
-			if native: await _creature(world, catalog, staged)
-			await _objects(world, catalog, native, staged)
-			world.hub.close()
-			world.pool.clear()
-			world.free()
+	# Recipe templates always force cooperative publication.
+	for staged in ([true] if Template.configured_recipe() else [false, true]):
+		var world := World.new()
+		root.add_child(world)
+		world.set_meta(&"alloy_world_output", true)
+		world.pool.picking = true
+		world.pool.cooperative_templates = staged
+		world.add_child(world.hub)
+		world.set_meta(&"native_reference_hub", world.hub)
+		world.hub.configure(catalog, world.pool)
+		await _creature(world, catalog, staged)
+		await _objects(world, catalog, staged)
+		world.hub.close()
+		world.pool.clear()
+		world.free()
 	if not _failed: print("Alloy object reference inputs verified")
 	quit(1 if _failed else 0)

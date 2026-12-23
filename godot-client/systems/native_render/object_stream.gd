@@ -8,22 +8,9 @@ const DEFAULT_ASSET_WORKERS:=32
 const Template=preload("res://systems/native_render/model_template.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const Placeable=preload("res://systems/native_render/placeable_instance.gd")
-const ModelLodRequests=preload("res://systems/native_render/native_model_lod_requests.gd")
-const ModelLodData=preload("res://systems/native_data/native_model_lod_data.gd")
-const ModelLodPublication=preload("res://systems/native_render/native_model_lod_publication.gd")
-const AnimatedModelLodPublication=preload("res://systems/native_render/native_model_lod_animated_publication.gd")
-const STOCK_LOD_PREFERENCES_SCOPE:=&"native_stock_model_lod_preferences"
-const LOD_STATIC_GROUP:="lod:static:"
-const LOD_ANIMATED_GROUP:="lod:animated:"
 const MODEL_RESREF_META := Placeable.MODEL_RESREF_META
 const ALLOY_ANIMATED_GROUP := "alloy:animated:"
 const ALLOY_STATIC_REFERENCES := &"alloy_static_references"
-var recover_invalid_visuals := false
-var stock_model_lod_preferences: Callable
-var _stock_lod_requests: ModelLodRequests
-var _stock_lod_publication: ModelLodPublication
-var _stock_animated_lod_publication: AnimatedModelLodPublication
-var _stock_lod_entry: Dictionary={}
 var publication_keys: Dictionary={}
 var _live_entry_refill_ids: Dictionary = {}
 var _live_refill_alias_revision := -1
@@ -40,14 +27,10 @@ func publication_state(placement: Dictionary) -> Dictionary:
 func _cancel_animated_publication() -> void:
 	var instance=_animated_instance;_animated_instance=null;_animated_entry={};_animated_state={}
 	if is_instance_valid(instance):instance.cancel_install();instance.retire()
-func _alloy_world() -> bool:
-	return is_instance_valid(admission_parent) and admission_parent.get_meta(&"alloy_world_output", false) == true
-
 func _animated_instance_for(entry: Dictionary, door: bool):
 	var instance = preload("res://systems/native_render/door_instance.gd").new() if door else Placeable.new()
-	if _alloy_world():
-		instance.alloy_object_references = true
-		instance.set_meta(MODEL_RESREF_META, requested_model(entry.model))
+	instance.alloy_object_references = true
+	instance.set_meta(MODEL_RESREF_META, requested_model(entry.model))
 	return instance
 
 func _animated_publication(entry: Dictionary,door: bool) -> Dictionary:
@@ -67,7 +50,7 @@ func _animated_publication(entry: Dictionary,door: bool) -> Dictionary:
 	if progress.status=="pending":return progress
 	var instance=_animated_instance;_animated_instance=null;_animated_entry={};_animated_state={}
 	if progress.status=="failed":instance.retire();return progress
-	if door:instance.finish_install_door(entry.bundle,publication_state(placement))
+	if door:instance.finish_install_door(publication_state(placement))
 	else:instance.finish_install_placeable(publication_state(placement))
 	progress.instance=instance;return progress
 var _template_pending: Dictionary={}
@@ -102,20 +85,13 @@ func finish_planning() -> void:
 	priority_dirty=true
 func _cancel_staged_publication() -> void:
 	_cancel_animated_publication()
-	_cancel_stock_lod_publication()
 	if pool!=null and pool.has_method("cancel_template_step"):pool.cancel_template_step(_template_pending)
 	else:
 		if _template_pending.has("template"):_template_pending.template.cancel_staged_build()
 		_template_pending.clear()
 	Template.cancel_creation(_clone_pending);_clone_entry={};_template_entry={}
-func _cancel_stock_lod_publication() -> void:
-	if _stock_lod_publication!=null: _stock_lod_publication.clear(pool)
-	if _stock_animated_lod_publication!=null:_stock_animated_lod_publication.close()
-	_stock_lod_publication=null;_stock_lod_entry={}
-	_stock_animated_lod_publication=null
 func _resume_clone_head() -> void:
 	var entry: Dictionary=_animated_entry if not _animated_entry.is_empty() else _clone_entry if not _clone_entry.is_empty() else _template_entry
-	if entry.is_empty():entry=_stock_lod_entry
 	if entry.is_empty():return
 	for index in queue.size():
 		if is_same(queue[index],entry):
@@ -127,7 +103,6 @@ func _resume_clone_head() -> void:
 	if not _template_entry.is_empty():
 		if pool!=null and pool.has_method("cancel_template_step"):pool.cancel_template_step(_template_pending)
 		_template_entry={}
-	_cancel_stock_lod_publication()
 func _cancel_publication_row(entry: Dictionary) -> void:
 	if not _animated_entry.is_empty() and is_same(entry,_animated_entry):_cancel_animated_publication()
 	if not _clone_entry.is_empty() and is_same(entry,_clone_entry):
@@ -135,7 +110,6 @@ func _cancel_publication_row(entry: Dictionary) -> void:
 	if not _template_entry.is_empty() and is_same(entry,_template_entry):
 		if pool!=null and pool.has_method("cancel_template_step"):pool.cancel_template_step(_template_pending)
 		_template_entry={}
-	if not _stock_lod_entry.is_empty() and is_same(entry,_stock_lod_entry):_cancel_stock_lod_publication()
 var _entry_prop_upgrade_rows: Dictionary = {}
 var _prioritized_upgrade_ids: Dictionary = {}
 
@@ -260,15 +234,6 @@ func configure(catalog, shared_pool, objects: Array, target_area: int, cache_pat
 	assets=Assets.new(); add_child(assets); assets.maximum_workers=maxi(1,maximum_asset_workers); assets.configure(catalog);assets.completion_pool=pool; assets.cache_directory=cache_path; assets.completed.connect(prepared)
 	reusable_table_scope=_table_scope(catalog);reusable_asset_epoch=assets.epoch;wave_parked=false
 	initial_static_tables_only=base_static_snapshot()
-	# The world scope also serves terrain. Never attach its object selector
-	# to Alloy, including a callback supplied directly to this stream.
-	if _alloy_world():
-		stock_model_lod_preferences = Callable()
-	elif not stock_model_lod_preferences.is_valid() and is_instance_valid(admission_parent) and admission_parent.has_meta(STOCK_LOD_PREFERENCES_SCOPE):
-		var receiver: Variant=admission_parent.get_meta(STOCK_LOD_PREFERENCES_SCOPE)
-		if receiver is Callable:stock_model_lod_preferences=receiver
-	if stock_model_lod_preferences.is_valid() and not reuse_base_templates:
-		_stock_lod_requests=ModelLodRequests.new()
 	if continuous_base_stream and initial_static_tables_only:
 		for object in objects:continuous_rows[int(object.id)]=true
 	if reuse_base_templates and initial_static_tables_only:
@@ -290,7 +255,6 @@ func _table_scope(source) -> Dictionary:
 	return {"catalog":source,"store":store,"generation":epoch}
 func _wave_empty() -> bool:
 	if not (instances.is_empty() and invisible_ids.is_empty() and table_requests.is_empty() and model_requests.is_empty() and base_retry_requests.is_empty() and waiting.is_empty() and queue.is_empty() and is_instance_valid(assets) and not assets.closed and assets.pending.is_empty() and assets.running.is_empty()):return false
-	if _stock_lod_requests!=null and _stock_lod_requests.pending():return false
 	if not assets.mutex.try_lock():return false
 	var empty: bool=assets.results.is_empty();assets.mutex.unlock();return empty
 func can_park_wave() -> bool:
@@ -413,17 +377,12 @@ static func appearance_model(row: Dictionary) -> String:
 	return str(row.get("ModelName",row.get("Model",""))).to_lower()
 
 static func requested_model(key: String) -> String:
-	return key.trim_prefix(LOD_STATIC_GROUP).trim_prefix(LOD_ANIMATED_GROUP).trim_prefix(ALLOY_ANIMATED_GROUP)
+	return key.trim_prefix(ALLOY_ANIMATED_GROUP)
 
 func construction_group(name: String, object: Dictionary) -> String:
 	# A static placement needs only physical Parts and CPU pick geometry.
 	# Keep its job distinct from animated placements of the same MDL.
-	if _alloy_world():
-		return ALLOY_ANIMATED_GROUP + name if int(object.objectType) == 10 or Placeable.requires_animation(object.get("replicated", {})) else name
-	if _stock_lod_requests==null or not stock_model_lod_preferences.is_valid() or int(object.objectType)!=9: return name
-	if not bool(stock_model_lod_preferences.call().get("enabled",false)) or not assets.catalog.has_resource(name,ModelLodData.RESOURCE_TYPE): return name
-	if not Placeable.requires_animation(object.get("replicated",{})): return LOD_STATIC_GROUP+name
-	return name if object.has("staticState") else LOD_ANIMATED_GROUP+name
+	return ALLOY_ANIMATED_GROUP + name if int(object.objectType) == 10 or Placeable.requires_animation(object.get("replicated", {})) else name
 
 func plan_objects() -> void:
 	plan_object_rows(snapshot_objects,not _retired_snapshot_rows.is_empty())
@@ -513,8 +472,7 @@ func refill_live_entry_prop(source, shared_pool, object: Dictionary, key: String
 		var awaiting_dispatch := waiting.has(group)
 		if not awaiting_dispatch and _live_refill_model_options.get(group) != _model_options(animated):
 			return false
-		var requested: bool = (awaiting_dispatch or model_requests.values().has(group)
-			or (_stock_lod_requests != null and _stock_lod_requests.pending_group(group)))
+		var requested: bool = awaiting_dispatch or model_requests.values().has(group)
 		if requested:
 			operation = "existing-request"
 		else:
@@ -562,7 +520,7 @@ func extend_base_wave(source,shared_pool,objects: Array,target_area: int,cache_p
 		var name: String=placement.model
 		if group_bundles.has(name):queue.append({"model":name,"bundle":group_bundles[name],"placement":placement})
 		elif templates.has(name) and base_templates!=null and base_templates.still_bound(name,templates[name]):queue.append({"model":name,"bundle":{},"placement":placement,"base_template_hit":true})
-		elif not waiting.has(name) and not model_requests.values().has(name) and (_stock_lod_requests==null or not _stock_lod_requests.pending_group(name)):
+		elif not waiting.has(name) and not model_requests.values().has(name):
 			waiting.append(name);base_template_probes.erase(name)
 	done=false;set_process(true);assets.set_process(true);priority_dirty=true
 	stats["continuous_refills"]=int(stats.get("continuous_refills",0))+1
@@ -590,10 +548,6 @@ func discard_publication(id: int) -> void:
 func prepared(id: int, result: Dictionary) -> void:
 	if closed: return
 	if base_retry_requests.has(id):prepared_base_retry(id,result);return
-	if _stock_lod_requests!=null and _stock_lod_requests.owns(id):
-		var completion:=_stock_lod_requests.completed(assets,id,result)
-		if not completion.is_empty():_queue_prepared_model(completion.name,completion.result)
-		return
 	if table_requests.has(id):
 		var table_name: String=table_requests[id]; table_requests.erase(id)
 		if not str(result.error).is_empty():
@@ -627,9 +581,6 @@ func _queue_prepared_model(name: String,result: Dictionary) -> void:
 	priority_dirty=true
 func prepared_warnings(name: String,result: Dictionary) -> Array:
 	var warnings: Array=[]
-	for warning: Dictionary in result.get("rejected_decorative_textures", []):
-		warnings.append({"model":name, "texture":warning.texture, "reason":warning.reason,
-			"recovery":"Damaged opaque diffuse bitmap omitted; original mesh and material color retained"})
 	for texture_name in result.get("missing_textures",[]): warnings.append({"model":name,"texture":texture_name,"reason":"Original texture lookup was recorded as missing; material retained without a bitmap"})
 	for dependency in result.get("dependencies",[]):
 		if dependency.get("role")=="emitter" and dependency.get("missing",false): warnings.append({"model":name,"texture":dependency.name,"reason":"Original emitter bitmap is unavailable; geometry retained, no replacement bitmap supplied"})
@@ -666,22 +617,15 @@ func probe_ready_base_templates() -> void:
 			stats["base_template_probe_misses"]=int(stats.get("base_template_probe_misses",0))+1
 			remaining.append(value)
 	waiting=remaining
-func _model_options(animated: bool, allow_diffuse_recovery: bool = true) -> Dictionary:
-	if not animated:
-		# Use the same CPU-only geometry as nested static references. No
-		# renderer quality options, raster jobs or shadow topology on this path.
-		if _alloy_world(): return {Assets.ALLOY_STATIC_GEOMETRY:true}
-		var options := {}
-		if recover_invalid_visuals and allow_diffuse_recovery: options[Assets.OPAQUE_DIFFUSE_RECOVERY] = true
-		return options
-	var options: Dictionary={"relevant_tracks":true}
-	if _alloy_world(): options[Assets.ALLOY_ACTOR_MATERIALS] = true
-	return options
+func _model_options(animated: bool) -> Dictionary:
+	# Both jobs prepare gameplay data. CX owns meshes, materials and model levels.
+	if animated: return {"relevant_tracks":true, Assets.ALLOY_ACTOR_MATERIALS:true}
+	return {Assets.ALLOY_STATIC_GEOMETRY:true}
 
 func _request_model(name: String, animated: bool) -> int:
 	# Group, placement and CX admission keep the appearance-table name.
 	# Only the gameplay MDL job follows the authored primary resref.
-	var primary: String = assets.alloy_primary_model(name) if _alloy_world() else name
+	var primary: String = assets.alloy_primary_model(name)
 	if primary.is_empty(): return -1
 	return assets.request(primary,2002,"actor-model" if animated else "static-model",_model_options(animated))
 
@@ -715,9 +659,6 @@ func _profile_process(_delta: float) -> void:
 		if not _entry_prop_upgrade_rows.is_empty():_entry_prop_upgrade_group_phase(name, "requesting_usec")
 		if _live_refill_alias_revision >= 0: _live_refill_model_options[name] = _model_options(animated)
 		var source_name := requested_model(name)
-		if _stock_lod_requests!=null and name!=source_name and _stock_lod_requests.request(assets,source_name,name.begins_with(LOD_ANIMATED_GROUP),name,_model_options(animated,false)):
-			stats.model_jobs+=1
-			continue
 		if not animated:
 			# A speculative miss never suppresses this later ordinary lookup.
 			if probe_base_templates and base_template_probes.has(name):stats["base_template_probe_rechecks"]=int(stats.get("base_template_probe_rechecks",0))+1
@@ -746,17 +687,15 @@ func _profile_process(_delta: float) -> void:
 			if pool.has_method("construction_finished"):pool.construction_finished(unit_began)
 			elif pool.has_method("publication_finished"):pool.publication_finished(unit_began)
 			continue
-		var native := _alloy_world()
-		var native_rig := (door or placeable) and native
-		if (entry.bundle.has("stock_model_lod") or name.begins_with(LOD_STATIC_GROUP) or name.begins_with(LOD_ANIMATED_GROUP)) and native:
+		var native_rig := door or placeable
+		if entry.bundle.has("stock_model_lod") or name.begins_with("lod:"):
 			_cancel_publication_row(entry)
 			object_failed(int(placement.id), "Unexpected Godot object LOD in Alloy", name)
 			if pool.has_method("construction_finished"): pool.construction_finished(unit_began)
 			elif pool.has_method("publication_finished"): pool.publication_finished(unit_began)
 			continue
 		if entry.bundle.has(Assets.ALLOY_ACTOR_MATERIALS) != native_rig \
-				or (native and not native_rig and not entry.get("base_template_hit", false) and not Assets.tile_reference_geometry(entry.bundle)) \
-				or (not native and entry.bundle.has(Assets.ALLOY_STATIC_GEOMETRY)):
+				or (not native_rig and not entry.get("base_template_hit", false) and not Assets.tile_reference_geometry(entry.bundle)):
 			_cancel_publication_row(entry)
 			object_failed(int(placement.id), "Unexpected material owner for placed model", name)
 			if pool.has_method("construction_finished"): pool.construction_finished(unit_began)
@@ -800,32 +739,12 @@ func _profile_process(_delta: float) -> void:
 				if not stats.limitations.has(feature): stats.limitations.append(feature)
 		# Retained base scenery can arrive with no bundle. Check the template
 		# itself before either packed or staged placement can clone it.
-		if native and not native_rig and (not templates[name] is Template or not templates[name].gameplay_geometry):
+		if not native_rig and (not templates[name] is Template or not templates[name].gameplay_geometry):
 			_cancel_publication_row(entry)
 			object_failed(int(placement.id), "Unexpected drawable template for Alloy placement", name)
 			if pool.has_method("construction_finished"): pool.construction_finished(unit_began)
 			elif pool.has_method("publication_finished"): pool.publication_finished(unit_began)
 			continue
-		if not door and not placeable and entry.bundle.has("stock_model_lod"):
-			if _stock_lod_publication==null:
-				_stock_lod_entry=entry
-				_stock_lod_publication=ModelLodPublication.new()
-				_stock_lod_publication.configure(entry.bundle.stock_model_lod)
-			if not _stock_lod_publication.step(pool):
-				queue.push_front(entry)
-				if pool.has_method("construction_finished"):pool.construction_finished(unit_began)
-				elif pool.has_method("publication_finished"):pool.publication_finished(unit_began)
-				continue
-		if placeable and entry.bundle.has("stock_model_lod") and entry.bundle.stock_model_lod.animated:
-			if _stock_animated_lod_publication==null:
-				_stock_lod_entry=entry
-				_stock_animated_lod_publication=AnimatedModelLodPublication.new()
-				_stock_animated_lod_publication.configure(entry.bundle.stock_model_lod)
-			if not _stock_animated_lod_publication.step(pool,int(placement.id),publication_state(placement)):
-				queue.push_front(entry)
-				if pool.has_method("construction_finished"):pool.construction_finished(unit_began)
-				elif pool.has_method("publication_finished"):pool.publication_finished(unit_began)
-				continue
 		var instance
 		phase_began=Timing.begin()
 		if (door or placeable) and Template.cooperative(pool):
@@ -867,17 +786,13 @@ func _profile_process(_delta: float) -> void:
 			if int(placement.object.objectType) == 9:
 				# Template clones keep private CPU Parts for gameplay queries.
 				# Mark this placement only, before reference helpers enter the tree.
-				if not placeable and native:
+				if not placeable:
 					instance.set_meta(ALLOY_STATIC_REFERENCES, true)
 				if placement.get("body_bag",false): instance.set_meta("native_body_bag",true)
 				var visual := placeable_visual_pose(publication_state(placement).get("visualTransform"))
 				if visual != Transform3D.IDENTITY:
 					instance.transform = instance.transform * visual
 					instance.set_meta("native_placeable_visual_pose", true)
-			if _stock_lod_publication!=null and is_same(entry,_stock_lod_entry):
-				_stock_lod_publication.commit(instance,stock_model_lod_preferences)
-			if _stock_animated_lod_publication!=null and is_same(entry,_stock_lod_entry):
-				_stock_animated_lod_publication.commit(instance,stock_model_lod_preferences)
 			phase_began=Timing.begin()
 			if is_instance_valid(admission_parent): instance.hide(); admission_parent.add_child(instance)
 			else: add_child(instance)
@@ -887,12 +802,11 @@ func _profile_process(_delta: float) -> void:
 				discard_publication(int(placement.id))
 			else:
 				instances[placement.id]=instance; stats.rendered+=1
-		if not _stock_lod_entry.is_empty() and is_same(entry,_stock_lod_entry):_cancel_stock_lod_publication()
 		published+=1
 		phase_began=Timing.begin()
 		if pool.has_method("publication_finished"): pool.publication_finished(unit_began)
 		Timing.finish("object_stream_bookkeeping_ms",phase_began)
-	if waiting.is_empty() and model_requests.is_empty() and base_retry_requests.is_empty() and queue.is_empty() and (_stock_lod_requests==null or not _stock_lod_requests.pending()):
+	if waiting.is_empty() and model_requests.is_empty() and base_retry_requests.is_empty() and queue.is_empty():
 		done=true
 		# Counters accumulate across this retained owner's waves; byte/entry gauges
 		# describe this completion only. The envelope contains no live object refs.
@@ -904,7 +818,6 @@ func detach_prepared_data() -> Dictionary:
 	_planning_active=false;_planning_cursor=0
 	_retired_snapshot_rows.clear()
 	_cancel_staged_publication()
-	if _stock_lod_requests!=null:_stock_lod_requests.clear()
 	var payload:={"queue":queue,"groups":groups,"objects":snapshot_objects,"tables":tables,"base_retry_requests":base_retry_requests,"base_template_probes":base_template_probes,"group_bundles":group_bundles}
 	queue=[]; groups={}; snapshot_objects=[]; tables={};base_retry_requests={};base_template_probes={}
 	group_bundles={};continuous_rows.clear();_base_placement_groups.clear()
@@ -914,7 +827,6 @@ func close() -> void:
 	_planning_active=false;_planning_cursor=0
 	_retired_snapshot_rows.clear()
 	_cancel_staged_publication()
-	if _stock_lod_requests!=null:_stock_lod_requests.clear()
 	publication_keys={}
 	_live_entry_refill_ids.clear()
 	_live_refill_model_options.clear()

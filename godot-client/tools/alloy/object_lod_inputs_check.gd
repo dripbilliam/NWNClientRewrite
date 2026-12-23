@@ -1,7 +1,6 @@
 extends "res://tools/alloy/object_reference_inputs_check.gd"
 
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
-const LodOwner := preload("res://systems/native_render/native_model_lod_instance.gd")
 
 class LodWorld extends World:
 	var terrain := Node3D.new()
@@ -17,8 +16,7 @@ func _check(ok: bool, label: String) -> bool:
 		_failed = true
 	return ok
 
-# The ordinary Godot selector needs serialized MDL bounds. Use a real
-# binary MDL containing one triangular mesh at a distinct size per tier.
+# Each authored tier has a distinct triangle. Gameplay may request only level zero.
 func _triangle(resref: String, side: float) -> PackedByteArray:
 	var node := 232
 	var face := node + 112 + 512
@@ -87,14 +85,6 @@ func _catalog() -> Catalog:
 	_check(catalog.apply_resource_alias("S", 2002, "auditstored", "absentmdl"), "second MDL alias")
 	return catalog
 
-func _tiers(prop: Node3D, near_distance: int, far_distance: int) -> void:
-	var selector := prop.get_meta(LodOwner.META_OWNER, null) as LodOwner
-	if not _check(selector != null, "missing ordinary Godot selector"): return
-	_check(selector.thresholds == PackedFloat32Array([near_distance, far_distance]), "authored thresholds")
-	for pair in [[near_distance, 0], [near_distance+1, 1], [far_distance+1, 2], [0, 0]]:
-		selector.select_distance(pair[0]*pair[0], true, 1.0)
-		_check(selector.current_tier == pair[1], "Godot selection " + str(pair))
-
 func _reference(parent: Node3D) -> Reference:
 	var helper := Reference.new()
 	helper.origin_resource = "auditbase"
@@ -102,7 +92,7 @@ func _reference(parent: Node3D) -> Reference:
 	parent.add_child(helper)
 	return helper
 
-func _placements(world: LodWorld, catalog: Catalog, native: bool, staged: bool) -> void:
+func _placements(world: LodWorld, catalog: Catalog) -> void:
 	var stream := Objects.new()
 	stream.admission_parent = world
 	world.add_child(stream)
@@ -113,37 +103,35 @@ func _placements(world: LodWorld, catalog: Catalog, native: bool, staged: bool) 
 		{"id":10,"areaId":1,"objectType":10,"replicated":{"position":[0,0,0],"genericType":0,"doorOpenState":0}}]
 	for row in rows: world.desired[row.id] = {"object":row}
 	world.instances = stream.instances
-	if staged: stream.stock_model_lod_preferences = world.preferences
 	stream.configure(catalog, world.pool, rows, 1, "")
+	_check_stream(stream)
 	var completed := []
 	stream.assets.completed.connect(func(_id: int, packet: Dictionary): completed.append(packet.resource_name))
 	await _drain(stream, world.hub)
-	_check((stream._stock_lod_requests == null) == native, "Godot request owner")
-	_check(stream.stock_model_lod_preferences.is_valid() != native, "Godot preference connection")
-	_check((world.settings_reads == 0) == native, "unexpected threshold settings reads")
-	for model in ["audita", "auditb", "auditanim", "auditmid", "auditfar"]:
-		_check(completed.has(model) != native, "Godot request " + model + " " + str(completed))
+	_check(world.settings_reads == 0, "unexpected threshold settings reads")
+	for model in ["audita", "auditb", "auditanim", "auditdoor", "auditmid", "auditfar"]:
+		_check(not completed.has(model), "unexpected model request " + model + " " + str(completed))
+	for primary in ["auditshape", "auditmoving", "auditgate"]:
+		_check(completed.has(primary), "missing primary request " + primary + " " + str(completed))
 	for id in [7,8,9,10]:
 		var instance: Node3D = stream.instances.get(id)
 		if not _check(instance != null, "object " + str(id)): continue
 		var original: String = ["audita","auditb","auditanim","auditdoor"][id-7]
 		_check(instance.get_meta(Objects.MODEL_RESREF_META, "") == original, "lost logical name " + original)
-		if native: _check(not instance.has_meta(LodOwner.META_OWNER), "Godot selector survived on " + original)
+		_check(not instance.has_meta(&"native_model_lod_owner"), "Godot selector survived on " + original)
 		if id < 9:
 			_check(instance.get_meta(&"native_model_name", "") == "auditshape", "wrong physical primary")
-			if not native: _tiers(instance, 3 if id == 7 else 7, 6 if id == 7 else 9)
 		elif id == 9:
 			_check(instance is Placeable and instance.primary_resource_name == "auditmoving"
 				and instance.received_animation == 73, "animated placeable")
 		else:
-			_check(instance is Door and instance.primary_resource_name == ("auditgate" if native else "auditdoor")
+			_check(instance is Door and instance.primary_resource_name == "auditgate"
 				and instance.received_state == 0, "door")
-		var cpu_only: bool = native and id < 9
-		if cpu_only: _check(instance.meshes.is_empty(), "Godot static meshes survived on " + original)
-		var surfaces: Array = instance.pick_surfaces if cpu_only else instance.meshes
+		if id < 9: _check(instance.meshes.is_empty(), "Godot static meshes survived on " + original)
+		var surfaces: Array = instance.pick_surfaces if id < 9 else instance.meshes
 		var pick: Variant = surfaces[0].get_meta(&"native_pick_geometry", null) if surfaces.size() else null
 		_check(pick != null and pick.indices.size() == 3, "lost gameplay triangle " + original)
-	if native and stream.instances.has(7):
+	if stream.instances.has(7):
 		var child := _reference(stream.instances[7])
 		var inline := _reference(world.terrain)
 		await _drain(stream, world.hub)
@@ -154,15 +142,20 @@ func _placements(world: LodWorld, catalog: Catalog, native: bool, staged: bool) 
 		inline.free()
 		# The selected companion names a missing primary despite a matching
 		# requested .mdl. No ordinary load or alternate is allowed to rescue it.
-		_check(stream._request_model("auditbad", false) < 0 and stream.assets.failure.contains("absentroot"),
-			"missing level zero accepted")
+		for animated in [false, true]:
+			_check(stream._request_model("auditbad", animated) < 0 and stream.assets.failure.contains("absentroot"),
+				"missing level zero accepted")
+		var retained := stream.instances.duplicate()
 		for id in [7,9]:
 			var stale := {"model":"foreign","placement":{"id":id,"object":rows[id-7]},"bundle":{"stock_model_lod":{}}}
 			stream.queue.append(stale)
 		stream.done = false
 		stream._profile_process(0.0)
-		_check(stream.stats.object_failures.size() == 2 and stream._stock_lod_publication == null
-			and stream._stock_animated_lod_publication == null, "foreign Godot bundles accepted")
+		_check(stream.stats.object_failures.size() == 2 and stream.instances == retained, "foreign Godot bundles accepted")
+		for id in [7, 9]:
+			var error: Dictionary = stream.stats.object_failures.get(id, {})
+			_check(error.get("model") == "foreign" and str(error.get("reason", "")).contains("LOD"),
+				"foreign tier rejection " + str(error))
 	stream.close()
 	stream.free()
 	await process_frame
@@ -190,7 +183,7 @@ func _pieces(world: LodWorld, catalog: Catalog) -> void:
 		_check(plan.size() == 2 and plan[0].model == "auditbody" and plan[1].model == "auditswd_001",
 			"native piece identity")
 		_check(actor.model_names == ["auditmoving", "auditblade"] and actor.meshes.size() == 2
-			and not actor.has_meta(LodOwner.META_OWNER), "actor and equipment primary")
+			and not actor.has_meta(&"native_model_lod_owner"), "actor and equipment primary")
 		_check(actor.physical_part("rhand") != null and actor.equipment_part(16, "blade") != null, "physical parts")
 	stream.close()
 	stream.free()
@@ -204,22 +197,22 @@ func _run() -> void:
 		return
 	# Scene-thread primary lookup must also work before CX begin_area.
 	var catalog := _catalog()
-	for native in [false, true]:
-		for staged in ([true] if Template.configured_recipe() else [false, true]):
-			var world := LodWorld.new()
-			root.add_child(world)
-			world.add_child(world.terrain)
-			if native: world.set_meta(&"alloy_world_output", true)
-			world.set_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE, world.preferences)
-			world.pool.picking = true
-			world.pool.cooperative_templates = staged
-			world.add_child(world.hub)
-			world.set_meta(&"native_reference_hub", world.hub)
-			world.hub.configure(catalog, world.pool)
-			await _placements(world, catalog, native, staged)
-			if native: await _pieces(world, catalog)
-			world.hub.close()
-			world.pool.clear()
-			world.free()
+	for staged in ([true] if Template.configured_recipe() else [false, true]):
+		var world := LodWorld.new()
+		root.add_child(world)
+		world.add_child(world.terrain)
+		world.set_meta(&"alloy_world_output", true)
+		# A stale settings callback must remain untouched even when present on the parent.
+		world.set_meta(&"native_stock_model_lod_preferences", world.preferences)
+		world.pool.picking = true
+		world.pool.cooperative_templates = staged
+		world.add_child(world.hub)
+		world.set_meta(&"native_reference_hub", world.hub)
+		world.hub.configure(catalog, world.pool)
+		await _placements(world, catalog)
+		await _pieces(world, catalog)
+		world.hub.close()
+		world.pool.clear()
+		world.free()
 	if not _failed: print("Alloy object LOD inputs verified")
 	quit(1 if _failed else 0)

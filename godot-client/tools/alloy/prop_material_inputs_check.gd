@@ -64,9 +64,11 @@ func _check_rig(instance: Actor, staged: bool) -> void:
 	_check(geometry != null and geometry.indices.size() == 3 and not mesh.has_meta(&"native_pick_shape"), "pick shape ownership")
 	_check(instance.actor_alpha.models.has(0) and instance.actor_alpha.endpoints.is_empty(),
 		"wrong disclosure state or material enrollment")
-	_check(mesh.mesh == null and mesh.material_override == null and mesh.layers == 0
+	_check(mesh.mesh == null and mesh.skin == null and mesh.material_override == null and mesh.layers == 0
 		and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "Godot draw or shadow survived")
 	if instance is Door:
+		_check(not instance.has_method("native_door_pick") and not instance.has_method("native_door_pick_snapshot")
+			and "_door_regions" not in instance, "legacy door pick owner")
 		_check(instance.rigs.clip_length(instance.object_id, 22) > 0 and instance.received_state == 0, "door rest")
 		instance.observe_door({"doorOpenState":1})
 		_check(instance.pending_rest == 50 and instance.remaining > 0 and instance.door_stats.transitions == 1,
@@ -74,11 +76,19 @@ func _check_rig(instance: Actor, staged: bool) -> void:
 		instance._process(2.0)
 		_check(instance.pending_rest == -1 and instance.door_stats.missing_clips.is_empty(), "door open rest")
 	else:
+		_check("pick_surfaces" not in instance and "_stock_lod_tiers" not in instance
+			and not instance.has_method("attach_hidden_pick_surfaces") and not instance.has_method("install_stock_model_lod")
+			and not instance.has_method("_switch_stock_lod_tier"), "legacy placeable geometry")
 		_check(instance.rigs.clip_length(instance.object_id, 73) > 0 and instance.received_animation == 73, "on clip")
 		instance.observe_placeable({"animation":74})
 		_check(instance.received_animation == 74 and instance.placeable_stats.plays == 2, "off clip")
 
 func _reject(stream: Objects, packet: Dictionary, staged: bool) -> void:
+	for field in ["opaque_diffuse_recovery", "stock_model_lod"]:
+		var old := stream._model_options(false)
+		old[field] = true
+		_check(stream.assets.request("auditpanel", 2002, "static-model", old) < 0
+			and not stream.assets.failure.is_empty(), "accepted retired static option " + field)
 	for field in ["stock_dynamic_shadow_topology", "stock_static_gob_shadow", "stock_bow_shadow_source_revision"]:
 		var options := {"alloy_actor_materials":true}
 		options[field] = true
@@ -121,6 +131,7 @@ func _publish(catalog: CheckedCatalog, staged: bool, mixed: bool, warm: bool) ->
 	for row in rows: world.desired[row.id] = {"object":row}
 	world.instances = stream.instances
 	stream.configure(catalog, pool, rows, 1, "")
+	_check_stream(stream)
 	var packets := []
 	stream.assets.completed.connect(func(_id: int, packet: Dictionary):
 		if packet.resource_name == "auditpanel": packets.append(packet))
@@ -142,6 +153,8 @@ func _publish(catalog: CheckedCatalog, staged: bool, mixed: bool, warm: bool) ->
 			_check(mixed and Assets.tile_reference_geometry(result), "static worker produced render data")
 		if not mixed: _check(bool(result.get("memory_cache_hit", false)) == warm, "wrong cache owner")
 	_check(owners == 1 and packets.size() == (2 if mixed else 1), "wrong model groups")
+	_check(pool.stats.meshes_created == 0 and pool.stats.materials_created == 0 and pool.stats.textures_created == 0,
+		"Godot draw resources on a prop")
 	_check(catalog.audit.lookups == 0 and pool.material_calls == 0 and pool.texture_calls == 0,
 		"native installer accessed Godot raster, material or texture")
 	stream.close()

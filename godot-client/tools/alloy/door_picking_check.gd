@@ -11,7 +11,7 @@ func _ready_prop(id: int, source: Dictionary, instance: Node3D) -> void:
 		return _presenter._pick_pixel(GENERATION,pixel,Transform2D.IDENTITY,Vector2i(800,600)))
 	_registry.register_native(id, {"id":id,"type":source.objectType,"eligible":Interaction.eligible(source, AREA_ID)},instance)
 	_check(_registry._owner_pickable(id) and _registry.bounds.has(id) and _registry.native_bodies[id].is_empty()
-			and _registry._door_targets.is_empty() and _registry._loot_targets.is_empty(),
+			and "_door_targets" not in _registry and "_loot_targets" not in _registry,
 			"missing UI bounds or duplicate Godot picker " + str(id))
 
 

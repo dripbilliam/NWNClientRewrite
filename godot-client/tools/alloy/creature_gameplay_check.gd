@@ -6,7 +6,7 @@ const World := preload("res://systems/native_render/live_world_pending_appearanc
 const Creatures := preload("res://systems/native_render/creature_stream.gd")
 const Actor := preload("res://systems/native_render/actor_instance.gd")
 const Catalog := preload("res://systems/native_data/resource_catalog.gd")
-const Registry := preload("res://systems/native_render/door_entity_registry.gd")
+const Registry := preload("res://systems/entity_registry.gd")
 const Interaction := preload("res://systems/native_interaction_policy.gd")
 const AREA_ID := 37
 const GENERATION := 79
@@ -256,7 +256,6 @@ func _run() -> void:
 	_world.set_meta(&"alloy_world_output", true)
 	_check(not _world._footstep_scene_enabled, "Godot footstep processing enabled for Alloy")
 	_world.pool.picking = true
-	_world.recover_invalid_visuals = true
 	_world.pool.cooperative_templates = not OS.get_cmdline_user_args().has("--model-template=packed")
 	root.add_child(_registry)
 	root.add_child(_world)
