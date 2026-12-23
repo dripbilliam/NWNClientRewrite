@@ -201,8 +201,7 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	script_floating.object_delta_ms_reader=script_floating_object_delta
 	script_floating.log_message.connect(func(row):chat.append_message(row))
 	gui_panel_access=preload("res://systems/native_gui_panel_access.gd").new(); add_child(gui_panel_access); gui_panel_access.configure(self)
-	mouse_cursor=preload("res://systems/native_mouse_cursor.gd").new(); add_child(mouse_cursor); mouse_cursor.configure(self,catalog,cache_path,false,alloy_party)
-	if not alloy_party: mouse_cursor.target_presentation_origin=spell_target_origin
+	mouse_cursor=preload("res://systems/native_mouse_cursor.gd").new(); add_child(mouse_cursor); mouse_cursor.configure(self,catalog,cache_path)
 	barter=preload("res://systems/native_barter.gd").new(); add_child(barter); barter.configure(self,layout)
 	examine_skin=preload("res://tools/alloy/cx_examine.gd").new()
 	add_child(examine_skin); examine_skin.configure(self)
@@ -373,8 +372,7 @@ func desktop_world_header(header: Dictionary) -> Dictionary:
 		"journal": ui.get("journal", {}), "mapPins": ui.get("mapPins", []),
 	}
 func spell_target_origin() -> Variant:
-	# The current area registry already holds the presented actor. The cursor
-	# asks only during an admitted spell hover, with no extra pose or pick.
+	# DM placement and area debug read the disclosed actor's scene position.
 	if closed or not is_instance_valid(world_registry): return null
 	var actor: Variant = world_registry.native_owners.get(controlled_id)
 	if is_instance_valid(actor) and actor.is_inside_tree() and not actor.is_queued_for_deletion():

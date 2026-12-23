@@ -29,15 +29,10 @@ static func clean_scale(value: Variant) -> float:
 		return roundf(clampf(float(value),SCALE_MIN,SCALE_MAX)/SCALE_STEP)*SCALE_STEP
 	return SCALE_DEFAULT
 static func geometry(scale: float,centered: bool) -> Dictionary:
-	# Godot hardware cursor limit is256px. Until software cursor publication is
-	# ported, keep its hotspot inside that image at exceptionally large UI scales.
+	# The OS cursor API accepts images up to 256 pixels.
 	scale=clampf(scale,1.0/32.0,8.0)
 	var physical:=clampi(int(scale*32.0),1,256)
 	return {"size":physical,"hotspot":Vector2i(int(scale*16.0),int(scale*16.0)) if centered else Vector2i.ZERO}
-static func software_origin(centered: bool) -> Vector2:
-	# gui_mouse.mdl is a 0.32-unit quad. The default clip offsets its centre
-	# by (0.16,-0.15) and the center clip keeps it at the pointer.
-	return Vector2(-16,-16) if centered else Vector2(0,-1)
 static func trigger_id(table: Dictionary,display_type: int,fallback: int=21) -> int:
 	# 14086f6a0: physical cursors.2da row (BYTE), CursorID column. ResRef is
 	# not a replacement filename map for the global cursor enum.

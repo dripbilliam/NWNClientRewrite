@@ -1,7 +1,7 @@
 extends Node
 ## Local integration check using the normal browser, character chooser and
 ## disconnect controls. The only terrain input comes from the live area.
-const Target = preload("res://systems/native_render/native_target_preview_shader.gd")
+const Target = preload("res://systems/native_data/spell_target_input.gd")
 const Rules = preload("res://systems/native_data/game_ui_rules.gd")
 const Descriptor = preload("res://systems/native_data/spell_targeting_descriptor.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
@@ -207,7 +207,7 @@ func _pointer_trial(current: Dictionary, pregame := false) -> bool:
 	var owner: int = session._alloy_renderer._main_view if pregame else -1 - int(current.epoch)
 	const CursorPolicy = preload("res://systems/native_data/mouse_cursor.gd")
 	var pointer = session.pregame_pointer if pregame else session.gameplay_ui.mouse_cursor
-	if not is_instance_valid(pointer) or not pointer.alloy_pointer or not pointer.publishing or not pointer.is_processing():
+	if not is_instance_valid(pointer) or not pointer.publishing or not pointer.is_processing():
 		_fail("Missing active CX pointer owner")
 		return false
 	var hardware: bool = pointer.hardware_enabled
@@ -230,12 +230,12 @@ func _pointer_trial(current: Dictionary, pregame := false) -> bool:
 	while not pointer.images.has(1) and Time.get_ticks_msec() < end:
 		await get_tree().process_frame
 		if session.closing or not is_processing(): return false
-	if not pointer.images.has(1) or pointer.cx_decoded == decoded_before or not pointer.textures.is_empty():
+	if not pointer.images.has(1) or pointer.cx_decoded == decoded_before:
 		_fail("CX hardware cursor decode failed " + str(pointer.failures))
 		return false
 	pointer.publish(CursorPolicy.selection(), false, 1.0)
-	if not pointer.installed or pointer.publications < 1 or pointer.cx_visible or pointer.software_pointer != null \
-			or not pointer.cursor_images.has("1:32") or not pointer.textures.is_empty():
+	if not pointer.installed or pointer.publications < 1 or pointer.cx_visible \
+			or not pointer.cursor_images.has("1:32") or "textures" in pointer or "software_pointer" in pointer:
 		_fail("Unexpected hardware pointer owner")
 		return false
 	var image: Image = pointer.images[1]
@@ -268,7 +268,7 @@ func _mouse_shapes(current: Dictionary, pointer, viewport: Vector2, owner: int) 
 		else:
 			pointer.publish(CursorPolicy.selection(91 if id == 92 else 1, id == 92), id != 1, 1.0)
 			pointer.anchor_software_pointer(point)
-		if is_instance_valid(pointer.software_pointer) or not pointer.textures.is_empty() or not pointer.images.is_empty() \
+		if "software_pointer" in pointer or "textures" in pointer or not pointer.images.is_empty() \
 				or not pointer.cursor_images.is_empty() or pointer.cx_visible != (id != 0):
 			_fail("Godot pointer art or missing CX input during software cursor trial")
 			return false
@@ -1221,7 +1221,7 @@ func _pick_actor(world, renderer) -> Dictionary:
 # Use a ground-targeted spell already on the installed wizard's quickbar.
 # Reject every self-cast mask before entering targeting. No click or cast.
 func _start_preview(desktop) -> bool:
-	if not Target.alloy_output or Target.loaded() or Target.registered or not desktop.target.is_empty(): return false
+	if not desktop.target.is_empty(): return false
 	for binding: Dictionary in desktop.quick_bindings:
 		if int(binding.get("type", 0)) not in [2, 44]: continue
 		var spell: Dictionary = desktop.cast_target_spell(binding)
@@ -1248,15 +1248,14 @@ func _aim_preview(desktop) -> bool:
 			var ground := Vector3(scene.x, -scene.z, scene.y)
 			if not ground.is_finite() or (_preview_point.is_finite() and ground.distance_to(_preview_point) < 0.25): continue
 			_preview_point = ground
-			Target.set_alloy_hover(2, _preview_point, desktop.get_instance_id())
+			Target.set_hover(2, _preview_point, desktop.get_instance_id())
 			return true
 	return false
 
 func _preview_owner(draw: Dictionary) -> bool:
 	return draw.generation == session.epoch and draw.worldScene == result.visits[0].worldScene \
 		and draw.worldCamera == result.visits[0].worldCamera and draw.worldCamera > 0 and draw.worldScene > 0 \
-		and draw.targetPreview.camera == draw.worldCamera and draw.targetPreview.scene == draw.worldScene \
-		and not Target.registered and not Target.loaded()
+		and draw.targetPreview.camera == draw.worldCamera and draw.targetPreview.scene == draw.worldScene
 
 # The installed wizard's ring supplies VFX_DUR_LIGHT_WHITE_15 (175), whose
 # duration program 302 adds a local light alongside the 48 braziers.
@@ -2664,7 +2663,7 @@ func _process(_delta: float) -> void:
 							return
 						_ready_at = Time.get_ticks_msec()
 						return
-					Target.set_alloy_hover(2, _preview_point, desktop.get_instance_id())
+					Target.set_hover(2, _preview_point, desktop.get_instance_id())
 					var draw: Dictionary = renderer.stats()
 					var preview: Dictionary = draw.targetPreview
 					var expected: Dictionary = Target.current

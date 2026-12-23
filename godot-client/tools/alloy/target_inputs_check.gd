@@ -8,7 +8,7 @@ const Cursor := preload("res://systems/native_mouse_cursor.gd")
 const Modal := preload("res://systems/native_data/modal_order.gd")
 const Catalog := preload("res://systems/native_data/resource_catalog.gd")
 const TwoDA := preload("res://systems/native_data/two_da.gd")
-const Target := preload("res://systems/native_render/native_target_preview_shader.gd")
+const Target := preload("res://systems/native_data/spell_target_input.gd")
 const ID := 751
 const AREA := 37
 const SPELL := 58
@@ -55,18 +55,23 @@ func _run() -> bool:
 	pointer.focused = true
 	pointer.target_preview_owner = desktop.get_instance_id()
 	var source := {"id":ID, "areaId":AREA, "objectType":5, "clientKnownLifetime":1, "nativeLifetime":1}
-	Target.use_alloy()
+	Target.reset()
 	desktop.set_world(1, AREA, ID, {ID:source}, {})
 	if not _begin(): return false
 	if not _check(not desktop.target_notice.is_empty() and "target_prompt" not in desktop, "target notice owner"): return false
-	if not _check(not Target.loaded() and not Target.registered and not Target.current.has("player"),
-			"Godot shader or player lookup active"): return false
+	if not _check(not Target.current.has("player") and not pointer.has_method("publish_software")
+			and "software_pointer" not in pointer and "textures" not in pointer,
+			"Godot cursor or player lookup active"): return false
+	var input_script: Script = Target
+	for method: Dictionary in input_script.get_script_method_list():
+		if not _check(method.name not in [&"code", &"load_profile", &"ensure", &"use_alloy"],
+				"Godot target shader entry " + str(method.name)): return false
 	var previous := Target.current
 	var stale := source.duplicate()
 	stale.clientKnownLifetime += 1
 	if not _check(desktop.target_preview_scope_current(source) and not desktop.target_preview_scope_current(stale),
 			"world caster disclosure mismatch"): return false
-	Target.set_alloy_hover(2, Vector3.ZERO, ui.get_instance_id())
+	Target.set_hover(2, Vector3.ZERO, ui.get_instance_id())
 	if not _check(Target.current == previous, "foreign owner moved the point"): return false
 	pointer.set_publishing(false)
 	if not _check(not Target.current.enabled and Target.has_activation(desktop.get_instance_id()),

@@ -11,7 +11,6 @@ const StandardLight=preload("res://systems/native_render/native_standard_light.g
 const SurfaceTransfer=preload("res://systems/native_render/native_surface_transfer.gd")
 const InstanceContract=preload("res://systems/native_render/native_material_contract.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
-const SpellTarget=preload("res://systems/native_render/native_target_preview_shader.gd")
 const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
 const StockVertexLight=preload("res://systems/native_render/native_stock_vertex_light.gd")
 const StockVertexReflection=preload("res://systems/native_render/native_stock_reflection_quality.gd")
@@ -174,13 +173,9 @@ func _refresh_stock_vertex_shader() -> void:
 	var filter_name:=filtering_name(filter_mode)
 	var culling:="cull_disabled" if programmed_two_sided else "cull_back"
 	var reflected:=_stock_vertex_reflection()
-	var target_preview:=SpellTarget.loaded()
 	var keyhole:=stock_keyhole_terrain and Keyhole.loaded()
 	var key:="stock-quality-vertex:"+filter_name+":"+culling+":"+str(gamma)+":"+str(alpha_discard)+":"+str(live_scene)
 	if reflected: key+=":2d-reflection:"+str(named_reflection_anisotropy)
-	if target_preview:
-		SpellTarget.ensure()
-		key+="|target:"+SpellTarget.source_identity()
 	if keyhole: key+="|keyhole:"+Keyhole.source_identity()
 	if native_surface_output:
 		preload("res://systems/native_render/native_surface_state.gd").ensure()
@@ -189,10 +184,9 @@ func _refresh_stock_vertex_shader() -> void:
 	if not shader_cached:
 		var program:=Shader.new()
 		program.code=StockVertexLight.code(filter_name,culling,gamma,alpha_discard,live_scene,reflected,named_reflection_anisotropy,
-			SpellTarget.code() if target_preview else "",Keyhole.code() if keyhole else "",native_surface_output,native_tile_fog_enabled)
+			Keyhole.code() if keyhole else "",native_surface_output,native_tile_fog_enabled)
 		if native_surface_output:
-			var keyhole_depth := keyhole and not alpha_discard and Keyhole.depth_program_verified() \
-				and (not target_preview or SpellTarget.preserves_opaque_depth())
+			var keyhole_depth := keyhole and not alpha_discard and Keyhole.depth_program_verified()
 			if not keyhole or keyhole_depth:
 				InstanceContract.register_program(program,program.code,native_tile_fog_enabled,false,keyhole_depth)
 		shaders[key]=program
@@ -266,7 +260,7 @@ func shader_variant_key() -> String:
 	return key
 
 # Ordinary stock vslit/fslit without normal/environment maps, point lights,
-# or target/keyhole overlays. An admitted raw surface can read live planar fog.
+# or keyhole overlays. An admitted raw surface can read live planar fog.
 # Both stock gamma and fragment lighting are off.
 func private_baked_vertex_material(context: Dictionary) -> ShaderMaterial:
 	const StockFog := preload("res://systems/native_render/native_static_mesh_relight_fog.gd")
@@ -278,9 +272,8 @@ func private_baked_vertex_material(context: Dictionary) -> ShaderMaterial:
 	if transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and not cutout:return null
 	var fog := context.get("stock_planar_fog") as StockFog
 	if context.has("stock_planar_fog") and (fog == null or not native_surface_output or not fog.ready()): return null
-	var targeting:=SpellTarget.loaded()
 	var keyhole:=stock_keyhole_terrain and Keyhole.loaded()
-	if (targeting or keyhole) and fog==null:return null
+	if keyhole and fog==null:return null
 	var early := context.get("stock_early_vertex_lights") as StockEarly
 	if context.has("stock_early_vertex_lights") and (early == null or fog == null or not early.ready): return null
 	var normal: Dictionary = context.get("stock_mapped_bake_normal",_stock_normal)
@@ -297,13 +290,12 @@ func private_baked_vertex_material(context: Dictionary) -> ShaderMaterial:
 	var key := "stock-ordinary-baked-vertex:"+filter_name+":"+culling+ (":planar-display" if fog != null else "")
 	if early != null: key += ":early-dynamic"
 	if cutout: key += ":stock-static-cutout"
-	if targeting:key+="|target:"+SpellTarget.source_identity()
 	if keyhole:key+="|keyhole:"+Keyhole.source_identity()
 	if mapped:
 		var detail_filter := filtering_name(normal.filter)
 		key += ":mapped-pair8:"+detail_filter+":"+str(standard_quality)
 		if not shaders.has(key):
-			var code := MappedLight.code(culling,filter_name,detail_filter,standard_quality,targeting,keyhole)
+			var code := MappedLight.code(culling,filter_name,detail_filter,standard_quality,keyhole)
 			if code.is_empty(): return null
 			var program := Shader.new()
 			program.code = code
@@ -342,7 +334,7 @@ void fragment(){
  ALBEDO=OUTPUT_IS_SRGB?result:sign(result)*pow(abs(result),vec3(2.2));
 }
 """ % [culling,filter_name]).strip_edges()
-		code = Overlay.apply(code,targeting,keyhole)
+		code = Overlay.apply(code,keyhole)
 		if code.is_empty():return null
 		if fog != null:
 			code = StockFog.surface_shader(code)
@@ -380,16 +372,10 @@ void fragment(){
 	view.set_shader_parameter("stock_alpha_discard",0.2 if cutout else float(context.discard))
 	return view
 
-static func godot_surface_code(filtering: String,draw_modes: String,defines: String,alpha_code: String,reflection_anisotropy: bool=false,target_preview: bool=false,two_sided: bool=false) -> String:
-	var target_fragment := """
- vec3 target_weight=nwn_target_overlay((INV_VIEW_MATRIX*vec4(VERTEX,1.0)).xyz);
- if(any(notEqual(target_weight,vec3(0.0)))){
-  ALBEDO=mix(ALBEDO,vec3(1.0),target_weight);
- }
-""" if target_preview else ""
+static func godot_surface_code(filtering: String,draw_modes: String,defines: String,alpha_code: String,reflection_anisotropy: bool=false,two_sided: bool=false) -> String:
 	return "shader_type spatial;\nrender_mode "+("cull_disabled" if two_sided else "cull_back")+draw_modes+";\n"+defines+"""
 global uniform sampler2D nwn_native_environment;
-"""+StandardLight.reflection_code(reflection_anisotropy)+(SpellTarget.code() if target_preview else "")+"""
+"""+StandardLight.reflection_code(reflection_anisotropy)+"""
 global uniform bool nwn_native_environment_ready;
 uniform sampler2D native_texture : source_color,repeat_enable,%s;
 uniform bool native_has_texture=false;
@@ -423,33 +409,13 @@ void fragment(){
  if(native_emission_enabled){EMISSION=native_godot_emission.rgb;}
  %s
 }
-""" % [filtering,alpha_code+target_fragment]
-const TARGET_MODEL_VARYING:="""
-varying vec3 nwn_model_target_weight;
-vec3 nwn_model_target_retain(vec3 source){
- if(any(notEqual(nwn_model_target_weight,vec3(0.0)))){
-  return source*(vec3(1.0)-nwn_model_target_weight);
- }
- return source;
-}
-"""
-const TARGET_MODEL_FRAGMENT:="""
- nwn_model_target_weight=nwn_target_overlay(nwn_world_vertex);
- if(any(notEqual(nwn_model_target_weight,vec3(0.0)))){
-  EMISSION=mix(EMISSION,vec3(1.0),nwn_model_target_weight);
- }
-"""
+""" % [filtering,alpha_code]
 const KEYHOLE_VERTEX_STAGE := """
  nwn_keyhole_offset=nwn_keyhole_begin((MODELVIEW_MATRIX*vec4(VERTEX,1.0)).xyz,MODEL_MATRIX,INV_VIEW_MATRIX,MAIN_CAM_INV_VIEW_MATRIX);
 """
 const KEYHOLE_FRAGMENT_STAGE := """
- %snwn_keyhole_color_factor=nwn_keyhole_factor(VERTEX,nwn_world_vertex,FRAGCOORD.xy,VIEWPORT_SIZE);
+ nwn_keyhole_color_factor=nwn_keyhole_factor(VERTEX,nwn_world_vertex,FRAGCOORD.xy,VIEWPORT_SIZE);
  EMISSION*=nwn_keyhole_color_factor;
-"""
-const KEYHOLE_TARGET_RETAIN := """
- if(nwn_keyhole_color_factor!=1.0){
-  nwn_model_target_weight=vec3(1.0)-(vec3(1.0)-nwn_model_target_weight)*nwn_keyhole_color_factor;
- }
 """
 var _stock_legacy_actor_lights: Texture2D
 var _stock_legacy_actor_palette: Texture2D
@@ -493,16 +459,14 @@ func _refresh_stock_legacy_actor_shader() -> bool:
 	# The authored layered raster enters stock alpha even when every sampled
 	# texel is opaque. Leave the live Gob's normal transparency owner intact.
 	var blended:=modular or transparency==BaseMaterial3D.TRANSPARENCY_ALPHA
-	var target:=SpellTarget.loaded()
 	var environment_filter:=""
 	var key:="stock-legacy-actor:"+filter+":"+culling+":"+str(blended)
 	if reflective:
 		environment_filter="filter_linear_mipmap_anisotropic" if named_reflection_anisotropy else "filter_linear_mipmap"
 		key+="|environment:"+environment_filter
-	if target:key+="|target:"+SpellTarget.source_identity()
 	var shader_cached := shaders.has(key)
 	if not shader_cached:
-		var code:=ActorLegacy.shader_code(filter,culling,blended,target,environment_filter)
+		var code:=ActorLegacy.shader_code(filter,culling,blended,environment_filter)
 		if code.is_empty():return false
 		var program:=Shader.new()
 		program.code=code
@@ -537,9 +501,6 @@ func refresh_shader() -> void:
 	var diffuse_probe := uses_diffuse_material_probe()
 	var local_probe := uses_local_material_probe()
 	var screen_receiver := not blended and local_probe
-	# The lit Godot fallback has a built-in BRDF without an RGB light seam.
-	# Both normal native outputs and the unshaded Godot garment are separable.
-	var target_preview:=SpellTarget.loaded() and (not godot_surface or godot_garment_shading=="unshaded")
 	var keyhole:=stock_keyhole_terrain and Keyhole.loaded() and not godot_surface
 	var stock_uv_matrix: bool=not _stock_vertex_light.is_empty() and _stock_vertex_light.part.uv_basis!=Vector4(1,0,0,1)
 	var key:=shader_variant_key()
@@ -551,9 +512,6 @@ func refresh_shader() -> void:
 	if stock_normal: key+=("|stock-pair10:" if combined_reflection else "|stock-pair8:")+detail_filter
 	var stock_reflection:=_stock_vertex_reflection()
 	if stock_reflection: key+="|stock-quality-2d-reflection"
-	if target_preview:
-		SpellTarget.ensure()
-		key+="|target:"+SpellTarget.source_identity()
 	if keyhole:
 		key+="|keyhole:"+Keyhole.source_identity()
 	var shader_cached := shaders.has(key)
@@ -576,7 +534,6 @@ func refresh_shader() -> void:
 			if blended: alpha_code+="ALPHA=garment_alpha;"
 		var godot_modes:=draw_modes+(",unshaded" if godot_garment_shading=="unshaded" else "")
 		var reflected_sampler := named_reflection() and named_reflection_anisotropy
-		var target_source: String = SpellTarget.code()+TARGET_MODEL_VARYING if target_preview and not godot_surface else ""
 		var light_source: String = Palette.shader_code()
 		if material_detail or diffuse_probe or local_probe:
 			MaterialDetailState.ensure()
@@ -603,11 +560,8 @@ func refresh_shader() -> void:
 			# existing world-position payload, within Forward+'s varying limit.
 			light_source=light_source.replace("varying vec3 nwn_world_vertex;", "varying vec4 nwn_world_vertex_and_keyhole;\n#define nwn_world_vertex nwn_world_vertex_and_keyhole.xyz\n#define nwn_keyhole_offset nwn_world_vertex_and_keyhole.w\n")
 			keyhole_source=Keyhole.code(true)
-			keyhole_fragment=KEYHOLE_FRAGMENT_STAGE % ("float " if target_preview else "")
-			# Both effects multiply the retained part of the native light sum.
-			# Reuse its exact per-channel weight on the composed program.
-			if target_preview: keyhole_fragment+=KEYHOLE_TARGET_RETAIN
-			else: keyhole_source+="\nvarying float nwn_keyhole_color_factor;\n"
+			keyhole_fragment=KEYHOLE_FRAGMENT_STAGE
+			keyhole_source+="\nvarying float nwn_keyhole_color_factor;\n"
 		var diffuse_weight := "(1.0-nwn_environment_specularity)" if standard_specular else "1.0"
 		if material_detail:
 			diffuse_weight = "(nwn_detail_terms.y>=0.0?nwn_detail_terms.y:" + diffuse_weight + ")"
@@ -619,10 +573,7 @@ func refresh_shader() -> void:
 			var geometric_fade:="(lighting.y>0.5?1.0:clamp(10.0*dot(nwn_stock_surface_normal,LIGHT),0.0,1.0))"
 			diffuse_result="("+diffuse_result+")*"+geometric_fade
 			specular_result="("+specular_result+")*"+geometric_fade
-		if target_preview and not godot_surface:
-			diffuse_result="nwn_model_target_retain("+diffuse_result+")"
-			specular_result="nwn_model_target_retain("+specular_result+")"
-		if keyhole and not target_preview:
+		if keyhole:
 			diffuse_result="("+diffuse_result+")*nwn_keyhole_color_factor"
 			specular_result="("+specular_result+")*nwn_keyhole_color_factor"
 		var specular_output:=("vec3 nwn_surface_specular=" if native_surface_output else "SPECULAR_LIGHT+=")+specular_result+";" if standard_specular else ("vec3 nwn_surface_specular=vec3(0.0);" if native_surface_output else "")
@@ -633,7 +584,7 @@ func refresh_shader() -> void:
 			diffuse_ambient += "*nwn_material_ambient_shape(normalize(mat3(INV_VIEW_MATRIX)*NORMAL),nwn_world_vertex,CAMERA_VISIBLE_LAYERS)"
 		var material_ambient := "if(nwn_material_detail>0) EMISSION=ALBEDO*(%s*nwn_detail_terms.x*%s+(native_emission_enabled?native_emission:vec3(0.0)))+nwn_detail_emission;" % [diffuse_ambient, diffuse_weight] if material_detail else ""
 		var ambient_light_ao := "if(nwn_material_detail>0 && lighting.y>0.5) response*=nwn_detail_terms.x;" if material_detail else ""
-		var shader_code: String=godot_surface_code(filtering,godot_modes,reflection_define,alpha_code,reflected_sampler,target_preview,programmed_two_sided) if godot_surface else ("shader_type spatial;\nrender_mode diffuse_lambert,"+("" if standard_specular or native_surface_output else "specular_disabled,")+"ambient_light_disabled,"+culling+draw_modes+(",fog_disabled" if native_surface_output else "")+";\n"+reflection_define+light_source+(StandardLight.code(standard_quality,reflected_sampler,stock_normal,stock_normal and native_surface_output) if standard_specular else "")+(SurfaceTransfer.code(native_tile_fog_enabled) if native_surface_output else "")+target_source+keyhole_source+"""
+		var shader_code: String=godot_surface_code(filtering,godot_modes,reflection_define,alpha_code,reflected_sampler,programmed_two_sided) if godot_surface else ("shader_type spatial;\nrender_mode diffuse_lambert,"+("" if standard_specular or native_surface_output else "specular_disabled,")+"ambient_light_disabled,"+culling+draw_modes+(",fog_disabled" if native_surface_output else "")+";\n"+reflection_define+light_source+(StandardLight.code(standard_quality,reflected_sampler,stock_normal,stock_normal and native_surface_output) if standard_specular else "")+(SurfaceTransfer.code(native_tile_fog_enabled) if native_surface_output else "")+keyhole_source+"""
 uniform sampler2D native_texture : repeat_enable,%s;
 uniform bool native_has_texture=false;
 uniform vec3 native_ambient=vec3(1.0);
@@ -667,7 +618,7 @@ void light(){
 	(StockNormalDraw.FRAGMENT if stock_normal else "")+(StandardLight.fragment_code(material_detail,local_probe) if standard_specular else "")
 		+(SCREEN_REFLECTION_RECEIVER if screen_receiver else ""),diffuse_ambient,"(1.0-nwn_environment_specularity)" if standard_specular else "1.0",
 	material_ambient,"EMISSION+=nwn_specular_color*nwn_environment_rgb*nwn_native_ambient*native_ambient*nwn_standard_environment_scale();" if standard_specular else "",
-	alpha_code+(TARGET_MODEL_FRAGMENT if target_preview else "")+keyhole_fragment,SurfaceTransfer.fragment_code() if native_surface_output else "",
+	alpha_code+keyhole_fragment,SurfaceTransfer.fragment_code() if native_surface_output else "",
 	"("+cosine_term+")" if stock_normal and standard_quality==2 else cosine_term,
 	"+(lighting.y>0.5?0.0:nwn_standard_translucence(dot(NORMAL,LIGHT)))" if standard_specular else "",
 	ambient_light_ao,"vec3 nwn_surface_diffuse=" if native_surface_output else "DIFFUSE_LIGHT+=",diffuse_result,specular_output,
@@ -678,8 +629,7 @@ void light(){
 		program.code=shader_code
 		Timing.finish("publication_material_shader_code_submit_ms",code_began)
 		var contract_began:=Timing.begin()
-		var depth_only_material := (native_surface_output and not godot_surface and alpha_code.is_empty()
-			and (not target_preview or SpellTarget.preserves_opaque_depth()))
+		var depth_only_material := native_surface_output and not godot_surface and alpha_code.is_empty()
 		var keyhole_depth := keyhole and depth_only_material and Keyhole.depth_program_verified()
 		if not keyhole or keyhole_depth:
 			InstanceContract.register_program(program,shader_code,native_surface_output and native_tile_fog_enabled,

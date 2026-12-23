@@ -8,7 +8,6 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 const StaticDrawInvalidation=preload("res://systems/native_render/static_draw_invalidation.gd")
 const Recipe=preload("res://systems/native_render/native_model_recipe.gd")
 const PlacementJob=preload("res://systems/native_render/model_placement_job.gd")
-const SpellTarget=preload("res://systems/native_render/native_target_preview_shader.gd")
 const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
 static var _construction_counts: Dictionary={"templates_built":0,"recipe_capture_attempts":0,"recipe_templates_built":0,"recipe_capture_fallbacks":0,"recipe_clones":0,"packed_templates_built":0,"packed_clones":0,"first_root_reuses":0}
 static var _recipe_fallback_reasons: Dictionary={}
@@ -212,7 +211,6 @@ static func identity(bundle: Dictionary, pool) -> String:
 	if pool.native_lighting: policy.append("native-enhanced-lighting-v1")
 	if pool.native_standard: policy.append("native-standard-retail-v1")
 	if pool.native_surface_output: policy.append("native-surface-gamma-v1")
-	if SpellTarget.loaded() and (pool.native_lighting or pool.unshaded): policy.append(SpellTarget.source_identity())
 	if bundle.get("stock_keyhole_terrain",false) and Keyhole.loaded() and pool.native_lighting and not pool.unshaded:policy.append(Keyhole.source_identity())
 	if OS.get_cmdline_user_args().has("--base-scenery-draw=merged"):policy.append("base-static-draw-proof-v1")
 	if cooperative(pool):policy.append(Recipe.REVISION)

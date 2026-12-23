@@ -103,17 +103,14 @@ static func _direct_source(reader,name: String,raster: Dictionary,reflection_rea
 	source.companion_sha256=companion.sha256
 	return source
 
-static func code(filtering: String, culling: String, gamma: bool, alpha_discard: bool, live_scene: bool=false, reflected: bool=false, reflection_anisotropy: bool=false, target_code: String="", keyhole_code: String="", native_surface: bool=false, tile_fog: bool=false) -> String:
+static func code(filtering: String, culling: String, gamma: bool, alpha_discard: bool, live_scene: bool=false, reflected: bool=false, reflection_anisotropy: bool=false, keyhole_code: String="", native_surface: bool=false, tile_fog: bool=false) -> String:
 	var reflection_filter:="filter_linear_mipmap_anisotropic" if reflection_anisotropy else "filter_linear_mipmap"
 	var effect_source:=""
 	var effect_vertex:=""
 	var effect_fragment:=""
-	if not target_code.is_empty() or not keyhole_code.is_empty():
-		effect_source="varying vec3 stock_vertex_world;\n"+target_code+keyhole_code
-		effect_vertex="stock_vertex_world=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;"
-	if not target_code.is_empty():
-		effect_fragment="result=mix(result,vec3(1.0),nwn_target_overlay(stock_vertex_world));"
 	if not keyhole_code.is_empty():
+		effect_source="varying vec3 stock_vertex_world;\n"+keyhole_code
+		effect_vertex="stock_vertex_world=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;"
 		effect_vertex+="nwn_keyhole_offset=nwn_keyhole_begin(position_view,MODEL_MATRIX,INV_VIEW_MATRIX,MAIN_CAM_INV_VIEW_MATRIX);"
 		effect_fragment+="result*=nwn_keyhole_factor(VERTEX,stock_vertex_world,FRAGCOORD.xy,VIEWPORT_SIZE);"
 	var surface_fragment:=""

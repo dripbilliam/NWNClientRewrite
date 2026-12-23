@@ -217,12 +217,12 @@ func set_targeting_feedback(mode: int) -> void:
 		world.targeting_feedback.set_mode(mode)
 
 func apply_spell_targeting_preferences() -> void:
-	var preview := preload("res://systems/native_render/native_target_preview_shader.gd")
+	var preview := preload("res://systems/native_data/spell_target_input.gd")
 	preview.configure(render_settings.spell_targeting_effect_enabled, render_settings.spell_target_colors)
 
 func configure_spell_targeting_profile() -> void:
 	var available := is_instance_valid(_alloy_renderer)
-	if available: preload("res://systems/native_render/native_target_preview_shader.gd").use_alloy()
+	if available: preload("res://systems/native_data/spell_target_input.gd").reset()
 	if render_settings.spell_targeting_available != available:
 		render_settings.spell_targeting_available = available
 		render_settings.stock_values_changed.emit()
@@ -2412,7 +2412,7 @@ func configure_pregame_pointer(_text,source,cache_path: String) -> void:
 	pregame_pointer.set_publishing(not is_instance_valid(gameplay_ui))
 	pregame_pointer.set_hardware_enabled(render_settings.hardware_mouse_pointer)
 	pregame_pointer.set_scale_override(render_settings.mouse_scale_enabled,render_settings.mouse_scale)
-	pregame_pointer.configure(null,source,cache_path,true,is_instance_valid(_alloy_renderer))
+	pregame_pointer.configure(null,source,cache_path,true)
 func configure_gameplay_pointer(pointer) -> void:
 	if is_instance_valid(pregame_pointer): pregame_pointer.set_publishing(false)
 	pointer.set_hardware_enabled(render_settings.hardware_mouse_pointer)

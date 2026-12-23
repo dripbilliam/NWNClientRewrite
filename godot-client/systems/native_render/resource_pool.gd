@@ -11,7 +11,6 @@ const NativeDrawCache=preload("res://systems/native_render/native_draw_cache_run
 const NativeDrawCodec=preload("res://systems/native_render/native_mesh_resource_cache.gd")
 const Anisotropy=preload("res://systems/native_render/native_texture_anisotropy.gd")
 const EnvironmentMapping=preload("res://systems/native_data/creature_environment_mapping.gd")
-const SpellTarget=preload("res://systems/native_render/native_target_preview_shader.gd")
 const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
 const CycleFrames=preload("res://systems/native_data/native_texture_cycle_frames.gd")
 const TextureFrameView=preload("res://systems/native_render/native_texture_frame_view.gd")
@@ -1038,8 +1037,6 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 		key+="|controller:"+controlled_texture+":"+controlled_reflection
 	# Stock source changes affect the compiled model program, not the textures.
 	# Keep the previous material identity on branches with no RGB mix consumer.
-	if SpellTarget.loaded() and (native_lighting and not unshaded or unshaded and not garment_blend.is_empty()):
-		key+="|target:"+SpellTarget.source_identity()
 	if keyhole:
 		key+="|keyhole:"+Keyhole.source_identity()
 	if material_detail_supported:

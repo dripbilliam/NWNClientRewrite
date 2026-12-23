@@ -6,7 +6,7 @@ const Fog := preload("res://systems/native_render/native_static_mesh_relight_fog
 const Overlay := preload("res://systems/native_render/native_static_mesh_relight_overlay.gd")
 
 static func code(culling: String, filtering: String, detail_filter: String, quality: int,
-		target: bool = false, keyhole: bool = false) -> String:
+		keyhole: bool = false) -> String:
 	var header := """
 shader_type spatial;
 render_mode unshaded,fog_disabled,%s;
@@ -24,7 +24,7 @@ varying vec3 stock_baked_rgb;
 varying vec3 stock_baked_direction_view;
 """ % [culling,quality,filtering]
 	var code := header.strip_edges()+Normal.shader_code(detail_filter)+Standard.reflection_code()+PROGRAM
-	var scoped := Overlay.apply(code,target,keyhole,true)
+	var scoped := Overlay.apply(code,keyhole,true)
 	return Fog.surface_shader(scoped) if not scoped.is_empty() else ""
 
 const PROGRAM := """

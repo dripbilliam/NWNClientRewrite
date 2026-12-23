@@ -3,7 +3,6 @@ extends RefCounted
 const Early := preload("res://systems/native_render/native_stock_legacy_vertex_light.gd")
 const Fog := preload("res://systems/native_render/native_static_mesh_relight_fog.gd")
 const Held := preload("res://systems/native_render/native_stock_held_weapon_reflection.gd")
-const Target := preload("res://systems/native_render/native_target_preview_shader.gd")
 const WORLD_SCOPE := &"stock_legacy_actor_source_scope"
 const PART_SOURCE := &"stock_legacy_actor_lighting_source"
 const MODULAR_WORLD_SCOPE := &"stock_legacy_modular_actor_source_scope"
@@ -165,15 +164,9 @@ static func parts(world: Node3D, actor: Node3D) -> Array[ShaderMaterial]:
 		admission.append(material)
 	return admission
 
-static func shader_code(filter: String, cull: String, blend: bool, target: bool, environment_filter: String="") -> String:
+static func shader_code(filter: String, cull: String, blend: bool, environment_filter: String="") -> String:
 	var modes := "unshaded,fog_disabled,"+cull
 	if blend: modes+=",blend_mix,depth_draw_always"
-	var target_source := ""
-	var target_mix := ""
-	if target:
-		Target.ensure()
-		target_source=Target.code()
-		target_mix="result=mix(result,vec3(1.0),nwn_target_overlay((INV_VIEW_MATRIX*vec4(VERTEX,1.0)).xyz));"
 	var code := ("""
 shader_type spatial;
 render_mode %s;
@@ -185,7 +178,6 @@ uniform vec3 native_emission;
 uniform bool native_emission_enabled;
 uniform float native_alpha;
 varying vec3 stock_vertex_light;
-%s
 float stock_actor_display_channel(float value){
  return value>0.0?pow(value,1.0/2.2):value;
 }
@@ -203,12 +195,10 @@ void fragment(){
  vec4 texel=native_has_texture?texture(native_texture,UV):vec4(1.0);
  %s
  vec3 result=texel.rgb*stock_vertex_light;
- %s
  ALBEDO=OUTPUT_IS_SRGB?result:sign(result)*pow(abs(result),vec3(2.2));
 }
-""" % [modes,filter,target_source,
-		"float alpha=clamp(native_alpha,0.0,1.0)*texel.a;if(alpha<=0.2)discard;ALPHA=alpha;" if blend else "",
-		target_mix]).strip_edges()
+""" % [modes,filter,
+		"float alpha=clamp(native_alpha,0.0,1.0)*texel.a;if(alpha<=0.2)discard;ALPHA=alpha;" if blend else ""]).strip_edges()
 	# The ordinary dynamic Gob does not have the terrain Part's static color
 	# pool. Use the same light equation and raw layout with its own phase.
 	code=Early.surface_shader(code).replace("(diffuse+COLOR.rgb)","diffuse")

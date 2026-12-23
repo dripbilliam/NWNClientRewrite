@@ -23,7 +23,7 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
 const Draggable=preload("res://systems/draggable_panel.gd")
 const SpellTargetDescriptor=preload("res://systems/native_data/spell_targeting_descriptor.gd")
-const SpellTargetVisual=preload("res://systems/native_render/native_target_preview_shader.gd")
+const SpellTargetVisual=preload("res://systems/native_data/spell_target_input.gd")
 const INVALID:=2130706432
 const PARTY_COMMANDS=[[0,"Attack nearest","IR_ATTACKNEAREST"],[22,"Follow","IR_FOLLOW"],[10,"Stand ground","IR_STANDGROUND"],[9,"Guard","IR_GUARD"],[4,"Heal me","IR_HEALME"]]
 var rules:=Rules.new()
@@ -847,7 +847,6 @@ func target_preview_descriptor() -> Dictionary:
 # after a disclosure ends cannot transfer a latched preview to a new owner.
 func target_preview_scope_current(world_caster: Variant=null) -> bool:
 	if not _target_input_current(): return false
-	if not SpellTargetVisual.alloy_output: return true
 	return not _preview_caster.is_empty() and _preview_caster.id==actor_id \
 		and _preview_caster.known==world_member_lifetime(actor_id) \
 		and _preview_caster.native==actor().get("nativeLifetime") \
@@ -885,7 +884,7 @@ func show_target_prompt(prompt: String) -> void:
 			retire_script_pointer()
 	var preview:=target_preview_descriptor()
 	_preview_caster.clear()
-	if SpellTargetVisual.alloy_output and not preview.is_empty():
+	if not preview.is_empty():
 		var known: Variant=world_member_lifetime(actor_id)
 		if known!=null:
 			_preview_caster={"id":actor_id,"known":known,"native":actor().get("nativeLifetime")}
