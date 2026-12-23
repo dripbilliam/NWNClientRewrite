@@ -83,7 +83,6 @@ var window_layers
 var key_bindings
 var chat
 var conversation
-var conversation_skin
 var examine
 var examine_skin
 var skin_owner
@@ -188,7 +187,7 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 		request_startup_table("iprp_visualfx")
 		request_startup_table("parts_chest")
 	layer=CanvasLayer.new(); layer.layer=10; add_child(layer); controls=Control.new(); controls.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); controls.mouse_filter=Control.MOUSE_FILTER_IGNORE; layer.add_child(controls)
-	conversation=Conversation.new(); controls.add_child(conversation); conversation.setup(layout,alloy_party); conversation.request.connect(request.emit)
+	conversation=Conversation.new(); controls.add_child(conversation); conversation.setup(layout); conversation.request.connect(request.emit)
 	var examine_surface: Control=modal_surfaces.create_root(controls,layer)
 	examine=preload("res://tools/alloy/cx_examine_panel.gd").new()
 	examine_surface.add_child(examine); examine.setup(layout);examine.set_modal_order(modal_order,modal_surfaces,examine_surface.get_parent())
@@ -239,8 +238,6 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	gui_panel_access=preload("res://systems/native_gui_panel_access.gd").new(); add_child(gui_panel_access); gui_panel_access.configure(self)
 	mouse_cursor=preload("res://systems/native_mouse_cursor.gd").new(); add_child(mouse_cursor); mouse_cursor.configure(self,catalog,cache_path,false,alloy_party)
 	if not alloy_party: mouse_cursor.target_presentation_origin=spell_target_origin
-	if not alloy_party:
-		conversation_skin=preload("res://systems/native_conversation_frame.gd").new(); add_child(conversation_skin); conversation_skin.configure(self,catalog,cache_path)
 	barter=preload("res://systems/native_barter.gd").new(); add_child(barter); barter.configure(self,catalog,cache_path,layout)
 	examine_skin=preload("res://tools/alloy/cx_examine.gd").new()
 	add_child(examine_skin); examine_skin.configure(self)
@@ -270,13 +267,9 @@ func configure_stock_window_slots() -> void:
 	stock_window_slots.watch(desktop.area_map, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.area_map.wanted)
 	stock_window_slots.watch(desktop.journal, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.journal.wanted)
 	stock_window_slots.watch(desktop.players, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.players.wanted)
-	if not alloy_party:
-		stock_window_slots.watch(conversation, StockWindowSlots.DIALOGUE_PRIORITY, func() -> bool: return conversation.opened)
 	stock_window_slots.watch(barter.view, StockWindowSlots.REGULAR_PRIORITY, barter.active, Callable(), null,
 		func() -> int: return int(barter.state.get("serial", -1)))
 	stock_window_slots.set_map(desktop.area_map, desktop.area_map.open)
-	if not alloy_party:
-		stock_window_slots.set_dialogue(conversation, inventory.ui, desktop.sheet)
 	if alloy_party:
 		# CX owns its inventory window independently of the stock panel slots.
 		stock_window_slots.watch(inventory.store_skin, StockWindowSlots.REGULAR_PRIORITY, Callable(), Callable(), null,
@@ -576,7 +569,7 @@ func _update_disclosures(objects: Array, removed: Array) -> Array:
 func set_world(epoch: int,area: int,controlled: int,objects: Array,raw_inventory: Dictionary={},header: Dictionary={}) -> void:
 	var began:=Timing.begin()
 	if generation != epoch or area_id != area or controlled_id != controlled:
-		if alloy_party and generation == epoch and conversation.opened: chat.dialog.end()
+		if generation == epoch and conversation.opened: chat.dialog.end()
 		crafting_dialog.reset()
 		stock_window_slots.end_gameplay_scope()
 	if inventory_revealed() and [generation,area_id,controlled_id]!=[epoch,area,controlled]:
@@ -629,7 +622,7 @@ func update_world(epoch: int,area: int,controlled: int,objects: Array,removed: A
 	if epoch!=generation or area!=area_id: return
 	var began:=Timing.begin()
 	if controlled_id != controlled:
-		if alloy_party and conversation.opened:
+		if conversation.opened:
 			chat.dialog.end()
 			conversation.reset()
 		crafting_dialog.reset()
@@ -1182,7 +1175,7 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 				if pending_speech_logs.size()<512:pending_speech_logs.append({"generation":generation,"connection":overhead_context().connection,"message":message.duplicate(true),"receipt":speech_receipt if not speech_receipt.is_empty() else capture_speech_text(message)})
 			elif not row.is_empty():publish_speech_row(row)
 		"dialog-close":
-			if alloy_party: chat.dialog.end()
+			chat.dialog.end()
 			crafting_dialog.cancel()
 			conversation.reset()
 			door_checks.confirmed_close(message.get("wireDialogClose") == true)
@@ -1192,42 +1185,41 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 			stats.dialogs+=1
 			if message.kind == "dialog-entry":
 				door_checks.entry(message)
-				if alloy_party: row.actorId = controlled_id
-			if not alloy_party or crafting_dialog.enabled or not door_checks.candidate.is_empty():
+				row.actorId = controlled_id
+			if crafting_dialog.enabled or not door_checks.candidate.is_empty():
 				row.rich=Rich.parse(body)
 			if message.kind == "dialog-entry": crafting_dialog.observe_entry(row)
 			conversation.present(row)
-			if alloy_party and message.kind == "dialog-entry": chat.dialog.entry(self, message, body)
+			if message.kind == "dialog-entry": chat.dialog.entry(self, message, body)
 		"dialog-replies":
-			if alloy_party and not conversation.opened: return
-			var choices: Array=message.replies if alloy_party or not message.replies.is_empty() else [{"id":4294967295,"text":{"text":""}}]
+			if not conversation.opened: return
+			var choices: Array=message.replies
 			var replies: Array=[]
 			var labels: Array=[]
 			var helpers: bool = conversation.crafting_panel_active() or not door_checks.candidate.is_empty()
 			for index in choices.size():
 				var row: Dictionary=choices[index]
 				var label:=text.resolve(row.text,int(message.tokenObjectId))
-				if label.is_empty(): label=text.raw({"strRef":0x6ce if bool(message.end) or message.replies.is_empty() else 0x6cd})
-				if alloy_party: labels.append(label)
-				if alloy_party and not helpers:
+				if label.is_empty(): label=text.raw({"strRef":0x6ce if bool(message.end) else 0x6cd})
+				labels.append(label)
+				if not helpers:
 					replies.append({"id":row.id})
 				else:
-					replies.append({"id":row.id,"rich":Rich.parse(label),"available":message.replies.is_empty() or index<int(message.get("firstCount",message.replies.size()-int(message.get("secondCount",0))))})
+					replies.append({"id":row.id,"rich":Rich.parse(label),"available":index<int(message.get("firstCount",message.replies.size()-int(message.get("secondCount",0))))})
 			var presented := {"kind":"dialog-replies","entryId":message.entryId,"end":message.end,
 				"localEnd":message.replies.is_empty(),"replies":replies}
 			stats.dialogs+=1
 			crafting_dialog.cancel()
-			if conversation.opened:
-				var door_controls := door_checks.presented_replies(conversation.entry_rich, replies, int(message.entryId))
-				if not door_controls.is_empty():
-					presented.door_checks = door_controls
+			var door_controls := door_checks.presented_replies(conversation.entry_rich, replies, int(message.entryId))
+			if not door_controls.is_empty():
+				presented.door_checks = door_controls
 			conversation.present(presented)
-			if alloy_party: chat.dialog.replies(conversation, message, labels)
+			chat.dialog.replies(conversation, message, labels)
 		"examine": present_examine(message)
 		"dialog-error":
 			if int(message.get("entryId", -1)) == conversation.entry_id:
 				crafting_dialog.cancel()
-				if alloy_party and conversation.pending: chat.dialog.rejected(conversation)
+				if conversation.pending: chat.dialog.rejected(conversation)
 			conversation.present(message)
 			door_checks.rejected_reply(int(message.get("entryId", -1)))
 func clear_examine_requests() -> void:
@@ -1388,7 +1380,6 @@ func close() -> void:
 	if is_instance_valid(nui): nui.close()
 	if is_instance_valid(barter): barter.close()
 	if is_instance_valid(examine_skin): examine_skin.close()
-	if is_instance_valid(conversation_skin): conversation_skin.close()
 	if is_instance_valid(gui_panel_access): gui_panel_access.close()
 	if is_instance_valid(desktop): desktop.close()
 	if is_instance_valid(assets): assets.close()

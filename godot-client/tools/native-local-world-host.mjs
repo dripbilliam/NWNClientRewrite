@@ -95,7 +95,9 @@ async function command(message){
   else if(message.kind==='pickup')await session.itemAction({...scope,itemId:message.targetId,operation:'pickup'});
   else if(message.kind==='chat')await session.chat({...scope,actorId:session.world.localObjectId,channel:message.channel,text:message.text,...(message.recipient?{recipient:message.recipient}:{})});
   else if(message.kind==='reply'){
-   const result=await submitNativeDialogReply(session,{...scope,entryId:message.entryId,replyId:message.replyId,abort:message.abort},value=>send({kind:'ui-protocol',generation:message.generation,message:value}));
+   const result=await submitNativeDialogReply(session,{...scope,actorId:message.actorId,ownerId:message.ownerId,
+    entryId:message.entryId,replyId:message.replyId,abort:message.abort},
+    value=>send({kind:'ui-protocol',generation:message.generation,message:value}),{alloyRenderer:true});
    if(result.resynchronized)report.dialogResynchronizations=(report.dialogResynchronizations??0)+1;
   }
   else await session.examine({...scope,actorId:session.world.localObjectId,targetId:message.targetId});

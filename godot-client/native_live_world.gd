@@ -571,6 +571,9 @@ func _send_profiled(value: Dictionary) -> void:
 		_entry_ready_enqueued(value)
 	elif kind=="examine" and is_instance_valid(gameplay_ui):
 		gameplay_ui.begin_examine_request(int(value.get("targetId",-1)))
+	elif kind=="interact" and value.get("action") == "door.open" and is_instance_valid(gameplay_ui):
+		# Correlate helper speakers for both radial and pointer opens, only after enqueue.
+		gameplay_ui.door_checks.observe_door_open(int(value.targetId))
 func flush_protocol_output() -> void:
 	if peer.get_status()!=StreamPeerTCP.STATUS_CONNECTED: return
 	var writer: Callable = Callable(peer, "put_partial_data") if _entry_ready_write_fences.is_empty() else _entry_ready_write
@@ -2059,8 +2062,6 @@ func world_action(hit: Dictionary, from_pointer := false) -> bool:
 	if base.get("action","") == "trigger.transition":
 		return dispatch_pointer_waypoint(base,hit)
 	if is_instance_valid(keyboard): keyboard.stop()
-	if base.get("action") == "door.open" and is_instance_valid(gameplay_ui):
-		gameplay_ui.door_checks.observe_door_open(id)
 	report.pointer_commands=int(report.get("pointer_commands",0))+1; send(base)
 	return true
 func click_runs(hit: Dictionary) -> bool:
@@ -2172,36 +2173,59 @@ func probe_interact(id: int) -> void:
 	if closing: return
 	if int(gameplay_ui.stats.examines)==before: fail("Server examine result did not reach native UI"); return
 	gameplay_ui.examine.hide()
+	# Only this local tutorial probe observes reply text. CX owns the
+	# available choices, number keys, Escape and local close.
+	var dialog = gameplay_ui.chat.dialog
+	var page := {}
+	var observe := func(serial: int, labels: Array):
+		page.serial = serial
+		page.labels = labels
+	dialog.page_received.connect(observe)
 	world_action({"id":id,"entity":registry.entities[id]})
-	deadline=Time.get_ticks_msec()+20000
-	while not closing and gameplay_ui.conversation.entry_id<0 and Time.get_ticks_msec()<deadline: await process_frame
+	var choices := await _probe_dialogue(gameplay_ui, page)
+	dialog.page_received.disconnect(observe)
 	if closing: return
-	if gameplay_ui.conversation.entry_id<0: fail("Server conversation did not reach native reply controls"); return
-	var choices:=0
-	while gameplay_ui.conversation.opened and gameplay_ui.conversation.entry_id>=0 and choices<16:
-		if gameplay_ui.conversation.reply_ids.is_empty(): break
-		# Local Prelude fixture policy only: choose an offered tutorial skip or
-		# goodbye. No DLG scripts execute here; the original server owns them.
-		var selected:=0
-		var preferred:=["not interested in a tutorial","not need tutorial","goodbye","time for me to go","not really interested in chatting"]
-		var found:=false
-		for phrase in preferred:
-			for index in gameplay_ui.conversation.replies.get_child_count():
-				var button: Button=gameplay_ui.conversation.replies.get_child(index)
-				if str(button.get_child(0).get_parsed_text()).to_lower().contains(phrase): selected=index; found=true; break
-			if found: break
-		gameplay_ui.conversation.choose(gameplay_ui.conversation.reply_ids[selected]); choices+=1
-		deadline=Time.get_ticks_msec()+8000
-		while not closing and gameplay_ui.conversation.opened and (gameplay_ui.conversation.pending or gameplay_ui.conversation.entry_id<0) and Time.get_ticks_msec()<deadline: await process_frame
-		if closing: return
-		if Time.get_ticks_msec()>=deadline: break
-	if gameplay_ui.conversation.opened: gameplay_ui.conversation.choose(4294967295,true)
-	deadline=Time.get_ticks_msec()+5000
-	while not closing and gameplay_ui.conversation.opened and Time.get_ticks_msec()<deadline: await process_frame
-	if closing: return
-	report.interaction_probe={"target":id,"examine_received":int(gameplay_ui.stats.examines)>before,"server_dialog_closed":not gameplay_ui.conversation.opened,"choices":choices,"scope":"Rendered target through normal native action callback; real server examine and conversation, bounded native first-reply choices and server close"}
+	if choices < 0: fail("Prelude did not receive a current CX conversation or accept its input"); return
+	report.interaction_probe={"target":id,"examine_received":int(gameplay_ui.stats.examines)>before,
+		"server_dialog_closed":not gameplay_ui.conversation.opened,"choices":choices,
+		"scope":"Rendered target, server examine and conversation, CX keyboard selection and close"}
 	if gameplay_ui.conversation.opened: fail("Server conversation close did not reach native UI"); return
 	send({"kind":"interact-probe-done","generation":epoch})
+
+func _probe_dialogue(ui, page: Dictionary) -> int:
+	var panel = ui.conversation
+	var choices := 0
+	var deadline := Time.get_ticks_msec() + 20000
+	var last := -1
+	var escaped := false
+	var preferred := ["not interested in a tutorial","not need tutorial","goodbye","time for me to go","not really interested in chatting"]
+	while not closing and Time.get_ticks_msec() < deadline:
+		await process_frame
+		if closing or ui != gameplay_ui or not is_instance_valid(panel): return -1
+		if not panel.opened:
+			if last >= 0: return choices
+			continue
+		if panel.pending or panel.serial == last or page.get("serial", -1) != panel.serial \
+				or ui.chat.dialog.waiting(ui) or not root.has_focus() or not ui.chat._focused or ui.chat.keyboard: continue
+		if escaped: return -1
+		last = panel.serial
+		var key := KEY_ESCAPE
+		if choices < 16 and not page.labels.is_empty():
+			var index := -1
+			for phrase in preferred:
+				for row in mini(10, page.labels.size()):
+					if str(page.labels[row]).to_lower().contains(phrase):
+						index = row
+						break
+				if index >= 0: break
+			key = (KEY_0 + ((maxi(0,index) + 1) % 10)) as Key
+			choices += 1
+		escaped = key == KEY_ESCAPE
+		preload("res://tools/alloy/chat_check.gd")._key(root, key, 0 if key == KEY_ESCAPE else int(key))
+		if panel.opened and not panel.pending and panel.serial == last: return -1
+		deadline = Time.get_ticks_msec() + 8000
+	return -1
+
 func probe_door(id: int) -> void:
 	var old_epoch:=epoch
 	if not registry.entities.has(id): fail("Original campaign door is not rendered"); return

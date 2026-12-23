@@ -1,6 +1,5 @@
 extends "res://systems/arelith_dialog_panel.gd"
-## The workstation has its own presentation, but choices are always the
-## current server offers. The conversation owner handles input and sending.
+## Search the recipe index for a live production-by-ID offer. CX owns the dialogue choices.
 signal recipe_selected(id: int)
 const RecipeIndex = preload("res://systems/native_data/crafting_recipe_index.gd")
 const PAGE_SIZE := 30
@@ -16,19 +15,14 @@ var _offset := 0
 var _previous := Button.new()
 var _next := Button.new()
 var _stats := HBoxContainer.new()
-var _prompt_card: PanelContainer
-var _prompt: RichTextLabel
 var _rank := Label.new()
 var _points := Label.new()
 var _points_card: PanelContainer
 var _scroll := ScrollContainer.new()
-var _list: VBoxContainer
-var _caption: Label
 var _footer := HBoxContainer.new()
 var _status := Label.new()
-var _buttons: Array[Button] = []
 
-func setup(search_only := false) -> void:
+func setup() -> void:
 	setup_surface()
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 9)
@@ -62,20 +56,6 @@ func setup(search_only := false) -> void:
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(_scroll)
-	if not search_only:
-		_list = VBoxContainer.new()
-		_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		_scroll.add_child(_list)
-		_caption = Label.new()
-		_caption.add_theme_color_override("font_color", BRASS)
-		_list.add_child(_caption)
-		_caption.text = tr("Choose an action")
-		_prompt_card = _card(Color("22231b"), Color("504932"))
-		_list.add_child(_prompt_card)
-		_prompt = ServerText.label({}, 0)
-		_prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		_prompt_card.add_child(_prompt)
 	_results.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_results.add_theme_constant_override("separation", 5)
 	_scroll.add_child(_results)
@@ -113,7 +93,7 @@ func _add_stat(parent: HBoxContainer, caption: String, value: Label) -> PanelCon
 	column.add_child(value)
 	return card
 
-func render(details: Dictionary, prompt: Dictionary, rows: Array, busy: bool) -> void:
+func render(details: Dictionary, busy: bool) -> void:
 	_stats.visible = details.root
 	_search.visible = details.root
 	if details.root:
@@ -122,56 +102,7 @@ func render(details: Dictionary, prompt: Dictionary, rows: Array, busy: bool) ->
 		_points_card.visible = int(details.points) >= 0
 	_search.text = ""
 	_filter("")
-	if _list == null:
-		set_busy(busy)
-		return
-	var compact := not bool(details.root) and rows.size() > 6
-	_list.add_theme_constant_override("separation", 3 if compact else 6)
-	_caption.visible = details.root
-	_prompt_card.visible = not details.root and not str(prompt.get("text", "")).is_empty()
-	if not details.root: ServerText.set_text(_prompt, prompt)
-	for button in _buttons:
-		button.get_parent().remove_child(button)
-		button.queue_free()
-	_buttons.clear()
-	for row: Dictionary in rows:
-		if not row.get("offered", true): continue
-		var text := str(row.rich.text).strip_edges().trim_prefix("[").trim_suffix("]").strip_edges()
-		if text.to_lower() == "preview properties": continue
-		var index := _buttons.size()
-		var done := text.to_lower() == "done"
-		if text.ends_with(" products)") or text.ends_with(" product)"):
-			var count_start := text.rfind("(")
-			if count_start > 0:
-				text = text.left(count_start).strip_edges() + "   " + text.substr(count_start)
-		var shortcut := "%d.   " % ((index + 1) % 10) if index < 10 else ""
-		var button := _button(shortcut + text)
-		button.name = "Reply%d" % index
-		button.focus_mode = Control.FOCUS_NONE
-		button.custom_minimum_size.y = 30 if compact and not done else 38
-		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-		button.alignment = HORIZONTAL_ALIGNMENT_CENTER if done else HORIZONTAL_ALIGNMENT_LEFT
-		_style_button(button, ButtonTone.SECONDARY)
-		if done:
-			button.custom_minimum_size.x = 102
-			button.size_flags_horizontal = Control.SIZE_SHRINK_END
-			_footer.add_child(button)
-			_footer.move_child(button, _resize_grip.get_index())
-		else:
-			if details.root: button.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			_list.add_child(button)
-		button.set_meta("offered", bool(row.available))
-		button.pressed.connect(_choose.bind(button, int(row.id)))
-		_buttons.append(button)
 	set_busy(busy)
-
-func activate_shortcut(index: int) -> bool:
-	# Use the visible button order, since some server offers are hidden.
-	if _search.visible and not _search.text.strip_edges().is_empty(): return false
-	if index < 0 or index >= _buttons.size() or _buttons[index].disabled: return false
-	_buttons[index].pressed.emit()
-	return true
 
 func _search_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
@@ -183,7 +114,6 @@ func _filter(query: String) -> void:
 	_matches = RecipeIndex.search(query, RecipeIndex.Data.RECIPES.size())
 	_offset = 0
 	_results.visible = not query.strip_edges().is_empty()
-	if _list != null: _list.visible = not _results.visible
 	_show_page()
 
 func _turn_page(direction: int) -> void:
@@ -251,11 +181,6 @@ func _select_recipe(button: Button, id: int) -> void:
 		_search.release_focus()
 		recipe_selected.emit(id)
 
-func _choose(button: Button, id: int) -> void:
-	if button.is_visible_in_tree() and not button.disabled and button in _buttons:
-		_search.release_focus()
-		requested.emit(id)
-
 func set_busy(busy: bool, error: String = "") -> void:
 	_busy = busy
 	_search.editable = not busy
@@ -263,8 +188,6 @@ func set_busy(busy: bool, error: String = "") -> void:
 	_next.visible = _previous.visible
 	_previous.disabled = busy or _offset == 0
 	_next.disabled = busy or _offset + PAGE_SIZE >= _matches.size()
-	for button in _buttons:
-		button.disabled = busy or not button.get_meta("offered")
 	for button in _result_buttons:
 		button.disabled = busy
 	_status.add_theme_color_override("font_color", MUTED if error.is_empty() else AMBER)

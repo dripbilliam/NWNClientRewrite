@@ -333,7 +333,6 @@ func native_gameplay_ui_ready() -> void:
 		render_settings.target_options.set_key_service(gameplay_ui.key_bindings,
 			func(reference: int): return gameplay_ui.text.raw({"strRef": reference}))
 		apply_target_selection_preferences()
-	apply_window_appearance()
 	gameplay_ui.desktop.quickbar.quickbar_position_changed.connect(render_settings.set_quickbar_position)
 	apply_quickbar_layout(render_settings.quickbar_banks, render_settings.quickbar_side_by_side)
 	gameplay_ui.key_bindings.gameplay_capture_query = options_capture_active
@@ -1293,7 +1292,6 @@ func run() -> void:
 	server_browser.login_profiles_requested.connect(open_login_profiles)
 	render_settings.login_profiles_requested.connect(open_login_profiles)
 	render_settings.development_assets_changed.connect(request_development_watch)
-	render_settings.window_appearance_changed.connect(apply_window_appearance)
 	if is_instance_valid(render_menu.pregame): render_menu.pregame.source_ready.connect(server_browser.configure_native.bind(render_menu.play_menu_click, _alloy_renderer))
 	character_lobby=Lobby.new()
 	host.add_child(character_lobby)
@@ -1375,10 +1373,6 @@ func open_pending_creation() -> void:
 		gameplay_ui.creator.configure_source(pregame.text,pregame.catalog)
 	pending_creator.clear()
 	if gameplay_ui.creator.phase=="closed":gameplay_ui.creator.open(int(request.connection))
-func apply_window_appearance() -> void:
-	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.conversation_skin):
-		gameplay_ui.conversation_skin.set_dialogue_enhancements(render_settings.window_appearance)
-
 func request_development_watch() -> void:
 	development_watch_revision += 1
 	development_watch_directory = ""
@@ -1813,7 +1807,6 @@ func receive_profiled(message: Dictionary) -> void:
 					gameplay_ui.inventory.frame_skin.fonts.set_item_count_shadow,
 				]
 				if not gameplay_ui.alloy_party:
-					shadow_updates.append(gameplay_ui.conversation_skin.set_text_shadow)
 					shadow_updates.append(gameplay_ui.inventory_windows.alternate.frame_skin.fonts.set_item_count_shadow)
 				for update_shadow in shadow_updates:
 					if not render_settings.dialog_text_shadow_changed.is_connected(update_shadow):

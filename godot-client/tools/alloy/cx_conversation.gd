@@ -1,6 +1,7 @@
 extends RefCounted
 ## Only connection facts and delivery receipts. CX owns the conversation,
 ## including hit testing, availability, continue, abort and local termination.
+signal page_received(serial: int, labels: Array)
 const BACKEND := &"NwnAlloy"
 var _messages: Array[Dictionary] = []
 var _serial := 0
@@ -21,6 +22,7 @@ func replies(panel, message: Dictionary, labels: Array) -> void:
 	_messages.append({"kind":"dialog-replies", "serial":panel.serial, "page":int(message.entryId),
 		"ids":message.replies.map(func(row): return int(row.id)), "labels":labels,
 		"old":int(message.secondCount), "more":int(message.end)})
+	page_received.emit(panel.serial, labels)
 
 func rejected(panel) -> void:
 	_messages.append({"kind":"dialog-error", "serial":panel.serial, "page":panel.entry_id})

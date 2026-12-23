@@ -1,12 +1,10 @@
 extends PanelContainer
-## Shared presentation and resize controls for replacement dialogue windows.
+## Shared presentation and resize controls for Arelith helpers.
 
-signal requested(reply_id: int)
 signal resize_started
 signal resize_changed(offset: Vector2)
 signal resize_finished
 
-const ServerText = preload("res://systems/server_text.gd")
 const MINIMUM_SIZE := Vector2(278, 190)
 const BRASS := Color("c4a16a")
 const IVORY := Color("f6e4be")
@@ -14,7 +12,7 @@ const TEXT_COLOR := Color("d1ceb9")
 const AMBER := Color("f1bd78")
 const MUTED := Color("acaa98")
 
-enum ButtonTone { SECONDARY, PRIMARY, TRAP }
+enum ButtonTone { SECONDARY, PRIMARY }
 
 var _button_skins: Dictionary = {}
 var _resize_grip: Control
@@ -71,16 +69,11 @@ func _button(caption: String) -> Button:
 	return button
 
 func _style_button(button: Button, tone: ButtonTone) -> void:
-	if button.get_meta("door_tone", -1) == tone:
-		return
-	button.set_meta("door_tone", tone)
 	if not _button_skins.has(tone):
 		var colors: Array[Color]
 		match tone:
 			ButtonTone.PRIMARY:
 				colors = [Color("4a3820"), Color("614826"), Color("362916"), Color("a78653")]
-			ButtonTone.TRAP:
-				colors = [Color("493021"), Color("633c26"), Color("39251b"), Color("bb8a4b")]
 			_:
 				colors = [Color("25261e"), Color("373728"), Color("1d1e16"), Color("6a6046")]
 		var inset := Vector2(9, 4)
@@ -93,7 +86,7 @@ func _style_button(button: Button, tone: ButtonTone) -> void:
 		}
 	for state in _button_skins[tone]:
 		button.add_theme_stylebox_override(state, _button_skins[tone][state])
-	button.add_theme_color_override("font_color", AMBER if tone == ButtonTone.TRAP else IVORY)
+	button.add_theme_color_override("font_color", IVORY)
 	button.add_theme_color_override("font_hover_color", IVORY)
 	button.add_theme_color_override("font_pressed_color", IVORY)
 	button.add_theme_color_override("font_disabled_color", MUTED)

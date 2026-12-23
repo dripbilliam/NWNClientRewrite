@@ -3,7 +3,6 @@ extends Node
 const WindowPanel = preload("res://systems/draggable_panel.gd")
 const REGULAR_PRIORITY := 0x20
 const MEMORIZATION_PRIORITY := 0x10
-const DIALOGUE_PRIORITY := 0x40
 const THREE_SLOT_WIDTH := 1160.0
 const SLOT_WIDTH := 440.0
 
@@ -18,9 +17,6 @@ var map_displaced := false
 var manual_minimap := false
 var shop_id := 0
 var shop_inventory := 0
-var dialogue_id := 0
-var dialogue_close: Array[int] = []
-var deferred_closes: Array[int] = []
 var can_evict: Callable
 var chat_bounds: Callable
 var _right_first := false
@@ -63,14 +59,9 @@ func set_shop(panel: WindowPanel, inventory: WindowPanel) -> void:
 	shop_id = panel.get_instance_id()
 	shop_inventory = inventory.get_instance_id()
 
-func set_dialogue(panel: WindowPanel, inventory: WindowPanel, sheet: WindowPanel) -> void:
-	dialogue_id = panel.get_instance_id()
-	dialogue_close = [inventory.get_instance_id(), sheet.get_instance_id()]
-
 func end_gameplay_scope() -> void:
 	map_displaced = false
 	opening.clear()
-	deferred_closes.clear()
 	for id in admission_order:
 		var row: Dictionary = windows[id]
 		row.waiting_for = 0
@@ -83,7 +74,6 @@ func set_enabled(value: bool) -> void:
 	map_displaced = false
 	set_process_input(false)
 	opening.clear()
-	deferred_closes.clear()
 	for id in admission_order:
 		var row: Dictionary = windows[id]
 		row.slot = -1
@@ -99,7 +89,7 @@ func request_refresh() -> void:
 	_refresh.call_deferred()
 
 func resume_pending_placement() -> void:
-	if not opening.is_empty() or not deferred_closes.is_empty(): request_refresh()
+	if not opening.is_empty(): request_refresh()
 
 func _visibility_changed(id: int) -> void:
 	if windows.has(id): _capture_window(id)
@@ -139,8 +129,6 @@ func _capture_window(id: int) -> void:
 func _retire(id: int) -> void:
 	admission_order.erase(id)
 	opening.erase(id)
-	if id == dialogue_id: deferred_closes.clear()
-	else: deferred_closes.erase(id)
 	var row: Dictionary = windows[id]
 	row.closing = false
 	row.waiting_for = 0
@@ -172,10 +160,6 @@ func _refresh() -> void:
 	set_process_input(false)
 	var capacity := 3 if width >= THREE_SLOT_WIDTH else 2
 	_drain_openings(capacity)
-	while not deferred_closes.is_empty():
-		var next := deferred_closes[0]
-		if admission_order.has(next) and not _request_close(next): break
-		deferred_closes.erase(next)
 	for id in admission_order:
 		var row: Dictionary = windows[id]
 		if row.slot < 0 and not opening.has(id):
@@ -219,7 +203,6 @@ func _drain_openings(capacity: int) -> void:
 		if slot < 0: return
 		row.slot = slot
 		opening.pop_front()
-		if id == dialogue_id: deferred_closes.assign(dialogue_close)
 
 func _prepare_shop(row: Dictionary) -> bool:
 	if admission_order.has(row.waiting_for): return false

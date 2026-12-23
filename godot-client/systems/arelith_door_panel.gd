@@ -4,7 +4,6 @@ signal check_again_requested
 signal override_requested
 
 var header: HBoxContainer
-var _prompt: RichTextLabel
 var _status: Label
 var _error: Label
 var _check_card: PanelContainer
@@ -15,16 +14,13 @@ var _progress: ProgressBar
 var _skills: HBoxContainer
 var _search_skill: Label
 var _lock_skill: Label
-var _choices: VBoxContainer
 var _repeat: Button
 var _override: Button
-var _choice_buttons: Dictionary = {}
-var _enabled_choices: Dictionary = {}
 var _can_repeat := false
 var _can_override := false
 var _busy := false
 
-func setup(checks_only := false) -> void:
+func setup() -> void:
 	if is_instance_valid(_status):
 		return
 	setup_surface()
@@ -33,7 +29,7 @@ func setup(checks_only := false) -> void:
 	chrome.add_theme_constant_override("separation", 8)
 	add_child(chrome)
 	header = HBoxContainer.new()
-	if checks_only: header.mouse_filter = Control.MOUSE_FILTER_STOP
+	header.mouse_filter = Control.MOUSE_FILTER_STOP
 	header.add_theme_constant_override("separation", 8)
 	chrome.add_child(header)
 	var icon := Control.new()
@@ -62,22 +58,12 @@ func setup(checks_only := false) -> void:
 	stack.add_theme_constant_override("separation", 8)
 	scroller.add_child(stack)
 
-	if not checks_only:
-		var prompt_card := _card(Color("22231b"), Color("484735"))
-		stack.add_child(prompt_card)
-		_prompt = ServerText.label({}, 0)
-		_prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		prompt_card.add_child(_prompt)
 	_status = _wrapped_label(TEXT_COLOR)
 	stack.add_child(_status)
 	_error = _wrapped_label(AMBER)
 	stack.add_child(_error)
 	_build_progress_card(stack)
 
-	if not checks_only:
-		_choices = VBoxContainer.new()
-		_choices.add_theme_constant_override("separation", 4)
-		stack.add_child(_choices)
 	var tools := HBoxContainer.new()
 	tools.add_theme_constant_override("separation", 6)
 	chrome.add_child(tools)
@@ -92,9 +78,8 @@ func setup(checks_only := false) -> void:
 	add_resize_grip(tools)
 	_sync_availability()
 
-func render(prompt: Dictionary, state: Dictionary) -> void:
+func render(state: Dictionary) -> void:
 	setup()
-	if _prompt != null: ServerText.set_text(_prompt, prompt)
 	_busy = bool(state.get("busy", false))
 	_can_repeat = bool(state.get("can_repeat", false))
 	_can_override = bool(state.get("can_override", false))
@@ -112,38 +97,6 @@ func render(prompt: Dictionary, state: Dictionary) -> void:
 	_set_notice(_error, str(state.get("error", "")))
 	_render_progress(state)
 	_override.text = tr("Restore checks") if bool(state.get("overridden", false)) else tr("Override checks")
-
-	if _choices == null:
-		_sync_availability()
-		return
-	_enabled_choices.clear()
-	for choice in state.get("choices", []):
-		var id: int = choice.id
-		if id < 0 or id >= 0xffffffff or _enabled_choices.has(id):
-			continue
-		var button: Button = _choice_buttons.get(id)
-		if not is_instance_valid(button):
-			button = _button("")
-			button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			button.pressed.connect(_request_choice.bind(id))
-			_choices.add_child(button)
-			_choice_buttons[id] = button
-		var shortcut := str(choice.get("shortcut", ""))
-		button.text = "%s. %s" % [shortcut, choice.label] if not shortcut.is_empty() else str(choice.label)
-		var tone := ButtonTone.SECONDARY
-		if bool(choice.get("trap", false)):
-			tone = ButtonTone.TRAP
-		elif bool(choice.get("primary", false)):
-			tone = ButtonTone.PRIMARY
-		_style_button(button, tone)
-		_choices.move_child(button, _enabled_choices.size())
-		_enabled_choices[id] = bool(choice.get("enabled", false))
-	for id in _choice_buttons.keys():
-		if not _enabled_choices.has(id):
-			var button: Button = _choice_buttons[id]
-			_choices.remove_child(button)
-			button.queue_free()
-			_choice_buttons.erase(id)
 	_sync_availability()
 
 func _build_progress_card(parent: VBoxContainer) -> void:
@@ -221,8 +174,6 @@ func _draw_lock(icon: Control) -> void:
 	icon.draw_line(Vector2(12.5, 13), Vector2(12.5, 16.5), BRASS, 1.0, true)
 
 func _sync_availability() -> void:
-	for id in _choice_buttons:
-		_choice_buttons[id].disabled = _busy or not bool(_enabled_choices.get(id, false))
 	_repeat.disabled = _busy or not _can_repeat
 	_override.disabled = _busy or not _can_override
 
@@ -232,10 +183,6 @@ func _begin_request(enabled: bool) -> bool:
 	_busy = true
 	_sync_availability()
 	return true
-
-func _request_choice(id: int) -> void:
-	if _begin_request(bool(_enabled_choices.get(id, false))):
-		requested.emit(id)
 
 func _request_repeat() -> void:
 	if _begin_request(_can_repeat):

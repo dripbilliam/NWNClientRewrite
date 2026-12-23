@@ -17,8 +17,17 @@ func _ready() -> void:
 
 func _legacy_idle(ui) -> bool:
 	var panel = ui.conversation
-	return ui.conversation_skin == null and panel.body == null and panel.replies == null and panel.end_button == null \
-			and panel.failure_notice == null and not panel.visible
+	if "conversation_skin" in ui or not is_instance_valid(panel) or not is_instance_valid(ui.chat) \
+			or ui.chat.ui != ui or not is_instance_valid(ui.chat.dialog) \
+			or ui.chat.dialog.get_script() != preload("res://tools/alloy/cx_conversation.gd"):
+		return false
+	for field in ["_alloy", "body", "replies", "end_button", "failure_notice", "native_skin", "modal_order"]:
+		if field in panel: return false
+	# Native Speaker offers ordinary replies. Only the separate crafting and
+	# door helpers need a draggable surface or a copy of their reply rows.
+	return not panel.visible and not panel.custom_panel_active() and not panel.is_processing_input() \
+			and not panel.is_processing_unhandled_key_input() and panel.get_children(true).all(func(child): return child is Timer) \
+			and panel.rows.is_empty() and panel.reply_available.is_empty()
 
 func _enter(world, ui, state: Dictionary) -> void:
 	var observed := {"focused":session.root.has_focus(), "world":is_instance_valid(world) and world.ready_for_control(),
@@ -92,7 +101,10 @@ func _page(ui, frame: Dictionary) -> void:
 		_fail("Unexpected conversation owner or HUD state on " + step)
 		return
 	if int(native.get("draws" if stock else "vertices", 0)) <= 0: return
-	if native.owner != _proof.speaker or native.speakerName != "Native Speaker" or not native.rows[0].selectable \
+	var panel = ui.conversation
+	if native.serial != panel.serial or ui.chat.dialog._serial != native.serial \
+			or panel.actor_id != ui.controlled_id or panel.owner_id != native.owner or panel.speaker_id != _proof.speaker \
+			or native.owner != _proof.speaker or native.speakerName != "Native Speaker" or not native.rows[0].selectable \
 			or (not second and (native.rows.size() != 2 or not native.text.contains("token-ready"))):
 		_fail("Conversation lost the speaker, server tokens or available replies")
 		return
@@ -202,6 +214,10 @@ func _process(delta: float) -> void:
 		_page(ui, state)
 		return
 	if ui.conversation.opened or state.get("conversation") != null: return
+	if ui.conversation.pending or ui.conversation.entry_id != -1 or ui.conversation.actor_id != -1 \
+			or ui.conversation.owner_id != -1 or ui.conversation.speaker_id != -1:
+		_fail("Retired conversation retained its speaker, reply or actor")
+		return
 	if step == "server close":
 		var first: Dictionary = _proof.pages[0].native
 		var refused: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_dialog_hit", result.generation,

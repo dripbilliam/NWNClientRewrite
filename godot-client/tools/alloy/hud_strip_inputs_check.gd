@@ -480,6 +480,102 @@ func _examine_inputs(catalog) -> void:
 	panel.free()
 	skin.free()
 
+func _conversation_inputs() -> void:
+	var panel := Gameplay.Conversation.new()
+	ui.conversation = panel
+	ui.controls.add_child(panel)
+	panel.setup("")
+	ui.chat = preload("res://tools/alloy/cx_chat.gd").new()
+	ui.chat.ui = ui
+	ui.desktop = desktop
+	ui.controlled_id = 87
+	ui.area_id = 12
+	ui.generation = 4
+	ui.crafting_dialog.configure(ui, func(): return "Local")
+	var outputs: Array = []
+	panel.request.connect(func(value): outputs.append(value))
+	var entry := {"kind":"dialog-entry", "ownerId":80, "speakerId":85, "tokenObjectId":87, "text":{"strRef":0x2940}}
+	var page := {"kind":"dialog-replies", "tokenObjectId":87, "entryId":13, "firstCount":1, "secondCount":1,
+			"end":0, "replies":[{"id":101, "text":{"text":"Reply"}}, {"id":102, "text":{"text":"History"}}]}
+	var dialog = ui.chat.dialog
+	ui.present(page)
+	_check(dialog._messages.is_empty(), "Accepted an orphan conversation page")
+	ui.present(entry)
+	ui.present(page)
+	_check("conversation_skin" not in ui and "replies" not in panel and panel.window_column == null
+			and panel.get_children(true).all(func(child): return child is Timer)
+			and not panel.visible and not panel.is_processing_unhandled_key_input()
+			and panel.rows.is_empty() and panel.reply_available.is_empty(), "Godot reply widgets or availability survived")
+	_check(dialog._messages.size() == 2 and dialog._messages[0].body == ui.text.raw(entry.text)
+			and not dialog._messages[0].body.is_empty() and dialog._messages[1].labels == ["Reply","History"]
+			and dialog._messages[1].ids == [101,102] and dialog._messages[1].old == 1,
+			"CX lost installed text, server order or history")
+	_check(not panel.receive_cx(79,13,101,false) and not panel.receive_cx(80,14,101,false)
+			and outputs.is_empty(), "Accepted a stale conversation")
+	_check(panel.receive_cx(80,13,101,false) and not panel.receive_cx(80,13,101,false)
+			and outputs.size() == 1 and outputs[0].actorId == 87, "Lost or duplicated CX selection")
+	ui.present({"kind":"dialog-error","entryId":14})
+	_check(panel.pending, "Unrelated rejection unlocked the conversation")
+	ui.present({"kind":"dialog-error","entryId":13})
+	_check(not panel.pending and dialog._messages.back().kind == "dialog-error", "Rejected reply stayed pending")
+	var serial: int = panel.serial
+	ui.present({"kind":"dialog-close"})
+	ui.present(page)
+	_check(not panel.opened and panel.serial > serial and panel.actor_id < 0 and panel.reply_ids.is_empty()
+			and dialog._messages.back().kind == "dialog-close", "A late reply reopened a closed conversation")
+	ui.present(entry)
+	ui.present(page.merged({"firstCount":0,"secondCount":0,"end":1,"replies":[]}, true))
+	_check(panel.local_end and dialog._messages.back().ids.is_empty() and not panel.receive_cx(80,13,0xffffffff,true),
+			"Local End Dialog acquired a wire operation")
+	ui.present({"kind":"dialog-close"})
+	ui.crafting_dialog.set_enabled(true)
+	entry.text = {"text":"Your Skill Rank: 12"}
+	page.replies[0].text.text = Gameplay.Conversation.CraftPolicy.BY_ID
+	ui.present(entry)
+	ui.present(page)
+	var craft = panel._craft_panel
+	if _check(panel.visible and panel.crafting_panel_active() and is_instance_valid(craft), "Missing recipe helper"):
+		craft._filter("iron")
+		if _check(not craft._result_buttons.is_empty(), "Bundled recipe search failed"):
+			desktop.set_world(4, 12, 87, {87:{"id":87,"objectType":5,"areaId":12}},
+					{"players":[[3,{"name":"Local", "objectId":87}]]})
+			var before := requests.size()
+			craft._result_buttons[0].pressed.emit()
+			if _check(requests.size() == before + 1 and panel.pending and outputs.size() == 1,
+					"Recipe did not wait for its private Tell receipt"):
+				var receipt := {"craftingRequestId":requests.back().craftingRequestId,"areaId":12,"actorId":87,
+						"generation":3,"accepted":true}
+				ui.crafting_dialog.chat_result(receipt)
+				_check(outputs.size() == 1, "Old Tell receipt chose a recipe")
+				receipt.generation = 4
+				ui.crafting_dialog.chat_result(receipt)
+				_check(outputs.size() == 2 and outputs.back().replyId == 101, "Recipe did not use the offered ID")
+	ui.present({"kind":"dialog-close"})
+	ui.crafting_dialog.set_enabled(false)
+	var doors = ui.door_checks
+	doors.configure(panel, func(): return {"key":[87,12]}, func(id): return [id,2] if id == 302 else [],
+			Callable(), func(_scope, _first): return false)
+	doors.observe_door_open(302)
+	entry.text = {"text":doors.Policy.OCCUPIED_PROMPT}
+	ui.present(entry)
+	page.replies = []
+	for label in ["Leave", "Knock on door", "Pick Lock", "Bash Door"]:
+		page.replies.append({"id":201 + page.replies.size(), "text":{"text":label}})
+	page.firstCount = 4
+	page.secondCount = 0
+	ui.present(page)
+	_check(panel.visible and panel.door_panel_active() and doors.door == [302,2]
+			and not panel.receive_cx(80,13,203,false), "Door helper lost its proxy speaker or pick veto")
+	panel.door_override_requested.emit()
+	_check(doors.overridden and panel.receive_cx(80,13,203,false), "Door override did not release the eligible choice")
+	ui.present({"kind":"dialog-close"})
+	_check(not panel.visible and not panel.custom_panel_active(), "Conversation helper stayed visible")
+	dialog.retire()
+	ui.chat.free()
+	ui.chat = null
+	panel.free()
+	ui.conversation = null
+
 func _run() -> void:
 	var catalog := Catalog.new()
 	var passed := false
@@ -505,6 +601,8 @@ func _run() -> void:
 		_party_inputs()
 		await _map_inputs(catalog)
 		_examine_inputs(catalog)
+		_conversation_inputs()
+		requests.clear()
 		for strip in [actions, effects]:
 			ui.controls.add_child(strip)
 			strip.setup(desktop)
