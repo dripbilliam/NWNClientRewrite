@@ -98,9 +98,6 @@ func set_hilite_style(style: String) -> void:
 	if _hilite_style == next: return
 	_hilite_style = next
 	if native_highlight != null: native_highlight.set_style(next)
-	for owner in native_owners.values():
-		if is_instance_valid(owner) and owner is TransitionTargets.Target:
-			owner.set_highlight_style(next)
 
 func hilite_transition_color() -> Variant:
 	return _transition_hilite_color
@@ -150,7 +147,6 @@ func _ensure_native_highlight() -> void:
 func _register_highlight(id: int,row: Dictionary,instance) -> void:
 	if instance is TransitionTargets.Target:
 		instance.set_highlight_color(_transition_hilite_color)
-		instance.set_highlight_style(_hilite_style)
 		return
 	if not native_highlight_enabled:return
 	_ensure_native_highlight()
@@ -454,7 +450,7 @@ func trigger_bounds(id: int) -> Variant:
 	return AABB(start, Vector3(high.x, high.z, -low.y) - start)
 
 func label_position(id: int) -> Vector3:
-	if alloy_pointer_bound and native_owners.get(id) is TransitionTargets.Target:
+	if native_owners.get(id) is TransitionTargets.Target:
 		var extent: Variant = trigger_bounds(id)
 		if not extent is AABB: return Vector3.INF
 		var center: Vector3 = extent.get_center()
@@ -489,7 +485,7 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 	native_owners[id]=instance
 	_set_tab_blocked(id,not row.get("tab_admitted",true))
 	_set_tab_only(id,row.get("tab_only",false))
-	if alloy_pointer_bound and instance is TransitionTargets.Target:
+	if instance is TransitionTargets.Target:
 		# Only the gameplay identity survives in this registry. No physics
 		# body, bounds cache, mesh inventory or overlay belongs to this ID.
 		_eligible_dirty=true
@@ -636,14 +632,13 @@ func mark(ids: Array,hovered: int=-1,tab_active: bool=true) -> void:
 	_ensure_native_highlight()
 	native_highlight.mark(ids,hovered,tab_active,_tab_hidden_targets)
 	if _live_targets and is_same(ids,_overlay_targets):return
-	# Model-less trigger surfaces retain their separate region-presentation
-	# path. Native actor/door failures never fall back to coincident mesh replay.
+	# Only imported meshes use material overlays. CX owns trigger presentation.
 	var legacy: Array=[];var desired: Dictionary={}
 	for id in ids:
 		var row: Dictionary=entities.get(id,{})
 		if not row.get("eligible",false) and not (tab_active and row.get("tab_only",false)):continue
 		desired[id]=true
-		if not native_owners.has(id) or (not alloy_pointer_bound and int(entities[id].get("type",-1))==7):legacy.append(id)
+		if not native_owners.has(id):legacy.append(id)
 	_mark_mesh_overlays(legacy);marked=desired
 	_overlay_targets=ids if _live_targets and ids.is_read_only() else []
 func _mark_mesh_overlays(ids: Array) -> void:
@@ -656,8 +651,7 @@ func _mark_mesh_overlays(ids: Array) -> void:
 			for mesh in parts.get(id, []):
 				if original_overlays.has(mesh): mesh.material_overlay = original_overlays[mesh]
 	for id in desired:
-		# The portal's pick mesh stays invisible. Keep logical mark membership
-		# while leaving its blue hover projection to the transition owner.
+		# A transition keeps logical mark membership without a mesh overlay.
 		if legacy_marked.has(id) or native_owners.get(id) is TransitionTargets.Target:
 			continue
 		if not overlays.has(id):
@@ -684,6 +678,8 @@ func _owner_pickable(id: int) -> bool:
 		and not owner.is_queued_for_deletion() and owner.get("retired") != true and entities.get(id,{}).get("eligible",false)
 
 func bind_alloy_pointer(provider: Callable) -> void:
+	# An early transition receipt may have arrived before the pointer was bound.
+	if not alloy_pointer_bound: _eligible_dirty = true
 	alloy_pointer_bound = true
 	_alloy_pointer = provider
 
@@ -767,7 +763,7 @@ func pick_from_segment(segment: PackedVector3Array, excluded_entity: int, neares
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	while not hit.is_empty():
 		var candidate := int(hit.collider.get_meta("entity_id",-1))
-		if not native_owners.has(candidate) or int(entities.get(candidate,{}).get("type",-1))==7 or _owner_pickable(candidate): break
+		if not native_owners.has(candidate) or _owner_pickable(candidate): break
 		var ignored: Array[RID] = query.exclude
 		if ignored.has(hit.rid):
 			hit = {}

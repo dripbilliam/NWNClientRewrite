@@ -2,6 +2,7 @@ extends "res://tools/alloy/dense_terrain_inputs_check.gd"
 
 const Targets := preload("res://systems/native_render/transition_targets.gd")
 var _receipts: Dictionary
+var _trap_receipts: Dictionary
 var _creation_only := "--creation-only" in OS.get_cmdline_user_args()
 var _bound_visits := 0
 var _scene_revokes := 0
@@ -140,7 +141,7 @@ func _highlight_updates(targets: Targets, picks: Registry, row: Dictionary, gene
 	var target: Targets.Target = targets.instances[id]
 	target.set_hovered(true)
 	target.set_hovered(false)
-	_expect(target.highlight == null and target.meshes.is_empty(), "Godot highlight on Alloy owner")
+	_expect(_cx_only(target), "Godot highlight on Alloy owner")
 	_highlight_state(id, true, 2.0, true, "hover exit changed volume")
 	for bad in [[2, 0.5, 1], [1, 0.5, -1], [1, NAN, 1], [1, 1.0e300, 1]]:
 		_expect(not _highlight(generation, id, bad[0], bad[1], bad[2]).is_empty(), "invalid setter " + str(bad))
@@ -255,10 +256,14 @@ func _trigger_view(label: String, lit: bool) -> bool:
 	else: _unlit_views += 1
 	return true
 
+func _cx_only(target: Targets.Target) -> bool:
+	return "meshes" not in target and "highlight" not in target and "pick_surfaces" not in target \
+			and "alloy" not in target and not target.has_method("configure_highlight") \
+			and not target.has_method("set_highlight_style") and target.get_child_count() == 0
+
 func _no_pick_proxy(targets: Targets, picks: Registry, id: int) -> void:
 	var target: Targets.Target = targets.instances[id]
-	_expect(target.alloy and picks.native_owners.get(id) == target and target.meshes.is_empty()
-			and target.pick_surfaces.is_empty() and target.pending_geometry.is_empty()
+	_expect(_cx_only(target) and picks.native_owners.get(id) == target and target.pending_geometry.is_empty()
 			and not target.has_meta("native_pick_bounds") and not target.has_meta("native_pick_shape")
 			and not target.has_meta("native_pick_geometry") and not target.has_meta("collision_body"),
 			"retained transition selection geometry " + str(id))
@@ -373,6 +378,41 @@ func _transition_picks(targets: Targets, picks: Registry, row: Dictionary, ray: 
 	_pick_visits += 1
 	print("DensePerf transition pick visit ",_cx_generation," installed=",id," overlapping=",other)
 
+func _floor_trap(grid: World, area: String, picks: Registry, targets: Targets, exit_row: Dictionary,
+		ray: PackedVector3Array) -> bool:
+	var id := int(exit_row.id)
+	var hostile: Dictionary = _trap_receipts[area].hostile.duplicate(true)
+	var friendly: Dictionary = _trap_receipts[area].friendly.duplicate(true)
+	# The return visit uses the live high-bit ID, just like the exit.
+	hostile.id = id
+	friendly.id = id
+	if not _expect(targets.receive([hostile], [], true) and targets.instances.has(id),
+			"disclosed trap did not replace exit"): return false
+	var owner: Targets.Target = targets.instances[id]
+	if not _expect(owner.bound_generation(id) == -1 and _cx_only(owner)
+			and not targets.objects.has(id) and not picks.entities.has(id)
+			and grid.trap_presentation.find_children("*", "VisualInstance3D", true, false).is_empty(),
+			"trap has a travel owner or Godot volume"): return false
+	_travel_actions(targets, picks, id, false)
+	if not _trigger_camera(): return false
+	_trigger_cast(ray, [], -1, "floor trap excluded")
+	_travel_pick(picks, ray, -1, -1, "floor trap excluded")
+	if not _colour(id, Color(1,0,0,0.25), "disclosed trap") \
+			or not _highlight_state(id, true, absf(hostile.replicated.field40c), true, "trap signed height") \
+			or not _trigger_view("hostile trap", true): return false
+	var custom := Color(0.5,0.75,0.125)
+	grid.trap_presentation.set_color("friendly", custom)
+	targets.receive([friendly], [], true)
+	if not _expect(targets.instances.get(id) == owner, "reaction replaced trap geometry") \
+			or not _colour(id, Color(custom,0.25), "friendly trap") or not _trigger_view("friendly trap", true): return false
+	var hidden := friendly.duplicate(true)
+	hidden.replicated.erase("trapPresentation")
+	if not _expect(targets.receive([hidden], [], true) and not targets.instances.has(id),
+			"undisclosed trap retained") or not _empty_triggers("withdrawn trap") or not _trigger_view("no trap", false): return false
+	if not _expect(targets.receive([hostile]) and targets.receive([exit_row]) and picks.entities.has(id),
+			"trap ID could not become an exit again"): return false
+	return _colour(id, Color(0,0,1,0), "exit replaced trap") and _trigger_view("exit restored", false)
+
 func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targets) -> void:
 	var row: Dictionary = _receipts[area]
 	var id := int(row.id)
@@ -388,7 +428,7 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	_expect(Targets.Surface.world_geometry(closed) == geometry, "closed trigger outline")
 	if not _creation_only and not _bind_receipt(targets, row, grid.generation): return
 	_expect(picks.entities.has(id) and picks.entities[id].destination == geometry.destination, "lost travel destination")
-	if not _expect(targets.instances.has(id) and targets.instances[id].meshes.is_empty()
+	if not _expect(targets.instances.has(id) and _cx_only(targets.instances[id])
 			and targets.find_children("*", "VisualInstance3D", true, false).is_empty(), "Godot trigger mesh"): return
 	if _creation_only:
 		_creation_updates(targets, picks, row, grid.generation)
@@ -411,7 +451,7 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	var visuals := targets.find_children("*","VisualInstance3D",true,false).size()
 	print("DensePerf trigger ", area," id=",id," CX=",state.transitionCount,
 			" source=",state.transitionSource," Godot visuals=",visuals)
-	_expect(visuals == 0 and targets.instances[id].meshes.is_empty(), area + " Godot trigger mesh")
+	_expect(visuals == 0 and _cx_only(targets.instances[id]), area + " Godot trigger mesh")
 	if not _registered(id, area + " missing CX trigger ownership"): return
 	# nwmain 0x14086fc08..23 always passes on=1 and half=1 together
 	# with the received signed height. Hover changes the alpha separately.
@@ -429,7 +469,7 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	hover.select({"id":id},false)
 	if not _trigger_view("held", true): return
 	_expect(targets.find_children("*","VisualInstance3D",true,false).is_empty()
-			and targets.instances[id].highlight == null, "Godot transition hover visual")
+			and _cx_only(targets.instances[id]), "Godot transition hover visual")
 	var live: Dictionary = _trigger_stats().transitionSource
 	print("DensePerf trigger hover ",area," height=",row.replicated.field40c," CX=",live)
 	_expect(hover.surface_hover != null and hover.surface_hover.get_ref() == targets.instances[id], "lost hover input")
@@ -448,7 +488,7 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 			and recoloured.entries[0].r == preference.r and recoloured.entries[0].g == preference.g
 			and recoloured.entries[0].b == preference.b and recoloured.entries[0].alpha == 0.25,
 			area + " missing CX transition preference")
-	_expect(targets.instances[id].highlight == null, "Godot preference created a highlight")
+	_expect(_cx_only(targets.instances[id]), "Godot preference created a highlight")
 	if not _trigger_view("preference", true): return
 	picks.set_hilite_transition_color(null)
 	if not _colour(id, Color(0,0,1,0.25), "cleared preference") or not _trigger_view("default", true): return
@@ -482,7 +522,7 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	_travel_actions(targets,picks,id,true)
 	hover.select({"id":id},false)
 	_expect(hover.surface_hover != null and hover.surface_hover.get_ref() == targets.instances[id]
-			and targets.instances[id].highlight == null and targets.instances[id].meshes.is_empty(),
+			and _cx_only(targets.instances[id]),
 			"nonzero trigger recreated a Godot visual")
 	if not _registered(id, "raised re-entry"): return
 	var trigger: Dictionary = _trigger_stats().transitionSource.entries[0]
@@ -491,50 +531,17 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	if not _colour(id, Color(0,0,1,0.25), "raised") or not _trigger_view("raised", true): return
 	hover.clear_surface()
 	if not _colour(id, Color(0,0,1,0), "cleared") or not _trigger_view("cleared", false): return
+	if not _floor_trap(grid, area, picks, targets, raised, travel_ray): return
 	targets.close()
 	_expect(not picks.entities.has(id) and _trigger_stats().transitionCount == 0, "trigger close")
 	_travel_actions(targets,picks,id,false)
 	if _trigger_camera(): _trigger_cast(travel_ray,[id],-1,"closed")
 
-func _godot_control() -> void:
-	var picks := Registry.new()
-	root.add_child(picks)
-	var targets := Targets.new()
-	root.add_child(targets)
-	var row: Dictionary = _receipts.dense_a.duplicate(true)
-	# DensePerf supplies zero. Use a nonzero control to exercise the volume.
-	row.replicated.field40c = -2.0
-	targets.configure(picks, int(row.areaId))
-	var id := int(row.id)
-	if _expect(targets.receive([row]) and targets.instances.has(id), "Godot transition admission"):
-		var target: Targets.Target = targets.instances[id]
-		_expect(not target.alloy and target.meshes.size() == 1
-				and target.meshes[0].has_meta("native_pick_shape") and picks.native_bodies.get(id,[]).size() == 1,
-				"Godot pick mesh and body")
-		target.set_hovered(true)
-		_expect(target.highlight != null and target.highlight.visible
-				and target.highlight.material_override.shader != null, "Godot hover volume")
-		picks.set_hilite_transition_color(Color(0.125, 0.75, 0.5))
-		if target.highlight != null:
-			_expect(target.highlight.material_override.get_shader_parameter("volume_color")
-					== Color(0.125, 0.75, 0.5, 0.25), "Godot transition preference")
-		target.set_hovered(false)
-		_expect(target.highlight != null and not target.highlight.visible, "Godot stale hover")
-	targets.close()
-	_expect(not picks.entities.has(id), "Godot trigger retained")
-	targets.free()
-	picks.free()
-	for reason in _failures: push_error(reason)
-	if _failures.is_empty(): print("Godot transition control verified")
-	quit(0 if _failures.is_empty() else 1)
-
 func _run() -> void:
 	var install := OS.get_environment("NWNANALOG_CATALOG_TEST_INSTALL")
 	var path := ProjectSettings.globalize_path(MODULE).simplify_path()
 	_receipts = JSON.parse_string(FileAccess.get_file_as_string("res://../.cache/alloy-host/transition_inputs.json"))
-	if "--godot-control" in OS.get_cmdline_user_args():
-		_godot_control()
-		return
+	_trap_receipts = JSON.parse_string(FileAccess.get_file_as_string("res://../.cache/alloy-host/trap_inputs.json"))
 	if _expect(DisplayServer.get_name()=="headless" and _catalog.mount_install(install)
 			and _catalog.mount_erf(path,4000000), "mount DensePerf " + _catalog.failure) and _start_cx():
 		_catalog.build_resource_index()
@@ -561,12 +568,19 @@ func _run() -> void:
 			grid.child_entered_tree.connect(_watch_terrain)
 			var picks := Registry.new()
 			grid.add_child(picks)
-			picks.bind_alloy_pointer(Callable())
+			grid.trap_presentation = preload("res://systems/native_render/trap_presentation.gd").new()
+			grid.add_child(grid.trap_presentation)
+			grid.trap_presentation.configure(grid,{})
 			var targets := Targets.new()
 			grid.add_child(targets)
 			targets.configure(picks, grid.area_id)
 			targets.alloy_failed.connect(func(reason: String): _expect(false, "transition failure " + reason))
+			var pending: Dictionary = _trap_receipts[area].hostile
+			_expect(targets.receive([pending]) and not picks.entities.has(int(pending.id)), "early trap")
+			_expect(targets.receive([]) and targets.instances.is_empty(), "pending trap survived full snapshot")
 			_early_receipt(targets, picks, _receipts[area])
+			_expect(picks.native_bodies.is_empty() and picks.parts.is_empty(), "pick proxy before pointer binding")
+			picks.bind_alloy_pointer(Callable())
 			var result := await WindowTerrain.prepare(self,grid,_catalog,area)
 			if _expect(result.is_empty() and grid.ready_for_admission(), area + " admission " + result):
 				var ready := _creation_grid(grid.terrain, targets, _receipts[area], generation) if _creation_only \
@@ -589,7 +603,7 @@ func _run() -> void:
 		_expect(_bound_visits == 3 and (not _creation_only or _scene_revokes == 1), "incomplete trigger visits")
 		if not _creation_only:
 			_expect(_pick_visits == 3, "incomplete native transition pick visits")
-			_expect(_lit_views == 18 and _unlit_views == 12, "incomplete native transition submissions")
+			_expect(_lit_views == 24 and _unlit_views == 18, "incomplete native transition submissions")
 		pool.clear()
 		_shutdown_cx()
 	for reason in _failures: push_error(reason)

@@ -123,7 +123,8 @@ func _exercise(_start: Vector3) -> bool:
 	var original := slots.duplicate()
 	if not _require(_raw(epoch,400,300,slots) == "view_pending" and slots == original, "missing pose"): return false
 	if not _require(_map_raw(epoch,Vector3.ZERO,[Vector3.ONE]) == "view_pending", "missing projection pose"): return false
-	if not _history(-1, "world startup") or not _publish("entry",true): return false
+	if not _history(-1, "world startup") or not _admit_subjects(): return false
+	if not _publish("entry", true, 5) or not _publish("entry resume", false, 0): return false
 	if not _require(_alloy_renderer.pick_segment(camera, CENTER, weakref(world)).is_empty(), "unpresented world"): return false
 	var p: Array = controller.follow_state.state.position
 	var f: Array = controller.follow_state.state.focus
