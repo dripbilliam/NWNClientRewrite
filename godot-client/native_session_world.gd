@@ -1995,20 +1995,27 @@ func run() -> void:
 	stock_options.setup(render_settings, str(args.get("menu-layout","user://native-menu-layout.cfg")))
 	bind_stock_hdr_bloom_option_events()
 	bind_stock_ambient_occlusion_option_events()
-	stock_debug_selector = preload("res://systems/stock_debug_selector_runtime.gd").new()
-	host.add_child(stock_debug_selector)
-	stock_debug_selector.configure(str(args.get("menu-layout", "user://native-menu-layout.cfg")),
-		func(): return not closing and is_instance_valid(render_menu),
-		render_settings.toggle_debug_selector_shortcut,
-		func():
-			if catalog != null: return catalog
-			return render_menu.pregame.catalog if is_instance_valid(render_menu) and is_instance_valid(render_menu.pregame) else null,
-		func(): return server_audio_streams,
-		func():
-			var dm := preload("res://systems/stock_debug_dm.gd").new()
-			dm.configure(stock_debug_dm_scope)
-			dm.request.connect(send)
-			return dm)
+	var debug_layout := str(args.get("menu-layout", "user://native-menu-layout.cfg"))
+	var debug_available := func(): return not closing and is_instance_valid(render_menu)
+	var debug_catalog := func():
+		if catalog != null: return catalog
+		return render_menu.pregame.catalog if is_instance_valid(render_menu) and is_instance_valid(render_menu.pregame) else null
+	var debug_audio := func(): return server_audio_streams
+	if is_instance_valid(_alloy_renderer):
+		stock_debug_selector = load("res://tools/alloy/cx_debug_selector.gd").new()
+		stock_debug_selector.configure(debug_layout, debug_available, render_settings.toggle_debug_selector_shortcut,
+			debug_catalog, debug_audio, stock_debug_dm_scope, send)
+		root.add_child(stock_debug_selector)
+		_alloy_renderer.debug_selector = stock_debug_selector
+	else:
+		stock_debug_selector = preload("res://systems/stock_debug_selector_runtime.gd").new()
+		host.add_child(stock_debug_selector)
+		stock_debug_selector.configure(debug_layout, debug_available, render_settings.toggle_debug_selector_shortcut,
+			debug_catalog, debug_audio, func():
+				var dm := preload("res://systems/stock_debug_dm.gd").new()
+				dm.configure(stock_debug_dm_scope)
+				dm.request.connect(send)
+				return dm)
 	render_settings.debug_selector_visibility_changed.connect(stock_debug_selector.set_preference)
 	stock_debug_selector.set_preference(render_settings.debug_selector_visible)
 	if args.get("offline-replay", "") != "true": stock_options.identity_request = send

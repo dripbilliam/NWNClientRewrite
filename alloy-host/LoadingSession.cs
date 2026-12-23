@@ -53,6 +53,7 @@ public static unsafe partial class LiveClient
             if (_loading == null)
             {
                 _levelShown = false;
+                SuspendDebug();
                 _nui?.Suspend();
             }
             var panel = _loading ?? new LiveArea.LoadingPanel(source);

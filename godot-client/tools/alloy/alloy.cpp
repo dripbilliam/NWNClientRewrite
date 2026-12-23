@@ -141,6 +141,11 @@ struct Client {
  int (*nui_menu_key)(int64_t, int, int, int*);
  int (*nui_key)(int64_t, int, int, int, int, int*);
  int (*config_open)(int, int, int64_t, const char*);
+ int (*debug_sync)(int, const char*);
+ int (*debug_event)(int, void*, void (*)(void*, const char*));
+ int (*debug_close)(int);
+ int (*debug_pointer)(int, int, int, int, int, int, int*);
+ int (*debug_key)(int, int, int, int, const char*, int*);
  int (*config_sync)(int, const char*);
  int (*config_event)(int, void*, void (*)(void*, const char*));
  int (*config_close)(int);
@@ -690,6 +695,11 @@ void bind_client() {
  bind("NuiMenuKey", api.nui_menu_key);
  bind("NuiKey", api.nui_key);
  bind("ConfigOpen", api.config_open);
+ bind("DebugSync", api.debug_sync);
+ bind("DebugEvent", api.debug_event);
+ bind("DebugClose", api.debug_close);
+ bind("DebugPointer", api.debug_pointer);
+ bind("DebugKey", api.debug_key);
  bind("ConfigSync", api.config_sync);
  bind("ConfigEvent", api.config_event);
  bind("ConfigClose", api.config_close);
@@ -2632,6 +2642,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 }
 
 enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
+                DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey,
                 ConfigOpen, ConfigSync, ConfigEvent, ConfigClose, ConfigPointer, ConfigKey, ConfigFlags, ConfigBounds,
                 CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
@@ -2707,6 +2718,11 @@ Method methods[] = {
  {Op::NuiMenuKey, "nui_menu_key", "lii", {"connection", "key", "modifiers"}},
  {Op::NuiKey, "nui_key", "liiii", {"connection", "key", "down", "unicode", "modifiers"}},
  {Op::ConfigOpen, "config_open", "iils", {"view", "pre", "connection", "settings"}},
+ {Op::DebugSync, "debug_sync", "is", {"view", "facts"}},
+ {Op::DebugEvent, "debug_event", "i", {"view"}},
+ {Op::DebugClose, "debug_close", "i", {"view"}},
+ {Op::DebugPointer, "debug_pointer", "iiiiii", {"view", "x", "y", "button", "down", "scroll"}},
+ {Op::DebugKey, "debug_key", "iiiis", {"view", "key", "unicode", "modifiers", "paste"}},
  {Op::ConfigSync, "config_sync", "is", {"view", "settings"}},
  {Op::ConfigEvent, "config_event", "i", {"view"}},
  {Op::ConfigClose, "config_close", "i", {"view"}},
@@ -3306,6 +3322,14 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::ConfigOpen:
    rc = client.config_open(integers[0], integers[1], signed64, text[0].c_str());
    break;
+  case Op::DebugSync: rc = client.debug_sync(integers[0], text[0].c_str()); break;
+  case Op::DebugClose: rc = client.debug_close(integers[0]); break;
+  case Op::DebugKey: {
+   int consumed{};
+   rc = client.debug_key(integers[0], integers[1], integers[2], integers[3], text[0].c_str(), &consumed);
+   if (!rc) result.emplace(static_cast<int64_t>(consumed));
+   break;
+  }
   case Op::ConfigSync: rc = client.config_sync(integers[0], text[0].c_str()); break;
   case Op::ConfigClose: rc = client.config_close(integers[0]); break;
   case Op::ConfigFlags: {
@@ -3314,6 +3338,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) result.emplace(static_cast<int64_t>(flags));
    break;
   }
+  case Op::DebugEvent:
   case Op::ConfigEvent:
   case Op::NuiEvent: {
    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
@@ -3325,15 +3350,19 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     try { event.values->append(Variant(json)); }
     catch (...) { event.failed = true; }
    };
-   rc = method.op == Op::ConfigEvent ? client.config_event(integers[0], &output, emit)
+   rc = method.op == Op::DebugEvent ? client.debug_event(integers[0], &output, emit)
+      : method.op == Op::ConfigEvent ? client.config_event(integers[0], &output, emit)
                                      : client.nui_event(signed64, &output, emit);
    if (!rc && output.failed) return "Cannot read CX NUI event";
    break;
   }
+  case Op::DebugPointer:
   case Op::ConfigPointer:
   case Op::NuiPointer: {
    int covered{};
-   rc = method.op == Op::ConfigPointer
+   rc = method.op == Op::DebugPointer
+       ? client.debug_pointer(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], &covered)
+       : method.op == Op::ConfigPointer
        ? client.config_pointer(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], &covered)
        : client.nui_pointer(signed64, integers[1], integers[2], integers[3], integers[4], integers[5], &covered);
    if (!rc) result.emplace(static_cast<int64_t>(covered));
@@ -5684,6 +5713,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::DeviceEvent || method.op == Op::CxChatEvent ||
        method.op == Op::NuiEvent || method.op == Op::NuiPointer || method.op == Op::NuiCursor || method.op == Op::NuiEscape ||
        method.op == Op::NuiEditing || method.op == Op::NuiMenuKey || method.op == Op::NuiKey ||
+       method.op == Op::DebugEvent || method.op == Op::DebugPointer || method.op == Op::DebugKey ||
        method.op == Op::ConfigEvent || method.op == Op::ConfigPointer || method.op == Op::ConfigKey ||
        method.op == Op::ConfigFlags || method.op == Op::ConfigBounds ||
        method.op == Op::CxMenuHit || method.op == Op::CxMenuEvent ||

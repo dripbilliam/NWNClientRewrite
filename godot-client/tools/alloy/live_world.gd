@@ -60,6 +60,7 @@ var _grass_wind := -1.0
 var _grass_parting := false
 var frame_count: int:
 	get: return _frames
+var debug_selector
 var _root: Window
 # Coalesce publication, placement and gameplay draw changes until the frame.
 # A full snapshot finishes installing its poses after its state signals.
@@ -86,6 +87,7 @@ func configure(viewport: Window) -> String:
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
 			&"loading_update", &"loading_draw", &"loading_pick", &"loading_art_ready", &"loading_close",
+			&"debug_sync", &"debug_event", &"debug_pointer", &"debug_key", &"debug_close",
 			&"startup_draw", &"startup_close", &"movie_draw", &"movie_close", &"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close", &"pre_main_surface",
 			&"pre_main_keys", &"pre_main_key", &"pre_keys_open", &"pre_video_open",
@@ -2273,6 +2275,7 @@ func _process(delta: float) -> void:
 	var session := get_tree()
 	if session.get("closing") or not _fault.is_empty(): return
 	if not _device_events(session): return
+	if is_instance_valid(debug_selector) and not debug_selector.pump(self): return
 	if not _root.disable_3d:
 		_root.disable_3d = true
 		_accept("The session re-enabled the Godot 3D viewport")

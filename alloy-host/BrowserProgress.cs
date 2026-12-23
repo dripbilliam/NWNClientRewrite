@@ -106,7 +106,13 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int PreResourceProgress(int view, int completed, int total)
     {
-        try { RequireBrowser(view).ResourceProgress(_log!, completed, total); return 0; }
+        try
+        {
+            var browser = RequireBrowser(view);
+            if (total > 0) SuspendDebug();
+            browser.ResourceProgress(_log!, completed, total);
+            return 0;
+        }
         catch (Exception error) { return Fail(error); }
     }
 }

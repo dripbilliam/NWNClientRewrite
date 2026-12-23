@@ -274,6 +274,7 @@ public static unsafe partial class LiveClient
             notice?.RequestView();
             bool profiles = RequestLoginView(null);
             _config?.Queue(width, height, blocked || profiles);
+            QueueMenuDebug(width, height, !splash && !blocked && !profiles && notice == null && (show || dialog != null));
             _startupSplash?.RequestView((float)splashAlpha);
             int frames = PresentPanelFrame(vk, main, false);
             // DbGui.LastIssued belongs to the last submitted view.
@@ -430,6 +431,7 @@ public static unsafe partial class LiveClient
 
     private static void ReleasePreMain(bool keepSurface = false)
     {
+        SuspendDebug();
         if (!keepSurface) _window?.Hide();
         _preNoticeShown = _preBrowserShown = _preMainShown = _preKeysShown = _preVideoShown = false;
         var menu = _preMain;

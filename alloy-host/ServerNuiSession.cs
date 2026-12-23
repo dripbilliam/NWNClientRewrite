@@ -277,10 +277,10 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         Probe?.ReadBindings(_windows.Values);
     }
 
-    internal void QueueWindows(int width, int height, bool visible = true)
+    internal void QueueWindows(int width, int height, bool visible = true, DebugSelector? debug = null)
     {
         if (_lent) throw new InvalidOperationException("Server windows queued during Game Options.");
-        if (!visible) { Suspend(); return; }
+        if (!visible) { debug?.Suspend(); Suspend(); return; }
         if (!_visible && _heldSession)
         {
             HeldImageService.ShowStandalone(_owner.Live.Context);
@@ -307,6 +307,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         _visible = true;
         var ctx = _owner.Live.Context;
         DeliverPointer(ctx, _edges, _mouseX, _mouseY);
+        debug?.BeginFrame(ctx, shared: true);
         nk_input_end(ctx);
         try
         {
@@ -320,6 +321,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                 }
                 if (body.Draw(ctx, width, height)) ++Submitted;
             }
+            debug?.Draw(ctx, width, height);
             _layoutChanged = false;
             _retiredHit = false;
         }

@@ -319,7 +319,41 @@ func _mouse_shapes(current: Dictionary, pointer, viewport: Vector2, owner: int) 
 		return false
 	return true
 
+func _debug_selector_trial() -> bool:
+	var panel = session.stock_debug_selector
+	if not is_instance_valid(panel) or panel.get_script() != preload("res://tools/alloy/cx_debug_selector.gd") \
+			or panel.get_child_count() != 0 or panel != session._alloy_renderer.debug_selector:
+		_fail("The live selector is not the local CX owner")
+		return false
+	# Private client only. Do not toggle the saved shortcut preference.
+	var initial: bool = panel.wanted
+	panel.set_preference(true)
+	var seen := false
+	for attempt in 120:
+		await RenderingServer.frame_post_draw
+		if session.closing or not is_processing(): return false
+		var frame: Dictionary = session._alloy_renderer.stats()
+		var status: Variant = frame.get("debugSelector")
+		if status == null or not status.active: continue
+		if not status.menuBound or status.serverBound or status.queued != 0 or frame.localWindow != null \
+				or not frame.surfaceAligned or not frame.surfaceVisible or frame.preMain.issued < 1:
+			_fail("Local debug selector lost CX ownership")
+			return false
+		if status.frames > 0 and status.commands > 0:
+			seen = true
+			result.debugSelector = status
+			break
+	panel.set_preference(false)
+	await RenderingServer.frame_post_draw
+	if session.closing or not is_processing(): return false
+	if not seen or session._alloy_renderer.stats().get("debugSelector") != null:
+		_fail("Missing native debug submission or retirement")
+		return false
+	panel.set_preference(initial)
+	return true
+
 func _tools_trial(ui) -> bool:
+	if not await _debug_selector_trial(): return false
 	var before: Dictionary = session._alloy_renderer.stats()
 	var current: Dictionary = before.preMain
 	var button: Dictionary = current.controls[6]

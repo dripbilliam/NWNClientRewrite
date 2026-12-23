@@ -74,6 +74,7 @@ public static unsafe partial class LiveClient
         RequireOwner();
         if (_config != null || _ui == 0 || _loading != null)
             throw new InvalidOperationException("Invalid Game Options admission.");
+        SuspendDebug();
         if (preMainView > 0)
         {
             var menu = RequirePreMain(preMainView);

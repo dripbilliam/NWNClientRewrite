@@ -2,8 +2,8 @@ extends VBoxContainer
 
 signal request(message: Dictionary)
 
-const Roles := preload("res://systems/native_data/player_identity.gd")
-const MAX_PASSWORD_LENGTH := 254
+const DebugData := preload("res://systems/native_debug_data.gd")
+const MAX_PASSWORD_LENGTH := DebugData.MAX_PASSWORD_LENGTH
 
 var _read_scope: Callable
 var _scope: Array
@@ -49,15 +49,7 @@ func _process(_delta: float) -> void:
 	_refresh()
 
 func _current_scope() -> Array:
-	if not is_visible_in_tree() or not _read_scope.is_valid(): return []
-	var current: Variant = _read_scope.call()
-	if not current is Dictionary: return []
-	var role := Roles.permission(current.get("gameMasterPermission"))
-	if not role.available: return []
-	if not Roles.integer(current.get("connection"), 0x1fffffffffffff) or not Roles.integer(current.get("generation"), 0x1fffffffffffff): return []
-	for id: String in ["areaId", "actorId"]:
-		if not Roles.integer(current.get(id), 0xffffffff) or int(current[id]) == Roles.INVALID: return []
-	return [int(current.connection), int(current.generation), int(current.areaId), int(current.actorId), role.permission]
+	return DebugData.dm_scope(_read_scope) if is_visible_in_tree() else []
 
 func _refresh() -> void:
 	var current := _current_scope()
@@ -79,19 +71,10 @@ func _submit_pressed() -> void:
 	_submit(captured)
 
 func _submit(captured: Array) -> void:
-	if captured.is_empty() or captured != _scope or captured != _current_scope():
-		_clear_password()
-		return
-	var is_dm: bool = captured[4]
-	var message := {
-		"kind": "native-player-dm-logout" if is_dm else "native-player-dm-login",
-		"connection": captured[0], "generation": captured[1], "areaId": captured[2], "actorId": captured[3],
-	}
-	if not is_dm:
-		message.password = _password.text
+	var password := _password.text
 	_clear_password()
-	request.emit(message)
-	message.erase("password")
+	if captured == _scope:
+		DebugData.send_dm(captured, _current_scope(), password, request.emit)
 
 func _input(event: InputEvent) -> void:
 	if _password.has_focus() and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:

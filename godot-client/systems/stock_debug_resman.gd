@@ -1,17 +1,11 @@
 extends ScrollContainer
 ## ResMan Selector child backed by the active session's mounted-resource owner.
 
-const Catalog := preload("res://systems/native_data/resource_catalog.gd")
-const Extensions := preload("res://systems/native_data/resource_extensions.gd")
-const LookupLog := preload("res://systems/native_data/resource_lookup_log.gd")
+const DebugData := preload("res://systems/native_debug_data.gd")
+const EMPTY := DebugData.EMPTY
+const CACHE_ROWS := DebugData.CACHE_ROWS
 
-const EMPTY := "—"
-const CACHE_ROWS := [
-	"Used", "Allocatable", "Physical Memory", "Freelist Size", "Total Demands",
-	"Cache Hits", "Cache Hit Ratio", "Resource Lookup Failures", "Last Failed Lookup",
-]
-
-var _catalog_source: Callable
+var _data := DebugData.new()
 var _timer: Timer
 var _cache_body: VBoxContainer
 var _source_body: VBoxContainer
@@ -19,7 +13,7 @@ var _labels: Dictionary
 var _sources: Array[Dictionary]
 
 func configure(catalog_source: Callable) -> void:
-	_catalog_source = catalog_source
+	_data.configure(catalog_source, Callable(), Callable(), Callable())
 	custom_minimum_size = Vector2(315.0, 300.0)
 	horizontal_scroll_mode = SCROLL_MODE_DISABLED
 	var contents := VBoxContainer.new()
@@ -89,35 +83,10 @@ func _update_timer() -> void:
 func _refresh() -> void:
 	if not is_visible_in_tree():
 		return
-	var catalog := _catalog_source.call() as Catalog if _catalog_source.is_valid() else null
-	_set_metric("Physical Memory", _bytes(int(OS.get_memory_info().get("physical", -1))))
-	_update_lookup()
-	if catalog == null:
-		_update_cache({})
-		_update_sources([])
-		return
-	var state := catalog.source_store.snapshot()
-	if not state.metadata_busy:
-		_update_cache(state)
-	_update_sources(catalog.debug_mounted_sources())
-
-func _update_lookup() -> void:
-	var state := LookupLog.debug_snapshot()
-	if state.is_empty():
-		return
-	_set_metric("Resource Lookup Failures", str(state.count))
-	var extension: Variant = Extensions.TYPES.find_key(state.type)
-	var last := EMPTY if state.name.is_empty() else "%s.%s" % [state.name, "" if extension == null else extension]
-	_set_metric("Last Failed Lookup", last)
-
-func _update_cache(state: Dictionary) -> void:
-	var hits := int(state.get("hits", 0))
-	var demands := hits + int(state.get("misses", 0)) + int(state.get("coalesced", 0))
-	_set_metric("Used", _bytes(int(state.get("estimated_bytes", -1))))
-	_set_metric("Allocatable", _bytes(int(state.get("maximum_bytes", -1))))
-	_set_metric("Total Demands", EMPTY if state.is_empty() else str(demands))
-	_set_metric("Cache Hits", EMPTY if state.is_empty() else str(hits))
-	_set_metric("Cache Hit Ratio", EMPTY if demands == 0 else "%.1f%%" % (100.0 * hits / demands))
+	var state := _data.resource_snapshot(true)
+	for metric: Dictionary in state.metrics:
+		_set_metric(metric.label, metric.value)
+	_update_sources(state.sources)
 
 func _update_sources(sources: Array[Dictionary]) -> void:
 	if sources == _sources:
@@ -139,6 +108,3 @@ func _set_metric(caption: String, value: String) -> void:
 	var label: Label = _labels[caption]
 	if label.text != value:
 		label.text = value
-
-func _bytes(value: int) -> String:
-	return EMPTY if value < 0 else String.humanize_size(value)

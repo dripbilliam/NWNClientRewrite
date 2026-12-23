@@ -111,6 +111,14 @@ public static unsafe partial class LiveClient
                 loadingLastOwner = _loadingLastOwner, loadingLastEpoch = _loadingLastEpoch,
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 surfaceHides = _window?.HideCount ?? 0,
+                debugSelector = _debug == null ? null : new
+                {
+                    active = _debug.Active, view = _debug.View,
+                    menuBound = _debugMenu != null && CX.Alloy.NuiFlush.OwnsStandalone(_debugMenu.Live.Context),
+                    serverBound = _nui != null && CX.Alloy.NuiFlush.OwnsStandalone(_nui.Owner.Live.Context),
+                    frames = CX.Alloy.NuiFlush.StandaloneFrames, commands = CX.Alloy.NuiFlush.StandaloneCommands,
+                    queued = (long)(_debugMenu?.Queued ?? 0)
+                },
                 localWindow = _config == null ? null : new
                 {
                     view = _config.Window.View, tools = _config.Window.ClientTools,
@@ -488,7 +496,7 @@ public static unsafe partial class LiveClient
             if (_config != null)
                 _config.Queue(width, height, _loading != null || area.OptionsShown || _loginPanel != null);
             else
-                _nui?.QueueWindows(width, height, _loading == null && !area.OptionsActive && area.HudVisible);
+                _nui?.QueueWindows(width, height, _loading == null && !area.OptionsActive && area.HudVisible, _debug);
             AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, true, (float)delta, guiScale: (float)guiScale);
             timing?.Present();
             long previous = vk.Presents;
@@ -623,7 +631,7 @@ public static unsafe partial class LiveClient
                         }
                         finally
                         {
-                            try { _nui?.ReleaseArea(); }
+                            try { SuspendDebug(); _nui?.ReleaseArea(); }
                             finally { _settingsIcons?.Dispose(); }
                             _settingsIcons = null;
                         }
@@ -759,6 +767,7 @@ public static unsafe partial class LiveClient
             if (_owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Shutdown on wrong thread.");
             try
             {
+                ReleaseDebug();
                 ReleaseStartupStatus();
                 if (_preMain != null || _preBrowser != null || _preLoadingView > 0) ReleasePreMain();
                 else ReleaseArea();

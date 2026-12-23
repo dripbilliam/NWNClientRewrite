@@ -651,6 +651,7 @@ internal static class NuiInputCheck
     internal static string CheckLocalWindows()
     {
         StartupStatus.Check();
+        DebugSelector.Check();
         NuklearContext.CheckLocalInput((ctx, finish) => CheckConfig(ctx, 1, 1280, 800, finish));
         NuklearContext.CheckLocalInput((ctx, finish) => CheckConfig(ctx, 2, 800, 600, finish));
         return "Local Nuklear input and command queues verified without a display.";
