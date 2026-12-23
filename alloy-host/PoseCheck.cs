@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy;
+using CX.Alloy.Seam;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics.Rhi;
@@ -72,6 +73,14 @@ internal sealed partial class LiveArea
             if (i >= 1800) throw new TimeoutException("Pose textures did not become resident.");
             Thread.Sleep(1);
         }
+        bool windCheck = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_GUST_CHECK") == "1";
+        if (windCheck && stage == "initial")
+        {
+            var root = _actors[id].Root;
+            SetCreatureWind(root, true);
+            Require((SceneDb.ObjSeamFlags[root.Index] & (uint)SeamFlag.Wind) != 0 &&
+                    SceneDb.ObjSeamWind[root.Index] == 2.5f, "CX rejected the wind setting");
+        }
         PreparePresentation(id, delta);
         SceneDb.SceneFocus[Scene.Index] = point;
         // Fixed camera. Capture the first frame including the jump, with no history reset.
@@ -79,6 +88,17 @@ internal sealed partial class LiveArea
         var ray = Vector3.Normalize(new Vector3(0, -1, .76f));
         var camera = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, -ray, Vector3.UnitZ));
         var pixels = TilePixelCheck.ReadFrame(this, vk, target + ray * 11.5f, camera, 40, delta);
+        if (windCheck && stage is "stationary" or "correction")
+        {
+            Span<Vector3> positions = stackalloc Vector3[4];
+            Span<float> radius = stackalloc float[4], life = stackalloc float[4],
+                strength = stackalloc float[4], remaining = stackalloc float[4];
+            int count = AlloyWind.PointSources(positions, radius, life, strength, remaining);
+            Require(stage == "stationary" ? count == 0 :
+                count == 1 && Vector3.Distance(positions[0], point) < .001f && radius[0] == 1f &&
+                MathF.Abs(life[0] - .25f) < .001f && strength[0] == 2.5f,
+                $"SetWind accepted, {count} sources at {point}, CX wind {AlloyWind.Describe()}");
+        }
         void Save(string name, byte[] image) => File.WriteAllBytes(Path.Combine(
             Path.GetDirectoryName(typeof(LiveArea).Assembly.Location)!, "host-data", $"pose-{name}.bgra"), image);
         Save(stage, pixels);

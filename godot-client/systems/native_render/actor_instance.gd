@@ -255,7 +255,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 			if model_index==0 and not anchors.has(str(row.name).to_lower()): anchors[str(row.name).to_lower()]=target
 			if not bundle.get("alloy_actor_materials", false) and row.features.has("light") and not row.get("light",{}).is_empty(): lights.append({"node":target,"data":row.light})
 			if not alloy_object_references and row.has("reference"): references.append({"node":target,"data":row.reference,"origin":bundle.get("resource_name",model.name)})
-			if not _install_actor_mesh(shared_pool, piece, row, provenance, model_index, index, target, parts, holder, bindings):
+			if not _install_actor_mesh(shared_pool, piece, row, provenance, model_index, index, target, holder, bindings):
 				holder.free()
 				return false
 		assets.append(converted)
@@ -364,13 +364,13 @@ func _install_model_part(state: Dictionary) -> bool:
 	if model_index==0 and not anchors.has(str(row.name).to_lower()): anchors[str(row.name).to_lower()]=target
 	if not bundle.get("alloy_actor_materials", false) and row.features.has("light") and not row.get("light",{}).is_empty(): lights.append({"node":target,"data":row.light})
 	if not alloy_object_references and row.has("reference"):state.reference_models[model_index]=true;references.append({"node":target,"data":row.reference,"origin":bundle.get("resource_name",model.name)})
-	if not _install_actor_mesh(shared_pool, state.current.piece, row, provenance, model_index, index, target, parts, holder, bindings):
+	if not _install_actor_mesh(shared_pool, state.current.piece, row, provenance, model_index, index, target, holder, bindings):
 		holder.free()
 		return false
 	return true
 
 func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, provenance: Array, model_index: int, index: int,
-		target: int, parts: Array, holder: Node3D, bindings: Array) -> bool:
+		target: int, holder: Node3D, bindings: Array) -> bool:
 	var bundle: Dictionary = piece.bundle
 	var data: Dictionary = row.mesh
 	var source_facts: Dictionary = MeshProvenance.capture(bundle, row, index, model_index) if not data.is_empty() else {}
@@ -424,7 +424,6 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 		mesh.material_override = material
 		if actor_alpha != null:
 			if not actor_alpha.enroll(mesh, model_index): failure = actor_alpha.failure; mesh.free(); return false
-		_stamp_flexible_mesh(mesh, data, parts)
 	holder.add_child(mesh)
 	meshes.append(mesh)
 	registry.meshes_by_name[str(mesh.name)] = mesh
@@ -434,14 +433,6 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 	if not native and row.has("skin"): binding.skin = skin_source(row, model_index, index)
 	bindings.append(binding)
 	return true
-
-func _stamp_flexible_mesh(mesh: MeshInstance3D, data: Dictionary, parts: Array) -> void:
-	const FlexibleWind = preload("res://systems/native_render/flexible_mesh_wind.gd")
-	var flexible: Dictionary = data.get("dangly", {})
-	if flexible.is_empty() or flexible.owner_part < 0 or flexible.owner_part >= parts.size():
-		return
-	mesh.set_meta(&"native_flexible_character", true)
-	FlexibleWind.stamp_source(mesh, flexible, NodePath(".."), parts[flexible.owner_part])
 
 func primary_raster_name(row: Dictionary) -> String:
 	var garment: Dictionary=row.get("garment_material",{})
