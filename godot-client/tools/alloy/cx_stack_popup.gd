@@ -116,9 +116,9 @@ func _input(event: InputEvent) -> void:
 		return
 	super._input(event)
 
-func _cancel_input() -> void:
+func _cancel_pointer() -> void:
 	_stop_step()
-	super._cancel_input()
+	super._cancel_pointer()
 
 func cancel() -> void:
 	dismiss()

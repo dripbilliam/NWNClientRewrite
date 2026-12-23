@@ -280,6 +280,14 @@ func _trial(pilot, visit: Dictionary, desk, kind: int, name: String, key: Key) -
 		for letter in name:
 			Keys._key(session.root, letter.to_upper().unicode_at(0) as Key, letter.unicode_at(0))
 		if popup._read() != name: return "CX name entry"
+		if key == KEY_ESCAPE and visit.has("windowMap") and visit.has("windowChanges") \
+				and pilot.result.functional_only and pilot.result.endpoint == "127.0.0.1:5135":
+			Pointer._key(session.root, KEY_LEFT, 0, true)
+			var issue := await Pointer.restore_editor(pilot, session.world, visit, popup, session._alloy_renderer.stats(),
+					"editPopup", visit.dmPrompt, name, name.right(1))
+			if session.closing or not pilot.is_processing() or not issue.is_empty(): return issue
+			if not popup._current() or popup.view != view or panel.visible or not desk.target.is_empty():
+				return "Naming prompt changed scope while minimized"
 		if key == KEY_NONE:
 			if not desk.dm_chooser.same_owner() or not desk.dm_chooser.visible: return "Lost Chooser before DM withdrawal"
 			# Keep a live document across a real permission withdrawal.

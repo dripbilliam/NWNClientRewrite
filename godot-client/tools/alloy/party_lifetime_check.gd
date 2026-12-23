@@ -112,6 +112,72 @@ func _scale_checks() -> void:
 
 # Exercise the actual hidden sync without attaching the native renderer. Only
 # stable records are used here. The live trial verifies the C# view identity.
+# Exercise requests that have reached their real modal owner before the first
+# native draw. No network, native handles or simulated submission are needed.
+func _editor_checks(ui, desk, presenter, world) -> void:
+	ui.modal_order = preload("res://systems/native_data/modal_order.gd").new()
+	ui.modal_surfaces = preload("res://systems/native_modal_surfaces.gd").new()
+	root.add_child(ui.modal_surfaces)
+	ui.modal_surfaces.configure(ui.modal_order)
+	ui.layer = CanvasLayer.new()
+	root.add_child(ui.layer)
+	ui.controls = Control.new()
+	ui.layer.add_child(ui.controls)
+	var dialogs := preload("res://systems/native_quickbar_context.gd").new()
+	desk.shortcut_dialogs = dialogs
+	root.add_child(dialogs)
+	dialogs.configure(desk, null, "")
+	var binding := {"type":18, "commandLabel":"Draft", "commandLine":"unsent"}
+	desk.quick_bindings = [binding]
+	dialogs.edit_macro({"generation":desk.generation, "area":desk.area_id, "actor":ACTOR, "index":0, "binding":binding}, "line")
+	_check(dialogs.edit._current() and dialogs.edit._seed == "unsent", "macro did not open")
+	_check(presenter._sync_party_panel(ui, world) and dialogs.edit.wanted and dialogs.edit._seed == "unsent"
+			and dialogs.edit.modal_lease.active, "minimize discarded a macro")
+	desk.quick_bindings = []
+	_check(presenter._sync_party_panel(ui, world) and not dialogs.edit.wanted and dialogs.scope.is_empty(), "withdrawn macro retained")
+	dialogs.free()
+	desk.shortcut_dialogs = null
+
+	var inv = ui.inventory
+	var popup := preload("res://tools/alloy/cx_stack_popup.gd").new()
+	inv.stack_dialog = popup
+	inv.text_owner = ui.text
+	ui.text.tables.baseitems = {"orderedRows":[{"InvSlotWidth":1, "InvSlotHeight":1, "EquipableSlots":0}]}
+	inv.objects[121] = {"objectType":6, "inventoryAdmission":3, "item":{"baseItem":0, "stackSize":5},
+			"inventoryLocation":{"ownerId":ACTOR, "channel":"R", "x":0, "y":0}}
+	inv.inventories.R = {"entries":[{"id":121, "x":0, "y":0}]}
+	popup.setup(inv, ui)
+	popup.set_modal_order(ui.modal_order, ui.modal_surfaces, ui.layer)
+	popup.open_item({"entryId":121, "viewId":inv.view_serial})
+	_check(popup._current(), "quantity did not open")
+	_check(presenter._sync_party_panel(ui, world) and popup.wanted and popup.modal_lease.active, "minimize discarded a split")
+	inv.objects[121].inventoryAdmission += 1
+	_check(presenter._sync_party_panel(ui, world) and not popup.wanted and popup._selection.is_empty(), "reused item inherited a split")
+	inv.objects.erase(121)
+	popup.free()
+	inv.stack_dialog = null
+
+	desk.state.gameMasterPermission = {"source":Desktop.PlayerIdentity.RECEIVED_PERMISSION, "field114":1, "parameter":0, "permission":1}
+	var creator := preload("res://systems/native_dm_creator_panel.gd").new()
+	desk.dm_creator = creator
+	ui.controls.add_child(creator)
+	creator.setup(desk.dm_creator_scope, desk.dm_creator_input_allowed, "", ui)
+	_check(creator.toggle(), "creator did not open")
+	desk.open_dm_creator_text_prompt(creator.serial, 12)
+	var prompt = desk.dm_creator_text_prompt
+	_check(prompt.active(), "naming prompt did not open")
+	_check(presenter._sync_party_panel(ui, world) and prompt.active() and not creator.visible, "minimize discarded a name")
+	desk.state.erase("gameMasterPermission")
+	_check(presenter._sync_party_panel(ui, world) and not prompt.wanted and not prompt.modal_lease.active and desk.target.is_empty(),
+			"minimize retained revoked DM authority")
+	desk.dm_creator = null
+	desk.dm_creator_text_prompt = null
+	ui.layer.free()
+	ui.modal_surfaces.free()
+	ui.modal_order.close()
+	ui.modal_order = null
+	_check(events.is_empty(), "minimized editors posted an action")
+
 func _inventory_checks(ui, desk, presenter, world) -> void:
 	var windows := preload("res://systems/native_inventory_windows.gd").new()
 	ui.generation = desk.generation
@@ -182,6 +248,7 @@ func _inventory_checks(ui, desk, presenter, world) -> void:
 	_check(presenter._sync_party_panel(ui, world) and ui.inventory.alloy_inventory.view == 1 and other.view == 2
 			and ui.inventory.alloy_inventory.opened and other.opened and events.is_empty(),
 			"hidden inventory posted an action or lost an owner")
+	_editor_checks(ui, desk, presenter, world)
 	for inventory in owners: inventory.alloy_inventory.generation = -1
 	for inventory in owners:
 		inventory.alloy_inventory.free()

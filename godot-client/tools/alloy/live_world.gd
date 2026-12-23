@@ -1512,24 +1512,23 @@ func _sync_blind_lights(world) -> bool:
 	_view_lights = live
 	return _accept(ClassDB.class_call_static(BACKEND, &"blind_lights", _generation, selected))
 
-func _release_hud_strips(ui, suspend := false) -> String:
+func _release_hud_strips(ui, suspend := false, minimized_owner := -1) -> String:
 	if not is_instance_valid(ui) or not ui.alloy_party or not is_instance_valid(ui.desktop): return ""
 	var dialogs = ui.desktop.shortcut_dialogs
-	if is_instance_valid(dialogs) and is_instance_valid(dialogs.edit):
-		var issue: String = dialogs.edit.suspend(_generation) if suspend else dialogs.edit.release(_generation)
+	var editors := [dialogs.edit if is_instance_valid(dialogs) else null,
+			ui.inventory.stack_dialog if is_instance_valid(ui.inventory) else null,
+			ui.desktop.dm_creator_text_prompt]
+	for editor in editors:
+		if not is_instance_valid(editor): continue
+		var issue: String
+		if minimized_owner >= 0: issue = editor.minimize(_generation, minimized_owner)
+		elif suspend: issue = editor.suspend(_generation)
+		else: issue = editor.release(_generation)
 		if not issue.is_empty(): return issue
-	if is_instance_valid(ui.inventory) and is_instance_valid(ui.inventory.stack_dialog):
-		var stack = ui.inventory.stack_dialog
-		var stack_error: String = stack.suspend(_generation) if suspend else stack.release(_generation)
-		if not stack_error.is_empty(): return stack_error
 	for dm_panel in [ui.desktop.dm_creator, ui.desktop.dm_chooser]:
 		if is_instance_valid(dm_panel) and dm_panel.alloy != null:
 			var dm_error: String = dm_panel.alloy.release(_generation)
 			if not dm_error.is_empty(): return dm_error
-	var prompt = ui.desktop.dm_creator_text_prompt
-	if is_instance_valid(prompt):
-		var prompt_error: String = prompt.suspend(_generation) if suspend else prompt.release(_generation)
-		if not prompt_error.is_empty(): return prompt_error
 	if is_instance_valid(ui.barter) and is_instance_valid(ui.barter.view):
 		var barter_error: String = ui.barter.view.release(_generation)
 		if not barter_error.is_empty(): return barter_error
@@ -1563,7 +1562,7 @@ func _release_hud_strips(ui, suspend := false) -> String:
 func _clear_party_panel(ui, world, retained_owner := -1) -> bool:
 	var suspended: bool = is_instance_valid(ui) and ui.gui_suspended and not ui.closed \
 			and ui.generation == _generation and ui.presentation_admitted
-	if not _accept(_release_hud_strips(ui, suspended)): return false
+	if not _accept(_release_hud_strips(ui, suspended, retained_owner)): return false
 	if is_instance_valid(ui) and is_instance_valid(ui.desktop) and is_instance_valid(ui.desktop.alloy_spells):
 		if ui.alloy_interact != null and not _accept(ui.alloy_interact.suspend(_generation, world)): return false
 		if not _accept(ui.desktop.alloy_spells.suspend(_generation, world)): return false

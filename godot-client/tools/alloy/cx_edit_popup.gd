@@ -58,17 +58,23 @@ func _admitted() -> bool:
 	return _current() and _available() and modal_lease.active and modal_lease.admits()
 
 func allows_pointer_capture() -> bool:
+	return _owns_document() and _pixel.is_valid() and _ui.desktop.panel_input_ready()
+
+func _owns_document() -> bool:
 	return view >= 0 and _bound == serial and _admitted() and _generation == _ui.generation \
 			and is_visible_in_tree() and _failure.is_empty()
 
 func has_pointer_capture() -> bool:
 	return allows_pointer_capture() and (_events.selecting or _capture.active())
 
-func _cancel_input() -> void:
+func _cancel_pointer() -> void:
 	_events.stop(edit)
 	_capture.cancel()
 	_pressed = -1
 	_hover = -1
+
+func _cancel_input() -> void:
+	_cancel_pointer()
 	if is_instance_valid(edit) and edit.has_focus(): edit.release_focus()
 
 func _admission_changed(admitted: bool) -> void:
@@ -77,7 +83,7 @@ func _admission_changed(admitted: bool) -> void:
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
-		_cancel_input()
+		_cancel_pointer()
 	elif what in [NOTIFICATION_WM_WINDOW_FOCUS_IN, NOTIFICATION_APPLICATION_FOCUS_IN] and allows_pointer_capture():
 		edit.grab_focus()
 
@@ -209,7 +215,7 @@ func _window() -> String:
 	var origin := get_global_transform_with_canvas().origin
 	var bottom := roundi(get_viewport_rect().size.y) - roundi(origin.y) - roundi(size.y)
 	return ClassDB.class_call_static(BACKEND, &"edit_popup_window", _generation, view, roundi(origin.x), bottom,
-			_pressed, _hover, int(allows_pointer_capture() and edit.has_focus() and _seed.is_empty()))
+			_pressed, _hover, int(_owns_document() and edit.has_focus() and _seed.is_empty()))
 
 func _scope_generation() -> int:
 	return _dialogs.scope.generation
@@ -313,6 +319,19 @@ func _save_and_retire(generation: int) -> String:
 		_seed = _read()
 		if not _failure.is_empty(): return _failure
 	return _retire(generation)
+
+# A minimized window has no pointer. Keep the modal lease and CX's keyboard
+# owner, including any selection. Revalidate the source on every hidden frame.
+func minimize(generation: int, owner: int) -> String:
+	if not _current() or _scope_generation() != generation or _ui.generation != generation \
+			or _ui.controlled_id != owner: return release(generation)
+	if view < 0: return ""
+	if _bound != serial: return _retire(generation)
+	if not _admitted(): return _save_and_retire(generation)
+	if not _pixel.is_valid(): return ""
+	_pixel = Callable()
+	_cancel_pointer()
+	return ClassDB.class_call_static(BACKEND, &"edit_popup_pointer", generation, view, _bound, 0, 0, "up")
 
 func suspend(generation: int) -> String:
 	if not _current(): return release(generation)

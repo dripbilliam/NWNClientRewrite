@@ -180,6 +180,10 @@ try {
             $proof.cleared -ne $proof.enabled) {throw 'Incomplete CX resident texture or streaming bar evidence.'}
     }
     if ($Display) {
+        $prompt = $live.visits[0].dmPrompt.restore
+        if (!$prompt.restored -or !$prompt.lost -or $prompt.hidden -ne 6 -or !$prompt.edit) {
+            throw 'Missing CX name selection across minimize.'
+        }
         $note = $live.visits[0].map.note
         if (!$note.success -or !$note.retired -or $note.commands -ne 0 -or $note.restore.hidden -ne 6 -or
             !$note.restore.lost -or !$note.restore.restored -or $note.restore.edit -ne $note.edit) {
