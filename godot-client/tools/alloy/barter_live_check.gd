@@ -273,7 +273,7 @@ func _trade_menu(id: int, slot: int, local: bool) -> bool:
 		return menu != null and menu.item == id and menu.depth == 1 and menu.headerIcon \
 				and menu.vertices > 0 and menu.points.any(func(hit): return hit.slot == 0)): return false
 	var current: Dictionary = state.inventory.menu
-	if current.points.any(func(hit): return hit.slot == 2) != local or ui.inventory.item_context.wheel != null:
+	if current.points.any(func(hit): return hit.slot == 2) != local or not Hud.item_menu_only(ui.inventory.item_context):
 		error = "Incorrect remove action for offered item %d" % id
 		return false
 	evidence.trades.back().menus.append({"item":id, "slot":slot, "header":current.headerIcon, "remove":local})

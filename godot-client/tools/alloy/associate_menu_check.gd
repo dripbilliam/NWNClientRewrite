@@ -45,7 +45,7 @@ static func step(check, world, visit: Dictionary, target: int, proof: Dictionary
 	var desktop = ui.desktop
 	var actor: int = world.controlled_id
 	var window: Window = session.root
-	if desktop.actor_id != actor or desktop.radial != null or not is_instance_valid(desktop.alloy_menu) \
+	if desktop.actor_id != actor or not HudCheck.world_menu_only(desktop) \
 			or not desktop.party.alloy_party or desktop.party.actor_id != actor or not ui.presentation_enabled \
 			or ui.inventory.item_context.active() or ui.inventory.alloy_inventory.opened or not desktop.target.is_empty():
 		return "Unexpected owner during the CX companion menu check"

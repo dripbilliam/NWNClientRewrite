@@ -61,7 +61,6 @@ var buttons: Dictionary = {}
 var cells: Control
 var record_valid: Callable
 var inventory_valid: Callable
-var radial_valid: Callable
 var native_skin
 var key_bindings
 # Explicit owner selection. The installed GuiPass model is a single locked
@@ -259,7 +258,14 @@ func render(index: int) -> void:
 					if is_instance_valid(button): button.accept_event()
 				elif event.button_index == MOUSE_BUTTON_LEFT and event.double_click:
 					button.accept_event())
-			button.accepts = func(data): return quickbar_id == owner_view and (data.get("kind") == "spell" and data.has("viewId") and data.has("entryId") or data.get("kind") == "record-entry" and record_valid.is_valid() and record_valid.call(data) or data.get("kind") == "native-inventory-item" and inventory_valid.is_valid() and inventory_valid.call(data) or data.get("kind") in ["radial-entry","item-radial-entry"] and radial_valid.is_valid() and radial_valid.call(data) or not custom and not quickbar_lock_slots and data.get("kind") == "shortcut" and int(data.get("quickbarId", -2)) == owner_view and data.has("sourceIndex"))
+			button.accepts = func(data):
+				if quickbar_id != owner_view: return false
+				match data.get("kind",""):
+					"spell": return data.has("viewId") and data.has("entryId")
+					"record-entry": return record_valid.is_valid() and record_valid.call(data)
+					"native-inventory-item": return inventory_valid.is_valid() and inventory_valid.call(data)
+					"shortcut": return not custom and not quickbar_lock_slots and int(data.get("quickbarId",-2)) == owner_view and data.has("sourceIndex")
+				return false
 			button.dropped.connect(func(data):
 				if quickbar_id != owner_view:
 					return
@@ -269,9 +275,7 @@ func render(index: int) -> void:
 					request.emit({"kind": "sheet-assign", "viewId": data.viewId, "entryId": data.entryId, "index": slot})
 				elif data.kind == "native-inventory-item":
 					request.emit({"kind": "inventory-shortcut", "quickbarId": owner_view, "viewId": data.viewId, "entryId": data.entryId, "index": slot})
-				elif data.kind in ["radial-entry","item-radial-entry"]:
-					request.emit({"kind":"item-radial-shortcut" if data.kind=="item-radial-entry" else "radial-shortcut","quickbarId":owner_view,"requestId":data.requestId,"menuId":data.menuId,"slot":data.slot,"index":slot,"kindSource":data.kind})
-				else:
+				elif data.kind == "shortcut":
 					request.emit({"kind": "quickbar-move", "quickbarId": quickbar_id, "sourceIndex": data.sourceIndex, "index": slot}))
 			cells.add_child(button)
 			buttons[slot] = button

@@ -1,13 +1,11 @@
 extends Node
-# Native item-wheel presentation. Every selection revalidates its original
-# repository or trade lifetime before dispatch; received items are never edited.
+## Supplies actions to the CX item menu and validates the repository, trade
+## or shortcut admission again before dispatch. CX owns menu navigation.
 signal opened
 signal ability_selected(binding: Dictionary)
-const Radial=preload("res://systems/server_radial.gd")
 const Rules=preload("res://systems/native_data/game_ui_rules.gd")
 const Policy=preload("res://systems/native_data/item_radial.gd")
 var inventory
-var wheel
 var alloy_menu
 var _commands: Dictionary={}
 var _admission: Array=[]
@@ -20,10 +18,7 @@ var selection: Dictionary={}
 var inventory_subject: Dictionary={}
 var trade
 var lifetime: Array=[]
-var history: Array=[]
-var entries: Dictionary={}
 var serial:=0
-var trade_lock: Array=[]
 var closed:=false
 var quickbar_valid:=Callable()
 var quickbar_clear:=Callable()
@@ -31,22 +26,14 @@ var quickbar_owned:=false
 var quickbar_binding: Dictionary={}
 func configure(owner) -> void:
 	inventory=owner; rules.text=owner.text_owner; policy.rules=rules
-	if is_instance_valid(inventory.alloy_inventory):
-		set_process(false)
-		alloy_menu=preload("res://tools/alloy/cx_item_menu.gd").new()
-		add_child(alloy_menu)
-		alloy_menu.setup(self)
-		return
-	wheel=Radial.new(); add_child(wheel); wheel.shortcut_kind="item-radial-entry"; wheel.configure_art(inventory.frame_skin.art); wheel.request.connect(input); wheel.preview_provider=preview
-	wheel.configure_text(inventory.frame_skin.fonts)
-	var view=inventory.get("ui")
-	if is_instance_valid(view): wheel.configure_count_font(view.get("item_count_font_options"),inventory.frame_skin.fonts)
+	alloy_menu=preload("res://tools/alloy/cx_item_menu.gd").new()
+	add_child(alloy_menu)
+	alloy_menu.setup(self)
 func cancel() -> void:
 	_commands.clear(); _admission.clear(); _powers_only=false
 	if is_instance_valid(alloy_menu): alloy_menu.cancel()
-	if is_instance_valid(wheel): wheel.reset()
 	inventory_subject.clear()
-	selection.clear(); lifetime.clear(); history.clear(); entries.clear(); trade=null; trade_lock.clear()
+	selection.clear(); lifetime.clear(); trade=null
 	quickbar_valid=Callable();quickbar_clear=Callable();quickbar_owned=false;quickbar_binding.clear()
 func item() -> Dictionary: return inventory.objects.get(int(selection.get("entryId",-1)),{}).get("item",{})
 func _membership(id: int) -> Array:
@@ -111,9 +98,9 @@ func _inventory_subject(row: Dictionary) -> Dictionary:
 	if (int(actions.slots)&(128|256))==0: actions.erase("ring_filled")
 	if row.channel!="C": actions.erase("container_owned")
 	return {"cell":[row.get("slot"),row.get("x"),row.get("y")],"price":row.get("price"),
-		"item":source.get("item"),"location":null if is_instance_valid(alloy_menu) else source.get("inventoryLocation"),
+		"item":source.get("item"),
 		"merchantAdmission":source.get("inventoryAdmission") if row.channel=="M" or
-			(is_instance_valid(alloy_menu) and actions.store and row.channel in ["R","I"]) else null,
+			(actions.store and row.channel in ["R","I"]) else null,
 		"actorLifetime":inventory.objects.get(inventory.controlled_id,{}).get("clientKnownLifetime"),
 		"lifetime":source.get("clientKnownLifetime"),"equipmentOwner":source.get("equipmentOwnerId"),
 		"container":inventory.container_serial if row.channel=="C" else -1,"actions":actions}
@@ -128,11 +115,10 @@ func _inventory_row() -> Dictionary:
 	if inventory.objects[id].get("clientKnownLifetime")!=inventory_subject.lifetime: return {}
 	if inventory.objects.get(inventory.controlled_id,{}).get("clientKnownLifetime")!=inventory_subject.actorLifetime: return {}
 	if row.channel=="C" and inventory.container_serial!=inventory_subject.container: return {}
-	if selection.viewId!=view or selection.has("radialFlags") or is_instance_valid(alloy_menu):
-		if _inventory_subject(row)!=inventory_subject: return {}
-		# Keep the active request, submenu, and hover state. Commands must
-		# still pass the inventory's strict view check at dispatch.
-		selection.viewId=view
+	if _inventory_subject(row)!=inventory_subject: return {}
+	# Keep the active request, submenu, and hover state. Commands must
+	# still pass the inventory's strict view check at dispatch.
+	selection.viewId=view
 	return row
 func current_row() -> Dictionary:
 	if closed or selection.is_empty() or lifetime!=[inventory.generation,inventory.area_id,inventory.controlled_id]: return {}
@@ -164,12 +150,7 @@ func open_inventory(id: int,point: Vector2,powers_only: bool=false,radial_flags:
 			return
 		selection.radialFlags=radial_flags
 	inventory_subject=_inventory_subject(row).duplicate(true)
-	if is_instance_valid(alloy_menu):
-		_open_alloy(row,point,powers_only)
-		return
-	wheel.set_drawer_context("item:powers" if powers_only else "item:%s" % str(row.get("channel", "")))
-	inventory.ui.select_item(id); opened.emit(); wheel.open_at(point,id,Vector3.ZERO,false)
-	history=[{"kind":"powers" if powers_only else "root"}]; refresh()
+	_open_alloy(row,point,powers_only)
 func open_quickbar(id: int,point: Vector2,valid: Callable,clear_slot: Callable,binding: Dictionary={}) -> void:
 	if not is_instance_valid(alloy_menu) or not valid.is_valid() or not valid.call():return
 	cancel();quickbar_owned=true;quickbar_valid=valid;quickbar_clear=clear_slot;quickbar_binding=binding.duplicate(true)
@@ -179,11 +160,7 @@ func open_trade(owner,id: int,point: Vector2) -> void:
 	cancel()
 	if not owner.active() or not owner.all_rows.has(id): return
 	trade=owner; selection={"entryId":id,"serial":int(owner.state.serial),"signature":owner.all_rows[id].signature}; lifetime=[inventory.generation,inventory.area_id,inventory.controlled_id]
-	if is_instance_valid(alloy_menu):
-		_open_alloy(current_row(),point)
-		return
-	wheel.set_drawer_context("item:barter")
-	opened.emit(); wheel.open_at(point,id,Vector3.ZERO,false); history=[{"kind":"root"}]; refresh()
+	_open_alloy(current_row(),point)
 func context(row: Dictionary) -> Dictionary:
 	var source: Dictionary=inventory.objects.get(int(row.itemId),{}); var received_location: Variant=source.get("inventoryLocation");var location: Dictionary=received_location if received_location is Dictionary else {}; var base:=rules.row("baseitems",int(item().get("baseItem",-1)))
 	var actor: Dictionary=inventory.objects.get(inventory.controlled_id,{})
@@ -216,7 +193,6 @@ func _actions(row: Dictionary,page: Dictionary) -> Array:
 				values=[policy.row(0,"IR_EXAMINE",549,"examine")]
 				if trade.own_rows.has(int(row.itemId)):
 					var value:=policy.row(2,"IR_PICKUP",555,"barter-remove"); value.label="Remove offer"; value.disabled=not trade.can_remove(trade.payload(int(row.itemId))); values.append(value)
-				if is_instance_valid(wheel): trade_lock=[trade.state.get("ownLocked"),trade.pending.keys()]
 			else: values=policy.root(source,ctx)
 		"powers": values=policy.powers(source,false,bool(ctx.learning))
 		"more": values=policy.page(source,int(page.start))
@@ -230,7 +206,7 @@ func _actions(row: Dictionary,page: Dictionary) -> Array:
 	for value in values:
 		if value.has("menu"): value.action="spell-menu"
 		if value.has("children"): value.action="children"
-		if value.action=="use": value.binding={"type":1,"itemId":int(row.itemId),"intParam":int(value.payload),"spellId":int(value.get("spellId",-1))}; value.canDrag=true
+		if value.action=="use": value.binding={"type":1,"itemId":int(row.itemId),"intParam":int(value.payload),"spellId":int(value.get("spellId",-1))}
 		value.submenu=value.action in ["more","variants","spells","children","spell-menu"]
 	return values
 func _child(value: Dictionary) -> Dictionary:
@@ -267,55 +243,8 @@ func dispatch_leaf(id: int) -> bool:
 	if value.disabled or value.submenu: return false
 	_dispatch(value)
 	return true
-func refresh() -> void:
-	if not is_instance_valid(wheel): return
-	var row:=current_row()
-	if row.is_empty() or history.is_empty(): cancel(); return
-	var values:=_actions(row,history[-1])
-	entries.clear(); serial+=1
-	for value in values:
-		entries[int(value.slot)]=value
-	wheel.receive({"kind":"action-menu","requestId":wheel.request_id,"menuId":serial,"depth":history.size()-1,"title":str(row.name),"entries":values})
-	wheel.set_center("ir_use")
-	var texture: Texture2D=inventory.ui.textures.get(int(row.entryId))
-	if is_instance_valid(trade) and trade.view.item_buttons.has(int(row.itemId)): texture=trade.view.item_buttons[int(row.itemId)].image.texture
-	if texture!=null:
-		inventory.frame_skin.art.bind(wheel.center_image,""); wheel.center_image.texture=texture; wheel.center_image.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	for slot in entries: wheel.bind_action_icon(int(slot),str(entries[slot].icon))
-func can_shortcut(data: Dictionary) -> bool:
-	return is_instance_valid(wheel) and data.get("kind","")=="item-radial-entry" and not current_row().is_empty() and wheel.can_shortcut(data) and entries.has(int(data.get("slot",-1))) and entries[int(data.slot)].has("binding")
-func preview(slot: int,request_id: int,menu_id: int) -> Array:
-	if not is_instance_valid(wheel) or request_id!=wheel.request_id or menu_id!=wheel.menu_id or not entries.has(slot) or current_row().is_empty(): return []
-	var value: Dictionary=entries[slot]; var source:=item(); var ctx:=context(current_row()); var result: Array=[]
-	match str(value.action):
-		"powers": result=policy.powers(source,false,bool(ctx.learning))
-		"more": result=policy.page(source,int(value.payload))
-		"variants": result=policy.variants(source,int(value.index))
-		"spells": result=spell_entries.call() if spell_entries.is_valid() else []
-		"spell-menu": result=spell_menu.call(value.menu) if spell_menu.is_valid() else []
-		"children": result=value.get("children",[])
-	return result.slice(0,8)
-func binding(data: Dictionary) -> Dictionary:
-	return entries[int(data.slot)].binding.duplicate(true) if can_shortcut(data) else {}
-func input(message: Dictionary) -> void:
-	if closed or not is_instance_valid(wheel): return
-	if message.kind=="radial-cancel":
-		if int(message.get("requestId",wheel.request_id))==wheel.request_id: cancel()
-		return
-	if int(message.get("requestId",-1))!=wheel.request_id or int(message.get("menuId",-1))!=wheel.menu_id: return
-	if current_row().is_empty(): cancel(); return
-	if message.kind=="radial-back":
-		if history.size()>1: history.pop_back(); refresh()
-		else: cancel()
-		return
-	if message.kind!="radial-select" or not entries.has(int(message.get("slot",-1))): return
-	var value: Dictionary=entries[int(message.slot)]
-	if value.get("disabled",false): refresh(); return
-	if value.submenu:
-		history.append(_child(value)); refresh(); return
-	_dispatch(value)
 func _dispatch(value: Dictionary) -> void:
-	if is_instance_valid(alloy_menu) and value.action=="activity":
+	if value.action=="activity":
 		inventory.send_command({"kind":"native-activity","activityId":int(value.activityId),
 			"targetId":int(selection.entryId) if int(value.activityId)==5 else 2130706432})
 		cancel(); return
@@ -341,7 +270,7 @@ func _dispatch(value: Dictionary) -> void:
 				if value.action=="equip":quick_request.slot=int(value.payload)
 				inventory.send_command(quick_request)
 				var second:=int(quickbar_binding.get("secondaryItemId",2130706432))
-				if second!=2130706432 and (not is_instance_valid(alloy_menu) or second not in [0,-1]) and (value.action=="unequip" or value.action=="equip" and int(value.payload)==16):
+				if second not in [0,-1,2130706432] and (value.action=="unequip" or value.action=="equip" and int(value.payload)==16):
 					var paired:=quick_request.duplicate();paired.itemId=second
 					if value.action=="equip":paired.slot=32
 					inventory.send_command(paired)
@@ -350,17 +279,14 @@ func _dispatch(value: Dictionary) -> void:
 			if value.action=="equip": request.slot=int(value.payload)
 			inventory.input_request(request)
 	cancel()
-func _process(_delta: float) -> void:
-	if closed or not is_instance_valid(wheel) or not wheel.active: return
-	if current_row().is_empty(): cancel(); return
-	if is_instance_valid(trade) and trade_lock!=[trade.state.get("ownLocked"),trade.pending.keys()]: refresh()
 func active() -> bool:
-	if is_instance_valid(alloy_menu): return alloy_menu.active
-	return is_instance_valid(wheel) and wheel.active
+	return is_instance_valid(alloy_menu) and alloy_menu.active
 func blocks_pointer(point: Vector2) -> bool:
-	if is_instance_valid(alloy_menu): return alloy_menu.blocks_pointer(point)
-	return is_instance_valid(wheel) and wheel.blocks_pointer(point)
-func snapshot() -> Dictionary: return {"native_only":true,"active":active(),"depth":history.size(),"entries":entries.size(),"warnings":policy.warnings.duplicate(),"full_item_parity":false}
+	return is_instance_valid(alloy_menu) and alloy_menu.blocks_pointer(point)
+func snapshot() -> Dictionary:
+	return {"native_only":true,"active":active(),"callbacks":_commands.size(),
+		"quickbar":quickbar_owned,"barter":is_instance_valid(trade),"powers_only":_powers_only,
+		"warnings":policy.warnings.duplicate(),"full_item_parity":false}
 func close() -> void:
 	if closed: return
 	closed=true; cancel(); inventory=null

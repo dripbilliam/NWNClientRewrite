@@ -333,8 +333,6 @@ func native_gameplay_ui_ready() -> void:
 		render_settings.target_options.set_key_service(gameplay_ui.key_bindings,
 			func(reference: int): return gameplay_ui.text.raw({"strRef": reference}))
 		apply_target_selection_preferences()
-	apply_drawer_customization_preferences()
-	apply_chat_enhancements()
 	if not render_settings.alloy_spellbook: apply_spellbook_enhancements()
 	apply_window_appearance()
 	gameplay_ui.desktop.quickbar.quickbar_position_changed.connect(render_settings.set_quickbar_position)
@@ -541,18 +539,6 @@ func arelith_door_option_changed(enabled: bool) -> void:
 	finish_arelith_skill_read()
 	gameplay_ui.door_checks.deactivate()
 
-func apply_drawer_customization_preferences() -> void:
-	if not is_instance_valid(gameplay_ui):
-		return
-	var enabled: bool = render_settings.context_drawer_customization_enabled
-	gameplay_ui.set_drawer_customization(enabled, render_settings.context_drawer_hover_enabled,
-		current_character_profile() if enabled else "")
-
-func apply_chat_enhancements() -> void:
-	if not is_instance_valid(gameplay_ui) or not is_instance_valid(gameplay_ui.chat_skin): return
-	var enabled: bool = render_settings.chat_enhancements_enabled
-	gameplay_ui.chat_skin.set_chat_enhancement(enabled, current_character_profile() if enabled else "")
-
 func apply_spellbook_enhancements() -> void:
 	if not is_instance_valid(gameplay_ui) or not is_instance_valid(gameplay_ui.desktop): return
 	if is_instance_valid(gameplay_ui.desktop.alloy_spells): return
@@ -560,9 +546,6 @@ func apply_spellbook_enhancements() -> void:
 	var enabled: bool = render_settings.spellbook_enhancements_enabled
 	gameplay_ui.desktop.book.set_spellbook_enhancements_enabled(enabled)
 	gameplay_ui.desktop.book.set_spellbook_loadout_identity(current_character_profile() if enabled else "")
-	gameplay_ui.desktop.set_quickcast_enabled(render_settings.quickcast_enabled)
-	gameplay_ui.desktop.set_quickcast_identity(current_character_profile() if render_settings.quickcast_enabled else "")
-	gameplay_ui.desktop.set_quickcast_target_compatibility(render_settings.quickcast_target_hints)
 
 func apply_quickbar_layout(banks: int, side_by_side: bool) -> void:
 	if not is_instance_valid(gameplay_ui): return
@@ -1242,9 +1225,6 @@ func run() -> void:
 	render_settings.loot_placement_changed.connect(func(placement):
 		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.ui.loot_placement=placement)
 	render_settings.quickbar_layout_changed.connect(apply_quickbar_layout)
-	render_settings.drawer_context_menu_changed.connect(func(enabled):
-		if is_instance_valid(gameplay_ui): gameplay_ui.set_context_drawer_enabled(enabled))
-	render_settings.context_drawer_customization_changed.connect(apply_drawer_customization_preferences)
 	render_settings.arelith_door_checks_changed.connect(arelith_door_option_changed)
 	render_settings.arelith_crafting_changed.connect(func(enabled: bool):
 		if is_instance_valid(gameplay_ui):
@@ -1252,7 +1232,6 @@ func run() -> void:
 	render_settings.arelith_door_character_rules_changed.connect(func(_pick: bool, _bash: bool):
 		if is_instance_valid(gameplay_ui):
 			gameplay_ui.door_checks.refresh_display())
-	render_settings.chat_enhancements_changed.connect(apply_chat_enhancements)
 	if not render_settings.alloy_spellbook: render_settings.spellbook_enhancements_changed.connect(apply_spellbook_enhancements)
 	if not render_settings.alloy_interact: render_settings.detached_camera_changed.connect(apply_detached_camera_preference)
 	if not render_settings.alloy_nameplates: render_settings.overhead_enhancements_changed.connect(apply_overhead_enhancements)
@@ -1765,12 +1744,6 @@ func receive_profiled(message: Dictionary) -> void:
 			gameplay_ui.door_checks.observe_skills([session_connection, int(message.generation),
 				int(message.areaId), int(message.actorId)], message.skills)
 		return
-	if message.get("kind") == "chat-tell-notification-result":
-		if is_instance_valid(world) and int(message.get("generation", -1)) == epoch \
-				and int(message.get("areaId", -1)) == world.area_id and is_instance_valid(gameplay_ui) \
-				and is_instance_valid(gameplay_ui.chat_skin) and is_instance_valid(gameplay_ui.chat_skin.chat_enhancement):
-			gameplay_ui.chat_skin.chat_enhancement.resolve_tell_notice(int(message.get("requestId", -1)), message.get("shown") == true)
-		return
 	if message.get("kind") == "resource-override":
 		if message.get("operation") not in ["set", "clear"] or not message.get("source") is String:
 			return
@@ -2025,11 +1998,7 @@ func receive_profiled(message: Dictionary) -> void:
 			var phase:=str(message.state.get("phase",""))
 			if session_connection==cancelled_connection and phase not in ["disconnecting","closed","menu"]: return
 			session_connection=int(message.connection); character_lobby.apply_state(message)
-			if render_settings.context_drawer_customization_enabled:
-				apply_drawer_customization_preferences()
-			if render_settings.chat_enhancements_enabled:
-				apply_chat_enhancements()
-			if not render_settings.alloy_spellbook and (render_settings.spellbook_enhancements_enabled or render_settings.quickcast_enabled):
+			if not render_settings.alloy_spellbook and render_settings.spellbook_enhancements_enabled:
 				apply_spellbook_enhancements()
 			if phase == "playing": remember_hud_transfer_character()
 			update_local_server_option_scope(message.state)
@@ -2433,12 +2402,8 @@ func probe_native_desktop() -> void:
 	var windows: bool=desktop.sheet.visible and desktop.book.visible and ui.inventory.ui.visible and desktop.area_map.visible and desktop.journal.visible and desktop.players.visible
 	var stats_ready: bool=inv.has("fields70") and desktop.sheet.state.get("model",{}).get("abilities",[]).size()==6
 	desktop.open_radial({"id":desktop.actor_id,"position":Vector3.ZERO},Vector2(600,350)); await process_frame
-	var radial_ready: bool=desktop.radial_active()
-	if is_instance_valid(desktop.alloy_menu):
-		desktop.cancel()
-	else:
-		radial_ready=radial_ready and desktop.radial.layer>ui.layer.layer
-		desktop.radial.reset()
+	var radial_ready: bool=is_instance_valid(desktop.alloy_menu) and desktop.radial_active()
+	desktop.cancel()
 	var drive_before: int=keyboard.stats.drive; var old_focus: bool=keyboard.require_focus; keyboard.require_focus=false
 	var accepted: bool=keyboard.key(KEY_W,true)
 	await create_timer(0.03).timeout
@@ -2647,8 +2612,6 @@ func configure_world_input() -> void:
 			world_input.configure_target_selection(target_selection_context, nearby_interaction_object, gameplay_ui.controls,
 				gameplay_ui.desktop.art, gameplay_ui.text, str(args.get("menu-layout", "user://native-menu-layout.cfg")),
 				target_selection_sight_clear)
-			if is_instance_valid(gameplay_ui.desktop.quickcast):
-				gameplay_ui.desktop.quickcast.target_selection_query = world_input.queue_target_quickcast
 			apply_target_selection_preferences()
 			world_input.configure_detached_camera(detached_camera_context, detached_camera_changed, set_detached_hud_hidden)
 			apply_detached_camera_preference(render_settings.detached_camera_enabled)
@@ -2990,7 +2953,6 @@ func entry_snapshot_tail_unit(state: Dictionary,tail: Dictionary) -> Dictionary:
 		"radial":
 			if is_instance_valid(gameplay_ui):
 				gameplay_ui.set_radial_preferences(render_settings.radial_preferences)
-				gameplay_ui.set_context_drawer_enabled(render_settings.drawer_context_menu)
 			entry_snapshot_tail_next(state,tail,"menu_scope")
 		"menu_scope":
 			if is_instance_valid(gameplay_ui):refresh_entry_menu_scope(render_menu,[session_connection,gameplay_ui.generation,gameplay_ui.area_id,gameplay_ui.controlled_id])
@@ -3130,7 +3092,6 @@ func finish_raw_snapshot_tail(snapshot: Dictionary,context: Dictionary,presentat
 	entry_began=FrameProfile.begin()
 	if is_instance_valid(gameplay_ui):
 		gameplay_ui.set_radial_preferences(render_settings.radial_preferences)
-		gameplay_ui.set_context_drawer_enabled(render_settings.drawer_context_menu)
 		if not raw_snapshot_current(snapshot,context):return
 		refresh_entry_menu_scope(render_menu,[session_connection,gameplay_ui.generation,gameplay_ui.area_id,gameplay_ui.controlled_id])
 	configure_world_input()

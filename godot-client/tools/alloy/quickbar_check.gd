@@ -284,7 +284,8 @@ static func _item_menus(check, world, visit: Dictionary) -> String:
 			await RenderingServer.frame_post_draw
 			if not check._same_visit(world, visit) or desktop.quick_bindings[index] != binding:
 				return "Lost live shortcut " + str(index)
-			if menu_owner.wheel != null or desktop.radial != null or menu_owner.active() or desktop.radial_active():
+			if not actions.item_menu_only(menu_owner) or not actions.world_menu_only(desktop) \
+					or menu_owner.active() or desktop.radial_active():
 				return "Competing menu at " + str(index)
 			var button: BaseButton = bar.buttons.get(index)
 			var cx: Variant = check.session._alloy_renderer.stats().get("cxBar")

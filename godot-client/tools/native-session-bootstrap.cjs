@@ -1,6 +1,6 @@
 // Temporary protected-settings broker. There is no BrowserWindow, renderer,
 // scene preparation or game asset decoding in this process.
-const {app,safeStorage,Notification}=require('electron'),path=require('node:path'),fs=require('node:fs/promises'),{spawn}=require('node:child_process');
+const {app,safeStorage}=require('electron'),path=require('node:path'),fs=require('node:fs/promises'),{spawn}=require('node:child_process');
 app.setName('nwn-model-viewer-research');
 const developmentWorkspace=path.resolve(__dirname,'../..');
 const localFs=require('node:fs');
@@ -74,8 +74,6 @@ app.whenReady().then(async()=>{
  const args=process.argv.slice(2);let cdKey=privateTestKey;privateTestKey='';
  const child=spawn('node',[path.join(__dirname,'native-session-host.cjs'),...args],{cwd:root,windowsHide:true,env:{...process.env,NWN_CLIENT_NOTICE_ELECTRON_DIRECTORY:path.dirname(process.execPath),NWN_CLIENT_MOVIE_RUNTIME:process.execPath},stdio:['pipe','inherit','inherit','ipc']});
  const removeBroker=require('./settings-broker.cjs').installSettingsBroker(child,profileTrial?{status:()=>settings.status()}:settings);child.once('exit',removeBroker);
- const removeTellBroker=require('./chat-tell-notice.cjs').installChatTellNoticeBroker(child,Notification);
- child.once('exit',removeTellBroker);
  child.once('error',()=>app.exit(1));child.once('exit',code=>app.exit(code??1));
  const bytes=Buffer.from(JSON.stringify({settingsDirectory,userDirectory,settings:status,cdKey,barterPeerCdKey}));cdKey='';barterPeerCdKey='';child.stdin.end(bytes,()=>bytes.fill(0));
 }).catch(error=>{

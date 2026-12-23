@@ -62,7 +62,7 @@ static func run(check, world, visit: Dictionary) -> String:
 	var bar = ui.desktop.quickbar
 	if not check._same_visit(world, visit) or not window.has_focus() or not ui.presentation_admitted:
 		return "No focused gameplay window for chat input"
-	if is_instance_valid(ui.chat_skin) or not is_instance_valid(ui.chat) or ui.chat.get_class() != "Node" \
+	if "chat_skin" in ui or not is_instance_valid(ui.chat) or ui.chat.get_class() != "Node" \
 			or not ui.chat.is_inside_tree() or not ui.chat.find_children("*", "CanvasItem", true, false).is_empty():
 		return "Missing Alloy chat owner or retained Godot chat artwork"
 	var owner: Node = ui.chat

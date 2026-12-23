@@ -6,6 +6,7 @@ const Scope = preload("res://tools/alloy/party_member_check.gd")
 const Keys = preload("res://tools/alloy/chat_check.gd")
 const Pointer = preload("res://tools/alloy/free_camera_check.gd")
 const Project = preload("res://systems/native_data/gui_projection.gd")
+const Hud = preload("res://tools/alloy/hud_tooltip_check.gd")
 
 static func _current(check, world, visit: Dictionary, owner, view: int) -> bool:
 	var session = check.session
@@ -141,7 +142,7 @@ static func _menu(check, world, visit: Dictionary, owner, view: int, proof: Dict
 			admitted = renderer.frame_count
 		if request <= 0 or request != desktop.radial_request_id() or not desktop.is_current() \
 				or desktop.radial_target != world.controlled_id or desktop.world_radial_coverage.get("origin") != "world" \
-				or desktop.radial != null or not desktop.quickbar.suppress_chords.call() or session.world_input.pending_button:
+				or not Hud.world_menu_only(desktop) or not desktop.quickbar.suppress_chords.call() or session.world_input.pending_button:
 			return "Replayed press missed the controlled player's native world menu"
 		# A registered menu does not own any pixels until a new CX frame.
 		if renderer.frame_count <= admitted: continue

@@ -260,7 +260,7 @@ func _open_actions(inv, skin, at: Vector2, next: String) -> String:
 	var sell := next in ["sell menu", "split menu"]
 	if _before.has(_item) or not _in(inv, "R" if sell else "M") or inv.pending.has(_item) \
 			or not at.is_finite() or window.gui_is_dragging() or cx.dragging or cx.keyboard \
-			or inv.item_context.active() or is_instance_valid(inv.item_context.wheel):
+			or inv.item_context.active() or not Hud.item_menu_only(inv.item_context):
 		return "Missing exclusive CX ownership of the selected merchant item"
 	Pointer._move(window, at)
 	if sell:
@@ -286,7 +286,7 @@ func _merchant_menu(ui, state: Dictionary) -> String:
 	if step in ["examine menu", "buy menu", "sell menu"]:
 		if menu == null or menu.vertices <= 0 or not menu.headerIcon or menu.actionIcons <= 0: return ""
 		if menu.kind != "Item" or menu.item != _item or menu.target != _item or menu.depth != 1 \
-				or not inv.item_context.active() or not inv.item_context.is_current() or is_instance_valid(inv.item_context.wheel):
+				or not inv.item_context.active() or not inv.item_context.is_current() or not Hud.item_menu_only(inv.item_context):
 			return "Wrong CX menu or stock item"
 		var examine := step == "examine menu"
 		if not sell:
@@ -359,7 +359,7 @@ func _split_stage(ui, state: Dictionary) -> String:
 	var split: Dictionary = proof.split
 	var native: Variant = state.editPopup
 	var bought := ["page","page","panel","panel","buy"]
-	if popup.get_script() != preload("res://tools/alloy/cx_stack_popup.gd") or is_instance_valid(inv.item_context.wheel) \
+	if popup.get_script() != preload("res://tools/alloy/cx_stack_popup.gd") or not Hud.item_menu_only(inv.item_context) \
 			or inv.gold_balance() != proof.boughtGold or inv.store.gold != 100000 + proof.price:
 		return "Split changed editor ownership or merchant balances"
 	if step in ["split cancelled", "split received"]:

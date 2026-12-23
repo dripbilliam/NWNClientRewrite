@@ -7,7 +7,6 @@ const clientFlags=require('./native-client-flags.cjs');const managedClientOption
 const performanceOptions=clientFlags.resolvePerformanceOptions(process.argv.slice(2),{env:process.env});
 const featureManifest=require('./native-feature-manifest.cjs');let startupFeatureManifest=null,featureWorldScope='';
 const nuiInboundNumbers=require('./native-nui-inbound-numbers.cjs');
-const {requestChatTellNotice}=require('./chat-tell-notice.cjs');
 const project=path.resolve(__dirname,'..'),root=path.dirname(project),loaded=new Set();
 registerHooks({resolve(specifier,context,next){const value=next(specifier,context);if(specifier==='three'||specifier.startsWith('three/')||/\/(?:character_creation|character_creation_assets|model_parser|model_hierarchy|prepared_model_geometry|network_scene|native_ui_assets|native_rich_text|network_text|nui_skin|inventory_layout|item_icon|main|model_particles|particle_[^/]+|fountain_emitter|fountain_particle_providers|burst_single_emitter|lightning_emitter|emitter_target|model_reference_assets|model_reference_scene|model_references)\.js$/.test(value.url)||/\/(?:export-room|export-rigs|export-particles|particle-simulation|particle-workers|particle-worker|staging-area|staging-content|creation-service|gameplay-text|nui-service|inventory-service)\./.test(value.url))throw Error('Rendering dependency forbidden in native session owner: '+specifier);if(value.url.startsWith('file:'))loaded.add(fileURLToPath(value.url));return value;}});
 const arg=name=>process.argv.find(v=>v.startsWith('--'+name+'='))?.slice(name.length+3);
@@ -2996,7 +2995,6 @@ async function finish(reason){
   // Local host admission only. Actual gameplay feedback still uses stock messages.
   send({kind:'nearby-interaction-result',connection,generation,areaId,actorId,targetId,requestId,sent,text});
  }
- let lastTellNotice = -Infinity;
  // The command captures the dispatching session for the life of its await.
  // Inspect the host's current owner separately after a cancellation.
  const joinCleared=()=>!lobby.session&&!session&&!lobby.joinWork&&lobby.phase==='menu'&&!lobby.busy;
@@ -3059,20 +3057,7 @@ async function finish(reason){
    if(startupFeatureManifest){startupFeatureManifest.nativeStartup=message.runtimeFeatures;startupFeatureManifest.verification=featureManifest.verifyNativeObservation(startupFeatureManifest,message.runtimeFeatures);await fs.writeFile(output.replace(/\.json$/,'.startup.json'),JSON.stringify(startupFeatureManifest,null,2)+'\n');if(startupFeatureManifest.verification.status==='rejected'){void finish('Native startup feature verification failed: '+startupFeatureManifest.verification.errors.join('; '));return;}}
    lobby.emit();report.startupSurface=localCheck?'browser':'main-menu';send({kind:localCheck?'browser-open':'main-menu-open',nuiObserverVersion});return;
   }
-  if(message.kind==='chat-tell-notification'){
-   if(alloyRenderer)throw Error('The Godot Tell notification path is unavailable in Alloy mode');
-   const {connection,generation,areaId,requestId}=message;
-   const current=()=>!ending&&ownsConnection(message)&&session===lobby.session&&
-    session.phase==='playing'&&session.areaReadySent&&generation===session.areaGeneration&&areaId===session.world.areaId;
-   if(!current()||!Number.isSafeInteger(requestId)||requestId<1)return;
-   const now=performance.now();
-   if(now-lastTellNotice<3000)return;
-   lastTellNotice=now;
-   // This local route forwards neither game chat text nor identity.
-   const shown=!headless&&await requestChatTellNotice();
-   if(current())send({kind:'chat-tell-notification-result',connection,generation,areaId,requestId,shown});
-   return;
-  }
+  if(message.kind==='chat-tell-notification')throw Error('Tell notifications are owned by CX');
   if(message.kind==='device-ui-scale'){
    if(message.connection!==lobby.connection)return;
    if(!validUiScalePercent(message.guiScalePercent))throw Error('Invalid native UI scale property');

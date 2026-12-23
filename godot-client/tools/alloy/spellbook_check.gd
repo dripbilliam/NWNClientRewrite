@@ -9,7 +9,7 @@ const RADIAL := 32
 const KEYS := 2
 
 static func _exclusive(desktop) -> bool:
-	return desktop.book == null and desktop.book_frame == null and desktop.quickcast == null \
+	return desktop.book == null and desktop.book_frame == null and "quickcast" not in desktop \
 		and desktop.preparation == null and desktop.book_search_rows.is_empty() \
 		and desktop.book_search_source.is_empty()
 

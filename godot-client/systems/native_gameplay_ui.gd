@@ -1,7 +1,6 @@
 extends Node
 const Timing=preload("res://systems/native_render/frame_profile.gd")
-# Raw protocol UI messages in; native original TLK/2DA/texture readers and
-# Godot controls out. No spans, PNG URLs or rendering-ready layouts from JS.
+# The protocol provides gameplay records. CX owns chat windows, text entry and replies.
 signal request(message: Dictionary)
 signal options_requested
 signal journal_sent(receipt: Dictionary)
@@ -17,53 +16,12 @@ var desktop
 var gui_panel_access
 var modal_order
 var modal_surfaces
-var modal_radials_bound:=false
-var radial_preferences: Dictionary={}
-var context_drawer_enabled:=false
-var drawer_customization_enabled := false
-var drawer_hover_enabled := false
-var drawer_profile := ""
-
-func set_drawer_customization(enabled: bool, hover_expand: bool, profile: String) -> void:
-	drawer_customization_enabled = enabled
-	drawer_hover_enabled = hover_expand
-	drawer_profile = profile
-	if alloy_party: return
-	if is_instance_valid(desktop):
-		apply_drawer_customization(desktop.radial)
-	if is_instance_valid(inventory) and is_instance_valid(inventory.item_context):
-		apply_drawer_customization(inventory.item_context.wheel)
-	if is_instance_valid(chat_skin):
-		apply_drawer_customization(chat_skin.context)
-
-func apply_drawer_customization(wheel) -> void:
-	if not is_instance_valid(wheel):
-		return
-	wheel.set_drawer_profile(drawer_profile)
-	wheel.set_drawer_customization(drawer_customization_enabled, drawer_hover_enabled)
-
-func set_context_drawer_enabled(enabled: bool) -> void:
-	context_drawer_enabled=enabled
-	if alloy_party: return
-	if is_instance_valid(desktop) and is_instance_valid(desktop.radial): desktop.radial.set_drawer_style(enabled)
-	if is_instance_valid(inventory) and is_instance_valid(inventory.item_context): inventory.item_context.wheel.set_drawer_style(enabled)
-	if is_instance_valid(chat_skin) and is_instance_valid(chat_skin.context): chat_skin.context.set_drawer_style(enabled)
-
 func set_radial_preferences(value: Dictionary) -> void:
-	if value==radial_preferences or not is_instance_valid(desktop): return
-	var grouping_only:=not radial_preferences.is_empty()
-	for key in value:
-		if key not in ["group_spells","group_abilities"] and value[key]!=radial_preferences.get(key):
-			grouping_only=false
-			break
-	radial_preferences=value.duplicate()
-	desktop.ability_rules.always_subradial=bool(value.get("group_abilities",false)); desktop.spell_rules.always_subradial=bool(value.get("group_spells",false))
-	# The shipped constructors read these two choices on the next open.
-	if alloy_party or grouping_only:return
-	for wheel in [desktop.radial,inventory.item_context.wheel]:
-		wheel.submenu_previews=bool(value.get("submenu_previews",true)); wheel.submenu_preview_mode=clampi(int(value.get("submenu_mode",int(wheel.submenu_previews))),0,2); wheel.text_preview_mode=clampi(int(value.get("text_mode",1)),0,2)
-		wheel.hide_icons=bool(value.get("hide_icons",false)); wheel.text_in_center=bool(value.get("text_in_center",false)); wheel.center_align_text=bool(value.get("center_align_text",false)); wheel.use_screen_center=bool(value.get("screen_center",false)); wheel.left_mirrors_right=bool(value.get("left_mirror",true)); wheel.reset()
-	desktop.radial_stack.clear(); desktop.radial_entries.clear(); desktop.pending_shortcuts.clear()
+	if not is_instance_valid(desktop): return
+	# CX builds the next menu from the current spell and ability grouping.
+	desktop.ability_rules.always_subradial=bool(value.get("group_abilities",false))
+	desktop.spell_rules.always_subradial=bool(value.get("group_spells",false))
+
 var mouse_cursor
 var creator
 var nui
@@ -127,7 +85,6 @@ var stock_window_slots: StockWindowSlots
 var window_layers
 var key_bindings
 var chat
-var chat_skin
 var conversation
 var conversation_skin
 var examine
@@ -235,11 +192,6 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 		request_startup_table("iprp_visualfx")
 		request_startup_table("parts_chest")
 	layer=CanvasLayer.new(); layer.layer=10; add_child(layer); controls=Control.new(); controls.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); controls.mouse_filter=Control.MOUSE_FILTER_IGNORE; layer.add_child(controls)
-	if not alloy_party:
-		chat=Chat.new(); controls.add_child(chat); chat.setup(); chat.request.connect(func(message):
-			desktop.command(message))
-		chat.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT); chat.position=Vector2(10,maxf(0,get_viewport().get_visible_rect().size.y-280)); chat.size=Vector2(520,260)
-		get_viewport().size_changed.connect(func(): chat.position.y=maxf(0,get_viewport().get_visible_rect().size.y-280))
 	conversation=Conversation.new(); controls.add_child(conversation); conversation.setup(layout,alloy_party); conversation.request.connect(request.emit)
 	var examine_surface: Control=modal_surfaces.create_root(controls,layer)
 	examine=preload("res://tools/alloy/cx_examine_panel.gd").new() if alloy_party else Examine.new()
@@ -289,9 +241,6 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	script_floating.object_delta_ms_reader=script_floating_object_delta
 	script_floating.log_message.connect(func(row):chat.append_message(row))
 	gui_panel_access=preload("res://systems/native_gui_panel_access.gd").new(); add_child(gui_panel_access); gui_panel_access.configure(self)
-	if not alloy_party:
-		chat_skin=preload("res://systems/native_chat_hud.gd").new(); add_child(chat_skin); chat_skin.context_prepared.connect(bind_modal_radials); chat_skin.configure(self,catalog,cache_path,layout)
-	bind_modal_radials()
 	mouse_cursor=preload("res://systems/native_mouse_cursor.gd").new(); add_child(mouse_cursor); mouse_cursor.configure(self,catalog,cache_path,false,alloy_party)
 	if not alloy_party: mouse_cursor.target_presentation_origin=spell_target_origin
 	if not alloy_party:
@@ -306,12 +255,11 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	creator=preload("res://systems/native_creation.gd").new(); add_child(creator); creator.configure(self); creator.request.connect(request.emit)
 	window_layers=preload("res://systems/native_window_layers.gd").new(); add_child(window_layers); window_layers.configure(controls)
 	configure_stock_window_slots()
-	if alloy_party:
-		# Keep CX chat last so input reaches it before desktop shortcuts.
-		chat=preload("res://tools/alloy/cx_chat.gd").new()
-		add_child(chat)
-		chat.setup(self)
-		stock_window_slots.chat_bounds = chat.main_window_bounds
+	# Keep CX chat last so input reaches it before desktop shortcuts.
+	chat=preload("res://tools/alloy/cx_chat.gd").new()
+	add_child(chat)
+	chat.setup(self)
+	stock_window_slots.chat_bounds = chat.main_window_bounds
 
 func configure_stock_window_slots() -> void:
 	stock_window_slots = StockWindowSlots.new()
@@ -407,25 +355,14 @@ func apply_gameplay_visibility() -> void:
 	if not value and alloy_party and is_instance_valid(chat): chat.suspend_input()
 	presentation_enabled=value
 	if is_instance_valid(modal_surfaces):modal_surfaces.set_created_visible(value)
-	# Catalog/font/art owners remain live for the independent pregame chooser,
-	# creator and loading screen. Hide only the gameplay canvases; CanvasLayer
-	# children (including NUI windows) do not inherit a Control's visibility.
-	var canvases: Array=[layer]
-	if alloy_party:
-		if not value and desktop.radial_active(): desktop.cancel()
-		if not value and is_instance_valid(desktop.shortcut_dialogs): desktop.shortcut_dialogs.edit.pause_input()
-	else:
-		canvases.append_array([desktop.radial,inventory.item_context.wheel])
-	if is_instance_valid(chat_skin) and is_instance_valid(chat_skin.context):
-		canvases.append(chat_skin.context)
-		if not presentation_admitted: chat_skin.context.reset()
+	# Only the gameplay canvas follows this scope. CX owns context menu visibility.
 	if not value:
+		if desktop.radial_active(): desktop.cancel()
+		if is_instance_valid(desktop.shortcut_dialogs): desktop.shortcut_dialogs.edit.pause_input()
 		var focus:=get_viewport().gui_get_focus_owner()
-		for canvas in canvases:
-			if is_instance_valid(focus) and canvas.is_ancestor_of(focus): focus.release_focus(); break
-	for canvas in canvases:
-		canvas.visible=value
-		canvas.process_mode=Node.PROCESS_MODE_INHERIT if value else Node.PROCESS_MODE_DISABLED
+		if is_instance_valid(focus) and layer.is_ancestor_of(focus): focus.release_focus()
+	layer.visible=value
+	layer.process_mode=Node.PROCESS_MODE_INHERIT if value else Node.PROCESS_MODE_DISABLED
 	if value or playing_options_active or not presentation_admitted:
 		restore_inventory_parent()
 	project_inventory_visibility()
@@ -457,11 +394,7 @@ func project_inventory_visibility() -> void:
 	if is_instance_valid(inventory_reveal_surface):
 		inventory_reveal_surface.get_parent().visible=revealed
 		inventory_reveal_surface.get_parent().process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_DISABLED
-	if alloy_party:
-		if not interactive and inventory.item_context.active(): inventory.item_context.cancel()
-	else:
-		inventory.item_context.wheel.visible=interactive
-		inventory.item_context.wheel.process_mode=Node.PROCESS_MODE_INHERIT if interactive else Node.PROCESS_MODE_DISABLED
+	if not interactive and inventory.item_context.active(): inventory.item_context.cancel()
 	for dialog in [inventory.stack_dialog] if alloy_party else [inventory.gold,inventory.stack_dialog]:
 		if is_instance_valid(dialog.modal_surface):
 			dialog.modal_surface.get_parent().visible=interactive
@@ -502,41 +435,6 @@ func toggle_inventory() -> void:
 		inventory.refresh_open_window()
 	else:
 		inventory.ui.open()
-func bind_modal_radials() -> void:
-	# A Godot modal lease would prevent input from reaching CX's UiHost.
-	if closed or alloy_party: return
-	if is_instance_valid(chat_skin) and is_instance_valid(chat_skin.context):
-		chat_skin.context.set_drawer_style(context_drawer_enabled)
-		apply_drawer_customization(chat_skin.context)
-		chat_skin.context.visible=presentation_enabled
-		chat_skin.context.process_mode=Node.PROCESS_MODE_INHERIT if presentation_enabled else Node.PROCESS_MODE_DISABLED
-	if not is_instance_valid(modal_order): return
-	# Bookkeeping only: coverage remains unavailable until verified non-radial
-	# modal owners opt in. No53/2 close or input gate is enabled by these leases.
-	# Chat creates its wheel only after its asynchronous source models prepare.
-	# Repeated completion/bind calls must not retire or promote an existing lease.
-	var count:=0
-	if is_instance_valid(desktop) and bind_modal_radial(desktop.radial,desktop.retire_current_radial): count+=1
-	if is_instance_valid(inventory) and is_instance_valid(inventory.item_context) and bind_modal_radial(inventory.item_context.wheel,retire_item_radial): count+=1
-	if is_instance_valid(chat_skin) and bind_modal_radial(chat_skin.context,retire_chat_radial): count+=1
-	modal_radials_bound=count==3
-func bind_modal_radial(wheel,retire: Callable) -> bool:
-	if not is_instance_valid(wheel): return false
-	wheel.key_bindings=key_bindings
-	if is_instance_valid(modal_surfaces):modal_surfaces.bind_layer(wheel,wheel)
-	if wheel.modal_owner_order!=modal_order or wheel.modal_owner_retire!=retire:
-		wheel.set_modal_owner(modal_order,retire)
-	return wheel.modal_owner_order==modal_order and wheel.modal_owner_retire==retire
-func retire_item_radial(expected_request_id: int) -> bool:
-	if closed or alloy_party or not is_instance_valid(inventory) or not is_instance_valid(inventory.item_context): return false
-	var wheel=inventory.item_context.wheel
-	if not is_instance_valid(wheel) or not wheel.active or wheel.request_id!=expected_request_id: return false
-	inventory.item_context.cancel(); return true
-func retire_chat_radial(expected_request_id: int) -> bool:
-	if closed or not is_instance_valid(chat_skin) or not is_instance_valid(chat_skin.context): return false
-	var wheel=chat_skin.context
-	if not wheel.active or wheel.request_id!=expected_request_id: return false
-	wheel.reset(); return true
 func request_startup_table(name: String) -> void:
 	# UI rule projection only reads these graphs. Borrow the decoder's immutable
 	# source instead of deep-copying aliased physical/keyed/ordered row views at
@@ -1215,29 +1113,24 @@ func publish_quick_chat(caption: Dictionary) -> bool:
 	if not caption.hideLog and (not is_self or has_peer):
 		var players: Array=[[int(peer.id),{"objectId":id,"name":str(peer.account)}]] if is_self and has_peer else []
 		var reply:=ChatReply.presentation(id,text.objects,players,text)
-		if alloy_party:
-			var row:={"kind":"chat","channel":1,"objectId":id,"cx_raw":line,"reply":reply}
-			if caption.has("bodyBytes"):
-				row.cx_header=prefix+name+": "+quick_chat_talk_color
-				row.cx_body=caption.bodyBytes
-			chat.append_message(row)
-		else:
-			chat.append_message({"kind":"chat","channel":1,"chat_mask":2,"objectId":id,"rich":Rich.parse(line),"text":Rich.parse(body).text,"reply":reply})
-		stats.speech+=1
-	if alloy_party or is_instance_valid(overhead):
-		var bracketed: bool=not is_self and controlled!=null and has_peer
-		var raw:=PackedByteArray()
-		# Retain the TLK byte stream for a later bubble refit. Rich spans
-		# carry the decoded display text, including localized codepages.
+		var row:={"kind":"chat","channel":1,"objectId":id,"cx_raw":line,"reply":reply}
 		if caption.has("bodyBytes"):
-			var encoded_name:=TextEncoding.encode(name,int(text.base.language),true)
-			if encoded_name.get("ready",false):
-				var before:=CaptionState.encoded("[" if bracketed else prefix)
-				var after:=CaptionState.encoded("]: " if bracketed else ": "+quick_chat_talk_color)
-				raw=before.bytes+encoded_name.bytes+after.bytes+caption.bodyBytes
-		var popup: String="["+name+"]: "+body if bracketed else line
-		if alloy_party:quick_chat_received.emit(current,metadata,popup,raw)
-		elif is_instance_valid(overhead):overhead.quick_chat(metadata,popup,raw)
+			row.cx_header=prefix+name+": "+quick_chat_talk_color
+			row.cx_body=caption.bodyBytes
+		chat.append_message(row)
+		stats.speech+=1
+	var bracketed: bool=not is_self and controlled!=null and has_peer
+	var raw:=PackedByteArray()
+	# Retain the TLK byte stream for a later bubble refit. Rich spans
+	# carry the decoded display text, including localized codepages.
+	if caption.has("bodyBytes"):
+		var encoded_name:=TextEncoding.encode(name,int(text.base.language),true)
+		if encoded_name.get("ready",false):
+			var before:=CaptionState.encoded("[" if bracketed else prefix)
+			var after:=CaptionState.encoded("]: " if bracketed else ": "+quick_chat_talk_color)
+			raw=before.bytes+encoded_name.bytes+after.bytes+caption.bodyBytes
+	var popup: String="["+name+"]: "+body if bracketed else line
+	quick_chat_received.emit(current,metadata,popup,raw)
 	return true
 func clear_floating() -> void:
 	for row in floating_rows:
@@ -1463,7 +1356,6 @@ func refresh_examine_properties() -> void:
 	var details:=ItemPropertyText.project(examine_message.get("properties",[]),text,int(examine_message.get("actorId",controlled_id)),alloy_party)
 	if examine.refresh_properties(details.properties,details.warnings,int(examine_message.targetId),revision): request_examine_tables()
 func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
-	if not alloy_party and is_instance_valid(desktop) and is_instance_valid(desktop.quick_chat) and desktop.quick_chat.blocks_pointer(point): return true
 	if not presentation_enabled:
 		if alloy_party and presentation_admitted and not playing_options_active and is_instance_valid(chat) \
 				and is_instance_valid(conversation) and conversation.opened and chat.blocks_pointer(point): return true
@@ -1496,9 +1388,6 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if tab_action!=-1 and (presentation_enabled or inventory_revealed()):
 			inventory.cycle_backpack_tab(-1 if tab_action==105 else 1)
 			get_viewport().set_input_as_handled(); return
-	if not presentation_enabled: return
-	if not alloy_party and event.keycode==KEY_ENTER and not get_viewport().gui_get_focus_owner() is LineEdit:
-		chat.entry.grab_focus(); get_viewport().set_input_as_handled()
 func snapshot() -> Dictionary:
 	if is_instance_valid(mouse_cursor): stats.mouse_cursor=mouse_cursor.snapshot()
 	if is_instance_valid(inventory_windows): stats.inventory_windows=inventory_windows.snapshot()
@@ -1515,7 +1404,7 @@ func close() -> void:
 		feedback.combat_text = Callable()
 		alloy_plates.close()
 		alloy_plates = null
-	if alloy_party and is_instance_valid(chat): chat.close()
+	if is_instance_valid(chat): chat.close()
 	closed=true; world_camera_yaw=Callable()
 	if not alloy_party: clear_floating()
 	dm_debug_waiting.clear()
@@ -1532,7 +1421,6 @@ func close() -> void:
 	if is_instance_valid(overhead_popup_registry):overhead_popup_registry.close()
 	if is_instance_valid(overhead_popup_source):overhead_popup_source.close()
 	if is_instance_valid(popup_fonts):popup_fonts.close()
-	modal_radials_bound=false
 	if is_instance_valid(modal_order): modal_order.close()
 	if is_instance_valid(mouse_cursor): mouse_cursor.close()
 	if is_instance_valid(key_bindings): key_bindings.close()
@@ -1542,7 +1430,6 @@ func close() -> void:
 	if is_instance_valid(barter): barter.close()
 	if is_instance_valid(examine_skin): examine_skin.close()
 	if is_instance_valid(conversation_skin): conversation_skin.close()
-	if is_instance_valid(chat_skin): chat_skin.close()
 	if is_instance_valid(gui_panel_access): gui_panel_access.close()
 	if is_instance_valid(desktop): desktop.close()
 	if is_instance_valid(assets): assets.close()

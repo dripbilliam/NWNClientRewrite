@@ -11,6 +11,9 @@ func check(ok: bool, message: String) -> void:
 
 func _initialize() -> void:
 	var menu = preload("res://systems/native_item_context.gd").new()
+	check("wheel" not in menu and "entries" not in menu and "history" not in menu, "Retired item wheel state")
+	check(not menu.has_method("preview") and not menu.has_method("can_shortcut") \
+		and not menu.has_method("binding") and not menu.has_method("input"), "Retired item wheel actions")
 	var binding: Dictionary = JSON.parse_string('{"type":1,"itemId":2147483913,"secondaryItemId":2147483914}')
 	var original: Dictionary = JSON.parse_string('{"objectType":6,"areaId":2130706432,"clientKnownLifetime":118,"item":{"baseItem":1}}')
 	var primary := int(binding.itemId)

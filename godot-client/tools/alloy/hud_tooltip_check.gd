@@ -53,6 +53,21 @@ static func run(check, world, visit: Dictionary) -> String:
 		return "Map zoom tooltip disagrees with the installed string table"
 	return await _hover(check, world, visit, button, "label", caption.bytes)
 
+static func _cx_menu(owner) -> bool:
+	return is_instance_valid(owner) and is_instance_valid(owner.alloy_menu) \
+		and owner.alloy_menu.get_script() == preload("res://tools/alloy/cx_item_menu.gd") \
+		and owner.alloy_menu._commands == owner
+
+static func item_menu_only(context) -> bool:
+	return _cx_menu(context) and "wheel" not in context and "entries" not in context and "history" not in context \
+		and not context.has_method("preview") and not context.has_method("can_shortcut")
+
+static func world_menu_only(desktop) -> bool:
+	return _cx_menu(desktop) and "radial" not in desktop and "radial_stack" not in desktop \
+		and "radial_entries" not in desktop and "radial_history" not in desktop \
+		and not desktop.has_method("show_radial") and not desktop.has_method("radial_preview") \
+		and not desktop.has_method("radial_select")
+
 static func _legacy_inventory_idle(ui) -> bool:
 	for owner in [ui.inventory, ui.inventory_windows.alternate]:
 		var panel = owner.ui
@@ -64,7 +79,7 @@ static func _legacy_inventory_idle(ui) -> bool:
 				or not owner.prewarm_items.is_empty():
 			return false
 		if owner == ui.inventory:
-			if owner.item_context.wheel != null or not is_instance_valid(owner.item_context.alloy_menu): return false
+			if not item_menu_only(owner.item_context): return false
 			if owner.stack_dialog.get_script() != preload("res://tools/alloy/cx_stack_popup.gd") or owner.gold != null or panel.gold_owner != null \
 					or owner.frame_skin.get_script() != preload("res://systems/native_gameplay_painter.gd"): return false
 		elif owner.frame_skin != null or owner.icons != null or owner.item_tooltips != null \
@@ -124,8 +139,8 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 	sources.append("placeable")
 	for source in sources:
 		if not check._same_visit(world, visit) or not _legacy_inventory_idle(ui) \
-				or desktop.radial != null or desktop.radial_active() or ui.inventory.item_context.active() \
-				or ui.inventory.alloy_inventory.opened or not is_instance_valid(desktop.alloy_menu):
+				or not world_menu_only(desktop) or desktop.radial_active() or ui.inventory.item_context.active() \
+				or ui.inventory.alloy_inventory.opened:
 			return "Unexpected menu owner before " + source
 		var expected := actor
 		var kind := "Creature"
@@ -280,7 +295,7 @@ static func _self_sheet(check, world, visit: Dictionary, source: String, request
 	while check.is_processing() and not session.closing:
 		await RenderingServer.frame_post_draw
 		if not check._same_visit(world, visit) or session.closing or ui != session.gameplay_ui \
-				or not _legacy_inventory_idle(ui) or desktop.radial != null:
+				or not _legacy_inventory_idle(ui) or not world_menu_only(desktop):
 			return "Lost CX self pin ownership during " + source
 		if session._alloy_renderer.frame_count <= clicked: continue
 		var menu: Variant = session._alloy_renderer.stats().inventory.menu
