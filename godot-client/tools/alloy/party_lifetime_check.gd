@@ -74,7 +74,7 @@ func _release_checks(panel) -> void:
 		_mouse(center, false)
 		_check(events == ["map"] and not map.disabled, "fresh click failed after " + edge)
 	events.clear()
-	var trial := preload("res://tools/custom-renderer/live_map_check.gd")
+	var trial := preload("res://tools/alloy/live_map_check.gd")
 	map.button_down.connect(func(): query.model = "pb_portrait", CONNECT_ONE_SHOT)
 	_check(trial._activate(panel, map, center + Vector2(10, -25)) and events.is_empty(),
 			"private viewport check missed the cancelled Map press")

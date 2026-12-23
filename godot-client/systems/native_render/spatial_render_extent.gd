@@ -9,13 +9,10 @@ const IDENTITY_EPSILON := 0.0001
 static func _f32(value: float) -> float:
 	return Color(value, 0.0, 0.0, 0.0).r
 
-static func viewport_mode_supported(viewport: Viewport, allow_spatial: bool = false, custom_world: bool = false) -> bool:
+static func viewport_mode_supported(viewport: Viewport, allow_spatial: bool = false) -> bool:
 	if not (viewport is Window or viewport is SubViewport) or viewport.use_xr or viewport.use_taa:
 		return false
-	# Only explicit consumers of the custom world's camera can operate
-	# without a 3D viewport. Ordinary and diagnostic no-3D views stay gated.
-	if viewport.disable_3d and (not custom_world or not viewport.is_inside_tree()
-			or viewport != viewport.get_tree().root or not is_instance_valid(viewport.get_tree().get("_custom_renderer"))):
+	if viewport.disable_3d:
 		return false
 	var scale := viewport.scaling_3d_scale
 	var mode := viewport.scaling_3d_mode

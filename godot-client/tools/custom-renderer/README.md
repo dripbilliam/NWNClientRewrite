@@ -1,5 +1,7 @@
 # Custom world renderer
 
+> Historical prototype, retired on the Alloy branch. The launch instructions below describe a removed experiment. Only the offline report reader remains in this directory. The live map check now lives in `tools/alloy/`.
+
 ## Experimental client startup
 
 Select the custom renderer once, at startup. The flag is optional. Leaving it out starts the regular Godot client. A failure in custom mode ends the run with an error and keeps viewport 3D disabled.

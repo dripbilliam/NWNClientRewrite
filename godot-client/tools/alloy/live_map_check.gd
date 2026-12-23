@@ -156,7 +156,7 @@ static func _check_native(desktop, scope: Array, state: Dictionary, disclosed: A
 			return "Missing CX map control hit or clip " + model + " " + str(native)
 	return ""
 
-static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String:
+static func run(check, world, visit: Dictionary) -> String:
 	var session = check.session
 	var desktop = session.gameplay_ui.desktop
 	var panel = desktop.area_map
@@ -288,6 +288,5 @@ static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String
 		result.retired = true
 		result.erase("waiting")
 		result.success = true
-		print("DENSE_RENDER • map • ", result)
 		return ""
 	return "Timed out waiting for the current DensePerf map %s" % result

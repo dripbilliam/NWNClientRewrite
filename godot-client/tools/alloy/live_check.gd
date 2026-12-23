@@ -5,7 +5,7 @@ const Target = preload("res://systems/native_data/spell_target_input.gd")
 const Rules = preload("res://systems/native_data/game_ui_rules.gd")
 const Descriptor = preload("res://systems/native_data/spell_targeting_descriptor.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
-const MapCheck = preload("res://tools/custom-renderer/live_map_check.gd")
+const MapCheck = preload("res://tools/alloy/live_map_check.gd")
 const PartyMemberCheck = preload("res://tools/alloy/party_member_check.gd")
 const PartyTipCheck = preload("res://tools/alloy/party_tooltip_check.gd")
 const PartyLayout = preload("res://systems/native_data/party_bar_layout.gd")
@@ -552,12 +552,12 @@ static func _plate_sources(session_ui, world, registry, visit: Dictionary) -> St
 	if not Source.object_facts(session_ui, world, -1).is_empty(): return "Undisclosed nameplate ID admitted"
 	return ""
 
-func _check_map(visit: Dictionary, suffix: String) -> bool:
+func _check_map(visit: Dictionary) -> bool:
 	var renderer = session._alloy_renderer
 	var world = session.world
 	_advance("map", 15)
 	var before: int = renderer.stats().presents
-	var issue: String = await MapCheck.run(self, world, visit, suffix)
+	var issue: String = await MapCheck.run(self, world, visit)
 	if session.closing or not is_processing(): return false
 	if not issue.is_empty():
 		_fail(issue)
@@ -2338,7 +2338,7 @@ func _process(_delta: float) -> void:
 						_fail(issue)
 						return
 				result.visits[0].travel = current
-				if not await _check_map(current, ".travel.map.png"): return
+				if not await _check_map(current): return
 				if result.has("menuPointer"):
 					_advance("CX mouse overlay", 30)
 					if not await _pointer_trial(current): return
@@ -2399,7 +2399,7 @@ func _process(_delta: float) -> void:
 				result.visits[0].idle = idle
 				_advance("walk setup", 30)
 			else:
-				if not await _check_map(current, ".rejoined.map.png"): return
+				if not await _check_map(current): return
 				if result.has("menuPointer"):
 					_advance("CX mouse overlay", 30)
 					if not await _pointer_trial(current): return
@@ -2832,7 +2832,7 @@ func _process(_delta: float) -> void:
 				_fail(examine_issue)
 				return
 			_target_owner = null
-			if not await _check_map(result.visits[0], ".map.png"): return
+			if not await _check_map(result.visits[0]): return
 			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_TAB_FRAME_CHECK") == "1" \
 					and OS.get_environment("NWNANALOG_ALLOY_TAB_TARGET_CHECK") == "1":
 				_advance("CX departure target", 15)

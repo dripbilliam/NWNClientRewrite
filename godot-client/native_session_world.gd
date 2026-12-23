@@ -1316,12 +1316,6 @@ func run() -> void:
 			fail("Alloy live check could not start")
 			return
 		root.add_child(live_check.new())
-	if OS.get_cmdline_user_args().has("--dense-renderer-check"):
-		var check := load("res://tools/custom-renderer/live_check.gd") as GDScript
-		if check == null or not check.can_instantiate():
-			fail("DensePerf client check could not start")
-			return
-		root.add_child(check.new())
 func creation_entry_current(connection: int) -> bool:
 	if closing or connection!=session_connection or connection==cancelled_connection or not is_instance_valid(character_lobby) or character_lobby.connection!=connection:return false
 	var state: Dictionary=character_lobby.state

@@ -17,12 +17,11 @@ var _revision:=0
 var _receipt: Dictionary={}
 var _open:=false
 var _allow_spatial:=false
-var _custom_world:=false
 
 func unavailable(field: String,reason: String) -> Dictionary:
 	return {"available":false,"field":field,"reason":reason}
 
-func bind(camera: Camera3D,controller,clock,scope: Dictionary,guard: Callable,tangents: Tangents,allow_spatial: bool=false,custom_world: bool=false) -> Dictionary:
+func bind(camera: Camera3D,controller,clock,scope: Dictionary,guard: Callable,tangents: Tangents,allow_spatial: bool=false) -> Dictionary:
 	close()
 	if not is_instance_valid(camera) or not camera.is_inside_tree() or not is_instance_valid(controller) or not is_instance_valid(clock) or not is_instance_valid(tangents) or not guard.is_valid():return unavailable("owners","native-camera-owners-unavailable")
 	for key in ["connection","generation","area_id","world_id"]:
@@ -31,7 +30,6 @@ func bind(camera: Camera3D,controller,clock,scope: Dictionary,guard: Callable,ta
 	if controller.camera!=camera or not is_instance_valid(controller.follow_state) or not is_instance_valid(clock.services):return unavailable("owners","native-camera-owner-binding-unavailable")
 	_camera=weakref(camera);_controller=weakref(controller);_follow=weakref(controller.follow_state);_clock=weakref(clock);_services=weakref(clock.services);_viewport=weakref(camera.get_viewport())
 	_scope=scope.duplicate(true);_guard=guard;_tangents=tangents;_open=true;_allow_spatial=allow_spatial
-	_custom_world=custom_world
 	return {"available":true}
 
 func _same_owners(revision: int) -> bool:
@@ -74,7 +72,7 @@ func _read(frame: int) -> Dictionary:
 	if camera.projection!=Camera3D.PROJECTION_PERSPECTIVE or camera.keep_aspect!=Camera3D.KEEP_HEIGHT or camera.frustum_offset!=Vector2.ZERO:return unavailable("projection","native-camera-projection-mode-unavailable")
 	# RendererSceneCull uses internal_size. Exact stock consumers keep the
 	# 1x guard, while normal grass can use the proved spatial dimensions.
-	if not SpatialExtent.viewport_mode_supported(viewport,_allow_spatial,_custom_world):return unavailable("viewport","native-camera-effective-viewport-mode-unavailable")
+	if not SpatialExtent.viewport_mode_supported(viewport,_allow_spatial):return unavailable("viewport","native-camera-effective-viewport-mode-unavailable")
 	var size:=SpatialExtent.viewport_internal_size(viewport,_allow_spatial)
 	if size==Vector2i.ZERO:return unavailable("viewport","native-camera-effective-viewport-size-unavailable")
 	var angle:=Math.f(camera.fov);var near:=Math.f(camera.near);var far:=Math.f(camera.far)
@@ -127,6 +125,5 @@ func collect(scope: Dictionary,frame: int,collection: int,collector: Callable) -
 	return result.duplicate(true)
 
 func close() -> void:
-	_custom_world=false
 	_open=false;_allow_spatial=false;_revision+=1;_receipt={};_scope={};_guard=Callable();_tangents=null
 	_camera=null;_controller=null;_follow=null;_clock=null;_services=null;_viewport=null

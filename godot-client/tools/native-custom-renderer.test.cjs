@@ -10,6 +10,13 @@ test('old renderer selectors cannot bypass the Alloy startup path',()=>{
  const publicLauncher=fs.readFileSync(path.join(__dirname,'../join-arelith.ps1'),'utf8');
  assert.doesNotMatch(launcher,/CustomRenderer|DenseRendererCheck|custom-renderer|dense-renderer-trial/);
  assert.match(publicLauncher,/join-native\.ps1/);
+ const entry=fs.readFileSync(path.join(__dirname,'../native_session_world.gd'),'utf8');
+ const live=fs.readFileSync(path.join(__dirname,'../native_live_world.gd'),'utf8');
+ assert.doesNotMatch(entry,/tools\/custom-renderer\/|--dense-renderer-check/);
+ assert.match(live,/args\.has\("dense-renderer-check"\)/);
+ assert.ok(fs.existsSync(path.join(__dirname,'alloy/live_map_check.gd')));
+ for(const name of ['run.ps1','live_check.gd','terrain_reader.gdextension','admitted_world.gd'])
+  assert.equal(fs.existsSync(path.join(__dirname,'custom-renderer',name)),false,name);
  assert.doesNotMatch(publicLauncher,/StagedRenderer|local-host\.cjs/);
  for(const flag of ['--custom-renderer','--dense-renderer-trial','--dense-renderer-check','--renderer=godot']){
   assert.throws(()=>validateHostOptions([flag]),/Unknown/);

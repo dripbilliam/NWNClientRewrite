@@ -1,5 +1,7 @@
 # DensePerf renderer goal
 
+> Historical experiment. The current goal is `alloy-host/GOAL.md` and all graphical launches use Alloy.
+
 A player can join DensePerf through the regular client using the custom renderer, play, change areas, disconnect and rejoin. The custom renderer draws the live world throughout. The existing Godot renderer is the explicit comparison reference for features, images and timing.
 
 ## Renderer ownership

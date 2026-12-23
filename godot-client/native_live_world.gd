@@ -491,7 +491,7 @@ func run() -> void:
 	for arg in OS.get_cmdline_user_args():
 		var pair:=arg.trim_prefix("--").split("=",true,1)
 		if pair.size()==2: args[pair[0]]=pair[1]
-		elif arg in ["--custom-renderer", "--dense-renderer-trial"]: args[arg.trim_prefix("--")] = "true"
+		elif arg in ["--custom-renderer", "--dense-renderer-trial", "--dense-renderer-check"]: args[arg.trim_prefix("--")] = "true"
 		elif arg == "--alloy-renderer": args["alloy-renderer"] = "true"
 	creation_runtime.configure(args)
 	if not args.has("ticket") or not args.has("report") or FileAccess.file_exists(args.report): quit(2); return
@@ -503,7 +503,7 @@ func run() -> void:
 	if ticket.get("host")!="127.0.0.1" or not ticket.get("port") is float or str(ticket.get("token","")).length()!=64: quit(2); return
 	if not runtime_feature_report.configure(OS.get_cmdline_user_args(),ticket.get("featureSelection",{})):
 		report.failure="Native startup feature validation failed";report.runtime_features=runtime_feature_report.snapshot()
-	elif args.has("custom-renderer") or args.has("dense-renderer-trial") or args.get("alloy-renderer", "true") != "true":
+	elif args.has("custom-renderer") or args.has("dense-renderer-trial") or args.has("dense-renderer-check") or args.get("alloy-renderer", "true") != "true":
 		report.failure = "All graphical sessions require Alloy"
 	elif DisplayServer.get_name() != "headless":
 		var reason := _install_alloy_renderer()

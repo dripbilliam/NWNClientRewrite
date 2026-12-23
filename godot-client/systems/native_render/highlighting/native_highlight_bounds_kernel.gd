@@ -304,7 +304,7 @@ func _tick_stream(camera: Camera3D,pulse_size: float,intensity: float) -> bool:
 func _camera_planes(camera: Camera3D) -> PackedFloat32Array:
 	var view:=camera.get_viewport()
 	if (view != get_viewport() or view.get_camera_3d() != camera or camera.is_physics_interpolated_and_enabled()
-		or not SpatialExtent.viewport_mode_supported(view, true, true)):
+		or not SpatialExtent.viewport_mode_supported(view, true)):
 		return PackedFloat32Array()
 	var size := SpatialExtent.viewport_internal_size(view, true)
 	if size == Vector2i.ZERO:

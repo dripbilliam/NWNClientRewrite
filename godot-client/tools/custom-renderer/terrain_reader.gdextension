@@ -1,7 +1,0 @@
-[configuration]
-entry_symbol = "nwn_terrain_reader_init"
-compatibility_minimum = "4.7.2"
-reloadable = false
-
-[libraries]
-windows.x86_64 = "res://.cache/custom-renderer/terrain-reader-v2.dll"
