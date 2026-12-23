@@ -235,6 +235,38 @@ func _runtime() -> bool:
 	prefs.free()
 	return true
 
+func _shortcut_focus(label: String, lost: int, gained: int) -> void:
+	# Session admission remains valid across a focus change. A closed selector
+	# has no renderer pump to clear its loss-of-focus guard on return.
+	var prefs := Settings.new()
+	prefs.preference_path = _folder.path_join("options.cfg")
+	var selector := Selector.new()
+	selector.configure("", func(): return true, prefs.toggle_debug_selector_shortcut,
+		Callable(), Callable(), Callable(), Callable())
+	prefs.debug_selector_visibility_changed.connect(selector.set_preference)
+	var key := InputEventKey.new()
+	key.keycode = KEY_F12
+	key.pressed = true
+	key.ctrl_pressed = true
+	key.shift_pressed = true
+	_expect(selector.handle_input(key) and selector.wanted and prefs.debug_selector_visible,
+		label + " shortcut before focus loss")
+	_expect(selector.handle_input(key) and not selector.wanted and not prefs.debug_selector_visible,
+		label + " shortcut did not close")
+	selector.notification(lost)
+	var saved := ConfigFile.new()
+	_expect(not selector.handle_input(key) and not selector.wanted and not prefs.debug_selector_visible,
+		label + " shortcut while unfocused")
+	_expect(saved.load(prefs.preference_path) == OK and saved.get_value("debug.panel", "visible", true) == false,
+		label + " shortcut persisted while unfocused")
+	selector.notification(gained)
+	_expect(selector.handle_input(key) and selector.wanted and prefs.debug_selector_visible,
+		label + " shortcut after focus return")
+	_expect(saved.load(prefs.preference_path) == OK and saved.get_value("debug.panel", "visible", false) == true,
+		label + " restored shortcut preference")
+	selector.free()
+	prefs.free()
+
 class Underlying extends Node:
 	var keys := 0
 	func _input(event: InputEvent) -> void:
@@ -300,6 +332,8 @@ func _run() -> void:
 	_expect(_sound(data), "sound proof incomplete")
 	data.reset()
 	_expect(_runtime(), "selector proof incomplete")
+	_shortcut_focus("window", Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT, Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
+	_shortcut_focus("application", Node.NOTIFICATION_APPLICATION_FOCUS_OUT, Node.NOTIFICATION_APPLICATION_FOCUS_IN)
 	_root_input()
 	_independent_controls()
 	for name in ["trial_table.2da", "options.cfg", "layout.cfg"]:

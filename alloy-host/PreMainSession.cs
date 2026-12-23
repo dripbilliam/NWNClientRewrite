@@ -361,7 +361,16 @@ public static unsafe partial class LiveClient
         try
         {
             var menu = RequirePreMain(view);
-            if (GameGate.AtMainMenu == menu.Multiplayer || _window?.Aligned != true)
+            if (flags == null) throw new ArgumentNullException(nameof(flags));
+            // The owner can move between the pick and the pointer callback.
+            // Consume the event without routing it into the departing image.
+            if (_window?.Aligned != true)
+            {
+                CancelPreMainInput();
+                *flags = 1;
+                return 0;
+            }
+            if (GameGate.AtMainMenu == menu.Multiplayer)
                 throw new InvalidOperationException("Missing active main-menu surface.");
             int status = MenuPointer(x, y, button, pressed, clicks, wheel, gui, flags);
             if (KnobPanelService.StandaloneWindow?.WantsKeyboard == true) *flags |= 4;

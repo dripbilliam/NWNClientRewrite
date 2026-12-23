@@ -117,7 +117,7 @@ func _process(_delta: float) -> void:
 	if covered != _covered:
 		_covered = covered
 		_dirty = true
-	var active := not covered and get_window().has_focus()
+	var active: bool = not covered and _renderer.local_input_ready()
 	if _lost or (_active and not active):
 		_lost = false
 		_pointer(Vector2.ZERO, -3, false)
@@ -175,7 +175,7 @@ func _keyboard(event: InputEventKey) -> bool:
 	return consumed
 
 func _input(event: InputEvent) -> void:
-	if _lost or not _current() or not get_window().has_focus() or _covered_by_profiles(): return
+	if _lost or not _current() or not _renderer.local_input_ready() or _covered_by_profiles(): return
 	var handled := false
 	if event is InputEventMouseMotion:
 		handled = _pointer(event.position, -2, false)

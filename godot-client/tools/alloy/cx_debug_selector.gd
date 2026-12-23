@@ -17,6 +17,7 @@ var _renderer
 var _view := 0
 var _serial := 0
 var _lost := false
+var _focus_out := 0
 var _dirty := false
 var _held_keys := {}
 
@@ -94,7 +95,7 @@ func pump(renderer) -> bool:
 		if _view > 0: _close()
 		return _renderer._fault.is_empty()
 	if _view > 0:
-		if _lost:
+		if _lost or _focus_out or not _renderer.local_input_ready():
 			_pointer(Vector2.ZERO, -3)
 			_lost = false
 			_held_keys.clear()
@@ -132,10 +133,11 @@ func _pointer(point: Vector2, button: int, down := false, wheel := 0) -> bool:
 	return _consumed(ClassDB.class_call_static(BACKEND, &"debug_pointer", _view, at.x, at.y, button, int(down), wheel))
 
 func blocks_pointer(point: Vector2) -> bool:
-	return wanted and _active() and not _lost and _pointer(point, -1)
+	return wanted and _active() and not _lost and not _focus_out and _renderer.local_input_ready() and _pointer(point, -1)
 
 func handle_input(event: InputEvent) -> bool:
-	if not _frame_admitted.is_valid() or not _frame_admitted.call(): return false
+	if _lost or _focus_out or not _frame_admitted.is_valid() or not _frame_admitted.call(): return false
+	if is_instance_valid(_renderer) and not _renderer.local_input_ready(): return false
 	if event is InputEventKey:
 		var physical: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
 		if physical == KEY_F12 and event.ctrl_pressed and event.shift_pressed and event.pressed and not event.echo:
@@ -166,8 +168,15 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _notification(what: int) -> void:
-	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
-		_lost = true
+	match what:
+		NOTIFICATION_WM_WINDOW_FOCUS_OUT: _focus_out |= 1
+		NOTIFICATION_WM_WINDOW_FOCUS_IN: _focus_out &= ~1
+		NOTIFICATION_APPLICATION_FOCUS_OUT: _focus_out |= 2
+		NOTIFICATION_APPLICATION_FOCUS_IN: _focus_out &= ~2
+		_: return
+	# A focus-in can arrive before the next pump. Keep the native
+	# cancellation pending independently of the actual focus state.
+	if _focus_out and _view > 0: _lost = true
 
 func _exit_tree() -> void:
 	_close()

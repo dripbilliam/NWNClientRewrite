@@ -70,7 +70,7 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException("Invalid pregame keyboard event.");
             *flags = 0;
             input.Modifiers = QuickbarService.StandaloneModifiers(shift != 0, ctrl != 0, alt != 0);
-            if (focused == 0 || !GameGate.AtMainMenu || KnobPanelService.StandaloneWindow?.WantsKeyboard != true)
+            if (focused == 0 || _window?.Aligned != true || !GameGate.AtMainMenu || KnobPanelService.StandaloneWindow?.WantsKeyboard != true)
                 return 0;
             // The same input also supplies the live modifiers for mouse presses
             // and the panel's own held-key poll, without dispatching a key.

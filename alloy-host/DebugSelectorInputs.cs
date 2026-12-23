@@ -21,7 +21,7 @@ internal sealed unsafe partial class DebugSelector(int view = 1)
     private bool ResMan, Sound, Dm;
     private bool LeftHeld, CanActivate = true;
     private readonly Queue<PointerEvent> _edges = new();
-    private readonly Queue<string> _events = new();
+    private readonly Queue<(object Payload, bool Local)> _events = new();
     private int _mx, _my;
     private bool _pressed, _cancel, _closed;
     private nint _context;
@@ -33,8 +33,9 @@ internal sealed unsafe partial class DebugSelector(int view = 1)
     internal bool Active => !_closed && _context != 0 && Rect.W > 0 && Rect.H > 0;
     internal bool Editing => Active && _editing;
     internal bool HasGesture => _pressed || LeftHeld || _edges.Count != 0;
-    internal string? Next() => _events.TryDequeue(out var message) ? message : null;
-    private void Emit(object message) => _events.Enqueue(JsonSerializer.Serialize(message, Options));
+    internal string? Next() => _events.TryDequeue(out var message)
+        ? JsonSerializer.Serialize(message.Payload, Options) : null;
+    private void Emit(object message, bool local = false) => _events.Enqueue((message, local));
 
     internal void Sync(string json)
     {
@@ -62,14 +63,14 @@ internal sealed unsafe partial class DebugSelector(int view = 1)
     private void LayoutChanged()
     {
         if (!Dm) ClearPassword();
-        Emit(new { kind = "layout", x = X, y = Y, resman = ResMan, dm = Dm, sound = Sound });
+        Emit(new { kind = "layout", x = X, y = Y, resman = ResMan, dm = Dm, sound = Sound }, local: true);
     }
 
     private void TitleClosed()
     {
         ClearPassword();
         _closed = true;
-        Emit(new { kind = "close" });
+        Emit(new { kind = "close" }, local: true);
     }
 
     private void Stream(Audio row, string command, object? value = null)
@@ -179,6 +180,14 @@ internal sealed unsafe partial class DebugSelector(int view = 1)
 
     internal void CancelInput()
     {
+        // The client drains requests on its next update. Losing the owner
+        // before then revokes even a completed press or an accepted Enter.
+        // Keep layout and close notifications in their original order.
+        for (int left = _events.Count; left > 0; --left)
+        {
+            var item = _events.Dequeue();
+            if (item.Local) _events.Enqueue(item);
+        }
         _cancel |= HasGesture;
         _edges.Clear();
         _pressed = false;

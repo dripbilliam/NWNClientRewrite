@@ -532,6 +532,7 @@ func has_pointer_capture() -> bool:
 	if is_instance_valid(video_owner) and video_owner.visible: return video_owner.has_pointer_capture()
 	return dragging or (is_instance_valid(native_frame) and native_frame.has_pointer_capture())
 func _unhandled_key_input(event: InputEvent) -> void:
+	if is_instance_valid(alloy_renderer) and not alloy_renderer.window_accepts_input(): return
 	if not event is InputEventKey or not event.pressed or event.echo: return
 	var focus:=get_viewport().gui_get_focus_owner()
 	if focus is LineEdit or focus is TextEdit: return
@@ -549,6 +550,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 func _input(event: InputEvent) -> void:
+	if is_instance_valid(alloy_renderer) and not alloy_renderer.window_accepts_input(): return
 	if is_instance_valid(alloy_renderer) and alloy_renderer.pre_main_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -571,7 +573,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif escape_override.is_valid() and escape_override.call(): get_viewport().set_input_as_handled()
 func _notification(what: int) -> void:
-	if what==NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+	if what==NOTIFICATION_WM_WINDOW_FOCUS_OUT or (what==NOTIFICATION_APPLICATION_FOCUS_OUT and is_instance_valid(alloy_renderer)):
 		dragging=false
 		if is_instance_valid(alloy_renderer) and is_instance_valid(pregame):
 			alloy_renderer.pre_main_press_lost()

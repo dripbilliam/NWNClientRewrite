@@ -115,7 +115,10 @@ internal sealed unsafe partial class DebugSelector
             Click("source:0");
             Quiet();
             Toggle("close:ResMan", "resman", false);
-            Toggle("DM", "dm", true);
+            Click("DM");
+            panel.Pointer(0, 0, -3, false, 0);
+            if (!Event("layout").GetProperty("dm").GetBoolean())
+                throw new InvalidOperationException("Lost local layout on focus change.");
             panel.Sync(Input(playback, 9));
             Frame();
             Click("password");
@@ -138,6 +141,14 @@ internal sealed unsafe partial class DebugSelector
             Click("password");
             panel.Key('B', 'b', 0, "");
             panel.Key(2, 0, 0, "");
+            // The user can leave and return to the application between
+            // accepting Enter and the client reading its outbound events.
+            panel.Pointer(0, 0, -3, false, 0);
+            if (panel.Next() != null) throw new InvalidOperationException("Focus loss kept a pending DM action.");
+            Frame();
+            Click("password");
+            panel.Key('B', 'b', 0, "");
+            panel.Key(2, 0, 0, "");
             var local = Event("dm");
             if (local.GetProperty("scope")[3].GetInt32() != 10 || local.GetProperty("password").GetString() != "b" ||
                 panel.Editing || panel._password.Length != 0)
@@ -156,6 +167,10 @@ internal sealed unsafe partial class DebugSelector
             panel.Sync(Input(playback));
             Toggle("Sound", "sound", true);
             Click("stream:0");
+            Click("pause:0");
+            panel.Pointer(0, 0, -3, false, 0);
+            if (panel.Next() != null) throw new InvalidOperationException("Focus loss kept a pending audio action.");
+            Frame();
             Click("pause:0");
             AudioEvent("pause_toggle", playback);
             Click("loop:0");
@@ -225,6 +240,6 @@ internal sealed unsafe partial class DebugSelector
             panel.Suspend();
             finish(false);
         });
-        Console.WriteLine("NUI DebugSelector resman=1 dm=1 editor=1 shared=1 changeOwner=1 sound=1 seek=1 stale=0 reopen=1 retired=clean");
+        Console.WriteLine("NUI DebugSelector resman=1 dm=1 editor=1 revoked=2 shared=1 changeOwner=1 sound=1 seek=1 stale=0 reopen=1 retired=clean");
     }
 }

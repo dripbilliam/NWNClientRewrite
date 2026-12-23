@@ -439,6 +439,19 @@ var _notice_view := -1
 var _notice_revision := -1
 var _main_child
 var _main_size := Vector2i.ZERO
+var _main_transform := Transform2D.IDENTITY
+
+func window_accepts_input() -> bool:
+	return is_instance_valid(_root) and _root.visible and _root.mode != Window.MODE_MINIMIZED \
+			and _root.has_focus() and not _main_presenting and not _presenting and _fault.is_empty()
+
+func _menu_pixels_current() -> bool:
+	return _main_size != Vector2i.ZERO and _root.size == _main_size and _root.get_final_transform() == _main_transform
+
+func local_input_ready() -> bool:
+	if not window_accepts_input() or not _root.transparent_bg or _loading_owner: return false
+	if _main_view >= 0: return _menu_pixels_current()
+	return _owner_id != 0 and _root.size == _presented_size and _root.get_final_transform() == _presented_transform
 var _retired_observation: Dictionary
 
 func retired_stats() -> Dictionary:
@@ -693,6 +706,9 @@ func _main_frame(session, delta: float) -> void:
 		elif _notice_view > 0 and (notice == null or notice != _notice or notice.revision != _notice_revision):
 			if not _accept(ClassDB.class_call_static(BACKEND, &"pre_browser_close", _notice_view)): return
 			_forget_notice()
+	if _main_size != Vector2i.ZERO and not _menu_pixels_current():
+		pre_main_press_lost()
+		_main_size = Vector2i.ZERO
 	var active = null if browsing else _active_main_child(ui)
 	if is_instance_valid(_main_child) and _main_child != active:
 		if not _release_main_child(): return
@@ -728,6 +744,9 @@ func _main_frame(session, delta: float) -> void:
 		if not _accept(page.admit()): return
 		_splash_only = false
 	elif shown and (page != _main_page or not page.layout_ready):
+		# A login dialog validates its parent on close. Withdraw it while the
+		# old page is still current, even if both changed during one update.
+		if not _release_profiles(): return
 		_splash_only = false
 		_main_serial += 1
 		if not _accept(ClassDB.class_call_static(BACKEND, &"pre_main_select", _main_view, _main_serial, int(options))): return
@@ -772,6 +791,7 @@ func _main_frame(session, delta: float) -> void:
 	if not browsing and not _accept(MenuKeys.state(_main_view, _root)): return
 	if not _sync_profiles(_main_view, false): return
 	if not _sync_software_pointer(_main_view): return
+	var viewport_transform := _root.get_final_transform()
 	_main_presenting = true
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_draw", _main_view, size.x, size.y,
 		delta, _root.content_scale_factor, int(shown), keys_view, video_view, int(covered), maxi(0, _dialog_view), maxi(0, _notice_view),
@@ -781,7 +801,7 @@ func _main_frame(session, delta: float) -> void:
 		var lost := _main_lost_view
 		_main_lost_view = -1
 		if lost == _main_view: pre_main_press_lost()
-	if reply == "textures_pending" and size == _main_size and (_main_page == null or _main_page.presented == shown) \
+	if reply == "textures_pending" and _menu_pixels_current() and (_main_page == null or _main_page.presented == shown) \
 			and (active == null or active.presented) and (_login_view < 0 or _login.presented) \
 			and (dialog == null or dialog.presented or notice != null and notice.presented or _login_view >= 0): return
 	if reply in ["textures_pending", "window_pending", "art_pending"] or not _accept(reply):
@@ -795,6 +815,7 @@ func _main_frame(session, delta: float) -> void:
 		if active != null: active.presented = false
 		return
 	_main_size = size
+	_main_transform = viewport_transform
 	_main_image_size = size
 	_startup_splash = splash if splash_active else null
 	if splash_active: splash.native_presented()
@@ -817,6 +838,7 @@ func pre_main_press_lost() -> void:
 		return
 	if _main_view < 0 or not _fault.is_empty(): return
 	if is_instance_valid(_main_page): _main_page.cancel_input()
+	if is_instance_valid(_main_child): _main_child.cancel_input()
 	if is_instance_valid(_dialog): _dialog.cancel_input()
 	if is_instance_valid(_notice): _notice.cancel_input()
 	if _main_presenting:
@@ -825,11 +847,14 @@ func pre_main_press_lost() -> void:
 	_accept(ClassDB.class_call_static(BACKEND, &"pre_main_press_lost", _main_view))
 
 func pre_main_input(event: InputEvent) -> bool:
+	if not window_accepts_input(): return false
 	if _loading_owner:
 		if event is InputEventMouse: return _loading_input(event)
 		return false
-	if _main_view < 0 or not _fault.is_empty() or _main_size != _root.size \
-			or not _root.transparent_bg or not is_inside_tree(): return false
+	if _main_view < 0 or not _root.transparent_bg or not is_inside_tree(): return false
+	if not _menu_pixels_current():
+		pre_main_press_lost()
+		return event is InputEventMouse or event is InputEventKey
 	var profiles = get_tree().get("login_profiles")
 	if is_instance_valid(profiles) and profiles.visible: return true
 	if _dialog_view > 0:
@@ -884,7 +909,7 @@ func pre_main_input(event: InputEvent) -> bool:
 		return _main_child.pointer(event, button, down, wheel, _main_child.pick(event.position))
 	if not entry and not _accept(MenuKeys.state(_main_view, _root, event)): return true
 	var hit: int = _main_child.pick(event.position) if child else _main_page.pick(event.position)
-	var pixel := Vector2i((_root.get_final_transform() * event.position).floor())
+	var pixel := Vector2i((_main_transform * event.position).floor())
 	var flags: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_pointer", _main_view, pixel.x, pixel.y,
 		button, int(down), 2 if event is InputEventMouseButton and event.double_click else 1, wheel,
 		int(hit >= 0), hit, _main_child.hint_text(hit) if child else _main_page.hint_text(hit))

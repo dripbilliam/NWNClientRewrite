@@ -59,6 +59,54 @@ func _retire(menu) -> void:
 		and menu.startup_indicator().is_empty(), "retired menu kept startup work")
 	menu.free()
 
+# This is an input test. Use the real menu controller with installed data
+# and supply a hit at the page boundary, without starting a Vulkan device.
+func _window_events(menu) -> void:
+	var owner := preload("res://systems/native_main_menu.gd").new()
+	_renderer._root = root
+	owner.alloy_renderer = _renderer
+	root.add_child(owner)
+	owner.pregame = menu
+	var page: PreMain = menu.main
+	var slot := page.tags.find("multibutton")
+	var down := InputEventMouseButton.new()
+	down.button_index = MOUSE_BUTTON_LEFT
+	down.pressed = true
+	page.view = 1
+	page.admitted_revision = page.revision
+	page.presented = true
+	for loss in [Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT, Node.NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		_expect(page.pointer(down, slot) and page.has_pointer_capture(), "missing menu press")
+		owner.notification(loss)
+		_expect(not page.has_pointer_capture() and page.pressed == -1, "held menu press survived focus loss %d" % loss)
+		page.cancel_input()
+		owner.notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN if loss == Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT else Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	page.presented = false
+	page.view = -1
+	page.admitted_revision = -1
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	_expect(root.mode == Window.MODE_MINIMIZED, "expected minimized headless window")
+	owner._input(escape)
+	_expect(menu.wanted and menu.page == "main", "minimized Escape dismissed pregame")
+	_renderer._main_size = root.size
+	_renderer._main_transform = root.get_final_transform()
+	_expect(_renderer._menu_pixels_current(), "aligned menu extent not recognized")
+	var original := root.content_scale_factor
+	root.content_scale_factor = original * 1.25
+	_expect(_renderer._main_size == root.size and not _renderer._menu_pixels_current(),
+			"old menu picks survived a scale change at fixed pixel size")
+	_renderer._main_transform = root.get_final_transform()
+	_expect(_renderer._menu_pixels_current(), "fresh scale not recognized")
+	_renderer._main_size.x += 1
+	_expect(not _renderer._menu_pixels_current(), "old menu picks survived resize")
+	root.content_scale_factor = original
+	_renderer._main_size = Vector2i.ZERO
+	_expect(not _renderer._menu_pixels_current(), "retired menu still interactive")
+	owner.pregame = null
+	owner.free()
+
 func _installed(install: String) -> void:
 	var menu = _begin(install)
 	menu.loader.completed.connect(_published.bind(menu), CONNECT_ONE_SHOT)
@@ -85,6 +133,7 @@ func _installed(install: String) -> void:
 	menu.open()
 	_expect(menu.startup_indicator().is_empty() and menu.main.visible and not menu.is_processing(),
 		"reopening ready menu restarted bootstrap")
+	_window_events(menu)
 	_retire(menu)
 
 func _rejected() -> void:
