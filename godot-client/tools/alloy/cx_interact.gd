@@ -284,7 +284,7 @@ func press(code: int, repeated: bool) -> bool:
 	var input = session.world_input
 	var free: bool = (ui.presentation_enabled or ui.gui_suspended) and ui.get_window().has_focus() and not ui.chat.keyboard \
 			and is_instance_valid(input) and input.can_process() \
-			and not input.is_detached_camera_active() and not ui.key_bindings.blocked() \
+			and not ui.key_bindings.blocked() \
 			and session.enhancement_world_input_allowed()
 	if not sync_target_owner().is_empty(): return true
 	var taken: Variant = ClassDB.class_call_static(BACKEND, &"cx_interact_key", generation, view,

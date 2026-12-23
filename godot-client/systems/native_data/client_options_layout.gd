@@ -131,10 +131,7 @@ static func definition(atmosphere_min_distance: float, atmosphere_max_distance: 
 				] + ([label("Camera profiles, steering and free camera are in CX settings.")] if alloy_interact else [
 					help_check("camera_profiles_enabled_toggle", "Use separate camera profiles",
 						"Applies your saved camera preferences separately in Chase, Top-down, and Driving modes."),
-				] + CameraProfileEditor.definition() + [
-					help_check("detached_camera_enabled_toggle", "Enable detached screenshot camera",
-						"Move the camera around the loaded scene in local play or multiplayer. Press Ctrl+Alt+F12 to enter or leave. Tab opens framing controls, the Show/Hide GUI binding toggles the HUD, and Esc returns to your character. WASD moves, Space/C changes height, Q/E rolls, and the wheel changes speed."),
-				])),
+				] + CameraProfileEditor.definition())),
 			]),
 			control("column", "enhancements_group_interface_hud", {"name": "Interface and HUD"}, [
 				label("Interface and HUD"),

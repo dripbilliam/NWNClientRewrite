@@ -576,7 +576,6 @@ func raw_snapshot_context() -> Dictionary:
 func raw_snapshot_current(snapshot: Dictionary,context: Dictionary) -> bool:
 	return not closing and int(snapshot.get("connection",session_connection))==session_connection and session_connection!=cancelled_connection and int(snapshot.serial)==raw_serial and raw_snapshot_context()==context
 func keyboard_context() -> Dictionary:
-	if is_instance_valid(world_input) and world_input.is_detached_camera_active(): return {}
 	return {} if snapshot_transition_waiting() or (gameplay_ui is GameplayUi and gameplay_ui.playing_options_active) else super.keyboard_context()
 func player_command(value: Dictionary) -> void:
 	if not snapshot_transition_waiting():super.player_command(value)
@@ -1150,7 +1149,6 @@ func run() -> void:
 	render_settings.arelith_door_character_rules_changed.connect(func(_pick: bool, _bash: bool):
 		if is_instance_valid(gameplay_ui):
 			gameplay_ui.door_checks.refresh_display())
-	if not render_settings.alloy_interact: render_settings.detached_camera_changed.connect(apply_detached_camera_preference)
 	render_settings.radial_preferences_changed.connect(func(value):
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_radial_preferences(value))
 	render_settings.profiling_changed.connect(set_profiling)
@@ -2476,18 +2474,6 @@ func configure_world_input() -> void:
 		# The callback reads the live HUD. Reinstalling it on every snapshot
 		# replaces any temporary pointer capture on this same input owner.
 		world_input.extra_pointer_block = native_pointer_blocked
-		if not gameplay_ui.alloy_party:
-			world_input.configure_detached_camera(detached_camera_context, detached_camera_changed, set_detached_hud_hidden)
-			apply_detached_camera_preference(render_settings.detached_camera_enabled)
-func apply_detached_camera_preference(enabled: bool) -> void:
-	if is_instance_valid(world_input): world_input.set_detached_camera_enabled(enabled)
-
-func detached_camera_changed(active: bool) -> void:
-	if active and is_instance_valid(keyboard): keyboard.stop()
-
-func set_detached_hud_hidden(hidden: bool) -> void:
-	if is_instance_valid(gameplay_ui): gameplay_ui.set_screenshot_gui_hidden(hidden)
-
 # FreeCameraService reads the module's signed limit, independent of zoom
 # preferences. A hidden HUD must not hide the controlled creature or keys.
 func alloy_free_camera_inputs(connection: int, generation: int, actor_id: int, lifetime: int) -> Dictionary:
@@ -2512,17 +2498,6 @@ func alloy_free_camera_inputs(connection: int, generation: int, actor_id: int, l
 	if not ReentryWire.uint(combat, 1) or not is_finite(maximum): return {}
 	return {"position":motion.position, "combat":int(combat), "serverMax":maximum,
 			"keys":keyboard.drive_keys(), "hudOff":gameplay_ui.gui_suspended}
-
-func detached_camera_context() -> Dictionary:
-	if not enhancement_world_input_allowed() or args.get("offline-replay", "") == "true": return {}
-	if not is_instance_valid(character_lobby) or character_lobby.connection != session_connection: return {}
-	var state: Dictionary = character_lobby.state
-	if not state.get("connected", false): return {}
-	var current: Variant = world.motion.objects.get(world.controlled_id)
-	if not current is Dictionary or not current.get("position") is Vector3: return {}
-	var position: Vector3 = current.position
-	return {"scope": [session_connection, epoch, world.area_id, world.controlled_id],
-		"anchor": Vector3(position.x, position.z, -position.y)}
 
 func enhancement_world_input_allowed() -> bool:
 	if not is_instance_valid(gameplay_ui) or not gameplay_presentation_allowed() or not world.ready_for_control():

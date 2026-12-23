@@ -92,7 +92,6 @@ var _alloy_tooltips: Node
 var presentation_enabled:=true
 var presentation_admitted:=true
 var gui_suspended:=false
-var screenshot_gui_hidden := false
 var playing_options_active:=false
 var tables_ready:=false
 var hud_ready:=false
@@ -258,17 +257,12 @@ func set_gui_suspended(value: bool) -> void:
 	if closed or value==gui_suspended: return
 	gui_suspended=value
 	apply_gameplay_visibility()
-func set_screenshot_gui_hidden(value: bool) -> void:
-	if closed or value == screenshot_gui_hidden: return
-	screenshot_gui_hidden = value
-	apply_gameplay_visibility()
-
 func set_playing_options_active(value: bool) -> void:
 	if closed or value==playing_options_active: return
 	playing_options_active=value
 	apply_gameplay_visibility()
 func apply_gameplay_visibility() -> void:
-	var value:=presentation_admitted and not playing_options_active and not gui_suspended and not screenshot_gui_hidden
+	var value:=presentation_admitted and not playing_options_active and not gui_suspended
 	if not value and alloy_party and is_instance_valid(chat): chat.suspend_input()
 	presentation_enabled=value
 	if is_instance_valid(modal_surfaces):modal_surfaces.set_created_visible(value)
@@ -298,7 +292,7 @@ func apply_gameplay_visibility() -> void:
 	if is_instance_valid(desktop.quick_chat) and (playing_options_active or not presentation_admitted):
 		desktop.quick_chat.dismiss()
 func inventory_revealed() -> bool:
-	return _alloy_inventory_revealed and inventory.ui.wanted and not screenshot_gui_hidden and not playing_options_active and presentation_admitted
+	return _alloy_inventory_revealed and inventory.ui.wanted and not playing_options_active and presentation_admitted
 func restore_inventory_parent() -> void:
 	_alloy_inventory_revealed=false
 func project_inventory_visibility() -> void:

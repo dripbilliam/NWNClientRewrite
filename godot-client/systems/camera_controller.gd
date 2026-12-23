@@ -52,9 +52,6 @@ var view_updates := 0
 var last_follow_request := Transform3D.IDENTITY
 var last_follow_transform := Transform3D.IDENTITY
 var follow_transform_set := false
-var detached_view_active := false
-var _detached_follow_transform := Transform3D.IDENTITY
-var _detached_follow_fov := 45.0
 var follow_height := NAN
 var key_bindings
 var physical_camera_keys: Dictionary={}
@@ -72,7 +69,6 @@ func notify_camera_cut() -> void:
 
 # Only consume a snap when the camera samples that actor's displayed pivot.
 func _observe_follow_subject(subject: Node3D) -> void:
-	if detached_view_active: return
 	if _follow_owner != subject.get_instance_id():
 		_follow_owner = subject.get_instance_id()
 		_alloy_solved = false
@@ -85,37 +81,8 @@ func observe_subject_snap(subject: Node3D) -> void:
 		subject.remove_meta(&"alloy_camera_snap")
 		notify_camera_cut()
 
-func detached_view_range() -> float:
-	if not is_instance_valid(camera) or not camera.current or dragging or gameplay_input_blocked or _camera_profile_suspended: return 0.0
-	if follow_state == null or not follow_state.detached_view_allowed(): return 0.0
-	return clampf(follow_state.bound("maxDist"), 0.0, 25.0)
-
-func begin_detached_view() -> bool:
-	if detached_view_active or detached_view_range() <= 0.0: return false
-	cancel_manual_input()
-	_detached_follow_transform = camera.global_transform
-	_detached_follow_fov = camera.fov
-	detached_view_active = true
-	notify_camera_cut()
-	return true
-
-func end_detached_view() -> void:
-	if not detached_view_active: return
-	detached_view_active = false
-	notify_camera_cut()
-	if is_instance_valid(camera):
-		camera.global_transform = _detached_follow_transform
-		camera.fov = _detached_follow_fov
-	follow_transform_set = false
-	clear_binding_keys()
-
 func listener_view_transform() -> Transform3D:
-	return _detached_follow_transform if detached_view_active else camera.global_transform
-
-func remember_detached_follow_fov(value: float) -> bool:
-	if not detached_view_active: return false
-	_detached_follow_fov = value
-	return true
+	return camera.global_transform
 
 func set_key_bindings(value) -> void:
 	if is_instance_valid(key_bindings):
@@ -170,7 +137,7 @@ func set_follow_mode(mode: int) -> bool:
 	if follow_state == null: return false
 	var previous_mode: int = follow_state.state.mode
 	if not follow_state.set_mode(mode): return false
-	if previous_mode != mode and not detached_view_active: notify_camera_cut()
+	if previous_mode != mode: notify_camera_cut()
 	if _camera_profiles_enabled and not _camera_profile_suspended and previous_mode != mode:
 		cancel_manual_input()
 		follow_state.clear_profile_input()
@@ -208,7 +175,7 @@ func set_camera_relative_drive(active: bool) -> void:
 	_camera_relative_drive = active
 
 func profile_steering_allowed() -> bool:
-	return not detached_view_active and follow_state != null and follow_state.profile_steering_allowed()
+	return follow_state != null and follow_state.profile_steering_allowed()
 
 func profile_steering_heading() -> int:
 	if not is_instance_valid(camera) or not profile_steering_allowed(): return -1
@@ -226,13 +193,13 @@ func _apply_camera_profile(apply_pitch: bool, reset_pitch: bool = false) -> void
 	_profile_mode = int(follow_state.state.mode)
 	var previous_fov: Variant = _active_profile.get("fov_degrees")
 	_active_profile = _profile_for_mode(_profile_mode)
-	if not detached_view_active and previous_fov != _active_profile.get("fov_degrees"):
+	if previous_fov != _active_profile.get("fov_degrees"):
 		notify_camera_cut()
 	follow_state.configure_profile(_active_profile)
 	_refresh_profile_limits()
 	if apply_pitch and (_active_profile.has("pitch_degrees") or reset_pitch):
 		follow_state.set_profile_pitch(float(_active_profile.get("pitch_degrees", Profiles.DEFAULT_PITCH)))
-		if not detached_view_active: notify_camera_cut()
+		notify_camera_cut()
 	camera_profile_changed.emit()
 
 func _refresh_profile_limits() -> void:
@@ -353,7 +320,7 @@ func follow_frame(position: Vector3, facing: float, animation: int, delta: float
 		var flags := int(follow_state.state.flags)
 		var policy := preload("res://systems/native_render/native_camera_obstruction.gd")
 		if (flags & 2) == 0 and not follow_state.state.findClearView and policy.enabled_with_keyhole(obstruction_inputs.keyhole_active,obstruction_inputs.disable_with_keyhole,flags) and CameraSceneQuery.available(obstruction_inputs.world):
-			var previous := _detached_follow_transform.origin if detached_view_active else camera.global_position
+			var previous := camera.global_position
 			actor.obstruction = {"position":actor.position,"cameraPosition":[previous.x,-previous.z,previous.y],"flags":flags,"query":camera_obstruction_query.bind_query(obstruction_inputs.world)}
 	if not follow_state.update(actor,delta): return
 	var view := _follow_transform()
@@ -424,7 +391,7 @@ func apply_alloy_follow(value: Array) -> void:
 	_alloy_prepared = false
 	_alloy_solved = true
 	_alloy_cut_pending = false
-	if not remember_detached_follow_fov(value[14]): camera.fov = value[14]
+	camera.fov = value[14]
 	_apply_follow_view(_follow_transform(), Vector3(value[15], value[17], -value[16]))
 
 func _follow_transform() -> Transform3D:
@@ -437,9 +404,7 @@ func _apply_follow_view(view: Transform3D, follow_focus: Vector3) -> void:
 	var current_view := camera.global_transform
 	# Camera3D can normalize the applied basis. Retain both transforms so
 	# an identical follow request does not republish the same effective view.
-	if detached_view_active:
-		_detached_follow_transform = view
-	elif current_view != view and (not follow_transform_set or last_follow_request != view or last_follow_transform != current_view):
+	if current_view != view and (not follow_transform_set or last_follow_request != view or last_follow_transform != current_view):
 		camera.global_transform = view
 		last_follow_request = view
 		last_follow_transform = camera.global_transform
@@ -450,19 +415,13 @@ func _apply_follow_view(view: Transform3D, follow_focus: Vector3) -> void:
 # Follow state is stored in NWN coordinates, with the scalar quaternion
 # component first. Preserve roll, shoulder offsets and obstruction corrections.
 func publish_alloy_camera(generation: int, stock_fov: float) -> String:
-	if _follow_owner != 0 and not detached_view_active:
+	if _follow_owner != 0:
 		return "CX owns this follow camera"
 	var error := _submit_alloy_camera(generation, stock_fov)
 	if error.is_empty(): _alloy_cut_pending = false
 	return error
 
 func _submit_alloy_camera(generation: int, stock_fov: float) -> String:
-	if detached_view_active:
-		# Free camera controls author their own rolled pose and FOV directly.
-		var view := camera.global_transform
-		var q := Quaternion(Vector3.RIGHT, PI / 2) * view.basis.get_rotation_quaternion()
-		return ClassDB.class_call_static(&"NwnAlloy", &"camera", generation,
-			view.origin.x, -view.origin.z, view.origin.y, q.w, q.x, q.y, q.z, camera.fov, int(_alloy_cut_pending))
 	if follow_state == null or not follow_state.state.get("position") is Array or not follow_state.state.get("quaternion") is Array:
 		return "Missing NWN follow camera"
 	var p: Array = follow_state.state.position
@@ -478,7 +437,7 @@ func follow_valid(position: Vector3) -> bool:
 		if not _alloy_solved or not is_instance_id_valid(_follow_owner) or not alloy_follow_error.is_empty(): return false
 		var subject := instance_from_id(_follow_owner) as Node3D
 		return is_instance_valid(subject) and subject.position == position and camera.global_transform.is_finite()
-	var view := _detached_follow_transform if detached_view_active else camera.global_transform
+	var view := camera.global_transform
 	var follow_focus := target
 	var direction := (follow_focus-view.origin).normalized()
 	if follow_state.has_adjusted_profile_focus():
@@ -502,7 +461,7 @@ func _read_pose() -> void:
 
 func _input(event: InputEvent) -> void:
 	if alloy_free_active.is_valid() and alloy_free_active.call(): return
-	if camera == null or gameplay_input_blocked or detached_view_active:
+	if camera == null or gameplay_input_blocked:
 		return
 	if follow_state!=null and event is InputEventKey and is_instance_valid(key_bindings):
 		var code: int=key_bindings.physical(event)
@@ -549,7 +508,7 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if alloy_free_active.is_valid() and alloy_free_active.call(): return
-	if gameplay_input_blocked or detached_view_active: return
+	if gameplay_input_blocked: return
 	if camera == null:
 		return
 	if event is InputEventMouseButton and event.pressed:

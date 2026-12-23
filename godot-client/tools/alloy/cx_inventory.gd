@@ -72,7 +72,7 @@ func _owns_view() -> bool:
 
 func revealed() -> bool:
 	return is_instance_valid(ui) and not ui.closed and ui.presentation_admitted and ui.gui_suspended \
-		and ui.inventory_revealed() and not ui.screenshot_gui_hidden and not ui.playing_options_active
+		and ui.inventory_revealed() and not ui.playing_options_active
 
 func _begin(epoch: int, id: int, lifetime: Array) -> String:
 	var words: Array[String] = []

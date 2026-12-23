@@ -83,10 +83,9 @@ func _publish(stage: String, cut: bool, gate := -1) -> bool:
 			and state.turnDelta == 0.0 and state.tiltDelta == 0.0 and state.zoomImpulse == 0.0
 			and "_target_tracking_active" not in controller and controller.alloy_follow_controls().is_empty(),
 			stage + " owner, gate or step " + str(current)): return false
-	if not controller.detached_view_active:
-		var eye := Vector3(current.eye[0], current.eye[2], -current.eye[1])
-		if not _require(camera.global_position.is_equal_approx(eye) and is_equal_approx(camera.fov, current.fov),
-				stage + " gameplay view disagrees with CX"): return false
+	var eye := Vector3(current.eye[0], current.eye[2], -current.eye[1])
+	if not _require(camera.global_position.is_equal_approx(eye) and is_equal_approx(camera.fov, current.fov),
+			stage + " gameplay view disagrees with CX"): return false
 	# After the initial search, CX snaps to the first active pose and
 	# requests its own history reset even without a new backend cut.
 	var resumed: bool = same and _previous_follow.gate == 5 and current.gate == 0
@@ -181,13 +180,11 @@ func _exercise(start: Vector3) -> bool:
 	if not _publish("controlled teleport", true): return false
 	_receive(SUBJECT, start + Vector3.RIGHT * 8)
 	if not _publish("same position", false): return false
-	if not _require(controller.begin_detached_view(), "cannot detach"): return false
-	if not _publish("detach", true): return false
+	if not _require(not controller.has_method("begin_detached_view") and "detached_view_active" not in controller,
+			"Godot detached camera still installed"): return false
 	_receive(SUBJECT, start)
 	world.apply_pose(SUBJECT)
-	if not _publish("detached subject", false): return false
-	controller.end_detached_view()
-	if not _publish("reattach", true): return false
+	if not _publish("controlled teleport back", true): return false
 	world.motion.accept_stock_received_path(SUBJECT, {"path":[start], "reset":start + Vector3.RIGHT * 2})
 	world.apply_pose(SUBJECT)
 	if not _publish("authoritative path reset", true): return false

@@ -22,8 +22,6 @@ func value_changed(value: float) -> void:
 	if is_instance_valid(current) and current.get_instance_id()==camera_id:_apply_player_fov(current,_effective_fov(value))
 func _apply_player_fov(current: Camera3D,value: float) -> bool:
 	if not FovProjection.valid(value): return false
-	var owner = profile_controller.get_ref() if profile_controller != null else null
-	if is_instance_valid(owner) and owner.remember_detached_follow_fov(value): return true
 	return FovProjection.apply(current,value)
 func set_profile_controller(value: Node) -> void:
 	var previous = profile_controller.get_ref() if profile_controller != null else null

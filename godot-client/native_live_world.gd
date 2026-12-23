@@ -1154,10 +1154,7 @@ func capture_screen(profile: String) -> void:
 	var module: Dictionary=gameplay_ui.desktop.state.get("module",{})
 	var caption: String="NWN" if module.is_empty() else gameplay_ui.text.raw(module.get("name",{}))
 	var destination:=ProjectSettings.globalize_path("user://") if profile.is_empty() else profile
-	var screenshot_input: Node = world_input if is_instance_valid(world_input) and world_input.is_detached_camera_active() else null
-	if screenshot_input != null: screenshot_input.set_detached_controls_capture_hidden(true)
 	await screen_capture.capture(root,destination,caption)
-	if is_instance_valid(screenshot_input): screenshot_input.set_detached_controls_capture_hidden(false)
 # The loading owner can retire before the first uncovered CX presentation.
 # Keep commands behind the same visible cover as the pointer and camera.
 func loading_blocks_gameplay() -> bool:
@@ -1758,7 +1755,6 @@ func native_render_cloaks_enabled() -> bool:return true
 func _configure_world_input() -> void:
 	world.instance_removed.connect(world_input.retire_plate_hover)
 	world_input.configure(registry,camera,hud,gameplay_ui.alloy_plates.feedback_targets)
-	world_input.camera_controller=controller
 	world_input.action=world_action.bind(true)
 
 func native_mouseover_feedback_enabled() -> bool:return true

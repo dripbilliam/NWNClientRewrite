@@ -80,7 +80,7 @@ func _send(owner, kind: int, event: InputEvent = null, code := 0) -> bool:
 			or ui.modal_order.has_live_top() or session.camera_cutscene or session.snapshot_transition_waiting() \
 			or not is_instance_valid(controller) or controller.gameplay_input_blocked or controller.follow_state == null \
 			or not is_instance_valid(pointer) or not pointer.can_process() \
-			or pointer.is_detached_camera_active() or ui.key_bindings.blocked() or window.gui_is_dragging() \
+			or ui.key_bindings.blocked() or window.gui_is_dragging() \
 			or (_previous_mode < 0 and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
 		covered = kind == PRESS and not blocked and pointer._pointer_surface_blocked(pos)
 	var pixel := Vector2i((transform * pos).floor())

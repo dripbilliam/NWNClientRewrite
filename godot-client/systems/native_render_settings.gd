@@ -48,7 +48,6 @@ signal arelith_door_checks_changed(enabled: bool)
 signal arelith_crafting_changed(enabled: bool)
 signal arelith_door_character_rules_changed(block_pick: bool, block_bash: bool)
 signal chat_enhancements_changed
-signal detached_camera_changed(enabled: bool)
 signal reduced_flash_changed(enabled: bool)
 signal hilite_style_changed(style: String)
 signal window_appearance_requested
@@ -455,7 +454,6 @@ const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"arelith_door_checks_enabled": "enhancements",
 	"arelith_crafting_enabled": "enhancements",
 	"chat_enhancements_enabled": "enhancements",
-	"detached_camera_enabled": "enhancements",
 	"reduced_flash_enabled": "enhancements",
 	"audio_ducking_enabled": "enhancements",
 	"audio_source_loudness_enabled": "enhancements",
@@ -477,7 +475,6 @@ var arelith_door_block_pick := false
 var arelith_door_block_bash := false
 var _arelith_door_character := ""
 var chat_enhancements_enabled := false
-var detached_camera_enabled := false
 var reduced_flash_enabled := false
 var alloy_interact := false
 var camera_profiles_enabled := false
@@ -2417,7 +2414,7 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _cx_owns_toggle(key: String) -> bool:
 	if native_config and key in ["show_server_ping", "show_asset_streaming"]: return true
-	return alloy_interact and key in ["camera_profiles_enabled", "detached_camera_enabled"]
+	return alloy_interact and key == "camera_profiles_enabled"
 
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 	if not CLIENT_FEATURE_TOGGLE_SECTIONS.has(key) or _cx_owns_toggle(key): return
@@ -2426,8 +2423,6 @@ func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 	match key:
 		"context_drawer_customization_enabled", "context_drawer_hover_enabled":
 			context_drawer_customization_changed.emit()
-		"detached_camera_enabled":
-			detached_camera_changed.emit(enabled)
 		"reduced_flash_enabled":
 			reduced_flash_changed.emit(enabled)
 		"chat_enhancements_enabled":

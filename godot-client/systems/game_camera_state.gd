@@ -58,15 +58,6 @@ func _profile_allowed() -> bool:
 func profile_steering_allowed() -> bool:
 	return _profile.get("camera_relative_steering", false) and _profile_allowed()
 
-func detached_view_allowed() -> bool:
-	if state.get("position") == null or _profile_script_position or not dialog_camera.is_empty(): return false
-	if state.flags != 0 or state.heightOverride != null or state.savedCamera != null or state.findClearView: return false
-	for key in state.locks:
-		if state.locks[key]: return false
-	for key in state.rawLimits:
-		if state.rawLimits[key] >= 0.0: return false
-	return true
-
 func _apply_profile_recenter(actor: Dictionary, seconds: float) -> bool:
 	if not _profile.get("recenter", false) or not _profile_allowed() or actor.get("paused", false): return false
 	if state.manual:

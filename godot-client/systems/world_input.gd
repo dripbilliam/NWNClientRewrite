@@ -7,21 +7,6 @@ signal feedback_targets(ids: Array, hover: int, tab_held: bool, tab_sweep: bool)
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
 const DOUBLE_CLICK_MS := 350
 const DOUBLE_CLICK_PIXELS := 2
-const KeyBindings = preload("res://systems/native_key_bindings.gd")
-const DetachedCamera = preload("res://systems/detached_camera.gd")
-const DetachedControls = preload("res://systems/detached_camera_panel.gd")
-
-var _detached_camera: RefCounted
-var _detached_camera_enabled := false
-var _detached_camera_context_query: Callable
-var _detached_camera_changed: Callable
-var _detached_camera_previous_mouse := Input.MOUSE_MODE_VISIBLE
-var _detached_hud_changed: Callable
-var _detached_hud_hidden := false
-var _detached_controls_layer: CanvasLayer
-var _detached_controls_surface: Control
-var _detached_controls: DetachedControls
-var _detached_capture_hidden := false
 
 var registry
 var camera: Camera3D
@@ -33,7 +18,6 @@ var selected := -1
 var tab := false
 var pending_button := 0
 var since_pick := 0.0
-var camera_controller
 var action: Callable
 var extra_pointer_block: Callable
 var context_action: Callable
@@ -63,198 +47,6 @@ var _tab_sweep_pending:=false
 var _stock_tab_cadence:=false
 var _alloy_feedback := Callable()
 var _plate_hover_retired := false
-func configure_detached_camera(context: Callable, on_active_changed: Callable = Callable(),
-		on_hud_changed: Callable = Callable()) -> void:
-	stop_detached_camera()
-	_detached_camera_context_query = context
-	_detached_camera_changed = on_active_changed
-	_detached_hud_changed = on_hud_changed
-
-func set_detached_camera_enabled(enabled: bool) -> void:
-	_detached_camera_enabled = enabled
-	if not enabled: stop_detached_camera()
-
-func is_detached_camera_active() -> bool:
-	return _detached_camera != null and _detached_camera.active
-
-func _detached_context() -> Dictionary:
-	if not is_inside_tree() or not can_process() or not get_window().has_focus(): return {}
-	if not is_instance_valid(camera_controller) or not _detached_camera_context_query.is_valid(): return {}
-	if is_instance_valid(key_bindings) and key_bindings.blocked(): return {}
-	var focus := get_viewport().gui_get_focus_owner()
-	if _editing_text(focus) or get_viewport().gui_is_dragging(): return {}
-	var radius: float = camera_controller.detached_view_range()
-	if radius <= 0.0: return {}
-	var context: Dictionary = _detached_camera_context_query.call()
-	if not context.get("scope") is Array or context.scope.is_empty() or not context.get("anchor") is Vector3 or not context.anchor.is_finite(): return {}
-	return {"scope":context.scope,"anchor":context.anchor,"radius":radius}
-
-func _start_detached_camera() -> bool:
-	var context := _detached_context()
-	if context.is_empty(): return false
-	var mode := _detached_mouse_mode()
-	if mode not in [Input.MOUSE_MODE_VISIBLE, Input.MOUSE_MODE_CONFINED]: return false
-	_set_detached_mouse_mode(Input.MOUSE_MODE_CAPTURED)
-	if _detached_mouse_mode() != Input.MOUSE_MODE_CAPTURED: return false
-	if not camera_controller.begin_detached_view():
-		_set_detached_mouse_mode(mode)
-		return false
-	_detached_camera_previous_mouse = mode
-	# Retire held movement while the input owner can still resolve the actor.
-	if _detached_camera_changed.is_valid(): _detached_camera_changed.call(true)
-	if _detached_camera == null: _detached_camera = DetachedCamera.new()
-	_detached_camera.start(context.scope)
-	_detached_camera.move(camera, 0.0, context.anchor, context.radius)
-	var subject: Vector3 = context.anchor + Vector3.UP * 1.25
-	var subject_depth := -camera.global_basis.z.dot(subject - camera.global_position)
-	_detached_camera.set_focus_distance(subject_depth if subject_depth > 0.0 else camera.global_position.distance_to(subject))
-	if is_instance_valid(key_bindings): key_bindings.clear_highlight()
-	clear_binding_keys()
-	_clear_pointer_state()
-	return true
-
-func stop_detached_camera() -> void:
-	if not is_detached_camera_active(): return
-	var expected_mode := Input.MOUSE_MODE_VISIBLE if _detached_controls_open() else Input.MOUSE_MODE_CAPTURED
-	_detached_camera.stop(camera)
-	if is_instance_valid(camera_controller): camera_controller.end_detached_view()
-	if _detached_mouse_mode() == expected_mode:
-		_set_detached_mouse_mode(_detached_camera_previous_mouse)
-	_set_detached_hud_hidden(false)
-	if is_instance_valid(_detached_controls_layer):
-		_detached_controls_layer.hide()
-		_detached_controls_layer.queue_free()
-		_detached_controls_layer = null
-		_detached_controls_surface = null
-		_detached_controls = null
-	_clear_pointer_state()
-	if _detached_camera_changed.is_valid(): _detached_camera_changed.call(false)
-
-func detached_focus_enabled() -> bool:
-	return is_detached_camera_active() and _detached_camera.focus_enabled()
-
-func set_detached_controls_capture_hidden(hidden: bool) -> void:
-	_detached_capture_hidden = hidden
-	if is_instance_valid(_detached_controls_layer): _detached_controls_layer.visible = not hidden
-
-func _detached_controls_open() -> bool:
-	return is_instance_valid(_detached_controls_surface) and _detached_controls_surface.visible
-
-func _detached_depth_available() -> bool:
-	return RenderingServer.get_current_rendering_method() == "forward_plus" \
-		and RenderingServer.get_rendering_device() != null and not camera.attributes is CameraAttributesPhysical
-
-func _create_detached_controls() -> void:
-	_detached_controls_layer = CanvasLayer.new()
-	_detached_controls_layer.layer = 101
-	_detached_controls_layer.visible = not _detached_capture_hidden
-	add_child(_detached_controls_layer)
-	_detached_controls_surface = Control.new()
-	_detached_controls_surface.mouse_filter = Control.MOUSE_FILTER_STOP
-	_detached_controls_surface.mouse_force_pass_scroll_events = false
-	_detached_controls_layer.add_child(_detached_controls_surface)
-	_detached_controls_surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_detached_controls = DetachedControls.new()
-	_detached_controls_surface.add_child(_detached_controls)
-	_detached_controls.setup(DetachedCamera.FovProjection.MIN_DEGREES, DetachedCamera.FovProjection.MAX_DEGREES)
-	_detached_controls.fov_changed.connect(_set_detached_fov)
-	_detached_controls.hud_hidden_changed.connect(_set_detached_hud_hidden)
-	_detached_controls.focus_requested.connect(_aim_detached_camera)
-	_detached_controls.nudge_requested.connect(_nudge_detached_camera)
-	_detached_controls.resume_requested.connect(_set_detached_controls_open.bind(false))
-	_detached_controls.depth_enabled_changed.connect(_set_detached_focus_enabled)
-	_detached_controls.focus_distance_changed.connect(_set_detached_focus_distance)
-	_detached_controls.show()
-
-func _set_detached_controls_open(open: bool) -> void:
-	if not is_detached_camera_active() or _validate_detached_camera().is_empty(): return
-	if open == _detached_controls_open(): return
-	_detached_camera.held.clear()
-	var mode := Input.MOUSE_MODE_VISIBLE if open else Input.MOUSE_MODE_CAPTURED
-	_set_detached_mouse_mode(mode)
-	if _detached_mouse_mode() != mode:
-		stop_detached_camera()
-		return
-	if not is_instance_valid(_detached_controls): _create_detached_controls()
-	_detached_controls_surface.visible = open
-	if open:
-		_detached_controls.set_fov(camera.fov)
-		_detached_controls.set_hud_hidden(_detached_hud_hidden)
-		_detached_controls.set_depth_controls_available(_detached_depth_available())
-		_detached_controls.set_depth_enabled(_detached_camera.focus_enabled())
-		_detached_controls.set_focus_distance(_detached_camera.focus_distance)
-
-func _set_detached_hud_hidden(hidden: bool) -> void:
-	if hidden == _detached_hud_hidden: return
-	_detached_hud_hidden = hidden
-	if is_instance_valid(_detached_controls): _detached_controls.set_hud_hidden(hidden)
-	if _detached_hud_changed.is_valid(): _detached_hud_changed.call(hidden)
-
-func _set_detached_fov(value: float) -> void:
-	if not _validate_detached_camera().is_empty(): DetachedCamera.FovProjection.apply(camera, value)
-
-func _aim_detached_camera() -> void:
-	var context := _validate_detached_camera()
-	if context.is_empty(): return
-	var before := camera.global_basis
-	_detached_camera.aim_at(camera, context.anchor + Vector3.UP * 1.25)
-	if camera.global_basis != before: camera_controller.notify_camera_cut()
-	_detached_controls.set_focus_distance(_detached_camera.focus_distance)
-
-func _nudge_detached_camera(direction: Vector3, distance: float) -> void:
-	var context := _validate_detached_camera()
-	if not context.is_empty(): _detached_camera.nudge(camera, direction, distance, context.anchor, context.radius)
-
-func _set_detached_focus_enabled(enabled: bool) -> void:
-	if not _validate_detached_camera().is_empty() and _detached_depth_available():
-		_detached_camera.set_focus_enabled(camera, enabled)
-
-func _set_detached_focus_distance(distance: float) -> void:
-	if not _validate_detached_camera().is_empty(): _detached_camera.set_focus_distance(distance)
-
-func _validate_detached_camera() -> Dictionary:
-	if not is_detached_camera_active(): return {}
-	var context := _detached_context()
-	var expected_mode := Input.MOUSE_MODE_VISIBLE if _detached_controls_open() else Input.MOUSE_MODE_CAPTURED
-	if context.is_empty() or _detached_camera.scope != context.scope or _detached_mouse_mode() != expected_mode:
-		stop_detached_camera()
-		return {}
-	return context
-
-func _detached_camera_input(event: InputEvent) -> bool:
-	if event is InputEventKey:
-		var code := KeyBindings.physical(event)
-		if code == KEY_F12 and event.ctrl_pressed and event.alt_pressed and not event.shift_pressed and not event.meta_pressed:
-			if event.echo: return true
-			if event.pressed:
-				if is_detached_camera_active(): stop_detached_camera()
-				else: return _start_detached_camera()
-			return true
-		if not is_detached_camera_active(): return false
-		if code == KEY_ESCAPE:
-			if event.pressed and not event.echo: stop_detached_camera()
-			return true
-		if is_instance_valid(key_bindings) and key_bindings.action_matches(94, event): return false
-		if _validate_detached_camera().is_empty(): return true
-		var hud_key: bool = key_bindings.action_matches(61, event) if is_instance_valid(key_bindings) else code == KEY_H
-		if hud_key:
-			if event.pressed and not event.echo: _set_detached_hud_hidden(not _detached_hud_hidden)
-			return true
-		if code == KEY_TAB and not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
-			if event.pressed and not event.echo: _set_detached_controls_open(not _detached_controls_open())
-			return true
-		if not _detached_controls_open(): _detached_camera.motion_key(event, code, camera)
-		return true
-	if not is_detached_camera_active() or not (event is InputEventMouseMotion or event is InputEventMouseButton): return false
-	if _validate_detached_camera().is_empty(): return true
-	if _detached_controls_open(): return _detached_capture_hidden
-	if event is InputEventMouseMotion:
-		var motion: Vector2 = event.screen_relative
-		if motion == Vector2.ZERO: motion = get_viewport().get_stretch_transform().basis_xform(event.relative)
-		_detached_camera.look(camera, motion)
-	elif event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-		_detached_camera.adjust_speed(event.factor if event.button_index == MOUSE_BUTTON_WHEEL_UP else -event.factor)
-	return true
 
 func _clear_pointer_state() -> void:
 	pending_button = 0
@@ -263,12 +55,6 @@ func _clear_pointer_state() -> void:
 	hovered = -1
 	presented_hover = -1
 	last_hit = {}
-
-func _detached_mouse_mode() -> Input.MouseMode:
-	return Input.mouse_mode
-
-func _set_detached_mouse_mode(mode: Input.MouseMode) -> void:
-	Input.mouse_mode = mode
 
 func set_key_bindings(value) -> void:
 	if is_instance_valid(key_bindings):
@@ -298,7 +84,6 @@ func clear_binding_keys() -> void:
 	highlight_key=0
 func binding_capture(active: bool) -> void:
 	if active:
-		stop_detached_camera()
 		clear_binding_keys()
 
 func configure(value, view: Camera3D, interface, alloy_feedback := Callable()) -> void:
@@ -315,13 +100,9 @@ static func _editing_text(control: Control) -> bool:
 
 func text_focus_changed(control: Control) -> void:
 	if _editing_text(control):
-		stop_detached_camera()
 		clear_binding_keys()
 
 func _input(event: InputEvent) -> void:
-	if _detached_camera_enabled and _detached_camera_input(event):
-		get_viewport().set_input_as_handled()
-		return
 	if event is InputEventKey and (event.keycode == KEY_CTRL or event.physical_keycode == KEY_CTRL):
 		# Both original Ctrl actions write the same modal slot. Use each
 		# edge, including release while the other Ctrl key is still held.
@@ -333,7 +114,6 @@ func _input(event: InputEvent) -> void:
 		if not is_instance_valid(key_bindings) and event.keycode==KEY_TAB: clear_binding_keys()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if is_detached_camera_active(): return
 	if event is InputEventKey:
 		if not is_instance_valid(key_bindings) and event.keycode == KEY_TAB and not event.echo:
 			highlight_changed(event.pressed)
@@ -366,12 +146,6 @@ func note_left_press(pixel: Vector2i, pressed_ms: int) -> bool:
 	return false
 
 func _physics_process(delta: float) -> void:
-	if is_detached_camera_active():
-		var context := _validate_detached_camera()
-		if not context.is_empty(): _detached_camera.move(camera, delta, context.anchor, context.radius)
-		# Suppress world hover while either mouse look or the panel owns the camera.
-		_pointer_step(delta)
-		return
 	var phase_began:=FrameProfile.begin()
 	_pointer_step(delta)
 	FrameProfile.finish("physics_pointer",phase_began)
@@ -389,7 +163,7 @@ func _pointer_point() -> Vector2:
 
 func _pointer_blocked(point: Vector2) -> bool:
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-	return is_detached_camera_active() or (captured and (alloy_mouse == null or not alloy_mouse.action)) or _pointer_surface_blocked(point)
+	return (captured and (alloy_mouse == null or not alloy_mouse.action)) or _pointer_surface_blocked(point)
 
 func _alloy_pick(point: Vector2, excluded: int) -> Dictionary:
 	var segment: PackedVector3Array = registry.alloy_segment(camera, point)
@@ -507,18 +281,13 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 	else:
 		Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if hovered >= 0 else Input.CURSOR_ARROW)
 
-func _exit_tree() -> void:
-	stop_detached_camera()
-
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT] \
 			and alloy_free_lost.is_valid() and not is_queued_for_deletion():
 		alloy_free_lost.call()
 	if what == NOTIFICATION_DISABLED:
 		presented_hover = -1
-		stop_detached_camera()
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
-		stop_detached_camera()
 		clear_binding_keys()
 		last_ctrl_state = -1
 		hovered = -1

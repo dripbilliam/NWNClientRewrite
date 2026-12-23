@@ -32,6 +32,7 @@ func _run() -> void:
 	var targeting := {"tracking":true, "quickcast":true, "show_frame":false,
 		"hostile":{"key":KEY_Y, "modifiers":0}}
 	var rules: Dictionary = Portable.rules().settings
+	_check(rules.get("enhancements/detached_camera_enabled") == "bool", "Missing archived camera preference")
 	var rule: String = rules["enhancements/target_selection"]
 	var archive: Variant = Portable.canonical(rule, targeting, true)
 	_check(rules.get("enhancements/target_selection_enabled") == "bool" and archive is Dictionary
@@ -46,6 +47,7 @@ func _run() -> void:
 	for invalid in [{"use":original.use, "cycle":original.use}, {"radius":0}, {"preferred":"missing"}, {"feedback":1}]:
 		_check(Portable.canonical(nearby_rule, invalid, true) == null, "Invalid archived interaction " + str(invalid))
 	var saved := ConfigFile.new()
+	saved.set_value("enhancements", "detached_camera_enabled", true)
 	saved.set_value("enhancements", "target_selection_enabled", true)
 	saved.set_value("enhancements", "block_gameplay_input_in_options", true)
 	saved.set_value("enhancements", "target_selection", targeting)
@@ -74,17 +76,18 @@ func _run() -> void:
 			"Legacy target edits are still installed")
 	for key in CONTROLS:
 		_check(not fields.has("client/" + key.trim_suffix("_toggle")), "Wrong interaction owner for " + key)
-	for key in ["nearby_interaction_enabled", "target_selection_enabled"]:
+	for key in ["nearby_interaction_enabled", "target_selection_enabled", "detached_camera_enabled"]:
 		settings._set_client_feature_toggle(true, key)
 		settings._set_client_feature_toggle(false, key)
 	for key in ["nearby_options", "nearby_interaction", "nearby_interaction_enabled",
-			"target_options", "target_selection", "target_selection_enabled"]:
+			"target_options", "target_selection", "target_selection_enabled", "detached_camera_enabled"]:
 		_check(key not in settings, "Obsolete interaction setting " + key)
 	options._action("client/block_gameplay_input_in_options", false)
 	options._action("@save", null)
 	_check(saved.load(path) == OK and saved.get_value("enhancements","block_gameplay_input_in_options") == false
 			and saved.get_value("enhancements", "nearby_interaction") == original
 			and saved.get_value("enhancements", "nearby_interaction_enabled")
+			and saved.get_value("enhancements", "detached_camera_enabled")
 			and saved.get_value("enhancements", "target_selection_enabled")
 			and saved.get_value("enhancements", "target_selection") == targeting,
 			"Saving active options altered the stored interaction or targeting data")

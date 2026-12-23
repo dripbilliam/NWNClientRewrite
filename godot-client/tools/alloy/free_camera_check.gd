@@ -68,9 +68,10 @@ static func _observe(check, world, visit: Dictionary, initial: Dictionary, proof
 		if not _current(check, world, visit, initial): return "Player moved or camera ownership changed"
 		if keyboard.request_serial != proof.request or keyboard.moving or keyboard.stats.stop != proof.stops:
 			return "Free camera sent a creature action " + str(keyboard.cx_drive_stats)
-		if session.controller.detached_view_active or session.world_input._detached_camera != null \
-				or session.world_input._detached_controls != null:
-			return "Legacy detached view acquired the camera"
+		if "detached_view_active" in session.controller or "_detached_camera" in session.world_input \
+				or "_detached_controls" in session.world_input or "detached_camera_enabled" in session.render_settings \
+				or "screenshot_gui_hidden" in session.gameplay_ui:
+			return "Legacy detached view is still installed"
 		var follow: Dictionary = renderer._follow_receipt
 		if not renderer._follow_ready or follow.solves <= before or renderer._frames <= frame_id: continue
 		if follow.generation != visit.epoch or follow.controlled != proof.player or follow.attached != proof.player \
@@ -281,7 +282,7 @@ static func _server(check, world, visit: Dictionary, proof: Dictionary, command:
 			ready = -1
 			continue
 		if follow.generation != visit.epoch or follow.controlled != proof.player or follow.lifetime != proof.lifetime \
-				or session.controller.detached_view_active or session.world_input._detached_controls != null:
+				or "detached_view_active" in session.controller or "_detached_controls" in session.world_input:
 			return "Flight interruption changed camera or player owner"
 		if watching:
 			var row: Dictionary = world.desired.get(follow.attached, {}).get("object", {})
