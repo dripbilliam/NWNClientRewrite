@@ -4,7 +4,6 @@ const GammaPreference = preload("res://systems/native_data/gamma_preference.gd")
 const RenderSettings = preload("res://systems/native_render_settings.gd")
 const TooltipPreferences = preload("res://systems/native_data/tooltip_preferences.gd")
 const ClientOptionsLayout = preload("res://systems/native_data/client_options_layout.gd")
-const ChatPreferences = preload("res://systems/native_data/chat_preferences.gd")
 const LargeDialogFont = preload("res://systems/native_data/large_dialog_font.gd")
 const DamageTotalsColor = preload("res://systems/native_data/damage_totals_color.gd")
 const HighlightPalette = preload("res://systems/native_data/highlight_palette.gd")
@@ -143,7 +142,6 @@ const DEFAULTS := {
 	"lod_enabled": ModelLod.DEFAULT_ENABLED,
 	"lod_scale": ModelLod.DEFAULT_SCALE,
 	"second_story_mode": SecondStory.DEFAULT,
-	"text_bubble_mode": ChatPreferences.DEFAULTS[ChatPreferences.TEXT_BUBBLE_KEY],
 	"large_dialog_font": LargeDialogFont.DEFAULT,
 	"targeting_feedback": 2,
 	"mouseover_feedback": true,
@@ -183,15 +181,15 @@ var _page_start := 0
 var _section := ""
 var _section_id := ""
 
-func registrations(alloy_nameplates: bool) -> Array:
+func registrations() -> Array:
 	_register = true
 	_fields = []
 	_page_start = 0
-	pages(alloy_nameplates)
+	pages()
 	_register = false
 	return _fields
 
-func pages(alloy_nameplates: bool = false) -> Array:
+func pages() -> Array:
 	# The stock ConfigWindow registers values 1–4. A connected client
 	# has no in-process server for the stock change callback to update.
 	var difficulty := choice("host_difficulty", [["Easy", 1], ["Normal", 2], ["D&D Hardcore Rules", 3], ["Very Difficult", 4]])
@@ -398,10 +396,6 @@ func pages(alloy_nameplates: bool = false) -> Array:
 				"Party Invite Popup Enabled", "Feedback"),
 			setting("ui.mouseover-feedback", edit_row("Show mouse-over feedback",
 				check("mouseover_feedback", "")), "Show mouse-over feedback"),
-		] + ([] if alloy_nameplates else [
-			setting(ChatPreferences.TEXT_BUBBLE_KEY, edit_row("Text bubble mode:",
-				choice("text_bubble_mode", ChatPreferences.TEXT_BUBBLE_LABELS)), "Text bubble mode:"),
-		]) + [
 			setting("ui.targeting-feedback-mode", edit_row("Targeting Feedback",
 				choice("targeting_feedback", [["Never",0],["Only When Paused",1],["Always",2]])), "Targeting Feedback", "Feedback"),
 			setting("ui.can-click-self-while-walking", edit_row("Can Click Self While Walking",

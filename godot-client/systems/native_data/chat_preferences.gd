@@ -1,16 +1,12 @@
 extends RefCounted
 const LargeDialogFont = preload("res://systems/native_data/large_dialog_font.gd")
-const TEXT_BUBBLE_KEY := "ui.text-bubble-mode"
-const TEXT_BUBBLE_LABELS := ["Off", "Text only", "Full (text, portrait, and bubble)"]
 const TALK_COLOR := "<c\u00f0\u00f0\u00f0>"
-const DEFAULTS={"width":720,"x":0,"bottom":0,"font_size":14,"opacity":1.0,"timestamps":false,"seconds":false,"autoscroll":true,"locked":false,"split":false,"history":200,"mask_combined":0xffffffff,"mask_left":0x74f,"mask_right":0x100000b0,"show_talk":true,"show_shout":true,"show_whisper":true,"show_tell":true,"show_party":true,"show_dm":true,"show_system":true,"ui.text-bubble-mode":2,LargeDialogFont.KEY:LargeDialogFont.DEFAULT}
+const DEFAULTS={"width":720,"x":0,"bottom":0,"font_size":14,"opacity":1.0,"timestamps":false,"seconds":false,"autoscroll":true,"locked":false,"split":false,"history":200,"mask_combined":0xffffffff,"mask_left":0x74f,"mask_right":0x100000b0,"show_talk":true,"show_shout":true,"show_whisper":true,"show_tell":true,"show_party":true,"show_dm":true,"show_system":true,LargeDialogFont.KEY:LargeDialogFont.DEFAULT}
 static func clean(value: Dictionary) -> Dictionary:
 	var result:=DEFAULTS.duplicate()
 	for key in result:
 		if not value.has(key): continue
-		if key==TEXT_BUBBLE_KEY:
-			result[key]=clean_text_bubble_mode(value[key])
-		elif result[key] is bool:
+		if result[key] is bool:
 			if value[key] is bool: result[key]=value[key]
 		elif value[key] is int or value[key] is float:
 			if is_finite(float(value[key])): result[key]=value[key]
@@ -18,8 +14,6 @@ static func clean(value: Dictionary) -> Dictionary:
 	result.x=clampi(int(result.x),0,4096); result.bottom=clampi(int(result.bottom),0,4096)
 	for key in ["mask_combined","mask_left","mask_right"]: result[key]=clampi(int(result[key]),0,0xffffffff)
 	return result
-static func clean_text_bubble_mode(value: Variant) -> int:
-	return value if value is int and value in [0,1,2] else DEFAULTS[TEXT_BUBBLE_KEY]
 static func talk_color(profile: String) -> String:
 	# Stock LoadChatColors reads nwnplayer.ini slot 1 once on startup.
 	if profile.is_empty():return TALK_COLOR
@@ -55,7 +49,7 @@ static func save_settings(path: String,value: Dictionary,include_stock_preferenc
 	var config:=ConfigFile.new(); config.load(path)
 	var normalized:=clean(value)
 	for key in normalized:
-		if include_stock_preferences or key not in [TEXT_BUBBLE_KEY, LargeDialogFont.KEY]:
+		if include_stock_preferences or key != LargeDialogFont.KEY:
 			config.set_value("chat-hud",key,normalized[key])
 	config.save(path)
 static func visible(row: Dictionary,settings: Dictionary) -> bool:

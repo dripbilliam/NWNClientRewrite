@@ -149,7 +149,7 @@ func _exercise() -> bool:
 		_check(strip._closed and strip.desktop == null and strip.tooltips == null
 				and strip.rows.is_empty() and strip.buttons.is_empty() and strip.get_child_count(true) == 0
 				and strip.release(2).is_empty(), "Strip retained resources after close")
-	return _check(tips.controls.is_empty() and tips.plate == null and tips.get_child_count(true) == 0,
+	return _check(tips.controls.is_empty() and "plate" not in tips and tips.get_child_count(true) == 0,
 			"Legacy tooltip surface or registration survived")
 
 func _journal_inputs(journal, skin) -> void:
@@ -426,6 +426,37 @@ func _map_inputs(catalog) -> void:
 	ui.assets = null
 	await process_frame
 
+func _examine_shortcut() -> void:
+	var registry := preload("res://systems/entity_registry.gd").new()
+	var input := preload("res://systems/native_hud.gd").new()
+	root.add_child(registry)
+	root.add_child(input)
+	input.configure(registry)
+	var selected: Array[int] = []
+	input.examine_requested.connect(func(id): selected.append(id))
+	var first := preload("res://systems/native_render/actor_instance.gd").new()
+	var second := preload("res://systems/native_render/actor_instance.gd").new()
+	var disclosed := {"id":87,"type":5,"eligible":true}
+	var event := InputEventKey.new()
+	event.keycode = KEY_X
+	event.pressed = true
+	registry.register_native(87, disclosed, first)
+	input.inspect_entity(87)
+	input._unhandled_input(event)
+	_check(input.get_child_count(true) == 0 and "panels" not in input and selected == [87,87],
+			"Examine input created a parallel HUD or lost the X shortcut")
+	registry.register_native(87, disclosed, second)
+	input._unhandled_input(event)
+	_check(input.current_id == -1 and selected.size() == 2, "Reused ID inherited the previous Examine target")
+	input.inspect_entity(87)
+	registry.forget_entity(87)
+	input._unhandled_input(event)
+	_check(input.current_id == -1 and selected.size() == 3, "Retired target accepted Examine")
+	input.free()
+	registry.free()
+	first.free()
+	second.free()
+
 func _examine_inputs(catalog) -> void:
 	var table: Dictionary = Table.new().parse(catalog.get_resource("portraits", 2017).get_string_from_ascii())
 	ui.text.publish_table("portraits", table)
@@ -586,7 +617,7 @@ func _run() -> void:
 		ui.controls = Control.new()
 		root.add_child(ui.controls)
 		ui.controls.add_child(tips)
-		tips.configure(ui.controls, catalog, "", null)
+		tips.configure()
 		tips.router.bind_alloy(ui)
 		desktop.owner_ui = ui
 		desktop.rules.text = ui.text
@@ -600,6 +631,7 @@ func _run() -> void:
 		_check(tips.controls.is_empty(), "Header tooltip registration survived deferred exit")
 		_party_inputs()
 		await _map_inputs(catalog)
+		_examine_shortcut()
 		_examine_inputs(catalog)
 		_conversation_inputs()
 		requests.clear()

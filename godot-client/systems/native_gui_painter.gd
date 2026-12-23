@@ -12,16 +12,13 @@ var relocating_buttons: Dictionary={}
 var owns_art:=false
 var tooltips
 var owns_tooltips:=false
-var tooltip_catalog
-var tooltip_cache_path:=""
 func configure_source(catalog,cache_path: String) -> void:
 	art=preload("res://systems/native_ui_art.gd").new(); add_child(art); art.configure(catalog,cache_path); owns_art=true
 	configure_fonts(catalog,cache_path)
 func configure_fonts(catalog,cache_path: String) -> void:
 	fonts=preload("res://systems/native_bitmap_fonts.gd").new(); add_child(fonts); fonts.configure(catalog,cache_path)
 	art.loaded.connect(art_loaded); set_process(false)
-	tooltip_catalog=catalog; tooltip_cache_path=cache_path
-	tooltips=preload("res://systems/native_item_tooltip.gd").new(); add_child(tooltips); tooltips.configure(null,catalog,cache_path,self); owns_tooltips=true
+	tooltips=preload("res://systems/native_item_tooltip.gd").new(); add_child(tooltips); tooltips.configure(); owns_tooltips=true
 func borrow_tooltips(controller) -> void:
 	assert(not owns_tooltips,"A painter with its own tooltip scope cannot silently replace it")
 	tooltips=controller
@@ -161,7 +158,6 @@ func close() -> void:
 			if is_instance_valid(control): tooltips.unregister_control(control)
 		if owns_tooltips: tooltips.close()
 	tooltips=null
-	tooltip_catalog=null
 	if is_instance_valid(art) and art.loaded.is_connected(art_loaded): art.loaded.disconnect(art_loaded)
 	if is_instance_valid(fonts): fonts.close()
 	if owns_art and is_instance_valid(art): art.close()

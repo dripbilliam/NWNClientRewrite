@@ -25,13 +25,14 @@ static func _current(check, world, visit: Dictionary, ui, proof: Dictionary) -> 
 
 static func _legacy_idle(ui, drained := true) -> bool:
 	var script = ui.script_floating
-	if ui.popup_fonts != null or not ui.floating_rows.is_empty() or not ui.feedback.floating.is_empty() or not is_instance_valid(script): return false
+	if not is_instance_valid(script) or script.get_child_count() != 0: return false
+	if "popup_fonts" in ui or "floating_rows" in ui or "script_floating_anchor_query" in ui or "floating" in ui.feedback:
+		return false
 	if ui.feedback.combat_text != ui.alloy_plates.combat_feedback or script.combat_text != ui.alloy_plates.combat_text: return false
-	if script.overlay != null or script.resources != null or script.fonts != null or script.art != null \
-			or not script.anchor_reader.is_null() or not ui.script_floating_anchor_query.is_null(): return false
+	for field in ["overlay", "resources", "fonts", "art", "anchor_reader", "views", "active_entries", "pool"]:
+		if field in script: return false
 	# The script receipt uses the existing object FIFO before reaching CX.
-	return script.views.is_empty() and script.active_entries.is_empty() and script.pool.is_empty() \
-			and (not drained or (script.queues.is_empty() and script.entries.is_empty() and script.pending_echo.is_empty()))
+	return not drained or (script.queues.is_empty() and script.entries.is_empty() and script.pending_echo.is_empty())
 
 static func _receipt(scope: Array, witness: Array, line: PackedByteArray, font: String, colour: Vector3,
 		proof: Dictionary, damage: Array[PackedByteArray]) -> void:

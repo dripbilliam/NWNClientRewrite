@@ -122,7 +122,7 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	party.rest_requested.connect(request_rest)
 	party_frame=preload("res://systems/native_party_frame.gd").new()
 	add_child(party_frame)
-	party_frame.configure(party,ui.text,ui.inventory.item_tooltips,ui.popup_options)
+	party_frame.configure(party,ui.text,ui.inventory.item_tooltips)
 	party_frame.locator_context=party_locator_context
 	quickbar=preload("res://systems/server_quickbar.gd").new()
 	ui.controls.add_child(quickbar)
@@ -133,9 +133,9 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	quickbar.assignment_requested.connect(shortcut_menu)
 	shortcut_rules.rules=rules
 	shortcut_dialogs=preload("res://systems/native_quickbar_context.gd").new();add_child(shortcut_dialogs);shortcut_dialogs.configure(self)
-	quickbar_frame=preload("res://systems/native_quickbar_frame.gd").new(); add_child(quickbar_frame); quickbar_frame.configure(quickbar,ui.text,ui.inventory.frame_skin.tooltips,ui.popup_options)
+	quickbar_frame=preload("res://systems/native_quickbar_frame.gd").new(); add_child(quickbar_frame); quickbar_frame.configure(quickbar,ui.text,ui.inventory.frame_skin.tooltips)
 	sheet=preload("res://systems/server_character_sheet.gd").new(); ui.controls.add_child(sheet); sheet.setup(layout); sheet.request.connect(input_request); sheet.level_requested.connect(func(): if sheet_context.is_empty() and _self_sheet_valid():panel("level-up"))
-	sheet_frame=preload("res://systems/native_character_sheet_frame.gd").new(); add_child(sheet_frame); sheet_frame.configure(self,bool(ui.popup_preferences.largeFont))
+	sheet_frame=preload("res://systems/native_character_sheet_frame.gd").new(); add_child(sheet_frame); sheet_frame.configure(self,true)
 	alloy_spells=preload("res://tools/alloy/cx_spellbook.gd").new()
 	add_child(alloy_spells)
 	alloy_spells.setup(self)

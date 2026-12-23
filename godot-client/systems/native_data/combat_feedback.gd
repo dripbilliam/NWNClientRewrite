@@ -15,7 +15,6 @@ var floating_feedback_enabled := true
 var damage_totals_only := false
 var damage_totals_prefix := DamageTotalsColor.prefix(DamageTotalsColor.DEFAULT)
 var tokens: Dictionary={}
-var floating: Array=[]
 var combat_text := Callable()
 var sounds: Array=[]
 var diagnostics: Array=[]
@@ -40,18 +39,10 @@ func slot(data: Dictionary,family: String,index: int,fallback: Variant=null) -> 
 	return entries[index] if entries is Array and index>=0 and index<entries.size() else entries.get(str(index),entries.get(index,fallback)) if entries is Dictionary else fallback
 func float_text(message: Dictionary,id: int,content: String,font: String="") -> void:
 	if content.is_empty(): return
-	if not combat_text.is_null():
-		# ShowFloatyText receives the composed engine line, not the
-		# combat log tint. Damage groups carry their own colour tags.
-		combat_text.call(message, id, content, font, Vector3.ONE)
-		return
-	if not text.objects.has(id): return
-	var row:={"objectId":id,"rich":Rich.parse(content)}
-	if not font.is_empty(): row["font"]=font
-	floating.append(row)
-func format(message: Dictionary,alloy_chat: bool=false) -> Array:
-	if not alloy_chat: floating.clear()
-	elif not combat_text.is_valid():
+	# CX receives the composed line. Damage groups carry their own colour tags.
+	combat_text.call(message, id, content, font, Vector3.ONE)
+func format(message: Dictionary) -> Array:
+	if not combat_text.is_valid():
 		push_error("CX combat text receiver is unavailable.")
 		return []
 	tokens.clear(); sounds.clear(); var output: Array=[]; var content:=""; var tint:=color([255,255,1]); var kind:=str(message.kind)
@@ -97,8 +88,7 @@ func format(message: Dictionary,alloy_chat: bool=false) -> Array:
 				tokens.merge(plan.tokens,true); content=parse(int(plan.ref)) if plan.parse else raw(int(plan.ref)); sounds.append(plan.sound)
 			elif type in [93,94]:
 				content=parse(int(slot(data,"integers",0,0))) if type==93 else string(slot(data,"strings",0,{}))
-				# The script receipt owns the 93/94 widget and optional log.
-				if not alloy_chat: float_text(message,int(slot(data,"objects",0,-1)),content)
+				# Without a matching script receipt only the optional log is available.
 				if int(slot(data,"integers",1 if type==93 else 0,0))!=1: return []
 			else:
 				var descriptor: Dictionary=descriptors.get(str(type),{})
@@ -115,16 +105,12 @@ func format(message: Dictionary,alloy_chat: bool=false) -> Array:
 			if not str(message.get("color","")).is_empty(): tint=str(message.color)
 	if not content.is_empty():
 		var line:=tint+content+"</c>"
-		if alloy_chat:
-			var entry:={"system":true,"category":kind,"cx_raw":line}
-			# The disarm outcome is gameplay input, independent of the displayed line.
-			if kind=="combat-feedback" and int(message.type)==204: entry.text=Rich.parse(content).text
-			output.append(entry)
-		else:
-			output.append({"system":true,"category":kind,"rich":Rich.parse(line),"text":Rich.parse(content).text})
+		var entry:={"system":true,"category":kind,"cx_raw":line}
+		# The disarm outcome is gameplay input, independent of the displayed line.
+		if kind=="combat-feedback" and int(message.type)==204: entry.text=Rich.parse(content).text
+		output.append(entry)
 	if message.get("debug") is String and not str(message.debug).is_empty():
-		if alloy_chat: output.append({"system":true,"category":kind+"-debug","cx_raw":message.debug})
-		else: output.append({"system":true,"category":kind+"-debug","rich":Rich.parse(str(message.debug))})
+		output.append({"system":true,"category":kind+"-debug","cx_raw":message.debug})
 	return output
 func counterspell(message: Dictionary) -> String:
 	var caster := int(message.casterId)

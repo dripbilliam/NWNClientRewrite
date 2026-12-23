@@ -118,8 +118,7 @@ func pump() -> void:
 			var entry: Variant=owner.slots[index]
 			if entry==null or entry.removed or is_instance_valid(entry.model) or started>=2 or not manager.ensure_models({entry.resource:true}): continue
 			if str(manager.bundles[entry.resource].get("error","")).is_empty():
-				# The hit model attaches to a creature Part and owns no world nameplate.
-				entry.model=manager.create_model(int(id),entry.resource,false)
+				entry.model=manager.create_model(int(id),entry.resource)
 			var host=manager.host(int(id)); var node: Node3D=host.physical_part(entry.part) if is_instance_valid(host) and host.has_method("physical_part") else manager.anchor(int(id),0,entry.part)
 			if not is_instance_valid(entry.model) or node==null or not entry.model.attach_to(node,3):
 				manager.diagnose("blood.model-or-anchor-unavailable",str(entry.resource)+" / "+str(entry.part),int(id)); stats.failed+=1; destroy(entry); owner.slots[index]=null; continue

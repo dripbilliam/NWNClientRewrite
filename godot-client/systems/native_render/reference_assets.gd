@@ -229,7 +229,6 @@ func create_chunk_model(owner: Node3D,bundle: Dictionary):
 	if closed or pool==null or not is_instance_valid(owner) or owner.retired or owner.generation!=generation: return null
 	var model:=Actor.new(); model.hide(); model.process_mode=Node.PROCESS_MODE_DISABLED; model.top_level=true; owner.add_child(model)
 	# Private model ID0, not a protocol ID; each actor owns its rig dictionary.
-	model.publishes_nameplate_height=false
 	if not model.install([{"bundle":bundle,"initial_clip":"","follow":false}],pool,0,{}):
 		stats.failed+=1; stats.errors.append({"resource":owner.resource,"reason":model.failure}); model.retire(); return null
 	stats.chunk_models+=1; return model

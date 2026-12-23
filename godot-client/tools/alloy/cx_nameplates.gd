@@ -206,6 +206,9 @@ func combat_text(scope: Array, witness: Array, line: PackedByteArray, font: Stri
 	_combat.append({"witness":witness, "line":line, "font":font, "colour":colour})
 	combat_received.emit(scope, witness, line, font, colour)
 
+func pending_combat_inputs() -> int:
+	return _combat.size()
+
 func _deliver_combat(eye: Vector3, submitted: Dictionary) -> String:
 	for event in _combat:
 		var who: Array = event.witness

@@ -20,18 +20,13 @@ var stage: Control
 var member_bar
 var rail_length:=0.0
 var locator_context: Callable
-var dialog_options
 var dialog_font := Plan.FONT
 
-func configure(target,text,tooltip_owner,font_options=null) -> void:
+func configure(target,text,tooltip_owner) -> void:
 	panel=target
 	panel.native_skin=self
 	text_owner=text
 	tooltips=tooltip_owner
-	dialog_options=font_options
-	if is_instance_valid(dialog_options):
-		dialog_options.settings_changed.connect(apply_dialog_preferences)
-		apply_dialog_preferences(dialog_options.values)
 func apply_dialog_preferences(values: Dictionary) -> void:
 	dialog_font=DialogFont.font_name(bool(values.get(DialogFont.KEY,DialogFont.DEFAULT)))
 
@@ -118,7 +113,6 @@ func close() -> void:
 	if is_instance_valid(panel):
 		for card in panel.cards.values(): retire_card(card)
 		panel.native_skin=null
-	if is_instance_valid(dialog_options) and dialog_options.settings_changed.is_connected(apply_dialog_preferences): dialog_options.settings_changed.disconnect(apply_dialog_preferences)
 	tooltips=null
 	locator_context=Callable()
 func _exit_tree() -> void: close()

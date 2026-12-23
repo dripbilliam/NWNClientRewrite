@@ -1438,11 +1438,10 @@ func _forget(id: int,reason: String) -> void:
 	if records.has(id) and records[id].area and is_instance_valid(client_dummies): client_dummies.remove(int(records[id].actor))
 	records.erase(id); super._forget(id,reason)
 
-func create_model(effect_id: int,resource: String,publishes_nameplate_height: bool=true):
+func create_model(effect_id: int,resource: String):
 	if not bundles.has(resource): return null
 	var began:=Timing.begin(); Timing.count("count_effect_models_created",1)
 	var instance:=NativeModel.new()
-	instance.publishes_nameplate_height=publishes_nameplate_height
 	add_child(instance)
 	Timing.finish("effect_model_node_attach_ms",began)
 	var load_began:=Timing.begin()

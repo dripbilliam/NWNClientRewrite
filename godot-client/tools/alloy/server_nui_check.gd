@@ -44,7 +44,7 @@ func _ready() -> void:
 		_fail("Expected the isolated server NUI visit")
 
 func _readout_ready(state: Dictionary) -> bool:
-	if "graphics_statistics" in session or is_instance_valid(session.hud.metrics) \
+	if "graphics_statistics" in session or "metrics" in session.hud \
 			or "session_telemetry" in session:
 		_fail("Unexpected Godot statistics or telemetry owner")
 		return false

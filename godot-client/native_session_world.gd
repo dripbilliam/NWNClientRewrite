@@ -26,7 +26,6 @@ const NativeAtmosphere := preload("res://systems/native_render/native_atmosphere
 const DustLightDebug := preload("res://systems/native_render/dust_light_debug.gd")
 var _atmosphere: NativeAtmosphere
 var _dust_light_debug: DustLightDebug
-var screenshot_canvas_visibility: Dictionary = {}
 var area_audio_handoff: AreaAudioHandoff
 var stock_options
 var pregame_pointer
@@ -1065,7 +1064,6 @@ func run() -> void:
 	login_profiles.request.connect(send)
 	render_settings=RenderSettings.new(); render_settings_layer.add_child(render_settings)
 	render_settings.alloy_interact = true
-	render_settings.alloy_nameplates = true
 	render_settings.native_config = true
 	render_settings.configure_alloy_point_shadows(args.has("native-shadow-lights"))
 	var sound_profile := str(ticket.get("preworkSources", {}).get("profileDirectory", ""))
@@ -1177,8 +1175,7 @@ func run() -> void:
 			world.trap_presentation.set_color(role, color))
 	render_settings.mouseover_feedback_changed.connect(func(enabled):
 		if is_instance_valid(gameplay_ui) and gameplay_ui.alloy_plates != null:
-			gameplay_ui.alloy_plates.mouseover_feedback_enabled=enabled
-		elif is_instance_valid(hud): hud.mouseover_feedback_enabled=enabled)
+			gameplay_ui.alloy_plates.mouseover_feedback_enabled=enabled)
 	render_settings.hilite_enabled_changed.connect(func(enabled):
 		if is_instance_valid(registry): registry.set_hilite_enabled(enabled))
 	render_settings.hilite_glow_changed.connect(func(enabled):
@@ -1222,7 +1219,6 @@ func run() -> void:
 		if is_instance_valid(gameplay_ui):
 			gameplay_ui.door_checks.refresh_display())
 	if not render_settings.alloy_interact: render_settings.detached_camera_changed.connect(apply_detached_camera_preference)
-	if not render_settings.alloy_nameplates: render_settings.overhead_enhancements_changed.connect(apply_overhead_enhancements)
 	render_settings.nui_scrolling_changed.connect(apply_nui_scrolling)
 	render_settings.radial_preferences_changed.connect(func(value):
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_radial_preferences(value))
@@ -2612,13 +2608,6 @@ func configure_world_input() -> void:
 			apply_target_selection_preferences()
 			world_input.configure_detached_camera(detached_camera_context, detached_camera_changed, set_detached_hud_hidden)
 			apply_detached_camera_preference(render_settings.detached_camera_enabled)
-			apply_overhead_enhancements()
-
-func apply_overhead_enhancements() -> void:
-	if render_settings.alloy_nameplates or not is_instance_valid(hud): return
-	hud.set_overhead_enhancements(render_settings.overhead_enhancements.merged(
-		{"enabled": render_settings.overhead_enhancements_enabled}, true))
-
 func apply_detached_camera_preference(enabled: bool) -> void:
 	if is_instance_valid(world_input): world_input.set_detached_camera_enabled(enabled)
 
@@ -2627,15 +2616,6 @@ func detached_camera_changed(active: bool) -> void:
 
 func set_detached_hud_hidden(hidden: bool) -> void:
 	if is_instance_valid(gameplay_ui): gameplay_ui.set_screenshot_gui_hidden(hidden)
-	if hidden:
-		for canvas in [hud]:
-			if is_instance_valid(canvas) and not screenshot_canvas_visibility.has(canvas):
-				screenshot_canvas_visibility[canvas] = canvas.visible
-				canvas.hide()
-	else:
-		for canvas in screenshot_canvas_visibility:
-			if is_instance_valid(canvas): canvas.visible = screenshot_canvas_visibility[canvas]
-		screenshot_canvas_visibility.clear()
 
 # FreeCameraService reads the module's signed limit, independent of zoom
 # preferences. A hidden HUD must not hide the controlled creature or keys.

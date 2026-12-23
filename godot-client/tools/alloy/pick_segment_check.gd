@@ -99,20 +99,23 @@ func _projection(eye: Vector3, focus: Vector3, forward: Vector3) -> bool:
 	var identity := Speech.witness(row)
 	pivot.set_meta("native_nameplate_height",1.75)
 	Speech.stamp(pivot,row,context)
-	var anchor := Speech.project(pivot,row,identity,scope,context,camera)
-	var script := FloatAnchor.project(row,identity,scope,context,pivot.global_position,1.75,camera)
-	for sample in [anchor,script]:
-		if not _require(sample.get("ready",false),"projection anchor "+str(sample)): return false
-		var point: Vector3 = sample.point
-		var expected := _project(camera,Vector3(point.x,-point.z,point.y),false)
-		if not _require(expected.is_finite() and sample.screen == expected,"UI anchor "+str(sample)): return false
+	if not _require(pivot.get_meta("native_speech_scope") == scope and pivot.get_meta("native_speech_identity") == identity
+			and FloatAnchor.current(row, identity, scope, context), "speech and combat lifetime"): return false
+	var replaced := row.merged({"clientKnownLifetime":epoch+1}, true)
+	if not _require(not FloatAnchor.current(replaced, identity, scope, context), "reused combat identity"): return false
+	var pos := pivot.global_position
+	var point: Variant = preload("res://tools/alloy/cx_plate_objects.gd").world_anchor(
+			{"visible":true,"position":Vector3(pos.x,-pos.z,pos.y),"height":pivot.get_meta("native_nameplate_height"),"type":5},world,eye)
+	if not _require(point is Vector3, "missing CX speaker input"): return false
+	var projected := _project(camera,point,false)
+	if not _require(projected.is_finite() and _map_raw(epoch,point,[Vector3.ZERO]).is_empty(), "CX speech projection"): return false
 	for px in [Vector2(0,0),Vector2(799,599),CENTER,Vector2(44,192)]:
 		var ray := _segment(camera,px)
 		var position := ray[0].lerp(ray[1],0.15)
 		var mapped := ScreenPosition.world_point(camera, Vector3(position.x,position.z,-position.y), true)
 		var scaled: Vector2 = _alloy_renderer._map_point(epoch, position, true, Transform2D.IDENTITY.scaled(Vector2(2,2)), SIZE)
 		if not _require(mapped.distance_to(px)<0.002 and mapped == scaled*2.0, "round trip "+str([px,mapped,scaled])): return false
-	print("CX projection verified ",epoch," eye-z ",prior.z," speech ",anchor.screen," script ",script.screen)
+	print("CX projection verified ",epoch," eye-z ",prior.z," speaker ",projected)
 	return true
 
 func _exercise(_start: Vector3) -> bool:

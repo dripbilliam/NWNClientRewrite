@@ -2309,7 +2309,7 @@ async function finish(reason){
  sourceFiles.push('tools/native-hud-fixture.mjs');
  if(actionCheck)sourceFiles.push('tools/test-native-actions.ps1','tests/native_live_actions_probe.gd','tests/native_live_hud_probe.gd','tests/native_live_item_tooltip_probe.gd');
  sourceFiles.push('systems/server_store.gd');
- for(const file of ['../src/network_item_text_bubble.js','systems/native_item_tooltip.gd','systems/inventory_slot.gd','systems/native_barter_slot.gd','systems/server_inventory.gd','systems/native_barter.gd','systems/native_barter_view.gd','systems/native_nameplate.gd'])if(!sourceFiles.includes(file))sourceFiles.push(file);
+ for(const file of ['../src/network_item_text_bubble.js','systems/native_item_tooltip.gd','systems/inventory_slot.gd','systems/native_barter_slot.gd','systems/server_inventory.gd','systems/native_barter.gd','systems/native_barter_view.gd','tools/alloy/cx_nameplates.gd'])if(!sourceFiles.includes(file))sourceFiles.push(file);
  if(actionBarterCheck||playersPeer)sourceFiles.push('tools/native-barter-peer.mjs');
  for(const directory of ['native_data','native_render'])for(const file of await fs.readdir(path.join(project,'systems',directory)))if(file.endsWith('.gd'))sourceFiles.push('systems/'+directory+'/'+file);
  sourceFiles.push('systems/character_lobby.gd','tools/alloy/cx_character_chooser.gd','tools/alloy/cx_chooser_record.gd');

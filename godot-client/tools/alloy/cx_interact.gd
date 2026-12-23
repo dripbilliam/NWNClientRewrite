@@ -161,7 +161,7 @@ func tab_key(event: InputEventKey, enabled: bool) -> bool:
 	var blocked: bool = not enabled or not _active or ui.chat.keyboard or ui.playing_options_active \
 			or ui.modal_order.has_live_top() or session.camera_cutscene or session.snapshot_transition_waiting() \
 			or not is_instance_valid(session.world_input) or not session.world_input.can_process() \
-			or session.world_input.smoke_locked or session._alloy_renderer.free_active()
+			or session._alloy_renderer.free_active()
 	var owner := view
 	var binding: Dictionary = ui.desktop.target
 	var serial := int(mouse.target_serial)
@@ -283,7 +283,7 @@ func press(code: int, repeated: bool) -> bool:
 	if not _mouse_active or not _current() or code == 0 or not _failure.is_empty(): return false
 	var input = session.world_input
 	var free: bool = (ui.presentation_enabled or ui.gui_suspended) and ui.get_window().has_focus() and not ui.chat.keyboard \
-			and is_instance_valid(input) and input.can_process() and not input.smoke_locked \
+			and is_instance_valid(input) and input.can_process() \
 			and not input.is_detached_camera_active() and not ui.key_bindings.blocked() \
 			and session.enhancement_world_input_allowed()
 	if not sync_target_owner().is_empty(): return true

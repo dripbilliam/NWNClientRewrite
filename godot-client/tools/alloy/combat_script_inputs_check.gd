@@ -1,11 +1,9 @@
 extends SceneTree
 # Input verification only. Observe the production plate owner's receipt,
-# before CX consumes it. The independent Godot branch loads its real widgets.
+# before CX consumes it. No UI or renderer is constructed.
 const Gameplay = preload("res://systems/native_gameplay_ui.gd")
 const Floating = preload("res://systems/native_script_floating.gd")
 const Plates = preload("res://tools/alloy/cx_nameplates.gd")
-const Catalog = preload("res://systems/native_data/resource_catalog.gd")
-const Fonts = preload("res://systems/native_bitmap_fonts.gd")
 
 var checks := 0
 var failures: Array[String] = []
@@ -22,28 +20,25 @@ func check(ok: bool, label: String) -> void:
 func observed(scope: Array, witness: Array, line: PackedByteArray, font: String, colour: Vector3) -> void:
 	notes.append({"scope":scope, "witness":witness, "line":line, "font":font, "colour":colour})
 
-func make_ui(source: Dictionary, actor: Dictionary, alloy := true):
+func make_ui(source: Dictionary, actor: Dictionary):
 	notes.clear()
 	logs.clear()
 	var ui := Gameplay.new()
 	ui.generation = int(source.scope.generation)
 	ui.area_id = int(source.scope.areaId)
 	ui.native_connection_query = func(): return source.scope.connection
-	ui.alloy_party = alloy
+	ui.alloy_party = true
 	ui._update_disclosures([actor], [])
 	var owner := Floating.new()
 	ui.script_floating = owner
-	owner.alloy_chat = alloy
 	owner.log_message.connect(func(row): logs.append(row))
-	if alloy:
-		ui.add_child(owner)
-		ui.alloy_plates = Plates.new()
-		ui.alloy_plates.setup(ui)
-		ui.alloy_plates.combat_received.connect(observed)
-		owner.combat_text = ui.alloy_plates.combat_text
-		ui.speech_source_retired.connect(owner.withdraw)
-		owner.configure(null, ui.text, null, null, null, ui.overhead_context, ui.overhead_source, Callable())
-		owner.configure_processing(false)
+	ui.add_child(owner)
+	ui.alloy_plates = Plates.new()
+	ui.alloy_plates.setup(ui)
+	ui.alloy_plates.combat_received.connect(observed)
+	ui.speech_source_retired.connect(owner.withdraw)
+	owner.configure(ui.text, ui.overhead_context, ui.overhead_source, ui.alloy_plates.combat_text)
+	owner.configure_processing(false)
 	return ui
 
 func submit(ui, frame: Dictionary) -> void:
@@ -61,12 +56,17 @@ func load_text(ui) -> PackedByteArray:
 
 func no_widgets(ui) -> void:
 	var owner = ui.script_floating
-	check(owner.resources == null and owner.get_child_count() == 0 and owner.overlay == null
-			and owner.views.is_empty() and owner.pool.is_empty() and owner.active_entries.is_empty()
-			and not owner.anchor_reader.is_valid() and ui.floating_rows.is_empty() and ui.queue.is_empty(),
-			"Alloy bypasses legacy widget, resource, projection and lifetime work")
+	var legacy: Array[String] = []
+	for field in ["resources", "overlay", "fonts", "art", "views", "pool", "active_entries", "anchor_reader", "gui_delta_reader", "alloy_chat"]:
+		if field in owner: legacy.append(field)
+	for method in ["_make_view", "ensure_view", "release_view"]:
+		if owner.has_method(method): legacy.append(method)
+	counts.legacyMembers = legacy
+	check(legacy.is_empty() and owner.get_child_count() == 0 and owner.combat_text == ui.alloy_plates.combat_text
+			and not ("floating_rows" in ui) and ui.queue.is_empty(), "Only CX owns the scoped combat output")
 	for entry in owner.entries.values():
-		check(entry.model.is_empty() and not entry.has("remaining"), "No compiled Godot model or fade clock")
+		check(not entry.has("model") and not entry.has("remaining") and not entry.has("lastPaint"),
+				"No compiled Godot model, projection or fade clock")
 
 func ordered(source: Dictionary) -> void:
 	var ui = make_ui(source, source.target)
@@ -135,7 +135,7 @@ func before_tick(source: Dictionary) -> void:
 			owner.observe_sources()
 		else:
 			var changed: Array = ui._update_disclosures([source.target], removed)
-			owner.observe_sources(changed, removed)
+			owner.observe_sources(changed)
 		check(owner.queues.size() == 1 and owner.entries.size() == 1
 				and owner.entries.has(int(source.messages[8].message.nativeTextEvent.serial)),
 				"Retire only the withdrawn prompt before its first tick " + change)
@@ -181,44 +181,6 @@ func echo_only(source: Dictionary, frame: Dictionary) -> void:
 	ui.close()
 	ui.free()
 
-func godot(source: Dictionary) -> void:
-	var ui = make_ui(source, source.target, false)
-	var owner = ui.script_floating
-	var overlay := Control.new()
-	root.add_child(overlay)
-	overlay.add_child(owner)
-	var catalog := Catalog.new()
-	check(catalog.mount_install(install), "Mounted installed presentation resources")
-	var fonts := Fonts.new()
-	overlay.add_child(fonts)
-	fonts.configure(catalog, report.get_base_dir())
-	owner.configure(overlay, ui.text, fonts, null, catalog, ui.overhead_context, ui.overhead_source, Callable(), report.get_base_dir())
-	owner.configure_processing(false)
-	load_text(ui)
-	submit(ui, source.messages[0])
-	submit(ui, source.messages[8])
-	owner.frame_advance(0.0, 0)
-	owner.frame_advance(0.0, 400)
-	owner.frame_advance(0.0, 0)
-	check(owner.combat_text.is_null() and owner.resources.requested and owner.active_entries.size() == 2
-			and owner.views.size() == 2 and notes.is_empty(), "Independent Godot retains original widget path")
-	var deadline := Time.get_ticks_msec() + 12000
-	while Time.get_ticks_msec() < deadline and owner.views.values().any(func(view): return not view.layout_ready):
-		await process_frame
-	check(owner.resources.plan.get("resource") == "pnl_floatytext" and logs.size() == 2
-			and logs.all(func(row): return row.has("rich") and not row.has("cx_raw")), "Godot attachment model and rich chat echoes")
-	counts.godotViews = owner.views.size()
-	for index in owner.views.size():
-		var view = owner.views.values()[index]
-		check(view.layout_ready and view.program.plain == ("Monks" if index == 0 else "S11")
-				and view.font_target.get_meta("native_font_applied", "") == "ttf fnt_maintext 17",
-				"Godot legacy line %d uses its installed font" % index)
-	owner.frame_advance(1.5, 400)
-	check(owner.views.is_empty() and owner.pool.size() == 2 and owner.entries.is_empty(), "Godot GUI clock expires both widgets")
-	ui.close()
-	ui.free()
-	overlay.free()
-
 func _initialize() -> void:
 	run.call_deferred()
 
@@ -238,9 +200,8 @@ func run() -> void:
 	retirement(fixture.main)
 	echo_only(fixture.main, fixture.missing.messages[8])
 	echo_only(fixture.main, fixture.detached.messages[8])
-	await godot(fixture.main)
 	var out := FileAccess.open(report, FileAccess.WRITE)
 	out.store_string(JSON.stringify(counts.merged({"success":failures.is_empty(), "checks":checks,
-			"failures":failures, "scope":"CC11 receiver-trace codec inputs and installed Godot resources. No live server or CX rendering."})) + "\n")
+			"failures":failures, "scope":"CC11 receiver-trace codec inputs and installed TLK. No live server or CX rendering."})) + "\n")
 	out.close()
 	quit(0 if failures.is_empty() else 1)

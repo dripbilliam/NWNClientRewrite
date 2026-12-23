@@ -60,7 +60,7 @@ static func run(check, world, visit: Dictionary) -> String:
 	var ui = session.gameplay_ui
 	var desktop = ui.desktop
 	var id: int = world.controlled_id
-	if not _solo(desktop, id) or not ui.alloy_party or ui.alloy_plates == null or ui.overhead != null \
+	if not _solo(desktop, id) or not ui.alloy_party or ui.alloy_plates == null or "overhead" in ui \
 			or not desktop.target.is_empty() or not ui.presentation_enabled:
 		return "Expected only the live Wizard with CX speech and no active targeting"
 	var actor := Source.object_facts(ui, world, id)

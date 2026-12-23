@@ -17,7 +17,7 @@ static func pick(session, world) -> int:
 			continue
 		var point := camera.unproject_position(center)
 		var distance := point.distance_squared_to(rect.get_center())
-		if not rect.has_point(point) or distance >= closest or session.hud.blocks_pointer(point):
+		if not rect.has_point(point) or distance >= closest or session.world_input._pointer_surface_blocked(point):
 			continue
 		var hit: Dictionary = registry.pick(camera, point)
 		if hit.get("id", -1) == id:

@@ -20,8 +20,6 @@ var plain_enabled:=false
 var plain_pointer_down:=false
 var is_instant := false
 var plain_claims: Array[Control]=[]
-var plain_panel: PanelContainer
-var plain_label: Label
 var _alloy_ui: WeakRef
 static func acquire(viewport: Viewport):
 	if viewport.has_meta(META):
@@ -146,53 +144,15 @@ func set_plain_claims(controls: Array[Control]) -> void:
 		control.set_meta("native_tooltip_managed",true)
 	plain_claims=controls
 
-func show_content(info: Dictionary, point: Vector2) -> void:
-	if alloy_bound(): return
-	var control: Control=info.control
-	if not is_instance_valid(control) or not control.is_visible_in_tree(): return
-	if not is_instance_valid(plain_panel):
-		var layer:=CanvasLayer.new()
-		layer.layer=99
-		add_child(layer)
-		plain_panel=PanelContainer.new()
-		plain_panel.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		layer.add_child(plain_panel)
-		plain_label=Label.new()
-		plain_label.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		plain_label.theme_type_variation=&"TooltipLabel"
-		plain_panel.add_child(plain_label)
-	plain_panel.add_theme_stylebox_override("panel",control.get_theme_stylebox("panel","TooltipPanel"))
-	plain_label.add_theme_font_override("font",control.get_theme_font("font","TooltipLabel"))
-	plain_label.add_theme_font_size_override("font_size",control.get_theme_font_size("font_size","TooltipLabel"))
-	plain_label.add_theme_color_override("font_color",control.get_theme_color("font_color","TooltipLabel"))
-	plain_label.auto_translate_mode=control.tooltip_auto_translate_mode
-	plain_label.text=info.text
-	var area:=get_viewport().get_visible_rect()
-	var offset: Vector2=ProjectSettings.get_setting("display/mouse_cursor/tooltip_position_offset",Vector2(10,10))
-	var extent:=plain_panel.get_combined_minimum_size()
-	var start:=point+offset
-	if start.x+extent.x>area.end.x: start.x=point.x-offset.x-extent.x
-	if start.y+extent.y>area.end.y: start.y=point.y-offset.y-extent.y
-	plain_panel.position=start.clamp(area.position,(area.end-extent).max(area.position))
-	plain_panel.size=extent
-	plain_panel.show()
-
-func hide_bubble() -> void:
-	if is_instance_valid(plain_panel): plain_panel.hide()
-
 func owner_id(info: Dictionary) -> int: return int(info.get("owner",0))
 func apply_events(event: Dictionary,info: Dictionary) -> void:
 	if int(event.finish)!=0: hide_displayed()
 	if event.reset: started=Time.get_ticks_usec(); captured_delay=policy.delay
-	if int(event.trigger)!=0 and not info.is_empty():
+	if int(event.trigger)!=0 and not info.is_empty() and alloy_bound():
 		displayed=info
-		if alloy_bound() or displayed.get("alloy_party",false):
-			displayed.point=Vector2(policy.point)
-			if alloy_bound(): displayed.alloy_input=TooltipContent.admit(displayed)
-		else: info.controller.show_content(info,Vector2(policy.point))
+		displayed.point=Vector2(policy.point)
+		displayed.alloy_input=TooltipContent.admit(displayed)
 func hide_displayed() -> void:
-	if not displayed.has("alloy_input") and not displayed.get("alloy_party",false) and is_instance_valid(displayed.get("controller")):
-		displayed.controller.hide_bubble()
 	displayed={}
 func cancel_controller(controller) -> void:
 	if current.get("controller")==controller:

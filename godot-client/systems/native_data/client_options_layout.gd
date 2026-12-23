@@ -86,7 +86,7 @@ const CHECKS := {
 enum LootPlacement { DOCKED, FLOATING, INLINE }
 # Replacement-only Client Options: contents, not widget construction or actions.
 static func definition(combined_backpack_available: bool, atmosphere_min_distance: float, atmosphere_max_distance: float,
-		render_scales: Array, upscalers: Array, alloy_interact: bool = false, alloy_nameplates: bool = false) -> Array:
+		render_scales: Array, upscalers: Array, alloy_interact: bool = false) -> Array:
 	var water_choices: Array = CHOICES.water
 	var inventory: Array = [
 		label("Inventory"),
@@ -190,27 +190,6 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 					label("Chat"),
 					preference_check("chat_enhancements_enabled_toggle", "chat_enhancements_enabled"),
 				]),
-			] + ([] if alloy_nameplates else [
-				control("column", "enhancements_overhead", {"name": "Overhead text"}, [
-					label("Overhead text"),
-					help_check("overhead_enhancements_enabled_toggle", "Customize overhead text",
-						"Applies these preferences to character nameplates, speech bubbles, and floating combat text."),
-					help_check("overhead_portraits", "Show overhead portraits", "Shows a portrait next to the name or speech when one is available."),
-					help_check("overhead_titles", "Show additional titles", "Shows separate titles sent by the server alongside the character name."),
-					help_check("overhead_fade", "Fade captions in and out", "Fades speech and nameplates around their existing appearance and expiry points."),
-					control("row", "", {}, [label("Overlapping captions"),
-						choice("overhead_overlap", ["Standard", "Allow overlap", "Declutter"], {"tooltip_text":
-							"Declutter keeps the highest-priority captions when they overlap. Standard retains the ordinary layout."})]),
-					control("row", "", {}, [label("Speech bubbles per speaker"),
-						choice("overhead_speech_stack", [["One", 1], ["Two", 2], ["Three", 3]], {"tooltip_text":
-							"Keeps up to this many recent speech bubbles visible for each speaker until they expire."})]),
-					help_check("overhead_click_to_tell", "Click a caption to compose a tell",
-						"Opens the tell composer when the caption belongs to a currently verified player. You decide whether to send the message."),
-					control("row", "", {}, [label("Floating combat text"),
-						choice("overhead_floating_style", ["Standard", "High contrast", "Compact"], {"tooltip_text":
-							"Changes the size and outline of floating combat text."})]),
-				]),
-			]) + [
 				control("column", "enhancements_nui", {"name": "Server windows"}, [
 					label("Server windows"),
 					help_check("nui_smooth_scroll_toggle", "Smooth wheel scrolling",

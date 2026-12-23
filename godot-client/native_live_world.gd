@@ -46,9 +46,6 @@ var _look_selector_id := 0
 var _look_controlled := -1
 var _look_hovered := -1
 var _look_speaker := -1
-var _look_speaking: Array = []
-var _look_speech_marks: Dictionary = {}
-var _look_speech_epoch := 0
 const StockMovementSequence = preload("res://systems/native_data/stock_movement_sequence.gd")
 const MovementMotion = preload("res://systems/network_motion.gd")
 const MovementPreview = preload("res://systems/native_data/drive_preview.gd")
@@ -282,8 +279,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			gameplay_ui.world_camera_yaw=func():return controller.follow_state.quaternion_yaw(controller.follow_state.state.quaternion) if controller.follow_state!=null else NAN
 			transition_targets=preload("res://systems/native_render/transition_targets.gd").new();world.add_child(transition_targets);transition_targets.configure(registry,world.area_id)
 			hud=Hud.new();host.add_child(hud)
-			_configure_world_hud()
-			hud.instructions.text="Middle drag: orbit · wheel: zoom\nW/S: forward/back · A/D: turn · Q/E: strafe\nShift: walk · left click: move, talk, use or pick up\nHold Tab: highlights · right click: examine\nFull gameplay menus and effects pending."
+			hud.configure(registry)
 			hud.examine_requested.connect(func(id):send({"kind":"examine","generation":epoch,"areaId":world.area_id,"targetId":id}))
 			_native_entry_next(state,"input")
 		"input":
@@ -299,7 +295,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			world.instance_state_changed.connect(func(id,source):instance_ready(id,source,world.instances[id]))
 			world.instance_removed.connect(func(id):
 				registry.clear_tab_reveal(id)
-				if registry.forget_entity(id):hud.queue_refresh_entities())
+				registry.forget_entity(id))
 			keyboard=Keyboard.new();host.add_child(keyboard);keyboard.context_query=keyboard_context;keyboard.transmit=send_drive_command if is_instance_valid(_alloy_renderer) else player_command;keyboard.predict=world.preview_drive;keyboard.end_prediction=world.end_drive
 			if is_instance_valid(_alloy_renderer): _alloy_renderer.bind_drive(keyboard)
 			else: keyboard.set_camera_controller(controller)
@@ -345,7 +341,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			_sync_creature_look(true)
 			_native_entry_next(state,"targets")
 		"targets":
-			if transition_targets.receive(data.objects,data.get("removedObjectIds",[]),false):hud.queue_refresh_entities()
+			transition_targets.receive(data.objects,data.get("removedObjectIds",[]),false)
 			_native_entry_next(state,"combat")
 		"combat":
 			flush_combat();_native_entry_next(state,"finish")
@@ -660,7 +656,7 @@ func receive(message: Dictionary) -> void:
 			gameplay_ui.alloy_party=is_instance_valid(_alloy_renderer)
 			if gameplay_ui.alloy_party: gameplay_ui.alloy_party_pick=Callable(_alloy_renderer,"pick_party_control")
 			gameplay_ui.configure(catalog,install,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))),str(args.get("menu-layout","user://native-menu-layout.cfg")),sources.customTlk if sources.get("customTlk") is Dictionary else {},language,nui_version)
-			if gameplay_ui.alloy_party: gameplay_ui.alloy_plates.mouseover_feedback_enabled=native_mouseover_feedback_enabled()
+			gameplay_ui.alloy_plates.mouseover_feedback_enabled=native_mouseover_feedback_enabled()
 			gameplay_ui.world_camera=camera; gameplay_ui.world_registry=registry
 			gameplay_ui.quick_chat_talk_color=gameplay_ui.ChatPreferences.talk_color(str(sources.get("profileDirectory","")))
 			gameplay_ui.chat.chat_window_logging_enabled=native_log_chat_window
@@ -671,9 +667,6 @@ func receive(message: Dictionary) -> void:
 			gameplay_ui.apply_combat_feedback_preferences(native_combat_feedback_preferences())
 			configure_gameplay_pointer(gameplay_ui.mouse_cursor)
 			gameplay_ui.native_connection_query=native_text_connection
-			if not gameplay_ui.alloy_party:
-				gameplay_ui.overhead_anchor_query=native_text_anchor
-				gameplay_ui.script_floating_anchor_query=native_script_floating_anchor
 			gameplay_ui.desktop.party.group_selection = toggle_stock_group_member
 			gameplay_ui.script_floating_object_delta_query=native_script_floating_object_delta
 			print("NATIVE_GAMEPLAY_UI_CONFIGURED elapsed_ms=",Time.get_ticks_msec()-ui_configure_began," ticks_ms=",Time.get_ticks_msec())
@@ -767,8 +760,7 @@ func receive(message: Dictionary) -> void:
 				gameplay_ui.world_camera_yaw=func(): return controller.follow_state.quaternion_yaw(controller.follow_state.state.quaternion) if controller.follow_state!=null else NAN
 				transition_targets=preload("res://systems/native_render/transition_targets.gd").new(); world.add_child(transition_targets); transition_targets.configure(registry,world.area_id)
 				hud=Hud.new(); host.add_child(hud)
-				_configure_world_hud()
-				hud.instructions.text="Middle drag: orbit · wheel: zoom\nW/S: forward/back · A/D: turn · Q/E: strafe\nShift: walk · left click: move, talk, use or pick up\nHold Tab: highlights · right click: examine\nFull gameplay menus and effects pending."
+				hud.configure(registry)
 				hud.examine_requested.connect(func(id): send({"kind":"examine","generation":epoch,"areaId":world.area_id,"targetId":id}))
 				creation_trace("snapshot:registry-hud-after-input-before")
 				FrameProfile.finish("transition_registry_hud_ms",transition_began);transition_began=FrameProfile.begin()
@@ -785,7 +777,7 @@ func receive(message: Dictionary) -> void:
 				world.instance_state_changed.connect(func(id,source): instance_ready(id,source,world.instances[id]))
 				world.instance_removed.connect(func(id):
 					registry.clear_tab_reveal(id)
-					if registry.forget_entity(id): hud.queue_refresh_entities())
+					registry.forget_entity(id))
 				creation_trace("snapshot:input-after-keyboard-before")
 				keyboard=Keyboard.new(); host.add_child(keyboard); keyboard.context_query=keyboard_context; keyboard.transmit=send_drive_command if is_instance_valid(_alloy_renderer) else player_command; keyboard.predict=world.preview_drive; keyboard.end_prediction=world.end_drive
 				if is_instance_valid(_alloy_renderer): _alloy_renderer.bind_drive(keyboard)
@@ -834,7 +826,7 @@ func receive(message: Dictionary) -> void:
 			FrameProfile.finish("snapshot_wind_voice_ms",post_began)
 			creation_trace("snapshot:transition-targets-before")
 			post_began=FrameProfile.begin()
-			if transition_targets.receive(data.objects,data.get("removedObjectIds",[]),str(data.get("bridgeMode","full"))=="delta"): hud.queue_refresh_entities()
+			transition_targets.receive(data.objects,data.get("removedObjectIds",[]),str(data.get("bridgeMode","full"))=="delta")
 			FrameProfile.finish("snapshot_transition_targets_ms",post_began)
 			creation_trace("snapshot:transition-targets-after-combat-before")
 			post_began=FrameProfile.begin()
@@ -943,67 +935,19 @@ func _sync_creature_look(received_snapshot: bool = false) -> void:
 		_look_hovered = hovered
 		_look_speaker = speaker
 		selector.set_focus(controlled, hovered, speaker)
-	_sync_look_speech(selector, fresh)
+	_sync_look_speech(selector)
 
-func _sync_look_speech(selector: RefCounted, fresh: bool) -> void:
-	if gameplay_ui.get(&"alloy_party") == true:
-		# CX owns speech expiry. The gameplay look selector resolves equal
-		# distances in received area order, including after a withdrawal.
-		var ids: Array = gameplay_ui.alloy_plates.active_speakers() if gameplay_ui.alloy_plates != null else []
-		if ids.size() > 1:
-			var ordered := []
-			for id in world.desired:
-				if ids.has(id): ordered.append(id)
-				if ordered.size() == ids.size(): break
-			ids = ordered
-		selector.set_speaking(ids)
-		return
-	# 14077eb6f writes actor +e0 on publication. 140767119..123 clears
-	# it against the caption clock, independently of screen projection.
-	var overhead = gameplay_ui.get(&"overhead")
-	if not is_instance_valid(overhead) or overhead.closed or overhead.state.speakers.is_empty():
-		if not _look_speaking.is_empty():
-			_look_speaking.clear()
-			_look_speech_marks.clear()
-			selector.set_speaking(_look_speaking)
-		return
-	var connection: Variant = native_text_connection()
-	var count := 0
-	var last := -1
-	var changed := fresh
-	_look_speech_epoch += 1
-	var speakers: Dictionary = overhead.state.speakers
-	for id in speakers:
-		var entry: Dictionary = speakers[id]
-		if not entry.sourceBound or entry.popup.timedFlag == 0 or not entry.popup.remaining > 0.0:
-			continue
-		var scope: Array = entry.scope
-		if connection == null or scope[0] != connection or scope[1] != world.generation or scope[2] != world.area_id:
-			continue
-		if not world.desired.has(id): continue
-		var source: Dictionary = world.desired[id].object
-		var witness: Array = entry.witness
-		if witness[0] != id or witness[1] != source.get("nativeLifetime") or witness[2] != source.get("clientKnownLifetime") \
-				or source.get("areaId") != world.area_id or source.get("destroyed", false) or source.get("replicationRemoved", false):
-			continue
-		changed = changed or not _look_speech_marks.has(id)
-		_look_speech_marks[id] = _look_speech_epoch
-		count += 1
-		last = id
-	if not changed and count == _look_speaking.size(): return
-	for id in _look_speaking:
-		if _look_speech_marks[id] != _look_speech_epoch: _look_speech_marks.erase(id)
-	_look_speaking.clear()
-	if count == 1:
-		_look_speaking.append(last)
-	elif count > 1:
-		# Use received area order for ties. Only walk the area when multiple
-		# speakers become active or their membership changes.
+func _sync_look_speech(selector: RefCounted) -> void:
+	# CX owns speech expiry. The gameplay look selector resolves equal
+	# distances in received area order, including after a withdrawal.
+	var ids: Array = gameplay_ui.alloy_plates.active_speakers() if gameplay_ui.alloy_plates != null else []
+	if ids.size() > 1:
+		var ordered := []
 		for id in world.desired:
-			if _look_speech_marks.has(id):
-				_look_speaking.append(id)
-				if _look_speaking.size() == count: break
-	selector.set_speaking(_look_speaking)
+			if ids.has(id): ordered.append(id)
+			if ordered.size() == ids.size(): break
+		ids = ordered
+	selector.set_speaking(ids)
 
 func configure_area_environment() -> void:
 	environment=AreaEnvironment.new()
@@ -1764,13 +1708,7 @@ func _profile_instance_ready(id: int,source: Dictionary,instance) -> void:
 	# All visual sources, including non-interactable scenery, get only a small
 	# provenance stamp. Selection registry eligibility remains unchanged.
 	var text_context:=preload("res://systems/native_data/overhead_speech_scope.gd").context(native_text_connection(),epoch,world.area_id)
-	var alloy_model:=is_instance_valid(_alloy_renderer) and int(source.get("objectType",-1)) in [5,9]
-	preload("res://systems/native_data/overhead_speech_anchor.gd").stamp(instance,source,text_context,alloy_model)
-	# Wake only an already-admitted popup candidate at actual visual publication.
-	# This follows the identity stamp and also covers non-interactable speakers;
-	# no world scan or new raw entity update is needed when a model finishes.
-	if not is_instance_valid(_alloy_renderer) and text_context.get("ready",false) and is_instance_valid(gameplay_ui) and gameplay_ui.has_method("popup_visual_ready"):
-		gameplay_ui.popup_visual_ready(id,source,[text_context.connection,text_context.generation,text_context.areaId])
+	preload("res://systems/native_data/overhead_speech_anchor.gd").stamp(instance,source,text_context)
 	FrameProfile.finish("instance_ready_selection_speech_ms",phase_began)
 	phase_began=FrameProfile.begin()
 	var row:={"eligible":false}
@@ -1797,7 +1735,7 @@ func _profile_instance_ready(id: int,source: Dictionary,instance) -> void:
 			"color":"#66ff99" if int(source.objectType)==5 else "#55ddff"}
 	FrameProfile.finish("instance_ready_selection_identity_ms",phase_began)
 	phase_began=FrameProfile.begin()
-	if registry.register_native(id,row,instance): hud.queue_refresh_entities()
+	registry.register_native(id,row,instance)
 	FrameProfile.finish("instance_ready_selection_registry_ms",phase_began)
 func native_tab_reveal_changed(owner: Node3D,id: int,instance: Node3D,phase: int) -> void:
 	if owner==world and is_instance_valid(registry):registry.set_tab_reveal_phase(id,instance,phase)
@@ -1831,20 +1769,11 @@ func native_text_connection() -> Variant:
 	return null
 func native_tile_borders_enabled() -> bool:return true
 func native_render_cloaks_enabled() -> bool:return true
-func _configure_world_hud() -> void:
-	hud.alloy_nameplates = gameplay_ui.alloy_party
-	hud.configure(registry,camera)
-	hud.enable_live_mode()
-	if not gameplay_ui.alloy_party:
-		hud.metrics.hide()
-		hud.bind_gameplay(gameplay_ui)
-		hud.mouseover_feedback_enabled = native_mouseover_feedback_enabled()
-
 func _configure_world_input() -> void:
-	if gameplay_ui.alloy_party: world.instance_removed.connect(world_input.retire_plate_hover)
-	world_input.configure(registry,camera,hud,gameplay_ui.alloy_plates.feedback_targets if gameplay_ui.alloy_party else Callable())
+	world.instance_removed.connect(world_input.retire_plate_hover)
+	world_input.configure(registry,camera,hud,gameplay_ui.alloy_plates.feedback_targets)
 	world_input.camera_controller=controller
-	world_input.action=world_action.bind(true) if gameplay_ui.alloy_party else world_action
+	world_input.action=world_action.bind(true)
 
 func native_mouseover_feedback_enabled() -> bool:return true
 func native_hilite_enabled() -> bool:return true
@@ -1870,19 +1799,6 @@ func configure_gameplay_pointer(_pointer) -> void:
 	pass
 func native_combat_feedback_preferences() -> Dictionary:
 	return {"floatingFeedback": true, "damageTotalsOnly": false}
-func native_text_anchor(id: int,witness: Array,scope: Array) -> Dictionary:
-	if closing or not is_instance_valid(world) or world.closed or world.retiring or not is_instance_valid(gameplay_ui):return {"ready":false,"retired":true}
-	var connection: Variant=native_text_connection()
-	if not connection is int or connection<0 or connection>9007199254740991 or epoch<0 or epoch>9007199254740991 or world.area_id<0 or world.area_id>4294967295 or scope!=[connection,epoch,world.area_id]:
-		return {"ready":false,"retired":true}
-	var source: Dictionary=world.desired.get(id,{}).get("object",{})
-	return preload("res://systems/native_data/overhead_speech_anchor.gd").project_in_scope(world.instances.get(id),source,witness,scope,camera)
-func native_script_floating_anchor(id: int,witness: Array,scope: Array,height: float) -> Dictionary:
-	if closing or not is_instance_valid(world) or world.closed or world.retiring:return {"ready":false,"retired":true}
-	var source: Dictionary=world.desired.get(id,{}).get("object",{})
-	var pose: Dictionary=world.motion.pose(id) if world.motion.objects.has(id) else world.object_pose(source) if not source.is_empty() else {}
-	var point: Variant=world.to_global(pose.position) if pose.get("position") is Vector3 else null
-	return preload("res://systems/native_data/script_floating_anchor.gd").project(source,witness,scope,preload("res://systems/native_data/overhead_speech_scope.gd").context(native_text_connection(),epoch,world.area_id),point,height,camera)
 func native_script_floating_object_delta(id: int,witness: Array,scope: Array) -> Variant:
 	if closing or not is_instance_valid(world) or world.closed or world.retiring:return null
 	var source: Dictionary=world.desired.get(id,{}).get("object",{})

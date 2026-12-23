@@ -403,10 +403,10 @@ func _installed_table(name: String) -> Dictionary:
 	return table
 
 func _open_grid(area: Dictionary) -> bool:
-	var terrain := AreaStream.new()
+	var terrain := World.Terrain.new()
 	world.terrain = terrain
 	world.add_child(terrain)
-	terrain.assets = AreaStream.Assets.new()
+	terrain.assets = World.Terrain.Assets.new()
 	terrain.add_child(terrain.assets)
 	terrain.assets.catalog = catalog
 	terrain.definition = area
@@ -430,7 +430,6 @@ func _visit(area: Dictionary, start: Vector3) -> bool:
 	world.area_id = epoch
 	world.catalog = catalog
 	world.controlled_id = SUBJECT
-	configure_stock_shader_quality_world(world)
 	if not _open_grid(area): return false
 	for id in [SUBJECT, SUBJECT + 1]:
 		var subject := CameraActor.new()

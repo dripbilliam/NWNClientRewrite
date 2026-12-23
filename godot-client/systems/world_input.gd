@@ -61,9 +61,6 @@ var selected := -1
 var tab := false
 var pending_button := 0
 var since_pick := 0.0
-var request_smoke := false
-var smoke_result: Dictionary = {}
-var smoke_locked := false
 var camera_controller
 var action: Callable
 var extra_pointer_block: Callable
@@ -92,7 +89,6 @@ var _held_tab_targets: Array=[]
 var _held_tab_hover:=-1
 var _tab_sweep_pending:=false
 var _stock_tab_cadence:=false
-var _stock_tab_labels:=false
 var _alloy_feedback := Callable()
 var _plate_hover_retired := false
 func configure_detached_camera(context: Callable, on_active_changed: Callable = Callable(),
@@ -332,7 +328,7 @@ func _sync_target_tracking() -> void:
 		camera_controller.target_tracking_focus = Callable()
 
 func _target_input_allowed() -> bool:
-	if not is_inside_tree() or not can_process() or smoke_locked or is_detached_camera_active():
+	if not is_inside_tree() or not can_process() or is_detached_camera_active():
 		return false
 	if is_instance_valid(key_bindings) and key_bindings.blocked(): return false
 	if get_viewport().gui_is_dragging(): return false
@@ -418,7 +414,7 @@ func _clear_nearby_interaction() -> void:
 func _nearby_context() -> Dictionary:
 	if _nearby == null or not _nearby_context_query.is_valid() or not _nearby_source_query.is_valid() or not action.is_valid() or not is_instance_valid(registry):
 		return {}
-	if smoke_locked or is_detached_camera_active() or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if is_detached_camera_active() or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		return {}
 	if is_instance_valid(key_bindings) and key_bindings.blocked():
 		return {}
@@ -596,13 +592,9 @@ func configure(value, view: Camera3D, interface, alloy_feedback := Callable()) -
 	registry = value
 	camera = view
 	if registry.has_method("configure_highlights"):registry.configure_highlights(view)
-	if _stock_tab_labels and is_instance_valid(hud) and feedback_targets.is_connected(hud.labels_with_tab_sweep):
-		feedback_targets.disconnect(hud.labels_with_tab_sweep)
 	hud = interface
 	_stock_tab_cadence=registry.has_method("mark_tab_hover")
 	_alloy_feedback = alloy_feedback
-	_stock_tab_labels=_alloy_feedback.is_null() and hud.has_method("labels_with_tab_sweep")
-	if _stock_tab_labels:feedback_targets.connect(hud.labels_with_tab_sweep)
 	get_viewport().gui_focus_changed.connect(text_focus_changed)
 
 static func _editing_text(control: Control) -> bool:
@@ -692,17 +684,13 @@ func _physics_process(delta: float) -> void:
 	_pointer_step(delta)
 	FrameProfile.finish("physics_pointer",phase_began)
 func _pointer_surface_blocked(point: Vector2) -> bool:
-	return _target_frame_blocks(point) or (is_instance_valid(hud) and hud.blocks_pointer(point)) or (extra_pointer_block.is_valid() and extra_pointer_block.call(point))
+	return _target_frame_blocks(point) or (extra_pointer_block.is_valid() and extra_pointer_block.call(point))
 
 func _target_frame_blocks(point: Vector2) -> bool:
 	return is_instance_valid(_target_frame) and _target_frame.is_visible_in_tree() and _target_frame.get_global_rect().has_point(point)
 
 func _pointer_step(delta: float) -> void:
 	if registry == null:
-		return
-	if request_smoke and smoke_result.is_empty():
-		_run_smoke()
-	if smoke_locked:
 		return
 	_pointer_at(delta, pending_point if pending_button else _pointer_point())
 
@@ -727,7 +715,7 @@ func _alloy_pick(point: Vector2, excluded: int) -> Dictionary:
 # A target activation samples the current pointer without taking a queued
 # physical press. Only a completed pick can report a miss to the target owner.
 func alloy_target_click() -> Dictionary:
-	if not is_inside_tree() or not can_process() or smoke_locked or not is_instance_valid(registry) \
+	if not is_inside_tree() or not can_process() or not is_instance_valid(registry) \
 			or registry.get("alloy_pointer_bound") != true: return {}
 	var point := _pointer_point()
 	if _pointer_blocked(point): return {}
@@ -830,45 +818,12 @@ func _pointer_at(delta: float, point: Vector2) -> void:
 		# A reused number cannot inherit the previous occupant's cached pick.
 		# The other observers retain the original gameplay hover and cadence.
 		_alloy_feedback.call(ids, presented_hover, tab, tab_sweep)
-	if not _alloy_feedback.is_null() or (stock_cadence and _stock_tab_labels):
-		feedback_targets.emit(ids,selection_hover,tab,tab_sweep)
-	else:
-		hud.labels(ids,selection_hover)
+	feedback_targets.emit(ids,selection_hover,tab,tab_sweep)
 	FrameProfile.finish("pointer_highlight_labels",labels_began)
 	if cursor_action.is_valid():
 		cursor_action.call(last_hit, blocked)
 	else:
 		Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if hovered >= 0 else Input.CURSOR_ARROW)
-
-func _run_smoke() -> void:
-	var id := -1
-	for candidate in registry.eligible_ids():
-		var extent: Variant = registry.bounds.get(candidate)
-		if registry.alloy_pointer_bound and int(registry.entities[candidate].get("type", -1)) == 7:
-			extent = registry.trigger_bounds(candidate)
-		if not extent is AABB: continue
-		var center: Vector3 = extent.get_center()
-		var point := preload("res://systems/native_data/gui_projection.gd").world_point(camera,center,true)
-		if not point.is_finite(): continue
-		if not get_viewport().get_visible_rect().has_point(point):
-			continue
-		var hit: Dictionary = registry.pick(camera, point)
-		if hit.get("id", -1) == candidate:
-			id = candidate
-			break
-	var home := camera.global_transform
-	camera_controller.orbit(Vector2(35, 12))
-	camera_controller.pan(Vector2(1, 1), 0.1)
-	camera_controller.zoom(0.9)
-	camera_controller.reset()
-	hud.toggle_panel("help")
-	hud.toggle_panel("objects")
-	hud.inspect_entity(id)
-	registry.mark([id])
-	if _alloy_feedback.is_null(): hud.labels([id])
-	smoke_result = {"picked_object": id, "camera_reset": camera.global_transform.is_equal_approx(home), "multiple_menus": hud.panels.help.visible and hud.panels.objects.visible and hud.panels.details.visible, "outside_menu_input": not hud.blocks_pointer(Vector2(get_viewport().size) - Vector2(1, 1)), "particle_materials": registry.stats.particle_materials}
-	smoke_result["passed"] = id >= 0 and smoke_result.camera_reset and smoke_result.multiple_menus and smoke_result.outside_menu_input and registry.stats.particle_errors == 0 and registry.stats.missing_bindings == 0
-	smoke_locked = true
 
 func _exit_tree() -> void:
 	stop_detached_camera()

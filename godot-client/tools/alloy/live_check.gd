@@ -608,10 +608,10 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 		if not result.functional_only or result.endpoint != "127.0.0.1:5135":
 			_fail("Nameplate checks require the isolated untimed server")
 			return false
-		if ui.alloy_plates == null or ui.overhead != null or ui.overhead_popup_registry != null or ui.overhead_popup_source != null \
-				or session.hud.nameplate_source != null or session.hud.nameplate_root != null or session.hud.nameplate_rules != null \
-				or session.world_input.feedback_targets.is_connected(session.hud.labels_with_tab_sweep) \
-				or not session.world_input._alloy_feedback.is_valid():
+		if ui.alloy_plates == null or "overhead" in ui or "overhead_popup_registry" in ui or "overhead_popup_source" in ui \
+				or "nameplate_source" in session.hud or "nameplate_root" in session.hud or "nameplate_rules" in session.hud \
+				or session.hud.has_method("labels_with_tab_sweep") or "floating_rows" in ui \
+				or session.world_input._alloy_feedback != ui.alloy_plates.feedback_targets:
 			_fail("CX needs exclusive ownership of nameplates and speech")
 			return false
 		issue = _plate_sources(ui, world, session.registry, visit)
@@ -799,7 +799,7 @@ func _interact_admission(current: Dictionary) -> String:
 		return "CX Interact refused a live key or missed its feedback " + str(after) + " " + cx._failure + " " + str({
 			"focus":session.root.has_focus(), "active":cx._active, "current":cx._current(), "chat":ui.chat.active(),
 			"chatFocus":ui.chat._focused, "typing":ui.chat.keyboard, "free":session.enhancement_world_input_allowed(),
-			"blocked":ui.key_bindings.blocked(), "smoke":input.smoke_locked, "input":input.can_process(),
+			"blocked":ui.key_bindings.blocked(), "input":input.can_process(),
 			"modal":ui.modal_order.has_live_top(), "hud":ui.presentation_admitted, "spells":ui.desktop.alloy_spells.keyboard,
 			"owner":str(session.root.gui_get_focus_owner())})
 	if before.keys[4] == "W":
@@ -1205,7 +1205,7 @@ func _pick_actor(world, renderer) -> Dictionary:
 		for dx in [0.0, -0.13, 0.13, -0.24, 0.24]:
 			var pixel := preload("res://systems/native_data/gui_projection.gd").world_point(camera,center + camera.global_basis.x * float(dx),true)
 			if not pixel.is_finite(): continue
-			if not viewport.has_point(pixel) or session.hud.blocks_pointer(pixel): continue
+			if not viewport.has_point(pixel) or session.world_input._pointer_surface_blocked(pixel): continue
 			var hit: Dictionary = registry.pick(camera, pixel)
 			if hit.get("id", -1) != id: continue
 			var height: float = hit.position.y - origin.y
@@ -1241,7 +1241,7 @@ func _aim_preview(desktop) -> bool:
 	for dy in [0.4, 0.35, 0.3]:
 		for dx in [0.46, 0.54, 0.42, 0.58, 0.38, 0.62]:
 			var point := rect.size * Vector2(dx, dy)
-			if session.hud.blocks_pointer(point): continue
+			if session.world_input._pointer_surface_blocked(point): continue
 			var hit: Dictionary = session.registry.pick(camera, point)
 			if hit.is_empty() or int(hit.get("id", -1)) != -1: continue
 			var scene: Vector3 = hit.position

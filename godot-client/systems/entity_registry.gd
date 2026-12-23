@@ -1,6 +1,6 @@
 extends Node3D
 const NativeSurface=preload("res://systems/native_data/tile_surface.gd")
-const NameplateAnchor=preload("res://systems/native_data/nameplate_anchor.gd")
+signal entity_withdrawn(id: int)
 const TransitionTargets=preload("res://systems/native_render/transition_targets.gd")
 const HighlightPalette=preload("res://systems/native_data/highlight_palette.gd")
 const SelectionHighlight=preload("res://systems/native_render/selection_highlight.gd")
@@ -235,6 +235,7 @@ func forget_entity(id: int) -> bool:
 	native_owners.erase(id); native_bounds.erase(id); native_bodies.erase(id)
 	if was_native: stats.entities=entities.size()
 	else: _refresh_active_counts()
+	entity_withdrawn.emit(id)
 	return true
 
 func adopt_entities(source, ids: Array) -> void:
@@ -461,12 +462,6 @@ func label_position(id: int) -> Vector3:
 	if native_owners.has(id) and is_instance_valid(native_owners[id]): bounds[id]=native_owners[id].global_transform*native_bounds[id]
 	var box: AABB = bounds.get(id, AABB())
 	return Vector3(box.get_center().x, box.end.y + 0.25, box.get_center().z)
-
-func nameplate_position(id: int,camera_position: Vector3) -> Vector3:
-	var owner: Node3D=native_owners.get(id)
-	if int(entities.get(id,{}).get("type",-1))==5 and is_instance_valid(owner) and owner.has_meta("native_nameplate_height"):
-		return NameplateAnchor.lift(owner.to_global(Vector3(0,float(owner.get_meta("native_nameplate_height")),0)),camera_position)
-	return label_position(id)
 
 func register_native(id: int,row: Dictionary,instance) -> bool:
 	# Master replication/render state stays in live_world. This native registry

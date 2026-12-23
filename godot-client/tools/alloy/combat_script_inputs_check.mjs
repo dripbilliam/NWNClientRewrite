@@ -9,7 +9,7 @@ import {receivedScriptFloatingFixture} from '../native-script-floating-received-
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const install = path.resolve(process.argv[2] ?? path.join(project, '../../FullDecomp/NwnRootInstall'));
 
-test('CC11 scripted 93/94 receipts reach the scoped combat input or independent Godot owner', () => {
+test('CC11 scripted 93/94 receipts reach the scoped combat input without any legacy widget members', () => {
   // The fixture authors packets from the original receiver traces. It uses
   // the production decoder, host dispatch and disclosure owner.
   const main = receivedScriptFloatingFixture({disclosure:'redisclosed'});
@@ -40,7 +40,7 @@ test('CC11 scripted 93/94 receipts reach the scoped combat input or independent 
   assert.equal(run.status, 0, output);
   assert.equal(result.inputs, 16);
   assert.equal(result.echoes, 12);
-  assert.equal(result.godotViews, 2);
+  assert.deepEqual(result.legacyMembers, []);
   assert.ok(result.success && result.checks > 0);
   console.log(result.checks + ' checks passed. Report ' + report);
 });

@@ -82,11 +82,11 @@ static func run(check, world, visit: Dictionary) -> String:
 	var ui = session.gameplay_ui
 	var desktop = ui.desktop
 	var id: int = world.controlled_id
-	if ui.popup_fonts != null or not is_instance_valid(desktop.quick_chat) \
+	if "popup_fonts" in ui or not is_instance_valid(desktop.quick_chat) \
 			or desktop.quick_chat.get_script() != preload("res://systems/native_data/quick_chat_menu.gd") \
 			or desktop.quick_chat.get_parent() != desktop or desktop.quick_chat is CanvasItem:
 		return "Legacy Quick Chat resources still exist"
-	if not Quick._solo(desktop, id) or not ui.alloy_party or ui.alloy_plates == null or ui.overhead != null \
+	if not Quick._solo(desktop, id) or not ui.alloy_party or ui.alloy_plates == null or "overhead" in ui \
 			or not _no_panel(desktop.quick_chat) or not desktop.target.is_empty() or not ui.presentation_enabled:
 		return "Expected a solo Wizard and CX voice owner without a Godot panel"
 	var actor := Source.object_facts(ui, world, id)

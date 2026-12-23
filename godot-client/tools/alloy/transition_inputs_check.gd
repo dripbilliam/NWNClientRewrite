@@ -291,9 +291,8 @@ func _travel_actions(targets: Targets, picks: Registry, id: int, present: bool) 
 			"nearby travel action " + str(candidates))
 	_expect(nearby.shape_query == null and nearby.candidates(picks,ctx,0.2,nearby.DEFAULT_PRIORITY,source).is_empty(),
 			"nearby travel radius or Godot shape query")
-	_expect(picks.label_position(id).is_equal_approx(Vector3(50,0.3,-20))
-			and picks.nameplate_position(id,ctx.position).is_equal_approx(Vector3(50,0.3,-20)),
-			"transition label anchor")
+	_expect(picks.label_position(id).is_equal_approx(Vector3(50,0.3,-20)) and not picks.has_method("nameplate_position"),
+			"transition bounds without a parallel nameplate projection")
 	_no_pick_proxy(targets,picks,id)
 
 func _trigger_cast(ray: PackedVector3Array, ids: Array, expected: int, label: String,

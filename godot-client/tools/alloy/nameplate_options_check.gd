@@ -2,6 +2,8 @@ extends SceneTree
 
 const Settings := preload("res://systems/native_render_settings.gd")
 const Options := preload("res://tools/alloy/cx_config.gd")
+const Chat := preload("res://systems/native_data/chat_preferences.gd")
+const Portable := preload("res://systems/native_data/portable_preferences_schema.gd")
 const BUBBLES := "ui.text-bubble-mode"
 const ORIGINAL := {"portraits":false, "titles":false, "fade":false, "overlap":2,
 	"speech_stack":3, "click_to_tell":true, "floating_style":1}
@@ -37,7 +39,6 @@ func _run() -> void:
 	root.add_child(settings)
 	settings.native_config = true
 	settings.alloy_interact = true
-	settings.alloy_nameplates = true
 	settings.setup(path, layout)
 	settings.use_alloy_shiny_water()
 	var options := Options.new()
@@ -47,27 +48,41 @@ func _run() -> void:
 	var fields := {}
 	for row: Dictionary in JSON.parse_string(options._data()).fields: fields[row.id] = row
 	_check(settings.content == null and settings.client_option_nodes.is_empty(), "Legacy controls created")
+	_check("alloy_nameplates" not in settings and "overhead_enhancements" not in settings
+			and "overhead_enhancements_enabled" not in settings and not settings.has_method("set_overhead_preference")
+			and not settings.has_signal("overhead_enhancements_changed")
+			and not Settings.CLIENT_FEATURE_TOGGLE_SECTIONS.has("overhead_enhancements_enabled"),
+			"Obsolete overhead owner or callback")
 	for key in ORIGINAL:
-		_check(not fields.has("client/overhead_" + key) and not settings.overhead_enhancements.has(key),
-				"Wrong nameplate option owner for " + key)
-	_check(not fields.has("text_bubble_mode") and not settings.stock_values().has("text_bubble_mode")
-			and not settings.stock_edit_originals.has("text_bubble_mode"), "Obsolete speech popup option")
+		var id := "overhead_" + str(key)
+		_check(not fields.has("client/" + id) and not options._client._actions.has(id), "Obsolete control " + id)
+		options._action("client/" + id, ORIGINAL[key])
+	_check(not fields.has("client/overhead_enhancements_enabled") and "text_bubble_mode" not in settings
+			and not settings.has_signal("text_bubble_mode_changed") and not settings.has_method("set_text_bubble_mode")
+			and not fields.has("text_bubble_mode") and not Settings.STOCK_CONFIG_KEYS.has("text_bubble_mode")
+			and not settings.stock_values().has("text_bubble_mode") and not settings.stock_edit_originals.has("text_bubble_mode")
+			and not options._draft.defaults.has("text_bubble_mode") and not options._draft.setters.has("text_bubble_mode")
+			and not Chat.DEFAULTS.has(BUBBLES), "Obsolete speech popup option")
+	var rules := Portable.rules()
+	_check(rules.settings.has("enhancements/overhead_enhancements_enabled")
+			and rules.settings.has("chat-hud/" + BUBBLES) and rules.layout.has("chat-hud/" + BUBBLES)
+			and Portable.canonical(rules.settings.get("enhancements/overhead_preferences"), ORIGINAL, true) == ORIGINAL,
+			"Older preference bundles lost caption settings compatibility")
 	for key in ["floating_feedback", "mouseover_feedback", "damage_totals_only", "damage_totals_color"]:
 		_check(fields.has(key), "Missing shared feedback control " + key)
-	var events := []
-	settings.text_bubble_mode_changed.connect(func(mode): events.append(mode))
-	settings.overhead_enhancements_changed.connect(func(): events.append("overhead"))
-	settings.set_text_bubble_mode(0)
-	settings.set_overhead_preference(true, "portraits")
-	settings.set_overhead_preference(2, "floating_style")
-	settings._set_client_feature_toggle(true, "overhead_enhancements_enabled")
-	_check(events.is_empty() and settings.overhead_enhancements.is_empty() and not settings.overhead_enhancements_enabled,
-			"Obsolete caption or combat style settings accepted a write")
+	options._action("text_bubble_mode", 0)
+	options._action("client/overhead_enhancements_enabled", false)
+	settings._set_client_feature_toggle(false, "overhead_enhancements_enabled")
+	_check(options._draft.error.is_empty() and options._draft.can_save(), "Retired controls changed the live options draft")
+	options._action("mouseover_feedback", false)
+	options._draft.request_cancel()
+	_check(settings.mouseover_feedback_enabled, "Cancel did not restore mouseover feedback")
+	options._draft.open()
 	options._action("mouseover_feedback", false)
 	options._action("@save", null)
 	_check(saved.load(path) == OK and saved.get_value("interface", "ui.mouseover-feedback") == false
 			and saved.get_value("chat-hud", BUBBLES) == 1 and saved.get_value("enhancements", "overhead_preferences") == ORIGINAL
-			and saved.get_value("enhancements", "overhead_enhancements_enabled") and events.is_empty(),
+			and saved.get_value("enhancements", "overhead_enhancements_enabled"),
 			"Unexpected changes to feedback or caption preferences")
 	options.free()
 	settings.free()

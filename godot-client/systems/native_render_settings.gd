@@ -32,7 +32,6 @@ signal log_debug_assert_changed(enabled: bool)
 signal chat_swear_filter_changed(enabled: bool)
 signal sqlite_trace_changed
 signal game_object_cache_bits_changed(bits: int)
-signal text_bubble_mode_changed(value: int)
 signal large_dialog_font_changed(enabled: bool)
 signal dialog_text_shadow_changed(enabled: bool, thickness: int)
 signal option_applicability_filter_changed(enabled: bool)
@@ -61,7 +60,6 @@ signal arelith_door_character_rules_changed(block_pick: bool, block_bash: bool)
 signal target_selection_changed
 signal chat_enhancements_changed
 signal detached_camera_changed(enabled: bool)
-signal overhead_enhancements_changed
 signal reduced_flash_changed(enabled: bool)
 signal hilite_style_changed(style: String)
 signal nui_scrolling_changed
@@ -246,7 +244,6 @@ const STOCK_CONFIG_KEYS := {
 	"lod_enabled": [ModelLod.PREFERENCE_SECTION, "enabled"],
 	"lod_scale": [ModelLod.PREFERENCE_SECTION, "scale-factor"],
 	"second_story_mode": [SecondStory.SECTION, "mode"],
-	"text_bubble_mode": ["chat-hud", ChatPreferences.TEXT_BUBBLE_KEY],
 	"large_dialog_font": ["ui", "large-font"],
 	"keyhole_enabled": ["graphics.keyholing", "enabled"],
 	"keyhole_min_diameter": ["graphics.keyholing", "min-diameter"],
@@ -437,7 +434,6 @@ var tooltip_delay_usec:=TooltipPreferences.DEFAULT_USEC
 var tooltip_delay_control: SpinBox
 var tooltip_doubletap_ms:=TooltipPreferences.Highlight.DEFAULT_MS
 var tooltip_doubletap_control: SpinBox
-var text_bubble_mode: int = ChatPreferences.DEFAULTS[ChatPreferences.TEXT_BUBBLE_KEY]
 var large_dialog_font := LargeDialogFont.DEFAULT
 var dialog_text_shadow := false
 var dialog_text_shadow_thickness := 1
@@ -522,7 +518,6 @@ const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"target_selection_enabled": "enhancements",
 	"chat_enhancements_enabled": "enhancements",
 	"detached_camera_enabled": "enhancements",
-	"overhead_enhancements_enabled": "enhancements",
 	"reduced_flash_enabled": "enhancements",
 	"recover_invalid_visuals": "enhancements",
 	"audio_ducking_enabled": "enhancements",
@@ -557,16 +552,12 @@ const TargetOptions = preload("res://systems/native_data/target_selection_option
 var target_options: TargetOptions
 var chat_enhancements_enabled := false
 var detached_camera_enabled := false
-var overhead_enhancements_enabled := false
 var reduced_flash_enabled := false
 var recover_invalid_visuals := true
-const OverheadEnhancements := preload("res://systems/native_data/overhead_enhancements.gd")
-var overhead_enhancements: Dictionary = OverheadEnhancements.DEFAULTS.duplicate()
 var nearby_interaction: Dictionary = {}
 const NearbyOptions = preload("res://systems/native_data/nearby_interaction_options.gd")
 var nearby_options: NearbyOptions
 var alloy_interact := false
-var alloy_nameplates := false
 var camera_profiles_enabled := false
 var camera_profiles: Dictionary = {}
 var camera_profile_editor := preload("res://systems/native_data/camera_profile_editor.gd").new()
@@ -834,23 +825,13 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	dialog_zoom=saved_dialog_zoom if saved_dialog_zoom is bool else true
 	var saved_invert_shift_walk: Variant=config.get_value("input.keyboard","shift-walk-mode-inverted",false)
 	invert_shift_walk=saved_invert_shift_walk if saved_invert_shift_walk is bool else false
-	var legacy_chat: Dictionary = {}
-	if not alloy_nameplates:
-		var bubble_key := ChatPreferences.TEXT_BUBBLE_KEY
-		if config.has_section_key("chat-hud", bubble_key):
-			text_bubble_mode = ChatPreferences.clean_text_bubble_mode(config.get_value("chat-hud", bubble_key))
-		else:
-			# Earlier clients saved this setting beside chat layout and filter values.
-			legacy_chat = ChatPreferences.load_settings(layout)
-			text_bubble_mode = legacy_chat[bubble_key]
 	var saved_large_font: Variant
 	if config.has_section_key("ui", "large-font"):
 		saved_large_font = config.get_value("ui", "large-font")
 	elif config.has_section_key("chat-hud", LargeDialogFont.KEY):
 		saved_large_font = config.get_value("chat-hud", LargeDialogFont.KEY)
 	else:
-		if legacy_chat.is_empty(): legacy_chat = ChatPreferences.load_settings(layout)
-		saved_large_font = legacy_chat[LargeDialogFont.KEY]
+		saved_large_font = ChatPreferences.load_settings(layout)[LargeDialogFont.KEY]
 	large_dialog_font = saved_large_font if saved_large_font is bool else LargeDialogFont.DEFAULT
 	for key: String in KEYHOLE_KEYS.values():
 		keyhole_preferences[key] = KeyholePolicy.normalized(key, config.get_value("graphics.keyholing", key, KeyholePolicy.DEFAULTS[key]))
@@ -953,12 +934,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		nearby_interaction = NearbyOptions.clean(config.get_value("enhancements", "nearby_interaction", {}))
 		target_options = TargetOptions.new()
 		target_selection = TargetOptions.clean(config.get_value("enhancements", "target_selection", {}))
-	if alloy_nameplates:
-		overhead_enhancements.clear()
-	else:
-		var saved_overhead: Variant = config.get_value("enhancements", "overhead_preferences", {})
-		var overhead_values: Dictionary = saved_overhead if saved_overhead is Dictionary else {}
-		overhead_enhancements = OverheadEnhancements.clean(overhead_values.merged({"enabled": true}, true))
 	if not alloy_interact: camera_profiles = camera_profile_editor.Profiles.clean_profiles(config.get_value("enhancements", "camera_profiles", {}))
 	value = config.get_value("enhancements", "development_assets_enabled", false)
 	development_assets_enabled = value is bool and value
@@ -1012,7 +987,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	content.reparent(editor_scroll, false)
 	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(combined_backpack_available,
 		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE, SCENE_RENDER_SCALES, SCENE_UPSCALER_LABELS,
-		alloy_interact, alloy_nameplates))
+		alloy_interact))
 	assert(str(built.error).is_empty(),str(built.error))
 	client_option_nodes = built.nodes
 	var input_block_toggle: CheckBox = built.nodes.block_gameplay_input_in_options_toggle
@@ -1048,14 +1023,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	if not alloy_interact:
 		nearby_options.bind(built.nodes, nearby_interaction, set_nearby_interaction)
 		target_options.bind(built.nodes, target_selection, set_target_selection)
-	for field: String in overhead_enhancements:
-		var control: Control = built.nodes["overhead_" + field]
-		if control is CheckBox:
-			control.set_pressed_no_signal(overhead_enhancements[field])
-			control.toggled.connect(set_overhead_preference.bind(field))
-		elif control is OptionButton:
-			control.select(control.get_item_index(overhead_enhancements[field]))
-			control.item_selected.connect(func(index: int): set_overhead_preference(control.get_item_id(index), field))
 	if not alloy_interact:
 		camera_profile_editor.bind(built.nodes, camera_profiles, camera_profile_defaults, set_camera_profiles, camera_mode)
 		fov_changed.connect(func(_value: float): camera_profile_editor.refresh())
@@ -1247,13 +1214,6 @@ func set_tooltip_doubletap(value: float) -> void:
 	tooltip_doubletap_ms=TooltipPreferences.apply_doubletap(msec) if not stock_edit_originals.is_empty() else TooltipPreferences.save_doubletap(preference_path,msec)
 	if not native_config: tooltip_doubletap_control.set_value_no_signal(tooltip_doubletap_ms)
 	stock_values_changed.emit()
-func set_text_bubble_mode(mode: int) -> void:
-	if alloy_nameplates: return
-	if mode not in [0,1,2] or text_bubble_mode == mode: return
-	text_bubble_mode = mode
-	if stock_edit_originals.is_empty(): persist(ChatPreferences.TEXT_BUBBLE_KEY, mode, "chat-hud")
-	text_bubble_mode_changed.emit(mode)
-	stock_values_changed.emit()
 func set_large_dialog_font(enabled: bool) -> void:
 	if large_dialog_font == enabled: return
 	large_dialog_font = enabled
@@ -1424,15 +1384,6 @@ func set_window_appearance(value: Dictionary) -> void:
 	window_appearance = clean
 	persist("window_appearance", window_appearance, "enhancements")
 	window_appearance_changed.emit()
-
-func set_overhead_preference(value: Variant, field: String) -> void:
-	if alloy_nameplates: return
-	var next := overhead_enhancements.merged({field: value, "enabled": true}, true)
-	next = OverheadEnhancements.clean(next)
-	if overhead_enhancements == next: return
-	overhead_enhancements = next
-	persist("overhead_preferences", overhead_enhancements, "enhancements")
-	overhead_enhancements_changed.emit()
 
 func set_target_selection(value: Dictionary) -> void:
 	if alloy_interact: return
@@ -1647,7 +1598,6 @@ func stock_values() -> Dictionary:
 		"mouse_scale": mouse_scale
 	}.merged(camera_limits)
 	if not native_config: values.graphics_statistics = graphics_statistics_enabled
-	if not alloy_nameplates: values.text_bubble_mode = text_bubble_mode
 	values.merge(self_cast_confirmation)
 	for field: String in KEYHOLE_KEYS:
 		values[field] = keyhole_preferences[KEYHOLE_KEYS[field]]
@@ -2624,7 +2574,6 @@ func cancel_stock_edit() -> void:
 	set_stock_lod_enabled(stock_edit_originals.lod_enabled)
 	set_stock_lod_scale(stock_edit_originals.lod_scale)
 	_apply_stock_second_story_mode(stock_edit_originals.second_story_mode)
-	if not alloy_nameplates: set_text_bubble_mode(stock_edit_originals.text_bubble_mode)
 	set_large_dialog_font(stock_edit_originals.large_dialog_font)
 	set_dialog_text_shadows(stock_edit_originals.dialog_text_shadow, stock_edit_originals.dialog_text_shadow_thickness)
 	set_menu_background(stock_edit_originals.inventory_background, stock_edit_originals.inventory_opacity)
@@ -2690,7 +2639,6 @@ func commit_stock_edit() -> Error:
 		if load_error != OK and load_error != ERR_FILE_NOT_FOUND: return load_error
 		for field: String in STOCK_CONFIG_KEYS:
 			if native_config and field == "graphics_statistics": continue
-			if alloy_nameplates and field == "text_bubble_mode": continue
 			# An outdoor density edit must keep the torch preset from an older shared-density profile.
 			var keep_migrated_dust: bool = field == "atmosphere_torch_dust_density" \
 				and current.atmosphere_density != stock_edit_originals.atmosphere_density
@@ -2780,7 +2728,6 @@ func set_radial_preference(value: Variant,key: String) -> void:
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
 func _cx_owns_toggle(key: String) -> bool:
 	if native_config and key in ["show_server_ping", "show_asset_streaming", "nui_smooth_scroll", "nui_visible_rows", "nui_clear_scrollbars"]: return true
-	if alloy_nameplates and key == "overhead_enhancements_enabled": return true
 	return alloy_interact and key in ["nearby_interaction_enabled", "target_selection_enabled", "camera_profiles_enabled", "detached_camera_enabled"]
 
 func _set_client_feature_toggle(enabled: bool, key: String) -> void:
@@ -2800,8 +2747,6 @@ func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 			context_drawer_customization_changed.emit()
 		"detached_camera_enabled":
 			detached_camera_changed.emit(enabled)
-		"overhead_enhancements_enabled":
-			overhead_enhancements_changed.emit()
 		"reduced_flash_enabled":
 			reduced_flash_changed.emit(enabled)
 		"recover_invalid_visuals":

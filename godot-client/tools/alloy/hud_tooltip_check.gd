@@ -195,7 +195,7 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 					var fraction: float = [0.0, 0.25, -0.25, 0.4, -0.4][attempt % 5]
 					var aim := box.get_center() + Vector3.UP * box.size.y * fraction
 					point = session.camera.unproject_position(aim)
-					var covered: bool = session.camera.is_position_behind(aim) or not window.get_visible_rect().has_point(point) or session.hud.blocks_pointer(point)
+					var covered: bool = session.camera.is_position_behind(aim) or not window.get_visible_rect().has_point(point) or session.world_input._pointer_surface_blocked(point)
 					hit = {} if covered else session.registry.pick(session.camera, point)
 					if hit.get("id", -1) == target and session.registry.target_reveal_admitted(target, owner): break
 					if attempt == 179:
@@ -707,8 +707,7 @@ static func _hover(check, world, visit: Dictionary, button: BaseButton, model: S
 				or not is_instance_valid(button) or not button.is_visible_in_tree() or not is_instance_valid(tips) \
 				or tips.closed or tips.router != router or not router.alloy_bound():
 			return "HUD tooltip owner changed for " + model
-		if not Tips._godot_clear(tips) or is_instance_valid(tips.plate) or is_instance_valid(tips.source) \
-				or is_instance_valid(tips.comparison_panel) or is_instance_valid(tips.layer):
+		if not Tips._godot_clear(tips):
 			return "Godot tooltip preparation or drawing active for " + model
 		var state: Dictionary = renderer.stats()
 		var panel: Variant = state.get("partyPanel")

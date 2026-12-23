@@ -97,7 +97,6 @@ static func prepare(world,lease: Dictionary,bundle: Dictionary={}) -> Dictionary
 	var alloy:=bool(world.get_meta(&"alloy_world_output",false))
 	var native_models: Array = []
 	if alloy:
-		replacement.publishes_nameplate_height = false
 		replacement.set_meta(&"world_object_id",int(lease.actor))
 		replacement.use_skeleton = false
 		replacement.alloy_object_references = true
@@ -129,8 +128,6 @@ static func prepare(world,lease: Dictionary,bundle: Dictionary={}) -> Dictionary
 				if is_instance_valid(node):
 					replacement.rigs.set_manual_pose(int(lease.actor),node,lease.positions[part],node.quaternion)
 					node.position=lease.positions[part]
-	if not alloy and source.has_meta("native_nameplate_height"):
-		replacement.set_meta("native_nameplate_height",source.get_meta("native_nameplate_height"))
 	var combat_state: Variant=source.get_meta("native_combat_actor",source.get_meta("native_programmed_combat_source",{}))
 	if combat_state is Dictionary and not combat_state.is_empty():
 		replacement.set_meta("native_programmed_combat_source" if bundle.is_empty() else "native_combat_actor",combat_state)

@@ -115,9 +115,6 @@ func bind_text_consumers()->void:
 	var ui=client.gameplay_ui
 	if not is_instance_valid(ui) or bound_ui!=null and bound_ui.get_ref()==ui:return
 	if not is_instance_valid(ui.script_floating):return
-	if is_instance_valid(ui.overhead):ui.overhead.gui_delta_reader=gui_delta
-	if is_instance_valid(ui.overhead_popup_registry):ui.overhead_popup_registry.gui_delta_reader=gui_delta
-	ui.script_floating.gui_delta_reader=gui_delta
 	ui.script_floating_object_delta_query=object_delta
 	bound_ui=weakref(ui)
 func gui_delta()->Dictionary:

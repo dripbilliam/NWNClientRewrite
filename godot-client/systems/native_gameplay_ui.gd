@@ -50,19 +50,10 @@ const ControlFonts=preload("res://systems/native_control_fonts.gd")
 const UiSkin=preload("res://systems/native_ui_skin.gd")
 const InventoryOwner=preload("res://systems/native_inventory.gd")
 var feedback=preload("res://systems/native_data/combat_feedback.gd").new()
-var floating_rows: Array=[]
-var overhead
-var popup_fonts
 var script_floating
-var script_floating_anchor_query:=Callable()
 var script_floating_object_delta_query:=Callable()
-var overhead_popup_source
-var overhead_popup_registry
-var popup_options
 var _font_settings
-var popup_preferences:={"mode":2,"largeFont":true}
 var native_connection_query:=Callable()
-var overhead_anchor_query:=Callable()
 var world_camera: Camera3D
 var world_camera_yaw: Callable
 var world_registry
@@ -202,37 +193,17 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	add_child(skin_owner)
 	skin_owner.fonts_ready.connect(func(): controls.theme=skin_owner.theme())
 	skin_owner.configure(catalog,cache_path)
-	if not alloy_party:
-		popup_fonts=preload("res://systems/native_popup_fonts.gd").new();add_child(popup_fonts);popup_fonts.configure(catalog,cache_path)
-		popup_options=preload("res://systems/native_chat_options.gd").acquire(get_viewport(),layout)
-		popup_preferences=_popup_preferences(popup_options.values)
 	desktop=Desktop.new(); add_child(desktop); desktop.configure(self,catalog,cache_path,layout); desktop.request.connect(request.emit); desktop.options_requested.connect(options_requested.emit)
-	if alloy_party:
-		_font_settings = get_tree().get("render_settings")
+	_font_settings = get_tree().get("render_settings")
+	if is_instance_valid(_font_settings):
 		_font_settings.large_dialog_font_changed.connect(_alloy_font_changed)
 		_alloy_font_changed(_font_settings.large_dialog_font)
-	else:
-		popup_options.settings_changed.connect(popup_preferences_changed)
-	if not alloy_party:
-		overhead_popup_source=preload("res://systems/native_nameplate_resources.gd").new();add_child(overhead_popup_source);overhead_popup_source.configure(catalog,cache_path)
-		var speech_overlay:=Control.new();controls.add_child(speech_overlay);controls.move_child(speech_overlay,0);speech_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		overhead=preload("res://systems/native_overhead_speech.gd").new();add_child(overhead)
-		overhead.configure(speech_overlay,text,popup_fonts,desktop.art,overhead_popup_source,overhead_context,overhead_source,overhead_anchor,popup_settings)
-		overhead_popup_registry=preload("res://systems/native_overhead_popup_registry.gd").new();add_child(overhead_popup_registry);overhead_popup_registry.configure(overhead_context,overhead_source,popup_settings,popup_name_caption,popup_restoration);overhead.bind_popup_registry(overhead_popup_registry)
 	script_floating=preload("res://systems/native_script_floating.gd").new();add_child(script_floating)
-	if alloy_party:
-		alloy_plates=preload("res://tools/alloy/cx_nameplates.gd").new()
-		alloy_plates.setup(self)
-		feedback.combat_text=alloy_plates.combat_feedback
-		script_floating.combat_text=alloy_plates.combat_text
-		speech_source_retired.connect(script_floating.withdraw)
-		# Retain only native receipt, object timing and the independent chat echo.
-		script_floating.configure(null,text,null,null,null,overhead_context,overhead_source,Callable())
-	else:
-		# Script floaties sit behind ordinary Godot popups and never capture input.
-		var script_overlay:=Control.new();controls.add_child(script_overlay);controls.move_child(script_overlay,0);script_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);script_overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		script_floating.configure(script_overlay,text,inventory.frame_skin.fonts,desktop.art,catalog,overhead_context,overhead_source,script_floating_anchor,cache_path)
-	script_floating.alloy_chat=alloy_party
+	alloy_plates=preload("res://tools/alloy/cx_nameplates.gd").new()
+	alloy_plates.setup(self)
+	feedback.combat_text=alloy_plates.combat_feedback
+	speech_source_retired.connect(script_floating.withdraw)
+	script_floating.configure(text,overhead_context,overhead_source,alloy_plates.combat_text)
 	script_floating.object_delta_ms_reader=script_floating_object_delta
 	script_floating.log_message.connect(func(row):chat.append_message(row))
 	gui_panel_access=preload("res://systems/native_gui_panel_access.gd").new(); add_child(gui_panel_access); gui_panel_access.configure(self)
@@ -549,11 +520,11 @@ func _snapshot_disclosures(objects: Array, same_scope: bool) -> void:
 	var previous: Dictionary=text.objects
 	text.objects={}
 	for object in objects: text.objects[int(object.id)]=object
-	if same_scope and alloy_party and speech_source_retired.has_connections():
+	if same_scope and speech_source_retired.has_connections():
 		for id in previous:_retire_speech_source(previous[id],text.objects.get(id,{}))
 
 func _update_disclosures(objects: Array, removed: Array) -> Array:
-	var observe:=alloy_party and speech_source_retired.has_connections()
+	var observe:=speech_source_retired.has_connections()
 	for value in removed:
 		var id:=int(value)
 		if observe and text.objects.has(id):_retire_speech_source(text.objects[id],{})
@@ -577,7 +548,6 @@ func set_world(epoch: int,area: int,controlled: int,objects: Array,raw_inventory
 		project_inventory_visibility()
 	if generation!=epoch:
 		conversation.reset(); examine.reset(); examine_message.clear(); clear_examine_requests();pending_speech_logs.clear();pending_quick_chat.clear()
-		if not alloy_party: clear_floating()
 	elif area_id!=area or controlled_id!=controlled:
 		conversation.reset()
 		examine.reset(); examine_message.clear(); clear_examine_requests()
@@ -586,9 +556,7 @@ func set_world(epoch: int,area: int,controlled: int,objects: Array,raw_inventory
 	generation=epoch; area_id=area; controlled_id=controlled
 	_snapshot_disclosures(objects,same_scope)
 	observe_actor_names(header,objects)
-	if is_instance_valid(overhead):overhead.observe_sources()
 	if is_instance_valid(script_floating):script_floating.observe_sources()
-	if is_instance_valid(overhead_popup_registry):overhead_popup_registry.observe_snapshot()
 	drain_speech_logs()
 	Timing.finish("snapshot_ui_object_map_ms",began); began=Timing.begin()
 	inventory.set_world(epoch,area,controlled,objects,raw_inventory)
@@ -635,9 +603,7 @@ func update_world(epoch: int,area: int,controlled: int,objects: Array,removed: A
 	Timing.finish("snapshot_ui_object_map_ms",began); began=Timing.begin()
 	observe_actor_names(header,objects,removed)
 	Timing.finish("snapshot_ui_actor_names_ms",began); began=Timing.begin()
-	if is_instance_valid(overhead):overhead.observe_sources(changed_ids,removed)
-	if is_instance_valid(script_floating):script_floating.observe_sources(changed_ids,removed)
-	if is_instance_valid(overhead_popup_registry):overhead_popup_registry.observe(changed_ids,removed)
+	if is_instance_valid(script_floating):script_floating.observe_sources(changed_ids)
 	drain_speech_logs()
 	Timing.finish("snapshot_ui_speech_ms",began); began=Timing.begin()
 	inventory.update_world(epoch,area,controlled,objects,removed,raw_inventory)
@@ -662,8 +628,7 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 		if not received_script.get("ready",false):stats.stale_messages+=1
 		return
 	if message.get("kind")=="combat-feedback" and preload("res://systems/native_data/overhead_speech_scope.gd").integer(message.get("type"),93,94) and message.has("nativeTextEvent") and is_instance_valid(script_floating):
-		# Native script prompts and their optional log echo do not wait on
-		# unrelated menus/tables or enter the legacy combat-floaty renderer.
+		# Script prompts and their optional echo are independent of unrelated UI tables.
 		var provenance: Variant=message.nativeTextEvent
 		if not preload("res://systems/native_data/overhead_speech_scope.gd").valid_header(provenance) or int(provenance.generation)!=epoch:
 			stats.stale_messages+=1;return
@@ -673,17 +638,14 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 			var accepted: Variant=native_connection_query.call() if native_connection_query.is_valid() else null
 			if not preload("res://systems/native_data/overhead_speech_scope.gd").integer(accepted,0,9007199254740991) or provenance.get("connection")!=accepted:stats.stale_messages+=1;return
 		else:script_floating.receive(message);return
-	# If provenance capture failed, the Host still forwards the original
-	# packet. Preserve its existing log queue; present() suppresses the old
-	# widget path for93/94 rather than inventing a source reference.
+	# A packet without a source may still carry a log entry.
 	# Ordinary overhead speech is independent of inventory/class/feat tables.
 	# Keep the unchanged chat-log queue, but publish speech at receipt so cold
 	# optional menus cannot postpone it or restart its native GUI-delta timer.
 	var speech_receipt: Dictionary={}
 	if message.get("kind")=="server-speech":
 		speech_receipt=capture_speech_text(message)
-		if alloy_party: speech_received.emit(overhead_context(),speech_receipt)
-		elif is_instance_valid(overhead):overhead.receive(message,speech_receipt)
+		speech_received.emit(overhead_context(),speech_receipt)
 	if message.get("kind")=="gui-panel-access-event":
 		if is_instance_valid(gui_panel_access): gui_panel_access.receive_event(message.get("event"))
 		return # Connection-scoped; outer session admission rejects old connections.
@@ -764,44 +726,13 @@ func observe_actor_names(header: Dictionary,objects: Array,removed: Array=[]) ->
 func overhead_context() -> Dictionary:
 	return {"connection":native_connection_query.call() if native_connection_query.is_valid() else null,"generation":generation if generation>=0 else null,"areaId":area_id if area_id>=0 else null,"enabled":not closed and presentation_enabled}
 func overhead_source(id: int) -> Dictionary:return text.objects.get(id,{})
-static func popup_settings_from(value: Dictionary)->Dictionary:
-	var cleaned:=ChatPreferences.clean(value)
-	return {"mode":cleaned[ChatPreferences.TEXT_BUBBLE_KEY],"largeFont":cleaned[DialogFont.KEY]}
 func _alloy_font_changed(large: bool) -> void:
 	if closed: return
 	var values := {DialogFont.KEY:large}
 	desktop.party_frame.apply_dialog_preferences(values)
 	desktop.quickbar_frame.apply_dialog_preferences(values)
-	popup_preferences_changed(values)
+	desktop.sheet_frame.set_large_dialog_font(large)
 
-func _popup_preferences(values: Dictionary) -> Dictionary:
-	if alloy_party: return {"largeFont":values[DialogFont.KEY]}
-	return popup_settings_from(values)
-func popup_settings()->Dictionary:return popup_preferences.duplicate()
-func popup_visual_ready(id: int,visual_source: Dictionary,visual_scope: Array)->void:
-	if closed or not is_instance_valid(overhead):return
-	var current:=overhead_context()
-	if visual_scope!=[current.connection,current.generation,current.areaId]:return
-	overhead.popup_visual_ready(id,visual_source,visual_scope)
-func popup_preferences_changed(value: Dictionary)->void:
-	if closed:return
-	var next:=_popup_preferences(value)
-	if next==popup_preferences:return
-	popup_preferences=next
-	if is_instance_valid(desktop) and is_instance_valid(desktop.sheet_frame): desktop.sheet_frame.set_large_dialog_font(bool(next.largeFont))
-	if is_instance_valid(overhead_popup_registry):overhead_popup_registry.apply_preferences(next)
-func popup_name_caption(id: int)->Dictionary:
-	return preload("res://systems/native_data/popup_name_cache.gd").capture(text.objects.get(id,{}),text)
-func popup_restoration(_id: int,record: Dictionary)->Dictionary:
-	# Exact known bypasses of6e9900's CR/relative-level decoration branch.
-	# Target stats+90 has no certified received owner; never substitute missing
-	# CR with0, appearance data or an Examine-only disclosure.
-	if record.cachedRaw.is_empty() or record.cacheOwnerId==0x7f000000 or record.cacheOwnerId==controlled_id:return {"ready":true,"rawBytes":record.cachedRaw,"rich":record.cachedRich}
-	return {"ready":false,"reason":"Native CR-relative popup restoration provider is unavailable."}
-func overhead_anchor(id: int,witness: Array,scope: Array) -> Dictionary:
-	return overhead_anchor_query.call(id,witness,scope) if overhead_anchor_query.is_valid() else {"ready":false}
-func script_floating_anchor(id: int,witness: Array,scope: Array,height: float) -> Dictionary:
-	return script_floating_anchor_query.call(id,witness,scope,height) if script_floating_anchor_query.is_valid() else {"ready":false}
 func script_floating_object_delta(id: int,witness: Array,scope: Array) -> Variant:
 	return script_floating_object_delta_query.call(id,witness,scope) if script_floating_object_delta_query.is_valid() else null
 func floating_text_data_changed() -> void:
@@ -809,16 +740,6 @@ func floating_text_data_changed() -> void:
 	actor_names.data_changed(text,actor_name_context())
 	drain_speech_logs()
 	drain_quick_chat()
-func overhead_nameplate_state(id: int,row: Dictionary,caption: Dictionary) -> Dictionary:
-	var has_speech:=is_instance_valid(overhead)
-	if has_speech and not caption.is_empty():
-		overhead.update_owner_caption(id,preload("res://systems/native_data/overhead_speech_anchor.gd").witness(row),caption)
-	if is_instance_valid(overhead_popup_registry):
-		# One registration supplies both the speech-priority check and the
-		# caption's existing preferences and lifetime for the hover view.
-		var record: Dictionary=overhead_popup_registry.caption_record(id,row)
-		return {"claimed":has_speech and int(record.get("timedFlag",0))!=0,"record":record}
-	return {"claimed":has_speech and overhead.has_popup(id,row),"record":{}}
 func native_female_absent(recorded: bool,key: String,path: String)->bool:
 	if not path.is_empty():return not FileAccess.file_exists(path)
 	if not recorded:return true # Explicitly no file path and no resource candidate.
@@ -886,7 +807,6 @@ func _process(_delta: float) -> void:
 	Timing.finish("callback_ui",began)
 func _profile_process(_delta: float) -> void:
 	if closed: return
-	if not alloy_party: update_floating()
 	if not bindings_installed and not table_jobs.values().has("keymap"):
 		key_bindings.install(text.tables.get("keymap",{}),text.base.language); bindings_installed=true; startup_marks.bindings_ready_ms=Time.get_ticks_msec()-startup_at
 	if not hud_ready and not HUD_TABLES.any(func(name):return table_jobs.values().has(name)):
@@ -929,12 +849,12 @@ func speech(message: Dictionary,receipt: Dictionary={},include_diagnostic: bool=
 		var resolved:=SpeechText.prepare(receipt,text,overhead_context(),true)
 		if not resolved.get("ready",false):return {"pending":true} if resolved.get("pending",false) else {}
 		raw=str(resolved.body)
-		if alloy_party: source_bytes=resolved.get("bytes")
+		source_bytes=resolved.get("bytes")
 	elif channel in [1,2,3,4,5,6,14,17,18,19,20,22,30]:
 		raw=text.raw(message.text,0) # Native literal body; font markup is parsed below.
 		var event: Variant=message.get("nativeTextEvent")
 		if event is Dictionary and event.get("nativeByteProjection")=="windows-1252" and (message.text is String or message.text is Dictionary and message.text.has("text")):
-			if alloy_party: source_bytes=preload("res://systems/native_data/native_text_encoding.gd").encode(raw,0).get("bytes")
+			source_bytes=preload("res://systems/native_data/native_text_encoding.gd").encode(raw,0).get("bytes")
 			raw=preload("res://systems/native_data/native_text_encoding.gd").display_transport_text(raw)
 	else:raw=text.resolve(message.text,context)
 	if raw.is_empty() and (not include_diagnostic or (channel in SpeechText.CHANNELS and str(receipt.get("fetchedBody","")).is_empty())):return {}
@@ -969,16 +889,11 @@ func speech(message: Dictionary,receipt: Dictionary={},include_diagnostic: bool=
 	if raw.is_empty():return {"speechDiagnostic":diagnostic,"onlyDiagnostic":true}
 	if channel in [14,30]: prefix="["+prefix+"] "
 	var result:={"kind":"chat","channel":channel,"system":system,"objectId":message.get("objectId",-1),"nativeNameResolved":native_name_resolved}
-	if alloy_party:
-		var header: String=(name+": " if not name.is_empty() or native_name_resolved else "")+prefix
-		result.cx_raw=header+raw
-		if source_bytes is PackedByteArray:
-			result.cx_header=header
-			result.cx_body=source_bytes
-	else:
-		result.name=Rich.parse(name)
-		result.rich=Rich.parse(prefix+raw)
-		result.text=Rich.parse(raw).text
+	var header: String=(name+": " if not name.is_empty() or native_name_resolved else "")+prefix
+	result.cx_raw=header+raw
+	if source_bytes is PackedByteArray:
+		result.cx_header=header
+		result.cx_body=source_bytes
 	if not system: result.reply=ChatReply.presentation(int(message.get("objectId",-1)),text.objects,desktop.state.get("players",[]) if is_instance_valid(desktop) else [],text)
 	if include_diagnostic:result.speechDiagnostic=diagnostic
 	return result
@@ -1101,41 +1016,11 @@ func publish_quick_chat(caption: Dictionary) -> bool:
 	var popup: String="["+name+"]: "+body if bracketed else line
 	quick_chat_received.emit(current,metadata,popup,raw)
 	return true
-func clear_floating() -> void:
-	for row in floating_rows:
-		if is_instance_valid(row.label): row.label.queue_free()
-	floating_rows.clear()
 func apply_combat_feedback_preferences(values: Dictionary) -> void:
 	feedback.floating_feedback_enabled = values.floatingFeedback
 	feedback.damage_totals_only = values.damageTotalsOnly
 	feedback.damage_totals_prefix = feedback.DamageTotalsColor.prefix(values.get("damageTotalsColor", feedback.DamageTotalsColor.DEFAULT))
 
-func add_floating(row: Dictionary) -> void:
-	if floating_rows.size()>=64:
-		var old: Dictionary=floating_rows.pop_front(); old.label.queue_free()
-	var label:=preload("res://systems/server_text.gd").label({})
-	label.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER); preload("res://systems/server_text.gd").append(label,row.rich); label.pop()
-	label.mouse_filter=Control.MOUSE_FILTER_IGNORE; label.scroll_active=false; label.custom_minimum_size.x=500
-	var style: int = overhead.enhancement.get("floating_style", 0) if is_instance_valid(overhead) else 0
-	preload("res://systems/native_data/overhead_enhancements.gd").floating_style(label, style)
-	controls.add_child(label)
-	if row.has("font") and is_instance_valid(popup_fonts):
-		popup_fonts.bind(label,DialogFont.stock_font_name(str(row.font),bool(popup_preferences.largeFont)))
-	floating_rows.append({"id":int(row.objectId),"label":label,"at":Time.get_ticks_msec()})
-func update_floating() -> void:
-	var now:=Time.get_ticks_msec()
-	for index in range(floating_rows.size()-1,-1,-1):
-		var row: Dictionary=floating_rows[index]; var elapsed: float=(now-int(row.at))/1000.0
-		var actor: Dictionary=text.objects.get(int(row.id),{}); var pose: Array=actor.get("replicated",{}).get("position",[])
-		if elapsed>4.5 or actor.is_empty(): row.label.queue_free(); floating_rows.remove_at(index); continue
-		if not is_instance_valid(world_camera) or pose.size()!=3: row.label.hide(); continue
-		var point:=Vector3(pose[0],pose[2]+2.4,-pose[1])
-		if is_instance_valid(world_registry) and world_registry.bounds.has(int(row.id)):
-			var bounds: AABB=world_registry.bounds[int(row.id)]; point.y=maxf(point.y,bounds.end.y+0.3)
-		var screen:=preload("res://systems/native_data/gui_projection.gd").world_point(world_camera,point,true)
-		row.label.visible=screen.is_finite()
-		if not row.label.visible:continue
-		row.label.position=screen-Vector2(250,elapsed*14+(floating_rows.size()-index-1)*20); row.label.modulate.a=minf(1.0,(4.5-elapsed)*2)
 func dialogue_change_queued() -> bool:
 	# The host may already have replaced the conversation while the UI
 	# is still presenting one queued message per frame.
@@ -1160,14 +1045,10 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 		"combat-feedback","spell-feedback","skill-feedback","counterspell-feedback","attack-feedback","damage-feedback","initiative-feedback","whirlwind-feedback":
 			feedback.controlled=controlled_id
 			var literal_feedback: bool = message.kind == "combat-feedback" and int(message.get("type", -1)) == 204
-			for row in feedback.format(message,alloy_party):
+			for row in feedback.format(message):
 				if literal_feedback:
 					door_checks.observe_server_message(row)
 				chat.append_message(row)
-			if not alloy_party:
-				if message.kind=="combat-feedback" and int(message.get("type",-1)) in [93,94]:feedback.floating.clear()
-				else:
-					for row in feedback.floating: add_floating(row)
 			for resource in feedback.sounds: gui_sound_requested.emit(str(resource))
 		"server-speech":
 			var row:=collect_speech_row(message,speech_receipt)
@@ -1342,7 +1223,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func snapshot() -> Dictionary:
 	if is_instance_valid(mouse_cursor): stats.mouse_cursor=mouse_cursor.snapshot()
 	if is_instance_valid(inventory_windows): stats.inventory_windows=inventory_windows.snapshot()
-	var state:=stats.duplicate(true); state.merge({"startup":startup_snapshot(),"queued":queue.size(),"pending_tables":table_jobs.size(),"pending_examine_tables":examine_jobs.size(),"tables_ready":tables_ready,"tlk_reads":text.base.reads+text.female.reads+text.custom.reads+text.custom_female.reads,"token_diagnostics":text.diagnostics.duplicate(),"feedback_diagnostics":feedback.diagnostics.duplicate(),"floating":floating_rows.size(),"nui":nui.snapshot(),"skin":skin_owner.snapshot() if is_instance_valid(skin_owner) else {},"inventory":inventory.snapshot() if is_instance_valid(inventory) else {},"barter":barter.snapshot() if is_instance_valid(barter) else {},"examine":examine_skin.snapshot() if is_instance_valid(examine_skin) else {},"desktop":desktop.snapshot() if is_instance_valid(desktop) else {},"creation":{"phase":creator.phase,"native_only":true},"scope":"Native gameplay desktop, character creation and original-data UI projection. Full binary visual parity and public-server transfers remain incomplete; native NUI is locally verified."}); state.window_layers=window_layers.snapshot() if is_instance_valid(window_layers) else {}; return state
+	var state:=stats.duplicate(true); state.merge({"startup":startup_snapshot(),"queued":queue.size(),"pending_tables":table_jobs.size(),"pending_examine_tables":examine_jobs.size(),"tables_ready":tables_ready,"tlk_reads":text.base.reads+text.female.reads+text.custom.reads+text.custom_female.reads,"token_diagnostics":text.diagnostics.duplicate(),"feedback_diagnostics":feedback.diagnostics.duplicate(),"pendingCombatInputs":alloy_plates.pending_combat_inputs() if alloy_plates != null else 0,"nui":nui.snapshot(),"skin":skin_owner.snapshot() if is_instance_valid(skin_owner) else {},"inventory":inventory.snapshot() if is_instance_valid(inventory) else {},"barter":barter.snapshot() if is_instance_valid(barter) else {},"examine":examine_skin.snapshot() if is_instance_valid(examine_skin) else {},"desktop":desktop.snapshot() if is_instance_valid(desktop) else {},"creation":{"phase":creator.phase,"native_only":true},"scope":"Native gameplay desktop, character creation and original-data UI projection. Full binary visual parity and public-server transfers remain incomplete; native NUI is locally verified."}); state.window_layers=window_layers.snapshot() if is_instance_valid(window_layers) else {}; return state
 func close() -> void:
 	if closed: return
 	crafting_dialog.reset()
@@ -1357,21 +1238,14 @@ func close() -> void:
 		alloy_plates = null
 	if is_instance_valid(chat): chat.close()
 	closed=true; world_camera_yaw=Callable()
-	if not alloy_party: clear_floating()
 	dm_debug_waiting.clear()
 	speech_text_logging_enabled=Callable()
-	if is_instance_valid(popup_options) and popup_options.settings_changed.is_connected(popup_preferences_changed):popup_options.settings_changed.disconnect(popup_preferences_changed)
-	popup_options=null
 	if is_instance_valid(_font_settings) and _font_settings.large_dialog_font_changed.is_connected(_alloy_font_changed):
 		_font_settings.large_dialog_font_changed.disconnect(_alloy_font_changed)
 	_font_settings = null
-	native_connection_query=Callable();overhead_anchor_query=Callable()
-	script_floating_anchor_query=Callable();script_floating_object_delta_query=Callable()
+	native_connection_query=Callable()
+	script_floating_object_delta_query=Callable()
 	if is_instance_valid(script_floating):script_floating.close()
-	if is_instance_valid(overhead):overhead.close()
-	if is_instance_valid(overhead_popup_registry):overhead_popup_registry.close()
-	if is_instance_valid(overhead_popup_source):overhead_popup_source.close()
-	if is_instance_valid(popup_fonts):popup_fonts.close()
 	if is_instance_valid(modal_order): modal_order.close()
 	if is_instance_valid(mouse_cursor): mouse_cursor.close()
 	if is_instance_valid(key_bindings): key_bindings.close()

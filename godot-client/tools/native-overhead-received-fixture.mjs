@@ -17,11 +17,11 @@ export function receivedSpeechFixture({contextAvailable=true}={}){
  const forward=source.match(/^function forwardArelithDoorSkills\([\s\S]*?^\}/m)?.[0];
  if(!forward)throw Error('Current Host door skill forwarder missing');
  const fragment=source.slice(start,end),dispatch=new Function('current','session','connection','lobby','ending','message','areaGeneration','nativeTextEvents','rawTileVisibility','rawCreatureVisibilityPermission','rawVoice','rawScriptSounds','rawVisual','guiPanelEventForHost','send','report',
-  '{arelithDoorSkillObservers,controlledSnapshotRequest,selfTellCheck,creatureReentryFrame,rawCombat,combatTextFixture,alloyRenderer}',forward+'\n'+fragment);
+  '{arelithDoorSkillObservers,controlledSnapshotRequest,selfTellCheck,creatureReentryFrame,rawCombat,combatTextFixture,cameraAttachTrial,alloyRenderer}',forward+'\n'+fragment);
  const ownerLine=source.split(/\r?\n/).find(line=>line.startsWith('const nativeTextEvents='));
  if(!ownerLine)throw Error('Current actual Host text owner missing');
  const require=createRequire(hostPath),identities=new (require('./raw-combat-events.cjs').RawCombatEvents)();
- const host={arelithDoorSkillObservers:new WeakMap(),controlledSnapshotRequest:null,selfTellCheck:false,combatTextFixture:false,alloyRenderer:true,
+ const host={arelithDoorSkillObservers:new WeakMap(),controlledSnapshotRequest:null,selfTellCheck:false,combatTextFixture:false,cameraAttachTrial:false,alloyRenderer:true,
   creatureReentryFrame:require('./raw-world-motion.cjs').creatureReentryFrame,rawCombat:identities};
  const owner=new Function('require','rawCombat',ownerLine+'return nativeTextEvents;')(require,identities);
  const registry=new GameObjectArray({clientMode:true}),world={areaId:7,registry,entityDisclosures:new EntityDisclosureLifetimes()};

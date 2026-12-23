@@ -16,10 +16,10 @@ static func dismiss(check) -> void:
 
 static func _godot_clear(tips) -> bool:
 	var router = tips.router
-	return tips.display_control == null and not tips.display_comparison \
-		and (not is_instance_valid(tips.plate) or (not tips.plate.visible and tips.plate.caption.get_parsed_text().is_empty())) \
-		and (not is_instance_valid(tips.comparison_panel) or not tips.comparison_panel.visible) \
-		and (not is_instance_valid(router.plain_panel) or not router.plain_panel.visible)
+	return is_instance_valid(router) and router.alloy_bound() and tips.get_child_count(true) == 0 \
+		and "display_control" not in tips and "display_comparison" not in tips and "comparison_panel" not in tips \
+		and "plate" not in tips and "source" not in tips and "layer" not in tips and "plain_panel" not in router \
+		and not tips.has_method("prepare") and not router.has_method("show_content")
 
 static func _native_card(desktop, card: Control) -> bool:
 	var party = desktop.party

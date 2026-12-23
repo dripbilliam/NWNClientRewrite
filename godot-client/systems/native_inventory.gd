@@ -149,7 +149,6 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 		ui.item_count_fonts=frame_skin.fonts
 		ui.item_count_font_options=preload("res://systems/native_chat_options.gd").acquire(parent.get_viewport(),layout_storage)
 	item_tooltips=frame_skin.tooltips
-	if not item_tooltips.router.alloy_bound(): item_tooltips.prepare()
 	ui.item_tooltips=item_tooltips
 	if item_comparison_enabled and window_role == "primary": item_tooltips.set_comparison_provider(_item_comparison_for)
 	if alloy_session:
