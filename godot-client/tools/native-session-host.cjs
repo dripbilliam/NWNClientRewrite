@@ -600,9 +600,16 @@ async function finish(reason){
     notice(profile.notices[0],66256,profile.view)&&notice(profile.notices[1],66104,profile.notices[0].view)&&
     preMainBrowser.profiles===1&&preMainBrowser.joins===0&&preMainBrowser.saves===0&&entry?.checks?.profile&&entry.checks.profile_commit;
    const order=['admitted','disabled','hover','held','cancelled','gearHover','pressed','released','closed','resumed'];
-   const pending=main?.pendingDisplay;
-   const verifiedDisplay=!menuDisplayTrial||(preMainBrowser.restored&&pending?.view>main?.view&&pending.hides===1&&pending.before>0&&
-    pending.restored>pending.before&&pending.matched?.length===2&&pending.matched.every(n=>Number.isInteger(n)&&n>=2432&&n<=2560));
+   const pending=main?.pendingDisplay, replacement=main?.replacementDisplay;
+   const heldMenuImage=(proof,minView,hides)=>Number.isSafeInteger(proof?.view)&&proof.view>minView&&proof.hides===hides&&
+    Number.isSafeInteger(proof.before)&&proof.before>0&&Array.isArray(proof.matched)&&proof.matched.length===2&&
+    proof.matched.every(n=>Number.isSafeInteger(n)&&n>=2432&&n<=2560);
+   const verifiedDisplay=!menuDisplayTrial||(preMainBrowser.restored===true&&preMainBrowser.replaced===true&&
+    heldMenuImage(pending,main?.view,1)&&Number.isSafeInteger(pending.restored)&&pending.restored>pending.before&&
+    heldMenuImage(replacement,main.openingFailure?.view,0)&&main.openingFailure.view>pending.view&&replacement.before>pending.restored&&
+    Number.isSafeInteger(replacement.owner)&&replacement.owner>replacement.view&&Number.isSafeInteger(replacement.after)&&
+    replacement.after>replacement.before&&Number.isSafeInteger(replacement.same)&&replacement.same>=0&&replacement.same<2560&&
+    typeof replacement.profile==='boolean'&&replacement.slot===(replacement.profile?1:5));
    report.preMainVerified=!!(verifiedDisplay&&main?.success&&main.hintVertices>0&&main.controlsReleased&&main.focusReleased&&main.focused&&main.legacyIdle&&main.disabled&&main.cancelled&&main.hits?.length===7&&
     main.hits.every((v,i)=>v.slot===i)&&stages?.length===order.length&&stages.every((s,i)=>
      s.stage===order[i]&&s.mainGate&&!s.inModule&&s.gear?.visible&&s.gear.vertices>0&&!s.gear.shown&&
@@ -3081,13 +3088,16 @@ async function finish(reason){
    }
    if(localCancelCheck&&cancellationStage!==2)return;
    send({kind:'browser-closed',connection:lobby.connection});await lobby.join({connection:lobby.connection,details:{host:'127.0.0.1',port:localPort,name:'GodotNativeLocalTest',credentials:{password:''}}});if(lobby.error)void finish('Local admission failed: '+lobby.error);}return;}
-  if(menuDisplayTrial&&message.kind==='menu-check-restored'){
+  if(menuDisplayTrial&&(message.kind==='menu-check-restored'||message.kind==='menu-check-replace')){
+   const replace=message.kind==='menu-check-replace';
    if(!heldMenuOpen||session||ending||!Number.isSafeInteger(message.connection)||
-      heldMenuOpen.connection!==message.connection||message.connection!==lobby.connection)
-    throw Error('Unexpected test-window restore');
+      heldMenuOpen.connection!==message.connection||message.connection!==lobby.connection||
+      replace!==!!preMainBrowser.repaired||replace!==!!preMainBrowser.restored||preMainBrowser.replaced)
+    throw Error('Unexpected menu display release');
    const pending=heldMenuOpen;
    heldMenuOpen=null;
-   preMainBrowser.restored=true;
+   if(replace)preMainBrowser.replaced=true;
+   else preMainBrowser.restored=true;
    await browser.command(pending);
    return;
   }
@@ -3138,10 +3148,11 @@ async function finish(reason){
     }
    }
    if(message.operation==='join'&&loginProfiles.busy){browser.status='Wait for the login profile to finish saving';await browser.render();return;}
-   // Hold only the private invalid-store open. Release that exact request
-   // after observing the restored, still-empty window, regardless of speed.
-   if(menuDisplayTrial&&message.operation==='open'&&preMainBrowser.invalidStore&&!preMainBrowser.repaired){
-    if(heldMenuOpen||preMainBrowser.restored)throw Error('Unexpected repeat menu open');
+   // Hold the private failed open through minimize and the repaired open
+   // through a separate visible handoff. Release each request exactly once.
+   if(menuDisplayTrial&&message.operation==='open'&&preMainBrowser.invalidStore){
+    if(heldMenuOpen||preMainBrowser.replaced||!!preMainBrowser.repaired!==!!preMainBrowser.restored)
+     throw Error('Unexpected repeat menu open');
     heldMenuOpen=message;
     return;
    }

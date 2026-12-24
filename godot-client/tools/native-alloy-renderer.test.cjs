@@ -71,6 +71,63 @@ test('a pregame display check must stay offline and local',()=>{
  assert.throws(()=>run({}, {}, ['--public-servers']),/isolated offline/);
 });
 
+test('a held Main must survive minimize and a separate visible browser replacement',()=>{
+ const code=host.match(/const pending=main\?\.pendingDisplay, replacement=[\s\S]*?const verifiedDisplay=[\s\S]*?;/)?.[0];
+ assert.ok(code);
+ const check=(change=()=>{},menuDisplayTrial=true)=>{
+  const main={view:1,openingFailure:{view:6},
+   pendingDisplay:{view:5,before:80,restored:81,hides:1,matched:[2432,2560]},
+   replacementDisplay:{view:7,before:88,after:89,hides:0,matched:[2559,2544],owner:8,same:2450,slot:5,profile:false}};
+  const preMainBrowser={restored:true,replaced:true};
+  change(main,preMainBrowser);
+  return runInNewContext(code+'\nverifiedDisplay',{main,preMainBrowser,menuDisplayTrial});
+ };
+ assert.equal(check(),true);
+ assert.equal(check(m=>Object.assign(m.replacementDisplay,{profile:true,slot:1})),true);
+ assert.equal(check(m=>{delete m.replacementDisplay},false),true);
+ for(const change of [
+  m=>{delete m.pendingDisplay},m=>{delete m.replacementDisplay},
+  (m,b)=>{b.replaced=false},(m,b)=>{b.restored=false},
+  m=>{m.pendingDisplay.hides=0},m=>{m.pendingDisplay.restored=80},m=>{m.openingFailure.view=5},
+  ...[{view:6},{before:80},{after:88},{owner:7},{hides:1},{same:2560},{same:-1},
+   {slot:1},{profile:true},{matched:[2431,2560]},{matched:[2560]},{matched:[2561,2560]}]
+   .map(bad=>m=>Object.assign(m.replacementDisplay,bad))
+ ]) assert.equal(check(change),false);
+});
+
+test('offline menu holds release once, in order, on the same connection',async()=>{
+ const hold=host.match(/if\(menuDisplayTrial&&message\.operation==='open'&&preMainBrowser.invalidStore\)\{[\s\S]*?\n   \}/)?.[0];
+ const release=host.match(/if\(menuDisplayTrial&&\(message\.kind==='menu-check-restored'[\s\S]*?\n  \}/)?.[0];
+ assert.ok(hold&&release);
+ const calls=[];
+ const context={menuDisplayTrial:true,session:null,ending:false,lobby:{connection:9},
+  preMainBrowser:{invalidStore:true},heldMenuOpen:null,browser:{command:m=>calls.push(m)}};
+ const step=runInNewContext('(async message=>{'+hold+'\n'+release+'})',context);
+ const first={operation:'open',connection:9},second={...first};
+ const restore={kind:'menu-check-restored',connection:9},swap={kind:'menu-check-replace',connection:9};
+ await assert.rejects(step(restore),/release/);
+ await step(first);
+ await assert.rejects(step(second),/repeat/);
+ await assert.rejects(step(swap),/release/);
+ await assert.rejects(step({...restore,connection:8}),/release/);
+ assert.deepEqual(calls,[]);
+ await step(restore);
+ assert.equal(calls[0],first);
+ await assert.rejects(step(restore),/release/);
+ context.preMainBrowser.repaired=true;
+ await step(second);
+ await assert.rejects(step(restore),/release/);
+ context.ending=true;
+ await assert.rejects(step(swap),/release/);
+ context.ending=false;
+ assert.equal(calls.length,1);
+ await step(swap);
+ assert.equal(calls[1],second);
+ await assert.rejects(step(swap),/release/);
+ await assert.rejects(step(first),/repeat/);
+ assert.equal(calls.length,2);
+});
+
 // Exercise just the real option guards and forwarding without launching a client.
 function forwarded(argv,portableData=null){
  validateHostOptions(argv);

@@ -1017,7 +1017,48 @@ static func _held_pixels(before: Image, held: Image) -> int:
 				matched += 1
 	return matched if lightest - darkest > 0.2 else -1
 
-static func _pending_display(session, ui) -> String:
+# A minimized client cannot reveal a desktop flash when its page changes.
+# Repeat the held handoff on the repaired store, keeping the window visible
+# through the first new CX draw and a real hit on its Cancel control.
+static func _visible_replacement(session, bounds: Rect2i, before: Dictionary, view: int, baseline: Image, matches: Array) -> String:
+	var window: Window = session.root
+	var renderer = session._alloy_renderer
+	var browser = session.server_browser
+	session.send({"kind":"menu-check-replace"})
+	var deadline := Time.get_ticks_msec() + 10000
+	while not session.closing and Time.get_ticks_msec() < deadline:
+		await RenderingServer.frame_post_draw
+		if session.closing or not browser.wanted or browser.opening_failed:
+			return "Repaired browser left the visible replacement"
+		var state: Dictionary = renderer.stats()
+		if state.faults or not state.surfaceVisible or not state.surfaceAligned or state.surfaceHides != before.surfaceHides:
+			return "Visible browser replacement withdrew its surface"
+		var image := _menu_sample(window, bounds)
+		if image == null: return "Lost focus or bounds during visible replacement"
+		var same := _held_pixels(baseline, image)
+		if state.presents == before.presents:
+			if renderer.local_input_ready() or same < 64 * 40 * 0.95:
+				return "Held Main changed before the repaired browser drew"
+			continue
+		if _held_pixels(image, image) < 0: return "Blank image during visible replacement"
+		if not renderer.local_input_ready() or same == 64 * 40: continue
+		var profile: bool = browser.profile_dialog.is_visible_in_tree()
+		var page = browser.profile_dialog if profile else browser.entry_menu
+		var panel: Variant = state.preBrowser if profile else state.preMain
+		if not page.is_visible_in_tree() or not page.presented or not panel is Dictionary \
+				or panel.view != page.view or panel.view <= view or panel.issued <= 0 or browser.view_id < 0: continue
+		var box: Rect2 = page.bounds("cancelbutton")
+		if not box.has_area(): return "No visible browser Cancel control"
+		var slot: int = page.pick(box.get_center())
+		if slot != (1 if profile else 5):
+			return "Repaired browser refused CX Cancel pick"
+		session.report.pre_main_check.replacementDisplay = {"matched":matches, "view":view,
+			"before":before.presents, "after":state.presents, "hides":state.surfaceHides - before.surfaceHides,
+			"owner":panel.view, "same":same, "slot":slot, "profile":profile}
+		return ""
+	return "No visible browser replacement with a live CX hit"
+
+static func _pending_display(session, ui, minimize: bool) -> String:
 	var window: Window = session.root
 	var renderer = session._alloy_renderer
 	var browser = session.server_browser
@@ -1049,6 +1090,8 @@ static func _pending_display(session, ui) -> String:
 		matches.append(count)
 	var stale: Variant = ClassDB.class_call_static(Main.BACKEND, &"pre_main_pick", view, 0, 0)
 	if not stale is String or "Stale pregame menu owner" not in stale: return "Retired Main accepted a pick"
+	if not minimize:
+		return await _visible_replacement(session, bounds, start, view, baseline, matches)
 	# No owner exists to draw or hide a new page. Exercise this gap before
 	# the isolated invalid-store response brings up the real error dialog.
 	window.mode = Window.MODE_MINIMIZED
@@ -1078,6 +1121,19 @@ static func _pending_display(session, ui) -> String:
 			if state.surfaceVisible or window.transparent_bg or renderer.local_input_ready(): break
 			if not released and window.mode == Window.MODE_WINDOWED and window.has_focus() \
 					and Rect2i(window.position, window.size) == bounds and not browser.opening_failed:
+				# process_frame precedes the late renderer tick. Keep the reply
+				# held until that tick has seen the restored window twice.
+				for i in 2:
+					await RenderingServer.frame_post_draw
+					if session.closing: return "Closed while restoring pending browser"
+					var waiting: Dictionary = renderer.stats()
+					if waiting.presents != start.presents or waiting.faults or waiting.surfaceVisible \
+							or waiting.surfaceAligned or waiting.surfaceHides != start.surfaceHides + 1 \
+							or waiting.preMain != null or waiting.catalog != null or waiting.preMainRetired != view \
+							or window.transparent_bg or renderer.local_input_ready() or not window.has_focus() \
+							or window.mode != Window.MODE_WINDOWED or Rect2i(window.position, window.size) != bounds \
+							or not browser.wanted or browser.opening_failed or browser.view_id >= 0:
+						return "Restored window reused the retired menu before the browser reply"
 				session.send({"kind":"menu-check-restored"})
 				released = true
 			continue
@@ -1097,8 +1153,9 @@ static func check_open_failure(session,ui) -> String:
 		await session.process_frame
 	if not session.probe_pre_main_click(browser,"cancelbutton"): return "Multiplayer Cancel unavailable"
 	if not await session.await_pregame_page(ui,ui.main,"main"): return "List did not retire to Main"
-	if OS.get_environment("NWNANALOG_ALLOY_PRE_MAIN_DISPLAY_CHECK") == "1":
-		var problem := await _pending_display(session, ui)
+	var display_check := OS.get_environment("NWNANALOG_ALLOY_PRE_MAIN_DISPLAY_CHECK") == "1"
+	if display_check:
+		var problem := await _pending_display(session, ui, true)
 		if not problem.is_empty(): return problem
 		deadline = Time.get_ticks_msec() + 10000
 	elif not session.probe_pre_main_click(ui,"multibutton"): return "Could not reopen Multiplayer"
@@ -1114,7 +1171,10 @@ static func check_open_failure(session,ui) -> String:
 	if not await session.await_pregame_page(ui,ui.main,"main") or browser.wanted or browser.opening_failed \
 			or dialog.visible or browser.modal_active or not _retired_browser(panel.view):
 		return "Failed opening retained its notice or did not restore Main"
-	if not session.probe_pre_main_click(ui,"multibutton"): return "Could not retry Multiplayer"
+	if display_check:
+		var retry := await _pending_display(session, ui, false)
+		if not retry.is_empty(): return retry
+	elif not session.probe_pre_main_click(ui,"multibutton"): return "Could not retry Multiplayer"
 	while not session.closing and Time.get_ticks_msec()<deadline and not browser.opening_failed:
 		if browser.view_id>=0 and (browser.entry_menu.is_visible_in_tree() or browser.profile_dialog.is_visible_in_tree()): break
 		await session.process_frame
