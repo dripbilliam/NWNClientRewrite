@@ -157,17 +157,21 @@ func _start_offscreen(shadow_lights: int) -> bool:
 	var table := preload("res://systems/native_data/native_text_encoding.gd").codepage_table(1252)
 	var points := PackedInt32Array(table.single)
 	var keys := PackedInt32Array(TextInputs.KEYS)
-	error = ClassDB.class_call_static(BACKEND, &"hud_text_inputs", points, PackedInt32Array(), KEY_MASK_CTRL, KEY_MASK_SHIFT)
+	var window_keys := preload("res://tools/alloy/pre_main_keys.gd").WindowSource.new()
+	error = ClassDB.class_call_static(BACKEND, &"hud_text_inputs", points, PackedInt32Array(), KEY_MASK_CTRL, KEY_MASK_SHIFT, window_keys)
 	if not _check(error.contains("Missing window editor keys"), "accepted missing editor keys"): return false
-	error = ClassDB.class_call_static(BACKEND, &"hud_text_inputs", points, keys, KEY_MASK_CTRL, KEY_MASK_CTRL)
+	error = ClassDB.class_call_static(BACKEND, &"hud_text_inputs", points, keys, KEY_MASK_CTRL, KEY_MASK_CTRL, window_keys)
 	if not _check(error.contains("Invalid window modifier masks"), "accepted overlapping editor masks"): return false
-	error = ClassDB.class_call_static(BACKEND, &"hud_text_inputs", points, keys, KEY_MASK_CTRL, KEY_MASK_SHIFT)
+	error = ClassDB.class_call_static(BACKEND, &"hud_text_inputs", points, keys, KEY_MASK_CTRL, KEY_MASK_SHIFT, window_keys)
 	if not _check(error.is_empty(), "hud_text_inputs " + error): return false
+	error = ClassDB.class_call_static(BACKEND, &"hud_text_inputs", points, keys, KEY_MASK_CTRL, KEY_MASK_SHIFT,
+			preload("res://tools/alloy/pre_main_keys.gd").WindowSource.new())
+	if not _check(error.contains("HUD key owner changed"), "accepted a foreign HUD keyboard"): return false
 	# Reject a replacement within this window. The next real map note uses
 	# the original Ctrl+Shift+Left binding, including after a refused update.
 	var replaced := keys.duplicate()
 	replaced[replaced.find(KEY_LEFT)] = KEY_F7
-	error = ClassDB.class_call_static(BACKEND, &"hud_text_inputs", points, replaced, KEY_MASK_CTRL, KEY_MASK_SHIFT)
+	error = ClassDB.class_call_static(BACKEND, &"hud_text_inputs", points, replaced, KEY_MASK_CTRL, KEY_MASK_SHIFT, window_keys)
 	return _check(error.contains("Editor key set changed"), "accepted a changed window key set")
 
 func _call(method: StringName) -> bool:

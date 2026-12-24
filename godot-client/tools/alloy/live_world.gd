@@ -100,7 +100,7 @@ func configure(viewport: Window) -> String:
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
 			&"party_scroll", &"party_scroll_span",
-			&"cx_bar_flags", &"cx_tooltip_delay", &"cx_bar_open", &"cx_bar_state", &"cx_bar_slot", &"cx_bar_item", &"cx_bar_spell_tables", &"cx_bar_binding",
+			&"cx_bar_flags", &"cx_tooltip_delay", &"cx_bar_open", &"cx_bar_state", &"cx_bar_slot", &"cx_bar_item", &"cx_bar_spell_tables", &"cx_bar_shortcut",
 			&"cx_bar_bounds", &"cx_bar_pick", &"cx_bar_close", &"cx_bar_key", &"cx_bar_bind", &"cx_bar_event",
 			&"cx_inv_begin", &"cx_inv_end", &"cx_inv_show", &"cx_inv_stats",
 			&"cx_inv_icon", &"cx_inv_item", &"cx_inv_remove", &"cx_inv_equipment",
@@ -322,6 +322,7 @@ func _device_events(session) -> bool:
 
 const PreMain = preload("res://tools/alloy/cx_pre_main.gd")
 const MenuKeys = preload("res://tools/alloy/pre_main_keys.gd")
+var _hud_keys := MenuKeys.WindowSource.new()
 var _main_serial := 0
 var _login
 var _login_view := -1
@@ -972,7 +973,7 @@ func _publish_text_inputs() -> bool:
 	var table := TextEncoding.codepage_table(code)
 	if table.is_empty(): return _accept("Missing active HUD code page %d" % code)
 	return _accept(ClassDB.class_call_static(BACKEND, &"hud_text_inputs", PackedInt32Array(table.single),
-		PackedInt32Array(TextInputs.KEYS), KEY_MASK_CTRL, KEY_MASK_SHIFT))
+		PackedInt32Array(TextInputs.KEYS), KEY_MASK_CTRL, KEY_MASK_SHIFT, _hud_keys))
 
 func _begin(world, settings) -> bool:
 	if not _ensure_started() or not _publish_text_inputs(): return false

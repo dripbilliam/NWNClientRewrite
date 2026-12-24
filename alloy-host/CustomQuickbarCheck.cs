@@ -47,6 +47,8 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
+    private bool _checkedBarBinding;
+
     private void CheckCustomQuickbar(VkBackend vk, ExtenderLog log)
     {
         if (!UiHostService.StandaloneActive || !TextRig.Ready || !Theme.IsNative)
@@ -75,8 +77,6 @@ internal sealed partial class LiveArea
                     _ => new QuickSlot(0, 0, 0, 0, false, 0, "", "")
                 };
                 bar.Slot(i, slot, i == 0 ? "Helm" : "");
-                QuickbarService.SetStandaloneKey(i, i == 1 ? 'B' : 0, 0, i == 1 ? "B" : "");
-                bar.Keys[i] = true;
             }
             bar.Input.HasCreature = bar.Input.AiActive = bar.Input.Focused = true;
             bar.StateReady = true;
@@ -116,9 +116,33 @@ internal sealed partial class LiveArea
             if (QuickbarService.SlotDragging || !bar.Events.TryDequeue(out var swap) ||
                 swap.Name != "swap" || swap.Values![0] != 1 || swap.Values[1] != 2 || bar.Events.Count != 0)
                 throw new InvalidOperationException("Missing or duplicate CX swap callback.");
+            var keys = WindowInputs.HudKeys ?? throw new InvalidOperationException("Missing HUD key names.");
+            int f1 = keys.Code("F1"), f2 = keys.Code("F2");
+            int ctrl = QuickbarService.StandaloneModifiers(false, true, false);
+            int shift = QuickbarService.StandaloneModifiers(true, false, false);
+            if (f1 <= 0 || f2 <= 0 || keys.Code("B") != 'B' ||
+                QuickbarService.StandaloneShortcut(f1, 0) != 0 ||
+                QuickbarService.StandaloneShortcut(f2, shift) != 13 ||
+                QuickbarService.StandaloneShortcut(f2, ctrl) != 25)
+                throw new InvalidOperationException("Missing CX quickbar rows on admission.");
+            if (_checkedBarBinding || Settings.Existed)
+            {
+                VerifyBoundPress();
+                log.Info($"CX quickbar restored Ctrl+J, prior visit {_checkedBarBinding}, existing profile {Settings.Existed}.");
+            }
+            QuickbarService.ResetKeys();
+            if (QuickbarService.StandaloneShortcut('J', ctrl) != -1 ||
+                QuickbarService.StandaloneShortcut(f2, 0) != 1 || bar.Events.Count != 0)
+                throw new InvalidOperationException("CX shortcut reset failed.");
+
+            // The same edit used to parse B as 98 and F1 as zero.
+            QuickbarKnobs.Keys[0].Set("F1 B F3 F4 F5 F6 F7 F8 F9 F10 F11 F12");
+            if (QuickbarService.StandaloneShortcut('B', 0) != 1 || QuickbarService.StandaloneShortcut(f2, 0) != -1 ||
+                QuickbarService.StandaloneShortcut(f1, 0) != 0 || bar.Events.Count != 0)
+                throw new InvalidOperationException("CX key lookup used stale chords or fired an action.");
             if (!QuickbarService.StandaloneKey('B', "B", false, false, false, false) ||
                 !bar.Events.TryDequeue(out var press) || press.Name != "press" || press.Values![0] != 1)
-                throw new InvalidOperationException("Missing CX shortcut callback.");
+                throw new InvalidOperationException("CX advanced row missed the window's B key.");
             bar.Input.Typing = true;
             if (QuickbarService.StandaloneKey('B', "B", false, false, false, false) || bar.Events.Count != 0)
                 throw new InvalidOperationException("Quickbar consumed typing.");
@@ -153,9 +177,11 @@ internal sealed partial class LiveArea
             var pick = bar.Bounds(1);
             bar.Input.MouseX = (int)(pick.X + pick.Z / 2);
             bar.Input.MouseY = (int)(pick.Y + pick.W / 2);
+            int writes = KnobFile.Writes;
             if (!QuickbarService.StandaloneKey('J', "J", false, false, false, false) ||
-                !bar.Events.TryDequeue(out var bind) || bind.Name != "bind" || bind.Values![0] != 1 || bind.Values[1] != 'J')
-                throw new InvalidOperationException("CX did not deliver the selected key.");
+                bar.Events.Count != 0 || !QuickbarKnobs.Keys[0].V.Contains(" Ctrl+J ", StringComparison.Ordinal) ||
+                QuickbarService.StandaloneShortcut('J', ctrl) != 1 || QuickbarService.StandaloneShortcut('B', 0) != -1)
+                throw new InvalidOperationException("CX did not save the selected chord in its own row.");
             QuickbarService.StopBinding();
             bar.Input.Modifiers = 0;
             bar.ConfigureFixture(1, false, 1, 2, false, false, true, false);
@@ -179,12 +205,29 @@ internal sealed partial class LiveArea
             Draw();
             if (!QuickbarService.CxShowing || QuickbarService.StandaloneMoving || bar.Bounds(1).Z <= 0)
                 throw new InvalidOperationException("CX did not resume after focus loss.");
+            VerifyBoundPress();
             CloseCustomBar();
+            if (QuickbarService.StandaloneShortcut('J', ctrl) != -1)
+                throw new InvalidOperationException("Retired CX shortcut remained active.");
+            if (Settings.Loaded && !SpinWait.SpinUntil(() => KnobFile.Writes > writes &&
+                File.ReadAllText(Settings.Path).Contains(" Ctrl+J ", StringComparison.Ordinal), 5 * KnobFile.DebounceMs))
+                throw new InvalidDataException("CX did not persist the hover binding in the private test profile.");
+            _checkedBarBinding = true;
             long restored = Draw();
             if (restored != baseline || UiHost.Windows.Count != priorWindows || QuickbarService.CxActive ||
                 QuickbarService.StandaloneMoving || QuickbarService.StandaloneBinding || RadialIcons.Standalone)
                 throw new InvalidOperationException($"CX bar retained window or icon resources {baseline}/{shown}/{restored}.");
             log.Info($"CX window verified: {baseline}/{shown}/{restored} GUI draws, 36 picks, Shift/Ctrl layout, key, focus, binding, slot drag, swap, grouped movement and lost focus.");
+
+            void VerifyBoundPress()
+            {
+                bar.Input.Modifiers = ctrl;
+                if (QuickbarService.StandaloneShortcut('J', ctrl) != 1 ||
+                    !QuickbarService.StandaloneKey('J', "J", false, false, false, false) ||
+                    !bar.Events.TryDequeue(out var hit) || hit.Name != "press" || hit.Values![0] != 1 || bar.Events.Count != 0)
+                    throw new InvalidOperationException("CX did not deliver the bound key exactly once after readmission.");
+                bar.Input.Modifiers = 0;
+            }
         }
         finally { CloseCustomBar(); }
 

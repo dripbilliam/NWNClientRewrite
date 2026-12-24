@@ -16,7 +16,6 @@ var generation := -1
 var owner := -1
 var view := -1
 var settings: Array = []
-var key_revision := -1
 # Same window event stream used by the rest of the desktop. Preserve the
 # raw button/modifier state between events so CX can sample it while drawing.
 var _focused := false
@@ -76,24 +75,7 @@ func sync(epoch: int) -> String:
 		skin.alloy_page = panel.shown_page
 		skin.layout_ready = false
 		skin.alloy_pick = Callable()
-		key_revision = -1
 	if not _current(): return "Changed CX quickbar owner during admission"
-	var keys = panel.key_bindings
-	if not is_instance_valid(keys) or not keys.bindings_ready or keys.active.hotbar.size() != 36:
-		return "Missing active client quickbar bindings"
-	if key_revision != keys.revision:
-		for index in 36:
-			var chord: Dictionary = keys.active.hotbar[index]
-			var key := int(chord.key)
-			var mods := int(chord.modifiers)
-			# CX handles Shift, Ctrl and Alt. Preserve Meta in Godot's native
-			# Key value through publication, dispatch and the bind callback.
-			if mods & Bindings.META: key |= KEY_MASK_META
-			var error: String = ClassDB.class_call_static(BACKEND, &"cx_bar_binding", generation, owner, view, index, key,
-				int(bool(mods & Bindings.SHIFT)), int(bool(mods & Bindings.CTRL)), int(bool(mods & Bindings.ALT)),
-				OS.get_keycode_string(key) if key else "")
-			if not error.is_empty(): return error
-		key_revision = keys.revision
 	for index in 36:
 		var binding: Dictionary = desktop.quick_bindings[index] if ui.tables_ready and index < desktop.quick_bindings.size() else {}
 		var status := _slot(index, binding, panel.rows[index])
@@ -304,9 +286,6 @@ func _receive() -> String:
 			"swap":
 				panel.request.emit({"kind":"quickbar-move", "quickbarId":view,
 					"sourceIndex":int(event[1]), "index":int(event[2])})
-			"bind":
-				var error := _binding(event)
-				if not error.is_empty(): return error
 			"move":
 				var rect: Variant = ClassDB.class_call_static(BACKEND, &"cx_bar_bounds", generation, owner, view, -1)
 				if not rect is Rect2: return str(rect)
@@ -318,19 +297,16 @@ func _receive() -> String:
 				return "Unknown CX quickbar event"
 	return ""
 
-func _binding(event: Array) -> String:
-	var keys = panel.key_bindings
-	if not keys.pending.is_empty(): return "Overlapping client key editor"
-	var index := int(event[1])
-	var code := int(event[2])
-	var mods := (Bindings.SHIFT if event[3] else 0) | (Bindings.CTRL if event[4] else 0) | (Bindings.ALT if event[5] else 0)
-	if code & KEY_MASK_META:
-		mods |= Bindings.META
-		code &= ~KEY_MASK_META
-	var ticket: int = keys.begin()
-	var assigned: bool = keys.unbind("hotbar", index, ticket) if code == 0 else keys.assign("hotbar", index,
-		{"key":code, "modifiers":mods}, ticket)
-	if assigned and keys.commit(ticket): return ""
-	var error: String = keys.failure
-	keys.retire()
-	return "Unable to save CX quickbar binding" if error.is_empty() else error
+# Other game commands ask CX whether this physical chord belongs to a slot.
+# The key event itself still reaches CX once through input_event.
+func shortcut(event: InputEventKey) -> int:
+	if not _current() or not panel.shortcut_input_admitted or (panel.quickbar_hidden and not panel.quickbar_hidden_bindings):
+		return -1
+	var code := Bindings.physical(event)
+	if code <= 0: return -1
+	var key := code | (KEY_MASK_META if event.meta_pressed else 0)
+	var slot: Variant = ClassDB.class_call_static(BACKEND, &"cx_bar_shortcut", generation, owner, view, key,
+		int(event.shift_pressed), int(event.ctrl_pressed), int(event.alt_pressed))
+	if slot is int: return slot
+	skin.failure = "CX quickbar shortcut lookup failed: " + str(slot)
+	return -1

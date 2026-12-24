@@ -111,9 +111,18 @@ func custom_quickbar() -> bool:
 	return false
 
 func set_key_bindings(value) -> void:
-	if is_instance_valid(key_bindings) and key_bindings.changed.is_connected(binding_changed): key_bindings.changed.disconnect(binding_changed)
-	key_bindings=value
-	if is_instance_valid(key_bindings): key_bindings.changed.connect(binding_changed)
+	if is_instance_valid(key_bindings):
+		if key_bindings.changed.is_connected(binding_changed): key_bindings.changed.disconnect(binding_changed)
+		if key_bindings.shortcut_bar == self: key_bindings.shortcut_bar = null
+	key_bindings = value
+	if is_instance_valid(key_bindings):
+		key_bindings.changed.connect(binding_changed)
+		key_bindings.shortcut_bar = self
+
+func cx_shortcut(event: InputEventKey) -> int:
+	if not is_instance_valid(native_skin) or native_skin.cx_bar == null: return -1
+	return native_skin.cx_bar.shortcut(event)
+
 func binding_changed() -> void:
 	if not custom_quickbar() and visible and is_instance_valid(cells): render(shown_page)
 

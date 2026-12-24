@@ -28,9 +28,8 @@ public static unsafe partial class LiveClient
         {
             Press = index => CurrentBar().Emit("press", index),
             Swap = (from, to) => { CurrentBar().Emit("swap", from, to); return true; },
-            Bind = (index, key, mods) => CurrentBar().Emit("bind", index, key,
-                (mods & SdlKeymod.Shift) != 0 ? 1 : 0, (mods & SdlKeymod.Ctrl) != 0 ? 1 : 0,
-                (mods & SdlKeymod.LAlt) != 0 ? 1 : 0),
+            WindowKey = static name => (WindowInputs.HudKeys ??
+                throw new InvalidOperationException("Missing quickbar window keys.")).Code(name),
             Move = (x, y) => CurrentBar().Move(x, y),
             TipText = index => CurrentBar().Tip(index)
         });
@@ -267,13 +266,13 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxBarBinding(int generation, long owner, long view, int index, int key, int shift, int ctrl, int alt, byte* name)
+    public static int CxBarShortcut(int generation, long owner, long view, int key, int shift, int ctrl, int alt, int* slot)
     {
         try
         {
-            var bar = ActiveBar(generation, owner, view);
-            QuickbarService.SetStandaloneKey(index, key, Mods(shift, ctrl, alt), Text(name));
-            bar.Keys[index] = true;
+            ActiveBar(generation, owner, view);
+            if (slot == null) throw new ArgumentNullException(nameof(slot));
+            *slot = QuickbarService.StandaloneShortcut(key, Mods(shift, ctrl, alt));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -411,7 +410,6 @@ internal sealed partial class CustomQuickbar : IDisposable
     internal readonly long Owner, View;
     internal readonly QuickbarInput Input;
     internal readonly string[] Tips = new string[QuickbarNative.Buttons];
-    internal readonly bool[] Keys = new bool[QuickbarNative.Buttons];
     internal readonly Queue<(string Name, int[]? Values, Vector2 Position)> Events = new();
     private readonly bool[] _submitted = new bool[QuickbarNative.Buttons];
     private Vector2 _saved;
@@ -524,8 +522,8 @@ internal sealed partial class CustomQuickbar : IDisposable
 
     internal void Publish()
     {
-        if (!StateReady || _submitted.Contains(false) || Keys.Contains(false))
-            throw new InvalidOperationException($"Incomplete CX quickbar for view {View} ({_submitted.Count(s => s)} slots, {Keys.Count(s => s)} keys).");
+        if (!StateReady || _submitted.Contains(false))
+            throw new InvalidOperationException($"Incomplete CX quickbar for view {View} ({_submitted.Count(s => s)} slots).");
         Input.Active = true;
         if (Theme.IsNative && !QuickbarService.StandaloneSkinArmed)
         {

@@ -1,6 +1,6 @@
 extends Node
 # Replacement preferences and pending edits. Original action IDs/defaults and
-# table policy come from Keymap; editable36-slot hotbars are a user extension.
+# table policy come from Keymap. The stock strip has its own editable keys.
 signal changed
 signal capture_changed(active: bool)
 signal gameplay_suspension_changed(active: bool)
@@ -39,6 +39,7 @@ var highlighted:=false
 var highlight_key:=0
 var _highlight_suppressed:=false
 var keyhole_toggle: Callable
+var shortcut_bar
 func _ready() -> void:
 	get_viewport().gui_focus_changed.connect(highlight_focus)
 	get_window().focus_exited.connect(clear_highlight)
@@ -131,7 +132,7 @@ func settings_rows(page: int, text) -> Array:
 		if int(row.page) == page:
 			rows.append({"kind":"normal", "index":int(row.action), "text":text.raw({"strRef":int(row.strRef)})})
 	if page == 1:
-		rows.append({"kind":"heading", "text":"Hotbar key bindings"})
+		rows.append({"kind":"heading", "text":"Stock quickbar key bindings"})
 		for index in 36:
 			rows.append({"kind":"hotbar", "index":index, "text":hotbar_slot_caption(index)})
 	return rows
@@ -229,6 +230,10 @@ func hotbar_index(event: InputEventKey,page: int=0) -> int:
 	return _mapped_hotbar_index(event, page)
 
 func _mapped_hotbar_index(event: InputEventKey, page: int = 0) -> int:
+	# The live bar selects the owner even while a new view awaits its first
+	# presentation. A missing CX match never falls through to stock keys.
+	if is_instance_valid(shortcut_bar) and shortcut_bar.custom_quickbar():
+		return shortcut_bar.cx_shortcut(event)
 	var hotbar: Array = active.hotbar
 	var value:=chord(event); var defaults_list:=hotbar_defaults()
 	# An explicit custom chord wins over the original active-page F-key alias.
@@ -311,5 +316,6 @@ func snapshot() -> Dictionary:
 	return {"ready":bindings_ready,"capturing":capturing,"pending":not pending.is_empty(),"revision":revision,"failure":failure,"hotbar_slots":active.get("hotbar",[]).size(),"highlight":{"enabled":highlighted,"held":highlight_policy.held,"phase":highlight_policy.phase,"doubletap_ms":TooltipPreferences.doubletap_ms},"native_only":true,"full_key_settings_parity":false}
 func close() -> void:
 	if closed: return
+	shortcut_bar = null
 	retire(); closed=true; bindings_ready=false; active.clear(); table={}
 func _exit_tree() -> void: close()

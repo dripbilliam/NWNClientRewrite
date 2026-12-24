@@ -14,9 +14,20 @@ namespace NWNAnalog.AlloyHost;
 public static unsafe partial class LiveClient
 {
     [UnmanagedCallersOnly]
-    public static int StartOffscreenCheck(int shadowLights) =>
-        Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_OFFSCREEN_CHECK") == "1"
-            ? StartRenderer(0, true, shadowLights) : Fail(new InvalidOperationException("Offscreen test is not enabled."));
+    public static int StartOffscreenCheck(int shadowLights)
+    {
+        if (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_OFFSCREEN_CHECK") != "1")
+            return Fail(new InvalidOperationException("Offscreen test is not enabled."));
+        // A test can reopen its own profile across processes. Never accept a
+        // directory from the caller or open the player's normal CX profile.
+        string? id = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID");
+        if (id == null) return StartRenderer(0, true, shadowLights);
+        if (!Guid.TryParseExact(id, "N", out var run))
+            return Fail(new ArgumentException("Invalid offscreen test profile ID."));
+        string profile = Path.Combine(Path.GetDirectoryName(typeof(Program).Assembly.Location)!,
+            "host-data", "profile-checks", run.ToString("N"));
+        return StartRenderer(0, true, shadowLights, profile);
+    }
 
     [UnmanagedCallersOnly]
     public static int CheckTilePixels()

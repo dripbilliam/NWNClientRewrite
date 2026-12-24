@@ -323,7 +323,8 @@ struct Client {
  int (*party_panel)(int, int64_t, int, int, int, int, const char*, const char*, double);
  int (*desktop_notices)(int, int64_t, int, int, const char*, const char*, const char*);
  int (*hud_compass)(int, int64_t, int, int, const char*);
- int (*hud_text_inputs)(const int32_t*, int, const int32_t*, int, int, int);
+ int (*hud_text_inputs)(const int32_t*, int, const int32_t*, int, int, int, int64_t,
+                        int (*)(int64_t, const char*), int (*)(int64_t, int, char*, int));
  int (*note_panel)(int, int, int, const char*);
  int (*note_control)(int, int, int, const char*, const char*, double, double, double, double, double, const char*, const char*, double, double, double, double, double, double);
  int (*note_view)(int, int, int, int, int, int, int, const char*);
@@ -420,7 +421,7 @@ struct Client {
  int (*cx_bar_open)(int, int64_t, int64_t, double, double);
  int (*cx_bar_check_open)(int, int64_t, int64_t, int, int, double, double, int, int, int, int, double, double);
  int (*cx_bar_slot)(int, int64_t, int64_t, int, int, int64_t, int64_t, int, int, int, const char*, const char*, const char*);
- int (*cx_bar_binding)(int, int64_t, int64_t, int, int, int, int, int, const char*);
+ int (*cx_bar_shortcut)(int, int64_t, int64_t, int, int, int, int, int*);
  int (*cx_bar_state)(int, int64_t, int64_t, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int);
  int (*cx_bar_close)(int, int64_t, int64_t);
  int (*cx_bar_bounds)(int, int64_t, int64_t, int, float*);
@@ -1024,7 +1025,7 @@ void bind_client() {
  bind("CxBarOpen", api.cx_bar_open);
  bind("CxBarCheckOpen", api.cx_bar_check_open);
  bind("CxBarSlot", api.cx_bar_slot);
- bind("CxBarBinding", api.cx_bar_binding);
+ bind("CxBarShortcut", api.cx_bar_shortcut);
  bind("CxBarState", api.cx_bar_state);
  bind("CxBarClose", api.cx_bar_close);
  bind("CxBarBounds", api.cx_bar_bounds);
@@ -1363,6 +1364,7 @@ struct CatalogBinding : Variant {
  std::optional<Variant> key_source;
 };
 std::optional<CatalogBinding> catalog;
+std::optional<Variant> hud_key_source;
 std::optional<Variant> spell_owner;
 std::optional<Variant> interact_owner;
 std::optional<Variant> chat_owner;
@@ -1451,6 +1453,14 @@ int key_label(std::optional<Variant>& owner, const char* method, int64_t view, i
   Variant label(*owner, method, args, 1);
   return window_text(label, name, capacity);
  } catch (...) { return -1; }
+}
+
+int hud_window_key(int64_t owner, const char* name) noexcept {
+ return window_key(hud_key_source, owner, name);
+}
+
+int hud_window_name(int64_t owner, int code, char* name, int capacity) noexcept {
+ return key_label(hud_key_source, "window_key_name", owner, code, name, capacity);
 }
 
 int pre_main_window_key(int64_t owner, const char* name) noexcept {
@@ -2707,7 +2717,7 @@ enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, De
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
                 CxBarFlags, CxTooltipDelay, CxBarOpen, CxBarCheckOpen,
                 CxBarSlot,
-                CxBarBinding,
+                CxBarShortcut,
                 CxBarState,
                 CxBarClose,
                 CxBarBounds,
@@ -2991,7 +3001,7 @@ Method methods[] = {
  {Op::DesktopNotices, "desktop_notices", "iliisss", {"generation", "owner", "width", "height", "target", "preparing", "font"}},
  {Op::HudCompass, "hud_compass", "iliis", {"generation", "owner", "show", "width", "font"}},
  {Op::PartyPanel, "party_panel", "iliiiissf", {"generation", "owner", "x", "y", "width", "height", "portrait", "clip", "sample"}},
- {Op::HudTextInputs, "hud_text_inputs", "IIii", {"codepoints", "keys", "ctrl_mask", "shift_mask"}},
+ {Op::HudTextInputs, "hud_text_inputs", "IIiio", {"codepoints", "keys", "ctrl_mask", "shift_mask", "window_keys"}},
  {Op::NotePanel, "note_panel", "iiis", {"generation", "view", "serial", "model"}},
  {Op::NoteControl, "note_control", "iiissfffffssffffff", {"generation", "view", "serial", "tag", "model", "x", "y", "z", "width", "height", "font", "label", "align_h", "align_v", "red", "green", "blue", "alpha"}},
  {Op::NoteView, "note_view", "iiiiiiis", {"generation", "view", "serial", "x", "y", "editable", "focus", "notice"}},
@@ -3083,7 +3093,7 @@ Method methods[] = {
  {Op::CxBarOpen, "cx_bar_open", "iulff", {"generation", "owner", "view", "x", "y"}},
  {Op::CxBarCheckOpen, "cx_bar_check_open", "iuliiffiiiiff", {"generation", "owner", "view", "banks", "side", "scale", "spacing", "locked", "lock_slots", "labels", "hidden", "x", "y"}},
  {Op::CxBarSlot, "cx_bar_slot", "iuliiuuiiisss", {"generation", "owner", "view", "index", "type", "item", "item2", "param", "disabled", "outline", "icon", "count", "tooltip"}},
- {Op::CxBarBinding, "cx_bar_binding", "iuliiiiis", {"generation", "owner", "view", "index", "key", "shift", "ctrl", "alt", "name"}},
+ {Op::CxBarShortcut, "cx_bar_shortcut", "iuliiii", {"generation", "owner", "view", "key", "shift", "ctrl", "alt"}},
  {Op::CxBarState, "cx_bar_state", "iuliiiiiiiiiiiiiii", {"generation", "owner", "view", "mouse_x", "mouse_y", "left", "shift", "ctrl", "alt", "focused", "typing", "modal", "nui_covered", "gui_covered", "has_creature", "ai_active", "options_open", "dragging"}},
  {Op::CxBarClose, "cx_bar_close", "iul", {"generation", "owner", "view"}},
  {Op::CxBarBounds, "cx_bar_bounds", "iuli", {"generation", "owner", "view", "index"}},
@@ -4316,7 +4326,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::HudTextInputs: {
    PackedInput points(args[0], as_indices), keys(args[1], as_indices);
-   rc = client.hud_text_inputs(points.indices(), points.count, keys.indices(), keys.count, integers[2], integers[3]);
+   auto source = object_from_id(object_id(args[4]));
+   if (!source || !cast_object(source, class_tag(Name("RefCounted").data))) return "Missing HUD window key source";
+   const auto owner = static_cast<int64_t>(object_id(args[4]));
+   if (hud_key_source && !current_window_owner(hud_key_source, owner)) return "HUD key owner changed within a window";
+   rc = client.hud_text_inputs(points.indices(), points.count, keys.indices(), keys.count, integers[2], integers[3],
+                               owner, hud_window_key, hud_window_name);
+   if (!rc && !hud_key_source) hud_key_source.emplace(args[4]);
    break;
   }
   case Op::NotePanel:
@@ -5046,9 +5062,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
       integers[7], integers[8], integers[9], text[0].c_str(), text[1].c_str(), text[2].c_str());
    break;
   }
-  case Op::CxBarBinding: {
-   rc = client.cx_bar_binding(integers[0], id, signed64, integers[3], integers[4], integers[5], integers[6],
-      integers[7], text[0].c_str());
+  case Op::CxBarShortcut: {
+   int value{};
+   rc = client.cx_bar_shortcut(integers[0], id, signed64, integers[3], integers[4], integers[5], integers[6], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
    break;
   }
   case Op::CxBarState: {
@@ -5784,7 +5801,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    chat_owner.reset();
    spell_owner.reset();
    interact_owner.reset();
-   if (!rc) started = false;
+   if (!rc) { hud_key_source.reset(); started = false; }
    break;
   case Op::PlayerSample: return output(client.player_sample);
   case Op::Stats: return output(client.stats);
@@ -5912,7 +5929,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxInvEvent ||
        method.op == Op::CxBarBounds ||
        method.op == Op::CxBarPick || method.op == Op::CxBarFlags || method.op == Op::CxTooltipDelay ||
-       method.op == Op::CxBarKey ||
+       method.op == Op::CxBarKey || method.op == Op::CxBarShortcut ||
        method.op == Op::CxBarEvent ||
        method.op == Op::QuickbarBounds || method.op == Op::QuickbarPick ||
        method.op == Op::ActionQueueBounds || method.op == Op::ActionQueuePick ||
@@ -5958,6 +5975,7 @@ void deinitialize(void*, GDExtensionInitializationLevel level) {
  chat_owner.reset();
  spell_owner.reset();
  interact_owner.reset();
+ hud_key_source.reset();
  catalog.reset();
  started = false;
  unregister_class(library, Name("NwnAlloy").data);

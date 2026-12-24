@@ -382,6 +382,20 @@ func _quickbar_checks(ui, desk, presenter, world) -> void:
 	bar.binding_changed()
 	bar.apply_cx_flags(0)
 	_check(bar.buttons[0].shortcut_caption == "F1", "Stale shortcut after revealing the stock bar")
+	# Replacing the view must not let a stock key mask gameplay commands
+	# while CX owns the bar. Returning to stock restores that mapping.
+	var keys := preload("res://systems/native_key_bindings.gd").new()
+	keys.active = {"normal":{"values":{}}, "hotbar":keys.hotbar_defaults()}
+	keys.bindings_ready = true
+	bar.set_key_bindings(keys)
+	_check(keys.hotbar_index(key) == 0, "Missing stock F1")
+	bar.apply_cx_flags(1)
+	_check(keys.hotbar_index(key) == -1, "Stock shortcut leaked into waiting CX view")
+	bar.apply_cx_flags(0)
+	_check(keys.hotbar_index(key) == 0, "Retired CX view suppressed stock F1")
+	bar.set_key_bindings(null)
+	_check(keys.shortcut_bar == null, "Detached bindings retained the bar")
+	keys.free()
 	desk.quickbar = null
 	desk.quickbar_frame = null
 	bar.free()
