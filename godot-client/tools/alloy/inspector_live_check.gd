@@ -57,6 +57,18 @@ static func run(check, world, visit: Dictionary) -> String:
 		var record := {"id":target, "lifetime":lifetime, "bytes":model.detail.to_utf8_buffer().size(), "pages":panel._details.size(),
 				"escapedBytes":JSON.stringify(model.detail).to_utf8_buffer().size(),
 				"models":data.get("model_names", []).size(), "sources":data.get("animation_sources", []).size(), "maxPayload":0}
+		var playback: Dictionary = data.get("cx_playback", {})
+		var plan: Array = world.alloy_creature_models.get(target, [])
+		if not playback.get("available", false) or playback.get("pieces", []).size() != plan.size() or plan.is_empty():
+			return "Inspector lacks the live actor queues " + str(playback.get("reason"))
+		record.pieces = plan.size()
+		record.runs = 0
+		for index in plan.size():
+			var piece: Dictionary = playback.pieces[index]
+			if piece.index != index or piece.resource != plan[index].model:
+				return "Inspector associated a CX queue with the wrong model"
+			record.runs += piece.runs.size()
+		if record.runs == 0: return "DensePerf Inspector actor has no live animation"
 		proof.records.append(record)
 		var assembled := ""
 		for page in record.pages:

@@ -1556,7 +1556,7 @@ async function finish(reason){
     const p=first?.inspector,records=p?.records;
     report.inspectorVerified=!!(p?.closed===true&&p.owner===first.controlled?.id&&p.settings>0&&p.view>p.settings&&
      Array.isArray(records)&&records.length===2&&records.every(r=>r?.id>0&&r.lifetime>0&&r.commands>0&&
-      r.bytes>0&&r.pages>0&&r.maxPayload>0&&r.maxPayload<=131072)&&
+      r.pieces>0&&r.runs>0&&r.bytes>0&&r.pages>0&&r.maxPayload>0&&r.maxPayload<=131072)&&
      records[0].id!==p.owner&&records[0].lifetime!==records[1].lifetime&&
      records[1].id===p.owner&&records[1].models>0&&records[1].sources>0);
    }

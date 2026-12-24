@@ -170,7 +170,7 @@ static func perception_owner_snapshot(owner: Variant, controlled: int, id: int, 
 	return {"available": true, "controlled_id": controlled, "effect_id": entry.effect if entry.effect > 0 else null,
 		"accepted_flags": flags.duplicate() if flags is Array else null}
 
-static func capture(world: Node,id: int,label: String="") -> Dictionary:
+static func capture(world: Node,id: int,label: String="", alloy: Node=null) -> Dictionary:
 	if not is_instance_valid(world) or bool(property(world,"closed",false)) or bool(property(world,"retiring",false)): return {"error":"No active world"}
 	var desired: Dictionary=property(world,"desired",{})
 	if not desired.has(id): return {"error":"Entity is no longer in this world"}
@@ -180,8 +180,11 @@ static func capture(world: Node,id: int,label: String="") -> Dictionary:
 	var wire: Dictionary=source.get("replicated",{}); var state: Dictionary={}
 	for key in ["position","orientation","animation","animationSpeed","animationTime","path","walkRate","runRate","actionFlag","facingTarget","visibility"]:
 		if wire.has(key): state[key]=wire[key].duplicate(true) if wire[key] is Dictionary or wire[key] is Array else wire[key]
-	var result:={"version":1,"kind":"native-entity-inspection","at_unix_ms":int(Time.get_unix_time_from_system()*1000),"generation":int(property(world,"generation",-1)),"area_id":int(property(world,"area_id",-1)),"id":id,"name":label,"object_type":int(source.get("objectType",-1)),"rendered":is_instance_valid(actor),"appearance":source.get("appearance",{}).duplicate(true),"replicated":state,"models":[],"scope":"Explicit local entity diagnostic; received state and current private playback metadata, no server commands or model/clip preparation"}
+	var result:={"version":2,"kind":"native-entity-inspection","at_unix_ms":int(Time.get_unix_time_from_system()*1000),"generation":int(property(world,"generation",-1)),"area_id":int(property(world,"area_id",-1)),"id":id,"name":label,"object_type":int(source.get("objectType",-1)),"rendered":is_instance_valid(actor),"appearance":source.get("appearance",{}).duplicate(true),"replicated":state,"models":[],"scope":"Explicit local entity diagnostic; received state and gameplay requests and live CX actor queues when available, no server commands or model/clip preparation"}
 	result.opacity = opacity_snapshot(world, id, source, actor)
+	if result.object_type in [5, 6]:
+		result.cx_playback = alloy.inspect_actor_runs(world, id, result.object_type) if is_instance_valid(alloy) \
+				else {"available":false, "reason":"no-live-renderer"}
 	if not is_instance_valid(actor): return result
 	result.scene={"visible":actor.is_visible_in_tree() if actor is Node3D else false,"can_process":actor.can_process(),"process_mode":actor.process_mode,"failure":str(property(actor,"failure",""))}
 	result.model_names=property(actor,"model_names",[]).duplicate()
@@ -202,7 +205,9 @@ static func capture(world: Node,id: int,label: String="") -> Dictionary:
 			var name:=str(clip.get("name",""))
 			if not name.is_empty() and not available.has(name): available.append(name)
 		available.sort()
-		var active:=str(model.get("clip",""))
-		var player: AnimationPlayer=model.get("player")
-		result.models.append({"index":index,"resource":str(result.model_names[index]) if index<result.model_names.size() else str(asset.get("name","")),"follow":bool(model.get("follow",false)),"requested_clip":requested,"requested_available":available.has(requested),"active_clip":active,"active_available":available.has(active),"time":float(model.get("last_time",0)),"speed":float(model.get("speed",1)),"loop":bool(model.get("loop",false)),"serial":int(model.get("play_serial",0)),"native_owner":model.get("native_owner")!=null,"player_present":is_instance_valid(player),"player_playing":player.is_playing() if is_instance_valid(player) else false,"instantiated_clips":model.get("names",{}).keys(),"available_clips":available})
+		result.models.append({"index":index, "resource":str(result.model_names[index]) if index<result.model_names.size() else str(asset.get("name","")),
+				"follow":bool(model.get("follow",false)), "requested_clip":requested, "requested_in_asset":available.has(requested),
+				"base_request":{"clip":str(model.get("clip","")), "speed":float(model.get("speed",1)),
+						"loop":bool(model.get("loop",false)), "serial":int(model.get("play_serial",0))},
+				"instantiated_clips":model.get("names",{}).keys(), "asset_clips":available})
 	return result

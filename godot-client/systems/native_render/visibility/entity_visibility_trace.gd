@@ -106,7 +106,9 @@ static func rig_view(actor: Node,id: int) -> Dictionary:
 	for index in mini(models.size(),MAX_MODELS):
 		var model: Variant=models[index]
 		if not model is Dictionary: result.models.append({"available":false,"index":index}); continue
-		result.models.append({"available":true,"index":index,"active_clip":text(model.get("clip")),"time":field(model,"last_time"),"speed":field(model,"speed"),"loop":field(model,"loop"),"serial":field(model,"play_serial")})
+		result.models.append({"available":true,"index":index,
+				"base_request":{"clip":text(model.get("clip")),"speed":field(model,"speed"),
+						"loop":field(model,"loop"),"serial":field(model,"play_serial")}})
 	return result
 static func capture(world: Node,registry: Node,camera: Camera3D,request: Dictionary,limits: Dictionary={}) -> Dictionary:
 	var result:={"version":1,"status":"unavailable","read_only":true,"scope":"explicit cold per-entity observation; no policy changes or new world store","records":[],"errors":[],"truncated":false}

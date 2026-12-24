@@ -46,10 +46,22 @@ func _snapshot(native: bool, strike_ticks: int) -> Array:
 	var result := []
 	var attack := strike_ticks * DT
 	var walk := (10 + strike_ticks) * DT
+	var snapshot := preload("res://systems/native_entity_snapshot.gd").capture(_world, WIZARD_ID, "", _presenter)
+	var playback: Dictionary = snapshot.get("cx_playback", {})
+	if not _check(playback.get("available") == native and playback.has("pieces") == native,
+			"Inspector disclosed a withdrawn queue or lost an admission " + str(playback.get("reason"))): return []
 	for index in _members:
 		var runs := _runs(index, native)
 		if not _check(runs.size() == 2 and runs[0].size() == 6 and runs[1].size() == 6,
 				"missing layered slots " + str([index, native, runs])): return []
+		if native:
+			var piece: Dictionary = playback.pieces[index]
+			if not _check(piece.index == index and piece.resource == _world.alloy_creature_models[WIZARD_ID][index].model
+					and piece.runs.size() == runs.size(), "Inspector reported another piece"): return []
+			for slot in runs.size():
+				var run: Dictionary = piece.runs[slot]
+				if not _check([run.clip,run.flags,run.rate,run.time,run.blend,run.blend_time] == runs[slot],
+						"Inspector changed the CX queue or advanced a clock"): return []
 		var hit: Array = runs[0]
 		var base: Array = runs[1]
 		if not _check(hit[0] == STRIKE and hit[1] == 9 and hit[2] == 1.0

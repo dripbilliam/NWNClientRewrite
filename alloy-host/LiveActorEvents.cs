@@ -60,8 +60,8 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
-    // Read only at withdrawal. An undisclosed gameplay owner resumes from
-    // the actual CX queue, without having to advance another copy in parallel.
+    // Read-only for explicit inspection and withdrawal. The latter resumes
+    // gameplay from the actual CX queue without advancing another copy.
     [UnmanagedCallersOnly]
     public static int ActorRuns(int generation, long id, int index, nint receive, nint context)
     {

@@ -1094,7 +1094,7 @@ func run() -> void:
 		if not entity_inspector.visible and not is_instance_valid(world) and is_instance_valid(render_menu):
 			render_menu.child_closed()
 		apply_playing_options_input())
-	entity_inspector.setup(func():return {"world":world,"generation":epoch,"connection":session_connection,"registry":registry,"camera":camera,"known_objects":gameplay_ui.text.objects if is_instance_valid(gameplay_ui) and gameplay_ui.text!=null else {}},object_name,str(args.report).trim_suffix(".json"),str(args.get("menu-layout","user://native-menu-layout.cfg")))
+	entity_inspector.setup(func():return {"world":world,"generation":epoch,"connection":session_connection,"alloy":_alloy_renderer,"registry":registry,"camera":camera,"known_objects":gameplay_ui.text.objects if is_instance_valid(gameplay_ui) and gameplay_ui.text!=null else {}},object_name,str(args.report).trim_suffix(".json"),str(args.get("menu-layout","user://native-menu-layout.cfg")))
 	set_profiling(render_settings.profiling_enabled)
 	render_menu=MainMenu.new()
 	render_menu.alloy_renderer=_alloy_renderer

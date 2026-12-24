@@ -1031,6 +1031,36 @@ func owns_nui_actor(world, id: int, kind: int) -> bool:
 		and is_instance_valid(combat) and is_instance_valid(combat.rigs) and combat.rigs.targets.get(id) == actor.rigs \
 		and not world.alloy_creature_models.get(id, []).is_empty()
 
+# Explicit local inspection only. Read queues while the entire admitted
+# actor is current. No handback, clip lookup, animation or presentation.
+func inspect_actor_runs(world, id: int, kind: int) -> Dictionary:
+	if _presenting or _main_presenting or not _fault.is_empty():
+		return {"available":false, "reason":"renderer-busy-or-failed"}
+	if not owns_nui_actor(world, id, kind):
+		return {"available":false, "reason":"actor-not-current"}
+	var rigs = _actors[id].rigs
+	if not is_instance_valid(rigs) or not rigs.alloy_actor_bound(id) or not rigs.alloy_error.is_empty():
+		return {"available":false, "reason":"actor-not-bound"}
+	var models: Array = rigs.entities.get(id, {}).get("models", [])
+	var plan: Array = world.alloy_creature_models.get(id, [])
+	if models.is_empty() or plan.size() != models.size():
+		return {"available":false, "reason":"piece-count-mismatch"}
+	var pieces := []
+	for index in models.size():
+		if models[index].get("alloy_piece") != index:
+			return {"available":false, "reason":"piece-binding-mismatch"}
+		var rows: Variant = ClassDB.class_call_static(BACKEND, &"actor_runs", _generation, id, index)
+		if not rows is Array:
+			return {"available":false, "reason":str(rows), "index":index}
+		# Keep CX's queue order. An overlay can precede the base animation.
+		# The raw blend precedes CX's world crossfade weight adjustment.
+		var runs := []
+		for row: Array in rows:
+			runs.append({"clip":row[0], "flags":row[1], "rate":row[2], "time":row[3],
+					"blend":row[4], "blend_time":row[5]})
+		pieces.append({"index":index, "resource":plan[index].model, "runs":runs})
+	return {"available":true, "pieces":pieces}
+
 func has_actor(id: int) -> bool:
 	return _actors.has(id)
 

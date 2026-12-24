@@ -124,7 +124,7 @@ func selected_snapshot() -> Dictionary:
 		var active: Dictionary = world.desired[selected_id].get("object", {})
 		if not Lifetime.matches(active, selected_lifetime):
 			return {"error":"World and received entity lifetimes differ. Refresh and select it again."}
-	var value:=Snapshot.capture(world,selected_id,entity_name(source)) if world.desired.has(selected_id) else {"version":1,"kind":"native-entity-inspection","id":selected_id,"name":entity_name(source),"rendered":false,"admission":"not_in_render_desired","missing_received_fields_stay_unavailable":true}
+	var value:=Snapshot.capture(world,selected_id,entity_name(source),scope.get("alloy")) if world.desired.has(selected_id) else {"version":2,"kind":"native-entity-inspection","id":selected_id,"name":entity_name(source),"rendered":false,"admission":"not_in_render_desired","missing_received_fields_stay_unavailable":true}
 	value.received_source=source.duplicate(true)
 	value.visibility_trace=VisibilityTrace.capture(world,scope.get("registry"),scope.get("camera"),trace_request(world,scope,{"ids":[selected_id]}))
 	return value

@@ -564,13 +564,14 @@ test('functional Alloy visits require full gameplay checks and cannot satisfy a 
   check.visits[0].inspector=proof;
   return receipt({alloy_live_check:check},true,{},true,false,false,false,false,false,'4',false,true);
  };
- const row={id:22,lifetime:6,commands:14,bytes:161820,pages:4,maxPayload:50400,models:10,sources:12};
+ const row={id:22,lifetime:6,commands:14,bytes:161820,pages:4,maxPayload:50400,pieces:10,runs:2,models:10,sources:12};
  const player={...row,id:21,lifetime:5};
  const proof={settings:1,view:2,owner:21,closed:true,records:[row,player]};
  assert.equal(inspect(proof).success,true);
  assert.equal(inspect(null).success,false);
  for(const failure of [{settings:2},{owner:22},{closed:false},{records:[row]},{records:[player,player]},
   {records:[row,{...player,lifetime:6}]},{records:[{...row,maxPayload:131073},player]},
+  {records:[{...row,pieces:0},player]},{records:[row,{...player,runs:0}]},
   {records:[{...row,commands:0},player]},{records:[row,{...player,sources:0}]}]){
   const report=inspect({...proof,...failure});
   assert.equal(report.inspectorVerified,false);

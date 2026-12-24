@@ -79,6 +79,13 @@ func _sequence() -> void:
 	if not _ok(ClassDB.class_call_static(BACKEND, &"advance_world_scene", GENERATION, 0.016, WIZARD_ID, 2, 0.0, 0.0, 0.0)): return
 	if not _inspect("a_gnome", "plparrys", 1): return
 	if not _query("plparrys",1.0,0,true) or not _check(rigs._alloy_animation(0,"plparrys")[0] > 0.0, "stationary native playhead"): return
+	var inspected := preload("res://systems/native_entity_snapshot.gd").capture(_world, WIZARD_ID, "", _presenter)
+	if not _check(inspected.get("cx_playback", {}).get("available", false), "missing Inspector actor"): return
+	var found := false
+	for run: Dictionary in inspected.cx_playback.pieces[0].runs:
+		if run.clip == "plparrys" and run.time == rigs._alloy_animation(0,"plparrys")[0]: found = true
+	if not _check(found and not inspected.models[0].instantiated_clips.has("plparrys"),
+			"Inspector lost the playing CX add-in outside the rig library"): return
 	# A normal gameplay request for a shared name must select the installed
 	# add-in's actual AnimDef even though the gameplay rig has a base clip.
 	if not _check(model.has("stock_body_owner"), "body playback owner missing"): return

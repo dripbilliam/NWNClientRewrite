@@ -70,6 +70,7 @@ function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]
     }
     $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"
     if ($Name -in 'catalog_inputs_test','light_input_owner_check','wardrobe_pixels_check','equipment_pixels_check','creature_pixels_check','actor_lifetime_check','effect_models_check','nameplate_pixels_check','pose_pixels_check',
+            'actor_callback_check','actor_withdrawal_check','add_in_check','actor_part_pose_check',
             'playback_pixels_check','playback_late_check','loose_item_check','foot_inputs_check','tile_pixels_check','keyhole_world_check','pick_segment_check','water_noise_check','program_texture_check') {
         # The notice and live HUD checks require the GUI runtime's font exports.
         $gui = Get-Content -LiteralPath "$project/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
@@ -325,6 +326,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'equipment_clock_check' 'Equipment clock guards verified'
             Invoke-AlloyClientCheck 'actor_callback_check' 'Alloy actor callbacks verified'
             Invoke-AlloyClientCheck 'actor_withdrawal_check' 'Alloy actor withdrawal verified'
+            Invoke-AlloyClientCheck 'add_in_check' 'Alloy add-in loading verified'
             Invoke-AlloyClientCheck 'actor_part_pose_check' 'Alloy projectile actor part poses verified'
             Invoke-AlloyClientCheck 'effect_models_check' 'Alloy installed effect models verified'
             Invoke-AlloyClientCheck 'effect_models_check' 'Alloy installed effect models verified' @('--','--model-template=packed') '-packed'
