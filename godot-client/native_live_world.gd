@@ -85,6 +85,7 @@ var screen_capture=preload("res://systems/native_screen_capture.gd").new()
 var authenticated:=false
 var closing:=false
 var finish_acknowledged:=false
+var _finish_last_byte := 0
 var _native_entry_snapshot: Dictionary={}
 const ENTRY_PLAYER_ARRIVAL_LIMIT := 16
 var _entry_player_arrival: Dictionary = {}
@@ -557,6 +558,9 @@ func _send_profiled(value: Dictionary) -> void:
 		_drive_enqueued=true
 	elif kind=="area-ready":
 		_entry_ready_enqueued(value)
+	elif kind=="finished" and closing:
+		# Like area-ready, this message cannot be coalesced with an observation.
+		_finish_last_byte = int(protocol_output.stats.bytes_sent) + protocol_output.queued_bytes
 	elif kind=="examine" and is_instance_valid(gameplay_ui):
 		gameplay_ui.begin_examine_request(int(value.get("targetId",-1)), value)
 	elif kind=="interact" and value.get("action") == "door.open" and is_instance_valid(gameplay_ui):
@@ -611,6 +615,7 @@ func receive(message: Dictionary) -> void:
 	if closing and message.get("kind")!="finish-ack": return
 	match str(message.get("kind","")):
 		"finish-ack":
+			if not closing or _finish_last_byte == 0 or int(protocol_output.stats.bytes_sent) < _finish_last_byte: return
 			finish_acknowledged=true
 			if creation_runtime.enabled:creation_runtime.event("finish:ack-received",creation_runtime_values())
 		"setup":
@@ -1435,6 +1440,33 @@ func _poll_protocol_finish() -> bool:
 	if protocol_output.failure != OK or peer.get_status() != StreamPeerTCP.STATUS_CONNECTED: return false
 	return _receive_protocol_input(peer.get_available_bytes())
 
+func _wait_for_protocol_finish() -> void:
+	var finish_start:=Time.get_ticks_msec()
+	var finish_deadline:=finish_start+2000
+	var finish_polls:=0
+	while not finish_acknowledged and peer.get_status()==StreamPeerTCP.STATUS_CONNECTED:
+		if Time.get_ticks_msec() >= finish_deadline:
+			# A delayed process_frame can leave the complete reply unread.
+			# Consume only bytes already waiting. Never wait again or retry an error.
+			if protocol_output.failure != OK or protocol_output.queued_bytes != 0: break
+			var remaining := peer.get_available_bytes()
+			if remaining > 0: report.protocol_finish_buffered_bytes = remaining
+			while remaining > 0 and not finish_acknowledged:
+				var before := protocol_input_bytes
+				finish_polls += 1
+				if not _receive_protocol_input(remaining) or protocol_input_bytes == before: break
+				remaining -= protocol_input_bytes - before
+			break
+		finish_polls+=1
+		if not _poll_protocol_finish(): break
+		if not finish_acknowledged: await process_frame
+	report.protocol_finish_ack=finish_acknowledged
+	if not finish_acknowledged:
+		report.protocol_finish_wait={"observed_at_ms":int(Time.get_unix_time_from_system()*1000),
+			"elapsed_ms":Time.get_ticks_msec()-finish_start,"polls":finish_polls,"status":peer.get_status(),
+			"available":peer.get_available_bytes() if peer.get_status()==StreamPeerTCP.STATUS_CONNECTED else 0,
+			"incomplete_frame_bytes":frames.pending.size()}
+
 func _profile_tick() -> void:
 	if closing: return
 	var phase_began := FrameProfile.begin()
@@ -2242,19 +2274,7 @@ func shutdown() -> void:
 	if creation_runtime.enabled:creation_runtime.event("finish:finished-enqueue-before",creation_runtime_values())
 	send({"kind":"finished","success":report.success})
 	if creation_runtime.enabled:creation_runtime.event("finish:finished-enqueue-after",creation_runtime_values())
-	var finish_start:=Time.get_ticks_msec()
-	var finish_deadline:=finish_start+2000
-	var finish_polls:=0
-	while not finish_acknowledged and peer.get_status()==StreamPeerTCP.STATUS_CONNECTED and Time.get_ticks_msec()<finish_deadline:
-		finish_polls+=1
-		if not _poll_protocol_finish(): break
-		if not finish_acknowledged: await process_frame
-	report.protocol_finish_ack=finish_acknowledged
-	if not finish_acknowledged:
-		report.protocol_finish_wait={"observed_at_ms":int(Time.get_unix_time_from_system()*1000),
-			"elapsed_ms":Time.get_ticks_msec()-finish_start,"polls":finish_polls,"status":peer.get_status(),
-			"available":peer.get_available_bytes() if peer.get_status()==StreamPeerTCP.STATUS_CONNECTED else 0,
-			"incomplete_frame_bytes":frames.pending.size()}
+	await _wait_for_protocol_finish()
 	report.protocol_input_bytes=protocol_input_bytes
 	report.protocol_output=protocol_output.snapshot()
 	report.clean_exit=report.success and finish_acknowledged and report.workers_remaining==0

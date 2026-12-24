@@ -41,6 +41,7 @@ func _pair() -> bool:
 	report = {}
 	closing = false
 	finish_acknowledged = false
+	_finish_last_byte = 0
 	session_connection = 7
 	authenticated = false
 	var expected := "1".repeat(64)
@@ -76,8 +77,8 @@ func _pair() -> bool:
 				_errors.append("Wrong local session hello or retained launch ticket")
 				return false
 		OS.delay_msec(1)
-	_errors.append("Missing hello (status %d, accepted %s, bytes %d, failure %s)" % [
-		peer.get_status(), _writer != null, bytes.size(), report.get("failure", "")])
+	_errors.append("Missing hello (status %d, accepted %s, bytes %d, authenticated %s, output %s, failure %s)" % [
+		peer.get_status(), _writer != null, bytes.size(), authenticated, protocol_output.snapshot(), report.get("failure", "")])
 	return false
 
 func _transfer(bytes: PackedByteArray) -> bool:
@@ -127,6 +128,7 @@ func _check_link() -> void:
 		_test_live()
 		_test_read_boundary()
 		_test_finish()
+		await _test_delayed_finish()
 		_test_output_failure()
 		_test_peer_write_loss()
 	if _writer != null: _writer.disconnect_from_host()
@@ -212,7 +214,16 @@ func _test_finish() -> void:
 	if not _pair():
 		_errors.append("Cannot reconnect for full finish")
 		return
+	_expect(_transfer(ack) and _receive_protocol_input(ack.size()) and not finish_acknowledged,
+		"Accepted acknowledgement during gameplay")
 	closing = true
+	_expect(_transfer(ack) and _receive_protocol_input(ack.size()) and not finish_acknowledged,
+		"Accepted acknowledgement before the shutdown request")
+	send({"kind":"finished", "success":true})
+	_expect(protocol_output.flush(Callable(peer, "put_partial_data"), 1) == OK and protocol_output.queued_bytes > 0,
+		"Missing partial shutdown request")
+	_expect(_transfer(ack) and _receive_protocol_input(ack.size()) and not finish_acknowledged,
+		"Accepted acknowledgement before the complete shutdown request")
 	var stale := (JSON.stringify({"connection":session_connection - 1, "kind":"finish-ack"}) + "\n").to_utf8_buffer()
 	_expect(_transfer(stale) and _poll_protocol_finish(), "Cannot check prior session acknowledgement")
 	_expect(not finish_acknowledged and report.get("stale_session_messages") == 1, "Old connection acknowledged the new session")
@@ -221,6 +232,24 @@ func _test_finish() -> void:
 	_expect(not finish_acknowledged and _deliveries.size() == before and frames.pending == prefix, "Shutdown routed late HUD data")
 	_expect(_transfer("\n".to_utf8_buffer()) and _poll_protocol_finish(), "Cannot receive final delimiter")
 	_expect(finish_acknowledged and frames.pending.is_empty() and report == {"stale_session_messages":1}, "Complete acknowledgement missing on a new connection")
+
+func _test_delayed_finish() -> void:
+	if not _pair():
+		_errors.append("Cannot reconnect for delayed finish")
+		return
+	closing = true
+	send({"kind":"finished", "success":true})
+	# Start the production wait. Deliver the reply after the first empty read,
+	# then hold this headless test's update until the ordinary deadline passes.
+	_wait_for_protocol_finish()
+	var ack := (JSON.stringify({"connection":session_connection, "kind":"finish-ack"}) + "\n").to_utf8_buffer()
+	_expect(protocol_output.queued_bytes == 0 and not finish_acknowledged, "Finish did not flush before waiting")
+	_expect(_transfer(ack), "Cannot deliver the pending reply")
+	OS.delay_msec(2050)
+	await process_frame
+	_expect(report.get("protocol_finish_ack", false) and not report.has("protocol_finish_wait")
+		and report.get("protocol_finish_buffered_bytes") == ack.size() and protocol_input_bytes == ack.size()
+		and frames.pending.is_empty(), "Missed a complete acknowledgement queued before the deadline")
 
 func _test_output_failure() -> void:
 	if not _pair():
