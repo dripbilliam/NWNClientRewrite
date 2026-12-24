@@ -82,7 +82,7 @@ export class ServerBrowserService{
  async renderOrDiscover(){
   // Cached results are immediately reusable across tabs/openings. The first
   // permitted Internet view starts discovery without a separate refresh click.
-  if(this.tab==='Internet'&&this.policy.internet&&!this.internetLoaded&&this.now()>=this.refreshReadyAt)await this.refreshInternet();
+  if(this.tab==='Internet'&&this.policy.internet&&!this.internetLoaded&&this.now()>=this.refreshReadyAt)await this.refreshInternet(this.status);
   else await this.render();
  }
  async saveDefaultPlayerName(name){
@@ -105,22 +105,29 @@ export class ServerBrowserService{
   else if(previous!=null){this.profileName=undefined;const name=this.playerName?.trim()??this.saved?.profileDefault??'';this.direct={...this.direct,name};if(this.lastAttempt)this.lastAttempt={...this.lastAttempt,name};}
   if(publish&&this.owned()&&!this.busy)await this.render();
  }
- async refreshInternet(){
+ async refreshInternet(openingError=''){
   if(this.tab!=='Internet')throw Error('Select Internet to refresh the server list');
   if(!this.policy.internet)throw Error('Internet discovery is not enabled for this session');
   if(this.now()<this.refreshReadyAt)throw Error('Wait two seconds between server refreshes');
   const epoch=this.epoch,controller=this.controller;
   // Keep this deadline across resets, tab changes and connection retirement.
   this.refreshReadyAt=this.now()+REFRESH_COOLDOWN_MS;
-  this.busy=true;this.status='Reading the Internet server list…';await this.render();
+  // A return from a failed join can start discovery immediately. Keep its
+  // reason on both initial views. A user refresh starts with a clean status.
+  this.busy=true;this.status=openingError||'Reading the Internet server list…';await this.render();
   if(!this.owned(epoch))return;
   try{
    const data=await this.discover({signal:controller.signal});
    if(!Array.isArray(data)||data.length>10000)throw Error('Invalid Internet server list');
    const rows=[],seen=new Set();
    for(const value of data){try{const row=browserRow(value),key=serverKey(row);if(!seen.has(key)){seen.add(key);rows.push(row);}}catch{}}
-   if(this.owned(epoch)){this.internetRows=rows;this.internetLoaded=true;this.page=0;this.status=`${rows.length} servers`;}
-  }catch(e){if(this.owned(epoch)){this.status=e.message;throw e;}}
+   if(this.owned(epoch)){this.internetRows=rows;this.internetLoaded=true;this.page=0;this.status=openingError||`${rows.length} servers`;}
+  }catch(e){
+   if(this.owned(epoch)){
+    if(!openingError){this.status=e.message;throw e;}
+    this.status=openingError+' '+e.message;
+   }
+  }
   finally{if(this.owned(epoch)){this.busy=false;await this.render();}}
  }
  catalogRows(){const source=this.tab==='Internet'?this.internetRows:this.tab==='Favorites'?this.saved.favorites:this.tab==='History'?this.saved.history:[],search=this.filter.toLocaleLowerCase();

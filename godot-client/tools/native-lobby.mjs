@@ -186,7 +186,7 @@ export class NativeLobby {
    if(connection===this.connection){this.busy=false;this.emit();}
   }
  }
- async leave(message){
+ async leave(message,returnError=''){
   this.requireOwner(message);if(this.cancelling||typeof message.saveCharacter!=='boolean')throw Error('Invalid disconnect request');
   this.resetPages();
   this.playingCharacterProfile='';
@@ -195,6 +195,10 @@ export class NativeLobby {
   this.creating=false;this.previewVersion++;this.selected=this.preview=null;this.servers.clear();this.emit();
   try{await this.disconnect({saveCharacter:message.saveCharacter,targetSession});}
   catch(error){this.error=error.message;}
-  finally{this.session=null;this.phase='menu';this.vaultId=null;this.cancelling=false;this.busy=false;this.transferring=false;this.portalDestinationConnection=null;this.emit();}
+  finally{
+   this.session=null;this.phase='menu';this.vaultId=null;this.cancelling=false;this.busy=false;this.transferring=false;this.portalDestinationConnection=null;
+   if(returnError)this.error=returnError;
+   this.emit();
+  }
  }
 }

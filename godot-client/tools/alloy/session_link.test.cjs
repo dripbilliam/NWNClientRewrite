@@ -91,18 +91,23 @@ test('a local close in a multibyte HUD command never submits the partial line', 
   assert.deepEqual(errors, []);
 });
 
-test('a ready send completing during rejoin stays with its original connection', async () => {
+function readyCommand() {
   const fs = require('node:fs');
   const vm = require('node:vm');
-  const {EventEmitter} = require('node:events');
-  const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
-  const {createEntryPlayerArrivals} = require('../native-entry-player-arrivals.cjs');
   const source = fs.readFileSync(require.resolve('../native-session-host.cjs'), 'utf8');
   const start = source.indexOf("if(message.kind==='area-ready')");
   const stop = source.indexOf("if(playersFixture&&['native-players'", start);
   assert.ok(start > 0 && stop > start);
-  const run = vm.compileFunction('return (async () => {' + source.slice(start, stop) + '})();',
-    ['message','session','lobby','report','crashContext','entryPlayerArrivalSessions']);
+  return vm.compileFunction('return (async () => {' + source.slice(start, stop) + '})();',
+    ['message','session','lobby','report','crashContext','entryPlayerArrivalSessions',
+     'directPortal','ownsConnection','ending','authenticated']);
+}
+
+test('a ready send completing during rejoin stays with its original connection', async () => {
+  const {EventEmitter} = require('node:events');
+  const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
+  const {createEntryPlayerArrivals} = require('../native-entry-player-arrivals.cjs');
+  const run = readyCommand();
   const peer = new EventEmitter();
   let complete;
   peer.sendGameMessage = () => new Promise(resolve => { complete = resolve; });
@@ -127,6 +132,115 @@ test('a ready send completing during rejoin stays with its original connection',
   assert.deepEqual(report.areas, [{connection:1, id:51, generation:1}]);
   assert.deepEqual(recorded, [['area-ready', {connection:1, areaId:51, generation:1}]]);
   assert.equal(session.phase, 'area-loading');
+});
+
+test('failed area admission releases only the area that still owns the send', async t => {
+  const {EventEmitter} = require('node:events');
+  const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
+  const {NativeLobby} = await import('../native-lobby.mjs');
+  const {NativeDirectPortal} = await import('../native-direct-portal.mjs');
+  const run = readyCommand();
+  for (const change of ['current', 'generation', 'area', 'rejoin', 'cancel', 'closed']) {
+    await t.test(change, async () => {
+      const peer = new EventEmitter();
+      let rejectSend, disconnects = 0, sent;
+      peer.sendGameMessage = bytes => new Promise((_, reject) => {
+        sent = [...bytes].slice(0, 3);
+        rejectSend = reject;
+      });
+      peer.disconnect = async () => { disconnects++; };
+      const session = new NetworkGameSession({peer, resources:{}, identity:{dispose(){}}, build:{dispose(){}}});
+      session.areaGeneration = 3;
+      session.world.areaId = 51;
+      session.phase = 'area-loading';
+      const published = [], report = {areas:[]};
+      const lobby = new NativeLobby({
+        publish: value => published.push(value),
+        disconnect: async ({targetSession,saveCharacter}) => {
+          assert.equal(targetSession, session);
+          assert.equal(saveCharacter, false);
+          assert.equal(portal.snapshot().boundConnection, null);
+          await targetSession.disconnect();
+        }
+      });
+      lobby.connection = 7;
+      lobby.attach(session, 7);
+      session.publish();
+      const portal = new NativeDirectPortal({
+        lobby, policy:{}, configFor:() => null, prepare:assert.fail, install:assert.fail,
+        isCurrent:(s,c) => s === lobby.session && c === lobby.connection
+      });
+      portal.bind(session, 7);
+      t.after(() => portal.dispose());
+      const message = {kind:'area-ready',connection:7,generation:3,areaId:51};
+      const pending = run(message, session, lobby, report, {record:assert.fail}, new WeakMap(),
+        portal, m => m.connection === lobby.connection && !session.closed, false, true);
+      assert.deepEqual(sent, [112,4,3]);
+      assert.equal(session.areaReadySent, true);
+      if (change === 'generation') session.areaGeneration++;
+      if (change === 'area') session.world.areaId++;
+      if (change === 'rejoin') {
+        lobby.connection++;
+        lobby.attach(new NetworkGameSession({peer:new EventEmitter(), resources:{}}), lobby.connection);
+      }
+      if (change === 'cancel') lobby.cancelling = true;
+      if (change === 'closed') session.finish();
+      const before = lobby.snapshot(), owner = lobby.session;
+      rejectSend(Error('private transport detail'));
+      await pending;
+      assert.deepEqual(report.areas, []);
+      if (change !== 'current') {
+        assert.equal(disconnects, 0);
+        assert.equal(lobby.session, owner);
+        assert.deepEqual(lobby.snapshot(), before);
+        assert.equal(report.areaReadyFailure, undefined);
+        return;
+      }
+      assert.equal(disconnects, 1);
+      assert.equal(session.closed, true);
+      assert.equal(lobby.session, null);
+      assert.deepEqual(published.slice(-2).map(m => [m.connection,m.state.phase]), [[8,'disconnecting'],[8,'menu']]);
+      const {state} = published.at(-1);
+      assert.equal(state.canJoin, true);
+      assert.match(state.error, /could not confirm area entry.*reconnect/i);
+      assert.doesNotMatch(JSON.stringify(published), /private transport detail/);
+      assert.deepEqual(report.areaReadyFailure, {connection:7,id:51,generation:3});
+    });
+  }
+});
+
+test('first browser discovery keeps the entry failure until manual refresh', async () => {
+  const {ServerBrowserService} = await import('../server-browser-service.mjs');
+  const {ServerEndpointPolicy} = await import('../server-endpoint.mjs');
+  const {NativeLobby} = await import('../native-lobby.mjs');
+  const {defaultBrowserFilters} = await import('../server-browser-filters.mjs');
+  for (const offline of [false, true]) {
+    let now = 10000, fetches = 0;
+    const views = [], lobby = new NativeLobby({publish:assert.fail});
+    lobby.error = 'Could not confirm area entry. Please reconnect.';
+    const service = new ServerBrowserService({
+      lobby, policy:new ServerEndpointPolicy({internet:true}), now:() => now,
+      store:{load:async () => ({favorites:[],history:[],last:{},browserFilters:defaultBrowserFilters()}), settled:async () => {}},
+      send:m => views.push(m), settings:async () => ({}),
+      discover:async () => {
+        if (++fetches === 1 && offline) throw Error('Discovery unavailable');
+        return [{host:'127.0.0.1',port:5121,serverName:'Local'}];
+      }
+    });
+    await service.command({connection:lobby.connection,operation:'open',listTab:'Internet'});
+    assert.equal(fetches, 1);
+    assert.deepEqual(views.map(v => v.busy), [true,false]);
+    assert.ok(views.every(v => v.kind === 'browser-view' && v.status.startsWith(lobby.error)));
+    assert.equal(views.at(-1).canJoin, true);
+    assert.equal(views.at(-1).rows.length, offline ? 0 : 1);
+    if (offline) assert.match(views.at(-1).status, /Discovery unavailable/);
+    now += 2000;
+    await service.command({connection:lobby.connection,operation:'refresh',viewId:views.at(-1).viewId});
+    assert.equal(fetches, 2);
+    assert.equal(views.at(-1).rows.length, 1);
+    assert.doesNotMatch(views.at(-1).status, /reconnect/);
+    await service.retire();
+  }
 });
 
 function trip() {

@@ -3429,7 +3429,23 @@ async function finish(reason){
    // Keep the area receipt and crash context on the admitted session.
    const {connection,areaId,generation}=message;
    entryPlayerArrivalSessions.get(session)?.areaReadyReceived(session);
-   if(!session.areaReadySent)await session.areaReady(generation);
+   if(!session.areaReadySent){
+    try{await session.areaReady(generation);}
+    catch(error){
+     // The client emits one receipt per area. It cannot retry this send, and
+     // the gameplay notice panel is unavailable until entry succeeds.
+     if(ending||!authenticated||!ownsConnection(message)||lobby.cancelling||lobby.session!==session||
+        session.closed||session.areaGeneration!==generation||session.world.areaId!==areaId)return;
+     if(session.phase!=='area-loading'||session.areaReadySent)throw error;
+     report.areaReadyFailure={connection,id:areaId,generation};
+     // Detach before leave advances the connection. The normal disconnect
+     // callback retires the presentation, catalog and server peer.
+     const cleanup=directPortal.cancel(session,connection);
+     const leaving=lobby.leave({connection,saveCharacter:false},'Could not confirm area entry. Please reconnect.');
+     await Promise.all([cleanup,leaving]);
+     return;
+    }
+   }
    report.areas.push({connection,id:areaId,generation});
    crashContext.record('area-ready',{connection,areaId,generation});
    return;
