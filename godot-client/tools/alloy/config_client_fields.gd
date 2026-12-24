@@ -89,13 +89,6 @@ func fields() -> Array:
 func _visuals(f: Fields, p: Options) -> void:
 	f.resettable = true
 	f.section = "World visuals"
-	f.add("atmosphere_enabled", "Outdoor atmosphere", "check", p.atmosphere_enabled, not p.atmosphere_available)
-	var no_atmosphere := not p.atmosphere_available or not p.atmosphere_enabled
-	f.number("atmosphere_density", "Outdoor atmosphere density", p.atmosphere_density, 0, 1, 0.01, no_atmosphere)
-	f.choice("atmosphere_torch_dust_density", "Torch dust density", p.atmosphere_torch_dust_density,
-		Layout.CHOICES.atmosphere_torch_dust_density, no_atmosphere)
-	f.number("atmosphere_distance", "Outdoor atmosphere distance", p.atmosphere_distance,
-		Options.ATMOSPHERE_MIN_DISTANCE, Options.ATMOSPHERE_MAX_DISTANCE, 1, no_atmosphere)
 	f.add("focused_fixture_lights", "Focused fixture lights", "check", p.focused_fixture_lights, not p.focused_fixture_lights_available)
 	f.resettable = false
 
@@ -109,7 +102,7 @@ func _debug(f: Fields, p: Options) -> void:
 	f.resettable = false
 	f.number("gamma", "Gamma", p.gamma_value, Layout.GammaPreference.MINIMUM, Layout.GammaPreference.MAXIMUM, Layout.GammaPreference.STEP)
 	f.add("tile_borders_enabled", "Show scenery beyond area edges", "check", p.tile_borders_enabled, false, "Applies on next load.")
-	f.toggle(p, "show_dust_light_bounds")
+	f.toggle(p, "show_dust_light_bounds", true, "CX Air does not expose the old torch dust light bounds.")
 	f.choice("gore", "Violence", p.gore, Layout.VIOLENCE_LABELS)
 	f.section = "World loading"
 	f.section = "Performance"

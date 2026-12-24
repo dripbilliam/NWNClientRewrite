@@ -4,7 +4,6 @@ const TooltipPreferences = preload("res://systems/native_data/tooltip_preference
 const VIOLENCE_LABELS := ["Low", "Full", "Special"] # Stock TLK 66092, 66194, 66195
 # Source captions shared with the local Game Options editor.
 const CHOICES := {
-	"atmosphere_torch_dust_density": [["Off", 0], ["Low", 1], ["Medium", 2], ["High", 3]],
 	"spatial_audio_mode": ["Original", "Headphones", "Speakers"],
 	"radial_submenu_mode": ["Off","Hovered branch","All branches"],
 	"radial_text_mode": ["Off","Hovered action","All actions"],

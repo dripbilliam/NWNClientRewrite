@@ -3,7 +3,6 @@ extends Node
 signal particles_changed(value: bool)
 signal tile_borders_changed(value: bool)
 signal show_blockers_changed(value: bool)
-signal dust_light_bounds_changed(enabled: bool)
 signal gamma_changed(value: float)
 signal fov_changed(value: float)
 signal profiling_changed(value: bool)
@@ -62,7 +61,6 @@ signal scene_render_scale_changed
 signal high_quality_visuals_changed(enabled: bool)
 signal stock_shiny_water_changed(enabled: bool)
 signal focused_fixture_lights_changed(enabled: bool)
-signal atmosphere_changed
 signal creature_wind_changed(mode: int)
 signal anisotropy_changed(level: int)
 signal targeting_feedback_changed(mode: int)
@@ -99,11 +97,6 @@ const EXPOSURE_MAX := 4.0
 const EXPOSURE_DEFAULT := 1.0
 const TONE_MAPPING_MODES := ["original", "shoulder", "aces", "neutral"]
 const TONE_MAPPING_LABELS := ["Original", "Shoulder", "ACES", "Neutral"]
-const ATMOSPHERE_DEFAULT_DENSITY := 0.5
-const ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY := 1
-const ATMOSPHERE_DEFAULT_DISTANCE := 36.0
-const ATMOSPHERE_MIN_DISTANCE := 8.0
-const ATMOSPHERE_MAX_DISTANCE := 80.0
 const STOCK_PRESET_MSAA := "graphics.video.anti-aliasing.mode"
 const STOCK_PRESET_AO := "graphics.fbo.ssao.enabled"
 const POINT_SHADOW_MIN := 0
@@ -145,10 +138,6 @@ const STOCK_CONFIG_KEYS := {
 	"stock_cast_all_shadow_types": ["graphics.shadows", "all-types-can-cast-dynamic"],
 	"high_quality_visuals": ["graphics.effects", "high-quality"],
 	"stock_shiny_water": ["graphics.water", "shiny"],
-	"atmosphere_enabled": ["graphics.atmosphere", "enabled"],
-	"atmosphere_density": ["graphics.atmosphere", "density"],
-	"atmosphere_torch_dust_density": ["graphics.atmosphere", "torch-dust-density"],
-	"atmosphere_distance": ["graphics.atmosphere", "distance"],
 	"scene_render_scale_percent": ["graphics.upscaling", "render-scale-percent"],
 	"scene_upscaler": ["graphics.upscaling", "mode"],
 	"stock_grass_mode": ["graphics.grass", "mode"],
@@ -164,7 +153,6 @@ const STOCK_CONFIG_KEYS := {
 	"background_fps": ["graphics.framelimiter", "background_fps"],
 	"non_interactive_fps": ["graphics.framelimiter", "non_interactive_fps"],
 	"debug_selector_visible": ["debug.panel", "visible"],
-	"show_dust_light_bounds": ["debug.graphics", "torch-dust-light-bounds"],
 	"startup_splash": ["graphics.intro.splash", "enabled"],
 	"movies_enabled": ["graphics.movies", "enabled"],
 	"intro_movie_enabled": ["graphics.movies.intro", "enabled"],
@@ -279,11 +267,6 @@ var movie_playback_available := false
 var render_cloaks_enabled := true
 var high_quality_visuals := true
 var stock_shiny_water := true
-var atmosphere_enabled := false
-var atmosphere_density := ATMOSPHERE_DEFAULT_DENSITY
-var atmosphere_torch_dust_density := ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY
-var atmosphere_distance := ATMOSPHERE_DEFAULT_DISTANCE
-var atmosphere_available := false
 var stock_grass_available := false
 var stock_grass_mode := StockGrass.DEFAULT_MODE
 var stock_grass_distance := StockGrass.DEFAULT_FAR_SQUARED
@@ -449,30 +432,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	stock_tracy_available = OS.get_environment("NWN_STOCK_TRACY_AVAILABLE") == "1"
 	var saved_shiny_water: Variant = config.get_value("graphics.water", "shiny", true)
 	stock_shiny_water = saved_shiny_water if saved_shiny_water is bool else true
-	var saved_atmosphere: Variant = config.get_value("graphics.atmosphere", "enabled", false)
-	atmosphere_enabled = saved_atmosphere is bool and saved_atmosphere
-	var saved_atmosphere_density: Variant = config.get_value("graphics.atmosphere", "density", ATMOSPHERE_DEFAULT_DENSITY)
-	if (saved_atmosphere_density is int or saved_atmosphere_density is float) and is_finite(float(saved_atmosphere_density)):
-		atmosphere_density = clampf(float(saved_atmosphere_density), 0.0, 1.0)
-	else:
-		atmosphere_density = ATMOSPHERE_DEFAULT_DENSITY
-	# Preserve the closest indoor density when upgrading a shared-density profile.
-	var legacy_dust_density := ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY
-	if atmosphere_density == 0.0:
-		legacy_dust_density = 0
-	elif atmosphere_density >= 0.875:
-		legacy_dust_density = 3
-	elif atmosphere_density >= 0.625:
-		legacy_dust_density = 2
-	var saved_dust_density: Variant = config.get_value("graphics.atmosphere", "torch-dust-density", legacy_dust_density)
-	atmosphere_torch_dust_density = ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY
-	if saved_dust_density is int and saved_dust_density >= 0 and saved_dust_density <= 3:
-		atmosphere_torch_dust_density = saved_dust_density
-	var saved_atmosphere_distance: Variant = config.get_value("graphics.atmosphere", "distance", ATMOSPHERE_DEFAULT_DISTANCE)
-	if (saved_atmosphere_distance is int or saved_atmosphere_distance is float) and is_finite(float(saved_atmosphere_distance)):
-		atmosphere_distance = clampf(float(saved_atmosphere_distance), ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE)
-	else:
-		atmosphere_distance = ATMOSPHERE_DEFAULT_DISTANCE
 	var saved_render_scale: Variant = config.get_value("graphics.upscaling", "render-scale-percent", 100)
 	scene_render_scale_percent = saved_render_scale if saved_render_scale is int and SCENE_RENDER_SCALES.has(saved_render_scale) else 100
 	var saved_upscaler: Variant = config.get_value("graphics.upscaling", "mode", SCENE_UPSCALER_DEFAULT)
@@ -781,13 +740,6 @@ func set_manual_minimap_placement(enabled: bool) -> void:
 	if stock_edit_originals.is_empty(): persist("manual_minimap_placement", enabled, "interface")
 	manual_minimap_placement_changed.emit(enabled)
 
-func set_show_dust_light_bounds(enabled: bool) -> void:
-	if show_dust_light_bounds == enabled: return
-	show_dust_light_bounds = enabled
-	if stock_edit_originals.is_empty():
-		persist("torch-dust-light-bounds", enabled, "debug.graphics")
-	dust_light_bounds_changed.emit(enabled)
-
 func set_show_world_while_loading(enabled: bool) -> void:
 	if show_world_while_loading == enabled:
 		return
@@ -990,7 +942,6 @@ func stock_values() -> Dictionary:
 		"show_world_while_loading": show_world_while_loading,
 		"particles_enabled": particles_enabled,
 		"block_gameplay_input_in_options": block_gameplay_input_in_options,
-		"show_dust_light_bounds": show_dust_light_bounds,
 		"ui_scale_unconstrained": is_instance_valid(window_settings) and window_settings.unconstrained,
 		"client_ui_scale": window_settings.written_scale if is_instance_valid(window_settings) else 1.0,
 		"client_ui_fixed_scale": window_settings.fixed_scale if is_instance_valid(window_settings) else 1.0,
@@ -1003,10 +954,6 @@ func stock_values() -> Dictionary:
 		"stock_cast_all_shadow_types": stock_cast_all_shadow_types,
 		"high_quality_visuals": high_quality_visuals,
 		"stock_shiny_water": stock_shiny_water,
-		"atmosphere_enabled": atmosphere_enabled,
-		"atmosphere_density": atmosphere_density,
-		"atmosphere_torch_dust_density": atmosphere_torch_dust_density,
-		"atmosphere_distance": atmosphere_distance,
 		"scene_render_scale_percent": scene_render_scale_percent,
 		"scene_upscaler": scene_upscaler,
 		"stock_grass_mode": stock_grass_mode,
@@ -1549,45 +1496,6 @@ func enhanced_light_curve() -> Vector3:
 	return Vector3(enhanced_light_curve_values.light_cutoff_range,
 		enhanced_light_curve_values.light_intensity_at_range, enhanced_light_curve_values.light_max_intensity)
 
-func set_atmosphere_available(available: bool) -> void:
-	if atmosphere_available == available:
-		return
-	atmosphere_available = available
-	atmosphere_changed.emit()
-	stock_values_changed.emit()
-
-func set_atmosphere_enabled(enabled: bool) -> void:
-	if stock_edit_originals.is_empty() or not atmosphere_available:
-		return
-	_apply_atmosphere(enabled, atmosphere_density, atmosphere_distance, atmosphere_torch_dust_density)
-
-func set_atmosphere_density(value: float) -> void:
-	if stock_edit_originals.is_empty() or not atmosphere_available or not atmosphere_enabled or not is_finite(value):
-		return
-	_apply_atmosphere(atmosphere_enabled, clampf(value, 0.0, 1.0), atmosphere_distance, atmosphere_torch_dust_density)
-
-func set_atmosphere_torch_dust_density(value: int) -> void:
-	if stock_edit_originals.is_empty() or not atmosphere_available or not atmosphere_enabled or value < 0 or value > 3:
-		return
-	_apply_atmosphere(atmosphere_enabled, atmosphere_density, atmosphere_distance, value)
-
-func set_atmosphere_distance(value: float) -> void:
-	if stock_edit_originals.is_empty() or not atmosphere_available or not atmosphere_enabled or not is_finite(value):
-		return
-	_apply_atmosphere(atmosphere_enabled, atmosphere_density,
-		clampf(value, ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE), atmosphere_torch_dust_density)
-
-func _apply_atmosphere(enabled: bool, density: float, distance: float, torch_dust_density: int) -> void:
-	if (atmosphere_enabled == enabled and atmosphere_density == density and atmosphere_distance == distance
-			and atmosphere_torch_dust_density == torch_dust_density):
-		return
-	atmosphere_enabled = enabled
-	atmosphere_density = density
-	atmosphere_distance = distance
-	atmosphere_torch_dust_density = torch_dust_density
-	atmosphere_changed.emit()
-	stock_values_changed.emit()
-
 func set_stock_shiny_water(enabled: bool) -> void:
 	if stock_edit_originals.is_empty(): return
 	apply_stock_shiny_water(enabled)
@@ -1827,8 +1735,6 @@ func cancel_stock_edit() -> void:
 	set_gamma(stock_edit_originals.gamma)
 	_apply_tone_mapping(stock_edit_originals.exposure, stock_edit_originals.tone_mapping_mode)
 	apply_stock_shiny_water(stock_edit_originals.stock_shiny_water)
-	_apply_atmosphere(stock_edit_originals.atmosphere_enabled, stock_edit_originals.atmosphere_density,
-		stock_edit_originals.atmosphere_distance, stock_edit_originals.atmosphere_torch_dust_density)
 	_apply_scene_render_scale(stock_edit_originals.scene_render_scale_percent, stock_edit_originals.scene_upscaler)
 	_apply_stock_grass(stock_edit_originals.stock_grass_mode, stock_edit_originals.stock_grass_distance)
 	_apply_grass_enhancements(stock_edit_originals.grass_density_scale, stock_edit_originals.grass_wind_scale,
@@ -1899,7 +1805,6 @@ func cancel_stock_edit() -> void:
 	set_show_world_while_loading(stock_edit_originals.show_world_while_loading)
 	set_particles_enabled(stock_edit_originals.particles_enabled)
 	set_block_gameplay_input_in_options(stock_edit_originals.block_gameplay_input_in_options)
-	set_show_dust_light_bounds(stock_edit_originals.show_dust_light_bounds)
 	var restore_keyhole := false
 	for field: String in KEYHOLE_KEYS:
 		var key: String = KEYHOLE_KEYS[field]
@@ -1954,10 +1859,7 @@ func commit_stock_edit() -> Error:
 		var load_error := saved.load(preference_path)
 		if load_error != OK and load_error != ERR_FILE_NOT_FOUND: return load_error
 		for field: String in STOCK_CONFIG_KEYS:
-			# An outdoor density edit must keep the torch preset from an older shared-density profile.
-			var keep_migrated_dust: bool = field == "atmosphere_torch_dust_density" \
-				and current.atmosphere_density != stock_edit_originals.atmosphere_density
-			if current[field] == stock_edit_originals[field] and not keep_migrated_dust: continue
+			if current[field] == stock_edit_originals[field]: continue
 			var entry: Array = STOCK_CONFIG_KEYS[field]
 			var value: Variant=TextEncoding.LEGACY_NAMES[current[field]] if field=="legacy_codepage" else current[field]
 			if field=="language_override": value=GameLanguage.NAMES[value]

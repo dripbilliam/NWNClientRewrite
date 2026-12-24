@@ -64,11 +64,12 @@ internal static class TilePixelCheck
         int lodFrames = AuthoredLodPixels.Run(area, vk, log);
         LiveArea.ApplyTileTexture(area.Scene, left, "");
         CheckFrame("cleared", 0);
+        CheckAir(area, vk, log);
         area.DeleteTile(0);
         DbAnim.Settle();
         DbFeed.FoldFrame();
         CheckFrame("deleted", -1);
-        if (AlloyRenderer.FrameSeq != first + 8 + lodFrames || vk.Presents != 0 || vk.HostFrameHeld || vk.Faults != 0)
+        if (AlloyRenderer.FrameSeq != first + 11 + lodFrames || vk.Presents != 0 || vk.HostFrameHeld || vk.Faults != 0)
             throw new InvalidOperationException("Unexpected frame or presentation state after tile checks.");
 
         void CheckFrame(string stage, int channel)
@@ -111,6 +112,30 @@ internal static class TilePixelCheck
                 log.Info(result);
                 if (matches < 1000) throw new InvalidDataException("Wrong tile output " + result);
             }
+        }
+    }
+
+    // Exercise the CX settings on the installed scene through its regular DB pass.
+    // Only observe the simulation here. The client has no atmosphere switch of its own.
+    private static void CheckAir(LiveArea area, VkBackend vk, ExtenderLog log)
+    {
+        bool saved = Air.Enabled.V;
+        try
+        {
+            Sample(false);
+            Sample(true);
+            Sample(false);
+            log.Info("CX Air stopped, advanced and stopped again through the world pass.");
+        }
+        finally { Air.Enabled.Set(saved); }
+
+        void Sample(bool enabled)
+        {
+            Air.Enabled.Set(enabled);
+            float before = AirScene.Clock;
+            ReadFrame(area, vk, new(10, 5, 18), Quaternion.Identity, 40, .02f);
+            if (AirScene.On() != enabled || (enabled ? AirScene.Clock <= before : AirScene.Clock != before))
+                throw new InvalidDataException($"CX Air enabled={enabled}, active={AirScene.On()}, clock={before}/{AirScene.Clock}.");
         }
     }
 

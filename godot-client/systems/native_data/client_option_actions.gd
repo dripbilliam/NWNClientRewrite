@@ -15,7 +15,6 @@ static func register(p) -> Dictionary:
 		"gamma": p.set_gamma,
 		"tile_borders_enabled": p.set_tile_borders_enabled,
 		"gore": p.set_gore,
-		"show_dust_light_bounds": p.set_show_dust_light_bounds,
 		"hide_host_and_single_player_options": p.set_hide_host_and_single_player_options,
 		"native_window_placement": p.set_native_window_placement,
 		"manual_minimap_placement": p.set_manual_minimap_placement,

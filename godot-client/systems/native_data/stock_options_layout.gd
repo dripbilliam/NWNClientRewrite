@@ -1,7 +1,6 @@
 extends RefCounted
 
 const GammaPreference = preload("res://systems/native_data/gamma_preference.gd")
-const RenderSettings = preload("res://systems/native_render_settings.gd")
 const TooltipPreferences = preload("res://systems/native_data/tooltip_preferences.gd")
 const ClientOptionsLayout = preload("res://systems/native_data/client_options_layout.gd")
 const LargeDialogFont = preload("res://systems/native_data/large_dialog_font.gd")
@@ -64,10 +63,6 @@ const DEFAULTS := {
 	"stock_cast_all_shadow_types": true,
 	"high_quality_visuals": true,
 	"stock_shiny_water": true,
-	"atmosphere_enabled": false,
-	"atmosphere_density": RenderSettings.ATMOSPHERE_DEFAULT_DENSITY,
-	"atmosphere_torch_dust_density": RenderSettings.ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY,
-	"atmosphere_distance": RenderSettings.ATMOSPHERE_DEFAULT_DISTANCE,
 	"debug_selector_visible": false,
 	"frame_limiter_enabled": WindowSettings.FRAME_LIMIT_DEFAULTS.frame_limiter_enabled,
 	"foreground_fps": WindowSettings.FRAME_LIMIT_DEFAULTS.foreground_fps,

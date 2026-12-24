@@ -60,7 +60,8 @@ const SETTINGS_VALUES := {
 	"graphics.atmosphere/density":["num",0.0,1.0],
 	"graphics.atmosphere/torch-dust-density":["int",0,3],
 	"graphics.materials/detail":["int",0,2],
-	"graphics.atmosphere/distance":["num",Render.ATMOSPHERE_MIN_DISTANCE,Render.ATMOSPHERE_MAX_DISTANCE],
+	# Preserve the retired distance range only for existing portable profiles.
+	"graphics.atmosphere/distance":["num",8.0,80.0],
 	"rendering/creature_shadow_detail":["int",0,2], "game.language/override":["choice",Language.NAMES],
 	"graphics.window/mode":["choice",WindowPolicy.WINDOW_MODE_NAMES], "graphics.video/vsync_mode":["choice",WindowPolicy.VSYNC_NAMES],
 	"graphics.video/msaa_samples":["choice",WindowPolicy.MSAA_SAMPLES], "graphics.video.anisotropic-filtering/mode":["choice",Render.Anisotropy.LEVELS],

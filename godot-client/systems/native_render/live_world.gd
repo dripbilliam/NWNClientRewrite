@@ -41,7 +41,6 @@ var _creature_wind_configured := false
 var _creature_wind_mode := CreatureWind.DEFAULT_MODE
 var _creature_wind_visibility: Callable
 var _creature_wind_client_mode: Callable
-var _atmosphere_dust_observer: Callable
 var catalog
 var terrain
 var borders_started:=false
@@ -142,43 +141,6 @@ func shadow_focus() -> Dictionary:
 		if not pose.is_empty():return {"position":global_transform*pose.position,"source":"controlled-pose"}
 	if has_priority_origin:return {"position":global_transform*priority_origin,"source":"area-entry"}
 	return {}
-func set_atmosphere_dust_observer(callback: Callable) -> void:
-	if not closed and not retiring and callback.is_valid():
-		_atmosphere_dust_observer = callback
-
-func clear_atmosphere_dust_observer(callback: Callable) -> void:
-	if _atmosphere_dust_observer == callback:
-		_atmosphere_dust_observer = Callable()
-
-# Use within the frame observer while an actor still holds its previous displayed pose.
-func atmosphere_dust_motion(id: int, focus: Vector3, reach: float) -> Dictionary:
-	if closed or retiring or not focus.is_finite() or not is_finite(reach) or reach <= 0.0:
-		return {}
-	var wanted: Dictionary = desired.get(id, {})
-	if wanted.is_empty() or not installed.has(id) or installed[id] != wanted.key:
-		return {}
-	var object: Dictionary = wanted.object
-	if int(object.get("objectType", 0)) != 5 or int(object.get("areaId", -1)) != area_id or object.get("replicationRemoved", false):
-		return {}
-	var actor: Node3D = instances.get(id)
-	if not is_instance_valid(actor) or actor.is_queued_for_deletion() or actor.get_parent() != self \
-			or not actor.is_inside_tree() or actor.has_meta(GoreModel.UNLOADED):
-		return {}
-	var movement: Dictionary = motion.objects.get(id, {})
-	var displayed: Variant = movement.get("render")
-	if not displayed is Vector3 or not displayed.is_finite() or int(movement.get("correction", 0)) > 0:
-		return {}
-	var next_position := to_global(Vector3(displayed.x, displayed.z, -displayed.y))
-	if next_position.distance_squared_to(focus) > reach * reach:
-		return {}
-	var step := next_position - actor.global_position
-	var displacement := Vector2(step.x, step.z)
-	if step.length_squared() > 2.25 or displacement.length_squared() < 0.000001:
-		return {}
-	if id != controlled_id and (not actor.is_visible_in_tree() or not _creature_wind_visibility.is_valid() \
-			or int(_creature_wind_visibility.call(id, actor)) != 1):
-		return {}
-	return {"position": next_position, "displacement": displacement}
 
 func observe_facing_target(object: Dictionary) -> void:
 	var id:=int(object.id)
@@ -1942,9 +1904,6 @@ func _profile_process(delta: float) -> void:
 		FrameProfile.count("count_drive_display_updates", changed_display_xy.size())
 		drive_collision.sync_motion_ids(changed_display_xy)
 		FrameProfile.finish("drive_publish_motion", drive_publish_began)
-	# Collision and the optional dust observer share the displayed-motion batch.
-	if not changed_display_xy.is_empty() and _atmosphere_dust_observer.is_valid():
-		_atmosphere_dust_observer.call(self, changed_display_xy, delta)
 	var priority_began:=FrameProfile.begin()
 	update_stream_priority()
 	FrameProfile.finish("world_stream_priority_ms",priority_began)
@@ -2772,7 +2731,6 @@ func begin_retirement() -> void:
 	var began:=FrameProfile.begin()
 	retiring=true
 	alloy_creature_models.clear()
-	_atmosphere_dust_observer = Callable()
 	_clear_departing_creatures()
 	if is_instance_valid(targeting_feedback): targeting_feedback.retire()
 	if is_instance_valid(trap_presentation): trap_presentation.retire()
@@ -2875,7 +2833,6 @@ func close() -> void:
 	if closed: return
 	closed=true
 	alloy_creature_models.clear()
-	_atmosphere_dust_observer = Callable()
 	_clear_departing_creatures()
 	if is_instance_valid(targeting_feedback): targeting_feedback.retire()
 	if is_instance_valid(trap_presentation): trap_presentation.retire()

@@ -19,10 +19,6 @@ var stock_general_work_bridge := GeneralWorkBridge.new()
 var sqlite_trace_directory:=""
 var render_settings
 var _launch_shadow_limit := -1 # No explicit override. CX owns the budget.
-const NativeAtmosphere := preload("res://systems/native_render/native_atmosphere.gd")
-const DustLightDebug := preload("res://systems/native_render/dust_light_debug.gd")
-var _atmosphere: NativeAtmosphere
-var _dust_light_debug: DustLightDebug
 var area_audio_handoff: AreaAudioHandoff
 var stock_options
 var pregame_pointer
@@ -166,8 +162,6 @@ func native_material_policy_ready() -> void:
 
 func configure_area_environment() -> void:
 	super.configure_area_environment()
-	if is_instance_valid(render_settings):
-		apply_atmosphere()
 	environment.direction_calendar_source = direction_calendar_snapshot.bind(
 		weakref(environment), weakref(world), epoch)
 
@@ -221,45 +215,6 @@ func native_world_catalog_ready() -> void:
 	pending_resource_overrides.clear()
 	configure_spell_targeting_profile()
 	configure_keyhole_profile()
-
-func apply_atmosphere() -> void:
-	if (not is_instance_valid(environment) or not is_instance_valid(world) or world.closed or world.retiring
-			or not render_settings.atmosphere_available or not render_settings.atmosphere_enabled
-			or (render_settings.atmosphere_density <= 0.0 and render_settings.atmosphere_torch_dust_density == 0)):
-		close_atmosphere()
-		return
-	if is_instance_valid(_atmosphere) and _atmosphere.get_parent() != environment:
-		close_atmosphere()
-	if not is_instance_valid(_atmosphere):
-		_atmosphere = NativeAtmosphere.new()
-		_atmosphere.configure(environment)
-		environment.add_child(_atmosphere)
-	_atmosphere.set_quality(render_settings.atmosphere_density, render_settings.atmosphere_distance,
-		render_settings.atmosphere_torch_dust_density)
-	apply_dust_light_debug(render_settings.show_dust_light_bounds)
-
-func apply_dust_light_debug(enabled: bool) -> void:
-	if not is_instance_valid(_atmosphere):
-		return
-	if enabled == is_instance_valid(_dust_light_debug):
-		return
-	_atmosphere.set_dust_debug_enabled(enabled)
-	if enabled:
-		_dust_light_debug = DustLightDebug.new()
-		_dust_light_debug.configure(_atmosphere.dust_debug_sources)
-		_atmosphere.add_child(_dust_light_debug)
-	else:
-		_dust_light_debug.retire()
-		_dust_light_debug.queue_free()
-		_dust_light_debug = null
-
-func close_atmosphere() -> void:
-	if not is_instance_valid(_atmosphere):
-		return
-	apply_dust_light_debug(false)
-	_atmosphere.close()
-	_atmosphere.queue_free()
-	_atmosphere = null
 
 func configure_keyhole_profile() -> void:
 	var available := is_instance_valid(_alloy_renderer)
@@ -546,8 +501,6 @@ func _configure_native_scene_visibility() -> void:
 
 func native_scene_retiring(owner: Node3D) -> void:
 	if is_instance_valid(_alloy_renderer): _alloy_renderer.retire(owner)
-	if is_instance_valid(environment) and environment.lighting_world != null and environment.lighting_world.get_ref() == owner:
-		close_atmosphere()
 	if is_instance_valid(development_assets) and development_assets.world == owner:
 		development_assets.set_world(null)
 
@@ -1026,9 +979,6 @@ func run() -> void:
 	start_stock_general_work()
 	if is_instance_valid(_alloy_renderer):
 		render_settings.stock_shiny_water_changed.connect(_alloy_renderer.sync_shiny_water)
-	render_settings.set_atmosphere_available(NativeAtmosphere.supported())
-	render_settings.atmosphere_changed.connect(apply_atmosphere)
-	render_settings.dust_light_bounds_changed.connect(apply_dust_light_debug)
 	render_settings.set_local_server_options_editable(args.get("offline-replay", "") != "true")
 	var installed_sources: Dictionary=ticket.get("preworkSources",{})
 	var install:=str(installed_sources.get("install",""))

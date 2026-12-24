@@ -82,6 +82,10 @@ func _run() -> void:
 	seed.set_value("graphics.water", "reflection-quality", 3)
 	seed.set_value("graphics.weather-surfaces", "enabled", true)
 	seed.set_value("graphics.weather-surfaces", "low-cost", true)
+	seed.set_value("debug.graphics", "torch-dust-light-bounds", true)
+	seed.set_value("graphics.atmosphere", "enabled", true)
+	seed.set_value("graphics.atmosphere", "density", 0.7)
+	seed.set_value("graphics.atmosphere", "distance", 28.0)
 	seed.set_value("graphics.shadows", "max-casting-lights", 4)
 	seed.set_value("graphics.shadows.environment", "enabled", false)
 	seed.set_value("rendering", "creature_shadow_detail", 1)
@@ -177,6 +181,15 @@ func _run() -> void:
 				"Retired weather surface setting still registered " + key)
 	# The player can change these in CX. Stale clicks and resets from an old
 	# window must not write the former settings or bring back a graphics preset.
+	for key in ["atmosphere_enabled", "atmosphere_density", "atmosphere_distance", "atmosphere_torch_dust_density"]:
+		_expect(not fields.has(key) and not fields.has("client/" + key) and not draft.defaults.has(key)
+				and not draft.setters.has(key) and key not in owner and not owner.has_method("set_" + key),
+				"Retired atmosphere option " + key)
+		panel._action("client/" + key, false)
+		panel._action("@reset", key)
+	panel._action("client/show_dust_light_bounds", false)
+	_expect(fields["client/show_dust_light_bounds"].disabled and not panel._client._actions.has("show_dust_light_bounds")
+			and owner.show_dust_light_bounds, "Unavailable dust debug input")
 	for key in ["graphics_preset_10", "graphics_preset_11", "graphics_preset_12", "msaa_samples",
 			"anisotropy", "exposure", "tone_mapping_mode", "stock_shadow_light_limit", "stock_grass_mode",
 			"stock_grass_distance", "grass_density_scale", "grass_wind_scale", "grass_character_parting",
@@ -307,6 +320,11 @@ func _run() -> void:
 	draft.receive_player_name({"requestId":requests.back().requestId, "accepted":true, "name":"New"})
 	_expect(owner.stock_edit_originals.is_empty() and seed.load(path) == OK and seed.get_value("graphics.water", "shiny")
 			and seed.get_value("rendering", "particles_enabled", true)
+			and seed.get_value("debug.graphics", "torch-dust-light-bounds")
+			and seed.get_value("graphics.atmosphere", "enabled")
+			and is_equal_approx(seed.get_value("graphics.atmosphere", "density"), 0.7)
+			and seed.get_value("graphics.atmosphere", "distance") == 28.0
+			and not seed.has_section_key("graphics.atmosphere", "torch-dust-density")
 			and seed.get_value("graphics.shadows", "max-casting-lights") == 4
 			and seed.get_value("enhancements", "quickbar_banks") == 3 and seed.get_value("enhancements", "quickbar_hidden")
 			and seed.get_value("enhancements", "hilite_style") == "glow"
