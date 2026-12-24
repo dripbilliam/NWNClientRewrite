@@ -608,6 +608,16 @@ func _check_map(visit: Dictionary) -> bool:
 			or str(player.portraitKey).is_empty() or not player.health is Dictionary:
 		_fail("Incomplete DensePerf player panel or unexpected layout %s, expected %s" % [actual, panel])
 		return false
+	if OS.get_environment("NWNANALOG_ALLOY_INSPECTOR_CHECK") == "1" and is_same(visit, result.visits[0]):
+		if not result.functional_only or result.endpoint != "127.0.0.1:5135":
+			_fail("Entity Inspector check requires isolated DensePerf")
+			return false
+		_advance("Entity Inspector", 45)
+		issue = await preload("res://tools/alloy/inspector_live_check.gd").run(self, world, visit)
+		if session.closing or not is_processing(): return false
+		if not issue.is_empty():
+			_fail(issue)
+			return false
 	if OS.get_environment("NWNANALOG_ALLOY_OPTIONS_GEAR_CHECK") == "1":
 		_advance("Options gear", 30)
 		visit.optionsGear = await preload("res://tools/alloy/options_gear_check.gd").run(self, world, visit)

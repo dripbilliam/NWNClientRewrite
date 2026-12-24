@@ -117,12 +117,21 @@ func _action(id: String, value: Variant) -> void:
 			_revision += 1
 		"@export":
 			if value != _revision or not inspection.can_export: return
+			var prior := inspection.last_export
 			inspection.export_selected()
-			if not inspection.can_export: _paginate_detail()
+			_sync_export(prior)
 		"@scenery":
 			if _pre > 0: return
 			scenery_armed = true
 		"@cancel": hide()
+	_changed()
+
+func _sync_export(prior: String) -> void:
+	# A successful export captures fresh data. A withdrawn selection clears
+	# its record. Discard pending page clicks for either previous document.
+	if inspection.last_export != prior or not inspection.can_export:
+		_paginate_detail()
+		_revision += 1
 	_changed()
 
 func _covered_by_profiles() -> bool:
@@ -140,7 +149,9 @@ func _input(event: InputEvent) -> void:
 		scenery_armed = false
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		scenery_armed = false
+		var prior := inspection.last_export
 		inspection.inspect_scenery(event.position)
+		_sync_export(prior)
 	get_viewport().set_input_as_handled()
 
 func blocks_pointer(point: Vector2) -> bool:

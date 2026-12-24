@@ -200,7 +200,9 @@ func write_export(value: Dictionary,suffix: String) -> void:
 	if FileAccess.file_exists(path): status="Export filename already exists."; return
 	var file:=FileAccess.open(path,FileAccess.WRITE)
 	if file==null: status="Could not open entity export: "+error_string(FileAccess.get_open_error()); return
-	file.store_string(JSON.stringify(value,"  ")); var error:=file.get_error(); file.close()
+	var snapshot := JSON.stringify(value, "  ")
+	file.store_string(snapshot); var error:=file.get_error(); file.close()
 	if error!=OK: status="Entity export failed: "+error_string(error); return
-	last_export=path; detail=JSON.stringify(value,"  "); status="Exported: "+path.get_file()
+	if suffix == "scenery": _clear_selection()
+	last_export=path; detail=snapshot; status="Exported: "+path.get_file()
 	if DisplayServer.get_name()!="headless": DisplayServer.clipboard_set(ProjectSettings.globalize_path(path))

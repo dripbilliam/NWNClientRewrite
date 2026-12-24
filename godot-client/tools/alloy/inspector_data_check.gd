@@ -71,13 +71,33 @@ func _exercise(model: Inspection, game: Gameplay, world: World, scope: Dictionar
 		panel._action("@detailNext", packet.revision)
 		panel._action("@detailNext", packet.revision)
 	_expect(assembled == large, "lost or duplicated content in a paged record")
-	panel._action("@export", panel._revision)
+	# Export recaptures current playback. Its displayed pages must belong to
+	# the new record even when the old one was on its final page.
+	oversized.replicated.animation = 8
+	game._update_disclosures([oversized], [])
+	var prior_revision: int = panel._revision
+	panel._action("@export", prior_revision)
+	var displayed: Dictionary = JSON.parse_string(panel._data()).inspector
+	_expect(displayed.detailPage == 0 and displayed.revision > prior_revision and "".join(panel._details) == model.detail
+		and JSON.parse_string(model.detail).received_source.replicated.animation == 8, "export left old detail pages or revision")
+	panel._action("@detailNext", prior_revision)
+	_expect(panel._detail_page == 0, "stale page input moved a new export")
 	var full_path := model.last_export
 	if full_path.begins_with(prefix + ".entity-71-") and FileAccess.file_exists(full_path):
 		var full: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(full_path))
 		_expect(full.received_source.replicated.description == oversized.replicated.description, "export lost full detail")
 		_expect(DirAccess.remove_absolute(full_path) == OK, "large export cleanup")
 	else: _expect(false, "large export missing")
+	# Scenery replaces the detail document without retaining an unrelated
+	# creature as the Export target.
+	model.write_export({"kind":"native-scenery-inspection","test":true}, "scenery")
+	panel._sync_export(full_path)
+	var scenery: Dictionary = JSON.parse_string(panel._data()).inspector
+	_expect(scenery.selected == -1 and not scenery.canExport and scenery.detail == model.detail
+		and scenery.detailPages == 1 and scenery.revision > displayed.revision, "scenery retained the old selection or pages")
+	if model.last_export.begins_with(prefix + ".scenery-") and FileAccess.file_exists(model.last_export):
+		_expect(DirAccess.remove_absolute(model.last_export) == OK, "scenery export cleanup")
+	else: _expect(false, "scenery export missing")
 	var crowd := []
 	for i in 2200: crowd.append(_row(500 + i, "Scout " + "山".repeat(25) + str(i)))
 	game._snapshot_disclosures(crowd, false)

@@ -210,6 +210,9 @@ const connectTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CONNECT_CHECK==='
 if(connectTrial&&(hudFixture||!process.argv.includes('--server=127.0.0.1:5135')||
    process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||!process.argv.includes('--detailed-profiling=off')))
  throw Error('Connection check requires an isolated untimed DensePerf run on 5135');
+const inspectorTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_INSPECTOR_CHECK==='1';
+if(inspectorTrial&&(!traceHudTravel||hudFixture||!process.argv.includes('--detailed-profiling=off')))
+ throw Error('The Inspector check requires the isolated untimed DensePerf HUD on 5135');
 const optionsGearTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_OPTIONS_GEAR_CHECK==='1';
 if(optionsGearTrial&&(hudFixture||!process.argv.includes('--server=127.0.0.1:5135')||
    process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||!process.argv.includes('--detailed-profiling=off')))
@@ -1549,6 +1552,14 @@ async function finish(reason){
        row.actorId===rejoined.controlled?.id&&row.generation===rejoined.epoch&&row.connection===rejoined.connection&&row.areaId===rejoined.area_id;
      }));
    }
+   if(inspectorTrial){
+    const p=first?.inspector,records=p?.records;
+    report.inspectorVerified=!!(p?.closed===true&&p.owner===first.controlled?.id&&p.settings>0&&p.view>p.settings&&
+     Array.isArray(records)&&records.length===2&&records.every(r=>r?.id>0&&r.lifetime>0&&r.commands>0&&
+      r.bytes>0&&r.pages>0&&r.maxPayload>0&&r.maxPayload<=131072)&&
+     records[0].id!==p.owner&&records[0].lifetime!==records[1].lifetime&&
+     records[1].id===p.owner&&records[1].models>0&&records[1].sources>0);
+   }
    if(optionsGearTrial){
     const expected=['idle','options','confirmation','cancelled','controls','returned','hover','pressed','released','closed','reopened','held','interrupted','newParent','staleRelease','resumed','dismissed'];
     const admissions=[first,travel,rejoined];
@@ -2014,7 +2025,7 @@ async function finish(reason){
        c.covered&&c.stale&&c.unchanged&&a?.connection===p.connection&&a.requestId===p.requestId&&a.installed&&a.preview;
      }));
    }
-   const complete=(!traceHudTravel||report.alloyBackpackCheck.complete&&report.creatureExamineVerified&&report.placeableExamineVerified)&&(!connectTrial||report.chooserVerified&&report.loadingVerified!==false&&report.splashVerified!==false)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&(!spellActionTrial||report.spellDropsVerified)&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const complete=(!inspectorTrial||report.inspectorVerified)&&(!traceHudTravel||report.alloyBackpackCheck.complete&&report.creatureExamineVerified&&report.placeableExamineVerified)&&(!connectTrial||report.chooserVerified&&report.loadingVerified!==false&&report.splashVerified!==false)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&(!spellActionTrial||report.spellDropsVerified)&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&

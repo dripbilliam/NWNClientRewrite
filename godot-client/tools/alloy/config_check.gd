@@ -5,7 +5,7 @@ const Pointer = preload("res://tools/alloy/hud_tooltip_check.gd")
 
 static func _guard(session, child, view: int) -> String:
 	if not is_instance_valid(session) or session.closing or not is_instance_valid(child) \
-			or session.stock_options != child or child.preferences != session.render_settings \
+			or (child != session.get("entity_inspector") and (session.stock_options != child or child.preferences != session.render_settings)) \
 			or not child.visible or view <= 0 or child.view != view:
 		return "Native Game Options changed owner during the input check"
 	if not session.root.has_focus(): return "Native Game Options input requires the focused client window"
@@ -67,7 +67,7 @@ static func click(session, child, id: String) -> String:
 		return "Missing native press on %s at %s for view %d (flags %s)" % [id, point, view, held]
 	# One transition per button per native frame, then the owner drains events.
 	for frame in 3:
-		issue = await _after_input(session, child, view, id in ["@cancel", "@save"])
+		issue = await _after_input(session, child, view, id in ["@cancel", "@save", "client/entity_inspector"])
 		if not issue.is_empty() or not child.visible: return issue
 	return ""
 

@@ -289,7 +289,7 @@ function completeCheck(){
 }
 
 const triggerSend={connection:1,areaId:2147483649,generation:1,targetId:37,position:[50,20,0],sequence:4,sent:true};
-function receipt(overrides={},active=true,hostState={},functional=false,display=false,items=false,chatTrial=false,selfTellCheck=false,traceHudTravel=false,shadowOverride='4',barProfileTrial=false){
+function receipt(overrides={},active=true,hostState={},functional=false,display=false,items=false,chatTrial=false,selfTellCheck=false,traceHudTravel=false,shadowOverride='4',barProfileTrial=false,inspectorTrial=false){
  const finish=host.slice(host.indexOf('async function finish('));
  // The pregame checks between these two blocks await files and do not
  // execute in this trial. Exercise just the two production guards.
@@ -314,7 +314,7 @@ function receipt(overrides={},active=true,hostState={},functional=false,display=
  runInNewContext(renderer[0]+'\n'+live[0],{process:{env},require,chatTrial,barProfileTrial,traceHudTravel,
   flightTrial:false,driveTrial:false,serverNuiFixture:false,combatTextFixture:false,conversationFixture:false,
   levelClassTrial:false,levelSchoolTrial:false,levelStockTrial:false,levelSubmitTrial:false,
-  voiceMenuTrial:false,optionsGearTrial:false,connectTrial:false,selfTellCheck,playersFixture:false,journalFixture:false,storeFixture:false,
+  voiceMenuTrial:false,inspectorTrial,optionsGearTrial:false,connectTrial:false,selfTellCheck,playersFixture:false,journalFixture:false,storeFixture:false,
   identifyFixture:false,associateTrial:false,effectFixture:false,sheetTrial:false,spellActionTrial:false,macroTrial:false,alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg,renderConfiguration,report,value});
  return report;
 }
@@ -559,6 +559,23 @@ test('functional Alloy visits require full gameplay checks and cannot satisfy a 
  const noInventory=receipt({alloy_live_check:functionalCheck()},true,{},true,false,false,false,false,true);
  assert.equal(noInventory.success,false);
  assert.equal(noInventory.alloyBackpackCheck.stage,'entry');
+ const inspect=proof=>{
+  const check=functionalCheck();
+  check.visits[0].inspector=proof;
+  return receipt({alloy_live_check:check},true,{},true,false,false,false,false,false,'4',false,true);
+ };
+ const row={id:22,lifetime:6,commands:14,bytes:161820,pages:4,maxPayload:50400,models:10,sources:12};
+ const player={...row,id:21,lifetime:5};
+ const proof={settings:1,view:2,owner:21,closed:true,records:[row,player]};
+ assert.equal(inspect(proof).success,true);
+ assert.equal(inspect(null).success,false);
+ for(const failure of [{settings:2},{owner:22},{closed:false},{records:[row]},{records:[player,player]},
+  {records:[row,{...player,lifetime:6}]},{records:[{...row,maxPayload:131073},player]},
+  {records:[{...row,commands:0},player]},{records:[row,{...player,sources:0}]}]){
+  const report=inspect({...proof,...failure});
+  assert.equal(report.inspectorVerified,false);
+  assert.equal(report.success,false);
+ }
  const withChat=functionalCheck();
  const chatVisit=(view)=>({view,cancelled:true,godotArt:false,quickbarBlocked:true,quickbarRestored:true,sent:0,
   focusEvents:2,length:1,textCommands:1,skinCommands:1,delivered:2,lines:2,staleRejected:true,unsupportedKey:true,completion:[22,21,12]});
