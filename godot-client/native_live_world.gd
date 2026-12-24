@@ -117,7 +117,7 @@ func _entry_ready_enqueued(value: Dictionary) -> void:
 
 func _entry_ready_write(bytes: PackedByteArray) -> Array:
 	var result := peer.put_partial_data(bytes)
-	_note_entry_ready_bytes(int(result[1]))
+	if result[0] == OK: _note_entry_ready_bytes(int(result[1]))
 	return result
 
 func _note_entry_ready_bytes(accepted: int) -> void:
@@ -550,8 +550,9 @@ func _send_profiled(value: Dictionary) -> void:
 	began = FrameProfile.begin()
 	var write_error: int=protocol_output.enqueue(encoded,"observed" if kind=="observed" else ""); FrameProfile.finish("protocol_enqueue",began)
 	if write_error!=OK:
-		report.protocol_write_error={"error":write_error,"bytes":encoded.size(),"ticks_ms":Time.get_ticks_msec(),"status":peer.get_status()}
-		creation_runtime.event("protocol:enqueue-error",report.protocol_write_error)
+		if not report.has("protocol_write_error"):
+			report.protocol_write_error={"error":write_error,"bytes":encoded.size(),"ticks_ms":Time.get_ticks_msec(),"status":peer.get_status()}
+			creation_runtime.event("protocol:enqueue-error",report.protocol_write_error)
 	elif kind=="drive":
 		_drive_enqueued=true
 	elif kind=="area-ready":
@@ -565,10 +566,17 @@ func flush_protocol_output() -> void:
 	if peer.get_status()!=StreamPeerTCP.STATUS_CONNECTED: return
 	var writer: Callable = Callable(peer, "put_partial_data") if _entry_ready_write_fences.is_empty() else _entry_ready_write
 	var began:=FrameProfile.begin(); var result: int=protocol_output.flush(writer); FrameProfile.finish("protocol_write",began)
-	if result!=OK:
+	if result == OK: return
+	# A failed queue cannot accept the final message either. Keep the first
+	# failure and stop this update before another gameplay or scene step.
+	if not report.has("protocol_write_error"):
 		report.protocol_write_error={"error":result,"queue":protocol_output.snapshot(),"ticks_ms":Time.get_ticks_msec(),"status":peer.get_status()}
-		creation_runtime.event("protocol:write-error",{"error":result,"queued_bytes":protocol_output.queued_bytes,"ticks_ms":Time.get_ticks_msec(),"status":peer.get_status()})
-		if not closing: fail.call_deferred("Local protocol output failed")
+		creation_runtime.event("protocol:write-error",report.protocol_write_error)
+	if closing: return
+	if peer.get_status() == StreamPeerTCP.STATUS_CONNECTED:
+		fail("Local protocol output failed")
+	else:
+		_protocol_disconnected(OK, "Local protocol output failed")
 var creation_trace_sequence:=0
 func creation_runtime_values() -> Dictionary:
 	var value: Dictionary={"frame":Engine.get_process_frames(),"ticks_ms":Time.get_ticks_msec(),"epoch":epoch,"status":peer.get_status(),"queued_bytes":protocol_output.queued_bytes,"received":received,"closing":closing,"initialized":initialized,"acknowledged":finish_acknowledged}
@@ -1383,7 +1391,7 @@ func _protocol_disconnected(poll_error: int, reason: String) -> void:
 	ticket.clear()
 	# Snapshot the live queue before finish attempts to enqueue its own message.
 	report.protocol_disconnect={"poll_error":poll_error,"status":peer.get_status(),"ticks_ms":Time.get_ticks_msec(),
-		"input_bytes":protocol_input_bytes,"incomplete_frame_bytes":frames.pending.size(),"output":protocol_output.snapshot()}
+		"observed_at_ms":int(Time.get_unix_time_from_system()*1000),"input_bytes":protocol_input_bytes,"incomplete_frame_bytes":frames.pending.size(),"output":protocol_output.snapshot()}
 	creation_runtime.event("protocol:disconnect",report.protocol_disconnect)
 	fail(reason)
 
@@ -1459,6 +1467,7 @@ func _profile_tick() -> void:
 	flush_protocol_output()
 	creation_runtime_phase("frame:protocol-after")
 	FrameProfile.finish("root_protocol",phase_began)
+	if closing: return
 	phase_began = FrameProfile.begin()
 	native_clock_post_receive()
 	FrameProfile.finish("root_post_receive_ms", phase_began)

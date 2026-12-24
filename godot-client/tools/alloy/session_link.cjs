@@ -20,6 +20,9 @@ function recordLocalDisconnect(host, native) {
   const difference = (a,b) => Number.isSafeInteger(a) && Number.isSafeInteger(b) && a >= b && b >= 0 ? a - b : null;
   host.localDisconnect = {
     step: native.alloy_live_check?.step ?? null,
+    // Same wall clock as nativeSocketEvents.at. Each time is an observation,
+    // not an assertion about which endpoint closed the connection first.
+    clientObservedAt: Number.isSafeInteger(loss.observed_at_ms) ? loss.observed_at_ms : null,
     pollError: loss.poll_error, status: loss.status,
     readError: native.protocol_read_error?.error ?? null,
     writeError: native.protocol_write_error?.error ?? null,

@@ -22,7 +22,7 @@ test('separate bytes accepted by the client from unsent bytes at disconnect', ()
   assert.equal(host.success, false);
   assert.match(host.failure, /Local client connection/);
   assert.deepEqual(host.localDisconnect, {
-    step:'journal open', pollError:0, status:0, readError:null, writeError:null,
+    step:'journal open', clientObservedAt:null, pollError:0, status:0, readError:null, writeError:null,
     socketError:'ECONNRESET', socketOperation:'read', availableAtRead:null, hostEndingAtFirstEvent:false, inputEnded:false,
     hostWrittenAtClose:100, clientReadBytes:92, unconfirmedHostBytes:8,
     incompleteFrameBytes:9, incompleteCommand:true, outputAt:'disconnect',
@@ -58,6 +58,31 @@ test('a complete client write does not prove receipt in the opposite direction',
     assert.equal(host.localDisconnect.availableAtRead, 0);
     assert.equal(host.localDisconnect.socketOperation, null);
   }
+});
+
+test('ordinary Alloy shutdown keeps the first failed local write alongside host events', () => {
+  const host = require('node:fs').readFileSync(require.resolve('../native-session-host.cjs'), 'utf8');
+  const guard = host.match(/^  if\([^\n]+value\.protocol_disconnect\)\n\s+require\('.\/alloy\/session_link.cjs'\).recordLocalDisconnect\(report,value\);/m);
+  assert.ok(guard);
+  const classify = require('node:vm').compileFunction(guard[0],
+    ['require','alloyRenderer','alloyLiveTrial','report','value']);
+  const report = {success:false,failure:'Native engine exited with failure',nativeSocketEvents:[
+    {kind:'error',at:61,code:'ECONNRESET',syscall:'read',ending:false},
+    {kind:'close',at:63,read:90,written:95,ending:false,incompleteCommand:false}
+  ]};
+  const loss = {status:0,poll_error:0,observed_at_ms:60,input_bytes:95,output:{bytes_sent:100,queued_bytes:16}};
+  const load = path => require('../' + path);
+  classify(load,true,false,report,{protocol_disconnect:loss,protocol_write_error:{error:1}});
+  assert.equal(report.localDisconnect.clientObservedAt,60);
+  assert.equal(report.localDisconnect.unconfirmedBytes,10);
+  assert.equal(report.localDisconnect.unconfirmedHostBytes,0);
+  assert.equal(report.localDisconnect.queuedBytes,16);
+  assert.equal(report.localDisconnect.writeError,1);
+  assert.equal(report.localDisconnect.readError,null);
+  assert.equal(report.localDisconnect.socketOperation,'read');
+  const normal = {success:true};
+  classify(load,true,false,normal,{protocol_finish_ack:true});
+  assert.deepEqual(normal,{success:true});
 });
 
 // Run the production socket reader without starting the host or sending chat.

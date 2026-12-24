@@ -5,6 +5,11 @@ extends "res://native_session_world.gd"
 var _errors: Array[String] = []
 var _deliveries: Array[String] = []
 var _writer: StreamPeerTCP
+var _post_receive := 0
+
+func native_clock_post_receive() -> void:
+	_post_receive += 1
+	super.native_clock_post_receive()
 
 func _initialize() -> void:
 	call_deferred("_check_link")
@@ -122,6 +127,8 @@ func _check_link() -> void:
 		_test_live()
 		_test_read_boundary()
 		_test_finish()
+		_test_output_failure()
+		_test_peer_write_loss()
 	if _writer != null: _writer.disconnect_from_host()
 	peer.disconnect_from_host()
 	for message in _errors: push_error(message)
@@ -214,3 +221,52 @@ func _test_finish() -> void:
 	_expect(not finish_acknowledged and _deliveries.size() == before and frames.pending == prefix, "Shutdown routed late HUD data")
 	_expect(_transfer("\n".to_utf8_buffer()) and _poll_protocol_finish(), "Cannot receive final delimiter")
 	_expect(finish_acknowledged and frames.pending.is_empty() and report == {"stale_session_messages":1}, "Complete acknowledgement missing on a new connection")
+
+func _test_output_failure() -> void:
+	if not _pair():
+		_errors.append("Cannot reconnect for output limit")
+		return
+	# A full local queue is a terminal send failure, not a remote disconnect.
+	protocol_output.maximum_bytes = 4
+	send({"kind":"finished", "success":false})
+	var original: Dictionary = report.get("protocol_write_error", {}).duplicate(true)
+	var before := _post_receive
+	_profile_tick()
+	_expect(closing and _post_receive == before, "Failed output still entered gameplay")
+	_expect(not report.has("protocol_disconnect") and peer.get_status() == StreamPeerTCP.STATUS_CONNECTED,
+			"Local queue failure classified as a socket loss")
+	_expect(original.get("error") == ERR_OUT_OF_MEMORY and original.has("bytes"), "Missing initial queue refusal")
+	var prior: String = report.get("failure", "")
+	closing = true
+	send({"kind":"finished", "success":true})
+	_expect(not _poll_protocol_finish() and report.get("protocol_write_error") == original,
+			"Finish replaced the first output failure")
+	_expect(prior == "Local protocol output failed" and report.get("failure") == prior,
+			"Failed close changed the reason")
+
+func _test_peer_write_loss() -> void:
+	if not _pair():
+		_errors.append("Cannot reconnect for peer write failure")
+		return
+	# Close the private host with unread client data. Do not call poll/read
+	# on the client while waiting for the first rejected nonblocking send.
+	var data := "private message\n".to_utf8_buffer()
+	_expect(protocol_output.enqueue(data) == OK, "Missing pre-close message")
+	flush_protocol_output()
+	for attempt in 1000:
+		if _writer.get_available_bytes() > 0: break
+		OS.delay_msec(1)
+	_expect(_writer.get_available_bytes() > 0, "Host never received the test message")
+	_writer.disconnect_from_host()
+	for attempt in 1000:
+		if protocol_output.failure != OK or closing: break
+		if protocol_output.queued_bytes == 0: protocol_output.enqueue(data)
+		flush_protocol_output()
+		if protocol_output.failure == OK: OS.delay_msec(1)
+	var loss: Dictionary = report.get("protocol_disconnect", {})
+	_expect(protocol_output.failure != OK and peer.get_status() == StreamPeerTCP.STATUS_NONE, "Missing failed socket write")
+	_expect(closing and report.get("failure") == "Local protocol output failed", "Failed socket write did not retire the client")
+	_expect(loss.get("output", {}).get("failure") == protocol_output.failure and loss.get("status") == peer.get_status()
+			and loss.get("output", {}).get("queued_bytes") == data.size(), "Lost unsent data at the first socket failure")
+	_expect(not report.has("protocol_read_error") and not finish_acknowledged, "Write failure fabricated an incoming message")
+	print("LOOPBACK_WRITE_DROP ", JSON.stringify(loss))
