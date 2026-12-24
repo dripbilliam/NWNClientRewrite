@@ -527,7 +527,10 @@ func run() -> void:
 		root.position=usable.position+(usable.size-root.size)/2
 		report.startup_window={"screen":screen,"primary":DisplayServer.get_primary_screen(),"screens":DisplayServer.get_screen_count(),"non_activating":root.unfocusable}
 	native_clock_startup()
-	if peer.connect_to_host("127.0.0.1",int(ticket.port))!=OK: fail("Local protocol peer is unavailable"); return
+	var connect_error := peer.connect_to_host("127.0.0.1", int(ticket.port))
+	if connect_error != OK:
+		_protocol_disconnected(connect_error, "Local protocol peer is unavailable")
+		return
 	process_frame.connect(tick)
 func activate_window_from_click(event: InputEvent) -> void:
 	if not closing and event is InputEventMouseButton and event.pressed:
@@ -1375,6 +1378,7 @@ func frame_hitch_context() -> Dictionary:
 		"focused": root.has_focus(),
 	}
 func _protocol_disconnected(poll_error: int, reason: String) -> void:
+	ticket.clear()
 	# Snapshot the live queue before finish attempts to enqueue its own message.
 	report.protocol_disconnect={"poll_error":poll_error,"status":peer.get_status(),"ticks_ms":Time.get_ticks_msec(),
 		"incomplete_frame_bytes":frames.pending.size(),"output":protocol_output.snapshot()}
@@ -1428,11 +1432,17 @@ func _profile_tick() -> void:
 	phase_began = FrameProfile.begin()
 	var poll_error := peer.poll() if peer.get_status() == StreamPeerTCP.STATUS_CONNECTING else OK
 	creation_runtime_phase("frame:poll-after")
-	if peer.get_status()==StreamPeerTCP.STATUS_CONNECTED:
+	var status := peer.get_status()
+	if status == StreamPeerTCP.STATUS_CONNECTED:
 		if not authenticated: authenticated=true; send({"kind":"hello","token":ticket.token,"runtimeFeatures":runtime_features_snapshot()}); ticket.clear()
 		if not _receive_protocol_input(peer.get_available_bytes(), poll_error): return
 	elif authenticated:
 		_protocol_disconnected(poll_error, "Local protocol session disconnected")
+		return
+	elif not ticket.is_empty() and status in [StreamPeerTCP.STATUS_ERROR, StreamPeerTCP.STATUS_NONE]:
+		# connect_to_host can succeed before the OS reports a refusal. Only
+		# an outstanding local launch owns a ticket until the first hello.
+		_protocol_disconnected(poll_error, "Local protocol peer is unavailable")
 		return
 	# Complete one admitted OS-key burst after protocol changes and before output.
 	if is_instance_valid(keyboard) and keyboard.frame_input_admission and keyboard.can_process():keyboard.flush_input_frame()

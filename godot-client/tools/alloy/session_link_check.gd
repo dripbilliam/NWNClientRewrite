@@ -49,7 +49,40 @@ func _transfer(bytes: PackedByteArray) -> bool:
 		OS.delay_msec(1)
 	return false
 
+func _test_refused_startup() -> void:
+	# Use an ephemeral listener only to allocate a local destination. Close
+	# it before dialing so the real StreamPeerTCP refusal arrives on poll.
+	var server := TCPServer.new()
+	if server.listen(0, "127.0.0.1") != OK:
+		_errors.append("Cannot reserve a private startup endpoint")
+		return
+	var port := server.get_local_port()
+	server.stop()
+	ticket = {"port":port, "token":"0".repeat(64)}
+	# This process owns the test. Shorten only this dial and restore the
+	# runtime setting before any other connection or assertion.
+	const TIMEOUT := "network/limits/tcp/connect_timeout_seconds"
+	var original: int = ProjectSettings.get_setting(TIMEOUT)
+	ProjectSettings.set_setting(TIMEOUT, 1)
+	peer = StreamPeerTCP.new()
+	var dial := peer.connect_to_host("127.0.0.1", port)
+	ProjectSettings.set_setting(TIMEOUT, original)
+	if dial != OK:
+		_errors.append("Cannot exercise a deferred local connection failure")
+		return
+	var deadline := Time.get_ticks_msec() + 6000
+	while peer.get_status() == StreamPeerTCP.STATUS_CONNECTING and not closing and Time.get_ticks_msec() < deadline:
+		_profile_tick()
+		if peer.get_status() == StreamPeerTCP.STATUS_CONNECTING: OS.delay_msec(1)
+	_expect(peer.get_status() in [StreamPeerTCP.STATUS_ERROR, StreamPeerTCP.STATUS_NONE], "No loopback refusal")
+	_expect(closing and report.get("failure") == "Local protocol peer is unavailable", "Refused startup stayed open")
+	_expect(not authenticated and ticket.is_empty(), "Failed startup retained its admission ticket")
+	var loss: Dictionary = report.get("protocol_disconnect", {})
+	_expect(loss.get("status") == peer.get_status() and loss.get("output", {}).get("enqueued") == 0, "Refusal lost status or sent a hello")
+	ticket.clear()
+
 func _check_link() -> void:
+	_test_refused_startup()
 	if not _pair():
 		_errors.append("Cannot create the private stream")
 	else:
