@@ -3201,18 +3201,26 @@ async function finish(reason){
    }
    if(localCancelCheck&&cancellationStage!==2)return;
    send({kind:'browser-closed',connection:lobby.connection});await lobby.join({connection:lobby.connection,details:{host:'127.0.0.1',port:localPort,name:'GodotNativeLocalTest',credentials:{password:''}}});if(lobby.error)void finish('Local admission failed: '+lobby.error);}return;}
+  // The private display check can release an open in the same socket read.
+  // Hold it before the first file operation, then run the normal fixture once.
+  if(menuDisplayTrial&&message.kind==='browser-input'&&message.operation==='open'&&preMainBrowser.filterPersisted){
+   if(heldMenuOpen||preMainBrowser.replaced||!!preMainBrowser.invalidStore!==!!preMainBrowser.restored)
+    throw Error('Unexpected repeat menu open');
+   if(session||ending||!Number.isSafeInteger(message.connection)||message.connection!==lobby.connection)
+    throw Error('Unexpected menu display connection');
+   heldMenuOpen=message;
+   return;
+  }
   if(menuDisplayTrial&&(message.kind==='menu-check-restored'||message.kind==='menu-check-replace')){
    const replace=message.kind==='menu-check-replace';
    if(!heldMenuOpen||session||ending||!Number.isSafeInteger(message.connection)||
       heldMenuOpen.connection!==message.connection||message.connection!==lobby.connection||
-      replace!==!!preMainBrowser.repaired||replace!==!!preMainBrowser.restored||preMainBrowser.replaced)
+      replace!==!!preMainBrowser.invalidStore||replace!==!!preMainBrowser.restored||preMainBrowser.replaced)
     throw Error('Unexpected menu display release');
-   const pending=heldMenuOpen;
+   message=heldMenuOpen;
    heldMenuOpen=null;
    if(replace)preMainBrowser.replaced=true;
    else preMainBrowser.restored=true;
-   await browser.command(pending);
-   return;
   }
   if(message.kind==='browser-input'){
    if(preMainTrial){
@@ -3261,14 +3269,8 @@ async function finish(reason){
     }
    }
    if(message.operation==='join'&&loginProfiles.busy){browser.status='Wait for the login profile to finish saving';await browser.render();return;}
-   // Hold the private failed open through minimize and the repaired open
-   // through a separate visible handoff. Release each request exactly once.
-   if(menuDisplayTrial&&message.operation==='open'&&preMainBrowser.invalidStore){
-    if(heldMenuOpen||preMainBrowser.replaced||!!preMainBrowser.repaired!==!!preMainBrowser.restored)
-     throw Error('Unexpected repeat menu open');
-    heldMenuOpen=message;
-    return;
-   }
+   if(menuDisplayTrial&&message.operation==='open'&&preMainBrowser.filterPersisted&&
+      (ending||session||message.connection!==lobby.connection))throw Error('Stale menu display release');
    await browser.command(message);
    if(preMainTrial&&message.operation==='advanced-filter'){
     const persisted=await new ServerBrowserStore(browserPath).load();

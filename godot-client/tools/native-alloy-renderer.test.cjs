@@ -110,37 +110,50 @@ test('a held Main must survive minimize and a separate visible browser replaceme
  ]) assert.equal(check(change),false);
 });
 
-test('offline menu holds release once, in order, on the same connection',async()=>{
- const hold=host.match(/if\(menuDisplayTrial&&message\.operation==='open'&&preMainBrowser.invalidStore\)\{[\s\S]*?\n   \}/)?.[0];
- const release=host.match(/if\(menuDisplayTrial&&\(message\.kind==='menu-check-restored'[\s\S]*?\n  \}/)?.[0];
- assert.ok(hold&&release);
- const calls=[];
- const context={menuDisplayTrial:true,session:null,ending:false,lobby:{connection:9},
-  preMainBrowser:{invalidStore:true},heldMenuOpen:null,browser:{command:m=>calls.push(m)}};
- const step=runInNewContext('(async message=>{'+hold+'\n'+release+'})',context);
- const first={operation:'open',connection:9},second={...first};
+test('offline menu holds each open before disk I/O even when its release arrives in the same read',async t=>{
+ const {NativeCommandPump}=await import('./native-command-pump.mjs');
+ const {ServerBrowserStore}=await import('./server-browser-store.mjs');
+ const start=host.indexOf("  if(menuDisplayTrial&&message.kind==='browser-input'");
+ const end=host.indexOf("   if(preMainTrial&&message.operation==='advanced-filter')",start);
+ assert.ok(start>0&&end>start);
+ const browserPath=path.join(require('node:os').tmpdir(),'menu-'+require('node:crypto').randomUUID()+'.json');
+ const io=fs.promises;
+ const store=new ServerBrowserStore(browserPath);
+ await store.update(state=>state);
+ t.after(async()=>{for(const p of [browserPath,browserPath+'.invalid'])await io.rm(p,{force:true});});
+ const calls=[],errors=[];
+ const browser={store,async command(message){
+  calls.push(message);
+  if(calls.length===1)await assert.rejects(this.store.load());
+  else assert.equal((await this.store.load()).version,1);
+ }};
+ const context={fs:io,browserPath,browser,ServerBrowserStore,preMainTrial:true,menuDisplayTrial:true,
+  preMainBrowser:{filterPersisted:true},session:null,ending:false,lobby:{connection:9}};
+ const step=runInNewContext('let heldMenuOpen; (async message=>{'+host.slice(start,end)+'}})',context);
+ const pump=new NativeCommandPump(step,error=>errors.push(error.message));
+ const first={kind:'browser-input',operation:'open',connection:9},second={...first};
  const restore={kind:'menu-check-restored',connection:9},swap={kind:'menu-check-replace',connection:9};
  await assert.rejects(step(restore),/release/);
+ await assert.rejects(step({...first,connection:8}),/connection/);
  await step(first);
  await assert.rejects(step(second),/repeat/);
  await assert.rejects(step(swap),/release/);
  await assert.rejects(step({...restore,connection:8}),/release/);
  assert.deepEqual(calls,[]);
+ assert.equal(fs.existsSync(browserPath+'.invalid'),false);
+ context.ending=true;
+ await assert.rejects(step(restore),/release/);
+ context.ending=false;
  await step(restore);
  assert.equal(calls[0],first);
  await assert.rejects(step(restore),/release/);
- context.preMainBrowser.repaired=true;
- await step(second);
- await assert.rejects(step(restore),/release/);
- context.ending=true;
- await assert.rejects(step(swap),/release/);
- context.ending=false;
- assert.equal(calls.length,1);
- await step(swap);
+ await Promise.all([pump.push(second),pump.push(swap)]);
+ assert.deepEqual(errors,[]);
  assert.equal(calls[1],second);
  await assert.rejects(step(swap),/release/);
  await assert.rejects(step(first),/repeat/);
  assert.equal(calls.length,2);
+ assert.ok(context.preMainBrowser.repaired&&context.preMainBrowser.replaced);
 });
 
 // Exercise just the real option guards and forwarding without launching a client.
