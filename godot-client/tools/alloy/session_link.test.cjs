@@ -241,6 +241,103 @@ test('losing the local client retires admission and queued commands before proce
   }
 });
 
+test('losing the local client after connect retires the resource owner before host exit', async t => {
+  const {EventEmitter} = require('node:events');
+  const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
+  const {NativeLobby} = await import('../native-lobby.mjs');
+  const {NativeDirectPortal} = await import('../native-direct-portal.mjs');
+  const {ServerEndpointPolicy} = await import('../server-endpoint.mjs');
+  const {ServerBrowserService} = await import('../server-browser-service.mjs');
+  const {defaultBrowserFilters} = await import('../server-browser-filters.mjs');
+  // A native 1/3 reply with no manifest, custom language table or HAKs.
+  const {NativeMessageWriter} = await import('../../../src/native_message.js');
+  const writer = new NativeMessageWriter(1);
+  writer.create(64,0xffffffff,1);
+  writer.writeStringBytes(new Uint8Array());
+  writer.writeBool(false);
+  writer.writeStringBytes(new Uint8Array());
+  writer.writeStringBytes(Buffer.from('Prelude'));
+  writer.writeByte(0);
+  writer.setPrefix(Uint8Array.of(80,1,3));
+  const resources = Uint8Array.from(writer.getWriteMessage().data);
+  for (const stage of ['resources','resources-unavailable']) {
+    await t.test(stage, {timeout:8000}, async t => {
+      const {client,peer,closed} = await localPair(t);
+      const network = new EventEmitter();
+      const sent = [], leaves = [];
+      let disposed = 0, disconnects = 0, rules = 0, release, opening;
+      const loading = new Promise(resolve => { opening = resolve; });
+      const gate = new Promise(resolve => { release = resolve; });
+      network.connect = async () => ({build:{}});
+      network.sendGameMessage = async bytes => sent.push([...bytes.slice(0,3)]);
+      network.disconnect = async () => { disconnects++; network.emit('closed'); };
+      const session = new NetworkGameSession({peer:network,identity:{dispose(){}},build:{build:{},dispose(){}},
+        resources:{findFile:async () => ({}),close:() => { disposed++; }},
+        openModule:async () => {
+          if (stage === 'resources-unavailable') throw Error('Unavailable test module');
+          opening(true);
+          await gate;
+          return {};
+        },
+        loadRules:async () => { rules++; return {}; }});
+      const lobby = new NativeLobby({
+        publish:() => {},listLocal:async () => [],
+        connect:async connection => {
+          lobby.attach(session,connection);
+          portal.bind(session,connection);
+          await session.connect({metadata:{connectionType:16}});
+        },
+        disconnect:({targetSession,saveCharacter}) => {
+          leaves.push([targetSession === session,saveCharacter]);
+          return targetSession.disconnect();
+        }
+      });
+      const portal = new NativeDirectPortal({lobby,policy:{},configFor:() => null,prepare:assert.fail,install:assert.fail,
+        isCurrent:(owner,id) => lobby.session === owner && lobby.connection === id});
+      const browser = new ServerBrowserService({
+        lobby,policy:new ServerEndpointPolicy(),settings:async () => ({hasSavedCdKey:true}),
+        store:{load:async () => ({favorites:[],history:[],last:{},browserFilters:defaultBrowserFilters()}),
+          remember:async () => {},settled:async () => {}},send:() => {}
+      });
+      const work = require('../native-general-work-host.cjs').createGeneralWorkHost({
+        currentConnection:() => lobby.connection,send:assert.fail
+      });
+      t.after(async () => {
+        release();
+        await session.disconnect();
+        await browser.retire();
+        await portal.dispose();
+        work.close();
+      });
+      const reader = localReader(client,undefined,lobby,browser,portal,work);
+      await browser.command({connection:0,operation:'open',listTab:'History'});
+      await browser.command({connection:0,viewId:browser.view.id,operation:'join',direct:true,
+        values:{host:'127.0.0.1',port:5121,name:'Local',password:'',cdKey:''}});
+      assert.equal(lobby.joinWork,null);
+      assert.equal(browser.joining,false);
+      assert.equal(lobby.session,session);
+      network.emit('message',resources);
+      if (stage === 'resources') assert.equal(await Promise.race([loading,session.delivery]),true);
+      else await session.delivery;
+      assert.equal(session.phase,stage);
+      assert.equal(lobby.snapshot().canCancelJoin,true);
+      const before = sent.length;
+      if (stage === 'resources') peer.resetAndDestroy();
+      else peer.end();
+      await closed;
+      for (const result of await reader.retired()) assert.equal(result.status,'fulfilled');
+      const retired = session.closed;
+      release();
+      await session.delivery;
+      assert.deepEqual({retired,leaves,disposed,disconnects,rules,extra:sent.slice(before)},
+        {retired:true,leaves:[[true,false]],disposed:1,disconnects:1,rules:0,extra:[]});
+      assert.equal(lobby.connection,2);
+      assert.equal(lobby.phase,'menu');
+      assert.equal(lobby.session,null);
+    });
+  }
+});
+
 test('a lost client cannot carry a portal into the next server', async t => {
   const {NativeMessageWriter} = await import('../../../src/native_message.js');
   const {encodeGffText} = await import('../../../src/gff_text.js');

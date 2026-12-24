@@ -3955,10 +3955,12 @@ async function finish(reason){
    if(ending)return;
    // A portal may already have released the old session and not yet installed
    // the new one. It belongs to this socket even when the lobby is empty.
-   const {connection,joinWork}=lobby;
+   const {connection,joinWork,session:owner}=lobby;
    const retiring=[directPortal.dispose(),browser.retire()];
-   // Direct localhost checks can join without the browser.
-   if(joinWork&&joinWork===lobby.joinWork&&connection===lobby.connection&&!lobby.cancelling)
+   // The browser and join promise can finish before module resources do.
+   // Only cancel the same admission still owned by the lobby. Portals retire above.
+   if(connection===lobby.connection&&joinWork===lobby.joinWork&&owner===lobby.session&&
+      !lobby.portalPending()&&lobby.snapshot().canCancelJoin)
     retiring.push(lobby.cancelJoin({connection}));
    admissionStopped=Promise.allSettled(retiring);
    generalWork.close();
