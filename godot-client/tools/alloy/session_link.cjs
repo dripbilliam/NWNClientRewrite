@@ -123,6 +123,21 @@ function observeExit(exit, world, connection, generation, records) {
   }
 }
 
+// A numeric ID may be reused after a creature leaves. Check the actual
+// disclosure on the decoded server reply against the live menu selection.
+function checkCreatureExamine(host, first) {
+  const id = first?.actor_pick?.id, actor = first?.controlled?.id;
+  const proof = first?.creatureCheck, view = proof?.examineView;
+  return [id, actor, proof?.lifetime].every(n => Number.isSafeInteger(n) && n > 0) && id !== actor &&
+    [proof.picked, proof.selected, proof.hud, proof.menu, proof.requested, proof.reply, view?.native?.target]
+      .every(target => target === id) &&
+    view.native.owner === actor && view.closed === true && view.stale === true &&
+    [host.alloyCreatureExamineRequests, host.alloyCreatureExamines].every(rows =>
+      Array.isArray(rows) && rows.some(row => row?.connection === first.connection &&
+        row.generation === first.generation && row.areaId === first.area_id && row.actorId === actor &&
+        row.target === id && row.lifetime === proof.lifetime));
+}
+
 // Only the private HUD trial opens the same backpack menu twice after a
 // page return. Match the CX hits to the requested item and the server reply.
 function checkBackpackVisits(host, native) {
@@ -156,4 +171,4 @@ function checkBackpackVisits(host, native) {
   return {complete:true};
 }
 
-module.exports = {recordLocalDisconnect, checkAreaVisits, checkBackpackVisits, beginExit, observeExit};
+module.exports = {recordLocalDisconnect, checkAreaVisits, checkBackpackVisits, checkCreatureExamine, beginExit, observeExit};

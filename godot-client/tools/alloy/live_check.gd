@@ -1256,7 +1256,7 @@ func _pick_actor(world, renderer) -> Dictionary:
 			var height: float = hit.position.y - origin.y
 			if upper:
 				if height >= 0.8 and height <= 1.65:
-					return {"id": id, "leg": prior.height, "torso": height,
+					return {"id": id, "pixel": pixel, "leg": prior.height, "torso": height,
 						"distance": origin.distance_to(prior.origin), "same_owner": true}
 			elif height >= 0.0 and height <= 0.55:
 				_leg_hits[id] = {"owner": owner, "origin": origin, "height": height}
@@ -2712,11 +2712,13 @@ func _process(_delta: float) -> void:
 				var picked := _pick_actor(world, renderer)
 				if picked.is_empty(): return
 				_leg_hits.clear()
+				var actor_point: Vector2 = picked.pixel
+				picked.erase("pixel")
 				result.visits[0].actor_pick = picked
 				if hud_trial:
 					_advance("creature examine", 18)
 					var issue: String = await preload("res://tools/alloy/examine_check.gd").creature(
-							self, world, result.visits[0], picked.id, preload("res://tools/alloy/hud_tooltip_check.gd")._button)
+							self, world, result.visits[0], picked.id, actor_point, preload("res://tools/alloy/hud_tooltip_check.gd")._button)
 					if session.closing or not is_processing(): return
 					if not issue.is_empty():
 						_fail(issue)

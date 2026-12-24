@@ -1,7 +1,7 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {recordLocalDisconnect, checkAreaVisits, checkBackpackVisits, beginExit, observeExit} = require('./session_link.cjs');
+const {recordLocalDisconnect, checkAreaVisits, checkBackpackVisits, checkCreatureExamine, beginExit, observeExit} = require('./session_link.cjs');
 
 test('a travel timeout or orderly close alone does not imply link loss', () => {
   const host = {success:false, failure:'Timed out', nativeSocketEvents:[{kind:'end'}, {kind:'close'}]};
@@ -800,6 +800,97 @@ function trip() {
   native.alloy_live_check.visits.push(first, visit(3, 1, 51, 40));
   return {host, native};
 }
+
+test('a queued creature Examine belongs to the clicked disclosure, even when its ID is reused', async t => {
+  const {EventEmitter} = require('node:events');
+  const {NativeCommandPump} = await import('../native-command-pump.mjs');
+  const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
+  const fs = require('node:fs');
+  const source = fs.readFileSync(require.resolve('../native-session-host.cjs'),'utf8');
+  const start = source.indexOf("else if(message.kind==='examine'){");
+  const stop = source.indexOf("else if(message.kind==='chat'){",start);
+  assert.ok(start > 0 && stop > start);
+  const command = require('node:vm').compileFunction(
+    'return (async()=>{if(false){} ' + source.slice(start,stop) + '})();',
+    ['message','session','scope','alloyRenderer','traceHudTravel','report']);
+  const packets = [], errors = [], report = {};
+  const peer = new EventEmitter();
+  peer.sendGameMessage = async bytes => packets.push([...bytes]);
+  peer.disconnect = async () => {};
+  const session = new NetworkGameSession({peer,resources:{},identity:{dispose(){}},build:{dispose(){}}});
+  t.after(() => session.disconnect());
+  const {world} = session, areaId = 51, actorId = 0xffffffff, targetId = 0x80000081;
+  session.phase = 'playing';
+  session.areaReadySent = true;
+  session.areaGeneration = 1;
+  world.areaId = areaId;
+  world.localObjectId = actorId;
+  world.cxInventory = true;
+  const admit = id => {
+    const creature = {objectType:5,areaId,id};
+    world.registry.addObjectAtPos(id,creature);
+    return world.entityDisclosures.token(creature);
+  };
+  const actorLifetime = admit(actorId), targetLifetime = admit(targetId);
+  const click = {kind:'examine',connection:1,actorId,targetId,actorLifetime,targetLifetime,areaId,generation:1};
+  const scope = {areaId,areaGeneration:1};
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const pump = new NativeCommandPump(message => message.kind === 'hold' ? gate :
+    command(message,session,scope,true,true,report), error => errors.push(error.message));
+  await pump.push(click);
+  assert.equal(packets.length,1);
+  assert.deepEqual(errors,[]);
+  pump.push({kind:'hold'});
+  const delayed = pump.push({...click});
+  // A delete and later add may reuse even the same retained proxy.
+  world.entityDisclosures.observeAccepted([{action:'delete',id:targetId}],world.registry);
+  const replacement = world.entityDisclosures.token(world.registry.get(targetId));
+  assert.notEqual(replacement,targetLifetime);
+  release();
+  await delayed;
+  assert.equal(packets.length,1,'the replacement must not inherit a queued Examine');
+  assert.equal(errors.length,1);
+  await pump.push({...click,targetLifetime:replacement});
+  assert.equal(packets.length,2);
+  assert.deepEqual(packets[0],packets[1]);
+  for (const change of [{actorLifetime:actorLifetime+1},{targetLifetime:0},{sourceCell:{}},{merchantAdmission:1}])
+    await pump.push({...click,targetLifetime:replacement,...change});
+  assert.equal(packets.length,2);
+  assert.deepEqual(errors,Array(5).fill('Creature examination selection changed'));
+  assert.deepEqual(report.alloyCreatureExamineRequests.map(row => row.lifetime),[targetLifetime,replacement]);
+});
+
+test('the moving creature selected by the pointer must own the menu, reply and CX Examine view', () => {
+  const {host,native} = trip();
+  const [first] = native.alloy_live_check.visits;
+  const target = 0x80000080, actorId = first.controlled.id;
+  first.actor_pick = {id:target};
+  first.creatureCheck = {picked:target, selected:target, hud:target, menu:target, requested:target, reply:target,
+    lifetime:21, examineView:{native:{owner:actorId, target}, closed:true, stale:true}};
+  const reply = {connection:1, generation:1, areaId:51, actorId, target, lifetime:21};
+  assert.equal(checkCreatureExamine(host,first),false);
+  host.alloyCreatureExamineRequests = [{...reply}];
+  assert.equal(checkCreatureExamine(host,first),false);
+  host.alloyCreatureExamines = [reply];
+  assert.equal(checkCreatureExamine(host,first),true);
+  for (const source of ['alloyCreatureExamines','alloyCreatureExamineRequests']) {
+    for (const key of Object.keys(reply))
+      assert.equal(checkCreatureExamine({...host,[source]:[{...reply,[key]:reply[key]-1}]},first),false,key);
+  }
+  for (const key of ['picked','selected','hud','menu','requested','reply','lifetime']) {
+    const copy = structuredClone(first);
+    copy.creatureCheck[key]++;
+    assert.equal(checkCreatureExamine(host,copy),false,key);
+  }
+  for (const key of ['target','owner','closed','stale']) {
+    const copy = structuredClone(first);
+    const view = copy.creatureCheck.examineView;
+    if (key in view.native) view.native[key]++;
+    else view[key] = false;
+    assert.equal(checkCreatureExamine(host,copy),false,key);
+  }
+});
 
 test('the private HUD requires both CX backpack hits and the right Examine reply on every visit', () => {
   const {host, native} = trip();

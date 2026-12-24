@@ -76,30 +76,78 @@ static func _window(native: Dictionary, record: Dictionary, kind: String) -> Str
 	elif native.image != null: return "Unexpected Examine artwork for " + kind
 	return _controls(native, item, information)
 
-static func creature(check, world, visit: Dictionary, id: int, click: Callable) -> String:
+static func _creature_owner(check, world, visit: Dictionary, id: int, owner, lifetime: int) -> String:
+	var session = check.session
+	if session.closing: return "Session closed during creature Examine"
+	if not check._same_visit(world, visit): return "World or controlled actor changed during creature Examine"
+	if not world.instances.has(id): return "Picked creature left the world during Examine"
+	if session.gameplay_ui.desktop.world_member_lifetime(id) != lifetime:
+		return "Creature disclosure changed during Examine"
+	if not is_instance_valid(owner) or owner != world.instances.get(id):
+		return "Creature instance changed within the same disclosure during Examine"
+	if not session._alloy_renderer.owns_actor(id, owner):
+		return "CX released the selected creature during Examine"
+	return ""
+
+static func creature(check, world, visit: Dictionary, id: int, point: Vector2, click: Callable) -> String:
 	var session = check.session
 	var ui = session.gameplay_ui
 	var before: int = ui.stats.examines
 	var owner = world.instances.get(id)
 	if not is_instance_valid(owner) or not session._alloy_renderer.owns_actor(id, owner):
 		return "Lost the picked actor before Examine"
-	# Select the actor returned by the real world pick and route X through
-	# the window. The same shortcut must be inert in a minimized editor.
-	session.hud.current_id = id
+	var lifetime: Variant = ui.desktop.world_member_lifetime(id)
+	if lifetime == null: return "Missing moving creature disclosure"
+	var proof := {"picked":id, "lifetime":lifetime, "examineView":{}}
+	visit.creatureCheck = proof
+	# Let the queued world click select the actor. A right click opens CX's
+	# creature menu without issuing the actor's default gameplay action.
+	if ui.desktop.radial_active() or session.world_input.pending_button != 0:
+		return "Pending pointer action before creature selection"
+	Pointer._move(session.root, point)
+	click.call(session.root, point, true, MOUSE_BUTTON_RIGHT)
+	click.call(session.root, point, false, MOUSE_BUTTON_RIGHT)
+	for frame in 120:
+		await RenderingServer.frame_post_draw
+		var issue := _creature_owner(check, world, visit, id, owner, lifetime)
+		if not issue.is_empty(): return issue
+		if session.world_input.pending_button != 0: continue
+		proof.selected = session.world_input.selected
+		proof.hud = session.hud.current_id
+		if proof.selected != id or proof.hud != id: return "World click did not select the picked creature"
+		if not ui.desktop.radial_active(): return "Creature selection did not open its CX menu"
+		var menu: Variant = session._alloy_renderer.stats().inventory.menu
+		if menu == null or menu.vertices <= 0: continue
+		proof.menu = menu.target
+		if menu.kind != "Creature" or menu.target != id: return "CX opened a different creature menu"
+		break
+	if not proof.has("menu"): return "No CX menu presented for the selected creature"
+	preload("res://tools/alloy/chat_check.gd")._key(session.root, KEY_ESCAPE)
+	await RenderingServer.frame_post_draw
+	var changed := _creature_owner(check, world, visit, id, owner, lifetime)
+	if not changed.is_empty(): return changed
+	if ui.desktop.radial_active() or session._alloy_renderer.stats().inventory.menu != null:
+		return "Creature menu still active after Escape"
+	if session.hud.current_id != id or ui.stats.examines != before:
+		return "Selection changed or examined before X"
 	preload("res://tools/alloy/map_note_check.gd")._key(session.root, KEY_X, 120)
 	if ui.examine_requested_target != id: return "Active HUD did not dispatch Examine for the picked actor"
+	proof.requested = ui.examine_requested_target
 	for frame in 360:
 		await RenderingServer.frame_post_draw
-		if not check._same_visit(world, visit) or session.closing or owner != world.instances.get(id):
-			return "Lost the moving actor during Examine"
-		if ui.stats.examines <= before or not ui.examine.allows_pointer_capture(): continue
+		var issue := _creature_owner(check, world, visit, id, owner, lifetime)
+		if not issue.is_empty(): return issue
+		if ui.stats.examines <= before: continue
+		proof.reply = ui.examine_message.get("targetId", -1)
+		if not ui.examine.allows_pointer_capture(): continue
 		var message: Dictionary = ui.examine_message
 		if message.get("type") != "creature" or message.get("targetId") != id or not message.get("hasDetails", false) \
 				or not message.has("portraitId") or ui.examine.state.get("cx_portrait", "").is_empty():
 			return "Missing disclosed DensePerf creature details or portrait • " + str(message.get("portraitId"))
-		visit.creatureCheck = {"portrait":ui.examine.state.cx_portrait, "portraitId":message.portraitId, "examineView":{}}
-		return await close(check, world, visit, "creature", id, visit.creatureCheck.examineView, click)
-	return "No Examine response for the moving actor"
+		proof.portrait = ui.examine.state.cx_portrait
+		proof.portraitId = message.portraitId
+		return await close(check, world, visit, "creature", id, proof.examineView, click)
+	return "Examine reply arrived without an active panel" if proof.has("reply") else "No Examine response for the moving actor"
 
 static func _scroll(check, world, visit: Dictionary, skin, native: Dictionary, proof: Dictionary) -> String:
 	var window: Window = check.session.root

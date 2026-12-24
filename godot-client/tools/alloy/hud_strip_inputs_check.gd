@@ -432,7 +432,13 @@ func _examine_shortcut() -> void:
 	root.add_child(registry)
 	root.add_child(input)
 	var gate := {"admitted":false}
-	input.configure(registry, func() -> bool: return gate.admitted)
+	var selector := Desktop.new()
+	selector.area_id = 12
+	selector.actor_id = 86
+	selector.generation = 4
+	for id in [86, 87]:
+		selector.objects[id] = {"id":id, "areaId":12, "objectType":5, "clientKnownLifetime":id}
+	input.configure(registry, func() -> bool: return gate.admitted, selector.capture_world_scope)
 	var selected: Array[int] = []
 	input.examine_requested.connect(func(id): selected.append(id))
 	var first := preload("res://systems/native_render/actor_instance.gd").new()
@@ -456,7 +462,20 @@ func _examine_shortcut() -> void:
 	registry.forget_entity(87)
 	input._unhandled_input(event)
 	_check(input.current_id == -1 and selected.size() == 3, "Retired target accepted Examine")
+	registry.register_native(87, disclosed, first)
+	input.current_id = 87
+	selector.objects[87].clientKnownLifetime += 1
+	input._unhandled_input(event)
+	_check(input.current_id == -1 and selected.size() == 3, "Same node inherited the old creature's selection")
+	input.current_id = 87
+	selector.objects[86].clientKnownLifetime += 1
+	input._unhandled_input(event)
+	_check(input.current_id == -1 and selected.size() == 3, "New controller inherited a selected creature")
+	input.current_id = 87
+	input._unhandled_input(event)
+	_check(input.current_id == 87 and selected.size() == 4, "Fresh selection lost after creature readmission")
 	input.free()
+	selector.free()
 	registry.free()
 	first.free()
 	second.free()
@@ -486,8 +505,33 @@ func _examine_inputs(catalog) -> void:
 	var caption: String = ui.text.raw({"strRef":0x2940})
 	var record := {"kind":"examine","type":"creature","targetId":88,"name":{"text":"Local"},
 			"description":{"text":caption},"portraitId":index}
-	ui.begin_examine_request(88)
-	ui.present_examine(record)
+	# Exercise the real reply queue with the installed portrait and a retained ID.
+	var selector := Desktop.new()
+	selector.area_id = 12
+	selector.actor_id = 87
+	selector.generation = 4
+	for id in [87, 88]:
+		selector.objects[id] = {"id":id, "areaId":12, "objectType":5, "clientKnownLifetime":id}
+	ui.desktop = selector
+	ui.area_id = 12
+	ui.controlled_id = 87
+	ui.generation = 4
+	ui.bindings_installed = true
+	ui.hud_ready = true
+	ui.tables_ready = true
+	ui.speech_text_revision = ui.text.revision
+	var before: int = ui.stats.stale_messages
+	ui.begin_examine_request(88, selector.capture_world_scope(88))
+	ui.receive(record, 4)
+	selector.objects[88].clientKnownLifetime += 1
+	ui._profile_process(0.0)
+	_check(ui.stats.stale_messages == before + 1 and panel.state.is_empty() and ui.examine_requested_target == -1,
+			"Queued Examine reached a replacement creature")
+	ui.begin_examine_request(88, selector.capture_world_scope(88))
+	ui.receive(record, 4)
+	ui._profile_process(0.0)
+	ui.desktop = null
+	selector.free()
 	_check("portrait_jobs" not in ui and "pool" not in ui and not panel.has_method("set_native_portrait")
 			and panel.window_column == null and skin.panel == panel and ui.inventory.examine_owner == skin,
 			"Old Examine owner or portrait upload path remained")

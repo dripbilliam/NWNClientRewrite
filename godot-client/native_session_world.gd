@@ -875,6 +875,13 @@ var active_language := "en"
 func send(value: Dictionary) -> void:
 	var scoped:=value.duplicate()
 	if not scoped.has("connection"): scoped.connection=session_connection
+	if scoped.get("kind") == "examine" and is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.desktop):
+		# The host may still be sending an earlier command when this selection arrives.
+		var selected: Dictionary = gameplay_ui.desktop.capture_world_scope(int(scoped.get("targetId", -1)))
+		if not selected.is_empty():
+			scoped.actorId = selected.actor
+			scoped.actorLifetime = selected.actorLifetime
+			scoped.targetLifetime = selected.targetLifetime
 	if scoped.get("kind")=="hello":
 		scoped.legacyCodepage=RenderSettings.TextEncoding.legacy_codepage
 		scoped.language=active_language
