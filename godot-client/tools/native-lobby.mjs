@@ -26,14 +26,28 @@ function characterProfile(endpoint,account,selected){
 }
 
 export class NativeLobby {
- constructor({listLocal,readLocal,connect,disconnect,save,publish,resolveName=async v=>v?.text??'',onSession=()=>{},inspectServer=async()=>null}){
-  Object.assign(this,{listLocal,readLocal,connect,disconnect,save,publish,resolveName,onSession,inspectServer});
+ constructor({listLocal,onLocalDiscovery=()=>{},readLocal,connect,disconnect,save,publish,resolveName=async v=>v?.text??'',onSession=()=>{},inspectServer=async()=>null}){
+  Object.assign(this,{listLocal,onLocalDiscovery,readLocal,connect,disconnect,save,publish,resolveName,onSession,inspectServer});
   this.playingCharacterProfile='';
-  this.connection=0;this.session=null;this.phase='menu';this.locals=new Map();this.servers=new Map();this.selected=null;this.preview=null;this.busy=false;this.error='';this.previewVersion=0;this.vaultId=null;this.transferring=false;this.portalDestinationConnection=null;
+  this.connection=0;this.session=null;this.phase='menu';this.locals=new Map();this.localCharacterRoots=[];this.servers=new Map();this.selected=null;this.preview=null;this.busy=false;this.error='';this.previewVersion=0;this.vaultId=null;this.transferring=false;this.portalDestinationConnection=null;
   this.players=new Map();this.pageIndex=0;this.pageVersion=0;this.pageError='';this.serverStatus=null;
  }
- snapshot(){return{localRefreshAck:this.localRefreshAck??null,previewAccountScope:this.previewAccountScope??'',portalCharacterProfile:this.phase==='playing'&&this.session?.characterConfirmed===true&&!this.session.closed&&this.selected===null?this.playingCharacterProfile:'',phase:this.phase,busy:this.busy,creating:Boolean(this.creating),error:this.error,...(this.clientFailure?{clientFailure:structuredClone(this.clientFailure)}:{}),characterRejection:this.characterRejection??null,resourceProgress:this.resourceProgress??null,endpoint:this.endpoint??null,canCancelJoin:Boolean(this.joinWork||canCancelResources(this.session)||this.portalPending())&&!this.cancelling,connected:Boolean(this.session&&!this.session.closed),localAllowed:this.session?.localVaultAllowed===true,canJoin:!this.busy&&!this.transferring&&(!this.session||this.session.closed),canSelect:!this.creating&&!this.busy&&this.selectable(),canCreate:!this.creating&&!this.busy&&this.selectable()&&Boolean(this.session.resourceResult?.ready&&this.session.resolver),selected:this.selected,selectionAck:this.selectionAck??null,preview:this.preview,lobbyPage:this.pageIndex,canLobbyPages:Boolean(this.selectable()&&!this.creating&&!this.busy),players:[...this.players.values()],serverInfo:{...lobbyServerInfo(this.session?.serverInfo),...this.serverDetails,...(this.session&&!this.session.closed&&this.serverStatus!==null?{serverStatus:this.serverStatus}:{})},serverInfoPending:Boolean(this.infoController),pageError:this.pageError,choices:[...(this.session?.localVaultAllowed===true?this.locals.values():[]),...this.servers.values()].map(lobbyChoice)};}
- emit(){if(this.selectionAck&&(this.selectionAck.connection!==this.connection||this.selectionAck.key!==this.selected))this.selectionAck=null;const message={kind:'lobby',connection:this.connection,state:this.snapshot()},key=JSON.stringify(message);if(key!==this.lastPublished){this.lastPublished=key;this.publish(message);}}
+ resetLocals(){
+  this.locals.clear();this.localCharacterRoots=[];this.localRefreshAck=null;this.hiddenLocalRows=new Set();
+ }
+ installLocals(rows,roots){
+  // Only a scan still owned by this login can publish file tickets or directories.
+  this.locals.clear();
+  for(const row of rows)if(!this.hiddenLocalRows.has(row.key))this.locals.set(row.key,row);
+  this.localCharacterRoots=roots;
+  this.onLocalDiscovery(rows,roots);
+ }
+ snapshot(){
+  const localAllowed=!this.cancelling&&!this.session?.closed&&this.session?.localVaultAllowed===true;
+  return{localRefreshAck:this.localRefreshAck??null,previewAccountScope:this.previewAccountScope??'',portalCharacterProfile:this.phase==='playing'&&this.session?.characterConfirmed===true&&!this.session.closed&&this.selected===null?this.playingCharacterProfile:'',phase:this.phase,busy:this.busy,creating:Boolean(this.creating),error:this.error,...(this.clientFailure?{clientFailure:structuredClone(this.clientFailure)}:{}),characterRejection:this.characterRejection??null,resourceProgress:this.resourceProgress??null,endpoint:this.endpoint??null,canCancelJoin:Boolean(this.joinWork||canCancelResources(this.session)||this.portalPending())&&!this.cancelling,connected:Boolean(this.session&&!this.session.closed),localAllowed,canJoin:!this.busy&&!this.transferring&&(!this.session||this.session.closed),canSelect:!this.creating&&!this.busy&&this.selectable(),canCreate:!this.creating&&!this.busy&&this.selectable()&&Boolean(this.session.resourceResult?.ready&&this.session.resolver),selected:this.selected,selectionAck:this.selectionAck??null,preview:this.preview,lobbyPage:this.pageIndex,canLobbyPages:Boolean(this.selectable()&&!this.creating&&!this.busy),players:[...this.players.values()],serverInfo:{...lobbyServerInfo(this.session?.serverInfo),...this.serverDetails,...(this.session&&!this.session.closed&&this.serverStatus!==null?{serverStatus:this.serverStatus}:{})},serverInfoPending:Boolean(this.infoController),pageError:this.pageError,choices:[...(localAllowed?this.locals.values():[]),...this.servers.values()].map(lobbyChoice)};}
+ emit(){if(this.selectionAck&&(this.selectionAck.connection!==this.connection||this.selectionAck.key!==this.selected))this.selectionAck=null;
+  const state=this.snapshot(),message={kind:'lobby',connection:this.connection,state,localCharacterRoots:state.localAllowed?this.localCharacterRoots:[]};
+  const key=JSON.stringify(message);if(key!==this.lastPublished){this.lastPublished=key;this.publish(message);}}
  selectable(){return !this.transferring&&this.session&&!this.session.closed&&['character-selection','character-rejected'].includes(this.session.phase)&&!this.session.characterSubmitted&&!this.session.characterUploaded&&!this.session.serverCharacterListPending;}
  portalPending(){return Boolean(this.transferring||this.session&&!this.session.closed&&this.session.phase==='transferring'&&this.session.portalTransfer?.pending);}
  advancePortal(previous,endpoint){
@@ -67,9 +81,17 @@ export class NativeLobby {
  async join(message){
   this.requireOwner(message);if(this.busy||this.transferring||this.session&&!this.session.closed)throw Error('Disconnect the current session before joining');
   this.resetPages();
-  this.connection++;const connection=this.connection;this.previewAccountScope='';this.playingCharacterProfile='';this.localRefreshAck=null;this.hiddenLocalRows=new Set();this.creating=false;this.busy=true;this.error='';this.characterRejection=null;this.clientFailure=null;this.resourceProgress=null;this.phase='connecting';this.servers.clear();this.selected=this.preview=null;this.previewVersion++;this.vaultId=null;this.emit();
+  this.connection++;const connection=this.connection;this.previewAccountScope='';this.playingCharacterProfile='';this.session=null;this.resetLocals();this.creating=false;this.busy=true;this.error='';this.characterRejection=null;this.clientFailure=null;this.resourceProgress=null;this.phase='connecting';this.servers.clear();this.selected=this.preview=null;this.previewVersion++;this.vaultId=null;this.emit();
   const controller=new AbortController();this.joinController=controller;
-  const pending=Promise.resolve().then(async()=>{const locals=await this.listLocal();controller.signal.throwIfAborted();if(connection!==this.connection)return;this.locals=new Map(locals.map(row=>[row.key,row]));await this.connect(connection,message.details,{signal:controller.signal});});
+  const pending=Promise.resolve().then(async()=>{
+   const scan={roots:[],signal:controller.signal};
+   scan.signal.throwIfAborted();
+   const rows=await this.listLocal(scan);
+   scan.signal.throwIfAborted();
+   if(connection!==this.connection)return;
+   this.installLocals(rows,scan.roots);
+   await this.connect(connection,message.details,{signal:scan.signal});
+  });
   const aborted=new Promise((_,reject)=>controller.signal.addEventListener('abort',()=>reject(controller.signal.reason),{once:true}));
   const work=Promise.race([pending,aborted]);this.joinWork=work;this.emit();
   try{await work;}
@@ -101,6 +123,7 @@ export class NativeLobby {
    this.resourceProgress=state.closed?null:finiteResourceProgress(state.resourceProgress);
    if(state.phase==='resources-unavailable')this.error='Required server content could not be loaded. Cancel this connection and retry.';
    if(state.closed&&!session.portalHandoffReady){
+    this.resetLocals();
     if(state.clientFailure&&typeof state.clientFailure.code==='string'&&typeof state.clientFailure.reason==='string'){this.clientFailure=structuredClone(state.clientFailure);const cause=this.clientFailure.cause?.reason;this.error=this.clientFailure.reason+(typeof cause==='string'&&cause?` ${cause}`:'');}
     if(state.disconnectReason){const reason=state.disconnectReason;this.error=reason.text||`Server closed the connection${reason.strRef!==null?` (message ${reason.strRef})`:''}.`;}
    }
@@ -159,9 +182,10 @@ export class NativeLobby {
   this.hiddenLocalRows??=new Set();if(message.dismissInstalled)this.hiddenLocalRows.add(row.key);
   const connection=this.connection,session=this.session;this.busy=true;this.error='';this.emit();
   try{
-   const rows=await this.listLocal();if(connection!==this.connection||session!==this.session||session.closed)return;
-   this.locals=new Map(rows.filter(entry=>!this.hiddenLocalRows.has(entry.key)).map(entry=>[entry.key,entry]));this.selected=this.preview=null;this.previewVersion++;this.selectionAck=null;this.localRefreshAck={connection,requestId:message.requestId,key:row.key};
-  }catch{if(connection===this.connection){this.error='The local character list could not be refreshed.';this.localRefreshAck={connection,requestId:message.requestId,key:row.key,accepted:false};}}
+   const scan={roots:[]},rows=await this.listLocal(scan);
+   if(connection!==this.connection||session!==this.session||session.closed)return;
+   this.installLocals(rows,scan.roots);this.selected=this.preview=null;this.previewVersion++;this.selectionAck=null;this.localRefreshAck={connection,requestId:message.requestId,key:row.key};
+  }catch{if(connection===this.connection&&session===this.session&&!session.closed){this.error='The local character list could not be refreshed.';this.localRefreshAck={connection,requestId:message.requestId,key:row.key,accepted:false};}}
   finally{if(connection===this.connection){this.busy=false;this.emit();}}
  }
  async export(message){
@@ -190,7 +214,7 @@ export class NativeLobby {
   this.requireOwner(message);if(this.cancelling||typeof message.saveCharacter!=='boolean')throw Error('Invalid disconnect request');
   this.resetPages();
   this.playingCharacterProfile='';
-  const targetSession=this.session;this.cancelling=true;this.connection++;this.busy=true;this.phase='disconnecting';this.error='';this.characterRejection=null;this.clientFailure=null;this.resourceProgress=null;
+  const targetSession=this.session;this.cancelling=true;this.resetLocals();this.connection++;this.busy=true;this.phase='disconnecting';this.error='';this.characterRejection=null;this.clientFailure=null;this.resourceProgress=null;
   this.joinController?.abort(new Error('Connection cancelled'));this.joinController=null;this.joinWork=null;
   this.creating=false;this.previewVersion++;this.selected=this.preview=null;this.servers.clear();this.emit();
   try{await this.disconnect({saveCharacter:message.saveCharacter,targetSession});}

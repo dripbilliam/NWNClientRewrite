@@ -365,11 +365,11 @@ report.loadingPipeline=loadingPipeline.summary;
 report.performanceConfiguration=performanceOptions;
 if(headlessPlayersCheck)report.headlessUiScope={gameplayControls:true,authoritativeLocalOutcomes:true,admissionUi:false,characterPreviewUi:false,desktopSettings:false,pixels:false,scope:'Protocol admission to the owned loopback fixture followed by actual native gameplay UI. Graphical admission/preview/settings and pixels are separate acceptance.'};
 let characterPreviewStore;
-let localCharacterRoots=[];
+
 report.requestedLocalCycles=localCycles;
 report.localStreamAbortRequested=localStreamAbort;
 const send=value=>{if(scriptFloatingCheck&&scriptFloatingHarness&&value.kind==='ui-protocol'){try{scriptFloatingHarness.delivered(value,session,lobby?.connection);}catch{scriptFloatingHarness.failure??='ScriptFloating Host observation failed';}}if(creationApplyDiagnostic&&['finish','finish-ack'].includes(value.kind))creationApplyDiagnostic.boundary('host',value.kind+':send-request',{connection:lobby?.connection??0,ending});if(value.kind==='lobby'){
- const state=value.state;value.localCharacterRoots=localCharacterRoots;
+ const state=value.state;
  report.lobbyStates??=[];
  if(report.lobbyStates.length<256)report.lobbyStates.push({connection:value.connection,phase:state.phase,busy:state.busy,error:state.error,canSelect:state.canSelect,connected:state.connected,at:Date.now()});
  }if(socket&&!socket.destroyed){const scoped={connection:lobby?.connection??0,...value};if(recordLoading&&scoped.kind==='setup')scoped.recordingDirectory=path.join(recordingDirectory,'catalog-'+(++recordingCatalog));const text=JSON.stringify(scoped,(_key,v)=>typeof v==='bigint'?{native64:String(v)}:v)+'\n';if(worldRadialCapture&&scoped.kind==='setup')worldRadialCapture.observeSetup(text);if(creationApplyDiagnostic&&scoped.kind==='setup')creationApplyDiagnostic.setupFrame(text);if(creationCheck){creationBridge('write',scoped.kind,Buffer.byteLength(text),{connection:scoped.connection,phase:scoped.state?.phase??null,queued:socket.writableLength});socket.write(text,error=>{creationBridge('flushed',scoped.kind,Buffer.byteLength(text),{connection:scoped.connection,error:error?.code??null,queued:socket?.writableLength??null});if(creationApplyDiagnostic&&['finish','finish-ack'].includes(scoped.kind))creationApplyDiagnostic.boundary('host',scoped.kind+':write-callback',{connection:scoped.connection,queued:socket?.writableLength,code:error?.code,ending});});}else socket.write(text);if(scoped.kind!=='arelith-door-skills')loadingRecording?.frame(scoped,text);}};
@@ -2374,7 +2374,7 @@ async function finish(reason){
  // The renderer trial is scoped to the selected DensePerf loopback server.
  if(scriptFloatingOwned||alloyLiveTrial)policy.allowed.delete('127.0.0.1:5121');
  if(directHandoffCheck){policy.allowed.clear();for(const target of directHandoffFixture.servers)policy.allowed.add(target.host+':'+target.port);}
- const vault=new NetworkCharacterVault(path.join(startup.settingsDirectory,'network-characters')),localCatalog=new Map();
+ const vault=new NetworkCharacterVault(path.join(startup.settingsDirectory,'network-characters'));
  const sourceDescriptor=current=>{
   const archives=[],nwsync=[],seen=new Set(),groups=new Map();
   for(const entry of [...current.resourceResult.resolved].reverse()){
@@ -2851,7 +2851,25 @@ async function finish(reason){
   return created;
  };
  const {readCatalogCharacter}=await import('./native-local-character-files.mjs');
- lobby=new NativeLobby({listLocal:async()=>{localCatalog.clear();const status=await settings.status(),{discoverLocalCharacterFiles}=await import('./native-local-character-discovery.mjs');const discovered=await discoverLocalCharacterFiles({install,profileDirectory:userDirectory,modsDirectory:status.modsDirectory,disabledMods:status.disabledMods}),rows=discovered.rows;localCharacterRoots=[...discovered.roots,path.join(vault.directory,'blobs')];if(!localCheck)for(const entry of await vault.list())rows.push({key:'vault:'+entry.id,label:entry.name+' (saved)',source:'vault',vaultId:entry.id,file:path.join(vault.directory,'blobs',entry.sha256+'.bic'),catalogStem:entry.id});const {localCharacterFile}=await import('./native-local-character-files.mjs');for(const row of rows){row.nativeFile=await localCharacterFile(row.file);if(row.storageSource)row.nativeFile.storageSource=row.storageSource;localCatalog.set(row.key,row);}report.localDiscovery={rows:rows.length,roots:localCharacterRoots.length,profile:rows.filter(row=>row.source==='local').length,workshop:rows.filter(row=>row.source==='workshop').length};return rows;},readLocal:async (key,expectedFile)=>{const row=localCatalog.get(key);if(!row)throw Error('Unknown local character');if(directHandoffCheck){if(key!=='installed:wizard.bic'||path.resolve(row.file)!==path.join(install,'data/lcv/wizard.bic'))throw Error('Direct handoff installed character identity differs');const bytes=await fs.readFile(row.file);directHandoffHarness.readCharacter(session,lobby.connection,key,bytes);return bytes;}if(scriptFloatingOwned){if(key!=='installed:wizard.bic'||path.resolve(row.file)!==path.join(install,'data/lcv/wizard.bic'))throw Error('ScriptFloating installed Wizard identity differs');const bytes=await fs.readFile(row.file);report.scriptFloatingInstalledCharacter={sha256:crypto.createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length,unchanged:true};return bytes;}if(actionNpcCombatCheck){const fixture=require('./native-npc-combat-character.cjs').exactNpcCharacter(await fs.readFile(row.file));report.actionCharacter=fixture.metadata;return fixture.bytes;}if(actionCheck){const input=await fs.readFile(row.file),fixture=await(await import('./native-actions-fixture.mjs')).actionTestCharacter(input,{rangedWeapon});report.actionCharacter=fixture.metadata;
+ lobby=new NativeLobby({
+  listLocal:async scan=>{
+   const status=await settings.status(),{discoverLocalCharacterFiles}=await import('./native-local-character-discovery.mjs');
+   scan.signal?.throwIfAborted();
+   const {rows,roots}=await discoverLocalCharacterFiles({install,profileDirectory:userDirectory,modsDirectory:status.modsDirectory,disabledMods:status.disabledMods});
+   scan.roots=[...roots,path.join(vault.directory,'blobs')];
+   if(!localCheck)for(const entry of await vault.list())rows.push({key:'vault:'+entry.id,label:entry.name+' (saved)',source:'vault',vaultId:entry.id,file:path.join(vault.directory,'blobs',entry.sha256+'.bic'),catalogStem:entry.id});
+   const {localCharacterFile}=await import('./native-local-character-files.mjs');
+   for(const row of rows){
+    scan.signal?.throwIfAborted();
+    row.nativeFile=await localCharacterFile(row.file);
+    if(row.storageSource)row.nativeFile.storageSource=row.storageSource;
+   }
+   return rows;
+  },
+  onLocalDiscovery:(rows,roots)=>{
+   report.localDiscovery={rows:rows.length,roots:roots.length,profile:rows.filter(row=>row.source==='local').length,workshop:rows.filter(row=>row.source==='workshop').length};
+  },
+  readLocal:async (key,expectedFile)=>{const row=localCatalog.get(key);if(!row)throw Error('Unknown local character');if(directHandoffCheck){if(key!=='installed:wizard.bic'||path.resolve(row.file)!==path.join(install,'data/lcv/wizard.bic'))throw Error('Direct handoff installed character identity differs');const owner=session,connection=lobby.connection,bytes=await fs.readFile(row.file);try{directHandoffHarness.readCharacter(owner,connection,key,bytes);return bytes;}catch(error){bytes.fill(0);throw error;}}if(scriptFloatingOwned){if(key!=='installed:wizard.bic'||path.resolve(row.file)!==path.join(install,'data/lcv/wizard.bic'))throw Error('ScriptFloating installed Wizard identity differs');const bytes=await fs.readFile(row.file);report.scriptFloatingInstalledCharacter={sha256:crypto.createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length,unchanged:true};return bytes;}if(actionNpcCombatCheck){const fixture=require('./native-npc-combat-character.cjs').exactNpcCharacter(await fs.readFile(row.file));report.actionCharacter=fixture.metadata;return fixture.bytes;}if(actionCheck){const input=await fs.readFile(row.file),fixture=await(await import('./native-actions-fixture.mjs')).actionTestCharacter(input,{rangedWeapon});report.actionCharacter=fixture.metadata;
   if(radialCaster!=='standard'){const spellFixture=await(await import('./native-radial-spell-fixture.mjs')).radialSpellCharacter(fixture.bytes,radialCaster);fixture.bytes=spellFixture.bytes;fixture.metadata.radial=spellFixture.metadata;fixture.metadata.uploadedSha256=spellFixture.metadata.uploadedSha256;}
   return fixture.bytes;}return readCatalogCharacter(row,{vault,expectedFile});},resolveName:async value=>value?.text??value?.entries?.[0]?.text??'',publish:send,
   connect:async(connection,details,{signal}={})=>{
@@ -2893,6 +2911,8 @@ async function finish(reason){
    catch{throw Error('Disconnected, but the character could not be saved.');}
    finally{await retiring?.disconnect();localDisconnectedAt=Date.now();}
   },save:()=>{const current=lobby.session;rememberVaultId(current);return current.exportCharacter();}});
+ // Preview, upload and test receipts use the exact same rows as the chooser.
+ const localCatalog=lobby.locals;
  directPortal=new NativeDirectPortal({lobby,policy,isCurrent:(current,connection)=>!ending&&session===current&&lobby.connection===connection,
   configFor:current=>{const config=sessionConfigs.get(current);return config?{...structuredClone(config),nativeVaultId:rememberVaultId(current)}:null;},
   prepare:async(request,connection,owned,signal)=>{const current=session,from=lobby.connection,next=await createSession(request,connection,{owned,signal});try{if(directHandoffCheck){const pin=await(await import('./native-direct-handoff-fixture.mjs')).identityPin(directHandoffMode.directory,request);next.expectedServerPublicKey=Buffer.from(pin.pin,'base64');directHandoffHarness.preparing({current,connection:from,next,endpoint:request});}return next;}catch(error){await next.session.disconnect();throw error;}},

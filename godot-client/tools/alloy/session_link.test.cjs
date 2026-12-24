@@ -316,6 +316,110 @@ test('a saved server belongs to the login that started the write', async t => {
   }
 });
 
+test('the current login owns every local character file and directory', async t => {
+  const {NativeLobby} = await import('../native-lobby.mjs');
+  const {EventEmitter} = require('node:events');
+  const key = 'installed:unit.bic';
+  for (const action of ['cancel', 'refresh', 'remote', 'late-rejection', 'failed-refresh', 'server-only']) {
+    await t.test(action, {timeout:3000}, async () => {
+      const paused = Promise.withResolvers(), resume = Promise.withResolvers(), finished = Promise.withResolvers();
+      const reports = [], messages = [], reads = [];
+      let delay = action === 'cancel';
+      const lobby = new NativeLobby({
+        publish:message => messages.push(message),
+        async listLocal(scan) {
+          const stale = delay;
+          delay = false;
+          const file = stale ? 'old' : 'current';
+          scan.roots = [file, 'empty'];
+          if (stale) {
+            paused.resolve();
+            await resume.promise;
+            finished.resolve();
+            if (action.endsWith('rejection') || action === 'failed-refresh') throw Error('Retired scan');
+          }
+          return [{key, file, source:'installed', nativeFile:{path:file,sha256:file}}];
+        },
+        onLocalDiscovery:(rows,roots) => reports.push([rows[0].file,...roots]),
+        connect:async connection => {
+          const session = Object.assign(new EventEmitter(), {
+            closed:false, localVaultAllowed:action !== 'server-only', phase:'character-selection',
+            previewLocalCharacter:async () => ({}), selectCharacter:async () => {}
+          });
+          lobby.attach(session,connection);
+          lobby.phase = session.phase;
+        },
+        disconnect:async ({targetSession}) => { if (targetSession) targetSession.closed = true; },
+        readLocal:async (id,ticket) => {
+          const row = catalog.get(id);
+          assert.equal(row.nativeFile, ticket);
+          reads.push(row.file);
+          return Buffer.from([42]);
+        }
+      });
+      const catalog = lobby.locals;
+      const join = () => lobby.join({connection:lobby.connection});
+      const close = () => {
+        lobby.session.closed = true;
+        lobby.session.emit('state',{closed:true,phase:'closed'});
+      };
+      if (action === 'cancel') {
+        const joining = join();
+        await paused.promise;
+        await lobby.cancelJoin({connection:lobby.connection});
+        await joining;
+        await join();
+        resume.resolve();
+        await finished.promise;
+        await new Promise(resolve => setImmediate(resolve));
+      } else {
+        await join();
+        if (action === 'remote') {
+          close();
+          assert.equal(catalog.size,0);
+          await join();
+        } else if (action !== 'server-only') {
+          delay = true;
+          const refreshing = lobby.refreshLocal({key,connection:lobby.connection,requestId:1,sha256:'current'});
+          await paused.promise;
+          if (action === 'late-rejection') close();
+          if (action === 'refresh') {
+            await lobby.leave({connection:lobby.connection,saveCharacter:false});
+            await join();
+          }
+          resume.resolve();
+          await refreshing;
+        }
+      }
+      for (const {state,localCharacterRoots} of messages) {
+        if (!['connecting','closed','disconnecting','menu'].includes(state.phase) && action !== 'server-only') continue;
+        assert.deepEqual(state.choices,[]);
+        assert.deepEqual(localCharacterRoots,[]);
+        assert.equal(state.localAllowed,false);
+      }
+      assert.deepEqual(reports,Array(['refresh','remote'].includes(action) ? 2 : 1).fill(['current','current','empty']));
+      if (action === 'late-rejection') {
+        assert.equal(lobby.error,'');
+        assert.equal(lobby.snapshot().localRefreshAck,null);
+        assert.equal(lobby.snapshot().canJoin,true);
+        assert.equal(catalog.size,0);
+        return;
+      }
+      const input = {connection:lobby.connection,key};
+      if (action === 'server-only') {
+        await assert.rejects(lobby.choose(input),/allowed list/);
+        assert.deepEqual(reads,[]);
+      } else {
+        if (action === 'failed-refresh') assert.equal(lobby.snapshot().localRefreshAck.accepted,false);
+        assert.deepEqual(messages.at(-1).localCharacterRoots,['current','empty']);
+        await lobby.choose(input);
+        await lobby.play(input);
+        assert.deepEqual(reads,['current','current']);
+      }
+    });
+  }
+});
+
 function trip() {
   const host = {entryPlayerArrivals:[], areas:[], alloyTriggerSends:[{sent:true}]};
   const native = {entry_player_arrivals:[], alloy_live_check:{visits:[]}};
