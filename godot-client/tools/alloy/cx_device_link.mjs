@@ -20,7 +20,7 @@ function asciiPacket({minor,ascii},contact){
  return bytes;
 }
 
-export function createCxDeviceLink({current,send,timeoutMs=15000}){
+export function createCxDeviceLink({current,send,timeoutMs=15000,receipts}){
  // Commands can wait behind peer sends. A fresh login on the same peer
  // must not inherit queued work from a previous character admission.
  const queued=new WeakMap();
@@ -29,12 +29,12 @@ export function createCxDeviceLink({current,send,timeoutMs=15000}){
   return active!==null&&active.owner===owner&&active.connection===connection&&
    current(owner,connection)&&owner.characterConfirmed&&owner.nativeCxDevice===active.receive;
  }
- function retire(owner,status='retired'){
+ function retire(owner,status='retired',reason=status){
   if(!active||active.owner!==owner)return;
   const admission=active;
   active=null;
   owner.nativeCxDevice=null;
-  admission.settle?.(status);
+  admission.settle?.(status,reason);
  }
  function attach(owner,connection){
   function receiveAdmission({message}){
@@ -50,20 +50,27 @@ export function createCxDeviceLink({current,send,timeoutMs=15000}){
    if(typeof host!=='string'||!host.trim()||host.includes('\0')||!Number.isInteger(port)||port<=0)
     throw Error('Missing CX server endpoint');
    send(connection,{kind:'cx-device-open',feedbackMinors,endpoint:`${host}:${port}`});
-   const admission=active={owner,connection,enabled:false,version:false,contact:false};
+   const admission=active={owner,connection,enabled:false,version:false,contact:false,
+    queued:0,stage:'waiting-for-client'};
    owner.nativeCxDevice=admission.receive=bytes=>{
     if(active!==admission||!live(owner,connection))return false;
     send(connection,{kind:'cx-device',data:Buffer.from(bytes).toString('base64')});
     return true;
    };
    owner.nativeCxLogin=new Promise(resolve=>{
-    const timer=setTimeout(()=>retire(owner,'failed'),timeoutMs);
+    const timer=setTimeout(()=>retire(owner,'failed','timeout'),timeoutMs);
     timer.unref();
-    admission.settle=status=>{
+    admission.settle=(status,reason=status)=>{
      clearTimeout(timer);
      admission.settle=null;
      owner.nativeCxLogin=null;
      resolve(status);
+     // Record only lifecycle states. Device fields, contact data, addresses
+     // and peer error text must stay off the session report.
+     if(receipts){
+      if(receipts.length>=16)receipts.shift();
+      receipts.push({connection,result:reason,stage:admission.stage});
+     }
     };
    });
   }
@@ -88,6 +95,10 @@ export function createCxDeviceLink({current,send,timeoutMs=15000}){
  function admit(owner,message){
   if(!isCxCommand(message.kind)||!live(owner,message.connection))return false;
   queued.set(message,active);
+  if(active.settle){
+   active.queued++;
+   if(active.stage!=='peer-send')active.stage='command-queue';
+  }
   return true;
  }
  function owns(owner,message){
@@ -96,9 +107,14 @@ export function createCxDeviceLink({current,send,timeoutMs=15000}){
  async function dispatch(owner,message){
   if(!owns(owner,message))return;
   const admission=active;
+  if(admission.settle){
+   admission.queued--;
+   admission.stage='validation';
+  }
   const invalid=()=>{throw Error('Invalid CX device announcement');};
   if(message.kind==='cx-login-complete'){
    if(Object.keys(message).length!==2||!admission.settle||!admission.version)invalid();
+   admission.stage='complete';
    admission.settle('sent');
    return;
   }
@@ -115,7 +131,10 @@ export function createCxDeviceLink({current,send,timeoutMs=15000}){
   }else if(message.kind==='cx-ui-event'&&!admission.settle){
    packet=asciiPacket(message,false);
   }else invalid();
+  if(admission.settle)admission.stage='peer-send';
   await owner.peer.sendGameMessage(packet);
+  if(active!==admission)return;
+  if(admission.settle)admission.stage=admission.queued?'command-queue':'waiting-for-completion';
   if(message.name==='CX_ENABLED')admission.enabled=true;
   if(message.name==='cx_version')admission.version=true;
   if(message.kind==='cx-contact')admission.contact=true;

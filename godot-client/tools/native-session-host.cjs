@@ -2284,7 +2284,10 @@ async function finish(reason){
  const {NativeCharacterPreviewStore}=await import('./native-character-preview-store.mjs');characterPreviewStore=await new NativeCharacterPreviewStore(path.join(portableData?path.join(portableData,'sessions'):path.join(root,'runtime-logs'),'native-character-previews',run)).open();
  const {NativeCommandPump}=await import('./native-command-pump.mjs');
  const {createCxDeviceLink,isCxCommand}=await import('./alloy/cx_device_link.mjs');
- if(alloyRenderer)cxDevice=createCxDeviceLink({current:cxDeviceOwner,send:sendForConnection});
+ if(alloyRenderer){
+  report.cxLogins=[];
+  cxDevice=createCxDeviceLink({current:cxDeviceOwner,send:sendForConnection,receipts:report.cxLogins});
+ }
  const {guiPanelEventForHost,guiPanelHeaderForHost}=await import('../../src/network_gui_panel_access.js');
  const {playerRosterHeader}=await import('../../src/network_player_roster.js');
  const materialShaderParamBytes=alloyRenderer?(await import('../../src/object_visual_data.js')).materialShaderParamBytes:null;

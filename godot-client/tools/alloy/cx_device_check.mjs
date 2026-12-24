@@ -101,10 +101,10 @@ const contact={kind:'cx-contact',minor:70,ascii:'test@example.invalid'};
 const event={kind:'cx-ui-event',minor:72,ascii:'menu;'};
 
 function linkFixture(timeoutMs){
- const f=fixture(),{session}=f,connection=3,privateFrames=[];
+ const f=fixture(),{session}=f,connection=3,privateFrames=[],receipts=[];
  session.peer.host='192.0.2.31';
  session.peer.port=5135;
- const link=createCxDeviceLink({timeoutMs,current:(owner,id)=>owner===session&&id===connection&&!session.closed&&session.phase!=='transferring',
+ const link=createCxDeviceLink({timeoutMs,receipts,current:(owner,id)=>owner===session&&id===connection&&!session.closed&&session.phase!=='transferring',
   send:(id,value)=>{assert.equal(id,connection);privateFrames.push(value);}});
  link.attach(session,connection);
  const command=async data=>{
@@ -113,7 +113,7 @@ function linkFixture(timeoutMs){
   await link.dispatch(session,message);
   return true;
  };
- return {...f,connection,link,command,privateFrames};
+ return {...f,connection,link,command,privateFrames,receipts};
 }
 
 function checkProperty(packet,{name,value}){
@@ -129,7 +129,7 @@ function checkProperty(packet,{name,value}){
 }
 
 test('CX announcements precede module-ready, with exact device properties, optional contact and live withdrawal',async()=>{
- const {session,submit,receive,link,connection,sent,command,privateFrames}=linkFixture();
+ const {session,submit,receive,link,connection,sent,command,privateFrames,receipts}=linkFixture();
  await submit();
  assert.equal(await command(enabled),false);
  const opened=once(session,'message');
@@ -163,6 +163,7 @@ test('CX announcements precede module-ready, with exact device properties, optio
  [enabled,version,capability].forEach((property,i)=>checkProperty(sent[i],property));
  assert.deepEqual(sent[3],Uint8Array.of(112,54,70,...Buffer.from(contact.ascii)));
  assert.deepEqual([...sent[4]],[112,3,2]);
+ assert.deepEqual(receipts,[{connection,result:'sent',stage:'complete'}]);
  assert.equal(session.nativeCxLogin,null);
  await command({...capability,value:0});checkProperty(sent[5],{...capability,value:0});
  await command(event);assert.deepEqual(sent[6],Uint8Array.of(112,54,72,...Buffer.from(event.ascii)));
@@ -262,7 +263,7 @@ test('Only admissible CX fields reach the peer, old queued sends expire and comp
 
 test('Interrupted CX admission cannot release a later module-ready, ordinary sessions do not wait',async()=>{
  for(const operation of ['disconnect','retire','timeout']){
-  const {session,submit,receive,link,sent}=linkFixture(operation==='timeout'?10:undefined);
+  const {session,submit,receive,link,sent,receipts,connection}=linkFixture(operation==='timeout'?10:undefined);
   await submit();
   const opened=once(session,'message'),delivery=receive(confirmation,moduleInfo);
   await opened;
@@ -274,6 +275,7 @@ test('Interrupted CX admission cannot release a later module-ready, ordinary ses
   assert.equal(session.nativeCxLogin,null);
   assert.equal(session.nativeCxDevice,null);
   assert.equal(sent.length,0);
+  assert.deepEqual(receipts,[{connection,result:operation==='timeout'?'timeout':'retired',stage:'waiting-for-client'}]);
   if(operation==='timeout')assert.equal(session.clientFailure.cause.reason,'Native CX login announcement failed');
   else assert.equal(session.clientFailure,undefined);
  }
@@ -281,4 +283,42 @@ test('Interrupted CX admission cannot release a later module-ready, ordinary ses
  await submit();await receive(confirmation,moduleInfo);
  assert.deepEqual(sent,[Uint8Array.of(112,3,2)]);
  await session.disconnect();
+});
+
+test('CX login reports the stopped step without recording properties or peer errors',async t=>{
+ for(const [stage,result] of [['command-queue','timeout'],['peer-send','timeout'],['waiting-for-completion','timeout'],
+   ['validation','failed'],['peer-send','failed']]){
+  await t.test(stage+' '+result,async()=>{
+   const {session,submit,receive,link,connection,receipts,sent}=linkFixture(result==='timeout'?15:undefined);
+   await submit();
+   const opened=once(session,'message'),delivery=receive(confirmation,moduleInfo);
+   await opened;
+   const pending=Promise.withResolvers();
+   if(stage==='peer-send')session.peer.sendGameMessage=async()=>{
+    if(result==='failed')throw Error('private peer failure');
+    await pending.promise;
+   };
+   const pump=new NativeCommandPump(message=>link.dispatch(session,message),(_,message)=>{
+    if(link.owns(session,message))link.retire(session,'failed');
+   });
+   const queue=data=>{
+    const message={connection,...data};
+    assert.equal(link.admit(session,message),true);
+    return pump.push(message);
+   };
+   if(stage==='command-queue')pump.queue=pending.promise;
+   const command=queue(stage==='validation'?contact:enabled);
+   if(stage==='peer-send'||stage==='command-queue')queue(complete);
+   if(result==='timeout')await new Promise(resolve=>setTimeout(resolve,35));
+   await delivery;
+   assert.equal(session.closed,true);
+   assert.equal(session.moduleReadySent,undefined);
+   assert.deepEqual(receipts,[{connection,result,stage}]);
+   pending.resolve();
+   await command;
+   await pump.queue;
+   assert.equal(sent.length,stage==='waiting-for-completion'?1:0);
+   assert.deepEqual(receipts,[{connection,result,stage}]);
+  });
+ }
 });
