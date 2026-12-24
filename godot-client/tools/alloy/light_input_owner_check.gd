@@ -51,8 +51,35 @@ func _check_installed() -> bool:
 			if gates.get(phase) != [row[0], "fx_light_clr", row[1], row[2]]:
 				push_error("Unexpected installed vision inputs " + str(phase) + " " + str(gates.get(phase)))
 				return false
+	if not _check_preview(loader, tables): return false
 	print("Installed CX view programs ", programs.size(), ", vision gates ", gates.size(), ", blackout ", blackout)
 	return not programs.is_empty() and not gates.is_empty() and blackout
+
+# An explicit list on a preview has no controlled actor or world camera.
+# Refused rows must leave the admitted order intact for the next valid light.
+func _check_preview(loader: Visual, tables: Dictionary) -> bool:
+	var settings := {"quality64":1, "violence40":2}
+	var prior := PackedInt32Array()
+	for step in [[175, "white_15m", [1]], [243, "low_light_vision", [1, 0]], [153, "blue_5m", [0, 0, 1]]]:
+		var before := prior.duplicate()
+		for row: int in [247, 5]:
+			var refused: Variant = loader.preview(0, row, true, tables, settings, prior)
+			if not refused is int or refused != -1 or prior != before:
+				push_error("World-only light changed preview " + str(row) + " " + str(refused))
+				return false
+		var result: Variant = loader.preview(0, step[0], true, tables, settings, prior)
+		if not result is Array or result.size() != 14 or not result[13] is Array or result[13].size() != 9:
+			push_error("Missing installed preview light " + str(step[0]))
+			return false
+		var light: Array = result[13]
+		if prior != before or light[0] != "fx_light_clr" or str(light[1]).to_lower() != step[1] \
+				or light[8] != PackedByteArray(step[2]):
+			push_error("Incorrect installed preview light input " + str(light))
+			return false
+		prior.append(step[0])
+		prior.append(light[7])
+	print("Installed CX preview light order and world-only refusals verified")
+	return true
 
 func _initialize() -> void:
 	call_deferred("_run")
