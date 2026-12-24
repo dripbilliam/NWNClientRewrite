@@ -443,7 +443,11 @@ func _examine_shortcut() -> void:
 	input.examine_requested.connect(func(id): selected.append(id))
 	var first := preload("res://systems/native_render/actor_instance.gd").new()
 	var second := preload("res://systems/native_render/actor_instance.gd").new()
-	var disclosed := {"id":87,"type":5,"eligible":true}
+	var disclosed: Dictionary = JSON.parse_string('{"id":87,"type":5,"eligible":true}')
+	selector.objects[87].objectType = disclosed.type
+	for invalid in [null, "9", 5.5, 9.1, 6, 7, 10]:
+		_check(not preload("res://systems/native_hud.gd").scoped_examine_type(invalid),
+				"Invalid or unrelated Examine selection was scoped")
 	var event := InputEventKey.new()
 	event.keycode = KEY_X
 	event.pressed = true
@@ -474,6 +478,18 @@ func _examine_shortcut() -> void:
 	input.current_id = 87
 	input._unhandled_input(event)
 	_check(input.current_id == 87 and selected.size() == 4, "Fresh selection lost after creature readmission")
+	registry.forget_entity(87)
+	# Snapshots arrive through the same JSON decoder as the network UI.
+	var prop: Dictionary = JSON.parse_string('{"id":87,"type":9,"eligible":true}')
+	selector.objects[87].objectType = prop.type
+	registry.register_native(87, prop, second)
+	input.current_id = 87
+	selector.objects[87].clientKnownLifetime += 1
+	input._unhandled_input(event)
+	_check(input.current_id == -1 and selected.size() == 4, "Replacement placeable inherited Examine")
+	input.current_id = 87
+	input._unhandled_input(event)
+	_check(input.current_id == 87 and selected.size() == 5, "Fresh placeable lost after readmission")
 	input.free()
 	selector.free()
 	registry.free()
@@ -527,6 +543,15 @@ func _examine_inputs(catalog) -> void:
 	ui._profile_process(0.0)
 	_check(ui.stats.stale_messages == before + 1 and panel.state.is_empty() and ui.examine_requested_target == -1,
 			"Queued Examine reached a replacement creature")
+	selector.objects[89] = {"id":89, "areaId":12, "objectType":9, "clientKnownLifetime":89}
+	for changed in [89, 87]:
+		before = ui.stats.stale_messages
+		ui.begin_examine_request(89, selector.capture_world_scope(89, 9))
+		ui.receive({"kind":"examine","type":"placeable","targetId":89}, 4)
+		selector.objects[changed].clientKnownLifetime += 1
+		ui._profile_process(0.0)
+		_check(ui.stats.stale_messages == before + 1 and panel.state.is_empty() and ui.examine_requested_target == -1,
+				"Stale player or placeable inherited a queued Examine")
 	ui.begin_examine_request(88, selector.capture_world_scope(88))
 	ui.receive(record, 4)
 	ui._profile_process(0.0)

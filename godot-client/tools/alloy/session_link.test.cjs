@@ -1,7 +1,7 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {recordLocalDisconnect, checkAreaVisits, checkBackpackVisits, checkCreatureExamine, beginExit, observeExit} = require('./session_link.cjs');
+const {recordLocalDisconnect, checkAreaVisits, checkBackpackVisits, checkCreatureExamine, checkPlaceableExamine, beginExit, observeExit} = require('./session_link.cjs');
 
 test('a travel timeout or orderly close alone does not imply link loss', () => {
   const host = {success:false, failure:'Timed out', nativeSocketEvents:[{kind:'end'}, {kind:'close'}]};
@@ -801,7 +801,8 @@ function trip() {
   return {host, native};
 }
 
-test('a queued creature Examine belongs to the clicked disclosure, even when its ID is reused', async t => {
+for (const [type, name] of [[5, 'creature'], [9, 'placeable']]) {
+test('a queued ' + name + ' Examine belongs to the clicked disclosure, even when its ID is reused', async t => {
   const {EventEmitter} = require('node:events');
   const {NativeCommandPump} = await import('../native-command-pump.mjs');
   const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
@@ -827,9 +828,9 @@ test('a queued creature Examine belongs to the clicked disclosure, even when its
   world.localObjectId = actorId;
   world.cxInventory = true;
   const admit = id => {
-    const creature = {objectType:5,areaId,id};
-    world.registry.addObjectAtPos(id,creature);
-    return world.entityDisclosures.token(creature);
+    const object = {objectType:id === targetId ? type : 5, areaId, id};
+    world.registry.addObjectAtPos(id,object);
+    return world.entityDisclosures.token(object);
   };
   const actorLifetime = admit(actorId), targetLifetime = admit(targetId);
   const click = {kind:'examine',connection:1,actorId,targetId,actorLifetime,targetLifetime,areaId,generation:1};
@@ -857,9 +858,19 @@ test('a queued creature Examine belongs to the clicked disclosure, even when its
   for (const change of [{actorLifetime:actorLifetime+1},{targetLifetime:0},{sourceCell:{}},{merchantAdmission:1}])
     await pump.push({...click,targetLifetime:replacement,...change});
   assert.equal(packets.length,2);
-  assert.deepEqual(errors,Array(5).fill('Creature examination selection changed'));
-  assert.deepEqual(report.alloyCreatureExamineRequests.map(row => row.lifetime),[targetLifetime,replacement]);
+  const label = type === 9 ? 'Placeable' : 'Creature';
+  assert.deepEqual(errors,Array(5).fill(label + ' examination selection changed'));
+  const receipts = report['alloy' + label + 'ExamineRequests'];
+  assert.deepEqual(receipts.map(row => row.lifetime),[targetLifetime,replacement]);
+  if (type === 9) {
+    assert.equal(report.alloyCreatureExamineRequests,undefined);
+    assert.deepEqual(receipts.map(row => row.actorLifetime),[actorLifetime,actorLifetime]);
+  }
+  await pump.push({kind:'examine',connection:1,actorId,targetId,areaId,generation:1});
+  assert.equal(errors.at(-1),label + ' examination selection missing');
+  assert.equal(packets.length,2);
 });
+}
 
 test('the moving creature selected by the pointer must own the menu, reply and CX Examine view', () => {
   const {host,native} = trip();
@@ -889,6 +900,40 @@ test('the moving creature selected by the pointer must own the menu, reply and C
     if (key in view.native) view.native[key]++;
     else view[key] = false;
     assert.equal(checkCreatureExamine(host,copy),false,key);
+  }
+});
+
+test('placeable Examine matches the CX selection, the player, the send, the reply and the retired view', () => {
+  const {host,native} = trip();
+  const [first] = native.alloy_live_check.visits;
+  const target = 0x80000024, actorId = first.controlled.id;
+  const receipt = {connection:1, generation:1, areaId:51, actorId, actorLifetime:4, target, lifetime:20};
+  first.highlights = {picked:target};
+  first.actionMenus = {placeable:{kind:'Placeable', target, actorLifetime:4, lifetime:20}};
+  first.interaction = {resident:true, picked:target, examined:target};
+  first.examineView = {native:{owner:actorId, target}, closed:true, stale:true};
+  host.alloyPlaceableExamineRequests = [receipt];
+  assert.equal(checkPlaceableExamine(host,first),false);
+  host.alloyPlaceableExamines = [{...receipt}];
+  assert.equal(checkPlaceableExamine(host,first),true);
+  assert.equal(checkPlaceableExamine({...host,rejectedExamine:{}},first),false);
+  for (const source of ['alloyPlaceableExamines','alloyPlaceableExamineRequests']) {
+    for (const rows of [[], [receipt,receipt], undefined])
+      assert.equal(checkPlaceableExamine({...host,[source]:rows},first),false);
+    for (const key of Object.keys(receipt))
+      assert.equal(checkPlaceableExamine({...host,[source]:[{...receipt,[key]:receipt[key]-1}]},first),false,key);
+  }
+  for (const change of [{target:actorId}, {actorLifetime:1}, {lifetime:2}, {kind:'Creature'}]) {
+    const copy = structuredClone(first);
+    Object.assign(copy.actionMenus.placeable,change);
+    assert.equal(checkPlaceableExamine(host,copy),false);
+  }
+  for (const key of ['target','owner','closed','stale']) {
+    const copy = structuredClone(first);
+    const view = copy.examineView;
+    if (key in view.native) view.native[key]++;
+    else view[key] = false;
+    assert.equal(checkPlaceableExamine(host,copy),false,key);
   }
 });
 

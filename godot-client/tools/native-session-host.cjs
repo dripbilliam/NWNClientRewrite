@@ -1184,6 +1184,7 @@ async function finish(reason){
     Number.isFinite(npc.torso)&&npc.torso>=0.8&&npc.torso<=1.65;
    if(traceHudTravel)report.creatureExamineVerified=pickedActor&&
     require('./alloy/session_link.cjs').checkCreatureExamine(report,first);
+   if(traceHudTravel)report.placeableExamineVerified=require('./alloy/session_link.cjs').checkPlaceableExamine(report,first);
    const examined=interaction?.resident===true&&Number.isSafeInteger(interaction.picked)&&interaction.picked>0&&
     interaction.picked===interaction.examined;
    const highlights=first?.highlights,hover=highlights?.hover,tab=highlights?.tab;
@@ -2013,7 +2014,7 @@ async function finish(reason){
        c.covered&&c.stale&&c.unchanged&&a?.connection===p.connection&&a.requestId===p.requestId&&a.installed&&a.preview;
      }));
    }
-   const complete=(!traceHudTravel||report.alloyBackpackCheck.complete&&report.creatureExamineVerified)&&(!connectTrial||report.chooserVerified&&report.loadingVerified!==false&&report.splashVerified!==false)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&(!spellActionTrial||report.spellDropsVerified)&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const complete=(!traceHudTravel||report.alloyBackpackCheck.complete&&report.creatureExamineVerified&&report.placeableExamineVerified)&&(!connectTrial||report.chooserVerified&&report.loadingVerified!==false&&report.splashVerified!==false)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&(!spellActionTrial||report.spellDropsVerified)&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
@@ -2674,12 +2675,14 @@ async function finish(reason){
    if(controlledSnapshotRequest&&state.phase==='playing')retryControlledSnapshotWake();if(['playing','area-loading'].includes(state.phase))lobby.creating=false;report.states.push({connection,phase:state.phase});crashContext.phase(state.phase,connection);});
   current.on('message',({message,areaGeneration,nuiLayoutSerial})=>{if(ending||current!==session||connection!==lobby.connection)return;
    if(levelClassTrial&&current.world.players.size>1){void finish('Level Class requires a solo server');return;}
-   if(traceHudTravel&&message.kind==='examine'&&message.type==='creature'&&!message.close){
-    const {world}=current,target=world.registry.get(message.targetId);
-    const lifetime=target?.objectType===5&&!target.replicationRemoved&&!target.destroyed&&target.areaId===world.areaId?
+   if(traceHudTravel&&message.kind==='examine'&&!message.close&&['creature','placeable'].includes(message.type)){
+    const {world}=current,target=world.registry.get(message.targetId),placeable=message.type==='placeable';
+    const lifetime=target?.objectType===(placeable?9:5)&&!target.replicationRemoved&&!target.destroyed&&target.areaId===world.areaId?
      world.entityDisclosures.existingToken(target):null;
-    (report.alloyCreatureExamines??=[]).push({connection,generation:areaGeneration,areaId:world.areaId,
-     actorId:world.localObjectId,target:message.targetId,lifetime});
+    const reply={connection,generation:areaGeneration,areaId:world.areaId,actorId:world.localObjectId,target:message.targetId,lifetime};
+    if(placeable)(report.alloyPlaceableExamines??=[]).push({...reply,
+     actorLifetime:world.entityDisclosures.existingToken(world.registry.get(world.localObjectId))});
+    else (report.alloyCreatureExamines??=[]).push(reply);
    }
    if(traceHudTravel&&message.kind==='examine'&&message.type==='item'&&message.inventoryAdmission!==undefined){
     const replies=report.alloyInventoryExamines??=[];
@@ -3831,13 +3834,18 @@ async function finish(reason){
   }
   else if(message.kind==='examine'){
    const selected=alloyRenderer&&(message.sourceCell!==undefined||message.actorLifetime!==undefined||message.targetLifetime!==undefined);
-   await session.examine({...scope,actorId:selected?message.actorId:session.world.localObjectId,targetId:message.targetId,
+   const targetType=alloyRenderer?session.world.registry.get(message.targetId)?.objectType:null;
+   if((targetType===5||targetType===9)&&message.targetLifetime===undefined)
+    throw Error(targetType===9?'Placeable examination selection missing':'Creature examination selection missing');
+   const result=await session.examine({...scope,actorId:selected?message.actorId:session.world.localObjectId,targetId:message.targetId,
     merchantAdmission:alloyRenderer?message.merchantAdmission:undefined,
     targetLifetime:selected?message.targetLifetime:undefined,
     sourceCell:selected?message.sourceCell:undefined,actorLifetime:selected?message.actorLifetime:undefined});
-   if(message.targetLifetime!==undefined&&traceHudTravel){
-    (report.alloyCreatureExamineRequests??=[]).push({connection:message.connection,generation:message.generation,
-     areaId:message.areaId,actorId:message.actorId,target:message.targetId,lifetime:message.targetLifetime});
+   if(message.targetLifetime!==undefined&&traceHudTravel&&result?.sent===true){
+    const receipt={connection:message.connection,generation:message.generation,areaId:message.areaId,
+     actorId:message.actorId,target:message.targetId,lifetime:message.targetLifetime};
+    if(targetType===9)(report.alloyPlaceableExamineRequests??=[]).push({...receipt,actorLifetime:message.actorLifetime});
+    else (report.alloyCreatureExamineRequests??=[]).push(receipt);
    }
   }
   else if(message.kind==='chat'){
@@ -3930,6 +3938,8 @@ async function finish(reason){
    }
    return;
   }
+  if(traceHudTravel&&message.kind==='examine')report.rejectedExamine={connection:message.connection,
+   generation:message.generation,areaId:message.areaId,target:message.targetId};
   if(directHandoffCheck)directHandoffHarness.fail(error.message);if(message.connection!==undefined&&message.connection!==lobby.connection)return;
   if(storeFixture){
    report.storeRejected={kind:message.kind,operation:message.operation};

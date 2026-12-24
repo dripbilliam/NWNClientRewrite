@@ -138,6 +138,23 @@ function checkCreatureExamine(host, first) {
         row.target === id && row.lifetime === proof.lifetime));
 }
 
+// The isolated HUD visit issues one placeable Examine. A click, a completed
+// client send and a matching server response are separate observations.
+function checkPlaceableExamine(host, first) {
+  const menu = first?.actionMenus?.placeable, actor = first?.controlled?.id;
+  const target = first?.highlights?.picked, view = first?.examineView, interaction = first?.interaction;
+  return [target, actor, menu?.actorLifetime, menu?.lifetime].every(n => Number.isSafeInteger(n) && n > 0) &&
+    target !== actor && menu.kind === 'Placeable' && menu.target === target &&
+    interaction?.resident === true && interaction.picked === target && interaction.examined === target &&
+    view?.native?.target === target && view.native.owner === actor && view.closed === true && view.stale === true &&
+    !host.rejectedExamine && [host.alloyPlaceableExamineRequests, host.alloyPlaceableExamines].every(rows => {
+      const row = rows?.[0];
+      return Array.isArray(rows) && rows.length === 1 && row?.connection === first.connection &&
+        row.generation === first.generation && row.areaId === first.area_id && row.actorId === actor &&
+        row.actorLifetime === menu.actorLifetime && row.target === target && row.lifetime === menu.lifetime;
+    });
+}
+
 // Only the private HUD trial opens the same backpack menu twice after a
 // page return. Match the CX hits to the requested item and the server reply.
 function checkBackpackVisits(host, native) {
@@ -171,4 +188,4 @@ function checkBackpackVisits(host, native) {
   return {complete:true};
 }
 
-module.exports = {recordLocalDisconnect, checkAreaVisits, checkBackpackVisits, checkCreatureExamine, beginExit, observeExit};
+module.exports = {recordLocalDisconnect, checkAreaVisits, checkBackpackVisits, checkCreatureExamine, checkPlaceableExamine, beginExit, observeExit};

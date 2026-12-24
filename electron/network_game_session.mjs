@@ -910,12 +910,12 @@ export class NetworkGameSession extends EventEmitter {
  async examine({areaId,areaGeneration,actorId,targetId,merchantAdmission,sourceCell,actorLifetime,targetLifetime}){
   const actor=this.controlledActor(areaId,areaGeneration),target=this.world.registry.get(targetId);if(actor.id!==actorId||!target||target.replicationRemoved||![5,6,7,9,10].includes(target.objectType)||!(target.areaId===areaId||target.objectType===6&&(target.inventoryLocation?.ownerId===actor.id||target.equipmentOwnerId===actor.id||target.inventoryLocation?.channel==='C'&&target.inventoryLocation.ownerId===this.world.containers.get('C')||target.inventoryLocation?.channel==='M'&&this.world.store?.open&&this.world.inventories.get('M')?.entries.some(v=>v.id===targetId)||this.world.barter?.open&&['A','B'].includes(target.inventoryLocation?.channel)&&this.world.inventories.get(target.inventoryLocation.channel)?.entries.some(v=>v.id===targetId))))throw new Error('Native examination target is stale or unavailable');
   // The wire request carries only a numeric ID. Check both disclosures before
-  // sending so a queued click cannot examine a different creature with that ID.
+  // sending so a queued click cannot examine a different creature or placeable with that ID.
   if(targetLifetime!==undefined){
-   if(target.objectType!==5||actor.destroyed||target.destroyed||sourceCell!==undefined||merchantAdmission!==undefined||
+   if(![5,9].includes(target.objectType)||actor.destroyed||target.destroyed||sourceCell!==undefined||merchantAdmission!==undefined||
       !Number.isSafeInteger(actorLifetime)||actorLifetime<=0||this.world.entityDisclosures.existingToken(actor)!==actorLifetime||
       !Number.isSafeInteger(targetLifetime)||targetLifetime<=0||this.world.entityDisclosures.existingToken(target)!==targetLifetime)
-    throw Error('Creature examination selection changed');
+    throw Error(target.objectType===9?'Placeable examination selection changed':'Creature examination selection changed');
   }
   // A menu click may wait behind another command. Validate its original
   // cell before queuing a reply for the object now carrying this ID.

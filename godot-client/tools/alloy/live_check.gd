@@ -1834,6 +1834,12 @@ func _process(_delta: float) -> void:
 		_fail(_loading_probe.failure)
 		return
 	if Time.get_ticks_msec() >= deadline:
+		if step == "examine" and result.visits[0].has("actionMenus"):
+			var pending_ui = session.gameplay_ui
+			result.visits[0].examineTimeout = {"menu":pending_ui.desktop.radial_request_id(),
+					"requested":pending_ui.examine_requested_target, "reply":pending_ui.examine_message.get("targetId", -1),
+					"queued":pending_ui.queue.size(), "presentations":pending_ui.stats.examines - _examines,
+					"visible":pending_ui.examine.is_visible_in_tree()}
 		_fail("Timed out")
 		return
 	var renderer = session._alloy_renderer

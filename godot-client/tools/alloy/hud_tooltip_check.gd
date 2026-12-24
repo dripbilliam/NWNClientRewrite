@@ -232,6 +232,8 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 				if source == "restoredCreature" and menu.labels != evidence.portrait.labels:
 					return "CX did not restore the original portrait actions"
 			if source == "placeable":
+				menu.actorLifetime = desktop.world_context.actionActor.lifetime
+				menu.lifetime = desktop.world_context.actionTarget.lifetime
 				return _menu_click(window, ui, menu, 0, 549, false)
 			var focus := window.gui_get_focus_owner()
 			var focus_class := focus.get_class() if is_instance_valid(focus) else ""

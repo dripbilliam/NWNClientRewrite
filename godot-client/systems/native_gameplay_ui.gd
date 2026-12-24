@@ -114,7 +114,7 @@ var examine_pending: Dictionary={}
 var examine_message: Dictionary={}
 var examine_request_scope: Array=[]
 var examine_requested_target:=-1
-var examine_creature_lifetimes: Array=[]
+var examine_world_lifetimes: Array=[]
 var examine_superseded_targets: Dictionary={}
 var queue: Array=[]
 var pending_speech_logs: Array=[]
@@ -630,9 +630,9 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 		queued.examine_scope=[area_id,controlled_id]
 		if message.get("type")=="item" and not message.get("close",false):
 			queued.examine_item=examine_skin.item_identity(int(message.targetId))
-		if message.get("type")=="creature" and not message.get("close",false) \
-				and message.targetId==examine_requested_target and not examine_creature_lifetimes.is_empty():
-			queued.examine_creature=examine_creature_lifetimes
+		if message.get("type") in ["creature","placeable"] and not message.get("close",false) \
+				and message.targetId==examine_requested_target and not examine_world_lifetimes.is_empty():
+			queued.examine_world=examine_world_lifetimes
 	queue.append(queued)
 func capture_speech_text(message: Dictionary) -> Dictionary:
 	var receipt:=SpeechText.capture(message,text,overhead_context())
@@ -753,8 +753,9 @@ func _profile_process(_delta: float) -> void:
 	var next: Dictionary=queue.pop_front()
 	if int(next.generation)!=generation: stats.stale_messages+=1; return
 	# The HUD can wait on text and rules after the server has already replied.
-	if next.has("examine_creature") and next.examine_creature!=[desktop.world_member_lifetime(controlled_id),desktop.world_member_lifetime(int(next.message.targetId))]:
-		if is_same(next.examine_creature,examine_creature_lifetimes): clear_examine_requests()
+	if next.has("examine_world") and next.examine_world!=[desktop.world_member_lifetime(controlled_id),
+			desktop.world_member_lifetime(int(next.message.targetId),9 if next.message.type=="placeable" else 5)]:
+		if is_same(next.examine_world,examine_world_lifetimes): clear_examine_requests()
 		stats.stale_messages+=1
 		return
 	if next.has("examine_scope") and (next.examine_scope!=[area_id,controlled_id] or \
@@ -1037,7 +1038,7 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 func clear_examine_requests() -> void:
 	examine_request_scope.clear()
 	examine_requested_target=-1
-	examine_creature_lifetimes=[]
+	examine_world_lifetimes=[]
 	examine_superseded_targets.clear()
 func begin_examine_request(target_id: int, request: Dictionary={}) -> void:
 	if closed or target_id<0 or not is_instance_valid(examine):return
@@ -1048,7 +1049,7 @@ func begin_examine_request(target_id: int, request: Dictionary={}) -> void:
 	if examine_requested_target>=0 and examine_requested_target!=target_id:
 		examine_superseded_targets[examine_requested_target]=true
 	examine_requested_target=target_id
-	examine_creature_lifetimes=[request.actorLifetime,request.targetLifetime] if request.has("targetLifetime") else []
+	examine_world_lifetimes=[request.actorLifetime,request.targetLifetime] if request.has("targetLifetime") else []
 	examine_superseded_targets.erase(target_id)
 	if examine.state.is_empty() or (examine.state.get("type") not in ["shortcut","spell"] and int(examine.state.targetId)==target_id):return
 	# Retire the old presentation while the server owns the replacement record.

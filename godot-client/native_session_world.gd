@@ -877,8 +877,11 @@ func send(value: Dictionary) -> void:
 	if not scoped.has("connection"): scoped.connection=session_connection
 	if scoped.get("kind") == "examine" and is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.desktop):
 		# The host may still be sending an earlier command when this selection arrives.
-		var selected: Dictionary = gameplay_ui.desktop.capture_world_scope(int(scoped.get("targetId", -1)))
-		if not selected.is_empty():
+		var id := int(scoped.get("targetId", -1))
+		var kind: Variant = gameplay_ui.desktop.objects.get(id, {}).get("objectType")
+		if Hud.scoped_examine_type(kind):
+			var selected: Dictionary = gameplay_ui.desktop.capture_world_scope(id, int(kind))
+			if selected.is_empty(): return
 			scoped.actorId = selected.actor
 			scoped.actorLifetime = selected.actorLifetime
 			scoped.targetLifetime = selected.targetLifetime

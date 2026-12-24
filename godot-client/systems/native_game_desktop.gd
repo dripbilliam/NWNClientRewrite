@@ -1142,15 +1142,15 @@ func player_target(id: int) -> bool:
 		var player: Dictionary=entry[1] if entry is Array else entry
 		if int(player.get("objectId",-1))==id or int(player.get("character",{}).get("id",-1))==id: return true
 	return false
-func world_member_lifetime(id: int) -> Variant:
+func world_member_lifetime(id: int, expected_type: int=5) -> Variant:
 	var source: Variant=objects.get(id)
-	if not source is Dictionary or source.get("id")!=id or source.get("objectType")!=5 or source.get("areaId")!=area_id or source.get("replicationRemoved")==true or source.get("destroyed")==true:return null
+	if not source is Dictionary or source.get("id")!=id or source.get("objectType")!=expected_type or source.get("areaId")!=area_id or source.get("replicationRemoved")==true or source.get("destroyed")==true:return null
 	var lifetime: Variant=source.get("clientKnownLifetime")
 	return int(lifetime) if CreatureRadial.integer(lifetime,9007199254740991) and lifetime>0 else null
-func capture_world_scope(id: int) -> Dictionary:
-	var actor_lifetime: Variant=world_member_lifetime(actor_id);var target_lifetime: Variant=world_member_lifetime(id)
+func capture_world_scope(id: int, target_type: int=5) -> Dictionary:
+	var actor_lifetime: Variant=world_member_lifetime(actor_id);var target_lifetime: Variant=world_member_lifetime(id,target_type)
 	if closed or actor_lifetime==null or target_lifetime==null:return {}
-	return {"owner":get_instance_id(),"generation":generation,"area":area_id,"actor":actor_id,"target":id,"actorLifetime":actor_lifetime,"targetLifetime":target_lifetime}
+	return {"owner":get_instance_id(),"generation":generation,"area":area_id,"actor":actor_id,"target":id,"targetType":target_type,"actorLifetime":actor_lifetime,"targetLifetime":target_lifetime}
 func radial_door_open(source: Dictionary) -> bool:
 	return preload("res://systems/native_data/object_animation.gd").door_state(source.get("replicated",{}))>0
 func world_action_target(id: int) -> Dictionary:
