@@ -1540,7 +1540,7 @@ async function finish(reason){
         s.gear.active===(s.parent||s.child||s.confirmation)&&s.gear.shown===parent&&s.gear.visible===parent&&
         (parent?s.gear.vertices>0&&s.resume:s.gear.vertices===0)&&
         (s.stage!=='hover'||s.gear.hover)&&s.settings.open===open&&s.settings.keyboard===open&&
-        s.settings.suppress===open&&(open?s.settings.vertices>0:s.settings.vertices===0);
+        s.settings.suppress===open&&s.settings.backdrop===open&&(open?s.settings.vertices>0:s.settings.vertices===0);
       });
     })&&new Set(admissions.map(v=>v.optionsGear.view)).size===3&&
      new Set(admissions.flatMap(v=>v.optionsGear.controls.samples.map(s=>s.view))).size===6&&
@@ -2949,7 +2949,7 @@ async function finish(reason){
  const noticeTrial=alloyLiveTrial&&process.argv.includes('--server=127.0.0.1:5135')&&
   run.startsWith('alloy-join-functional-gui39notice-')&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1';
  const hudHome=levelStockTrial?startup.settingsDirectory:
-  levelClassTrial||noticeTrial||barProfileTrial?await fs.mkdtemp(path.join(project,'reports',run+'.hud-')):null;
+  levelClassTrial||noticeTrial||barProfileTrial||optionsGearTrial?await fs.mkdtemp(path.join(project,'reports',run+'.hud-')):null;
  const browserPath=path.join(hudHome??(loginTrial?startup.settingsDirectory:preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory),'native-server-browser.json');
  if(preMainTrial){
   try{await fs.access(browserPath);throw Error('Offline browser trial requires a fresh directory');}

@@ -90,6 +90,35 @@ internal static class SpellbookCheck
         };
     }
 
+    // The settings text and the skin are separate submissions. Check the
+    // middle of the nine-slice in the panel's own stream, without acquiring
+    // a texture or counting an unrelated button, header or clipped row.
+    internal static bool SettingsBackdrop()
+    {
+        if (KnobPanelService.StandalonePanel is not { Open: true, Collapsed: false } panel ||
+            KnobPanelService.StandaloneWindow is not { } window || KnobPanelService.StandaloneVertices <= 0)
+            return false;
+        var stream = UiHostService.Windows(window.DrawBand);
+        const int stride = VertexBatch.Floats;
+        for (int i = 0; i < stream.CmdN; i++)
+        {
+            var cmd = stream.Cmds[i];
+            if (cmd.Kind != UiDrawKind.Skin || cmd.Clip || cmd.Tex == 0 || cmd.Alpha != 1f) continue;
+            for (int v = cmd.First; v + 5 < cmd.First + cmd.Count; v += 6)
+            {
+                int a = v * stride, b = (v + 2) * stride;
+                var p = stream.Verts;
+                if (Math.Abs(p[a] + cmd.OffX - panel.X) > 5 || Math.Abs(p[b] + cmd.OffX - panel.X - panel.W) > 5 ||
+                    Math.Abs(p[a + 1] + cmd.OffY - panel.Y) > 5 || Math.Abs(p[b + 1] + cmd.OffY - panel.Y - panel.H) > 5)
+                    continue;
+                int j = 0;
+                while (j < 6 && p[a + (j + 1) * stride - 1] == 1f) j++;
+                if (j == 6) return true;
+            }
+        }
+        return false;
+    }
+
     internal static object? SettingsPanel()
     {
         if (KnobPanelService.StandalonePanel is not { } panel ||
@@ -123,7 +152,7 @@ internal static class SpellbookCheck
         {
             open = panel.Open, keyboard = window.WantsKeyboard && UiHost.AnyKeyboardOwner,
             suppress = window.SuppressChords && UiHost.AnySuppressChords,
-            vertices = KnobPanelService.StandaloneVertices / VertexBatch.Floats,
+            vertices = KnobPanelService.StandaloneVertices / VertexBatch.Floats, backdrop = SettingsBackdrop(),
             enabled = SpellbookKnobs.Enabled.V, master = Point(master, false),
             quickcast = SpellbookKnobs.QuickcastEnabled.V, radial = SpellbookKnobs.RadialEnabled.V,
             size = SpellbookKnobs.Size.V, editing = panel.Editing,

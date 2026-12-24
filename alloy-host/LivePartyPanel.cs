@@ -6,6 +6,7 @@ using CX.Alloy.Mdl;
 using CX.Alloy.Seam;
 using CX.Framework;
 using CX.Graphics.Rhi;
+using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -655,6 +656,7 @@ internal sealed partial class LiveArea
                 CheckBarSwitch(vk, log);
                 CheckCustomQuickbar(vk, log);
                 CheckInventory(vk, log);
+                CheckSettingsBackground();
                 CheckCompass(vk, log, screenW);
                 CheckHudInputs();
             }
@@ -685,6 +687,61 @@ internal sealed partial class LiveArea
         if (step != 2) return;
         CheckRetirement();
         log.Info("Party panel inputs and release verified. CX GUI draws submitted.");
+
+        // Compare the actual Vulkan output of the installed CX panel over
+        // two different tiles. No desktop or transparent host-window capture.
+        void CheckSettingsBackground()
+        {
+            // The live area keeps the catalog until the panel releases its skin.
+            // Here the inventory and bar have already released their owners.
+            using var icons = new PlayerItemIcons(this);
+            var settings = KnobPanelService.StandalonePanel ?? throw new InvalidOperationException("Missing CX settings panel.");
+            if (settings.Open || !Theme.IsNative) throw new InvalidOperationException("Expected the closed native panel.");
+            byte[] Frame(float eyeX) => TilePixelCheck.ReadFrame(this, vk, new(eyeX, 5, 10), Quaternion.Identity, 40);
+
+            var left = Frame(5);
+            var right = Frame(15);
+            try
+            {
+                KnobPanelService.Open();
+                Frame(5);
+                var first = Frame(5);
+                var second = Frame(15);
+                if (!SpellbookCheck.SettingsBackdrop())
+                    throw new InvalidOperationException("Missing native settings submission.");
+                int changed = 0, visible = 0, diff = 0, through = 0;
+                int x0 = (int)settings.X + 12, x1 = (int)(settings.X + settings.W) - 12;
+                int y0 = (int)settings.List.Y + 12, y1 = (int)(settings.Y + settings.H) - 12;
+                if (x0 < 0 || y0 < 0 || x1 > screenW || y1 > screenH || x0 >= x1 || y0 >= y1)
+                    throw new InvalidDataException("CX settings did not fit its viewport.");
+                for (int py = y0; py < y1; py += 3)
+                for (int px = x0; px < x1; px += 3)
+                {
+                    int i = (py * screenW + px) * 4;
+                    for (int c = i; c < i + 3; ++c)
+                    {
+                        int background = Math.Abs(left[c] - right[c]);
+                        if (background < 48) continue;
+                        ++changed;
+                        int foreground = Math.Abs(first[c] - second[c]);
+                        if (foreground > 12) ++visible;
+                        diff += background;
+                        through += foreground;
+                    }
+                }
+                log.Info($"CX settings background {x0},{y0}..{x1},{y1}: {visible}/{changed} samples changed, delta {through}/{diff}.");
+                if (changed < 5000 || visible > changed / 100)
+                    throw new InvalidDataException($"CX settings background changed with the world: {visible}/{changed}, delta {through}/{diff}.");
+            }
+            finally
+            {
+                KnobPanelService.Close();
+                settings.ReleaseStandaloneArt();
+            }
+            Frame(10);
+            if (settings.Open || KnobPanelService.StandaloneVertices != 0 || vk.Faults != 0)
+                throw new InvalidDataException("CX settings survived dismissal.");
+        }
 
         // Exercise the real label owner and the installed party font separately
         // from model controls. A failed SetFont cannot count as a text draw.

@@ -93,7 +93,7 @@ static func _sample(ctx: Dictionary, stage: String, parent: bool, settings_open:
 			"art":menu.key_owner.art_ready(), "bindings":ctx.ui.key_bindings.bindings_ready,
 			"placeholder":"fallback" in menu, "frame":owner.visible,
 			"settings":{"open":settings.open, "keyboard":settings.keyboard,
-				"suppress":settings.suppress, "vertices":settings.vertices}}
+				"suppress":settings.suppress, "vertices":settings.vertices, "backdrop":settings.backdrop}}
 		if menu.playing_options_active != active or ctx.ui.playing_options_active != active \
 				or ctx.ui.presentation_enabled == active or last.parent != parent or last.child != child \
 				or last.confirmation != confirming or menu.modal_lease.active != (parent or confirming) \
@@ -129,7 +129,7 @@ static func _sample(ctx: Dictionary, stage: String, parent: bool, settings_open:
 				or settings.editing or settings.waiting or spells.flags != (2 if settings_open else 0) \
 				or spells.events != 0 or spells.check.menu != null or ctx.cx.keyboard != settings_open:
 			return "Settings ownership mismatch " + str(last)
-		if settings_open and settings.vertices <= 0: continue
+		if settings_open and (settings.vertices <= 0 or not settings.backdrop): continue
 		if not settings_open and settings.vertices != 0: return "Closed settings still draw " + str(last)
 		if not active and ctx.ui.key_bindings.blocked() != settings_open:
 			return "Gameplay shortcuts did not follow the CX settings window " + stage
