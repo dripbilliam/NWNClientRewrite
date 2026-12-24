@@ -4,6 +4,9 @@ extends "res://native_live_world.gd"
 # presentation receipts and final command destinations are supplied locally.
 class Area extends RefCounted:
 	var area_id := 14
+	var generation := 12
+	var closed := false
+	var retiring := false
 	var controlled_id := 7
 	var motion := {"objects":{7:{"lifetime":3}}}
 	var desired := {7:{"object":{"replicated":{"position":[1,2,3]}}}}
@@ -49,6 +52,7 @@ func _check_window() -> void:
 	root.gui_embed_subwindows = true
 	var window := Window.new()
 	window.visible = false
+	window.transparent = true
 	window.size = Vector2i(640, 360)
 	root.add_child(window)
 	window.popup()
@@ -91,10 +95,46 @@ func _check_window() -> void:
 	loading_screen.reset()
 	_expect(_renderer.local_input_ready(), "cancelled load blocked previous presentation")
 	menu.free()
+	_check_world_scale(window)
 	_renderer._owner_id = 0
 	_renderer._root = root
 	window.free()
 	root.gui_embed_subwindows = embedded
+
+func _check_world_scale(window: Window) -> void:
+	# The retained image and the next frame have the same pixel extent.
+	# Exercise the presentation decision that native_live_world passes to
+	# the real loading controller, including a temporary mismatch.
+	_renderer._generation = epoch
+	_renderer._frames = 1
+	var scale := window.content_scale_factor
+	var extent := window.size
+	var point := Vector2(100, 90)
+	var first: Vector2i = _renderer._hud_pixel(point)
+	_expect(first.x >= 0 and _renderer.world_presented(world, epoch), "missing original presentation")
+	loading_screen.begin(epoch, "World scale")
+	loading_screen.dismiss_early()
+	var ready := {"terrain":true, "player":true, "camera":true, "entities":true}
+	window.content_scale_factor = scale * 1.25
+	_expect(window.size == extent and window.get_final_transform() != _renderer._presented_transform,
+			"scale trial did not retain the client size")
+	ready.presented = _renderer.world_presented(world, epoch)
+	loading_screen.advance(epoch, ready)
+	_expect(not ready.presented and _renderer._hud_pixel(point).x < 0, "old world accepted at new scale")
+	_expect(loading_screen.blocks_input(), "stale presentation dismissed the loading screen")
+	_renderer._presented_transform = window.get_final_transform()
+	ready.presented = _renderer.world_presented(world, epoch)
+	loading_screen.advance(epoch, ready)
+	_expect(ready.presented and not loading_screen.blocks_input() and _renderer._hud_pixel(point).x >= 0
+			and _renderer._hud_pixel(point) != first, "newly drawn scale not admitted")
+	_expect(not _renderer.world_presented(world, epoch - 1), "previous area accepted at new scale")
+	window.content_scale_factor = scale
+	_expect(not _renderer.world_presented(world, epoch) and not _renderer.local_input_ready(),
+			"old scale restored without another draw")
+	_renderer._presented_transform = window.get_final_transform()
+	_expect(_renderer.world_presented(world, epoch) and _renderer.local_input_ready(), "restored presentation")
+	_renderer._generation = -1
+	_renderer._frames = 0
 
 func _check_lobby() -> void:
 	var lobby := preload("res://systems/character_lobby.gd").new()

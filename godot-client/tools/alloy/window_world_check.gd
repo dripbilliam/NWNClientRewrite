@@ -334,6 +334,13 @@ func _sequence() -> void:
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	root.content_scale_size = size
 	root.content_scale_factor = 1.5
+	# No draw has run with the changed UI transform yet. The previous world
+	# cannot authorize a loading dismissal, a projected point or a click.
+	var owner: WeakRef = weakref(_world)
+	if not _check(root.size == size and not _presenter.world_presented(_world, _world.generation)
+			and not _presenter.map_to_screen(_camera, _actor.global_position, false, owner).is_finite()
+			and _presenter.pick_segment(_camera, root.get_visible_rect().get_center(), owner).is_empty(),
+			"stale viewport remained available during UI scale change"): return
 	if not await _hold("GUI 150%", Window.MODE_WINDOWED, other): return
 	if not _check(root.size == size, "GUI scaling resized physical target"): return
 	_input_check()

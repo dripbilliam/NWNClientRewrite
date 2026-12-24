@@ -180,6 +180,12 @@ func _accept(reply: Variant) -> bool:
 func player_sample() -> Dictionary:
 	return _read_stats(&"player_sample")
 
+func _world_pixels_current() -> bool:
+	# A scale change can leave the physical window unchanged. The loading
+	# gate and all picks must agree on the viewport of the last CX present.
+	return _presented_size != Vector2i.ZERO and _root.size == _presented_size \
+			and _root.get_final_transform() == _presented_transform
+
 func world_presented(world, generation: int) -> bool:
 	# Only a successful, aligned Draw opens this generation's window. The
 	# managed frame counter can also include a present overtaken by a resize.
@@ -187,7 +193,7 @@ func world_presented(world, generation: int) -> bool:
 		and world.get_instance_id() == _owner_id and generation == _generation \
 		and world.generation == generation and not world.closed and not world.retiring \
 		and _root.visible and _root.mode != Window.MODE_MINIMIZED and _root.transparent \
-		and _root.transparent_bg and _root.size == _presented_size
+		and _root.transparent_bg and _world_pixels_current()
 
 func bind_camera(camera: Camera3D, registry, world) -> void:
 	var owner: WeakRef = weakref(world)
@@ -198,7 +204,7 @@ func map_to_screen(camera: Camera3D, point: Vector3, front_only: bool, owner_ref
 	if not world_presented(owner_ref.get_ref(), _generation) or not is_instance_valid(camera) \
 			or camera != _root.get_camera_3d():
 		return Vector2.INF
-	return _map_point(_generation, point, front_only, _root.get_final_transform(), _presented_size)
+	return _map_point(_generation, point, front_only, _presented_transform, _presented_size)
 
 func _map_point(generation: int, point: Vector3, front_only: bool, viewport_transform: Transform2D, size: Vector2i) -> Vector2:
 	var output: Array[Vector3] = [Vector3.ZERO]
@@ -214,7 +220,7 @@ func pick_segment(camera: Camera3D, screen: Vector2, owner_ref: WeakRef) -> Pack
 	if not world_presented(owner_ref.get_ref(), _generation) or not is_instance_valid(camera) \
 			or camera != _root.get_camera_3d():
 		return PackedVector3Array()
-	return _pick_pixel(_generation, screen, _root.get_final_transform(), _presented_size)
+	return _pick_pixel(_generation, screen, _presented_transform, _presented_size)
 
 static func _pointer_pixel(screen: Vector2, viewport_transform: Transform2D, size: Vector2i) -> Vector2i:
 	var pixel := viewport_transform * screen
@@ -470,7 +476,7 @@ func local_input_ready() -> bool:
 	# has assigned a loading ticket. Revoke pending local input first.
 	if is_inside_tree() and get_tree().loading_blocks_gameplay(): return false
 	if _main_view >= 0: return _menu_pixels_current()
-	return _owner_id != 0 and _root.size == _presented_size and _root.get_final_transform() == _presented_transform
+	return _owner_id != 0 and _world_pixels_current()
 var _retired_observation: Dictionary
 
 func retired_stats() -> Dictionary:
@@ -1813,9 +1819,7 @@ func pick_party_control(owner: int, point: Vector2) -> String:
 	return reply
 
 func _hud_pixel(point: Vector2) -> Vector2i:
-	# A pending draw retains the previous CX image. Never apply a new UI
-	# scale or extent to the picks for that image.
-	if _root.size != _presented_size or _root.get_final_transform() != _presented_transform:
+	if not _world_pixels_current():
 		return Vector2i(-1, -1)
 	return _pointer_pixel(point, _presented_transform, _presented_size)
 
