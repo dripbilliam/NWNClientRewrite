@@ -126,7 +126,6 @@ public static unsafe partial class LiveClient
                 {
                     ChatService.InstallStandalone(_log!, _chat);
                     ChatService.SetStandaloneKeys(new ReadOnlySpan<int>(keys, count));
-                    if (CX.Framework.Settings.Loaded) CX.Framework.KnobFile.BootEnded(_log);
                 }
                 catch { ReleaseChat(); throw; }
             }

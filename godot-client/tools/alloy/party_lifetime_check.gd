@@ -368,6 +368,20 @@ func _quickbar_checks(ui, desk, presenter, world) -> void:
 	bar.apply_cx_flags(0)
 	_check(not bar.custom_quickbar() and bar.buttons.size() == 12 and not bar.quickbar_hidden \
 		and not bar.quickbar_lock_slots, "CX master off did not restore the stock strip")
+	# A modifier can be released on the other bar. Re-entering stock must
+	# resolve its visible buttons before the first click, even while minimized.
+	for modifier in [KEY_SHIFT, KEY_CTRL]:
+		bar.set_shown_page(1 if modifier == KEY_SHIFT else 2)
+		bar.apply_cx_flags(1)
+		quick_check._modifier(bar, modifier, false)
+		bar.apply_cx_flags(0)
+		_check(bar.shown_page == bar.page and bar.buttons.size() == 12 and bar.buttons.has(0)
+			and not bar.buttons.has(12) and not bar.buttons.has(24), "Stale modifier bank on CX switch %d" % modifier)
+	bar.apply_cx_flags(2)
+	bar.buttons[0].shortcut_caption = "stale"
+	bar.binding_changed()
+	bar.apply_cx_flags(0)
+	_check(bar.buttons[0].shortcut_caption == "F1", "Stale shortcut after revealing the stock bar")
 	desk.quickbar = null
 	desk.quickbar_frame = null
 	bar.free()

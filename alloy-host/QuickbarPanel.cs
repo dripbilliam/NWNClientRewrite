@@ -158,6 +158,10 @@ internal sealed partial class LiveArea
         {
             if (_quickScene.IsNull)
             {
+                var input = QuickbarService.StandaloneInput ??
+                    throw new InvalidOperationException("Missing CX quickbar service.");
+                if (input.Active || QuickbarKnobs.Cx)
+                    throw new InvalidOperationException("Stock quickbar does not own this view.");
                 nint scene = CreateScene("sceneGUI_pnl_quick_bar");
                 _quickScene = Facade.SceneId(scene);
                 _quickCamera = CreateSceneCamera(scene, "pnl_quick_bar", false);
@@ -173,6 +177,9 @@ internal sealed partial class LiveArea
                     SetScrollClip(slot.Button, "up");
                     PanelHook(slot.Button, "icon");
                 }
+                // CX runs its viewport, snapping and side-bar update on the
+                // stock strip too. The selected bar owns this registration.
+                input.Active = true;
             }
             else if (_quickView != view || _quickPage != page)
                 ClearQuickbarIcons();
@@ -305,6 +312,11 @@ internal sealed partial class LiveArea
     internal void ReleaseQuickbar()
     {
         if (_quickScene.IsNull) return;
+        if (QuickbarService.StandaloneInput is { } input) input.Active = false;
+        // The band was part of chat's published frame. There is no bar tick
+        // left to invalidate it after withdrawal.
+        if (CX.Services.Chat.ChatService.StandaloneAreaActive)
+            CX.Services.Chat.ChatService.RequestRebuild();
         ClearQuickbarIcons();
         foreach (var slot in _quickControls)
         {
@@ -329,6 +341,8 @@ internal sealed partial class LiveArea
         const long owner = 0x80000042;
         if (!GuiPass.Screen(out int width, out int height) || height < 100)
             throw new InvalidOperationException("Quickbar requires an active GUI screen.");
+        // Live areas already hold this catalog for the lifetime of the HUD.
+        using var icons = new PlayerItemIcons(this);
         try
         {
             long baseline = Draw();
@@ -367,6 +381,17 @@ internal sealed partial class LiveArea
                     throw new InvalidDataException($"Wrong installed quickbar hook for slot {i}.");
             }
             CheckHits(0);
+            if (!QuickbarService.SnapRectOut(out var stock) || new Vector4(stock.X, stock.Y, stock.W, stock.H) != rect ||
+                QuickbarService.ExtraFrames.Length == 0 || QuickbarService.CxActive)
+                throw new InvalidDataException($"CX stock tick inactive, snap {stock}, frames {QuickbarService.ExtraFrames.Length}.");
+            QuickbarKnobs.Bars.Set(false);
+            Draw();
+            if (QuickbarService.ExtraFrames.Length != 0 || !QuickbarService.SnapRectOut(out _))
+                throw new InvalidDataException("CX retained the stock band or lost its snap target.");
+            QuickbarKnobs.Bars.Set(true);
+            Draw();
+            if (QuickbarService.ExtraFrames.Length == 0)
+                throw new InvalidDataException("CX stock band did not return.");
             SetQuickbarIcon(0, false, "", [], []);
             SetQuickbarButton(0, "hilite", "F1", "", false);
             Draw();
@@ -399,7 +424,8 @@ internal sealed partial class LiveArea
             long restored = Draw();
             if (QuickbarStats != null || SceneDb.Scenes.Valid(scene) || SceneDb.Cameras.Valid(camera) ||
                 handles.Any(id => SceneDb.Objects.Valid(id)) || models.Any(m => ModelCache.RefsOf(m) != 0) ||
-                restored != baseline)
+                restored != baseline || QuickbarService.SnapRectOut(out _) || QuickbarService.ExtraFrames.Length != 0 ||
+                QuickbarService.StandaloneInput?.Active != false)
                 throw new InvalidDataException($"Quickbar retirement failed: baseline {baseline}, restored {restored}.");
             log.Info($"Alloy quickbar ownership verified. Twelve mounted slots, pages 0/1/2, keys, uses, icon and native picks. GUI draws {baseline}/{shown}/{restored}.");
         }

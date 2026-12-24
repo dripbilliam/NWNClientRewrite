@@ -416,6 +416,7 @@ internal sealed partial class CustomQuickbar : IDisposable
     private readonly bool[] _submitted = new bool[QuickbarNative.Buttons];
     private Vector2 _saved;
     private bool _placing;
+    private (Knob Field, object? Saved)[]? _fixture;
     internal bool StateReady;
     private int _presented, _tipRequests, _tipIndex = -1;
 
@@ -446,6 +447,12 @@ internal sealed partial class CustomQuickbar : IDisposable
         if (banks is < 1 or > QuickbarLayout.Sets || !float.IsFinite(size + gap) ||
             size is < .5f or > 2f || gap is < 0 or > 12)
             throw new InvalidDataException("Invalid CX quickbar fixture.");
+        // A layout trial temporarily owns only these fields. Leave the CX
+        // profile in place for the stock strip and subsequent visits.
+        _fixture ??= new Knob[] { QuickbarKnobs.Enabled, QuickbarKnobs.Replace, QuickbarKnobs.Rows,
+            QuickbarKnobs.Arrange, QuickbarKnobs.Size, QuickbarKnobs.GapX, QuickbarKnobs.GapY,
+            QuickbarKnobs.Locked, QuickbarKnobs.LockSlots, QuickbarKnobs.Labels, QuickbarKnobs.Hidden }
+            .Select(k => (k, k.CaptureState())).ToArray();
         QuickbarKnobs.Enabled.V = true;
         QuickbarKnobs.Replace.V = true;
         QuickbarKnobs.Rows.V = banks;
@@ -630,6 +637,12 @@ internal sealed partial class CustomQuickbar : IDisposable
     public void Dispose()
     {
         Input.Active = false;
+        Input.Focused = Input.HasCreature = Input.AiActive = false;
+        if (_fixture != null)
+        {
+            foreach (var (field, saved) in _fixture) field.RestoreIfChanged(saved);
+            _fixture = null;
+        }
         foreach (var slot in Input.Slots)
             if (!string.IsNullOrEmpty(slot.Icon)) TextRig.DropStandaloneIcon(slot.Icon);
         if (!string.IsNullOrEmpty(Input.Drag.Icon)) TextRig.DropStandaloneIcon(Input.Drag.Icon);

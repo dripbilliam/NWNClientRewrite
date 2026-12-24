@@ -84,12 +84,20 @@ func apply_cx_flags(flags: int) -> void:
 	if flags == _cx_flags: return
 	var was_custom := custom_quickbar()
 	var locked := quickbar_lock_slots
+	var was_hidden := quickbar_hidden
 	_cx_flags = flags
 	quickbar_hidden = bool(flags & CX_HIDDEN)
 	quickbar_lock_slots = bool(flags & CX_LOCK_SLOTS)
 	# Changes to the master or stock alignment also invalidate the strip origin.
 	native_skin.alloy_viewport = Vector2i.ZERO
-	if was_custom != custom_quickbar() or (not custom_quickbar() and locked != quickbar_lock_slots):
+	var custom := custom_quickbar()
+	if not custom and (was_custom or (was_hidden and not quickbar_hidden)):
+		# Modifier releases and binding edits can happen while CX owns the
+		# other bar. Publish fresh input slots before stock can be clicked.
+		var focused := get_window().has_focus()
+		render(Bindings.hotbar_held_page(focused and Input.is_key_pressed(KEY_CTRL),
+			focused and Input.is_key_pressed(KEY_SHIFT), page))
+	elif was_custom != custom or (not custom and locked != quickbar_lock_slots):
 		render(shown_page)
 	if quickbar_hidden: admit_shortcuts()
 

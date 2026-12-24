@@ -218,6 +218,9 @@ static func hotbar_page(event: InputEventKey, selected_page: int=0) -> int:
 	var key:=physical(event)
 	var ctrl_held:=event.pressed if key==KEY_CTRL else event.ctrl_pressed
 	var shift_held:=event.pressed if key==KEY_SHIFT else event.shift_pressed
+	return hotbar_held_page(ctrl_held, shift_held, selected_page)
+
+static func hotbar_held_page(ctrl_held: bool, shift_held: bool, selected_page: int) -> int:
 	if ctrl_held: return 2
 	if shift_held: return 1
 	return clampi(selected_page,0,2)

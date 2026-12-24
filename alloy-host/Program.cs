@@ -36,19 +36,20 @@ internal static class Program
 
     private static int Main(string[] args)
     {
-        if (args is not (["--check-local-windows"] or ["--check-nui-inputs", _, _, _] or ["--check-map-focus", _] or ["--check-inventory-focus"] or ["--check-server-link"] or ["--check-weather"] or ["--check-scene"] or ["--check-raster"] or ["--check-raster", _] or
+        if (args is not (["--check-quickbar-profile"] or ["--check-local-windows"] or ["--check-nui-inputs", _, _, _] or ["--check-map-focus", _] or ["--check-inventory-focus"] or ["--check-server-link"] or ["--check-weather"] or ["--check-scene"] or ["--check-raster"] or ["--check-raster", _] or
             ["--check-raster-loader"] or ["--check-raster-loader", _] or ["--check-raster-gpu", _, _] or
             ["--check-gpu"] or ["--check-casters", _] or ["--check-viewport", _] or ["--check-model", _, _] or ["--check-stream", _] or ["--check-present", _] or ["--check-draw", _, _] or ["--show", _, _]))
         {
-            Console.Error.WriteLine("Usage: NWNAnalog.AlloyHost --check-local-windows | --check-nui-inputs <godot_nui_jui.jui> <base.key> <child.json> | --check-map-focus <inputs.json> | --check-inventory-focus | --check-server-link | --check-scene | --check-weather | (--check-raster | --check-raster-loader) [specular.tga] | --check-raster-gpu <specular.tga> <base.key> | --check-gpu | --check-casters <base.key> | --check-viewport <base.key> | --check-stream <base.key> | --check-present <base.key> | (--check-model | --check-draw | --show) <base.key> <resref>");
+            Console.Error.WriteLine("Usage: NWNAnalog.AlloyHost --check-quickbar-profile | --check-local-windows | --check-nui-inputs <godot_nui_jui.jui> <base.key> <child.json> | --check-map-focus <inputs.json> | --check-inventory-focus | --check-server-link | --check-scene | --check-weather | (--check-raster | --check-raster-loader) [specular.tga] | --check-raster-gpu <specular.tga> <base.key> | --check-gpu | --check-casters <base.key> | --check-viewport <base.key> | --check-stream <base.key> | --check-present <base.key> | (--check-model | --check-draw | --show) <base.key> <resref>");
             return 2;
         }
 
         try
         {
-            ConfigureDirectories();
+            if (args[0] != "--check-quickbar-profile") ConfigureDirectories();
             Console.WriteLine(args[0] switch
             {
+                "--check-quickbar-profile" => LiveClient.CheckQuickbarProfile(),
                 "--check-local-windows" => NuiInputCheck.CheckLocalWindows(),
                 "--check-nui-inputs" => NuiInputCheck.Run(args[1], args[2], args[3]),
                 "--check-map-focus" => LiveArea.CheckMapFocus(args[1]),

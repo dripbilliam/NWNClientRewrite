@@ -230,7 +230,7 @@ public static unsafe partial class LiveClient
             throw new InvalidOperationException("Alloy refused the startup point shadow budget.");
     }
 
-    private static int StartRenderer(long hwnd, bool offscreenCheck, int shadowLights)
+    private static int StartRenderer(long hwnd, bool offscreenCheck, int shadowLights, string? checkProfile = null)
     {
         bool claimed = false;
         try
@@ -240,7 +240,7 @@ public static unsafe partial class LiveClient
             claimed = true;
             _ui = (nint)hwnd;
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
-            string? profile = offscreenCheck ? null : Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_PROFILE");
+            string? profile = offscreenCheck ? checkProfile : Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_PROFILE");
             var logs = Program.ConfigureDirectories(offscreenCheck &&
                 Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_COLD_BAKE_CHECK") == "1", profile);
             _file = new StreamWriter(Path.Combine(logs, $"live-{Environment.ProcessId}.log"), false)
@@ -288,6 +288,9 @@ public static unsafe partial class LiveClient
             };
             // Pixel fixtures need 1:1 output. Real windows use the CX render scale.
             if (offscreenCheck) Post.Scale.V = 1f;
+            // Main-menu edits are real user choices, including before login.
+            // End CX's startup write hold once the renderer has started.
+            if (profile != null) KnobFile.BootEnded(_log);
             return 0;
         }
         catch (Exception error)

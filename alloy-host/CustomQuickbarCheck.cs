@@ -8,6 +8,43 @@ using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
 
+public static unsafe partial class LiveClient
+{
+    // A fresh process and a private profile. No menu click or area/chat
+    // admission is needed for CX to accept and persist a pregame edit.
+    internal static string CheckQuickbarProfile()
+    {
+        var dir = Directory.CreateTempSubdirectory("NWNAnalog-quickbar-");
+        string file = Path.Combine(dir.FullName, "cx.cfg");
+        try
+        {
+            File.WriteAllText(file, "quickbar.replace=true\nquickbar.rows=2\nquickbar.gapx=17\nquickbar.gapy=4\n");
+            Environment.SetEnvironmentVariable("NWNANALOG_ALLOY_OFFSCREEN_CHECK", null);
+            if (StartRenderer(0, true, 0, dir.FullName) != 0)
+                throw new InvalidOperationException(_error);
+            try
+            {
+                if (!Settings.Existed || !string.Equals(Settings.Path, file, StringComparison.OrdinalIgnoreCase) ||
+                    !QuickbarKnobs.Cx || QuickbarKnobs.Rows.V != 2 ||
+                    QuickbarKnobs.GapX.V != 17 || QuickbarKnobs.GapY.V != 4)
+                    throw new InvalidDataException("CX did not admit the isolated quickbar settings.");
+                int writes = KnobFile.Writes;
+                QuickbarKnobs.Rows.Set(3);
+                if (KnobFile.Holding || !SpinWait.SpinUntil(() => KnobFile.Writes > writes, 5 * KnobFile.DebounceMs) ||
+                    QuickbarKnobs.Rows.V != 3 || File.ReadAllText(file) != KnobFile.Compose())
+                    throw new InvalidDataException($"CX pregame edit lost. Hold {KnobFile.Holding}, writes {KnobFile.Writes}.");
+                return "CX loaded a two-row profile and saved three rows before area or chat admission.";
+            }
+            finally { CloseRenderer(); }
+        }
+        finally
+        {
+            File.Delete(file);
+            dir.Delete();
+        }
+    }
+}
+
 internal sealed partial class LiveArea
 {
     private void CheckCustomQuickbar(VkBackend vk, ExtenderLog log)
@@ -90,10 +127,23 @@ internal sealed partial class LiveArea
             QuickbarService.StandaloneKey('B', "B", false, false, false, false);
             if (bar.Events.Count != 0) throw new InvalidOperationException("Quickbar ignored command eligibility.");
             bar.Input.AiActive = true;
-            bar.ConfigureFixture(2, true, .75f, 4, true, false, true, false);
+            // Change the running CX window through the actual settings.
+            // Unequal gaps and values above 12 cannot come from the old menu.
+            QuickbarKnobs.Rows.Set(2);
+            QuickbarKnobs.Arrange.Set(QuickbarKnobs.SideBySide);
+            QuickbarKnobs.Size.Set(.75f);
+            QuickbarKnobs.Locked.Set(true);
+            QuickbarKnobs.GapX.Set(17);
+            QuickbarKnobs.GapY.Set(4);
+            QuickbarKnobs.Hidden.Set(true);
+            Draw();
+            if (QuickbarService.CxShowing || bar.Bounds(-1) != default || QuickbarService.SnapRectOut(out _))
+                throw new InvalidOperationException("Hidden CX quickbar retained a hit target.");
+            QuickbarKnobs.Hidden.Set(false);
             bar.Input.Modifiers = QuickbarService.StandaloneModifiers(false, true, false);
             Draw();
-            if (layout.Count != 24 || !layout.SideBySide || QuickbarService.StandaloneHeld != 2 ||
+            if (layout.GapX != 17 || layout.GapY != 4 || layout.Grip != 0 ||
+                layout.Count != 24 || !layout.SideBySide || QuickbarService.StandaloneHeld != 2 ||
                 bar.Bounds(24).Z <= 0 || bar.Bounds(0).Z > 0)
                 throw new InvalidOperationException("Missing CX quickbar bank selection.");
             QuickbarService.StartBinding();
