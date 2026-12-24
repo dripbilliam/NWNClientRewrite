@@ -306,13 +306,22 @@ static func _keys_rows(session, keys, proof: Dictionary, ticket: int) -> String:
 	var at_row := row.intersection(list).get_center()
 	if keys.top <= 0 or keys.pick(at_row) != slot: return "Missing last pregame shortcut"
 	proof.top = keys.top
-	Pointer.Tips._move(session.root, at_row)
+	# Keep moving within one CX row through the dwell. A new hover key on
+	# every motion would only show a tooltip after the pointer stopped.
+	var points := [at_row - Vector2.RIGHT, at_row + Vector2.RIGHT]
+	if keys.pick(points[0]) != slot or keys.pick(points[1]) != slot: return "Shortcut hover left its row"
+	var view: int = keys.view
 	for frame in 300:
+		Pointer.Tips._move(session.root, points[frame % 2])
 		await RenderingServer.frame_post_draw
-		if session.closing or not keys.is_visible_in_tree(): return "Controls retired during tooltip"
+		if session.closing or not is_instance_valid(keys) or not keys.is_visible_in_tree() \
+				or keys.ticket != ticket or keys.view != view or not session.root.has_focus():
+			return "Controls retired or lost focus during tooltip"
 		var state: Dictionary = session._alloy_renderer.stats().preMain
-		if state.hintVertices > 0 and state.hint:
+		if not state.hint: return "CX lost the shortcut hover during motion"
+		if frame > 0 and state.hintVertices > 0:
 			proof.hint = state.hintVertices
+			proof.hintMoves = frame + 1
 			break
 	if not proof.has("hint"): return "Missing CX pregame Controls tooltip"
 	if not _key_click(keys, slot) or not keys.bindings.capturing or keys.bindings.capture_kind != "hotbar" \

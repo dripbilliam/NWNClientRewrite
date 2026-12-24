@@ -359,7 +359,7 @@ internal sealed partial class LiveArea
         internal Vector4 PlaceKeys(int x, int y, int top, int selected, int pressed, int hover, float sizeTime)
         {
             RequireKeyRows();
-            bool Row(int slot) => slot >= 32 && slot - 32 < _keyRows.Count;
+            bool Row(int slot) => KeyRowIdentity(slot) != null;
             bool Slot(int slot) => slot is >= -1 and <= 16 || Row(slot);
             if (top < 0 || !Slot(pressed) || !Slot(hover) || selected != -1 && !Row(selected))
                 throw new InvalidDataException("Invalid Controls pointer state.");
@@ -500,7 +500,6 @@ internal sealed partial class LiveArea
 
         internal void ReleaseKeys()
         {
-            _clearHint();
             ReleaseKeyRows();
             foreach (DbId label in _keysLabels)
                 if (SceneDb.Objects.Valid(label)) TextObjects.Destroy(label);

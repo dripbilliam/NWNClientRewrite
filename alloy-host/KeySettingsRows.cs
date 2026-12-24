@@ -40,7 +40,6 @@ internal sealed partial class LiveArea
             // plus the 36 hotbar slots. The entire chain fits CX's attach guard.
             if (page is < 0 or > 3 || count < 0 || count > SheetRowChain)
                 throw new ArgumentException("Invalid Controls page or row count.");
-            if (page != _keysPage) _clearHint();
             ReleaseKeyRows();
             try
             {
@@ -231,6 +230,11 @@ internal sealed partial class LiveArea
             return rect;
         }
 
+        // CX Tooltip.Hover compares keys by reference. The row survives caption
+        // updates and pointer motion, but never belongs to a second page.
+        internal object? KeyRowIdentity(int slot) =>
+            slot >= 32 && slot - 32 < _keyRows.Count ? _keyRows[slot - 32] : null;
+
         private int PickKeyRow(int x, int y)
         {
             // Use CX's submitted clip. A valid camera ray alone can extend
@@ -264,6 +268,7 @@ internal sealed partial class LiveArea
 
         private void ReleaseKeyRows()
         {
+            _clearHint();
             _keysPlaced = _keysRailReady = _keysRequested = false;
             _keysRail.Release();
             for (int i = _keyRows.Count - 1; i >= 0; --i) _keyRows[i].Release();

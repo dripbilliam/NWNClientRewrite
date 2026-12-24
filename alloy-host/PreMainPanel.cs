@@ -40,7 +40,7 @@ internal sealed partial class LiveArea
         private readonly Tooltip _hint = new();
         private Window? _hintWindow;
         private VertexBatch? _hintBatch;
-        private int _hintVertices;
+        private int _hintVertices, _noticeVertices;
         private bool _placed, _requested, _disposed;
 
         internal int View { get; }
@@ -256,8 +256,8 @@ internal sealed partial class LiveArea
 
         internal void PointHint(int slot, int x, int y, string description)
         {
-            if (Options && _keys != null && slot >= 32 && description.Length > 0)
-                _hint.Hover($"binding{slot}", description, x, y, y);
+            if (Options && description.Length > 0 && _keys?.KeyRowIdentity(slot) is { } row)
+                _hint.Hover(row, description, x, y, y);
             else if (!Options && (uint)slot < _buttons.Length && (_enabled & (1 << slot)) == 0 && description.Length > 0)
                 _hint.Hover(_tags[slot], description, x, y, y);
             else _hint.Leave();
@@ -267,7 +267,7 @@ internal sealed partial class LiveArea
 
         private void DrawHint()
         {
-            _hintVertices = 0;
+            _hintVertices = _noticeVertices = 0;
             bool active = Multiplayer ? !GameGate.AtMainMenu && !GameGate.InModule : GameGate.AtMainMenu;
             if ((!_requested && !_keysRequested) || !active || KnobPanelService.IsOpen)
             {
@@ -281,13 +281,18 @@ internal sealed partial class LiveArea
             if (StartupNotice.Length > 0)
                 UiText.Draw(batch, face, StartupNotice, 24, 24 + face.Ascent, PanelChrome.Tx,
                     Math.Max(1, TextRig.ViewportW - 48));
+            int noticeVertices = batch.VertexCount;
             _hint.Draw(batch, face, face.Ascent, PanelChrome.C(PanelChrome.ListBg), PanelChrome.Tx,
                 TextRig.ViewportW, TextRig.ViewportH);
-            if (batch.VertexCount == 0) return;
+            int vertices = batch.VertexCount;
+            if (vertices == 0) return;
             var layer = UiHostService.Windows(UiLayer.Popup);
             int before = layer.VertN;
-            TextRig.DrawBatch(batch.AsSpan(), batch.VertexCount);
-            _hintVertices = (layer.VertN - before) / VertexBatch.Floats;
+            TextRig.DrawBatch(batch.AsSpan(), vertices);
+            // A startup message shares this batch, even during the tooltip dwell.
+            if (layer.VertN - before != vertices * VertexBatch.Floats) return;
+            _noticeVertices = noticeVertices;
+            _hintVertices = vertices - noticeVertices;
         }
 
         internal void RequestKeys(int view)
@@ -366,7 +371,8 @@ internal sealed partial class LiveArea
                     model = SceneDb.ObjModel[_panel.Index]?.Name, recipe = Recipe(_panel),
                     x = SceneDb.CamViewX[_camera.Index], y = SceneDb.CamViewY[_camera.Index],
                     presents = _presents, issued = _issued, enabledMask = _enabled,
-                    hint = _hint.Hovering, hintVertices = _hintVertices, keys = _keys?.KeysStats, video = _video?.VideoStats,
+                    hint = _hint.Hovering, hintVertices = _hintVertices, noticeVertices = _noticeVertices,
+                    keys = _keys?.KeysStats, video = _video?.VideoStats,
                     controls = _buttons.Select((button, slot) =>
                     {
                         DbId text = _labels[slot];
