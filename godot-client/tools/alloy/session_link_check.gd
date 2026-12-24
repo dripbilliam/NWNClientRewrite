@@ -31,6 +31,7 @@ func _pair() -> bool:
 		return false
 	peer = StreamPeerTCP.new()
 	frames = Frames.new()
+	protocol_input_bytes = 0
 	protocol_output = preload("res://systems/native_protocol_output.gd").new()
 	report = {}
 	closing = false
@@ -147,6 +148,7 @@ func _test_live() -> void:
 	_profile_tick()
 	var loss: Dictionary = report.get("protocol_disconnect", {})
 	_expect(closing and loss.get("incomplete_frame_bytes") == cut, "Missing partial frame at disconnect")
+	_expect(loss.get("input_bytes") == 2 * line.size() + cut, "Partial HUD input was lost or counted twice")
 	_expect(loss.get("output", {}).get("queued_bytes") == line.size(), "Missing queued output at disconnect")
 	_expect(_deliveries.size() == 2 and not finish_acknowledged, "Closed peer delivered stale data")
 	print("LOOPBACK_DROP ", JSON.stringify(loss))
@@ -178,7 +180,10 @@ func _test_read_boundary() -> void:
 	_expect(_closed_read(), "No read failure on live EOF")
 	var detail: Dictionary = report.get("protocol_read_error", {})
 	_expect(closing and detail.get("error") == ERR_FILE_EOF and detail.get("closing") == false and detail.get("bytes") == 0, "Missing live EOF failure")
-	_expect(report.get("protocol_disconnect", {}).get("incomplete_frame_bytes") == partial.size(), "Read failure lost partial size")
+	var loss: Dictionary = report.get("protocol_disconnect", {})
+	_expect(loss.get("incomplete_frame_bytes") == partial.size(), "Read failure lost partial size")
+	_expect(loss.get("input_bytes") == line.size() + partial.size(), "Short reads counted padding or a previous connection")
+	_expect(detail.get("available") in [-1, 0] and detail.get("expected") == 1, "Idle EOF lost the actual byte count")
 	_expect(frames.pending == partial and _deliveries.size() == before + 1, "Failed read reached the frame decoder")
 
 func _test_finish() -> void:
@@ -195,6 +200,7 @@ func _test_finish() -> void:
 	_expect(_closed_read(), "No read failure on shutdown EOF")
 	_expect(not finish_acknowledged and frames.pending == prefix, "Shutdown accepted a truncated acknowledgement")
 	_expect(report.get("protocol_read_error", {}).get("closing") == true and not report.has("protocol_disconnect"), "Shutdown EOF misclassified as live loss")
+	_expect(protocol_input_bytes == prefix.size(), "Failed shutdown read changed the received length")
 	_expect(report.failure == "Original failure", "Shutdown read error overwrote original failure")
 	if not _pair():
 		_errors.append("Cannot reconnect for full finish")

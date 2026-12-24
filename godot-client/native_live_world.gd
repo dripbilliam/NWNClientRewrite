@@ -24,6 +24,8 @@ var peer:=StreamPeerTCP.new()
 var protocol_output=preload("res://systems/native_protocol_output.gd").new()
 var creation_runtime=preload("res://systems/native_data/creation_runtime_trace.gd").new()
 var frames:=Frames.new()
+# One local stream spans all world admissions, including server rejoin.
+var protocol_input_bytes := 0
 var args: Dictionary={}
 var ticket: Dictionary={}
 var catalog=Catalog.new()
@@ -1381,7 +1383,7 @@ func _protocol_disconnected(poll_error: int, reason: String) -> void:
 	ticket.clear()
 	# Snapshot the live queue before finish attempts to enqueue its own message.
 	report.protocol_disconnect={"poll_error":poll_error,"status":peer.get_status(),"ticks_ms":Time.get_ticks_msec(),
-		"incomplete_frame_bytes":frames.pending.size(),"output":protocol_output.snapshot()}
+		"input_bytes":protocol_input_bytes,"incomplete_frame_bytes":frames.pending.size(),"output":protocol_output.snapshot()}
 	creation_runtime.event("protocol:disconnect",report.protocol_disconnect)
 	fail(reason)
 
@@ -1394,7 +1396,7 @@ func _receive_protocol_input(available: int, poll_error: int = OK) -> bool:
 	if chunk[0] != OK:
 		FrameProfile.finish("protocol_read_decode", began)
 		if not report.has("protocol_read_error"):
-			report.protocol_read_error = {"error":int(chunk[0]), "expected":requested, "bytes":0,
+			report.protocol_read_error = {"error":int(chunk[0]), "available":available, "expected":requested, "bytes":0,
 				"ticks_ms":Time.get_ticks_msec(), "status":peer.get_status(), "closing":closing}
 			creation_runtime.event("protocol:read-error", report.protocol_read_error)
 		if not closing: _protocol_disconnected(poll_error, "Local protocol read failed")
@@ -1402,6 +1404,9 @@ func _receive_protocol_input(available: int, poll_error: int = OK) -> bool:
 	if chunk[1].is_empty():
 		FrameProfile.finish("protocol_read_decode", began)
 		return true
+	# Count successful reads, including fragments still held by the decoder.
+	# On failure the engine may return a buffer padded to the requested size.
+	protocol_input_bytes += chunk[1].size()
 	var messages := frames.feed(chunk[1])
 	FrameProfile.finish("protocol_read_decode", began)
 	if not frames.failure.is_empty():
@@ -2233,6 +2238,7 @@ func shutdown() -> void:
 		if not _poll_protocol_finish(): break
 		if not finish_acknowledged: await process_frame
 	report.protocol_finish_ack=finish_acknowledged
+	report.protocol_input_bytes=protocol_input_bytes
 	report.protocol_output=protocol_output.snapshot()
 	report.clean_exit=report.success and finish_acknowledged and report.workers_remaining==0
 	if creation_runtime.enabled:creation_runtime.event("finish:report-before",creation_runtime_values())

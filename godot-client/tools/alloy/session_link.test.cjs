@@ -12,18 +12,19 @@ test('a travel timeout or orderly close alone does not imply link loss', () => {
 
 test('separate bytes accepted by the client from unsent bytes at disconnect', () => {
   const host = {failure:'Native engine exited with failure', nativeSocketEvents:[
-    {kind:'error', code:'ECONNRESET', ending:false},
-    {kind:'close', read:70, ending:true, incompleteCommand:true}
+    {kind:'error', code:'ECONNRESET', syscall:'read', ending:false},
+    {kind:'close', read:70, written:100, ending:true, incompleteCommand:true}
   ]};
   recordLocalDisconnect(host, {
-    protocol_disconnect:{poll_error:0,status:0,incomplete_frame_bytes:9,output:{bytes_sent:80,queued_bytes:3,would_block:4}},
+    protocol_disconnect:{poll_error:0,status:0,input_bytes:92,incomplete_frame_bytes:9,output:{bytes_sent:80,queued_bytes:3,would_block:4}},
     protocol_output:{bytes_sent:100,queued_bytes:15}, alloy_live_check:{step:'journal open'}
   });
   assert.equal(host.success, false);
   assert.match(host.failure, /Local client connection/);
   assert.deepEqual(host.localDisconnect, {
     step:'journal open', pollError:0, status:0, readError:null, writeError:null,
-    socketError:'ECONNRESET', hostEndingAtFirstEvent:false, inputEnded:false,
+    socketError:'ECONNRESET', socketOperation:'read', availableAtRead:null, hostEndingAtFirstEvent:false, inputEnded:false,
+    hostWrittenAtClose:100, clientReadBytes:92, unconfirmedHostBytes:8,
     incompleteFrameBytes:9, incompleteCommand:true, outputAt:'disconnect',
     acceptedBytes:80, hostReadAtClose:70, unconfirmedBytes:10, queuedBytes:3, blockedWrites:4
   });
@@ -36,10 +37,26 @@ test('keep earlier errors and leave missing or incomparable counters unknown', (
       protocol_output:{bytes_sent:5}, protocol_read_error:{error:11}, protocol_write_error:{error:12}});
     assert.equal(host.failure, 'Earlier failure');
     assert.equal(host.localDisconnect.unconfirmedBytes, null);
+    assert.equal(host.localDisconnect.unconfirmedHostBytes, null);
+    assert.equal(host.localDisconnect.clientReadBytes, null);
     assert.equal(host.localDisconnect.hostEndingAtFirstEvent, events.length ? true : null);
     assert.equal(host.localDisconnect.outputAt, 'shutdown');
     assert.equal(host.localDisconnect.readError, 11);
     assert.equal(host.localDisconnect.writeError, 12);
+  }
+});
+
+test('a complete client write does not prove receipt in the opposite direction', () => {
+  for (const [input,expected] of [[undefined,null],[0,3416],[3416,0],[3400,16],[3417,null],[-1,null]]) {
+    const host={nativeSocketEvents:[{kind:'close',read:18459,written:3416}]};
+    recordLocalDisconnect(host, {
+      protocol_disconnect:{output:{bytes_sent:18459},input_bytes:input},
+      protocol_read_error:{error:1,expected:1,available:0}
+    });
+    assert.equal(host.localDisconnect.unconfirmedBytes, 0);
+    assert.equal(host.localDisconnect.unconfirmedHostBytes, expected);
+    assert.equal(host.localDisconnect.availableAtRead, 0);
+    assert.equal(host.localDisconnect.socketOperation, null);
   }
 });
 

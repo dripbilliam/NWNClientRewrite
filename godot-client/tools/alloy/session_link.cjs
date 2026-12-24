@@ -13,20 +13,27 @@ function recordLocalDisconnect(host, native) {
   const output = loss.output ?? native.protocol_output;
   const sent = output?.bytes_sent;
   const read = close?.read;
-  const comparable = Number.isSafeInteger(sent) && Number.isSafeInteger(read);
+  // Node's written count may include buffered writes. Only a successful
+  // client read counts toward receipt, even if it ends mid-frame.
+  const written = close?.written;
+  const received = loss.input_bytes;
+  const difference = (a,b) => Number.isSafeInteger(a) && Number.isSafeInteger(b) && a >= b && b >= 0 ? a - b : null;
   host.localDisconnect = {
     step: native.alloy_live_check?.step ?? null,
     pollError: loss.poll_error, status: loss.status,
     readError: native.protocol_read_error?.error ?? null,
     writeError: native.protocol_write_error?.error ?? null,
-    socketError: error?.code ?? null,
+    socketError: error?.code ?? null, socketOperation: error?.syscall ?? null,
+    availableAtRead: native.protocol_read_error?.available ?? null,
     hostEndingAtFirstEvent: events[0]?.ending ?? null,
     inputEnded: end?.kind === 'end',
     incompleteFrameBytes: loss.incomplete_frame_bytes ?? null,
     incompleteCommand: close?.incompleteCommand ?? null,
     outputAt: loss.output ? 'disconnect' : 'shutdown',
     acceptedBytes: sent ?? null, hostReadAtClose: read ?? null,
-    unconfirmedBytes: comparable && sent >= read ? sent - read : null,
+    unconfirmedBytes: difference(sent, read),
+    hostWrittenAtClose: written ?? null, clientReadBytes: received ?? null,
+    unconfirmedHostBytes: difference(written, received),
     queuedBytes: output?.queued_bytes ?? null, blockedWrites: output?.would_block ?? null
   };
   host.success = false;
