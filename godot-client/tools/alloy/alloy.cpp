@@ -419,7 +419,7 @@ struct Client {
  int (*cx_bar_flags)(int, int64_t, int*);
  int (*cx_tooltip_delay)(int*);
  int (*cx_bar_open)(int, int64_t, int64_t, double, double);
- int (*cx_bar_check_open)(int, int64_t, int64_t, int, int, double, double, int, int, int, int, double, double);
+ int (*cx_bar_check_layout)(int, int64_t, int, int, double, int, int, int);
  int (*cx_bar_slot)(int, int64_t, int64_t, int, int, int64_t, int64_t, int, int, int, const char*, const char*, const char*);
  int (*cx_bar_shortcut)(int, int64_t, int64_t, int, int, int, int, int*);
  int (*cx_bar_state)(int, int64_t, int64_t, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int);
@@ -1023,7 +1023,7 @@ void bind_client() {
  bind("CxBarFlags", api.cx_bar_flags);
  bind("CxTooltipDelay", api.cx_tooltip_delay);
  bind("CxBarOpen", api.cx_bar_open);
- bind("CxBarCheckOpen", api.cx_bar_check_open);
+ bind("CxBarCheckLayout", api.cx_bar_check_layout);
  bind("CxBarSlot", api.cx_bar_slot);
  bind("CxBarShortcut", api.cx_bar_shortcut);
  bind("CxBarState", api.cx_bar_state);
@@ -2715,7 +2715,7 @@ enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, De
                 CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxOptionsPointer, CxOptionsPressLost, CxChatHit, CxChatBounds, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
-                CxBarFlags, CxTooltipDelay, CxBarOpen, CxBarCheckOpen,
+                CxBarFlags, CxTooltipDelay, CxBarOpen, CxBarCheckLayout,
                 CxBarSlot,
                 CxBarShortcut,
                 CxBarState,
@@ -3091,7 +3091,7 @@ Method methods[] = {
  {Op::CxBarFlags, "cx_bar_flags", "iu", {"generation", "owner"}},
  {Op::CxTooltipDelay, "cx_tooltip_delay", "", {}},
  {Op::CxBarOpen, "cx_bar_open", "iulff", {"generation", "owner", "view", "x", "y"}},
- {Op::CxBarCheckOpen, "cx_bar_check_open", "iuliiffiiiiff", {"generation", "owner", "view", "banks", "side", "scale", "spacing", "locked", "lock_slots", "labels", "hidden", "x", "y"}},
+ {Op::CxBarCheckLayout, "cx_bar_check_layout", "iuiifiii", {"generation", "owner", "banks", "side", "scale", "locked", "hidden", "compass"}},
  {Op::CxBarSlot, "cx_bar_slot", "iuliiuuiiisss", {"generation", "owner", "view", "index", "type", "item", "item2", "param", "disabled", "outline", "icon", "count", "tooltip"}},
  {Op::CxBarShortcut, "cx_bar_shortcut", "iuliiii", {"generation", "owner", "view", "key", "shift", "ctrl", "alt"}},
  {Op::CxBarState, "cx_bar_state", "iuliiiiiiiiiiiiiii", {"generation", "owner", "view", "mouse_x", "mouse_y", "left", "shift", "ctrl", "alt", "focused", "typing", "modal", "nui_covered", "gui_covered", "has_creature", "ai_active", "options_open", "dragging"}},
@@ -5052,11 +5052,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CxBarOpen:
    rc = client.cx_bar_open(integers[0], id, signed64, numbers[3], numbers[4]);
    break;
-  case Op::CxBarCheckOpen: {
-   rc = client.cx_bar_check_open(integers[0], id, signed64, integers[3], integers[4], numbers[5], numbers[6],
-      integers[7], integers[8], integers[9], integers[10], numbers[11], numbers[12]);
+  case Op::CxBarCheckLayout:
+   rc = client.cx_bar_check_layout(integers[0], id, integers[2], integers[3], numbers[4],
+      integers[5], integers[6], integers[7]);
    break;
-  }
   case Op::CxBarSlot: {
    rc = client.cx_bar_slot(integers[0], id, signed64, integers[3], integers[4], object_ids[5], object_ids[6],
       integers[7], integers[8], integers[9], text[0].c_str(), text[1].c_str(), text[2].c_str());

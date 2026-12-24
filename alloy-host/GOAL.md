@@ -4,6 +4,10 @@
 
 Alloy is the sole rendering path for this client. Remove the original Godot renderer, its startup option, duplicate presentation code, work done for unused controls and renderer fallback paths. This direction supersedes all earlier instructions in this document to preserve an independently selectable Godot client or run new comparisons against it, including historical approval notes. Keep the existing server, gameplay, input, UI features, custom enhancements and debug tools working through their proper owners. The Godot runtime can continue to host the application and backend services that Alloy does not provide. Headless data checks do not constitute a rendering path.
 
+## User direction — focused verification, 24 December 2026
+
+Comprehensive visual parity is no longer required. Once the correct data, ownership and behavior are verified, trust Alloy to render it. Use targeted output checks for reported issues, missing inputs or content, and usability. This supersedes earlier comprehensive visual comparison requirements. Keep functional verification, lifetime and failure checks, server authority and the performance phase intact.
+
 ## ABSOLUTE DIRECTIVE — ALLOY OWNS EVERYTHING ALLOY CAN DO
 
 **ANY AND ALL functionality that Alloy provides WILL be performed by Alloy. NO EXCEPTIONS without explicit user authorization.**
@@ -97,21 +101,20 @@ This goal consists of three strictly ordered phases.
 - Verify native execution, inputs, ownership and lifecycle.
 - Record visual discrepancies without investigating or correcting them.
 
-## PHASE 2 — FUNCTIONAL AND VISUAL CORRECTNESS
+## PHASE 2 — FUNCTIONAL CORRECTNESS AND TARGETED OUTPUT CHECKS
 
 Begins ONLY after Phase 1 is complete.
 
-- Investigate deferred visual discrepancies.
-- Verify functional and visual parity using real content.
-- Resolve graphical defects through correct backend integration.
+- Verify functional parity with real content and confirm that Alloy receives the right inputs.
+- Resolve missing content, incorrect input and reported usability problems, including the hard-to-read translucent Alloy settings panel.
 - Verify complete DensePerf gameplay.
-- Check visual fidelity against real content and recorded references where available.
+- Use targeted output checks where needed to validate these findings.
 
 ## PHASE 3 — PERFORMANCE
 
-Begins ONLY after functional integration and visual correctness are established.
+Begins after functional correctness and the targeted checks in Phase 2 are established.
 
-- Profile performance.
+- Profile performance, including the reported sharp drops during walking. Do not collect frame times while a user game is open.
 - Compare matched frame times.
 - Identify remaining bottlenecks.
 - Optimize backend behavior where appropriate.
@@ -1071,7 +1074,7 @@ The finished client must demonstrate:
 - Correct combat and visual effects.
 - Reliable window movement, resizing, maximizing and fullscreen transitions.
 - Functional parity.
-- Visual parity.
+- Correct native inputs and focused verification of reported output and usability issues.
 - Matched Alloy performance measurements under equivalent conditions, using existing reference captures where applicable.
 - Stable resource ownership and teardown.
 

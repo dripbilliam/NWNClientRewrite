@@ -160,9 +160,14 @@ internal sealed partial class LiveArea
         }
 
         const string font = "ttf fnt_default 14";
-        if (QuickbarService.StandaloneCompass(false) || !QuickbarService.StandaloneCompass(true) ||
-            !QuickbarService.StandaloneCompass(true) || QuickbarService.StandaloneCompass(false))
-            throw new InvalidDataException("CX did not apply the standalone compass setting.");
+        bool saved = QuickbarKnobs.Compass.V;
+        try
+        {
+            if (QuickbarService.StandaloneCompass(false) || !QuickbarService.StandaloneCompass(true) ||
+                !QuickbarService.StandaloneCompass(true) || QuickbarService.StandaloneCompass(false))
+                throw new InvalidDataException("CX did not apply the standalone compass setting.");
+        }
+        finally { QuickbarService.StandaloneCompass(saved); }
         bool refused = false;
         try { ShowCompass(0, font); }
         catch (InvalidOperationException) { refused = true; }

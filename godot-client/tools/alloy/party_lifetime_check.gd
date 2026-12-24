@@ -264,7 +264,6 @@ func _quickbar_checks(ui, desk, presenter, world) -> void:
 	var skin := preload("res://systems/native_quickbar_frame.gd").new()
 	desk.quickbar = bar
 	desk.quickbar_frame = skin
-	bar.quickbar_position_locked = true
 	skin.configure(bar, ui.text, null)
 	root.add_child(bar)
 	bar.setup()
@@ -276,6 +275,12 @@ func _quickbar_checks(ui, desk, presenter, world) -> void:
 	var rows: Array = []
 	for index in 36:
 		rows.append({"enabled":true,"empty":false,"label":"Slot %d" % index,"uses":index})
+	bar.set_hud_quickbar_layout({"placement":Vector2(0.2,0.3), "positions":{}, "hidden":true, "banks":3})
+	_check(not bar.custom_quickbar() and not bar.quickbar_hidden and not "layout_fixture" in bar
+		and not bar.has_method("set_quickbar_layout") and not bar.has_method("set_quickbar_extras"),
+		"Saved placement selected a bar before CX admission")
+	bar.set_hud_quickbar_layout({})
+	bar.apply_cx_flags(0)
 	bar.receive({"kind":"quickbar-view","quickbarId":12,"rows":rows})
 	_check(quick_check.input_only(bar, skin) and bar.buttons.size() == 12, "duplicate stock quickbar")
 	for index in bar.buttons:
@@ -311,7 +316,7 @@ func _quickbar_checks(ui, desk, presenter, world) -> void:
 	skin.alloy_owner = ACTOR
 	skin.alloy_page = bar.shown_page
 	for custom in [false, true]:
-		bar.quickbar_position_locked = not custom
+		bar.apply_cx_flags(int(custom))
 		if custom:
 			bar.render(0)
 			_check(bar.buttons.size() == 36 and quick_check.input_only(bar, skin), "duplicate custom quickbar")
@@ -344,9 +349,9 @@ func _quickbar_checks(ui, desk, presenter, world) -> void:
 		bar.quickbar_id += 1
 		_check(not quick._can_retain(skin, bar, desk.generation, ACTOR), "retained replaced quickbar view")
 		bar.quickbar_id -= 1
-		bar.quickbar_position_locked = custom
+		bar.apply_cx_flags(int(not custom))
 		_check(not quick._can_retain(skin, bar, desk.generation, ACTOR), "retained a different bar mode")
-		bar.quickbar_position_locked = not custom
+		bar.apply_cx_flags(int(custom))
 		for i in 2:
 			_check(presenter._sync_party_panel(ui, world) and skin.alloy_view == bar.quickbar_id and
 					skin.cx_bar == original and skin.layout_ready and not skin.alloy_pick.is_valid() and

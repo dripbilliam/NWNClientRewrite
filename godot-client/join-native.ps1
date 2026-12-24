@@ -79,6 +79,12 @@ if($serverNuiModelTrial -and -not $serverNuiLookTrial){throw 'The NUI model chec
 if($serverNuiLookTrial -and (-not $serverNuiTrial -or -not $serverNuiItemTrial)){throw 'The NUI look check requires the isolated server NUI and item checks.'}
 if($serverNuiItemTrial -and -not $serverNuiTrial){throw 'The NUI item check requires the isolated server NUI trial.'}
 if($serverNuiTrial -and -not $AlloyLiveCheck){throw 'The server NUI trial requires the isolated Alloy launcher.'}
+if($env:NWNANALOG_ALLOY_BAR_PROFILE_CHECK -ceq '1' -and (-not $AlloyLiveCheck -or -not $LocalOnly -or
+   $Server -cne '127.0.0.1:5135' -or $Run -cnotmatch '^alloy-join-functional-gui39bar-[a-f0-9]{12}$' -or
+   $DetailedProfiling -cne 'off' -or $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or
+   $env:NWNANALOG_ALLOY_CHAT_CHECK -cne '1' -or (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
+    $_.Value -ceq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_CHAT_CHECK','NWNANALOG_ALLOY_BAR_PROFILE_CHECK'
+   }))){throw 'Bar profile check requires isolated, untimed DensePerf chat without other trials.'}
 if($AlloyLiveCheck){
  $denseAllowed=@('LocalOnly','Server','Run','ShadowLights','DetailedProfiling')
  $denseAllowed+=@('AlloyLiveCheck','AlloyRenderer')

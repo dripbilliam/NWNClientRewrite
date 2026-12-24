@@ -40,30 +40,19 @@ var quickbar_id := -1
 var shortcut_input_admitted := false
 var page := 0
 var shown_page := 0
-var quickbar_bank_count := 1
-var quickbar_side_by_side := false
-var quickbar_scale := 1.0
 var quickbar_lock_slots := false
-var quickbar_position_locked := false
 var quickbar_position := Vector2(-1, -1)
 var quickbar_positions: Dictionary = {}
-var quickbar_labels_always := true
 var quickbar_hover_bind := false
-var quickbar_spacing := 0.0
 var quickbar_hidden := false
 var quickbar_hidden_bindings := false
-var quickbar_show_compass := false
 var hud_layout_override: Dictionary = {}
-var _hud_layout_base: Array = []
-var _hud_layout_extras: Array = []
 var rows: Array = []
 var buttons: Dictionary = {}
 var cells: Control
 var record_valid: Callable
 var native_skin
 var key_bindings
-# Real sessions, including DensePerf, open with the active CX preferences.
-var layout_fixture := false
 var _cx_flags := -1
 var _placement := Vector2(-1, -1)
 var _placements: Dictionary = {}
@@ -102,13 +91,7 @@ func apply_cx_flags(flags: int) -> void:
 	if quickbar_hidden: admit_shortcuts()
 
 func custom_quickbar() -> bool:
-	if _cx_flags >= 0: return bool(_cx_flags & CX_CUSTOM)
-	if not quickbar_position_locked or quickbar_bank_count != 1 or quickbar_hover_bind \
-			or not is_equal_approx(quickbar_scale, 1.0) or quickbar_spacing != 0.0: return true
-	if quickbar_position.x >= 0.0 and quickbar_position.y >= 0.0: return true
-	for value: Vector2 in quickbar_positions.values():
-		if value.x >= 0.0 and value.y >= 0.0: return true
-	return false
+	return _cx_flags >= 0 and bool(_cx_flags & CX_CUSTOM)
 
 func set_key_bindings(value) -> void:
 	if is_instance_valid(key_bindings):
@@ -126,24 +109,6 @@ func cx_shortcut(event: InputEventKey) -> int:
 func binding_changed() -> void:
 	if not custom_quickbar() and visible and is_instance_valid(cells): render(shown_page)
 
-func set_quickbar_extras(hover_bind: bool, spacing: float, hide_bar: bool, hidden_bindings: bool, show_compass: bool) -> void:
-	_hud_layout_extras = [hover_bind, spacing, hide_bar, hidden_bindings, show_compass]
-	if not hud_layout_override.is_empty(): hide_bar = hud_layout_override.hidden
-	var gap := clampf(spacing, 0.0, 12.0) if is_finite(spacing) else 0.0
-	var was_custom := custom_quickbar()
-	var refresh_layout := quickbar_spacing != gap or (quickbar_hidden and not hide_bar)
-	var refresh_placement := quickbar_hover_bind != hover_bind
-	quickbar_hover_bind = hover_bind
-	quickbar_spacing = gap
-	quickbar_hidden = hide_bar
-	quickbar_hidden_bindings = hidden_bindings
-	quickbar_show_compass = show_compass
-	if not is_instance_valid(cells): return
-	if quickbar_id >= 0 and (was_custom != custom_quickbar() or (refresh_layout and not quickbar_hidden)): render(shown_page)
-	elif refresh_placement: place()
-	if quickbar_hidden or not is_instance_valid(native_skin): admit_shortcuts()
-	else: native_skin.try_admit()
-
 func admit_shortcuts() -> void:
 	if quickbar_id < 0: return
 	if get_window().mode == Window.MODE_MINIMIZED:
@@ -158,28 +123,14 @@ func admit_shortcuts() -> void:
 		shortcut_input_admitted = is_visible_in_tree()
 
 func hud_layout_snapshot() -> Dictionary:
-	return {"banks":quickbar_bank_count, "side_by_side":quickbar_side_by_side, "scale":quickbar_scale,
-		"placement":quickbar_position, "positions":quickbar_positions.duplicate(), "hidden":quickbar_hidden}
+	return {"placement":quickbar_position, "positions":quickbar_positions.duplicate()}
 
 func set_hud_quickbar_layout(value: Dictionary) -> void:
 	# Named HUD layouts supply desktop placement. Never replay their saved
 	# appearance or visibility over a live CX profile.
-	if _cx_flags >= 0:
-		hud_layout_override = value.duplicate(true)
-		quickbar_position = value.get("placement", _placement)
-		quickbar_positions = value.get("positions", _placements).duplicate()
-		return
-	if _hud_layout_base.is_empty():
-		_hud_layout_base = [quickbar_bank_count, quickbar_side_by_side, quickbar_scale, quickbar_lock_slots,
-			quickbar_position_locked, quickbar_position, quickbar_positions.duplicate(), quickbar_labels_always]
-	if _hud_layout_extras.is_empty():
-		_hud_layout_extras = [quickbar_hover_bind, quickbar_spacing, quickbar_hidden, quickbar_hidden_bindings, quickbar_show_compass]
-	if value.is_empty() and hud_layout_override.is_empty(): return
 	hud_layout_override = value.duplicate(true)
-	var base := _hud_layout_base
-	var extras := _hud_layout_extras
-	set_quickbar_layout(base[0], base[1], base[2], base[3], base[4], base[5], base[6], base[7])
-	set_quickbar_extras(extras[0], extras[1], extras[2], extras[3], extras[4])
+	quickbar_position = value.get("placement", _placement)
+	quickbar_positions = value.get("positions", _placements).duplicate()
 
 func commit_hud_bank_position(bank: int, value: Vector2) -> void:
 	quickbar_positions[bank] = value
@@ -187,35 +138,6 @@ func commit_hud_bank_position(bank: int, value: Vector2) -> void:
 		quickbar_position_changed.emit(bank, value)
 	else:
 		hud_layout_override.positions[bank] = value
-
-func set_quickbar_layout(banks: int, side_by_side: bool, scale_value: float, lock_slots: bool, lock_position: bool, placement: Vector2, positions: Dictionary = {}, labels_always: bool = true) -> void:
-	_hud_layout_base = [banks, side_by_side, scale_value, lock_slots, lock_position, placement, positions, labels_always]
-	if not hud_layout_override.is_empty():
-		banks = hud_layout_override.banks
-		side_by_side = hud_layout_override.side_by_side
-		scale_value = hud_layout_override.scale
-		placement = hud_layout_override.placement
-		positions = hud_layout_override.positions
-	var was_custom := custom_quickbar()
-	# Only an explicit layout exercise on the isolated client can select
-	# a fixture. Ordinary named layouts store the grouped bar's position.
-	if OS.get_cmdline_user_args().has("--alloy-live-check"):
-		layout_fixture = true
-		_cx_flags = -1
-	var next_count := clampi(banks, 1, 3)
-	var layout_changed := quickbar_bank_count != next_count or (next_count > 1 and quickbar_side_by_side != side_by_side) or quickbar_lock_slots != lock_slots
-	var placement_changed := quickbar_scale != scale_value or quickbar_position_locked != lock_position or quickbar_position != placement or quickbar_positions != positions
-	quickbar_bank_count = next_count
-	quickbar_side_by_side = side_by_side
-	quickbar_scale = scale_value
-	quickbar_lock_slots = lock_slots
-	quickbar_position_locked = lock_position
-	quickbar_position = placement
-	quickbar_positions = positions.duplicate()
-	quickbar_labels_always = labels_always
-	if layout_changed or was_custom != custom_quickbar():
-		if quickbar_id >= 0 and is_instance_valid(cells): render(shown_page)
-	elif placement_changed and is_instance_valid(cells): place()
 
 func set_shown_page(index: int) -> void:
 	if custom_quickbar() or index == shown_page: return

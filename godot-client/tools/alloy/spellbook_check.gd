@@ -281,23 +281,17 @@ static func _binding_sample(run, world, visit: Dictionary, cx, index: int, kind:
 	return {}
 
 static func _binding(run, world, visit: Dictionary, cx, known: Dictionary) -> String:
-	var bar = cx.desktop.quickbar
-	var saved := [bar.quickbar_bank_count, bar.quickbar_side_by_side, bar.quickbar_scale, bar.quickbar_lock_slots,
-		bar.quickbar_position_locked, bar.quickbar_position, bar.quickbar_positions.duplicate(), bar.quickbar_labels_always]
-	var extras := [bar.quickbar_hover_bind, bar.quickbar_spacing, bar.quickbar_hidden, bar.quickbar_hidden_bindings, bar.quickbar_show_compass]
-	bar.set_quickbar_layout(1, false, 1.0, false, true, Vector2(-1,-1), {}, true)
-	bar.set_quickbar_extras(false, 0.0, false, false, false)
-	var issue := "Stock bar not presented for spellbook drag"
-	if not (await BarCheck._wait_panel(run, world, visit, 0)).is_empty():
+	var trial := BarCheck.LayoutTrial.new(run, world, visit)
+	var issue := trial.select(0)
+	if issue.is_empty() and (await BarCheck._wait_panel(run, world, visit, 0)).is_empty():
+		issue = "Stock bar not presented for spellbook drag"
+	if issue.is_empty():
 		issue = await _drop_binding(run, world, visit, cx, known, false)
 	if issue.is_empty():
-		bar.set_quickbar_layout(3, false, 1.0, false, false, Vector2(-1,-1), {}, true)
-		bar.set_quickbar_extras(false, 2.0, false, false, false)
-		issue = await BarCheck._custom(run, world, visit, 3, false)
+		issue = trial.select(3)
+		if issue.is_empty(): issue = await BarCheck._custom(run, world, visit, 3, false)
 		if issue.is_empty(): issue = await _drop_binding(run, world, visit, cx, known, true)
-	if is_instance_valid(bar):
-		bar.set_quickbar_layout.callv(saved)
-		bar.set_quickbar_extras.callv(extras)
+	issue = await trial.finish(issue)
 	if not issue.is_empty(): return issue
 	return await _sample(run, world, visit, cx, "bindingRestored", BOOK, 0)
 

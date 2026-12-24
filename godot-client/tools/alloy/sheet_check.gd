@@ -397,19 +397,17 @@ static func _drop(check, world, visit: Dictionary, desktop, trial: Dictionary, p
 	var bar = desktop.quickbar
 	if bar.page != 0 or bar.shown_page != 0 or bar.quickbar_id < 0 or "alloy_quickbar" in bar:
 		return "Expected an unmodified Wizard shortcut bank"
-	var layout := [bar.quickbar_bank_count, bar.quickbar_side_by_side, bar.quickbar_scale, bar.quickbar_lock_slots,
-			bar.quickbar_position_locked, bar.quickbar_position, bar.quickbar_positions.duplicate(), bar.quickbar_labels_always]
-	var extras := [bar.quickbar_hover_bind, bar.quickbar_spacing, bar.quickbar_hidden, bar.quickbar_hidden_bindings, bar.quickbar_show_compass]
-	bar.set_quickbar_layout(1, false, 1.0, false, true, Vector2(-1, -1), {}, true)
-	bar.set_quickbar_extras(false, 0.0, false, false, bar.quickbar_show_compass)
-	# The quickbar test also uses this HUD's click helpers.
 	var bar_check = load("res://tools/alloy/quickbar_check.gd")
-	bar_check._modifier(bar, KEY_SHIFT, true)
-	var issue := await _drop_slot(check, world, visit, desktop, trial, payload)
+	var layout = bar_check.LayoutTrial.new(check, world, visit)
+	var issue: String = layout.select(0)
+	if issue.is_empty() and (await bar_check._wait_panel(check, world, visit, 0)).is_empty():
+		issue = "Stock quickbar did not open for character sheet drag"
+	if issue.is_empty():
+		bar_check._modifier(bar, KEY_SHIFT, true)
+		issue = await _drop_slot(check, world, visit, desktop, trial, payload)
+		if is_instance_valid(bar): bar_check._modifier(bar, KEY_SHIFT, false)
+	issue = await layout.finish(issue)
 	if is_instance_valid(bar):
-		bar_check._modifier(bar, KEY_SHIFT, false)
-		bar.set_quickbar_layout.callv(layout)
-		bar.set_quickbar_extras.callv(extras)
 		if bar.shown_page != 0 and issue.is_empty(): return "Character shortcut retained Shift"
 	return issue
 

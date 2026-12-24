@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics.Rhi;
@@ -10,6 +11,35 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
+    // Only the isolated launcher supplies a trial profile. A regular client
+    // must never enter this exercise, even when given a check argument.
+    [UnmanagedCallersOnly]
+    public static int CxBarCheckLayout(int generation, long owner, int banks, int side, double scale,
+                                       int locked, int hidden, int compass)
+    {
+        try
+        {
+            var area = QuickbarOwner(generation, owner);
+            string? profile = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_PROFILE");
+            if (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_BAR_TRIAL") != "1" ||
+                !Settings.Loaded || string.IsNullOrEmpty(profile) ||
+                !string.Equals(Settings.Path, Path.Combine(profile, "cx.cfg"), StringComparison.OrdinalIgnoreCase) ||
+                !IsTrialProfile(profile))
+                throw new InvalidOperationException("Quickbar exercise requires an isolated trial profile.");
+            if (banks == -1) area.EndBarTrial();
+            else area.BarTrial(banks, InputBit(side), (float)scale, InputBit(locked), InputBit(hidden), InputBit(compass));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    private static bool IsTrialProfile(string profile)
+    {
+        var parent = new DirectoryInfo(profile).Parent;
+        return parent?.Name == "trial-profiles" && parent.Parent?.Name == "alloy-host" &&
+               parent.Parent.Parent?.Name == ".cache";
+    }
+
     // A fresh process and a private profile. No menu click or area/chat
     // admission is needed for CX to accept and persist a pregame edit.
     internal static string CheckQuickbarProfile()
@@ -45,9 +75,118 @@ public static unsafe partial class LiveClient
     }
 }
 
+// The trial spans several real stock/custom view lifetimes. It never owns
+// bindings or server policy. Restore only the settings the exercise touches.
+internal sealed class QuickbarTrial : IDisposable
+{
+    private readonly (Knob Field, Action Restore)[] _saved = [
+        Save(QuickbarKnobs.Enabled), Save(QuickbarKnobs.Replace), Save(QuickbarKnobs.Rows),
+        Save(QuickbarKnobs.Arrange), Save(QuickbarKnobs.Size), Save(QuickbarKnobs.GapX), Save(QuickbarKnobs.GapY),
+        Save(QuickbarKnobs.Locked), Save(QuickbarKnobs.LockSlots), Save(QuickbarKnobs.Labels), Save(QuickbarKnobs.Hidden),
+        Save(QuickbarKnobs.Compass), Save(QuickbarKnobs.Placed), Save(QuickbarKnobs.X), Save(QuickbarKnobs.Y)
+    ];
+
+    private static (Knob, Action) Save<T>(Knob<T> knob)
+    {
+        var original = knob.Own;
+        return (knob, () =>
+        {
+            if (EqualityComparer<T>.Default.Equals(knob.Own, original)) return;
+            // If the server took control mid-trial, Set restores the user's
+            // underlying choice without overriding or releasing the hold.
+            if (knob.Enforced) knob.Set(original);
+            else knob.V = original;
+        });
+    }
+
+    internal void Apply(int banks, bool side, float size, float gap, bool locked, bool lockSlots,
+                        bool labels, bool hidden)
+    {
+        if (_saved.Any(entry => entry.Field.Enforced))
+            throw new InvalidOperationException("Cannot exercise a server-controlled layout.");
+        if (banks is < 0 or > QuickbarLayout.Sets || !float.IsFinite(size + gap) ||
+            size is < .5f or > 2f || gap is < 0 or > 12)
+            throw new InvalidDataException("Invalid CX quickbar fixture.");
+        QuickbarKnobs.Enabled.V = true;
+        QuickbarKnobs.Replace.V = banks != 0;
+        QuickbarKnobs.Rows.V = Math.Max(1, banks);
+        QuickbarKnobs.Arrange.V = side ? QuickbarKnobs.SideBySide : QuickbarKnobs.Stacked;
+        QuickbarKnobs.Size.V = size;
+        QuickbarKnobs.GapX.V = gap;
+        QuickbarKnobs.GapY.V = gap;
+        QuickbarKnobs.Locked.V = locked;
+        QuickbarKnobs.LockSlots.V = lockSlots;
+        QuickbarKnobs.Labels.V = labels;
+        QuickbarKnobs.Hidden.V = hidden;
+        QuickbarService.Relayout();
+        QuickbarService.LayoutChanged();
+    }
+
+    public void Dispose()
+    {
+        foreach (var entry in _saved) entry.Restore();
+        QuickbarService.Relayout();
+        QuickbarService.LayoutChanged();
+    }
+}
+
 internal sealed partial class LiveArea
 {
     private bool _checkedBarBinding;
+    private QuickbarTrial? _barTrial;
+
+    internal void BarTrial(int banks, bool side, float scale, bool locked, bool hidden, bool compass)
+    {
+        try
+        {
+            (_barTrial ??= new QuickbarTrial()).Apply(banks, side, scale, 2, locked, locked, true, hidden);
+            QuickbarKnobs.Compass.V = compass;
+        }
+        catch { EndBarTrial(); throw; }
+    }
+
+    internal void EndBarTrial()
+    {
+        _barTrial?.Dispose();
+        _barTrial = null;
+    }
+
+    private void CheckBarSwitch(VkBackend vk, ExtenderLog log)
+    {
+        // Start with the exact case that used to reject the stock request.
+        using var profile = new QuickbarTrial();
+        profile.Apply(2, true, .85f, 4, true, true, true, false);
+        bool compass = QuickbarKnobs.Compass.V;
+        try
+        {
+            BarTrial(3, false, 1, false, false, !compass);
+            if (!QuickbarKnobs.Cx || QuickbarKnobs.Rows.V != 3 || QuickbarKnobs.Compass.V == compass)
+                throw new InvalidOperationException("CX did not select the trial rows and compass.");
+            BarTrial(0, false, 1, false, false, false);
+            CheckQuickbar(vk, log);
+        }
+        finally { EndBarTrial(); }
+        if (!QuickbarKnobs.Cx || QuickbarKnobs.Rows.V != 2 || QuickbarKnobs.Size.V != .85f ||
+            QuickbarKnobs.Arrange.V != QuickbarKnobs.SideBySide || !QuickbarKnobs.LockSlots.V ||
+            QuickbarKnobs.GapX.V != 4 || QuickbarKnobs.Compass.V != compass)
+            throw new InvalidOperationException("Stock trial did not restore the CX profile.");
+        bool rejected = false;
+        try { BarTrial(4, false, 1, false, false, false); }
+        catch (InvalidDataException) { rejected = true; }
+        if (!rejected || _barTrial != null || !QuickbarKnobs.Cx || QuickbarKnobs.Rows.V != 2)
+            throw new InvalidOperationException("Invalid exercise retained the quickbar profile.");
+        try
+        {
+            BarTrial(1, false, 1, false, false, false);
+            if (!QuickbarKnobs.Rows.Enforce("3")) throw new InvalidOperationException("Missing CX row hold.");
+            EndBarTrial();
+            if (!QuickbarKnobs.Rows.Enforced || QuickbarKnobs.Rows.V != 3 || QuickbarKnobs.Rows.Own != 2)
+                throw new InvalidOperationException("Bar trial changed server control or leaked a temporary row.");
+        }
+        finally { EndBarTrial(); QuickbarKnobs.Rows.Release(); }
+        if (QuickbarKnobs.Rows.V != 2) throw new InvalidOperationException("CX retained a trial row after release.");
+        log.Info("CX quickbar trial restored custom rows, lock and compass after stock, invalid layout and server hold.");
+    }
 
     private void CheckCustomQuickbar(VkBackend vk, ExtenderLog log)
     {

@@ -69,10 +69,9 @@ static func sync(ui, world, generation: int) -> String:
 	if not skin.failure.is_empty(): return skin.failure
 	if skin.alloy_view >= 0 and (skin.alloy_generation != generation or skin.alloy_owner != desktop.actor_id):
 		return "Alloy quickbar outlived its controlled player"
-	if not panel.layout_fixture:
-		var flags: Variant = ClassDB.class_call_static(BACKEND, &"cx_bar_flags", generation, desktop.actor_id)
-		if not flags is int: return str(flags)
-		panel.apply_cx_flags(flags)
+	var flags: Variant = ClassDB.class_call_static(BACKEND, &"cx_bar_flags", generation, desktop.actor_id)
+	if not flags is int: return str(flags)
+	panel.apply_cx_flags(flags)
 	var custom: bool = panel.custom_quickbar()
 	if skin.alloy_view >= 0 and ((skin.cx_bar != null) != custom or (custom and skin.alloy_view != panel.quickbar_id)):
 		var error := release(ui, generation)
@@ -124,7 +123,7 @@ static func sync(ui, world, generation: int) -> String:
 		match button.get_draw_mode():
 			BaseButton.DRAW_PRESSED, BaseButton.DRAW_HOVER_PRESSED: clip = "down"
 			BaseButton.DRAW_HOVER: clip = "hilite"
-		var caption: String = button.shortcut_caption if panel.quickbar_labels_always or not row.empty else ""
+		var caption: String = button.shortcut_caption
 		result = ClassDB.class_call_static(BACKEND, &"quickbar_button", generation, owner, view, index, clip,
 				caption, Numbers.text(row.uses, ""), int(row.enabled or row.empty))
 		if not result.is_empty(): return result

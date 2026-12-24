@@ -465,6 +465,7 @@ internal sealed partial class LiveArea
         ReleaseEffects();
         ReleaseQuickbar();
         CloseCustomBar();
+        EndBarTrial();
         ReleasePartyScroll();
         ReleaseMembers();
         foreach (var button in _partyButtons.Values) DestroyModelObject(button);
@@ -651,7 +652,7 @@ internal sealed partial class LiveArea
             if (step == 1)
             {
                 CheckMapNote(vk, log);
-                CheckQuickbar(vk, log);
+                CheckBarSwitch(vk, log);
                 CheckCustomQuickbar(vk, log);
                 CheckInventory(vk, log);
                 CheckCompass(vk, log, screenW);

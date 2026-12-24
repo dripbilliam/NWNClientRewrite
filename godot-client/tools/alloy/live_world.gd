@@ -1896,7 +1896,7 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _accept(ui.alloy_interact.sync(_generation)): return false
 	var shortcuts = ui.desktop.quickbar
 	if not _accept(ClassDB.class_call_static(BACKEND, &"hud_compass", _generation, player.id,
-			int(shortcuts.quickbar_id >= 0 and (not shortcuts.layout_fixture or shortcuts.quickbar_show_compass)),
+			int(shortcuts.quickbar_id >= 0),
 			roundi(_root.get_visible_rect().size.x),
 			bar.dialog_font)): return false
 	ui.desktop.map_frame.alloy_pick = _pick_map

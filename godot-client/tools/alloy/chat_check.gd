@@ -44,12 +44,22 @@ static func _sample(check, world, visit: Dictionary, editing: bool, length: int,
 		return chat
 	return {}
 
+static func _probe(code: Key, ctrl: bool) -> InputEventKey:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.physical_keycode = code
+	event.ctrl_pressed = ctrl
+	event.pressed = true
+	return event
+
 static func _shortcut(bar) -> InputEventKey:
+	if OS.get_environment("NWNANALOG_ALLOY_BAR_PROFILE_CHECK") == "1":
+		var saved := _probe(KEY_J, true)
+		if not bar.custom_quickbar() or bar.key_bindings.hotbar_index(saved, bar.page) != 1 \
+				or bar.key_bindings.hotbar_index(_probe(KEY_F2, false), bar.page) != -1: return null
+		return saved
 	for code in [KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F11, KEY_F12]:
-		var event := InputEventKey.new()
-		event.keycode = code
-		event.physical_keycode = code
-		event.pressed = true
+		var event := _probe(code, false)
 		if bar.key_bindings.hotbar_index(event, bar.page) >= 0: return event
 	return null
 
@@ -77,6 +87,9 @@ static func run(check, world, visit: Dictionary) -> String:
 	var view := int(start.view)
 	var proof := {"view":view, "delivered":start.delivered, "lines":start.lines, "roster":start.roster,
 		"window":[start.x, start.y, start.w, start.h], "slot":index, "godotArt":false, "cancelled":false}
+	proof.custom = bar.custom_quickbar()
+	proof.key = int(shortcut.keycode)
+	proof.ctrl = shortcut.ctrl_pressed
 	visit.chatInput = proof
 	if check.result.visits.size() == 1 and visit.generation != check.result.visits[0].generation:
 		var first: Dictionary = check.result.visits[0].chatInput
@@ -99,6 +112,16 @@ static func run(check, world, visit: Dictionary) -> String:
 		_key(window, KEY_ESCAPE)
 		return "A gameplay shortcut was still eligible while CX owned typing"
 	proof.quickbarBlocked = true
+	if OS.get_environment("NWNANALOG_ALLOY_BAR_PROFILE_CHECK") == "1":
+		var requests: Array = []
+		var observe := func(message): requests.append(message.kind)
+		bar.request.connect(observe)
+		_key(window, shortcut.keycode, 0, shortcut.ctrl_pressed)
+		var guarded := await _sample(check, world, visit, true, 0, view)
+		if is_instance_valid(bar): bar.request.disconnect(observe)
+		if not requests.is_empty() or guarded.is_empty() or guarded.sent != start.sent:
+			return "The saved chord reached gameplay or changed the chat draft"
+		proof.requests = requests.size()
 	_key(window, KEY_X, "x".unicode_at(0))
 	var typed := await _sample(check, world, visit, true, 1, view)
 	if typed.is_empty() or ui.chat != owner or not ui.chat.keyboard or typed.sent != start.sent:
@@ -144,6 +167,8 @@ static func run(check, world, visit: Dictionary) -> String:
 	if check.result.visits.size() == 1 and visit.generation == check.result.visits[0].generation:
 		var issue := await _settings(check, world, visit, closed)
 		if not issue.is_empty(): return issue
+		if bar.key_bindings.hotbar_index(shortcut, bar.page) != index:
+			return "Settings overlap did not release the saved shortcut"
 	if OS.get_environment("NWNANALOG_ALLOY_SELF_TELL_CHECK") == "1" and check.result.visits.size() == 2:
 		if OS.get_environment("NWNANALOG_ALLOY_PLATE_INPUT_CHECK") == "1":
 			return await _plate_receipt(check, world, visit, closed)
@@ -165,19 +190,14 @@ static func _settings(check, world, visit: Dictionary, chat: Dictionary) -> Stri
 	var field := top + Vector2(rect[2] - 110, 170)
 	# Put one real bar slot under the label field. Only the CX window order
 	# can block this slot. Restore the in-memory HUD settings on every exit.
-	var bar = session.gameplay_ui.desktop.quickbar
-	var saved := [bar.quickbar_bank_count, bar.quickbar_side_by_side, bar.quickbar_scale, bar.quickbar_lock_slots,
-		bar.quickbar_position_locked, bar.quickbar_position, bar.quickbar_positions.duplicate(), bar.quickbar_labels_always]
-	var extras := [bar.quickbar_hover_bind, bar.quickbar_spacing, bar.quickbar_hidden, bar.quickbar_hidden_bindings, bar.quickbar_show_compass]
-	bar.set_quickbar_layout(1, false, 1.0, true, true, Vector2(-1,-1), {}, true)
-	bar.set_quickbar_extras(false, 2.0, false, false, false)
-	var issue := await _overlap(check, world, visit, chat, field)
-	if check._same_visit(world, visit):
-		bar.set_quickbar_layout.callv(saved)
-		bar.set_quickbar_extras.callv(extras)
-		if (await _sample(check, world, visit, false, 0, chat.view)).is_empty() and issue.is_empty():
-			return "Chat did not recover after restoring the bar"
-	return issue
+	var trial := preload("res://tools/alloy/quickbar_check.gd").LayoutTrial.new(check, world, visit)
+	var issue := trial.select(1, false, 1.0, true)
+	if issue.is_empty(): issue = await _overlap(check, world, visit, chat, field)
+	issue = await trial.finish(issue)
+	if not issue.is_empty(): return issue
+	if (await _sample(check, world, visit, false, 0, chat.view)).is_empty():
+		return "Chat did not recover after restoring the bar"
+	return ""
 
 static func _overlap(check, world, visit: Dictionary, chat: Dictionary, field: Vector2) -> String:
 	var session = check.session
@@ -198,7 +218,7 @@ static func _overlap(check, world, visit: Dictionary, chat: Dictionary, field: V
 		var pos := (field - (center - Vector2(hud.x, hud.y))) / travel
 		if not Rect2(Vector2.ZERO, Vector2.ONE).has_point(pos): continue
 		index = int(slot)
-		bar.set_quickbar_layout(1, false, 1.0, true, true, pos, {}, true)
+		bar.quickbar_position = pos
 		break
 	if index < 0: return "No reachable CX slot under the chat settings"
 	sample = await _sample(check, world, visit, false, 0, chat.view)

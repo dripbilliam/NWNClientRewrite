@@ -285,7 +285,7 @@ function completeCheck(){
 }
 
 const triggerSend={connection:1,areaId:2147483649,generation:1,targetId:37,position:[50,20,0],sequence:4,sent:true};
-function receipt(overrides={},active=true,hostState={},functional=false,display=false,items=false,chatTrial=false,selfTellCheck=false,traceHudTravel=false,shadowOverride='4'){
+function receipt(overrides={},active=true,hostState={},functional=false,display=false,items=false,chatTrial=false,selfTellCheck=false,traceHudTravel=false,shadowOverride='4',barProfileTrial=false){
  const finish=host.slice(host.indexOf('async function finish('));
  // The pregame checks between these two blocks await files and do not
  // execute in this trial. Exercise just the two production guards.
@@ -307,7 +307,7 @@ function receipt(overrides={},active=true,hostState={},functional=false,display=
  if(items)env.NWNANALOG_ALLOY_ITEM_CHECK='1';
  const arg=k=>k==='native-shadow-lights'?shadowOverride:undefined;
  const renderConfiguration=require('./native-render-configuration.cjs').resolveNativeRenderConfiguration({arg});
- runInNewContext(renderer[0]+'\n'+live[0],{process:{env},require,chatTrial,traceHudTravel,
+ runInNewContext(renderer[0]+'\n'+live[0],{process:{env},require,chatTrial,barProfileTrial,traceHudTravel,
   flightTrial:false,driveTrial:false,serverNuiFixture:false,combatTextFixture:false,conversationFixture:false,
   levelClassTrial:false,levelSchoolTrial:false,levelStockTrial:false,levelSubmitTrial:false,
   voiceMenuTrial:false,optionsGearTrial:false,connectTrial:false,selfTellCheck,playersFixture:false,journalFixture:false,storeFixture:false,
@@ -567,6 +567,23 @@ test('functional Alloy visits require full gameplay checks and cannot satisfy a 
  withChat.visits[0].travel.chatInput.travelReleased=true;
  const chatAccepted=(check,echoes=1)=>receipt({alloy_live_check:check},true,{selfTell:{echoes}},true,false,false,true,true).success;
  assert.equal(chatAccepted(withChat),true);
+ const savedBar=structuredClone(withChat);
+ const profileAccepted=check=>receipt({alloy_live_check:check},true,{},true,false,false,true,false,false,'4',true).success;
+ const barSamples=check=>[check.visits[0],check.visits[0].travel,check.visits[1]];
+ for(const v of barSamples(savedBar)){
+  Object.assign(v.chatInput,{custom:true,key:74,ctrl:true,slot:1,requests:0});
+  v.quickbar={...v.quickbar,restoredFlags:13,profile:{rows:2,slots:24,side:false,locked:true,compass:true}};
+ }
+ assert.equal(profileAccepted(savedBar),true);
+ for(const change of [v=>v.chatInput.custom=false,v=>v.chatInput.key=70,v=>v.chatInput.ctrl=false,
+  v=>v.chatInput.slot=0,v=>v.chatInput.requests=1,v=>v.quickbar.restoredFlags=8,
+  v=>v.quickbar.profile.slots=12,v=>v.quickbar.profile.side=true,v=>v.quickbar.profile.compass=false]){
+  for(let i=0;i<3;i++){
+   const bad=structuredClone(savedBar);
+   change(barSamples(bad)[i]);
+   assert.equal(profileAccepted(bad),false,String(change));
+  }
+ }
  assert.equal(chatAccepted(withChat,0),false);
  for(const change of [c=>delete c.visits[0].travel.chatInput,c=>c.visits[1].chatInput.view=11,
   c=>c.visits[0].chatInput.godotArt=true,c=>c.visits[0].chatInput.staleRejected=false,

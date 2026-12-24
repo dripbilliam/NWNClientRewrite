@@ -12,9 +12,77 @@ static func _modifier(bar, key: Key, pressed: bool, ctrl_held: bool = false) -> 
 	event.pressed = pressed
 	bar._input(event)
 
-static func _hide(bar, hidden: bool) -> void:
-	bar.set_quickbar_extras(bar.quickbar_hover_bind, bar.quickbar_spacing, hidden,
-		bar.quickbar_hidden_bindings, bar.quickbar_show_compass)
+# Each isolated exercise changes CX's actual settings, then lets the
+# ordinary HUD sync choose its view. Never write the user's layout.
+class LayoutTrial:
+	var check
+	var world
+	var visit: Dictionary
+	var bar
+	var owner: int
+	var flags: int
+	var position: Vector2
+	var positions: Dictionary
+	var active := false
+
+	func _init(source, area, sample: Dictionary) -> void:
+		check = source
+		world = area
+		visit = sample
+		owner = area.controlled_id
+		bar = source.session.gameplay_ui.desktop.quickbar
+		flags = bar._cx_flags
+		position = bar.quickbar_position
+		positions = bar.quickbar_positions.duplicate()
+
+	func _current() -> bool:
+		return check._same_visit(world, visit) and world.controlled_id == owner \
+			and is_instance_valid(bar) and check.session.gameplay_ui.desktop.quickbar == bar
+
+	func select(banks: int, side := false, scale := 1.0, locked := false, hidden := false, compass := false) -> String:
+		if not _current() or flags < 0 or not OS.get_cmdline_user_args().has("--alloy-live-check"):
+			return "Missing isolated quickbar owner"
+		var issue: String = ClassDB.class_call_static(&"NwnAlloy", &"cx_bar_check_layout", int(visit.generation),
+			owner, banks, int(side), scale, int(locked), int(hidden), int(compass))
+		if issue.is_empty() and not active:
+			active = true
+			bar.quickbar_position = Vector2(-1, -1)
+			bar.quickbar_positions = {}
+		return issue
+
+	func finish(issue: String) -> String:
+		if not active: return issue
+		# A retired player releases the trial with its own native party panel.
+		if not _current(): return issue if not issue.is_empty() else "Lost trial quickbar owner"
+		var result := select(-1)
+		bar.quickbar_position = position
+		bar.quickbar_positions = positions
+		active = false
+		if not result.is_empty(): return "Quickbar profile release failed " + result + " " + issue
+		if not issue.is_empty(): return issue
+		var renderer = check.session._alloy_renderer
+		var before: int = renderer.stats().presents
+		for frame in 150:
+			await RenderingServer.frame_post_draw
+			if not _current(): return "Changed area during quickbar restoration"
+			var state: Dictionary = renderer.stats()
+			if state.presents < before + 2 or state.generation != visit.generation: continue
+			if bar._cx_flags != flags: return "CX selected a different profile after the quickbar trial"
+			var custom: bool = bar.custom_quickbar()
+			var restored: Variant = state.get("cxBar" if custom else "quickbar")
+			if state.get("quickbar" if custom else "cxBar") != null: continue
+			if not custom and bar.quickbar_hidden:
+				if restored == null and not bar.visible: return ""
+			elif restored is Dictionary and restored.view == bar.quickbar_id and restored.owner == owner \
+					and restored.presents >= 2 and bar.shortcut_input_admitted:
+				if OS.get_environment("NWNANALOG_ALLOY_BAR_PROFILE_CHECK") == "1":
+					if not custom or not restored.active or not restored.visible or restored.strips != 2 \
+							or restored.side or restored.slots != 24 or not bar.quickbar_lock_slots or state.get("compass") == null:
+						return "CX did not restore the saved two-row bar, slot lock and compass"
+					visit.quickbar.profile = {"rows":restored.strips, "slots":restored.slots,
+						"side":restored.side, "locked":bar.quickbar_lock_slots, "compass":true}
+				return ""
+		return "No restored quickbar presentation"
 
 static func _wait_panel(check, world, visit: Dictionary, page: int) -> Dictionary:
 	var before: int = check.session._alloy_renderer.stats().presents
@@ -241,22 +309,14 @@ static func _custom_inputs(check, world, visit: Dictionary) -> String:
 # The installed cleric has a paired assignment and two single spell
 # items. Each ID must be the one disclosed by this connection.
 static func cleric(check, world, visit: Dictionary) -> String:
-	var desktop = check.session.gameplay_ui.desktop
-	var bar = desktop.quickbar
-	var saved := [bar.quickbar_bank_count, bar.quickbar_side_by_side, bar.quickbar_scale, bar.quickbar_lock_slots,
-		bar.quickbar_position_locked, bar.quickbar_position, bar.quickbar_positions.duplicate(), bar.quickbar_labels_always]
-	var extras := [bar.quickbar_hover_bind, bar.quickbar_spacing, bar.quickbar_hidden, bar.quickbar_hidden_bindings, bar.quickbar_show_compass]
-	bar.set_quickbar_layout(1, false, 1.0, false, false, Vector2(-1,-1), {}, true)
-	bar.set_quickbar_extras(false, 2.0, false, false, false)
-	var issue := await _custom(check, world, visit, 1, false)
+	var trial := LayoutTrial.new(check, world, visit)
+	var issue := trial.select(1)
+	if issue.is_empty(): issue = await _custom(check, world, visit, 1, false)
 	if issue.is_empty(): issue = await _item_buttons(check, world, visit)
 	if issue.is_empty() and check.result.endpoint == "127.0.0.1:5135" and check.result.functional_only \
 			and OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1":
 		issue = await _item_menus(check, world, visit)
-	if check._same_visit(world, visit):
-		bar.set_quickbar_layout.callv(saved)
-		bar.set_quickbar_extras.callv(extras)
-	return issue
+	return await trial.finish(issue)
 
 # The original Cleric has a sword and shield and two spell items. Use only
 # right-click and Escape. Never activate, rearrange or clear a binding.
@@ -436,50 +496,47 @@ static func run(check, world, visit: Dictionary) -> String:
 			await window.get_tree().process_frame
 			if not check._same_visit(world, visit): return "Changed area before quickbar input"
 		if not window.has_focus(): return "Window did not accept focus for the CX quickbar"
-	var bar = check.session.gameplay_ui.desktop.quickbar
-	var saved := [bar.quickbar_bank_count, bar.quickbar_side_by_side, bar.quickbar_scale, bar.quickbar_lock_slots,
-		bar.quickbar_position_locked, bar.quickbar_position, bar.quickbar_positions.duplicate(), bar.quickbar_labels_always]
-	var extras := [bar.quickbar_hover_bind, bar.quickbar_spacing, bar.quickbar_hidden, bar.quickbar_hidden_bindings, bar.quickbar_show_compass]
+	var trial := LayoutTrial.new(check, world, visit)
+	var issue := await _layouts(check, world, visit, trial)
+	issue = await trial.finish(issue)
+	if issue.is_empty(): visit.quickbar.restoredFlags = trial.flags
+	return issue
+
+static func _layouts(check, world, visit: Dictionary, trial: LayoutTrial) -> String:
+	var bar = trial.bar
 	var issue := ""
 	# The entry snapshot already contains the nullable live compass state.
 	visit.compassCheck = {}
-	# Exercise view changes through the ordinary game settings API. Leave
-	# the preference file and server-owned shortcut assignments untouched.
 	for banks in [1, 3, 2]:
-		bar.set_quickbar_layout(banks, banks == 2, 0.85 if banks == 2 else 1.0, false, false, Vector2(-1,-1), {}, true)
-		bar.set_quickbar_extras(false, 2.0, false, false, banks == 2)
+		issue = trial.select(banks, banks == 2, 0.85 if banks == 2 else 1.0, false, false, banks == 2)
+		if not issue.is_empty(): return issue
 		issue = await _custom(check, world, visit, banks, banks == 2)
 		if banks == 2 and issue.is_empty(): issue = await _compass(check, world, visit, "custom")
 		if banks == 1 and issue.is_empty(): issue = await _custom_inputs(check, world, visit)
 		if not issue.is_empty(): return issue
 	var id := int(bar.quickbar_id)
-	bar.set_quickbar_layout(1, false, 1.0, false, true, Vector2(-1,-1), {}, true)
-	bar.set_quickbar_extras(false, 0.0, false, false, true)
+	issue = trial.select(0, false, 1.0, false, false, true)
+	if not issue.is_empty(): return issue
 	issue = await _compass(check, world, visit, "stock")
 	if not issue.is_empty(): return issue
-	_hide(bar, true)
+	issue = trial.select(0, false, 1.0, false, true, true)
+	if not issue.is_empty(): return issue
 	issue = await _compass(check, world, visit, "hidden")
 	if not issue.is_empty(): return issue
 	var expired: Variant = ClassDB.class_call_static(&"NwnAlloy", &"hud_compass", int(visit.generation) - 1,
 		world.controlled_id, 0, 0, "")
 	if not expired is String or not "Stale quickbar player" in expired: return "Accepted stale compass settings"
 	visit.compassCheck.staleRejected = true
-	bar.set_quickbar_extras(false, 0.0, false, false, false)
+	issue = trial.select(0)
+	if not issue.is_empty(): return issue
 	issue = await _compass(check, world, visit, "off")
 	if not issue.is_empty(): return issue
 	if (await _wait_panel(check, world, visit, 0)).is_empty(): return "Missing stock view after CX settings change"
-	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_bar_bounds", visit.generation, world.controlled_id, id, -1)
-	if not stale is String or stale.is_empty(): return "Accepted retired CX custom controls"
-	issue = await _stock(check, world, visit)
-	if not check._same_visit(world, visit): return "Changed owner during quickbar tests"
-	bar.set_quickbar_layout.callv(saved)
-	bar.set_quickbar_extras.callv(extras)
-	if not issue.is_empty(): return issue
-	if bar.custom_quickbar() and not bar.quickbar_hidden:
-		issue = await _custom(check, world, visit, bar.quickbar_bank_count, bar.quickbar_side_by_side)
-	return issue
+	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_bar_bounds", int(visit.generation), world.controlled_id, id, -1)
+	if not stale is String or not "Stale CX quickbar request" in stale: return "Unexpected retired custom bar result " + str(stale)
+	return await _stock(check, world, visit, trial)
 
-static func _stock(check, world, visit: Dictionary) -> String:
+static func _stock(check, world, visit: Dictionary, trial: LayoutTrial) -> String:
 	var desktop = check.session.gameplay_ui.desktop
 	var bar = desktop.quickbar
 	var skin = desktop.quickbar_frame
@@ -515,7 +572,7 @@ static func _stock(check, world, visit: Dictionary) -> String:
 			var binding: Dictionary = bar.rows[index]
 			if row.enabled != (binding.enabled or binding.empty) or row.clip not in ["up", "hilite", "down"]:
 				return "Incorrect quickbar state " + str(row)
-			var expected: String = slot.shortcut_caption if bar.quickbar_labels_always or not binding.empty else ""
+			var expected: String = slot.shortcut_caption
 			if row.caption != expected: return "Incorrect label for quickbar input " + str(index)
 			if not row.caption.is_empty():
 				if not row.keyVertices: return "Missing key glyphs " + str(row)
@@ -531,14 +588,16 @@ static func _stock(check, world, visit: Dictionary) -> String:
 		if bar.shown_page != first: return "Shortcut did not follow modifier release"
 	if total_icons <= 0: return "No installed shortcuts reached CX"
 	var view := int(bar.quickbar_id)
-	_hide(bar, true)
+	var issue := trial.select(0, false, 1.0, false, true)
+	if not issue.is_empty(): return issue
 	var hidden: Dictionary = await _wait_panel(check, world, visit, -1)
 	if not check._same_visit(world, visit): return "Changed visit while retiring the bar"
 	if hidden.is_empty() or bar.is_visible_in_tree(): return "Quickbar survived hiding"
-	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"quickbar_bounds", visit.generation, world.controlled_id, view, -1)
-	if not stale is String or stale.is_empty(): return "Accepted a retired quickbar"
+	var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"quickbar_bounds", int(visit.generation), world.controlled_id, view, -1)
+	if not stale is String or not "Stale quickbar owner or view" in stale: return "Unexpected retired stock bar result " + str(stale)
 	bar.set_shown_page(first)
-	_hide(bar, false)
+	issue = trial.select(0)
+	if not issue.is_empty(): return issue
 	var restored: Dictionary = await _wait_panel(check, world, visit, first)
 	if restored.is_empty() or not bar.is_visible_in_tree() or not bar.shortcut_input_admitted \
 			or restored.quickbar.scene == scene or restored.quickbar.view != bar.quickbar_id or restored.quickbar.issued < 12:

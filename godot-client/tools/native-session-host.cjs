@@ -215,6 +215,11 @@ if(voiceMenuTrial&&(hudFixture||!process.argv.includes('--server=127.0.0.1:5135'
    process.env.NWNANALOG_ALLOY_PLATE_QUICK_CHAT_CHECK==='1'||process.env.NWNANALOG_ALLOY_MEMBER_CHECK==='1'))
  throw Error('The voice chooser check requires the isolated solo DensePerf nameplate run on 5135');
 const selfTellCheck=chatTrial&&process.env.NWNANALOG_ALLOY_SELF_TELL_CHECK==='1';
+const barProfileTrial=process.env.NWNANALOG_ALLOY_BAR_PROFILE_CHECK==='1';
+if(barProfileTrial&&(!chatTrial||!process.argv.includes('--local-only')||!process.argv.includes('--detailed-profiling=off')||
+   Object.keys(process.env).some(k=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(k)&&process.env[k]==='1'&&
+    !['NWNANALOG_ALLOY_BAR_PROFILE_CHECK','NWNANALOG_ALLOY_CHAT_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(k))))
+ throw Error('Saved CX shortcuts require isolated chat only');
 if(chatTrial&&(!process.argv.includes('--server=127.0.0.1:5135')||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'))
  throw Error('CX chat checks require the isolated renderer trial');
 if(alloyLiveTrial){
@@ -1235,6 +1240,11 @@ async function finish(reason){
      b.param===0xff0000&&b.icon===name&&b.recorded===true)):itemVisit===undefined;
    const chatComplete=!chatTrial||[first,first?.travel,visits?.[1]].every(v=>{
     const c=v?.chatInput;
+    if(barProfileTrial){
+     const p=v?.quickbar?.profile;
+     if(!c?.custom||c.key!==74||!c.ctrl||c.slot!==1||c.requests!==0||p?.rows!==2||p.slots!==24||
+        p.side!==false||!p.locked||!p.compass||!Number.isInteger(v.quickbar.restoredFlags)||(v.quickbar.restoredFlags&7)!==5)return false;
+    }
     return c?.cancelled===true&&c.godotArt===false&&c.quickbarBlocked&&c.quickbarRestored&&c.sent===0&&
      c.staleRejected&&c.unsupportedKey&&c.completion?.[0]>0&&c.completion[1]>0&&c.completion[2]>1&&c.focusEvents===2&&c.length===1&&c.textCommands>0&&c.skinCommands>0&&c.delivered>0&&c.lines>=c.delivered;
    })&&first.chatInput.channelLabels===63&&first.chatInput.settingsCancelled&&first.chatInput.travelTyping&&first.travel.chatInput.travelReleased&&first.chatInput.view===first.travel.chatInput.view&&first.chatInput.view!==visits[1].chatInput.view&&
@@ -2343,6 +2353,18 @@ async function finish(reason){
  const policy=nativeSessionEndpointPolicy({isolated:localOnly||localCheck||menuCheck||startupFeatureCheck,loopbackEndpoint});
  const developmentData=process.env.NWN_DEVELOPMENT_DATA;
  const trialProfile=path.join(root,'.cache','alloy-host','trial-profiles',run);
+ if(barProfileTrial){
+  if(!/^alloy-join-functional-gui39bar-[a-f0-9]{12}$/.test(run))throw Error('Expected private bar trial name');
+  const parent=path.dirname(trialProfile);
+  await fs.mkdir(parent,{recursive:true});
+  if(await fs.realpath(parent)!==path.join(await fs.realpath(root),'.cache','alloy-host','trial-profiles'))throw Error('Unexpected bar profile root');
+  await fs.mkdir(trialProfile);
+  await fs.writeFile(path.join(trialProfile,'cx.cfg'),[
+   // DensePerf's acceptance run requires native scene resolution. CX defaults to 90%.
+   'post.scale=1','quickbar.replace=true','quickbar.lockslots=true','quickbar.rows=2','quickbar.gapx=17','quickbar.gapy=4',
+   'quickbar.compass=true','quickbar.keys=F1 Ctrl+J F3 F4 F5 F6 F7 F8 F9 F10 F11 F12',''
+  ].join('\n'),{flag:'wx'});
+ }
  const cacheDirectory=transferTrial?path.join(trialProfile,'server-content'):portableData?path.join(portableData,'cache','nwsync'):developmentData&&path.isAbsolute(developmentData)?path.join(developmentData,'server-content'):path.join(userDirectory,'replacement-client/server-content');
  const nativeDirectory=transferTrial?'':path.join(userDirectory,'nwsync');
  let transfer=null;
@@ -2927,7 +2949,7 @@ async function finish(reason){
  const noticeTrial=alloyLiveTrial&&process.argv.includes('--server=127.0.0.1:5135')&&
   run.startsWith('alloy-join-functional-gui39notice-')&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1';
  const hudHome=levelStockTrial?startup.settingsDirectory:
-  levelClassTrial||noticeTrial?await fs.mkdtemp(path.join(project,'reports',run+'.hud-')):null;
+  levelClassTrial||noticeTrial||barProfileTrial?await fs.mkdtemp(path.join(project,'reports',run+'.hud-')):null;
  const browserPath=path.join(hudHome??(loginTrial?startup.settingsDirectory:preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory),'native-server-browser.json');
  if(preMainTrial){
   try{await fs.access(browserPath);throw Error('Offline browser trial requires a fresh directory');}
@@ -4046,6 +4068,7 @@ async function finish(reason){
  if(alloyRenderer){
   // Do not pass inherited legacy render overrides into the native client.
   for(const key of Object.keys(nativeEnvironment))if(/^NWN_(?:PARTICLE_(?:PRESENTATION|LIGHTING)|NATIVE_(?:LIGHTING|LIGHT_HISTORY|MAX_LIGHTS|SURFACE_OUTPUT|POSTPROCESS_(?:MASK|MIDPOINT|INTENSITY|VIBRANCE)|GAMMA|SHADOW_LIGHTS))$/i.test(key))delete nativeEnvironment[key];
+  nativeEnvironment.NWNANALOG_ALLOY_BAR_TRIAL=alloyLiveTrial?'1':'0';
   // CX owns both files. Each isolated trial gets a separate empty profile.
   nativeEnvironment.NWNANALOG_ALLOY_PROFILE=loginTrial?path.join(startup.settingsDirectory,'alloy'):alloyLiveTrial||preMainTrial||movieTrial
    ?trialProfile
