@@ -74,7 +74,16 @@ export class ServerBrowserService{
     this.joining=true;try{await this.lobby.join({connection:this.connection,details:{...endpoint,name:this.direct.name,credentials}});}finally{if(epoch===this.epoch)this.joining=false;credentials.password='';credentials.cdKey='';}
     if(this.closed||!this.opened||epoch!==this.epoch)return;
     if(this.lobby.error||!this.lobby.session||this.lobby.session.closed){this.connection=this.lobby.connection;this.reopen=true;this.status=this.lobby.error||'Connection was cancelled';this.busy=false;await this.render();return;}
-    const row=this.details&&serverKey(this.details)===serverKey(endpoint)?this.details:endpoint;try{await this.store.remember(row,this.direct.name);}catch{this.onEvent({operation:'history-save-failed',...endpoint});}if(this.closed||!this.opened||epoch!==this.epoch)return;this.reset();this.emit({kind:'browser-closed'});this.onEvent({operation:'join',...endpoint});
+    const joined=this.lobby.session,connection=this.lobby.connection;
+    const row=this.details&&serverKey(this.details)===serverKey(endpoint)?this.details:endpoint;
+    try{await this.store.remember(row,this.direct.name);}
+    catch{this.onEvent({operation:'history-save-failed',...endpoint});}
+    if(this.closed||!this.opened||epoch!==this.epoch)return;
+    this.reset();
+    // The client can already be reopening the list after a disconnect.
+    // A completed history write may close only the login that started it.
+    if(joined.closed||joined!==this.lobby.session||connection!==this.lobby.connection)return;
+    this.emit({kind:'browser-closed'});this.onEvent({operation:'join',...endpoint});
    }catch(e){if(this.opened&&!this.closed&&epoch===this.epoch){this.connection=this.lobby.connection;this.reopen=true;this.busy=false;this.status=e.message;await this.render();}}finally{values.password='';values.cdKey='';}return;
   }
   throw Error('Invalid server browser operation');

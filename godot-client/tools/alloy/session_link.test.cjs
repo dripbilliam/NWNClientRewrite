@@ -243,6 +243,79 @@ test('first browser discovery keeps the entry failure until manual refresh', asy
   }
 });
 
+test('a saved server belongs to the login that started the write', async t => {
+  const {ServerBrowserService} = await import('../server-browser-service.mjs');
+  const {ServerEndpointPolicy} = await import('../server-endpoint.mjs');
+  const {NativeLobby} = await import('../native-lobby.mjs');
+  const {defaultBrowserFilters} = await import('../server-browser-filters.mjs');
+  const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
+  const {EventEmitter} = require('node:events');
+  for (const action of ['admitted', 'closed', 'leave', 'reopened', 'replaced', 'write-error']) {
+    await t.test(action, {timeout:3000}, async () => {
+      const sent = [], events = [];
+      let startWrite, release;
+      const pending = new Promise(resolve => { startWrite = resolve; });
+      const gate = new Promise(resolve => { release = resolve; });
+      const lobby = new NativeLobby({
+        publish:() => {}, listLocal:async () => [],
+        connect:async connection => {
+          const peer = new EventEmitter();
+          peer.disconnect = async () => {};
+          const session = new NetworkGameSession({peer,resources:{},identity:{dispose(){}},build:{dispose(){}}});
+          session.phase = 'character-selection';
+          lobby.attach(session, connection);
+          session.publish();
+        },
+        disconnect:({targetSession}) => targetSession.disconnect()
+      });
+      const browser = new ServerBrowserService({
+        lobby, policy:new ServerEndpointPolicy(), settings:async () => ({hasSavedCdKey:true}),
+        store:{
+          load:async () => ({favorites:[],history:[],last:{},browserFilters:defaultBrowserFilters()}),
+          remember:async () => {
+            startWrite();
+            await gate;
+            if (action === 'write-error') throw Error('History unavailable');
+          },
+          settled:async () => {}
+        },
+        send:m => sent.push(m), onEvent:e => events.push(e.operation)
+      });
+      const open = () => browser.command({connection:lobby.connection,operation:'open',listTab:'History'});
+      await open();
+      const join = browser.command({connection:lobby.connection,viewId:browser.view.id,
+        operation:'join',direct:true,values:{host:'127.0.0.1',port:5121,name:'Local',password:'',cdKey:''}});
+      await pending;
+      const owner = lobby.connection;
+      if (action === 'closed') lobby.session.finish();
+      if (['leave','reopened','replaced'].includes(action)) {
+        await lobby.leave({connection:owner,saveCharacter:false});
+        if (action === 'reopened') await open();
+        if (action === 'replaced') await lobby.join({connection:lobby.connection});
+      }
+      const view = browser.view, before = sent.length;
+      release();
+      await join;
+      if (action === 'admitted' || action === 'write-error') {
+        assert.deepEqual(sent.slice(before), [{kind:'browser-closed',connection:owner}]);
+        assert.deepEqual(events, action === 'admitted' ? ['join'] : ['history-save-failed','join']);
+      } else {
+        assert.deepEqual(sent.slice(before), []);
+        assert.deepEqual(events, []);
+        if (action === 'reopened') assert.equal(browser.view, view);
+        if (lobby.snapshot().canJoin) {
+          await open();
+          assert.equal(sent.at(-1).tab, 'History');
+          assert.equal(sent.at(-1).canJoin, true);
+        }
+      }
+      assert.equal(browser.busy, false);
+      await browser.retire();
+      await lobby.session?.disconnect();
+    });
+  }
+});
+
 function trip() {
   const host = {entryPlayerArrivals:[], areas:[], alloyTriggerSends:[{sent:true}]};
   const native = {entry_player_arrivals:[], alloy_live_check:{visits:[]}};
