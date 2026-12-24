@@ -420,7 +420,8 @@ func _record() -> void:
 func _restore_input() -> void:
 	if not _checking_glow: return
 	_checking_glow = false
-	if step == "outline" and is_instance_valid(session.registry): session.registry.set_hilite_style("glow")
+	if step == "outline" and is_instance_valid(session.registry):
+		ClassDB.class_call_static(&"NwnAlloy", &"check_highlight_style", session.epoch, 0)
 	var input: Variant = _glow_input.get_ref()
 	_glow_input = null
 	if is_instance_valid(input):
@@ -442,11 +443,16 @@ func _same_visit(world, visit: Dictionary) -> bool:
 		and world.generation == visit.epoch and world.area_id == visit.area_id \
 		and world.controlled_id == int(visit.controlled.id)
 
+func _check_highlight_style(outline: bool) -> bool:
+	var issue: String = ClassDB.class_call_static(&"NwnAlloy", &"check_highlight_style", session.epoch, int(outline))
+	if issue.is_empty(): return true
+	_fail(issue)
+	return false
+
 func glow_owner_error(state: Dictionary, scene: int) -> String:
 	var selection = session.registry.native_highlight
-	var expected_style := "outline" if step == "outline" else "glow"
-	if not is_instance_valid(selection) or not selection.glow_enabled or selection.style != expected_style:
-		return "Expected DensePerf selection style " + expected_style
+	if not is_instance_valid(selection) or not selection.glow_enabled or "style" in selection:
+		return "Expected CX-owned selection style"
 	if not session.registry.alloy_pointer_bound or selection.camera == null or selection.camera.get_ref() != session.camera:
 		return "Selection is not bound to the active world camera"
 	if selection.is_processing() or selection.get_child_count() != 0 or selection.has_method("configure_assets") \
@@ -1110,15 +1116,16 @@ func _check_water_changes(visit: Dictionary) -> bool:
 func _check_grass_changes(visit: Dictionary) -> bool:
 	var renderer = session._alloy_renderer
 	var world = session.world
-	var options = session.render_settings
-	var mode: int = options.stock_grass_mode
-	var scale: float = options.grass_density_scale
+	var before: Dictionary = renderer.stats().grass
+	var mode: int = before.mode
+	var scale: float = before.scale
 	_advance("grass settings", 15)
 	visit.grassChanges = []
 	var issue := ""
 	for pair: Array in [[1, 1.0], [2, 0.5], [0, 0.5], [mode, scale]]:
-		options.stock_grass_mode = pair[0]
-		options.grass_density_scale = pair[1]
+		issue = ClassDB.class_call_static(&"NwnAlloy", &"grass_options", world.generation,
+			pair[0], 900.0, 225.0, pair[1], before.wind, int(before.parting))
+		if not issue.is_empty(): break
 		var start: int = renderer.stats().presents
 		var passed := false
 		for i in 90:
@@ -1142,9 +1149,10 @@ func _check_grass_changes(visit: Dictionary) -> bool:
 		if not passed:
 			if issue.is_empty(): issue = "No valid grass frame after mode %s at density %s" % pair
 			break
-	if is_instance_valid(options):
-		options.stock_grass_mode = mode
-		options.grass_density_scale = scale
+	if not issue.is_empty() and not session.closing and _same_visit(world, visit):
+		var restore: String = ClassDB.class_call_static(&"NwnAlloy", &"grass_options", world.generation,
+			mode, 900.0, 225.0, scale, before.wind, int(before.parting))
+		if not restore.is_empty(): issue += " / restore " + restore
 	if session.closing or not is_processing(): return false
 	if not issue.is_empty():
 		_fail(issue)
@@ -2243,7 +2251,6 @@ func _process(_delta: float) -> void:
 				return
 			current.actorPickMeshes = pick_meshes
 			var grass: Dictionary = current.grass
-			var options = session.render_settings
 			# CX reuses a dynamic layer on up to three unchanged frames.
 			# Require a valid sampled layer throughout AND a new draw within
 			# the four-frame cadence before accepting the camera receipt.
@@ -2252,8 +2259,8 @@ func _process(_delta: float) -> void:
 			if grass.cascadeMask == 0 and grass.castLive and grass.sampledMask > 0 and current.grassRefreshWait < 3:
 				return
 			if not grass.active or grass.enrolled != current.tiles or grass.patches <= 0 or grass.ready != grass.materials \
-					or grass.mode != options.stock_grass_mode or not is_equal_approx(grass.scale, options.grass_density_scale) \
-					or not is_equal_approx(grass.wind, options.grass_wind_scale) or grass.parting != options.grass_character_parting \
+					or grass.mode != 2 or not is_equal_approx(grass.scale, 1.0) \
+					or not is_equal_approx(grass.wind, 1.0) or not grass.parting \
 					or grass.materials != session.world.terrain.definition.grass_materials.size() \
 					or grass.capped or grass.overflow != 0 or grass.refused != 0 or not grass.casters \
 					or not grass.castLive or grass.cascadeMask <= 0 or (int(grass.cascadeMask) & int(grass.sampledMask)) == 0 \
@@ -2263,8 +2270,7 @@ func _process(_delta: float) -> void:
 					or (grass.mode == 1 and (grass.procedural or grass.cards <= 0 or grass.near + grass.far != 0)):
 				result.failed_grass = {"area": session.world.area_id, "generation": session.epoch,
 					"actual": grass, "expected": {"materials":session.world.terrain.definition.grass_materials.size(),
-						"mode":options.stock_grass_mode, "density":options.grass_density_scale,
-						"wind":options.grass_wind_scale, "parting":options.grass_character_parting}}
+						"mode":2, "density":1.0, "wind":1.0, "parting":true}}
 				_fail("Missing, incomplete or mismatched DensePerf grass")
 				return
 			var streaming: Variant = current.get("streaming")
@@ -2732,6 +2738,7 @@ func _process(_delta: float) -> void:
 				if not is_instance_valid(input) or not is_instance_valid(input.key_bindings) or input.tab:
 					_fail("Expected world input with Tab released")
 					return
+				if not _check_highlight_style(false): return
 				_pointer_block = input.extra_pointer_block
 				_checking_glow = true
 				_glow_input = weakref(input)
@@ -2768,7 +2775,7 @@ func _process(_delta: float) -> void:
 					if step == "outline":
 						if not glow.outline or glow.quads != 0: return
 						evidence.outline = glow
-						registry.set_hilite_style("glow")
+						if not _check_highlight_style(false): return
 						_advance("restore glow", 10)
 					else:
 						if glow.outline or glow.quads <= 0: return
@@ -2807,7 +2814,7 @@ func _process(_delta: float) -> void:
 					evidence[step] = glow
 					_glow_frames = 0
 					if not tab and result.functional_only:
-						registry.set_hilite_style("outline")
+						if not _check_highlight_style(true): return
 						_advance("outline", 10)
 						return
 					if tab:

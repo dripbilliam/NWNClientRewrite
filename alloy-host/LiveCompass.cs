@@ -17,7 +17,7 @@ public static unsafe partial class LiveClient
         try
         {
             var area = QuickbarOwner(generation, owner);
-            if (QuickbarService.StandaloneCompass(InputBit(show)))
+            if (InputBit(show) && QuickbarService.StandaloneCompass(QuickbarKnobs.Compass.V))
                 area.ShowCompass(width, Text(font));
             else
                 area.ReleaseCompass();

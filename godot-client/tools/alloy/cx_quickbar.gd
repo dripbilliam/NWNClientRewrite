@@ -49,18 +49,24 @@ func _placement() -> Vector2:
 
 func sync(epoch: int) -> String:
 	var saved := _placement()
-	var requested := [panel.quickbar_bank_count, panel.quickbar_side_by_side, panel.quickbar_scale,
-		panel.quickbar_spacing, panel.quickbar_position_locked, panel.quickbar_lock_slots,
-		panel.quickbar_labels_always, panel.quickbar_hidden, saved]
+	var requested := [saved]
+	if panel.layout_fixture:
+		requested.append_array([panel.quickbar_bank_count, panel.quickbar_side_by_side, panel.quickbar_scale,
+			panel.quickbar_spacing, panel.quickbar_position_locked, panel.quickbar_lock_slots,
+			panel.quickbar_labels_always, panel.quickbar_hidden])
 	if settings != requested:
 		var first := settings.is_empty()
 		generation = epoch
 		owner = desktop.actor_id
 		view = panel.quickbar_id
-		var status: String = ClassDB.class_call_static(BACKEND, &"cx_bar_open", generation, owner, view,
-			panel.quickbar_bank_count, int(panel.quickbar_side_by_side), panel.quickbar_scale, panel.quickbar_spacing,
-			int(panel.quickbar_position_locked), int(panel.quickbar_lock_slots), int(panel.quickbar_labels_always),
-			int(panel.quickbar_hidden), saved.x, saved.y)
+		var status: String
+		if panel.layout_fixture:
+			status = ClassDB.class_call_static(BACKEND, &"cx_bar_check_open", generation, owner, view,
+				panel.quickbar_bank_count, int(panel.quickbar_side_by_side), panel.quickbar_scale, panel.quickbar_spacing,
+				int(panel.quickbar_position_locked), int(panel.quickbar_lock_slots), int(panel.quickbar_labels_always),
+				int(panel.quickbar_hidden), saved.x, saved.y)
+		else:
+			status = ClassDB.class_call_static(BACKEND, &"cx_bar_open", generation, owner, view, saved.x, saved.y)
 		if not status.is_empty(): return status
 		if first: Icons.release(desktop)
 		settings = requested

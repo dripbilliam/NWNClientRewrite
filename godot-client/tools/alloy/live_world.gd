@@ -6,7 +6,6 @@ signal pregame_retired(view: int)
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
 const SecondStory := preload("res://systems/native_data/stock_second_story_preferences.gd")
-const GrassOptions := preload("res://systems/native_data/grass_options.gd")
 const AnimatedModel := preload("res://systems/native_render/actor_instance.gd")
 const Lifetime := preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const GoreModel := preload("res://systems/native_render/actor_gore_model.gd")
@@ -53,11 +52,6 @@ var publication_us := 0
 var draw_us := 0
 var published_world_ms := -1
 var _target_visible := false
-var _grass_mode := -1
-var _grass_distance := -1.0
-var _grass_density := -1.0
-var _grass_wind := -1.0
-var _grass_parting := false
 var frame_count: int:
 	get: return _frames
 var debug_selector
@@ -87,7 +81,7 @@ func configure(viewport: Window) -> String:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"device_open", &"device_receive", &"device_event", &"device_close",
 			&"nui_receive", &"nui_event", &"nui_debug", &"nui_pointer", &"nui_key",
-			&"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"action_marker", &"place", &"pose", &"remove",
+			&"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"action_marker", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"actor_wind", &"area_wind",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"particle_options", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
@@ -106,7 +100,7 @@ func configure(viewport: Window) -> String:
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
 			&"party_scroll", &"party_scroll_span",
-			&"cx_bar_open", &"cx_bar_state", &"cx_bar_slot", &"cx_bar_item", &"cx_bar_spell_tables", &"cx_bar_binding",
+			&"cx_bar_flags", &"cx_tooltip_delay", &"cx_bar_open", &"cx_bar_state", &"cx_bar_slot", &"cx_bar_item", &"cx_bar_spell_tables", &"cx_bar_binding",
 			&"cx_bar_bounds", &"cx_bar_pick", &"cx_bar_close", &"cx_bar_key", &"cx_bar_bind", &"cx_bar_event",
 			&"cx_inv_begin", &"cx_inv_end", &"cx_inv_show", &"cx_inv_stats",
 			&"cx_inv_icon", &"cx_inv_item", &"cx_inv_remove", &"cx_inv_equipment",
@@ -991,8 +985,7 @@ func _begin(world, settings) -> bool:
 	_frames = 0
 	if not _accept(world.terrain.begin_alloy_area(_generation, _profile)):
 		return false
-	return sync_shiny_water(settings.stock_shiny_water) \
-		and sync_particles(settings.particles_enabled, settings.particle_shadows) and _bind_objects(world)
+	return sync_shiny_water(settings.stock_shiny_water) and _bind_objects(world)
 
 func _bind_objects(world) -> bool:
 	_placeable_lights = world.placeable_lights
@@ -1902,7 +1895,8 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _accept(ui.alloy_interact.sync(_generation)): return false
 	var shortcuts = ui.desktop.quickbar
 	if not _accept(ClassDB.class_call_static(BACKEND, &"hud_compass", _generation, player.id,
-			int(shortcuts.quickbar_id >= 0 and shortcuts.quickbar_show_compass), roundi(_root.get_visible_rect().size.x),
+			int(shortcuts.quickbar_id >= 0 and (not shortcuts.layout_fixture or shortcuts.quickbar_show_compass)),
+			roundi(_root.get_visible_rect().size.x),
 			bar.dialog_font)): return false
 	ui.desktop.map_frame.alloy_pick = _pick_map
 	if not _accept(MapPanel.sync(ui, world, _generation, _hud_pixel)): return false
@@ -2137,23 +2131,22 @@ func _sync_highlights(world, registry, camera: Camera3D, ui) -> bool:
 			# The same colour can move from an effect to a claimed channel.
 			# Snapshot both inputs so later in-place changes reach CX.
 			var previous: Array = _glowing.get(id, [])
-			var outline: bool = selection.style == "outline"
-			if not previous.is_empty() and previous[0] == rgb and previous[1] == outline \
-					and previous[2] == state.vector_active and previous[3] == state.vector_glow:
+			if not previous.is_empty() and previous[0] == rgb \
+					and previous[1] == state.vector_active and previous[2] == state.vector_glow:
 				wanted[id] = previous
 			else:
-				wanted[id] = [rgb, outline, state.vector_active.duplicate(), state.vector_glow.duplicate()]
+				wanted[id] = [rgb, state.vector_active.duplicate(), state.vector_glow.duplicate()]
 	for id in _glowing:
 		if wanted.has(id): continue
 		if not _accept(ClassDB.class_call_static(BACKEND, &"highlight", _generation, id, 0, 0.0, 0.0, 0.0,
-				0, PackedInt32Array(), PackedInt32Array())):
+				PackedInt32Array(), PackedInt32Array())):
 			return false
 	for id in wanted:
 		var inputs: Array = wanted[id]
 		if is_same(_glowing.get(id), inputs): continue
 		var rgb: Vector3 = inputs[0]
 		if not _accept(ClassDB.class_call_static(BACKEND, &"highlight", _generation, id, 1, rgb.x, rgb.y, rgb.z,
-				int(inputs[1]), inputs[2], inputs[3])):
+				inputs[1], inputs[2])):
 			return false
 	_glowing = wanted
 	return true
@@ -2230,8 +2223,6 @@ func retire(owner: Node = null) -> void:
 	published_world_ms = -1
 	_target_visible = false
 	checked_player = -1
-	_grass_mode = -1
-	_grass_distance = -1.0
 	_frames = 0
 	_party_card_id = 0
 	_presented_size = Vector2i.ZERO
@@ -2453,16 +2444,6 @@ func _area_frame(session, world, settings, delta: float) -> void:
 		if not _accept(targets.bind_alloy(_generation)): return
 		targets.alloy_failed.connect(_accept)
 		_transition_targets = targets
-	if _grass_mode != settings.stock_grass_mode or _grass_distance != settings.stock_grass_distance \
-			or _grass_density != settings.grass_density_scale or _grass_wind != settings.grass_wind_scale \
-			or _grass_parting != settings.grass_character_parting:
-		_grass_mode = settings.stock_grass_mode
-		_grass_distance = settings.stock_grass_distance
-		_grass_density = settings.grass_density_scale
-		_grass_wind = settings.grass_wind_scale
-		_grass_parting = settings.grass_character_parting
-		if not _accept(ClassDB.class_call_static(BACKEND, &"grass_options", _generation, _grass_mode,
-				_grass_distance, GrassOptions.NEAR_SQUARED, _grass_density, _grass_wind, int(_grass_parting))): return
 	if not world.terrain.alloy_tiles_ready:
 		if not _accept(world.terrain.publish_alloy_tiles(_generation)) or not world.terrain.alloy_tiles_ready: return
 	var publication_start := Time.get_ticks_usec() if _profile else 0

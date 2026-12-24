@@ -217,7 +217,7 @@ public static unsafe partial class LiveClient
     public static int StartWindow(long hwnd, int shadowLights) => StartRenderer(hwnd, false, shadowLights);
 
     // CX reads these restart settings once when it declares the shadow group.
-    // The client preference counts active lights. Give CX four additional
+    // An explicit launch override counts active lights. Give CX four additional
     // slots for lights leaving the set, under its own fade policy.
     private static void ConfigureShadows(int active)
     {
@@ -262,7 +262,8 @@ public static unsafe partial class LiveClient
                 Settings.Load(_log);
                 KnobGroup.Log = _log;
             }
-            ConfigureShadows(shadowLights);
+            // A normal window inherits both shadow settings from the CX profile.
+            if (offscreenCheck || shadowLights != -1) ConfigureShadows(shadowLights);
             RegisterLightConsumption(FrameRegistry.Global);
             RegisterObjectFactory(FrameRegistry.Global, _log);
             HitTest.Log = _log;
@@ -285,8 +286,8 @@ public static unsafe partial class LiveClient
                 // inputs. The world camera is always first when requested.
                 if (frame.ViewCount > 0 && frame.Views[0].World) _area?.FoldLighting(frame);
             };
-            // Keep FSR as temporal AA while matching the game viewport pixel for pixel.
-            Post.Scale.V = 1f;
+            // Pixel fixtures need 1:1 output. Real windows use the CX render scale.
+            if (offscreenCheck) Post.Scale.V = 1f;
             return 0;
         }
         catch (Exception error)

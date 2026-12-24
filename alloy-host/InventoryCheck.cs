@@ -567,7 +567,8 @@ internal sealed partial class LiveArea
                 !inv.Events.Any(e => e.Kind == "Status" && e.X == 1) ||
                 !inv.Events.Any(e => e.Kind == "SelectPanel" && e.X == window.Page))
                 throw new InvalidOperationException("CX inventory did not draw or request the actual page.");
-            OpenCustomBar(_partyOwner, 18, 3, false, 1, 2, false, false, true, false, -1, -1);
+            OpenCustomBar(_partyOwner, 18, -1, -1);
+            CustomBar!.ConfigureFixture(3, false, 1, 2, false, false, true, false);
             CustomBar!.Icons.Set(42, IconKind.Layered, 2, 2, true, ["ihelm_001"],
                 [0,256,770,771,1028,1029,1286,1287,1536,1536]);
             CloseCustomBar();
@@ -593,7 +594,8 @@ internal sealed partial class LiveArea
             InventoryService.SetStandaloneVisible(false, true);
             if (window.Open || !inv.Events.Any(e => e.Kind == "Status" && e.X == 0))
                 throw new InvalidOperationException("CX inventory missed close.");
-            OpenCustomBar(_partyOwner, 19, 3, false, 1, 2, false, false, true, false, -1, -1);
+            OpenCustomBar(_partyOwner, 19, -1, -1);
+            CustomBar!.ConfigureFixture(3, false, 1, 2, false, false, true, false);
             CustomBar!.Icons.Set(43, IconKind.Composite, 1, 4, true,
                 ["iwswls_b_011", "iwswls_m_011", "iwswls_t_011"], []);
             EndInventory();

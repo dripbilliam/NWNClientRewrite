@@ -18,7 +18,7 @@ var stock_general_work: GeneralWorkQueue
 var stock_general_work_bridge := GeneralWorkBridge.new()
 var sqlite_trace_directory:=""
 var render_settings
-var _launch_shadow_limit: int = RenderSettings.POINT_SHADOW_DEFAULT
+var _launch_shadow_limit := -1 # No explicit override. CX owns the budget.
 const NativeAtmosphere := preload("res://systems/native_render/native_atmosphere.gd")
 const DustLightDebug := preload("res://systems/native_render/dust_light_debug.gd")
 var _atmosphere: NativeAtmosphere
@@ -296,7 +296,7 @@ func native_gameplay_ui_ready() -> void:
 	gameplay_ui.alloy_interact.ui = gameplay_ui
 	gameplay_ui.alloy_interact.session = self
 	gameplay_ui.desktop.quickbar.quickbar_position_changed.connect(render_settings.set_quickbar_position)
-	apply_quickbar_layout(render_settings.quickbar_banks, render_settings.quickbar_side_by_side)
+	apply_quickbar_shortcuts()
 	gameplay_ui.key_bindings.gameplay_capture_query = options_capture_active
 	if gameplay_ui.alloy_party:
 		gameplay_ui.key_bindings.gameplay_capture_query = func() -> bool:
@@ -499,14 +499,11 @@ func arelith_door_option_changed(enabled: bool) -> void:
 	finish_arelith_skill_read()
 	gameplay_ui.door_checks.deactivate()
 
-func apply_quickbar_layout(banks: int, side_by_side: bool) -> void:
+func apply_quickbar_shortcuts() -> void:
 	if not is_instance_valid(gameplay_ui): return
-	gameplay_ui.desktop.quickbar.set_quickbar_layout(banks, side_by_side, render_settings.quickbar_scale,
-		render_settings.quickbar_lock_slots, render_settings.quickbar_position_locked, render_settings.quickbar_position,
-		render_settings.quickbar_positions, render_settings.quickbar_labels_always)
-	gameplay_ui.desktop.quickbar.set_quickbar_extras(render_settings.quickbar_hover_bind_enabled,
-		render_settings.quickbar_slot_spacing, render_settings.quickbar_hidden,
-		render_settings.quickbar_hidden_bindings_enabled, render_settings.quickbar_compass_visible)
+	gameplay_ui.desktop.quickbar.set_shortcut_preferences(render_settings.quickbar_hover_bind_enabled,
+		render_settings.quickbar_hidden_bindings_enabled, render_settings.quickbar_position,
+		render_settings.quickbar_positions)
 
 func query_dm_scene() -> Dictionary:
 	if stock_debug_dm_scope().is_empty() or not is_instance_valid(world_input) \
@@ -797,16 +794,12 @@ func native_hilite_channel_palette() -> Dictionary:
 func configure_world_highlights() -> void:
 	super.configure_world_highlights()
 	if is_instance_valid(render_settings):
-		registry.set_hilite_style(render_settings.hilite_style)
 		registry.set_hilite_transition_color(native_hilite_channel_palette().get(Registry.HighlightPalette.TRANSITION))
 
 func apply_hilite_channel_colors(colors: Dictionary) -> void:
 	if not is_instance_valid(registry): return
 	registry.set_hilite_channel_colors(colors.get(Registry.HighlightPalette.HOVER), colors.get(Registry.HighlightPalette.TAB))
 	registry.set_hilite_transition_color(colors.get(Registry.HighlightPalette.TRANSITION))
-
-func apply_hilite_style(style: String) -> void:
-	if is_instance_valid(registry): registry.set_hilite_style(style)
 
 func native_can_click_self() -> bool:
 	return is_instance_valid(render_settings) and render_settings.can_click_self
@@ -1020,8 +1013,9 @@ func run() -> void:
 	render_settings.configure_alloy_point_shadows(args.has("native-shadow-lights"))
 	var sound_profile := str(ticket.get("preworkSources", {}).get("profileDirectory", ""))
 	render_settings.setup(str(args.get("render-preferences","user://native-options.cfg")),str(args.get("menu-layout","user://native-menu-layout.cfg")),args.get("profile","")=="true",str(args.get("static-parts","")),str(args.get("profile","")),sound_profile,args.get("offline-replay","")=="true")
-	_launch_shadow_limit = int(args.get("native-shadow-lights", render_settings.stock_shadow_light_limit))
-	report.launch_shadow_limit = _launch_shadow_limit
+	var test_budget := RenderSettings.POINT_SHADOW_DEFAULT if OS.get_cmdline_user_args().has("--alloy-live-check") else -1
+	_launch_shadow_limit = int(args.get("native-shadow-lights", test_budget))
+	if _launch_shadow_limit >= 0: report.launch_shadow_limit = _launch_shadow_limit
 	loading_screen.set_show_world_while_loading(render_settings.show_world_while_loading)
 	area_audio_handoff = AreaAudioHandoff.new()
 	host.add_child(area_audio_handoff)
@@ -1032,14 +1026,10 @@ func run() -> void:
 	start_stock_general_work()
 	if is_instance_valid(_alloy_renderer):
 		render_settings.stock_shiny_water_changed.connect(_alloy_renderer.sync_shiny_water)
-		render_settings.particles_changed.connect(_alloy_renderer.sync_particles)
 	render_settings.set_atmosphere_available(NativeAtmosphere.supported())
 	render_settings.atmosphere_changed.connect(apply_atmosphere)
 	render_settings.dust_light_bounds_changed.connect(apply_dust_light_debug)
 	render_settings.set_local_server_options_editable(args.get("offline-replay", "") != "true")
-	render_settings.anisotropy_available = RenderSettings.Anisotropy.apply(root, render_settings.anisotropy)
-	if render_settings.anisotropy_available:
-		render_settings.anisotropy_changed.connect(func(level: int): RenderSettings.Anisotropy.apply(root, level))
 	var installed_sources: Dictionary=ticket.get("preworkSources",{})
 	var install:=str(installed_sources.get("install",""))
 	var locale:=RenderSettings.GameLanguage.startup(render_settings.language_override,OS.get_environment("BDX_LANG"),install)
@@ -1121,14 +1111,13 @@ func run() -> void:
 	render_settings.hilite_color_changed.connect(func(role, color):
 		if is_instance_valid(registry): registry.set_hilite_color(role,color))
 	render_settings.hilite_channel_colors_changed.connect(apply_hilite_channel_colors)
-	render_settings.hilite_style_changed.connect(apply_hilite_style)
 	render_settings.combat_feedback_changed.connect(func(values):
 		if is_instance_valid(gameplay_ui): gameplay_ui.apply_combat_feedback_preferences(values))
 	render_settings.native_window_placement_changed.connect(func(enabled):
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_native_window_placement(enabled))
 	render_settings.manual_minimap_placement_changed.connect(func(enabled):
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_manual_minimap_placement(enabled))
-	render_settings.quickbar_layout_changed.connect(apply_quickbar_layout)
+	render_settings.quickbar_shortcuts_changed.connect(apply_quickbar_shortcuts)
 	render_settings.arelith_door_checks_changed.connect(arelith_door_option_changed)
 	render_settings.arelith_crafting_changed.connect(func(enabled: bool):
 		if is_instance_valid(gameplay_ui):

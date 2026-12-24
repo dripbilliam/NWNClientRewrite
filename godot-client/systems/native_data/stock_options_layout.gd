@@ -24,21 +24,18 @@ const SecondStory = preload("res://systems/native_data/stock_second_story_prefer
 const MouseCursor = preload("res://systems/native_data/mouse_cursor.gd")
 const Postprocess = preload("res://systems/native_data/postprocess_preferences.gd")
 const LightPolicy = preload("res://systems/native_render/native_light_policy.gd")
-const Anisotropy = preload("res://systems/native_render/native_texture_anisotropy.gd")
 const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
 const CreatureWind = preload("res://systems/native_data/creature_wind.gd")
-const Grass = preload("res://systems/native_data/grass_options.gd")
 const Facelifts = preload("res://systems/native_data/stock_facelifts.gd")
 const SQLiteTrace = preload("res://systems/native_data/nwsync_reader.gd")
 const ResourceResidency = preload("res://systems/native_data/resource_residency.gd")
-const GraphicsPresets = preload("res://systems/native_data/stock_graphics_presets.gd")
-const GRAPHICS_PRESET_CAPTIONS := {
-	GraphicsPresets.LOW: "Low",
-	GraphicsPresets.GOOD: "Good",
-	GraphicsPresets.BEST: "Best",
-}
+# CX owns the world image, depth of field and graphics presets. These are
+# the remaining stock framebuffer options with separate game inputs.
+const FRAMEBUFFER_FIELDS := [
+	"ssao_enabled", "contrast_enabled", "vibrance_enabled", "sharpen_enabled", "toon_enabled",
+	"contrast_intensity", "contrast_midpoint", "vibrance_amount", "toon_depth", "toon_color", "toon_hardness", "force_pass",
+]
 const CREATURE_WIND_STRREFS := [67549, 67548, 67547]
-const GRASS_STRREFS := [67563, 67562, 112176]
 const KEYHOLE_ROWS := {
 	"keyhole_enabled": ["enabled", "Keyholing Enabled"],
 	"keyhole_min_diameter": ["min-diameter", "Keyholing Min Diameter"],
@@ -58,17 +55,11 @@ const DEFAULTS := {
 	"language_override": 0,
 	"show_pregenerated": CharacterPreferences.DEFAULT,
 	"gamma": GammaPreference.DEFAULT,
-	"exposure": RenderSettings.EXPOSURE_DEFAULT,
-	"tone_mapping_mode": 0,
-	"tooltip_delay": TooltipPreferences.DEFAULT_USEC,
 	"tooltip_doubletap": TooltipPreferences.Highlight.DEFAULT_MS,
 	"ui_scale_unconstrained": false,
 	"window_mode": WindowSettings.WINDOW_MODE_DEFAULT,
 	"vsync_mode": WindowSettings.VSYNC_DEFAULT,
-	"msaa_samples": WindowSettings.MSAA_DEFAULT,
-	"anisotropy": Anisotropy.DEFAULT,
 	"maximum_dynamic_lights": LightPolicy.DEFAULT_MAXIMUM,
-	"stock_shadow_light_limit": RenderSettings.POINT_SHADOW_DEFAULT,
 	"focused_fixture_lights": false,
 	"stock_cast_all_shadow_types": true,
 	"high_quality_visuals": true,
@@ -77,13 +68,6 @@ const DEFAULTS := {
 	"atmosphere_density": RenderSettings.ATMOSPHERE_DEFAULT_DENSITY,
 	"atmosphere_torch_dust_density": RenderSettings.ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY,
 	"atmosphere_distance": RenderSettings.ATMOSPHERE_DEFAULT_DISTANCE,
-	"stock_grass_mode": Grass.DEFAULT_MODE,
-	"stock_grass_distance": Grass.DEFAULT_FAR_SQUARED,
-	"scene_render_scale_percent": 100,
-	"scene_upscaler": RenderSettings.SCENE_UPSCALER_DEFAULT,
-	"grass_density_scale": 1.0,
-	"grass_wind_scale": 1.0,
-	"grass_character_parting": false,
 	"debug_selector_visible": false,
 	"frame_limiter_enabled": WindowSettings.FRAME_LIMIT_DEFAULTS.frame_limiter_enabled,
 	"foreground_fps": WindowSettings.FRAME_LIMIT_DEFAULTS.foreground_fps,
@@ -134,7 +118,6 @@ const DEFAULTS := {
 	"mouseover_feedback": true,
 	"hilite_enabled": true,
 	"hilite_glow": true,
-	"floating_feedback": true,
 	"damage_totals_only": false,
 	"damage_totals_color": DamageTotalsColor.DEFAULT,
 	"sound_effects_volume": SoundOptions.DEFAULT_VOLUME,
@@ -174,8 +157,6 @@ func registrations() -> Array:
 	var difficulty := choice("host_difficulty", [["Easy", 1], ["Normal", 2], ["D&D Hardcore Rules", 3], ["Very Difficult", 4]])
 	var language := edit_row("Language", choice("language_override", GameLanguage.OPTIONS,
 		"Applies when the client restarts."), "language_caption")
-	var anti_aliasing := edit_row("Anti Aliasing", choice("msaa_samples",
-		WindowSettings.MSAA_SAMPLES.map(func(samples: int): return [str(samples), samples])), "msaa_caption")
 	page("Game")
 	heading("General")
 	setting("game.language.override", language, "Language")
@@ -254,28 +235,16 @@ func registrations() -> Array:
 
 	page("Graphics")
 	heading("Graphics")
-	graphics_presets()
-	setting("graphics.video.anti-aliasing.mode", anti_aliasing, "Anti Aliasing")
-	setting("graphics.video.anisotropic-filtering.mode", edit_row("Video Anisotropic Filtering Mode",
-		choice("anisotropy", Anisotropy.LEVELS.map(func(value: int): return [str(value), value]))),
-		"Video Anisotropic Filtering Mode", "Graphics")
 	setting("graphics.window.mode", edit_row("Window Mode",
 		choice("window_mode", [["Exclusive", WindowSettings.EXCLUSIVE],["Borderless", WindowSettings.BORDERLESS],["Windowed", WindowSettings.WINDOWED]])),
 		"Window Mode", "Graphics")
 	setting("graphics.video.vsync.mode", edit_row("VSync Mode", choice("vsync_mode", [["Off", 0], ["On", 1], ["Adaptive", 2]])), "VSync Mode")
 	setting("graphics.gamma", bounded_row("Gamma", "gamma",
 		GammaPreference.MINIMUM, GammaPreference.MAXIMUM, GammaPreference.STEP))
-	setting("graphics.exposure.value", bounded_row("Exposure", "exposure",
-		RenderSettings.EXPOSURE_MIN, RenderSettings.EXPOSURE_MAX, 0.01), "Exposure", "Graphics")
-	setting("graphics.tonemap.mode", edit_row("Tone mapping",
-		choice("tone_mapping_mode", RenderSettings.TONE_MAPPING_LABELS)), "Tone mapping", "Graphics")
 	heading("Lighting")
 	setting("graphics.lighting.max-lights", edit_row("Lighting Max Lights",
 		choice("maximum_dynamic_lights", LightPolicy.MAXIMUM_LIGHT_CHOICES.map(func(value: int): return [str(value), value]))),
 		"Lighting Max Lights", "Lighting")
-	setting("graphics.shadows.max-casting-lights", bounded_row("Shadow Casting Lights", "stock_shadow_light_limit",
-		RenderSettings.POINT_SHADOW_MIN, RenderSettings.POINT_SHADOW_MAX, 1, 0.0, "stock_shadow_light_limit_caption"),
-		"Shadow Casting Lights", "Lighting")
 	setting("graphics.effects.high-quality", edit_row("Visual Effects High Enabled",
 		check("high_quality_visuals")), "Visual Effects High Enabled", "Lighting")
 	advanced_lighting_rows()
@@ -285,16 +254,11 @@ func registrations() -> Array:
 	setting("debug.panel.visible", edit_row("Debug Panel Visibility", check("debug_selector_visible")),
 		"Debug Panel Visibility", "Tweaks")
 	setting("graphics.skyboxes.enabled", edit_row("Enable Sky Boxes", check("sky_boxes")), "Enable Sky Boxes")
-	setting("graphics.grass.mode", edit_row("Grass", choice("stock_grass_mode", [
-		["Full Grass", Grass.FULL], ["Fast Grass", Grass.FAST], ["Disabled", Grass.DISABLED]
-	]), "stock_grass_mode_caption"), "Grass", "Tweaks")
 	setting("graphics.creature-wind.mode", edit_row("Creature Wind Mode", choice("creature_wind", [
 		["Creature Wind On (grass)", CreatureWind.VISIBLE_CREATURES],
 		["Player Creature Wind (grass)", CreatureWind.PLAYER],
 		["Creature Wind Off (grass)", CreatureWind.OFF]
 	])), "Creature Wind Mode", "Tweaks")
-	setting("graphics.grass.render-distance", bounded_row("Grass Render Distance", "stock_grass_distance",
-		sqrt(Grass.MIN_FAR_SQUARED), sqrt(Grass.MAX_FAR_SQUARED), 0.1), "Grass Render Distance", "Tweaks")
 	setting("graphics.tile-borders.enabled", edit_row("Enable Tile Border",
 		check("tile_borders", false, "Takes effect the next time an area loads.")), "Enable Tile Border")
 	setting("graphics.experimental.render-cloaks", edit_row("Visible Cloaks", check("render_cloaks", false, "Applies when a character model is built.")), "Visible Cloaks", "Render Cloaks")
@@ -333,8 +297,6 @@ func registrations() -> Array:
 	setting("ui.can-click-self-while-walking", edit_row("Can Click Self While Walking",
 		check("can_click_self", false, "Hold Ctrl to allow self-picking when this option is off.")),
 		"Can Click Self While Walking", "Feedback")
-	setting("ui.floating-text-feedback", edit_row("Enable Floaty Text Feedback",
-		check("floating_feedback")), "Enable Floaty Text Feedback")
 	setting("ui.hide-quick-chat-text-in-chat-window", edit_row("Hide Quick Chat Text In Chat Window",
 		check("hide_quick_chat_log")), "Hide Quick Chat Text In Chat Window", "Feedback")
 	setting("ui.confirm-self-cast-spells", edit_row("Confirm Self Cast Spells",
@@ -354,9 +316,6 @@ func registrations() -> Array:
 		edit_row("Show Floating Damage Totals Only", check("damage_totals_only")))
 	setting("ui.floating-text-feedback-damage-totals-color",
 		edit_row("Floating Damage Totals Color", text_field("damage_totals_color", "", "Enter an opaque RGB code such as #9999ff, then press Enter.")))
-	heading("Tooltips")
-	setting("ui.tooltip-delay", bounded_row("Tool Tip Delay", "tooltip_delay",
-		TooltipPreferences.MIN_USEC, TooltipPreferences.MAX_USEC, 1), "Tool Tip Delay")
 	heading("Sorting")
 	setting("ui.chargen.sort-classes", edit_row("Sort Character Creation Classes",
 		check("sort_creation_classes")), "Sort Character Creation Classes", "Sorting")
@@ -491,13 +450,6 @@ func action(id: String, caption: String) -> void:
 	_fields.append({"id":id, "kind":"action", "label":caption, "page":_page,
 		"section":_section, "section_id":_section_id, "search_fields":[caption]})
 
-static func preset_action(preset: int) -> String:
-	return "graphics_preset_%d" % preset
-
-func graphics_presets() -> void:
-	for preset: int in GraphicsPresets.IDS:
-		action(preset_action(preset), GRAPHICS_PRESET_CAPTIONS[preset])
-
 func setting(key: String, field: Dictionary, caption: String = "", caption_override: String = "", applicability: String = "client") -> void:
 	field.search_fields = [key, caption_override, caption]
 	field.applicability = applicability
@@ -554,13 +506,11 @@ func advanced_lighting_rows() -> void:
 		edit_row(caption, check("stock_cast_all_shadow_types")), caption, "Advanced Lighting")
 
 func framebuffer_rows() -> void:
-	for field in ["hdr_bloom_enabled", "ssao_enabled", "contrast_enabled", "vibrance_enabled", "dof_enabled", "sharpen_enabled", "toon_enabled",
-		"contrast_intensity", "contrast_midpoint", "vibrance_amount", "dof_amount", "dof_deadzone",
-		"dof_vignette", "dof_never_blur_pc", "dof_focus_type", "toon_depth", "toon_color", "toon_hardness", "force_pass"]:
+	for field: String in FRAMEBUFFER_FIELDS:
 		var row: Dictionary = Postprocess.ROWS[field]
 		var data: Dictionary
 		if row.initial is bool:
-			data = edit_row(row.label, check(field), "dof_enabled_caption" if field == "dof_enabled" else "")
+			data = edit_row(row.label, check(field))
 		elif row.has("choices"):
 			data = edit_row(row.label, choice(field, row.choices))
 		else:

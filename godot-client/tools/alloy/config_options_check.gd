@@ -31,19 +31,16 @@ func _check_shadow_override(path: String, layout: String) -> void:
 	panel.setup(owner, layout)
 	panel._draft.open()
 	var settings: Dictionary = JSON.parse_string(panel._data())
-	var limit := {}
 	for row: Dictionary in settings.fields:
-		if row.id == "stock_shadow_light_limit": limit = row
-	_expect(not limit.is_empty() and limit.disabled and not limit.reset and limit.value == 0
-			and "launch override" in limit.help, "Launch override obscured or unlocked the saved shadow limit")
+		_expect(row.id != "stock_shadow_light_limit", "Launch override reintroduced the old light limit")
 	panel._action("stock_shadow_light_limit", 4)
 	panel._action("@reset", "stock_shadow_light_limit")
-	_expect(owner.stock_shadow_light_limit == 0, "Launch override allowed a shadow edit or reset")
+	_expect(owner.stock_shadow_light_limit == 4, "Launch override allowed a shadow edit or reset")
 	panel._action("stock_shiny_water", false)
 	panel._draft.save()
 	var saved := ConfigFile.new()
 	_expect(saved.load(path) == OK and not saved.get_value("graphics.water", "shiny")
-			and saved.get_value("graphics.shadows", "max-casting-lights") == 0,
+			and saved.get_value("graphics.shadows", "max-casting-lights") == 4,
 			"Saving another setting overwrote the saved shadow limit")
 	panel.free()
 	owner.free()
@@ -102,6 +99,10 @@ func _run() -> void:
 	seed.set_value("presentation", "show_server_ping", true)
 	seed.set_value("presentation", "show_asset_streaming", true)
 	seed.set_value("enhancements", "block_gameplay_input_in_options", true)
+	seed.set_value("enhancements", "quickbar_hidden", true)
+	seed.set_value("enhancements", "quickbar_banks", 3)
+	seed.set_value("enhancements", "hilite_style", "glow")
+	seed.set_value("interface", "tooltip_delay_usec", 1000)
 	if seed.save(path) != OK:
 		quit(1)
 		return
@@ -174,14 +175,24 @@ func _run() -> void:
 		_expect(not fields.has(key) and not fields.has("client/" + key) and not draft.defaults.has(key)
 				and not draft.setters.has(key) and not owner.stock_edit_originals.has(key),
 				"Retired weather surface setting still registered " + key)
-	_expect(fields.stock_grass_mode.value == Settings.StockGrass.FULL and fields.stock_grass_distance.value == 50,
-			"Grass mode or distance did not load")
-	for key in ["stock_grass_mode", "stock_grass_distance", "client/grass_density_scale",
-			"client/grass_wind_scale", "client/grass_character_parting"]:
-		_expect(not fields[key].disabled, "Missing grass setting " + key)
-	var limit: Dictionary = fields.stock_shadow_light_limit
-	_expect(limit.kind == "number" and limit.value == 4 and limit.min == 0 and limit.max == 4 and limit.step == 1
-			and not limit.disabled and limit.reset and "restart" in limit.help, "Incorrect startup shadow setting")
+	# The player can change these in CX. Stale clicks and resets from an old
+	# window must not write the former settings or bring back a graphics preset.
+	for key in ["graphics_preset_10", "graphics_preset_11", "graphics_preset_12", "msaa_samples",
+			"anisotropy", "exposure", "tone_mapping_mode", "stock_shadow_light_limit", "stock_grass_mode",
+			"stock_grass_distance", "grass_density_scale", "grass_wind_scale", "grass_character_parting",
+			"scene_render_scale_percent", "scene_upscaler", "particles_enabled", "hdr_bloom_enabled",
+			"dof_enabled", "dof_amount", "dof_deadzone", "dof_vignette", "dof_never_blur_pc", "dof_focus_type",
+			"quickbar_banks", "quickbar_side_by_side", "quickbar_labels_always", "quickbar_scale",
+			"quickbar_slot_spacing", "quickbar_lock_slots", "quickbar_position_locked", "quickbar_hidden",
+			"quickbar_compass_visible", "tooltip_delay", "hilite_style", "floating_feedback"]:
+		_expect(not fields.has(key) and not fields.has("client/" + key) and not draft.defaults.has(key)
+				and not draft.setters.has(key) and not panel._client._actions.has(key), "Duplicate CX option " + key)
+		if key.begins_with("quickbar_"): _expect(key not in owner, "Retired quickbar preference " + key)
+	_expect(not owner.has_method("set_hilite_style") and not owner.has_method("set_floating_feedback")
+			and not owner.has_method("set_tooltip_delay_usec"), "Retired CX preference setter still live")
+	for key in ["gamma", "window_mode", "vsync_mode", "ssao_enabled", "stock_shiny_water", "tooltip_doubletap",
+			"client/quickbar_hover_bind_enabled", "client/quickbar_hidden_bindings_enabled"]:
+		_expect(fields.has(key), "Lost independent setting " + key)
 	for key in ["shadow_sun_distance", "shadow_sun_angle", "shadow_point_distance", "shadow_point_size", "shadow_filter_quality"]:
 		_expect(not fields.has("client/" + key) and not draft.defaults.has(key) and not draft.setters.has(key)
 				and not owner.stock_edit_originals.has(key), "Obsolete soft shadow control " + key)
@@ -243,31 +254,33 @@ func _run() -> void:
 	_expect(before == owner.window_appearance and draft.can_cancel(), "Closing utility appearance changed parent")
 	var old: int = requests[0].requestId
 	panel._action("stock_shiny_water", true)
+	panel._action("client/hilite_style", 1)
+	panel._action("tooltip_delay", 500)
+	panel._action("client/quickbar_hidden", true)
 	panel._action("client/block_gameplay_input_in_options", false)
 	panel._action("stock_grass_mode", Settings.StockGrass.FAST)
 	panel._action("stock_grass_distance", 60.0)
 	panel._action("client/grass_density_scale", 0.5)
 	panel._action("client/grass_wind_scale", 1.5)
 	panel._action("client/grass_character_parting", true)
-	_expect(owner.stock_grass_mode == Settings.StockGrass.FAST and owner.stock_grass_distance == 3600.0
-			and owner.grass_density_scale == 0.5 and owner.grass_wind_scale == 1.5 and owner.grass_character_parting,
-			"Grass settings did not reach the live draft")
 	panel._action("@reset", "stock_shadow_light_limit")
-	_expect(owner.stock_shadow_light_limit == 1, "Shadow reset lost the startup default")
 	panel._action("stock_shadow_light_limit", 2)
-	_expect(owner.stock_shadow_light_limit == 2 and FileAccess.get_file_as_bytes(path) == snapshot,
-			"Shadow edit was not staged")
+	panel._action("graphics_preset_10", null)
+	_expect(owner.stock_grass_mode == Settings.StockGrass.FULL and owner.stock_grass_distance == 2500.0
+			and owner.grass_density_scale == 1.0 and owner.grass_wind_scale == 1.0 and not owner.grass_character_parting
+			and owner.stock_shadow_light_limit == 4 and FileAccess.get_file_as_bytes(path) == snapshot,
+			"Stale grass, shadow or preset action edited the draft")
 	_expect(owner.stock_shiny_water and not owner.block_gameplay_input_in_options, "Missing live draft")
 	var particle_changes: Array[bool] = []
 	owner.particles_changed.connect(func(enabled: bool): particle_changes.append(enabled))
 	_expect(owner.particles_enabled and owner.particle_shadows == -1, "Default particle and shadow preferences")
 	panel._action("client/particles_enabled", false)
-	_expect(not owner.particles_enabled and particle_changes == [false], "Particle control did not publish the draft")
+	_expect(owner.particles_enabled and particle_changes.is_empty(), "Stale particle control published a draft")
 	panel._action("log_debug_nui", true)
 	_expect(owner.log_debug_nui, "Debug Nui was not staged")
 	draft.request_cancel()
 	_expect(owner.large_dialog_font == font and font_changes == [not font, font], "Cancelled font change leaked")
-	_expect(owner.particles_enabled and particle_changes == [false, true], "Cancelled particle edit leaked")
+	_expect(owner.particles_enabled and particle_changes.is_empty(), "Cancel replayed a retired particle edit")
 	_expect(not owner.log_debug_nui, "Debug Nui survived cancellation")
 	_expect(owner.stock_grass_mode == Settings.StockGrass.FULL and owner.stock_grass_distance == 2500.0
 			and owner.grass_density_scale == 1.0 and owner.grass_wind_scale == 1.0 and not owner.grass_character_parting,
@@ -293,10 +306,13 @@ func _run() -> void:
 	draft.save()
 	draft.receive_player_name({"requestId":requests.back().requestId, "accepted":true, "name":"New"})
 	_expect(owner.stock_edit_originals.is_empty() and seed.load(path) == OK and seed.get_value("graphics.water", "shiny")
-			and not seed.get_value("rendering", "particles_enabled", true)
-			and seed.get_value("graphics.shadows", "max-casting-lights") == 0
-			and seed.get_value("graphics.grass", "mode") == Settings.StockGrass.DISABLED,
-			"Accepted save did not commit the setting")
+			and seed.get_value("rendering", "particles_enabled", true)
+			and seed.get_value("graphics.shadows", "max-casting-lights") == 4
+			and seed.get_value("enhancements", "quickbar_banks") == 3 and seed.get_value("enhancements", "quickbar_hidden")
+			and seed.get_value("enhancements", "hilite_style") == "glow"
+			and seed.get_value("interface", "tooltip_delay_usec") == 1000
+			and seed.get_value("graphics.grass", "mode") == Settings.StockGrass.FULL,
+			"Save lost the water edit or changed an Alloy-owned option")
 	draft.open()
 	panel._action("client/window_appearance", true)
 	panel._action("appearance/enabled", not before.enabled)

@@ -4,29 +4,16 @@ const TooltipPreferences = preload("res://systems/native_data/tooltip_preference
 const VIOLENCE_LABELS := ["Low", "Full", "Special"] # Stock TLK 66092, 66194, 66195
 # Source captions shared with the local Game Options editor.
 const CHOICES := {
-	"quickbar_banks": [["One", 1], ["Two", 2], ["Three", 3]],
-	"quickbar_labels_always": [["Always show", 1], ["Occupied slots only", 0]],
 	"atmosphere_torch_dust_density": [["Off", 0], ["Low", 1], ["Medium", 2], ["High", 3]],
 	"spatial_audio_mode": ["Original", "Headphones", "Speakers"],
-	"hilite_style": ["Glow", "Outline"],
 	"radial_submenu_mode": ["Off","Hovered branch","All branches"],
 	"radial_text_mode": ["Off","Hovered action","All actions"],
 }
 const CHECKS := {
-	"quickbar_side_by_side": ["Arrange quickbar banks side by side",
-		"Place multiple visible banks in a row. Turn this off to stack them vertically."],
-	"quickbar_lock_slots": ["Lock quickbar slots",
-		"Prevents dragging existing shortcuts between quickbar slots."],
-	"quickbar_position_locked": ["Lock quickbar position",
-		"Prevents moving the quickbar banks by dragging them."],
-	"quickbar_hover_bind_enabled": ["Enable quickbar hover-to-bind mode",
-		"Adds a Bind keys button. Click it, hover a slot, then press a key or key combination. Backspace clears the binding. Esc exits binding mode."],
-	"quickbar_hidden": ["Hide quickbars",
-		"Hides the quickbars to free up HUD space. Use Keep hidden quickbar keys active to keep their shortcuts working."],
+	"quickbar_hover_bind_enabled": ["Shift-right-click to bind quickbar keys",
+		"Start CX binding mode by Shift-right-clicking a slot or right-clicking the grip."],
 	"quickbar_hidden_bindings_enabled": ["Keep hidden quickbar keys active",
 		"Allows quickbar shortcuts while the bars are hidden. Typing and modal windows still take priority."],
-	"quickbar_compass_visible": ["Show HUD compass",
-		"Shows the camera heading in the lower-right HUD, even with hidden quickbars. Turn this off to hide the compass on every server."],
 	"context_drawer_customization_enabled": ["Customize context drawers",
 		"Adds controls to pin, move, hide, and group actions in drawer-style menus. Layouts are saved per character and menu."],
 	"context_drawer_hover_enabled": ["Open drawer submenus on hover",

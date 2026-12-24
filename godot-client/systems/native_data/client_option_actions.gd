@@ -4,7 +4,6 @@ extends RefCounted
 # Stock settings use the active Save / Cancel transaction.
 static func register(p) -> Dictionary:
 	var actions := {
-		"particles_enabled": p.set_particles_enabled,
 		"profiling_enabled": _toggle.bind(p, "profiling_enabled", "profiling_enabled", "rendering", p.profiling_changed),
 		"show_blockers_enabled": _toggle.bind(p, "show_blockers_enabled", "show_blockers", "rendering", p.show_blockers_changed),
 		"drawer_context_menu": _toggle.bind(p, "drawer_context_menu", "drawer_context_menu", "enhancements", p.drawer_context_menu_changed),
@@ -12,7 +11,6 @@ static func register(p) -> Dictionary:
 		"block_gameplay_input_in_options": p.set_block_gameplay_input_in_options,
 		"arelith_door_block_pick": p.set_arelith_door_block_pick,
 		"arelith_door_block_bash": p.set_arelith_door_block_bash,
-		"hilite_style": p.set_hilite_style,
 		"fov_degrees": p.set_fov_degrees,
 		"gamma": p.set_gamma,
 		"tile_borders_enabled": p.set_tile_borders_enabled,
@@ -23,14 +21,10 @@ static func register(p) -> Dictionary:
 		"manual_minimap_placement": p.set_manual_minimap_placement,
 		"show_world_while_loading": p.set_show_world_while_loading,
 		"client_ui_scale": p.set_client_ui_scale,
-		"tooltip_delay": p.set_tooltip_delay,
 		"tooltip_doubletap": p.set_tooltip_doubletap,
 	}
 	for key: String in p.CLIENT_FEATURE_TOGGLE_SECTIONS:
 		actions[key] = p._set_client_feature_toggle.bind(key)
-	for key: String in ["quickbar_banks", "quickbar_side_by_side", "quickbar_labels_always", "quickbar_scale",
-			"quickbar_slot_spacing", "quickbar_lock_slots", "quickbar_position_locked"]:
-		actions[key] = _quickbar.bind(p, key)
 	for key: String in ["spatial_audio_mode", "audio_crossfade_duration", "audio_ambience_gain"]:
 		actions[key] = _audio.bind(p, key)
 	for key: String in p.spatial_audio_effects:
@@ -44,13 +38,6 @@ static func _toggle(enabled: bool, p, field: String, key: String, section: Strin
 	p.set(field, enabled)
 	p.persist(key, enabled, section)
 	notify.emit(enabled)
-
-static func _quickbar(value: Variant, p, field: String) -> void:
-	if field == "quickbar_scale": value = float(value) / 100.0
-	if field == "quickbar_labels_always": value = int(value) == 1
-	p.set(field, value)
-	p.persist(field, value, "enhancements")
-	p.quickbar_layout_changed.emit(p.quickbar_banks, p.quickbar_side_by_side)
 
 static func _audio(value: Variant, p, field: String) -> void:
 	if field == "audio_ambience_gain": value = float(value) / 100.0

@@ -69,6 +69,10 @@ static func sync(ui, world, generation: int) -> String:
 	if not skin.failure.is_empty(): return skin.failure
 	if skin.alloy_view >= 0 and (skin.alloy_generation != generation or skin.alloy_owner != desktop.actor_id):
 		return "Alloy quickbar outlived its controlled player"
+	if not panel.layout_fixture:
+		var flags: Variant = ClassDB.class_call_static(BACKEND, &"cx_bar_flags", generation, desktop.actor_id)
+		if not flags is int: return str(flags)
+		panel.apply_cx_flags(flags)
 	var custom: bool = panel.custom_quickbar()
 	if skin.alloy_view >= 0 and ((skin.cx_bar != null) != custom or (custom and skin.alloy_view != panel.quickbar_id)):
 		var error := release(ui, generation)

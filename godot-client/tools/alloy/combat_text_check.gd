@@ -58,7 +58,7 @@ static func run(check, world, visit: Dictionary) -> String:
 	var ui = session.gameplay_ui
 	var id: int = world.controlled_id
 	var actor := Objects.object_facts(ui, world, id)
-	if actor.is_empty() or ui.alloy_plates == null or not ui.tables_ready or not ui.feedback.floating_feedback_enabled \
+	if actor.is_empty() or ui.alloy_plates == null or not ui.tables_ready \
 			or not ui.chat.active() or "chat_skin" in ui:
 		return "Missing live combat feedback, nameplate or chat inputs"
 	var proof := {"scope":[visit.connection, visit.epoch, visit.area_id], "requests":0,

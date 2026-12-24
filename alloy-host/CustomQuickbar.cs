@@ -24,8 +24,6 @@ public static unsafe partial class LiveClient
     {
         if (!HasGuiRuntime) return;
         UiHostService.InstallStandalone(log, static () => _resumeOptions = true);
-        // The CX quickbar service also controls the stock HUD's compass.
-        QuickbarKnobs.Enabled.V = true;
         QuickbarService.InstallStandalone(log, new QuickbarInput
         {
             Press = index => CurrentBar().Emit("press", index),
@@ -167,14 +165,59 @@ public static unsafe partial class LiveClient
         QuickbarService.StandaloneModifiers(InputBit(shift), InputBit(ctrl), InputBit(alt));
 
     [UnmanagedCallersOnly]
-    public static int CxBarOpen(int generation, long owner, long view, int banks, int side, double scale,
-                                double spacing, int locked, int lockSlots, int labels, int hidden, double x, double y)
+    public static int CxBarFlags(int generation, long owner, int* flags)
+    {
+        try
+        {
+            QuickbarOwner(generation, owner);
+            *flags = (QuickbarKnobs.Cx ? 1 : 0)
+                | (QuickbarKnobs.Enabled.V && QuickbarKnobs.Hidden.V ? 2 : 0)
+                | (QuickbarKnobs.Enabled.V && QuickbarKnobs.LockSlots.V ? 4 : 0)
+                | (QuickbarKnobs.Enabled.V ? 8 | (QuickbarKnobs.Align.V << 4) : 0);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxTooltipDelay(int* usec)
+    {
+        try
+        {
+            RequireOwner();
+            *usec = (int)MathF.Round(UiKnobs.TipDelay.V * 1_000_000f);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxBarOpen(int generation, long owner, long view, double x, double y)
     {
         try
         {
             var area = QuickbarOwner(generation, owner);
-            area.OpenCustomBar(owner, view, banks, InputBit(side), (float)scale, (float)spacing,
-                InputBit(locked), InputBit(lockSlots), InputBit(labels), InputBit(hidden), (float)x, (float)y);
+            if (!QuickbarKnobs.Cx) throw new InvalidOperationException("CX quickbar not selected.");
+            area.OpenCustomBar(owner, view, (float)x, (float)y);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxBarCheckOpen(int generation, long owner, long view, int banks, int side, double scale,
+                                    double spacing, int locked, int lockSlots, int labels, int hidden, double x, double y)
+    {
+        try
+        {
+            var area = QuickbarOwner(generation, owner);
+            area.OpenCustomBar(owner, view, (float)x, (float)y);
+            try
+            {
+                area.CustomBar!.ConfigureFixture(banks, InputBit(side), (float)scale, (float)spacing,
+                    InputBit(locked), InputBit(lockSlots), InputBit(labels), InputBit(hidden));
+            }
+            catch { area.CloseCustomBar(); throw; }
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -397,12 +440,13 @@ internal sealed partial class CustomQuickbar : IDisposable
         Icons = new PlayerItemIcons(area);
     }
 
-    internal void Configure(int banks, bool side, float size, float gap, bool locked, bool lockSlots,
-                            bool labels, bool hidden, float x, float y)
+    internal void ConfigureFixture(int banks, bool side, float size, float gap, bool locked, bool lockSlots,
+                                   bool labels, bool hidden)
     {
-        if (banks is < 1 or > QuickbarLayout.Sets || !float.IsFinite(size + gap + x + y) ||
-            size is < .5f or > 2f || gap is < 0 or > 12 || (x != -1 || y != -1) && (x is < 0 or > 1 || y is < 0 or > 1))
-            throw new InvalidDataException("Invalid CX quickbar settings.");
+        if (banks is < 1 or > QuickbarLayout.Sets || !float.IsFinite(size + gap) ||
+            size is < .5f or > 2f || gap is < 0 or > 12)
+            throw new InvalidDataException("Invalid CX quickbar fixture.");
+        QuickbarKnobs.Enabled.V = true;
         QuickbarKnobs.Replace.V = true;
         QuickbarKnobs.Rows.V = banks;
         QuickbarKnobs.Arrange.V = side ? QuickbarKnobs.SideBySide : QuickbarKnobs.Stacked;
@@ -413,6 +457,14 @@ internal sealed partial class CustomQuickbar : IDisposable
         QuickbarKnobs.LockSlots.V = lockSlots;
         QuickbarKnobs.Labels.V = labels;
         QuickbarKnobs.Hidden.V = hidden;
+        QuickbarService.Relayout();
+        QuickbarService.LayoutChanged();
+    }
+
+    internal void Place(float x, float y)
+    {
+        if (!float.IsFinite(x + y) || (x != -1 || y != -1) && (x is < 0 or > 1 || y is < 0 or > 1))
+            throw new InvalidDataException("Invalid CX quickbar placement.");
         _saved = new(x, y);
         _placing = x >= 0;
         if (!_placing) QuickbarKnobs.Placed.V = false;
@@ -596,8 +648,7 @@ internal sealed partial class LiveArea
     internal bool OptionsShown { get; set; }
     internal bool HudVisible => !_partyScene.IsNull && _partyImage.Length > 0;
 
-    internal void OpenCustomBar(long owner, long view, int banks, bool side, float size, float gap,
-                                bool locked, bool lockSlots, bool labels, bool hidden, float x, float y)
+    internal void OpenCustomBar(long owner, long view, float x, float y)
     {
         if (!_quickScene.IsNull || view < 0 || CustomBar != null && (CustomBar.Owner != owner || CustomBar.View > view))
             throw new InvalidOperationException("Duplicate or stale custom quickbar.");
@@ -605,7 +656,7 @@ internal sealed partial class LiveArea
         try
         {
             CustomBar ??= new CustomQuickbar(this, owner, view);
-            CustomBar.Configure(banks, side, size, gap, locked, lockSlots, labels, hidden, x, y);
+            CustomBar.Place(x, y);
         }
         catch { CloseCustomBar(); throw; }
     }

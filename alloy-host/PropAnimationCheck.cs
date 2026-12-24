@@ -212,7 +212,7 @@ internal sealed partial class LiveArea
         {
             int[] flags = new int[5];
             flags[channel] = 1;
-            Highlight(id, true, colour, true, flags, flags);
+            Highlight(id, true, colour, flags, flags);
             nint shell = Facade.ObjectShell(door);
             PropCheck(shell != 0 && Facade.ObjectId(shell) == door &&
                 SceneFeed.HighlightCount(Scene) == 1 && SceneFeed.HighlightAt(Scene, 0, out var root, out var rgb) &&
@@ -221,7 +221,7 @@ internal sealed partial class LiveArea
         }
         void Clear()
         {
-            Highlight(id, false, default, true, default, default);
+            Highlight(id, false, default, default, default);
             PropCheck(SceneFeed.HighlightCount(Scene) == 0 && CX.Alloy.Highlight.ClaimCount == 0,
                 "door retained a highlight after withdrawal");
         }

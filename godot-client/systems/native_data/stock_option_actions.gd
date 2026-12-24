@@ -8,7 +8,7 @@ static func defaults_for(preferences) -> Dictionary:
 	var defaults := Layout.DEFAULTS.duplicate()
 	for field: String in Layout.KEYHOLE_ROWS:
 		defaults[field] = Layout.KeyholePolicy.DEFAULTS[Layout.KEYHOLE_ROWS[field][0]]
-	for field: String in Layout.Postprocess.ROWS:
+	for field: String in Layout.FRAMEBUFFER_FIELDS:
 		defaults[field] = Layout.Postprocess.ROWS[field].initial
 	for field: String in Layout.LightPolicy.CURVE_OPTIONS:
 		defaults[field] = Layout.LightPolicy.clean_curve_value(field, null)
@@ -22,23 +22,9 @@ static func defaults_for(preferences) -> Dictionary:
 		defaults["spell_target_color_" + role] = Layout.SpellTargetPalette.DEFAULTS[role]
 	return defaults
 
-static func editor_value(field: String, value: Variant) -> Variant:
-	return sqrt(value) if field == "stock_grass_distance" else value
-
 # Ordinary choices use the option ID. The postprocess list stores strings.
 static func choices(field: String) -> Array:
 	return Layout.Postprocess.ROWS.get(field, {}).get("choices", [])
-
-static func preset_action(preset: int) -> String:
-	return Layout.preset_action(preset)
-
-static func preset_id(action: String) -> int:
-	for preset: int in Layout.GraphicsPresets.IDS:
-		if action == preset_action(preset): return preset
-	return -1
-
-static func presets_available(preferences) -> bool:
-	return not preferences.stock_edit_originals.is_empty() and preferences.stock_graphics_presets_available()
 
 static func register(preferences, defaults: Dictionary) -> Dictionary:
 	var setters := {
@@ -48,18 +34,10 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 		"language_override": preferences.set_language_override,
 		"show_pregenerated": preferences.set_show_pregenerated,
 		"gamma": preferences.set_gamma,
-		"exposure": preferences.set_exposure,
-		"tone_mapping_mode": preferences.set_tone_mapping_mode,
-		"scene_render_scale_percent": preferences.set_scene_render_scale_percent,
-		"scene_upscaler": preferences.set_scene_upscaler,
-		"tooltip_delay": func(usec: float): preferences.set_tooltip_delay_usec(roundi(usec)),
 		"tooltip_doubletap": preferences.set_tooltip_doubletap,
 		"ui_scale_unconstrained": preferences.set_ui_scale_unconstrained,
 		"vsync_mode": preferences.set_vsync_mode,
-		"msaa_samples": preferences.set_msaa_samples,
-		"anisotropy": preferences.set_anisotropy,
 		"maximum_dynamic_lights": preferences.set_maximum_dynamic_lights,
-		"stock_shadow_light_limit": func(value: float): preferences.set_stock_shadow_light_limit(roundi(value)),
 		"stock_cast_all_shadow_types": preferences.set_stock_cast_all_shadow_types,
 		"high_quality_visuals": preferences.set_high_quality_visuals,
 		"stock_shiny_water": preferences.set_stock_shiny_water,
@@ -67,11 +45,6 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 		"atmosphere_density": preferences.set_atmosphere_density,
 		"atmosphere_torch_dust_density": preferences.set_atmosphere_torch_dust_density,
 		"atmosphere_distance": preferences.set_atmosphere_distance,
-		"stock_grass_mode": preferences.set_stock_grass_mode,
-		"stock_grass_distance": func(metres: float): preferences.set_stock_grass_distance(metres * metres),
-		"grass_density_scale": preferences.set_grass_density_scale,
-		"grass_wind_scale": preferences.set_grass_wind_scale,
-		"grass_character_parting": preferences.set_grass_character_parting,
 		"focused_fixture_lights": preferences.set_focused_fixture_lights,
 		"creature_wind": preferences.set_creature_wind_mode,
 		"facelifts_mode": preferences.set_facelifts_mode,
@@ -116,7 +89,6 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 		"hilite_enabled": preferences.set_hilite_enabled,
 		"hilite_glow": preferences.set_hilite_glow,
 		"spell_targeting_effect_enabled": preferences.set_spell_targeting_effect,
-		"floating_feedback": preferences.set_floating_feedback,
 		"damage_totals_only": preferences.set_damage_totals_only,
 		"damage_totals_color": preferences.set_damage_totals_color,
 		"sound_effects_volume": preferences.set_sound_effects_volume,
@@ -139,7 +111,7 @@ static func register(preferences, defaults: Dictionary) -> Dictionary:
 	for field: String in Layout.KEYHOLE_ROWS:
 		var key: String = Layout.KEYHOLE_ROWS[field][0]
 		setters[field] = preferences.set_keyhole_preference.bind(key)
-	for field: String in Layout.Postprocess.ROWS:
+	for field: String in Layout.FRAMEBUFFER_FIELDS:
 		setters[field] = preferences.set_postprocess_preference.bind(field)
 	for field: String in Layout.LightPolicy.CURVE_OPTIONS:
 		setters[field] = preferences.set_enhanced_light_curve_value.bind(field)

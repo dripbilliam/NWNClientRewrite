@@ -190,6 +190,12 @@ func _process(_delta: float) -> void:
 	var now:=Time.get_ticks_usec(); var delta:=now-last_tick; last_tick=now
 	var next:=resolve(); var id:=owner_id(next)
 	var delay := Preferences.delay_usec
+	if alloy_bound():
+		var usec: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_tooltip_delay")
+		if not usec is int:
+			push_error(str(usec))
+			return
+		delay = maxi(1, usec)
 	if get_tree().has_meta(Appearance.META):
 		var window_delay := Appearance.tool_delay(next.get("control"))
 		if window_delay >= 0:

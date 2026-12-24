@@ -67,17 +67,33 @@ public static unsafe partial class LiveClient
         };
     }
 
+    // The isolated DensePerf probe exercises both styles on an unchanged
+    // hover. Ordinary object updates never select a rendering preference.
     [UnmanagedCallersOnly]
-    public static int Highlight(int generation, long id, int enabled, double red, double green, double blue,
-                                int outline, int* active, int* glow)
+    public static int CheckHighlightStyle(int generation, int outline)
     {
         try
         {
-            if (enabled is not (0 or 1) || outline is not (0 or 1) ||
+            RequireOwner();
+            if (_area?.Generation != generation)
+                throw new InvalidOperationException("Stale highlight check.");
+            Renderer.Highlight.Set(InputBit(outline) ? "outline" : "glow");
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int Highlight(int generation, long id, int enabled, double red, double green, double blue,
+                                int* active, int* glow)
+    {
+        try
+        {
+            if (enabled is not (0 or 1) ||
                 (enabled == 1 && (active == null || glow == null)))
                 throw new ArgumentException("Invalid CX highlight inputs.");
             CurrentArea(generation, id).Highlight((uint)id, enabled != 0, new((float)red, (float)green, (float)blue),
-                outline != 0, new ReadOnlySpan<int>(active, enabled * 5), new ReadOnlySpan<int>(glow, enabled * 5));
+                new ReadOnlySpan<int>(active, enabled * 5), new ReadOnlySpan<int>(glow, enabled * 5));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -86,7 +102,7 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
-    internal void Highlight(uint id, bool enabled, Vector3 colour, bool outline,
+    internal void Highlight(uint id, bool enabled, Vector3 colour,
                             ReadOnlySpan<int> active, ReadOnlySpan<int> glow)
     {
         if (!_props.TryGetValue(id, out var root) && _actors.TryGetValue(id, out var actor) && actor.Posed)
@@ -101,8 +117,6 @@ internal sealed partial class LiveArea
         }
         if (active.Length != 5 || glow.Length != 5 || active.ContainsAnyExcept(0, 1) || glow.ContainsAnyExcept(0, 1))
             throw new ArgumentException("Invalid CX highlight channels.");
-        string style = outline ? "outline" : "glow";
-        if (Renderer.Highlight.Own != style) Renderer.Highlight.Set(style);
         // The real record may be a scale-one terrain placement with no shell yet.
         // CX keys a claim by the same shell used for camera follow and removal.
         nint shell = RequirePlacementShell(root, id);

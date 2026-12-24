@@ -62,9 +62,39 @@ var cells: Control
 var record_valid: Callable
 var native_skin
 var key_bindings
-# Explicit owner selection. The installed GuiPass model is a single locked
-# strip. All adjustable layouts use CX's QuickbarService as one group.
+# Real sessions, including DensePerf, open with the active CX preferences.
+var layout_fixture := false
+var _cx_flags := -1
+var _placement := Vector2(-1, -1)
+var _placements: Dictionary = {}
+const CX_CUSTOM := 1
+const CX_HIDDEN := 2
+const CX_LOCK_SLOTS := 4
+
+func set_shortcut_preferences(hover_bind: bool, hidden_bindings: bool, placement: Vector2, positions: Dictionary) -> void:
+	quickbar_hover_bind = hover_bind
+	quickbar_hidden_bindings = hidden_bindings
+	_placement = placement
+	_placements = positions.duplicate()
+	if hud_layout_override.is_empty():
+		quickbar_position = placement
+		quickbar_positions = positions.duplicate()
+
+func apply_cx_flags(flags: int) -> void:
+	if flags == _cx_flags: return
+	var was_custom := custom_quickbar()
+	var locked := quickbar_lock_slots
+	_cx_flags = flags
+	quickbar_hidden = bool(flags & CX_HIDDEN)
+	quickbar_lock_slots = bool(flags & CX_LOCK_SLOTS)
+	# Changes to the master or stock alignment also invalidate the strip origin.
+	native_skin.alloy_viewport = Vector2i.ZERO
+	if was_custom != custom_quickbar() or (not custom_quickbar() and locked != quickbar_lock_slots):
+		render(shown_page)
+	if quickbar_hidden: admit_shortcuts()
+
 func custom_quickbar() -> bool:
+	if _cx_flags >= 0: return bool(_cx_flags & CX_CUSTOM)
 	if not quickbar_position_locked or quickbar_bank_count != 1 or quickbar_hover_bind \
 			or not is_equal_approx(quickbar_scale, 1.0) or quickbar_spacing != 0.0: return true
 	if quickbar_position.x >= 0.0 and quickbar_position.y >= 0.0: return true
@@ -115,6 +145,13 @@ func hud_layout_snapshot() -> Dictionary:
 		"placement":quickbar_position, "positions":quickbar_positions.duplicate(), "hidden":quickbar_hidden}
 
 func set_hud_quickbar_layout(value: Dictionary) -> void:
+	# Named HUD layouts supply desktop placement. Never replay their saved
+	# appearance or visibility over a live CX profile.
+	if _cx_flags >= 0:
+		hud_layout_override = value.duplicate(true)
+		quickbar_position = value.get("placement", _placement)
+		quickbar_positions = value.get("positions", _placements).duplicate()
+		return
 	if _hud_layout_base.is_empty():
 		_hud_layout_base = [quickbar_bank_count, quickbar_side_by_side, quickbar_scale, quickbar_lock_slots,
 			quickbar_position_locked, quickbar_position, quickbar_positions.duplicate(), quickbar_labels_always]
@@ -143,6 +180,11 @@ func set_quickbar_layout(banks: int, side_by_side: bool, scale_value: float, loc
 		placement = hud_layout_override.placement
 		positions = hud_layout_override.positions
 	var was_custom := custom_quickbar()
+	# Only an explicit layout exercise on the isolated client can select
+	# a fixture. Ordinary named layouts store the grouped bar's position.
+	if OS.get_cmdline_user_args().has("--alloy-live-check"):
+		layout_fixture = true
+		_cx_flags = -1
 	var next_count := clampi(banks, 1, 3)
 	var layout_changed := quickbar_bank_count != next_count or (next_count > 1 and quickbar_side_by_side != side_by_side) or quickbar_lock_slots != lock_slots
 	var placement_changed := quickbar_scale != scale_value or quickbar_position_locked != lock_position or quickbar_position != placement or quickbar_positions != positions

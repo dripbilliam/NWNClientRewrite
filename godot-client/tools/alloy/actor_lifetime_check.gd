@@ -156,7 +156,7 @@ func _late_updates() -> bool:
 	var results := [
 		ClassDB.class_call_static(BACKEND, &"place", old, 103, "plc_x0_jar", 9),
 		ClassDB.class_call_static(BACKEND, &"pose", old, 103, 0, 0, 0, 0, 0, 0, 1, 1),
-		ClassDB.class_call_static(BACKEND, &"highlight", old, 103, 1, 1, 0, 0, 1, PackedInt32Array([0,1,0,0,0]), PackedInt32Array([0,1,0,0,0])),
+		ClassDB.class_call_static(BACKEND, &"highlight", old, 103, 1, 1, 0, 0, PackedInt32Array([0,1,0,0,0]), PackedInt32Array([0,1,0,0,0])),
 		ClassDB.class_call_static(BACKEND, &"light", old, 103, 1, 0, 0, 3, 1, 0, 0),
 		ClassDB.class_call_static(BACKEND, &"unlight", old, 103),
 		ClassDB.class_call_static(BACKEND, &"remove", old, 103),

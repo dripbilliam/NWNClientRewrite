@@ -19,7 +19,6 @@ var hilite_palette: Dictionary={}
 var _hover_hilite_color: Variant
 var _tab_hilite_color: Variant
 var _transition_hilite_color: Variant
-var _hilite_style := "glow"
 var hilite_controlled_id:=-1
 var _live_targets:=false
 var _eligible_dirty:=true
@@ -76,12 +75,6 @@ func set_hilite_channel_colors(hover: Variant, tab: Variant) -> void:
 	for id: int in native_owners.keys():
 		_register_highlight(id,entities.get(id,{}),native_owners.get(id))
 
-func set_hilite_style(style: String) -> void:
-	var next := "outline" if style == "outline" else "glow"
-	if _hilite_style == next: return
-	_hilite_style = next
-	if native_highlight != null: native_highlight.set_style(next)
-
 func hilite_transition_color() -> Variant:
 	return _transition_hilite_color
 
@@ -117,7 +110,6 @@ func _ensure_native_highlight() -> void:
 	native_highlight=SelectionHighlight.new()
 	add_child(native_highlight)
 	native_highlight.set_glow_enabled(hilite_glow)
-	native_highlight.set_style(_hilite_style)
 
 func _register_highlight(id: int,row: Dictionary,instance) -> void:
 	if instance is TransitionTargets.Target:

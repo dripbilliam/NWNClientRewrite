@@ -940,7 +940,6 @@ func publish_quick_chat(caption: Dictionary) -> bool:
 	quick_chat_received.emit(current,metadata,popup,raw)
 	return true
 func apply_combat_feedback_preferences(values: Dictionary) -> void:
-	feedback.floating_feedback_enabled = values.floatingFeedback
 	feedback.damage_totals_only = values.damageTotalsOnly
 	feedback.damage_totals_prefix = feedback.DamageTotalsColor.prefix(values.get("damageTotalsColor", feedback.DamageTotalsColor.DEFAULT))
 

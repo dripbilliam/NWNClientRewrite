@@ -195,9 +195,8 @@ internal sealed partial class LiveArea
 
     internal void PositionQuickbar(int x, int y)
     {
-        // CX centres the original 800-pixel panel and suppresses GUI_QBAR_ENDS.
-        // The viewport is already logical. GuiUpscale applies window scale once.
-        var r = QuickbarService.ScreenRect(_quickWidth, _quickHeight, 1, false, QbarAlign.Center);
+        // CX applies the stock strip's configured alignment in logical pixels.
+        var r = QuickbarService.ScreenRect(_quickWidth, _quickHeight, 1, QuickbarKnobs.Enabled.V, QuickbarKnobs.Alignment);
         bool stock = x == -1 && y == -1;
         if (!stock && (x <= -r.W || x >= _quickWidth || y <= -r.H || y >= _quickHeight))
             throw new InvalidDataException("Quickbar origin is outside the viewport.");

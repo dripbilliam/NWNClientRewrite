@@ -355,6 +355,19 @@ func _quickbar_checks(ui, desk, presenter, world) -> void:
 			_mouse(point, false)
 			_check(not bar.buttons[0].button_pressed and events.is_empty(), "stale quickbar release activated a slot")
 		skin.cx_bar = null
+	bar.apply_cx_flags(1)
+	_check(bar.custom_quickbar() and bar.buttons.size() == 36 and not bar.quickbar_hidden, "CX bar selection")
+	bar.apply_cx_flags(1 | 2 | 4)
+	_check(bar.quickbar_hidden and bar.quickbar_lock_slots and not bar.visible, "CX hide and lock")
+	bar.set_shortcut_preferences(true, true, Vector2(0.2, 0.6), {})
+	bar.set_hud_quickbar_layout({"placement":Vector2(0.5, 0.5), "positions":{}, "hidden":false, "banks":1})
+	_check(bar.custom_quickbar() and bar.quickbar_hidden and bar.quickbar_lock_slots
+		and bar.quickbar_position == Vector2(0.5, 0.5), "HUD preset overwrote CX settings")
+	bar.set_hud_quickbar_layout({})
+	_check(bar.quickbar_position == Vector2(0.2, 0.6), "Grouped position did not restore")
+	bar.apply_cx_flags(0)
+	_check(not bar.custom_quickbar() and bar.buttons.size() == 12 and not bar.quickbar_hidden \
+		and not bar.quickbar_lock_slots, "CX master off did not restore the stock strip")
 	desk.quickbar = null
 	desk.quickbar_frame = null
 	bar.free()

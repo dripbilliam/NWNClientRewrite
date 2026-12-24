@@ -8,7 +8,7 @@ signal gamma_changed(value: float)
 signal fov_changed(value: float)
 signal profiling_changed(value: bool)
 signal drawer_context_menu_changed(enabled: bool)
-signal quickbar_layout_changed(banks: int, side_by_side: bool)
+signal quickbar_shortcuts_changed
 signal context_drawer_customization_changed
 signal area_mix_changed
 signal gore_changed(value: int)
@@ -45,7 +45,6 @@ signal arelith_crafting_changed(enabled: bool)
 signal arelith_door_character_rules_changed(block_pick: bool, block_bash: bool)
 signal chat_enhancements_changed
 signal reduced_flash_changed(enabled: bool)
-signal hilite_style_changed(style: String)
 signal development_assets_changed
 signal development_assets_status_changed(message: String)
 signal window_appearance_changed
@@ -128,7 +127,6 @@ const STOCK_CONFIG_KEYS := {
 	"legacy_codepage": ["game.language", "codepage"],
 	"language_override": ["game.language", "override"],
 	"gamma": ["rendering", "gamma"],
-	"tooltip_delay": ["interface", "tooltip_delay_usec"],
 	"tooltip_doubletap": ["interface", "tooltip_doubletap_ms"],
 	"hide_host_and_single_player_options": ["interface", "hide_host_and_single_player_options"],
 	"native_window_placement": ["interface", "native_window_placement"],
@@ -230,7 +228,6 @@ const STOCK_CONFIG_KEYS := {
 	"spell_target_color_harmful": ["graphics.spell-targeting-effect.color", "harmful"],
 	"spell_target_color_helpful": ["graphics.spell-targeting-effect.color", "helpful"],
 	"spell_target_color_other": ["graphics.spell-targeting-effect.color", "other"],
-	"floating_feedback": ["feedback", "floating"],
 	"damage_totals_only": ["feedback", "total_damage"],
 	"damage_totals_color": ["feedback", "total_damage_color"],
 	"sound_effects_volume": ["sound", "effects_volume"],
@@ -339,7 +336,6 @@ var hilite_enabled := true
 var hilite_glow := true
 var hilite_colors := HighlightPalette.DEFAULTS.duplicate()
 const HILITE_STYLE_VALUES := ["glow", "outline"]
-var hilite_style := "glow"
 var hilite_channel_colors := {HighlightPalette.HOVER: "", HighlightPalette.TAB: "", HighlightPalette.TRANSITION: ""}
 var trap_colors := TrapPalette.DEFAULTS.duplicate()
 var spell_targeting_effect_enabled := true
@@ -355,7 +351,6 @@ var radial_choices: Dictionary={}
 const TooltipPreferences=preload("res://systems/native_data/tooltip_preferences.gd")
 const CameraFov=preload("res://systems/native_render/camera_fov_projection.gd")
 var fov_degrees:=CameraFov.DEFAULT_DEGREES
-var tooltip_delay_usec:=TooltipPreferences.DEFAULT_USEC
 var tooltip_doubletap_ms:=TooltipPreferences.Highlight.DEFAULT_MS
 var large_dialog_font := LargeDialogFont.DEFAULT
 var hide_host_and_single_player_options := true
@@ -367,7 +362,6 @@ var block_gameplay_input_in_options := true
 var keyhole_preferences := KeyholePolicy.DEFAULTS.duplicate()
 var keyhole_available := false
 var mouseover_feedback_enabled := true
-var floating_feedback_enabled := true
 var damage_totals_only := false
 var damage_totals_color := DamageTotalsColor.DEFAULT
 var sound_effects_volume := SoundOptions.DEFAULT_VOLUME
@@ -398,12 +392,6 @@ var gamma_value:=GammaPreference.DEFAULT
 var profiling_enabled:=false
 var drive_group_cell_size:=0
 var drawer_context_menu:=false
-var quickbar_banks: int=1
-var quickbar_side_by_side: bool=false
-var quickbar_labels_always: bool=true
-var quickbar_scale: float=1.0
-var quickbar_lock_slots: bool=false
-var quickbar_position_locked: bool=false
 const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"context_drawer_customization_enabled": "enhancements",
 	"context_drawer_hover_enabled": "enhancements",
@@ -415,9 +403,7 @@ const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"audio_ducking_enabled": "enhancements",
 	"audio_source_loudness_enabled": "enhancements",
 	"quickbar_hover_bind_enabled": "enhancements",
-	"quickbar_hidden": "enhancements",
 	"quickbar_hidden_bindings_enabled": "enhancements",
-	"quickbar_compass_visible": "enhancements",
 }
 var development_assets_enabled := false
 var development_assets_folder := ""
@@ -441,10 +427,7 @@ var spatial_audio_effects := {"distance": true, "walls": true, "reverb": true}
 const WindowAppearance := preload("res://systems/native_data/window_appearance.gd")
 var window_appearance := WindowAppearance.clean({})
 var quickbar_hover_bind_enabled := false
-var quickbar_hidden := false
 var quickbar_hidden_bindings_enabled := false
-var quickbar_compass_visible := false
-var quickbar_slot_spacing := 0.0
 const QUICKBAR_DEFAULT_POSITION:=Vector2(-1.0,-1.0)
 var quickbar_position: Vector2=QUICKBAR_DEFAULT_POSITION
 var _quickbar_positions: Dictionary[int, Vector2]={}
@@ -582,8 +565,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		var entry: Array = STOCK_CONFIG_KEYS[HighlightPalette.CHANNEL_PREFIX + channel]
 		var saved: Variant = config.get_value(entry[0], entry[1], "")
 		hilite_channel_colors[channel] = saved if saved is String and valid_hilite_channel_color(saved) else ""
-	var saved_style: Variant = config.get_value("enhancements", "hilite_style", "glow")
-	hilite_style = saved_style if saved_style is String and saved_style in HILITE_STYLE_VALUES else "glow"
 	for role: String in TrapPalette.DEFAULTS:
 		var saved: Variant = config.get_value(TrapPalette.PREFERENCE_SECTION, role, TrapPalette.DEFAULTS[role])
 		var code := TrapPalette.OpaqueRgb.validate(saved) if saved is String else ""
@@ -667,9 +648,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		keyhole_preferences[key] = KeyholePolicy.normalized(key, config.get_value("graphics.keyholing", key, KeyholePolicy.DEFAULTS[key]))
 	var saved_mouseover: Variant = config.get_value("interface", "ui.mouseover-feedback", true)
 	mouseover_feedback_enabled = saved_mouseover if saved_mouseover is bool else true
-	var saved_floating: Variant = config.get_value("feedback", "floating", true)
 	var saved_damage_totals: Variant = config.get_value("feedback", "total_damage", false)
-	floating_feedback_enabled = saved_floating if saved_floating is bool else true
 	damage_totals_only = saved_damage_totals if saved_damage_totals is bool else false
 	var saved_damage_color: Variant = config.get_value("feedback", "total_damage_color", DamageTotalsColor.DEFAULT)
 	damage_totals_color = DamageTotalsColor.validate(saved_damage_color) if saved_damage_color is String else DamageTotalsColor.DEFAULT
@@ -685,7 +664,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	SoundOptions.apply_volume(SoundOptions.VOICES_BUS, sound_voices_volume)
 	SoundOptions.apply_volume(SoundOptions.MUSIC_BUS, sound_music_volume)
 	SoundOptions.apply_volume(SoundOptions.STREAMS_BUS, sound_streams_volume)
-	tooltip_delay_usec=TooltipPreferences.apply(config.get_value("interface","tooltip_delay_usec",TooltipPreferences.DEFAULT_USEC))
 	tooltip_doubletap_ms=TooltipPreferences.apply_doubletap(config.get_value("interface","tooltip_doubletap_ms",TooltipPreferences.Highlight.DEFAULT_MS))
 	var saved_applicability_filter: Variant = config.get_value("interface", "hide_host_and_single_player_options", true)
 	hide_host_and_single_player_options = saved_applicability_filter if saved_applicability_filter is bool else true
@@ -726,18 +704,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	drive_group_cell_size=value if value is int and value in [0,5,10,20,40] else 0
 	value=config.get_value("enhancements","drawer_context_menu",false)
 	drawer_context_menu=value if value is bool else false
-	value=config.get_value("enhancements","quickbar_banks",1)
-	quickbar_banks=value if value is int and value in [1,2,3] else 1
-	value=config.get_value("enhancements","quickbar_side_by_side",false)
-	quickbar_side_by_side=value if value is bool else false
-	value=config.get_value("enhancements","quickbar_labels_always",true)
-	quickbar_labels_always=value if value is bool else true
-	value=config.get_value("enhancements","quickbar_scale",1.0)
-	quickbar_scale=roundf(clampf(float(value),0.5,2.0)*100.0)/100.0 if (value is float or value is int) and is_finite(float(value)) else 1.0
-	value=config.get_value("enhancements","quickbar_lock_slots",false)
-	quickbar_lock_slots=value if value is bool else false
-	value=config.get_value("enhancements","quickbar_position_locked",false)
-	quickbar_position_locked=value if value is bool else false
 	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
 		value = config.get_value(CLIENT_FEATURE_TOGGLE_SECTIONS[key], key, false)
 		set(key, value if value is bool else false)
@@ -757,8 +723,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	audio_crossfade_duration = clampf(float(value), 0.25, 5.0) if (value is int or value is float) and is_finite(float(value)) else 1.5
 	value = config.get_value("enhancements", "audio_ambience_gain", 1.0)
 	audio_ambience_gain = clampf(float(value), 0.0, 1.0) if (value is int or value is float) and is_finite(float(value)) else 1.0
-	value = config.get_value("enhancements", "quickbar_slot_spacing", 0)
-	quickbar_slot_spacing = roundf(clampf(float(value), 0, 12)) if (value is int or value is float) and is_finite(float(value)) else 0.0
 	value=config.get_value("enhancements","quickbar_position",QUICKBAR_DEFAULT_POSITION)
 	quickbar_position=value if _valid_quickbar_position(value) else QUICKBAR_DEFAULT_POSITION
 	value=config.get_value("enhancements","quickbar_positions",{})
@@ -787,12 +751,6 @@ func set_gamma(value: float) -> void:
 	gamma_value=value
 	if stock_edit_originals.is_empty(): persist("gamma",value)
 	gamma_changed.emit(value)
-	stock_values_changed.emit()
-func set_tooltip_delay(value: float) -> void:
-	set_tooltip_delay_usec(roundi(value * 1000.0))
-func set_tooltip_delay_usec(usec: int) -> void:
-	if TooltipPreferences.clean(usec) == tooltip_delay_usec: return
-	tooltip_delay_usec=TooltipPreferences.apply(usec) if not stock_edit_originals.is_empty() else TooltipPreferences.save(preference_path,usec)
 	stock_values_changed.emit()
 func set_tooltip_doubletap(value: float) -> void:
 	var msec := roundi(value)
@@ -866,13 +824,7 @@ func set_mouseover_feedback(enabled: bool) -> void:
 	mouseover_feedback_changed.emit(enabled)
 	stock_values_changed.emit()
 func combat_feedback_values() -> Dictionary:
-	return {"floatingFeedback": floating_feedback_enabled, "damageTotalsOnly": damage_totals_only, "damageTotalsColor": damage_totals_color}
-func set_floating_feedback(enabled: bool) -> void:
-	if floating_feedback_enabled == enabled: return
-	floating_feedback_enabled = enabled
-	if stock_edit_originals.is_empty(): persist("floating", enabled, "feedback")
-	combat_feedback_changed.emit(combat_feedback_values())
-	stock_values_changed.emit()
+	return {"damageTotalsOnly": damage_totals_only, "damageTotalsColor": damage_totals_color}
 func set_damage_totals_only(enabled: bool) -> void:
 	if damage_totals_only == enabled: return
 	damage_totals_only = enabled
@@ -1031,7 +983,6 @@ func stock_values() -> Dictionary:
 		"legacy_codepage": legacy_codepage,
 		"language_override": language_override,
 		"gamma": gamma_value,
-		"tooltip_delay": tooltip_delay_usec,
 		"tooltip_doubletap": tooltip_doubletap_ms,
 		"hide_host_and_single_player_options": hide_host_and_single_player_options,
 		"native_window_placement": native_window_placement,
@@ -1106,7 +1057,6 @@ func stock_values() -> Dictionary:
 		"mouseover_feedback": mouseover_feedback_enabled,
 		"hilite_enabled": hilite_enabled,
 		"hilite_glow": hilite_glow,
-		"floating_feedback": floating_feedback_enabled,
 		"damage_totals_only": damage_totals_only,
 		"damage_totals_color": damage_totals_color,
 		"sound_effects_volume": sound_effects_volume,
@@ -1449,12 +1399,6 @@ func set_stock_tracy_port(port: int) -> void:
 
 func disable_reduced_flash_control() -> void:
 	reduced_flash_available = false
-
-func set_hilite_style(style: String) -> void:
-	if style == hilite_style or style not in HILITE_STYLE_VALUES: return
-	hilite_style = style
-	persist("hilite_style", style, "enhancements")
-	hilite_style_changed.emit(style)
 
 func set_hilite_enabled(enabled: bool) -> void:
 	if stock_edit_originals.is_empty() or hilite_enabled==enabled: return
@@ -1896,7 +1840,6 @@ func cancel_stock_edit() -> void:
 			postprocess_preferences[field] = stock_edit_originals[field]
 			restore_postprocess = true
 	if restore_postprocess: postprocess_preferences_changed.emit()
-	set_tooltip_delay_usec(stock_edit_originals.tooltip_delay)
 	set_tooltip_doubletap(stock_edit_originals.tooltip_doubletap)
 	set_ui_scale_unconstrained(stock_edit_originals.ui_scale_unconstrained)
 	if is_instance_valid(window_settings):
@@ -1979,7 +1922,6 @@ func cancel_stock_edit() -> void:
 	set_spell_targeting_effect(stock_edit_originals.spell_targeting_effect_enabled)
 	for role: String in spell_target_colors:
 		set_spell_target_color(stock_edit_originals["spell_target_color_" + role], role)
-	set_floating_feedback(stock_edit_originals.floating_feedback)
 	set_damage_totals_only(stock_edit_originals.damage_totals_only)
 	set_damage_totals_color(stock_edit_originals.damage_totals_color)
 	set_sound_3d_bias(stock_edit_originals.sound_3d_bias)
@@ -2086,7 +2028,7 @@ func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 		"audio_crossfade_enabled", "audio_ducking_enabled", "audio_source_loudness_enabled":
 			area_mix_changed.emit()
 		_:
-			quickbar_layout_changed.emit(quickbar_banks, quickbar_side_by_side)
+			quickbar_shortcuts_changed.emit()
 
 func set_arelith_door_character(identity: String) -> void:
 	if identity == _arelith_door_character:
@@ -2152,7 +2094,7 @@ func _reset_quickbar_position() -> void:
 	_quickbar_position_changed()
 
 func _quickbar_position_changed() -> void:
-	quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side)
+	quickbar_shortcuts_changed.emit()
 
 func performance_summary(profile: Dictionary) -> String:
 	var lines: Array[String]=["Particles: "+("on" if particles_enabled else "off")]

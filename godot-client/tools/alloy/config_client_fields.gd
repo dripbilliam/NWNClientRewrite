@@ -61,15 +61,9 @@ func fields() -> Array:
 	f.toggle(p, "arelith_door_block_pick", no_character)
 	f.toggle(p, "arelith_door_block_bash", no_character)
 	f.toggle(p, "arelith_crafting_enabled")
-	f.section = "Quickbars and compass"
-	f.choice("quickbar_banks", "Visible quickbar banks", p.quickbar_banks, Layout.CHOICES.quickbar_banks)
-	f.toggle(p, "quickbar_side_by_side", p.quickbar_banks == 1)
-	f.choice("quickbar_labels_always", "Quickbar key labels", int(p.quickbar_labels_always), Layout.CHOICES.quickbar_labels_always)
-	f.number("quickbar_scale", "Quickbar scale (%)", roundf(p.quickbar_scale * 100.0), 50, 200, 1)
-	f.number("quickbar_slot_spacing", "Extra quickbar slot spacing (px)", p.quickbar_slot_spacing, 0, 12, 1)
-	for key: String in ["quickbar_lock_slots", "quickbar_position_locked", "quickbar_hover_bind_enabled",
-			"quickbar_hidden", "quickbar_hidden_bindings_enabled", "quickbar_compass_visible"]:
-		f.toggle(p, key)
+	f.section = "Quickbar shortcuts"
+	f.toggle(p, "quickbar_hover_bind_enabled")
+	f.toggle(p, "quickbar_hidden_bindings_enabled")
 	f.add("quickbar_position_reset", "Reset quickbar positions", "action", null, not p._has_quickbar_position())
 	f.section = "Window appearance"
 	f.add("window_appearance", "Edit utility window presets…", "action", null)
@@ -88,7 +82,6 @@ func fields() -> Array:
 	f.section = "Visual accessibility"
 	f.toggle(p, "reduced_flash_enabled", not p.reduced_flash_available,
 		"" if p.reduced_flash_available else "Available with a RenderingDevice renderer such as Forward+. Your saved setting is kept.")
-	f.choice("hilite_style", "Selection highlight style", Options.HILITE_STYLE_VALUES.find(p.hilite_style), Layout.CHOICES.hilite_style)
 	_debug(f, p)
 	return f.rows
 
@@ -104,31 +97,18 @@ func _visuals(f: Fields, p: Options) -> void:
 	f.number("atmosphere_distance", "Outdoor atmosphere distance", p.atmosphere_distance,
 		Options.ATMOSPHERE_MIN_DISTANCE, Options.ATMOSPHERE_MAX_DISTANCE, 1, no_atmosphere)
 	f.add("focused_fixture_lights", "Focused fixture lights", "check", p.focused_fixture_lights, not p.focused_fixture_lights_available)
-	f.number("grass_density_scale", "Grass density", p.grass_density_scale, 0, 4, 0.05, not p.stock_grass_available)
-	f.number("grass_wind_scale", "Grass wind", p.grass_wind_scale, 0, 4, 0.05, not p.stock_grass_available)
-	f.add("grass_character_parting", "Grass parts around characters", "check", p.grass_character_parting, not p.stock_grass_available)
-	f.section = "Render scale"
-	var reason := p.scene_render_scale_unavailable_reason
-	var scales: Array = []
-	for percent: int in Options.SCENE_RENDER_SCALES:
-		scales.append(["%d%%" % percent, percent])
-	f.choice("scene_render_scale_percent", "Render scale", p.scene_render_scale_percent, scales,
-		not reason.is_empty(), reason, "graphics.upscaling.render-scale-percent")
-	f.choice("scene_upscaler", "Upscaler", p.scene_upscaler, Options.SCENE_UPSCALER_LABELS,
-		not reason.is_empty(), reason, "graphics.upscaling.mode fsr")
 	f.resettable = false
 
 func _debug(f: Fields, p: Options) -> void:
 	f.page = "Debug"
 	f.section = "Graphics"
 	f.resettable = true
-	f.number("fov_degrees", "Base vertical field of view", p.fov_degrees,
+	f.number("fov_degrees", "Cutscene and base field of view", p.fov_degrees,
 		Options.CameraFov.MIN_DEGREES, Options.CameraFov.MAX_DEGREES, 1, false,
 		"Active CX camera modes use their own field of view. Cutscenes use this base setting.")
 	f.resettable = false
 	f.number("gamma", "Gamma", p.gamma_value, Layout.GammaPreference.MINIMUM, Layout.GammaPreference.MAXIMUM, Layout.GammaPreference.STEP)
 	f.add("tile_borders_enabled", "Show scenery beyond area edges", "check", p.tile_borders_enabled, false, "Applies on next load.")
-	f.add("particles_enabled", "Enable particles", "check", p.particles_enabled)
 	f.toggle(p, "show_dust_light_bounds")
 	f.choice("gore", "Violence", p.gore, Layout.VIOLENCE_LABELS)
 	f.section = "World loading"
@@ -153,8 +133,6 @@ func _debug(f: Fields, p: Options) -> void:
 	f.resettable = false
 	f.add("login_profiles", "Login profiles…", "action", null)
 	if Actions.backup_available(): f.add("backup", "Create backup…", "action", null)
-	f.number("tooltip_delay", "Tooltip delay (ms)", p.tooltip_delay_usec / 1000.0,
-		Layout.TooltipPreferences.MIN_USEC / 1000.0, Layout.TooltipPreferences.MAX_USEC / 1000.0, 0.001)
 	f.number("tooltip_doubletap", "Highlight double-tap (ms)", p.tooltip_doubletap_ms, Layout.TooltipPreferences.Highlight.MIN_MS,
 		Layout.TooltipPreferences.Highlight.MAX_MS, 1, false, "Double-tap the highlight key to keep highlighting on. Set 0 to disable double-tap.")
 	var radial := p.radial_preferences
@@ -184,16 +162,15 @@ func change(id: String, value: Variant) -> String:
 					found = true
 					break
 			if not found: return ""
-			if key == "hilite_style": value = Options.HILITE_STYLE_VALUES[int(value)]
 			if key == "client_ui_scale": value = float(value) / 1000.0
 		"number":
 			if not (value is int or value is float) or not is_finite(float(value)): return ""
 			if value < row.min or value > row.max: return ""
 		"action":
 			if key == "backup": return Actions.backup()
-			_actions[key].call()
 			if not _actions.has(key): return "No client action for " + id
 			_actions[key].call()
+			return ""
 		_: return ""
 	if _actions.has(key):
 		_actions[key].call(value)

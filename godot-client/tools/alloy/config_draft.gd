@@ -96,12 +96,7 @@ func change(field: String, value: Variant) -> void:
 		else:
 			_apply(field, value)
 	else:
-		var preset := Actions.preset_id(field)
-		if preset < 0: return
-		_applying = true
-		var result := preferences.stage_stock_graphics_preset(preset)
-		_applying = false
-		if result != OK: error = "Could not apply graphics preset. " + error_string(result)
+		return
 	_values_changed()
 
 func _apply(field: String, value: Variant) -> void:
@@ -116,7 +111,7 @@ func reset(field: String) -> void:
 		change(field, "")
 	elif setters.has(field) and _edit.has(field):
 		_text.erase(field)
-		_apply(field, Actions.editor_value(field, defaults[field]))
+		_apply(field, defaults[field])
 		_values_changed()
 
 static func _color_field(field: String) -> bool:

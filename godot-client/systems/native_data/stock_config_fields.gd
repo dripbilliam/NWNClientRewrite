@@ -7,19 +7,14 @@ const ClientOptions = preload("res://systems/native_render_settings.gd")
 # TLK reference, category and the registered setting key for caption searches.
 const CAPTIONS := {
 	"language_caption": [10431, 0, "game.language.override"],
-	"msaa_caption": [67538, 1, "graphics.video.anti-aliasing.mode"],
-	"stock_shadow_light_limit_caption": [67454, 1, "graphics.shadows.max-casting-lights"],
-	"dof_enabled_caption": [112025, 1, "graphics.fbo.dof.enabled"],
 	"large_dialog_font_caption": [2653, 2, Layout.LargeDialogFont.KEY],
 	"facelifts_group": [112156, 1, "graphics.facelifts.mode"],
-	"stock_grass_mode_caption": [63635, 1, "graphics.grass.mode"],
 }
 const FRAMEBUFFER_REF := 112021
 const RADIAL_REF := 112186
 const CHOICE_REFS := {
 	"language_override": Layout.GameLanguage.UI_STRREFS,
 	"creature_wind": Layout.CREATURE_WIND_STRREFS,
-	"stock_grass_mode": Layout.GRASS_STRREFS,
 }
 
 static func _translated(talk: Callable, reference: int, caption: String) -> String:
@@ -59,7 +54,6 @@ static func _choices(preferences: ClientOptions, registration: Dictionary, talk:
 static func fields(preferences, values: Dictionary, defaults: Dictionary, setters: Dictionary, talk: Callable) -> Array:
 	var rules := availability(preferences, values)
 	var result: Array = []
-	var presets_enabled := Actions.presets_available(preferences)
 	for row: Dictionary in Layout.new().registrations():
 		var id: String = row.id
 		var restricted: bool = row.get("applicability", "client") in ["host_only", "singleplayer_only"]
@@ -68,12 +62,7 @@ static func fields(preferences, values: Dictionary, defaults: Dictionary, setter
 		var section := _caption(talk, row.section_id, row.section)
 		var field := {"id":id, "page":row.page, "section":section, "label":caption, "kind":row.kind,
 			"disabled":false, "reset":false, "help":row.get("help", "")}
-		if row.kind == "action":
-			var preset := Actions.preset_id(id)
-			if preset >= 0:
-				field.label = _translated(talk, Layout.GraphicsPresets.LABELS[preset], caption)
-				field.disabled = not presets_enabled
-		else:
+		if row.kind != "action":
 			var rule: Dictionary = rules.get(id, {})
 			var reason: String = row.get("unimplemented_reason", row.get("applicability_reason", ""))
 			field.help = reason if not reason.is_empty() else rule.get("help", field.help)
@@ -90,7 +79,7 @@ static func fields(preferences, values: Dictionary, defaults: Dictionary, setter
 				field.step = row.step
 			elif row.has("max"):
 				field.max = row.max
-			field.value = Actions.editor_value(id, values.get(id, defaults.get(id, initial)))
+			field.value = values.get(id, defaults.get(id, initial))
 		var search := PackedStringArray(row.search_fields)
 		search.append_array(PackedStringArray([row.label, field.label, section]))
 		field.search = "\n".join(search).to_lower()
@@ -105,13 +94,6 @@ static func _rule(rules: Dictionary, field: String, available: bool, hint: Varia
 
 static func availability(preferences: ClientOptions, values: Dictionary) -> Dictionary:
 	var rules := {}
-	var tone_mapping_available := preferences.tone_mapping_available
-	var unavailable_tone_mapping := "Requires a compatible Forward+ world output."
-	var exposure_hint := "Multiplies scene brightness before tone mapping. 1.00× keeps the original exposure." \
-		if tone_mapping_available else unavailable_tone_mapping
-	_rule(rules, "exposure", tone_mapping_available, exposure_hint)
-	_rule(rules, "tone_mapping_mode", tone_mapping_available,
-		"Controls how bright scene colors fit the display range." if tone_mapping_available else unavailable_tone_mapping)
 	_rule(rules, "show_pregenerated", values.has("show_pregenerated"))
 	_rule(rules, "log_debug_nui", preferences.log_debug_nui_available,
 		"" if preferences.log_debug_nui_available else "Requires an active Alloy UI session.")
@@ -155,20 +137,15 @@ static func availability(preferences: ClientOptions, values: Dictionary) -> Dict
 		_rule(rules, field, general_work_available, help)
 	var object_cache_hint := "Applies to the next connection." if client_cache_editable else "Change this before joining a remote server."
 	_rule(rules, "game_object_cache_bits", client_cache_editable, object_cache_hint)
-	for field: String in ["ui_scale_unconstrained", "vsync_mode", "msaa_samples"]:
+	for field: String in ["ui_scale_unconstrained", "vsync_mode"]:
 		_rule(rules, field, is_instance_valid(preferences.window_settings))
 	var modes_ready := choice_available(preferences, "window_mode", Layout.WindowSettings.WINDOWED)
 	_rule(rules, "window_mode", modes_ready and not preferences.window_settings.mode_change_pending(),
 		"" if modes_ready else "Window modes require a graphical display.")
-	_rule(rules, "anisotropy", preferences.anisotropy_available,
-		"" if preferences.anisotropy_available else "Requires a RenderingDevice renderer.")
 	_rule(rules, "creature_wind", preferences.creature_wind_available,
 		"" if preferences.creature_wind_available else "Requires the native scene wind owner.")
 	_rule(rules, "maximum_dynamic_lights", preferences.maximum_dynamic_lights_available,
 		"" if preferences.maximum_dynamic_lights_available else "The active rendering profile or launch override controls this setting.")
-	_rule(rules, "stock_shadow_light_limit", not preferences.shadow_light_limit_overridden,
-		"A launch override is active. This shows your saved limit." if preferences.shadow_light_limit_overridden
-		else "Point lights that can cast shadows. Changes take effect on restart.")
 	var cast_all_available := preferences.stock_cast_all_shadow_types_available()
 	_rule(rules, "stock_cast_all_shadow_types", cast_all_available,
 		"" if cast_all_available else "Applies when stock dynamic shadow casting is active.")
@@ -176,11 +153,6 @@ static func availability(preferences: ClientOptions, values: Dictionary) -> Dict
 		"" if preferences.second_story_available else "Requires a supported scene renderer.")
 	_rule(rules, "stock_shiny_water", true,
 		"Alloy updates shiny water surfaces immediately. Materials with an explicit water effect keep it.")
-	var grass_available := preferences.stock_grass_available
-	var grass_hint := "" if grass_available else "Requires the native grass renderer and a compatible area view."
-	_rule(rules, "stock_grass_mode", grass_available, grass_hint)
-	_rule(rules, "stock_grass_distance", grass_available,
-		"Distance from the camera where authored grass fades out." if grass_available else grass_hint)
 	for field: String in Layout.LightPolicy.CURVE_OPTIONS:
 		var available := preferences.enhanced_light_curve_available
 		_rule(rules, field, available, "" if available else "Requires the enhanced lighting renderer.")
@@ -198,11 +170,9 @@ static func availability(preferences: ClientOptions, values: Dictionary) -> Dict
 	var frame_limit_available := is_instance_valid(preferences.window_settings) and preferences.window_settings.frame_limit_context.is_valid()
 	for field: String in Layout.WindowSettings.FRAME_LIMIT_DEFAULTS:
 		_rule(rules, field, frame_limit_available)
-	for field: String in Layout.Postprocess.ROWS:
+	for field: String in Layout.FRAMEBUFFER_FIELDS:
 		var available: bool = Layout.Postprocess.ROWS[field].engine_key in preferences.postprocess_preference_fields
 		var explanation := "" if available else "Shows the saved preference. The active rendering profile or launch override controls this setting."
-		if field == "hdr_bloom_enabled" and not available:
-			explanation = "Shows the saved preference. HDR Bloom requires the managed Vulkan renderer, a supported viewport and the matching native shader profile."
 		if field == "ssao_enabled" and not available:
 			explanation = "Shows the saved preference. Ambient occlusion needs the matching shaders, a supported Vulkan viewport and verified pre-water material order."
 		_rule(rules, field, available, explanation)

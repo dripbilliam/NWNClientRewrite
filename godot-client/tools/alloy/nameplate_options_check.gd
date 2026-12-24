@@ -27,6 +27,7 @@ func _run() -> void:
 	var path := scratch.get_current_dir().path_join("preferences.cfg")
 	var layout := scratch.get_current_dir().path_join("menu.cfg")
 	var saved := ConfigFile.new()
+	saved.set_value("feedback", "floating", false)
 	saved.set_value("chat-hud", BUBBLES, 1)
 	saved.set_value("enhancements", "overhead_enhancements_enabled", true)
 	saved.set_value("enhancements", "overhead_preferences", ORIGINAL)
@@ -66,7 +67,10 @@ func _run() -> void:
 			and rules.settings.has("chat-hud/" + BUBBLES) and rules.layout.has("chat-hud/" + BUBBLES)
 			and Portable.canonical(rules.settings.get("enhancements/overhead_preferences"), ORIGINAL, true) == ORIGINAL,
 			"Older preference bundles lost caption settings compatibility")
-	for key in ["floating_feedback", "mouseover_feedback", "damage_totals_only", "damage_totals_color"]:
+	_check(not fields.has("floating_feedback") and not options._draft.setters.has("floating_feedback")
+			and not settings.combat_feedback_values().has("floatingFeedback"), "Retired combat text gate")
+	options._action("floating_feedback", true)
+	for key in ["mouseover_feedback", "damage_totals_only", "damage_totals_color"]:
 		_check(fields.has(key), "Missing shared feedback control " + key)
 	options._action("text_bubble_mode", 0)
 	options._action("client/overhead_enhancements_enabled", false)
@@ -79,6 +83,7 @@ func _run() -> void:
 	options._action("mouseover_feedback", false)
 	options._action("@save", null)
 	_check(saved.load(path) == OK and saved.get_value("interface", "ui.mouseover-feedback") == false
+			and saved.get_value("feedback", "floating") == false
 			and saved.get_value("chat-hud", BUBBLES) == 1 and saved.get_value("enhancements", "overhead_preferences") == ORIGINAL
 			and saved.get_value("enhancements", "overhead_enhancements_enabled"),
 			"Unexpected changes to feedback or caption preferences")

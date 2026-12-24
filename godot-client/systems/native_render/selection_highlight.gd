@@ -16,7 +16,6 @@ var camera: WeakRef
 var revision:=0
 var closed:=false
 var glow_enabled:=true
-var style := "glow"
 var marked_ids: Array=[]
 var marked_hover:=-1
 var marked_revision:=-1
@@ -248,10 +247,6 @@ func mark_hover(hover: int) -> void:
 	if hovered==next_hover and (hovered<0 or entries[hovered].hover):return
 	marked_revision=-1
 	_set_hover(next_hover, revision)
-func set_style(value: String) -> void:
-	var next := "outline" if value == "outline" else "glow"
-	if closed or style == next: return
-	style = next
 func set_glow_enabled(enabled: bool) -> void:
 	if closed or glow_enabled==enabled:return
 	glow_enabled=enabled

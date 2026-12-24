@@ -18,8 +18,9 @@ internal sealed partial class LiveArea
         long baseline = Draw();
         try
         {
-            OpenCustomBar(_partyOwner, 11, 3, false, 1, 2, false, false, true, false, -1, -1);
+            OpenCustomBar(_partyOwner, 11, -1, -1);
             var bar = CustomBar!;
+            bar.ConfigureFixture(3, false, 1, 2, false, false, true, false);
             bool refused = false;
             try { bar.Publish(); }
             catch (InvalidOperationException) { refused = true; }
@@ -89,7 +90,7 @@ internal sealed partial class LiveArea
             QuickbarService.StandaloneKey('B', "B", false, false, false, false);
             if (bar.Events.Count != 0) throw new InvalidOperationException("Quickbar ignored command eligibility.");
             bar.Input.AiActive = true;
-            bar.Configure(2, true, .75f, 4, true, false, true, false, -1, -1);
+            bar.ConfigureFixture(2, true, .75f, 4, true, false, true, false);
             bar.Input.Modifiers = QuickbarService.StandaloneModifiers(false, true, false);
             Draw();
             if (layout.Count != 24 || !layout.SideBySide || QuickbarService.StandaloneHeld != 2 ||
@@ -107,7 +108,7 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException("CX did not deliver the selected key.");
             QuickbarService.StopBinding();
             bar.Input.Modifiers = 0;
-            bar.Configure(1, false, 1, 2, false, false, true, false, -1, -1);
+            bar.ConfigureFixture(1, false, 1, 2, false, false, true, false);
             Draw();
             int gripX = (int)(layout.X + 2), gripY = (int)(layout.Y + layout.H / 2);
             if (!UiHost.DispatchMouseButton(true, 1, gripX, gripY) || !QuickbarService.StandaloneMoving ||

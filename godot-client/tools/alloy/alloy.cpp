@@ -309,7 +309,8 @@ struct Client {
  int (*play_animation)(int, int64_t, int, const char*, double, int, double, int);
  int (*actor_wind)(int, int64_t, int);
  int (*area_wind)(int, double, double, double, double, double);
- int (*highlight)(int, int64_t, int, double, double, double, int, const int32_t*, const int32_t*);
+ int (*check_highlight_style)(int, int);
+ int (*highlight)(int, int64_t, int, double, double, double, const int32_t*, const int32_t*);
  int (*target)(int, int, int, int, int, int, double, double, double, double, double, double, double, double, double, double);
  int (*camera)(int, double, double, double, double, double, double, double, double, int);
  int (*keyhole_inputs)(int, int, int, int, int, double, double, double);
@@ -414,7 +415,10 @@ struct Client {
  int (*cx_inv_toggle)(int, uint32_t, int64_t, int, int*);
  int (*cx_inv_target)(int, uint32_t, int64_t, int, int, int, uint32_t, int, double, double, double, int, uint32_t, int);
  int (*cx_inv_event)(int, uint32_t, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, uint32_t, const char*, const char*, int, uint32_t, int, double, double, double, uint32_t, int, int64_t, int));
- int (*cx_bar_open)(int, int64_t, int64_t, int, int, double, double, int, int, int, int, double, double);
+ int (*cx_bar_flags)(int, int64_t, int*);
+ int (*cx_tooltip_delay)(int*);
+ int (*cx_bar_open)(int, int64_t, int64_t, double, double);
+ int (*cx_bar_check_open)(int, int64_t, int64_t, int, int, double, double, int, int, int, int, double, double);
  int (*cx_bar_slot)(int, int64_t, int64_t, int, int, int64_t, int64_t, int, int, int, const char*, const char*, const char*);
  int (*cx_bar_binding)(int, int64_t, int64_t, int, int, int, int, int, const char*);
  int (*cx_bar_state)(int, int64_t, int64_t, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int);
@@ -914,6 +918,7 @@ void bind_client() {
  bind("PlayAnimationWithAdmission", api.play_animation);
  bind("ActorWind", api.actor_wind);
  bind("AreaWind", api.area_wind);
+ bind("CheckHighlightStyle", api.check_highlight_style);
  bind("Highlight", api.highlight);
  bind("Target", api.target);
  bind("CameraWithCut", api.camera);
@@ -1014,7 +1019,10 @@ void bind_client() {
  bind("CxInvToggle", api.cx_inv_toggle);
  bind("CxInvTarget", api.cx_inv_target);
  bind("CxInvEvent", api.cx_inv_event);
+ bind("CxBarFlags", api.cx_bar_flags);
+ bind("CxTooltipDelay", api.cx_tooltip_delay);
  bind("CxBarOpen", api.cx_bar_open);
+ bind("CxBarCheckOpen", api.cx_bar_check_open);
  bind("CxBarSlot", api.cx_bar_slot);
  bind("CxBarBinding", api.cx_bar_binding);
  bind("CxBarState", api.cx_bar_state);
@@ -2697,7 +2705,7 @@ enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, De
                 CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxOptionsPointer, CxOptionsPressLost, CxChatHit, CxChatBounds, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
-                CxBarOpen,
+                CxBarFlags, CxTooltipDelay, CxBarOpen, CxBarCheckOpen,
                 CxBarSlot,
                 CxBarBinding,
                 CxBarState,
@@ -2739,7 +2747,7 @@ enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, De
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 EffectModel, EffectPrefetch, CheckEffectPixels, EffectCurves, EffectPose, EffectReference, EffectPlay, EffectInfo, EffectPart, EffectSetPart, EffectColour, EquipmentColour, EffectAdvance, EffectFades,
                 EffectResetTextures,
-                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxFreeWindow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, ActorWind, AreaWind, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
+                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxFreeWindow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, ActorWind, AreaWind, CheckHighlightStyle, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 21;
 struct Method {
  Op op;
@@ -2968,7 +2976,8 @@ Method methods[] = {
  {Op::PlayAnimation, "play_animation", "iuisfifi", {"generation", "id", "index", "clip", "speed", "flags", "start", "initial_run"}},
  {Op::ActorWind, "actor_wind", "iui", {"generation", "id", "enabled"}},
  {Op::AreaWind, "area_wind", "ifffff", {"generation", "x", "y", "z", "yaw", "pitch"}},
- {Op::Highlight, "highlight", "iuifffiII", {"generation", "id", "enabled", "red", "green", "blue", "outline", "active", "glow"}},
+ {Op::CheckHighlightStyle, "check_highlight_style", "ii", {"generation", "outline"}},
+ {Op::Highlight, "highlight", "iuifffII", {"generation", "id", "enabled", "red", "green", "blue", "active", "glow"}},
  {Op::Target, "target", "iiiiiiffffffffff", {"generation", "type", "shape", "flags", "spell", "feat",
     "size_x", "size_y", "range", "x", "y", "z", "r", "g", "b", "a"}},
  {Op::Camera, "camera", "iffffffffi", {"generation", "x", "y", "z", "w", "qx", "qy", "qz", "fovy", "cut"}},
@@ -3069,7 +3078,10 @@ Method methods[] = {
  {Op::CxInvToggle, "cx_inv_toggle", "iuli", {"generation", "owner", "view", "down"}},
  {Op::CxInvTarget, "cx_inv_target", "iuliiiuifffiui", {"generation", "owner", "view", "slot", "gui_tag", "kind", "target", "type", "x", "y", "z", "associate_type", "master", "container"}},
  {Op::CxInvEvent, "cx_inv_event", "iul", {"generation", "owner", "view"}},
- {Op::CxBarOpen, "cx_bar_open", "iuliiffiiiiff", {"generation", "owner", "view", "banks", "side", "scale", "spacing", "locked", "lock_slots", "labels", "hidden", "x", "y"}},
+ {Op::CxBarFlags, "cx_bar_flags", "iu", {"generation", "owner"}},
+ {Op::CxTooltipDelay, "cx_tooltip_delay", "", {}},
+ {Op::CxBarOpen, "cx_bar_open", "iulff", {"generation", "owner", "view", "x", "y"}},
+ {Op::CxBarCheckOpen, "cx_bar_check_open", "iuliiffiiiiff", {"generation", "owner", "view", "banks", "side", "scale", "spacing", "locked", "lock_slots", "labels", "hidden", "x", "y"}},
  {Op::CxBarSlot, "cx_bar_slot", "iuliiuuiiisss", {"generation", "owner", "view", "index", "type", "item", "item2", "param", "disabled", "outline", "icon", "count", "tooltip"}},
  {Op::CxBarBinding, "cx_bar_binding", "iuliiiiis", {"generation", "owner", "view", "index", "key", "shift", "ctrl", "alt", "name"}},
  {Op::CxBarState, "cx_bar_state", "iuliiiiiiiiiiiiiii", {"generation", "owner", "view", "mouse_x", "mouse_y", "left", "shift", "ctrl", "alt", "focused", "typing", "modal", "nui_covered", "gui_covered", "has_creature", "ai_active", "options_open", "dragging"}},
@@ -4182,14 +4194,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                               method.op == Op::PlayAnimation ? integers[7] : 0); break;
   case Op::ActorWind: rc = client.actor_wind(integers[0], id, integers[2]); break;
   case Op::AreaWind: rc = client.area_wind(integers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5]); break;
+  case Op::CheckHighlightStyle: rc = client.check_highlight_style(integers[0], integers[1]); break;
   case Op::Highlight: {
-   PackedInput channels(args[7], as_indices), glow(args[8], as_indices);
+   PackedInput channels(args[6], as_indices), glow(args[7], as_indices);
    const int size = integers[2] ? 5 : 0;
    if (channels.count != size || glow.count != size) return "Invalid CX highlight channels";
    const auto* a = size ? index_at(channels.data, 0) : nullptr;
    const auto* g = size ? index_at(glow.data, 0) : nullptr;
    if (size && (!a || !g)) return "Missing CX highlight channel storage";
-   rc = client.highlight(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5], integers[6], a, g);
+   rc = client.highlight(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5], a, g);
    break;
   }
   case Op::Target:
@@ -5008,8 +5021,23 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
        });
    break;
   }
-  case Op::CxBarOpen: {
-   rc = client.cx_bar_open(integers[0], id, signed64, integers[3], integers[4], numbers[5], numbers[6],
+  case Op::CxBarFlags: {
+   int flags{};
+   rc = client.cx_bar_flags(integers[0], id, &flags);
+   if (!rc) result.emplace(static_cast<int64_t>(flags));
+   break;
+  }
+  case Op::CxTooltipDelay: {
+   int usec{};
+   rc = client.cx_tooltip_delay(&usec);
+   if (!rc) result.emplace(static_cast<int64_t>(usec));
+   break;
+  }
+  case Op::CxBarOpen:
+   rc = client.cx_bar_open(integers[0], id, signed64, numbers[3], numbers[4]);
+   break;
+  case Op::CxBarCheckOpen: {
+   rc = client.cx_bar_check_open(integers[0], id, signed64, integers[3], integers[4], numbers[5], numbers[6],
       integers[7], integers[8], integers[9], integers[10], numbers[11], numbers[12]);
    break;
   }
@@ -5883,7 +5911,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxInvFlags || method.op == Op::CxInvToggle || method.op == Op::CxInvPointer ||
        method.op == Op::CxInvEvent ||
        method.op == Op::CxBarBounds ||
-       method.op == Op::CxBarPick ||
+       method.op == Op::CxBarPick || method.op == Op::CxBarFlags || method.op == Op::CxTooltipDelay ||
        method.op == Op::CxBarKey ||
        method.op == Op::CxBarEvent ||
        method.op == Op::QuickbarBounds || method.op == Op::QuickbarPick ||

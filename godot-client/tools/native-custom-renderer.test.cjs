@@ -82,8 +82,9 @@ test('the Alloy launcher preserves the ordinary runtime and explicit shadow budg
   assert.equal(config.summary.point_shadow_source,'argument');
  }
  const ordinary=resolveNativeRenderConfiguration();
- assert.equal(ordinary.summary.point_shadow_default,1);
- assert.equal(ordinary.summary.point_shadow_source,'client preference');
+ assert.deepEqual(ordinary.arguments,[]);
+ assert.equal(Object.hasOwn(ordinary.summary,'point_shadow_default'),false);
+ assert.equal(ordinary.summary.point_shadow_source,'CX profile');
  assert.equal(Object.hasOwn(ordinary.summary,'point_shadow_lights'),false);
  assert.equal(ordinary.summary.engine,'alloy');
  assert.equal(ordinary.summary.shadow_selection,'CX Alloy');

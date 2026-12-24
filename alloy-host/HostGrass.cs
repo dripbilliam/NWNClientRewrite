@@ -18,7 +18,6 @@ namespace CX.Alloy
         private static readonly float[] Distances = GC.AllocateArray<float>(2, pinned: true);
         private static readonly byte[] Enabled = GC.AllocateArray<byte>(1, pinned: true);
         private static int _hostMaterials, _hostDraws;
-        private static float _densityScale;
 
         internal static void HostBegin(DbId scene)
         {
@@ -26,6 +25,11 @@ namespace CX.Alloy
                 !SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index])
                 throw new InvalidOperationException("Alloy grass requires a single live world.");
             _hostScene = scene;
+            // Supply the stock game's base distances when CX's range is Auto.
+            // Never replace the user's grass preset on entry or travel.
+            Distances[0] = 900f;
+            Distances[1] = 225f;
+            Enabled[0] = 1;
         }
 
         private static CAurGrassInfo HostRecord(int index)
@@ -33,6 +37,7 @@ namespace CX.Alloy
             fixed (byte* p = Records) return new CAurGrassInfo((nint)p)[index];
         }
 
+        // Explicit fixtures only. The live area supplies materials, never a preset.
         internal static void HostOptions(int mode, float farSquared, float nearSquared, float densityScale, float wind, bool parting)
         {
             if (_hostScene.IsNull || mode is < 0 or > 2 || !float.IsFinite(farSquared) ||
@@ -40,13 +45,12 @@ namespace CX.Alloy
                 !float.IsFinite(densityScale) || densityScale is < 0 or > 4 ||
                 !float.IsFinite(wind) || wind is < 0 or > 4)
                 throw new InvalidDataException("Invalid NWN grass options.");
-            if (Enabled[0] != mode || _densityScale != densityScale)
+            if (Enabled[0] != mode || Grass.Density.V != Grass.Density.Default * densityScale)
                 CasterPass.ShadowObservation.ClearGrassReceipt();
             Distances[0] = farSquared;
             Distances[1] = nearSquared;
             // Preserve CX's quality preset at the client's default multiplier.
             // Fast explicitly selects CX's atlas cards. Full uses its blades.
-            _densityScale = densityScale;
             // CX's settings own the range and rebake notification.
             Grass.Density.Set(Grass.Density.Default * densityScale);
             Grass.Style.Set(mode == 1 ? Grass.StyleTextures : Grass.StyleBlades);
@@ -133,7 +137,7 @@ namespace CX.Alloy
         // draws for this pass. A previous frame's shadow data is insufficient.
         internal static void HostRecorded()
         {
-            if (_hostMaterials == 0 || Enabled[0] == 0 || Grass.Density.V <= 0) return;
+            if (_hostMaterials == 0 || Enabled[0] == 0 || !Grass.Enabled.V || Grass.Density.V <= 0) return;
             if (!VkOn) throw new InvalidOperationException("Requested Alloy grass pass is unavailable.");
             if (_prepGen != AlloyRenderer.PassGen)
                 throw new InvalidOperationException("Alloy skipped grass staging for the current world.");
@@ -149,7 +153,6 @@ namespace CX.Alloy
             Array.Clear(Distances);
             Array.Clear(Enabled);
             _hostMaterials = _hostDraws = 0;
-            _densityScale = 0;
             _hostScene = default;
         }
 
@@ -171,7 +174,8 @@ namespace CX.Alloy
             {
                 active = VkOn && Grass.Density.V > 0, materials = _hostMaterials, ready, classified, kinds,
                 held = _standalone?.Atlases.Count(TexRegistry.Valid) ?? 0, pending = _gr.M >= 0,
-                mode = (int)Enabled[0], scale = _densityScale,
+                mode = Enabled[0] == 0 || !Grass.Enabled.V ? 0 : Grass.Style.V == Grass.StyleTextures ? 1 : 2,
+                scale = Grass.Density.V / Grass.Density.Default,
                 wind = Grass.Wind.V, parting = Grass.Push.V > 0, drawn = _hostDraws,
                 enrolled = _dbListN,
                 faces = _faceCount, resident = _bladesResident, patches = f.Patches, ground = f.Patches > 0 && ground,

@@ -11,7 +11,6 @@ const SKILL_OUTCOMES := [5353,5352,8100,8101,53306,40091]
 var descriptors: Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://systems/native_data/feedback_descriptors.json"))
 var text
 var controlled:=-1
-var floating_feedback_enabled := true
 var damage_totals_only := false
 var damage_totals_prefix := DamageTotalsColor.prefix(DamageTotalsColor.DEFAULT)
 var tokens: Dictionary={}
@@ -68,7 +67,7 @@ func format(message: Dictionary) -> Array:
 		"whirlwind-feedback":
 			var source := int(message.sourceId)
 			var object: Dictionary = text.objects.get(source,{})
-			if floating_feedback_enabled and int(object.get("objectType",-1))==5 and int(object.get("nativeLifetime",-1))==int(message.sourceLifetime):
+			if int(object.get("objectType",-1))==5 and int(object.get("nativeLifetime",-1))==int(message.sourceLifetime):
 				var ref := num("feat",868 if Rules.flag(message.improved) else 867,"FEAT",-1)
 				var caption := raw(ref)
 				if not caption.is_empty():
@@ -121,11 +120,10 @@ func counterspell(message: Dictionary) -> String:
 	tokens[2] = name(counterspeller, is_creature(controlled))
 	tokens[3] = raw(int(message.counterspellRef) if identified else 1502)
 	var content := parse(10483)
-	if floating_feedback_enabled:
-		var white := color([255,255,255])
-		for pair in [[counterspeller,53239],[caster,53238]]:
-			if is_creature(pair[0]):
-				float_text(message,pair[0], white+"*"+raw(pair[1])+"*</c>")
+	var white := color([255,255,255])
+	for pair in [[counterspeller,53239],[caster,53238]]:
+		if is_creature(pair[0]):
+			float_text(message,pair[0], white+"*"+raw(pair[1])+"*</c>")
 	return content
 
 func is_creature(id: int) -> bool:
@@ -149,7 +147,7 @@ func skill_check(message: Dictionary) -> String:
 		content = parse(10484)
 		if Rules.flag(message.take20):
 			content = raw(10485)+" : "+content
-	if floating_feedback_enabled and is_creature(source):
+	if is_creature(source):
 		float_text(message,source, color([255,255,255])+("%s: *%s*" % [skill,result])+"</c>")
 	# The original cue tail runs independently of the float flag and actor lookup.
 	if outcome in [1,4]:
@@ -181,7 +179,6 @@ func attack(m: Dictionary) -> String:
 		content=mode_buffer+" : "+content
 	if not special and Rules.flag(m.specialMinus534): content=raw(6626)+" : "+content
 	if Rules.flag(m.offhand): content=raw(1559)+" : "+content
-	if not floating_feedback_enabled: return content
 	if special and int(m.attackType) not in [867,868]: float_text(m,int(m.sourceId),attack_name+": *"+result+"*")
 	elif not special:
 		for pair in [["sneakAttack",53237],["deathAttack",3952],["coupDeGrace",61630],["specialMinus534",67595]]:
@@ -202,8 +199,8 @@ func damage(m: Dictionary) -> String:
 	for group in group_order:
 		tokens[0]=str(groups[group]); var group_color:=color([num("damagetypegroups",group,"ColorR",255),num("damagetypegroups",group,"ColorG",255),num("damagetypegroups",group,"ColorB",255)])
 		parts.append(group_color+parse(num("damagetypegroups",group,"FeedbackStrref",-1))+"</c>")
-		if floating_feedback_enabled and not damage_totals_only:
+		if not damage_totals_only:
 			float_text(m,int(m.targetId),group_color+str(groups[group])+"</c>",DialogFont.FLOATY_ALIAS)
-	if floating_feedback_enabled and damage_totals_only:
+	if damage_totals_only:
 		float_text(m,int(m.targetId),damage_totals_prefix+str(total)+"</c>",DialogFont.FLOATY_ALIAS)
 	return header+" ("+" ".join(parts)+")"

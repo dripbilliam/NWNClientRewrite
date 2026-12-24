@@ -1,5 +1,5 @@
 // Graphical startup supplies only the optional native shadow override.
-// The client resolves the saved preference before CX starts its window.
+// Without an override CX reads the player's own shadow settings at startup.
 const headlessRenderOptions=Object.freeze([
  'render-profile','native-lighting','native-light-history','native-max-lights','native-surface-output',
  'native-postprocess-mask','native-postprocess-midpoint','native-postprocess-intensity','native-postprocess-vibrance',
@@ -15,8 +15,7 @@ function resolveNativeRenderConfiguration({arg=()=>undefined,env={},isolated=fal
  for(const name of headlessRenderOptions)if(arg(name)!==undefined)throw Error('--'+name+' is available only for headless data checks');
  const override=arg('native-shadow-lights'),value=override??env.NWN_NATIVE_SHADOW_LIGHTS;
  const summary={engine:'alloy',shadow_selection:'CX Alloy'};
- if(value===undefined)return {arguments:[],environment:{},summary:{...summary,
-  point_shadow_source:'client preference',point_shadow_default:shadowLimit()}};
+ if(value===undefined)return {arguments:[],environment:{},summary:{...summary,point_shadow_source:'CX profile'}};
  const count=shadowLimit(value);
  return {arguments:['--native-shadow-lights='+count],environment:{},summary:{...summary,
   point_shadow_source:override===undefined?'environment':'argument',point_shadow_lights:count}};

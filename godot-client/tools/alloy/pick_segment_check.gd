@@ -78,12 +78,10 @@ func _projection(eye: Vector3, focus: Vector3, forward: Vector3) -> bool:
 	registry_test.configure_highlights(camera)
 	var selection = registry_test.native_highlight
 	registry_test.set_hilite_glow(false)
-	registry_test.set_hilite_style("outline")
 	var isolated: bool = registry_test.alloy_pointer_bound and selection.camera != null \
-		and selection.camera.get_ref() == camera and not selection.glow_enabled and selection.style == "outline"
-	registry_test.set_hilite_style("glow")
+		and selection.camera.get_ref() == camera and not selection.glow_enabled and "style" not in selection
 	registry_test.set_hilite_glow(true)
-	isolated = isolated and selection.glow_enabled and selection.style == "glow" \
+	isolated = isolated and selection.glow_enabled and not registry_test.has_method("set_hilite_style") \
 		and not selection.is_processing() and selection.get_child_count() == 0 \
 		and not registry_test.has_method("configure_highlight_assets") and not registry_test.has_method("_mark_mesh_overlays")
 	for field in ["native_highlight_enabled", "whole_character_highlight_enabled", "_retained_gpu_highlight_default",
