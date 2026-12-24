@@ -96,13 +96,13 @@ function localReader(socket, pump, lobby, browser, directPortal, generalWork) {
   assert.ok(start >= 0 && stop > start);
   const install = vm.compileFunction('let admissionStopped;\n' + host.slice(start, stop) + '\nreturn [() => buffered.length, () => admissionStopped];',
     ['client', 'socket', 'cxDevice', 'authenticated', 'isCxCommand', 'creationBridge',
-      'directHandoffCheck', 'commandPump', 'finish', 'lobby', 'browser', 'ending', 'directPortal', 'generalWork']);
+      'directHandoffCheck', 'commandPump', 'finish', 'lobby', 'browser', 'ending', 'directPortal', 'generalWork', 'alloyRenderer', 'report']);
   const client = socket ?? new PassThrough();
-  const commands = [], errors = [], sizes = [];
+  const commands = [], errors = [], sizes = [], report = {};
   const [remaining, retired] = install(client, client, undefined, true, () => false,
     (_stage, _kind, size) => sizes.push(size), false, pump ?? {push:m => commands.push(m),close(){}},
-    reason => errors.push(reason), lobby, browser, !socket, directPortal, generalWork);
-  return {client, commands, errors, sizes, remaining, retired};
+    reason => errors.push(reason), lobby, browser, !socket, directPortal, generalWork, true, report);
+  return {client, commands, errors, sizes, remaining, retired, report};
 }
 
 test('split UTF-8 in a HUD command reaches the command pump intact and in order', async () => {
@@ -121,6 +121,23 @@ test('split UTF-8 in a HUD command reaches the command pump intact and in order'
   assert.deepEqual(commands, [first, second]);
   assert.deepEqual(sizes, [one.length, two.length]);
   assert.equal(remaining(), 0);
+});
+
+test('only the complete local finish command records receipt before dispatch', async () => {
+  const {once} = require('node:events');
+  const {client, commands, report, errors} = localReader();
+  const end = once(client, 'end');
+  const finish = {kind:'finished', connection:4, success:true};
+  client.write(JSON.stringify({kind:'lobby-leave', connection:4}) + '\n' + JSON.stringify(finish));
+  assert.equal(report.nativeFinish, undefined);
+  const before = Date.now();
+  client.end('\n');
+  await end;
+  assert.deepEqual(errors, []);
+  assert.equal(commands.length, 2);
+  assert.deepEqual(commands[1], finish);
+  assert.ok(report.nativeFinish.receivedAt >= before && report.nativeFinish.receivedAt <= Date.now());
+  assert.equal(report.nativeFinish.ackAt, undefined);
 });
 
 test('a local close in a multibyte HUD command never submits the partial line', async () => {

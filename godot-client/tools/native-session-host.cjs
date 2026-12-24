@@ -3374,7 +3374,12 @@ async function finish(reason){
    }
    return;
   }
-  if(message.kind==='finished'){if(message.connection!==lobby.connection){rejectRetired(message);return;}if(creationApplyDiagnostic)creationApplyDiagnostic.boundary('native','finished:received',{connection:message.connection,success:message.success===true,ending});combatCheckLifecycle?.mark('finished',message.connection,message.success===true);associateRecordLifecycle?.mark('finished',message.connection,message.success===true);npcCombatLifecycle?.mark('finished',message.connection,message.success===true);send({kind:'finish-ack'});combatCheckLifecycle?.mark('ack-sent',message.connection);associateRecordLifecycle?.mark('ack-sent',message.connection);npcCombatLifecycle?.mark('ack-sent',message.connection);report.success=menuCheck?Boolean(message.success&&(menuExitCheck?report.startupMainMenu?.ready:report.browserReady)&&report.publicConnections===0):Boolean(message.success);return;}
+  if(message.kind==='finished'){if(message.connection!==lobby.connection){rejectRetired(message);return;}if(creationApplyDiagnostic)creationApplyDiagnostic.boundary('native','finished:received',{connection:message.connection,success:message.success===true,ending});combatCheckLifecycle?.mark('finished',message.connection,message.success===true);associateRecordLifecycle?.mark('finished',message.connection,message.success===true);npcCombatLifecycle?.mark('finished',message.connection,message.success===true);
+   const before=socket?.bytesWritten;
+   send({kind:'finish-ack'});
+   if(alloyRenderer)report.nativeFinish={receivedAt:report.nativeFinish?.receivedAt,ackAt:Date.now(),
+    before,written:socket?.bytesWritten,queued:socket?.writableLength,connection:message.connection};
+   combatCheckLifecycle?.mark('ack-sent',message.connection);associateRecordLifecycle?.mark('ack-sent',message.connection);npcCombatLifecycle?.mark('ack-sent',message.connection);report.success=menuCheck?Boolean(message.success&&(menuExitCheck?report.startupMainMenu?.ready:report.browserReady)&&report.publicConnections===0):Boolean(message.success);return;}
   if(['ordinary-speech-visual-ready','ordinary-speech-visual-sample','ordinary-speech-visual-finished'].includes(message.kind)){
    if(!scriptFloatingVisual)throw Error('Visual observation requires its distinct mode');
    const observation=require('./native-ordinary-speech-visual-mode.cjs').payload(message,session,lobby.connection);
@@ -4016,6 +4021,7 @@ async function finish(reason){
       if(cxDevice?.admit(session,message))commandPump.push(message);
       continue;
      }
+     if(alloyRenderer&&authenticated&&message.kind==='finished')report.nativeFinish={receivedAt:Date.now()};
      creationBridge('received',message.kind,Buffer.byteLength(line)+1,{connection:message.connection??null});
      if(authenticated&&message.kind==='raw-world-motion-accepted'){
       // Receipts refer only to rows already applied by the local client.

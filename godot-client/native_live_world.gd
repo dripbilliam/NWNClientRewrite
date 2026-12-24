@@ -2242,11 +2242,19 @@ func shutdown() -> void:
 	if creation_runtime.enabled:creation_runtime.event("finish:finished-enqueue-before",creation_runtime_values())
 	send({"kind":"finished","success":report.success})
 	if creation_runtime.enabled:creation_runtime.event("finish:finished-enqueue-after",creation_runtime_values())
-	var finish_deadline:=Time.get_ticks_msec()+2000
+	var finish_start:=Time.get_ticks_msec()
+	var finish_deadline:=finish_start+2000
+	var finish_polls:=0
 	while not finish_acknowledged and peer.get_status()==StreamPeerTCP.STATUS_CONNECTED and Time.get_ticks_msec()<finish_deadline:
+		finish_polls+=1
 		if not _poll_protocol_finish(): break
 		if not finish_acknowledged: await process_frame
 	report.protocol_finish_ack=finish_acknowledged
+	if not finish_acknowledged:
+		report.protocol_finish_wait={"observed_at_ms":int(Time.get_unix_time_from_system()*1000),
+			"elapsed_ms":Time.get_ticks_msec()-finish_start,"polls":finish_polls,"status":peer.get_status(),
+			"available":peer.get_available_bytes() if peer.get_status()==StreamPeerTCP.STATUS_CONNECTED else 0,
+			"incomplete_frame_bytes":frames.pending.size()}
 	report.protocol_input_bytes=protocol_input_bytes
 	report.protocol_output=protocol_output.snapshot()
 	report.clean_exit=report.success and finish_acknowledged and report.workers_remaining==0

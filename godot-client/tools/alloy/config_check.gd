@@ -26,18 +26,22 @@ static func wait_for(session, child, id: String) -> String:
 		await RenderingServer.frame_post_draw
 	return "Missing native Game Options input bounds for " + id
 
-# Godot can finish a draw while Alloy is waiting for textures or a
-# drawable window. Only a submitted world frame consumes the next input.
+# A host draw can finish without a CX present. Wait for the menu or world
+# to consume each input batch before sending more to the same Nuklear edit.
+static func _presented(renderer, pregame: bool) -> int:
+	return renderer.stats().presents if pregame else renderer.frame_count
+
 static func _after_input(session, child, view: int, closing := false) -> String:
 	var renderer = session._alloy_renderer
-	var before: int = renderer.frame_count
+	var pregame: bool = child._pre > 0
+	var before := _presented(renderer, pregame)
 	for tick in 120:
 		await RenderingServer.frame_post_draw
 		if closing and is_instance_valid(child) and not child.visible and child.view == 0: return ""
 		var issue := _guard(session, child, view)
 		if not issue.is_empty(): return issue
-		if child._pre > 0 or renderer.frame_count > before: return ""
-	return "Game Options input never reached an Alloy world frame"
+		if _presented(renderer, pregame) > before: return ""
+	return "Game Options input never reached an Alloy frame"
 
 static func click(session, child, id: String) -> String:
 	var issue := await wait_for(session, child, id)
