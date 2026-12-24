@@ -314,20 +314,27 @@ static func _cursor(check, world, visit: Dictionary, desktop, current: Dictionar
 	proof.retired = true
 	return payload
 
-static func _stock_sample(check, world, visit: Dictionary, desktop, index: int, kind: int, after: int) -> Dictionary:
+static func _stock_sample(check, world, visit: Dictionary, desktop, page: int, index := -1, kind := 0, after := -1) -> Dictionary:
+	var before: int = check.session._alloy_renderer.stats().presents
 	for frame in 150:
 		await RenderingServer.frame_post_draw
 		if not check._same_visit(world, visit) or check.session.closing or check.session.gameplay_ui.desktop != desktop \
 				or desktop.actor_id != world.controlled_id: return {}
 		var bar = desktop.quickbar
 		var state: Dictionary = check.session._alloy_renderer.stats()
+		if state.presents < before + 2 or state.generation != visit.generation or state.get("partyPanel") == null: continue
+		var sheet: Variant = state.get("characterSheet")
+		if not sheet is Dictionary or sheet.view != desktop.sheet_frame.alloy_view \
+				or not desktop.sheet_frame.alloy_header.current_record(desktop.sheet.view_id): return {}
+		# The open sheet precludes a bar-only issued count. Check the live
+		# stock view, bank, button indices and picker before delivering Shift.
 		var native: Variant = state.get("quickbar")
-		# A later sheet view can own the last GUI draw counter.
 		if not native is Dictionary or state.get("cxBar") != null or native.owner != world.controlled_id \
-				or native.view != bar.quickbar_id or native.view <= after or native.page != 1 or native.presents < 2 \
+				or native.view != bar.quickbar_id or native.view <= after or native.page != page or native.presents < 2 \
 				or not bar.shortcut_input_admitted or not desktop.quickbar_frame.alloy_pick.is_valid() \
 				or desktop.quick_bindings.size() != 36 or native.buttons.size() != 12: continue
-		if index >= 0 and (desktop.quick_bindings[index].type != kind or native.buttons[index - 12].index != index \
+		if native.buttons[0].index != page * 12 or bar.shown_page != page: continue
+		if index >= 0 and (desktop.quick_bindings[index].type != kind or native.buttons[index % 12].index != index \
 				or bar.rows[index].empty != (kind == 0)): continue
 		return native
 	return {}
@@ -335,7 +342,7 @@ static func _stock_sample(check, world, visit: Dictionary, desktop, index: int, 
 static func _drop_slot(check, world, visit: Dictionary, desktop, trial: Dictionary, payload: Dictionary) -> String:
 	var bar = desktop.quickbar
 	var before: Array = desktop.quick_bindings.duplicate(true)
-	var empty := await _stock_sample(check, world, visit, desktop, -1, 0, -1)
+	var empty := await _stock_sample(check, world, visit, desktop, 1)
 	if empty.is_empty() or before != desktop.quick_bindings or desktop.quickbar_drag_binding(payload) != trial.drag.binding:
 		return "Shift bank before drop, native %s, page %s, bindings unchanged %s, sheet %s -> %s, payload %s" % [
 				empty.get("view"), bar.shown_page, before == desktop.quick_bindings,
@@ -363,7 +370,7 @@ static func _drop_slot(check, world, visit: Dictionary, desktop, trial: Dictiona
 	var destination = bar.buttons[index]
 	desktop.request.connect(observe)
 	destination._drop_data(destination.size * 0.5, payload)
-	var assigned := await _stock_sample(check, world, visit, desktop, index, kind, int(empty.view))
+	var assigned := await _stock_sample(check, world, visit, desktop, 1, index, kind, int(empty.view))
 	if not check._same_visit(world, visit) or check.session.closing or check.session.gameplay_ui.desktop != desktop:
 		if is_instance_valid(desktop): desktop.request.disconnect(observe)
 		return "The trial owner left during the character shortcut request"
@@ -376,7 +383,7 @@ static func _drop_slot(check, world, visit: Dictionary, desktop, trial: Dictiona
 	var applied_view := int(bar.quickbar_id)
 	if ours:
 		desktop.assign(index, {"type":0})
-		restored = await _stock_sample(check, world, visit, desktop, index, 0, applied_view)
+		restored = await _stock_sample(check, world, visit, desktop, 1, index, 0, applied_view)
 	if is_instance_valid(desktop): desktop.request.disconnect(observe)
 	if not ours or assigned.is_empty() or restored.is_empty() or before != desktop.quick_bindings:
 		return "The character shortcut did not complete a reversible, isolated Shift slot assignment"
@@ -399,17 +406,33 @@ static func _drop(check, world, visit: Dictionary, desktop, trial: Dictionary, p
 		return "Expected an unmodified Wizard shortcut bank"
 	var bar_check = load("res://tools/alloy/quickbar_check.gd")
 	var layout = bar_check.LayoutTrial.new(check, world, visit)
+	var custom: bool = bar.custom_quickbar()
+	var hidden: bool = bar.quickbar_hidden
+	var saved_slots: int = bar.buttons.size()
 	var issue: String = layout.select(0)
-	if issue.is_empty() and (await bar_check._wait_panel(check, world, visit, 0)).is_empty():
-		issue = "Stock quickbar did not open for character sheet drag"
+	if issue.is_empty() and (await _stock_sample(check, world, visit, desktop, 0)).is_empty():
+		issue = "Missing current stock bar or sheet view for character drag"
 	if issue.is_empty():
 		bar_check._modifier(bar, KEY_SHIFT, true)
 		issue = await _drop_slot(check, world, visit, desktop, trial, payload)
 		if is_instance_valid(bar): bar_check._modifier(bar, KEY_SHIFT, false)
 	issue = await layout.finish(issue)
-	if is_instance_valid(bar):
-		if bar.shown_page != 0 and issue.is_empty(): return "Character shortcut retained Shift"
-	return issue
+	if not issue.is_empty(): return issue
+	if bar.shown_page != 0: return "Character shortcut retained Shift"
+	if bar.custom_quickbar() != custom or bar.quickbar_hidden != hidden or bar.buttons.size() != saved_slots:
+		return "Changed saved quickbar configuration after the character drop"
+	var state: Dictionary = check.session._alloy_renderer.stats()
+	var restored: Variant = state.get("cxBar" if custom else "quickbar")
+	var slots := 0
+	if hidden and not custom:
+		if restored != null: return "Restored a hidden stock bar on screen"
+	else:
+		if not restored is Dictionary or restored.view != bar.quickbar_id or restored.owner != world.controlled_id:
+			return "Lost the restored shortcut view after the character drop"
+		slots = int(restored.slots) if custom else restored.buttons.size()
+	trial.drop.profile = {"custom":custom, "hidden":hidden, "view":bar.quickbar_id, "owner":world.controlled_id,
+			"flags":bar._cx_flags, "slots":slots}
+	return ""
 
 static func _select_row(desktop, window: Window, current: Dictionary, button: Callable, trial: Dictionary) -> Variant:
 	var panel = desktop.sheet

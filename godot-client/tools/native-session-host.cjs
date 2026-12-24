@@ -1459,7 +1459,11 @@ async function finish(reason){
         typeof m.icon==='string'&&m.icon.toLowerCase()===row.icon.toLowerCase()&&resident(m.x)&&resident(m.y)&&exact(m.at,[m.x,m.y]))||
         !fresh(a.image)||a.scene!==b.scene||a.camera!==b.camera||a.image!==b.image||b.presents<=a.presents||
         (a.x===b.x&&a.y===b.y))return false;
-     if(!drop||!resident(drop.index)||drop.index<12||drop.index>=24||drop.type!==tab.kind+2||
+     const bar=drop?.profile;
+     if(!bar||bar.owner!==owner||bar.view!==drop.restored||!resident(bar.flags)||
+        bar.custom!==Boolean(bar.flags&1)||bar.hidden!==Boolean(bar.flags&2)||
+        !(bar.custom?[12,24,36].includes(bar.slots):bar.slots===(bar.hidden?0:12)))return false;
+     if(!resident(drop.index)||drop.index<12||drop.index>=24||drop.type!==tab.kind+2||
         drop.definition!==row.definition||drop.commands!==2||drop.clean!==true||
         !resident(drop.releasedAt)||!resident(drop.presentedAt)||drop.presentedAt<=drop.releasedAt||
         ![drop.before,drop.assigned,drop.restored].every(resident)||drop.before>=drop.assigned||drop.assigned>=drop.restored||
@@ -2949,7 +2953,7 @@ async function finish(reason){
  const noticeTrial=alloyLiveTrial&&process.argv.includes('--server=127.0.0.1:5135')&&
   run.startsWith('alloy-join-functional-gui39notice-')&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1';
  const hudHome=levelStockTrial?startup.settingsDirectory:
-  levelClassTrial||noticeTrial||barProfileTrial||optionsGearTrial?await fs.mkdtemp(path.join(project,'reports',run+'.hud-')):null;
+  levelClassTrial||noticeTrial||barProfileTrial||optionsGearTrial||sheetTrial?await fs.mkdtemp(path.join(project,'reports',run+'.hud-')):null;
  const browserPath=path.join(hudHome??(loginTrial?startup.settingsDirectory:preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory),'native-server-browser.json');
  if(preMainTrial){
   try{await fs.access(browserPath);throw Error('Offline browser trial requires a fresh directory');}
