@@ -73,10 +73,10 @@ function nativeActions(session,replies,report={},alloyLiveTrial=false,alloyRende
  const stop=host.indexOf("  else if(message.kind==='chat')",start);
  assert.ok(start>=0&&stop>start,'native action dispatch boundaries');
  const actions=host.slice(start,stop);
- const sheetTrial=host.match(/^const sheetTrial=.+;$/m)?.[0];
- assert.ok(sheetTrial,'sheet trial scope');
+ const trials=host.match(/^const (?:sheetTrial|spellActionTrial|driveTrial)=.+;$/gm);
+ assert.equal(trials?.length,3,'sheet, spell and movement trial scopes');
  const dispatch=compileFunction(`
-  ${sheetTrial}
+  ${trials.join('\n')}
   const actionQuickbarCheck=false,actionSpecialAttackCheck=false,actionFeatCheck=false,actionCheck=false;
   const levelClassTrial=false,levelSubmitTrial=false,voiceMenuTrial=false,actionRadialCheck=false,invitationFixture=false;
   return async message=>{${actions}};

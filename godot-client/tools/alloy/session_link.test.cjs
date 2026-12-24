@@ -61,7 +61,7 @@ test('a complete client write does not prove receipt in the opposite direction',
 });
 
 // Run the production socket reader without starting the host or sending chat.
-function localReader() {
+function localReader(socket, pump, lobby, browser, directPortal, generalWork) {
   const fs = require('node:fs');
   const vm = require('node:vm');
   const {PassThrough} = require('node:stream');
@@ -69,14 +69,15 @@ function localReader() {
   const start = host.indexOf('let buffered=', host.indexOf('server=net.createServer(client=>'));
   const stop = host.indexOf('const socketEvent=', start);
   assert.ok(start >= 0 && stop > start);
-  const install = vm.compileFunction(host.slice(start, stop) + '\nreturn () => buffered.length;',
+  const install = vm.compileFunction('let admissionStopped;\n' + host.slice(start, stop) + '\nreturn [() => buffered.length, () => admissionStopped];',
     ['client', 'socket', 'cxDevice', 'authenticated', 'isCxCommand', 'creationBridge',
-      'directHandoffCheck', 'commandPump', 'finish']);
-  const client = new PassThrough();
+      'directHandoffCheck', 'commandPump', 'finish', 'lobby', 'browser', 'ending', 'directPortal', 'generalWork']);
+  const client = socket ?? new PassThrough();
   const commands = [], errors = [], sizes = [];
-  const remaining = install(client, client, undefined, true, () => false,
-    (_stage, _kind, size) => sizes.push(size), false, commands, reason => errors.push(reason));
-  return {client, commands, errors, sizes, remaining};
+  const [remaining, retired] = install(client, client, undefined, true, () => false,
+    (_stage, _kind, size) => sizes.push(size), false, pump ?? {push:m => commands.push(m),close(){}},
+    reason => errors.push(reason), lobby, browser, !socket, directPortal, generalWork);
+  return {client, commands, errors, sizes, remaining, retired};
 }
 
 test('split UTF-8 in a HUD command reaches the command pump intact and in order', async () => {
@@ -106,6 +107,134 @@ test('a local close in a multibyte HUD command never submits the partial line', 
   assert.ok(remaining() > 0);
   assert.deepEqual(commands, []);
   assert.deepEqual(errors, []);
+});
+
+test('retiring the command pump also stops control messages scheduled for the next turn', async () => {
+  const {NativeCommandPump} = await import('../native-command-pump.mjs');
+  const ran = [];
+  const pump = new NativeCommandPump(message => ran.push(message.kind), assert.fail);
+  const queued = [pump.push({kind:'browser-input'}), pump.push({kind:'item-use'})];
+  pump.close();
+  await Promise.all([...queued, pump.push({kind:'lobby-play'})]);
+  assert.deepEqual(ran, []);
+  assert.equal(pump.tasks.size, 0);
+});
+
+test('losing the local client retires admission and queued commands before process exit', async t => {
+  const net = require('node:net');
+  const {once} = require('node:events');
+  const {NativeCommandPump} = await import('../native-command-pump.mjs');
+  const {NativeLobby} = await import('../native-lobby.mjs');
+  const {NativeDirectPortal} = await import('../native-direct-portal.mjs');
+  const {ServerBrowserService} = await import('../server-browser-service.mjs');
+  const {ServerEndpointPolicy} = await import('../server-endpoint.mjs');
+  const {defaultBrowserFilters} = await import('../server-browser-filters.mjs');
+  for (const stage of ['browser', 'direct', 'attached']) {
+    await t.test(stage, {timeout:5000}, async () => {
+      let release, entered, scan, connects = 0, leaves = 0;
+      const paused = new Promise(resolve => { entered = resolve; });
+      const gate = new Promise(resolve => { release = resolve; });
+      let portal, remote;
+      const diagnostics = [];
+      const work = require('../native-general-work-host.cjs').createGeneralWorkHost({
+        currentConnection:() => lobby.connection,
+        send:message => { if (message.kind === 'general-work-acquire') entered(); }
+      });
+      work.negotiate(1);
+      const lobby = new NativeLobby({
+        publish:() => {},
+        listLocal:async ({signal}) => {
+          scan = signal;
+          if (stage !== 'attached') { entered(); await gate; }
+          return [];
+        },
+        connect:async connection => {
+          connects++;
+          if (stage === 'attached') {
+            const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
+            const {NetworkPeer} = await import('../../../electron/network_peer.mjs');
+            const onDiagnostic = event => diagnostics.push(event.code);
+            remote = new NetworkPeer({runGeneralWork:work.run,onDiagnostic});
+            const session = new NetworkGameSession({peer:remote,resources:{},onDiagnostic,
+              identity:{dispose(){}},build:{dispose(){}}});
+            lobby.attach(session,connection);
+            portal.bind(session,connection);
+            // Hold the real address request until the local client disconnects.
+            await session.connect({host:'127.0.0.1',port:5135,metadata:{}});
+          }
+        },
+        disconnect:({targetSession}) => {
+          if (targetSession) leaves++;
+          return targetSession?.disconnect();
+        }
+      });
+      portal = new NativeDirectPortal({lobby,policy:{},configFor:() => null,prepare:assert.fail,install:assert.fail,
+        isCurrent:(owner,id) => lobby.session === owner && lobby.connection === id});
+      const browser = new ServerBrowserService({
+        lobby, policy:new ServerEndpointPolicy(), settings:async () => ({hasSavedCdKey:true}),
+        store:{load:async () => ({favorites:[],history:[],last:{},browserFilters:defaultBrowserFilters()}),
+          remember:assert.fail,settled:async () => {}}, send:() => {}
+      });
+      const ran = [], failures = [];
+      const pump = new NativeCommandPump(async message => {
+        ran.push(message.kind);
+        if (message.kind === 'chat') await gate;
+        if (message.kind === 'browser-input') await browser.command(message);
+        if (message.kind === 'browser-observed') await lobby.join(message);
+      }, error => failures.push(error.message));
+      const server = net.createServer();
+      let peer, client;
+      try {
+        server.listen(0,'127.0.0.1');
+        await once(server,'listening');
+        const accepted = once(server,'connection');
+        peer = net.createConnection(server.address().port,'127.0.0.1');
+        [client] = await accepted;
+        client.on('error', error => { if (error.code !== 'ECONNRESET') failures.push(error.code); });
+        const closed = new Promise(resolve => client.once('close', resolve));
+        const reader = localReader(client, pump, lobby, browser, portal, work);
+        await browser.command({connection:0,operation:'open',listTab:'History'});
+        const join = stage === 'direct' ? {kind:'browser-observed',connection:0,details:{}} :
+          {kind:'browser-input',connection:0,viewId:browser.view.id,operation:'join',direct:true,
+            values:{host:'127.0.0.1',port:5121,name:'Local',password:'',cdKey:''}};
+        peer.write([ {kind:'chat'}, {kind:'item-use'}, join ].map(m => JSON.stringify(m)+'\n').join(''));
+        await paused;
+        if (stage === 'direct') peer.end();
+        else peer.resetAndDestroy();
+        await closed;
+        const cancelledBeforeRelease = scan.aborted;
+        const retirement = reader.retired();
+        assert.ok(retirement);
+        release();
+        for (const job of await retirement) assert.equal(job.status,'fulfilled');
+        await Promise.all([...pump.tasks]);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual([...reader.errors,...failures], []);
+        assert.deepEqual({cancelledBeforeRelease,connects,leaves,ran},
+          {cancelledBeforeRelease:true,connects:stage === 'attached' ? 1 : 0,
+            leaves:stage === 'attached' ? 1 : 0,ran:['chat',join.kind]});
+        assert.equal(lobby.session, null);
+        assert.equal(lobby.phase, 'menu');
+        assert.equal(browser.closed, true);
+        assert.equal(work.available(), false);
+        assert.equal(portal.snapshot().boundConnection, null);
+        if (stage === 'attached') {
+          assert.equal(remote.connectionStage, 'resolve-address');
+          assert.equal(remote.closed, true);
+          assert.ok(!remote.socket);
+          assert.deepEqual(diagnostics.filter(code => code?.endsWith('connect-failed')), []);
+        }
+      } finally {
+        release();
+        peer?.destroy();
+        client?.destroy();
+        server.close();
+        work.close();
+        await browser.retire();
+        await portal.dispose();
+      }
+    });
+  }
 });
 
 function readyCommand() {

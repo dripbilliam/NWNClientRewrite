@@ -308,7 +308,7 @@ let directPortal,directRawWire=null;
 let session,lobby,browser,server,socket,native,temporary,timer,ending=false,authenticated=false,setupSession=null,snapshotGeneration=-1;
 const creatorAdmissions=new WeakMap();
 let catalogReady=false;
-let settingsBroker,loginProfiles;
+let settingsBroker,loginProfiles,admissionStopped;
 let localPlaying=false,localWork=null,localWalk=false,localWalkAt=0,localWalkProof=null;
 let localWalkOrigin=null,localWalkGeneration=-1,authoritativeDistance=0;
 let rawSerial=0,rawPending=null;
@@ -541,7 +541,7 @@ async function finish(reason){
  try{cancellationSink?.close();}catch{}
  await directPortal?.dispose();
  if(directPortal)report.directPortal=directPortal.snapshot();
- await browser?.retire().catch(()=>{});
+ await (admissionStopped??browser?.retire().catch(()=>{}));
  await loginProfiles?.retire();
  if(native&&native.exitCode===null){send({kind:'finish'});await new Promise(resolve=>{const timeout=setTimeout(resolve,5000);native.once('exit',()=>{clearTimeout(timeout);resolve();});});if(native.exitCode===null){report.forcedNativeStop=true;native.kill();}}
  if(barterPeer){report.barterPeer={...barterPeer.snapshot(),metadata:barterPeer.metadata};await barterPeer.close().catch(()=>{});}
@@ -3935,7 +3935,23 @@ async function finish(reason){
  server=net.createServer(client=>{
   if(socket){client.destroy();return;}
   socket=client;report.nativeSocketConnected=true;let buffered='';
-  client.once('close',()=>{if(client===socket)cxDevice?.retire(session);});
+  client.once('close',()=>{
+   if(client!==socket)return;
+   commandPump.close();
+   cxDevice?.retire(session);
+   if(ending)return;
+   // Cancel the owner before retiring the browser advances the connection.
+   // Address resolution can still be waiting for this client's worker.
+   const {connection,joinWork}=lobby;
+   const retiring=[];
+   if(joinWork&&lobby.session)retiring.push(directPortal.cancel(lobby.session,connection));
+   retiring.push(browser.retire());
+   // Direct localhost checks can join without the browser.
+   if(joinWork&&joinWork===lobby.joinWork&&connection===lobby.connection&&!lobby.cancelling)
+    retiring.push(lobby.cancelJoin({connection}));
+   admissionStopped=Promise.allSettled(retiring);
+   generalWork.close();
+  });
   // A UTF-8 character can straddle two socket reads, even within one HUD command.
   client.setEncoding('utf8');
   client.on('data',text=>{
@@ -3967,7 +3983,7 @@ async function finish(reason){
   });
   const socketEvent=(kind,details={})=>{report.nativeSocketEvents??=[];if(report.nativeSocketEvents.length>=16)report.nativeSocketEvents.shift();report.nativeSocketEvents.push({kind,at:Date.now(),ending,read:client.bytesRead,written:client.bytesWritten,...details});if(creationApplyDiagnostic)creationApplyDiagnostic.boundary('socket',kind,{ending,read:client.bytesRead,written:client.bytesWritten,...details});};
   let socketErrorCode=null;
-  client.on('end',()=>socketEvent('end'));client.on('close',hadError=>{socketEvent('close',{hadError,...(alloyLiveTrial?{incompleteCommand:buffered.length>0}:{})});if(client===socket)generalWork.close();if(actionWorldRadialCheck&&!ending)void finish('Owned WorldRadial native socket closed before completion');if(actionCombatPresentationCheck&&!combatCheckLifecycle.transportClosed(hadError,socketErrorCode)&&!ending)void finish('Owned CombatPresentation native socket closed before completion');if(actionAssociateRecordCheck&&!associateRecordLifecycle.transportClosed(hadError)&&!ending)void finish('Owned Associate Record native socket closed before completion');if(actionNpcCombatCheck&&!npcCombatLifecycle.transportClosed(hadError)&&!ending)void finish('Owned NPC combat native socket closed before completion');});client.on('error',error=>{socketErrorCode=error.code;socketEvent('error',{code:error.code,syscall:error.syscall});if(actionWorldRadialCheck&&!ending)void finish('Owned WorldRadial native socket failed before completion');if(actionCombatPresentationCheck&&!ending&&!combatCheckLifecycle.mayResetAfterAck(error.code))void finish('Owned CombatPresentation native socket failed before completion');if(actionAssociateRecordCheck&&!ending)void finish('Owned Associate Record native socket failed before completion');if(actionNpcCombatCheck&&!ending)void finish('Owned NPC combat native socket failed before completion');});
+  client.on('end',()=>socketEvent('end'));client.on('close',hadError=>{socketEvent('close',{hadError,...(alloyLiveTrial?{incompleteCommand:buffered.length>0}:{})});if(actionWorldRadialCheck&&!ending)void finish('Owned WorldRadial native socket closed before completion');if(actionCombatPresentationCheck&&!combatCheckLifecycle.transportClosed(hadError,socketErrorCode)&&!ending)void finish('Owned CombatPresentation native socket closed before completion');if(actionAssociateRecordCheck&&!associateRecordLifecycle.transportClosed(hadError)&&!ending)void finish('Owned Associate Record native socket closed before completion');if(actionNpcCombatCheck&&!npcCombatLifecycle.transportClosed(hadError)&&!ending)void finish('Owned NPC combat native socket closed before completion');});client.on('error',error=>{socketErrorCode=error.code;socketEvent('error',{code:error.code,syscall:error.syscall});if(actionWorldRadialCheck&&!ending)void finish('Owned WorldRadial native socket failed before completion');if(actionCombatPresentationCheck&&!ending&&!combatCheckLifecycle.mayResetAfterAck(error.code))void finish('Owned CombatPresentation native socket failed before completion');if(actionAssociateRecordCheck&&!ending)void finish('Owned Associate Record native socket failed before completion');if(actionNpcCombatCheck&&!ending)void finish('Owned NPC combat native socket failed before completion');});
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
  const movieExecutable = portableData ? path.join(root,'movie','electron.exe') : process.env.NWN_CLIENT_MOVIE_RUNTIME ?? path.join(root,'node_modules','electron','dist','electron.exe');
@@ -4308,7 +4324,7 @@ async function finish(reason){
   if(actionQuickbarCheck&&quickbarInventoryRevision>0){rawPending.inventoryRevision=quickbarInventoryRevision;report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'raw-world-send',at:Date.now(),serial,revision:quickbarInventoryRevision,rows:[...session.world.inventories].filter(([channel])=>['r','i'].includes(channel)).map(([channel,view])=>({channel,ids:view.entries.map(row=>row.id)}))});}
  }
  timer=setInterval(()=>{
-  try{if(ending||!authenticated)return;
+  try{if(ending||!authenticated||socket?.destroyed)return;
    directHandoffHarness?.tick();
    if(creationApplyDiagnostic?.shouldStack()){takeCreationStack();return;}
    if(localCheck&&localCycleEnding&&!session&&!lobby.busy&&!lobby.joinWork&&!localJoinPending&&(report.localCycles?.length??0)<localCycles&&Date.now()-localDisconnectedAt>2000){
