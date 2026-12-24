@@ -28,6 +28,7 @@ public static unsafe partial class LiveClient
     internal static LiveArea? FrameArea => _area;
     private static VkBackend? _vk;
     private static SecondaryWindow? _window;
+    private static MenuSettingsCheck? _menuSettingsCheck;
     private static LiveTiming? _timing;
     private static int _width, _height, _frames, _retired;
     private static long _areaStart;
@@ -136,6 +137,7 @@ public static unsafe partial class LiveClient
                 preMainRetired = _preMainRetired, preMainGrab = _preMain != null && CX.Ui.UiHost.HasPointerGrab,
                 preMainGear = _preMain == null ? null : SpellbookCheck.OptionsGear(),
                 preMainSettings = _preMain == null ? null : SpellbookCheck.SettingsPanel(),
+                preMainSkin = _menuSettingsCheck?.Stats,
                 desktopNotices = area?.DesktopNoticeStats,
                 partyPanel = area?.PartyStats, compass = area?.CompassStats, quickbar = area?.QuickbarStats, actionQueue = area?.ActionQueueStats,
                 effectBar = area?.EffectBarStats, characterSheet = area?.CharacterSheetStats, journal = area?.JournalStats, players = area?.PvpStats, optionsPanel = area?.OptionsStats, keysPanel = area?.KeysStats, videoPanel = area?.VideoStats, optionsTooltip = area?.OptionsTooltipStats,
@@ -241,6 +243,7 @@ public static unsafe partial class LiveClient
             _ui = (nint)hwnd;
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
             string? profile = offscreenCheck ? checkProfile : Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_PROFILE");
+            _menuSettingsCheck = offscreenCheck ? null : MenuSettingsCheck.Start(profile);
             var logs = Program.ConfigureDirectories(offscreenCheck &&
                 Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_COLD_BAKE_CHECK") == "1", profile);
             _file = new StreamWriter(Path.Combine(logs, $"live-{Environment.ProcessId}.log"), false)
@@ -762,6 +765,7 @@ public static unsafe partial class LiveClient
                 _ui = 0;
                 _vk = null;
                 _window = null;
+                _menuSettingsCheck = null;
                 _owner = 0;
                 file?.Dispose();
             }

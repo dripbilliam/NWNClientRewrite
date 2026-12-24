@@ -67,6 +67,8 @@ static func _sample(ctx: Dictionary, stage: String, settings_open := false) -> S
 		if settings.open != settings_open or settings.keyboard != settings_open or settings.suppress != settings_open \
 				or settings.editing or settings.waiting or (settings.vertices > 0) != settings_open:
 			return "Settings ownership mismatch during " + stage + " " + str(settings)
+		if OS.get_environment("NWNANALOG_ALLOY_PRE_MAIN_DISPLAY_CHECK") == "1" and settings.get("backdrop") != settings_open:
+			return "CX settings skin mismatch during " + stage
 		if not ctx.actions.is_empty(): return "Unexpected pre_main dispatch " + str(ctx.actions)
 		var issue := _controls(ctx, panel, stage == "admitted")
 		if not issue.is_empty(): return issue + " during " + stage
@@ -366,12 +368,15 @@ static func check_capture(session) -> String:
 	if not gear.visible: return "Missing main menu gear under Controls"
 	var pixel := Vector2(gear.x + gear.w * 0.5, gear.y + gear.h * 0.5)
 	var point := window.get_final_transform().affine_inverse() * pixel
+	var display_check := OS.get_environment("NWNANALOG_ALLOY_PRE_MAIN_DISPLAY_CHECK") == "1"
 	Pointer.Tips._move(window, point)
+	if display_check and not await _gear_sample(session, "keys", 1): return "Missing Controls before settings"
 	Pointer._button(window, point, true)
 	Pointer._button(window, point, false)
 	await RenderingServer.frame_post_draw
 	if not renderer.stats().preMainSettings.keyboard: return "CX settings did not take keyboard ownership"
 	if bindings.capturing: return "Controls still capturing while CX settings owns the keyboard"
+	if display_check and not await _gear_sample(session, "keys", 2): return "Missing CX settings over Controls"
 	var slot: int = ui.keys.FIRST + ui.keys.rows.size() - 1
 	var exposed: Rect2 = ui.keys.bounds(slot).intersection(ui.keys.bounds(ui.keys.LIST))
 	var edge := Vector2(exposed.position.x + 35, exposed.get_center().y)
@@ -420,6 +425,29 @@ static func check_capture(session) -> String:
 			or ui.keys.view >= 0 or bindings.active != draft or not bindings.pending.is_empty():
 		return "Pregame Controls survived Cancel or persisted the draft"
 	proof.retired = true
+	if display_check:
+		# Verify the live CX settings surface over another page after Controls retires.
+		var next_gear: Dictionary = state.preMainGear
+		if not next_gear.visible: return "Missing gear after Controls"
+		var center := Vector2(next_gear.x + next_gear.w * 0.5, next_gear.y + next_gear.h * 0.5)
+		var at := window.get_final_transform().affine_inverse() * center
+		Pointer.Tips._move(window, at)
+		if not await _gear_sample(session, "options", 3): return "Missing Options before settings"
+		Pointer._button(window, at, true)
+		Pointer._button(window, at, false)
+		if not await _gear_sample(session, "options", 4): return "Missing CX settings over Options"
+		proof.coverage = renderer.stats().preMainSkin.coverage
+		var art: Dictionary = ui.catalog.location("nui_windowh", 3)
+		if not art.is_empty(): proof.coverage.source = art.layer.kind
+		Keyboard._key(window, KEY_ESCAPE)
+		await RenderingServer.frame_post_draw
+		if renderer.stats().preMainSettings.open or ui.page != "options" or ui.options.view != state.preMain.view:
+			return "Settings Escape retired the underlying Options"
+		# The ordinary profile may intentionally select translucent mod art.
+		if OS.get_environment("NWNANALOG_ALLOY_STOCK_WINDOW_BACKGROUND") == "1" \
+				and (proof.coverage.get("source") == "loose" or proof.coverage.changed < 40 \
+				or proof.coverage.leaks * 100 > proof.coverage.changed):
+			return "Settings coverage over Controls and Options failed " + str(proof.coverage)
 	# CX's first periodic report can acquire a frame texture even without
 	# a world. Exercise the actual lease before retiring the menu catalog.
 	for attempt in 240:
@@ -1031,6 +1059,19 @@ static func _menu_sample(window: Window, bounds: Rect2i) -> Image:
 			or Rect2i(window.position, window.size) != bounds: return null
 	image.resize(64, 40, Image.INTERPOLATE_BILINEAR)
 	return image
+
+static func _gear_sample(session, page: String, count: int) -> bool:
+	for i in 60:
+		await RenderingServer.frame_post_draw
+		if session.closing or session.render_menu.pregame.page != page: return false
+		var state: Dictionary = session._alloy_renderer.stats()
+		if state.faults or not state.surfaceAligned or not state.surfaceVisible or not state.mainGate \
+				or state.inModule or not state.get("preMainSkin") is Dictionary: return false
+		if state.preMainSkin.count == count:
+			var panel: Dictionary = state.preMainSettings
+			var opened := count % 2 == 0
+			return panel.open == opened and panel.keyboard == opened and panel.backdrop == opened
+	return false
 
 static func _held_pixels(before: Image, held: Image) -> int:
 	if before == null or held == null or before.get_size() != held.get_size(): return -1

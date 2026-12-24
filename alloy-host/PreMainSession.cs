@@ -195,7 +195,8 @@ public static unsafe partial class LiveClient
         return 0;
     }
 
-    private static int PresentPanelFrame(VkBackend vk, bool main, bool inModule, int? previousMovieDraws = null)
+    private static int PresentPanelFrame(VkBackend vk, bool main, bool inModule, int? previousMovieDraws = null,
+        MenuSettingsCheck.Sample? sample = null)
     {
         int frames = AlloyRenderer.FrameSeq;
         long presents = vk.Presents;
@@ -206,6 +207,7 @@ public static unsafe partial class LiveClient
         bool ready = previousMovieDraws is int previous
             ? MovieService.OnScreen && MovieService.StandaloneDraws == previous + 1
             : vk.HostFrameHeld;
+        sample?.Append();
         if (!ready || !vk.AcquiredHostImage || GameGate.AtMainMenu != main || GameGate.InModule != inModule ||
             !ScreenOwner.Present(_window!.Handle) || AlloyGate.Failed || vk.Presents != presents + 1 || vk.Faults != 0)
             throw new InvalidOperationException($"Alloy panel present failed. {GuiPass.Stats()} {AlloyGate.CapabilityReason}");
@@ -276,7 +278,9 @@ public static unsafe partial class LiveClient
             _config?.Queue(width, height, blocked || profiles);
             QueueMenuDebug(width, height, !splash && !blocked && !profiles && notice == null && (show || dialog != null));
             _startupSplash?.RequestView((float)splashAlpha);
-            int frames = PresentPanelFrame(vk, main, false);
+            using var sample = main && menu?.Options == true && !blocked && !profiles && (show || keysView > 0)
+                ? _menuSettingsCheck?.Next(vk, keysView > 0) : null;
+            int frames = PresentPanelFrame(vk, main, false, sample: sample);
             // DbGui.LastIssued belongs to the last submitted view.
             try
             {
@@ -289,6 +293,7 @@ public static unsafe partial class LiveClient
                 _startupSplash?.Presented();
             }
             finally { EndPanelFrame(vk, frames); }
+            sample?.Read();
             if (show) menu!.VerifyFirstPresent(_file!);
             TexRegistry.CheckCatalogAccess();
             if (!_window!.TryPlaceBelow(ref width, ref height, true)) return 3;

@@ -97,6 +97,7 @@ if(movieTrial&&(!menuExitCheck||!alloyRenderer||arg('server')||arg('player-name'
  throw Error('Installed movie check requires the offline, untimed Alloy Exit trial');
 const preMainTrial=menuCheck&&alloyRenderer&&process.env.NWNANALOG_ALLOY_PRE_MAIN_CHECK==='1';
 const menuDisplayTrial=process.env.NWNANALOG_ALLOY_PRE_MAIN_DISPLAY_CHECK==='1';
+const stockWindowBackground=process.env.NWNANALOG_ALLOY_STOCK_WINDOW_BACKGROUND==='1';
 if(menuDisplayTrial&&(!preMainTrial||!localOnly||arg('server')||arg('player-name')||portableData||
    process.env.NWNANALOG_ALLOY_LOGIN_CHECK||process.env.NWNANALOG_ALLOY_DETAILS_CHECK||process.argv.includes('--public-servers')))
  throw Error('Menu display check requires the isolated offline Alloy menu trial');
@@ -616,7 +617,12 @@ async function finish(reason){
    const heldMenuImage=(proof,minView,hides)=>Number.isSafeInteger(proof?.view)&&proof.view>minView&&proof.hides===hides&&
     Number.isSafeInteger(proof.before)&&proof.before>0&&Array.isArray(proof.matched)&&proof.matched.length===2&&
     proof.matched.every(n=>Number.isSafeInteger(n)&&n>=2432&&n<=2560);
+   const coverage=main?.controls?.coverage;
    const verifiedDisplay=!menuDisplayTrial||(preMainBrowser.restored===true&&preMainBrowser.replaced===true&&
+    Number.isSafeInteger(coverage?.changed)&&coverage.changed>=0&&coverage.changed<=640&&
+    Number.isSafeInteger(coverage.leaks)&&coverage.leaks>=0&&coverage.leaks<=coverage.changed&&
+    (!stockWindowBackground||(typeof coverage.source==='string'&&coverage.source!=='loose'&&
+     coverage.changed>=40&&coverage.leaks*100<=coverage.changed))&&
     heldMenuImage(pending,main?.view,1)&&Number.isSafeInteger(pending.restored)&&pending.restored>pending.before&&
     heldMenuImage(replacement,main.openingFailure?.view,0)&&main.openingFailure.view>pending.view&&replacement.before>pending.restored&&
     Number.isSafeInteger(replacement.owner)&&replacement.owner>replacement.view&&Number.isSafeInteger(replacement.after)&&
@@ -626,7 +632,8 @@ async function finish(reason){
     main.hits.every((v,i)=>v.slot===i)&&stages?.length===order.length&&stages.every((s,i)=>
      s.stage===order[i]&&s.mainGate&&!s.inModule&&s.gear?.visible&&s.gear.vertices>0&&!s.gear.shown&&
      s.main?.view===main.view&&s.main.issued>0&&s.main.controls?.length===7&&s.main.controls.every(c=>c.vertices>0)&&
-     s.settings?.open===(i===6||i===7)&&s.settings.keyboard===s.settings.open&&(i===0||s.presents>stages[i-1].presents))&&
+     s.settings?.open===(i===6||i===7)&&s.settings.keyboard===s.settings.open&&
+     (!menuDisplayTrial||s.settings.backdrop===s.settings.open)&&(i===0||s.presents>stages[i-1].presents))&&
     main.controls?.retired&&main.controls.overlap&&main.controls.noise>0&&main.controls.top>0&&main.controls.hint>0&&main.controls.vertices>0&&
     main.controls.tabs?.length===4&&main.controls.tabs.every((t,i)=>t.page===[0,2,3,1][i]&&t.issued>0&&t.rows>0)&&
     main.video?.legacyIdle&&main.video.cancelled&&main.video.escaped&&main.video.stale&&main.video.unchanged&&
@@ -1561,7 +1568,7 @@ async function finish(reason){
        (i===2||i===3?s.selected===32+video.row:s.selected===modes[0].selected))&&
       modes[0].scale===modes[4].scale&&modes[2].scale!==modes[3].scale;
      const game=p?.gameMenuAdmission, prior=p?.stages?.[3];
-     const handoff=game?.parentReleased&&game.inputPolicy?.length===2&&game.inputPolicy.includes(false)&&
+     const handoff=game?.parentReleased&&['custom','stock'].includes(game.bar)&&game.inputPolicy?.length===2&&game.inputPolicy.includes(false)&&
       game.inputPolicy.includes(true)&&game.staleRejected&&game.escaped&&game.unchanged&&
       prior?.pick===1&&game.retired===prior.panel?.view&&game.restored>0&&game.restored!==game.retired;
      const buttons=p?.disabledHits?.length===2&&p.disabledHits[0]===5&&p.disabledHits[1]===6&&

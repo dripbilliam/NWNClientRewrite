@@ -173,8 +173,17 @@ func mount_directory(directory: String, priority: int=10000000, types: Array=[],
 	failure=""
 	var reader:=Loose.new(); var index:=reader.scan(directory,types,profile_safe)
 	if not reader.failure.is_empty(): failure=reader.failure; return false
-	if index.entries.is_empty(): return true
-	layers.append({"kind":"loose","priority":priority,"serial":layers.size(),"storage_class":2,"entries":index.entries,"binding_identity":reader.index_identity,"portrait_alias":portrait_alias,"source_name":directory.replace("\\","/").rstrip("/").get_file()})
+	# The settings frame shares a TGA with other native windows. Omit only
+	# its loose override on opt-in. Preserve the shared directory index
+	# and give this selection its own ordered binding cache identity.
+	var entries: Dictionary = index.entries
+	var identity: String = reader.index_identity
+	if OS.get_environment("NWNANALOG_ALLOY_STOCK_WINDOW_BACKGROUND") == "1" and entries.has("nui_windowh:3"):
+		entries = entries.duplicate()
+		entries.erase("nui_windowh:3")
+		identity += "|without-nui_windowh:3"
+	if entries.is_empty(): return true
+	layers.append({"kind":"loose","priority":priority,"serial":layers.size(),"storage_class":2,"entries":entries,"binding_identity":identity,"portrait_alias":portrait_alias,"source_name":directory.replace("\\","/").rstrip("/").get_file()})
 	invalidate()
 	layers.sort_custom(func(a,b):return a.priority>b.priority or (a.priority==b.priority and a.serial<b.serial))
 	return true

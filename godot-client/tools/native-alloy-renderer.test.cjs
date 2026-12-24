@@ -74,18 +74,22 @@ test('a pregame display check must stay offline and local',()=>{
 test('a held Main must survive minimize and a separate visible browser replacement',()=>{
  const code=host.match(/const pending=main\?\.pendingDisplay, replacement=[\s\S]*?const verifiedDisplay=[\s\S]*?;/)?.[0];
  assert.ok(code);
- const check=(change=()=>{},menuDisplayTrial=true)=>{
-  const main={view:1,openingFailure:{view:6},
+ const check=(change=()=>{},menuDisplayTrial=true,stockWindowBackground=true)=>{
+  const main={view:1,openingFailure:{view:6},controls:{coverage:{source:'key',changed:180,leaks:0}},
    pendingDisplay:{view:5,before:80,restored:81,hides:1,matched:[2432,2560]},
    replacementDisplay:{view:7,before:88,after:89,hides:0,matched:[2559,2544],owner:8,same:2450,slot:5,profile:false}};
   const preMainBrowser={restored:true,replaced:true};
   change(main,preMainBrowser);
-  return runInNewContext(code+'\nverifiedDisplay',{main,preMainBrowser,menuDisplayTrial});
+  return runInNewContext(code+'\nverifiedDisplay',{main,preMainBrowser,menuDisplayTrial,stockWindowBackground});
  };
  assert.equal(check(),true);
  assert.equal(check(m=>Object.assign(m.replacementDisplay,{profile:true,slot:1})),true);
  assert.equal(check(m=>{delete m.replacementDisplay},false),true);
+ assert.equal(check(m=>{m.controls.coverage={source:'loose',changed:89,leaks:86}},true,false),true);
  for(const change of [
+  m=>{delete m.controls.coverage},m=>{delete m.controls},
+  ...[{source:'loose'},{source:undefined},{changed:39},{changed:641},{changed:90.1},{changed:'40'},{leaks:-1},{leaks:2},{leaks:0.5},{leaks:null}]
+   .map(bad=>m=>Object.assign(m.controls.coverage,bad)),
   m=>{delete m.pendingDisplay},m=>{delete m.replacementDisplay},
   (m,b)=>{b.replaced=false},(m,b)=>{b.restored=false},
   m=>{m.pendingDisplay.hides=0},m=>{m.pendingDisplay.restored=80},m=>{m.openingFailure.view=5},

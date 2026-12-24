@@ -548,8 +548,15 @@ static func _game_options(ctx: Dictionary) -> String:
 		var late: Variant = ClassDB.class_call_static(&"NwnAlloy", &"options_pick", ctx.world.generation, retired, 0, 0)
 		if not late is String or not "Stale in-game Options owner" in late:
 			return "Game Options accepted a retired parent hit"
-		if ctx.ui.presentation_enabled == blocked or (state.cxBar != null) == blocked:
-			return "CX quickbar did not follow Game Options gameplay admission"
+		# Both bar modes are native. Check the active owner, and reject a
+		# stale or duplicate bar even if the right one is also present.
+		var bar = ctx.ui.desktop.quickbar
+		var selected: Variant = state.get("cxBar" if ctx.custom else "quickbar")
+		if ctx.ui.presentation_enabled == blocked or state.get("quickbar" if ctx.custom else "cxBar") != null \
+				or (blocked and selected != null) or (not blocked and (not selected is Dictionary \
+				or selected.owner != ctx.proof.owner or selected.view != bar.quickbar_id or selected.presents < 1 \
+				or bar.custom_quickbar() != ctx.custom)):
+			return "Wrong CX quickbar owner during Game Options (custom=%s, blocked=%s)" % [ctx.custom, blocked]
 		checked.append(blocked)
 		if checked.size() == 1:
 			if blocked != original: return "Opening Game Options changed the input policy"
@@ -571,6 +578,7 @@ static func _game_options(ctx: Dictionary) -> String:
 			return "Escape did not restore a fresh Options parent with unchanged preferences"
 		ctx.views.append(ctx.frame.view)
 		ctx.proof.gameMenuAdmission = {"retired":retired, "restored":ctx.frame.view, "staleRejected":true,
+			"bar":"custom" if ctx.custom else "stock",
 			"inputPolicy":checked, "parentReleased":true, "escaped":true, "unchanged":true,
 			"configView":settings_view, "policyField":policy}
 		return ""
@@ -580,6 +588,7 @@ static func _exercise(ctx: Dictionary) -> String:
 	var root: Window = ctx.check.session.root
 	var issue := await _sample(ctx, "idle", false, false)
 	if not issue.is_empty(): return issue
+	ctx.custom = ctx.ui.desktop.quickbar.custom_quickbar()
 	Keyboard._key(root, KEY_O)
 	issue = await _sample(ctx, "options", true, false)
 	if not issue.is_empty(): return issue
