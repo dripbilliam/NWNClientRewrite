@@ -125,7 +125,7 @@ static func check_selection(check, world, visit: Dictionary, proof: Dictionary,
 	if window.mode != Window.MODE_WINDOWED or not window.has_focus(): return "Editor check needs its own focused window"
 	if not intact.call(): return "No initial CX selection"
 	var last_hidden := -1
-	proof.merge({"hidden":0, "lost":false, "restored":false})
+	proof.merge({"hidden":0, "lost":false, "inputReleased":false, "restored":false})
 	var lost := func(): proof.lost = true
 	var requested := false
 	var issue := ""
@@ -149,21 +149,38 @@ static func check_selection(check, world, visit: Dictionary, proof: Dictionary,
 				break
 			proof.hidden += 1
 			if proof.hidden == 1:
+				# X is also the HUD's Examine shortcut. A leaked request can
+				# open a new modal after the hidden editor already passed.
+				proof.hiddenExamines = 0
+				var observe := func(_target): proof.hiddenExamines += 1
+				var hud = check.session.hud
+				hud.examine_requested.connect(observe)
 				_key(window, KEY_X, 120)
 				_key(window, KEY_ESCAPE)
+				hud.examine_requested.disconnect(observe)
+				if proof.hiddenExamines:
+					issue = "Hidden editor input triggered Examine"
+					break
 			if proof.hidden < 6: continue
 			if not intact.call():
 				issue = "Hidden input changed the CX draft or selection"
 				break
+			# The editor rejected both keys and still owns the same selection.
+			# Windows activation can stay with an iconic window.
+			proof.inputReleased = not check.session.gameplay_ui.chat._focused and not check.session.gameplay_ui.chat.keyboard
+			if not proof.inputReleased:
+				issue = "Chat kept focus over the hidden editor"
+				break
 			last_hidden = state.presents
 			window.mode = Window.MODE_WINDOWED
 			continue
-		if not proof.lost or window.mode != Window.MODE_WINDOWED or not renderer.world_presented(world, visit.epoch): continue
+		if window.mode != Window.MODE_WINDOWED or not renderer.world_presented(world, visit.epoch): continue
 		if not window.has_focus() and not requested:
 			requested = true
 			window.grab_focus()
-		if state.presents <= last_hidden or not resumed.call(state): continue
+		if not window.has_focus() or state.presents <= last_hidden or not resumed.call(state): continue
 		proof.restored = intact.call()
+		if not proof.restored: issue = "CX changed the selection after restoring the same document"
 		break
 	if is_instance_valid(window) and window.focus_exited.is_connected(lost): window.focus_exited.disconnect(lost)
 	if check.session.closing or not check.is_processing() or proof.restored: return ""

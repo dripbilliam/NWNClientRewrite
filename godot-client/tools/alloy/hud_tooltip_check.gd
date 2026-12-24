@@ -233,12 +233,21 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 					return "CX did not restore the original portrait actions"
 			if source == "placeable":
 				return _menu_click(window, ui, menu, 0, 549, false)
+			var focus := window.gui_get_focus_owner()
+			var focus_class := focus.get_class() if is_instance_valid(focus) else ""
 			preload("res://tools/alloy/chat_check.gd")._key(window, KEY_ESCAPE)
 			await RenderingServer.frame_post_draw
 			if not check._same_visit(world, visit) or session.closing: return "Lost session closing " + source
 			if desktop.radial_active() or desktop.radial_request_id() != 0 or desktop.quickbar.suppress_chords.call() \
 					or session._alloy_renderer.stats().inventory.menu != null:
-				return "Escape retained the " + source + " menu"
+				var state: Dictionary = session._alloy_renderer.stats()
+				evidence.escape = {"source":source, "visible":desktop.radial_active(), "request":desktop.radial_request_id(),
+					"chordsBlocked":desktop.quickbar.suppress_chords.call(), "cxMenu":state.inventory.menu != null,
+					"before":menu.presentedFrame, "after":session._alloy_renderer.frame_count, "window":window.has_focus(),
+					"chat":ui.chat._focused, "editing":ui.chat.keyboard, "modal":ui.modal_order.has_live_top(),
+					"context":menu.context, "focusControl":focus_class, "inventory":ui.inventory.alloy_inventory._current(),
+					"keyboard":state.interact.mouse.keyboard if state.get("interact") is Dictionary else null}
+				return "Escape retained the " + source + " menu " + str(evidence.escape)
 			if source == "quickbar":
 				var info_error: String = await preload("res://tools/alloy/shortcut_info_check.gd").run(
 						check, world, visit, _button, _menu_click)
@@ -412,7 +421,7 @@ static func _inventory_restore(check, world, visit: Dictionary, cx, before: Dict
 				proof.hiddenSamples = 0
 				continue
 			proof.hiddenSamples += 1
-			if cx._current() or cx.blocks_pointer(Vector2.ZERO):
+			if cx._current() or cx.blocks_pointer(Vector2.ZERO) or cx.ui.chat._focused or cx.ui.chat.keyboard:
 				issue = "Minimized inventory accepted input"
 				break
 			# Revisit the real repository while hidden. Do not force a server
@@ -423,9 +432,11 @@ static func _inventory_restore(check, world, visit: Dictionary, cx, before: Dict
 				continue
 			if proof.hiddenSamples < 6 or cx._dirty: continue
 			proof.hidden = true
+			proof.hiddenPresents = state.presents
 			window.mode = Window.MODE_WINDOWED
 			continue
-		if not proof.lostFocus or window.mode != Window.MODE_WINDOWED or not state.surfaceAligned or not state.surfaceVisible: continue
+		if window.mode != Window.MODE_WINDOWED or not state.surfaceAligned or not state.surfaceVisible \
+				or state.presents <= proof.hiddenPresents: continue
 		if not window.has_focus() and not requested:
 			requested = true
 			window.grab_focus()

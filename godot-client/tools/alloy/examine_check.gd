@@ -83,7 +83,11 @@ static func creature(check, world, visit: Dictionary, id: int, click: Callable) 
 	var owner = world.instances.get(id)
 	if not is_instance_valid(owner) or not session._alloy_renderer.owns_actor(id, owner):
 		return "Lost the picked actor before Examine"
-	session.hud.inspect_entity(id)
+	# Select the actor returned by the real world pick and route X through
+	# the window. The same shortcut must be inert in a minimized editor.
+	session.hud.current_id = id
+	preload("res://tools/alloy/map_note_check.gd")._key(session.root, KEY_X, 120)
+	if ui.examine_requested_target != id: return "Active HUD did not dispatch Examine for the picked actor"
 	for frame in 360:
 		await RenderingServer.frame_post_draw
 		if not check._same_visit(world, visit) or session.closing or owner != world.instances.get(id):

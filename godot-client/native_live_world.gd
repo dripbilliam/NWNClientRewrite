@@ -281,7 +281,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			gameplay_ui.world_camera_yaw=func():return controller.follow_state.quaternion_yaw(controller.follow_state.state.quaternion) if controller.follow_state!=null else NAN
 			transition_targets=preload("res://systems/native_render/transition_targets.gd").new();world.add_child(transition_targets);transition_targets.configure(registry,world.area_id)
 			hud=Hud.new();host.add_child(hud)
-			hud.configure(registry)
+			hud.configure(registry, gameplay_ui.examine_shortcut_allowed)
 			hud.examine_requested.connect(func(id):send({"kind":"examine","generation":epoch,"areaId":world.area_id,"targetId":id}))
 			_native_entry_next(state,"input")
 		"input":
@@ -749,7 +749,7 @@ func receive(message: Dictionary) -> void:
 				gameplay_ui.world_camera_yaw=func(): return controller.follow_state.quaternion_yaw(controller.follow_state.state.quaternion) if controller.follow_state!=null else NAN
 				transition_targets=preload("res://systems/native_render/transition_targets.gd").new(); world.add_child(transition_targets); transition_targets.configure(registry,world.area_id)
 				hud=Hud.new(); host.add_child(hud)
-				hud.configure(registry)
+				hud.configure(registry, gameplay_ui.examine_shortcut_allowed)
 				hud.examine_requested.connect(func(id): send({"kind":"examine","generation":epoch,"areaId":world.area_id,"targetId":id}))
 				creation_trace("snapshot:registry-hud-after-input-before")
 				FrameProfile.finish("transition_registry_hud_ms",transition_began);transition_began=FrameProfile.begin()

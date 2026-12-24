@@ -2404,6 +2404,11 @@ func _process(delta: float) -> void:
 	# A resize awaiting textures can make the UI opaque while the previous
 	# CX surface is still visible. Hide it once even in that interval.
 	if _owner_id and _root.mode == Window.MODE_MINIMIZED and _presented_size != Vector2i.ZERO:
+		# A minimized window can remain active. Chat sync stops below, so
+		# release CX input before hiding this generation's last presentation.
+		var ui = session.get("gameplay_ui")
+		if is_instance_valid(ui) and ui.generation == _generation and is_instance_valid(ui.chat):
+			ui.chat.suspend_input()
 		_hide_world()
 	var world = session.get("world")
 	var panel = session.get("loading_screen")

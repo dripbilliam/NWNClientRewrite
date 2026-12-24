@@ -62,9 +62,11 @@ try {
     $env:NWNANALOG_ALLOY_DISPLAY_CHECK = if ($Display) { '1' } else { '0' }
     $env:NWNANALOG_MOUSE_TRIAL = if ($Pointer) { '1' } else { '0' }
     $env:NWNANALOG_STREAM_TRIAL = $Streaming.ToLowerInvariant()
-    if ($Streaming -eq 'Off') {
-        $null = New-Item -ItemType File -Path (Join-Path $profilePath 'cx.cfg') -Value "ui.streaming=0`n"
-    }
+    # The live display assertions compare the physical viewport with the
+    # internal scene. Request 1:1 in this disposable profile only.
+    $settings = @('post.scale=1')
+    if ($Streaming -eq 'Off') { $settings += 'ui.streaming=0' }
+    [IO.File]::WriteAllLines((Join-Path $profilePath 'cx.cfg'), [string[]]$settings, [Text.UTF8Encoding]::new($false))
     $env:NWNANALOG_TRANSFER_RECOVERY = if ($Recovery) { '1' } else { '0' }
     $env:NWNANALOG_TRANSFER_TRIAL = if ($Transfer) { '1' } else { '0' }
     if ($Transfer) {
@@ -181,16 +183,17 @@ try {
     }
     if ($Display) {
         $prompt = $live.visits[0].dmPrompt.restore
-        if (!$prompt.restored -or !$prompt.lost -or $prompt.hidden -ne 6 -or !$prompt.edit) {
+        if (!$prompt.restored -or !$prompt.inputReleased -or $prompt.hiddenExamines -ne 0 -or $prompt.hidden -ne 6 -or !$prompt.edit) {
             throw 'Missing CX name selection across minimize.'
         }
         $note = $live.visits[0].map.note
         if (!$note.success -or !$note.retired -or $note.commands -ne 0 -or $note.restore.hidden -ne 6 -or
-            !$note.restore.lost -or !$note.restore.restored -or $note.restore.edit -ne $note.edit) {
+            $note.restore.hiddenExamines -ne 0 -or !$note.restore.inputReleased -or !$note.restore.restored -or $note.restore.edit -ne $note.edit) {
             throw 'Missing map note selection or cleanup evidence across minimize.'
         }
         $changes = $live.visits[0].windowChanges
-        if (!$live.visits[0].windowFocus.lost -or !$live.visits[0].windowFocus.restored -or
+        $focus = $live.visits[0].windowFocus
+        if (!$focus.inputReleased -or !$focus.window -or !$focus.chat -or !$focus.restored -or
             ($changes.stage -join ',') -ne 'move,maximize,fullscreen,minimize,restore' -or
             $changes[3].visible -or $changes[3].presents -ne 0 -or $changes[3].stable -lt 6 -or
             ($changes[0,1,2,4] | Where-Object {!$_.visible -or !$_.aligned -or $_.partyScene -le 0 -or

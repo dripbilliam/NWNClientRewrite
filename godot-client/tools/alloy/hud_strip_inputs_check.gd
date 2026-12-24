@@ -431,7 +431,8 @@ func _examine_shortcut() -> void:
 	var input := preload("res://systems/native_hud.gd").new()
 	root.add_child(registry)
 	root.add_child(input)
-	input.configure(registry)
+	var gate := {"admitted":false}
+	input.configure(registry, func() -> bool: return gate.admitted)
 	var selected: Array[int] = []
 	input.examine_requested.connect(func(id): selected.append(id))
 	var first := preload("res://systems/native_render/actor_instance.gd").new()
@@ -442,6 +443,9 @@ func _examine_shortcut() -> void:
 	event.pressed = true
 	registry.register_native(87, disclosed, first)
 	input.inspect_entity(87)
+	input._unhandled_input(event)
+	_check(selected == [87] and input.current_id == 87, "A suspended HUD issued Examine or dropped its target")
+	gate.admitted = true
 	input._unhandled_input(event)
 	_check(input.get_child_count(true) == 0 and "panels" not in input and selected == [87,87],
 			"Examine input created a parallel HUD or lost the X shortcut")
@@ -618,7 +622,9 @@ func _run() -> void:
 		root.add_child(ui.controls)
 		ui.controls.add_child(tips)
 		tips.configure()
-		tips.router.bind_alloy(ui)
+		# This check owns pre-session controls only. Binding a nonexistent
+		# CX session makes each headless tick query its tooltip settings.
+		_check(not tips.router.alloy_bound(), "Pre-session HUD claimed a live CX owner")
 		desktop.owner_ui = ui
 		desktop.rules.text = ui.text
 		desktop.action_queue = actions
@@ -640,7 +646,6 @@ func _run() -> void:
 			strip.setup(desktop)
 		passed = _exercise()
 		desktop.close()
-		tips.router.unbind_alloy(ui)
 		tips.close()
 		ui.controls.free()
 		ui.inventory.free()

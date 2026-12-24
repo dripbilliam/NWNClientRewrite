@@ -1123,6 +1123,9 @@ func blocks_pointer(point: Vector2, for_cx_bar := false) -> bool:
 	if is_instance_valid(conversation) and conversation.visible and conversation.get_global_rect().has_point(point): return true
 	if not is_instance_valid(examine) or not examine.visible: return false
 	return examine.blocks_pointer(point)
+func examine_shortcut_allowed() -> bool:
+	return not closed and presentation_enabled and desktop.panel_input_ready() \
+		and not modal_order.has_live_top() and not key_bindings.blocked()
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not presentation_admitted or playing_options_active: return
 	if alloy_party and (not desktop.panel_input_ready() or inventory.alloy_inventory.keyboard or desktop.alloy_spells.keyboard): return

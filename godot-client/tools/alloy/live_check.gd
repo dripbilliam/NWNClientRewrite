@@ -845,7 +845,17 @@ func _check_window_changes(visit: Dictionary) -> bool:
 	visit.windowMap = {"visibleAtStart":panel.visible, "wantedAtStart":panel.wanted, "requests":[]}
 	var observer := _window_map_request.bind(visit.windowMap)
 	panel.request.connect(observer)
+	# The window can lose and regain focus between two process-frame polls.
+	var window: Window = session.root
+	var on_exit := func() -> void:
+		if step in ["window minimize", "window restore"] and not visit.windowFocus.lost:
+			visit.windowFocus.lost = true
+			visit.windowFocus.releaseStage = step.trim_prefix("window ")
+			visit.windowFocus.releaseSignal = true
+	window.focus_exited.connect(on_exit)
 	var passed := await _run_window_changes(visit)
+	if is_instance_valid(window) and window.focus_exited.is_connected(on_exit):
+		window.focus_exited.disconnect(on_exit)
 	if is_instance_valid(panel) and panel.request.is_connected(observer): panel.request.disconnect(observer)
 	if not passed: return false
 	# This trial deliberately opens the map later, after Examine. Even a brief
@@ -886,10 +896,10 @@ func _run_window_changes(visit: Dictionary) -> bool:
 	# focus. Only renew focus that this trial already held before minimizing.
 	var focus_after_restore := result.has("hudFocus")
 	if focus_after_restore:
-		if not window.has_focus():
+		if not window.has_focus() or not session.gameplay_ui.chat._focused:
 			_fail("Private HUD needs its initial keyboard focus before display changes")
 			return false
-		visit.windowFocus = {"lost": false, "requested": false, "restored": false}
+		visit.windowFocus = {"lost": false, "inputReleased": false, "requested": false, "restored": false}
 	var pos := window.position
 	var size := window.size
 	var other := original
@@ -928,7 +938,8 @@ func _run_window_changes(visit: Dictionary) -> bool:
 				window.mode = mode
 				window.size = size
 				window.position = pos
-		var start: int = renderer.stats().presents
+		var before: Dictionary = renderer.stats()
+		var start: int = before.presents
 		var stable := 0
 		var last := start
 		for i in 240:
@@ -941,8 +952,8 @@ func _run_window_changes(visit: Dictionary) -> bool:
 			if state.faults or state.skipped or state.generation != visit.generation or state.frames != state.presents:
 				issue = "Lost an Alloy frame during " + stage
 				break
-			# The minimize notification can trail the first restored draws.
-			# Count input only after observing the old focus leave this window.
+			# Windows may retain activation on minimize. Record the OS edge
+			# separately from the input state actually delivered to CX.
 			if focus_after_restore and stage in ["minimize", "restore"] and not visit.windowFocus.lost and not window.has_focus():
 				visit.windowFocus.lost = true
 				visit.windowFocus.releaseStage = stage
@@ -955,6 +966,15 @@ func _run_window_changes(visit: Dictionary) -> bool:
 					break
 				stable += 1
 				if stable >= 6:
+					if focus_after_restore:
+						var hidden_chat = session.gameplay_ui.chat
+						visit.windowFocus.hiddenWindow = window.has_focus()
+						visit.windowFocus.hiddenChat = hidden_chat._focused
+						visit.windowFocus.inputReleased = not hidden_chat._focused and not hidden_chat.keyboard
+						if not visit.windowFocus.inputReleased:
+							if i == 239:
+								issue = "CX chat retained focus while minimized " + str(visit.windowFocus)
+							continue
 					var retained: Variant = state.get("partyPanel")
 					var before_hide: Dictionary = visit.windowChanges.back()
 					if not retained is Dictionary or retained.owner != world.controlled_id \
@@ -986,7 +1006,7 @@ func _run_window_changes(visit: Dictionary) -> bool:
 				continue
 			if stage == "restore" and focus_after_restore:
 				var chat = session.gameplay_ui.chat
-				if state.presents <= start or not visit.windowFocus.lost: continue
+				if state.presents <= start or not visit.windowFocus.inputReleased: continue
 				visit.windowFocus.window = window.has_focus()
 				visit.windowFocus.chat = chat.active() and chat._focused
 				if not visit.windowFocus.window and not visit.windowFocus.requested:
@@ -1005,12 +1025,22 @@ func _run_window_changes(visit: Dictionary) -> bool:
 				var custom: Variant = state.get("cxBar")
 				var cx_ok: bool = custom is Dictionary and custom.visible and custom.active and custom.owner == world.controlled_id \
 						and custom.cmds > 0 and custom.types.get("Skin",0) > 0 and custom.types.get("Icon",0) > 0
-				var stock_ok: bool = bar is Dictionary and bar.owner == world.controlled_id and bar.issued != null and bar.issued >= 12
-				if stock_ok == cx_ok or not hud is Dictionary or not hud.capture or hud.owner != world.controlled_id \
-						or (cx_ok and (hud.issued == null or hud.issued < 4)) or (stock_ok and hud.issued != null) \
+				var stock_ok: bool = bar is Dictionary and bar.owner == world.controlled_id and bar.presents >= stable
+				var compass: Variant = state.get("compass")
+				var issued_ok := false
+				var party_start: int = before.partyPanel.presents if before.get("partyPanel") is Dictionary else 0
+				if hud is Dictionary and hud.presents >= party_start + stable and hud.scene and hud.camera \
+						and hud.portrait == visit.partyPanel.portrait:
+					if visit.get("compass") is Dictionary:
+						var right := roundi(window.get_visible_rect().size.x)
+						var requests: int = before.compass.requests if before.get("compass") is Dictionary else 0
+						issued_ok = preload("res://tools/alloy/quickbar_check.gd").compass_submitted(state, world.controlled_id, right) \
+								and compass.requests >= requests + stable
+					elif compass == null:
+						issued_ok = (stock_ok and bar.issued != null and bar.issued >= 12 and hud.issued == null) \
+								or (cx_ok and hud.issued != null and hud.issued >= 4)
+				if stock_ok == cx_ok or not issued_ok or not hud.capture or hud.owner != world.controlled_id \
 						or Rect2i(hud.x, hud.y, hud.width, hud.height) != Rect2i(PartyLayout.panel_rect(window.get_visible_rect())):
-					# DbGui.LastIssued belongs only to the final stock view. A
-					# later map or dialog can leave the party count unattributed.
 					var reported := []
 					for key in ["actionQueue", "effectBar", "characterSheet", "journal", "players",
 							"compass", "mapPanel", "mapNote", "store", "barter", "invitation", "examine",
@@ -1021,6 +1051,7 @@ func _run_window_changes(visit: Dictionary) -> bool:
 						"mapVisible": is_instance_valid(map) and map.visible,
 						"mapWanted": is_instance_valid(map) and map.wanted,
 						"stockBar": stock_ok, "customBar": cx_ok, "focus": window.has_focus(),
+						"compass": compass, "partyStart": party_start,
 						"panel": hud, "expectedRect": str(PartyLayout.panel_rect(window.get_visible_rect()))}
 					issue = "Could not verify the native HUD during " + stage + " " + str(visit.windowHudFailure)
 					break
@@ -1039,6 +1070,8 @@ func _run_window_changes(visit: Dictionary) -> bool:
 				_capture_client(visit, stage)
 				visit.windowChanges.append({"stage":stage, "screen":window.current_screen, "width":state.width, "height":state.height,
 					"partyScene":hud.scene, "partyCamera":hud.camera, "mapHit":map_button.get("model_name"),
+					"partyPresents":hud.presents - party_start, "partyDraws":hud.issued,
+					"compassDraws":compass.issued if compass is Dictionary else null,
 					"quickbarOwner":live_bar, "quickbarScene":bar.scene if stock_ok else null,
 					"quickbarDraws":bar.issued if stock_ok else null, "cxCommands":custom.cmds if cx_ok else null,
 					"x":window.position.x, "y":window.position.y, "aligned":state.surfaceAligned, "visible":state.surfaceVisible,
@@ -2667,11 +2700,20 @@ func _process(_delta: float) -> void:
 				_fail("Changed world while examining a target")
 				return
 			if step == "moving target":
+				var hud_trial: bool = result.functional_only and result.endpoint == "127.0.0.1:5135" \
+						and OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1"
+				if hud_trial:
+					# The restore can be followed by a delayed activation change.
+					# Give the private window one request before the first live key.
+					if not session.root.has_focus() and not result.hudFocus.has("examineRequested"):
+						result.hudFocus.examineRequested = true
+						session.root.grab_focus()
+					if not session.gameplay_ui.desktop.panel_input_ready() or not session.gameplay_ui.chat._focused: return
 				var picked := _pick_actor(world, renderer)
 				if picked.is_empty(): return
 				_leg_hits.clear()
 				result.visits[0].actor_pick = picked
-				if result.functional_only and result.endpoint == "127.0.0.1:5135" and OS.get_environment("NWNANALOG_ALLOY_HUD_CHECK") == "1":
+				if hud_trial:
 					_advance("creature examine", 18)
 					var issue: String = await preload("res://tools/alloy/examine_check.gd").creature(
 							self, world, result.visits[0], picked.id, preload("res://tools/alloy/hud_tooltip_check.gd")._button)

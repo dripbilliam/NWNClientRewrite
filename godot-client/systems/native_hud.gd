@@ -5,7 +5,10 @@ signal examine_requested(id: int)
 var registry
 var current_id := -1
 
-func configure(value) -> void:
+var _shortcut_allowed: Callable
+
+func configure(value, shortcut_allowed: Callable) -> void:
+	_shortcut_allowed = shortcut_allowed
 	registry = value
 	registry.entity_withdrawn.connect(_withdraw)
 
@@ -19,4 +22,6 @@ func inspect_entity(id: int) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_X:
-		inspect_entity(current_id)
+		# Hidden editors deliberately release input. Don't turn that same
+		# event into a world request while the window or HUD is unavailable.
+		if _shortcut_allowed.is_valid() and _shortcut_allowed.call(): inspect_entity(current_id)

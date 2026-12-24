@@ -187,9 +187,14 @@ static func _held(check, world, visit: Dictionary, held: int, proof: Dictionary)
 			if button.is_visible_in_tree() != (index / 12 == held):
 				return "Incorrect native slot eligibility on page %s for %s" % [held, index]
 			if not button.is_visible_in_tree(): continue
-			if not button.call(&"_has_point", button.size * 0.5) or not button.tooltip_text.is_empty() \
+			var hit: bool = button.call(&"_has_point", button.size * 0.5)
+			if not hit or not button.tooltip_text.is_empty() \
 					or button.get_meta(&"native_tooltip_managed", false) or not button.payload.is_empty():
-				return "Missing native hit or duplicate slot tooltip/drag owner " + str(index)
+				return "Missing native hit or duplicate slot tooltip/drag owner " + str({"slot":index, "held":held,
+					"hit":hit, "label":not button.tooltip_text.is_empty(),
+					"managed":button.get_meta(&"native_tooltip_managed", false), "payload":not button.payload.is_empty(),
+					"rect":str(button.get_global_rect()), "pointer":native.pointer, "window":check.session.root.has_focus(),
+					"chat":check.session.gameplay_ui.chat._focused, "presents":state.presents - before})
 			hits.append(index)
 		if hits.size() != 12: return "Missing CX quickbar input controls"
 		if native.spellRows <= 0: return "Missing active CX spell rows"
@@ -449,6 +454,19 @@ static func _item_buttons(check, world, visit: Dictionary) -> String:
 			return ""
 	return "CX did not record both cleric item spell textures"
 
+# DbGui exposes a count only for the last stock view. The compass is
+# submitted after both the party panel and the stock strip.
+static func compass_submitted(state: Dictionary, owner: int, right: int) -> bool:
+	var compass: Variant = state.get("compass")
+	var stock: Variant = state.get("quickbar")
+	return compass is Dictionary and compass.owner == owner and compass.attached and compass.runs == 1 \
+			and compass.scene > 0 and compass.camera > 0 and compass.requests >= 2 \
+			and compass.width == 80 and compass.height > 75 and compass.x + compass.width == right \
+			and compass.length == 12 and compass.time >= 0 and compass.time <= 12 \
+			and compass.issued != null and compass.issued >= 4 and compass.vertices > 0 \
+			and str(compass.heading).ends_with("°") and state.partyPanel.issued == null \
+			and (not stock is Dictionary or stock.issued == null)
+
 # The preference belongs to the HUD, even with a hidden stock strip.
 # The last GuiPass submission belongs only to the last admitted view.
 static func _compass(check, world, visit: Dictionary, mode: String) -> String:
@@ -470,11 +488,7 @@ static func _compass(check, world, visit: Dictionary, mode: String) -> String:
 		var stock: Variant = state.get("quickbar")
 		if (mode == "custom") != (state.get("cxBar") is Dictionary) or (mode == "stock") != (stock is Dictionary):
 			continue
-		if compass.owner != world.controlled_id or not compass.attached or compass.runs != 1 \
-				or compass.width != 80 or compass.height <= 75 or compass.length != 12 or compass.issued < 4 \
-				or compass.vertices <= 0 or not str(compass.heading).ends_with("°") or compass.time < 0 or compass.time > 12 \
-				or compass.x + compass.width != roundi(bar.get_viewport().get_visible_rect().size.x) \
-				or state.partyPanel.issued != null or (stock is Dictionary and stock.issued != null):
+		if not compass_submitted(state, world.controlled_id, roundi(bar.get_viewport().get_visible_rect().size.x)):
 			return "Unexpected live compass submission " + str(compass)
 		var proof: Dictionary = visit.compassCheck
 		if proof.has("custom") and proof.custom.scene != compass.scene:
