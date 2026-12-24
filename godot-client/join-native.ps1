@@ -268,8 +268,11 @@ $nativeStart.FileName=Join-Path $nativeRoot 'node_modules/electron/dist/electron
 $nativeStart.WorkingDirectory=$nativeRoot;$nativeStart.UseShellExecute=$false;$nativeStart.CreateNoWindow=$true
 $nativeStart.Environment.Remove('ELECTRON_RUN_AS_NODE')|Out-Null
 $nativeStart.Environment['NWN_PARTICLE_KERNEL']='compiled'
-# Scope the artwork choice to this launch, including menu, travel and rejoin.
-$nativeStart.Environment['NWNANALOG_ALLOY_STOCK_WINDOW_BACKGROUND'] = if($StockWindowBackground){'1'}else{'0'}
+# The graphical host defaults to the readable stock window. Pass
+# -StockWindowBackground:$false to keep loose UI artwork for this launch.
+if($PSBoundParameters.ContainsKey('StockWindowBackground')){
+ $nativeStart.Environment['NWNANALOG_ALLOY_STOCK_WINDOW_BACKGROUND'] = if($StockWindowBackground){'1'}else{'0'}
+}
 if($Headless){$nativeStart.ArgumentList.Add('--disable-gpu')}
 $nativeStart.ArgumentList.Add((Join-Path $PSScriptRoot 'tools/native-session-bootstrap.cjs'))
 $nativeStart.ArgumentList.Add('--run='+$Run)

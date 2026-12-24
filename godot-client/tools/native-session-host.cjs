@@ -97,7 +97,7 @@ if(movieTrial&&(!menuExitCheck||!alloyRenderer||arg('server')||arg('player-name'
  throw Error('Installed movie check requires the offline, untimed Alloy Exit trial');
 const preMainTrial=menuCheck&&alloyRenderer&&process.env.NWNANALOG_ALLOY_PRE_MAIN_CHECK==='1';
 const menuDisplayTrial=process.env.NWNANALOG_ALLOY_PRE_MAIN_DISPLAY_CHECK==='1';
-const stockWindowBackground=process.env.NWNANALOG_ALLOY_STOCK_WINDOW_BACKGROUND==='1';
+const stockWindowBackground=alloyRenderer&&process.env.NWNANALOG_ALLOY_STOCK_WINDOW_BACKGROUND!=='0';
 if(menuDisplayTrial&&(!preMainTrial||!localOnly||arg('server')||arg('player-name')||portableData||
    process.env.NWNANALOG_ALLOY_LOGIN_CHECK||process.env.NWNANALOG_ALLOY_DETAILS_CHECK||process.argv.includes('--public-servers')))
  throw Error('Menu display check requires the isolated offline Alloy menu trial');
@@ -1588,6 +1588,7 @@ async function finish(reason){
      const buttons=p?.disabledHits?.length===2&&p.disabledHits[0]===5&&p.disabledHits[1]===6&&
       p.closeHits?.length===2&&p.closeHits[0]===0&&p.closeHits[1]===8;
      return buttons&&handoff&&resolution&&controls&&p?.success&&p.owner===v.controlled?.id&&p.generation===v.epoch&&p.childVerified&&p.earlyEscapeRejected&&p.retiredRejected&&p.released&&p.loadHover?.vertices>0&&p.loadHover?.model==='options'&&
+      typeof p.backgroundSource==='string'&&p.backgroundSource.length>0&&(!stockWindowBackground||p.backgroundSource!=='loose')&&
       p.stages?.length===expected.length&&p.stages.every((s,i)=>{
        const parent=['options','cancelled','returned','hover','pressed','reopened','held','newParent','staleRelease'].includes(s.stage);
        const open=['pressed','released','held','interrupted','newParent','staleRelease','resumed'].includes(s.stage);
@@ -4163,6 +4164,8 @@ async function finish(reason){
   NWN_CLIENT_NOTICE_ELECTRON_DIRECTORY:portableData?'':process.env.NWN_CLIENT_NOTICE_ELECTRON_DIRECTORY??'',
  };
  const nativeEnvironment={...process.env,...renderConfiguration.environment,...noticeEnvironment};
+ // Set one choice for every catalog opened by this client, including area changes and reconnects.
+ nativeEnvironment.NWNANALOG_ALLOY_STOCK_WINDOW_BACKGROUND=stockWindowBackground?'1':'0';
  // Match the recorder actually started by this host. An inherited flag
  // cannot turn the recording notice on or off independently of it.
  nativeEnvironment.NWNANALOG_ALLOY_RECORDING_NOTICE=recordLoading?'1':'0';

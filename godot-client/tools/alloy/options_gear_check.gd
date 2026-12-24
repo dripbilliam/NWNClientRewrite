@@ -130,6 +130,16 @@ static func _sample(ctx: Dictionary, stage: String, parent: bool, settings_open:
 				or spells.events != 0 or spells.check.menu != null or ctx.cx.keyboard != settings_open:
 			return "Settings ownership mismatch " + str(last)
 		if settings_open and (settings.vertices <= 0 or not settings.backdrop): continue
+		if settings_open:
+			# Observe the current world's catalog alongside CX's real frame submission.
+			var art: Dictionary = ctx.world.catalog.location("nui_windowh", 3)
+			if art.is_empty(): return "Missing settings background in the world catalog"
+			var source: String = art.layer.kind
+			if ctx.proof.get("backgroundSource", source) != source:
+				return "Settings artwork changed within one admission"
+			if source == "loose" and OS.get_environment("NWNANALOG_ALLOY_STOCK_WINDOW_BACKGROUND") == "1":
+				return "Loose artwork replaced the stock settings background"
+			ctx.proof.backgroundSource = source
 		if not settings_open and settings.vertices != 0: return "Closed settings still draw " + str(last)
 		if not active and ctx.ui.key_bindings.blocked() != settings_open:
 			return "Gameplay shortcuts did not follow the CX settings window " + stage

@@ -174,7 +174,7 @@ func mount_directory(directory: String, priority: int=10000000, types: Array=[],
 	var reader:=Loose.new(); var index:=reader.scan(directory,types,profile_safe)
 	if not reader.failure.is_empty(): failure=reader.failure; return false
 	# The settings frame shares a TGA with other native windows. Omit only
-	# its loose override on opt-in. Preserve the shared directory index
+	# its loose override when stock artwork is selected. Preserve the shared directory index
 	# and give this selection its own ordered binding cache identity.
 	var entries: Dictionary = index.entries
 	var identity: String = reader.index_identity

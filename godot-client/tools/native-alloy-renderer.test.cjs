@@ -55,6 +55,17 @@ test('the recorded-load notice follows the actual recorder flag, even with inher
  }
 });
 
+test('graphical catalogs use the stock background by default and allow a loose skin on request',()=>{
+ const choice=host.match(/^const stockWindowBackground=.*;$/m);
+ const launch=host.match(/^ nativeEnvironment\.NWNANALOG_ALLOY_STOCK_WINDOW_BACKGROUND=.*;$/m);
+ assert.ok(choice&&launch);
+ for(const [alloyRenderer,flag,expected] of [[true,undefined,'1'],[true,'0','0'],[true,'1','1'],[false,undefined,'0'],[false,'1','0']]){
+  const nativeEnvironment={},env=flag===undefined?{}:{NWNANALOG_ALLOY_STOCK_WINDOW_BACKGROUND:flag};
+  runInNewContext(choice[0]+'\n'+launch[0],{alloyRenderer,process:{env},nativeEnvironment});
+  assert.equal(nativeEnvironment.NWNANALOG_ALLOY_STOCK_WINDOW_BACKGROUND,expected);
+ }
+});
+
 test('a pregame display check must stay offline and local',()=>{
  const guard=host.match(/const preMainTrial=menuCheck&&alloyRenderer&&[^;]+;[\s\S]*?throw Error\('Menu display check requires [^;]+;/);
  assert.ok(guard);
