@@ -22,18 +22,41 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
+    // ClientArea may position a large backdrop beyond both the floor and the
+    // border ring. Its child references live until the area is retired. Cell
+    // indices are nonnegative and border strips count down from -1.
+    private const int ExteriorReferences = int.MinValue;
+    private bool _hasExteriorStatics;
+
+    private int SceneryReferenceOwner(Vector3 point, int tile)
+    {
+        TileBuild.Cell(point, out int x, out int y);
+        if ((uint)x >= _width || (uint)y >= _cells / _width) return ExteriorReferences;
+        if (tile < 0 || SceneDb.TileIsBorder[tile])
+            throw new InvalidDataException($"Missing interior terrain at {point}.");
+        return y * _width + x;
+    }
+
+    private void RetireExteriorStatics()
+    {
+        if (!_hasExteriorStatics) return;
+        // SceneRevoke releases populated cells. CX also indexes statics by
+        // coordinates that have no tile, so finish the standalone world's
+        // placement lifetime before the scene detaches its remaining members.
+        TileBuild.SceneRevoke(Scene);
+        if (SceneDb.Tiles.Live != 0 || DbScene.World() != Scene) return;
+        TileBuild.ResetAll();
+    }
+
     internal void PlaceScenery(uint id, string name, Vector3 point, Quaternion turn)
     {
         if (_props.ContainsKey(id) || _actors.ContainsKey(id) || string.IsNullOrWhiteSpace(name) ||
             !float.IsFinite(point.LengthSquared()) || !float.IsFinite(turn.LengthSquared()) ||
             MathF.Abs(turn.LengthSquared() - 1) > .001f)
             throw new InvalidDataException($"Invalid or duplicate ClientArea static placement {id}.");
-        // The cell owns the placement and its lights. SceneRevoke visits
-        // only placed cells, so an orphan outside the area cannot be admitted.
         int tile = TileBuild.At(Scene, point);
-        if (tile < 0 || SceneDb.TileIsBorder[tile])
-            throw new InvalidDataException($"Static placement {id} has no terrain cell at {point}.");
-        int index = SceneDb.TileGridY[tile] * _width + SceneDb.TileGridX[tile];
+        int index = SceneryReferenceOwner(point, tile);
+        if (index == ExteriorReferences) _hasExteriorStatics = true;
         DbId owner = default;
         try
         {
@@ -54,9 +77,9 @@ internal sealed partial class LiveArea
         }
         catch
         {
-            // A failed lookup has no owner. A rejected tree, however, has
-            // already entered the cell. Only CX can retire that whole cell.
-            if (!owner.IsNull) DeleteTile(index);
+            // Only an interior placement owns a removable grid cell. The
+            // area teardown also covers a partially admitted exterior tree.
+            if (!owner.IsNull && index != ExteriorReferences) DeleteTile(index);
             throw;
         }
     }

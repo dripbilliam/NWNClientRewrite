@@ -11,6 +11,7 @@ func _publish_statics(stream: AreaStream, generation: int, rows: Array, original
 			"Godot tile replacement path in an Alloy world"): return false
 	var count := _placements.filter(func(p): return MODELS[p.Appearance] == "plc_g01").size()
 	if not _check(count == 4, "expected four full wagons"): return false
+	count += EXTERIOR.size()
 	for invalid in [[],[""],[7],["missing_prop_404"]]:
 		var failure: String = ClassDB.class_call_static(BACKEND, &"reload_models", generation, invalid)
 		if not _check(not failure.is_empty() and failure != "area_pending","invalid reload admitted"): return false
@@ -32,7 +33,7 @@ func _publish_statics(stream: AreaStream, generation: int, rows: Array, original
 		var updates: Dictionary = _stats().modelReload
 		if not original and action == "S":
 			# Two installed fx_ref occurrences per owner. Only the child
-			# is edited here. CX discovers the four dependent static trees.
+			# is edited here. CX discovers interior and exterior static trees.
 			if not _check(updates.children == count * 2, "missing reference owners " + str(updates)): return false
 			var error: String = ClassDB.class_call_static(BACKEND, &"reload_models", generation, ["fx_ref"])
 			if not _check(error.is_empty(), "referenced model reload " + error): return false
@@ -42,7 +43,7 @@ func _publish_statics(stream: AreaStream, generation: int, rows: Array, original
 		elif not _check(updates.children == 0, "retained references " + str(updates)): return false
 		if not _check(updates.calls == n and updates.statics == n * count and updates.swapped == n * count
 				and updates.walkmeshes == 0 and updates.tiles == 0, "static reload " + str(updates)): return false
-		if not _count(generation, STATIC_COUNT, 0) or not _inspect_statics(generation): return false
+		if not _count(generation, STATIC_COUNT + EXTERIOR.size(), 0) or not _inspect_statics(generation): return false
 	# In-place replacement of the underlying cell models and companion
 	# walkmeshes must preserve all client-owned static placements.
 	var keys := []
@@ -56,6 +57,6 @@ func _publish_statics(stream: AreaStream, generation: int, rows: Array, original
 	var swaps: Dictionary = _stats().modelReload
 	if not _check(swaps.tiles == cells and swaps.statics == n * count and swaps.calls == n + 1,
 			"unexpected terrain owners " + str(swaps)): return false
-	if not _count(generation, STATIC_COUNT, 0) or not _inspect_statics(generation): return false
+	if not _count(generation, STATIC_COUNT + EXTERIOR.size(), 0) or not _inspect_statics(generation): return false
 	print("CX static model reload verified ",generation," ",swaps)
 	return true

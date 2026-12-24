@@ -55,9 +55,12 @@ internal sealed partial class LiveArea
     {
         var obj = _props[id];
         int o = obj.Index, cell = TileBuild.At(Scene, pos);
+        bool inside = pos.X >= 0 && pos.Y >= 0 && pos.X < _width * TileBuild.TileSize &&
+            pos.Y < (_cells / _width) * TileBuild.TileSize;
         if (!SceneDb.Objects.Valid(obj) || !TileBuild.IsStatic(obj) || !SceneDb.HitObjStatic[o] ||
-            SceneDb.ObjScene[o] != Scene || !_placeables.Contains(obj) || cell < 0 ||
-            !SceneDb.Objects.Valid(SceneDb.TileObj[cell]) || SceneDb.TileObj[cell] == obj ||
+            SceneDb.ObjScene[o] != Scene || !_placeables.Contains(obj) ||
+            (inside && (cell < 0 || SceneDb.TileIsBorder[cell])) ||
+            (cell >= 0 && (!SceneDb.Objects.Valid(SceneDb.TileObj[cell]) || SceneDb.TileObj[cell] == obj)) ||
             (SceneDb.ObjFlags[o] & (ObjFlag.Tile | ObjFlag.Static)) != ObjFlag.Static ||
             SceneDb.ObjModel[o]?.Name != name || !ReferenceEquals(SceneDb.ObjModel[o], ModelCache.FindModel(name)) ||
             Vector3.DistanceSquared(SceneDb.ObjPos[o], pos) > 1e-9f ||
@@ -71,8 +74,8 @@ internal sealed partial class LiveArea
     internal void CheckStaticCell(ExtenderLog log)
     {
         var groups = _props.GroupBy(p => TileBuild.At(Scene, SceneDb.ObjPos[p.Value.Index]))
-            .OrderByDescending(g => g.Count()).ToArray();
-        if (groups.Length < 2 || groups[0].Count() < 2)
+            .OrderByDescending(g => g.Key >= 0 && !SceneDb.TileIsBorder[g.Key] ? g.Count() : 0).ToArray();
+        if (groups.Length < 2 || groups[0].Key < 0 || groups[0].Count() < 2)
             throw new InvalidDataException("Expected multiple cells and sibling placements.");
         int t = groups[0].Key, x = SceneDb.TileGridX[t], y = SceneDb.TileGridY[t];
         var terrain = SceneDb.TileObj[t];

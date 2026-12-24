@@ -7,6 +7,7 @@ const AREA_NAME := "map_m1q3p001"
 const FIRST_STATIC := 1001
 const STATIC_COUNT := 26
 const DYNAMIC_ID := 2001
+const EXTERIOR := [Vector3(-53.5, 40, -27.01139), Vector3(45,15,0.2), Vector3(15,40,0)]
 const ABSENT_MODEL := "missing_prop_404"
 const MODELS := {
 	33:"plc_f02", 40:"plc_f09", 41:"plc_f10", 42:"plc_g01", 111:"plc_o03",
@@ -68,7 +69,7 @@ func _check_static_owners(generation: int) -> bool:
 	if not _reject_static(generation - 1, DYNAMIC_ID, "plc_g01", 15.0, "stale generation") \
 			or not _reject_static(generation, FIRST_STATIC, "plc_g01", 15.0, "duplicate static ID") \
 			or not _reject_static(generation, DYNAMIC_ID, ABSENT_MODEL, 15.0, "missing model in a valid cell") \
-			or not _reject_static(generation, DYNAMIC_ID, "plc_g01", 45.0, "outside the 4x4 grid"): return false
+			or not _reject_static(generation, DYNAMIC_ID, ABSENT_MODEL, 45.0, "missing model outside grid"): return false
 	var pose_error: String = ClassDB.class_call_static(BACKEND, &"pose", generation, FIRST_STATIC,
 			15.0, 15.0, 0.2, 0.0, 0.0, 0.0, 1.0, 1.0)
 	if not _check(not pose_error.is_empty(), "dynamic pose touched static scenery"): return false
@@ -81,8 +82,21 @@ func _check_static_owners(generation: int) -> bool:
 			15.0, 15.0, 0.2, 0.0, 0.0, 0.0, 1.0, 1.0)
 	if not _check(error.is_empty(), "dynamic wagon pose " + error) or not _count(generation, STATIC_COUNT, 1): return false
 	error = ClassDB.class_call_static(BACKEND, &"remove", generation, DYNAMIC_ID)
-	return _check(error.is_empty(), "dynamic wagon removal " + error) \
-		and _count(generation, STATIC_COUNT, 0) and _inspect_statics(generation)
+	if not _check(error.is_empty(), "dynamic wagon removal " + error) \
+			or not _count(generation, STATIC_COUNT, 0) or not _inspect_statics(generation): return false
+	# Keep actual server coordinates outside the grid, even beyond the border
+	# ring. Reuse these IDs on the next visit after checking model retirement.
+	for i in EXTERIOR.size():
+		var at: Vector3 = EXTERIOR[i]
+		var id := DYNAMIC_ID + i
+		error = ClassDB.class_call_static(BACKEND, &"place_static", generation, id, "plc_g01",
+				at.x,at.y,at.z,0.0,0.0,0.0,1.0)
+		if not _check(error.is_empty(), "exterior placement " + error): return false
+		error = ClassDB.class_call_static(BACKEND, &"check_static_scenery", generation, id, "plc_g01",
+				at.x,at.y,at.z,0.0,0.0,0.0,1.0)
+		if not _check(error.is_empty(), "exterior static owner " + error): return false
+	print("Verified exterior statics ", generation, " ", EXTERIOR)
+	return _count(generation, STATIC_COUNT + EXTERIOR.size(), 0)
 
 func _publish_statics(stream: AreaStream, generation: int, rows: Array, original: bool) -> bool:
 	var error: String = ClassDB.class_call_static(BACKEND, &"grass_options", generation, 0, 900.0, 225.0, 0.0, 0.0, 0)

@@ -17,7 +17,8 @@ internal sealed unsafe partial class ConfigWindow
         float Min = 0, float Max = 0, float Step = 1, Choice[]? Choices = null);
     private sealed record Notices(string[] Names, string Body, bool External, int Selected);
     private sealed record Inspection(string[] Labels, string Filter, bool CreaturesOnly,
-        string Detail, string Status, bool CanExport, int Revision, int Selected = -1);
+        string Detail, string Status, bool CanExport, int Revision, int Selected = -1,
+        int ListPage = 0, int ListPages = 1, int DetailPage = 0, int DetailPages = 1);
     private sealed record Settings(Field[]? Fields = null, bool CanSave = false, bool CanCancel = false,
         string Error = "", bool Covered = false, string Title = "Game Options", Notices? Licences = null,
         bool Auxiliary = false, Inspection? Inspector = null, StorageData? Storage = null, ToolData? Tools = null);
@@ -64,6 +65,8 @@ internal sealed unsafe partial class ConfigWindow
             if (settings.Fields != null || settings.Licences != null || settings.Auxiliary ||
                 inspection.Labels == null || inspection.Labels.Any(label => label == null) ||
                 inspection.Selected < -1 || inspection.Selected >= inspection.Labels.Length ||
+                inspection.ListPage < 0 || inspection.ListPage >= inspection.ListPages ||
+                inspection.DetailPage < 0 || inspection.DetailPage >= inspection.DetailPages ||
                 inspection.Filter == null || inspection.Detail == null || inspection.Status == null)
                 throw new InvalidDataException("Invalid entity inspector data.");
             if (_settings.Inspector is not { } old || (settings.Covered && !Covered))
@@ -323,7 +326,25 @@ internal sealed unsafe partial class ConfigWindow
         }
         _bounds["@detail"] = nk_widget_bounds(ctx);
         Edit(ctx, data.Detail, out _, readOnly: true);
-        nk_layout_row_dynamic(ctx, 24, 1);
+        int pagers = (data.ListPages > 1 ? 1 : 0) + (data.DetailPages > 1 ? 1 : 0);
+        nk_layout_row_template_begin(ctx, 24);
+        for (int i = 0; i < pagers; i++)
+        {
+            nk_layout_row_template_push_static(ctx, 34);
+            nk_layout_row_template_push_static(ctx, 110);
+            nk_layout_row_template_push_static(ctx, 34);
+        }
+        nk_layout_row_template_push_dynamic(ctx);
+        nk_layout_row_template_end(ctx);
+        void Pages(string id, string label, int page, int count)
+        {
+            if (count <= 1) return;
+            if (Button(ctx, id + "Prev", "<", page > 0)) Send(id + "Prev", data.Revision);
+            nk_label(ctx, $"{label} {page + 1}/{count}", TextLeft);
+            if (Button(ctx, id + "Next", ">", page + 1 < count)) Send(id + "Next", data.Revision);
+        }
+        Pages("@list", "List", data.ListPage, data.ListPages);
+        Pages("@detail", "Details", data.DetailPage, data.DetailPages);
         _bounds["@status"] = nk_widget_bounds(ctx);
         nk_label(ctx, data.Status, TextLeft);
         nk_layout_row_dynamic(ctx, 29, 4);

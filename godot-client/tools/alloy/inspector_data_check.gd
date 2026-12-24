@@ -53,6 +53,45 @@ func _exercise(model: Inspection, game: Gameplay, world: World, scope: Dictionar
 		"inspector events did not select the received object")
 	panel._action("@export", next.revision)
 	_expect(model.last_export.is_empty(), "stale export was accepted")
+	# A selected record and a crowded area can each exceed the native 128 KiB
+	# string limit. Check the serialized envelope, not just the display text.
+	var oversized := actor.duplicate(true)
+	oversized.replicated.description = "雪🪄\n\t\"\\".repeat(20000)
+	game._update_disclosures([oversized], [])
+	panel._action("@refresh", null)
+	var large := model.detail
+	_expect(large.to_utf8_buffer().size() > 131072, "fixture did not exceed the native string limit")
+	var assembled := ""
+	for page in range(100):
+		var wire := panel._data()
+		var packet: Dictionary = JSON.parse_string(wire).inspector
+		_expect(wire.to_utf8_buffer().size() <= 131072 and packet.detailPage == page, "oversized or stale detail page")
+		assembled += str(packet.detail)
+		if packet.detailPage + 1 == packet.detailPages: break
+		panel._action("@detailNext", packet.revision)
+		panel._action("@detailNext", packet.revision)
+	_expect(assembled == large, "lost or duplicated content in a paged record")
+	panel._action("@export", panel._revision)
+	var full_path := model.last_export
+	if full_path.begins_with(prefix + ".entity-71-") and FileAccess.file_exists(full_path):
+		var full: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(full_path))
+		_expect(full.received_source.replicated.description == oversized.replicated.description, "export lost full detail")
+		_expect(DirAccess.remove_absolute(full_path) == OK, "large export cleanup")
+	else: _expect(false, "large export missing")
+	var crowd := []
+	for i in 2200: crowd.append(_row(500 + i, "Scout " + "山".repeat(25) + str(i)))
+	game._snapshot_disclosures(crowd, false)
+	panel._action("@refresh", null)
+	var list: Dictionary = JSON.parse_string(panel._data()).inspector
+	_expect(list.listPages > 1 and list.detail == "", "unbounded list or stale detail")
+	panel._action("@listNext", list.revision)
+	var second: Dictionary = JSON.parse_string(panel._data()).inspector
+	panel._action("@select", {"index":0, "revision":list.revision})
+	_expect(model.selected_id == -1, "stale list selection")
+	panel._action("@select", {"index":0, "revision":second.revision})
+	_expect(model.selected_id == model.ids[list.labels.size()] and panel._data().to_utf8_buffer().size() <= 131072,
+		"wrong page selection or oversize payload")
+	game._snapshot_disclosures([actor, _row(72, "Scout 2"), _row(73, "Door", 10), other, withdrawn], false)
 	panel.reset()
 	panel.free()
 	model.refresh("", true)

@@ -161,8 +161,7 @@ internal sealed partial class LiveArea
                 {
                     if (SceneDb.PartNode[p] != 0 || SceneDb.PartModel[p] is not { } child) continue;
                     int t = TileBuild.At(Scene, SceneDb.ObjPos[o]);
-                    if (t < 0) throw new InvalidDataException("Unowned tile reference after CX reload.");
-                    int cell = SceneDb.TileIsBorder[t] ? -1 : SceneDb.TileGridY[t] * _width + SceneDb.TileGridX[t];
+                    int cell = t >= 0 && SceneDb.TileIsBorder[t] ? -1 : SceneryReferenceOwner(SceneDb.ObjPos[o], t);
                     if (!next.TryGetValue(cell, out var list)) next.Add(cell, list = []);
                     if (!ModelCache.TryAddRef(child))
                         throw new InvalidDataException($"Lost tile reference to {child.Name}.");

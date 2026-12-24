@@ -341,7 +341,11 @@ internal sealed partial class LiveArea : IDisposable
             if (SceneDb.Cameras.Valid(Camera) || SceneDb.Objects.Valid(_cameraObject))
                 throw new InvalidOperationException("CX retained a retired world camera or its embedded object.");
         }
-        if (SceneDb.Scenes.Valid(Scene)) DestroyScene(Scene);
+        if (SceneDb.Scenes.Valid(Scene))
+        {
+            RetireExteriorStatics();
+            DestroyScene(Scene);
+        }
         foreach (var children in _tileReferences.Values)
             foreach (var child in children) ModelCache.Release(child);
         _tileReferences.Clear();

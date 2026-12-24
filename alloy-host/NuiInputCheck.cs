@@ -802,12 +802,13 @@ internal static class NuiInputCheck
 
         // A separate local document shares the native context, but has no
         // settings, server window or save action. Exercise both CX owners.
-        static string Inspector(int revision, int selected = -1, string filter = "") => JsonSerializer.Serialize(new {
+        static string Inspector(int revision, int selected = -1, string filter = "", int pages = 1) => JsonSerializer.Serialize(new {
             title = "Entity inspector", covered = false,
             inspector = new {
                 labels = new[] { "Creature", "Scenery" }, selected, filter, creaturesOnly = false,
-                detail = selected < 0 ? "" : "{\n  \"kind\": \"Scenery\"\n}",
-                status = "2 results", canExport = selected >= 0, revision
+                detail = selected < 0 ? "" : pages > 1 ? string.Concat(Enumerable.Repeat(
+                    "{ \"kind\": \"Scenery\", \"name\": \"山\" }\n", 1300)) : "{\n  \"kind\": \"Scenery\"\n}",
+                status = "2 results", canExport = selected >= 0, revision, listPages = pages, detailPages = pages
             }
         });
         window = new ConfigWindow();
@@ -833,6 +834,14 @@ internal static class NuiInputCheck
         var pick = Expect("@select", JsonValueKind.Object);
         if (pick.GetProperty("index").GetInt32() != 1 || pick.GetProperty("revision").GetInt32() != 2)
             throw new InvalidOperationException("Inspector selection lost its row or revision.");
+        window.Accept(ctx, inspectorView, Inspector(3, 1, pages: 3));
+        Draw();
+        Click("@detailNext");
+        if (Expect("@detailNext", JsonValueKind.Number).GetInt32() != 3)
+            throw new InvalidOperationException("Detail paging lost its revision.");
+        Click("@listNext");
+        if (Expect("@listNext", JsonValueKind.Number).GetInt32() != 3)
+            throw new InvalidOperationException("List paging lost its revision.");
         window.Accept(ctx, inspectorView, Inspector(3, 1));
         Draw();
         Point("@detail");
