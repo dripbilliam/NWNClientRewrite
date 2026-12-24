@@ -1434,7 +1434,12 @@ func _profile_tick() -> void:
 	creation_runtime_phase("frame:poll-after")
 	var status := peer.get_status()
 	if status == StreamPeerTCP.STATUS_CONNECTED:
-		if not authenticated: authenticated=true; send({"kind":"hello","token":ticket.token,"runtimeFeatures":runtime_features_snapshot()}); ticket.clear()
+		if not authenticated:
+			# The session host can exist before a local socket ever connects.
+			print("NATIVE_SESSION_PROTOCOL_OPEN true")
+			authenticated = true
+			send({"kind":"hello", "token":ticket.token, "runtimeFeatures":runtime_features_snapshot()})
+			ticket.clear()
 		if not _receive_protocol_input(peer.get_available_bytes(), poll_error): return
 	elif authenticated:
 		_protocol_disconnected(poll_error, "Local protocol session disconnected")

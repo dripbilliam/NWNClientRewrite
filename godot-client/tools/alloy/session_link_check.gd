@@ -20,26 +20,58 @@ func _expect(value: bool, context: String) -> void:
 	if not value: _errors.append(context)
 
 func _pair() -> bool:
-	if _writer != null: _writer.disconnect_from_host()
+	if _writer != null:
+		_writer.disconnect_from_host()
+		_writer = null
 	peer.disconnect_from_host()
 	var server := TCPServer.new()
-	if server.listen(0, "127.0.0.1") != OK: return false
+	var listen_error := server.listen(0, "127.0.0.1")
+	if listen_error != OK:
+		_errors.append("Private listener failed: " + error_string(listen_error))
+		return false
 	peer = StreamPeerTCP.new()
-	if peer.connect_to_host("127.0.0.1", server.get_local_port()) != OK: return false
-	for attempt in 1000:
-		peer.poll()
-		if peer.get_status() == StreamPeerTCP.STATUS_CONNECTED and server.is_connection_available():
+	frames = Frames.new()
+	protocol_output = preload("res://systems/native_protocol_output.gd").new()
+	report = {}
+	closing = false
+	finish_acknowledged = false
+	session_connection = 7
+	authenticated = false
+	var expected := "1".repeat(64)
+	ticket = {"port":server.get_local_port(), "token":expected}
+	var dial := peer.connect_to_host("127.0.0.1", ticket.port)
+	if dial != OK:
+		_errors.append("Private dial failed: " + error_string(dial))
+		return false
+	# Let the live client send its hello. A connected peer alone is not
+	# evidence that this listener accepted the connection or got the ticket.
+	var deadline := Time.get_ticks_msec() + 6000
+	var bytes := PackedByteArray()
+	while not closing and Time.get_ticks_msec() < deadline:
+		_profile_tick()
+		if _writer == null and server.is_connection_available():
 			_writer = server.take_connection()
 			server.stop()
-			frames = Frames.new()
-			protocol_output = preload("res://systems/native_protocol_output.gd").new()
-			report = {}
-			closing = false
-			finish_acknowledged = false
-			session_connection = 7
-			authenticated = true
-			return _writer != null
+			if _writer == null:
+				_errors.append("Private accept failed")
+				return false
+		if _writer != null and _writer.get_available_bytes() > 0:
+			var part := _writer.get_partial_data(_writer.get_available_bytes())
+			if part[0] != OK:
+				_errors.append("Cannot read client hello")
+				return false
+			bytes.append_array(part[1])
+			if bytes.has(10):
+				var hello: Variant = JSON.parse_string(bytes.get_string_from_utf8())
+				if hello is Dictionary and hello.get("kind") == "hello" and hello.get("token") == expected \
+						and hello.get("connection") == session_connection and hello.get("runtimeFeatures") is Dictionary \
+						and authenticated and ticket.is_empty():
+					return true
+				_errors.append("Wrong local session hello or retained launch ticket")
+				return false
 		OS.delay_msec(1)
+	_errors.append("Missing hello (status %d, accepted %s, bytes %d, failure %s)" % [
+		peer.get_status(), _writer != null, bytes.size(), report.get("failure", "")])
 	return false
 
 func _transfer(bytes: PackedByteArray) -> bool:

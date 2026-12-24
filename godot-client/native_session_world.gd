@@ -1000,9 +1000,8 @@ func run() -> void:
 	install_entity_api()
 	_configure_native_scene_visibility()
 	super.run()
-	snapshot_preparation_enabled=snapshot_preparation_choice()=="workers"
-	print("NATIVE_SESSION_PROTOCOL_OPEN ",host!=null)
 	if closing or host==null: return
+	snapshot_preparation_enabled=snapshot_preparation_choice()=="workers"
 	catalog_retirement=WorldRetirement.new(); host.add_child(catalog_retirement)
 	root.title = client_window_title()
 	if DisplayServer.get_name() != "headless" and args.get("offline-replay", "") != "true":
