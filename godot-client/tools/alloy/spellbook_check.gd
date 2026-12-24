@@ -77,15 +77,22 @@ static func _sample(run, world, visit: Dictionary, cx, label: String, flags: int
 
 static func _command(run, world, visit: Dictionary, cx, text: String) -> String:
 	var root: Window = run.session.root
-	var chat: Dictionary = run.session._alloy_renderer.stats().chat
-	if text not in ["/qc", "/srad", "/settings", "/spellbook qckey Ctrl+J", "/spellbook radkey Ctrl+K"] or chat.editing or chat.length != 0: return "Occupied CX chat before spell command"
+	var state: Dictionary = run.session._alloy_renderer.stats()
+	var chat: Dictionary = state.chat
+	if text not in state.spells.check.localCommands:
+		return "CX cannot handle %s locally. Enable general.commands=1 in the private trial profile." % text
+	if chat.editing or chat.length != 0: return "Occupied CX chat before spell command"
 	Keyboard._key(root, KEY_ENTER)
 	for i in text.length():
 		Keyboard._key(root, text.to_upper().unicode_at(i) as Key, text.unicode_at(i))
 	var typed := await Keyboard._sample(run, world, visit, true, text.length(), chat.view)
 	if typed.is_empty() or not _current(run, world, visit, cx, int(visit.spellbook.view)):
 		return "CX chat did not receive spell command " + text
-	visit.spellbook.draws = run.session._alloy_renderer.stats().spells.draws.duplicate()
+	var current: Dictionary = run.session._alloy_renderer.stats().spells
+	if text not in current.check.localCommands:
+		Keyboard._key(root, KEY_ESCAPE)
+		return "CX command availability changed during typing"
+	visit.spellbook.draws = current.draws.duplicate()
 	Keyboard._key(root, KEY_ENTER)
 	var closed := await Keyboard._sample(run, world, visit, false, 0, chat.view)
 	if closed.is_empty() or closed.sent != chat.sent: return "Spell command did not stay local " + text
@@ -357,7 +364,12 @@ static func _drop_binding(run, world, visit: Dictionary, cx, known: Dictionary, 
 					issue = "Missing submitted CX Light shortcut"
 				# The client owns the layout. Undo just this test's new binding
 				# via the same session transport and check all 36 slots.
+				desktop.request.connect(observe)
 				desktop.assign(index, {"type":0})
+				desktop.request.disconnect(observe)
+				if commands.size() != 2 or commands[1].index != index or commands[1].actorId != desktop.actor_id \
+						or commands[1].button.type != 0:
+					issue = "Missing CX spell shortcut clear request"
 				var restored := await _binding_sample(run, world, visit, cx, index, 0)
 				receipt.restored = restored
 				if restored.is_empty() or restored.icons != empty.icons or before != desktop.quick_bindings \

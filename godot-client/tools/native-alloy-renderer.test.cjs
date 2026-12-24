@@ -311,7 +311,7 @@ function receipt(overrides={},active=true,hostState={},functional=false,display=
   flightTrial:false,driveTrial:false,serverNuiFixture:false,combatTextFixture:false,conversationFixture:false,
   levelClassTrial:false,levelSchoolTrial:false,levelStockTrial:false,levelSubmitTrial:false,
   voiceMenuTrial:false,optionsGearTrial:false,connectTrial:false,selfTellCheck,playersFixture:false,journalFixture:false,storeFixture:false,
-  identifyFixture:false,associateTrial:false,effectFixture:false,sheetTrial:false,macroTrial:false,alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg,renderConfiguration,report,value});
+  identifyFixture:false,associateTrial:false,effectFixture:false,sheetTrial:false,spellActionTrial:false,macroTrial:false,alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg,renderConfiguration,report,value});
  return report;
 }
 

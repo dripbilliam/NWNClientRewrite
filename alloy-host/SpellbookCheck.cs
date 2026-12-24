@@ -9,6 +9,8 @@ namespace NWNAnalog.AlloyHost;
 internal static class SpellbookCheck
 {
     private readonly record struct IconPoint(int x, int y, uint spell, string icon);
+    private static readonly string[] TrialCommands =
+        ["/qc", "/srad", "/settings", "/spellbook qckey Ctrl+J", "/spellbook radkey Ctrl+K"];
 
     internal static object? Capture(SpellbookInput input, SpellbookSnapshot snap)
     {
@@ -74,6 +76,8 @@ internal static class SpellbookCheck
             level, player = snap.PlayerOid, slots, entries, known, points, menu = Menu(menu),
             noTarget = snap.Target.Kind == SpellTargetKind.None && !snap.Target.Valid,
             testProfile = LiveArea.IsPrivateMenuTrial(), settings = SettingsPanel(), optionsGear = OptionsGear(),
+            // CX resolves aliases and the live command gate without executing the command.
+            localCommands = TrialCommands.Where(CX.Framework.CommandRegistry.Global.Knows).ToArray(),
             qcKey = SpellbookKnobs.QuickcastKey.V, radKey = SpellbookKnobs.RadialKey.V,
             book = new { x = book.X, y = book.Y, w = book.W, h = book.H }
         };

@@ -191,6 +191,10 @@ if(identifyFixture&&(process.env.NWNANALOG_ALLOY_JOURNAL_OVERFLOW==='1'||Object.
 if(journalFixture&&Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
    !['NWNANALOG_ALLOY_JOURNAL_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(key)))
  throw Error('Use the journal fixture separately from other HUD visits');
+const spellActionTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_SPELL_ACTION_CHECK==='1';
+if(spellActionTrial&&(process.env.NWNANALOG_ALLOY_SPELLBOOK_CHECK!=='1'||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||
+   !process.argv.includes('--server=127.0.0.1:5135')||!process.argv.includes('--detailed-profiling=off')))
+ throw Error('The spell action check requires the isolated functional spellbook trial on 5135');
 const sheetTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_SHEET_CHECK==='1';
 if(sheetTrial&&(hudFixture||process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||process.env.NWNANALOG_ALLOY_HUD_CHECK!=='1'||
    process.env.NWNANALOG_ALLOY_SELF_CHECK!=='1'||!process.argv.includes('--server=127.0.0.1:5135')))
@@ -1229,6 +1233,25 @@ async function finish(reason){
     Math.hypot(target.x-replacement.x,target.y-replacement.y,target.z-replacement.z)>=0.25&&noTarget(off)&&
     last?.worldCamera===0&&noTarget(last.targetPreview)&&last.targetPreview.camera===0&&last.targetPreview.scene===0&&
     last.targetPreview.uploaded===false;
+   if(spellActionTrial){
+    const visit=visits?.[1],book=visit?.spellbook;
+    const actions=book?.actions,spell=actions?.spent?.[actions.slot]?.spell;
+    const sends=(report.alloySpellDrops??[]).filter(s=>s.connection===visit?.connection);
+    report.spellDropsVerified=!!(book?.success&&Number.isSafeInteger(spell)&&actions.restoredSlot?.[actions.slot]?.spell===spell&&sends.length===4&&
+     ['stock','custom'].every((mode,i)=>{
+      const drop=book.binding?.[mode];
+      if(!drop?.legacyDropRejected||!Number.isSafeInteger(drop.index)||drop.index<12||drop.index>=24||
+         drop.commands?.length!==2||!(drop.before?.view<drop.bound?.view&&drop.bound.view<drop.restored?.view)||
+         drop.bound.icons!==drop.before.icons+1||drop.restored.icons!==drop.before.icons)return false;
+      return drop.commands.every((request,n)=>{
+       const sent=sends[2*i+n];
+       return sent.owner===visit.controlled?.id&&sent.generation===visit.generation&&sent.areaId===visit.area_id&&
+        sent.index===drop.index&&sent.type===(n?0:2)&&(n===1||sent.spell===spell)&&
+        request.index===sent.index&&request.actorId===sent.owner&&request.generation===sent.generation&&
+        request.areaId===sent.areaId&&request.button?.type===sent.type&&(n===1||request.button.intParam===sent.spell);
+      });
+     }));
+   }
    const itemCheck=process.env.NWNANALOG_ALLOY_ITEM_CHECK==='1',itemVisit=check?.item_visit,cleric=itemVisit?.cleric;
    const itemMenus=itemCheck&&process.env.NWNANALOG_ALLOY_HUD_CHECK==='1'&&process.argv.includes('--server=127.0.0.1:5135');
    const itemComplete=itemCheck?functionalOnly&&itemVisit?.retired===3&&itemVisit.faults===0&&nativeMode(itemVisit)&&
@@ -1978,7 +2001,7 @@ async function finish(reason){
        c.covered&&c.stale&&c.unchanged&&a?.connection===p.connection&&a.requestId===p.requestId&&a.installed&&a.preview;
      }));
    }
-   const complete=(!traceHudTravel||report.alloyBackpackCheck.complete)&&(!connectTrial||report.chooserVerified&&report.loadingVerified!==false&&report.splashVerified!==false)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+   const complete=(!traceHudTravel||report.alloyBackpackCheck.complete)&&(!connectTrial||report.chooserVerified&&report.loadingVerified!==false&&report.splashVerified!==false)&&(!optionsGearTrial||report.optionsGearVerified)&&(!voiceMenuTrial||report.voiceMenuVerified)&&expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&(!spellActionTrial||report.spellDropsVerified)&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
@@ -2959,7 +2982,7 @@ async function finish(reason){
  const noticeTrial=alloyLiveTrial&&process.argv.includes('--server=127.0.0.1:5135')&&
   run.startsWith('alloy-join-functional-gui39notice-')&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1';
  const hudHome=levelStockTrial?startup.settingsDirectory:
-  levelClassTrial||noticeTrial||barProfileTrial||optionsGearTrial||sheetTrial||
+  levelClassTrial||noticeTrial||barProfileTrial||optionsGearTrial||sheetTrial||spellActionTrial||
   (alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ITEM_CHECK==='1')?await fs.mkdtemp(path.join(project,'reports',run+'.hud-')):null;
  const browserPath=path.join(hudHome??(loginTrial?startup.settingsDirectory:preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory),'native-server-browser.json');
  if(preMainTrial){
@@ -3730,6 +3753,9 @@ async function finish(reason){
       subjectLifetime:input.recordTargetLifetime,open:input.open,page:input.open?input.page:-1,sent:true});
     if(macro&&message.kind==='native-quickbar-assign'&&result?.sent===true&&input.index===12)
      macro.assigned(session,message,lobby,result.button);
+    if(spellActionTrial&&message.kind==='native-quickbar-assign'&&result?.sent===true)
+     (report.alloySpellDrops??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
+      owner:input.actorId,index:input.index,type:result.button.type,spell:result.button.intParam??null});
     if(sheetTrial&&message.kind==='native-quickbar-assign'&&result?.sent===true&&[1,2].includes(report.alloySheetSends?.at(-1)?.page))
      (report.alloySheetDrops??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       owner:input.actorId,page:report.alloySheetSends.at(-1).page,index:input.index,type:result.button.type,
