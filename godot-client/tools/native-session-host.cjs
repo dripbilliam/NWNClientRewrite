@@ -539,9 +539,12 @@ async function finish(reason){
  if(creationStackWork)await creationStackWork;
  if(creationApplyDiagnostic)report.creationApplyDiagnostic=creationApplyDiagnostic.summary();
  try{cancellationSink?.close();}catch{}
- await directPortal?.dispose();
+ if(admissionStopped)await admissionStopped;
+ else{
+  await directPortal?.dispose();
+  await browser?.retire().catch(()=>{});
+ }
  if(directPortal)report.directPortal=directPortal.snapshot();
- await (admissionStopped??browser?.retire().catch(()=>{}));
  await loginProfiles?.retire();
  if(native&&native.exitCode===null){send({kind:'finish'});await new Promise(resolve=>{const timeout=setTimeout(resolve,5000);native.once('exit',()=>{clearTimeout(timeout);resolve();});});if(native.exitCode===null){report.forcedNativeStop=true;native.kill();}}
  if(barterPeer){report.barterPeer={...barterPeer.snapshot(),metadata:barterPeer.metadata};await barterPeer.close().catch(()=>{});}
@@ -3940,12 +3943,10 @@ async function finish(reason){
    commandPump.close();
    cxDevice?.retire(session);
    if(ending)return;
-   // Cancel the owner before retiring the browser advances the connection.
-   // Address resolution can still be waiting for this client's worker.
+   // A portal may already have released the old session and not yet installed
+   // the new one. It belongs to this socket even when the lobby is empty.
    const {connection,joinWork}=lobby;
-   const retiring=[];
-   if(joinWork&&lobby.session)retiring.push(directPortal.cancel(lobby.session,connection));
-   retiring.push(browser.retire());
+   const retiring=[directPortal.dispose(),browser.retire()];
    // Direct localhost checks can join without the browser.
    if(joinWork&&joinWork===lobby.joinWork&&connection===lobby.connection&&!lobby.cancelling)
     retiring.push(lobby.cancelJoin({connection}));

@@ -120,9 +120,24 @@ test('retiring the command pump also stops control messages scheduled for the ne
   assert.equal(pump.tasks.size, 0);
 });
 
-test('losing the local client retires admission and queued commands before process exit', async t => {
+async function localPair(t) {
   const net = require('node:net');
   const {once} = require('node:events');
+  const server = net.createServer();
+  t.after(() => server.close());
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const accepted = once(server,'connection');
+  const peer = net.createConnection(server.address().port,'127.0.0.1');
+  t.after(() => peer.destroy());
+  const [[client]] = await Promise.all([accepted, once(peer,'connect')]);
+  t.after(() => client.destroy());
+  client.on('error', error => assert.equal(error.code, 'ECONNRESET'));
+  const closed = new Promise(resolve => client.once('close', resolve));
+  return {client,peer,closed};
+}
+
+test('losing the local client retires admission and queued commands before process exit', async t => {
   const {NativeCommandPump} = await import('../native-command-pump.mjs');
   const {NativeLobby} = await import('../native-lobby.mjs');
   const {NativeDirectPortal} = await import('../native-direct-portal.mjs');
@@ -130,7 +145,7 @@ test('losing the local client retires admission and queued commands before proce
   const {ServerEndpointPolicy} = await import('../server-endpoint.mjs');
   const {defaultBrowserFilters} = await import('../server-browser-filters.mjs');
   for (const stage of ['browser', 'direct', 'attached']) {
-    await t.test(stage, {timeout:5000}, async () => {
+    await t.test(stage, {timeout:5000}, async t => {
       let release, entered, scan, connects = 0, leaves = 0;
       const paused = new Promise(resolve => { entered = resolve; });
       const gate = new Promise(resolve => { release = resolve; });
@@ -182,16 +197,8 @@ test('losing the local client retires admission and queued commands before proce
         if (message.kind === 'browser-input') await browser.command(message);
         if (message.kind === 'browser-observed') await lobby.join(message);
       }, error => failures.push(error.message));
-      const server = net.createServer();
-      let peer, client;
+      const {client,peer,closed} = await localPair(t);
       try {
-        server.listen(0,'127.0.0.1');
-        await once(server,'listening');
-        const accepted = once(server,'connection');
-        peer = net.createConnection(server.address().port,'127.0.0.1');
-        [client] = await accepted;
-        client.on('error', error => { if (error.code !== 'ECONNRESET') failures.push(error.code); });
-        const closed = new Promise(resolve => client.once('close', resolve));
         const reader = localReader(client, pump, lobby, browser, portal, work);
         await browser.command({connection:0,operation:'open',listTab:'History'});
         const join = stage === 'direct' ? {kind:'browser-observed',connection:0,details:{}} :
@@ -226,13 +233,100 @@ test('losing the local client retires admission and queued commands before proce
         }
       } finally {
         release();
-        peer?.destroy();
-        client?.destroy();
-        server.close();
         work.close();
         await browser.retire();
         await portal.dispose();
       }
+    });
+  }
+});
+
+test('a lost client cannot carry a portal into the next server', async t => {
+  const {NativeMessageWriter} = await import('../../../src/native_message.js');
+  const {encodeGffText} = await import('../../../src/gff_text.js');
+  const packet = (major,minor,strings,flag) => {
+    const writer = new NativeMessageWriter(1);
+    writer.create(128,0xffffffff,1);
+    for (const value of strings) writer.writeStringBytes(encodeGffText(value));
+    writer.writeBool(flag);
+    writer.setPrefix(Uint8Array.of(80,major,minor));
+    return Uint8Array.from(writer.getWriteMessage().data);
+  };
+  const activate = packet(42,1,['127.0.0.1:5135','','Arrival'],false);
+  const character = packet(43,3,['traveller'],true);
+  const {EventEmitter} = require('node:events');
+  const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
+  const {NetworkPeer} = await import('../../../electron/network_peer.mjs');
+  const {NativeLobby} = await import('../native-lobby.mjs');
+  const {NativeDirectPortal} = await import('../native-direct-portal.mjs');
+  const {ServerEndpointPolicy} = await import('../server-endpoint.mjs');
+  const {ServerBrowserService} = await import('../server-browser-service.mjs');
+  for (const stage of ['playing','prepared','retiring','connecting']) {
+    await t.test(stage, {timeout:5000}, async t => {
+      const {client,peer,closed} = await localPair(t);
+      const lobby = new NativeLobby({publish:() => {}});
+      const policy = new ServerEndpointPolicy({allowed:[{host:'127.0.0.1',port:5135}]});
+      const browser = new ServerBrowserService({lobby,policy,store:{settled:async () => {}}});
+      const originPeer = new EventEmitter();
+      const requests = [];
+      originPeer.sendGameMessage = async bytes => requests.push([...bytes]);
+      originPeer.disconnect = async () => { originPeer.emit('closed'); };
+      const identity = () => ({forPortal:identity,dispose(){}});
+      const origin = new NetworkGameSession({peer:originPeer,identity:identity(),resources:{},build:{dispose(){}}});
+      lobby.connection = 1;
+      lobby.attach(origin,1);
+      Object.assign(origin,{phase:'playing',characterConfirmed:true,characterSubmitted:true,areaReadySent:true});
+      origin.publish();
+      let release, installs = 0;
+      const gate = new Promise(resolve => { release = resolve; });
+      const work = require('../native-general-work-host.cjs').createGeneralWorkHost({
+        currentConnection:() => lobby.connection,send:() => {}
+      });
+      work.negotiate(1);
+      const diagnostics = [];
+      const onDiagnostic = event => diagnostics.push(event.code);
+      const remote = new NetworkPeer({runGeneralWork:work.run,onDiagnostic});
+      let next;
+      const portal = new NativeDirectPortal({
+        lobby,policy,configFor:() => ({}),isCurrent:(s,c) => s === lobby.session && c === lobby.connection,
+        prepare:async request => {
+          next = new NetworkGameSession({peer:remote,identity:request.loginIdentity,resources:{},build:{dispose(){}},onDiagnostic});
+          return {session:next,metadata:{connectionType:16}};
+        },
+        retire:async () => { if (stage === 'retiring') await gate; },
+        install:(value,connection) => { installs++; lobby.attach(value.session,connection); }
+      });
+      t.after(async () => {
+        release();
+        work.close();
+        await portal.dispose();
+        await origin.disconnect();
+        if (next) await next.disconnect();
+        else await remote.disconnect();
+      });
+      portal.bind(origin,1);
+      const reader = localReader(client,undefined,lobby,browser,portal,work);
+      const handoff = () => origin.receive(character);
+      if (stage !== 'playing') {
+        await origin.receive(activate);
+        assert.deepEqual(requests,[[112,43,1]]);
+        if (stage !== 'prepared') await handoff();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(portal.snapshot().phase, stage);
+      }
+      peer.resetAndDestroy();
+      await closed;
+      release();
+      if (stage === 'prepared') await handoff();
+      await reader.retired();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual({installs,started:remote.started,bound:portal.snapshot().boundConnection},
+        {installs:stage === 'connecting' ? 1 : 0,started:stage === 'connecting',bound:null});
+      assert.equal(portal.snapshot().pending, false);
+      assert.ok(!remote.socket);
+      if (next) assert.equal(next.closed, true);
+      else assert.equal(origin.closed, false);
+      assert.deepEqual(diagnostics.filter(code => code?.endsWith('connect-failed')), []);
     });
   }
 });
