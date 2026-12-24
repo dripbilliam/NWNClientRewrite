@@ -2082,6 +2082,15 @@ func _process(_delta: float) -> void:
 				if current.retired != 3 or current.faults or session.session_connection != previous_connection:
 					_fail("Unexpected world owner on cleric entry")
 					return
+				# World admission can precede the Cleric's party card and bar.
+				# Read the saved CX flags only from this player's admitted shortcuts.
+				var game = session.gameplay_ui
+				if not game.tables_ready or not game.presentation_enabled or not is_instance_valid(game.desktop): return
+				var desk = game.desktop
+				if desk.generation != session.epoch or desk.actor_id != world.controlled_id or desk.area_id != world.area_id \
+						or not current.partyPanel is Dictionary or current.partyPanel.owner != world.controlled_id \
+						or current.partyPanel.presents < 2 or not is_instance_valid(desk.quickbar) \
+						or desk.quickbar.quickbar_id < 0 or desk.quickbar._cx_flags < 0 or not desk.quickbar.shortcut_input_admitted: return
 				current.connection = session.session_connection
 				current.epoch = int(current.generation)
 				current.area_id = world.area_id

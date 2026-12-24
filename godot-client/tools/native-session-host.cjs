@@ -1230,6 +1230,7 @@ async function finish(reason){
     last?.worldCamera===0&&noTarget(last.targetPreview)&&last.targetPreview.camera===0&&last.targetPreview.scene===0&&
     last.targetPreview.uploaded===false;
    const itemCheck=process.env.NWNANALOG_ALLOY_ITEM_CHECK==='1',itemVisit=check?.item_visit,cleric=itemVisit?.cleric;
+   const itemMenus=itemCheck&&process.env.NWNANALOG_ALLOY_HUD_CHECK==='1'&&process.argv.includes('--server=127.0.0.1:5135');
    const itemComplete=itemCheck?functionalOnly&&itemVisit?.retired===3&&itemVisit.faults===0&&nativeMode(itemVisit)&&
     Number.isSafeInteger(itemVisit.connection)&&itemVisit.connection>visits?.[1]?.connection&&
     Number.isSafeInteger(itemVisit.generation)&&itemVisit.generation>0&&itemVisit.epoch===itemVisit.generation&&
@@ -1237,7 +1238,12 @@ async function finish(reason){
     !visits?.some(v=>v.connection===itemVisit.connection)&&cleric?.active===true&&cleric.items>=4&&cleric.spellRows>0&&
     cleric.hits?.length===12&&Array.isArray(cleric.buttons)&&cleric.buttons.some(b=>b.index===4&&b.item>0&&b.second>0&&b.icon==='')&&
     ['is_resurrec','is_flmstrike'].every((name,i)=>cleric.buttons.some(b=>b.index===5+i&&b.item>0&&b.second===0&&
-     b.param===0xff0000&&b.icon===name&&b.recorded===true)):itemVisit===undefined;
+     b.param===0xff0000&&b.icon===name&&b.recorded===true))&&
+    (!itemMenus||Array.isArray(cleric.menus)&&cleric.menus.length===3&&cleric.menus.every((entry,i)=>{
+     const button=cleric.buttons.find(b=>b.index===4+i),menu=entry?.menu;
+     return button&&entry?.slot===button.index&&menu?.kind==='Item'&&menu.item===button.item&&
+      menu.target===button.item&&menu.vertices>0&&menu.headerIcon&&menu.actionIcons>0;
+    })):itemVisit===undefined;
    const chatComplete=!chatTrial||[first,first?.travel,visits?.[1]].every(v=>{
     const c=v?.chatInput;
     if(barProfileTrial){
@@ -2953,7 +2959,8 @@ async function finish(reason){
  const noticeTrial=alloyLiveTrial&&process.argv.includes('--server=127.0.0.1:5135')&&
   run.startsWith('alloy-join-functional-gui39notice-')&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1';
  const hudHome=levelStockTrial?startup.settingsDirectory:
-  levelClassTrial||noticeTrial||barProfileTrial||optionsGearTrial||sheetTrial?await fs.mkdtemp(path.join(project,'reports',run+'.hud-')):null;
+  levelClassTrial||noticeTrial||barProfileTrial||optionsGearTrial||sheetTrial||
+  (alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ITEM_CHECK==='1')?await fs.mkdtemp(path.join(project,'reports',run+'.hud-')):null;
  const browserPath=path.join(hudHome??(loginTrial?startup.settingsDirectory:preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory),'native-server-browser.json');
  if(preMainTrial){
   try{await fs.access(browserPath);throw Error('Offline browser trial requires a fresh directory');}
