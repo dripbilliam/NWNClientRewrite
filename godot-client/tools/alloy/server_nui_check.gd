@@ -32,7 +32,7 @@ func _ready() -> void:
 		result.held = {}
 		result.poseForms = []
 		result.auraForms = []
-		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "borrow armor", "clear armor", "borrow cloak", "withdraw cloak", "clear cloak", "effects", "clear effects", "bad effect", "release shield", "mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "clear mirror", "replacement", "child", "grandchild"]
+		_responses = ["watch", "borrow", "withdraw", "return dagger", "clear dagger", "borrow armor", "clear armor", "borrow cloak", "withdraw cloak", "clear cloak", "effects", "clear effects", "bad effect", "release shield", "mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "add darkness", "drop darkness", "clear mirror", "replacement", "child", "grandchild"]
 		_controls = []
 		for i in _responses.size() - 3: _controls.append("check")
 		_controls.append_array(["row", "next", "third"])
@@ -328,13 +328,13 @@ static func _shield_clips(actor: Dictionary, retired: int, shield: bool) -> bool
 # lightStates reads current scene attachment. The mirrored receipt records
 # the shell at admission, before a later light can displace that attachment.
 static func _mirror_lights(actor: Dictionary, rows: Array, index: int, previous: Dictionary) -> bool:
-	var expected := [0, 0, 1] if index == 5 else [1, 0]
+	var expected := [0, 0, 1] if index == 5 else ([1, 0, 0] if index == 7 else [1, 0])
 	var lights: Variant = actor.get("lightStates")
-	if not lights is Array or actor.retiredMirrorObjects != [0,0,0,3,5,5,8,10][index]: return false
+	if not lights is Array or actor.retiredMirrorObjects != [0,0,0,3,5,5,8,8,11,13][index]: return false
 	for i in rows.size():
 		if rows[i].light != (i < expected.size()): return false
 		if rows[i].light and rows[i].attached != expected[i]: return false
-	if index == 7: return lights.is_empty() and actor.mirrored == null
+	if index == 9: return lights.is_empty() and actor.mirrored == null
 	if lights.size() != expected.size() or not actor.mirrored is Array or actor.mirrored.size() != rows.size(): return false
 	var prior: Array = [] if index == 0 else previous.lightStates
 	var shells := []
@@ -345,8 +345,10 @@ static func _mirror_lights(actor: Dictionary, rows: Array, index: int, previous:
 		if light.id != rows[i].id or light.id != receipt.id or light.shell != receipt.shell \
 				or light.shell <= 0 or light.shell in shells or light.attached != active or light.detached != (not active):
 			return false
+		if rows[i].row == 247 and (receipt.requested != "darkness" or receipt.clip != null \
+				or receipt.runs != 0 or not receipt.missing): return false
 		shells.append(light.shell)
-		if index in [1, 2, 5] and i < prior.size():
+		if index in [1, 2, 5, 7] and i < prior.size():
 			if light.shell != prior[i].shell: return false
 		else:
 			for released: Dictionary in prior:
@@ -1386,17 +1388,17 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 				_fail("Preview alpha program survived the clear")
 				return
 			if not _preview_audio(ui, 1, false): return
-		"mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "clear mirror":
-			var states := ["mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "clear mirror"]
+		"mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "add darkness", "drop darkness", "clear mirror":
+			var states := ["mirror", "add shield", "add glow", "drop shield", "drop glow", "add blue light", "drop blue light", "add darkness", "drop darkness", "clear mirror"]
 			var index := states.find(step)
 			if index == 0: result.mirror = []
 			var previous: Dictionary = result.releaseShield if index == 0 else result.mirror[index - 1].actor
 			var rows := _mirror_source(ui)
 			result.mirrorProbe = {"actor":probe.actor, "rows":rows}
-			if probe.actor.effects != ("" if index == 7 else "all") or probe.actor.uses <= previous.uses + 3: return
+			if probe.actor.effects != ("" if step == "clear mirror" else "all") or probe.actor.uses <= previous.uses + 3: return
 			# The private wizard already has two lights. Observe those before adding the test effects.
 			var wanted: Array = [[175,243], [175,243,147], [175,243,147,408], [175,243,408],
-				[175,243], [175,243,153], [175,243], [175,243]][index]
+				[175,243], [175,243,153], [175,243], [175,243,247], [175,243], [175,243]][index]
 			if not _same_rows(rows.map(func(v): return v.row), wanted): return
 			var ids := {}
 			for source: Dictionary in rows:
@@ -1412,7 +1414,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 							return
 			# Clearing the binding withdraws the writes from the preview, while
 			# both original effects remain on the real actor.
-			var matches: bool = probe.actor.has("listedRows") and (probe.actor.listedRows == null if index == 7 \
+			var matches: bool = probe.actor.has("listedRows") and (probe.actor.listedRows == null if step == "clear mirror" \
 					else _same_rows(probe.actor.listedRows, wanted))
 			if not matches or probe.actor.mounted != wanted.has(147) or not _mirror_lights(probe.actor, rows, index, previous):
 				if probe.actor.uses > previous.uses + 90: _fail("CX did not mirror the player's active effect rows at " + step)
@@ -1422,7 +1424,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 			if not _shield_clips(probe.actor, 2 if index < 3 else 3, wanted.has(147)): return
 			# Inspect only the player view. An attached effect or a tint write
 			# alone does not establish a mesh or emissive draw in this layer.
-			if index < 7:
+			if step != "clear mirror":
 				var draws: Variant = probe.actor.get("previewDraws")
 				if not draws is Dictionary or draws.issued <= 0 or draws.rect[2] <= 0 or draws.rect[3] <= 0 \
 						or (draws.effectDraws > 0) != wanted.has(147) or (draws.blue > 0) != wanted.has(408):
@@ -1430,7 +1432,7 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 						_fail("CX preview draw mismatch at %s (expected %s, observed %s)" % [step, wanted, draws])
 					return
 			result.mirror.append(result.mirrorProbe)
-			if index == 7:
+			if step == "clear mirror":
 				result.beforeMove = _item_state(probe)
 				result.beforeMove.retiredHounds = probe.houndRetired
 		"replacement":

@@ -224,10 +224,14 @@ internal sealed class ServerNuiProbe
                     declared &= bytes.SequenceEqual(input.Declared.AsSpan(i * stride, bytes.Length));
                 }
             }
-            string? clip = present && DbAnim.RunCount(obj) > 0
+            int runs = present ? DbAnim.RunCount(obj) : 0;
+            string? clip = runs > 0
                 ? new CX.Services.Anim.RunRef(DbAnim.RunSlot(obj, 0)).Clip?.Name : null;
+            string? requested = input.Light?.Clip;
+            bool missing = present && requested != null &&
+                DbAnim.GetAnimation(obj, requested, out float time, out float length) == 0 && time == -1 && length == -1;
             items.Add((obj, input.Light.HasValue ? input.Id : 0, new { id = input.Id, row, shell = obj.Value, attached, detached, declared, transform,
-                model = present ? SceneDb.ObjModel[obj.Index]?.Name : null, clip, shifted }));
+                model = present ? SceneDb.ObjModel[obj.Index]?.Name : null, clip, shifted, requested, runs, missing }));
         }
         if (!shifted) return;
         var color = SceneDb.ObjTint[owner.Index];

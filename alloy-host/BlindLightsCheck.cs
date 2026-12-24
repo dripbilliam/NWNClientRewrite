@@ -40,7 +40,12 @@ internal sealed partial class LiveArea
         if (model.Refusals != 0 || model.SuperName.Length > 0)
             throw new InvalidDataException($"Unexpected {name} model. Supermodel '{model.SuperName}', {model.RefusalNote}");
         int objects = SceneDb.Objects.Live, parts = SceneDb.Parts.Live;
-        foreach (string clip in new[] { "Dark_Vision", "Blind_Vision", "Low_Light_Vision", "darkness" })
+        // Include every authored clip alongside the known vision requests.
+        // A fresh shell per direction avoids CX's intentional run reuse.
+        string[] required = ["Dark_Vision", "Blind_Vision", "Low_Light_Vision", "darkness"];
+        var clips = required.Concat(model.Anims.Select(anim => anim.Name)).Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (string clip in clips)
+        foreach (float rate in new[] { 1f, -.31f })
         {
             var obj = SceneDb.Objects.Alloc();
             if (obj.IsNull) throw new InvalidOperationException("CX vision object allocation failed.");
@@ -55,15 +60,15 @@ internal sealed partial class LiveArea
                 if (!PartTree.Build(obj, model)) throw new InvalidDataException("Missing vision part tree.");
                 DbAnim.ObjectCreated(obj);
                 DbAnim.ComposeFor(obj);
-                bool played = PlayViewClip(obj, clip, 1f);
+                bool played = PlayViewClip(obj, clip, rate);
                 bool running = DbAnim.GetAnimation(obj, clip, out float time, out float length) != 0;
-                Console.WriteLine($"{name} {clip} played={played} run={running} time={time} length={length}");
+                Console.WriteLine($"{name} {clip} rate={rate} played={played} run={running} time={time} length={length}");
                 if (played != running || (clip == "darkness" ? running || time != -1 || length != -1
-                        : !running || time != -1e-5f || length <= 0))
+                        : !running || time != (rate < 0 ? length + 1e-5f : -1e-5f) || length <= 0))
                     throw new InvalidDataException($"Unexpected installed vision run {clip}.");
                 if (played)
                 {
-                    if (PlayViewClip(obj, "darkness", 1f) ||
+                    if (PlayViewClip(obj, "darkness", rate) ||
                         DbAnim.GetAnimation(obj, clip, out float kept, out _) == 0 || kept != time)
                         throw new InvalidDataException($"A missing view clip displaced {clip}.");
                 }
@@ -77,7 +82,7 @@ internal sealed partial class LiveArea
                 SceneDb.ObjModel[obj.Index] = null;
                 SceneDb.Objects.Free(obj);
             }
-            try { PlayViewClip(obj, clip, 1f); throw new Exception("Accepted retired view light."); }
+            try { PlayViewClip(obj, clip, rate); throw new Exception("Accepted retired view light."); }
             catch (InvalidDataException) { }
             if (SceneDb.Objects.Valid(obj) || SceneDb.Objects.Live != objects || SceneDb.Parts.Live != parts)
                 throw new InvalidOperationException($"CX vision lifetime failed for {clip}.");

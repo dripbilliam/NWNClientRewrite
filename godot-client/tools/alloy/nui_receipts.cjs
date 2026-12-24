@@ -8,7 +8,7 @@ const endpoint = '127.0.0.1:5135';
 const command = '-native-nui';
 const loginProperties = [['CX_ENABLED',1],['cx_cap_itemicon',1],['cx_cap_lookicon',1],['cx_cap_nuirender',1],['cx_cap_modelview',9],
  ['cx_cap_heldpick',2],['cx_cap_heldimage',3],['cx_cap_drag',1],['cx_cap_menu',1],['cx_cap_card',9],['cx_cap_policy',1]];
-const mirrorEvents = ['A147','A408','D147','D408','A153','D153'];
+const mirrorEvents = ['A147','A408','D147','D408','A153','D153','A247','D247'];
 const menuIds = ['inspect','away','escape','enter','keypad','withdraw'];
 const menuSends = ['menu;inspect','menu;','menu;','menu;enter','menu;keypad'];
 const mirrorClearStep = 16 + mirrorEvents.length;
@@ -474,7 +474,7 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     }
     if (row.id === actor && mirrorOwner) {
      for (const change of row.state?.visualEffects ?? []) {
-      if (![147,408,153].includes(change.visualId)) continue;
+      if (![147,408,153,247].includes(change.visualId)) continue;
       const event = change.action + change.visualId;
       if (!currentSource(mirrorOwner) || !p.mirrorBound || p.checkValues.length !== 16 + p.mirrorEvents.length ||
           event !== mirrorEvents[p.mirrorEvents.length] || row.objectType !== 5) reject();
@@ -820,8 +820,8 @@ function verifyShieldClips(actor, retired, shield) {
 
 function verifyMirror(stages, initial) {
  const order = [[175,243], [175,243,147], [175,243,147,408], [175,243,408],
-                [175,243], [175,243,153], [175,243], [175,243]];
- const lights = lightClips;
+                [175,243], [175,243,153], [175,243], [175,243,247], [175,243], [175,243]];
+ const lights = new Map([...lightClips, [247, null]]);
  if (!Array.isArray(stages) || stages.length !== order.length || initial.mirrored !== null ||
      initial.retiredMirrorObjects !== 0) return false;
  const owners = new Map(), shells = new Set();
@@ -829,7 +829,7 @@ function verifyMirror(stages, initial) {
  for (const [step, expected] of order.entries()) {
   const {rows, actor} = stages[step] ?? {};
   const clear = step === order.length - 1, shield = expected.includes(147), glow = expected.includes(408);
-  const blue = expected.includes(153), append = step === 1 || step === 2 || blue;
+  const blue = expected.includes(153), append = step === 1 || step === 2 || blue || expected.includes(247);
   if (actor?.colorPulse !== null || !verifyShieldClips(actor, step < 3 ? 2 : 3, shield)) return false;
   if (!Array.isArray(rows) || rows.length !== expected.length || actor?.kind !== 'Player' ||
       actor.rendered !== true || actor.originalCreature !== false || actor.effects !== (clear ? '' : 'all') ||
@@ -837,8 +837,8 @@ function verifyMirror(stages, initial) {
       actor.pieces !== initial.pieces || actor.live !== initial.live || actor.effectRows !== initial.effectRows ||
       !positive(actor.uses) || actor.uses <= prior.uses + 3 || actor.mounted !== shield || actor.releasedEffect !== !shield ||
       !Array.isArray(actor.extras) || actor.extras.length !== Number(shield) || (shield && actor.extras[0] !== 'vdr_eleshield') ||
-      actor.retiredMirrorObjects !== [0,0,0,3,5,5,8,10][step] ||
-      !Array.isArray(actor.lightStates) || actor.lightStates.length !== (clear ? 0 : blue ? 3 : 2) ||
+      actor.retiredMirrorObjects !== [0,0,0,3,5,5,8,8,11,13][step] ||
+      !Array.isArray(actor.lightStates) || actor.lightStates.length !== (clear ? 0 : expected.filter(row => lights.has(row)).length) ||
       (glow ? !Array.isArray(actor.shiftWrite) || actor.shiftWrite.join() !== '0.25,0.25,1,0.5' : actor.shiftWrite !== null) ||
       (clear ? actor.mirrored !== null || actor.listedRows !== null :
        !Array.isArray(actor.mirrored) || actor.mirrored.length !== expected.length ||
@@ -868,7 +868,8 @@ function verifyMirror(stages, initial) {
        item.clip !== (light ? lights.get(row) : row === 147 ? 'impact' : null) ||
        (row === 147 && (item.shell !== actor.modelClips[0].shell ||
          (step === 2 && !isDeepStrictEqual(actor.modelClips,prior.modelClips)))) ||
-       item.attached !== (row === 175 || row === 147 || row === 153) || item.detached !== (row === 243)) return false;
+       item.attached !== (row === 175 || row === 147 || row === 153) || item.detached !== (row === 243 || row === 247)) return false;
+   if (row === 247 && (item.requested !== 'darkness' || item.runs !== 0 || item.missing !== true)) return false;
    if (light) {
     // mirrored records admission. The new equal-priority blue light detaches
     // white in place, and removing blue must restore white when CX rebuilds the effect set.
@@ -908,7 +909,7 @@ function verifyMirror(stages, initial) {
 function verifyAudio(audio, mirror) {
  const names = ['sdr_eleshield','sdr_eleshieldlp'];
  const steps = ['effects','bad effect','release shield','mirror','add shield','add glow',
-  'drop shield','drop glow','add blue light','drop blue light','clear mirror'];
+  'drop shield','drop glow','add blue light','drop blue light','add darkness','drop darkness','clear mirror'];
  const seen = [];
  let world;
  for (const [i,key] of steps.entries()) {

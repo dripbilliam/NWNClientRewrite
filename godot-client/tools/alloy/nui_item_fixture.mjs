@@ -521,6 +521,7 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
       }));
       stage(18, advance => equipped(() => script.removeTagged(player, tag(408), advance)));
       stage(20, advance => equipped(() => script.removeTagged(player, tag(153), advance)));
+      stage(22, advance => equipped(() => script.removeTagged(player, tag(247), advance)));
       stage(12, advance => equipped(() => {
         materials(2);
         script.bindText(player, 'hound_fx', '548');
@@ -604,6 +605,12 @@ function wearWatch(script, player, right, chest, creatureType, itemType, longswo
         advance();
       }));
       stage(21, advance => equipped(() => {
+        // The player can own this gated light even though the installed
+        // model has no darkness clip. The world keeps white attached.
+        apply(247);
+        advance();
+      }));
+      stage(23, advance => equipped(() => {
         // Keep a server-confirmed hold through the subsequent Options visit.
         script.bindText(player, 'heldimg', 'is_light');
         script.bindText(player, 'actor_fx', '');
