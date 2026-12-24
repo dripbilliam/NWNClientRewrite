@@ -1679,6 +1679,19 @@ func _sync_props(world) -> bool:
 		if initial and owns_prop(id, instance) and not _resume_program_texture(world, id, instance): return false
 	return true
 
+func _sample_presented_focus(world, submitted_generation: int, submitted_id: int) -> bool:
+	# Only a completed presentation has the corresponding CX light walk.
+	if not is_instance_valid(world) or submitted_generation != _generation or world.generation != _generation: return false
+	var lighting = world.focus_lighting
+	if is_instance_valid(lighting) and lighting.requested and submitted_id == world.controlled_id:
+		var actor: Node3D = world.instances.get(submitted_id)
+		if is_instance_valid(actor) and lighting.controlled != null and lighting.controlled.get_ref() == actor:
+			if not _accept(ClassDB.class_call_static(BACKEND, &"focus_lighting", _generation,
+					submitted_id, _vision_effect, _focus_color)): return false
+			if not lighting.accept_focus(actor, _focus_color[0], _vision_effect):
+				return _accept("Invalid CX focus lighting sample")
+	return true
+
 func _sync_blind_lights(world) -> bool:
 	_vision_effect = 0
 	var active: Dictionary = world.effects.alloy_view_lights if is_instance_valid(world.effects) else {}
@@ -2588,17 +2601,7 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	if not present_world(delta, submitted_id, timing.now_ms, wind):
 		if _loading_owner and not _loading_pixels_current(): _loading_lost()
 		return
-	# Only a completed presentation has the corresponding CX light walk.
-	if not is_instance_valid(world) or submitted_generation != _generation or world.generation != _generation: return
-	var lighting = world.focus_lighting
-	if is_instance_valid(lighting) and lighting.requested and submitted_id == world.controlled_id:
-		var actor: Node3D = world.instances.get(submitted_id)
-		if is_instance_valid(actor) and lighting.controlled != null and lighting.controlled.get_ref() == actor:
-			if not _accept(ClassDB.class_call_static(BACKEND, &"focus_lighting", _generation,
-					submitted_id, _vision_effect, _focus_color)): return
-			if not lighting.accept_focus(actor, _focus_color[0], _vision_effect):
-				_accept("Invalid CX focus lighting sample")
-				return
+	if not _sample_presented_focus(world, submitted_generation, submitted_id): return
 	if _loading_owner:
 		var ready: Variant = ClassDB.class_call_static(BACKEND, &"loading_art_ready", _loading_owner, _loading_epoch)
 		if not ready is int:

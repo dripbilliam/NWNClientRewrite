@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
+using CX.Alloy.Mdl;
+using CX.MdlCheck;
 using CX.Framework;
 using CX.Graphics.Rhi;
 
@@ -29,6 +31,60 @@ internal sealed partial class LiveArea
 {
     private readonly Dictionary<int, DbId> _checkedBlackouts = new();
 
+    internal static string CheckVisionClips(string keyPath)
+    {
+        const string name = "fx_light_clr";
+        using var resources = new KeyBif(keyPath);
+        byte[] bytes = resources.Read(name, 2002) ?? throw new FileNotFoundException(name + ".mdl");
+        var model = MdlParser.Parse(bytes, name, out var error) ?? throw new InvalidDataException(error);
+        if (model.Refusals != 0 || model.SuperName.Length > 0)
+            throw new InvalidDataException($"Unexpected {name} model. Supermodel '{model.SuperName}', {model.RefusalNote}");
+        int objects = SceneDb.Objects.Live, parts = SceneDb.Parts.Live;
+        foreach (string clip in new[] { "Dark_Vision", "Blind_Vision", "Low_Light_Vision", "darkness" })
+        {
+            var obj = SceneDb.Objects.Alloc();
+            if (obj.IsNull) throw new InvalidOperationException("CX vision object allocation failed.");
+            try
+            {
+                int o = obj.Index;
+                DbFeed.InitObject(o);
+                SceneDb.ObjKindOf[o] = ObjKind.Model;
+                SceneDb.ObjModel[o] = model;
+                SceneDb.ObjRot[o] = Quaternion.Identity;
+                SceneDb.ObjScale[o] = 1f;
+                if (!PartTree.Build(obj, model)) throw new InvalidDataException("Missing vision part tree.");
+                DbAnim.ObjectCreated(obj);
+                DbAnim.ComposeFor(obj);
+                bool played = PlayViewClip(obj, clip, 1f);
+                bool running = DbAnim.GetAnimation(obj, clip, out float time, out float length) != 0;
+                Console.WriteLine($"{name} {clip} played={played} run={running} time={time} length={length}");
+                if (played != running || (clip == "darkness" ? running || time != -1 || length != -1
+                        : !running || time != -1e-5f || length <= 0))
+                    throw new InvalidDataException($"Unexpected installed vision run {clip}.");
+                if (played)
+                {
+                    if (PlayViewClip(obj, "darkness", 1f) ||
+                        DbAnim.GetAnimation(obj, clip, out float kept, out _) == 0 || kept != time)
+                        throw new InvalidDataException($"A missing view clip displaced {clip}.");
+                }
+                try { PlayViewClip(obj, clip, float.NaN); throw new Exception("Accepted invalid view speed."); }
+                catch (InvalidDataException) { }
+            }
+            finally
+            {
+                DbAnim.ObjectRetired(obj);
+                PartTree.Free(obj);
+                SceneDb.ObjModel[obj.Index] = null;
+                SceneDb.Objects.Free(obj);
+            }
+            try { PlayViewClip(obj, clip, 1f); throw new Exception("Accepted retired view light."); }
+            catch (InvalidDataException) { }
+            if (SceneDb.Objects.Valid(obj) || SceneDb.Objects.Live != objects || SceneDb.Parts.Live != parts)
+                throw new InvalidOperationException($"CX vision lifetime failed for {clip}.");
+        }
+        return "Installed CX vision clips verified.";
+    }
+
     internal void CheckBlindLights(VkBackend vk, ExtenderLog log, int selected, int count)
     {
         DbId expected = selected == 0 ? default : _viewLights[selected].Object;
@@ -42,7 +98,9 @@ internal sealed partial class LiveArea
         foreach (var (effect, active) in _viewLights)
         {
             var (obj, program, parent) = active;
-            if (program != 333 || !SceneDb.Objects.Valid(obj) || !SceneDb.Objects.Valid(parent) ||
+            bool missing = program is 332 or 382;
+            bool vision = missing || program is 330 or 380;
+            if ((program != 333 && !vision) || (vision && blind) || !SceneDb.Objects.Valid(obj) || !SceneDb.Objects.Valid(parent) ||
                 SceneDb.ObjModel[obj.Index]?.Name != "fx_light_clr" || (SceneDb.ObjScene[obj.Index].IsNull ? !SceneDb.ObjAttachTo[obj.Index].IsNull :
                 SceneDb.ObjScene[obj.Index] != Scene || SceneDb.ObjAttachTo[obj.Index] != parent))
                 throw new InvalidDataException($"Wrong installed blackout model for {obj.Value}.");
@@ -51,9 +109,11 @@ internal sealed partial class LiveArea
             // The program plays a one-shot. The selector must survive its end.
             if (_checkedBlackouts.TryAdd(effect, obj))
             {
-                if (DbAnim.GetAnimation(obj, "Blind_Vision", out float time, out float length) == 0 || length <= 0)
-                    throw new InvalidDataException($"Missing initial Blind_Vision run for {obj.Value}.");
-                log.Info($"Blackout {effect} model={obj.Value} clip={DbAnim.CurrentAnimation(obj)} {time}/{length}");
+                string clip = missing ? "darkness" : vision ? "Low_Light_Vision" : "Blind_Vision";
+                bool run = DbAnim.GetAnimation(obj, clip, out float time, out float length) != 0;
+                if (missing ? run || length != -1 || time != -1 : !run || length <= 0)
+                    throw new InvalidDataException($"Unexpected initial {clip} run for {obj.Value}.");
+                log.Info($"View light {effect} model={obj.Value} requested={clip} clip={DbAnim.CurrentAnimation(obj)} {time}/{length}");
             }
             else if (_checkedBlackouts[effect] != obj)
                 throw new InvalidDataException($"Blackout {effect} changed physical owner.");

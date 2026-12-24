@@ -8,10 +8,10 @@ const LIGHT := "fx_light_clr"
 var _fx: Effects
 var _serial := 0
 
-func _loop(id: int, action: String, stale: bool = false, paired: bool = false) -> void:
+func _loop(id: int, action: String, stale: bool = false, paired: bool = false, visual: int = BLACKOUT) -> void:
 	var source: Dictionary = _world.desired[id].object
 	_serial += 1
-	var changes := [{"action":action, "visualId":BLACKOUT}]
+	var changes := [{"action":action, "visualId":visual}]
 	if paired: changes.push_front({"action":action, "visualId":247})
 	_fx.receive_raw({"serial":_serial, "events":[{"kind":"loop", "id":id,
 		"lifetime":source.nativeLifetime, "bodyPartsReceipt":{
@@ -79,6 +79,61 @@ func _expect(selected: int, count: int) -> bool:
 	return _check(not cover.interior and not cover.wanted and not cover.fresh and cover.bakes == 0 and cover.held == 0,
 			"unexpected dry cover " + str(cover))
 
+func _vision(focus, visual: int) -> bool:
+	# Exercise low-light vision and the installed darkness program separately.
+	var actor = _world.instances[WIZARD_ID]
+	if not _ok(ClassDB.class_call_static(BACKEND, &"area_lights", GENERATION, 0, 0, 0,
+			0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"area_fog", GENERATION, 0.25, 0.375, 0.5,
+			0.5, 40.0, 60.0, 0.5, 80.0)): return false
+	var first := 0
+	var second := 0
+	var observed_contribution := false
+	var changes := ["A", "", "", "", "A", "", "D", "D", ""]
+	for step in changes.size():
+		var change: String = changes[step]
+		if change.is_empty(): _fx.advance(0.016)
+		else: _loop(WIZARD_ID, change, false, false, visual)
+		if step == 0: first = _fx.next_effect
+		if step == 4: second = _fx.next_effect
+		if not _check(_presenter._sync_blind_lights(_world), "vision membership " + _presenter._fault): return false
+		var expected := 0
+		for effect: int in _fx.alloy_view_lights:
+			var runtime = _fx.alloy_view_lights[effect]
+			if not _check(runtime.state.field110 != 0 and runtime.models.is_empty(), "wrong vision effect"): return false
+			if runtime.state.attached114:
+				if not _check(expected == 0, "two competing vision lights attached"): return false
+				expected = effect
+		if step in [1, 2, 3] and not _check(first > 0 and expected == first, "first vision light not attached"): return false
+		if step in [4, 5] and not _check(second > first and expected == second
+				and _presenter._view_lights.has(first), "overlapping vision selection"): return false
+		var before: int = focus.samples
+		var requested: bool = focus.requested
+		if not _ok(ClassDB.class_call_static(BACKEND, &"check_blind_lights", GENERATION, 0,
+				_presenter._view_lights.size())): return false
+		if not _check(not _presenter._sample_presented_focus(_world, GENERATION + 1, WIZARD_ID)
+				and _presenter._sample_presented_focus(_world, GENERATION, TRANSFER_ID)
+				and focus.samples == before and focus.requested == requested, "stale vision sample accepted"): return false
+		if not _check(_presenter._sample_presented_focus(_world, GENERATION, WIZARD_ID)
+				and focus.samples == before + int(requested) and not focus.requested, "lost vision sample"): return false
+		if requested and not _check(focus.sample_valid and focus.excluded_effect == expected
+				and focus.controlled.get_ref() == actor, "wrong vision exclusion"): return false
+		var full: Array[Vector3] = [Vector3.INF]
+		if not _ok(ClassDB.class_call_static(BACKEND, &"focus_lighting", GENERATION, WIZARD_ID, 0, full)): return false
+		if step in [1, 2, 3, 4, 5]:
+			if not _check(requested and full[0].is_finite(), "no active vision request"): return false
+			if full[0].length() > focus.value.length() + 0.001: observed_contribution = true
+	for tick in 120:
+		if _fx.alloy_view_lights.is_empty(): break
+		_fx.advance(0.1)
+	if not _check(_fx.alloy_view_lights.is_empty() and _presenter._sync_blind_lights(_world)
+			and _presenter._view_lights.is_empty() and _presenter._vision_effect == 0, "vision effects survived removal"): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"check_blind_lights", GENERATION, 0, 0)): return false
+	if visual == 243 and not _check(observed_contribution, "active low-light vision made no contribution"): return false
+	print("CX vision ", visual, " owners ", first, " and ", second, " released, light contribution ", observed_contribution)
+	return _ok(ClassDB.class_call_static(BACKEND, &"area_lights", GENERATION, 0, 0, 0,
+			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0))
+
 func _sequence() -> void:
 	_world.catalog = _catalog
 	var other := _creature(WIZARD_ID)
@@ -107,6 +162,7 @@ func _sequence() -> void:
 	var focus := preload("res://systems/native_render/focus_lighting.gd").new()
 	_world.add_child(focus)
 	focus.configure(_world)
+	_world.focus_lighting = focus
 	if not _check(not focus.has_method("enable_history") and not focus.has_method("disable_history")
 			and not focus.has_method("history_frame") and not focus.has_method("set_blind_lights")
 			and not focus.has_method("only_light_owner") and not focus.has_method("set_stock_full_light_sink")
@@ -115,7 +171,11 @@ func _sequence() -> void:
 			"Godot selector remained connected"): return
 	if not _check(not focus.has_method("input_registry_snapshot") and "_input_registry" not in focus,
 			"Godot light registry remained connected"): return
-	if not _open_pose() or not _expect(0, 0): return
+	if not _open_pose() or not _expect(0, 0) or not _vision(focus, 243) or not _vision(focus, 247): return
+	# Sample the restored bright area before testing the separate blackout selector.
+	focus.view_gate(_world.instances[WIZARD_ID])
+	if not _expect(0, 0) or not _presenter._sample_presented_focus(_world, GENERATION, WIZARD_ID): return
+	if not _check(focus.value.is_equal_approx(Vector3.ONE), "bright area not restored"): return
 	var first := _add(WIZARD_ID)
 	if first == 0 or not _expect(first, 1): return
 	var stale_before := int(_fx.delivery.stale)

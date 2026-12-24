@@ -415,7 +415,7 @@ internal sealed partial class LiveArea
                 var rider = Create(program.Model);
                 if (rider.IsNull) return default;
                 SyncLight(rider, program, program.Attached);
-                PlayAnimation(rider, program.Clip, program.Speed, 3, 0);
+                PlayViewClip(rider, program.Clip, program.Speed);
                 return rider;
             }
 

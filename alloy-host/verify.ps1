@@ -70,9 +70,10 @@ function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]
     }
     $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"
     if ($Name -in 'catalog_inputs_test','light_input_owner_check','wardrobe_pixels_check','equipment_pixels_check','creature_pixels_check','actor_lifetime_check','effect_models_check','nameplate_pixels_check','pose_pixels_check',
+            'blind_lights_check','caster_world_check','prop_pixels_check','prop_light_pixels_check',
             'actor_callback_check','actor_withdrawal_check','add_in_check','actor_part_pose_check',
             'playback_pixels_check','playback_late_check','loose_item_check','foot_inputs_check','tile_pixels_check','keyhole_world_check','pick_segment_check','water_noise_check','program_texture_check') {
-        # The notice and live HUD checks require the GUI runtime's font exports.
+        # Offscreen world checks also start the CX UI and require the GUI runtime's font exports.
         $gui = Get-Content -LiteralPath "$project/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
         $exe = Join-Path $project $gui.relative
         if ($Name -eq 'tile_pixels_check') { $Marker = 'Alloy tile pixels verified' }
@@ -147,6 +148,7 @@ Write-Host "Verified $($actual.Count) direct managed CX source inputs."
 
 # Each check owns a fresh process. Alloy keeps global scene and device state.
 Invoke-AlloyHostCheck '--check-scene'
+if ($ModelLifetime) { Invoke-AlloyHostCheck '--check-vision-clips' @($keyPath) }
 Invoke-AlloyHostCheck '--check-weather'
 if ($Raster) {
     $rasterPath = (Resolve-Path -LiteralPath $Raster).Path
@@ -313,6 +315,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'terrain_physics_check' 'Alloy physical terrain verified with Chapter 1 ramp and landing' @('--', '--model-template=packed') '-packed'
             Invoke-AlloyClientCheck 'prop_pixels_check' 'Alloy installed prop pixels verified'
             Invoke-AlloyClientCheck 'prop_light_pixels_check' 'Alloy installed prop light pixels verified'
+            Invoke-AlloyClientCheck 'caster_world_check' 'Alloy installed caster world verified'
         }
         if ($ModelLifetime) {
             Invoke-AlloyClientCheck 'creature_helpers_check' 'Alloy creature helpers verified'

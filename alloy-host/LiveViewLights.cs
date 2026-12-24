@@ -8,6 +8,9 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
+    internal static void MissingViewClip(string model, string clip) =>
+        _log?.Info($"CX view light {model} has no animation '{clip}'. No run started.");
+
     [UnmanagedCallersOnly]
     public static int ViewLight(int generation, long id, int effect, int program, byte* model, byte* clip,
         double speed, byte* anchor, byte* head, double forward, double up, int attached)
@@ -69,7 +72,7 @@ internal sealed partial class LiveArea
             if (current.Program != program)
             {
                 // Type 4 to type 4 keeps the original procedural object.
-                PlayAnimation(current.Object, clip, speed, 3, 0);
+                PlayViewClip(current.Object, clip, speed);
                 _viewLights[effect] = (current.Object, program, parent);
             }
             return;
@@ -86,7 +89,7 @@ internal sealed partial class LiveArea
             SceneDb.ObjRot[o] = Quaternion.Identity;
             BuildObjectTree(obj);
             AttachViewLight(obj, parent, Scene, anchor, head, offset);
-            PlayAnimation(obj, clip, speed, 3, 0);
+            PlayViewClip(obj, clip, speed);
             _viewLights.Add(effect, (obj, program, parent));
         }
         catch
@@ -94,6 +97,19 @@ internal sealed partial class LiveArea
             DestroyModelObject(obj);
             throw;
         }
+    }
+
+    // Type 4 owns a light object independently of whether its program
+    // resolves a run. Leave the object and CX queue intact on a clip miss.
+    private static bool PlayViewClip(DbId obj, string clip, float speed)
+    {
+        if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjModel[obj.Index] is not { } model || string.IsNullOrWhiteSpace(clip))
+            throw new InvalidDataException("Invalid CX view light or animation name.");
+        if (RequestAnimation(obj, clip, speed, 3, 0)) return true;
+        if (DbAnim.GetAnimation(obj, clip, out _, out float length) != 0 || length != -1f)
+            throw new InvalidOperationException($"Alloy rejected '{clip}' on {model.Name}.");
+        LiveClient.MissingViewClip(model.Name, clip);
+        return false;
     }
 
     private static void SyncViewLight(DbId rider, DbId parent, DbId scene, string anchor, string head,

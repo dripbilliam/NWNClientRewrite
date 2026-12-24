@@ -36,12 +36,21 @@ func _check_installed() -> bool:
 				return false
 			var fields := {}
 			Visual.light_fields(fields, program)
-			if fields.field110: gates[id] = true
+			if fields.field110:
+				gates[id] = [index, program.resource, program.string.param1.value, fields.scope10c]
 			if int(program.integer.param6.value): blackout = true
 			programs[id] = true
 			# A temporary private target cannot borrow the same numeric player ID.
 			var private_plan := loader.prepare(target, record, tables, {9:{"type":5,"privateToken":1}})
 			if not private_plan.is_empty() or not loader.failure.contains("Private visual target"): return false
+	var clips := {328:[182, "Dark_Vision", 51], 329:[242, "Blind_Vision", 53],
+		330:[243, "Low_Light_Vision", 52], 332:[247, "darkness", 50]}
+	for id: int in clips:
+		var row: Array = clips[id]
+		for phase: int in [id, id + 50]:
+			if gates.get(phase) != [row[0], "fx_light_clr", row[1], row[2]]:
+				push_error("Unexpected installed vision inputs " + str(phase) + " " + str(gates.get(phase)))
+				return false
 	print("Installed CX view programs ", programs.size(), ", vision gates ", gates.size(), ", blackout ", blackout)
 	return not programs.is_empty() and not gates.is_empty() and blackout
 
@@ -63,7 +72,7 @@ func _run() -> void:
 		and not report.resolved.has("light-input-registry") and not report.capabilities.has("light_input_registry") \
 		and "_input_registry" not in focus and not focus.has_method("enable_history") \
 		and not focus.has_method("input_registry_snapshot") and not focus.has_method("set_stock_full_light_sink")
-	accepted = accepted and not focus.has_method("particle_lighting") and not focus.has_method("native_point") \
+	accepted = accepted and not focus.gate.has_method("sample") and not focus.has_method("particle_lighting") and not focus.has_method("native_point") \
 		and not focus.has_method("register") and not focus.has_method("unregister") \
 		and "member_order_serial" not in focus and not focus.snapshot().has("registered") \
 		and world.find_children("*", "Light3D", true, false).is_empty()

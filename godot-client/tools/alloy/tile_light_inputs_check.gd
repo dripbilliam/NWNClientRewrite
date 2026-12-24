@@ -77,7 +77,10 @@ func _verify(catalog: Catalog) -> void:
 		"modified a different placement of the same model")
 	_check(area.network_area.tiles[1].fields["2b"] == 17 and area.tiles[1].fields.wire_fields["29"] == 1
 		and area.area.Tile_List[1].Tile_MainLight2 == 1, "network tile fields diverged")
-	_check(str(native._development_tile_plan(area.tiles[1].model).get("error", "")).contains("Alloy")
+	_check(not native.publish_alloy_tiles(1).is_empty() and native._alloy_cursor == 0
+		and native._tile_colors(1) == colors and area.tiles[1].source_lights == [0,17],
+		"unbound Alloy placement advanced the cursor or lost the pending lights")
+	_check(not native.has_method("_development_tile_plan") and not native.has_method("_development_tile_bundle")
 		and not native.has_method("_godot_tile_lights") and not native.diagnostics.has("tile_lights"),
 		"Alloy admitted Godot terrain replacement")
 	native.close()
