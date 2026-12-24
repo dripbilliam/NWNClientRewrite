@@ -71,10 +71,16 @@ export class ServerBrowserService{
    this.lastAttempt={...endpoint,name:values.name===this.profileName?values.name:values.name.trim()};this.direct=this.lastAttempt;this.busy=true;this.status='Connecting…';await this.render();
    try{const status=await this.settings();if(!this.owned(epoch))return;if(!values.cdKey&&!status.hasSavedCdKey)throw Error('Enter a CD key or save one in Main Menu Options');
     const credentials={password:values.password,cdKey:values.cdKey};values.password='';values.cdKey='';
-    this.joining=true;try{await this.lobby.join({connection:this.connection,details:{...endpoint,name:this.direct.name,credentials}});}finally{if(epoch===this.epoch)this.joining=false;credentials.password='';credentials.cdKey='';}
+    let connection;
+    this.joining=true;
+    try{connection=await this.lobby.join({connection:this.connection,details:{...endpoint,name:this.direct.name,credentials}});}
+    finally{if(epoch===this.epoch)this.joining=false;credentials.password='';credentials.cdKey='';}
     if(this.closed||!this.opened||epoch!==this.epoch)return;
-    if(this.lobby.error||!this.lobby.session||this.lobby.session.closed){this.connection=this.lobby.connection;this.reopen=true;this.status=this.lobby.error||'Connection was cancelled';this.busy=false;await this.render();return;}
-    const joined=this.lobby.session,connection=this.lobby.connection;
+    // A direct lobby cancellation returns through the new menu's own open.
+    // Publishing this login's retry view there would re-enable retired choices.
+    if(connection!==this.lobby.connection){this.reset();return;}
+    if(this.lobby.error||!this.lobby.session||this.lobby.session.closed){this.connection=connection;this.reopen=true;this.status=this.lobby.error||'Connection was cancelled';this.busy=false;await this.render();return;}
+    const joined=this.lobby.session;
     const row=this.details&&serverKey(this.details)===serverKey(endpoint)?this.details:endpoint;
     try{await this.store.remember(row,this.direct.name);}
     catch{this.onEvent({operation:'history-save-failed',...endpoint});}

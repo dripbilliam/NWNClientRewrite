@@ -243,21 +243,26 @@ test('first browser discovery keeps the entry failure until manual refresh', asy
   }
 });
 
-test('a saved server belongs to the login that started the write', async t => {
+test('browser retries and saved servers belong to the login that started them', async t => {
   const {ServerBrowserService} = await import('../server-browser-service.mjs');
   const {ServerEndpointPolicy} = await import('../server-endpoint.mjs');
   const {NativeLobby} = await import('../native-lobby.mjs');
   const {defaultBrowserFilters} = await import('../server-browser-filters.mjs');
   const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
   const {EventEmitter} = require('node:events');
-  for (const action of ['admitted', 'closed', 'leave', 'reopened', 'replaced', 'write-error']) {
+  for (const action of ['admitted', 'closed', 'leave', 'reopened', 'replaced', 'write-error', 'cancel-discovery', 'cancel-connect']) {
     await t.test(action, {timeout:3000}, async () => {
       const sent = [], events = [];
-      let startWrite, release;
-      const pending = new Promise(resolve => { startWrite = resolve; });
+      let pause, release;
+      const pending = new Promise(resolve => { pause = resolve; });
       const gate = new Promise(resolve => { release = resolve; });
+      let writes = 0;
       const lobby = new NativeLobby({
-        publish:() => {}, listLocal:async () => [],
+        publish:() => {},
+        listLocal:async () => {
+          if (action === 'cancel-discovery') { pause(); await gate; }
+          return [];
+        },
         connect:async connection => {
           const peer = new EventEmitter();
           peer.disconnect = async () => {};
@@ -265,15 +270,17 @@ test('a saved server belongs to the login that started the write', async t => {
           session.phase = 'character-selection';
           lobby.attach(session, connection);
           session.publish();
+          if (action === 'cancel-connect') { pause(); await gate; }
         },
-        disconnect:({targetSession}) => targetSession.disconnect()
+        disconnect:({targetSession}) => targetSession?.disconnect()
       });
       const browser = new ServerBrowserService({
         lobby, policy:new ServerEndpointPolicy(), settings:async () => ({hasSavedCdKey:true}),
         store:{
           load:async () => ({favorites:[],history:[],last:{},browserFilters:defaultBrowserFilters()}),
           remember:async () => {
-            startWrite();
+            writes++;
+            pause();
             await gate;
             if (action === 'write-error') throw Error('History unavailable');
           },
@@ -287,6 +294,25 @@ test('a saved server belongs to the login that started the write', async t => {
         operation:'join',direct:true,values:{host:'127.0.0.1',port:5121,name:'Local',password:'',cdKey:''}});
       await pending;
       const owner = lobby.connection;
+      if (action.startsWith('cancel-')) {
+        const beforeCancel = sent.length;
+        await lobby.cancelJoin({connection:owner});
+        await join;
+        assert.equal(sent.length, beforeCancel);
+        assert.equal(browser.busy, false);
+        await open();
+        const view = sent.at(-1);
+        assert.equal(view.tab, 'History');
+        assert.equal(view.connection, lobby.connection);
+        assert.equal(view.canJoin, true);
+        release();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(sent.at(-1), view);
+        assert.equal(writes, 0);
+        assert.deepEqual(events, []);
+        await browser.retire();
+        return;
+      }
       if (action === 'closed') lobby.session.finish();
       if (['leave','reopened','replaced'].includes(action)) {
         await lobby.leave({connection:owner,saveCharacter:false});

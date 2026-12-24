@@ -97,6 +97,8 @@ export class NativeLobby {
   try{await work;}
   catch(error){if(connection===this.connection){this.error=error.message;this.phase='menu';}}
   finally{if(this.joinWork===work)this.joinWork=null;if(this.joinController===controller)this.joinController=null;if(connection===this.connection){this.busy=false;this.emit();}}
+  // Leave can advance the lobby before the waiting browser resumes.
+  return connection;
  }
  async cancelJoin(message){
   this.requireOwner(message);if((!this.joinWork&&!canCancelResources(this.session)&&!this.portalPending())||this.cancelling)throw Error('No connection attempt to cancel');

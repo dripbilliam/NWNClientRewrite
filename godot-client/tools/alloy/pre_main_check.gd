@@ -93,15 +93,36 @@ static func _exercise(ctx: Dictionary) -> String:
 	# this window even though it does not take a button grab.
 	Pointer.Tips._move(window, points[4])
 	if main.hover != 4: return "Options did not receive its CX hover"
+	# CX records Hovering synchronously. Its dwell affects vertex submission only.
+	# A real motion or focus loss can end the hover before the next draw.
 	Pointer.Tips._move(window, points[0])
+	var hint: Dictionary = {"focused":window.has_focus(), "ready":ctx.renderer.local_input_ready(),
+		"picked":main.pick(points[0]), "hover":main.hover, "received":ctx.renderer.stats().preMain.hint}
+	ctx.proof.disabledHover = hint
+	if not hint.received: return "CX did not receive the disabled control's explanation"
+	hint.motions = 0
+	hint.focusLost = false
+	var motion := func(event: InputEvent):
+		if event is InputEventMouseMotion: hint.motions += 1
+	var blur := func(): hint.focusLost = true
+	window.window_input.connect(motion)
+	window.focus_exited.connect(blur)
 	for frame in 300:
 		await RenderingServer.frame_post_draw
-		if not _current(ctx): return "Retired while hovering the unavailable New action"
+		if not _current(ctx): break
 		var state: Dictionary = ctx.renderer.stats().preMain
-		if not state.hint: return "CX did not receive the disabled control's explanation"
+		if not state.hint:
+			hint.released = {"draw":frame + 1, "focused":window.has_focus(), "ready":ctx.renderer.local_input_ready(),
+				"picked":main.pick(points[0]), "hover":main.hover, "captured":main.has_pointer_capture()}
+			break
 		if state.hintVertices > 0:
 			ctx.proof.hintVertices = state.hintVertices
 			break
+	if is_instance_valid(window):
+		window.window_input.disconnect(motion)
+		window.focus_exited.disconnect(blur)
+	if not _current(ctx): return "Retired while hovering the unavailable New action"
+	if hint.has("released"): return "CX released the disabled control's explanation before drawing it"
 	if not ctx.proof.has("hintVertices"): return "No CX tooltip after the native dwell"
 	Pointer._button(window, points[0], true)
 	var captured: bool = main.has_pointer_capture() or main.pressed != -1 or main.hover != -1
