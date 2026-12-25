@@ -5,7 +5,7 @@ namespace NWNAnalog.AlloyHost;
 
 internal static class Program
 {
-    internal static string ConfigureDirectories(bool freshCache = false, string? profile = null)
+    internal static string ConfigureDirectories(bool freshCache = false, string? profile = null, bool clientDefaults = false)
     {
         var data = Path.Combine(Path.GetDirectoryName(typeof(Program).Assembly.Location)!, "host-data");
         Directory.CreateDirectory(data);
@@ -23,9 +23,9 @@ internal static class Program
         {
             if (!Path.IsPathFullyQualified(profile)) throw new ArgumentException("Expected an absolute CX settings directory.");
             Directory.CreateDirectory(profile);
-            // A writable CX profile marks the process as a client. Keep the
-            // same stock startup and device checks as our standalone host.
-            Environment.SetEnvironmentVariable("CX_SELFCHECK", "1");
+            // The isolated caster check needs CX's normal client startup, before
+            // any device suite can prime the colour bounds with fixture data.
+            if (!clientDefaults) Environment.SetEnvironmentVariable("CX_SELFCHECK", "1");
         }
         EngineLink.Wire(() => profile ?? data, HostFolder, () => profile != null);
         // Settle only our own folders. Leave the player's profile alone.

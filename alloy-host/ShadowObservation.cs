@@ -15,7 +15,8 @@ public sealed unsafe partial class CasterPass
         private static int CurrentBound => _bound - _departing;
         private static long _dispatchStart, _drawStart, _sunStart;
         private static long _viewsRecorded, _dispatches, _drawCalls, _sunViews;
-        private static bool _active, _warming;
+        private static bool _active, _warming, _hadBounds;
+        internal static int BoundsWaits { get; private set; }
 
         // CX keeps retired slots until a new collect. StageOne writes zero
         // indices for a retained entry marked off (CasterPass.Stage.cs).
@@ -37,6 +38,9 @@ public sealed unsafe partial class CasterPass
         internal static void BeforeView()
         {
             _before = _frameSeq;
+            // CX consumes the previous colour pass's bounds. By VerifyRecorded
+            // this same view may already have published the next generation.
+            _hadBounds = CasterGatherVk.BoundsStanding;
             _dispatchStart = CasterGather.LayerDispatches;
             _drawStart = _mdiCalls;
             _sunStart = _sunBakedViews + _sunDynBakedViews;
@@ -106,15 +110,25 @@ public sealed unsafe partial class CasterPass
                 _dispatchStart = _drawStart = _sunStart = 0;
                 ++_periodResets;
             }
+            // A cold device can bind CullPassVk on one view and publish on the
+            // next. Only accept CX's empty submission while those bounds are
+            // absent. A partial bake or a later loss of bounds remains an error.
+            bool waiting = _warming && !_hadBounds && BoundsWaits < 2 && VkArmed && LastViews == 0 &&
+                !_gStaged && !GatherActive && _gGroups > 0 && _gN > 0 && _gDrawN == 0 &&
+                CascadeCount == 0 && CubeCount == 0 && _bound == 0 && _queued == 0 &&
+                CasterGather.LayerDispatches == _dispatchStart && _mdiCalls == _drawStart &&
+                _sunBakedViews + _sunDynBakedViews == _sunStart;
             if (!_active || _vk.Queued != 0
-                || (_sunRan && (!CascadesFresh || CascadeCount != _cascades))
+                || (_sunRan && !waiting && (!CascadesFresh || CascadeCount != _cascades))
                 || _queued != _vk.Baked || BakeStoodDown || (_pages > 0 && VkCubeDynMap.IsNull)
                 || CasterGather.LayerDispatches < _dispatchStart || _mdiCalls < _drawStart
                 || _sunBakedViews + _sunDynBakedViews < _sunStart
                 || (_queued > 0 && CasterGather.LayerDispatches == _dispatchStart))
                 throw new InvalidOperationException($"Incomplete CX caster submission: queued={_queued}, baked={_vk.Baked}, " +
                     $"remaining={_vk.Queued}, dispatches={CasterGather.LayerDispatches - _dispatchStart}, " +
-                    $"sun={_sunRan}/{CascadesFresh}/{CascadeCount}, pages={_pages}, refused={BakeStoodDown}.");
+                    $"sun={_sunRan}/{CascadesFresh}/{CascadeCount}, pages={_pages}, refused={BakeStoodDown}, " +
+                    $"bounds={_hadBounds}/{CasterGatherVk.BoundsStanding}, waits={BoundsWaits}, staged={_gStaged}/{_gDrawN}/{_gN}.");
+            if (waiting) ++BoundsWaits;
             _sunViews += _sunBakedViews + _sunDynBakedViews - _sunStart;
             _viewsRecorded += _vk.Baked;
             _dispatches += CasterGather.LayerDispatches - _dispatchStart;
@@ -135,7 +149,7 @@ public sealed unsafe partial class CasterPass
                 if (GrassMask == 0 && GrassSampled != 0) ++GrassReuseFrames;
             }
             if (!_warming && _slots > 0 && CurrentBound == _slots) ++_framesAtBudget;
-            _warming = false;
+            _warming = waiting;
             if (_departing > 0)
             {
                 ++_framesWithDepartures;
@@ -145,7 +159,7 @@ public sealed unsafe partial class CasterPass
 
         internal static object Stats(bool profile) => new
         {
-            requested = _slots, warming = _warming, localLights = _locals, boundMaps = _bound,
+            requested = _slots, warming = _warming, boundsWaits = BoundsWaits, localLights = _locals, boundMaps = _bound,
             currentBound = CurrentBound, departing = _departing, fadeReserve = _cubeLights - _slots,
             framesWithDepartures = _framesWithDepartures, peakDeparting = _peakDeparting,
             cascades = CascadesFresh ? CascadeCount : 0, sunFrames = _sunFrames, sunViews = _sunViews,
@@ -163,7 +177,8 @@ public sealed unsafe partial class CasterPass
             if (CubeCount != 0 || CascadeCount != 0 || _vk.Queued != 0 || AlloyRenderer.PosedByShadow)
                 throw new InvalidOperationException("CX retained shadow views after module exit.");
             ClearGrassReceipt();
-            _active = _warming = false;
+            _active = _warming = _hadBounds = false;
+            BoundsWaits = 0;
             _locals = _queued = _bound = _departing = _pages = 0;
             _framesWithDepartures = _peakDeparting = _framesAtBudget = _sunFrames = _periodResets = 0;
             _sunViews = _viewsRecorded = _dispatches = _drawCalls = 0;

@@ -88,6 +88,15 @@ internal sealed partial class LiveArea
                 break;
             }
         }
+        if (stage == 0 && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_CASTER_PROFILE_CHECK") == "1")
+        {
+            log.Info($"CX caster profile {Generation} client={EngineLink.InClient()} checks={SelfCheckGuard.Enabled} " +
+                $"gpuDebug={Renderer.GpuDebug.Boot} waits={CasterPass.ShadowObservation.BoundsWaits} " +
+                $"slots={CullPassVk.PublishedSphereSlots} sun={CasterPass.CascadesFresh}/{CasterPass.CascadeCount}");
+            if (!EngineLink.InClient() || SelfCheckGuard.Enabled || Renderer.GpuDebug.Boot ||
+                !CasterGatherVk.BoundsStanding || CullPassVk.PublishedSphereSlots <= 0 || !CasterPass.CascadesFresh)
+                throw new InvalidOperationException("Expected real colour bounds and fresh sun maps under CX client defaults.");
+        }
         log.Info($"CX caster world {Generation}/{stage} queued={queued} dispatches={dispatches} " +
             $"layers={views} size={AlloyRenderer.RenderWidth}x{AlloyRenderer.RenderHeight} fresh={CasterPass.CubesFresh} lights={FrameInputs.LiveLightCount} bound={FrameInputs.LightsWithCube}");
         if (removed)
