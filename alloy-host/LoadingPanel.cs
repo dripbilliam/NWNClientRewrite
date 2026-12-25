@@ -97,10 +97,7 @@ internal sealed partial class LiveArea
                     TextSlots.SetAlignmentVertical(_recording, 0);
                 }
                 RequireActive();
-                nint shell = Facade.ObjectShell(_bar);
-                if (!RustHost.LoadBarStandalone(shell, true))
-                    throw new InvalidOperationException("CX already owns a loading bar.");
-                _boundBar = shell;
+                _boundBar = LoadingBarBinding.Attach(_bar);
             }
             catch { Dispose(); throw; }
         }
@@ -164,9 +161,7 @@ internal sealed partial class LiveArea
             }
             _ = ArtTexture();
             _percent = percent;
-            if (_boundBar == 0 || _boundBar != Facade.ObjectShell(_bar) || LoadScreen.Bar() != _boundBar)
-                throw new InvalidOperationException("CX lost its loading bar.");
-            _engineStatus = LoadScreen.EngineStatus(_boundBar, percent, LightmapBake.AreaHoldAvailable);
+            _engineStatus = LoadingBarBinding.Status(_bar, _boundBar, percent);
             // CGuiStatusBar::SetStatus samples the percentage animation at percent / 30.
             MemberPose(_bar, "percentage", _engineStatus / 30f);
             ShowNoteObject(_bar, !compact);
@@ -310,15 +305,10 @@ internal sealed partial class LiveArea
         public void Dispose()
         {
             if (_disposed) return;
-            _disposed = true;
             _requested = _canHit = false;
-            if (_boundBar != 0)
-            {
-                if (LoadScreen.Bar() == _boundBar) LoadScreen.End();
-                if (!RustHost.LoadBarStandalone(_boundBar, false))
-                    throw new InvalidOperationException("Stale CX loading bar release.");
-                _boundBar = 0;
-            }
+            bool stale = _boundBar != 0 && !LoadingBarBinding.Release(_bar, _boundBar);
+            _boundBar = 0;
+            _disposed = true;
             foreach (DbId id in _labels)
                 if (SceneDb.Objects.Valid(id)) TextObjects.Destroy(id);
             if (SceneDb.Objects.Valid(_recording)) TextObjects.Destroy(_recording);
@@ -329,6 +319,7 @@ internal sealed partial class LiveArea
             if (SceneDb.Objects.Valid(_panel)) DestroyModelObject(_panel);
             if (SceneDb.Cameras.Valid(_camera)) DestroySceneCamera(_camera);
             if (SceneDb.Scenes.Valid(_scene)) DestroyScene(_scene);
+            if (stale) throw new InvalidOperationException("Stale CX loading bar release.");
         }
     }
 }

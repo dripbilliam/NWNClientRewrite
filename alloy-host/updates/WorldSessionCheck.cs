@@ -18,19 +18,24 @@ internal static unsafe class WorldSessionCheck
         LiveClient.BindSceneObjects();
         var registry = new SeamRegistry { Owner = nameof(SceneProvider) };
         new SceneProvider().Register(registry);
+        registry.Owner = nameof(ObjectSlots);
+        new ObjectSlots().Register(registry);
+        registry.Owner = nameof(ObjectFns);
+        new ObjectFns().Register(registry);
         if (Facade.Built || registry.Refusals.Count != 0 || Facade.Build(registry, log, census: false) < 0)
             throw new InvalidDataException("Missing CX scene services.");
         try
         {
             LiveClient.AttachMaterialFeed(log);
             source.InstallModels();
+            foreach (var afterBuild in registry.AfterBuild) afterBuild();
             var refusals = LightmapBake.LoadRefusals;
             LightmapBake.BeginAreaLoad();
             LightmapBake.FinishAreaLoad(false);
             if (LightmapBake.LoadRefusals != refusals + 1 || LightmapBake.Held || LightmapBake.SetHash != 0)
                 throw new InvalidDataException("CX did not refuse the cancelled area.");
             LightmapBake.BeginAreaLoad();
-            Draw(reentry);
+            LoadingBarCheck.Run(source, registry, () => Draw(reentry));
             if (LightmapBake.LoadRefusals != refusals + 1)
                 throw new InvalidDataException("CX refused the successful load.");
             if (ShaderResource.FreshLooseOverride != null || VanillaShader.Winner.Content != null)
@@ -81,7 +86,7 @@ internal static unsafe class WorldSessionCheck
                 // Travel, then disconnect before the destination's first presentation.
                 int previous = AlloyRenderer.FrameSeq;
                 LightmapBake.BeginAreaLoad();
-                Draw(reentry, leaveDuringHold: true);
+                LoadingBarCheck.Run(source, registry, () => Draw(reentry, leaveDuringHold: true));
                 if (!LightmapBake.Held || previous != AlloyRenderer.FrameSeq)
                     throw new InvalidDataException("Expected to leave during the destination's loading hold.");
             }

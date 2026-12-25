@@ -755,6 +755,12 @@ Before the binding, OnAreaLoaded left the hold off with HoldSeconds at three. Th
 
 Reverified pushed project bdf53ec60a6094d799f098a751702cf300910785 with bundle ef768f1833ab95d35cd117d34b336a8ea1733bc2. AreaAcknowledgement.Bridge.cs in NWNAnalog supplies the installed surface to CX's HoldCanFollow and passes its result into the existing post-send method. LoadingPanel consumes the same CX result. No private state writes, engine substitutes, extra send, injected tick or changes to either CX tree. The original pinned build keeps its own compile-time binding. Rust, LightmapBake and LoadScreen own the decision, timing, bar, release and cancellation.
 
+### 68. Carry forward the #39 loading bar identity for the v0.18.6 #41 startup
+
+The installed LOAD_SCREEN supplied ctl_loadstatus and all three model parts to the original EngineStatus, but PanelUp remained false and status 100 went through unchanged with shown zero. CX's Rust live_bar in world/load_bar.rs only consults AppManager. Its installer needs the original game's status hook. A managed binding alone cannot feed the single lookup shared by engine_status, bake_step, end and PanelUp. No published native setter is available.
+
+Reverified pushed project d3f504292cc17b19220ccb624185962ae447e1f0 and matching standalone ef768f1833ab95d35cd117d34b336a8ea1733bc2 before carrying the previously authorized loading control input forward. In the separate branch only, load_bar.rs declares panel_bridge and consults it at the identity lookup. The new load_bar/panel_bridge.rs owns one exact shell binding and rejects a game hook or the wrong build. The existing ui/session_bridge.rs exports the binding. NWNAnalog LoadingBar.Bridge.cs passes the real shell, checks its DbId generation and ends the current load before releasing the identity. No synthetic AppManager, hook slot, progress policy or renderer fallback. Artwork during a hold, movement and skip input are outside this change.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
