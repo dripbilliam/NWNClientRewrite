@@ -59,7 +59,13 @@ public static unsafe partial class LiveClient
                 AttachMaterialFeed(log);
                 var material = MtrDef.ResolveImmediate("auditmat");
                 TexRegistry.CheckCatalogAccess();
-                if (!ShaderResource.ChainUp || ShaderResource.FreshLooseOverride?.Target != source ||
+#if NWNANALOG_STANDALONE
+                bool shaderSource = ReferenceEquals(TexRegistry.TextureFiles, source) &&
+                    ShaderResource.FreshLooseOverride == null && VanillaShader.Winner.Content == null;
+#else
+                bool shaderSource = ShaderResource.FreshLooseOverride?.Target == source;
+#endif
+                if (!ShaderResource.ChainUp || !shaderSource ||
                     ShaderResource.Override("cx_no_such_1", log) != null ||
                     MdlParser.MaterialHint!("auditmat") != 2 || material?.Textures[0] != "auditrgb" || material.ShaderVs != "auditvs" ||
                     material.ShaderFs != "auditfs" ||

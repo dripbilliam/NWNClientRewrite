@@ -20,9 +20,9 @@ internal static unsafe partial class TexRegistry
             BindCatalog(value == null ? null : ReadSessionBytes, value as ITextureFiles);
 #else
             Catalog = value == null ? null : new StandaloneCatalog(ReadRasterResource, RasterWinner, value.StorageKind);
+            ShaderResource.FreshLooseOverride = value == null ? null : value.Read;
 #endif
             _catalogFailure = null;
-            ShaderResource.FreshLooseOverride = value == null ? null : value.Read;
             _sessionSource = value;
         }
     }

@@ -22,12 +22,14 @@ internal sealed unsafe partial class SessionCatalog
 {
     private delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> _file;
     private byte[]? _path;
+    internal int ShaderLocations { get; private set; }
 
     internal TexLocation FileLocation(string name, ushort type)
     {
         Span<byte> key = stackalloc byte[256];
         Name(name, key);
         _path ??= new byte[32768 * 3 + 1];
+        if (type == ShaderResource.ResTypeShd) ++ShaderLocations;
         TextureFile file = default;
         int length;
         fixed (byte* p = key, path = _path)

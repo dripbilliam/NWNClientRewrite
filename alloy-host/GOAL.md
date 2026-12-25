@@ -737,6 +737,12 @@ The renderer handed off the catalog successfully, but its module release does no
 
 Reverified pushed project 3a0c1e90b708167f9b898b4db11479d5d024f4c1 and bundle 81f207291168092622f72790be3bba4b6f4a6640 before carrying the existing shadow retirement permission. Only two standalone bridge files change. AlloyRenderer.Module.Bridge.cs sends the validated module edge to CasterPass.Module.Bridge.cs. The existing partial declaration exposes private Release, which already invokes P18PassLightCasterResetArea. Retire the elapsed module, last-view count and continuity stamps there. No extra pass, external state writes, duplicate Rust reset or changes to released files, shadow algorithms or shaders.
 
+### 65. Supply the actual shader catalog and native location for #41 and #43
+
+On v0.18.6 the v0.16.5 shader callback read 176 loose bytes through both ShaderResource.Override and VanillaShader.ChainText. FileLocation identified kind 3. ChainUp still returned false, Unseen wore no custom look and FromContent reported false. Another request for the same override caused another host read. Rust only keeps an answer when the upstream callback sets SAYS_KEEP. The diagnostic FreshLooseOverride disables that bit. The other diagnostic, Winner.Content, would require NWNAnalog to decide whether a shader is content. Neither class is partial and both query the original game's resource manager directly. No location callback reaches either lookup.
+
+Reverified pushed project 8e167cecd5e531a20e881199c13ef06c218c009b with matching standalone bundle 6f4edd9acb49f565f57617fd51ac9b0e7398b1df. Carry the earlier availability permission and approve only the required native shader location and winning kind inputs on the separate CX branch. TexRegistry.Shaders.Bridge.cs supplies the attached file service and calls the existing TryLocateResource. ShaderResource.cs has two standalone guards for ChainUp and the location at the head of the fresh read. ResLocate.cs has a single guarded winning-kind call restricted to SHD. The original code remains intact in the original build. CatalogInputs.Bridge.cs disconnects the old callback for v0.18.6. Preserve the CX file read, storage rules, Rust cache policy, hot reload, selection, compilation and shaders. Do not silence diagnostics for genuinely unavailable resources.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

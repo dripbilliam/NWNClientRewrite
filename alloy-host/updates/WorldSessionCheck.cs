@@ -25,20 +25,47 @@ internal static unsafe class WorldSessionCheck
             LiveClient.AttachMaterialFeed(log);
             source.InstallModels();
             Draw(reentry);
+            if (ShaderResource.FreshLooseOverride != null || VanillaShader.Winner.Content != null)
+                throw new InvalidDataException("Unexpected shader test input.");
+            string active = Unseen.Worn();
             string? file = ShaderResource.Override(Unseen.LookRef, log);
-            int before = source.ShaderRequests;
+            int before = source.ShaderRequests + source.ShaderLocations;
             string? repeat = ShaderResource.Override(Unseen.LookRef, log);
-            int reads = source.ShaderRequests - before;
+            int reads = source.ShaderRequests + source.ShaderLocations - before;
             var location = source.FileLocation(Unseen.LookRef, ShaderResource.ResTypeShd);
             string? stage = VanillaShader.ChainText(Unseen.LookRef);
             bool content = VanillaShader.FromContent(Unseen.LookRef);
             string? worn = Unseen.LookFile(log);
             TexRegistry.CheckCatalogAccess();
-            Console.WriteLine($"CX shader catalog up={ShaderResource.ChainUp} file={file?.Length} stage={stage?.Length} content={content} worn={worn?.Length} kind={location.Kind} repeatedReads={reads}");
+            Console.WriteLine($"CX shader catalog up={ShaderResource.ChainUp} file={file?.Length} stage={stage?.Length} " +
+                $"content={content} worn={worn?.Length} kind={location.Kind} repeatedReads={reads}");
             if (file == null || !file.Contains("#pragma cx_silhouette opacity 41") || stage != file ||
                 repeat != file || reads != 0 || location.Kind != TexLoadRead.KindLoose ||
-                !ShaderResource.ChainUp || worn != file || !content)
+                !ShaderResource.ChainUp || worn != file || !content ||
+                active != Unseen.LookText(file) || active == Unseen.LookText(null))
                 throw new InvalidDataException("CX failed to recognize the active silhouette catalog.");
+            // Check the Rust cache on a name the world never requested. The
+            // first miss for each module must reach its own native catalog.
+            before = source.ShaderLocations;
+            for (int i = 0; i < 2; ++i)
+                if (ShaderResource.Override("cx_absentshader", log) != null)
+                    throw new InvalidDataException("Missing shader resolved.");
+            if (source.ShaderLocations != before + 1 || VanillaShader.FromContent("cx_absentshader"))
+                throw new InvalidDataException($"Missing shader lookups expected 1, got {source.ShaderLocations - before}.");
+            TexRegistry.CheckCatalogAccess();
+            foreach (string name in new[] { "fsfbpostpr", "inc_standard", "inc_target" })
+            {
+                byte[]? installed = source.Read(name, ShaderResource.ResTypeShd);
+                // The retail KEY containing inc_target is optional in mount_install.
+                if (installed == null && name == "inc_target") continue;
+                var text = VanillaShader.ChainText(name);
+                if (installed == null || string.IsNullOrEmpty(text) ||
+                    text != System.Text.Encoding.UTF8.GetString(installed).TrimStart('\uFEFF') ||
+                    VanillaShader.FromContent(name) || ResLocate.WinningKind(name, ShaderResource.ResTypeShd) != TexLoadRead.KindBif)
+                    throw new InvalidDataException($"Incorrect installed shader selection for {name}.");
+                Console.WriteLine($"CX installed shader {name} matched {installed.Length} bytes.");
+            }
+            TexRegistry.CheckCatalogAccess();
             if (Unseen.LookFile(log) != file)
                 throw new InvalidDataException("CX dropped the active silhouette on a repeated request.");
         }

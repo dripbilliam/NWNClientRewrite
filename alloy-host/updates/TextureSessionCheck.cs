@@ -182,9 +182,12 @@ public static unsafe partial class LiveClient
             throw new InvalidDataException("Texture session release failed");
         Upgrade.NoiseSessionCheck.Reopen(noise, source, _nextFiles ?? throw new InvalidOperationException());
         TexRegistry.RequireRetiredTable();
-        int shadowSlot = CX.Framework.RustHost.CasterSnapshot().FrameSeq;
+        if (ShaderResource.ChainUp || ShaderResource.FreshLooseOverride != null ||
+            VanillaShader.FromContent(Unseen.LookRef) || ShaderResource.Override(Unseen.LookRef, log) != null)
+            throw new InvalidDataException("Shader reader retained after release.");
+        int shadowSlot = RustHost.CasterSnapshot().FrameSeq;
         Upgrade.ModuleSessionCheck.Run(_nextFiles, log);
-        if (CX.Framework.RustHost.CasterSnapshot().FrameSeq != shadowSlot || CasterPass.CascadeCount != 0 || CasterPass.LastViews != 0)
+        if (RustHost.CasterSnapshot().FrameSeq != shadowSlot || CasterPass.CascadeCount != 0 || CasterPass.LastViews != 0)
             throw new InvalidDataException("The menu advanced or revived a world shadow pass.");
         TexRegistry.RequireRetiredTable();
         TexRegistry.SessionSource = _nextFiles;

@@ -2,6 +2,18 @@ extends SceneTree
 
 const Catalog := preload("res://systems/native_data/resource_catalog.gd")
 const DDS := 2033
+const SHD := 2069
+
+class ShaderCatalog extends Catalog:
+	var missing_stock: Dictionary = {}
+
+	func texture_location(name: String, type: int) -> Variant:
+		var location: Variant = super.texture_location(name, type)
+		# cx_* names are optional overrides of Alloy's own stages and libraries.
+		if type == SHD and location == null and not name.begins_with("cx_"):
+			missing_stock[name] = true
+		return location
+
 var failed := false
 
 func check(ok: bool, label: String) -> bool:
@@ -51,8 +63,11 @@ func check_cx(root: String, name: String, location: Array, table_kind: int) -> b
 	return check(rc == 0, "CX rejected the catalog location")
 
 func run(root: String, scratch: String) -> bool:
-	var catalog := Catalog.new()
-	if not check(catalog.mount_key(root.path_join("data/nwn_base.key"), root), catalog.failure): return false
+	var session := OS.get_cmdline_user_args().size() == 2 and OS.get_cmdline_user_args()[1] == "session"
+	var catalog := ShaderCatalog.new()
+	if session:
+		if not check(catalog.mount_install(root), catalog.failure): return false
+	elif not check(catalog.mount_key(root.path_join("data/nwn_base.key"), root), catalog.failure): return false
 	var names := catalog.resource_names(DDS)
 	if not check(not names.is_empty(), "Missing installed DDS"): return false
 	var name: String = names[0]
@@ -65,7 +80,7 @@ func run(root: String, scratch: String) -> bool:
 	if not check(data.size() == bif[4] and data.size() == bif[5], "BIF size mismatch"): return false
 	var hak := scratch.path_join("input.hak")
 	var loose := scratch.path_join("locfile.dds")
-	if not check(write(hak, make_hak(data)) and catalog.mount_erf(hak, 10), "Cannot mount HAK"): return false
+	if not check(write(hak, make_hak(data)) and catalog.mount_erf(hak, 4000000), "Cannot mount HAK"): return false
 	var erf: Variant = catalog.texture_location("locfile", DDS)
 	check(erf is Array and erf[0] == 2 and erf[3] == 224 and erf[4] == data.size() and
 		catalog.resource_kind("locfile", DDS) == 3 and catalog.read_resource("locfile", DDS) == data,
@@ -77,8 +92,8 @@ func run(root: String, scratch: String) -> bool:
 	var look := "#pragma cx_silhouette opacity 41\n#pragma cx_silhouette glow\n" + \
 			"CxSilhouetteLook CxSilhouetteShade(CxSilhouetteSurface s) { return CxSilhouetteLook(vec3(0.12, 0.24, 0.46), 0.0); }\n"
 	if not check(write(scratch.path_join("cx_silhouette.shd"), look.to_utf8_buffer()), "Cannot write silhouette"): return false
-	if not check(write(loose, data) and catalog.mount_directory(scratch, 20, [DDS, 3, 2002, 2069]), "Cannot mount directory"): return false
-	if not check(catalog.read_resource("cx_silhouette", 2069) == look.to_utf8_buffer(), "Missing loose silhouette"): return false
+	if not check(write(loose, data) and catalog.mount_directory(scratch, 5000000, [DDS, 3, 2002, SHD]), "Cannot mount directory"): return false
+	if not check(catalog.read_resource("cx_silhouette", SHD) == look.to_utf8_buffer(), "Missing loose silhouette"): return false
 	var loc: Variant = catalog.texture_location("LOC_ALIAS", DDS)
 	check(loc is Array and loc[0] == 3 and loc[2] == loose and loc[4] == -1 and
 		catalog.resource_kind("loc_alias", DDS) == 2 and catalog.read_resource("loc_alias", DDS) == data,
@@ -88,7 +103,7 @@ func run(root: String, scratch: String) -> bool:
 		catalog.texture_location("loc_alias", DDS) == loc and catalog.texture_location("locfile", DDS) == bif,
 		"Alias was applied more than once")
 	check(catalog.bif_index_build_count() == 1, "Repeated BIF index read")
-	if OS.get_cmdline_user_args().size() == 2 and OS.get_cmdline_user_args()[1] == "session":
+	if session:
 		var palettes := catalog.resource_names(6)
 		if not check(palettes.size() >= 2, "Missing installed PLT files"): return false
 		if not check(catalog.apply_resource_alias("S", 6, "locplt", palettes[0]) and
@@ -98,7 +113,9 @@ func run(root: String, scratch: String) -> bool:
 			if not check(GDExtensionManager.load_extension(extension) == GDExtensionManager.LOAD_STATUS_OK,
 					"Cannot load the texture check extension"): return false
 		var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
+		print("CX stock shader misses ", catalog.missing_stock.keys())
 		if not check(result is String and result.is_empty(), "Native texture session " + str(result)): return false
+		if not check(catalog.missing_stock.is_empty(), "Unresolved stock shader in world check"): return false
 	if not check_cx(root, name, bif, catalog.resource_kind(name, DDS)): return false
 	if not check_cx(root, name, erf, old.resource_kind("loc_alias", DDS)): return false
 	if not check_cx(root, name, loc, catalog.resource_kind("loc_alias", DDS)): return false
