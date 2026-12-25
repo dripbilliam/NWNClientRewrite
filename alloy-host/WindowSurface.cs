@@ -33,7 +33,14 @@ internal static unsafe partial class WindowInputs
     }
 
 #if NWNANALOG_STANDALONE
-    private static bool _frameBound;
+    private static bool _frameBound, _guiBound;
+
+    internal static void BindGuiWindow(CX.Framework.ExtenderLog log, CX.Framework.HookService hooks)
+    {
+        if (!_frameBound || _rect == null) throw new InvalidOperationException("Missing CX window.");
+        fixed (int* p = _rect) GuiPass.InstallForWindow(log, hooks, p);
+        _guiBound = true;
+    }
 
     // RenderPasses resolves the game's symbols first. No device or view request
     // has been published when the standalone session supplies its window.
@@ -69,8 +76,19 @@ internal static unsafe partial class WindowInputs
                 try { ReleaseSession(); }
                 finally
                 {
-                    fixed (int* p = _rect) SeamFrame.UnbindStandalone(p);
-                    _frameBound = false;
+                    fixed (int* p = _rect)
+                    {
+                        try
+                        {
+                            if (_guiBound) GuiPass.ReleaseWindow(p);
+                            _guiBound = false;
+                        }
+                        finally
+                        {
+                            SeamFrame.UnbindStandalone(p);
+                            _frameBound = false;
+                        }
+                    }
                 }
             }
 #else

@@ -37,6 +37,7 @@ internal sealed class RendererSession : IDisposable
             throw new InvalidOperationException("CX refused the standalone shadow pass.");
         if (RustHost.CasterSnapshot().Armed != 1)
             throw new InvalidOperationException("CX's native shadow service did not start.");
+        WindowInputs.BindGuiWindow(_log, Hooks);
     }
 
     internal static void RequireShadowFrame()
@@ -44,6 +45,8 @@ internal sealed class RendererSession : IDisposable
         var frames = FrameRegistry.Global;
         if (!frames.Sealed || frames.Names(FramePhase.PrePresent).Count(name => name == "SceneInputs.frameEdge") != 1)
             throw new InvalidOperationException("CX requires exactly one native shadow frame callback.");
+        if (frames.Names(FramePhase.PrePresent).Count(name => name == "GuiPass.flush") != 1)
+            throw new InvalidOperationException("CX requires exactly one GUI frame callback.");
     }
 
     // CX registers both the Vulkan device and its consumers in the same walk.

@@ -164,7 +164,9 @@ internal static unsafe class ShaderInputCheck
                     if (spell == 58)
                     {
                         FrameInputCheck.Run(scene, camera);
+                        FrameInputCheck.QueueGui();
                         CasterInputCheck.ShadowSlot(camera);
+                        FrameInputCheck.ReadGui(log);
                     }
                 }
                 finally

@@ -138,10 +138,12 @@ try {
         & $dotnet "$run/bin/StartupCheck.dll" @options *> $result
         $rc = $LASTEXITCODE
         Write-Output "Trial $mode exited $rc"
-        Get-Content -LiteralPath $result | Select-String 'faults=|CX module owner|CX caster |CX released frame|CX next target|CX viewport |Rust Lit staging|CX camera |Camera words |World shader binding|SelfCheck.*FAIL|SelfCheck SKIPPED|Frame sequence|Gate=|Armed=|hook owner|Unhandled exception|DeviceCheck: passed|Weather.SelfCheck|TexRegistry.UploadApprovedExamples.SelfCheck' |
+        Get-Content -LiteralPath $result | Select-String 'faults=|CX GUI |gui vk:|CX module owner|CX caster |CX released frame|CX next target|CX viewport |Rust Lit staging|CX camera |Camera words |World shader binding|SelfCheck.*FAIL|SelfCheck SKIPPED|Frame sequence|Gate=|Armed=|hook owner|Unhandled exception|DeviceCheck: passed|Weather.SelfCheck|TexRegistry.UploadApprovedExamples.SelfCheck' |
             ForEach-Object { $_.Line }
         if ($rc) { Get-Content -LiteralPath $result -Tail 14; throw "$mode failure $rc" }
         if ($mode -eq 'profile' -and (@(Select-String -LiteralPath $result -SimpleMatch 'CX viewport ').Count -ne 3 -or
+            @(Select-String -LiteralPath $result -SimpleMatch 'CX GUI sample ').Count -ne 3 -or
+            @(Select-String -LiteralPath $result -SimpleMatch 'CX GUI window ').Count -ne 3 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'CX released frame rect 0x0, scale 1, target 0x0').Count -ne 2 -or
             !(Select-String -LiteralPath $result -SimpleMatch 'CX reopened target 640x360, faults=0' -Quiet) -or
             @(Select-String -LiteralPath $result -SimpleMatch 'idle -> Alloy -> idle, panel transitions and repeated refresh passed').Count -ne 2 -or

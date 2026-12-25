@@ -665,6 +665,12 @@ Verified project dc3056e56c93d1271e14d424058122cfc6298244 and CX 62fb64cec19b5c0
 
 Only the two Rust session_bridge.rs files receive the standalone module presence, modal coverage, HUD, main menu and options visibility. In the existing files, declare the modules and let refresh_gate consume those facts at its one input site. Remember actual module presence in GateSig for the existing departure check because the original window pointer always stays null. The original path still computes presence from the chat window. Keep the existing game_gate_compute, fade input, flag publication and native panel and server-policy callbacks. Never supply dummy window addresses. Release inputs on departure and window shutdown. No permission for unrelated UI rules or policy changes.
 
+### 53. Supply only the standalone rectangle at GuiPass.Install for #41 and #39
+
+In v0.18.6 the GL shim is absent here, so normal startup does not invoke GuiPass.Install. Calling the unmodified installer with our actual hooks and a sized Vulkan target still produced a 0x0 GUI and Capturing false. The two pointers are overwritten by Native.Sym at entry and checked immediately. No upstream setter exists between those operations. Preloading them cannot work. The old standalone installer replicated the registration steps and would miss changes to them.
+
+Reverified pushed project 37917c5b76066ec32ce5c733c370eff3a1851b63 and standalone 77d1e7fc6c4b37a55ecb83f94162bf2e05e9df06 before using the existing GUI lifecycle approval. On the separate CX branch GuiPass.cs gains only partial and BindWindowExtents() between symbol resolution and validation. GuiPass.Bridge.cs binds the same live pinned client rectangle as SeamFrame, calls the stock installer and releases the binding on shutdown or failure. No changes to capture, layers, shaders, timing, font or screen ownership. ScreenOwner still requires the separate window connection.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

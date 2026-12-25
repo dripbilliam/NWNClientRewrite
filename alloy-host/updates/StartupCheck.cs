@@ -132,6 +132,14 @@ internal static class StartupCheck
                 try { session.Initialize(); throw new InvalidDataException("Duplicate startup accepted"); }
                 catch (InvalidOperationException e) when (e.Message.Contains("already committed")) { }
                 CasterInputCheck.Started(log, session.Hooks);
+                if (!GuiPass.Capturing || GuiPass.Screen(out _, out _))
+                    throw new InvalidDataException("Expected the GUI to await its first viewport.");
+                try
+                {
+                    NWNAnalog.AlloyHost.WindowInputs.BindGuiWindow(log, session.Hooks);
+                    throw new InvalidDataException("Duplicate GUI window accepted.");
+                }
+                catch (InvalidOperationException e) when (e.Message == "Invalid CX GUI window owner.") { }
             }
             var frames = FrameRegistry.Global;
             frames.Seal();
@@ -139,6 +147,7 @@ internal static class StartupCheck
             if (!frames.Sealed || SeamDraw.Pass == null || (DbFeed.Draw != null) != withClock ||
                 frames.Names(FramePhase.Start).Count(n => n == "AlloyGate.verdict") != 1 ||
                 frames.Names(FramePhase.PrePresent).Count(n => n == "SceneInputs.frameEdge") != (withClock ? 1 : 0) ||
+                frames.Names(FramePhase.PrePresent).Count(n => n == "GuiPass.flush") != (withClock ? 1 : 0) ||
                 frames.Names(FramePhase.PrePresent).Count(n => n == "SeamDraw.frame") != (withClock ? 1 : 0) ||
                 frames.Names(FramePhase.PostPresent).Count(n => n == "AlloyRenderer.endFrame") != 1)
                 throw new InvalidDataException("Missing or duplicate service registration");

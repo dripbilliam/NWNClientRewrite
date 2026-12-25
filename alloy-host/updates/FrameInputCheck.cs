@@ -1,3 +1,5 @@
+using System.Numerics;
+using CX.Graphics;
 using CX.Alloy;
 using CX.Framework;
 using CX.Alloy.Db;
@@ -15,6 +17,8 @@ internal static unsafe class FrameInputCheck
         try { WindowInputs.BindFrame(); throw new InvalidDataException("Duplicate binding accepted."); }
         catch (InvalidOperationException) { }
         int other = 0;
+        try { GuiPass.ReleaseWindow(&other); throw new InvalidDataException("Wrong window released the GUI."); }
+        catch (InvalidOperationException) { }
         try { SeamFrame.UnbindStandalone(&other); throw new InvalidDataException("Wrong window released the viewport."); }
         catch (InvalidOperationException) { }
 
@@ -32,6 +36,9 @@ internal static unsafe class FrameInputCheck
             try { WindowInputs.PublishViewport(1.25f, -1); throw new InvalidDataException("Accepted invalid clock."); }
             catch (ArgumentOutOfRangeException) { }
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            if (!GuiPass.Capturing || !GuiPass.Screen(out int guiW, out int guiH) || guiW != width || guiH != height)
+                throw new InvalidDataException("CX GUI lost the shared viewport.");
+            Console.WriteLine($"CX GUI window {guiW}x{guiH} capturing={GuiPass.Capturing} owner={ScreenOwner.Owned}");
             if (RenderSnapshot.Building.ViewCount != 0) throw new InvalidDataException("Prior snapshot still building.");
             RenderSnapshot.RequestView(scene, camera);
             SeamFrame.Viewport(out float x, out float y, out float w, out float h);
@@ -57,6 +64,44 @@ internal static unsafe class FrameInputCheck
             }
             finally { RenderSnapshot.Release(); }
         }
+    }
+
+    // Native GUI test inputs only. The registered SeamDraw callback must flush both
+    // layers, including the inner scissor, before the next frame sees the capture.
+    internal static void QueueGui()
+    {
+        if (!GuiPass.Capturing || !GuiPass.Screen(out int width, out int height) || GuiCapture.LayerN != 0)
+            throw new InvalidDataException("Expected an empty live GUI.");
+        float* vertices = stackalloc float[] { -1,-1,0,0,0, 3,-1,0,0,0, -1,3,0,0,0 };
+        for (int i = 0; i < 2; i++)
+        {
+            int inset = i * width / 4;
+            if (!GuiCapture.BeginRawLayer(0, 0, width, height, inset, 0, width - 2 * inset, height))
+                throw new InvalidDataException("GUI layer refused.");
+            GuiCapture.TextRun(vertices, 3, EngineTokens.TRIANGLES, Matrix4x4.Identity, 0,
+                i == 0 ? new Vector4(1, 0, 0, 1) : new Vector4(0, 1, 0, 1),
+                AlloyRenderer.GlOne, AlloyRenderer.GlZero, false, false);
+        }
+        if (GuiCapture.LayerN != 2 || GuiCapture.DrawN != 2)
+            throw new InvalidDataException("Missing GUI inputs before the frame walk.");
+    }
+
+    internal static void ReadGui(ExtenderLog log)
+    {
+        if (GuiCapture.LayerN != 0 || GuiCapture.DrawN != 0 || !GuiPass.Screen(out int width, out int height) ||
+            AlloyDevice.VulkanMade is not { Faults: 0 } vk)
+            throw new InvalidDataException("GUI did not flush through the CX frame walk.");
+        byte* rgb = stackalloc byte[4];
+        foreach (int x in new[] { width / 8, width / 2, width * 7 / 8 })
+        {
+            string? error = NullGl.ReadScreen(vk, log, x, height / 2, 1, 1, rgb);
+            if (error != null) throw new InvalidDataException(error);
+            Console.WriteLine($"CX GUI sample {x} RGB {rgb[0]},{rgb[1]},{rgb[2]}");
+            bool inner = x == width / 2;
+            if (rgb[0] != (inner ? 0 : 255) || rgb[1] != (inner ? 255 : 0) || rgb[2] != 0)
+                throw new InvalidDataException($"Unexpected GUI scissor result. {GuiPass.Stats()}");
+        }
+        Console.WriteLine(GuiPassVk.Stats());
     }
 
     internal static void ReopenSameSize()
@@ -86,6 +131,8 @@ internal static unsafe class FrameInputCheck
         Console.WriteLine($"CX released frame rect {w}x{h}, scale {SeamFrame.GuiScale}, target {PresentTarget.Width}x{PresentTarget.Height}");
         if (x != 0 || y != 0 || w != 0 || h != 0 || SeamFrame.ScreenW != 0 || SeamFrame.ScreenH != 0 || SeamFrame.GuiScale != 1)
             throw new InvalidOperationException("Frame inputs were retained.");
+        if (GuiPass.Armed || GuiPass.Capturing || GuiPass.Screen(out _, out _) || GuiPassVk.Stats().Length != 0)
+            throw new InvalidOperationException("CX retained GUI inputs or device resources.");
         var plan = RustHost.P19RendererPresentPlanEnsure(640, 360);
         Console.WriteLine($"CX next target 640x360 action {plan.Action}, resize {RustHost.P19PresentActResize}");
         if (PresentTarget.Width != 0 || PresentTarget.Height != 0 || PresentTarget.Composed ||

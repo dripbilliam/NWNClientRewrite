@@ -36,7 +36,9 @@ internal static unsafe partial class WindowInputs
     internal static void BindGui(CX.Framework.ExtenderLog log)
     {
         int[] rect = _rect ?? throw new InvalidOperationException("Missing GUI window inputs.");
+#if !NWNANALOG_STANDALONE
         fixed (int* p = rect) GuiPass.InstallStandalone(log, p + 2, p + 3);
+#endif
         if (!GuiPass.Capturing) throw new InvalidOperationException($"CX GUI startup refused. {GuiPass.Stats()}");
         fixed (int* p = rect) NuiFlush.InstallStandalone(log, p + 2, p + 3);
         CX.Services.Nui.NuiModelView.InstallStandalone(log, LiveArea.OpenNuiViewport, LiveClient.NuiAppearances);
@@ -104,7 +106,9 @@ internal static unsafe partial class WindowInputs
             LiveClient.ReleaseUi();
             CX.Services.Nui.NuiModelView.ReleaseStandalone();
             NuiFlush.ReleaseStandalone();
+#if !NWNANALOG_STANDALONE
             GuiPass.ReleaseStandalone();
+#endif
             ReleaseCodepage();
         }
         finally { DetachWindow(); }
