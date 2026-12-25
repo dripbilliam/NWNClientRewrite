@@ -11,7 +11,7 @@ internal static class StartupCheck
     public static void Main(string[] args)
     {
         bool window = args is ["--window"] or ["--show-window"];
-        bool client = window || args is ["--material", _] or ["--profile"] or ["--device-only"] or ["--caster-original"];
+        bool client = window || args is ["--texture", ..] or ["--material", _] or ["--profile"] or ["--device-only"] or ["--caster-original"];
         string root = Directory.CreateTempSubdirectory("cx-startup-").FullName;
         string logs = NWNAnalog.AlloyHost.Program.ConfigureDirectories(profile: client ? Path.Combine(root, "settings") : null, dataRoot: root);
         ExtenderLog.MoveTo(logs);
@@ -35,6 +35,11 @@ internal static class StartupCheck
 
         RustHost.RequireStandaloneRecords();
         Console.WriteLine("Standalone managed and native records available, no original executable selected.");
+        if (args is ["--texture", ..])
+        {
+            MaterialInputCheck.Texture(args, log);
+            return;
+        }
         if (args is ["--material", var key])
         {
             MaterialInputCheck.Run(key, log);

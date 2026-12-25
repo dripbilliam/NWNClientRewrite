@@ -1,6 +1,7 @@
 extends RefCounted
 # One session's ordered resource catalog. Workers use independent file handles.
 # No eager BIF/HAK payload reads, Three scene, GLB, JSON/base64 or Electron.
+const TextureLocations = preload("res://systems/native_data/texture_locations.gd")
 const Archive = preload("res://systems/native_data/archive_index.gd")
 const PreparationStore=preload("res://systems/native_data/preparation_store.gd")
 const NWSync=preload("res://systems/native_data/nwsync_store.gd")
@@ -388,6 +389,30 @@ func get_resource(name: String, type: int) -> PackedByteArray:
 func read_resource(name: String, type: int) -> PackedByteArray:
 	return _read_binding(resolve_resource_alias(name,type),type)
 
+# CX asks for one typed file. Resolve the server alias exactly once and
+# use the same validated archive index as the normal catalog reader.
+func texture_location(name: String, type: int) -> Variant:
+	return TextureLocations.find(self, name, type)
+
+func archive_entry(layer: Dictionary, entry: Dictionary, type: int, reader: RefCounted) -> Dictionary:
+	var archive: Dictionary
+	if layer.kind == "key":
+		var path: String = layer.root.path_join(entry.bif)
+		var began:=Time.get_ticks_usec()
+		bif_store.mutex.lock()
+		stats.bif_index_wait_us+=Time.get_ticks_usec()-began
+		if not bif_store.entries.has(path):
+			var index: Dictionary = reader.bif(path)
+			if not reader.failure.is_empty(): bif_store.mutex.unlock(); failure = reader.failure; return {}
+			stats.index_bytes += reader.index_bytes; bif_store.entries[path] = index; bif_store.builds += 1
+		archive = bif_store.entries[path]
+		bif_store.mutex.unlock()
+		if int(entry.slot) < 0 or int(entry.slot) >= archive.entries.size(): failure = "KEY slot exceeds BIF table"; return {}
+		entry = archive.entries[int(entry.slot)]
+		if int(entry.type) != type: failure = "KEY/BIF resource type mismatch"; return {}
+	else: archive = layer.archive
+	return {"archive": archive, "entry": entry}
+
 func _read_binding(name: String, type: int) -> PackedByteArray:
 	failure = ""
 	var found := _binding(name,type)
@@ -413,22 +438,11 @@ func _read_binding(name: String, type: int) -> PackedByteArray:
 		if result.has("error"): failure=result.error; return PackedByteArray()
 		var original: PackedByteArray=result.bytes
 		stats.payload_bytes+=original.size(); stats.reads+=1; return original
-	var reader := Archive.new(); var archive: Dictionary
-	if layer.kind == "key":
-		var path: String = layer.root.path_join(entry.bif)
-		var began:=Time.get_ticks_usec()
-		bif_store.mutex.lock()
-		stats.bif_index_wait_us+=Time.get_ticks_usec()-began
-		if not bif_store.entries.has(path):
-			var index: Dictionary = reader.bif(path)
-			if not reader.failure.is_empty(): bif_store.mutex.unlock(); failure = reader.failure; return PackedByteArray()
-			stats.index_bytes += reader.index_bytes; bif_store.entries[path] = index; bif_store.builds += 1
-		archive = bif_store.entries[path]
-		bif_store.mutex.unlock()
-		if int(entry.slot) >= archive.entries.size(): failure = "KEY slot exceeds BIF table"; return PackedByteArray()
-		entry = archive.entries[int(entry.slot)]
-		if int(entry.type) != type: failure = "KEY/BIF resource type mismatch"; return PackedByteArray()
-	else: archive = layer.archive
+	var reader := Archive.new()
+	var source := archive_entry(layer, entry, type, reader)
+	if source.is_empty(): return PackedByteArray()
+	var archive: Dictionary = source.archive
+	entry = source.entry
 	var began:=Time.get_ticks_usec()
 	var bytes: PackedByteArray = reader.payload(archive, entry)
 	stats.archive_read_us+=Time.get_ticks_usec()-began

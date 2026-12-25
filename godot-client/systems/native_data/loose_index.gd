@@ -47,15 +47,23 @@ func scan_names(root: String,names: PackedStringArray,types: Array,profile_safe:
 		if profile_safe: entry.profile_safe=true
 		entries[name+":"+str(type)]=entry
 	return {"entries":entries,"directory":root}
-func payload(entry: Dictionary) -> PackedByteArray:
+var opened_modified: int
+func checked_file(entry: Dictionary) -> FileAccess:
 	failure=""
 	var path:=str(entry.path)
 	if entry.get("profile_safe",false) and (not profile_path_safe(path) or not profile_path_safe(path.get_base_dir())):
-		failure="Mod profile resource has changed"; return PackedByteArray()
+		failure="Mod profile resource has changed"; return null
 	var modified:=FileAccess.get_modified_time(path)
-	if entry.has("modified") and modified!=int(entry.modified): failure="Selected loose resource was removed or changed"; return PackedByteArray()
+	if entry.has("modified") and modified!=int(entry.modified): failure="Selected loose resource was removed or changed"; return null
 	var file:=FileAccess.open(path,FileAccess.READ)
-	if file==null or file.get_length()>LIMIT: failure="Selected loose resource is unavailable or exceeds bound"; return PackedByteArray()
+	if file==null or file.get_length()>LIMIT: failure="Selected loose resource is unavailable or exceeds bound"; return null
+	opened_modified = modified
+	return file
+func payload(entry: Dictionary) -> PackedByteArray:
+	var file := checked_file(entry)
+	if file == null: return PackedByteArray()
+	var path := str(entry.path)
+	var modified := opened_modified
 	var size:=file.get_length(); var bytes:=file.get_buffer(size)
 	if bytes.size()!=size or FileAccess.get_modified_time(path)!=modified: failure="Selected loose resource changed during read"; return PackedByteArray()
 	return bytes

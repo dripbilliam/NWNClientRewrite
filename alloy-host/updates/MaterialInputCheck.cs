@@ -33,6 +33,23 @@ internal static class MaterialInputCheck
         if (!ok) throw new InvalidDataException(message);
     }
 
+    internal static void Texture(string[] args, ExtenderLog log)
+    {
+        if (args.Length != 11) throw new ArgumentException("Expected key, resource name and CX location");
+        using var key = new KeyBif(args[1]);
+        string name = args[2];
+        var loc = new TexLoadRead.TexLocation(byte.Parse(args[3]), uint.Parse(args[4]), args[5],
+            long.Parse(args[6]), int.Parse(args[7]), int.Parse(args[8]), bool.Parse(args[9]), ushort.Parse(args[10]));
+        byte[] expected = key.Read(name, loc.ResType) ?? throw new InvalidDataException("Archive has no resource");
+        using var files = new TexLoadRead.Handles();
+        if (!files.Read(loc, out var actual, out var why) || !actual.SequenceEqual(expected))
+            throw new InvalidDataException($"CX read different bytes for {name}: {why}");
+        var bad = new TexLoadRead.TexLocation(loc.Kind, loc.TableId, loc.Path, new FileInfo(loc.Path).Length, 1, 1, false, loc.ResType);
+        if (files.Read(bad, out _, out why) || string.IsNullOrEmpty(why))
+            throw new InvalidDataException("CX accepted a truncated resource");
+        Console.WriteLine($"CX read {name}, {expected.Length} bytes from container kind {loc.Kind}. Invalid window refused.");
+    }
+
     internal static void Run(string path, ExtenderLog log)
     {
         using var key = new KeyBif(path);

@@ -123,10 +123,14 @@ func bif_entries(path: String,version: String,count: int,stride: int,table) -> D
 		if at > opened_size or size > opened_size - at: return reject("BIF payload exceeds archive bounds")
 		entries.append({"offset": at, "size": size, "type": table.u32(cursor + 8)})
 	return {"entries": entries, "path": path, "size": opened_size, "modified": FileAccess.get_modified_time(path), "index_bytes": index_bytes}
-func payload(archive: Dictionary, entry: Dictionary) -> PackedByteArray:
+func checked_file(archive: Dictionary) -> FileAccess:
 	failure = ""; index_bytes = 0
 	var path := str(archive.get("path", "")); var file := _open(path)
-	if file == null: return PackedByteArray()
+	if file == null: return null
 	if opened_size != int(archive.size) or FileAccess.get_modified_time(path) != int(archive.modified):
-		reject("Resource archive changed; rebuild the native catalog"); return PackedByteArray()
+		reject("Resource archive changed; rebuild the native catalog"); return null
+	return file
+func payload(archive: Dictionary, entry: Dictionary) -> PackedByteArray:
+	var file := checked_file(archive)
+	if file == null: return PackedByteArray()
 	return read_range(file, int(entry.offset), int(entry.size))
