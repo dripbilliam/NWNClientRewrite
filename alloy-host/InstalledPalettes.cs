@@ -10,7 +10,7 @@ internal static class InstalledPalettes
         if (PltPalettes.Loads - before != PltPalettes.Slots)
             throw new InvalidOperationException("CX did not load all seven palette slots.");
         PltPalettes.Create();
-        if (!PltPalettes.Ready || PltPalettes.Sent.Length != PltPalettes.Height * PltPalettes.RowBytes)
+        if (PltPalettes.Texture == 0 || PltPalettes.Sent.Length != PltPalettes.Height * PltPalettes.RowBytes)
             throw new InvalidOperationException("CX did not publish the complete palette.");
     }
 }

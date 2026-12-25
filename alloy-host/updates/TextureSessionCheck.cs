@@ -49,10 +49,59 @@ public static unsafe partial class LiveClient
         return size;
     }
 
+    private static void CheckPalettes(SessionCatalog source, CX.Graphics.Rhi.VkBackend device)
+    {
+        foreach (string palette in PltPalettes.Default)
+            if (source.FileLocation(palette, 3).IsNull)
+                throw new InvalidDataException($"Catalog did not supply {palette}");
+        Console.WriteLine($"CX palette locations available: {PltPalettes.Slots}");
+        InstalledPalettes.Load();
+        var sent = PltPalettes.Sent.ToArray();
+        int slotBytes = PltPalettes.RowBytes * PltPalettes.RowsPerSlot;
+        for (int slot = 0; slot < PltPalettes.Slots; slot++)
+            if (!sent.AsSpan(slot * slotBytes, slotBytes).ContainsAnyExcept((byte)0))
+                throw new InvalidDataException($"Empty palette slot {slot}");
+
+        if (source.FileLocation("locbad", 3).IsNull)
+            throw new InvalidDataException("Corrupt palette fixture missing");
+        var copy = new PltPalettes.VkCopy();
+        try
+        {
+            PltPalettes.SendVk(device, ref copy, "CX session palette");
+            var first = copy.Image;
+            long sends = PltPalettes.Sends, loads = PltPalettes.Loads;
+            if (first.IsNull || copy.Sends != sends || !device.DescOf(first, out var desc) ||
+                desc.W != PltPalettes.Width || desc.H != PltPalettes.Height)
+                throw new InvalidDataException("Incomplete palette upload");
+            foreach (string name in new[] { "locmissing", "locbad" })
+            {
+                if (PltPalettes.SetPalette(0, name))
+                    throw new InvalidDataException($"Unexpected palette {name}");
+                TexRegistry.CheckCatalogAccess();
+                PltPalettes.Create();
+                if (loads != PltPalettes.Loads || sends != PltPalettes.Sends ||
+                    !PltPalettes.Sent.SequenceEqual(sent))
+                    throw new InvalidDataException("A failed palette read changed the published palette");
+            }
+            if (!PltPalettes.SetPalette(0, PltPalettes.Default[0]) ||
+                PltPalettes.ReloadMatching([PltPalettes.Default[1]], all: false) != 1)
+                throw new InvalidDataException("Palette recovery or reload failed");
+            TexRegistry.CheckCatalogAccess();
+            PltPalettes.Create();
+            PltPalettes.SendVk(device, ref copy, "CX session palette");
+            if (copy.Image != first || copy.Sends != sends + 1 || PltPalettes.Loads != loads + 2 ||
+                !PltPalettes.Sent.SequenceEqual(sent))
+                throw new InvalidDataException("Palette re-publication failed");
+            Console.WriteLine($"CX palette upload verified: {PltPalettes.Note()}");
+        }
+        finally { if (!copy.Image.IsNull) device.Destroy(copy.Image); }
+    }
+
     internal static void ExerciseTextureSession(ExtenderLog log)
     {
         var source = _testFiles ?? throw new InvalidOperationException("Expected a live session");
         var device = VkTextures.Device(log) ?? throw new InvalidDataException(VkTextures.Absent(log));
+        var acquired = new List<TexId>();
         TexRegistry.SessionSource = source;
         try
         {
@@ -60,14 +109,36 @@ public static unsafe partial class LiveClient
                 throw new InvalidDataException("The production texture source did not bind");
             if (TexLoad.CatalogRaster(source, "locmissing") != 0 || !source.FileLocation("locmissing", 2033).IsNull)
                 throw new InvalidDataException("Missing file resolved");
-            foreach (var (name, kind) in new[] { ("locfile", TexLoadRead.KindBif),
-                ("locarchive", TexLoadRead.KindErf), ("loc_alias", TexLoadRead.KindLoose) })
+            CheckPalettes(source, device);
+            CheckFile("locfile", TexLoadRead.KindBif);
+            CheckFile("locarchive", TexLoadRead.KindErf);
+            CheckFile("loc_alias", TexLoadRead.KindLoose);
+            CheckFile("locplt", TexLoadRead.KindBif, TexKind.Auto);
+            CheckFile("locsync", TexLoadRead.KindBif, TexKind.Plt);
+            if (source.RasterReads != 0 || source.PltReads != 0)
+                throw new InvalidDataException("Unexpected host raster or PLT reads");
+            string lanes = TexRegistry.Note();
+            if (!lanes.Contains(", 1 sync, 1 urgent", StringComparison.Ordinal))
+                throw new InvalidDataException($"Unexpected foreground jobs: {lanes}");
+            Console.WriteLine("CX catalog lanes " + lanes);
+
+            void CheckFile(string name, byte kind, TexKind request = TexKind.Plain)
             {
-                if (TexLoad.CatalogRaster(source, name) != 2033 || source.FileLocation(name, 2033).Kind != kind)
+                bool plt = request != TexKind.Plain;
+                if (plt ? !TexRegistry.PltExists(name) || source.FileLocation(name, 6).Kind != kind
+                        : TexLoad.CatalogRaster(source, name) != 2033 || source.FileLocation(name, 2033).Kind != kind)
                     throw new InvalidDataException($"Unexpected file for {name}");
-                var id = TexRegistry.Acquire(name, TexKind.Plain, priority: false);
+                var id = TexRegistry.Acquire(name, request, priority: false);
+                acquired.Add(id);
                 try
                 {
+                    if (request == TexKind.Auto)
+                    {
+                        TexRegistry.PromoteUrgent(id);
+                        TexRegistry.PromoteUrgent(id);
+                    }
+                    if (request == TexKind.Plt && !TexRegistry.EnsureResidentSync(id))
+                        throw new InvalidDataException("Synchronous PLT load failed");
                     long deadline = Environment.TickCount64 + 12000;
                     while (!TexRegistry.Resident(id) && !TexRegistry.Final(id))
                     {
@@ -79,14 +150,15 @@ public static unsafe partial class LiveClient
                     TexRegistry.CheckCatalogAccess();
                     if (!TexRegistry.TryResident(id, out uint texture, out var handle) || handle == 0 ||
                         !VkTextures.Resident(texture) || !device.DescOf(VkTextures.Image((int)texture), out var desc) ||
-                        desc.W == 0 || desc.H == 0 || TexRegistry.SourceChanged(id, name, TexKind.Plain))
+                        desc.W == 0 || desc.H == 0 || TexRegistry.SourceChanged(id, name, request) ||
+                        TexRegistry.KindOf(id) != (plt ? TexKind.Plt : TexKind.Plain))
                         throw new InvalidDataException($"Missing or changed image {name}");
                     TexRegistry.CheckCatalogAccess();
-                    Console.WriteLine($"CX live catalog upload {name}, kind={kind} {desc.W}x{desc.H} {desc.Fmt} mips={desc.Mips}");
+                    string result = plt ? "CX PLT upload" : "CX live catalog upload";
+                    Console.WriteLine($"{result} {name}, kind={kind} {desc.W}x{desc.H} {desc.Fmt} mips={desc.Mips}");
                 }
                 finally { TexRegistry.Release(id); }
             }
-            if (source.RasterReads != 0) throw new InvalidDataException("Unexpected host raster reads");
         }
         finally
         {
@@ -98,7 +170,9 @@ public static unsafe partial class LiveClient
             }
             finally { TexRegistry.SessionSource = null; }
         }
-        if (TexRegistry.TextureFiles != null || TexRegistry.InFlight != 0 || device.Faults != 0)
+        if (TexRegistry.TextureFiles != null || TexRegistry.InFlight != 0 || device.Faults != 0 ||
+            acquired.Any(TexRegistry.Valid) ||
+            TexRegistry.LocatePalette(PltPalettes.Default[0], 3, out _, out string? why) || why == null)
             throw new InvalidDataException("Texture session release failed");
         Console.WriteLine("CX native catalog release verified.");
     }

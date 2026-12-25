@@ -72,7 +72,8 @@ func run(root: String, scratch: String) -> bool:
 		"Wrong HAK record")
 	if not check(catalog.apply_resource_alias("S", DDS, "loc_alias", "locfile"), "Cannot set alias"): return false
 	var old := catalog.fork()
-	if not check(write(loose, data) and catalog.mount_directory(scratch, 20, [DDS]), "Cannot mount directory"): return false
+	if not check(write(scratch.path_join("locbad.tga"), PackedByteArray([1, 0, 2])), "Cannot write malformed TGA"): return false
+	if not check(write(loose, data) and catalog.mount_directory(scratch, 20, [DDS, 3]), "Cannot mount directory"): return false
 	var loc: Variant = catalog.texture_location("LOC_ALIAS", DDS)
 	check(loc is Array and loc[0] == 3 and loc[2] == loose and loc[4] == -1 and
 		catalog.resource_kind("loc_alias", DDS) == 2 and catalog.read_resource("loc_alias", DDS) == data,
@@ -81,7 +82,12 @@ func run(root: String, scratch: String) -> bool:
 	check(catalog.apply_resource_alias("S", DDS, "locfile", name) and
 		catalog.texture_location("loc_alias", DDS) == loc and catalog.texture_location("locfile", DDS) == bif,
 		"Alias was applied more than once")
+	check(catalog.bif_index_build_count() == 1, "Repeated BIF index read")
 	if OS.get_cmdline_user_args().size() == 2 and OS.get_cmdline_user_args()[1] == "session":
+		var palettes := catalog.resource_names(6)
+		if not check(palettes.size() >= 2, "Missing installed PLT files"): return false
+		if not check(catalog.apply_resource_alias("S", 6, "locplt", palettes[0]) and
+				catalog.apply_resource_alias("S", 6, "locsync", palettes[1]), "Cannot expose PLT fixtures"): return false
 		var extension := "res://tools/alloy/alloy.gdextension"
 		if not GDExtensionManager.is_extension_loaded(extension):
 			if not check(GDExtensionManager.load_extension(extension) == GDExtensionManager.LOAD_STATUS_OK,
@@ -93,7 +99,10 @@ func run(root: String, scratch: String) -> bool:
 	if not check_cx(root, name, loc, catalog.resource_kind("loc_alias", DDS)): return false
 	check(write(hak, PackedByteArray([1])) and old.texture_location("loc_alias", DDS) is String,
 		"Truncated archive reported as a valid or missing location")
-	check(catalog.bif_index_build_count() == 1, "Repeated BIF index read")
+	# Native palette reads can legitimately touch more archives.
+	var built := catalog.bif_index_build_count()
+	check(catalog.texture_location(name, DDS) == bif and catalog.bif_index_build_count() == built,
+		"Installed DDS index rebuilt after native reads")
 	return not failed
 
 func _initialize() -> void:
@@ -106,7 +115,7 @@ func _initialize() -> void:
 		quit(3)
 		return
 	var ok := run(args[0], scratch)
-	for filename in ["locfile.dds", "input.hak"]:
+	for filename in ["locfile.dds", "locbad.tga", "input.hak"]:
 		var path: String = scratch.path_join(filename)
 		if FileAccess.file_exists(path): check(DirAccess.remove_absolute(path) == OK, "Fixture cleanup")
 	check(DirAccess.remove_absolute(scratch) == OK, "Scratch cleanup")

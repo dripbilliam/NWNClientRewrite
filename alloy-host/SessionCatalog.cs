@@ -13,6 +13,7 @@ internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposab
     internal string? TraceDigest { get; private set; }
     internal int TraceReads { get; private set; }
     internal int RasterReads => _rasters;
+    internal int PltReads => _plts;
     internal int MaterialRequests { get; private set; }
     internal int ShaderRequests { get; private set; }
 

@@ -713,6 +713,12 @@ With §4.58 active, ReadResourceBytes returned an installed 699084-byte DDS, yet
 
 Reverified pushed project 52fd5b941b1ed82d1a45f7ffa30accbe6b3b55f8 and bundle 9b129cf699ea36ecde6ef51b76e9a0660ab9222e before carrying catalog approval 9. TexRegistry.Files.Bridge.cs holds the typed file interface, file readiness and input access. TexRegistry.Catalog.Bridge.cs binds and releases it with the session. Only standalone builds allow binding. The separate TexRegistry.Load.cs consumes readiness, PLT presence and file inputs in the two original lookups, including source checks. TexLoad.cs receives key table kinds at Winner. The physical location kind and key table kind have different meanings in CX. Preserve its type loop, Pick in Rust, queues, TXI interpretation, decoders, streaming decisions, Vulkan upload and retirement. No job byte override. Upstream already clears Pixels and Ripple on recycle. Do not port either old release patch.
 
+### 61. Supply the palette file location for #43 through the existing file bridge
+
+The real session in adba2e20 supplied three DDS locations with zero host raster reads, but all seven palettes stopped at unresolved Exo resource-manager functions. With the standalone bridge already attached, a direct check found every installed default TGA and InstalledPalettes.Load still failed. ReadTga is private, calls the original manager unconditionally and has no input for a typed location. Calling Compose from the host would miss private slot state, grading and lifetime. The old standalone byte path is unnecessary.
+
+Reverified pushed project adba2e20949240c9a0951a06342a87ce81953530 and matching bundle e98035d53864927c8508571d7f3cd3e21106eac3 before carrying the approved palette access (7). Only the separate branch uses one guarded call in PltPalettes.ReadTga to TexRegistry.Files.Bridge.cs. It uses the existing TryLocateResource and refuses an absent catalog. The original build retains the original lookup. Preserve Handles.Read, NWSync, RasterReader, Rust composition and grading, refusal, publication and Vulkan upload.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
