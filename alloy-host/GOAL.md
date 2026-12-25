@@ -1,5 +1,15 @@
 # GOAL — COMPLETE NATIVE ALLOY INTEGRATION
 
+## Mandatory update rule — keep changes out of CX/Alloy source files
+
+**Do not directly edit existing CX/Alloy source files by default. Protect the original upstream checkout at all times. Keep standalone access in separate, clearly named bridge files whenever a patch is necessary. Apply this to existing exceptions as they are carried forward, as well as to new work.**
+
+1. First use the unmodified upstream entry points. Change the authoritative NWNAnalog producer and use the native data, events and lifetimes CX already expects. Remove a previous patch if upstream now supplies the capability.
+2. When standalone access still requires code, keep it in an isolated, project-owned bridge file for that one subsystem. Prefer NWNAnalog files compiled alongside CX or a separate standalone source module. Use an existing extension point or partial declaration where available. Keep bridge files separate from upstream changes so a later update can carry them forward independently.
+3. A bridge may expose or bind real native inputs and callbacks and connect startup and release. It must never take ownership of CX behavior, make renderer decisions, translate scene or UI representations, impersonate the game, bypass an existing method, patch generated source or supply a fallback. Moving copied CX logic to a bridge is prohibited.
+4. Only if the unchanged API and a separate bridge cannot reach the required operation may an authorized exception touch an existing file on the separate standalone branch. Demonstrate the failed alternatives, identify the smallest necessary declaration or call site and keep all separable access in the bridge. Apply section 4 and verify the project push and matching CX bundle before the change. An earlier exception authorizes only its recorded scope. No direct changes to the pristine checkout.
+5. For each affected entry record the upstream owner, bridge path, any unavoidable in-file change and its reason. Review the diff against the actual release, check the pristine tree and matching bundle, and verify that removing the duplicate backend leaves CX executing the real operation. Do not treat a successful merge, a bridge filename or a clean build as proof.
+
 ## User direction — update CX/Alloy before returning to Phase 2, 24 December 2026
 
 **The upstream update is the active prerequisite. Suspend Phase 2 at #39 until the updated client satisfies the native integration requirements below.** Preserve the existing three phases, the entire inventory, the absolute and final directives, all twenty sections and the user’s later instructions. Earlier results describe the versions actually exercised.
@@ -168,6 +178,8 @@ Repeat until the entire integration inventory is complete.
 ---
 
 # 4. ALLOY IS IMMUTABLE
+
+**The mandatory bridge-file rule at the top of this goal applies to every standalone change. Recheck old in-file patches before porting them. Keep access separate and native. A bridge does not expand the scope of any exception.**
 
 Alloy is an existing, functioning renderer.
 
