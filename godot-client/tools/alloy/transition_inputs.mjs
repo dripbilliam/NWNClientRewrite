@@ -11,11 +11,12 @@ import {NetworkWorld} from '../../../src/network_world.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-// DensePerf only has area exits. Separately exercise an offline disclosure
-// on the same polygon, with a signed height and two ordered wire messages.
-function floorTrap({id,areaId,objectType,replicated:{vertices,name}}){
+// Drive both exit visits through the client decoder. The trap case is a
+// separate synthetic disclosure on the installed exit polygon.
+function triggerPackets({id,areaId,objectType,replicated:{vertices,name,field40c}},trap){
+  const height=trap ? -2 : Math.fround(field40c);
   const world=new NetworkWorld();
-  world.areaId=areaId;
+  world.areaId=EXTERNAL_OBJECT+areaId;
   const receive=(tag,write)=>{
     const w=new NativeMessageWriter(1);
     w.create(128,0xffffffff,1);
@@ -33,26 +34,40 @@ function floorTrap({id,areaId,objectType,replicated:{vertices,name}}){
     assert.equal(packet.records[0].id,EXTERNAL_OBJECT+id);
     assert.equal(world.apply(packet),true);
     const owner=world.registry.get(packet.records[0].id);
-    assert.equal(owner.areaId,areaId);
+    assert.equal(owner.areaId,world.areaId);
     assert.equal(owner.objectType,objectType);
     assert.deepEqual(owner.replicated.vertices,vertices);
-    assert.equal(owner.replicated.field40c,-2);
-    // Both local fixtures use the module ID. Only the client registry carries
-    // the external namespace bit written by writeObjectIdServer.
-    return {...structuredClone(owner),id,clientKnownLifetime:world.entityDisclosures.token(owner)};
+    assert.equal(owner.replicated.field40c,height);
+    assert.equal(owner.id,EXTERNAL_OBJECT+id);
+    return {...structuredClone(owner),clientKnownLifetime:world.entityDisclosures.token(owner)};
   };
   assert.ok(vertices.length>=3 && vertices.length<=255);
-  const hostile=receive('A',w=>{
+  const initial=receive('A',w=>{
     w.writeBool(0);
     w.writeStringBytes(Buffer.from(name.text));
-    w.writeBool(1); // isTrap
-    w.writeBool(0); // hasTransition
+    w.writeBool(trap ? 1 : 0);
+    w.writeBool(trap ? 0 : 1);
     w.writeByte(0);
-    w.writeBool(1); // reaction
-    w.writeFloat(-2);
+    if(trap)w.writeBool(1); // reaction
+    w.writeFloat(height);
     w.writeByte(vertices.length);
     for(const point of vertices)for(const coordinate of point)w.writeFloat(coordinate);
   });
+  if(!trap){
+    const update=bit=>receive('U',w=>{
+      w.writeDword(0x10);
+      w.writeBool(bit);
+    });
+    const withdrawn=update(0);
+    const restored=update(1);
+    assert.equal(initial.replicated.hasTransition,1);
+    assert.equal(withdrawn.replicated.hasTransition,0);
+    assert.equal(restored.replicated.hasTransition,1);
+    assert.deepEqual(withdrawn.replicated.interactionFlags,[0]);
+    assert.deepEqual(restored.replicated.interactionFlags,[1]);
+    return {initial,withdrawn,restored};
+  }
+  const hostile=initial;
   const friendly=receive('U',w=>{
     w.writeDword(0x10);
     w.writeBool(0);
@@ -84,6 +99,7 @@ for (const [area,record] of session.areas) {
   console.log(area,trigger.id,t.LinkedTo,vertices.length);
 }
 assert.deepEqual(Object.keys(rows).sort(),['dense_a','dense_b']);
-await fs.writeFile(path.join(root,'.cache/alloy-host/transition_inputs.json'),JSON.stringify(rows));
-const traps=Object.fromEntries(Object.entries(rows).map(([area,row])=>[area,floorTrap(row)]));
+const exits=Object.fromEntries(Object.entries(rows).map(([area,row])=>[area,triggerPackets(row,false)]));
+const traps=Object.fromEntries(Object.entries(rows).map(([area,row])=>[area,triggerPackets(row,true)]));
+await fs.writeFile(path.join(root,'.cache/alloy-host/transition_inputs.json'),JSON.stringify(exits));
 await fs.writeFile(path.join(root,'.cache/alloy-host/trap_inputs.json'),JSON.stringify(traps));

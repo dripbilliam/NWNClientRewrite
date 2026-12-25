@@ -1,11 +1,13 @@
 extends "res://tools/alloy/dense_terrain_inputs_check.gd"
 
 const Targets := preload("res://systems/native_render/transition_targets.gd")
+var _exits: Dictionary
 var _receipts: Dictionary
 var _trap_receipts: Dictionary
 var _creation_only := "--creation-only" in OS.get_cmdline_user_args()
 var _bound_visits := 0
 var _scene_revokes := 0
+var _first_exit_id := -1
 var _lit_views := 0
 var _unlit_views := 0
 var _pick_visits := 0
@@ -52,11 +54,35 @@ func _shifted(row: Dictionary) -> Dictionary:
 		point[2] += 0.25
 	return moved
 
+func _replace_broken(targets: Targets, picks: Registry, row: Dictionary, bound: bool) -> bool:
+	# The same bad packet may arrive while waiting for CX or after admission.
+	var id := int(row.id)
+	var geometry := Targets.Surface.world_geometry(row)
+	var broken := row.duplicate(true)
+	broken.replicated.vertices[1][2] = NAN
+	_expect(Targets.Surface.world_geometry(broken).is_empty(), "nonfinite trigger")
+	var previous: Targets.Target = targets.instances[id]
+	var invalid_before := int(targets.stats.invalid)
+	if not _expect(targets.receive([broken], [], true) and int(targets.stats.invalid) == invalid_before + 1
+			and previous.is_queued_for_deletion() and previous.bound_generation(id) == -1
+			and not targets.instances.has(id) and not targets.objects.has(id)
+			and not picks.entities.has(id) and not picks.native_owners.has(id),
+			"malformed replacement retained travel ownership"): return false
+	if bound and not _empty_triggers("malformed replacement retained native geometry"): return false
+	if not _expect(targets.receive([row], [], true) and targets.instances.has(id)
+			and targets.instances[id] != previous and picks.native_owners.get(id) == targets.instances[id]
+			and picks.entities.has(id) and picks.entities[id].destination == geometry.destination,
+			"corrected replacement lost travel ownership"): return false
+	var pending: Dictionary = targets.instances[id].pending_geometry
+	if not bound: return _expect(pending == geometry, "corrected polygon missing before scene creation")
+	return _expect(pending.is_empty(), "admitted polygon still staged") and _registered(id, "corrected replacement")
+
 func _early_receipt(targets: Targets, picks: Registry, row: Dictionary) -> void:
 	# Snapshots can arrive before begin_area. Only the surviving version of
 	# a pending receipt should be admitted when its terrain is ready.
 	var id := int(row.id)
-	_expect(targets.receive([row]) and picks.entities.has(id), "missing early transition")
+	if not _expect(targets.receive([row]) and picks.entities.has(id), "missing early transition"): return
+	if not _replace_broken(targets, picks, row, false): return
 	_expect(targets.receive([], [id], true) and not picks.entities.has(id), "early removal")
 	_expect(targets.receive([_shifted(row)], [], true) and targets.receive([row], [], true), "early replacement")
 	if not _creation_only: _expect(picks.trigger_bounds(id) == null, "transition bounds before native admission")
@@ -110,6 +136,14 @@ func _bind_receipt(targets: Targets, row: Dictionary, generation: int) -> bool:
 	_expect(not _highlight(stale, id, 0, 9.0, 0).is_empty(), "prior generation changed reused ID")
 	_expect(not _highlight(generation, other_id, 0, 9.0, 0).is_empty(), "foreign ID changed current trigger")
 	if not _highlight_state(id, true, 0.0, true, "duplicate or stale call"): return false
+	# Compare the actual registered CX payload across the retired and new scenes.
+	var payload := int(_trigger_stats().transitionSource.entries[0].id)
+	if generation == 91:
+		_first_exit_id = payload
+	elif generation == 93:
+		if not _expect(payload == _first_exit_id and payload >= 0x80000000,
+				"return visit did not reuse the external exit ID"): return false
+		print("DensePerf CX exit reused ", payload, " across generations 91 and 93")
 	_bound_visits += 1
 	return true
 
@@ -159,9 +193,7 @@ func _highlight_updates(targets: Targets, picks: Registry, row: Dictionary, gene
 	_highlight_state(id, false, 0.0, false, "ineligible highlight")
 	var withdrawn := gated.duplicate(true)
 	if generation == 93:
-		var update: Dictionary = JSON.parse_string('{"interactionFlags":[0],"hasTransition":0}')
-		withdrawn.replicated.interactionFlags = update.interactionFlags
-		withdrawn.replicated.hasTransition = update.hasTransition
+		withdrawn = _exits.dense_a.withdrawn
 	else:
 		withdrawn.replicated.hasTransition = false
 	_expect(targets.receive([withdrawn], [], true) and not picks.entities.has(id), "transition flag withdrawn")
@@ -181,6 +213,8 @@ func _creation_updates(targets: Targets, picks: Registry, row: Dictionary, gener
 	_registered(id, "live replacement", Vector3(3,0,0.25))
 	_expect(targets.receive([], [id], true) and not picks.entities.has(id), "live removal")
 	if not _empty_triggers("live removal"): return
+	_expect(not _remove_trigger(generation, id).is_empty(), "second release accepted")
+	if not _empty_triggers("duplicate removal"): return
 	var geometry := Targets.Surface.world_geometry(row)
 	var bad: PackedVector3Array = geometry.vertices.duplicate()
 	bad[1] = Vector3(NAN,19,0.05)
@@ -373,9 +407,7 @@ func _floor_trap(grid: World, area: String, picks: Registry, targets: Targets, e
 	var id := int(exit_row.id)
 	var hostile: Dictionary = _trap_receipts[area].hostile.duplicate(true)
 	var friendly: Dictionary = _trap_receipts[area].friendly.duplicate(true)
-	# The return visit uses the live high-bit ID, just like the exit.
-	hostile.id = id
-	friendly.id = id
+	if not _expect(hostile.id == id and friendly.id == id, "different wire IDs for the same polygon"): return false
 	if not _expect(targets.receive([hostile], [], true) and targets.instances.has(id),
 			"disclosed trap did not replace exit"): return false
 	var owner: Targets.Target = targets.instances[id]
@@ -410,9 +442,6 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	_expect(geometry.vertices.size() == 4 and geometry.indices.size() == 6
 			and geometry.vertices[0].is_equal_approx(Vector3(48,19,0.05))
 			and geometry.destination[2] == 0, "wrong native trigger vertices or destination")
-	var broken := row.duplicate(true)
-	broken.replicated.vertices[1][2] = NAN
-	_expect(Targets.Surface.world_geometry(broken).is_empty(), "nonfinite trigger")
 	var closed := row.duplicate(true)
 	closed.replicated.vertices.append(closed.replicated.vertices[0])
 	_expect(Targets.Surface.world_geometry(closed) == geometry, "closed trigger outline")
@@ -420,6 +449,7 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	_expect(picks.entities.has(id) and picks.entities[id].destination == geometry.destination, "lost travel destination")
 	if not _expect(targets.instances.has(id) and _cx_only(targets.instances[id])
 			and targets.find_children("*", "VisualInstance3D", true, false).is_empty(), "Godot trigger mesh"): return
+	if not _replace_broken(targets, picks, row, true): return
 	if _creation_only:
 		_creation_updates(targets, picks, row, grid.generation)
 		return
@@ -530,7 +560,8 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 func _run() -> void:
 	var install := OS.get_environment("NWNANALOG_CATALOG_TEST_INSTALL")
 	var path := ProjectSettings.globalize_path(MODULE).simplify_path()
-	_receipts = JSON.parse_string(FileAccess.get_file_as_string("res://../.cache/alloy-host/transition_inputs.json"))
+	_exits = JSON.parse_string(FileAccess.get_file_as_string("res://../.cache/alloy-host/transition_inputs.json"))
+	_receipts = {"dense_a":_exits.dense_a.initial, "dense_b":_exits.dense_b.initial}
 	_trap_receipts = JSON.parse_string(FileAccess.get_file_as_string("res://../.cache/alloy-host/trap_inputs.json"))
 	if _expect(DisplayServer.get_name()=="headless" and _catalog.mount_install(install)
 			and _catalog.mount_erf(path,4000000), "mount DensePerf " + _catalog.failure) and _start_cx():
@@ -541,12 +572,8 @@ func _run() -> void:
 		for area in ["dense_a", "dense_b", "dense_a"]:
 			generation += 1
 			if generation == 93:
-				# Live object IDs set the high bit. The JSON bridge receives the
-				# nontrap update from network_object_updates.js as a numeric bit.
-				var update: Dictionary = JSON.parse_string('{"id":2147483778,"interactionFlags":[1],"hasTransition":1}')
-				_receipts[area].id = update.id
-				_receipts[area].replicated.interactionFlags = update.interactionFlags
-				_receipts[area].replicated.hasTransition = update.hasTransition
+				# The same server ID now arrives with the decoded numeric update bit.
+				_receipts[area] = _exits[area].restored
 			var grid := World.new()
 			grid.pool = pool
 			grid.owns_pool = false
