@@ -1,0 +1,80 @@
+using System.Runtime.InteropServices;
+using CX.Alloy;
+using CX.Alloy.Seam;
+
+namespace NWNAnalog.AlloyHost;
+
+internal static unsafe partial class WindowInputs
+{
+    private static int[]? _rect;
+    private static float _guiScale;
+
+    [UnmanagedCallersOnly]
+    private static float ReadGuiScale() => _guiScale;
+
+    internal static void Attach()
+    {
+        if (_rect != null) throw new InvalidOperationException("Window inputs are already active.");
+        int[] rect = GC.AllocateArray<int>(4, pinned: true);
+        AttachClock();
+#if !NWNANALOG_STANDALONE
+        try
+        {
+            fixed (int* p = rect) SeamFrame.BindStandalone(p, p + 2, p + 3, &ReadGuiScale, PanelRect);
+        }
+        catch
+        {
+            DetachClock();
+            throw;
+        }
+#endif
+        _rect = rect;
+        _guiScale = 1f;
+    }
+
+#if NWNANALOG_STANDALONE
+    private static bool _frameBound;
+
+    // RenderPasses resolves the game's symbols first. No device or view request
+    // has been published when the standalone session supplies its window.
+    internal static void BindFrame()
+    {
+        int[] rect = _rect ?? throw new InvalidOperationException("Missing window inputs.");
+        fixed (int* p = rect) SeamFrame.BindStandalone(p, &ReadGuiScale);
+        _frameBound = true;
+    }
+#endif
+
+    internal static void PublishViewport(float guiScale, float delta)
+    {
+        int[] rect = _rect ?? throw new InvalidOperationException("Missing window inputs.");
+        if (!float.IsFinite(guiScale) || guiScale <= 0)
+            throw new ArgumentOutOfRangeException(nameof(guiScale));
+        if (PresentTarget.Width <= 0 || PresentTarget.Height <= 0)
+            throw new InvalidOperationException("Missing presentation target.");
+        PublishSeconds(delta);
+        rect[2] = PresentTarget.Width;
+        rect[3] = PresentTarget.Height;
+        _guiScale = guiScale;
+    }
+
+    internal static void DetachWindow()
+    {
+        if (_rect == null) return;
+        try
+        {
+#if NWNANALOG_STANDALONE
+            if (_frameBound)
+            {
+                fixed (int* p = _rect) SeamFrame.UnbindStandalone(p);
+                _frameBound = false;
+            }
+#else
+            SeamFrame.UnbindStandalone();
+#endif
+            _rect = null;
+            _guiScale = 1f;
+        }
+        finally { DetachClock(); }
+    }
+}

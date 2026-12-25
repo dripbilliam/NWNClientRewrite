@@ -31,6 +31,17 @@ internal sealed class RendererSession : IDisposable
         if (!AlloyRenderer.Skinning)
             throw new InvalidOperationException("Alloy requires ownskin for the standalone world.");
         new SceneInputs().Initialize(_log, Hooks);
+        WindowInputs.BindFrame();
+    }
+
+    // CX registers both the Vulkan device and its consumers in the same walk.
+    // Forgetting just the device leaves Rust believing the old screen is live.
+    internal static void ReleaseDevice()
+    {
+        if (AlloyDevice.VulkanMade == null) return;
+        PassRegistry.Global.ContextLost();
+        if (AlloyDevice.VulkanMade != null)
+            throw new InvalidOperationException("CX did not release its Vulkan device.");
     }
 
     public void Dispose()

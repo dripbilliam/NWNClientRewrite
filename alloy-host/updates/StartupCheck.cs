@@ -107,7 +107,7 @@ internal static class StartupCheck
                 ClockCheck.Run();
             }
             bool withClock = args is not ["--no-clock"];
-            if (withClock) NWNAnalog.AlloyHost.WindowInputs.AttachClock();
+            if (withClock) NWNAnalog.AlloyHost.WindowInputs.Attach();
             try
             {
                 session.Initialize();
@@ -168,14 +168,16 @@ internal static class StartupCheck
         }
         finally
         {
-            try { AlloyDevice.Forget(); }
+            try { NWNAnalog.AlloyHost.RendererSession.ReleaseDevice(); }
             finally
             {
                 FramePump.Available = false;
-                NWNAnalog.AlloyHost.WindowInputs.DetachClock();
-                session.Dispose();
+                try { NWNAnalog.AlloyHost.WindowInputs.DetachWindow(); }
+                finally { session.Dispose(); }
             }
         }
+        FrameInputCheck.Released();
+        if (client) FrameInputCheck.ReopenSameSize();
         if (FrameDelta.Ready || FramePump.Available || AlloyDevice.VulkanMade != null)
             throw new InvalidOperationException("Renderer inputs or device retained");
         try { _ = session.Hooks; throw new InvalidDataException("Hook owner survived shutdown"); }

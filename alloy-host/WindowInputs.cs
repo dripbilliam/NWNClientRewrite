@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using CX.Alloy.Seam;
 using CX.Alloy.Db;
 using CX.Alloy;
@@ -9,12 +8,6 @@ namespace NWNAnalog.AlloyHost;
 // and the screen therefore share their two extent fields.
 internal static unsafe partial class WindowInputs
 {
-    private static int[]? _rect;
-    private static float _guiScale;
-
-    [UnmanagedCallersOnly]
-    private static float ReadGuiScale() => _guiScale;
-
     // The first view triggers SeamFrame.Latch. Its camera must already
     // have a viewport, so use the same window inputs we just published.
     internal static (int Width, int Height) PanelViewport()
@@ -38,24 +31,6 @@ internal static unsafe partial class WindowInputs
             W = SceneDb.CamViewW[i] * scale, H = SceneDb.CamViewH[i] * scale,
             OffX = anchor.X, OffY = anchor.Y
         };
-    }
-
-    internal static void Attach()
-    {
-        if (_rect != null) throw new InvalidOperationException("Window inputs are already active.");
-        int[] rect = GC.AllocateArray<int>(4, pinned: true);
-        fixed (int* p = rect) SeamFrame.BindStandalone(p, p + 2, p + 3, &ReadGuiScale, PanelRect);
-        try
-        {
-            AttachClock();
-        }
-        catch
-        {
-            SeamFrame.UnbindStandalone();
-            throw;
-        }
-        _rect = rect;
-        _guiScale = 1f;
     }
 
     internal static void BindGui(CX.Framework.ExtenderLog log)
@@ -94,15 +69,7 @@ internal static unsafe partial class WindowInputs
 
     internal static void Publish(float guiScale, float delta, bool atMainMenu = false)
     {
-        int[] rect = _rect ?? throw new InvalidOperationException("Missing window inputs.");
-        if (!float.IsFinite(guiScale) || guiScale <= 0)
-            throw new ArgumentOutOfRangeException(nameof(guiScale));
-        if (PresentTarget.Width <= 0 || PresentTarget.Height <= 0)
-            throw new InvalidOperationException("Missing presentation target.");
-        PublishSeconds(delta);
-        rect[2] = PresentTarget.Width;
-        rect[3] = PresentTarget.Height;
-        _guiScale = guiScale;
+        PublishViewport(guiScale, delta);
         if (CX.Ui.UiHostService.StandaloneActive)
         {
             // Loading owns input while the world finishes admission. The
@@ -125,9 +92,7 @@ internal static unsafe partial class WindowInputs
             GuiPass.ReleaseStandalone();
             ReleaseCodepage();
         }
-        finally { DetachClock(); }
-        SeamFrame.UnbindStandalone();
-        _rect = null;
+        finally { DetachWindow(); }
         if (GuiPass.Armed || GuiPass.Capturing || GuiPass.Screen(out _, out _) || GuiPassVk.Stats().Length != 0)
             throw new InvalidOperationException("CX retained the standalone GUI after shutdown.");
     }

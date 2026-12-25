@@ -28,7 +28,7 @@ public sealed unsafe partial class AlloyRenderer
         catch
         {
 #if NWNANALOG_STANDALONE
-            try { AlloyDevice.Forget(); }
+            try { RendererSession.ReleaseDevice(); }
             finally
             {
                 FramePump.Available = false;
@@ -180,7 +180,14 @@ public sealed unsafe partial class AlloyRenderer
         try
         {
             try { MovieService.ReleaseStandalone(shutdown: true); }
-            finally { AlloyDevice.Forget(); }
+            finally
+            {
+#if NWNANALOG_STANDALONE
+                RendererSession.ReleaseDevice();
+#else
+                AlloyDevice.Forget();
+#endif
+            }
         }
         finally
         {
