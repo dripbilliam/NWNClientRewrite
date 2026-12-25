@@ -659,6 +659,12 @@ The unmodified cxrs_p18_scene_inputs_init and cxrs_p18_pass_light_caster_init fu
 
 Applied the user's narrow standalone exception rule only after publishing and reverifying 5cb302ba4954c631905487c0d18c9307c61edef0 and CX bundle 6e4af5813e4a827fc44bb11c56fbecb842f20602. In the separate CX branch, host/services/shadow_bridge.rs supplies the real hook manager, frame host, symbols, records and logging to the existing SceneInputsRustService and CasterPassRustService initialize methods. In-file changes are limited to one module declaration and the imports in scene_sim.rs and pass_light.rs. The bridge accepts only those service types. Original game and unselected builds retain the original service path. An incomplete standalone table is refused. No changes to the common loader, executable checks, service bodies, shadow formulas, settings or shaders. No other Rust services covered.
 
+### 52. Give the v0.18.6 CX UI refresh the standalone session facts for #41 and #39
+
+Verified project dc3056e56c93d1271e14d424058122cfc6298244 and CX 62fb64cec19b5c0ab8a742b34543eb6a0f4684dd before adapting the previously approved UiHost and main-menu lifetime inputs. The actual preview handoff set InModule for the admitted world. UiHostService.RefreshGateForDbFrame immediately cleared it with the same live database scene. UiHost's Rust refresh reads the original game's chat window and panels. Direct flag setters do not survive it, and calling game_gate_compute in our client would duplicate ownership and miss server policy release.
+
+Only the two Rust session_bridge.rs files receive the standalone module presence, modal coverage, HUD, main menu and options visibility. In the existing files, declare the modules and let refresh_gate consume those facts at its one input site. Remember actual module presence in GateSig for the existing departure check because the original window pointer always stays null. The original path still computes presence from the chat window. Keep the existing game_gate_compute, fade input, flag publication and native panel and server-policy callbacks. Never supply dummy window addresses. Release inputs on departure and window shutdown. No permission for unrelated UI rules or policy changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

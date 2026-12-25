@@ -99,6 +99,8 @@ try {
         if ($LASTEXITCODE) { throw "CX record check failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib host::services::shadow_bridge::tests
         if ($LASTEXITCODE) { throw "CX shadow context check failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::session_bridge::tests
+        if ($LASTEXITCODE) { throw "CX session input check failed for $selection" }
     }
     & $cargo rustc --manifest-path $manifest --frozen --release --target $target -p cx_ffi --features ffx --lib --crate-type cdylib -- `
         -C "metadata=$digest" -C "link-arg=$archive" -C link-arg=/DEFAULTLIB:libcmt -C link-arg=/DEFAULTLIB:kernel32 *> "$native/bridge-release.log"
@@ -136,12 +138,13 @@ try {
         & $dotnet "$run/bin/StartupCheck.dll" @options *> $result
         $rc = $LASTEXITCODE
         Write-Output "Trial $mode exited $rc"
-        Get-Content -LiteralPath $result | Select-String 'faults=|CX caster |CX released frame|CX next target|CX viewport |Rust Lit staging|CX camera |Camera words |World shader binding|SelfCheck.*FAIL|SelfCheck SKIPPED|Frame sequence|Gate=|Armed=|hook owner|Unhandled exception|DeviceCheck: passed|Weather.SelfCheck|TexRegistry.UploadApprovedExamples.SelfCheck' |
+        Get-Content -LiteralPath $result | Select-String 'faults=|CX module owner|CX caster |CX released frame|CX next target|CX viewport |Rust Lit staging|CX camera |Camera words |World shader binding|SelfCheck.*FAIL|SelfCheck SKIPPED|Frame sequence|Gate=|Armed=|hook owner|Unhandled exception|DeviceCheck: passed|Weather.SelfCheck|TexRegistry.UploadApprovedExamples.SelfCheck' |
             ForEach-Object { $_.Line }
         if ($rc) { Get-Content -LiteralPath $result -Tail 14; throw "$mode failure $rc" }
         if ($mode -eq 'profile' -and (@(Select-String -LiteralPath $result -SimpleMatch 'CX viewport ').Count -ne 3 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'CX released frame rect 0x0, scale 1, target 0x0').Count -ne 2 -or
             !(Select-String -LiteralPath $result -SimpleMatch 'CX reopened target 640x360, faults=0' -Quiet) -or
+            @(Select-String -LiteralPath $result -SimpleMatch 'idle -> Alloy -> idle, panel transitions and repeated refresh passed').Count -ne 2 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'CX caster slot 0 -> 1 -> 1, views=0').Count -ne 1 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'CX caster frame edge 1 -> 2 -> 2, views=0').Count -ne 1 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'Rust Lit staging').Count -ne 4 -or

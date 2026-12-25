@@ -16,6 +16,11 @@ internal static class RasterGpuProbe
     private const string Digest = "CA362509EB275A0A7B9E1492842161AD082EBAAF34F84C9815AC7B9BFC075B2F";
     private const int Size = 512, Levels = 10, IndexOffset = 18 + 256 * 3;
 
+#if NWNANALOG_STANDALONE
+    // This probe's mounted raster catalog has no world, player or GUI.
+    internal static bool Owns(IResourceSource source) => source is Source;
+#endif
+
     private sealed class Source(byte[] input, KeyBif key) : IResourceSource
     {
         private readonly int _owner = Environment.CurrentManagedThreadId;
@@ -73,7 +78,11 @@ internal static class RasterGpuProbe
             try
             {
                 InstalledPalettes.Load();
+#if NWNANALOG_STANDALONE
+                if (GameGate.InModule) throw new InvalidOperationException("Raster check requires a catalog without a world.");
+#else
                 GameGate.InModule = true;
+#endif
                 indexed = CheckImage(vk, source, Name, Format.Rgba8, Size, Levels, input.AsSpan(IndexOffset, Size * Size));
                 // Explicit R8 values for the 4x4, 2x2 and 1x1 levels, all exact integer means.
                 grey = CheckImage(vk, source, Grey, Format.R8, 4, 3,

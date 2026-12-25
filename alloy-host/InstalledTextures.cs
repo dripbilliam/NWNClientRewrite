@@ -64,7 +64,11 @@ internal static unsafe partial class TexRegistry
         if (!ReferenceEquals(SessionSource, scene)) throw new InvalidOperationException("Wrong preview catalog.");
         InstalledPalettes.Load();
         if (!draw) return;
+#if NWNANALOG_STANDALONE
+        NWNAnalog.AlloyHost.WindowInputs.PublishSession(modulePresent: true);
+#else
         CX.Framework.GameGate.InModule = true;
+#endif
         FrameSnapshot.OwnNoise();
         _log?.Info(PltPalettes.Note());
         // Authored master-palette rows for the standalone preview only.
@@ -92,6 +96,9 @@ internal static unsafe partial class TexRegistry
         int pending = InFlight;
         long before = _uploads;
         if (SessionSource == null || !(CX.Framework.GameGate.InModule ||
+#if NWNANALOG_STANDALONE
+            NWNAnalog.AlloyHost.RasterGpuProbe.Owns(SessionSource) ||
+#endif
             NWNAnalog.AlloyHost.LiveClient.IsPreMainSource(SessionSource)))
             throw new InvalidOperationException("No active area or pregame catalog for this frame.");
         CX.Framework.FrameRegistry.Global.Run(CX.Framework.FramePhase.Start);

@@ -368,7 +368,11 @@ public static unsafe partial class LiveClient
             var timing = profile == 1 ? new LiveTiming(_vk) : null;
             _area = new LiveArea(catalog, generation, width, height, transition);
             _area.StartPoses(_log!);
+#if NWNANALOG_STANDALONE
+            WindowInputs.PublishArea(_area);
+#else
             GameGate.InModule = true;
+#endif
             if (_ui != 0)
             {
                 if (CX.Ui.KnobPanelService.StandaloneWindow == null || _settingsIcons != null)
@@ -482,6 +486,9 @@ public static unsafe partial class LiveClient
             area.OptionsActive = InputBit(optionsActive);
             area.OptionsShown = InputBit(optionsShown);
             if (area.OptionsShown && !area.OptionsActive) throw new InvalidDataException("Options panel outside its menu.");
+#if NWNANALOG_STANDALONE
+            WindowInputs.PublishArea(area);
+#endif
             area.CustomBar?.Publish();
             _nui?.Update(_resources!);
             // The first uncovered view establishes this area's HUD.

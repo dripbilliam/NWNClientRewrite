@@ -67,9 +67,23 @@ internal static unsafe partial class WindowInputs
         area.RequestOptionsTooltipView();
     }
 
+#if NWNANALOG_STANDALONE
+    internal static void PublishArea(LiveArea area)
+    {
+        var covered = LiveClient.LoadingActive || !area.Ready;
+        PublishSession(modulePresent: true, modal: covered || area.OptionsActive,
+            hudHidden: !area.HudVisible, optionsShown: area.OptionsShown);
+    }
+#endif
+
     internal static void Publish(float guiScale, float delta, bool atMainMenu = false)
     {
         PublishViewport(guiScale, delta);
+#if NWNANALOG_STANDALONE
+        // The live area publishes before FramePhase.Start, including on texture waits.
+        if (LiveClient.FrameArea == null)
+            PublishSession(TexRegistry.SessionSource is InstalledScene, mainMenu: atMainMenu);
+#else
         if (CX.Ui.UiHostService.StandaloneActive)
         {
             // Loading owns input while the world finishes admission. The
@@ -79,6 +93,7 @@ internal static unsafe partial class WindowInputs
                 area is { Ready: true, OptionsActive: false }, area?.HudVisible == true, guiScale,
                 area?.OptionsShown == true, atMainMenu);
         }
+#endif
     }
 
     internal static void Detach()

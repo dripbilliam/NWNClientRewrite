@@ -9,7 +9,11 @@ internal static class TextureRetirement
     internal static bool LeaveModule()
     {
         if (!CX.Framework.GameGate.InModule) return false;
+#if NWNANALOG_STANDALONE
+        WindowInputs.ReleaseSession();
+#else
         CX.Framework.GameGate.InModule = false;
+#endif
         return CX.Alloy.AlloyRenderer.RetireStandaloneModule();
     }
 

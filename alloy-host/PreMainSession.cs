@@ -468,7 +468,11 @@ public static unsafe partial class LiveClient
                 finally { CancelPreMainInput(); }
                 KnobPanelService.Close();
                 KnobPanelService.StandalonePanel?.ReleaseStandaloneArt();
+#if NWNANALOG_STANDALONE
+                WindowInputs.ReleaseSession();
+#else
                 UiHostService.SetStandaloneState(false, false, false, 1f, false, atMainMenu: false);
+#endif
             }
             finally
             {

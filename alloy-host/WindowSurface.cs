@@ -66,8 +66,12 @@ internal static unsafe partial class WindowInputs
 #if NWNANALOG_STANDALONE
             if (_frameBound)
             {
-                fixed (int* p = _rect) SeamFrame.UnbindStandalone(p);
-                _frameBound = false;
+                try { ReleaseSession(); }
+                finally
+                {
+                    fixed (int* p = _rect) SeamFrame.UnbindStandalone(p);
+                    _frameBound = false;
+                }
             }
 #else
             SeamFrame.UnbindStandalone();
