@@ -749,6 +749,12 @@ Project 61a5fbedc4893babd32505e76150e0df96f3c2f3 exercised the original entry wi
 
 Reverified that push and matching bundle d1c3f5d70b499d0fe3f79dfbe1b111a182d7101f before carrying existing permission 8. LightmapBake.Area.Bridge.cs binds the real begin, completion and cancellation events. Only in the separate standalone tree, LightmapBake.Lights.cs selects InstallHold without the unavailable game hooks and extracts the original start and finish operations for both callers. Keep the original game callback, including its return and area diagnostic, intact. No new lighting policy, host scheduling or substitution of a game pointer. The separate AreaLoaded send and hold still need verification.
 
+### 67. Deliver the once-per-area acknowledgement in a project bridge for #41
+
+Before the binding, OnAreaLoaded left the hold off with HoldSeconds at three. The only original caller of AreaLoadedSent was the unmanaged game message callback. Its message pointer, forwarding call, duplicate sends on control changes and hook-slot availability are specific to that executable. The client has already sent the message when live_world.gd observes the acknowledged generation. LiveBakeInputs accepts only one acknowledgement for a complete current area and rejects an incomplete or duplicate one. A failure or cancellation never sends that event.
+
+Reverified pushed project bdf53ec60a6094d799f098a751702cf300910785 with bundle ef768f1833ab95d35cd117d34b336a8ea1733bc2. AreaAcknowledgement.Bridge.cs in NWNAnalog supplies the installed surface to CX's HoldCanFollow and passes its result into the existing post-send method. LoadingPanel consumes the same CX result. No private state writes, engine substitutes, extra send, injected tick or changes to either CX tree. The original pinned build keeps its own compile-time binding. Rust, LightmapBake and LoadScreen own the decision, timing, bar, release and cancellation.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

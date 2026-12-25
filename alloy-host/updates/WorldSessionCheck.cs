@@ -76,6 +76,15 @@ internal static unsafe class WorldSessionCheck
             TexRegistry.CheckCatalogAccess();
             if (Unseen.LookFile(log) != file)
                 throw new InvalidDataException("CX dropped the active silhouette on a repeated request.");
+            if (reentry)
+            {
+                // Travel, then disconnect before the destination's first presentation.
+                int previous = AlloyRenderer.FrameSeq;
+                LightmapBake.BeginAreaLoad();
+                Draw(reentry, leaveDuringHold: true);
+                if (!LightmapBake.Held || previous != AlloyRenderer.FrameSeq)
+                    throw new InvalidDataException("Expected to leave during the destination's loading hold.");
+            }
         }
         finally
         {
@@ -94,6 +103,9 @@ internal static unsafe class WorldSessionCheck
                 if (LightmapBake.VkLivePages != 0 || LightmapBake.SetHash != 0 ||
                     !CasterPass.VkBakeCubes.IsNull || LightmapBake.Held)
                     throw new InvalidDataException("CX kept the area light set, pages, hold or scratch cubes.");
+                RustHost.LoadBarState(out bool active, out bool skip, out _);
+                if (active || skip) throw new InvalidDataException("CX retained the loading bar after departure.");
+                if (reentry) Console.WriteLine("CX departure during loading hold verified.");
                 Console.WriteLine($"CX module retired once at frame {seq}.");
                 var retired = RustHost.CasterSnapshot();
                 Console.WriteLine($"CX shadow departure after slot={retired.FrameSeq} " +
@@ -116,7 +128,7 @@ internal static unsafe class WorldSessionCheck
             throw new InvalidDataException("World session retained resources.");
     }
 
-    private static void Draw(bool reentry)
+    private static void Draw(bool reentry, bool leaveDuringHold = false)
     {
         var vk = AlloyDevice.VulkanMade ?? throw new InvalidOperationException("No device.");
         var frames = FrameRegistry.Global;
@@ -164,9 +176,14 @@ internal static unsafe class WorldSessionCheck
             SceneDb.CamFollow[camera.Index] = placed;
             WorldShaderInputs.HostCamera(camera, 1000, 0, default);
             LightmapBake.FinishAreaLoad(true);
-            LightmapBake.OnAreaLoaded();
+            LightmapBake.AcknowledgeAreaLoad();
             Console.WriteLine($"CX area acknowledgement hold={LightmapBake.Held} " +
-                $"hooked={LightmapBake.HoldHooked} seconds={Lightmap.HoldSeconds.V}");
+                $"hooked={LightmapBake.AreaHoldAvailable} seconds={Lightmap.HoldSeconds.V}");
+            if (!LightmapBake.Held || !LightmapBake.AreaHoldAvailable)
+                throw new InvalidDataException("CX missed the area acknowledgement.");
+            if (leaveDuringHold) return;
+            bool coverObserved = false;
+            bool releasedOnFirstPresent = false;
             // A new visible material may first request its textures during PrePresent.
             // Require real resident materials on the subsequent submitted view.
             int slot = RustHost.CasterSnapshot().FrameSeq;
@@ -193,6 +210,9 @@ internal static unsafe class WorldSessionCheck
                 if (RenderSnapshot.Building.ViewCount != 1 || DbFeed.ViewCount != 1)
                     throw new InvalidDataException("Missing native view.");
                 frames.Run(FramePhase.PrePresent);
+                RustHost.LoadBarState(out bool covering, out bool skip, out _);
+                coverObserved |= covering && skip && LightmapBake.Held;
+                if (frame == 0) releasedOnFirstPresent = !LightmapBake.Held;
                 // EndFrame clears period totals. Read the counter and submitted
                 // layers together at the same point as LiveBakeInputs.
                 int consumed = LightmapBake.ObservedLightSteps - steps;
@@ -225,6 +245,13 @@ internal static unsafe class WorldSessionCheck
                 if (frame >= 3 && baked > 0 && delivered.Ready && !LightmapBake.Held) break;
                 if (frame > 4) Thread.Sleep(8);
             }
+            RustHost.LoadBarState(out bool active, out bool canSkip, out _);
+            Console.WriteLine($"CX load cover observed={coverObserved} active={active} skip={canSkip} " +
+                $"held={LightmapBake.Held} firstRelease={releasedOnFirstPresent}");
+            // A cold device can spend CX's entire idle allowance compiling
+            // before the first load-bar tick. Require the cover on re-entry.
+            if ((!coverObserved && (reentry || !releasedOnFirstPresent)) || active || canSkip || LightmapBake.Held)
+                throw new InvalidDataException("CX did not start and retire its loading cover.");
             if (!CasterPass.CascadesFresh || CasterPass.CascadeCount == 0 || baked == 0)
                 throw new InvalidDataException("The world never baked fresh sun cascades.");
             TexRegistry.CheckCatalogAccess();

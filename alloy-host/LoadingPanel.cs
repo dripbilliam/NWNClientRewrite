@@ -166,7 +166,7 @@ internal sealed partial class LiveArea
             _percent = percent;
             if (_boundBar == 0 || _boundBar != Facade.ObjectShell(_bar) || LoadScreen.Bar() != _boundBar)
                 throw new InvalidOperationException("CX lost its loading bar.");
-            _engineStatus = LoadScreen.EngineStatus(_boundBar, percent, LightmapBake.HoldHooked);
+            _engineStatus = LoadScreen.EngineStatus(_boundBar, percent, LightmapBake.AreaHoldAvailable);
             // CGuiStatusBar::SetStatus samples the percentage animation at percent / 30.
             MemberPose(_bar, "percentage", _engineStatus / 30f);
             ShowNoteObject(_bar, !compact);

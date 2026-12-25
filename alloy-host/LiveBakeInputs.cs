@@ -47,7 +47,7 @@ internal sealed partial class LiveArea
         if (!Ready || Count != _cells) throw new InvalidOperationException("Incomplete area.");
         LightmapBake.FinishAreaLoad(true);
         AreaAcknowledged = true;
-        LightmapBake.OnAreaLoaded();
+        LightmapBake.AcknowledgeAreaLoad();
     }
 
     internal void CheckBakeInputs(VkBackend vk, ExtenderLog log)
