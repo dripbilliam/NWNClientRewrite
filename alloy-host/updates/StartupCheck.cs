@@ -119,12 +119,6 @@ internal static class StartupCheck
                 session.Initialize();
                 if (!withClock) throw new InvalidDataException("Clockless startup accepted");
             }
-            catch (InvalidOperationException) when (client)
-            {
-                Console.WriteLine($"CX caster preflight hooks={session.Hooks.RustHandle != 0} frames={FrameRegistry.Global.RustHandle != 0} " +
-                    $"game={EngineLayout.KeyOk} shadowStage={RustHost.P18SceneInputsTryBeginPass()} Rust armed={RustHost.CasterSnapshot().Armed}");
-                throw;
-            }
             catch (InvalidOperationException e) when (!withClock && e.Message == "CX declined the standalone renderer inputs.")
             {
                 Console.WriteLine(e.Message);
@@ -138,16 +132,18 @@ internal static class StartupCheck
                 try { session.Initialize(); throw new InvalidDataException("Duplicate startup accepted"); }
                 catch (InvalidOperationException e) when (e.Message.Contains("already committed")) { }
                 CasterInputCheck.Started(log, session.Hooks);
-                ShaderInputCheck.Run(log);
             }
             var frames = FrameRegistry.Global;
             frames.Seal();
+            if (withClock) NWNAnalog.AlloyHost.RendererSession.RequireShadowFrame();
             if (!frames.Sealed || SeamDraw.Pass == null || (DbFeed.Draw != null) != withClock ||
                 frames.Names(FramePhase.Start).Count(n => n == "AlloyGate.verdict") != 1 ||
+                frames.Names(FramePhase.PrePresent).Count(n => n == "SceneInputs.frameEdge") != (withClock ? 1 : 0) ||
                 frames.Names(FramePhase.PrePresent).Count(n => n == "SeamDraw.frame") != (withClock ? 1 : 0) ||
                 frames.Names(FramePhase.PostPresent).Count(n => n == "AlloyRenderer.endFrame") != 1)
                 throw new InvalidDataException("Missing or duplicate service registration");
             frames.Run(FramePhase.Start);
+            if (client) ShaderInputCheck.Run(log);
             int before = AlloyRenderer.FrameSeq;
             frames.Run(FramePhase.PostPresent);
             Console.WriteLine($"Frame sequence {before} -> {AlloyRenderer.FrameSeq}, GL shim={RspShim.Armed}");

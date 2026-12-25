@@ -87,6 +87,9 @@ public sealed unsafe partial class AlloyRenderer
             throw new InvalidOperationException("Missing CX movie callbacks.");
         FrameRegistry.Global.EnableStandaloneCallbackGuard();
         FrameRegistry.Global.Seal();
+#if NWNANALOG_STANDALONE
+        RendererSession.RequireShadowFrame();
+#endif
         if (!FrameRegistry.Global.Sealed || SeamDraw.Pass == null || DbFeed.Draw == null || !FrameDelta.Ready)
             throw new InvalidOperationException($"CX frame startup refused. Registry sealed={FrameRegistry.Global.Sealed}, " +
                 $"world pass={SeamDraw.Pass != null}, scene draw={DbFeed.Draw != null}, clock={FrameDelta.Ready} " +

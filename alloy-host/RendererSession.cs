@@ -39,6 +39,13 @@ internal sealed class RendererSession : IDisposable
             throw new InvalidOperationException("CX's native shadow service did not start.");
     }
 
+    internal static void RequireShadowFrame()
+    {
+        var frames = FrameRegistry.Global;
+        if (!frames.Sealed || frames.Names(FramePhase.PrePresent).Count(name => name == "SceneInputs.frameEdge") != 1)
+            throw new InvalidOperationException("CX requires exactly one native shadow frame callback.");
+    }
+
     // CX registers both the Vulkan device and its consumers in the same walk.
     // Forgetting just the device leaves Rust believing the old screen is live.
     internal static void ReleaseDevice()

@@ -97,6 +97,8 @@ try {
         else { $env:CARGO_TARGET_DIR = "$native/control-tests" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib engine::builds
         if ($LASTEXITCODE) { throw "CX record check failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib host::services::shadow_bridge::tests
+        if ($LASTEXITCODE) { throw "CX shadow context check failed for $selection" }
     }
     & $cargo rustc --manifest-path $manifest --frozen --release --target $target -p cx_ffi --features ffx --lib --crate-type cdylib -- `
         -C "metadata=$digest" -C "link-arg=$archive" -C link-arg=/DEFAULTLIB:libcmt -C link-arg=/DEFAULTLIB:kernel32 *> "$native/bridge-release.log"
@@ -141,6 +143,7 @@ try {
             @(Select-String -LiteralPath $result -SimpleMatch 'CX released frame rect 0x0, scale 1, target 0x0').Count -ne 2 -or
             !(Select-String -LiteralPath $result -SimpleMatch 'CX reopened target 640x360, faults=0' -Quiet) -or
             @(Select-String -LiteralPath $result -SimpleMatch 'CX caster slot 0 -> 1 -> 1, views=0').Count -ne 1 -or
+            @(Select-String -LiteralPath $result -SimpleMatch 'CX caster frame edge 1 -> 2 -> 2, views=0').Count -ne 1 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'Rust Lit staging').Count -ne 4 -or
             !(Select-String -LiteralPath $result -SimpleMatch 'World shader binding, native terms' -Quiet))) {
             throw 'The client profile did not exercise caster, camera, shader and window lifetimes.'
