@@ -2671,7 +2671,8 @@ func _process(_delta: float) -> void:
 				result.failed_shadows = current.shadows
 				_fail("Point shadows dropped during the walk (%d/%d presents at budget)" % [lit_frames, presented])
 				return
-			result.visits[0].walk = {"ground_hit": true, "server_distance": distance, "lit_frames": lit_frames, "sun_frames": sun_frames,
+			# The full walk starts at the click. The phase below starts on a later callback.
+			result.visits[0].walk = {"ground_hit": true, "server_distance": distance, "lit_frames": lit_frames, "walk_sun_frames": sun_frames,
 				"client_distance": predicted, "presents": presented, "alloy_distance": alloy_distance,
 				"requested": requested, "currentBound": current.shadows.currentBound, "departing": current.shadows.departing,
 				"boundMaps": current.shadows.boundMaps, "framesWithDepartures": int(current.shadows.framesWithDepartures) - _departures_before_walk,
@@ -2680,10 +2681,6 @@ func _process(_delta: float) -> void:
 			if measured.is_empty():
 				_fail(_phases.failure)
 				return
-			if renderer.functional_check:
-				# The ground click can precede the first sampled walking pose.
-				result.visits[0].walk.walk_sun_frames = sun_frames
-				result.visits[0].walk.erase("sun_frames")
 			result.visits[0].walk.merge(measured)
 			_advance("orbit", 30)
 			var orbit := await _phases.orbit()
@@ -3061,9 +3058,10 @@ func _process(_delta: float) -> void:
 				result.retired_grass = current.grass
 				_fail("Grass data outlived the Alloy area")
 				return
-			if int(current.placeableLights) != 0 or int(current.shadows.boundMaps) != 0 or int(current.shadowLights) != 0 \
-					or int(current.shadows.currentBound) != 0 or int(current.shadows.departing) != 0 \
-					or int(current.shadows.framesAtBudget) != 0 or int(current.shadows.framesWithDepartures) != 0:
+			if current.lights != 0 or current.localLights != 0 or current.placeableLights != 0 or current.shadowLights != 0 \
+					or current.shadows.boundMaps != 0 or current.shadows.currentBound != 0 or current.shadows.departing != 0 \
+					or current.shadows.framesAtBudget != 0 or current.shadows.framesWithDepartures != 0 \
+					or current.shadows.cascades != 0 or current.shadows.sunFrames != 0 or current.shadows.sunViews != 0:
 				_fail("Alloy retained lights from the previous visit")
 				return
 			if current.get("combatTextActive", true) or current.get("combatText") != null:

@@ -982,6 +982,10 @@ async function finish(reason){
     report.success=false;
     report.failure??='Incorrect launch point-shadow limit';
    }
+   // A map fading out still occupies a slot. Only current lights count toward the requested limit.
+   const pointBindings=(s,current,reserve)=>s?.requested===requestedShadows&&current===requestedShadows&&
+    Number.isSafeInteger(reserve)&&reserve>=0&&Number.isSafeInteger(s.departing)&&s.departing>=0&&
+    s.departing<=reserve&&s.boundMaps===current+s.departing&&(current>0||s.departing===0);
    const lighting=visit=>{
     const s=visit.shadows,n=s?.requested,l=visit.lighting;
     return l?.latched===true&&l.ambient===true&&l.diffuse===true&&l.sun===true&&l.sunShadows===true&&
@@ -998,8 +1002,7 @@ async function finish(reason){
      visit.cameraFramesAtBudget===(n>0?visit.cameraChecks:0)&&
      [l.eyeX,l.eyeY,l.eyeZ,l.rotX,l.rotY,l.rotZ,l.rotW,l.verticalFov].every(Number.isFinite)&&
      Math.abs(Math.hypot(l.rotX,l.rotY,l.rotZ,l.rotW)-1)<0.001&&l.verticalFov>0&&l.verticalFov<180&&
-     s.currentBound===n&&Number.isSafeInteger(s.departing)&&s.departing>=0&&Number.isSafeInteger(s.fadeReserve)&&
-     s.departing<=s.fadeReserve&&s.boundMaps===n+s.departing&&visit.shadowLights===s.boundMaps&&
+     pointBindings(s,s.currentBound,s.fadeReserve)&&visit.shadowLights===s.boundMaps&&
      visit.placeableLights===48&&visit.localLights===49&&visit.localOwners?.placed===48&&visit.localOwners.invalid===0&&
      Array.isArray(visit.localOwners.player)&&visit.localOwners.player.length===1&&
      visit.localOwners.player[0]?.program===302&&visit.localOwners.player[0].model==='fx_light_clr'&&
@@ -1060,7 +1063,7 @@ async function finish(reason){
      Number.isSafeInteger(row.partyScene)&&row.partyScene>0&&Number.isSafeInteger(row.partyCamera)&&row.partyCamera>0&&
      row.mapHit==='pb_but_map'&&
      [row.screen,row.x,row.y,row.width,row.height,row.presents,row.stable].every(Number.isSafeInteger)&&
-     row.screen>=0&&row.width>0&&row.height>0&&row.stable>=24&&row.presents>=row.stable&&row.shadows===requestedShadows;
+     row.screen>=0&&row.width>0&&row.height>0&&row.stable>=24&&row.presents>=row.stable&&pointBindings(row,row.shadows,visit.shadows?.fadeReserve);
     return visible(move,'move')&&visible(max,'maximize')&&visible(full,'fullscreen')&&visible(restore,'restore')&&
      (move.x!==start.x||move.y!==start.y)&&move.screen===max.screen&&max.screen===full.screen&&
      (max.width!==start.width||max.height!==start.height)&&hidden?.stage==='minimize'&&hidden.visible===false&&
@@ -1070,7 +1073,10 @@ async function finish(reason){
    };
    const movement=visits?.[0]?.walk;
    const walked=movement?.ground_hit===true&&Number.isSafeInteger(movement.presents)&&movement.presents>=2&&
-    (functionalOnly?movement.walk_sun_frames:movement.sun_frames)===movement.presents&&movement.lit_frames===(requestedShadows>0?movement.presents:0)&&
+    movement.walk_sun_frames===movement.presents&&movement.lit_frames===(requestedShadows>0?movement.presents:0)&&
+    movement.window_presents<=movement.presents&&pointBindings(movement,movement.currentBound,visits[0].shadows?.fadeReserve)&&
+    Number.isSafeInteger(movement.framesWithDepartures)&&movement.framesWithDepartures>=(movement.departing>0?1:0)&&
+    movement.framesWithDepartures<=(requestedShadows>0?movement.presents:0)&&
     [movement.server_distance,movement.client_distance].every(d=>Number.isFinite(d)&&d>0.2&&d<2)&&
     Math.abs(movement.server_distance-movement.client_distance)<=0.05&&Number.isFinite(movement.alloy_distance)&&
     Math.abs(movement.server_distance-movement.alloy_distance)<=0.05&&Number.isSafeInteger(movement.joint_poses)&&
@@ -1217,11 +1223,11 @@ async function finish(reason){
     if(!(trialMode(phase)&&Number.isSafeInteger(n)&&Number.isSafeInteger(phase.frames)&&phase.frames>=2&&n>=phase.frames&&
      phase.player_frames===n&&Number.isFinite(phase.max_position_error)&&phase.max_position_error>=0&&phase.max_position_error<=0.001&&
      Number.isFinite(phase.max_facing_error_deg)&&phase.max_facing_error_deg>=0&&phase.max_facing_error_deg<=0.05&&
-     phase.grass_frames===n&&Number.isSafeInteger(phase.end_particles)&&phase.end_particles>0&&
+     phase.sun_frames===n&&phase.grass_frames===n&&Number.isSafeInteger(phase.end_particles)&&phase.end_particles>0&&
      phase.shadow_min===requestedShadows&&phase.point_frames===(requestedShadows>0?n:0)&&
      Number.isSafeInteger(phase.instances_min)&&Number.isSafeInteger(phase.instances_max)&&
      phase.instances_min>0&&phase.instances_max>=phase.instances_min))return false;
-    if(functionalOnly)return phase.sun_frames===n;
+    if(functionalOnly)return true;
     return phase.window_totals?.gpu_frames===n&&Number.isFinite(phase.window_ms)&&phase.window_ms>0&&
      ['wall_ms','draw_ms','publication_ms'].every(field=>['mean','p95','p99'].every(k=>{
       const x=phase[field]?.[k];return Number.isFinite(x)&&x>0;
@@ -2035,7 +2041,11 @@ async function finish(reason){
     last.particles.gpuParticles===0&&last.particles.gpuGroups===0&&
     last.retired===visits.length+1+Number(itemCheck)+Number(levelSchoolTrial)&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.actors===0&&last.actorParts===0&&last.pieces===0&&last.plt===0&&
     last.props===0&&last.propParts===0&&last.placeableLights===0&&last.surfaceVisible===false&&last.poseOwners===0&&
-    last.shadows?.boundMaps===0&&last.shadows.currentBound===0&&last.shadows.departing===0&&last.shadows.cascades===0&&last.faults===0;
+    last.lights===0&&last.localLights===0&&last.shadowLights===0&&last.faults===0&&
+    // The device retains its configured budget and staging buffers across areas.
+    ['localLights','boundMaps','currentBound','departing','movingPages','cascades','sunFrames','sunViews',
+     'framesAtBudget','framesWithDepartures','queuedViews','bakedViews','areaViews','areaDispatches','areaDrawCalls']
+     .every(k=>last.shadows?.[k]===0);
    if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||
       value.protocol_finish_ack!==true||value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){
     report.success=false;report.failure??='Alloy live check or clean shutdown was incomplete';
