@@ -142,9 +142,13 @@ try {
         & $dotnet "$run/bin/StartupCheck.dll" @options *> $result
         $rc = $LASTEXITCODE
         Write-Output "Trial $mode exited $rc"
-        Get-Content -LiteralPath $result | Select-String 'faults=|CX window|swapchain|CX GUI |gui vk:|CX module owner|CX caster |CX released frame|CX next target|CX viewport |Rust Lit staging|CX camera |Camera words |World shader binding|SelfCheck.*FAIL|SelfCheck SKIPPED|Frame sequence|Gate=|Armed=|hook owner|Unhandled exception|DeviceCheck: passed|Weather.SelfCheck|TexRegistry.UploadApprovedExamples.SelfCheck' |
+        Get-Content -LiteralPath $result | Select-String 'faults=|CX guarded|CX window|swapchain|CX GUI |gui vk:|CX module owner|CX caster |CX released frame|CX next target|CX viewport |Rust Lit staging|CX camera |Camera words |World shader binding|SelfCheck.*FAIL|SelfCheck SKIPPED|Frame sequence|Gate=|Armed=|hook owner|Unhandled exception|DeviceCheck: passed|Weather.SelfCheck|TexRegistry.UploadApprovedExamples.SelfCheck' |
             ForEach-Object { $_.Line }
         if ($rc) { Get-Content -LiteralPath $result -Tail 14; throw "$mode failure $rc" }
+        if ($mode -in 'profile', 'window' -and
+            !(Select-String -LiteralPath $result -SimpleMatch 'CX guarded callbacks preserved the stack' -Quiet)) {
+            throw 'Frame registry guard check did not run.'
+        }
         # Native Rust surface diagnostics are on the process stream, outside the managed log tail.
         if ($mode -eq 'window' -and (
             @(Select-String -LiteralPath $result -SimpleMatch 'CX window presented ').Count -ne 10 -or

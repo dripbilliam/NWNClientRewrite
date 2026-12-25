@@ -104,6 +104,7 @@ internal static class StartupCheck
         {
             RustHost.SelfCheck(log);
             EngineLayout.SelfCheck(log);
+            FrameRegistry.SelfCheck(log);
         }
         using var session = new NWNAnalog.AlloyHost.RendererSession(log);
         try
@@ -143,6 +144,12 @@ internal static class StartupCheck
                 catch (InvalidOperationException e) when (e.Message == "Invalid CX GUI window owner.") { }
             }
             var frames = FrameRegistry.Global;
+            if (client)
+            {
+                NWNAnalog.AlloyHost.FrameRegistryProbe.Check();
+                Console.WriteLine("CX guarded callbacks preserved the stack, nested walks and recovery.");
+            }
+            if (withClock) frames.EnableStandaloneCallbackGuard();
             frames.Seal();
             if (withClock) NWNAnalog.AlloyHost.RendererSession.RequireShadowFrame();
             if (!frames.Sealed || SeamDraw.Pass == null || (DbFeed.Draw != null) != withClock ||
@@ -177,7 +184,7 @@ internal static class StartupCheck
             {
                 if (withClock && !lines.Any(s => s.Contains("ShadowMath.SelfCheck: passed")))
                     throw new InvalidDataException("Missing scene input self-check");
-                foreach (string suite in new[] { "FramePump", "RustHost", "TexStream", "RspShim", "Weather", "TexRegistry.UploadApprovedExamples", "TexRegistry" })
+                foreach (string suite in new[] { "FrameRegistry", "FramePump", "RustHost", "TexStream", "RspShim", "Weather", "TexRegistry.UploadApprovedExamples", "TexRegistry" })
                     if (!lines.Any(s => s.Contains(suite + ".SelfCheck: passed")))
                         throw new InvalidDataException($"No passing {suite} self-check");
             }

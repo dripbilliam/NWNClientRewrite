@@ -689,6 +689,12 @@ A v0.18.6 build probe against the real VkBackend failed on all five old presenta
 
 Reverified pushed project 5ddca04eaff3f5a6271eb57c78180c75263f95d8 and bundle 63fb4261b4f04345f33afb10b969ded3f557f274 before the read-only standalone exception. Only expose the existing window_bridge module and declare a child module of graphics/vk_device.rs on the separate branch. device/present/window_bridge.rs uses Device::game, Recorder::holds and the current swap extent. graphics/vk_device/window_bridge.rs uses the original device, argument and output helpers. NWNAnalog WindowTelemetry.Bridge.cs reads those three words. No new frame state, scheduling, acquisition or resize decisions. Use the real standalone HWND for the attachment check and the actual present count for success. No old pre-acquisition requirement on the updated client.
 
+### 57. Carry the approved managed frame exception boundary for #41
+
+NWNAnalog FrameRegistryProbe failed at all three EnableStandaloneCallbackGuard calls against the v0.18.6 registry. Its private DispatchManaged invokes managed callbacks directly inside an unmanaged Rust walk. A catch around Run would be above that native boundary and too late. Third-party managed callbacks are registered inside CX. Our backend cannot wrap them or select the private dispatch function. Substituting a second frame planner or reaching into the callback array would bypass CX.
+
+Reverified pushed project 12129530a9c337e682ee34ac1fe7cb57f30ece44 with CX aab06fd72446610135e9c33d9b2c49b5d7a0caa5 before carrying approval 5. The separate FrameRegistry.cs gains partial, one call from DispatchManaged and a scope in Run. FrameRegistry.Bridge.cs holds the opt-in guard, nested failure lifetime and stack-preserving rethrow. The existing Run still owns the callback table and restores it before the exception is rethrown. No duplicated walk or Rust edits. Only guarded registries catch exceptions and skip later managed callbacks of the failed walk.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
