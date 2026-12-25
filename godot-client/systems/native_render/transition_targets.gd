@@ -67,7 +67,6 @@ static func _create(generation: int, id: int, geometry: Dictionary, replicated: 
 		highlight = _highlight_enabled(replicated)
 	if highlight and (not (height is int or height is float) or not is_finite(float(height))):
 		return "Invalid trigger height for " + str(id)
-		return "Invalid transition height for " + str(id)
 	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"trigger_create", generation, id, geometry.vertices, geometry.indices)
 	if not error.is_empty() or not highlight: return error
 	# 0x14086fc08 sends the signed height at creation. CX owns its magnitude.

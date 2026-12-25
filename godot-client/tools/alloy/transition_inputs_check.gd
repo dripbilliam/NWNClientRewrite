@@ -105,14 +105,25 @@ func _bind_receipt(targets: Targets, row: Dictionary, generation: int) -> bool:
 		_registered(id, "bind rollback", Vector3(3,0,0.25))
 		if not _expect(_remove_trigger(generation, id).is_empty(), "conflicting owner release"): return false
 	elif generation == 92:
-		# Finite in the receipt but out of range for the native height.
-		# Failure after creation must retire the prism and allow a retry.
-		var oversized := row.duplicate(true)
+		# The first exit must remain retryable if a second trigger fails
+		# validation, including failure after CX created its geometry.
+		var original: Targets.Target = targets.instances[id]
+		var second := _shifted(row)
+		var other := id + 0x10000
+		second.id = other
+		second.replicated.erase("field40c")
+		_expect(targets.receive([second], [], true), "missing second pending receipt")
+		if not _expect(targets.bind_alloy(generation) == "Invalid trigger height for " + str(other),
+				"missing second height accepted"): return false
+		if not _empty_triggers("invalid second height retained first trigger"): return false
+		var oversized := second.duplicate(true)
 		oversized.replicated.field40c = 1.0e300
 		_expect(targets.receive([oversized], [], true), "missing oversized pending receipt")
-		_expect(not targets.bind_alloy(generation).is_empty(), "out-of-range pending height accepted")
+		if not _expect(not targets.bind_alloy(generation).is_empty(), "out-of-range pending height accepted"): return false
 		if not _empty_triggers("failed highlight retained prism"): return false
-		_expect(targets.receive([row], [], true), "missing pending correction")
+		if not _expect(targets.receive([], [other], true) and targets.instances.get(id) == original
+				and original.pending_geometry == geometry and original.bound_generation(id) == -1,
+				"failed second highlight consumed the first receipt"): return false
 	elif generation == 93:
 		for bits in [[0.5], [2], ["1"], [1, 1]]:
 			var bad := row.duplicate(true)
