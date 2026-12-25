@@ -4,7 +4,7 @@ User direction, 18 December 2026 — actual NWNCX:EE Alloy, no translation layer
 
 ## Current rule and status
 
-**24 December 2026.** Phase 2 is active. All 63 [function inventory](CX-FUNCTIONS.txt) rows carry native integration evidence. Each status describes the connection tested in that row. Check actual inputs, gameplay, repeated use and reported output problems. The user waived comprehensive visual parity. Keep performance collection off through Phase 2. See [deferred visual issues](#deferred-visual-issues) for individual checks.
+**24 December 2026.** The CX/Alloy release update comes before resuming Phase 2 at #39. See [GOAL.md](GOAL.md) for the reviewed target and acceptance requirements. Baseline results below apply to the previous build. All 63 [function inventory](CX-FUNCTIONS.txt) rows carry native integration evidence. Each status describes the connection tested in that row. Check actual inputs, gameplay, repeated use and reported output problems. The user waived comprehensive visual parity. Keep performance collection off through Phase 2. See [deferred visual issues](#deferred-visual-issues) for individual checks.
 
 Follow [GOAL.md](GOAL.md) for the current renderer and exception rules. Alloy is the only renderer. Keep the gameplay backend, user enhancements and diagnostic tools. Earlier references to choosing a Godot renderer or keeping it for comparisons are historical. Do not modify the pinned CX checkout. Every unavoidable standalone CX exception requires an explanation of the failed backend-only attempt and a published, verified project checkpoint with a matching bundle before the change.
 
