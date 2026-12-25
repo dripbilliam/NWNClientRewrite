@@ -38,7 +38,7 @@ internal static class MaterialInputCheck
 
     // Only the file location is available to the texture queue. A synchronous
     // byte read of the DDS by the client would defeat this check.
-    private sealed class FileSource(string name, TexLocation where, int tableKind) : IResourceSource, TexRegistry.ITextureFiles
+    internal sealed class FileSource(string name, TexLocation where, int tableKind) : IResourceSource, TexRegistry.ITextureFiles
     {
         private readonly int _thread = Environment.CurrentManagedThreadId;
         internal int Located;

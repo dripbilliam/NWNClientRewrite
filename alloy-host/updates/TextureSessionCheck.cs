@@ -12,7 +12,7 @@ namespace NWNAnalog.AlloyHost;
 public static unsafe partial class LiveClient
 {
     private static string _fileError = "";
-    private static SessionCatalog? _testFiles;
+    private static SessionCatalog? _testFiles, _nextFiles;
 
     [UnmanagedCallersOnly]
     public static int CheckTextureSession(delegate* unmanaged<byte*, int, byte**, int> read,
@@ -24,7 +24,9 @@ public static unsafe partial class LiveClient
         {
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
             using var source = new SessionCatalog(read, kind, locate, file);
+            using var next = new SessionCatalog(read, kind, locate, file);
             _testFiles = source;
+            _nextFiles = next;
             Upgrade.StartupCheck.Main(["--session-textures"]);
             source.Dispose();
             try { source.FileLocation("locfile", 2033); }
@@ -37,7 +39,7 @@ public static unsafe partial class LiveClient
             Console.Error.WriteLine(_fileError);
             return 1;
         }
-        finally { _testFiles = null; }
+        finally { _testFiles = _nextFiles = null; }
     }
 
     [UnmanagedCallersOnly]
@@ -102,6 +104,7 @@ public static unsafe partial class LiveClient
         var source = _testFiles ?? throw new InvalidOperationException("Expected a live session");
         var device = VkTextures.Device(log) ?? throw new InvalidDataException(VkTextures.Absent(log));
         var acquired = new List<TexId>();
+        TexId noise;
         TexRegistry.SessionSource = source;
         try
         {
@@ -123,6 +126,7 @@ public static unsafe partial class LiveClient
             Console.WriteLine("CX catalog lanes " + lanes);
             Upgrade.ModelSessionCheck.Run(source, log);
             Upgrade.WorldSessionCheck.Run(source, log);
+            noise = Upgrade.NoiseSessionCheck.Current();
 
             void CheckFile(string name, byte kind, TexKind request = TexKind.Plain)
             {
@@ -176,7 +180,10 @@ public static unsafe partial class LiveClient
             acquired.Any(TexRegistry.Valid) ||
             TexRegistry.LocatePalette(PltPalettes.Default[0], 3, out _, out string? why) || why == null)
             throw new InvalidDataException("Texture session release failed");
+        Upgrade.NoiseSessionCheck.Reopen(noise, source, _nextFiles ?? throw new InvalidOperationException());
         TexRegistry.RequireRetiredTable();
+        if (TexRegistry.InFlight != 0 || TexRegistry.FastInFlight != 0 || device.Faults != 0)
+            throw new InvalidDataException("Catalog reopen did not settle.");
         Console.WriteLine("CX native catalog release verified.");
     }
 }

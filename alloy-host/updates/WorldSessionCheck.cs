@@ -32,6 +32,7 @@ internal static unsafe class WorldSessionCheck
             {
                 Console.WriteLine($"CX world release objects={SceneDb.Objects.Live} textures={TexRegistry.Note()}");
                 DbFeed.ModuleEdge(log);
+                DbFeed.FoldFrame();
             }
             finally
             {
@@ -121,7 +122,6 @@ internal static unsafe class WorldSessionCheck
             LiveClient.RetireUntiledPlacements(scene);
             if (world != 0) Facade.Retire(world);
             DbScene.Destroy(scene);
-            DbFeed.TakeFrame();
         }
     }
 }

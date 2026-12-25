@@ -70,10 +70,13 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 $log = Join-Path $fixture 'session.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session *> $log
 $rc = $LASTEXITCODE
-Get-Content $log | Select-String 'CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
+Get-Content $log | Select-String 'CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
 if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog release verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX palette upload verified' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'CX model generation verified' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'CX populated presentation verified' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'CX noise lifetime verified' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX PLT upload').Count -ne 2 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX live catalog upload').Count -ne 3 -or
     (Select-String -LiteralPath $log -Pattern 'SCRIPT ERROR|^ERROR' -Quiet)) {

@@ -719,6 +719,12 @@ The real session in adba2e20 supplied three DDS locations with zero host raster 
 
 Reverified pushed project adba2e20949240c9a0951a06342a87ce81953530 and matching bundle e98035d53864927c8508571d7f3cd3e21106eac3 before carrying the approved palette access (7). Only the separate branch uses one guarded call in PltPalettes.ReadTga to TexRegistry.Files.Bridge.cs. It uses the existing TryLocateResource and refuses an absent catalog. The original build retains the original lookup. Preserve Handles.Read, NWSync, RasterReader, Rust composition and grading, refusal, publication and Vulkan upload.
 
+### 62. Return the solid_noise lease to FrameSnapshot for #42
+
+After two native world presentations the five direct texture test IDs were invalid and the queue was empty. The production RequireRetiredTable assertion still reported one solid_noise reference after module retirement and catalog detach. The member is not visible via the catalog table once it is detached. FrameSnapshot.OwnNoise sets a private one-shot flag and stores its own TexId. Neither the public release of another reference nor the normal module edge can drop this one, or clear the failed request case.
+
+Reverified pushed project f7e9f4e31b53bcf36d183bf50404a2cecf13c6f0 and matching bundle 3e3bfed163bfbb0e32de96735000607031265782 before carrying the existing #42 permission. All changes on the separate branch are in bridge files. FrameSnapshot.Catalog.Bridge.cs uses the existing partial declaration for the release and read-only observation. TexRegistry.Catalog.Bridge.cs notifies it before catalog detach or replacement. Preserve the original early departure call in NWNAnalog. No direct changes to released source files, acquisition, water decisions, frame timing, shader code or Rust.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
