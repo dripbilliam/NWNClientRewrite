@@ -1,6 +1,8 @@
 using System.Text;
 using CX.Alloy;
 using CX.Alloy.Db;
+using CX.Alloy.Mdl;
+using NWNAnalog.AlloyHost;
 using CX.Framework;
 using CX.MdlCheck;
 
@@ -41,6 +43,8 @@ internal static class MaterialInputCheck
         var first = materials.First();
         Require(TexRegistry.ResourceStandIn == null && TexRegistry.SessionSource == null && !MtrFeed.Armed,
             "Unexpected resource owner");
+        MtrFeed.Attach(log);
+        Require(!MtrFeed.Armed, "MtrFeed started without any catalog");
         TexRegistry.SessionSource = archive;
         try
         {
@@ -59,10 +63,43 @@ internal static class MaterialInputCheck
                 missing == null, "Missing resource was treated as a read error");
             TexRegistry.CheckCatalogAccess();
             Console.WriteLine($"CX read {materials.Length} MTR and {txis.Length} TXI from the installed archive, missing lookup clean.");
-            MtrFeed.Attach(log);
-            Console.WriteLine($"CX material gate with catalog={TexRegistry.CatalogReader != null} armed={MtrFeed.Armed}");
+            LiveClient.AttachMaterialFeed(log);
+            Require(MtrFeed.Armed && MtrDef.Pending(first.Name), "Expected a fresh material feed");
 
+            int before = archive.Reads;
+            Task.Run(() => MdlParser.MaterialHint!(first.Name)).GetAwaiter().GetResult();
+            Require(archive.Reads == before && MtrDef.Pending(first.Name), "Worker touched the catalog");
+            MtrFeed.Pump();
+            Require(archive.Reads > before && !MtrDef.Pending(first.Name), "CX did not drain the worker hint");
+            foreach (var (name, type) in materials)
+            {
+                var material = MtrDef.ResolveImmediate(name);
+                Require(material != null && MtrDef.Bytes!(name)!.SequenceEqual(key.Read(name, type)!) &&
+                    MdlParser.MaterialHint!(name) == material.RenderHint, $"Unresolved material {name}");
+                int cached = archive.Reads;
+                Require(ReferenceEquals(material, MtrDef.ResolveImmediate(name)) && cached == archive.Reads,
+                    $"Material was read twice {name}");
+            }
+            Require(MtrDef.ResolveImmediate("cx_missing_mtr") == null && !MtrDef.Pending("cx_missing_mtr"),
+                "Absent material should be a final answer");
+            TexRegistry.CheckCatalogAccess();
+            Console.WriteLine($"CX material feed armed, worker and cache passed. {MtrFeed.Stats()}");
+
+            int generation = MtrFeed.Generation;
+            var previous = MtrDef.Resolve(first.Name);
+            DbFeed.ModuleEdge(log);
+            Require(MtrFeed.Generation != generation && MtrDef.Pending(first.Name) && MtrDef.Pending("cx_missing_mtr"),
+                "Old positive or negative material retained on module edge");
+            MtrFeed.AcceptWorkerBytes(first.Name, key.Read(first.Name, first.Type), generation);
+            Require(MtrDef.Pending(first.Name), "Late worker result survived the module edge");
+            var current = MtrDef.ResolveImmediate(first.Name);
+            Require(current != null && !ReferenceEquals(previous, current), "Material survived the module edge");
+            Require(MtrDef.Reset(first.Name, out var waiting) && !waiting, "Valid override not re-read");
+            var saved = MtrDef.Resolve(first.Name);
             archive.Fail = true;
+            Require(!MtrDef.Reset(first.Name, out waiting) && waiting && saved != null &&
+                ReferenceEquals(saved, MtrDef.Resolve(first.Name)), "Failed read discarded the active material");
+            Console.WriteLine("CX module edge, stale completion and failed override retention passed.");
             Require(TexRegistry.ReadResourceBytes(first.Name, first.Type, out var failed) == null &&
                 failed == "Catalog unavailable", "Lost catalog failure");
             int reads = archive.Reads;
@@ -72,18 +109,29 @@ internal static class MaterialInputCheck
             try { TexRegistry.CheckCatalogAccess(); throw new InvalidOperationException("Host missed the error"); }
             catch (InvalidDataException error) when (error.InnerException is IOException { Message: "Catalog unavailable" }) { }
         }
-        finally { TexRegistry.SessionSource = null; }
+        finally
+        {
+            try { DbFeed.ModuleEdge(log); }
+            finally { TexRegistry.SessionSource = null; }
+        }
         Require(TexRegistry.CatalogReader == null && ShaderResource.FreshLooseOverride == null &&
             TexRegistry.ResourceStandIn == null, "Catalog retained after release");
         TexRegistry.CheckCatalogAccess();
         TexRegistry.SessionSource = archive;
         try
         {
+            LiveClient.AttachMaterialFeed(log);
+            Require(MtrDef.Pending(first.Name) && MtrDef.ResolveImmediate(first.Name) != null,
+                "CX did not load the next session");
             Require(TexRegistry.ReadResourceBytes(first.Name, first.Type, out var why) is { Length: > 0 } &&
                 why == null, "Catalog did not recover");
             TexRegistry.CheckCatalogAccess();
         }
-        finally { TexRegistry.SessionSource = null; }
+        finally
+        {
+            try { DbFeed.ModuleEdge(log); }
+            finally { TexRegistry.SessionSource = null; }
+        }
         Console.WriteLine("CX catalog failure, release and reattachment passed.");
     }
 }

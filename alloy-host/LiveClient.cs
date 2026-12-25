@@ -329,14 +329,6 @@ public static unsafe partial class LiveClient
         CX.Alloy.Seam.ObjectFns.ResourcePresent = catalog.HasModel;
     }
 
-    internal static void AttachMaterialFeed(ExtenderLog log)
-    {
-        MtrFeed.Attach(log);
-        if (MdlParser.MaterialHint == null || MtrDef.Bytes == null || MtrDef.Answered == null ||
-            MtrDef.Reread == null || MtrDef.Warm == null || TileBuild.WarmMaterials == null)
-            throw new InvalidOperationException("CX MtrFeed did not attach to the session catalog.");
-    }
-
     [UnmanagedCallersOnly]
     public static int OpenAreaWithSource(int generation, int width, int height, double transition,
                                int profile, delegate* unmanaged<byte*, int, byte**, int> read, delegate* unmanaged<byte*, int, int> kind,

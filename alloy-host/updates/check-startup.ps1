@@ -4,6 +4,7 @@
 param(
     [string]$BuildRoot = (Join-Path $PSScriptRoot '../../.cache/cx18'),
     [string]$CMake,
+    [string]$Key,
     [switch]$Fetch
 )
 
@@ -132,6 +133,13 @@ try {
     foreach ($case in '--clock-only', '--gate-only', '--gate-no-draw', '--gate-stats') {
         & $dotnet "$run/bin/StartupCheck.dll" $case
         if ($LASTEXITCODE) { throw "Startup input check failed for $case" }
+    }
+    if ($Key) {
+        $env:CX_SELFCHECK = $null
+        & $dotnet "$run/bin/StartupCheck.dll" --material (Resolve-Path -LiteralPath $Key).Path
+        if ($LASTEXITCODE) { throw 'Installed CX material check failed' }
+    } else {
+        Write-Output 'Installed material check skipped. Supply -Key with nwn_base.key to run it.'
     }
     # Keep CX's deliberate copy failures in a process separate from the real, zero-fault startup.
     foreach ($mode in 'initialize', 'no-clock', 'device-only', 'caster-original', 'profile', 'window') {

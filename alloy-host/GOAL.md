@@ -701,6 +701,12 @@ The installed nwn_base.key contains gui_cg_color.mtr with 49 bytes. In a v0.18.6
 
 Reverified pushed project 419a33405340f6468ec70644f9fe19155386451a and standalone 3228e6bf266ea674b89764db79ff7d7f93cbe083 before carrying the existing catalog permission 9. Only one standalone read at the beginning of TexRegistry.ReadResourceBytes in TexRegistry.Load.cs, with a separate TexRegistry.Catalog.Bridge.cs for attachment and cache invalidation. NWNAnalog CatalogInputs.Bridge.cs supplies the owning session's original byte arrays and keeps missing and unreadable results distinct. No original executable, resource stand-in, raster winner, new decode path or material decisions. The original 0.16 client keeps its earlier binding in its own build. The MtrFeed startup requirement is separate.
 
+### 59. Recognize the attached catalog in MtrFeed.Attach for #43
+
+After §4.58, TexRegistry read all 7 installed MTRs and 734 TXIs, yet MtrFeed reported armed=false. Its only production initializer unconditionally requires ResLocate.Attach before assigning the parser, cache and tile callbacks. A bridge cannot get between that check and its return. ArmForCheck is a self-test, omits the parser and tile bindings, and would take over the service's state.
+
+Reverified pushed project 544fc77023d4cd0bca7864b43e726744568e7ef8 and matching bundle a55d7fad3e75e7909b3e4c6df8d022f97448c2f9 before carrying material startup approval 6. On the separate branch the standalone condition in MtrFeed.cs accepts the existing TexRegistry.Catalog.Bridge.cs reader. Original builds retain their guard. NWNAnalog MaterialFeed.Bridge.cs contains the existing client call and assertions so isolated checks and production call the same method. No copied service registration, private writes, material parsing, cache changes or Rust changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
