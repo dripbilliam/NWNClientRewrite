@@ -13,7 +13,7 @@ namespace NWNAnalog.Upgrade;
 // the view, drives its frame phases and presents to the hidden test window.
 internal static unsafe class WorldSessionCheck
 {
-    internal static void Run(SessionCatalog source, ExtenderLog log)
+    internal static void Run(SessionCatalog source, ExtenderLog log, bool reentry = false)
     {
         LiveClient.BindSceneObjects();
         var registry = new SeamRegistry { Owner = nameof(SceneProvider) };
@@ -24,7 +24,7 @@ internal static unsafe class WorldSessionCheck
         {
             LiveClient.AttachMaterialFeed(log);
             source.InstallModels();
-            Draw(log);
+            Draw(reentry);
         }
         finally
         {
@@ -32,7 +32,8 @@ internal static unsafe class WorldSessionCheck
             {
                 Console.WriteLine($"CX world release objects={SceneDb.Objects.Live} textures={TexRegistry.Note()}");
                 var casting = RustHost.CasterSnapshot();
-                Console.WriteLine($"CX shadow departure before slot={casting.FrameSeq} views={CasterPass.LastViews} sun={CasterPass.CascadeCount} cubes={CasterPass.CubeCount}");
+                Console.WriteLine($"CX shadow departure before slot={casting.FrameSeq} " +
+                    $"views={CasterPass.LastViews} sun={CasterPass.CascadeCount} cubes={CasterPass.CubeCount}");
                 int seq = AlloyRenderer.FrameSeq;
                 if (!TextureRetirement.LeaveModule() || AlloyRenderer.RetireStandaloneModule() ||
                     GameGate.InModule || seq != AlloyRenderer.FrameSeq)
@@ -40,8 +41,11 @@ internal static unsafe class WorldSessionCheck
                 DbFeed.FoldFrame();
                 Console.WriteLine($"CX module retired once at frame {seq}.");
                 var retired = RustHost.CasterSnapshot();
-                Console.WriteLine($"CX shadow departure after slot={retired.FrameSeq} views={CasterPass.LastViews} sun={CasterPass.CascadeCount} cubes={CasterPass.CubeCount}");
-                if (retired.FrameSeq != casting.FrameSeq || CasterPass.LastViews != 0 ||
+                Console.WriteLine($"CX shadow departure after slot={retired.FrameSeq} " +
+                    $"views={CasterPass.LastViews} sun={CasterPass.CascadeCount} cubes={CasterPass.CubeCount}");
+                if (retired.FrameSeq != casting.FrameSeq || retired.Armed == 0 ||
+                    retired.CascadeStamp != -1 || retired.CubeStamp != -1 || retired.CoverStamp != -1 ||
+                    CasterPass.CoverFresh || CasterPass.CascadesFresh || CasterPass.LastViews != 0 ||
                     CasterPass.CascadeCount != 0 || CasterPass.CubeCount != 0)
                     throw new InvalidDataException("CX retained shadow views or stepped a pass after module exit.");
             }
@@ -53,11 +57,11 @@ internal static unsafe class WorldSessionCheck
             }
         }
         if (SceneDb.Scenes.Live != 0 || SceneDb.Cameras.Live != 0 || SceneDb.Objects.Live != 0 ||
-            ModelCache.Resident != 0 || TexRegistry.InFlight != 0 || ScreenOwner.Owned)
+            SceneDb.Lights.Live != 0 || ModelCache.Resident != 0 || TexRegistry.InFlight != 0 || ScreenOwner.Owned)
             throw new InvalidDataException("World session retained resources.");
     }
 
-    private static void Draw(ExtenderLog log)
+    private static void Draw(bool reentry)
     {
         var vk = AlloyDevice.VulkanMade ?? throw new InvalidOperationException("No device.");
         var frames = FrameRegistry.Global;
@@ -80,6 +84,8 @@ internal static unsafe class WorldSessionCheck
             WindowInputs.PublishSession(true);
             try { AlloyRenderer.RetireStandaloneModule(); throw new InvalidDataException("Retired an active world."); }
             catch (InvalidOperationException e) when (e.Message == "Cannot retire a live world.") { }
+            try { CasterPass.RetireStandaloneModule(); throw new InvalidDataException("Retired active casters."); }
+            catch (InvalidOperationException e) when (e.Message == "Cannot retire a live caster set.") { }
             PresentTarget.Ensure(640, 360);
             WindowInputs.PublishViewport(1, .016f);
             var model = ModelCache.Acquire("plc_x0_jar", out string? why) ?? throw new InvalidDataException(why);
@@ -93,6 +99,8 @@ internal static unsafe class WorldSessionCheck
             WorldShaderInputs.HostCamera(camera, 1000, 0, default);
             // A new visible material may first request its textures during PrePresent.
             // Require real resident materials on the subsequent submitted view.
+            int slot = RustHost.CasterSnapshot().FrameSeq;
+            int baked = 0;
             for (int frame = 0; frame < 4; ++frame)
             {
                 long deadline = Environment.TickCount64 + 15000;
@@ -114,7 +122,13 @@ internal static unsafe class WorldSessionCheck
                     throw new InvalidDataException("Missing native view.");
                 frames.Run(FramePhase.PrePresent);
                 var caster = RustHost.CasterSnapshot();
-                Console.WriteLine($"CX shadow slot={caster.FrameSeq} focus={FrameInputs.HasFocus} sun={FrameInputs.HasSun} diffuse={FrameInputs.HasAreaDiffuse}/{FrameInputs.AreaDiffuse} camera={FrameInputs.HasCamera} interior={FrameInputs.Interior} fresh={CasterPass.CascadesFresh} bounds={CasterGatherVk.BoundsStanding} lights={FrameInputs.LocalLightCount} views={CasterPass.LastViews} cascades={CasterPass.CascadeCount} cubes={CasterPass.CubeCount}");
+                Console.WriteLine($"CX shadow slot={caster.FrameSeq} bounds={CasterGatherVk.BoundsStanding} " +
+                    $"views={CasterPass.LastViews} cascades={CasterPass.CascadeCount} fresh={CasterPass.CascadesFresh}");
+                ++slot;
+                if (caster.FrameSeq != slot || !FrameInputs.HasCamera || !FrameInputs.HasFocus ||
+                    !FrameInputs.HasSun || !FrameInputs.HasAreaDiffuse || FrameInputs.Interior)
+                    throw new InvalidDataException("CX missed the camera, sunlight or shadow frame.");
+                if (CasterPass.CascadesFresh && CasterPass.CascadeCount > 0) baked += CasterPass.LastViews;
                 var census = DrawRecipe.DiffuseCensus();
                 Console.WriteLine($"CX populated view: {AlloyRenderer.HostDraws} draws, {AlloyRenderer.HostSkipped} skipped, " +
                     $"{census.resolved}/{census.named} diffuse, held={vk.HostFrameHeld}, resolves={PostChain.ResolveSeq - resolves}");
@@ -127,7 +141,11 @@ internal static unsafe class WorldSessionCheck
                     throw new InvalidDataException($"Invalid world frame or window. {vk.LastFault}");
                 if (frame != 0 && (census.named == 0 || census.resolved != census.named || census.standIn != 0))
                     throw new InvalidDataException("Installed diffuse textures unresolved. " + TexRegistry.Note());
+                // Also leave a world immediately after a bake, while LastViews is nonzero.
+                if (reentry && frame > 0 && baked > 0 && CasterPass.LastViews > 0) break;
             }
+            if (!CasterPass.CascadesFresh || CasterPass.CascadeCount == 0 || baked == 0)
+                throw new InvalidDataException("The world never baked fresh sun cascades.");
             TexRegistry.CheckCatalogAccess();
             Console.WriteLine($"CX populated presentation verified on {window.DisplayDescription}");
         }

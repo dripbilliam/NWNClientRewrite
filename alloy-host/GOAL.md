@@ -731,6 +731,12 @@ The last real world presentation can precede server disconnect. Releasing the se
 
 Reverified pushed project efd7317cef3e05cde0feff78121a38c7c1ab383e and matching bundle afd3e257a29f516786db4d976fadefa1c69a08ff before carrying the existing module retirement permission. On the separate CX branch only, renderer.rs declares a child module to access its private state lock. renderer/module_bridge.rs consumes only the module fields of renderer_eval_end_frame_edges with the real closed GameGate. It leaves device and content transitions and presentation state alone. The session_bridge.rs export is restricted to the standalone build with valid records. AlloyRenderer.Module.Bridge.cs calls the existing release block extracted intact from EndFrame in AlloyRenderer.cs. Extraction is required because the entire six-call release was inline, with no callable entry. No host flag manipulation, copied release, original-game startup, shader or frame cadence change. The distinct CasterPass departure needs its own check.
 
+### 64. Retire the standalone caster set through bridge files for #41 and #27
+
+The renderer handed off the catalog successfully, but its module release does not own the caster set. In the installed-world test with the same area-light producer as the client the first two frames were insufficient to prove a bake. The next two produced eight queued views and four fresh sun cascades. All four cascades remained after the accepted renderer departure at caster slot 4. The public pass would advance the shadow slot, counters and freshness at disconnect. In the original game CasterPass.Lifecycle observes the transition only inside that pass.
+
+Reverified pushed project 3a0c1e90b708167f9b898b4db11479d5d024f4c1 and bundle 81f207291168092622f72790be3bba4b6f4a6640 before carrying the existing shadow retirement permission. Only two standalone bridge files change. AlloyRenderer.Module.Bridge.cs sends the validated module edge to CasterPass.Module.Bridge.cs. The existing partial declaration exposes private Release, which already invokes P18PassLightCasterResetArea. Retire the elapsed module, last-view count and continuity stamps there. No extra pass, external state writes, duplicate Rust reset or changes to released files, shadow algorithms or shaders.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

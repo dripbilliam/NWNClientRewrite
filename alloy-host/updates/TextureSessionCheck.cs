@@ -182,8 +182,16 @@ public static unsafe partial class LiveClient
             throw new InvalidDataException("Texture session release failed");
         Upgrade.NoiseSessionCheck.Reopen(noise, source, _nextFiles ?? throw new InvalidOperationException());
         TexRegistry.RequireRetiredTable();
+        int shadowSlot = CX.Framework.RustHost.CasterSnapshot().FrameSeq;
         Upgrade.ModuleSessionCheck.Run(_nextFiles, log);
+        if (CX.Framework.RustHost.CasterSnapshot().FrameSeq != shadowSlot || CasterPass.CascadeCount != 0 || CasterPass.LastViews != 0)
+            throw new InvalidDataException("The menu advanced or revived a world shadow pass.");
         TexRegistry.RequireRetiredTable();
+        TexRegistry.SessionSource = _nextFiles;
+        try { Upgrade.WorldSessionCheck.Run(_nextFiles, log, reentry: true); }
+        finally { TexRegistry.SessionSource = null; }
+        TextureRetirement.Complete();
+        Console.WriteLine("CX shadow reentry and retirement verified.");
         if (TexRegistry.InFlight != 0 || TexRegistry.FastInFlight != 0 || device.Faults != 0)
             throw new InvalidDataException("Catalog reopen did not settle.");
         Console.WriteLine("CX native catalog release verified.");
