@@ -35,11 +35,6 @@ internal static class StartupCheck
 
         RustHost.RequireStandaloneRecords();
         Console.WriteLine("Standalone managed and native records available, no original executable selected.");
-        if (args is ["--texture", ..])
-        {
-            MaterialInputCheck.Texture(args, log);
-            return;
-        }
         if (args is ["--material", var key])
         {
             MaterialInputCheck.Run(key, log);
@@ -169,6 +164,12 @@ internal static class StartupCheck
                 frames.Names(FramePhase.PrePresent).Count(n => n == "SeamDraw.frame") != (withClock ? 1 : 0) ||
                 frames.Names(FramePhase.PostPresent).Count(n => n == "AlloyRenderer.endFrame") != 1)
                 throw new InvalidDataException("Missing or duplicate service registration");
+            if (args is ["--texture", ..])
+            {
+                Console.WriteLine($"Texture device after startup: {VkTextures.Absent(log)}, owned={OwnedTextures.Armed}");
+                MaterialInputCheck.Texture(args, log);
+                return;
+            }
             if (window)
             {
                 WindowInputCheck.Run(log, visible: args is ["--show-window"]);

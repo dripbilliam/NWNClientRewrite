@@ -17,7 +17,7 @@ internal static unsafe partial class TexRegistry
         set
         {
 #if NWNANALOG_STANDALONE
-            BindCatalog(value == null ? null : ReadSessionBytes);
+            BindCatalog(value == null ? null : ReadSessionBytes, value as ITextureFiles);
 #else
             Catalog = value == null ? null : new StandaloneCatalog(ReadRasterResource, RasterWinner, value.StorageKind);
 #endif

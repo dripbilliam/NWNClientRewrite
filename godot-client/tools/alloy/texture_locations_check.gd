@@ -31,7 +31,7 @@ func make_hak(data: PackedByteArray) -> PackedByteArray:
 	out.append_array(data)
 	return out
 
-func check_cx(root: String, name: String, location: Array) -> bool:
+func check_cx(root: String, name: String, location: Array, table_kind: int) -> bool:
 	var args := OS.get_cmdline_user_args()
 	if args.size() == 1: return true
 	var repo := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
@@ -39,6 +39,7 @@ func check_cx(root: String, name: String, location: Array) -> bool:
 	var assembly := repo.path_join(".cache/cx18/.cache/" + args[1] + "/bin/StartupCheck.dll")
 	var cmd := PackedStringArray([assembly, "--texture", root.path_join("data/nwn_base.key"), name])
 	for field in location: cmd.append(str(field))
+	cmd.append(str(table_kind))
 	var output: Array = []
 	var rc := OS.execute(dotnet, cmd, output, true)
 	for line in output: print(str(line).strip_edges())
@@ -75,8 +76,9 @@ func run(root: String, scratch: String) -> bool:
 	check(catalog.apply_resource_alias("S", DDS, "locfile", name) and
 		catalog.texture_location("loc_alias", DDS) == loc and catalog.texture_location("locfile", DDS) == bif,
 		"Alias was applied more than once")
-	for source in [bif, erf, loc]:
-		if not check_cx(root, name, source): return false
+	if not check_cx(root, name, bif, catalog.resource_kind(name, DDS)): return false
+	if not check_cx(root, name, erf, old.resource_kind("loc_alias", DDS)): return false
+	if not check_cx(root, name, loc, catalog.resource_kind("loc_alias", DDS)): return false
 	check(write(hak, PackedByteArray([1])) and old.texture_location("loc_alias", DDS) is String,
 		"Truncated archive reported as a valid or missing location")
 	check(catalog.bif_index_build_count() == 1, "Repeated BIF index read")

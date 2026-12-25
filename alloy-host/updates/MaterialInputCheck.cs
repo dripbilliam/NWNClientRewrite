@@ -4,6 +4,9 @@ using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using NWNAnalog.AlloyHost;
 using CX.Framework;
+using CX.Graphics;
+using CX.Graphics.Rhi;
+using static CX.Alloy.TexLoadRead;
 using CX.MdlCheck;
 
 namespace NWNAnalog.Upgrade;
@@ -33,9 +36,83 @@ internal static class MaterialInputCheck
         if (!ok) throw new InvalidDataException(message);
     }
 
+    // Only the file location is available to the texture queue. A synchronous
+    // byte read of the DDS by the client would defeat this check.
+    private sealed class FileSource(string name, TexLocation where, int tableKind) : IResourceSource, TexRegistry.ITextureFiles
+    {
+        private readonly int _thread = Environment.CurrentManagedThreadId;
+        internal int Located;
+        internal int Kinds;
+
+        public byte[]? Read(string resource, ushort type) =>
+            type == where.ResType ? throw new InvalidOperationException($"Unexpected host read {resource}:{type}") : null;
+
+        public int StorageKind(string resource, ushort type)
+        {
+            Require(Environment.CurrentManagedThreadId == _thread, "Worker called the table lookup");
+            ++Kinds;
+            return resource == name && type == where.ResType ? tableKind : 0;
+        }
+
+        public TexLocation LocateTexture(string resource, ushort type)
+        {
+            Require(Environment.CurrentManagedThreadId == _thread, "Worker called the locator");
+            if (resource != name || type != where.ResType) return default;
+            ++Located;
+            return where;
+        }
+    }
+
+    private static void Upload(ExtenderLog log, string name, TexLocation loc, int tableKind)
+    {
+        var source = new FileSource(name, loc, tableKind);
+        var device = AlloyDevice.Vulkan(log) ?? throw new InvalidOperationException("No Vulkan device");
+        if (!OwnedTextures.Armed || VkTextures.Device(log) == null)
+            throw new InvalidOperationException(VkTextures.Absent(log));
+        TexRegistry.SessionSource = source;
+        try
+        {
+            var id = TexRegistry.Acquire(name, TexKind.Plain, priority: false);
+            try
+            {
+                Require(TexRegistry.StateOf(id) == TexState.Loading && TexRegistry.InFlight == 1, "No worker offer");
+                long deadline = Environment.TickCount64 + 12000;
+                while (!TexRegistry.Resident(id) && !TexRegistry.Final(id))
+                {
+                    TexRegistry.Drain();
+                    TexRegistry.Tick();
+                    if (Environment.TickCount64 >= deadline) throw new TimeoutException(TexRegistry.Note());
+                    Thread.Sleep(1);
+                }
+                TexRegistry.CheckCatalogAccess();
+                Require(source.Kinds > 0 && source.Located == 1 && !TexRegistry.SourceChanged(id, name, TexKind.Plain),
+                    "Unexpected texture lookup or source change");
+                if (!TexRegistry.TryResident(id, out var texture, out var handle) || handle == 0 ||
+                    !VkTextures.Resident(texture) || VkTextures.IndexOfHandle(handle) == 0 ||
+                    !device.DescOf(VkTextures.Image((int)texture), out var desc) || desc.W <= 0 || desc.H <= 0)
+                    throw new InvalidDataException($"CX did not upload {name}. {TexRegistry.Note()}");
+                TexRegistry.CheckCatalogAccess();
+                Console.WriteLine($"CX uploaded {name} {desc.W}x{desc.H} {desc.Fmt} mips={desc.Mips}, kind={loc.Kind}");
+            }
+            finally { TexRegistry.Release(id); }
+            Require(TexRegistry.StateOf(id) == TexState.Idle && TexRegistry.Handle(id) == 0, "Handle retained");
+            DbFeed.ModuleEdge(log);
+            TexRegistry.Drain();
+            TexRegistry.Tick();
+            Require(!TexRegistry.Valid(id) && TexRegistry.InFlight == 0 && device.Faults == 0, "Texture retirement");
+        }
+        finally
+        {
+            TexRegistry.SessionSource = null;
+
+        }
+        Require(TexRegistry.TextureFiles == null && TexRegistry.CatalogReader == null, "Texture source still bound");
+        Console.WriteLine("CX texture released cleanly.");
+    }
+
     internal static void Texture(string[] args, ExtenderLog log)
     {
-        if (args.Length != 11) throw new ArgumentException("Expected key, resource name and CX location");
+        if (args.Length != 12) throw new ArgumentException("Expected key, resource name and CX location");
         using var key = new KeyBif(args[1]);
         string name = args[2];
         var loc = new TexLoadRead.TexLocation(byte.Parse(args[3]), uint.Parse(args[4]), args[5],
@@ -48,6 +125,7 @@ internal static class MaterialInputCheck
         if (files.Read(bad, out _, out why) || string.IsNullOrEmpty(why))
             throw new InvalidDataException("CX accepted a truncated resource");
         Console.WriteLine($"CX read {name}, {expected.Length} bytes from container kind {loc.Kind}. Invalid window refused.");
+        Upload(log, name, loc, int.Parse(args[11]));
     }
 
     internal static void Run(string path, ExtenderLog log)

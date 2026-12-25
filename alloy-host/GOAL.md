@@ -707,6 +707,12 @@ After §4.58, TexRegistry read all 7 installed MTRs and 734 TXIs, yet MtrFeed re
 
 Reverified pushed project 544fc77023d4cd0bca7864b43e726744568e7ef8 and matching bundle a55d7fad3e75e7909b3e4c6df8d022f97448c2f9 before carrying material startup approval 6. On the separate branch the standalone condition in MtrFeed.cs accepts the existing TexRegistry.Catalog.Bridge.cs reader. Original builds retain their guard. NWNAnalog MaterialFeed.Bridge.cs contains the existing client call and assertions so isolated checks and production call the same method. No copied service registration, private writes, material parsing, cache changes or Rust changes.
 
+### 60. Carry the file location and texture table inputs for #43
+
+With §4.58 active, ReadResourceBytes returned an installed 699084-byte DDS, yet the released TexRegistry.Acquire marked the slot failed with zero jobs. Enqueue, urgent promotion and synchronous acquisition check the original resource manager. LocateFor and TryLocateResource directly require CExoKeyTable and entry pointers. TexLoad.Winner returns before its Rust format decision without that manager. A session cannot install ResourceStandIn, supply fake pointers or bypass the queue. The unchanged Handles.Read and Rust read bounds accepted all three real locations from the NWNAnalog producer at 52fd5b94.
+
+Reverified pushed project 52fd5b941b1ed82d1a45f7ffa30accbe6b3b55f8 and bundle 9b129cf699ea36ecde6ef51b76e9a0660ab9222e before carrying catalog approval 9. TexRegistry.Files.Bridge.cs holds the typed file interface, file readiness and input access. TexRegistry.Catalog.Bridge.cs binds and releases it with the session. Only standalone builds allow binding. The separate TexRegistry.Load.cs consumes readiness, PLT presence and file inputs in the two original lookups, including source checks. TexLoad.cs receives key table kinds at Winner. The physical location kind and key table kind have different meanings in CX. Preserve its type loop, Pick in Rust, queues, TXI interpretation, decoders, streaming decisions, Vulkan upload and retirement. No job byte override. Upstream already clears Pixels and Ripple on recycle. Do not port either old release patch.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
