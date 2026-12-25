@@ -6,7 +6,7 @@ namespace CX.Alloy;
 // shadow slot, the current pose, pass order and binding the light cubes.
 public sealed unsafe partial class CasterPass
 {
-    internal static class ShadowObservation
+    internal static partial class ShadowObservation
     {
         private static readonly IntPtr[] PreviousKeys = new IntPtr[MaxCubes];
         private static readonly float[] PreviousFade = new float[MaxCubes];
@@ -74,19 +74,6 @@ public sealed unsafe partial class CasterPass
                 ++_bound;
                 if (PreviousKeys[slot] == CubeLightId[slot] && _cubeFade[slot] < PreviousFade[slot]) ++_departing;
                 if (CubeDynPage[slot] > 0) ++_pages;
-            }
-        }
-
-        // Count the baked layers from CX's own dispatch list. A cube image
-        // alone can survive several views without receiving any new work.
-        internal static int BakedLightFaces
-        {
-            get
-            {
-                int count = 0;
-                for (int k = 0; k < _vk.Baked; ++k)
-                    if (_qMap[k] == CasterMap.Bake) ++count;
-                return count;
             }
         }
 

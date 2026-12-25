@@ -743,6 +743,12 @@ On v0.18.6 the v0.16.5 shader callback read 176 loose bytes through both ShaderR
 
 Reverified pushed project 8e167cecd5e531a20e881199c13ef06c218c009b with matching standalone bundle 6f4edd9acb49f565f57617fd51ac9b0e7398b1df. Carry the earlier availability permission and approve only the required native shader location and winning kind inputs on the separate CX branch. TexRegistry.Shaders.Bridge.cs supplies the attached file service and calls the existing TryLocateResource. ShaderResource.cs has two standalone guards for ChainUp and the location at the head of the fresh read. ResLocate.cs has a single guarded winning-kind call restricted to SHD. The original code remains intact in the original build. CatalogInputs.Bridge.cs disconnects the old callback for v0.18.6. Preserve the CX file read, storage rules, Rust cache policy, hot reload, selection, compilation and shaders. Do not silence diagnostics for genuinely unavailable resources.
 
+### 66. Share the v0.18.6 area load result with LightmapBake for #41
+
+Project 61a5fbedc4893babd32505e76150e0df96f3c2f3 exercised the original entry with the installed model, four real charts, a matching scene ID and the live area light producer. LightmapBake.Install refused to enable baking without CNWCArea::LoadArea. OnAreaLoaded alone only marked an edge. A partial file cannot enter the unmanaged callback or share the inline before/after resets around its original executable call. Writing those flags ourselves would duplicate the load decision and miss the new acknowledgement reset.
+
+Reverified that push and matching bundle d1c3f5d70b499d0fe3f79dfbe1b111a182d7101f before carrying existing permission 8. LightmapBake.Area.Bridge.cs binds the real begin, completion and cancellation events. Only in the separate standalone tree, LightmapBake.Lights.cs selects InstallHold without the unavailable game hooks and extracts the original start and finish operations for both callers. Keep the original game callback, including its return and area diagnostic, intact. No new lighting policy, host scheduling or substitution of a game pointer. The separate AreaLoaded send and hold still need verification.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -58,16 +58,10 @@ internal sealed partial class LiveArea
             !float.IsFinite(direction.LengthSquared()) || !float.IsFinite(curve.LengthSquared()) ||
             curve.X <= 0 || curve.Y <= 0 || curve.Z < curve.Y)
             throw new InvalidDataException("Invalid area palette, direction or enhanced lamp settings.");
-        _areaLights.Set(Scene, shadows, ambient, diffuse, direction);
+        _lighting = _areaLights.Set(Scene, shadows, ambient, diffuse, direction,
+            areaFlags, night, new(_width, _cells / _width), curve.X);
         _areaFlags = areaFlags;
         _attenuation = curve;
-        _lighting = new FrameHoist
-        {
-            // The snapshot uses the area identity only for cache invalidation.
-            Area = (nint)Scene.Value, HaveArea = true, Night = night, Interior = (areaFlags & 1) != 0,
-            Extent = new Vector2(_width, _cells / _width) * TileBuild.TileSize,
-            Ambient = ambient, Diffuse = diffuse, RadiusMult = curve.X
-        };
     }
 
     // RenderSnapshot.Publish reads the scene columns before the first view. A

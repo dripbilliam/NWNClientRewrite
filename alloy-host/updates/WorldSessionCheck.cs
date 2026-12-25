@@ -24,7 +24,15 @@ internal static unsafe class WorldSessionCheck
         {
             LiveClient.AttachMaterialFeed(log);
             source.InstallModels();
+            var refusals = LightmapBake.LoadRefusals;
+            LightmapBake.BeginAreaLoad();
+            LightmapBake.FinishAreaLoad(false);
+            if (LightmapBake.LoadRefusals != refusals + 1 || LightmapBake.Held || LightmapBake.SetHash != 0)
+                throw new InvalidDataException("CX did not refuse the cancelled area.");
+            LightmapBake.BeginAreaLoad();
             Draw(reentry);
+            if (LightmapBake.LoadRefusals != refusals + 1)
+                throw new InvalidDataException("CX refused the successful load.");
             if (ShaderResource.FreshLooseOverride != null || VanillaShader.Winner.Content != null)
                 throw new InvalidDataException("Unexpected shader test input.");
             string active = Unseen.Worn();
@@ -82,6 +90,10 @@ internal static unsafe class WorldSessionCheck
                     GameGate.InModule || seq != AlloyRenderer.FrameSeq)
                     throw new InvalidDataException("CX must retire one module without advancing the frame.");
                 DbFeed.FoldFrame();
+                LightmapBake.ReleaseIdle();
+                if (LightmapBake.VkLivePages != 0 || LightmapBake.SetHash != 0 ||
+                    !CasterPass.VkBakeCubes.IsNull || LightmapBake.Held)
+                    throw new InvalidDataException("CX kept the area light set, pages, hold or scratch cubes.");
                 Console.WriteLine($"CX module retired once at frame {seq}.");
                 var retired = RustHost.CasterSnapshot();
                 Console.WriteLine($"CX shadow departure after slot={retired.FrameSeq} " +
@@ -113,17 +125,13 @@ internal static unsafe class WorldSessionCheck
         DbId scene = DbScene.Create("sceneWorldNWNAnalog");
         DbId camera = DbCamera.Create(FacadeParts.NewCameraObject("camera"));
         var lights = new AreaLightInputs();
+        FrameHoist lighting = default;
         void PublishArea(RenderSnapshot.Frame frame)
         {
             if (frame.ViewCount == 0 || !frame.Views[0].World) return;
             if (frame.Views[0].Scene != scene || frame.Hoist.HaveArea || frame.Hoist.Area != 0)
                 throw new InvalidDataException("Unexpected owner of the area lighting.");
-            frame.Hoist = new FrameHoist
-            {
-                Area = (nint)scene.Value, HaveArea = true,
-                Extent = new Vector2(TileBuild.TileSize),
-                Ambient = new(.65f), Diffuse = new(.35f), RadiusMult = 1f
-            };
+            frame.Hoist = lighting;
         }
         nint world = Facade.Mint(FacadeKind.Scene, scene);
         nint view = Facade.Mint(FacadeKind.Camera, camera);
@@ -133,7 +141,8 @@ internal static unsafe class WorldSessionCheck
             DbCamera.AttachToScene(camera, scene);
             ((delegate* unmanaged<nint, int, int, int, byte, float, void>)SceneSlots.Table[6])(
                 world, 1, 1, TileBuild.EngineRing, 1, TileBuild.TileSize);
-            lights.Set(scene, true, new(.65f), new(.35f), Vector3.UnitZ);
+            lighting = lights.Set(scene, true, new(.65f), new(.35f), Vector3.UnitZ,
+                0, false, Vector2.One, 1f);
             if (RenderSnapshot.Fold == null) throw new InvalidOperationException("Missing CX snapshot fold.");
             RenderSnapshot.Fold += PublishArea;
             WorldShaderInputs.BindWorldInputs(camera);
@@ -154,12 +163,16 @@ internal static unsafe class WorldSessionCheck
             Console.WriteLine($"CX placed {model.Name} parts={SceneDb.ObjPartCount[placed.Index]}");
             SceneDb.CamFollow[camera.Index] = placed;
             WorldShaderInputs.HostCamera(camera, 1000, 0, default);
+            LightmapBake.FinishAreaLoad(true);
             LightmapBake.OnAreaLoaded();
+            Console.WriteLine($"CX area acknowledgement hold={LightmapBake.Held} " +
+                $"hooked={LightmapBake.HoldHooked} seconds={Lightmap.HoldSeconds.V}");
             // A new visible material may first request its textures during PrePresent.
             // Require real resident materials on the subsequent submitted view.
             int slot = RustHost.CasterSnapshot().FrameSeq;
             int baked = 0;
-            for (int frame = 0; frame < 4; ++frame)
+            int faces = 0;
+            for (int frame = 0; frame < 360; ++frame)
             {
                 long deadline = Environment.TickCount64 + 15000;
                 while (true)
@@ -173,12 +186,20 @@ internal static unsafe class WorldSessionCheck
                     Thread.Sleep(1);
                 }
                 Console.WriteLine("CX ready to draw: " + TexRegistry.Note());
+                int steps = LightmapBake.ObservedLightSteps;
                 int seq = AlloyRenderer.FrameSeq, resolves = PostChain.ResolveSeq;
                 long presents = vk.Presents;
                 ((delegate* unmanaged<nint, void>)CameraSlots.Table[3])(view);
                 if (RenderSnapshot.Building.ViewCount != 1 || DbFeed.ViewCount != 1)
                     throw new InvalidDataException("Missing native view.");
                 frames.Run(FramePhase.PrePresent);
+                // EndFrame clears period totals. Read the counter and submitted
+                // layers together at the same point as LiveBakeInputs.
+                int consumed = LightmapBake.ObservedLightSteps - steps;
+                int submitted = CasterPass.ShadowObservation.BakedLightFaces;
+                if (submitted != 6 * consumed || (submitted != 0 && CasterPass.VkBakeCubes.IsNull))
+                    throw new InvalidDataException($"CX submitted {submitted} faces for {consumed} light steps.");
+                if (submitted != 0) Console.WriteLine($"CX cube trace steps={consumed} faces={submitted}");
                 var caster = RustHost.CasterSnapshot();
                 Console.WriteLine($"CX shadow slot={caster.FrameSeq} bounds={CasterGatherVk.BoundsStanding} " +
                     $"views={CasterPass.LastViews} cascades={CasterPass.CascadeCount} fresh={CasterPass.CascadesFresh}");
@@ -199,8 +220,10 @@ internal static unsafe class WorldSessionCheck
                     throw new InvalidDataException($"Invalid world frame or window. {vk.LastFault}");
                 if (frame != 0 && (census.named == 0 || census.resolved != census.named || census.standIn != 0))
                     throw new InvalidDataException("Installed diffuse textures unresolved. " + TexRegistry.Note());
-                // Also leave a world immediately after a bake, while LastViews is nonzero.
-                if (reentry && frame > 0 && baked > 0 && CasterPass.LastViews > 0) break;
+                faces += submitted;
+                var delivered = LightmapBake.ObserveDelivery();
+                if (frame >= 3 && baked > 0 && delivered.Ready && !LightmapBake.Held) break;
+                if (frame > 4) Thread.Sleep(8);
             }
             if (!CasterPass.CascadesFresh || CasterPass.CascadeCount == 0 || baked == 0)
                 throw new InvalidDataException("The world never baked fresh sun cascades.");
@@ -208,9 +231,17 @@ internal static unsafe class WorldSessionCheck
             Console.WriteLine($"CX populated presentation verified on {window.DisplayDescription}");
             Console.WriteLine($"CX area lighting match={FrameInputs.AreaPtr == (nint)scene.Value} enabled={LightmapBake.Enabled} " +
                 $"chart={MeshChart.Armed}/{MeshChart.Offered} empty={LightmapBake.NoStaticLights} {LightmapBake.Describe()}");
-            if (FrameInputs.AreaPtr != (nint)scene.Value || !LightmapBake.Enabled ||
-                !LightmapBake.NoStaticLights || LightmapBake.Held)
-                throw new InvalidDataException("CX did not close the installed area without local lamps.");
+            var delivery = LightmapBake.ObserveDelivery();
+            int receivers = 0;
+            for (int i = 0; i < AlloyRenderer._oDbPart.Length; ++i)
+                if (AlloyRenderer.DbSlot(i) && LightmapBake.HasRecordForSelfCheck(i)) ++receivers;
+            Console.WriteLine($"CX lightmap reentry={reentry} faces={faces} pages={LightmapBake.VkLivePages} " +
+                $"landed={delivery.Landed} cached={delivery.Cached} receivers={receivers} ready={delivery.Ready}");
+            if (FrameInputs.AreaPtr != (nint)scene.Value || !LightmapBake.Enabled || LightmapBake.Held ||
+                LightmapBake.SetHash == 0 || LightmapBake.VkLivePages == 0 || !delivery.Ready ||
+                receivers == 0 || delivery.Landed < receivers ||
+                (reentry ? faces != 0 || delivery.Cached != delivery.Landed : faces == 0 || delivery.Cached != 0))
+                throw new InvalidDataException("Incomplete CX lightmap delivery.");
         }
         finally
         {

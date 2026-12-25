@@ -70,12 +70,15 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 $log = Join-Path $fixture 'session.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session *> $log
 $rc = $LASTEXITCODE
-Get-Content $log | Select-String 'CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
+Get-Content $log | Select-String 'CX cube trace|CX area acknowledgement|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
 if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog release verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX palette upload verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX model generation verified' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX module retired once').Count -ne 2 -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'CX cube trace' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'CX lightmap reentry=False' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'CX lightmap reentry=True faces=0' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX shader catalog up=True').Count -ne 2 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX installed shader fsfbpostpr matched').Count -ne 2 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX installed shader inc_standard matched').Count -ne 2 -or

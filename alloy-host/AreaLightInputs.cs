@@ -35,7 +35,8 @@ internal sealed class AreaLightInputs : IDisposable
         return id;
     }
 
-    internal void Set(DbId scene, bool shadows, Vector3 ambient, Vector3 diffuse, Vector3 direction)
+    internal FrameHoist Set(DbId scene, bool shadows, Vector3 ambient, Vector3 diffuse, Vector3 direction,
+        int areaFlags, bool night, Vector2 tiles, float radius)
     {
         if (_sky.IsNull)
         {
@@ -64,6 +65,13 @@ internal sealed class AreaLightInputs : IDisposable
         // only when its source changes or the area retires.
         if (SceneDb.LitPos[d] != position) FrameInputs.HasSun = false;
         SceneDb.LitPos[d] = position;
+        return new FrameHoist
+        {
+            // The snapshot uses the area identity only for cache invalidation.
+            Area = (nint)scene.Value, HaveArea = true, Night = night, Interior = (areaFlags & 1) != 0,
+            Extent = tiles * TileBuild.TileSize,
+            Ambient = ambient, Diffuse = diffuse, RadiusMult = radius
+        };
     }
 
     public void Dispose()
