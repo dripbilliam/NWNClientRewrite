@@ -1,0 +1,12 @@
+<Project>
+  <Import Project="VulkanCheck.csproj" />
+  <PropertyGroup>
+    <StartupObject>NWNAnalog.Upgrade.StartupCheck</StartupObject>
+    <DefineConstants>$(DefineConstants);NWNANALOG_STANDALONE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="StartupCheck.cs;../RustLayout.Bridge.cs;../ParticleLayout.cs;../NuklearLayout.Bridge.cs" />
+    <None Include="$(NuiLibrary)" CopyToOutputDirectory="Always" Link="nwnnui.dll" />
+    <None Include="$(NativeFolder)/funchook-win/funchook.dll" CopyToOutputDirectory="Always" Link="funchook.dll" />
+  </ItemGroup>
+</Project>

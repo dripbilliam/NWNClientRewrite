@@ -1,0 +1,135 @@
+#Requires -Version 7.2
+# Start the real v0.18.6 initializer up to the original game's symbol gate. No game is attached.
+[CmdletBinding()]
+param(
+    [string]$BuildRoot = (Join-Path $PSScriptRoot '../../.cache/cx18'),
+    [string]$CMake,
+    [switch]$Fetch
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$stage = (Resolve-Path -LiteralPath $BuildRoot).Path
+if ($stage -eq $root -or !$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Use an isolated Windows x64 build root.' }
+$native = Join-Path $stage '.cache/alloy-host/native'
+$work = Join-Path $stage 'references/cx-standalone-pose'
+$tools = Join-Path $root '.cache/alloy-toolchain'
+$dotnet = Join-Path $tools 'dotnet/dotnet.exe'
+$stock = Join-Path $stage 'references/cx'
+$pin = 'd5083fdb8aa0116b9e72f11ae6988de428d88d2f'
+if ((git -C $stock rev-parse HEAD) -cne $pin -or (git -C $stock status --porcelain)) { throw 'Expected pristine v0.18.6.' }
+if ((git -C $work branch --show-current) -cne 'nwnanalog/update-v0186') { throw 'Use the separate standalone checkout.' }
+git -C $work merge-base --is-ancestor $pin HEAD
+if ($LASTEXITCODE) { throw 'Standalone branch is not based on v0.18.6.' }
+$target = 'x86_64-pc-windows-msvc'
+$rust = Join-Path $tools 'rust-1.95.0'
+if (!$CMake) {
+    $CMake = "$native/cmake-tools/cmake/data/bin/cmake.exe"
+    if (!(Test-Path -LiteralPath $CMake)) { $CMake = (Get-Command cmake.exe).Source }
+}
+$CMake = (Resolve-Path -LiteralPath $CMake).Path
+
+function Confirm-StartupSource([string]$Path, [string]$Id, [string]$Url) {
+    if ($Id -notmatch '^[a-f0-9]{40}$') { throw "Invalid dependency pin for $Path" }
+    if ($Fetch -and !(Test-Path -LiteralPath "$Path/.git")) {
+        if ((Test-Path -LiteralPath $Path) -and (Get-ChildItem -Force -LiteralPath $Path)) { throw "$Path is not empty." }
+        git init -q $Path
+        if ($LASTEXITCODE) { throw "Cannot initialize $Path" }
+        git -C $Path fetch --depth 1 --no-tags $Url $Id
+        if ($LASTEXITCODE) { throw "Cannot fetch $Id" }
+        git -C $Path -c core.autocrlf=false checkout --detach $Id
+        if ($LASTEXITCODE) { throw "Cannot check out $Id" }
+    }
+    if ((git -C $Path rev-parse HEAD) -cne $Id -or (git -C $Path status --porcelain)) {
+        throw "Expected clean pinned dependency $Path. Use -Fetch for an empty cache."
+    }
+}
+
+$fh = "$native/deps/funchook"
+Confirm-StartupSource $fh (git -C $stock rev-parse HEAD:third_party/funchook) 'https://github.com/kubo/funchook.git'
+Confirm-StartupSource "$fh/distorm" (git -C $fh rev-parse HEAD:distorm) 'https://github.com/gdabah/distorm.git'
+if ((Get-FileHash "$native/check/cxrs.dll").Hash -ne (Get-FileHash "$native/target/$target/release/cx_rs.dll").Hash) {
+    throw 'Run the pristine build-vulkan.ps1 control first.'
+}
+
+$before = [Environment]::GetEnvironmentVariables()
+try {
+    $env:DOTNET_ROOT = "$tools/dotnet"
+    $env:DOTNET_CLI_HOME = "$native/home"
+    $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+    $env:DOTNET_NOLOGO = '1'
+    $env:NUGET_PACKAGES = "$tools/nuget"
+    $env:CX_SELFCHECK = '1'
+    $env:CARGO_HOME = "$native/cargo"
+    $env:CARGO_ENCODED_RUSTFLAGS = '-Ctarget-feature=+crt-static'
+    $env:RUSTC = "$rust/bin/rustc.exe"
+    $env:TEMP = $env:TMP = "$native/tmp"
+    $env:USERPROFILE = "$native/profile"
+    $env:APPDATA = "$native/profile/app"
+    $env:LOCALAPPDATA = "$native/profile/local"
+    foreach ($dir in $env:TEMP, $env:APPDATA, $env:LOCALAPPDATA, $env:DOTNET_CLI_HOME) {
+        [void][IO.Directory]::CreateDirectory($dir)
+    }
+    $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+    $vs = & $vswhere -all -products '*' -property installationPath | Where-Object { Test-Path -LiteralPath "$_/VC/Tools/MSVC" } | Select-Object -First 1
+    if (!$vs) { throw 'MSVC and the Windows SDK are required.' }
+    & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+    $link = Get-Command link.exe -CommandType Application | Where-Object Path -Like '*MSVC*' | Select-Object -First 1
+    if (!$link) { throw 'Missing MSVC linker.' }
+
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $link.Path
+    $cargo = "$rust/bin/cargo.exe"
+
+    & $CMake -S "$fh" -B "$native/funchook-win" -G "NMake Makefiles" `
+        "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" "-DCMAKE_POLICY_DEFAULT_CMP0091=NEW" "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" `
+        "-DFUNCHOOK_BUILD_SHARED=ON" "-DFUNCHOOK_BUILD_STATIC=OFF" "-DFUNCHOOK_BUILD_TESTS=OFF"
+    if($LASTEXITCODE){throw 'CMake configuration failed'}
+    & $CMake --build "$native/funchook-win" --config Release
+    if($LASTEXITCODE){throw 'CMake build failed'}
+
+    $manifest="$work/rust/Cargo.toml"
+    $archive="$native/cxfsr.lib"
+    $digest=(Get-FileHash -LiteralPath $archive).Hash
+    foreach ($selection in @('unselected', 'wrong_table', '8193.37-17')) {
+        if ($selection -eq 'unselected') { $env:NWNANALOG_CX_RECORD_TABLE = $null }
+        else { $env:NWNANALOG_CX_RECORD_TABLE = $selection }
+        if ($selection -eq '8193.37-17') { $env:CARGO_TARGET_DIR = "$native/standalone-target" }
+        else { $env:CARGO_TARGET_DIR = "$native/control-tests" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib engine::builds
+        if ($LASTEXITCODE) { throw "CX record check failed for $selection" }
+    }
+    & $cargo rustc --manifest-path $manifest --frozen --release --target $target -p cx_ffi --features ffx --lib --crate-type cdylib -- `
+        -C "metadata=$digest" -C "link-arg=$archive" -C link-arg=/DEFAULTLIB:libcmt -C link-arg=/DEFAULTLIB:kernel32 *> "$native/bridge-release.log"
+    $rc=$LASTEXITCODE
+    Get-Content -LiteralPath "$native/bridge-release.log" -Tail 18
+    if ($rc) { throw 'Failed to link the CX Rust backend.' }
+    $built = "$env:CARGO_TARGET_DIR/$target/release/cx_rs.dll"
+
+    Write-Output "Standalone Rust $((Get-FileHash -LiteralPath $built).Hash)"
+
+    $run = Join-Path $stage '.cache/startup-check'
+    [void][IO.Directory]::CreateDirectory($run)
+    $nui=Join-Path $root '.cache/alloy-host/native/nwnnui.dll'
+    $log="$run/build.txt"
+    & $dotnet build "$root/alloy-host/updates/StartupCheck.csproj" -c Release -o "$run/bin" "-p:BaseIntermediateOutputPath=$run/obj/" `
+        "-p:Cx=$work" "-p:NativeFolder=$native" "-p:RustLibrary=$native/check/cxrs.dll" `
+        "-p:RuntimeFolder=$native/runtime" "-p:NuiLibrary=$nui" `
+        "-p:RestoreSources=$env:NUGET_PACKAGES" -p:UseSharedCompilation=false -p:NuGetAudit=false --verbosity quiet *> $log
+    if($LASTEXITCODE){Get-Content -LiteralPath $log | Select-String -Pattern 'error ' | Select-Object -First 6; throw 'Startup build failed'}
+    if((Get-FileHash "$run/bin/cxrs.dll").Hash -ne (Get-FileHash "$native/check/cxrs.dll").Hash){throw 'Unexpected control runtime'}
+    & $dotnet "$run/bin/StartupCheck.dll" --reject-unbound
+    if($LASTEXITCODE){throw 'Unbound runtime control failed'}
+    Copy-Item -LiteralPath $built -Destination "$run/bin/cxrs.dll" -Force
+    if((Get-FileHash "$run/bin/cxrs.dll").Hash -ne (Get-FileHash $built).Hash){throw 'Mismatched startup runtime'}
+    $out = "$run/initialize.txt"
+    & $dotnet "$run/bin/StartupCheck.dll" *> $out
+    $rc = $LASTEXITCODE
+    Get-Content -LiteralPath $out | Select-String -Pattern 'RustHost.SelfCheck|layout selfcheck|Weather.SelfCheck|RspShim.SelfCheck|TexStream.SelfCheck|Armed=|Post-present|stand.down|SelfCheck.*FAIL|SelfCheck SKIPPED|TexRegistry.UploadApprovedExamples.SelfCheck|fatal error|Unhandled exception|panic|engine symbols unresolved|Standalone managed' | ForEach-Object {$_.Line} | Select-Object -Last 28
+    if ($rc) {Get-Content -LiteralPath $out -Tail 14; throw "CX startup control exited $rc"}
+    if (git -C $stock status --porcelain) { throw 'Release checkout changed.' }
+} finally {
+    foreach ($key in [Environment]::GetEnvironmentVariables().Keys) {
+        if (!$before.ContainsKey($key)) { [Environment]::SetEnvironmentVariable($key, $null) }
+    }
+    foreach ($key in $before.Keys) { [Environment]::SetEnvironmentVariable($key, $before[$key]) }
+}

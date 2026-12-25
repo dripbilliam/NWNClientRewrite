@@ -609,6 +609,12 @@ For #41 the managed layout input in section 4.42 restored all 1,176 rows after v
 
 Only after a verified project push with the matching managed bridge bundle, allow Rust's existing offset population to read the one valid embedded release table in standalone builds. Put the source selection in a separate record layout bridge module. Limit builds.rs to declaring and connecting it and separating the existing executable address gate from offset population. Keep identity, current_index, symbol addresses, game validation, generated views, fixtures and original startup intact. Verify all offsets, rejection cases and the absence of game addresses before repeating the real startup test.
 
+### 44. Carry the approved frame clock input forward for #41
+
+After verified project 59ba62b9 with CX b90ffd1c, the standalone Rust bridge selected the release records at compile time. All 1,176 offset pairs and active offsets matched. Existing executable checks, address arrays and lookup by name stayed closed. The real initializer passed the weather example that previously faulted. The released FramePump, SeamDraw and SceneInputs can run against the same live HookService. Do not port the former AttachStandaloneWorldPasses implementation.
+
+FrameDelta.Resolve still reads only Native.Sym(SymbolMap.DeltaT). The isolated control supplied the release services and actual offsets, but Ready stayed false. The client already owns pinned elapsed seconds through WindowInputs. There is no public data setter, the pointer is private and FrameDelta is not partial. Apply the existing frame clock approval after a matching push. Limit the standalone source change to the partial declaration. Carry bind and unbind in a separate bridge with the existing owner checks. Keep CX's original Resolve and Rust delta calculation unchanged. Test missing, invalid, second-owner, update and release behavior. This does not authorize changing the renderer verdict, arming, scene drawing or other clocks.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
