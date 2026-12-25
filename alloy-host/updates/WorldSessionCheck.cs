@@ -113,6 +113,18 @@ internal static unsafe class WorldSessionCheck
         DbId scene = DbScene.Create("sceneWorldNWNAnalog");
         DbId camera = DbCamera.Create(FacadeParts.NewCameraObject("camera"));
         var lights = new AreaLightInputs();
+        void PublishArea(RenderSnapshot.Frame frame)
+        {
+            if (frame.ViewCount == 0 || !frame.Views[0].World) return;
+            if (frame.Views[0].Scene != scene || frame.Hoist.HaveArea || frame.Hoist.Area != 0)
+                throw new InvalidDataException("Unexpected owner of the area lighting.");
+            frame.Hoist = new FrameHoist
+            {
+                Area = (nint)scene.Value, HaveArea = true,
+                Extent = new Vector2(TileBuild.TileSize),
+                Ambient = new(.65f), Diffuse = new(.35f), RadiusMult = 1f
+            };
+        }
         nint world = Facade.Mint(FacadeKind.Scene, scene);
         nint view = Facade.Mint(FacadeKind.Camera, camera);
         try
@@ -122,6 +134,8 @@ internal static unsafe class WorldSessionCheck
             ((delegate* unmanaged<nint, int, int, int, byte, float, void>)SceneSlots.Table[6])(
                 world, 1, 1, TileBuild.EngineRing, 1, TileBuild.TileSize);
             lights.Set(scene, true, new(.65f), new(.35f), Vector3.UnitZ);
+            if (RenderSnapshot.Fold == null) throw new InvalidOperationException("Missing CX snapshot fold.");
+            RenderSnapshot.Fold += PublishArea;
             WorldShaderInputs.BindWorldInputs(camera);
             DbCamera.SetPosition(camera, new(5, 5, 3));
             WindowInputs.PublishSession(true);
@@ -140,6 +154,7 @@ internal static unsafe class WorldSessionCheck
             Console.WriteLine($"CX placed {model.Name} parts={SceneDb.ObjPartCount[placed.Index]}");
             SceneDb.CamFollow[camera.Index] = placed;
             WorldShaderInputs.HostCamera(camera, 1000, 0, default);
+            LightmapBake.OnAreaLoaded();
             // A new visible material may first request its textures during PrePresent.
             // Require real resident materials on the subsequent submitted view.
             int slot = RustHost.CasterSnapshot().FrameSeq;
@@ -191,9 +206,15 @@ internal static unsafe class WorldSessionCheck
                 throw new InvalidDataException("The world never baked fresh sun cascades.");
             TexRegistry.CheckCatalogAccess();
             Console.WriteLine($"CX populated presentation verified on {window.DisplayDescription}");
+            Console.WriteLine($"CX area lighting match={FrameInputs.AreaPtr == (nint)scene.Value} enabled={LightmapBake.Enabled} " +
+                $"chart={MeshChart.Armed}/{MeshChart.Offered} empty={LightmapBake.NoStaticLights} {LightmapBake.Describe()}");
+            if (FrameInputs.AreaPtr != (nint)scene.Value || !LightmapBake.Enabled ||
+                !LightmapBake.NoStaticLights || LightmapBake.Held)
+                throw new InvalidDataException("CX did not close the installed area without local lamps.");
         }
         finally
         {
+            RenderSnapshot.Fold -= PublishArea;
             SceneDb.CamFollow[camera.Index] = default;
             WorldShaderInputs.UnbindWorldInputs(camera);
             if (view != 0) Facade.Retire(view);
