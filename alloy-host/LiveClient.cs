@@ -243,14 +243,9 @@ public static unsafe partial class LiveClient
             _ui = (nint)hwnd;
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
             string? profile = offscreenCheck ? checkProfile : Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_PROFILE");
-            bool casterProfile = offscreenCheck && profile == null &&
-                Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_CASTER_PROFILE_CHECK") == "1";
-            if (casterProfile)
-                profile = Path.Combine(Path.GetDirectoryName(typeof(Program).Assembly.Location)!, "host-data",
-                    "caster-checks", Guid.NewGuid().ToString("N"));
             _menuSettingsCheck = offscreenCheck ? null : MenuSettingsCheck.Start(profile);
             var logs = Program.ConfigureDirectories(offscreenCheck &&
-                Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_COLD_BAKE_CHECK") == "1", profile, casterProfile);
+                Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_COLD_BAKE_CHECK") == "1", profile);
             _file = new StreamWriter(Path.Combine(logs, $"live-{Environment.ProcessId}.log"), false)
                 { AutoFlush = true };
             // CX emits periodic Vulkan measurements even without a profiler.

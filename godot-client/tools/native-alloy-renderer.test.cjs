@@ -288,12 +288,12 @@ function completeCheck(){
    faces:1365,resident:152880,patches:26,scale:1,gain:2,mode:2,procedural:true,classified:1,kinds:15,near:27440,ground:true},
   player:true,actorVerified:true,controlled:{id:21,pieces:16,scale:1,opacity:1,hitAlpha:1},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
   particles:{emitters:336,visible:314,liveEmitters:74,particles:2420,gpuParticles:2420,gpuGroups:31,additive:341,blended:2079,missingTextures:0,lostBirths:0},
-  fogVerified:true,environmentVerified:true,startWorldMs:43000,cameraChecks:120,cameraFramesAtBudget:120,
+  fogVerified:true,environmentVerified:true,startWorldMs:43000,cameraChecks:120,cameraSunFrames:120,cameraFramesAtBudget:120,
   lighting:{eyeX:3,eyeY:4,eyeZ:5,rotX:0,rotY:0,rotZ:0,rotW:1,verticalFov:45,timeOfDay:45000,areaFlags:19,windX:1,windY:0,windZ:0,fog:true,followsPlayer:true,fogStart:-5,fogEnd:45,fogAmount:35,fogR:0.2,fogG:0.7,fogB:0.6,near:0.1,far:135,
    latched:true,ambient:true,diffuse:true,sun:true,sunShadows:true,radius:2,inverse:0.41,factor:136.3,dayDim:0.333,directionZ:0.758,ambientR:0.187,diffuseR:0.73},
   shadowMin:4,shadowSamples:120,shadowLights:4,localLights:49,placeableLights:48,
   localOwners:{placed:48,invalid:0,player:[{program:302,model:'fx_light_clr'}]},
-  shadows:{cascades:4,sunViews:29,sunFrames:frames,requested:4,boundMaps:4,currentBound:4,departing:0,fadeReserve:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
+  shadows:{cascades:4,sunViews:29,sunFrames:frames,warming:false,boundsWaits:0,requested:4,boundMaps:4,currentBound:4,departing:0,fadeReserve:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[
    {...visit(1,243,0),actor_pick:{id:123,leg:0.3,torso:1.1,distance:0.12,same_owner:true},interaction:{picked:42,examined:42,resident:true},trigger:37,trigger_pick:{id:37,destination:[50,20,0]},
     worldCamera:13,spell_preview:{...active,presents:205,cleared:true,replacement:{...active,x:45,presents:210},
@@ -311,7 +311,7 @@ function completeCheck(){
      visit(3,368,2).grass]}],
   final:{grass:{active:false,casters:false,castLive:true,held:0,pending:false,cascadeMask:0,sampledMask:0,reuseFrames:0,ground:false,materials:0,ready:0,classified:0,enrolled:0,faces:0,patches:0,
    resident:0,drawn:0,cards:0,near:0,far:0},targetPreview:inactive,worldCamera:0,worldScene:0,glow:{scene:0,texture:'',axis:0,roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,surfaceVisible:false,poseOwners:0,lights:0,localLights:0,shadowLights:0,
-   shadows:{localLights:0,boundMaps:0,currentBound:0,departing:0,movingPages:0,cascades:0,sunFrames:0,sunViews:0,
+   shadows:{warming:false,boundsWaits:0,localLights:0,boundMaps:0,currentBound:0,departing:0,movingPages:0,cascades:0,sunFrames:0,sunViews:0,
     framesAtBudget:0,framesWithDepartures:0,queuedViews:0,bakedViews:0,areaViews:0,areaDispatches:0,areaDrawCalls:0},faults:0}};
 }
 
@@ -734,6 +734,25 @@ test('Alloy timings require the full camera sweep and the server-confirmed busy 
   first[key]={...first[key],...patch};
   assert.equal(receipt({alloy_live_check:check}).success,false);
  }
+});
+
+test('only initial CX bounds publication can precede DensePerf sun coverage',()=>{
+ function run(waits,change=()=>{}){
+  const check=completeCheck(),first=check.visits[0];
+  first.shadows.boundsWaits=waits;
+  first.shadows.sunFrames=first.frames-waits;
+  change(first,check);
+  return receipt({alloy_live_check:check}).success;
+ }
+ for(const waits of [0,1,2])assert.equal(run(waits),true);
+ for(const waits of [-1,0.5,3,'1',null,undefined])assert.equal(run(waits),false);
+ for(const change of [
+  v=>v.shadows.sunFrames--,v=>v.shadows.sunFrames++,v=>v.shadows.warming=true,
+  v=>v.cameraSunFrames--,v=>v.cameraSunFrames++,
+  v=>{v.travel.shadows.boundsWaits=1;v.travel.shadows.sunFrames--},
+  (_,t)=>{t.visits[1].shadows.boundsWaits=1;t.visits[1].shadows.sunFrames--},
+  (_,t)=>t.final.shadows.boundsWaits=1,(_,t)=>t.final.shadows.warming=true
+ ])assert.equal(run(2,change),false);
 });
 
 test('both Alloy visits need camera movement, active area, visible draws and fault-free presents',()=>{

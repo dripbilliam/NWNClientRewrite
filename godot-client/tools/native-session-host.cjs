@@ -989,7 +989,10 @@ async function finish(reason){
    const lighting=visit=>{
     const s=visit.shadows,n=s?.requested,l=visit.lighting;
     return l?.latched===true&&l.ambient===true&&l.diffuse===true&&l.sun===true&&l.sunShadows===true&&
-     s?.cascades===4&&Number.isSafeInteger(s.sunViews)&&s.sunViews>0&&s.sunFrames===visit.frames&&
+     s?.cascades===4&&Number.isSafeInteger(s.sunViews)&&s.sunViews>0&&s.warming===false&&
+     Number.isSafeInteger(s.boundsWaits)&&s.boundsWaits>=0&&s.boundsWaits<=(visit.retired===0?2:0)&&
+     Number.isSafeInteger(s.sunFrames)&&s.sunFrames+s.boundsWaits===visit.frames&&
+     visit.cameraSunFrames===visit.cameraChecks&&visit.cameraSunFrames<=s.sunFrames&&
      [l.ambientR,l.diffuseR,l.directionZ,l.radius,l.inverse,l.factor,l.dayDim].every(x=>Number.isFinite(x)&&x>0)&&
      visit.fogVerified===true&&l.fog===true&&l.followsPlayer===true&&visit.environmentVerified===true&&
      Number.isSafeInteger(l.areaFlags)&&l.areaFlags>=-2147483648&&l.areaFlags<=2147483647&&
@@ -2043,7 +2046,8 @@ async function finish(reason){
     last.props===0&&last.propParts===0&&last.placeableLights===0&&last.surfaceVisible===false&&last.poseOwners===0&&
     last.lights===0&&last.localLights===0&&last.shadowLights===0&&last.faults===0&&
     // The device retains its configured budget and staging buffers across areas.
-    ['localLights','boundMaps','currentBound','departing','movingPages','cascades','sunFrames','sunViews',
+    last.shadows?.warming===false&&
+    ['localLights','boundMaps','currentBound','departing','movingPages','cascades','sunFrames','sunViews','boundsWaits',
      'framesAtBudget','framesWithDepartures','queuedViews','bakedViews','areaViews','areaDispatches','areaDrawCalls']
      .every(k=>last.shadows?.[k]===0);
    if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||

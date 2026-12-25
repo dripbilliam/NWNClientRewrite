@@ -113,11 +113,14 @@ public sealed unsafe partial class CasterPass
             // A cold device can bind CullPassVk on one view and publish on the
             // next. Only accept CX's empty submission while those bounds are
             // absent. A partial bake or a later loss of bounds remains an error.
+            // SunPass counts a static attempt before RenderView tests staging.
+            // LastViews and the device's baked views count actual submissions.
+            long sunAttempts = _sunBakedViews + _sunDynBakedViews - _sunStart;
             bool waiting = _warming && !_hadBounds && BoundsWaits < 2 && VkArmed && LastViews == 0 &&
                 !_gStaged && !GatherActive && _gGroups > 0 && _gN > 0 && _gDrawN == 0 &&
                 CascadeCount == 0 && CubeCount == 0 && _bound == 0 && _queued == 0 &&
                 CasterGather.LayerDispatches == _dispatchStart && _mdiCalls == _drawStart &&
-                _sunBakedViews + _sunDynBakedViews == _sunStart;
+                sunAttempts == (_sunRan ? 1 : 0);
             if (!_active || _vk.Queued != 0
                 || (_sunRan && !waiting && (!CascadesFresh || CascadeCount != _cascades))
                 || _queued != _vk.Baked || BakeStoodDown || (_pages > 0 && VkCubeDynMap.IsNull)
@@ -127,9 +130,11 @@ public sealed unsafe partial class CasterPass
                 throw new InvalidOperationException($"Incomplete CX caster submission: queued={_queued}, baked={_vk.Baked}, " +
                     $"remaining={_vk.Queued}, dispatches={CasterGather.LayerDispatches - _dispatchStart}, " +
                     $"sun={_sunRan}/{CascadesFresh}/{CascadeCount}, pages={_pages}, refused={BakeStoodDown}, " +
-                    $"bounds={_hadBounds}/{CasterGatherVk.BoundsStanding}, waits={BoundsWaits}, staged={_gStaged}/{_gDrawN}/{_gN}.");
+                    $"bounds={_hadBounds}/{CasterGatherVk.BoundsStanding}, waits={BoundsWaits}, staged={_gStaged}/{_gDrawN}/{_gN}, " +
+                    $"warming={_warming}, armed={VkArmed}, views={LastViews}, active={GatherActive}, groups={_gGroups}, " +
+                    $"cubes={CubeCount}/{CubesFresh}/{_bound}, draws={_mdiCalls - _drawStart}, sunAttempts={sunAttempts}.");
             if (waiting) ++BoundsWaits;
-            _sunViews += _sunBakedViews + _sunDynBakedViews - _sunStart;
+            else _sunViews += sunAttempts;
             _viewsRecorded += _vk.Baked;
             _dispatches += CasterGather.LayerDispatches - _dispatchStart;
             _drawCalls += _mdiCalls - _drawStart;

@@ -2244,13 +2244,19 @@ func _process(_delta: float) -> void:
 			current.startWorldMs = _start_world_ms
 			current.environmentVerified = true
 			var shadows: Dictionary = current.shadows
+			# CX may bind the cold device and publish its first bounds before
+			# shadows are available. No waits are allowed during the camera pass.
+			var waits := int(shadows.boundsWaits)
+			current.cameraSunFrames = int(shadows.sunFrames) - _sun_frames_before_camera
 			if not current.lighting.sunShadows or int(shadows.cascades) != 4 or int(shadows.sunViews) <= 0 \
-					or int(shadows.sunFrames) != int(current.frames) \
-					or int(shadows.sunFrames) - _sun_frames_before_camera != samples:
+					or shadows.warming or waits < 0 or waits > (2 if int(current.retired) == 0 else 0) \
+					or _sun_frames_before_camera + waits != _start_frames \
+					or int(shadows.sunFrames) + waits != int(current.frames) \
+					or current.cameraSunFrames != samples:
 				result.sun_failure = {"enabled": current.lighting.sunShadows, "cascades": shadows.cascades,
 					"views": shadows.sunViews, "fresh": shadows.sunFrames, "frames": current.frames,
-					"start_fresh": _sun_frames_before_camera, "start_frames": _start_frames}
-				_fail("DensePerf needs all four sun cascades on every presented frame")
+					"start_fresh": _sun_frames_before_camera, "start_frames": _start_frames, "bounds_waits": waits}
+				_fail("DensePerf needs all four sun cascades on every frame after initial bounds publication")
 				return
 			current.cameraFramesAtBudget = int(shadows.framesAtBudget) - _lit_frames_before_camera
 			if int(current.cameraFramesAtBudget) != (samples if requested > 0 else 0) or _shadow_min != requested or _shadow_samples != samples \
@@ -3061,6 +3067,7 @@ func _process(_delta: float) -> void:
 			if current.lights != 0 or current.localLights != 0 or current.placeableLights != 0 or current.shadowLights != 0 \
 					or current.shadows.boundMaps != 0 or current.shadows.currentBound != 0 or current.shadows.departing != 0 \
 					or current.shadows.framesAtBudget != 0 or current.shadows.framesWithDepartures != 0 \
+					or current.shadows.warming or current.shadows.boundsWaits != 0 \
 					or current.shadows.cascades != 0 or current.shadows.sunFrames != 0 or current.shadows.sunViews != 0:
 				_fail("Alloy retained lights from the previous visit")
 				return

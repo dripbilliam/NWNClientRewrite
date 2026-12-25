@@ -63,6 +63,13 @@ func _observe(stage: int) -> bool:
 func _visit() -> void:
 	if not await _load() or not await _load_chest(): return
 	if not _observe(0): return
+	if not OS.get_environment("NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID").is_empty():
+		var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
+		var waits := int(stats.shadows.boundsWaits)
+		var cold := _world.generation == GENERATION
+		if not _check((waits in [1, 2] if cold else waits == 0) and not stats.shadows.warming
+				and int(stats.shadows.sunFrames) + waits == 5 and int(stats.shadows.cascades) == 4,
+				"caster recovery " + str(stats.shadows)): return
 	_world.receive_delta([_caster(6)], [], -1)
 	if not _observe(1): return
 	# On the return visit retire the world with the caster and lights live.
@@ -95,6 +102,7 @@ func _run() -> void:
 		_ok(ClassDB.class_call_static(BACKEND, &"check_caster_world", generation, 3))
 		var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
 		_check(stats.generation == -1 and stats.props == 0 and stats.placeableLights == 0
+				and stats.shadows.boundsWaits == 0 and not stats.shadows.warming
 				and stats.presents == 0 and stats.faults == 0 and stats.textureReferences == 0
 				and stats.modelRetirement.remaining == 0 and stats.modelRetirement.held.is_empty(),
 				"caster retirement " + str(stats))
@@ -106,5 +114,8 @@ func _run() -> void:
 	_presenter.free()
 	_registry.free()
 	_collision.free()
-	if not _failed: print("Alloy installed caster world verified")
+	if not _failed:
+		if not OS.get_environment("NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID").is_empty():
+			print("Alloy client caster recovery verified")
+		print("Alloy installed caster world verified")
 	quit(1 if _failed else 0)

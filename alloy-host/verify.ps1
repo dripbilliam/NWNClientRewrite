@@ -316,13 +316,13 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'prop_pixels_check' 'Alloy installed prop pixels verified'
             Invoke-AlloyClientCheck 'prop_light_pixels_check' 'Alloy installed prop light pixels verified'
             Invoke-AlloyClientCheck 'caster_world_check' 'Alloy installed caster world verified'
-            $oldCasterProfile, $oldSelfCheck = $env:NWNANALOG_ALLOY_CASTER_PROFILE_CHECK, $env:CX_SELFCHECK
+            $oldCasterProfile, $oldSelfCheck = $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID, $env:CX_SELFCHECK
             try {
-                $env:NWNANALOG_ALLOY_CASTER_PROFILE_CHECK = '1'
+                $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = [guid]::NewGuid().ToString('N')
                 $env:CX_SELFCHECK = $null
-                Invoke-AlloyClientCheck 'caster_world_check' 'Alloy installed caster world verified' @() '-client'
+                Invoke-AlloyClientCheck 'caster_world_check' 'Alloy client caster recovery verified' @() '-client'
             } finally {
-                $env:NWNANALOG_ALLOY_CASTER_PROFILE_CHECK, $env:CX_SELFCHECK = $oldCasterProfile, $oldSelfCheck
+                $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID, $env:CX_SELFCHECK = $oldCasterProfile, $oldSelfCheck
             }
         }
         if ($ModelLifetime) {

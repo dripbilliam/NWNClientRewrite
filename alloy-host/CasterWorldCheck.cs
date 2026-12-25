@@ -52,6 +52,8 @@ internal sealed partial class LiveArea
         var direction = Vector3.Normalize(new Vector3(.3f, -1, .55f));
         var turn = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, -direction, Vector3.UnitZ));
         const float dt = .05f;
+        bool checkProfile = stage == 0 && EngineLink.InClient();
+        bool dispatchedWithBounds = false;
         int queued = 0;
         long dispatches = 0, views = 0;
         // The first collect can precede the first arena record. A static
@@ -70,6 +72,7 @@ internal sealed partial class LiveArea
                 PreparePresentation(0, dt);
                 if (!HasSubmittedCamera) SetCamera(focus + direction * 6.9f, turn, 40);
                 PresentCamera(0, Vector3.Zero);
+                bool hadBounds = CasterGatherVk.BoundsStanding;
                 long before = CasterGather.LayerDispatches, layers = CasterGather.LayerViews;
                 AlloyRenderer.RequestWorld(vk, Scene, Camera, false, dt);
                 if (!vk.WaitSubmitted() || vk.Presents != 0 || vk.Faults != 0 || vk.HostFrameHeld ||
@@ -79,8 +82,20 @@ internal sealed partial class LiveArea
                 FrameRegistry.Global.Run(FramePhase.PostPresent);
                 if (CasterPass.BakeStoodDown)
                     throw new InvalidOperationException("CX stood down its caster bake.");
+                if (checkProfile)
+                {
+                    int waits = CasterPass.ShadowObservation.BoundsWaits;
+                    if (!hadBounds && (sample >= 2 || waits != sample + 1 || CasterPass.LastViews != 0 ||
+                        CasterGather.LayerDispatches != before || CasterPass.CascadesFresh || CasterPass.CubesFresh))
+                        throw new InvalidOperationException("Expected an empty submission until CX publishes colour bounds.");
+                    log.Info($"CX caster sample {Generation}/{sample} bounds={hadBounds}/{CasterGatherVk.BoundsStanding} " +
+                        $"waits={CasterPass.ShadowObservation.BoundsWaits} views={CasterPass.LastViews} " +
+                        $"dispatches={CasterGather.LayerDispatches - before} sun={CasterPass.CascadesFresh}/{CasterPass.CascadeCount}");
+                }
                 if (CasterPass.LastViews > 0 && CasterGather.LayerDispatches > before)
                 {
+                    if (checkProfile && sample == CasterPass.ShadowObservation.BoundsWaits)
+                        dispatchedWithBounds = hadBounds && CasterPass.CascadesFresh && CasterPass.CubesFresh;
                     queued += CasterPass.LastViews;
                     dispatches += CasterGather.LayerDispatches - before;
                     views += CasterGather.LayerViews - layers;
@@ -88,13 +103,13 @@ internal sealed partial class LiveArea
                 break;
             }
         }
-        if (stage == 0 && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_CASTER_PROFILE_CHECK") == "1")
+        if (checkProfile)
         {
             log.Info($"CX caster profile {Generation} client={EngineLink.InClient()} checks={SelfCheckGuard.Enabled} " +
                 $"gpuDebug={Renderer.GpuDebug.Boot} waits={CasterPass.ShadowObservation.BoundsWaits} " +
                 $"slots={CullPassVk.PublishedSphereSlots} sun={CasterPass.CascadesFresh}/{CasterPass.CascadeCount}");
             if (!EngineLink.InClient() || SelfCheckGuard.Enabled || Renderer.GpuDebug.Boot ||
-                !CasterGatherVk.BoundsStanding || CullPassVk.PublishedSphereSlots <= 0 || !CasterPass.CascadesFresh)
+                !dispatchedWithBounds || !CasterGatherVk.BoundsStanding || CullPassVk.PublishedSphereSlots <= 0 || !CasterPass.CascadesFresh)
                 throw new InvalidOperationException("Expected real colour bounds and fresh sun maps under CX client defaults.");
         }
         log.Info($"CX caster world {Generation}/{stage} queued={queued} dispatches={dispatches} " +
