@@ -10,7 +10,6 @@ namespace NWNAnalog.AlloyHost;
 internal static unsafe partial class WindowInputs
 {
     private static int[]? _rect;
-    private static float[]? _seconds;
     private static float _guiScale;
 
     [UnmanagedCallersOnly]
@@ -45,18 +44,16 @@ internal static unsafe partial class WindowInputs
     {
         if (_rect != null) throw new InvalidOperationException("Window inputs are already active.");
         int[] rect = GC.AllocateArray<int>(4, pinned: true);
-        float[] seconds = GC.AllocateArray<float>(1, pinned: true);
         fixed (int* p = rect) SeamFrame.BindStandalone(p, p + 2, p + 3, &ReadGuiScale, PanelRect);
         try
         {
-            fixed (float* clock = seconds) FrameDelta.BindStandalone(clock);
+            AttachClock();
         }
         catch
         {
             SeamFrame.UnbindStandalone();
             throw;
         }
-        _seconds = seconds;
         _rect = rect;
         _guiScale = 1f;
     }
@@ -98,15 +95,14 @@ internal static unsafe partial class WindowInputs
     internal static void Publish(float guiScale, float delta, bool atMainMenu = false)
     {
         int[] rect = _rect ?? throw new InvalidOperationException("Missing window inputs.");
-        if (!float.IsFinite(delta) || delta < 0f) throw new ArgumentOutOfRangeException(nameof(delta));
         if (!float.IsFinite(guiScale) || guiScale <= 0)
             throw new ArgumentOutOfRangeException(nameof(guiScale));
         if (PresentTarget.Width <= 0 || PresentTarget.Height <= 0)
             throw new InvalidOperationException("Missing presentation target.");
+        PublishSeconds(delta);
         rect[2] = PresentTarget.Width;
         rect[3] = PresentTarget.Height;
         _guiScale = guiScale;
-        _seconds![0] = delta;
         if (CX.Ui.UiHostService.StandaloneActive)
         {
             // Loading owns input while the world finishes admission. The
@@ -121,13 +117,15 @@ internal static unsafe partial class WindowInputs
     internal static void Detach()
     {
         if (_rect == null) return;
-        LiveClient.ReleaseUi();
-        CX.Services.Nui.NuiModelView.ReleaseStandalone();
-        NuiFlush.ReleaseStandalone();
-        GuiPass.ReleaseStandalone();
-        ReleaseCodepage();
-        fixed (float* clock = _seconds!) FrameDelta.UnbindStandalone(clock);
-        _seconds = null;
+        try
+        {
+            LiveClient.ReleaseUi();
+            CX.Services.Nui.NuiModelView.ReleaseStandalone();
+            NuiFlush.ReleaseStandalone();
+            GuiPass.ReleaseStandalone();
+            ReleaseCodepage();
+        }
+        finally { DetachClock(); }
         SeamFrame.UnbindStandalone();
         _rect = null;
         if (GuiPass.Armed || GuiPass.Capturing || GuiPass.Screen(out _, out _) || GuiPassVk.Stats().Length != 0)

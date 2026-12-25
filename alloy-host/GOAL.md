@@ -615,6 +615,14 @@ After verified project 59ba62b9 with CX b90ffd1c, the standalone Rust bridge sel
 
 FrameDelta.Resolve still reads only Native.Sym(SymbolMap.DeltaT). The isolated control supplied the release services and actual offsets, but Ready stayed false. The client already owns pinned elapsed seconds through WindowInputs. There is no public data setter, the pointer is private and FrameDelta is not partial. Apply the existing frame clock approval after a matching push. Limit the standalone source change to the partial declaration. Carry bind and unbind in a separate bridge with the existing owner checks. Keep CX's original Resolve and Rust delta calculation unchanged. Test missing, invalid, second-owner, update and release behavior. This does not authorize changing the renderer verdict, arming, scene drawing or other clocks.
 
+### 45. Carry forward the approved AlloyGate inputs for #41
+
+Project 457e476c with standalone 79a0a6c9 preceded the FrameDelta partial declaration. FrameClock.cs and FrameDelta.Bridge.cs bind actual elapsed seconds without touching the CX integrator. The CPU clock checks passed for two owners, wrong release, invalid input, pinned storage and release. Preserve that ownership.
+
+The original gate requires EngineLayout.Require (an executable key) and the original draw funnel and RenderSinglePass hooks. The first sealed Start reached Choice at the draw funnel even with the batch setting, actual DbFeed.Draw, SeamDraw.Pass and FrameDelta.Ready. There is no input to set those three terms. Do not impersonate those hooks, set a gate verdict, re-register the gate, or bypass a failed renderer.
+
+After the matching pre-change push, apply only the approved layout, draw and world inputs. Put the data access in a separate bridge and limit AlloyGate.cs to consuming those inputs. Preserve its evaluation order, latch, original build behavior, renderer readiness, module, device and HDR gates. Check both the missing prerequisites and real callback registration. A working gate alone does not establish a rendered frame.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

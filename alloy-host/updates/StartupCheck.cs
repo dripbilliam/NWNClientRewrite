@@ -33,6 +33,30 @@ internal static class StartupCheck
 
         RustHost.RequireStandaloneRecords();
         Console.WriteLine("Standalone managed and native records available, no original executable selected.");
+        if (args is ["--clock-only"])
+        {
+            FrameDelta.Resolve(log);
+            ClockCheck.Run();
+            return;
+        }
+        if (args is ["--gate-only"])
+        {
+            NWNAnalog.AlloyHost.WindowInputs.AttachClock();
+            try
+            {
+                SeamDraw.Install(log);
+                AlloyRenderer.DbArmPass(log);
+                AlloyGate.Arm(log);
+                FrameRegistry.Global.Seal();
+                FrameRegistry.Global.Run(FramePhase.Start);
+                Console.WriteLine($"Gate={AlloyGate.Stand} mode={Renderer.DrawHooks.Boot} draw={DbFeed.Draw != null} pass={SeamDraw.Pass != null} clock={FrameDelta.Ready} reason={AlloyGate.Reason}");
+                if (AlloyGate.Alloy || AlloyRenderer.ArmedForFrame || !FrameDelta.Ready ||
+                    DbFeed.Draw == null || SeamDraw.Pass == null || Renderer.DrawHooks.Boot != DrawFunnelService.DrawModeBatch)
+                    throw new InvalidOperationException("Unexpected off-device gate state");
+            }
+            finally { NWNAnalog.AlloyHost.WindowInputs.DetachClock(); }
+            return;
+        }
         RustHost.SelfCheck(log);
         EngineLayout.SelfCheck(log);
         using var hooks = new HookService(log);
@@ -51,6 +75,7 @@ internal static class StartupCheck
                 frames.Names(FramePhase.PostPresent).Count(n => n == "AlloyRenderer.endFrame") != 1)
                 throw new InvalidDataException("Missing or duplicate service registration");
             FrameDelta.Resolve(log);
+            ClockCheck.Run();
             frames.Run(FramePhase.Start);
             int before = AlloyRenderer.FrameSeq;
             frames.Run(FramePhase.PostPresent);
