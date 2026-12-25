@@ -428,10 +428,9 @@ func _floor_trap(grid: World, area: String, picks: Registry, targets: Targets, e
 			and grid.trap_presentation.find_children("*", "VisualInstance3D", true, false).is_empty(),
 			"trap has a travel owner or Godot volume"): return false
 	_travel_actions(targets, picks, id, false)
-	if not _creation_only:
-		if not _trigger_camera(): return false
-		_trigger_cast(ray, [], -1, "floor trap excluded")
-		_travel_pick(picks, ray, -1, -1, "floor trap excluded")
+	if not _trigger_camera(): return false
+	_trigger_cast(ray, [], -1, "floor trap excluded")
+	_travel_pick(picks, ray, -1, -1, "floor trap excluded")
 	if not _colour(id, Color(1,0,0,0.25), "disclosed trap") \
 			or not _highlight_state(id, true, absf(hostile.replicated.field40c), true, "trap signed height") \
 			or (not _creation_only and not _trigger_view("hostile trap", true)): return false
@@ -485,8 +484,19 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	current.set_hovered(false)
 	picks.set_hilite_transition_color(null)
 	if not _colour(id, Color(0,0,1,0), "unhovered reset") or not _check_raw_params(grid.generation, id): return
+	# End above the walkmesh. The only possible hit is the live exit.
+	var travel_ray := PackedVector3Array([Vector3(50.25,20.25,1),Vector3(50.25,20.25,0.025)])
 	if _creation_only:
-		if not _floor_trap(grid, area, picks, targets, row, PackedVector3Array()): return
+		var pending := [Vector3.INF,-2]
+		var status: String = ClassDB.class_call_static(Output.BACKEND, &"pick_world", grid.generation,
+				1 << 30, travel_ray[0], travel_ray[1], [id], pending)
+		if not _expect(status == "view_pending" and pending == [Vector3.INF,-2]
+				and picks.pick_from_segment(travel_ray,-1).is_empty() and picks.alloy_ground_pending,
+				"exit pick before the first CX camera " + status): return
+		if not _trigger_camera(): return
+		_travel_pick(picks,travel_ray,-1,id,"first submitted camera")
+		_transition_picks(targets,picks,row,travel_ray)
+		if not _floor_trap(grid, area, picks, targets, row, travel_ray): return
 		print("DensePerf trap palette confirmed ", grid.generation, " id=", id)
 		_creation_updates(targets, picks, row, grid.generation)
 		return
@@ -501,8 +511,6 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	_expect(selected.get("id") == id and selected.get("entity", {}).get("destination") == geometry.destination,
 			area + " transition destination not selectable " + str(selected))
 	_expect(picks.pick_from_segment(ray, id).get("id", -1) != id, "excluded trigger remained selectable")
-	# Ends below the transition and above the walkmesh so misses are unambiguous.
-	var travel_ray := PackedVector3Array([Vector3(50.25,20.25,1),Vector3(50.25,20.25,0.025)])
 	_transition_picks(targets,picks,row,travel_ray)
 	var state := _trigger_stats()
 	var visuals := targets.find_children("*","VisualInstance3D",true,false).size()
@@ -657,8 +665,8 @@ func _run() -> void:
 			grid.close()
 			grid.free()
 		_expect(_bound_visits == 3 and (not _creation_only or _scene_revokes == 1), "incomplete trigger visits")
+		_expect(_pick_visits == 3, "incomplete native transition pick visits")
 		if not _creation_only:
-			_expect(_pick_visits == 3, "incomplete native transition pick visits")
 			_expect(_lit_views == 24 and _unlit_views == 18, "incomplete native transition submissions")
 		pool.clear()
 		_shutdown_cx()
