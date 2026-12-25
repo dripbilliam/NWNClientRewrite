@@ -15,8 +15,7 @@ public static unsafe partial class LiveClient
     {
         if (NewAurObject != null) return;
         Facade.Log = log;
-        ObjectBridge.ObjectDestroy = ObjectSlots.DestroyRecord;
-        ObjectBridge.ObjectSceneDestroyed = ObjectSlots.LeaveDeadScene;
+        BindSceneObjects();
         SeamService.RegisterVisualTransforms();
         SceneSlots.Attach(log);
         SeamService.RegisterSkinnedMeshQuery();

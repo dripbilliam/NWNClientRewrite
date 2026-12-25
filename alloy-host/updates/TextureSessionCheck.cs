@@ -122,6 +122,7 @@ public static unsafe partial class LiveClient
                 throw new InvalidDataException($"Unexpected foreground jobs: {lanes}");
             Console.WriteLine("CX catalog lanes " + lanes);
             Upgrade.ModelSessionCheck.Run(source, log);
+            Upgrade.WorldSessionCheck.Run(source, log);
 
             void CheckFile(string name, byte kind, TexKind request = TexKind.Plain)
             {
@@ -175,6 +176,7 @@ public static unsafe partial class LiveClient
             acquired.Any(TexRegistry.Valid) ||
             TexRegistry.LocatePalette(PltPalettes.Default[0], 3, out _, out string? why) || why == null)
             throw new InvalidDataException("Texture session release failed");
+        TexRegistry.RequireRetiredTable();
         Console.WriteLine("CX native catalog release verified.");
     }
 }

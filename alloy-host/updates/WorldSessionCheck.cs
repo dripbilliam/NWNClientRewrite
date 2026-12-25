@@ -1,0 +1,127 @@
+using System.Numerics;
+using CX.Alloy;
+using CX.Alloy.Db;
+using CX.Alloy.Mdl;
+using CX.Alloy.Seam;
+using CX.Framework;
+using CX.Graphics;
+using NWNAnalog.AlloyHost;
+
+namespace NWNAnalog.Upgrade;
+
+// One installed placeable, a native scene, camera and window. CX registers
+// the view, drives its frame phases and presents to the hidden test window.
+internal static unsafe class WorldSessionCheck
+{
+    internal static void Run(SessionCatalog source, ExtenderLog log)
+    {
+        LiveClient.BindSceneObjects();
+        var registry = new SeamRegistry { Owner = nameof(SceneProvider) };
+        new SceneProvider().Register(registry);
+        if (Facade.Built || registry.Refusals.Count != 0 || Facade.Build(registry, log, census: false) < 0)
+            throw new InvalidDataException("Missing CX scene services.");
+        try
+        {
+            LiveClient.AttachMaterialFeed(log);
+            source.InstallModels();
+            Draw(log);
+        }
+        finally
+        {
+            try
+            {
+                Console.WriteLine($"CX world release objects={SceneDb.Objects.Live} textures={TexRegistry.Note()}");
+                DbFeed.ModuleEdge(log);
+            }
+            finally
+            {
+                if (ReferenceEquals(ModelCache.Source, source)) ModelCache.SetSource(null);
+                Facade.DropTables();
+                SeamShell.DropAll();
+            }
+        }
+        if (SceneDb.Scenes.Live != 0 || SceneDb.Cameras.Live != 0 || SceneDb.Objects.Live != 0 ||
+            ModelCache.Resident != 0 || TexRegistry.InFlight != 0 || ScreenOwner.Owned)
+            throw new InvalidDataException("World session retained resources.");
+    }
+
+    private static void Draw(ExtenderLog log)
+    {
+        var vk = AlloyDevice.VulkanMade ?? throw new InvalidOperationException("No device.");
+        var frames = FrameRegistry.Global;
+        using var window = new SecondaryWindow(640, 360);
+        window.Attach(vk, hidden: true);
+        DbId scene = DbScene.Create("sceneWorldNWNAnalog");
+        DbId camera = DbCamera.Create(FacadeParts.NewCameraObject("camera"));
+        nint world = Facade.Mint(FacadeKind.Scene, scene);
+        nint view = Facade.Mint(FacadeKind.Camera, camera);
+        try
+        {
+            if (world == 0 || view == 0) throw new InvalidDataException("No live world camera.");
+            DbCamera.AttachToScene(camera, scene);
+            ((delegate* unmanaged<nint, int, int, int, byte, float, void>)SceneSlots.Table[6])(
+                world, 1, 1, TileBuild.EngineRing, 1, TileBuild.TileSize);
+            WorldShaderInputs.BindWorldInputs(camera);
+            DbCamera.SetPosition(camera, new(5, 5, 3));
+            WorldShaderInputs.HostCamera(camera, 1000, 0, default);
+            WindowInputs.PublishSession(true);
+            PresentTarget.Ensure(640, 360);
+            WindowInputs.PublishViewport(1, .016f);
+            var model = ModelCache.Acquire("plc_x0_jar", out string? why) ?? throw new InvalidDataException(why);
+            DbId placed;
+            try { placed = TileBuild.PlaceStatic(scene, model, new(5, 5, 0), Quaternion.Identity); }
+            finally { ModelCache.Release(model); }
+            if (!SceneDb.Objects.Valid(placed) || ModelCache.RefsOf(model) == 0)
+                throw new InvalidDataException("CX rejected the placed model.");
+            Console.WriteLine($"CX placed {model.Name} parts={SceneDb.ObjPartCount[placed.Index]}");
+            // A new visible material may first request its textures during PrePresent.
+            // Require real resident materials on the subsequent submitted view.
+            for (int frame = 0; frame < 2; ++frame)
+            {
+                long deadline = Environment.TickCount64 + 15000;
+                while (true)
+                {
+                    frames.Run(FramePhase.Start);
+                    if (!AlloyGate.Alloy) throw new InvalidDataException(AlloyGate.Reason);
+                    TexRegistry.CheckCatalogAccess();
+                    if (TexRegistry.InFlight == 0 && TexRegistry.FastInFlight == 0) break;
+                    FramePump.RunDeferred();
+                    if (Environment.TickCount64 > deadline) throw new TimeoutException(TexRegistry.Note());
+                    Thread.Sleep(1);
+                }
+                Console.WriteLine("CX ready to draw: " + TexRegistry.Note());
+                int seq = AlloyRenderer.FrameSeq, resolves = PostChain.ResolveSeq;
+                long presents = vk.Presents;
+                ((delegate* unmanaged<nint, void>)CameraSlots.Table[3])(view);
+                if (RenderSnapshot.Building.ViewCount != 1 || DbFeed.ViewCount != 1)
+                    throw new InvalidDataException("Missing native view.");
+                frames.Run(FramePhase.PrePresent);
+                var census = DrawRecipe.DiffuseCensus();
+                Console.WriteLine($"CX populated view: {AlloyRenderer.HostDraws} draws, {AlloyRenderer.HostSkipped} skipped, " +
+                    $"{census.resolved}/{census.named} diffuse, held={vk.HostFrameHeld}, resolves={PostChain.ResolveSeq - resolves}");
+                if (AlloyRenderer.DbPassScene != scene || AlloyRenderer.HostDraws <= 0 || AlloyRenderer.HostSkipped != 0 ||
+                    !vk.HostFrameHeld || vk.ScreenNow.IsNull || PostChain.ResolveSeq != resolves + 1 ||
+                    !ScreenOwner.Present(window.Handle) || vk.Presents != presents + 1)
+                    throw new InvalidDataException($"World draw failed. {AlloyGate.CapabilityReason} {vk.LastFault}");
+                frames.Run(FramePhase.PostPresent);
+                if (AlloyRenderer.FrameSeq != seq + 1 || vk.HostFrameHeld || vk.Faults != 0 || !window.Poll())
+                    throw new InvalidDataException($"Invalid world frame or window. {vk.LastFault}");
+                if (frame != 0 && (census.named == 0 || census.resolved != census.named || census.standIn != 0))
+                    throw new InvalidDataException("Installed diffuse textures unresolved. " + TexRegistry.Note());
+            }
+            TexRegistry.CheckCatalogAccess();
+            Console.WriteLine($"CX populated presentation verified on {window.DisplayDescription}");
+        }
+        finally
+        {
+            WorldShaderInputs.UnbindWorldInputs(camera);
+            WindowInputs.ReleaseSession();
+            if (view != 0) Facade.Retire(view);
+            DbCamera.Destroy(camera);
+            LiveClient.RetireUntiledPlacements(scene);
+            if (world != 0) Facade.Retire(world);
+            DbScene.Destroy(scene);
+            DbFeed.TakeFrame();
+        }
+    }
+}

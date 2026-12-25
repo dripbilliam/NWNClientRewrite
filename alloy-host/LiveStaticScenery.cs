@@ -40,12 +40,7 @@ internal sealed partial class LiveArea
     private void RetireExteriorStatics()
     {
         if (!_hasExteriorStatics) return;
-        // SceneRevoke releases populated cells. CX also indexes statics by
-        // coordinates that have no tile, so finish the standalone world's
-        // placement lifetime before the scene detaches its remaining members.
-        TileBuild.SceneRevoke(Scene);
-        if (SceneDb.Tiles.Live != 0 || DbScene.World() != Scene) return;
-        TileBuild.ResetAll();
+        LiveClient.RetireUntiledPlacements(Scene);
     }
 
     internal void PlaceScenery(uint id, string name, Vector3 point, Quaternion turn)

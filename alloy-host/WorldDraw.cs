@@ -11,8 +11,6 @@ namespace CX.Alloy;
 // pass directly, without starting the extender or installing game hooks.
 public sealed unsafe partial class AlloyRenderer
 {
-    internal static long HostDraws => _vkc.Drawn;
-    internal static long HostSkipped => _vkc.Skipped;
     // CX latches this diagnostic after a nonempty grass shadow flush.
     internal static bool HostGrassCastLive => _vkGrass.CastLive;
     internal static int RenderWidth { get; private set; }
