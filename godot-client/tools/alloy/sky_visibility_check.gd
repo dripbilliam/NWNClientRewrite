@@ -28,7 +28,10 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: 
 	# after installing that owner and before the first sky toggle.
 	if not _publish_sky(room, clock, row, true): return false
 	var views := 5 if exterior else 2
-	for frame in views:
+	var cold := _visits == 0 and not OS.get_environment("NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID").is_empty()
+	var waits := 0
+	var frame := 0
+	while frame < views:
 		if frame == 2 or frame == 3:
 			if not _publish_sky(room, clock, row, frame == 3): return false
 		elif frame == 4:
@@ -40,24 +43,47 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: 
 		var stats := _stats()
 		if not _submitted_roles(stats.skyAlpha.roles, exterior, frame): return false
 		var sky: Dictionary = stats.lighting.skyVisibility
+		# The first sky view needs the same previous colour bounds as the
+		# sun pass. Inspect every cold submission before running all five
+		# exterior views. A missing map by itself never permits a retry.
+		if stats.shadows.warming:
+			waits += 1
+			if not _check(cold and frame == 0 and waits <= 2 and stats.shadows.boundsWaits == waits
+					and sky.area and sky.wanted and sky.x == definition.width * 10 and sky.y == definition.height * 10
+					and not sky.fresh and not sky.fit and not sky.map and stats.skyView.contains("no map yet")
+					and sky.passes == "sky view 0 rendered / 0 held" and stats.skyView.contains(", 0 baked,")
+					and stats.shadows.areaDispatches == 0 and stats.faults == 0 and stats.presents == 0,
+					"unexpected cold sky state " + str(sky)): return false
+			continue
+		if not _check(stats.shadows.boundsWaits == waits and (not cold or waits > 0),
+				"unexpected sky bounds waits " + str(stats.shadows)): return false
 		if exterior:
-			if frame == 0: _rendered += 1
+			if frame == 0:
+				# An empty caster list can clear a layer without dispatching.
+				if not _check(stats.shadows.gatherActive and stats.shadows.staged > 0
+						and stats.shadows.dispatches > 0 and stats.shadows.bakedViews > 0,
+						"installed sky caster submission " + str(stats.shadows)): return false
+				_rendered += 1
 			else: _held += 1
-		print("CX sky visibility ", generation, "/", frame, " ", sky, " ", stats.skyView, " ", stats.skyAlpha.roles)
+		print("CX sky visibility ", generation, "/", frame, " waits=", waits, " ", sky, " ", stats.skyView, " ", stats.skyAlpha.roles)
 		if not _check(sky.area and sky.wanted and sky.x == definition.width * 10 and sky.y == definition.height * 10
 				and sky.fresh == exterior and sky.fit == exterior and sky.map == exterior
 				and sky.passes == "sky view %d rendered / %d held" % [_rendered, _held]
 				and stats.skyView.contains(", %d baked," % _rendered)
 				and stats.faults == 0 and stats.presents == 0, "sky map ownership " + str(sky)): return false
+		frame += 1
 	_visits += 1
 	return true
 
 func _check_scene_retirement(retired: Dictionary) -> void:
 	super._check_scene_retirement(retired)
-	_check(retired.skyView.contains("no map yet") and not retired.skyFit and not retired.skyFresh,
+	_check(retired.skyView.contains("no map yet") and not retired.skyFit and not retired.skyFresh
+			and retired.shadows.boundsWaits == 0 and not retired.shadows.warming,
 		"CX retained a sky view " + str(retired.skyView))
 
 func _run_sky(install: String) -> void:
 	super._run_sky(install)
 	if _check(_finished and _visits == 3 and _rendered == 2 and _held == 8, "exterior, interior and reentry"):
+		if not OS.get_environment("NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID").is_empty():
+			print("Alloy client sky recovery verified")
 		print("Alloy sky visibility verified")
