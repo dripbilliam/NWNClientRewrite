@@ -677,6 +677,12 @@ In a separate client with a real hidden HWND, a 640x360 Vulkan target and two GU
 
 Reverified project 8d0860a44eabd85b1aff3037568da356e195256e and CX bundle 5057c70f60c410470acd35f8a28076945aa579ef before applying existing window permission 4. ScreenOwner.Bridge.cs and VkBackend.Window.Bridge.cs bind a real process and thread-owned HWND and interval, reject wrong owners and release the binding. GuiPass.Bridge.cs identifies the standalone installation. The separate ScreenOwner.cs uses partial, the original two pacing registrations shared with standalone at install, the window check at Present and the screen status guard. VkBackend.Present.cs takes the supplied handle and interval at the native input site and releases the input at ReleaseWindow. Preserve existing GL hooks for the original game. No managed swapchain or stale bit ported. Rust owns sizing, mode selection, acquire, submit, pacing, present and release. No Rust changes in this checkpoint.
 
+### 55. Withdraw the standalone Win32 identity on Vulkan window release for #41
+
+The v0.18.6 Rust release_window drops the surface but retains its NativeWindow. On two separate two-window trials the next screen() attempted to recreate the surface over the destroyed HWND. The next present supplied the new handle too late. Confirmed ERROR_SURFACE_LOST_KHR between release and the second first present, even with ten successful presents and zero device faults. VkBackend.ReleaseWindow had already run before DestroyWindow. The public resize only sizes the spare image. The sole other identity change is inside present itself. Fabricating an extra frame, resetting the renderer or keeping a dead session alive would violate ownership and lifecycle.
+
+Applied the narrow release exception after reverifying pushed project eeef9639e3be4f39fea58827154f95614d9ec930 and standalone aab915677e6de11c315dac71af64abc6dddf5ae3. In the separate branch rust/cx_vk/src/device/present.rs adds only a module declaration and a release call. The adjacent present/window_bridge.rs uses the existing SwapState::forget_window for the absent window only in a complete standalone build with no original executable selected. It runs before the early return for an absent surface. No changes to surface destruction, pacing, swapchain decisions, normal game release or rendering.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

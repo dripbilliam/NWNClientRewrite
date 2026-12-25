@@ -101,6 +101,8 @@ try {
         if ($LASTEXITCODE) { throw "CX shadow context check failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::session_bridge::tests
         if ($LASTEXITCODE) { throw "CX session input check failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_vk --lib device::present::
+        if ($LASTEXITCODE) { throw "CX Vulkan window check failed for $selection" }
     }
     & $cargo rustc --manifest-path $manifest --frozen --release --target $target -p cx_ffi --features ffx --lib --crate-type cdylib -- `
         -C "metadata=$digest" -C "link-arg=$archive" -C link-arg=/DEFAULTLIB:libcmt -C link-arg=/DEFAULTLIB:kernel32 *> "$native/bridge-release.log"
