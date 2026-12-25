@@ -1,6 +1,7 @@
 extends "res://tools/alloy/dense_terrain_inputs_check.gd"
 
 const Targets := preload("res://systems/native_render/transition_targets.gd")
+const EARLY_COLOUR := Color(0.75, 0.125, 0.5)
 var _exits: Dictionary
 var _receipts: Dictionary
 var _trap_receipts: Dictionary
@@ -427,24 +428,34 @@ func _floor_trap(grid: World, area: String, picks: Registry, targets: Targets, e
 			and grid.trap_presentation.find_children("*", "VisualInstance3D", true, false).is_empty(),
 			"trap has a travel owner or Godot volume"): return false
 	_travel_actions(targets, picks, id, false)
-	if not _trigger_camera(): return false
-	_trigger_cast(ray, [], -1, "floor trap excluded")
-	_travel_pick(picks, ray, -1, -1, "floor trap excluded")
+	if not _creation_only:
+		if not _trigger_camera(): return false
+		_trigger_cast(ray, [], -1, "floor trap excluded")
+		_travel_pick(picks, ray, -1, -1, "floor trap excluded")
 	if not _colour(id, Color(1,0,0,0.25), "disclosed trap") \
 			or not _highlight_state(id, true, absf(hostile.replicated.field40c), true, "trap signed height") \
-			or not _trigger_view("hostile trap", true): return false
+			or (not _creation_only and not _trigger_view("hostile trap", true)): return false
+	var changed := Color(0.875,0.125,0.375)
+	grid.trap_presentation.set_color("hostile", changed)
+	# Repeating the same disclosure cannot consume a preference change.
+	if not _expect(not targets.receive([hostile], [], true) and targets.instances.get(id) == owner,
+			"unchanged trap replaced geometry") or not _colour(id, Color(1,0,0,0.25), "unchanged disclosure"): return false
 	var custom := Color(0.5,0.75,0.125)
 	grid.trap_presentation.set_color("friendly", custom)
 	targets.receive([friendly], [], true)
 	if not _expect(targets.instances.get(id) == owner, "reaction replaced trap geometry") \
-			or not _colour(id, Color(custom,0.25), "friendly trap") or not _trigger_view("friendly trap", true): return false
+			or not _colour(id, Color(custom,0.25), "friendly trap") \
+			or (not _creation_only and not _trigger_view("friendly trap", true)): return false
 	var hidden := friendly.duplicate(true)
 	hidden.replicated.erase("trapPresentation")
 	if not _expect(targets.receive([hidden], [], true) and not targets.instances.has(id),
-			"undisclosed trap retained") or not _empty_triggers("withdrawn trap") or not _trigger_view("no trap", false): return false
-	if not _expect(targets.receive([hostile]) and targets.receive([exit_row]) and picks.entities.has(id),
+			"undisclosed trap retained") or not _empty_triggers("withdrawn trap") \
+			or (not _creation_only and not _trigger_view("no trap", false)): return false
+	if not _expect(targets.receive([hostile]), "trap did not reappear") \
+			or not _colour(id, Color(changed,0.25), "preference on new disclosure"): return false
+	if not _expect(targets.receive([exit_row]) and picks.entities.has(id),
 			"trap ID could not become an exit again"): return false
-	return _colour(id, Color(0,0,1,0), "exit replaced trap") and _trigger_view("exit restored", false)
+	return _colour(id, Color(0,0,1,0), "exit replaced trap") and (_creation_only or _trigger_view("exit restored", false))
 
 func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targets) -> void:
 	var row: Dictionary = _receipts[area]
@@ -460,8 +471,23 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	_expect(picks.entities.has(id) and picks.entities[id].destination == geometry.destination, "lost travel destination")
 	if not _expect(targets.instances.has(id) and _cx_only(targets.instances[id])
 			and targets.find_children("*", "VisualInstance3D", true, false).is_empty(), "Godot trigger mesh"): return
+	# A preference can already be active at bind, including after rollback.
+	if not _colour(id, Color(EARLY_COLOUR,0), "colour at admission"): return
+	var prior: Targets.Target = targets.instances[id]
 	if not _replace_broken(targets, picks, row, true): return
+	# The old target is queued for deletion and may still get a last event.
+	prior.set_highlight_color(Color.RED)
+	prior.set_hovered(true)
+	if not _colour(id, Color(EARLY_COLOUR,0), "withdrawn owner changed new colour"): return
+	var current: Targets.Target = targets.instances[id]
+	current.set_hovered(true)
+	if not _colour(id, Color(EARLY_COLOUR,0.25), "replacement hover"): return
+	current.set_hovered(false)
+	picks.set_hilite_transition_color(null)
+	if not _colour(id, Color(0,0,1,0), "unhovered reset") or not _check_raw_params(grid.generation, id): return
 	if _creation_only:
+		if not _floor_trap(grid, area, picks, targets, row, PackedVector3Array()): return
+		print("DensePerf trap palette confirmed ", grid.generation, " id=", id)
 		_creation_updates(targets, picks, row, grid.generation)
 		return
 	var lights: String = ClassDB.class_call_static(Output.BACKEND, &"area_lights", grid.generation,
@@ -490,7 +516,7 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	_expect(entry.alpha == 0, "unhovered trigger opacity")
 	_expect(entry.active and entry.half and entry.height == absf(row.replicated.field40c),
 			"missing trigger state at creation")
-	if not _colour(id, Color(0,0,1,0), "initial blue") or not _check_raw_params(grid.generation, id): return
+	if not _colour(id, Color(0,0,1,0), "initial blue"): return
 	if not _trigger_view("unhovered", false): return
 	var hover := preload("res://systems/native_render/world_hover_presentation.gd").new()
 	grid.add_child(hover)
@@ -606,6 +632,7 @@ func _run() -> void:
 			var pending: Dictionary = _trap_receipts[area].hostile
 			_expect(targets.receive([pending]) and not picks.entities.has(int(pending.id)), "early trap")
 			_expect(targets.receive([]) and targets.instances.is_empty(), "pending trap survived full snapshot")
+			picks.set_hilite_transition_color(EARLY_COLOUR)
 			_early_receipt(targets, picks, _receipts[area])
 			_expect("native_bodies" not in picks and picks.parts.is_empty() and picks.entity_nodes.is_empty()
 					and picks.pointer_segment(null, Vector2.ZERO).is_empty() and picks.pick(null, Vector2.ZERO).is_empty(),
@@ -624,8 +651,7 @@ func _run() -> void:
 			_empty_triggers("trigger survived scene")
 			_expect(not _remove_trigger(generation, int(_receipts[area].id)).is_empty(), "retired release")
 			_expect(not _highlight(generation, int(_receipts[area].id), 1, -2.0, 1).is_empty(), "retired setter")
-			if not _creation_only:
-				_expect(not _params(generation, int(_receipts[area].id), 1, 0, 0, 0.25).is_empty(), "retired colour")
+			_expect(not _params(generation, int(_receipts[area].id), 1, 0, 0, 0.25).is_empty(), "retired colour")
 			targets.close()
 			_expect(not picks.entities.has(int(_receipts[area].id)), "travel target survived scene")
 			grid.close()
