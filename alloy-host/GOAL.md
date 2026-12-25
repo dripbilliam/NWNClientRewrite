@@ -641,6 +641,12 @@ Retain the earlier keyhole camera and shader input approvals only. After 7344d67
 
 After a verified project push and matching standalone bundle, supply just the existing two integer inputs, float offset and camera mode facts to DbKeyhole on the standalone branch. Isolate reads and ownership in a separate keyhole input bridge. Limit changes in the original file to unavoidable input sites. Retain the upstream PhotoModeService check, original game path, follow gate, cutaway calculation, projection, Rust pitch and dissolve cache. Verify both flags, offset, directed cameras, losing follow, stale owner and replacement. No authorisation to move camera decisions or keyhole math into the host.
 
+### 49. Carry forward approved window inputs for #41 and #24
+
+Verified project 84e18a18b8e08d0ce2b314335f77bd972aa824b2 and bundle 510aa23262eeca857baf17d13f0046d05fab37d4 before adding only the partial declaration to the separate branch's SeamFrame. On this v0.18.6 baseline, PresentTarget.Ensure made a real 640 by 360 Vulkan target. RenderSnapshot.RequestView recorded no view. The explicit DbCamera.SetViewPort retry recorded one view but the latched rect and both screen dimensions remained zero. SeamFrame.Attach resolves private viewport, screen and GUI scale fields only from executable symbols, and there is no public input. Keep Attach and Latch intact. Do not copy the previous startup condition, replace the sampler or introduce a synthetic camera.
+
+Apply existing approval 13 only for the real window, physical target dimensions and GUI scale. After publishing and verifying a further project checkpoint with the partial declaration bundle, keep the binding and release in NWNAnalog's separate SeamFrame.Bridge.cs. The window retains its pinned storage, and CX performs sampling on first view. Share the client's window producer with the isolated startup checks. Verify A/B/A changes, scale and input validation, wrong owners, repeated views, snapshot release and teardown. No changes to the original game, GUI policy or camera calculations. The original HUD input exception is separate.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
