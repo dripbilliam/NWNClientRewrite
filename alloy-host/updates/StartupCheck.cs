@@ -125,6 +125,7 @@ internal static class StartupCheck
                 Console.WriteLine($"Client profile device faults={vk.Faults}");
                 try { session.Initialize(); throw new InvalidDataException("Duplicate startup accepted"); }
                 catch (InvalidOperationException e) when (e.Message.Contains("already committed")) { }
+                ShaderInputCheck.Run(log);
             }
             var frames = FrameRegistry.Global;
             frames.Seal();

@@ -16,7 +16,7 @@ public static unsafe partial class LiveClient
         {
             RequireOwner();
             if (_area == null || generation != _area.Generation ||
-                DbKeyhole.Standalone is not { } input || input.Id != _area.Camera ||
+                WorldShaderInputs.CameraOwner is not { } input || input.Id != _area.Camera ||
                 !SceneDb.Cameras.Valid(input.Id))
                 throw new InvalidOperationException("Missing current CX camera for keyhole settings.");
             if ((uint)(freeCamera | cutscene | enabled | draw) > 1 ||
@@ -71,7 +71,7 @@ public static unsafe partial class LiveClient
                     throw new InvalidDataException($"Unexpected CX dissolve on {flags} part {p}.");
                 cuts++;
             }
-            if (DbKeyhole.Standalone is not { } input || input.Id != area.Camera)
+            if (WorldShaderInputs.CameraOwner is not { } input || input.Id != area.Camera)
                 throw new InvalidOperationException("Missing active keyhole input owner.");
             // Observe the raw lanes and CX's camera only in this offscreen check.
             // No live frame holds a second camera or reads back a shader table.

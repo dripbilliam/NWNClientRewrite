@@ -619,7 +619,7 @@ internal sealed partial class LiveArea
             if (_partyScene != panel || _partyCamera != camera || members.IndexOf(eye) < 0 ||
                 members.IndexOf(picture) < 0 || members.IndexOf(health) < 0 || picture != _partyPortrait ||
                 health != _partyHealth || ModelCache.RefsOf(portraitModel) != 1 || ModelCache.RefsOf(healthModel) != 1 ||
-                members.IndexOf(body) < 0 || DbScene.World() != Scene || DbKeyhole.Standalone?.Id != Camera ||
+                members.IndexOf(body) < 0 || DbScene.World() != Scene || WorldShaderInputs.CameraOwner?.Id != Camera ||
                 SceneDb.SceneIsWorld[panel.Index] || SceneDb.CamScene[camera.Index] != panel ||
                 DbCamera.ViewAngleOf(camera) != 0 || SceneDb.ObjScene[body.Index] != panel ||
                 _partyBacking != body || DbAnim.PartByName(body, "portrait") < 0 ||
@@ -861,7 +861,7 @@ internal sealed partial class LiveArea
         void CheckRetirement()
         {
             RetirePartyPanel();
-            if (DbKeyhole.Standalone?.Id != Camera || SceneDb.Scenes.Valid(panel) ||
+            if (WorldShaderInputs.CameraOwner?.Id != Camera || SceneDb.Scenes.Valid(panel) ||
                 SceneDb.Cameras.Valid(camera) || SceneDb.Objects.Valid(eye) ||
                 SceneDb.Objects.Valid(picture) || SceneDb.Objects.Valid(health) ||
                 ModelCache.RefsOf(portraitModel) != 0 || ModelCache.RefsOf(healthModel) != 0 ||

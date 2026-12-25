@@ -23,7 +23,7 @@ internal static unsafe partial class WorldShaderInputs
     // the database. The stock DbKeyhole.Write owns the camera fields.
     internal static void HostCamera(DbId camera, int nowMs, int areaFlags, Vector3 wind)
     {
-        if (!SceneDb.Cameras.Valid(camera) || DbKeyhole.Standalone?.Id != camera)
+        if (!SceneDb.Cameras.Valid(camera) || CameraOwner?.Id != camera)
             throw new InvalidOperationException("Alloy requires one live host camera.");
         int c = camera.Index;
         DbId scene = SceneDb.CamScene[c], follow = SceneDb.CamFollow[c];
@@ -54,7 +54,7 @@ internal static unsafe partial class WorldShaderInputs
     // Check the actual CX write after the world pass has latched its camera.
     internal static void VerifyHostCamera(DbId camera)
     {
-        if (!SceneDb.Cameras.Valid(camera) || DbKeyhole.Standalone?.Id != camera)
+        if (!SceneDb.Cameras.Valid(camera) || CameraOwner?.Id != camera)
             throw new InvalidOperationException("Alloy lost the world camera.");
         DbId follow = SceneDb.CamFollow[camera.Index];
         if (follow.IsNull)
@@ -75,7 +75,7 @@ internal static unsafe partial class WorldShaderInputs
 
     internal static void ReleaseHostCamera(DbId camera)
     {
-        if (DbKeyhole.Standalone?.Id != camera) return;
+        if (CameraOwner?.Id != camera) return;
         ReleaseHostTarget();
         if (!AlloyRenderer.HasRuntime) return;
         AlloyRenderer.SetStandaloneRuntime(camera, null);
