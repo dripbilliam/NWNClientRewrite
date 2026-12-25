@@ -182,6 +182,8 @@ public static unsafe partial class LiveClient
             throw new InvalidDataException("Texture session release failed");
         Upgrade.NoiseSessionCheck.Reopen(noise, source, _nextFiles ?? throw new InvalidOperationException());
         TexRegistry.RequireRetiredTable();
+        Upgrade.ModuleSessionCheck.Run(_nextFiles, log);
+        TexRegistry.RequireRetiredTable();
         if (TexRegistry.InFlight != 0 || TexRegistry.FastInFlight != 0 || device.Faults != 0)
             throw new InvalidDataException("Catalog reopen did not settle.");
         Console.WriteLine("CX native catalog release verified.");
