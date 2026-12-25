@@ -24,13 +24,21 @@ func _loose(id: int, item: Dictionary, x: float) -> Dictionary:
 	return {"id":id, "areaId":AREA_ID, "objectType":6, "nativeLifetime":id, "clientKnownLifetime":id,
 		"item":item, "replicated":{"position":[x,5.0,1.0], "orientation":[0,1,0], "animation":0}}
 
-func _install(rows: Array) -> bool:
+# An item class can supply just one default model for its three parts.
+class SharedDefaultStream extends "res://systems/native_render/creature_stream.gd":
+	func build_plans() -> void:
+		tables = tables.duplicate()
+		var rows: Array = tables.baseitems.orderedRows.duplicate()
+		rows[49] = {"ModelType":"2", "ItemClass":"no_parts", "DefaultModel":"it_potion_000"}
+		tables.baseitems = {"orderedRows":rows}
+		super.build_plans()
+
+func _install(rows: Array, stream := Creatures.new()) -> bool:
 	_world.receive_delta(rows, [], WIZARD_ID)
 	# This fixture has a native grid, with no gameplay terrain readiness
 	# gate. Submit the same keyed batch used by creature_gameplay_check.
 	var keys := {}
 	for row in rows: keys[row.id] = _world.desired[row.id].key
-	var stream := Creatures.new()
 	stream.publication_keys = keys
 	stream.admission_parent = _world
 	stream.entry_publication_allowed = _world.can_publish_entry_object
@@ -136,6 +144,13 @@ func _sequence() -> void:
 	for y in [5.0, 5.1, 5.5]:
 		_item_pick([BOW], Vector3(17,y,1), BOW)
 	if _failed or not _item_pick(ids, Vector3(11,7,1), -1): return
+	var shared := _loose(SHIELD, {"baseItem":49, "parts":[33,11,11]}, 3.0)
+	shared.nativeLifetime += 1000
+	shared.clientKnownLifetime += 1000
+	if not await _install([shared], SharedDefaultStream.new()) or not _sync_items(2,4): return
+	if not _item_models(SHIELD, ["it_potion_000"], false): return
+	_world.receive_delta([], [SHIELD], WIZARD_ID)
+	if not _sync_items(1,3): return
 	# A second lifetime of the same creature also reuses hit-grid slots.
 	# Its accepted runs are admitted after the scene step.
 	var replacement := _creature(WIZARD_ID)

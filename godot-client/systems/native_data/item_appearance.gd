@@ -63,9 +63,13 @@ static func model_available(catalog, name: String) -> bool:
 
 func select(plan_data: Dictionary,catalog) -> Array:
 	var output: Array=[]
+	var default_used := false
 	for model in plan_data.get("models",[]):
 		var name:=str(model.primary); var used_fallback:=false
 		if model.probe and not model_available(catalog,name):
+			# A compound item shares one DefaultModel across all missing parts.
+			if default_used: continue
+			default_used = true
 			name=str(model.get("fallback","")); used_fallback=true
 			if name.is_empty() or not model_available(catalog,name): failure="Original item model and fallback are absent: "+str(model.primary); return []
 		output.append({"name":name.to_lower(),"selector":model.selector,"fallback":used_fallback})
