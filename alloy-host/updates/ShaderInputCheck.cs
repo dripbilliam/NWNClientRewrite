@@ -46,10 +46,10 @@ internal static unsafe class ShaderInputCheck
             Require(input.Id == camera && !AlloyRenderer.HasRuntime, "Unexpected camera owner.");
             Require(input.Integers.All(x => x == 0) && input.Floats.All(x => x == 0) &&
                 input.Point.All(x => x == 0) && input.Vectors.All(x => x == default), "A new camera inherited shader inputs.");
-            input.Integers[8] = input.Integers[9] = 1;
-            input.Floats[AlloyRenderer.KeyholeDiaA] = 4;
-            input.Floats[AlloyRenderer.KeyholeDiaB] = 2;
-            input.Floats[AlloyRenderer.KeyholeMinZ] = .75f;
+            Refused<InvalidOperationException>(() => WorldShaderInputs.HostKeyhole(stale, 0, 0, 1, 1, 4, 2, .75));
+            Refused<InvalidDataException>(() => WorldShaderInputs.HostKeyhole(camera, 2, 0, 1, 1, 4, 2, .75));
+            Refused<InvalidDataException>(() => WorldShaderInputs.HostKeyhole(camera, 0, 0, 1, 1, 4, 2, double.NaN));
+            WorldShaderInputs.HostKeyhole(camera, 0, 0, 1, 1, 4, 2, .75);
             const int slot = AlloyRenderer.ScriptableSlots - 1;
             input.Integers[AlloyRenderer.SIntBase + slot] = 73;
             input.Floats[AlloyRenderer.SFloatBase + slot] = 3.5f;
@@ -84,7 +84,22 @@ internal static unsafe class ShaderInputCheck
                 t.TargetInt[0] == 1 && t.TargetInt[5] == 1 && t.TargetInt[6] == spell &&
                 t.TargetInt[7] == -1 && t.TargetInt[8] == 2, "Incorrect CX target terms.");
             Console.WriteLine($"CX camera {camera.Value} spell {spell} time {t.Time} player {t.Player} eye {t.Cam} distance/pitch {t.KeyholeCam}");
-            Console.WriteLine($"Camera words 8,9 = {input.Integers[8]},{input.Integers[9]} reads {AlloyLights.GlobalShaderParami(8)},{AlloyLights.GlobalShaderParami(9)} offset {AlloyLights.GlobalShaderParamf(AlloyRenderer.KeyholeMinZ)} state {new CX.Engine.Camera(shell).KeyholeState}");
+            var words = new CX.Engine.Camera(shell);
+            Require(words.KeyholeState == 1 && words.KeyholeCut == player.Z + .75f, "Inactive or incorrect CX cut.");
+            Require(AlloyLights.GlobalShaderParami(8) == 0 && AlloyLights.GlobalShaderParami(9) == 0 &&
+                AlloyLights.GlobalShaderParamf(AlloyRenderer.KeyholeMinZ) == 0, "Unexpected original-game globals.");
+            Require(KeyholeSource.Integer(stale, 8) == 0 && KeyholeSource.Scalar(stale, AlloyRenderer.KeyholeMinZ) == 0,
+                "A stale camera read the new owner's settings.");
+            foreach (var (free, cutscene, enabled, draw) in new[] { (0,0,0,1), (0,0,1,0), (1,0,1,1), (0,1,1,1) })
+            {
+                WorldShaderInputs.HostKeyhole(camera, free, cutscene, enabled, draw, 4, 2, .75);
+                DbKeyhole.WriteCameraState(shell, camera, scene);
+                Require(words.KeyholeState == 0, $"CX left the aperture open for {free}/{cutscene}/{enabled}/{draw}.");
+                WorldShaderInputs.HostKeyhole(camera, 0, 0, 1, 1, 4, 2, -.25);
+                DbKeyhole.WriteCameraState(shell, camera, scene);
+                Require(words.KeyholeState == 1 && words.KeyholeCut == player.Z - .25f, "CX failed to reopen.");
+            }
+            Console.WriteLine($"Camera words 8,9 = {input.Integers[8]},{input.Integers[9]} cut {words.KeyholeCut} state {words.KeyholeState} after four close/reopen pairs");
             WorldShaderInputs.HostTarget(camera, 0, 0, 0, 0, 0, default, 0, default, default);
             var cancelled = Read();
             for (int i = 0; i < AlloyRenderer.TgtInts; ++i)
@@ -95,14 +110,20 @@ internal static unsafe class ShaderInputCheck
             WorldShaderInputs.HostTarget(camera, 2, 1, 0, spell, -1, new(6.67f, 0), 20, player, Vector4.One);
             SceneDb.CamFollow[camera.Index] = default;
             WorldShaderInputs.HostCamera(camera, 43037, flags, wind);
+            DbKeyhole.WriteCameraState(shell, camera, scene);
+            Require(words.KeyholeState == 0, "The aperture survived follow withdrawal.");
             var released = Read();
             Require((released.Has & RustHost.FeatHasRuntime) == 0 && released.TargetInt[8] == 0 &&
                 released.ScriptVecAt(slot) == Vector4.UnitY, "Follow withdrawal retained runtime or target.");
             SceneDb.CamFollow[camera.Index] = actor;
             WorldShaderInputs.HostCamera(camera, 43053, flags, Vector3.UnitY);
-            Require(Read().Time == 43053, "Follow restoration did not update the runtime.");
+            DbKeyhole.WriteCameraState(shell, camera, scene);
+            Require(Read().Time == 43053 && words.KeyholeState == 1, "Follow restoration failed.");
         }
         finally { WorldShaderInputs.UnbindWorldInputs(camera); }
+        nint retired = SceneDb.CamFacade[camera.Index];
+        DbKeyhole.WriteCameraState(retired, camera, scene);
+        Require(new CX.Engine.Camera(retired).KeyholeState == 0, "The released owner retained camera settings.");
         CheckEmpty();
     }
 
