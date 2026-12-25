@@ -74,7 +74,11 @@ func run(root: String, scratch: String) -> bool:
 	var old := catalog.fork()
 	if not check(write(scratch.path_join("locbad.tga"), PackedByteArray([1, 0, 2])), "Cannot write malformed TGA"): return false
 	if not check(write(scratch.path_join("locbad.mdl"), PackedByteArray([1, 0, 2])), "Cannot write malformed MDL"): return false
-	if not check(write(loose, data) and catalog.mount_directory(scratch, 20, [DDS, 3, 2002]), "Cannot mount directory"): return false
+	var look := "#pragma cx_silhouette opacity 41\n#pragma cx_silhouette glow\n" + \
+			"CxSilhouetteLook CxSilhouetteShade(CxSilhouetteSurface s) { return CxSilhouetteLook(vec3(0.12, 0.24, 0.46), 0.0); }\n"
+	if not check(write(scratch.path_join("cx_silhouette.shd"), look.to_utf8_buffer()), "Cannot write silhouette"): return false
+	if not check(write(loose, data) and catalog.mount_directory(scratch, 20, [DDS, 3, 2002, 2069]), "Cannot mount directory"): return false
+	if not check(catalog.read_resource("cx_silhouette", 2069) == look.to_utf8_buffer(), "Missing loose silhouette"): return false
 	var loc: Variant = catalog.texture_location("LOC_ALIAS", DDS)
 	check(loc is Array and loc[0] == 3 and loc[2] == loose and loc[4] == -1 and
 		catalog.resource_kind("loc_alias", DDS) == 2 and catalog.read_resource("loc_alias", DDS) == data,
@@ -116,7 +120,7 @@ func _initialize() -> void:
 		quit(3)
 		return
 	var ok := run(args[0], scratch)
-	for filename in ["locfile.dds", "locbad.tga", "locbad.mdl", "input.hak"]:
+	for filename in ["locfile.dds", "locbad.tga", "locbad.mdl", "cx_silhouette.shd", "input.hak"]:
 		var path: String = scratch.path_join(filename)
 		if FileAccess.file_exists(path): check(DirAccess.remove_absolute(path) == OK, "Fixture cleanup")
 	check(DirAccess.remove_absolute(scratch) == OK, "Scratch cleanup")

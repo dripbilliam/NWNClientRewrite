@@ -25,6 +25,22 @@ internal static unsafe class WorldSessionCheck
             LiveClient.AttachMaterialFeed(log);
             source.InstallModels();
             Draw(reentry);
+            string? file = ShaderResource.Override(Unseen.LookRef, log);
+            int before = source.ShaderRequests;
+            string? repeat = ShaderResource.Override(Unseen.LookRef, log);
+            int reads = source.ShaderRequests - before;
+            var location = source.FileLocation(Unseen.LookRef, ShaderResource.ResTypeShd);
+            string? stage = VanillaShader.ChainText(Unseen.LookRef);
+            bool content = VanillaShader.FromContent(Unseen.LookRef);
+            string? worn = Unseen.LookFile(log);
+            TexRegistry.CheckCatalogAccess();
+            Console.WriteLine($"CX shader catalog up={ShaderResource.ChainUp} file={file?.Length} stage={stage?.Length} content={content} worn={worn?.Length} kind={location.Kind} repeatedReads={reads}");
+            if (file == null || !file.Contains("#pragma cx_silhouette opacity 41") || stage != file ||
+                repeat != file || reads != 0 || location.Kind != TexLoadRead.KindLoose ||
+                !ShaderResource.ChainUp || worn != file || !content)
+                throw new InvalidDataException("CX failed to recognize the active silhouette catalog.");
+            if (Unseen.LookFile(log) != file)
+                throw new InvalidDataException("CX dropped the active silhouette on a repeated request.");
         }
         finally
         {
