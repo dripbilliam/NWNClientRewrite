@@ -121,6 +121,7 @@ public static unsafe partial class LiveClient
             if (!lanes.Contains(", 1 sync, 1 urgent", StringComparison.Ordinal))
                 throw new InvalidDataException($"Unexpected foreground jobs: {lanes}");
             Console.WriteLine("CX catalog lanes " + lanes);
+            Upgrade.ModelSessionCheck.Run(source, log);
 
             void CheckFile(string name, byte kind, TexKind request = TexKind.Plain)
             {
