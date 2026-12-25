@@ -31,8 +31,12 @@ internal static unsafe class WorldSessionCheck
             try
             {
                 Console.WriteLine($"CX world release objects={SceneDb.Objects.Live} textures={TexRegistry.Note()}");
-                DbFeed.ModuleEdge(log);
+                int seq = AlloyRenderer.FrameSeq;
+                if (!TextureRetirement.LeaveModule() || AlloyRenderer.RetireStandaloneModule() ||
+                    GameGate.InModule || seq != AlloyRenderer.FrameSeq)
+                    throw new InvalidDataException("CX must retire one module without advancing the frame.");
                 DbFeed.FoldFrame();
+                Console.WriteLine($"CX module retired once at frame {seq}.");
             }
             finally
             {
@@ -66,6 +70,8 @@ internal static unsafe class WorldSessionCheck
             DbCamera.SetPosition(camera, new(5, 5, 3));
             WorldShaderInputs.HostCamera(camera, 1000, 0, default);
             WindowInputs.PublishSession(true);
+            try { AlloyRenderer.RetireStandaloneModule(); throw new InvalidDataException("Retired an active world."); }
+            catch (InvalidOperationException e) when (e.Message == "Cannot retire a live world.") { }
             PresentTarget.Ensure(640, 360);
             WindowInputs.PublishViewport(1, .016f);
             var model = ModelCache.Acquire("plc_x0_jar", out string? why) ?? throw new InvalidDataException(why);
@@ -116,7 +122,6 @@ internal static unsafe class WorldSessionCheck
         finally
         {
             WorldShaderInputs.UnbindWorldInputs(camera);
-            WindowInputs.ReleaseSession();
             if (view != 0) Facade.Retire(view);
             DbCamera.Destroy(camera);
             LiveClient.RetireUntiledPlacements(scene);

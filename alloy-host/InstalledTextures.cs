@@ -128,7 +128,6 @@ internal static unsafe partial class TexRegistry
         }
     }
 
-    internal static bool HasRemints { get { lock (_gate) return _reminted.Count != 0; } }
 
     // Cold diagnostics count actual references, independently of the number
     // of distinct names the session has read or the idle cache retains.

@@ -725,6 +725,12 @@ After two native world presentations the five direct texture test IDs were inval
 
 Reverified pushed project f7e9f4e31b53bcf36d183bf50404a2cecf13c6f0 and matching bundle 3e3bfed163bfbb0e32de96735000607031265782 before carrying the existing #42 permission. All changes on the separate branch are in bridge files. FrameSnapshot.Catalog.Bridge.cs uses the existing partial declaration for the release and read-only observation. TexRegistry.Catalog.Bridge.cs notifies it before catalog detach or replacement. Preserve the original early departure call in NWNAnalog. No direct changes to released source files, acquisition, water decisions, frame timing, shader code or Rust.
 
+### 63. Deliver standalone module departure to the v0.18.6 renderer for #41 and #43
+
+The last real world presentation can precede server disconnect. Releasing the session and retiring the database was insufficient. With the next menu already populated, the first real menu PostPresent evicted its lookup for pmh0_head001 and changed the locfile texture ID from 5242881 to 2097155. Rust now owns the prior module flag. The existing content check does not consume it. A second EndFrame would tick sequence, camera, wind, benchmark and period counters without a presentation. A host-only release or condition would duplicate or suppress a native decision.
+
+Reverified pushed project efd7317cef3e05cde0feff78121a38c7c1ab383e and matching bundle afd3e257a29f516786db4d976fadefa1c69a08ff before carrying the existing module retirement permission. On the separate CX branch only, renderer.rs declares a child module to access its private state lock. renderer/module_bridge.rs consumes only the module fields of renderer_eval_end_frame_edges with the real closed GameGate. It leaves device and content transitions and presentation state alone. The session_bridge.rs export is restricted to the standalone build with valid records. AlloyRenderer.Module.Bridge.cs calls the existing release block extracted intact from EndFrame in AlloyRenderer.cs. Extraction is required because the entire six-call release was inline, with no callable entry. No host flag manipulation, copied release, original-game startup, shader or frame cadence change. The distinct CasterPass departure needs its own check.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
