@@ -39,22 +39,38 @@ internal static class StartupCheck
             ClockCheck.Run();
             return;
         }
-        if (args is ["--gate-only"])
+        if (args is ["--gate-only"] or ["--gate-no-draw"] or ["--gate-stats"])
         {
             NWNAnalog.AlloyHost.WindowInputs.AttachClock();
             try
             {
-                SeamDraw.Install(log);
+                bool draw = args[0] != "--gate-no-draw";
+                bool stats = args[0] == "--gate-stats";
+                if (stats) Renderer.DrawHooks.Boot = DrawFunnelService.DrawModeStats;
+                if (draw) SeamDraw.Install(log);
+                if (AlloyGateInputs.HasWorldSource) throw new InvalidOperationException("Pass already attached");
                 AlloyRenderer.DbArmPass(log);
+                if (!AlloyGateInputs.HasWorldSource) throw new InvalidOperationException("Missing clock or world pass");
                 AlloyGate.Arm(log);
                 FrameRegistry.Global.Seal();
                 FrameRegistry.Global.Run(FramePhase.Start);
                 Console.WriteLine($"Gate={AlloyGate.Stand} mode={Renderer.DrawHooks.Boot} draw={DbFeed.Draw != null} pass={SeamDraw.Pass != null} clock={FrameDelta.Ready} reason={AlloyGate.Reason}");
                 if (AlloyGate.Alloy || AlloyRenderer.ArmedForFrame || !FrameDelta.Ready ||
-                    DbFeed.Draw == null || SeamDraw.Pass == null || Renderer.DrawHooks.Boot != DrawFunnelService.DrawModeBatch)
+                    (DbFeed.Draw != null) != draw || SeamDraw.Pass == null || Renderer.DrawHooks.Boot !=
+                    (stats ? DrawFunnelService.DrawModeStats : DrawFunnelService.DrawModeBatch))
                     throw new InvalidOperationException("Unexpected off-device gate state");
+                var expected = stats ? AlloyStand.Choice : AlloyStand.Idle;
+                if (AlloyGate.Stand != expected ||
+                    !AlloyGate.Reason.Contains(stats ? "drawhooks" : draw ? "renderer never armed" : "scene draw", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Unexpected gate verdict {AlloyGate.Stand}: {AlloyGate.Reason}");
+                FrameRegistry.Global.Run(FramePhase.Start);
+                if (AlloyGate.Stand != expected || FrameRegistry.Global.Names(FramePhase.Start).Count(n => n == "AlloyGate.verdict") != 1)
+                    throw new InvalidOperationException("Gate changed unexpectedly or registered twice.");
+                if (!new Checker(log).ExpectFlushed() || !ExtenderLog.TailHas("AlloyGate.SelfCheck: passed"))
+                    throw new InvalidOperationException("AlloyGate self-check did not pass");
             }
             finally { NWNAnalog.AlloyHost.WindowInputs.DetachClock(); }
+            if (AlloyGateInputs.HasWorldSource) throw new InvalidOperationException("Released clock still available");
             return;
         }
         RustHost.SelfCheck(log);
@@ -63,10 +79,13 @@ internal static class StartupCheck
         var owner = new AlloyRenderer();
         try
         {
+            FrameDelta.Resolve(log);
+            ClockCheck.Run();
+            NWNAnalog.AlloyHost.WindowInputs.AttachClock();
             new FramePump().Initialize(log, hooks);
+            SeamDraw.Install(log);
             owner.Initialize(log, hooks);
             new SceneInputs().Initialize(log, hooks);
-            SeamDraw.Install(log);
             var frames = FrameRegistry.Global;
             frames.Seal();
             if (!frames.Sealed || SeamDraw.Pass == null || DbFeed.Draw == null ||
@@ -74,12 +93,10 @@ internal static class StartupCheck
                 frames.Names(FramePhase.PrePresent).Count(n => n == "SeamDraw.frame") != 1 ||
                 frames.Names(FramePhase.PostPresent).Count(n => n == "AlloyRenderer.endFrame") != 1)
                 throw new InvalidDataException("Missing or duplicate service registration");
-            FrameDelta.Resolve(log);
-            ClockCheck.Run();
             frames.Run(FramePhase.Start);
             int before = AlloyRenderer.FrameSeq;
             frames.Run(FramePhase.PostPresent);
-            if (FrameDelta.Ready || AlloyGate.Alloy || AlloyRenderer.FrameSeq != before)
+            if (!FrameDelta.Ready || AlloyGate.Alloy || AlloyRenderer.FrameSeq != before)
                 throw new InvalidDataException("Unbound original game started a frame");
             Console.WriteLine($"Gate={AlloyGate.Stand} clock={FrameDelta.Ready} pump={FramePump.Available} reason={AlloyGate.Reason}");
             Console.WriteLine($"Pre-present {string.Join(",", FrameRegistry.Global.Names(FramePhase.PrePresent))}");
@@ -98,6 +115,10 @@ internal static class StartupCheck
             if (!lines.Any(s => s.Contains("AlloyRenderer: engine symbols unresolved")) || AlloyRenderer.ArmedForFrame)
                 throw new InvalidOperationException("The expected executable gate was not observed");
         }
-        finally { AlloyDevice.Forget(); }
+        finally
+        {
+            try { AlloyDevice.Forget(); }
+            finally { NWNAnalog.AlloyHost.WindowInputs.DetachClock(); }
+        }
     }
 }

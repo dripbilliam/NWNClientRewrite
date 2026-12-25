@@ -623,6 +623,12 @@ The original gate requires EngineLayout.Require (an executable key) and the orig
 
 After the matching pre-change push, apply only the approved layout, draw and world inputs. Put the data access in a separate bridge and limit AlloyGate.cs to consuming those inputs. Preserve its evaluation order, latch, original build behavior, renderer readiness, module, device and HDR gates. Check both the missing prerequisites and real callback registration. A working gate alone does not establish a rendered frame.
 
+### 46. Standalone database startup at the original renderer hook sites
+
+The #41 control supplied actual records, the shared HookService, frame clock, batch mode, DB draw and world pass, with the existing frame registry sealed after startup. The original initializer stopped at the native GL primitive, matrix and AurTex guard. The renderer stayed unarmed and PostPresent did not advance its frame. The database path uses its own geometry. There is no existing data setter for these original engine pointers. Substituting fake pointers or setting either managed or Rust readiness externally is prohibited. RspShim.Install also unconditionally resolves original DeltaT, losing the client's clock before it attempts to intercept GL.
+
+After a verified project push with matching bundle, allow only the native scene input at that source check and separation of the original GL shim installation on the standalone branch. Keep the binding and validation in a separate bridge. Use the original AlloyRenderer.Initialize for pass registration, all self-checks, shader inputs when available, the pass install walk, skinning, managed and Rust arming and the end-of-frame callback. The original game must still take its own checks and install its own shim. Do not simulate RspShim, force a verdict, skip a failure or claim working presentation. Verify negative and positive startup paths, including actual callback execution and release.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
