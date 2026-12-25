@@ -45,13 +45,27 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool HostGrassCastLive => _vkGrass.CastLive;
     internal static int RenderWidth { get; private set; }
     internal static int RenderHeight { get; private set; }
+#if NWNANALOG_STANDALONE
+    private static RendererSession? _rendererSession;
+#endif
+
     internal static VkBackend StartHost(ExtenderLog log)
     {
         WindowInputs.Attach();
         try { return StartHostDevice(log); }
         catch
         {
+#if NWNANALOG_STANDALONE
+            try { AlloyDevice.Forget(); }
+            finally
+            {
+                FramePump.Available = false;
+                try { WindowInputs.Detach(); }
+                finally { ReleaseRendererSession(); }
+            }
+#else
             WindowInputs.Detach();
+#endif
             throw;
         }
     }
@@ -59,31 +73,45 @@ public sealed unsafe partial class AlloyRenderer
     private static VkBackend StartHostDevice(ExtenderLog log)
     {
         if (!Renderer.OnVulkan) throw new InvalidOperationException("Alloy Vulkan is not available.");
+#if NWNANALOG_STANDALONE
+        if (_rendererSession != null) throw new InvalidOperationException("CX renderer already started.");
+        _rendererSession = new RendererSession(log);
+        _rendererSession.Initialize();
+#else
         PresentTarget.Attach(log);
         new FramePump().Initialize(log, null!);
         if (!AttachStandaloneWorldPasses(log))
             throw new InvalidOperationException("CX refused standalone renderer pass registration.");
         new SceneInputs().Initialize(log, null!);
+#endif
         if (!Shadows.Enabled.Boot || Shadows.Stage.Boot < 4 || !Shadows.Gather.V ||
             !CasterPass.InitializeStandalone(log))
             throw new InvalidOperationException("CX refused the standalone shadow pass.");
+#if !NWNANALOG_STANDALONE
         // Approved standalone startup exception. CX normally reads this setting
         // after nwmain's symbol checks, before building the vertex programs.
         _skinning = Renderer.OwnSkin.Boot;
         if (!Skinning) throw new InvalidOperationException("Alloy requires ownskin for the standalone world.");
+#endif
         var vk = AlloyDevice.Vulkan(log) ?? throw new InvalidOperationException("Alloy refused the Vulkan device.");
         if (vk.Faults != 0) throw new InvalidOperationException("Alloy could not start Vulkan cleanly.");
         FramePump.Available = true;
+#if !NWNANALOG_STANDALONE
         SeamDraw.Install(log);
         AlloyGate.ArmStandalone(log, static () =>
         {
             EngineLayout.RequireHostRuntimeLayout();
             EngineLayout.RequireParticleLayout();
         });
+#endif
         if (!FrameRegistry.Global.Register(FramePhase.Start, 9, Mdl.ModelCache.Pump, "ModelCache.pump", log))
             throw new InvalidOperationException("CX refused model cache maintenance.");
         WindowInputs.BindGui(log);
+#if NWNANALOG_STANDALONE
+        new MovieService().Initialize(log, _rendererSession.Hooks);
+#else
         new MovieService().Initialize(log, null!);
+#endif
         if (FrameRegistry.Global.Names(FramePhase.PrePresent).Count(n => n == "Movie.frame") != 1 ||
             FrameRegistry.Global.Names(FramePhase.PostPresent).Count(n => n == "Movie.onscreen") != 1)
             throw new InvalidOperationException("Missing CX movie callbacks.");
@@ -167,6 +195,14 @@ public sealed unsafe partial class AlloyRenderer
         finally { CloseDevice(); }
     }
 
+#if NWNANALOG_STANDALONE
+    private static void ReleaseRendererSession()
+    {
+        _rendererSession?.Dispose();
+        _rendererSession = null;
+    }
+#endif
+
     internal static void CloseDevice()
     {
         try
@@ -177,7 +213,12 @@ public sealed unsafe partial class AlloyRenderer
         finally
         {
             FramePump.Available = false;
+#if NWNANALOG_STANDALONE
+            try { WindowInputs.Detach(); }
+            finally { ReleaseRendererSession(); }
+#else
             WindowInputs.Detach();
+#endif
         }
     }
 

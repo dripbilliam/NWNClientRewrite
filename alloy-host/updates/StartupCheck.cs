@@ -10,12 +10,13 @@ internal static class StartupCheck
 {
     public static void Main(string[] args)
     {
+        bool client = args is ["--profile"] or ["--device-only"];
+        string root = Directory.CreateTempSubdirectory("cx-startup-").FullName;
+        string logs = NWNAnalog.AlloyHost.Program.ConfigureDirectories(profile: client ? Path.Combine(root, "settings") : null, dataRoot: root);
+        ExtenderLog.MoveTo(logs);
         var log = new ExtenderLog();
-;
-        string profile = Directory.CreateTempSubdirectory("cx-vulkan-").FullName;
-        string logs = Path.Combine(profile, "logs");
-        if (!UserFolders.Settle(k => k == "LOGS" ? logs : null, profile, logs, log, ExtenderLog.MoveTo))
-            throw new InvalidOperationException("Failed to isolate CX logs");
+        if (EngineLink.InClient() != client || SelfCheckGuard.Enabled == client)
+            throw new InvalidOperationException("Unexpected client or self-check profile");
         Console.WriteLine($"CX boot logs in {logs}");
         RustHost.Attach(log);
         KnobGroup.Log = log;
@@ -73,31 +74,69 @@ internal static class StartupCheck
             if (AlloyGateInputs.HasWorldSource) throw new InvalidOperationException("Released clock still available");
             return;
         }
-        RustHost.SelfCheck(log);
-        EngineLayout.SelfCheck(log);
-        using var hooks = new HookService(log);
-        var owner = new AlloyRenderer();
+        if (args is ["--device-only"])
+        {
+            var device = AlloyDevice.Vulkan(log) ?? throw new InvalidOperationException("No Vulkan device");
+            try
+            {
+                Console.WriteLine($"Fresh device faults={device.Faults} last={device.LastFault}");
+                if (device.Faults != 0) throw new InvalidDataException("Fresh device reported faults");
+                device.CopyDeviceCheck(log);
+                Console.WriteLine($"After copy check faults={device.Faults} last={device.LastFault}");
+                int afterCopy = device.Faults;
+                device.TallyDeviceCheck(log);
+                Console.WriteLine($"After tally check faults={device.Faults} last={device.LastFault}");
+                if (!new Checker(log).ExpectFlushed() || !ExtenderLog.TailHas("copy check PASSED") ||
+                    !ExtenderLog.TailHas("tally check PASSED") || afterCopy != 2 || device.Faults != afterCopy)
+                    throw new InvalidDataException("Unexpected CX copy or tally result");
+            }
+            finally { AlloyDevice.Forget(); }
+            return;
+        }
+        if (!client)
+        {
+            RustHost.SelfCheck(log);
+            EngineLayout.SelfCheck(log);
+        }
+        using var session = new NWNAnalog.AlloyHost.RendererSession(log);
         try
         {
-            FrameDelta.Resolve(log);
-            ClockCheck.Run();
-            NWNAnalog.AlloyHost.WindowInputs.AttachClock();
-            new FramePump().Initialize(log, hooks);
-            SeamDraw.Install(log);
-            owner.Initialize(log, hooks);
-            new SceneInputs().Initialize(log, hooks);
+            if (!client)
+            {
+                FrameDelta.Resolve(log);
+                ClockCheck.Run();
+            }
+            bool withClock = args is not ["--no-clock"];
+            if (withClock) NWNAnalog.AlloyHost.WindowInputs.AttachClock();
+            try
+            {
+                session.Initialize();
+                if (!withClock) throw new InvalidDataException("Clockless startup accepted");
+            }
+            catch (InvalidOperationException e) when (!withClock && e.Message == "CX declined the standalone renderer inputs.")
+            {
+                Console.WriteLine(e.Message);
+            }
+            if (client)
+            {
+                var vk = AlloyDevice.Vulkan(log) ?? throw new InvalidOperationException("No Vulkan device");
+                if (vk.Faults != 0) throw new InvalidDataException($"Vulkan startup faults={vk.Faults}, last={vk.LastFault}");
+                FramePump.Available = true;
+                Console.WriteLine($"Client profile device faults={vk.Faults}");
+                try { session.Initialize(); throw new InvalidDataException("Duplicate startup accepted"); }
+                catch (InvalidOperationException e) when (e.Message.Contains("already committed")) { }
+            }
             var frames = FrameRegistry.Global;
             frames.Seal();
-            if (!frames.Sealed || SeamDraw.Pass == null || DbFeed.Draw == null ||
+            if (!frames.Sealed || SeamDraw.Pass == null || (DbFeed.Draw != null) != withClock ||
                 frames.Names(FramePhase.Start).Count(n => n == "AlloyGate.verdict") != 1 ||
-                frames.Names(FramePhase.PrePresent).Count(n => n == "SeamDraw.frame") != 1 ||
+                frames.Names(FramePhase.PrePresent).Count(n => n == "SeamDraw.frame") != (withClock ? 1 : 0) ||
                 frames.Names(FramePhase.PostPresent).Count(n => n == "AlloyRenderer.endFrame") != 1)
                 throw new InvalidDataException("Missing or duplicate service registration");
             frames.Run(FramePhase.Start);
             int before = AlloyRenderer.FrameSeq;
             frames.Run(FramePhase.PostPresent);
-            if (!FrameDelta.Ready || AlloyGate.Alloy || AlloyRenderer.FrameSeq != before)
-                throw new InvalidDataException("Unbound original game started a frame");
+            Console.WriteLine($"Frame sequence {before} -> {AlloyRenderer.FrameSeq}, GL shim={RspShim.Armed}");
             Console.WriteLine($"Gate={AlloyGate.Stand} clock={FrameDelta.Ready} pump={FramePump.Available} reason={AlloyGate.Reason}");
             Console.WriteLine($"Pre-present {string.Join(",", FrameRegistry.Global.Names(FramePhase.PrePresent))}");
             Console.WriteLine($"Armed={AlloyRenderer.ArmedForFrame} skinning={AlloyRenderer.Skinning} pass={SeamDraw.Pass != null} draw={DbFeed.Draw != null}");
@@ -109,16 +148,37 @@ internal static class StartupCheck
                 Console.WriteLine(line);
             if (lines.Any(s => s.Contains("FAIL", StringComparison.Ordinal) && s.Contains("selfcheck", StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException("CX reported a self-check failure");
-            foreach (string suite in new[] { "FramePump", "ShadowMath", "RustHost", "TexStream", "RspShim", "Weather", "TexRegistry.UploadApprovedExamples", "TexRegistry" })
-                if (!lines.Any(s => s.Contains(suite + ".SelfCheck: passed")))
-                    throw new InvalidDataException($"No passing {suite} self-check");
-            if (!lines.Any(s => s.Contains("AlloyRenderer: engine symbols unresolved")) || AlloyRenderer.ArmedForFrame)
-                throw new InvalidOperationException("The expected executable gate was not observed");
+            if (!client)
+            {
+                if (withClock && !lines.Any(s => s.Contains("ShadowMath.SelfCheck: passed")))
+                    throw new InvalidDataException("Missing scene input self-check");
+                foreach (string suite in new[] { "FramePump", "RustHost", "TexStream", "RspShim", "Weather", "TexRegistry.UploadApprovedExamples", "TexRegistry" })
+                    if (!lines.Any(s => s.Contains(suite + ".SelfCheck: passed")))
+                        throw new InvalidDataException($"No passing {suite} self-check");
+            }
+            if (client && (AlloyDevice.VulkanMade is not { Faults: 0 } || !FramePump.Available))
+                throw new InvalidDataException("Client Vulkan device faulted");
+            if (before != 0 || FrameDelta.Ready != withClock || RspShim.Armed || AlloyGate.Stand != AlloyStand.Idle ||
+                AlloyRenderer.ArmedForFrame != withClock || AlloyRenderer.Skinning != withClock ||
+                AlloyRenderer.FrameSeq != before + (withClock ? 1 : 0))
+                throw new InvalidDataException("Unexpected standalone activation or frame advance");
+            if (!withClock && !lines.Any(s => s.Contains("standalone startup requires")))
+                throw new InvalidDataException("The missing clock did not reach source validation");
         }
         finally
         {
             try { AlloyDevice.Forget(); }
-            finally { NWNAnalog.AlloyHost.WindowInputs.DetachClock(); }
+            finally
+            {
+                FramePump.Available = false;
+                NWNAnalog.AlloyHost.WindowInputs.DetachClock();
+                session.Dispose();
+            }
         }
+        if (FrameDelta.Ready || FramePump.Available || AlloyDevice.VulkanMade != null)
+            throw new InvalidOperationException("Renderer inputs or device retained");
+        try { _ = session.Hooks; throw new InvalidDataException("Hook owner survived shutdown"); }
+        catch (ObjectDisposedException) { }
+        Console.WriteLine("Device, hook owner and frame clock released.");
     }
 }

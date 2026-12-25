@@ -1,5 +1,5 @@
 #Requires -Version 7.2
-# Start the real v0.18.6 initializer up to the original game's symbol gate. No game is attached.
+# Exercise the real v0.18.6 initializer and teardown in isolation. No game is attached.
 [CmdletBinding()]
 param(
     [string]$BuildRoot = (Join-Path $PSScriptRoot '../../.cache/cx18'),
@@ -125,11 +125,19 @@ try {
         & $dotnet "$run/bin/StartupCheck.dll" $case
         if ($LASTEXITCODE) { throw "Startup input check failed for $case" }
     }
-    $out = "$run/initialize.txt"
-    & $dotnet "$run/bin/StartupCheck.dll" *> $out
-    $rc = $LASTEXITCODE
-    Get-Content -LiteralPath $out | Select-String -Pattern 'RustHost.SelfCheck|layout selfcheck|Weather.SelfCheck|RspShim.SelfCheck|TexStream.SelfCheck|Armed=|Post-present|stand.down|SelfCheck.*FAIL|SelfCheck SKIPPED|TexRegistry.UploadApprovedExamples.SelfCheck|fatal error|Unhandled exception|panic|engine symbols unresolved|Standalone managed' | ForEach-Object {$_.Line} | Select-Object -Last 28
-    if ($rc) {Get-Content -LiteralPath $out -Tail 14; throw "CX startup control exited $rc"}
+    # Keep CX's deliberate copy failures in a process separate from the real, zero-fault startup.
+    foreach ($mode in 'initialize', 'no-clock', 'device-only', 'profile') {
+        $env:CX_SELFCHECK = if ($mode -in 'profile', 'device-only') { $null } else { '1' }
+        $result = "$run/$mode.txt"
+        $options = @()
+        if ($mode -ne 'initialize') { $options += "--$mode" }
+        & $dotnet "$run/bin/StartupCheck.dll" @options *> $result
+        $rc = $LASTEXITCODE
+        Write-Output "Trial $mode exited $rc"
+        Get-Content -LiteralPath $result | Select-String 'faults=|SelfCheck.*FAIL|SelfCheck SKIPPED|Frame sequence|Gate=|Armed=|hook owner|Unhandled exception|DeviceCheck: passed|Weather.SelfCheck|TexRegistry.UploadApprovedExamples.SelfCheck' |
+            ForEach-Object { $_.Line }
+        if ($rc) { Get-Content -LiteralPath $result -Tail 14; throw "$mode failure $rc" }
+    }
     if (git -C $stock status --porcelain) { throw 'Release checkout changed.' }
 } finally {
     foreach ($key in [Environment]::GetEnvironmentVariables().Keys) {

@@ -1,0 +1,42 @@
+#if NWNANALOG_STANDALONE
+using CX.Alloy;
+using CX.Alloy.Db;
+using CX.Framework;
+using CX.Graphics;
+
+namespace NWNAnalog.AlloyHost;
+
+// One hook manager for the lifetime of CX's native services. There is no nwmain hook commit here.
+internal sealed class RendererSession : IDisposable
+{
+    private readonly ExtenderLog _log;
+    private HookService? _hooks;
+    internal HookService Hooks => _hooks ?? throw new ObjectDisposedException(nameof(RendererSession));
+
+    internal RendererSession(ExtenderLog log)
+    {
+        RustHost.RequireStandaloneRecords();
+        _log = log;
+        _hooks = new HookService(log);
+    }
+
+    internal void Initialize()
+    {
+        if (FrameRegistry.Global.Sealed || AlloyRenderer.ArmedForFrame)
+            throw new InvalidOperationException("CX renderer startup is already committed.");
+        new FramePump().Initialize(_log, Hooks);
+        new AlloyRenderer().Initialize(_log, Hooks);
+        if (!AlloyRenderer.ArmedForFrame || SeamDraw.Pass == null || DbFeed.Draw == null || !FrameDelta.Ready)
+            throw new InvalidOperationException("CX declined the standalone renderer inputs.");
+        if (!AlloyRenderer.Skinning)
+            throw new InvalidOperationException("Alloy requires ownskin for the standalone world.");
+        new SceneInputs().Initialize(_log, Hooks);
+    }
+
+    public void Dispose()
+    {
+        _hooks?.Dispose();
+        _hooks = null;
+    }
+}
+#endif

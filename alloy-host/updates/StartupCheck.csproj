@@ -5,7 +5,7 @@
     <DefineConstants>$(DefineConstants);NWNANALOG_STANDALONE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="StartupCheck.cs;ClockCheck.cs;../FrameClock.cs;../FrameDelta.Bridge.cs;../RustLayout.Bridge.cs;../ParticleLayout.cs;../NuklearLayout.Bridge.cs" />
+    <Compile Include="StartupCheck.cs;../Program.Directories.cs;../RendererSession.cs;ClockCheck.cs;../FrameClock.cs;../FrameDelta.Bridge.cs;../RustLayout.Bridge.cs;../ParticleLayout.cs;../NuklearLayout.Bridge.cs" />
     <None Include="$(NuiLibrary)" CopyToOutputDirectory="Always" Link="nwnnui.dll" />
     <None Include="$(NativeFolder)/funchook-win/funchook.dll" CopyToOutputDirectory="Always" Link="funchook.dll" />
   </ItemGroup>

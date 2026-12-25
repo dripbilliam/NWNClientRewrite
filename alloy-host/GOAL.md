@@ -629,6 +629,12 @@ The #41 control supplied actual records, the shared HookService, frame clock, ba
 
 After a verified project push with matching bundle, allow only the native scene input at that source check and separation of the original GL shim installation on the standalone branch. Keep the binding and validation in a separate bridge. Use the original AlloyRenderer.Initialize for pass registration, all self-checks, shader inputs when available, the pass install walk, skinning, managed and Rust arming and the end-of-frame callback. The original game must still take its own checks and install its own shim. Do not simulate RspShim, force a verdict, skip a failure or claim working presentation. Verify negative and positive startup paths, including actual callback execution and release.
 
+### 47. Carry the #41 world shader inputs in separate native bridge files
+
+The real v0.18.6 initialization advanced PostPresent on the database input after checkpoint 84f62350 with standalone bb765abd. It logged unresolved GLRender runtime, I/V/V4 and F exports. AlloyRenderer.cs resolves all five only through Native.Sym, before a camera exists. Its original uniform reader skips those tables when absent. No executable symbol exists here. The golden oracle's temporary pointer substitutions are tests and must never supply production state.
+
+After verifying a matching push, carry forward only the earlier #41 camera-owned table and runtime binding. The v0.18.6 renderer is already partial. Leave its original symbol assignments and shader code intact. Isolate the native input lifetime in a separate bridge. Use the actual world camera, pinned storage and actual clock, area and target inputs from NWNAnalog. Require common numeric tables with DbKeyhole, correct follow ownership, cancellation without removing scriptable lanes, and release on camera withdrawal. No private writes from HostTarget or HostRuntime. This scope covers input ownership. Check the native terms with the original FeatureTerms and DbKeyhole.Write. Verify the camera state reads separately before changing their sources. Preserve the original camera and uniform calculations. No authorization for a new camera solver, synthetic game object or change to the shader implementation.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
