@@ -31,12 +31,19 @@ internal static unsafe class WorldSessionCheck
             try
             {
                 Console.WriteLine($"CX world release objects={SceneDb.Objects.Live} textures={TexRegistry.Note()}");
+                var casting = RustHost.CasterSnapshot();
+                Console.WriteLine($"CX shadow departure before slot={casting.FrameSeq} views={CasterPass.LastViews} sun={CasterPass.CascadeCount} cubes={CasterPass.CubeCount}");
                 int seq = AlloyRenderer.FrameSeq;
                 if (!TextureRetirement.LeaveModule() || AlloyRenderer.RetireStandaloneModule() ||
                     GameGate.InModule || seq != AlloyRenderer.FrameSeq)
                     throw new InvalidDataException("CX must retire one module without advancing the frame.");
                 DbFeed.FoldFrame();
                 Console.WriteLine($"CX module retired once at frame {seq}.");
+                var retired = RustHost.CasterSnapshot();
+                Console.WriteLine($"CX shadow departure after slot={retired.FrameSeq} views={CasterPass.LastViews} sun={CasterPass.CascadeCount} cubes={CasterPass.CubeCount}");
+                if (retired.FrameSeq != casting.FrameSeq || CasterPass.LastViews != 0 ||
+                    CasterPass.CascadeCount != 0 || CasterPass.CubeCount != 0)
+                    throw new InvalidDataException("CX retained shadow views or stepped a pass after module exit.");
             }
             finally
             {
@@ -58,6 +65,7 @@ internal static unsafe class WorldSessionCheck
         window.Attach(vk, hidden: true);
         DbId scene = DbScene.Create("sceneWorldNWNAnalog");
         DbId camera = DbCamera.Create(FacadeParts.NewCameraObject("camera"));
+        var lights = new AreaLightInputs();
         nint world = Facade.Mint(FacadeKind.Scene, scene);
         nint view = Facade.Mint(FacadeKind.Camera, camera);
         try
@@ -66,9 +74,9 @@ internal static unsafe class WorldSessionCheck
             DbCamera.AttachToScene(camera, scene);
             ((delegate* unmanaged<nint, int, int, int, byte, float, void>)SceneSlots.Table[6])(
                 world, 1, 1, TileBuild.EngineRing, 1, TileBuild.TileSize);
+            lights.Set(scene, true, new(.65f), new(.35f), Vector3.UnitZ);
             WorldShaderInputs.BindWorldInputs(camera);
             DbCamera.SetPosition(camera, new(5, 5, 3));
-            WorldShaderInputs.HostCamera(camera, 1000, 0, default);
             WindowInputs.PublishSession(true);
             try { AlloyRenderer.RetireStandaloneModule(); throw new InvalidDataException("Retired an active world."); }
             catch (InvalidOperationException e) when (e.Message == "Cannot retire a live world.") { }
@@ -81,9 +89,11 @@ internal static unsafe class WorldSessionCheck
             if (!SceneDb.Objects.Valid(placed) || ModelCache.RefsOf(model) == 0)
                 throw new InvalidDataException("CX rejected the placed model.");
             Console.WriteLine($"CX placed {model.Name} parts={SceneDb.ObjPartCount[placed.Index]}");
+            SceneDb.CamFollow[camera.Index] = placed;
+            WorldShaderInputs.HostCamera(camera, 1000, 0, default);
             // A new visible material may first request its textures during PrePresent.
             // Require real resident materials on the subsequent submitted view.
-            for (int frame = 0; frame < 2; ++frame)
+            for (int frame = 0; frame < 4; ++frame)
             {
                 long deadline = Environment.TickCount64 + 15000;
                 while (true)
@@ -103,6 +113,8 @@ internal static unsafe class WorldSessionCheck
                 if (RenderSnapshot.Building.ViewCount != 1 || DbFeed.ViewCount != 1)
                     throw new InvalidDataException("Missing native view.");
                 frames.Run(FramePhase.PrePresent);
+                var caster = RustHost.CasterSnapshot();
+                Console.WriteLine($"CX shadow slot={caster.FrameSeq} focus={FrameInputs.HasFocus} sun={FrameInputs.HasSun} diffuse={FrameInputs.HasAreaDiffuse}/{FrameInputs.AreaDiffuse} camera={FrameInputs.HasCamera} interior={FrameInputs.Interior} fresh={CasterPass.CascadesFresh} bounds={CasterGatherVk.BoundsStanding} lights={FrameInputs.LocalLightCount} views={CasterPass.LastViews} cascades={CasterPass.CascadeCount} cubes={CasterPass.CubeCount}");
                 var census = DrawRecipe.DiffuseCensus();
                 Console.WriteLine($"CX populated view: {AlloyRenderer.HostDraws} draws, {AlloyRenderer.HostSkipped} skipped, " +
                     $"{census.resolved}/{census.named} diffuse, held={vk.HostFrameHeld}, resolves={PostChain.ResolveSeq - resolves}");
@@ -121,9 +133,11 @@ internal static unsafe class WorldSessionCheck
         }
         finally
         {
+            SceneDb.CamFollow[camera.Index] = default;
             WorldShaderInputs.UnbindWorldInputs(camera);
             if (view != 0) Facade.Retire(view);
             DbCamera.Destroy(camera);
+            lights.Dispose();
             LiveClient.RetireUntiledPlacements(scene);
             if (world != 0) Facade.Retire(world);
             DbScene.Destroy(scene);

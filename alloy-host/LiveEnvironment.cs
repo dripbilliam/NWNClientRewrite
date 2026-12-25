@@ -46,33 +46,10 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
-    private DbId _sky, _ambient, _diffuse;
+    private readonly AreaLightInputs _areaLights = new();
     private FrameHoist _lighting;
     private int _areaFlags;
     private Vector3 _attenuation;
-
-    // Alloy's own scene light records. Both belong to the area, independent
-    // of the local lights carried by tiles and actors. A reach past the
-    // directional threshold identifies the sun in DbLights.Walk.
-    private DbId AreaLight(bool ambient)
-    {
-        const float reach = 10000f; // DbLights.SunReach
-        var id = SceneDb.Lights.Alloc();
-        if (id.IsNull) throw new InvalidOperationException("Alloy area light allocation failed.");
-        int k = id.Index;
-        SceneDb.LitObj[k] = _sky;
-        SceneDb.LitTile[k] = default;
-        SceneDb.LitPart[k] = SceneDb.LitMainSlot[k] = -1;
-        SceneDb.LitDef[k] = null;
-        SceneDb.LitPriority[k] = 0;
-        SceneDb.LitRange[k] = SceneDb.LitRangeAlt[k] = reach;
-        SceneDb.LitMultiplier[k] = 1f;
-        SceneDb.LitAmbientOnly[k] = ambient;
-        SceneDb.LitDynamic[k] = true;
-        SceneDb.LitShadow[k] = false;
-        SceneDb.LitPos[k] = Vector3.Zero;
-        return id;
-    }
 
     internal void SetLighting(int areaFlags, bool night, bool shadows, Vector3 ambient, Vector3 diffuse,
                               Vector3 direction, Vector3 curve)
@@ -81,33 +58,7 @@ internal sealed partial class LiveArea
             !float.IsFinite(direction.LengthSquared()) || !float.IsFinite(curve.LengthSquared()) ||
             curve.X <= 0 || curve.Y <= 0 || curve.Z < curve.Y)
             throw new InvalidDataException("Invalid area palette, direction or enhanced lamp settings.");
-        if (_sky.IsNull)
-        {
-            _sky = SceneDb.Objects.Alloc();
-            if (_sky.IsNull) throw new InvalidOperationException("Alloy could not allocate the area light owner.");
-            int o = _sky.Index;
-            DbFeed.InitObject(o);
-            SceneDb.ObjKindOf[o] = ObjKind.Empty;
-            SceneDb.ObjModel[o] = null;
-            SceneDb.ObjPos[o] = Vector3.Zero;
-            SceneDb.ObjRot[o] = Quaternion.Identity;
-            SceneDb.ObjScale[o] = 1f;
-            DbScene.JoinNew(Scene, _sky);
-            DbAnim.ObjectCreated(_sky);
-            _ambient = AreaLight(true);
-            _diffuse = AreaLight(false);
-        }
-
-        SceneDb.SceneAmbient[Scene.Index] = SceneDb.LitColour[_ambient.Index] = ambient;
-        int d = _diffuse.Index;
-        SceneDb.LitColour[d] = diffuse;
-        SceneDb.LitShadow[d] = shadows;
-        Vector3 position = direction.LengthSquared() > 1e-8f
-            ? Vector3.Normalize(direction) * SceneDb.LitRange[d] : Vector3.Zero;
-        // DbLights can reuse the entire rig across frames. Invalidate the sun
-        // only when its source changes or the area retires.
-        if (SceneDb.LitPos[d] != position) FrameInputs.HasSun = false;
-        SceneDb.LitPos[d] = position;
+        _areaLights.Set(Scene, shadows, ambient, diffuse, direction);
         _areaFlags = areaFlags;
         _attenuation = curve;
         _lighting = new FrameHoist
@@ -162,7 +113,7 @@ internal sealed partial class LiveArea
         if (!AlloyLights.AttenLatched) throw new InvalidOperationException("Alloy rejected lamp falloff.");
     }
 
-    internal bool SunShadows => SceneDb.Lights.Valid(_diffuse) && SceneDb.LitShadow[_diffuse.Index];
+    internal bool SunShadows => _areaLights.SunShadows;
 
     internal object LightStats() => new
     {
@@ -202,16 +153,8 @@ internal sealed partial class LiveArea
 
     private void ClearAreaLights()
     {
-        FrameInputs.HasSun = false;
         FrameInputs.FogOn = false;
         Array.Clear(ScreenOwner.ClearRgba, 0, 3);
-        if (SceneDb.Lights.Valid(_ambient)) SceneDb.Lights.Free(_ambient);
-        if (SceneDb.Lights.Valid(_diffuse)) SceneDb.Lights.Free(_diffuse);
-        if (SceneDb.Objects.Valid(_sky))
-        {
-            DbScene.ObjectDied(_sky);
-            DbAnim.ObjectRetired(_sky);
-            SceneDb.Objects.Free(_sky);
-        }
+        _areaLights.Dispose();
     }
 }
