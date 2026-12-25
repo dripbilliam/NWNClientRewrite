@@ -10,7 +10,7 @@ internal static class StartupCheck
 {
     public static void Main(string[] args)
     {
-        bool client = args is ["--profile"] or ["--device-only"];
+        bool client = args is ["--profile"] or ["--device-only"] or ["--caster-original"];
         string root = Directory.CreateTempSubdirectory("cx-startup-").FullName;
         string logs = NWNAnalog.AlloyHost.Program.ConfigureDirectories(profile: client ? Path.Combine(root, "settings") : null, dataRoot: root);
         ExtenderLog.MoveTo(logs);
@@ -74,6 +74,12 @@ internal static class StartupCheck
             if (AlloyGateInputs.HasWorldSource) throw new InvalidOperationException("Released clock still available");
             return;
         }
+        if (args is ["--caster-original"])
+        {
+            using var original = new NWNAnalog.AlloyHost.RendererSession(log);
+            CasterInputCheck.WithoutDatabase(log, original.Hooks);
+            return;
+        }
         if (args is ["--device-only"])
         {
             var device = AlloyDevice.Vulkan(log) ?? throw new InvalidOperationException("No Vulkan device");
@@ -113,6 +119,12 @@ internal static class StartupCheck
                 session.Initialize();
                 if (!withClock) throw new InvalidDataException("Clockless startup accepted");
             }
+            catch (InvalidOperationException) when (client)
+            {
+                Console.WriteLine($"CX caster preflight hooks={session.Hooks.RustHandle != 0} frames={FrameRegistry.Global.RustHandle != 0} " +
+                    $"game={EngineLayout.KeyOk} shadowStage={RustHost.P18SceneInputsTryBeginPass()} Rust armed={RustHost.CasterSnapshot().Armed}");
+                throw;
+            }
             catch (InvalidOperationException e) when (!withClock && e.Message == "CX declined the standalone renderer inputs.")
             {
                 Console.WriteLine(e.Message);
@@ -125,6 +137,7 @@ internal static class StartupCheck
                 Console.WriteLine($"Client profile device faults={vk.Faults}");
                 try { session.Initialize(); throw new InvalidDataException("Duplicate startup accepted"); }
                 catch (InvalidOperationException e) when (e.Message.Contains("already committed")) { }
+                CasterInputCheck.Started(log, session.Hooks);
                 ShaderInputCheck.Run(log);
             }
             var frames = FrameRegistry.Global;

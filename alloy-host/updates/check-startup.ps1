@@ -126,23 +126,24 @@ try {
         if ($LASTEXITCODE) { throw "Startup input check failed for $case" }
     }
     # Keep CX's deliberate copy failures in a process separate from the real, zero-fault startup.
-    foreach ($mode in 'initialize', 'no-clock', 'device-only', 'profile') {
-        $env:CX_SELFCHECK = if ($mode -in 'profile', 'device-only') { $null } else { '1' }
+    foreach ($mode in 'initialize', 'no-clock', 'device-only', 'caster-original', 'profile') {
+        $env:CX_SELFCHECK = if ($mode -in 'profile', 'device-only', 'caster-original') { $null } else { '1' }
         $result = "$run/$mode.txt"
         $options = @()
         if ($mode -ne 'initialize') { $options += "--$mode" }
         & $dotnet "$run/bin/StartupCheck.dll" @options *> $result
         $rc = $LASTEXITCODE
         Write-Output "Trial $mode exited $rc"
-        Get-Content -LiteralPath $result | Select-String 'faults=|CX released frame|CX next target|CX viewport |Rust Lit staging|CX camera |Camera words |World shader binding|SelfCheck.*FAIL|SelfCheck SKIPPED|Frame sequence|Gate=|Armed=|hook owner|Unhandled exception|DeviceCheck: passed|Weather.SelfCheck|TexRegistry.UploadApprovedExamples.SelfCheck' |
+        Get-Content -LiteralPath $result | Select-String 'faults=|CX caster |CX released frame|CX next target|CX viewport |Rust Lit staging|CX camera |Camera words |World shader binding|SelfCheck.*FAIL|SelfCheck SKIPPED|Frame sequence|Gate=|Armed=|hook owner|Unhandled exception|DeviceCheck: passed|Weather.SelfCheck|TexRegistry.UploadApprovedExamples.SelfCheck' |
             ForEach-Object { $_.Line }
         if ($rc) { Get-Content -LiteralPath $result -Tail 14; throw "$mode failure $rc" }
         if ($mode -eq 'profile' -and (@(Select-String -LiteralPath $result -SimpleMatch 'CX viewport ').Count -ne 3 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'CX released frame rect 0x0, scale 1, target 0x0').Count -ne 2 -or
             !(Select-String -LiteralPath $result -SimpleMatch 'CX reopened target 640x360, faults=0' -Quiet) -or
+            @(Select-String -LiteralPath $result -SimpleMatch 'CX caster slot 0 -> 1 -> 1, views=0').Count -ne 1 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'Rust Lit staging').Count -ne 4 -or
             !(Select-String -LiteralPath $result -SimpleMatch 'World shader binding, native terms' -Quiet))) {
-            throw 'The client profile did not exercise camera, shader and window lifetimes.'
+            throw 'The client profile did not exercise caster, camera, shader and window lifetimes.'
         }
     }
     if (git -C $stock status --porcelain) { throw 'Release checkout changed.' }

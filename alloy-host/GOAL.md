@@ -647,6 +647,12 @@ Verified project 84e18a18b8e08d0ce2b314335f77bd972aa824b2 and bundle 510aa23262e
 
 Apply existing approval 13 only for the real window, physical target dimensions and GUI scale. After publishing and verifying a further project checkpoint with the partial declaration bundle, keep the binding and release in NWNAnalog's separate SeamFrame.Bridge.cs. The window retains its pinned storage, and CX performs sampling on first view. Share the client's window producer with the isolated startup checks. Verify A/B/A changes, scale and input validation, wrong owners, repeated views, snapshot release and teardown. No changes to the original game, GUI policy or camera calculations. The original HUD input exception is separate.
 
+### 50. Carry forward only the #41 and #27 shadow startup input
+
+Existing approval 7 permits CX arena triangle submission without the original executable's primitive hooks. The stock v0.18.6 CasterPass.Initialize was exercised with the actual HookService, shadow.enabled and shadow.casters on and stage 4. It logged "primitive-type table unresolved" and never armed. The remaining ChainVdoRepack call also needs the original game. Neither input exists in the database path. The old setup helper no longer exists, and a separate partial cannot enter Initialize between those checks and CasterGather.Init without replacing the original startup logic or supplying fabricated pointers.
+
+Rechecked the authorized push of b3fc3fd32d14f8119a69f4b438970b7118d02f0d and matching bundle 5911d667233c5bc03fc8abc656dc7e3eccb71db7 before the standalone change. Keep only an instance condition around the two game hook requirements in CasterPass.cs. CasterPass.Bridge.cs supplies the arena source only with the active CX database pass, refuses a second owner and calls Initialize. Leave both normal hook checks and the original shader, settings, self-check, gather, Rust service and pool startup intact. CasterRange in this release already uses DbCasterRange and MeshArenaDraw, so discard the prior standalone range patch. Do not write any arm bit or call OnPassSlot from the host. NWNAnalog's CasterTelemetry.Bridge.cs reads the existing Rust snapshot without draining counters. No other shadow behavior or module edge covered here.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

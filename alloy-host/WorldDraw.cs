@@ -55,11 +55,9 @@ public sealed unsafe partial class AlloyRenderer
         if (!AttachStandaloneWorldPasses(log))
             throw new InvalidOperationException("CX refused standalone renderer pass registration.");
         new SceneInputs().Initialize(log, null!);
-#endif
         if (!Shadows.Enabled.Boot || Shadows.Stage.Boot < 4 || !Shadows.Gather.V ||
             !CasterPass.InitializeStandalone(log))
             throw new InvalidOperationException("CX refused the standalone shadow pass.");
-#if !NWNANALOG_STANDALONE
         // Approved standalone startup exception. CX normally reads this setting
         // after nwmain's symbol checks, before building the vertex programs.
         _skinning = Renderer.OwnSkin.Boot;

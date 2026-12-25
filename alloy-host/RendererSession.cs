@@ -32,6 +32,11 @@ internal sealed class RendererSession : IDisposable
             throw new InvalidOperationException("Alloy requires ownskin for the standalone world.");
         new SceneInputs().Initialize(_log, Hooks);
         WindowInputs.BindFrame();
+        if (!Shadows.Enabled.Boot || Shadows.Stage.Boot < 4 || !Shadows.Gather.V ||
+            !CasterPass.InitializeArena(_log, Hooks))
+            throw new InvalidOperationException("CX refused the standalone shadow pass.");
+        if (RustHost.CasterSnapshot().Armed != 1)
+            throw new InvalidOperationException("CX's native shadow service did not start.");
     }
 
     // CX registers both the Vulkan device and its consumers in the same walk.

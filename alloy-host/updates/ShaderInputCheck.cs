@@ -160,7 +160,11 @@ internal static unsafe class ShaderInputCheck
                     SceneDb.ObjScene[actor.Index] = scene;
                     SceneDb.ObjPos[actor.Index] = new(43.747f, 42.730f, 1);
                     Exercise(target, scene, camera, actor, previous, spell);
-                    if (spell == 58) FrameInputCheck.Run(scene, camera);
+                    if (spell == 58)
+                    {
+                        FrameInputCheck.Run(scene, camera);
+                        CasterInputCheck.ShadowSlot(camera);
+                    }
                 }
                 finally
                 {
