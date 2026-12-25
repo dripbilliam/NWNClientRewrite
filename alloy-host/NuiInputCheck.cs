@@ -610,7 +610,16 @@ internal static class NuiInputCheck
                 _ => throw new InvalidOperationException("Unexpected text lookup."),
                 _ => throw new InvalidOperationException("Unexpected item lookup.")))
             {
+                // AtlasEpoch changes on an actual sheet rebuild, independently
+                // of the size of the glyph set or the speed of this machine.
+                int before = CX.Ui.TextRig.AtlasEpoch;
                 session.StartHeld(log);
+                int rebuilds = CX.Ui.TextRig.AtlasEpoch - before;
+                Console.WriteLine($"NUI card startup admission={i + 1} atlasRebuilds={rebuilds}");
+                if (rebuilds is < 0 or > 1)
+                    throw new InvalidOperationException($"CX card startup rebuilt the font sheet {rebuilds} times.");
+                if (CX.Services.Cards.CardService.Context != session.Owner.Live.Context)
+                    throw new InvalidOperationException("CX card registration lost its NUI owner.");
                 CheckImageGates();
                 List<(string, int)> sent = [];
                 List<int> drag = [], menus = [];
@@ -641,9 +650,10 @@ internal static class NuiInputCheck
                     if (knob.Enforced) knob.Release();
                 }
             }
-            if (Capabilities.Collect("0").Any(p => Held(p.Name) || p.Name is "cx_cap_drag" or "cx_cap_menu" or
+            if (CX.Services.Cards.CardService.Context != 0 || Capabilities.Collect("0").Any(p =>
+                Held(p.Name) || p.Name is "cx_cap_drag" or "cx_cap_menu" or "cx_cap_card" or
                 "cx_cap_nuirender" or "cx_cap_itemicon" or "cx_cap_lookicon" or "cx_cap_modelview"))
-                throw new InvalidOperationException("Retired NUI session retained a held-image capability.");
+                throw new InvalidOperationException("Retired NUI session retained its card owner or a held-image capability.");
         }
         Console.WriteLine("NUI heldpick/heldimage: two admissions, each 2/3, 0/0, 2/3, disconnected.");
     }

@@ -64,10 +64,25 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         try
         {
             ItemMenuService.StartStandalone(_owner.Live.Context, log);
-            try { CardService.StartStandalone(_owner.Live.Context, log, LiveClient.NuiCardSubject, LiveArea.NuiCardIcon); }
+            // Match CX ServiceHost's startup batch. Registration asks TextRig
+            // for a group of faces before the accepted client can announce.
+            bool started = false;
+            try
+            {
+                TextRig.BeginBatch();
+                bool baked;
+                try
+                {
+                    CardService.StartStandalone(_owner.Live.Context, log, LiveClient.NuiCardSubject, LiveArea.NuiCardIcon);
+                    started = true;
+                }
+                finally { baked = TextRig.EndBatch(); }
+                if (!baked) throw new InvalidOperationException("CX card font registration failed.");
+            }
             catch
             {
-                ItemMenuService.StopStandalone(_owner.Live.Context);
+                try { if (started) CardService.StopStandalone(_owner.Live.Context); }
+                finally { ItemMenuService.StopStandalone(_owner.Live.Context); }
                 throw;
             }
         }
