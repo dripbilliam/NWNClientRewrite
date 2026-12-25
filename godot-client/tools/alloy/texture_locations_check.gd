@@ -20,20 +20,25 @@ func write(path: String, data: PackedByteArray) -> bool:
 func make_hak(data: PackedByteArray) -> PackedByteArray:
 	var out := "HAK V1.0".to_ascii_buffer()
 	out.resize(160)
-	out.encode_u32(16, 1)
+	out.encode_u32(16, 2)
 	out.encode_u32(24, 160)
-	out.encode_u32(28, 184)
+	out.encode_u32(28, 208)
 	out.append_array("locfile".to_ascii_buffer())
-	out.resize(192)
+	out.resize(184)
+	out.append_array("locarchive".to_ascii_buffer())
+	out.resize(224)
 	out.encode_u16(180, DDS)
-	out.encode_u32(184, 192)
-	out.encode_u32(188, data.size())
+	out.encode_u32(200, 1)
+	out.encode_u16(204, DDS)
+	for i in 2:
+		out.encode_u32(208 + 8 * i, 224)
+		out.encode_u32(212 + 8 * i, data.size())
 	out.append_array(data)
 	return out
 
 func check_cx(root: String, name: String, location: Array, table_kind: int) -> bool:
 	var args := OS.get_cmdline_user_args()
-	if args.size() == 1: return true
+	if args.size() == 1 or args[1] == "session": return true
 	var repo := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
 	var dotnet := repo.path_join(".cache/alloy-toolchain/dotnet/dotnet.exe")
 	var assembly := repo.path_join(".cache/cx18/.cache/" + args[1] + "/bin/StartupCheck.dll")
@@ -62,7 +67,7 @@ func run(root: String, scratch: String) -> bool:
 	var loose := scratch.path_join("locfile.dds")
 	if not check(write(hak, make_hak(data)) and catalog.mount_erf(hak, 10), "Cannot mount HAK"): return false
 	var erf: Variant = catalog.texture_location("locfile", DDS)
-	check(erf is Array and erf[0] == 2 and erf[3] == 192 and erf[4] == data.size() and
+	check(erf is Array and erf[0] == 2 and erf[3] == 224 and erf[4] == data.size() and
 		catalog.resource_kind("locfile", DDS) == 3 and catalog.read_resource("locfile", DDS) == data,
 		"Wrong HAK record")
 	if not check(catalog.apply_resource_alias("S", DDS, "loc_alias", "locfile"), "Cannot set alias"): return false
@@ -76,6 +81,13 @@ func run(root: String, scratch: String) -> bool:
 	check(catalog.apply_resource_alias("S", DDS, "locfile", name) and
 		catalog.texture_location("loc_alias", DDS) == loc and catalog.texture_location("locfile", DDS) == bif,
 		"Alias was applied more than once")
+	if OS.get_cmdline_user_args().size() == 2 and OS.get_cmdline_user_args()[1] == "session":
+		var extension := "res://tools/alloy/alloy.gdextension"
+		if not GDExtensionManager.is_extension_loaded(extension):
+			if not check(GDExtensionManager.load_extension(extension) == GDExtensionManager.LOAD_STATUS_OK,
+					"Cannot load the texture check extension"): return false
+		var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
+		if not check(result is String and result.is_empty(), "Native texture session " + str(result)): return false
 	if not check_cx(root, name, bif, catalog.resource_kind(name, DDS)): return false
 	if not check_cx(root, name, erf, old.resource_kind("loc_alias", DDS)): return false
 	if not check_cx(root, name, loc, catalog.resource_kind("loc_alias", DDS)): return false
@@ -86,7 +98,7 @@ func run(root: String, scratch: String) -> bool:
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 1 and (args.size() != 2 or args[1] not in ["shader-test", "startup-check"]):
+	if args.size() != 1 and (args.size() != 2 or args[1] not in ["shader-test", "startup-check", "session"]):
 		quit(2)
 		return
 	var scratch := OS.get_user_data_dir().path_join("texture-location-" + str(OS.get_process_id()) + "-" + str(Time.get_ticks_usec()))

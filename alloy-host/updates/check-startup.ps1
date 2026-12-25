@@ -138,8 +138,9 @@ try {
         $env:CX_SELFCHECK = $null
         & $dotnet "$run/bin/StartupCheck.dll" --material (Resolve-Path -LiteralPath $Key).Path
         if ($LASTEXITCODE) { throw 'Installed CX material check failed' }
+        & "$PSScriptRoot/check-texture-session.ps1" -BuildRoot $stage -Key $Key -RustLibrary $built
     } else {
-        Write-Output 'Installed material check skipped. Supply -Key with nwn_base.key to run it.'
+        Write-Output 'Installed material and texture session checks skipped. Supply -Key with nwn_base.key to run it.'
     }
     # Keep CX's deliberate copy failures in a process separate from the real, zero-fault startup.
     foreach ($mode in 'initialize', 'no-clock', 'device-only', 'caster-original', 'profile', 'window') {

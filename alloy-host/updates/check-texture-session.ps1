@@ -1,0 +1,80 @@
+#Requires -Version 7.2
+# Called by check-startup.ps1 inside its isolated VS and .NET environment.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$BuildRoot,
+    [Parameter(Mandatory)][string]$Key,
+    [Parameter(Mandatory)][string]$RustLibrary
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$stage = (Resolve-Path -LiteralPath $BuildRoot).Path
+if ($stage -eq $root -or !$IsWindows) { throw 'Expected an isolated Windows build.' }
+$source = Join-Path $root 'godot-client'
+$native = Join-Path $stage '.cache/alloy-host/native'
+$work = Join-Path $stage 'references/cx-standalone-pose'
+$fixture = Join-Path $stage '.cache/texture-session'
+$project = Join-Path $fixture 'godot-client'
+$tools = Join-Path $root '.cache/alloy-toolchain/dotnet'
+$bin = Join-Path $fixture '.cache/alloy-host/bin/NWNAnalog.AlloyHost/release_win-x64'
+$extension = Join-Path $project '.cache/alloy'
+$game = Split-Path -Parent (Split-Path -Parent (Resolve-Path -LiteralPath $Key).Path)
+if ((Resolve-Path -LiteralPath "$game/data/nwn_base.key").Path -ne (Resolve-Path -LiteralPath $Key).Path) {
+    throw 'Expected the base installation KEY.'
+}
+$godot = Join-Path $source '.tools/Godot_v4.7.2-stable_win64_console.exe'
+if ((Get-FileHash -LiteralPath $godot).Hash -ne 'C8F0A6BC45A19B33541501E57F6F7CD972AB18453743266339D495CBBE846643') {
+    throw 'Unexpected Godot binary.'
+}
+foreach ($folder in $bin, $extension, "$project/tools/alloy") {
+    [void][IO.Directory]::CreateDirectory($folder)
+}
+# The extension locates its own repo-relative runtime. Keep the regular host and DLL untouched.
+foreach ($dir in 'host/fxr/10.0.16', 'shared/Microsoft.NETCore.App/10.0.16') {
+    $destination = "$fixture/.cache/alloy-toolchain/dotnet/$dir"
+    [void][IO.Directory]::CreateDirectory($destination)
+    Get-ChildItem -LiteralPath "$tools/$dir" -File | Copy-Item -Destination $destination -Force
+}
+$buildLog = Join-Path $fixture 'build.txt'
+& "$tools/dotnet.exe" build "$PSScriptRoot/StartupCheck.csproj" -c Release -o $bin `
+    -p:AssemblyName=NWNAnalog.AlloyHost "-p:BaseIntermediateOutputPath=$fixture/obj/" `
+    "-p:Cx=$work" "-p:NativeFolder=$native" "-p:RustLibrary=$RustLibrary" `
+    "-p:RuntimeFolder=$native/runtime" "-p:NuiLibrary=$root/.cache/alloy-host/native/nwnnui.dll" `
+    "-p:RestoreSources=$env:NUGET_PACKAGES" -p:UseSharedCompilation=false -p:NuGetAudit=false --verbosity quiet *> $buildLog
+if ($LASTEXITCODE) { Get-Content $buildLog -Tail 14; throw 'Texture session build failed.' }
+if ((Get-FileHash "$bin/cxrs.dll").Hash -ne (Get-FileHash $RustLibrary).Hash) { throw 'Wrong Rust library.' }
+
+$headers = "$tools/packs/Microsoft.NETCore.App.Host.win-x64/10.0.16/runtimes/win-x64/native"
+Push-Location -LiteralPath $extension
+try {
+    & cl.exe /nologo /DNWNANALOG_TEXTURE_CHECK /O2 /EHsc /W4 /WX /std:c++17 /MD /LD `
+        /I "$source/.tools/extension-api" /I $headers "$source/tools/alloy/alloy.cpp" /Fe:alloy.dll /link /INCREMENTAL:NO
+    if ($LASTEXITCODE) { throw 'Texture extension build failed.' }
+} finally { Pop-Location }
+# Stage only the fixture and the scripts it references.
+$queue = [Collections.Generic.Queue[string]]::new()
+$visited = [Collections.Generic.HashSet[string]]::new()
+$queue.Enqueue('tools/alloy/texture_locations_check.gd')
+while ($queue.Count) {
+    $script = $queue.Dequeue()
+    if (!$visited.Add($script)) { continue }
+    $path = Join-Path $source $script
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent "$project/$script"))
+    Copy-Item -LiteralPath $path -Destination "$project/$script" -Force
+    foreach ($match in [regex]::Matches([IO.File]::ReadAllText($path), '(?:preload|load)\("res://([a-zA-Z0-9_/-]+\.gd)"\)')) {
+        $queue.Enqueue($match.Groups[1].Value)
+    }
+}
+Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$project/tools/alloy" -Force
+[IO.File]::WriteAllText("$project/project.godot", "config_version=5`n[application]`nconfig/name=`"NWNAnalogTextureCheck`"`n")
+$log = Join-Path $fixture 'session.txt'
+& $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session *> $log
+$rc = $LASTEXITCODE
+Get-Content $log | Select-String 'CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
+if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog release verified' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX live catalog upload').Count -ne 3 -or
+    (Select-String -LiteralPath $log -Pattern 'SCRIPT ERROR|^ERROR' -Quiet)) {
+    Get-Content $log -Tail 20
+    throw 'CX texture session failed.'
+}

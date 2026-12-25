@@ -124,9 +124,10 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static int PreMainOpen(int view, delegate* unmanaged<byte*, int, byte**, int> read,
+    public static int PreMainOpenWithFiles(int view, delegate* unmanaged<byte*, int, byte**, int> read,
         delegate* unmanaged<byte*, int, int> kind,
-        delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate, int role)
+        delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate,
+        delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> file, int role)
     {
         try
         {
@@ -135,7 +136,7 @@ public static unsafe partial class LiveClient
                 GameGate.InModule || view <= Math.Max(_preMainRetired, Math.Max(_preBrowserRetired, _preNoticeRetired)) || !UiHostService.StandaloneActive || !GuiPass.Capturing)
                 throw new InvalidOperationException("Invalid pregame menu admission.");
             if (role is not (>= 0 and <= 10 or 12 or 13 or 15 or 16 or 17 or 18 or 19 or 20 or 21 or 22 or 23 or 24 or 25 or 28 or 29 or 30 or 31 or 33 or 34 or LoadingRole)) throw new InvalidOperationException("Invalid pregame role.");
-            _resources = new SessionCatalog(read, kind, locate);
+            _resources = new SessionCatalog(read, kind, locate, file);
             try
             {
                 AttachCatalog(_resources);

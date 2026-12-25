@@ -17,11 +17,14 @@ internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposab
     internal int ShaderRequests { get; private set; }
 
     internal SessionCatalog(delegate* unmanaged<byte*, int, byte**, int> read, delegate* unmanaged<byte*, int, int> kind,
-                            delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate)
+                            delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate,
+                            delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> file)
     {
         if (read == null) throw new ArgumentNullException(nameof(read));
         if (kind == null) throw new ArgumentNullException(nameof(kind));
         if (locate == null) throw new ArgumentNullException(nameof(locate));
+        if (file == null) throw new ArgumentNullException(nameof(file));
+        _file = file;
         _read = read;
         _kind = kind;
         _locate = locate;
@@ -91,5 +94,7 @@ internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposab
         _read = null;
         _kind = null;
         _locate = null;
+        _file = null;
+        _path = null;
     }
 }

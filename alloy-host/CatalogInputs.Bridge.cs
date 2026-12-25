@@ -33,6 +33,9 @@ internal static unsafe partial class TexRegistry
     private static Exception? _catalogFailure;
 
 #if NWNANALOG_STANDALONE
+    internal static bool CatalogAccessible => _catalogFailure == null;
+    internal static void CatalogFailed(Exception error) => _catalogFailure ??= error;
+
     private static byte[]? ReadSessionBytes(string name, ushort type, out string? why)
     {
         why = null;

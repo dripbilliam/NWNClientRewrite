@@ -11,7 +11,7 @@ internal static class StartupCheck
     public static void Main(string[] args)
     {
         bool window = args is ["--window"] or ["--show-window"];
-        bool client = window || args is ["--texture", ..] or ["--material", _] or ["--profile"] or ["--device-only"] or ["--caster-original"];
+        bool client = window || args is ["--session-textures"] or ["--texture", ..] or ["--material", _] or ["--profile"] or ["--device-only"] or ["--caster-original"];
         string root = Directory.CreateTempSubdirectory("cx-startup-").FullName;
         string logs = NWNAnalog.AlloyHost.Program.ConfigureDirectories(profile: client ? Path.Combine(root, "settings") : null, dataRoot: root);
         ExtenderLog.MoveTo(logs);
@@ -164,9 +164,14 @@ internal static class StartupCheck
                 frames.Names(FramePhase.PrePresent).Count(n => n == "SeamDraw.frame") != (withClock ? 1 : 0) ||
                 frames.Names(FramePhase.PostPresent).Count(n => n == "AlloyRenderer.endFrame") != 1)
                 throw new InvalidDataException("Missing or duplicate service registration");
+            if (args is ["--session-textures"])
+            {
+                NWNAnalog.AlloyHost.LiveClient.ExerciseTextureSession(log);
+                return;
+            }
             if (args is ["--texture", ..])
             {
-                Console.WriteLine($"Texture device after startup: {VkTextures.Absent(log)}, owned={OwnedTextures.Armed}");
+                Console.WriteLine($"CX texture ownership armed={OwnedTextures.Armed}");
                 MaterialInputCheck.Texture(args, log);
                 return;
             }

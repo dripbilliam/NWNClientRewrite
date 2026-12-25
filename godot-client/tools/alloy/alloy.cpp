@@ -119,6 +119,14 @@ using SelfAction = int (*)(int64_t, uint32_t, const char*, int64_t, int, int, in
 using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlots = int (*)(int64_t, int, void*, ItemSlot);
 using KindFn = int (*)(const char*, int);
+struct TextureFile {
+ int kind;
+ uint32_t table;
+ int64_t offset;
+ int stored, plain, compressed, res_type;
+};
+static_assert(sizeof(TextureFile) == 32);
+using TextureFileFn = int (*)(const char*, int, TextureFile*, char*, int);
 using CompleteRead = void (*)(void*, const uint8_t*, int, const char*);
 using LocateFn = int64_t (*)(const char*, int, void*, CompleteRead);
 // A null name delivers a pose contact to the dedicated footfall callback.
@@ -181,7 +189,7 @@ struct Client {
  int (*startup_close)();
  int (*movie_draw)(int, int, double, double, int, int, int, int, const uint8_t*, int);
  int (*movie_close)();
- int (*pre_main_open)(int, ReadFn, KindFn, LocateFn, int);
+ int (*pre_main_open)(int, ReadFn, KindFn, LocateFn, TextureFileFn, int);
  int (*pre_main_select)(int, int, int);
  int (*pre_keys_open)(int, int);
  int (*pre_video_open)(int, int);
@@ -207,9 +215,9 @@ struct Client {
  int (*pre_browser_pointer)(int, int, int, const char*);
  int (*pre_browser_text)(int, int, char*, int, int*);
  decltype(pre_main_close) pre_browser_close;
- int (*open_area)(int, int, int, double, int, ReadFn, KindFn, LocateFn);
+ int (*open_area)(int, int, int, double, int, ReadFn, KindFn, LocateFn, TextureFileFn);
  int (*reload_models)(int, const char* const*, int);
- int (*check_catalog)(ReadFn, KindFn, LocateFn);
+ int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn);
  int (*grass_options)(int, int, double, double, double, double, int);
  int (*grass_material)(int, int, const char*, double, double, double, double, double,
                        double, double, double, double, double, double, double);
@@ -707,6 +715,10 @@ void bind_client() {
   std::memcpy(&destination, &function, sizeof(function));
  };
  Client api{};
+#ifdef NWNANALOG_TEXTURE_CHECK
+ bind("CheckTextureSession", api.check_catalog);
+ bind("TextureSessionError", api.last_error);
+#else
  bind("StartWindow", api.start_window);
  bind("OpenDevice", api.device_open);
  bind("ReceiveDevice", api.device_receive);
@@ -762,7 +774,7 @@ void bind_client() {
  bind("StartupClose", api.startup_close);
  bind("MovieDraw", api.movie_draw);
  bind("MovieClose", api.movie_close);
- bind("PreMainOpen", api.pre_main_open);
+ bind("PreMainOpenWithFiles", api.pre_main_open);
  bind("PreMainSelect", api.pre_main_select);
  bind("PreKeysOpen", api.pre_keys_open);
  bind("PreVideoOpen", api.pre_video_open);
@@ -820,9 +832,9 @@ void bind_client() {
  bind("PreBrowserPointer", api.pre_browser_pointer);
  bind("PreBrowserText", api.pre_browser_text);
  bind("PreBrowserClose", api.pre_browser_close);
- bind("OpenAreaWithSource", api.open_area);
+ bind("OpenAreaWithFiles", api.open_area);
  bind("ReloadModels", api.reload_models);
- bind("CheckCatalogWithSource", api.check_catalog);
+ bind("CheckCatalogWithFiles", api.check_catalog);
  bind("GrassOptions", api.grass_options);
  bind("GrassMaterial", api.grass_material);
  bind("AreaLights", api.area_lights);
@@ -1224,6 +1236,7 @@ void bind_client() {
  bind("Stats", api.stats);
  bind("PlayerSample", api.player_sample);
  bind("LastError", api.last_error);
+#endif
  client = api;
 }
 
@@ -2702,6 +2715,8 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
+#include "texture_file.bridge.inl"
+
 enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiDebug, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
                 DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey,
                 ConfigOpen, ConfigSync, ConfigEvent, ConfigClose, ConfigPointer, ConfigKey, ConfigFlags, ConfigBounds,
@@ -2735,7 +2750,7 @@ enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, De
                 DmTreeLine, DmTreeSelect, DmTreeSpan, DmTreeScroll, DmTreeMetrics,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 LoadingUpdate, LoadingDraw, LoadingArtReady, LoadingPick, LoadingClose,
-                StartupDraw, StartupClose, MovieDraw, MovieClose, PreMainOpen, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PanelSurface, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
+                StartupDraw, StartupClose, MovieDraw, MovieClose, PreMainOpenWithFiles, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PanelSurface, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
                 PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreResourceProgress, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, LevelOpen, LevelPresented, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreInformationVoice, PreAppearanceBegin, PreAppearancePiece, PreAppearancePose, PreAppearanceColor, PreAppearancePlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
                 KeysOpen, KeysRef, KeysLabel, KeysBounds, KeysPick, KeysClose, KeysPage, KeysRow, KeysWindow, KeysRail,
@@ -2821,7 +2836,7 @@ Method methods[] = {
  {Op::StartupClose, "startup_close", "", {}},
  {Op::MovieDraw, "movie_draw", "iiffiiiiB", {"width", "height", "delta", "gui_scale", "frame_width", "frame_height", "display_width", "display_height", "rgba"}},
  {Op::MovieClose, "movie_close", "", {}},
- {Op::PreMainOpen, "pre_main_open", "ioi", {"view", "catalog", "role"}},
+ {Op::PreMainOpenWithFiles, "pre_main_open", "ioi", {"view", "catalog", "role"}},
  {Op::PreMainSelect, "pre_main_select", "iii", {"view", "next_view", "options"}},
  {Op::PreKeysOpen, "pre_keys_open", "ii", {"parent_view", "view"}},
  {Op::PreVideoOpen, "pre_video_open", "ii", {"parent_view", "view"}},
@@ -3365,6 +3380,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    else integers[i] = static_cast<int>(number);
   }
  }
+#ifdef NWNANALOG_TEXTURE_CHECK
+ if (method.op != Op::CheckCatalog) return "Isolated texture check only";
+#endif
  bind_client();
  int rc;
  switch (method.op) {
@@ -3623,10 +3641,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::MovieClose:
    rc = client.movie_close();
    break;
-  case Op::PreMainOpen:
+  case Op::PreMainOpenWithFiles:
    invocation.bind(args[1]);
    catalog->pre_main = true;
-   rc = client.pre_main_open(integers[0], read_resource, resource_kind, locate_resource, integers[2]);
+   rc = client.pre_main_open(integers[0], read_resource, resource_kind, locate_resource, texture_file, integers[2]);
    if (!rc) {
     // If a callback failed despite admission, unwind the admitted view before
     // dropping its source. A rejected close leaves the binding for shutdown.
@@ -3844,7 +3862,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::BeginArea:
    invocation.bind(args[5]);
    rc = client.open_area(integers[0], integers[1], integers[2], numbers[3], integers[4],
-                         read_resource, resource_kind, locate_resource);
+                         read_resource, resource_kind, locate_resource, texture_file);
    if (!rc && invocation.failure.empty()) invocation.drop_catalog = false;
    break;
   case Op::ReloadModels: {
@@ -3866,7 +3884,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::CheckCatalog:
    invocation.bind(args[0]);
-   rc = client.check_catalog(read_resource, resource_kind, locate_resource);
+   rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file);
    break;
   case Op::GrassOptions:
    rc = client.grass_options(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5], integers[6]); break;

@@ -13,9 +13,10 @@ public static unsafe partial class LiveClient
 {
     // Exercise the same native callbacks without starting a window or a GPU.
     [UnmanagedCallersOnly]
-    public static int CheckCatalogWithSource(delegate* unmanaged<byte*, int, byte**, int> read,
+    public static int CheckCatalogWithFiles(delegate* unmanaged<byte*, int, byte**, int> read,
                                    delegate* unmanaged<byte*, int, int> kind,
-                                   delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate)
+                                   delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate,
+                                   delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> file)
     {
         try
         {
@@ -24,18 +25,10 @@ public static unsafe partial class LiveClient
             // The same library root as StartWindow. MeshArena's CPU allocations
             // use the staged VMA library even when there is no Vulkan device.
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
-            using var source = new SessionCatalog(read, kind, locate);
+            using var source = new SessionCatalog(read, kind, locate, file);
             byte[]? model = source.ReadFixture("auditmdl", 2002);
             if (model == null || !model.AsSpan().SequenceEqual(new byte[] { 0, 1, 127, 128, 255 }))
                 throw new InvalidDataException("Wrong catalog model or alias.");
-            if (TexLoad.CatalogRaster(source, "auditrgb") != 3 ||
-                TexLoad.CatalogRaster(source, "audittie") != 2033 ||
-                source.StorageKind("auditrgb", 3) != 2 || source.StorageKind("auditrgb", 2033) != 3 ||
-                source.Read("auditrgb", 3) is not byte[] image ||
-                !image.AsSpan().SequenceEqual(new byte[] { 255, 3, 0 }))
-                throw new InvalidDataException("Wrong winning catalog raster.");
-            if (source.ReadFixture("auditnone", 2002) != null || TexLoad.CatalogRaster(source, "auditnone") != 0)
-                throw new InvalidDataException("Unexpected data for a missing resource.");
             foreach (ushort type in new ushort[] { 2002, 2016 })
             {
                 try { source.Read("auditmdl", type); }
@@ -47,6 +40,15 @@ public static unsafe partial class LiveClient
             TexRegistry.SessionSource = source;
             try
             {
+                if (TexLoad.CatalogRaster(source, "auditrgb") != 3 ||
+                    TexLoad.CatalogRaster(source, "audittie") != 2033 ||
+                    source.StorageKind("auditrgb", 3) != 2 || source.StorageKind("auditrgb", 2033) != 3 ||
+                    source.Read("auditrgb", 3) is not byte[] image ||
+                    !image.AsSpan().SequenceEqual(new byte[] { 255, 3, 0 }))
+                    throw new InvalidDataException("Wrong winning catalog raster.");
+                if (source.ReadFixture("auditnone", 2002) != null || TexLoad.CatalogRaster(source, "auditnone") != 0)
+                    throw new InvalidDataException("Unexpected data for a missing resource.");
+                CheckTextureFiles(source);
                 var log = new ExtenderLog();
                 ModelCache.Attach(log);
                 MeshArena.Attach(log);

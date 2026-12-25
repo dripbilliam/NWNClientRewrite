@@ -104,7 +104,6 @@ internal static class MaterialInputCheck
         finally
         {
             TexRegistry.SessionSource = null;
-
         }
         Require(TexRegistry.TextureFiles == null && TexRegistry.CatalogReader == null, "Texture source still bound");
         Console.WriteLine("CX texture released cleanly.");
