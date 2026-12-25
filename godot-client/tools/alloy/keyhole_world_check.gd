@@ -113,13 +113,36 @@ func _check_target(spell: int) -> bool:
 func _spell(spell: int) -> bool:
 	return _ok(_submit_target(GENERATION, spell)) and _view("spell " + str(spell), true) and _check_target(spell)
 
+func _check_aperture(expected: Vector3, cut: float) -> bool:
+	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
+	var state: Dictionary = stats.keyholeCheck
+	var client := not OS.get_environment("NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID").is_empty()
+	return _check(state.camera == stats.worldCamera and state.client == client and state.checks != client
+			and Vector3(state.diameterA, state.diameterB, state.minZ).is_equal_approx(expected)
+			and is_equal_approx(float(state.cut), cut), "CX keyhole settings " + str(state))
+
 func _sequence() -> void:
 	if not _check(_world.controlled_id == WIZARD_ID and _world.motion.objects[WIZARD_ID].render.is_equal_approx(LANDING),
 			"missing wizard on landing") or not _open_pose(): return
 	# Newly admitted actors follow on the next normal world step.
 	if not _step_view(false, false) or not _check(_presenter.owns_actor(WIZARD_ID, _actor), "wizard admission"): return
 	if not _view("enabled", true) or not _view("held", true): return
-	if not _spell(58) or not _spell(367): return
+	if not _check_aperture(Vector3(0.4, 0.9, 1.0), 5.0): return
+	# Keep the supplied order. CX orders the two diameters at shader upload.
+	_policy.configure({"min-diameter":0.9, "max-diameter":0.3, "min-z-offset":0.25})
+	var changed := Vector3(0.9, 0.3, 0.25)
+	if not _spell(58) or not _check_aperture(changed, 4.25): return
+	if not _step_view(false, false): return
+	# An invalid late input must not replace the settings or clear the spell.
+	var invalid: String = ClassDB.class_call_static(BACKEND, &"keyhole_inputs", GENERATION,
+			0, 0, 0, 0, 0.5, 0.8, INF)
+	if not _check(not invalid.is_empty(), "nonfinite keyhole height accepted"): return
+	if not _ok(ClassDB.class_call_static(BACKEND, &"check_keyhole_frame", GENERATION, 1)): return
+	if not _check_aperture(changed, 4.25) or not _check_target(58): return
+	if not _spell(367) or not _check_aperture(changed, 4.25): return
+	_policy.configure(Policy.DEFAULTS)
+	if not _view("restored aperture", true) or not _check_aperture(Vector3(0.4, 0.9, 1.0), 5.0) \
+			or not _check_target(367): return
 	if not _check(not _submit_target(GENERATION - 1, 58).is_empty() and not _submit_target(GENERATION - 1, 0).is_empty(),
 			"stale spell replacement or cancel accepted"): return
 	if not _view("spell after stale requests", true) or not _check_target(367) or not _spell(0): return
@@ -162,7 +185,7 @@ func _pose_removed() -> void:
 	else:
 		_ok(ClassDB.class_call_static(BACKEND, &"retire"))
 	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
-	_check(stats.generation == -1 and stats.actors == 0 and stats.tiles == 0 and not stats.targetPreview.active
+	_check(stats.generation == -1 and stats.keyholeCheck == null and stats.actors == 0 and stats.tiles == 0 and not stats.targetPreview.active
 			and stats.worldCamera == 0 and stats.worldScene == 0 and stats.targetPreview.camera == 0 and stats.targetPreview.scene == 0
 			and stats.presents == 0 and stats.faults == 0 and stats.textureReferences == 0
 			and stats.modelRetirement.remaining == 0 and stats.modelRetirement.held.is_empty(), "keyhole retirement")
@@ -171,4 +194,7 @@ func _pose_removed() -> void:
 	_check(not Presenter.publish_keyhole_inputs(GENERATION, false, false, _policy).is_empty(), "retired policy accepted")
 	_ok(ClassDB.class_call_static(BACKEND, &"shutdown"))
 	_presenter.free()
-	if not _failed: print("Alloy keyhole ownership verified")
+	if not _failed:
+		if not OS.get_environment("NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID").is_empty():
+			print("Alloy client keyhole settings verified")
+		print("Alloy keyhole ownership verified")

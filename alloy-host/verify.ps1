@@ -70,7 +70,7 @@ function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]
     }
     $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"
     if ($Name -in 'catalog_inputs_test','light_input_owner_check','wardrobe_pixels_check','equipment_pixels_check','creature_pixels_check','actor_lifetime_check','effect_models_check','nameplate_pixels_check','pose_pixels_check',
-            'blind_lights_check','caster_world_check','sky_visibility_check','prop_pixels_check','prop_light_pixels_check',
+            'blind_lights_check','caster_world_check','sky_visibility_check','keyhole_world_check','prop_pixels_check','prop_light_pixels_check',
             'actor_callback_check','actor_withdrawal_check','add_in_check','actor_part_pose_check',
             'playback_pixels_check','playback_late_check','loose_item_check','foot_inputs_check','tile_pixels_check','keyhole_world_check','pick_segment_check','water_noise_check','program_texture_check') {
         # Offscreen world checks also start the CX UI and require the GUI runtime's font exports.
@@ -323,6 +323,8 @@ if ($TilePixels -or $ModelLifetime) {
                 Invoke-AlloyClientCheck 'caster_world_check' 'Alloy client caster recovery verified' @() '-client'
                 $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = [guid]::NewGuid().ToString('N')
                 Invoke-AlloyClientCheck 'sky_visibility_check' 'Alloy client sky recovery verified' @() '-client'
+                $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = [guid]::NewGuid().ToString('N')
+                Invoke-AlloyClientCheck 'keyhole_world_check' 'Alloy client keyhole settings verified' @() '-client'
             } finally {
                 $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID, $env:CX_SELFCHECK = $oldCasterProfile, $oldSelfCheck
             }

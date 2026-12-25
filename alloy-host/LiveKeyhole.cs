@@ -71,6 +71,17 @@ public static unsafe partial class LiveClient
                     throw new InvalidDataException($"Unexpected CX dissolve on {flags} part {p}.");
                 cuts++;
             }
+            if (DbKeyhole.Standalone is not { } input || input.Id != area.Camera)
+                throw new InvalidOperationException("Missing active keyhole input owner.");
+            // Observe the raw lanes and CX's camera only in this offscreen check.
+            // No live frame holds a second camera or reads back a shader table.
+            area.KeyholeCheck = new
+            {
+                camera = input.Id.Value, client = EngineLink.InClient(), checks = SelfCheckGuard.Enabled,
+                diameterA = input.Floats[AlloyRenderer.KeyholeDiaA],
+                diameterB = input.Floats[AlloyRenderer.KeyholeDiaB],
+                minZ = input.Floats[AlloyRenderer.KeyholeMinZ], cut = camera.KeyholeCut
+            };
             _log!.Info($"CX keyhole state={camera.KeyholeState} cut={camera.KeyholeCut} tiles={tiles} " +
                 $"dissolved={cuts} creatures={actors} follow={SceneDb.CamFollow[area.Camera.Index].Value} {DbKeyhole.Stats()}");
             if (camera.KeyholeState != expectedOpen || tiles == 0 ||
@@ -85,6 +96,8 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
+    internal object? KeyholeCheck { get; set; }
+
     internal void PrepareCameraCheck()
     {
         PreparePresentation(_playerId ?? 0, .05f);

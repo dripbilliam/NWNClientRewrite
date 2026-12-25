@@ -160,6 +160,7 @@ public static unsafe partial class LiveClient
                     parts = CX.Alloy.Seam.PartShell.Held
                 } : null,
                 skyView = _ui == 0 && _vk != null ? SkyView.Stats() : null,
+                keyholeCheck = area?.KeyholeCheck,
                 skyFit = !CasterPass.SkyMapFit.IsNone, skyFresh = CasterPass.SkyFresh,
                 coverFit = CasterPass.CoverVp != default, coverFresh = CasterPass.CoverFresh,
                 coverRead = CasterPass.ShadowObservation.HasCoverRead,
