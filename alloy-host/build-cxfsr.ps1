@@ -1,12 +1,15 @@
 #Requires -Version 7.2
+param([string]$BuildRoot, [switch]$StaticLibrary, [switch]$Offline)
 # Windows x64. Use Git for Windows, Python 3.12, MSVC C++ and the Windows SDK.
 # Mirrors references/cx/{tools/ffx/prepare.sh,build-win-native.sh} in our cache.
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) { throw 'Use x64 PowerShell on Windows.' }
 $root = Split-Path -Parent $PSScriptRoot
-$cx = Join-Path $root 'references/cx'
-$native = Join-Path $root '.cache/alloy-host/native'
-$ff = Join-Path $root '.cache/alloy-host/ffx'
+if (!$BuildRoot) { $BuildRoot = $root }
+$BuildRoot = (Resolve-Path -LiteralPath $BuildRoot).Path
+$cx = Join-Path $BuildRoot 'references/cx'
+$native = Join-Path $BuildRoot '.cache/alloy-host/native'
+$ff = Join-Path $BuildRoot '.cache/alloy-host/ffx'
 $deps = Join-Path $ff 'deps'
 $cache = Join-Path $root '.cache/alloy-toolchain/cx-deps'
 New-Item -ItemType Directory -Force -Path $deps, $cache, $native | Out-Null
@@ -22,6 +25,7 @@ try {
         # Use the Windows TLS store for the download. CX checks the pinned archive again before extraction.
         $file = "$cache/$($pin.file)"
         if (-not (Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file).Hash -ne $pin.sha256) {
+            if ($Offline) { throw "Missing or invalid cached $package archive. Run the upgrade build with -Fetch." }
             $url = $pin.url -replace '^https://github.com/([^/]+/[^/]+)/archive/(.+)\.tar\.gz$', 'https://codeload.github.com/$1/tar.gz/$2'
             curl.exe --fail --silent --show-error --location --proto '=https' --retry 2 --output "$file.part" $url
             if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath "$file.part").Hash -ne $pin.sha256) { throw "Cannot verify $package" }
@@ -72,8 +76,25 @@ try {
     & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
     $env:TMP = $obj
     $env:TEMP = $obj
-    cl.exe /nologo /std:c++17 /O2 /MT /GS- /EHs-c- /GR- /DNDEBUG /D_HAS_EXCEPTIONS=0 /DFFX_FSR3UPSCALER /DFFX_DOF /MP3 /LD @includes @sources /link /OUT:cxfsr.dll @exports
-    if ($LASTEXITCODE -ne 0) { throw 'Could not build cxfsr.dll' }
+    $options = @('/nologo', '/std:c++17', '/O2', '/MT', '/GS-', '/EHs-c-', '/GR-', '/DNDEBUG',
+        '/D_HAS_EXCEPTIONS=0', '/DFFX_FSR3UPSCALER', '/DFFX_DOF', '/MP3')
+    if ($StaticLibrary) {
+        # Rust cx_vk calls these entry points directly. A DLL import library would leave a runtime dependency.
+        & cl.exe @options /c @includes @sources
+        if ($LASTEXITCODE) { throw 'Could not compile the FidelityFX objects' }
+        $objects = @($sources | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) + '.obj' })
+        & lib.exe /nologo "/OUT:$native/cxfsr.lib" @objects
+        if ($LASTEXITCODE) { throw 'Could not archive cxfsr.lib' }
+        $members = (& dumpbin.exe /nologo /linkermember:1 "$native/cxfsr.lib") -join "`n"
+        if ($LASTEXITCODE) { throw 'Could not read the FidelityFX archive' }
+        foreach ($symbol in $symbols) {
+            if ($members -notmatch "(?m)\s$symbol\s*$") { throw "Missing FidelityFX function $symbol" }
+        }
+        Write-Host "Verified $($symbols.Count) FidelityFX functions in $native/cxfsr.lib"
+        return
+    }
+    & cl.exe @options /LD @includes @sources /link /OUT:cxfsr.dll @exports
+    if ($LASTEXITCODE) { throw 'Could not build cxfsr.dll' }
 } finally {
     Pop-Location
     foreach ($key in [Environment]::GetEnvironmentVariables().Keys) {

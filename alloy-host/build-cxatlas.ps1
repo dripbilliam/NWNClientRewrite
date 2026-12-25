@@ -1,10 +1,13 @@
 #Requires -Version 7.2
+param([string]$BuildRoot)
 # Build CX's vendored single-threaded xatlas with the Windows x64 static CRT.
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) { throw 'Use x64 PowerShell on Windows.' }
 $root = Split-Path -Parent $PSScriptRoot
-$src = Join-Path $root 'references/cx/native'
-$native = Join-Path $root '.cache/alloy-host/native'
+if (!$BuildRoot) { $BuildRoot = $root }
+$BuildRoot = (Resolve-Path -LiteralPath $BuildRoot).Path
+$src = Join-Path $BuildRoot 'references/cx/native'
+$native = Join-Path $BuildRoot '.cache/alloy-host/native'
 $obj = Join-Path $native 'cxatlas-obj'
 New-Item -ItemType Directory -Force -Path $obj | Out-Null
 

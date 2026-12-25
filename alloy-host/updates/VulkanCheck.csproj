@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PlatformTarget>x64</PlatformTarget>
+    <StartupObject>NWNAnalog.Upgrade.CheckVulkan</StartupObject>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
+    <EnableDefaultItems>false</EnableDefaultItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="CheckVulkan.cs;ResidencyCheck.cs" />
+    <Compile Include="$(Cx)/managed/**/*.cs" Exclude="$(Cx)/managed/obj/**;$(Cx)/managed/bin/**" />
+    <EmbeddedResource Include="$(Cx)/managed/Framework/Builds/*.tsv" LogicalName="builds/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(Cx)/managed/Alloy/Pass/SmaaArea.bin" LogicalName="SmaaArea" />
+    <EmbeddedResource Include="$(Cx)/managed/Alloy/Pass/SmaaSearch.bin" LogicalName="SmaaSearch" />
+    <EmbeddedResource Include="$(Cx)/third_party/dejavu/DejaVuSans.ttf" LogicalName="DejaVuSans" />
+    <EmbeddedResource Include="$(Cx)/third_party/dejavu/DejaVuSans-*.ttf" LogicalName="%(Filename)" WithCulture="false" />
+    <EmbeddedResource Include="$(Cx)/managed/Alloy/ChartFixture.bin.gz" LogicalName="ChartFixture" WithCulture="false" />
+    <EmbeddedResource Include="$(Cx)/managed/Alloy/Golden/Fixtures/DeferredWalk.*.bin.gz" LogicalName="golden/%(Filename)" WithCulture="false" />
+    <EmbeddedResource Include="$(Cx)/managed/Alloy/Golden/Fixtures/DeferredWalkHak.txt" LogicalName="golden/DeferredWalkHak" />
+    <EmbeddedResource Include="$(Cx)/managed/Alloy/Golden/Fixtures/ShaderOracle.tsv" LogicalName="golden/ShaderOracle" />
+    <EmbeddedResource Include="$(Cx)/managed/Alloy/Golden/Fixtures/UniformOracle.tsv" LogicalName="golden/UniformOracle" />
+    <None Include="$(NativeFolder)/cxatlas.dll;$(NativeFolder)/cxmeshopt.dll" CopyToOutputDirectory="Always" Link="%(Filename)%(Extension)" />
+    <None Include="$(RustLibrary)" CopyToOutputDirectory="Always" Link="cxrs.dll" />
+    <None Include="$(RuntimeFolder)/shaderc_shared.dll;$(RuntimeFolder)/vma.dll" CopyToOutputDirectory="Always" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>
