@@ -130,17 +130,26 @@ try {
         if ($LASTEXITCODE) { throw "Startup input check failed for $case" }
     }
     # Keep CX's deliberate copy failures in a process separate from the real, zero-fault startup.
-    foreach ($mode in 'initialize', 'no-clock', 'device-only', 'caster-original', 'profile') {
-        $env:CX_SELFCHECK = if ($mode -in 'profile', 'device-only', 'caster-original') { $null } else { '1' }
+    foreach ($mode in 'initialize', 'no-clock', 'device-only', 'caster-original', 'profile', 'window') {
+        $env:CX_SELFCHECK = if ($mode -in 'profile', 'device-only', 'caster-original', 'window') { $null } else { '1' }
         $result = "$run/$mode.txt"
         $options = @()
         if ($mode -ne 'initialize') { $options += "--$mode" }
         & $dotnet "$run/bin/StartupCheck.dll" @options *> $result
         $rc = $LASTEXITCODE
         Write-Output "Trial $mode exited $rc"
-        Get-Content -LiteralPath $result | Select-String 'faults=|CX GUI |gui vk:|CX module owner|CX caster |CX released frame|CX next target|CX viewport |Rust Lit staging|CX camera |Camera words |World shader binding|SelfCheck.*FAIL|SelfCheck SKIPPED|Frame sequence|Gate=|Armed=|hook owner|Unhandled exception|DeviceCheck: passed|Weather.SelfCheck|TexRegistry.UploadApprovedExamples.SelfCheck' |
+        Get-Content -LiteralPath $result | Select-String 'faults=|CX window|swapchain|CX GUI |gui vk:|CX module owner|CX caster |CX released frame|CX next target|CX viewport |Rust Lit staging|CX camera |Camera words |World shader binding|SelfCheck.*FAIL|SelfCheck SKIPPED|Frame sequence|Gate=|Armed=|hook owner|Unhandled exception|DeviceCheck: passed|Weather.SelfCheck|TexRegistry.UploadApprovedExamples.SelfCheck' |
             ForEach-Object { $_.Line }
         if ($rc) { Get-Content -LiteralPath $result -Tail 14; throw "$mode failure $rc" }
+        # Native Rust surface diagnostics are on the process stream, outside the managed log tail.
+        if ($mode -eq 'window' -and (
+            @(Select-String -LiteralPath $result -SimpleMatch 'CX window presented ').Count -ne 10 -or
+            @(Select-String -LiteralPath $result -SimpleMatch 'CX window released ').Count -ne 2 -or
+            @(Select-String -LiteralPath $result -SimpleMatch 'swapchain 800x600 ').Count -lt 2 -or
+            @(Select-String -LiteralPath $result -SimpleMatch 'swapchain 640x360 ').Count -lt 4 -or
+            (Select-String -LiteralPath $result -Pattern 'ERROR_SURFACE_LOST_KHR|window refused a swapchain' -Quiet))) {
+            throw 'Missing presents, wrong resize or stale Win32 surface during window replacement.'
+        }
         if ($mode -eq 'profile' -and (@(Select-String -LiteralPath $result -SimpleMatch 'CX viewport ').Count -ne 3 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'CX GUI sample ').Count -ne 3 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'CX GUI window ').Count -ne 3 -or

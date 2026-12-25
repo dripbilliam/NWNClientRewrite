@@ -138,7 +138,9 @@ namespace NWNAnalog.AlloyHost
                 width = client.Width;
                 height = client.Height;
             }
+#if !NWNANALOG_STANDALONE
             bool resized = width != _width || height != _height;
+#endif
             _width = width;
             _height = height;
             if (!GetWindowRect(_hwnd, out var rect) || rect.Left != at.X || rect.Top != at.Y ||
@@ -149,7 +151,9 @@ namespace NWNAnalog.AlloyHost
                 if (!SetWindowPos(_hwnd, _ui, at.X, at.Y, width, height, show ? 0x50u : 0x10u))
                     throw new Win32Exception();
             }
+#if !NWNANALOG_STANDALONE
             if (resized) _backend!.StandaloneWindowResized(_hwnd);
+#endif
             if (show) _shown = true;
             if (_shown && !Poll()) throw new InvalidOperationException("The Alloy world surface closed.");
             if (show && !Aligned)
@@ -209,7 +213,11 @@ namespace NWNAnalog.AlloyHost
                 DispatchMessageW(ref message);
             }
             if (IsWindowVisible(_hwnd) == _hiddenProbe) return false;
+#if NWNANALOG_STANDALONE
+            if (_backend?.StandaloneWindow != _hwnd)
+#else
             if (_backend is not { HostWindowAttached: true })
+#endif
                 throw new InvalidOperationException("Alloy lost its Win32 Vulkan surface.");
             return true;
         }

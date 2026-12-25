@@ -10,7 +10,8 @@ internal static class StartupCheck
 {
     public static void Main(string[] args)
     {
-        bool client = args is ["--profile"] or ["--device-only"] or ["--caster-original"];
+        bool window = args is ["--window"] or ["--show-window"];
+        bool client = window || args is ["--profile"] or ["--device-only"] or ["--caster-original"];
         string root = Directory.CreateTempSubdirectory("cx-startup-").FullName;
         string logs = NWNAnalog.AlloyHost.Program.ConfigureDirectories(profile: client ? Path.Combine(root, "settings") : null, dataRoot: root);
         ExtenderLog.MoveTo(logs);
@@ -151,6 +152,11 @@ internal static class StartupCheck
                 frames.Names(FramePhase.PrePresent).Count(n => n == "SeamDraw.frame") != (withClock ? 1 : 0) ||
                 frames.Names(FramePhase.PostPresent).Count(n => n == "AlloyRenderer.endFrame") != 1)
                 throw new InvalidDataException("Missing or duplicate service registration");
+            if (window)
+            {
+                WindowInputCheck.Run(log, visible: args is ["--show-window"]);
+                return;
+            }
             frames.Run(FramePhase.Start);
             if (client) ShaderInputCheck.Run(log);
             int before = AlloyRenderer.FrameSeq;
@@ -193,6 +199,7 @@ internal static class StartupCheck
                 try { NWNAnalog.AlloyHost.WindowInputs.DetachWindow(); }
                 finally { session.Dispose(); }
             }
+            if (window) FrameInputCheck.Released();
         }
         FrameInputCheck.Released();
         if (client) FrameInputCheck.ReopenSameSize();

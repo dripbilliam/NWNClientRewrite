@@ -671,6 +671,12 @@ In v0.18.6 the GL shim is absent here, so normal startup does not invoke GuiPass
 
 Reverified pushed project 37917c5b76066ec32ce5c733c370eff3a1851b63 and standalone 77d1e7fc6c4b37a55ecb83f94162bf2e05e9df06 before using the existing GUI lifecycle approval. On the separate CX branch GuiPass.cs gains only partial and BindWindowExtents() between symbol resolution and validation. GuiPass.Bridge.cs binds the same live pinned client rectangle as SeamFrame, calls the stock installer and releases the binding on shutdown or failure. No changes to capture, layers, shaders, timing, font or screen ownership. ScreenOwner still requires the separate window connection.
 
+### 54. Supply native Win32 ownership to ScreenOwner and VkBackend for #41
+
+In a separate client with a real hidden HWND, a 640x360 Vulkan target and two GUI draws, stock ScreenOwner.Present(hwnd) returned false, the P16 SDL handle was zero, the Rust owner was false and the present count stayed zero. The original install requires GL hooks before registering both pacing callbacks. The HWND argument is unused and the Vulkan present retrieves handles only from SDL. There is no native input between the private symbol lookups and submission. A fake SDL window or alternate swap implementation is prohibited.
+
+Reverified project 8d0860a44eabd85b1aff3037568da356e195256e and CX bundle 5057c70f60c410470acd35f8a28076945aa579ef before applying existing window permission 4. ScreenOwner.Bridge.cs and VkBackend.Window.Bridge.cs bind a real process and thread-owned HWND and interval, reject wrong owners and release the binding. GuiPass.Bridge.cs identifies the standalone installation. The separate ScreenOwner.cs uses partial, the original two pacing registrations shared with standalone at install, the window check at Present and the screen status guard. VkBackend.Present.cs takes the supplied handle and interval at the native input site and releases the input at ReleaseWindow. Preserve existing GL hooks for the original game. No managed swapchain or stale bit ported. Rust owns sizing, mode selection, acquire, submit, pacing, present and release. No Rust changes in this checkpoint.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
