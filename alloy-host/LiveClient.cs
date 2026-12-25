@@ -99,6 +99,9 @@ public static unsafe partial class LiveClient
         {
             var area = _area;
             var textures = TexRegistry.CountOwners();
+#if NWNANALOG_STANDALONE
+            var window = _vk?.ReadWindowFacts() ?? default;
+#endif
             return Write(dst, capacity, System.Text.Json.JsonSerializer.Serialize(new
             {
                 generation = area?.Generation ?? -1, tiles = area?.Count ?? 0, frames = _frames,
@@ -209,7 +212,11 @@ public static unsafe partial class LiveClient
                 screenW = CX.Alloy.Seam.SeamFrame.ScreenW, screenH = CX.Alloy.Seam.SeamFrame.ScreenH,
                 guiScale = CX.Alloy.Seam.SeamFrame.GuiScale,
                 renderWidth = AlloyRenderer.RenderWidth, renderHeight = AlloyRenderer.RenderHeight,
+#if NWNANALOG_STANDALONE
+                swapWidth = window.Width, swapHeight = window.Height,
+#else
                 swapWidth = _vk?.HostSwapWidth ?? 0, swapHeight = _vk?.HostSwapHeight ?? 0,
+#endif
                 textures = textures.Textures, textureReferences = textures.References, width = _width, height = _height
             }));
         }

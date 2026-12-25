@@ -101,6 +101,8 @@ try {
         if ($LASTEXITCODE) { throw "CX shadow context check failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::session_bridge::tests
         if ($LASTEXITCODE) { throw "CX session input check failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib graphics::vk_device::window_bridge::tests
+        if ($LASTEXITCODE) { throw "CX window diagnostic check failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_vk --lib device::present::
         if ($LASTEXITCODE) { throw "CX Vulkan window check failed for $selection" }
     }

@@ -40,6 +40,7 @@ internal static class WindowInputCheck
                 if (!ScreenOwner.Owned || vk.StandaloneWindow != window.Handle || vk.StandaloneInterval != 1)
                     throw new InvalidDataException("Wrong CX screen owner.");
                 Console.WriteLine($"CX window {i + 1} on {window.DisplayDescription}, visible={window.Visible}");
+                (int Width, int Height) previous = default;
                 foreach (var (width, height) in new[] { (640, 360), (800, 600), (800, 600), (640, 360), (640, 360) })
                 {
                     if (!SetWindowPos(window.Handle, 0, 0, 0, width, height, 0x16) || !window.Poll())
@@ -48,19 +49,25 @@ internal static class WindowInputCheck
                     WindowInputs.PublishViewport(1f, .016f);
                     long count = vk.Presents;
                     int seq = AlloyRenderer.FrameSeq;
+                    if (vk.HostFrameHeld) throw new InvalidDataException("Prior frame still held.");
                     frames.Run(FramePhase.Start);
                     FrameInputCheck.QueueGui();
                     frames.Run(FramePhase.PrePresent);
-                    if (vk.ScreenNow.IsNull || vk.FrameSize != (width, height) ||
+                    if (!vk.HostFrameHeld || vk.ScreenNow.IsNull || vk.FrameSize != (width, height) ||
                         ScreenOwner.Present(0) || ScreenOwner.Present(-1) || vk.Presents != count)
                         throw new InvalidDataException("Wrong window accepted or missing screen.");
                     if (!ScreenOwner.Present(window.Handle) || vk.Presents != count + 1 ||
                         !vk.ScreenNow.IsNull || AlloyGate.Failed || vk.Faults != 0)
                         throw new InvalidDataException($"Present failed: {ScreenOwner.Stats()} {vk.LastFault}");
                     frames.Run(FramePhase.PostPresent);
+                    var facts = vk.ReadWindowFacts();
+                    if (facts.Held != 0 || facts.Width == 0 || facts.Height == 0 ||
+                        (previous == (width, height) && (facts.Width != width || facts.Height != height)))
+                        throw new InvalidDataException("Vulkan held a submitted list or did not resize.");
+                    previous = (width, height);
                     if (AlloyRenderer.FrameSeq != seq + 1 || !window.Poll())
                         throw new InvalidDataException("Window or frame sequence lost.");
-                    Console.WriteLine($"CX window presented {width}x{height} presents={vk.Presents} faults={vk.Faults}");
+                    Console.WriteLine($"CX window presented {width}x{height} swap={facts.Width}x{facts.Height} presents={vk.Presents} faults={vk.Faults}");
                 }
             }
             if (vk.StandaloneWindow != 0 || ScreenOwner.Owned || ScreenOwner.Armed || vk.Faults != 0)

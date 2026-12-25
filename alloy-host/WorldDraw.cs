@@ -137,11 +137,16 @@ public sealed unsafe partial class AlloyRenderer
                 RecordPreview(vk, model, true, 1f / 60f);
                 if (hidden && i == 0)
                 {
+#if NWNANALOG_STANDALONE
+                    if (ScreenOwner.Present(0) || ScreenOwner.Present(-1) || !vk.HostFrameHeld || vk.Presents != 0)
+                        throw new InvalidOperationException("CX accepted a different window or lost the recorded frame.");
+#else
                     bool refused = false;
                     try { vk.StandaloneWindowResized(window.Handle); }
                     catch (InvalidOperationException) { refused = true; }
                     if (!refused || ScreenOwner.Present(0) || ScreenOwner.Present(-1) || !vk.HostFrameHeld || vk.Presents != 0)
                         throw new InvalidOperationException("CX accepted a mid-frame resize or a different window.");
+#endif
                 }
                 long before = vk.Presents;
                 if (!ScreenOwner.Present(window.Handle) || AlloyGate.Failed || vk.Presents != before + 1)
@@ -221,7 +226,11 @@ public sealed unsafe partial class AlloyRenderer
                                          bool window, float delta, bool simulate = true, float guiScale = 1f)
     {
         if (!AlloyGate.Alloy || AlloyGate.Failed || vk.HostFrameHeld || RenderSnapshot.Building.ViewCount != 0 ||
+#if NWNANALOG_STANDALONE
+            DbFeed.ViewCount != 0 || (window && vk.StandaloneWindow == 0))
+#else
             DbFeed.ViewCount != 0 || (window && !vk.HostWindowAttached))
+#endif
             throw new InvalidOperationException($"CX cannot accept a world view. {AlloyGate.Reason} {AlloyGate.CapabilityReason}");
         if (!SceneDb.Cameras.Valid(camera)) throw new InvalidOperationException("Missing world camera.");
         if (LiveClient.FrameArea is { } current)
@@ -263,7 +272,12 @@ public sealed unsafe partial class AlloyRenderer
         RenderHeight = _vkc.H;
         var target = vk.ScreenNow;
         if (FrameSeq != frames || FramePump.Presents != unchecked(frames + 1) ||
+#if NWNANALOG_STANDALONE
+            // Rust can acquire at present and blit its spare on the first frame or during resize.
+            !vk.HostFrameHeld || target.IsNull ||
+#else
             !vk.HostFrameHeld || target.IsNull || (window && !vk.AcquiredHostImage) ||
+#endif
             PostChain.ResolveSeq != unchecked(resolves + 1) || AlloyGate.Failed || vk.Faults != 0 ||
             _vkc.Drawn <= 0 || _vkc.Skipped != 0)
             throw new InvalidOperationException($"Alloy drew {_vkc.Drawn}, skipped {_vkc.Skipped}. " +

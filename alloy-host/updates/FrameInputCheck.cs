@@ -91,6 +91,7 @@ internal static unsafe class FrameInputCheck
         if (GuiCapture.LayerN != 0 || GuiCapture.DrawN != 0 || !GuiPass.Screen(out int width, out int height) ||
             AlloyDevice.VulkanMade is not { Faults: 0 } vk)
             throw new InvalidDataException("GUI did not flush through the CX frame walk.");
+        if (!vk.HostFrameHeld) throw new InvalidDataException("Expected a held GUI list before readback.");
         byte* rgb = stackalloc byte[4];
         foreach (int x in new[] { width / 8, width / 2, width * 7 / 8 })
         {
@@ -101,6 +102,9 @@ internal static unsafe class FrameInputCheck
             if (rgb[0] != (inner ? 0 : 255) || rgb[1] != (inner ? 255 : 0) || rgb[2] != 0)
                 throw new InvalidDataException($"Unexpected GUI scissor result. {GuiPass.Stats()}");
         }
+        if (vk.HostFrameHeld || vk.ScreenNow.IsNull)
+            throw new InvalidDataException("Snapshot submission did not drain the GUI independently of the screen.");
+        Console.WriteLine($"CX GUI after readback held={vk.HostFrameHeld} image={!vk.ScreenNow.IsNull}");
         Console.WriteLine(GuiPassVk.Stats());
     }
 

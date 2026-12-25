@@ -186,10 +186,15 @@ public static unsafe partial class LiveClient
         if (beforeCatalog) FrameRegistry.Global.Run(FramePhase.Start);
         else if (!TexRegistry.TexturesReady()) return 2;
         EnsureTarget(width, height);
-        if (!GuiPass.Capturing || AlloyGate.Failed || vk.HostFrameHeld || !vk.HostWindowAttached ||
+#if NWNANALOG_STANDALONE
+        bool attached = vk.StandaloneWindow != 0 && vk.StandaloneWindow == _window.Handle;
+#else
+        bool attached = vk.HostWindowAttached;
+#endif
+        if (!GuiPass.Capturing || AlloyGate.Failed || vk.HostFrameHeld || !attached ||
             RenderSnapshot.Building.ViewCount != 0 || DbFeed.ViewCount != 0)
             throw new InvalidOperationException($"No CX panel frame. {GuiPass.Stats()} {AlloyGate.CapabilityReason} " +
-                $"held={vk.HostFrameHeld} attached={vk.HostWindowAttached} views={RenderSnapshot.Building.ViewCount}/{DbFeed.ViewCount}");
+                $"held={vk.HostFrameHeld} attached={attached} views={RenderSnapshot.Building.ViewCount}/{DbFeed.ViewCount}");
         WindowInputs.Publish((float)guiScale, (float)delta, atMainMenu: main);
         if (!beforeCatalog) RequestPointer();
         return 0;
@@ -208,7 +213,12 @@ public static unsafe partial class LiveClient
             ? MovieService.OnScreen && MovieService.StandaloneDraws == previous + 1
             : vk.HostFrameHeld;
         sample?.Append();
+#if NWNANALOG_STANDALONE
+        // An initial or resizing frame can still be on CX's spare until Present.
+        if (!ready || vk.ScreenNow.IsNull || GameGate.AtMainMenu != main || GameGate.InModule != inModule ||
+#else
         if (!ready || !vk.AcquiredHostImage || GameGate.AtMainMenu != main || GameGate.InModule != inModule ||
+#endif
             !ScreenOwner.Present(_window!.Handle) || AlloyGate.Failed || vk.Presents != presents + 1 || vk.Faults != 0)
             throw new InvalidOperationException($"Alloy panel present failed. {GuiPass.Stats()} {AlloyGate.CapabilityReason}");
         return frames;

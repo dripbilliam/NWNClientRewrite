@@ -45,7 +45,11 @@ internal sealed class MenuSettingsCheck
 
         internal void Append()
         {
+#if NWNANALOG_STANDALONE
+            if (!vk.HostFrameHeld || vk.ScreenNow.IsNull || vk.ScreenFormat != Format.Bgra8)
+#else
             if (!vk.HostFrameHeld || !vk.AcquiredHostImage || vk.ScreenNow.IsNull || vk.ScreenFormat != Format.Bgra8)
+#endif
                 throw new InvalidOperationException("Expected CX's held BGRA menu frame.");
             int w = PresentTarget.Width, h = PresentTarget.Height;
             if (check._count == 0) (check._width, check._height) = (w, h);

@@ -683,6 +683,12 @@ The v0.18.6 Rust release_window drops the surface but retains its NativeWindow. 
 
 Applied the narrow release exception after reverifying pushed project eeef9639e3be4f39fea58827154f95614d9ec930 and standalone aab915677e6de11c315dac71af64abc6dddf5ae3. In the separate branch rust/cx_vk/src/device/present.rs adds only a module declaration and a release call. The adjacent present/window_bridge.rs uses the existing SwapState::forget_window for the absent window only in a complete standalone build with no original executable selected. It runs before the early return for an absent surface. No changes to surface destruction, pacing, swapchain decisions, normal game release or rendering.
 
+### 56. Read the Rust window extent and held list for #41
+
+A v0.18.6 build probe against the real VkBackend failed on all five old presentation accessors. The first frame may be on a spare until Rust acquires at present. During a resize the target was 800x600 while the window still held 640x360. An image can outlive the submit that drains the held list. Neither ScreenNow, FrameSize nor the return value of a previous submission answers both questions. Discarding the existing guards and diagnostics, maintaining parallel state or inferring it from the target would conceal failures.
+
+Reverified pushed project 5ddca04eaff3f5a6271eb57c78180c75263f95d8 and bundle 63fb4261b4f04345f33afb10b969ded3f557f274 before the read-only standalone exception. Only expose the existing window_bridge module and declare a child module of graphics/vk_device.rs on the separate branch. device/present/window_bridge.rs uses Device::game, Recorder::holds and the current swap extent. graphics/vk_device/window_bridge.rs uses the original device, argument and output helpers. NWNAnalog WindowTelemetry.Bridge.cs reads those three words. No new frame state, scheduling, acquisition or resize decisions. Use the real standalone HWND for the attachment check and the actual present count for success. No old pre-acquisition requirement on the updated client.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
