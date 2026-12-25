@@ -597,6 +597,12 @@ Self-approved #39 standalone CX quickbar key input and persistence. Project d2d3
 
 Verified project checkpoint 062025f41640d37cab399ef2a817092c534c9881 on origin with the matching 45b3b227 bundle before approval and edits. Standalone change f8a1ad9430eb18d61e8d81f4b4941d72e62f15f1 lets CX use the real window key lookup for quickbar rows and conflict checks, load those rows on admission, and let its existing bind path reach CX’s own row writer. The service exposes its actual chord match to gameplay input instead of taking per-slot assignments. Original game behavior, row grammar, activation and binding rules, stock bar Controls, gameplay and server authority stay intact. No new renderer, key translator or parallel key store.
 
+### 42. Standalone data layout input for v0.18.6 startup
+
+Before the change, #41 called the stock renderer initializer with its actual HookService. TexStream.SelfCheck faulted in Drain. The release's ClientBuilds.Offset can read only Current, which is absent in NWNAnalog. A separate test used our existing ParticleLayout and the actual native UI layout through NuklearLayout.Bridge.cs. The list count was restored to byte 8, but the registry still marked all 1,176 rows missing. The texture no-drain flag read byte 0 instead of 235. Direct assignments in our partial constructor run after CX registers the rows. They cannot correct that registration. Duplicating the table, editing generated views, claiming an executable identity or disabling checks is out of scope.
+
+Subject to the verified pre-change checkpoint, allow one data source input at ClientBuilds.Offset on the separate v0.18.6 branch. Keep the input in a separate record layout bridge. Only the actual release's parsed data table may supply record offsets. Keep the original lookup when no standalone input is selected. Do not change Current, address lookup, build identity, Require, algorithms, self-checks or the original startup. Verify absent and invalid inputs, every declared row and the unchanged executable gate. Retire the matching manual record assignments as this input replaces them. Keep real native UI positions distinct.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -7,9 +7,8 @@ namespace NWNAnalog.AlloyHost;
 
 // One window manager lifetime. The atlas and context must outlive the last
 // queued label, and the device must outlive both. Only CX owns the texture.
-internal sealed unsafe class NuklearContext : IDisposable
+internal sealed unsafe partial class NuklearContext : IDisposable
 {
-    internal const string Library = "nwnnui";
     [StructLayout(LayoutKind.Sequential)]
     internal struct Inputs
     {
@@ -17,43 +16,17 @@ internal sealed unsafe class NuklearContext : IDisposable
         internal nint ContextSlot, WidgetSpace, Hovered;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct Layout
-    {
-        internal int ContextSize, Delta, Count, Offset, Memory, Allocated, Begin, Seq;
-        internal int WindowSize, Next, Hidden;
-        internal int WinSeq, WinName, WinFlags, WinBounds, WinBufBegin, WinBufEnd, WinBufLast;
-        internal int CmdType, CmdNext;
-        internal int CmdScissorX, CmdScissorY, CmdScissorW, CmdScissorH;
-        internal int CmdRectFilledX, CmdRectFilledY, CmdRectFilledW, CmdRectFilledH;
-        internal int CmdLineColor, CmdCurveColor, CmdRectColor, CmdRectFilledColor, CmdRectMultiLeft;
-        internal int CmdCircleColor, CmdCircleFilledColor, CmdArcColor, CmdArcFilledColor;
-        internal int CmdTriangleColor, CmdTriangleFilledColor, CmdPolygonColor, CmdPolygonFilledColor;
-        internal int CmdPolylineColor, CmdTextBackground, CmdImageHandle, CmdImageColor;
-        internal int WindowCount;
-    }
-
     [DllImport(Library)] private static extern nint nwn_nui_bake(byte* bytes, int len, float height,
         out nint rgba, out int width, out int rows);
     [DllImport(Library)] private static extern int nwn_nui_attach(nint owner, uint name, out Inputs inputs, nuint bytes);
     [DllImport(Library)] private static extern void nwn_nui_release(nint owner);
     [DllImport(Library)] private static extern nuint nwn_nui_queued(nint owner);
-    [DllImport(Library)] private static extern Layout* nwn_nui_layout_checked(nuint bytes);
     [DllImport(Library)] private static extern nint nwn_nui_widget_layout(nuint count);
 
     private nint _owner;
     private uint _atlas;
     private bool _bound;
     private Inputs _inputs;
-    internal static Layout NativeLayout
-    {
-        get
-        {
-            Layout* layout = nwn_nui_layout_checked((nuint)sizeof(Layout));
-            if (layout == null) throw new InvalidDataException("Nuklear field layout does not match this host.");
-            return *layout;
-        }
-    }
     internal Inputs Live => _owner != 0 ? _inputs : throw new ObjectDisposedException(nameof(NuklearContext));
     internal uint Atlas => _atlas;
     internal nuint Queued => nwn_nui_queued(_owner);
