@@ -1,0 +1,15 @@
+<Project>
+  <Import Project="VulkanCheck.csproj" />
+  <PropertyGroup>
+    <StartupObject>NWNAnalog.Upgrade.LayoutCheck</StartupObject>
+    <DefineConstants Condition="'$(LayoutCase)' != 'original'">$(DefineConstants);NWNANALOG_STANDALONE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="LayoutCheck.cs" />
+    <Compile Include="../ParticleLayout.cs;../NuklearLayout.Bridge.cs" Condition="'$(LayoutCase)' != 'original'" />
+    <EmbeddedResource Remove="$(Cx)/managed/Framework/Builds/*.tsv" Condition="'$(LayoutCase)' == 'missing' Or '$(LayoutCase)' == 'malformed'" />
+    <EmbeddedResource Include="$(Fixture)" LogicalName="builds/8193.37-17.tsv" Condition="'$(LayoutCase)' == 'malformed'" />
+    <EmbeddedResource Include="$(Fixture)" LogicalName="builds/duplicate.tsv" Condition="'$(LayoutCase)' == 'ambiguous'" />
+    <None Include="$(NuiLibrary)" CopyToOutputDirectory="Always" Link="nwnnui.dll" />
+  </ItemGroup>
+</Project>

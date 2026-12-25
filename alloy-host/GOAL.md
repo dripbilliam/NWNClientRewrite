@@ -603,6 +603,12 @@ Before the change, #41 called the stock renderer initializer with its actual Hoo
 
 Subject to the verified pre-change checkpoint, allow one data source input at ClientBuilds.Offset on the separate v0.18.6 branch. Keep the input in a separate record layout bridge. Only the actual release's parsed data table may supply record offsets. Keep the original lookup when no standalone input is selected. Do not change Current, address lookup, build identity, Require, algorithms, self-checks or the original startup. Verify absent and invalid inputs, every declared row and the unchanged executable gate. Retire the matching manual record assignments as this input replaces them. Keep real native UI positions distinct.
 
+### 43. Standalone Rust record input for v0.18.6 startup
+
+For #41 the managed layout input in section 4.42 restored all 1,176 rows after verified project 2e45fda5 and bundle d5083fdb. TexStream and RspShim passed. Weather.BodyExamples then faulted in cxrs_anim_pose_gob_of. The original CX example installed its model callback at the release table's Windows byte 320. The generated Rust accessor used zero. The earlier test runtime and the fresh release DLL both embedded the table but reported 1,176 unresolved and 1,176 missing. Its immutable global registry chooses records only through the loaded executable identity. The public TSV parser returns an independent record. Supplying that to C# does not install it in Rust.
+
+Only after a verified project push with the matching managed bridge bundle, allow Rust's existing offset population to read the one valid embedded release table in standalone builds. Put the source selection in a separate record layout bridge module. Limit builds.rs to declaring and connecting it and separating the existing executable address gate from offset population. Keep identity, current_index, symbol addresses, game validation, generated views, fixtures and original startup intact. Verify all offsets, rejection cases and the absence of game addresses before repeating the real startup test.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

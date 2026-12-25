@@ -11,6 +11,12 @@ public static unsafe partial class EngineLayout
 
     static EngineLayout()
     {
+#if NWNANALOG_STANDALONE
+        // CX has already populated its readonly fields and registry from the release table.
+        if (MissingCount != 0) throw new InvalidDataException($"Incomplete native CX layout ({MissingCount} missing).");
+        RequireParticleLayout();
+        RequireHostRuntimeLayout();
+#else
         const string name = "layout/8193.37-17.tsv";
         using var input = typeof(EngineLayout).Assembly.GetManifestResourceStream(name)
             ?? throw new InvalidDataException("Missing CX record layouts.");
@@ -261,6 +267,7 @@ public static unsafe partial class EngineLayout
         RtInCutscene = Member("inCutscene", sizeof(int));
         RequireHostRuntimeLayout();
 
+#endif
         // NuiFlush and NuiWindows use the layout of our actual native queue.
         var nk = NWNAnalog.AlloyHost.NuklearContext.NativeLayout;
         NkCtxDeltaTime = nk.Delta;
