@@ -2,44 +2,6 @@ namespace CX.Alloy.Db;
 
 internal static unsafe partial class TexRegistry
 {
-    private static IResourceSource? _sessionSource;
-    internal static IResourceSource? SessionSource
-    {
-        get => _sessionSource;
-        set
-        {
-            _catalogFailure = null;
-            Catalog = value == null ? null : new StandaloneCatalog(ReadRasterResource, RasterWinner, value.StorageKind);
-            ShaderResource.FreshLooseOverride = value == null ? null : value.Read;
-            _sessionSource = value;
-        }
-    }
-
-    // CX acquires the reference before calling the catalog. Let it return
-    // that ID to its owner even on a broken read. Stop all further catalog
-    // probes until detach and report the first error at the host boundary.
-    private static Exception? _catalogFailure;
-
-    private static byte[]? ReadRasterResource(string name, ushort type)
-    {
-        if (_catalogFailure != null) return null;
-        try { return SessionSource!.Read(name, type); }
-        catch (Exception error) { _catalogFailure = error; return null; }
-    }
-
-    private static ushort RasterWinner(string name)
-    {
-        if (_catalogFailure != null) return 0;
-        try { return TexLoad.CatalogRaster(SessionSource!, name); }
-        catch (Exception error) { _catalogFailure = error; return 0; }
-    }
-
-    internal static void CheckCatalogAccess()
-    {
-        if (_catalogFailure is { } error)
-            throw new InvalidDataException($"Alloy catalog access failed. {error.Message}", error);
-    }
-
     private static int _noProgressTicks, _loadingTicks;
     private static int _previousPending;
     private static int? _verifiedSerial;

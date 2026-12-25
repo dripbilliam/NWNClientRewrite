@@ -695,6 +695,12 @@ NWNAnalog FrameRegistryProbe failed at all three EnableStandaloneCallbackGuard c
 
 Reverified pushed project 12129530a9c337e682ee34ac1fe7cb57f30ece44 with CX aab06fd72446610135e9c33d9b2c49b5d7a0caa5 before carrying approval 5. The separate FrameRegistry.cs gains partial, one call from DispatchManaged and a scope in Run. FrameRegistry.Bridge.cs holds the opt-in guard, nested failure lifetime and stack-preserving rethrow. The existing Run still owns the callback table and restores it before the exception is rethrown. No duplicated walk or Rust edits. Only guarded registries catch exceptions and skip later managed callbacks of the failed walk.
 
+### 58. Carry the catalog byte input for #43 under #41
+
+The installed nwn_base.key contains gui_cg_color.mtr with 49 bytes. In a v0.18.6 startup process KeyBif read all 49, but TexRegistry.ReadResourceBytes returned null because ResLocate requires the original Exo resource manager, base and two functions. The sole alternate input, ResourceStandIn, is explicitly for self-checks and must be null in a session. FreshLooseOverride only supplies shader reads. A backend-only partial cannot change which source this method calls.
+
+Reverified pushed project 419a33405340f6468ec70644f9fe19155386451a and standalone 3228e6bf266ea674b89764db79ff7d7f93cbe083 before carrying the existing catalog permission 9. Only one standalone read at the beginning of TexRegistry.ReadResourceBytes in TexRegistry.Load.cs, with a separate TexRegistry.Catalog.Bridge.cs for attachment and cache invalidation. NWNAnalog CatalogInputs.Bridge.cs supplies the owning session's original byte arrays and keeps missing and unreadable results distinct. No original executable, resource stand-in, raster winner, new decode path or material decisions. The original 0.16 client keeps its earlier binding in its own build. The MtrFeed startup requirement is separate.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

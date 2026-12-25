@@ -2,14 +2,6 @@ using System.Text;
 
 namespace CX.Alloy.Db;
 
-// CX takes the original resource bytes by game resref and resource type.
-// Only the standalone command-line probe uses InstalledScene as its source.
-internal interface IResourceSource
-{
-    byte[]? Read(string name, ushort type);
-    int StorageKind(string name, ushort type);
-}
-
 internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposable
 {
     private readonly int _thread = Environment.CurrentManagedThreadId;
