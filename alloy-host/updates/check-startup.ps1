@@ -134,10 +134,11 @@ try {
         & $dotnet "$run/bin/StartupCheck.dll" @options *> $result
         $rc = $LASTEXITCODE
         Write-Output "Trial $mode exited $rc"
-        Get-Content -LiteralPath $result | Select-String 'faults=|CX camera |Camera words |World shader binding|SelfCheck.*FAIL|SelfCheck SKIPPED|Frame sequence|Gate=|Armed=|hook owner|Unhandled exception|DeviceCheck: passed|Weather.SelfCheck|TexRegistry.UploadApprovedExamples.SelfCheck' |
+        Get-Content -LiteralPath $result | Select-String 'faults=|Rust Lit staging|CX camera |Camera words |World shader binding|SelfCheck.*FAIL|SelfCheck SKIPPED|Frame sequence|Gate=|Armed=|hook owner|Unhandled exception|DeviceCheck: passed|Weather.SelfCheck|TexRegistry.UploadApprovedExamples.SelfCheck' |
             ForEach-Object { $_.Line }
         if ($rc) { Get-Content -LiteralPath $result -Tail 14; throw "$mode failure $rc" }
-        if ($mode -eq 'profile' -and !(Select-String -LiteralPath $result -SimpleMatch 'World shader binding, native terms' -Quiet)) {
+        if ($mode -eq 'profile' -and (@(Select-String -LiteralPath $result -SimpleMatch 'Rust Lit staging').Count -ne 4 -or
+            !(Select-String -LiteralPath $result -SimpleMatch 'World shader binding, native terms' -Quiet))) {
             throw 'The client profile did not exercise the camera and shader inputs.'
         }
     }

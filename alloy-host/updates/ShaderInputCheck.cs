@@ -34,7 +34,7 @@ internal static unsafe class ShaderInputCheck
                            RustHost.FeatHasScript)) == 0, "CX retained a shader table or runtime.");
     }
 
-    private static void Exercise(DbId scene, DbId camera, DbId actor, DbId stale, int spell)
+    private static void Exercise(TargetStageCheck target, DbId scene, DbId camera, DbId actor, DbId stale, int spell)
     {
         WorldShaderInputs.BindWorldInputs(camera);
         try
@@ -74,6 +74,7 @@ internal static unsafe class ShaderInputCheck
             DbKeyhole.Write(shell, Array.Empty<int>(), 0, Array.Empty<int>(), camera);
             WorldShaderInputs.VerifyHostCamera(camera);
             var t = Read();
+            target.Stage(t, input);
             uint mask = RustHost.FeatHasScript | RustHost.FeatHasTarget | RustHost.FeatHasRuntime | RustHost.FeatHasKeyhole;
             Require((t.Has & mask) == mask, $"Missing CX terms {t.Has:x}.");
             Require(t.Time == 43021 && t.Flags == flags && t.Wind == wind &&
@@ -102,6 +103,7 @@ internal static unsafe class ShaderInputCheck
             Console.WriteLine($"Camera words 8,9 = {input.Integers[8]},{input.Integers[9]} cut {words.KeyholeCut} state {words.KeyholeState} after four close/reopen pairs");
             WorldShaderInputs.HostTarget(camera, 0, 0, 0, 0, 0, default, 0, default, default);
             var cancelled = Read();
+            target.Stage(cancelled, input);
             for (int i = 0; i < AlloyRenderer.TgtInts; ++i)
                 Require(cancelled.TargetInt[i] == 0, "Cancel retained an integer target.");
             Require(cancelled.TargetSize == default && cancelled.TargetWorld == default && cancelled.TargetColour == default &&
@@ -136,6 +138,7 @@ internal static unsafe class ShaderInputCheck
             Facade.Build(registry, log, census: false) >= 0, "CX record tables unavailable.");
         try
         {
+            using var target = new TargetStageCheck();
             DbId previous = default;
             foreach (int spell in new[] { 58, 367 })
             {
@@ -156,7 +159,7 @@ internal static unsafe class ShaderInputCheck
                     DbCamera.SetPosition(camera, new(43.747f, 37.730f, 6));
                     SceneDb.ObjScene[actor.Index] = scene;
                     SceneDb.ObjPos[actor.Index] = new(43.747f, 42.730f, 1);
-                    Exercise(scene, camera, actor, previous, spell);
+                    Exercise(target, scene, camera, actor, previous, spell);
                 }
                 finally
                 {

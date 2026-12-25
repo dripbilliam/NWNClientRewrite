@@ -11,34 +11,6 @@ namespace CX.Alloy;
 // pass directly, without starting the extender or installing game hooks.
 public sealed unsafe partial class AlloyRenderer
 {
-    // Read-only evidence from the lit program's actual frame arena slice,
-    // after VkLooseStage. A populated input table alone proves no upload.
-    internal static bool TargetUploaded(int frame, int[] integers, float[] floats, float[] point,
-                                        System.Numerics.Vector4[] vectors)
-    {
-        foreach (var program in _vkc.Progs)
-        {
-            if (program is not { Lit: true, LooseAt: >= 0 } || !program.HasKey ||
-                program.LooseFrame != frame || program.LooseGen != _vkc.ArenaGen) continue;
-            var loc = program.L.Feat;
-            if (loc.TgtInt[0] < 0 || loc.TgtInt[TgtObjType - TgtShape] < 0 ||
-                loc.TgtRangeL < 0 || loc.TgtWorldL < 0 || loc.TgtColL < 0) continue;
-            bool Same<T>(int slot, T value) where T : unmanaged
-            {
-                if (slot < 0) return true; // This variant did not declare the optional lane.
-                int offset = program.LooseAt + program.Members[slot].Offset;
-                return _vkc.ArenaBytes.AsSpan(offset, sizeof(T)).SequenceEqual(
-                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value)));
-            }
-            for (int i = 0; i < TgtInts; ++i)
-                if (!Same(loc.TgtInt[i], integers[TgtShape + i])) return false;
-            return Same(loc.TgtSizeXL, floats[TgtSizeX]) && Same(loc.TgtSizeYL, floats[TgtSizeY]) &&
-                   Same(loc.TgtRangeL, floats[TgtRange]) && Same(loc.TgtColL, vectors[TgtColour]) &&
-                   Same(loc.TgtWorldL, new System.Numerics.Vector3(point[0], point[1], point[2]));
-        }
-        return false;
-    }
-
     internal static long HostDraws => _vkc.Drawn;
     internal static long HostSkipped => _vkc.Skipped;
     // CX latches this diagnostic after a nonempty grass shadow flush.
