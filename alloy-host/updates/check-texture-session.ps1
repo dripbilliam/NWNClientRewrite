@@ -79,6 +79,7 @@ Get-Content $log | Select-String 'CX loading art|CX loading input|CX loading cli
 if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog release verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX loading art ready=True issued=' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'app=False panel=True backdrop=False' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX palette upload verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX model generation verified' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX module retired once').Count -ne 2 -or

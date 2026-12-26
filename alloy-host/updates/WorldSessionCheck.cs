@@ -236,10 +236,7 @@ internal static unsafe class WorldSessionCheck
             int replaced = ObjectTex.Replace(panel, "gui_replace01", "ls_load", kind: TexKind.Plain);
             if (replaced <= 0 || guiView == 0)
                 throw new InvalidDataException("Missing native loading view or installed artwork.");
-            var artwork = Enumerable.Range(SceneDb.ObjPartFirst[panel.Index], SceneDb.ObjPartCount[panel.Index])
-                .Select(p => SceneDb.PartTex(p, 0))
-                .Where(tex => !tex.IsNull && TexRegistry.ResrefOf(tex).Equals("ls_load", StringComparison.OrdinalIgnoreCase))
-                .Distinct().Single();
+            var artwork = LoadingBarBinding.ArtTexture(panel, "ls_load", replaced);
             bool coverObserved = false;
             bool releasedOnFirstPresent = false;
             // A new visible material may first request its textures during PrePresent.
@@ -273,8 +270,37 @@ internal static unsafe class WorldSessionCheck
                 if (RenderSnapshot.Building.ViewCount != 2 || DbFeed.ViewCount != 2 ||
                     RenderSnapshot.Building.Views[1].Scene != gui || RenderSnapshot.Building.Views[1].World)
                     throw new InvalidDataException("CX did not admit the loading view.");
+                // This installed scene has a placeable and no controlled creature.
+                nint barShell = Facade.ObjectShell(bar);
+                if (LoadingBarBinding.PanelWait() != null)
+                    throw new InvalidDataException("CX retained the preceding loading view.");
+                if (frame == 0)
+                {
+                    try
+                    {
+                        LoadingBarBinding.Request(bar, barShell, panel, "gui_loadstatus", replaced, default);
+                        throw new InvalidOperationException("The control's texture was accepted as the panel artwork.");
+                    }
+                    catch (InvalidDataException e) when (e.Message.StartsWith("Unavailable LOAD_SCREEN bitmap gui_loadstatus")) { }
+                }
+                LoadingBarBinding.Request(bar, barShell, panel, "ls_load", replaced, default);
+                if (frame == 0)
+                {
+                    try
+                    {
+                        LoadingBarBinding.Request(bar, barShell, panel, "ls_load", replaced, default);
+                        throw new InvalidDataException("CX accepted two loading requests for the same view.");
+                    }
+                    catch (InvalidOperationException e) when (e.Message == "Stale or duplicate CX loading view.") { }
+                    try
+                    {
+                        LoadingBarBinding.Presented(panel, Facade.ObjectShell(panel));
+                        throw new InvalidDataException("A foreign completion released the loading view.");
+                    }
+                    catch (InvalidOperationException e) when (e.Message == "Stale CX loading completion.") { }
+                }
                 frames.Run(FramePhase.PrePresent);
-                RustHost.LoadBarState(out bool covering, out bool skip, out float progress);
+                RustHost.LoadBarState(out bool covering, out bool skip, out _);
                 if (TextRig.ViewportW != 640 || TextRig.ViewportH != 360)
                     throw new InvalidDataException("CX did not sample the loading viewport.");
                 if (DbGui.LastWhy is not ('C' or 'd') || DbGui.LastIssued <= 0 || !TexRegistry.Resident(artwork))
@@ -291,10 +317,12 @@ internal static unsafe class WorldSessionCheck
                     Console.WriteLine($"CX loading art ready={TexRegistry.Resident(artwork)} issued={DbGui.LastIssued} " +
                         $"app={!UiHostService.LiveInternal().IsNull} panel={Hit(true)} backdrop={Hit(false)} " +
                         $"submits={vk.Submits - submits} held={vk.HostFrameHeld}");
-                    if (Hit(true) == Hit(false) || vk.HostFrameHeld || vk.Submits <= submits ||
+                    if (!Hit(true) || Hit(false) || vk.HostFrameHeld || vk.Submits <= submits ||
                         LoadScreen.Bar() != Facade.ObjectShell(bar))
-                        throw new InvalidDataException("CX did not submit a single loading caption over the current control.");
+                        throw new InvalidDataException("CX did not submit the panel caption over the current control.");
                 }
+                if (LoadingBarBinding.PanelWait() != true)
+                    throw new InvalidDataException("CX lost the installed panel before presentation.");
                 coverObserved |= covering && skip && LightmapBake.Held;
                 if (frame == 0) releasedOnFirstPresent = !LightmapBake.Held;
                 // EndFrame clears period totals. Read the counter and submitted
@@ -320,6 +348,9 @@ internal static unsafe class WorldSessionCheck
                     !ScreenOwner.Present(window.Handle) || vk.Presents != presents + 1)
                     throw new InvalidDataException($"World draw failed. {AlloyGate.CapabilityReason} {vk.LastFault}");
                 frames.Run(FramePhase.PostPresent);
+                LoadingBarBinding.Presented(bar, barShell);
+                if (LoadingBarBinding.PanelWait() != null)
+                    throw new InvalidDataException("CX retained artwork past presentation.");
                 if (AlloyRenderer.FrameSeq != seq + 1 || vk.HostFrameHeld || vk.Faults != 0 || !window.Poll())
                     throw new InvalidDataException($"Invalid world frame or window. {vk.LastFault}");
                 if (frame != 0 && (census.named == 0 || census.resolved != census.named || census.standIn != 0))

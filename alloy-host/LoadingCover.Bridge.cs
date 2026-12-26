@@ -14,6 +14,13 @@ namespace CX.Alloy
 {
     internal static unsafe partial class LightmapBake
     {
+#if NWNANALOG_STANDALONE
+        // A missing panel and a panel that has finished waiting are distinct
+        // inputs to EngineArtUp. CX owns the transition between the two.
+        private static bool? StandalonePanelWait() =>
+            NWNAnalog.AlloyHost.LoadingBarBinding.PanelWait();
+#endif
+
         // InstallHold registers this window even when a silent hold has no cover.
         // A matching release can arrive after both the hold and the panel ended.
         internal static bool LoadingInputOwner(int button, bool down) =>

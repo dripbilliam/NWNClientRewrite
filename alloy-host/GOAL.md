@@ -767,6 +767,12 @@ Without the early window input, native_session_world rejects presses during entr
 
 Reverified pushed 8737493c7ca30e8ba18b7b56ce549906d850fac3 and matching standalone 2e484105718bedc299ff07f2f8d0baeadb0fa0b9. Only NWNAnalog changed. LoadingCover.Bridge.cs uses the existing partial declarations to read the installed window's SuppressChords and match its reference to the stock per-button grab snapshot, without taking it. The original input service, Window callbacks and Rust cover rules own consumption, release of the hold and the paired release. The client supplies the actual key, window button, modifiers, coordinates, modal and focus facts and preceding GUI hits. No game hook, input replay, duplicate pressed-state storage or message delays.
 
+### 70. Supply the requested loading art and player identity for #41 and #39 on v0.18.6
+
+The original standalone trial at 3aa1c8ac used the installed ls_load texture, actual LOAD_SCREEN scene and controls and CX's own TextRig atlas. GuiPass issued five draws. LoadScreen.HitSkip found the caption only at the backdrop position returned by the stock layout. UiHostService.LiveInternal was null. The bar shell supplies neither a game application nor CGuiAreaLoadscreen.WaitingForPlayer. A project partial declaration cannot change the inputs before EngineArtUp returns early. Calling LoadScreen.Draw directly would skip that decision.
+
+Reverified pushed project 3aa1c8ac592e4da59e1f5fa1369a72853cbccc72 and matching standalone 2e484105718bedc299ff07f2f8d0baeadb0fa0b9 before the exception. The separate branch adds one standalone data read in LightmapBake.Hold.cs. NWNAnalog's LoadingCover.Bridge.cs and LoadingBar.Bridge.cs supply the current requested panel, bound control, resident bitmap and controlled creature model identity for the active area. A hidden or absent panel supplies no art. Presentation or control release ends the loan. Keep the original game lookup, wait latch, hold, caption placement, submission, input decisions, shader and network timing unchanged.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

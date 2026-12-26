@@ -119,24 +119,7 @@ internal sealed partial class LiveArea
                 SceneDb.ObjScene[id.Index] == _scene && SceneDb.ObjAttachTo[id.Index] == parent;
         }
 
-        private TexId ArtTexture()
-        {
-            int first = SceneDb.ObjPartFirst[_panel.Index], found = 0;
-            TexId image = default;
-            for (int p = first; p < first + SceneDb.ObjPartCount[_panel.Index]; ++p)
-            {
-                if (SceneDb.PartTexId[p * 4] == 0) continue;
-                TexId tex = SceneDb.PartTex(p, 0);
-                if (TexRegistry.Final(tex) || !TexRegistry.ResrefOf(tex).Equals(_art, StringComparison.OrdinalIgnoreCase) ||
-                    !image.IsNull && image != tex)
-                    throw new InvalidDataException($"Unavailable LOAD_SCREEN bitmap {_art} ({TexRegistry.StateOf(tex)}).");
-                image = tex;
-                ++found;
-            }
-            if (found == 0 || found != _parts)
-                throw new InvalidDataException($"Missing LOAD_SCREEN gui_replace01 binding for {_art}.");
-            return image;
-        }
+        private TexId ArtTexture() => LoadingBarBinding.ArtTexture(_panel, _art, _parts);
 
         internal bool ArtReady
         {
@@ -225,6 +208,15 @@ internal sealed partial class LiveArea
                 _placed = true;
             }
             RequestGuiView(_scene, _camera);
+#if NWNANALOG_STANDALONE
+            // A live player requires the controlled creature's actual model in
+            // this area. The loading view can also precede area admission.
+            DbId player = default;
+            if (LiveClient.FrameArea is { } area && area._actors.TryGetValue(area.ControlledId, out var body) &&
+                !body.IsItem && SceneDb.Objects.Valid(body.Root) && SceneDb.ObjScene[body.Root.Index] == area.Scene)
+                player = body.Root;
+            LoadingBarBinding.Request(_bar, _boundBar, _panel, _art, _parts, player);
+#endif
             _requested = true;
         }
 
@@ -247,6 +239,9 @@ internal sealed partial class LiveArea
             RequireActive();
             if (!_requested || DbGui.LastWhy is not ('C' or 'd'))
                 throw new InvalidOperationException($"CX refused the loading view. {DbGui.Stats()}");
+#if NWNANALOG_STANDALONE
+            LoadingBarBinding.Presented(_bar, _boundBar);
+#endif
             _requested = false;
             _issued = DbGui.LastIssued;
             bool ready = ArtReady;
