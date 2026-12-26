@@ -312,16 +312,19 @@ internal sealed partial class LiveArea : IDisposable
         if (_disposed) return;
         _disposed = true;
         Ready = false;
-        _streamCheck?.Release();
-        ReleaseCameraFollow();
-        ReleaseShinyWater();
-        GrassField.HostEnd(Scene);
-        WorldShaderInputs.ReleaseHostCamera(Camera);
-        if (SceneDb.Cameras.Valid(Camera)) SceneDb.CamFollow[Camera.Index] = default;
-        ClearEffectModels();
-        ClearActionMarkers();
-        ClearViewLights();
-        try { ClearActors(); }
+        try
+        {
+            _streamCheck?.Release();
+            ReleaseCameraFollow();
+            ReleaseShinyWater();
+            GrassField.HostEnd(Scene);
+            WorldShaderInputs.ReleaseHostCamera(Camera);
+            if (SceneDb.Cameras.Valid(Camera)) SceneDb.CamFollow[Camera.Index] = default;
+            ClearEffectModels();
+            ClearActionMarkers();
+            ClearViewLights();
+            ClearActors();
+        }
         finally { EndPoses(); }
         ClearLights();
         RetireAreaFlames();
