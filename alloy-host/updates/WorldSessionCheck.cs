@@ -291,7 +291,7 @@ internal static unsafe class WorldSessionCheck
         }
         nint world = Facade.Mint(FacadeKind.Scene, scene);
         nint view = Facade.Mint(FacadeKind.Camera, camera);
-        DbId guiCamera = default;
+        DbId guiCamera = default, brazier = default;
         nint guiView = 0;
         try
         {
@@ -318,6 +318,7 @@ internal static unsafe class WorldSessionCheck
             PoseSessionCheck.Exercise(log, hooks, registry, scene, gui, world);
             GrassField.CheckGrassAdmission(scene);
             WindowInputs.PublishViewport(1, .016f);
+            brazier = EmitterSessionCheck.Place(registry, scene, world);
             var model = ModelCache.Acquire("plc_x0_jar", out string? why) ?? throw new InvalidDataException(why);
             DbId placed;
             try { placed = TileBuild.PlaceStatic(scene, model, new(5, 5, 0), Quaternion.Identity); }
@@ -476,6 +477,7 @@ internal static unsafe class WorldSessionCheck
                     !ScreenOwner.Present(window.Handle) || vk.Presents != presents + 1)
                     throw new InvalidDataException($"World draw failed. {AlloyGate.CapabilityReason} {vk.LastFault}");
                 frames.Run(FramePhase.PostPresent);
+                if (frame == 0) EmitterSessionCheck.Check(brazier);
                 WindSessionCheck.Presented(frame, scene, camera);
                 LoadingBarBinding.Presented(bar, barShell);
                 if (LoadingBarBinding.PanelWait() != null)
@@ -541,6 +543,7 @@ internal static unsafe class WorldSessionCheck
         }
         finally
         {
+            if (!brazier.IsNull) ObjectSlots.DestroyRecord(brazier);
             WeatherSessionCheck.End();
             WindSessionCheck.Release(scene);
             GrassField.CheckGrassDeparture(scene);
