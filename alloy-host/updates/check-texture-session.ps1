@@ -89,12 +89,18 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'CX thunder disabled while pending, no playback').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX thunder pending on departure').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX thunder banks=8 played=3 dummy released, duplicate and stale inputs refused').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX thunder player and stream owners released, weak references cleared=').Count -ne 1 -or
+    (Select-String -LiteralPath $log -SimpleMatch 'ObjectDB instances were leaked at exit' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX storm resolved snow=False source=gui_lightning').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX storm resolved snow=True source=default').Count -ne 3 -or
     @(Select-String -LiteralPath $log -Pattern '^CX lamp phase=[123] faces=\d+ moving=\d+ found=1 .*slot=\d+ bound=[1-9]').Count -ne 9 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX lamp withdrawn from live lighting and local casters').Count -ne 3 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX parent movement and attached lamp retirement verified').Count -ne 3 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX vision selection, detach, reattach, stale rejection and release verified').Count -ne 3 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX NuiModelTarget.NewModel admitted pmh0, absent model and unbound factory refused').Count -ne 3 -or
+    @(Select-String -LiteralPath $log -Pattern '^CX preview phase=[12] clip=White_15m world=False').Count -ne 12 -or
+    @(Select-String -LiteralPath $log -Pattern '^CX preview phase=3 clip=Blue_5m world=False').Count -ne 6 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX preview light objects released').Count -ne 3 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX lightning flash sky=True sheet=True aerial=True color=knob').Count -ne 4 -or
     @(Select-String -LiteralPath $log -Pattern 'CX lightning bolt active=True sheet=False segments=[1-9][0-9]* generations=1$').Count -ne 4 -or
     (Select-String -LiteralPath $log -Pattern 'Vulkan storm .* REFUSED' -Quiet) -or
@@ -219,12 +225,18 @@ if ($rc -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX thunder disabled while pending, no playback').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX thunder pending on departure').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX thunder banks=8 played=3 dummy released, duplicate and stale inputs refused').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX thunder player and stream owners released, weak references cleared=').Count -ne 1 -or
+    (Select-String -LiteralPath $modelLog -SimpleMatch 'ObjectDB instances were leaked at exit' -Quiet) -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX storm resolved snow=False source=plc_i05').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX storm resolved snow=True source=default').Count -ne 3 -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX lamp phase=[123] faces=\d+ moving=\d+ found=1 .*slot=\d+ bound=[1-9]').Count -ne 9 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX lamp withdrawn from live lighting and local casters').Count -ne 3 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX parent movement and attached lamp retirement verified').Count -ne 3 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX vision selection, detach, reattach, stale rejection and release verified').Count -ne 3 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX NuiModelTarget.NewModel admitted pmh0, absent model and unbound factory refused').Count -ne 3 -or
+    @(Select-String -LiteralPath $modelLog -Pattern '^CX preview phase=[12] clip=White_15m world=False').Count -ne 12 -or
+    @(Select-String -LiteralPath $modelLog -Pattern '^CX preview phase=3 clip=Blue_5m world=False').Count -ne 6 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX preview light objects released').Count -ne 3 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX native catalog release verified').Count -ne 1 -or
     (Select-String -LiteralPath $modelLog -Pattern 'SCRIPT ERROR|^ERROR|CX world check failed|Vulkan storm .* REFUSED' -Quiet)) {
     Get-Content $modelLog -Tail 20

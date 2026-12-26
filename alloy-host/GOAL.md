@@ -889,6 +889,12 @@ Self-approved only after pushing and verifying a2ac11e595f297f0be78d74e473463918
 
 Permit only a synchronous area output supplied through Weather.Storm.Bridge.cs and used for availability, ambient pointer access and dispatch in the separate branch’s Weather.Storm.cs. Keep the original game path, time, queue, enable checks, epochs, choice of thunder, strike and lighting code intact. NWNAnalog owns the area sound device and installed audio resources. Supply no original-game handles and retain no callback inside CX.
 
+### 90. Carry forward the named preview model factory input on v0.18.6
+
+Verified project 5188a8edbf11cf8ff674c934464b4af6cf7dcc32 and matching CX 4e6d02d420de7c3616175608dae9dd162e320526 before carrying forward just the existing #56 named-model approval. In six isolated GUI scenes the registered CX factory loaded the character and its attached lights. EngineFn.NewAurObject was null on every visit. The unmodified NuiModelTarget.NewModel unconditionally calls it after checking the original ResLocate catalog. The generated function pointer has no external setter. A project-only bridge has no way to give this non-partial type the real inputs. Manually preparing the name and calling NewCAurObject would skip NewModel.
+
+Permit only the optional registered factory argument to NewModel and selection of the existing ObjectFns.ResourcePresent input and factory on the separate standalone branch. Keep CX’s name preparation, absence handling, object construction and original startup. The project binds only the actual factory and checks returned model lifetime in NuiModelFactory.Bridge.cs. No approval for other targets, item rules, preview policies, service lifecycle or VFX changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

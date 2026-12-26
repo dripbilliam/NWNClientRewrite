@@ -15,6 +15,7 @@ class ShaderCatalog extends Catalog:
 		return location
 
 var failed := false
+var retired_audio: Array[WeakRef] = []
 
 func check(ok: bool, label: String) -> bool:
 	if not ok:
@@ -174,6 +175,8 @@ func run(root: String, scratch: String) -> bool:
 		var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
 		if is_instance_valid(device):
 			check(device.finish(), "CX thunder playback")
+			retired_audio.append_array(device.world_audio.retired_players)
+			retired_audio.append_array(device.world_audio.retired_playback_refs)
 			device.free()
 		print("CX stock shader misses ", catalog.missing_stock.keys())
 		if not check(result is String and result.is_empty(), "Native texture session " + str(result)): return false
@@ -203,6 +206,16 @@ func _run_checks() -> void:
 		quit(3)
 		return
 	var ok := run(args[0], scratch)
+	if not retired_audio.is_empty():
+		# The audio server may still be retiring a stopped voice when the
+		# synchronous catalog test returns. Observe the actual weak owners.
+		var count := retired_audio.size()
+		for frame in 100:
+			await process_frame
+			retired_audio = retired_audio.filter(func(ref: WeakRef) -> bool: return ref.get_ref() != null)
+			if retired_audio.is_empty(): break
+		if check(count >= 6 and retired_audio.is_empty(), "Retained thunder player, stream or playback"):
+			print("CX thunder player and stream owners released, weak references cleared=", count)
 	for filename in ["locfile.dds", "locbad.tga", "locbad.mdl", "cx_silhouette.shd", "gui_lightning.tga", "weathertypes.2da", "input.hak"]:
 		var path: String = scratch.path_join(filename)
 		if FileAccess.file_exists(path): check(DirAccess.remove_absolute(path) == OK, "Fixture cleanup")

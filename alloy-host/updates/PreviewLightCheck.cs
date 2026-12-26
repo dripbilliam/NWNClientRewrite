@@ -1,4 +1,3 @@
-using System.Text;
 using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
@@ -16,6 +15,7 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
 {
     private DbId _scene, _body;
     private nint _shell;
+    private float _firstRadius;
     private readonly DbId[] _riders = new DbId[3];
     private readonly NuiSourceLight[] _inputs = [
         new("fx_light_clr", "White_15m", 1, "root", "headconjure", .75f, .5f, true),
@@ -35,6 +35,14 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
             throw new InvalidDataException("Unexpected original game factory or doll.");
         Console.WriteLine("CX preview control rows=3 Wear without game creature created=0 original factory unavailable");
 
+        if (!LiveArea.NewNuiModel("cx_missing_view", Factory(registry)).IsNull || SceneDb.Objects.Live != before)
+            throw new InvalidDataException("CX admitted a missing preview.");
+        try
+        {
+            LiveArea.NewNuiModel("pmh0", null);
+            throw new InvalidDataException("Preview accepted an absent factory.");
+        }
+        catch (InvalidOperationException error) when (error.Message == "Missing CX preview model factory.") { }
         _scene = DbScene.Create("sceneGUI_" + NuiModelDoll.ViewName);
         _shell = Facade.Mint(FacadeKind.Scene, _scene);
         if (!_scene.IsNull && _shell != 0 && !SceneDb.SceneIsWorld[_scene.Index])
@@ -45,18 +53,18 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
             ((delegate* unmanaged<nint, void>)LiveArea.GobSlot(parent, 67))(parent);
             ObjectSlots.JoinScene(_body, parent, _scene, _shell);
             DbAnim.ComposeFor(_body);
+            Console.WriteLine("CX NuiModelTarget.NewModel admitted pmh0, absent model and unbound factory refused");
             return;
         }
         throw new InvalidDataException("Missing separate CX model preview scene.");
     }
 
+    private static NewAurObjectFn Factory(SeamRegistry registry) =>
+        (NewAurObjectFn)registry.Replacements.Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
+
     private static DbId Create(SeamRegistry registry, string resource)
     {
-        var create = (delegate* unmanaged<nint, nint, nint, nint>)registry.Replacements
-            .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
-        nint shell;
-        fixed (byte* name = Encoding.UTF8.GetBytes(resource + "\0")) shell = create((nint)name, 0, 0);
-        var id = Facade.ObjectId(shell);
+        var id = LiveArea.NewNuiModel(resource, Factory(registry));
         if (!SceneDb.Objects.Valid(id)) throw new InvalidDataException($"Missing installed preview model {resource}.");
         SceneDb.ObjFlags[id.Index] |= ObjFlag.Gui;
         return id;
@@ -88,6 +96,7 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
                 throw new InvalidDataException($"Wrong preview light membership {phase}/{i}.");
         }
         int found = 0;
+        float radius = float.PositiveInfinity;
         for (int k = 0; k < DbInputs.LightCount; k++)
         {
             if (!DbInputs.Light(k, out var light) || light.Obj.IsNull || !_riders.AsSpan().Contains(light.Obj)) continue;
@@ -96,11 +105,17 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
                     throw new InvalidDataException("Preview light leaked into active world lighting.");
             if (light.Obj == _riders[active] && light.Enabled)
             {
+                if (!float.IsFinite(light.Position.LengthSquared()) || !float.IsFinite(light.Radius))
+                    throw new InvalidDataException("Invalid CX preview light controller.");
+                radius = MathF.Min(light.Radius, radius);
                 ++found;
                 Console.WriteLine($"CX preview phase={phase} clip={_inputs[active].Clip} world=False radius={light.Radius} position={light.Position}");
             }
         }
-        if (found == 0) throw new InvalidDataException("No live light part on the preview.");
+        if (found != 2) throw new InvalidDataException("The installed preview lost an active light part.");
+        if (phase == 1) _firstRadius = radius;
+        if (phase == 2 && radius == _firstRadius)
+            throw new InvalidDataException("CX did not advance the preview light animation.");
     }
 
     public void Dispose()

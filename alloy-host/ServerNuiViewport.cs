@@ -25,24 +25,8 @@ internal sealed partial class LiveArea
     internal static unsafe NuiModelView.IViewport? OpenNuiViewport(string resref, int width, int height)
     {
         var source = NuiModelSource(width, height);
-        DbId model = NewNuiModel(resref);
+        DbId model = NewNuiModel(resref, (NewAurObjectFn)LiveClient.NewAurObject);
         return model.IsNull ? null : new ServerNuiViewport(source, model, width, height);
-    }
-
-    private static unsafe DbId NewNuiModel(string resref)
-    {
-        nint shell = NuiModelTarget.NewModel(resref, (NewAurObjectFn)LiveClient.NewAurObject);
-        if (shell == 0) return default;
-        DbId model = Facade.ObjectId(shell);
-        if (!SceneDb.Objects.Valid(model)) throw new InvalidOperationException("Invalid CX NUI model shell.");
-        // CX can return an object with no model or a failed part tree. Never
-        // admit that object as the target of a server image.
-        if (SceneDb.ObjModel[model.Index] == null || SceneDb.ObjPartCount[model.Index] == 0)
-        {
-            DestroyModelObject(model);
-            return default;
-        }
-        return model;
     }
 
     internal static NuiModelView.IViewport? OpenNuiItemViewport(ReadOnlySpan<string> names,
@@ -421,7 +405,7 @@ internal sealed partial class LiveArea
 
             unsafe DbId Create(string resource)
             {
-                DbId effect = NewNuiModel(resource);
+                DbId effect = NewNuiModel(resource, (NewAurObjectFn)LiveClient.NewAurObject);
                 if (effect.IsNull) return default;
                 _effects.Add(effect);
                 SceneDb.ObjFlags[effect.Index] |= ObjFlag.Gui;

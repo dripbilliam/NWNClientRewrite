@@ -66,6 +66,7 @@ internal static unsafe class WorldSessionCheck
         {
             LiveClient.AttachMaterialFeed(log);
             source.InstallModels();
+            ObjectFns.ResourcePresent = source.HasModel;
             foreach (var afterBuild in registry.AfterBuild) afterBuild();
             var refusals = LightmapBake.LoadRefusals;
             LightmapBake.BeginAreaLoad();
@@ -208,6 +209,7 @@ internal static unsafe class WorldSessionCheck
             }
             finally
             {
+                ObjectFns.ResourcePresent = ModelFeed.Present;
                 if (ReferenceEquals(ModelCache.Source, source)) ModelCache.SetSource(null);
                 Facade.DropTables();
                 SeamShell.DropAll();
