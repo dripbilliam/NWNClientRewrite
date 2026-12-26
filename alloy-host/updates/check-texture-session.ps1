@@ -333,6 +333,25 @@ if ($rc -or
 
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-preparation
 if ($LASTEXITCODE) { throw 'CX spell preparation failed in the installed Chapter 1 server session.' }
+$moveLog = Join-Path $fixture 'quickbar-moves.txt'
+& $godot --headless --path $source --no-header --quit-after 600 --script res://tools/alloy/quickbar_move_check.gd -- $log $modelLog 2>&1 |
+    Out-File -LiteralPath $moveLog -Encoding utf8
+if ($LASTEXITCODE -or (Select-String -LiteralPath $moveLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+    !(Select-String -LiteralPath $moveLog -SimpleMatch 'CX quickbar commands visits=4 assignments=8 stale=0' -Quiet)) {
+    Get-Content -LiteralPath $moveLog -Tail 16
+    throw 'Quickbar move emission or pre-send validation failed.'
+}
+Get-Content -LiteralPath $moveLog | Select-String '^CX quickbar commands' | ForEach-Object { $_.Line }
+$priorMoves = $env:NWNANALOG_CHECK_QUICKBAR_MOVES
+try {
+    $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $moveLog
+    $packets = & node --test --test-name-pattern="CX installed quickbar moves" "$source/tools/alloy/inventory_inputs.test.mjs"
+    if ($LASTEXITCODE -or !($packets -match 'CX move packets verified across four visits')) {
+        $packets | Write-Output
+        throw 'CX quickbar assignment packet check failed.'
+    }
+    $packets | Select-String 'CX move packets verified' | ForEach-Object { $_.Line }
+} finally { $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $priorMoves }
 foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX area clock raw=seconds boundaries=14 steady=night held=45 terminal=owned ended=clean').Count -ne 4) {
         throw 'Missing raw area clock, terminal frame or rewind coverage.'
@@ -355,8 +374,9 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar bind slot=[0-9]+ modifier=ignored clear=both restored=True holder=quickbar\.keys scoped=True policy=preserved$').Count -ne 2) {
         throw 'Missing quickbar key conflict, confirmation or policy checks.'
     }
-    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar pointer slot=[0-9]+ held=1,2,0 tips=1,2 nui=True gui=True modal=True unfocused=True drag=True ').Count -ne 2) {
-        throw 'Missing CX quickbar pointer, layer or modifier checks.'
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar pointer slot=[0-9]+ held=1,2,0 tips=1,2 nui=True gui=True modal=True unfocused=True drag=True type=True swap=True$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar swap from=[0-9]+ to=[0-9]+ icons=1 emitted=1 activated=0 covered=blocked locked=blocked protected=blocked withdrawn=clean slots=unchanged$').Count -ne 2) {
+        throw 'Missing CX quickbar pointer, layer, modifier or slot drag checks.'
     }
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar viewport=640x360 active=False stock=False rects=0').Count -ne 4 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar grid 640x360 centre=320,180 vertices=[1-9][0-9]* released=True$').Count -ne 2 -or

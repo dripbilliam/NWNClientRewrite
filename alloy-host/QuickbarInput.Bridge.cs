@@ -4,7 +4,7 @@ namespace CX.Services.Quickbar;
 internal static unsafe partial class QuickbarNative
 {
     private static string StandaloneTipText(int b) =>
-        QuickbarService.StandaloneInput is { Active: true } view && (uint)b < view.Slots.Length
+        QuickbarService.StandaloneInput is { } view && view.HasButton(b)
             ? view.TipText(b) : "";
 }
 
@@ -38,11 +38,13 @@ internal sealed class QuickbarInput
     internal KeyEvent? Key { get; set; }
     internal bool Matched { get; set; }
 
+    internal bool HasButton(int button) => Active && (uint)button < Slots.Length;
+
     // Only CX calls Press after matching a chord. Even when command of the
     // player is suspended, the exact shortcut belongs to that consumer.
     internal bool CanPress(int button)
     {
-        bool present = Active && (uint)button < Slots.Length;
+        bool present = HasButton(button);
         if (Key.HasValue && present) Matched = true;
         return CX.Framework.RustHost.QuickbarCanPress(present, OptionsOpen, HasCreature, AiActive);
     }

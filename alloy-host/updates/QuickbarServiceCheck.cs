@@ -308,17 +308,77 @@ internal static class QuickbarServiceCheck
         bool locked = QuickbarKnobs.LockSlots.V;
         try
         {
-            QuickbarKnobs.LockSlots.SetTransient(false);
+            QuickbarKnobs.LockSlots.SetTransient(true);
             Sample(x, y, true);
             Sample(tx, ty, true);
-            bool captured = QuickbarService.SlotDragging;
-            int icons = DragIcons(texture, tx, ty);
+            if (QuickbarService.SlotDragging || DragIcons(texture, tx, ty) != 0)
+                throw new InvalidDataException("Locked slot was lifted.");
             Sample(tx, ty, false);
-            int emitted = Swaps.Count;
-            bool direct = !captured && QuickbarNative.Swap(slot, to, null);
-            Console.WriteLine($"CX quickbar swap from={slot} to={to} captured={captured} icons={icons} emitted={emitted} direct={direct}");
-            if (!view.Slots.SequenceEqual(initial) || Pressed.Count != 0 || QuickbarService.SlotDragging)
-                throw new InvalidDataException("Client changed authoritative slots or activated a spell on release.");
+            QuickbarKnobs.LockSlots.SetTransient(false);
+            if (QuickbarNative.Swap(-1, to, null) || QuickbarNative.Swap(slot, initial.Length, null) ||
+                QuickbarNative.Swap(slot, slot, null) || QuickbarNative.TypeOf(-1) != 0 ||
+                QuickbarNative.TypeOf(initial.Length) != 0 || !QuickbarNative.SwapReady ||
+                QuickbarNative.TypeOf(slot) != initial[slot].Type || QuickbarNative.TypeOf(to) != 0)
+                throw new InvalidDataException("Invalid CX quickbar swap admission.");
+            // Check CX's protected button type in either position, without
+            // presenting or sending changes to the installed view.
+            try
+            {
+                view.Slots[to] = initial[to] with { Type = 0x13 };
+                if (QuickbarNative.Swap(slot, to, null) || QuickbarNative.Swap(to, slot, null))
+                    throw new InvalidDataException("CX moved a DM button.");
+            }
+            finally { view.Slots[to] = initial[to]; }
+
+            void Lift()
+            {
+                Sample(x, y, true);
+                if (QuickbarService.SlotDragging || QuickbarNative.SlotHit(x, y) != slot)
+                    throw new InvalidDataException("Quickbar dragged before movement.");
+                Sample(tx, ty, true);
+                int icons = DragIcons(texture, tx, ty);
+                if (!QuickbarService.SlotDragging || QuickbarNative.SlotHit(tx, ty) != -2 ||
+                    QuickbarNative.SlotHit(-1, -1) != -1 || icons != 1 || Swaps.Count != 0)
+                    throw new InvalidDataException($"CX drag from {slot} to {to} captured={QuickbarService.SlotDragging} icons={icons} over={QuickbarNative.SlotHit(tx, ty)} swaps={Swaps.Count}.");
+            }
+
+            Lift();
+            view.NuiCovered = true;
+            Sample(tx, ty, false);
+            view.NuiCovered = false;
+            Lift();
+            view.Modal = true;
+            Sample(tx, ty, false);
+            view.Modal = false;
+            Lift();
+            view.GuiCovered = true;
+            Sample(tx, ty, false);
+            view.GuiCovered = false;
+            Lift();
+            view.Active = false;
+            Sample(tx, ty, false);
+            if (QuickbarService.SlotDragging || QuickbarNative.SwapReady || QuickbarNative.TypeOf(slot) != 0 ||
+                QuickbarNative.Swap(slot, to, null) || Swaps.Count != 0 || DragIcons(texture, tx, ty) != 0)
+                throw new InvalidDataException("Withdrawn quickbar kept its drag or sent a request.");
+            view.Active = true;
+            present();
+            Lift();
+            Sample(tx, ty, false);
+            present();
+            if (!Swaps.SequenceEqual([(slot, to)]) || DragIcons(texture, tx, ty) != 0 ||
+                QuickbarNative.SlotHit(tx, ty) != to || !view.Slots.SequenceEqual(initial) ||
+                Pressed.Count != 0 || QuickbarService.SlotDragging)
+                throw new InvalidDataException($"Wrong slot move {slot} to {to}, emitted={Swaps.Count}, pressed={Pressed.Count}.");
+            var moved = Swaps.Single();
+            RustHost.SpellUnpackId(initial[moved.From].Spell, out ushort spell, out byte cls,
+                out byte domain, out byte meta, out _);
+            Console.WriteLine("CX quickbar move data=" + JsonSerializer.Serialize(new
+            {
+                source = moved.From, target = moved.To, empty = initial[moved.To].Type,
+                button = new { type = initial[moved.From].Type, intParam = spell,
+                    classIndex = cls, domainLevel = domain, metamagic = meta }
+            }));
+            Console.WriteLine($"CX quickbar swap from={moved.From} to={moved.To} icons=1 emitted=1 activated=0 covered=blocked locked=blocked protected=blocked withdrawn=clean slots=unchanged");
         }
         finally
         {

@@ -1183,6 +1183,12 @@ Self-approved only for the previously authorized pointer, modifier, coverage and
 
 Keep the original window hit delegate and use its public binding in QuickbarService.Bridge.cs to supply focus, modal, GUI and NUI coverage through the CX window. Allow only the separate standalone branch to source HeldSet and DrawBar from the active view in QuickbarService.Cx.cs, plus the text and external drag flag reads in QuickbarNative.cs. Preserve CX modifier priority, layout, layer order, hover cache, decoding and drawing. No changes to SDL, original hooks, slot swaps or server actions.
 
+### 140. Connect standalone slot drag inputs and the native quickbar move request in #39
+
+Self-approved in the previous quickbar input and rearrangement scope after verifying project 79480fb5bb6b21c8936c0c8b06f1b9323a72e67e and matching bundle 900110de33c3c8ed0d3ee14136e805699b4f5c94. Both installed catalogs on entry and reentry accepted the spell and neighbor hits. A real held pointer across frames failed to capture or draw a shortcut and no move arrived. A direct call to QuickbarNative.Swap also failed. SwapReady requires the original setters, TypeOf requires a CGuiQuickButton, and swap_slots_with reads and writes the original CPanelQuickBar. No stand-alone game panel exists. ApplySnapshot depends on that panel too and excludes command macros. DrawSlotDrag reads SDL independently of DrawBar. The only CX slot-drag hit entry is an UnmanagedCallersOnly callback. The previous client repeated its hit decision. Calling it across an unmanaged boundary from a managed window query would let managed failures escape that boundary.
+
+On the separate branch allow QuickbarNative to read active slots and callback availability and use the existing Rust-backed Movable checks before sending a single swap to the server-owned buttons. Share the existing hit body between its native callback and the managed query. Allow DrawSlotDrag to use the same pointer input as DrawBar. QuickbarInput.Bridge.cs and QuickbarService.Bridge.cs retain the input lifetime. No changes to TrackSlotDrag, button policy, icon drawing, the original panel transaction or the server protocol.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

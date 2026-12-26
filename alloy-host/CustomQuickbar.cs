@@ -331,9 +331,15 @@ public static unsafe partial class LiveClient
                 try
                 {
                     (input.NuiCovered, input.GuiCovered) = (InputBit(nuiCovered), InputBit(guiCovered));
+#if NWNANALOG_STANDALONE
+                    *slot = QuickbarNative.SlotHit(x, y);
+                    bool moving = QuickbarService.StandaloneMoving;
+#else
                     *slot = QuickbarService.SlotAt(x, y);
-                    if (QuickbarService.OverBar(x, y) && (QuickbarService.SlotDragging || QuickbarService.StandaloneMoving ||
-                        (*slot == -1 && UiHost.HitTest(x,y) is { } win && QuickbarService.IsBar(win)))) *slot = -2;
+                    bool moving = QuickbarService.SlotDragging || QuickbarService.StandaloneMoving;
+#endif
+                    if (QuickbarService.OverBar(x, y) && (moving ||
+                        (*slot == -1 && UiHost.HitTest(x, y) is { } win && QuickbarService.IsBar(win)))) *slot = -2;
                 }
                 finally { (input.NuiCovered, input.GuiCovered) = prior; }
             }

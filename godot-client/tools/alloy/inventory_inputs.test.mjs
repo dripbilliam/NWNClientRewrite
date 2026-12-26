@@ -149,6 +149,42 @@ test('CX character record sends scoped pages and rejects old clicks after the sa
  assert.deepEqual(report.alloySheetSends.map(r=>[r.actorLifetime,r.subjectLifetime,r.page]),[[prior,prior,0],[current,current,2]]);
 });
 
+if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar moves reach the two native assignments once',async t=>{
+ const prefix='CX quickbar assignments=';
+ const pairs=readFileSync(process.env.NWNANALOG_CHECK_QUICKBAR_MOVES,'utf8').split(/\r?\n/)
+  .filter(line=>line.startsWith(prefix)).map(line=>JSON.parse(line.slice(prefix.length)));
+ assert.equal(pairs.length,4);
+ for(const pair of pairs){
+  assert.equal(pair.length,2);
+  const [fill,clear]=pair;
+  assert.equal(fill.button.type,2);
+  assert.equal(clear.button.type,0);
+  assert.notEqual(fill.index,clear.index);
+  const {s,sent}=harness(),replies=[];
+  t.after(()=>s.disconnect());
+  const command=nativeActions(s,replies);
+  s.world.applyQuickbar({entries:[{index:clear.index,button:fill.button,items:[]}]});
+  const before=structuredClone(s.world.quickbar);
+  for(const message of pair){
+   assert.equal(message.kind,'native-quickbar-assign');
+   await command({...message,actorId:PC-1});
+   assert.equal(replies.shift().accepted,false);
+  }
+  assert.equal(sent.length,0);
+  assert.deepEqual(s.world.quickbar,before);
+  for(const message of pair){
+   await command(message);
+   const reply=replies.shift();
+   assert.equal(reply.accepted,true,reply.text);
+  }
+  assert.deepEqual(sent,pair.map(row=>[...quickbarAssignmentRequest(row)]));
+  for(const [key,value] of Object.entries(fill.button))assert.equal(s.world.quickbar[fill.index][key],value);
+  assert.equal(s.world.quickbar[clear.index].type,0);
+  for(let i=0;i<before.length;i++)if(i!==fill.index&&i!==clear.index)assert.deepEqual(s.world.quickbar[i],before[i]);
+ }
+ console.log('CX move packets verified across four visits');
+});
+
 test('the macro probe refuses a client-only update, stale owners and unexpected exports',async t=>{
  const {s,sent}=harness(),replies=[],report={},index=12;
  const lobby={connection:7,selected:'installed:wizard.bic',session:s};

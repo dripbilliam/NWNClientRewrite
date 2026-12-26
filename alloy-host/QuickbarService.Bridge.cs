@@ -41,7 +41,7 @@ public sealed unsafe partial class QuickbarService
             ? _cx.Keys.Match(key, ModsOf(modifiers)) : -1;
 
     internal static QuickSlot StandaloneSlot(int button) =>
-        StandaloneInput is { Active: true } view && (uint)button < view.Slots.Length
+        StandaloneInput is { } view && view.HasButton(button)
             ? view.Slots[button] : default;
 
     private static void RequireStandaloneStart()

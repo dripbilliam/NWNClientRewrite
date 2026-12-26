@@ -263,6 +263,9 @@ func input_event(event: InputEvent) -> void:
 		var failure := _receive()
 		if not failure.is_empty(): skin.failure = failure
 
+func _submit_swap(source: int, target: int) -> void:
+	panel.request.emit({"kind":"quickbar-move", "quickbarId":view, "sourceIndex":source, "index":target})
+
 func _receive() -> String:
 	while _current():
 		var event: Variant = ClassDB.class_call_static(BACKEND, &"cx_bar_event", generation, owner, view)
@@ -272,8 +275,7 @@ func _receive() -> String:
 			"press":
 				panel.activate(int(event[1]))
 			"swap":
-				panel.request.emit({"kind":"quickbar-move", "quickbarId":view,
-					"sourceIndex":int(event[1]), "index":int(event[2])})
+				_submit_swap(int(event[1]), int(event[2]))
 			"move":
 				var rect: Variant = ClassDB.class_call_static(BACKEND, &"cx_bar_bounds", generation, owner, view, -1)
 				if not rect is Rect2: return str(rect)

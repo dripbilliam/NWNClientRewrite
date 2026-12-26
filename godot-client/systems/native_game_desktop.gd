@@ -745,12 +745,17 @@ func assign(index: int,binding: Dictionary) -> void:
 	var button: Dictionary=item_binding(binding) if int(binding.get("type",0))==1 else FeatRadial.binding(int(binding.intParam),int(binding.get("auxiliary",(int(binding.intParam)>>16)&65535))) if int(binding.get("type",0))==4 else binding
 	command({"kind":"native-quickbar-assign","index":index,"button":button})
 func swap_quickbar_slots(source: int, target: int) -> void:
-	if quickbar.quickbar_lock_slots or source == target or source < 0 or target < 0:
-		return
-	if source >= quick_bindings.size() or target >= quick_bindings.size() or source >= 36 or target >= 36:
-		return
+	# CX already checked the custom bar's lock when it took the drag.
+	if not quickbar.custom_quickbar() and quickbar.quickbar_lock_slots: return
+	if quickbar.quickbar_id < 0 or source == target or source < 0 or target < 0: return
+	# A newer header may have arrived before the controls are redrawn.
+	# Validate both rows before enqueuing either half of the move.
+	var accepted: Array = state.get("quickbar", [])
+	var count := mini(36, mini(quick_bindings.size(), accepted.size()))
+	if source >= count or target >= count: return
 	var source_binding: Dictionary = quick_bindings[source]
 	var target_binding: Dictionary = quick_bindings[target]
+	if accepted[source] != source_binding or accepted[target] != target_binding: return
 	assign(target, source_binding)
 	assign(source, target_binding)
 
