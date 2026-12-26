@@ -351,6 +351,10 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar service visits=2 models=1 stale=refused late=refused snap=released').Count -ne 1) {
         throw 'Missing CX quickbar service lifetime checks.'
     }
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar settings F2=warn-cancel F12=warn-confirm writes=0').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar bind slot=[0-9]+ modifier=ignored clear=both restored=True holder=quickbar\.keys scoped=True policy=preserved$').Count -ne 2) {
+        throw 'Missing quickbar key conflict, confirmation or policy checks.'
+    }
     foreach ($visit in 'False','True') {
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX quickbar keys reentry=$visit slot=[0-9]+ visible=1 hidden=1 blocked=clean escape=released stale=refused$").Count -ne 1) {
             throw 'Missing CX quickbar keyboard activation, refusal or release.'

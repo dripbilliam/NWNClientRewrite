@@ -1159,6 +1159,12 @@ Within the approved standalone quickbar input and activation scope after verifyi
 
 Keep the window event, active button access and callback in QuickbarKeys.Bridge.cs and QuickbarInput.Bridge.cs. On the separate update branch allow only a standalone input and output at QuickbarNative.Press, standalone key facts and pointer reads in QuickbarService.BindKey and a module declaration for quickbar_keys_bridge.rs exposing the existing Rust arbiter with all six inputs. Preserve UiHost dispatch, Chords, QuickbarCanPress, binding decisions and persistence, sound, original-game paths, pristine release and server authority. Pointer actions, drag and swaps remain separate.
 
+### 136. Preserve the current window key reader for v0.18.6 #39 quickbar conflicts
+
+Self-approved under the checkpoint rule after verifying project a3b73d8964cde2bb6a9253cf92089c20576f9b77 and matching bundle 8b0225b17cddbfc56a3bfbeb3e9fa6408ec3cc71. On four installed visits the active bar matched physical F2 while the registered quickbar text row itself returned false for that same code. The first KeyHolder probe used Peek, which correctly ignores gameplay bindings because it has settings scope. That probe alone could not prove a missing warning. Check the gameplay scope with Quickcast and retain Peek as a negative control. KeyHolder forwards that reader only for single-key rows. QuickbarKnobs supplies a two-argument text-row callback that hardcodes KeyNames.Code. Changing the project input alone cannot reach the closed call to QuickbarKeys.Holds. A replacement conflict search, a global current player or a forced callback overwrite would bypass the original service or mix settings and gameplay lifetimes.
+
+Allow only two standalone call sites on the separate update branch. Register the original QuickbarKeys.Holds with a typed key reader at QuickbarKnobs and supply KeyHolder's current key lookup for that registered text row in KnobGroup. Keep the per-call access in the project QuickbarKeys.Bridge.cs. The ordinary two-argument callback continues to use the original key reader, including server policy checks. Keep conflict ordering, modifier rules, confirmation, scope, server restrictions and the original game intact.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -2,6 +2,7 @@ using System.Text.Json;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Spellbook;
+using CX.Services.Quickbar;
 using CX.Ui;
 using NWNAnalog.AlloyHost;
 
@@ -153,6 +154,22 @@ internal static class SettingsKeyCheck
                 UiKnobs.PeekKey.SetTransient(original);
 
                 master.SetTransient(true);
+                void QuickbarConflict(uint code)
+                {
+                    Listen(first);
+                    Send(code);
+                    if (!panel.WaitingAny || panel.KeyWarning?.Contains(QuickbarKnobs.Keys[0].Label) != true ||
+                        first.V != oldFirst)
+                        throw new InvalidDataException($"Missing quickbar warning for {code}: {panel.KeyWarning}.");
+                }
+                QuickbarConflict((uint)codes["F2"]);
+                Send(keys[0]);
+                if (panel.KeyWarning != null || panel.WaitingAny || !panel.Open || first.V != oldFirst)
+                    throw new InvalidDataException("Cancelling a quickbar conflict changed the key.");
+                QuickbarConflict(keys[14]);
+                Send(keys[1]);
+                if (panel.KeyWarning != null || panel.WaitingAny || first.V != "F12")
+                    throw new InvalidDataException($"Did not accept the quickbar conflict: {first.V}.");
                 Listen(first);
                 Send(keys[15], ctrl);
                 var row = panel.Rows.Single(r => r.K == first);
@@ -212,6 +229,7 @@ internal static class SettingsKeyCheck
                     KnobFile.Writes != writes)
                     throw new InvalidDataException("Owner release retained or committed pending input.");
                 KnobPanelService.StandaloneKeys(input);
+                Console.WriteLine("CX quickbar settings F2=warn-cancel F12=warn-confirm writes=0");
                 Console.WriteLine("CX capture live peek=F12 clear=backspace conflict=cancel-enter-keypad held=Shift mouse=Ctrl+Mouse4 release=clean writes=0");
             }
             finally

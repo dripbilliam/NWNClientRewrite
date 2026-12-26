@@ -5,6 +5,19 @@ using CX.Ui;
 
 namespace CX.Framework
 {
+    // Only KeyHolder has a window key source. ServerPolicy calls the ordinary
+    // two-argument delegate, with the same key reader as the original game.
+    internal sealed class WindowRowKeys(Func<string, int, Func<string, int>, bool> holds)
+    {
+        internal bool Binds(string row, int code) => holds(row, code, KeyNames.Code);
+
+        internal static bool BindsUsing(Func<string, int, bool> binds, string row, int code,
+            Func<string, int> keyOf) => binds.Target is WindowRowKeys keys
+                ? keys.Binds(row, code, keyOf) : binds(row, code);
+
+        private bool Binds(string row, int code, Func<string, int> keyOf) => holds(row, code, keyOf);
+    }
+
     public static unsafe partial class RustHost
     {
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "cxrs_ui_window_chord_gate_clear")]

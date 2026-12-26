@@ -223,9 +223,19 @@ internal static class QuickbarServiceCheck
                 !Pressed.SequenceEqual([slot, slot]))
                 throw new InvalidDataException("Restoring a binding issued a command or changed another row.");
             var row = rows[slot / QuickbarLayout.Slots];
-            bool held = row.BindsKey!(row.V, key);
-            var holder = KnobGroup.KeyHolder(key, UiKnobs.PeekKey, view.WindowKey);
-            Console.WriteLine($"CX quickbar bind slot={slot} modifier=ignored clear=both restored=True conflict={held} holder={holder?.Key ?? "none"}");
+            var gameplayKey = CX.Services.Spellbook.SpellbookKnobs.QuickcastKey;
+            var holder = KnobGroup.KeyHolder(key, gameplayKey, view.WindowKey);
+            if (holder != rows[0] || KnobGroup.KeyHolder(key, gameplayKey, KeyNames.Code) != null ||
+                KnobGroup.KeyHolder(key, UiKnobs.PeekKey, view.WindowKey) != null ||
+                KnobGroup.KeyHolder(key, gameplayKey, view.WindowKey) != holder ||
+                !QuickbarKeys.Holds(row.V, key, view.WindowKey) || row.BindsKey!(row.V, key) ||
+                QuickbarKeys.Holds(row.V, key, KeyNames.Code))
+                throw new InvalidDataException($"Window key lookup lost its owner: {holder?.Key ?? "none"}.");
+            if (!ServerPolicy.Holdable(row, "F2 Ctrl+F2", out _) ||
+                new[] { "Escape", "Ctrl+Escape", "Mouse1", "Shift+Mouse2", "Mouse3" }
+                    .Any(reserved => ServerPolicy.Holdable(row, "F2 " + reserved, out _)))
+                throw new InvalidDataException("Server policy changed while reading a quickbar binding.");
+            Console.WriteLine($"CX quickbar bind slot={slot} modifier=ignored clear=both restored=True holder={holder.Key} scoped=True policy=preserved");
         }
         finally
         {
