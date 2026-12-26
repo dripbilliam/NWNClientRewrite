@@ -40,19 +40,10 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException("Invalid pregame settings input.");
             var key = new ReadOnlySpan<uint>(keys, count);
             var source = new SettingsKeySource(owner, windowKey, windowName);
-            input.Backspace = key[3];
-            input.Delete = key[4];
-            input.Left = key[5];
-            input.Right = key[6];
-            input.Home = key[7];
-            input.End = key[8];
-            input.A = key[9];
-            input.C = key[10];
-            input.X = key[11];
-            input.V = key[12];
+            var field = new WindowFieldKeys(key[3..13], input.WriteSelection, input.ReadSelection);
             input.Copy = copy;
             input.Paste = paste;
-            KnobPanelService.StandaloneKeys(source.Bind(input, key[0], key[1], key[2], key[13..], () => input.Modifiers));
+            KnobPanelService.StandaloneKeys(source.Bind(field, key[0], key[1], key[2], key[13..], () => input.Modifiers));
             input.Owner = owner;
             return 0;
         }
@@ -86,7 +77,7 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
-    private sealed class PreMainInput : ITextInputKeys
+    private sealed class PreMainInput
     {
         internal long Owner;
         internal int Modifiers;
@@ -94,23 +85,10 @@ public static unsafe partial class LiveClient
         internal delegate* unmanaged<long, byte*, int> Copy;
         internal delegate* unmanaged<long, byte*, int, int> Paste;
 
-        public uint Backspace { get; set; }
-        public uint Delete { get; set; }
-        public uint Left { get; set; }
-        public uint Right { get; set; }
-        public uint Home { get; set; }
-        public uint End { get; set; }
-        public uint A { get; set; }
-        public uint C { get; set; }
-        public uint X { get; set; }
-        public uint V { get; set; }
-        public Func<string, bool> CopyText => WriteSelection;
-        public Func<string?> PasteText => ReadSelection;
-
         private bool Editing => Dispatching && ReferenceEquals(this, _preMainKeys) &&
             KnobPanelService.StandalonePanel?.Editing == true;
 
-        private bool WriteSelection(string text)
+        internal bool WriteSelection(string text)
         {
             if (!Editing) return false;
             fixed (byte* bytes = Encoding.UTF8.GetBytes(text + "\0"))
@@ -118,7 +96,7 @@ public static unsafe partial class LiveClient
             return true;
         }
 
-        private string? ReadSelection()
+        internal string? ReadSelection()
         {
             if (!Editing) return null;
             Span<byte> text = stackalloc byte[512];

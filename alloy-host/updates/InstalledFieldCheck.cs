@@ -25,5 +25,45 @@ internal static class InstalledFieldCheck
         if (selected || left || erased || changed || moved || deleted || field.HasSelection || field.Text != label ||
             field.Caret != field.Length)
             throw new InvalidDataException("Review stock CX text key support.");
+
+        string? copied = null;
+        int copies = 0, pastes = 0;
+        var input = new WindowFieldKeys(settings.AsSpan(3, 10),
+            value => { copies++; copied = value; return true; },
+            () => { pastes++; return label; });
+        bool Key(uint key, int mods = 0)
+        {
+            if (!field.Key(key, mods, out bool edited, input))
+                throw new InvalidDataException($"CX declined field key {key}.");
+            return edited;
+        }
+        if (Key(input.A, SdlKeymod.Ctrl) || !field.HasSelection ||
+            Key(input.C, SdlKeymod.Ctrl) || copied != label || copies != 1 ||
+            !Key(input.X, SdlKeymod.Ctrl) || field.Length != 0 || copies != 2 ||
+            !Key(input.V, SdlKeymod.Ctrl) || pastes != 1 || field.Text != label)
+            throw new InvalidDataException("CX field callbacks lost selection or text.");
+        if (Key(input.Home) || field.Caret != 0 || Key(input.Right, SdlKeymod.Shift) || !field.HasSelection ||
+            !Key(input.Delete) || field.Text != label[1..] || Key(input.End) || field.Caret != field.Length ||
+            Key(input.Left) || field.Caret != field.Length - 1 || !Key(input.Backspace) ||
+            field.Text != label[1..^2] + label[^1])
+            throw new InvalidDataException("CX field navigation or deletion failed.");
+        field.Set(label);
+        if (field.Key(input.A, SdlKeymod.LCtrl | SdlKeymod.RAlt, out _, input) || field.HasSelection ||
+            field.Key(settings[1], 0, out _, input) || field.Key(settings[0], 0, out _, input))
+            throw new InvalidDataException("Field consumed AltGr or window-owned keys.");
+        var privateKeys = WindowFieldKeys.Password(debug, label);
+        if (!field.Key(privateKeys.A, SdlKeymod.Ctrl, out _, privateKeys) ||
+            !field.Key(privateKeys.X, SdlKeymod.Ctrl, out _, privateKeys) ||
+            !field.Key(privateKeys.V, SdlKeymod.Ctrl, out _, privateKeys) ||
+            field.Text != label || copies != 2 || pastes != 1 || privateKeys.CopyText(label))
+            throw new InvalidDataException("Field clipboard escaped its owner.");
+        if (field.Key(input.A, SdlKeymod.Ctrl, out _) || field.HasSelection)
+            throw new InvalidDataException("Window codes escaped to an unbound CX field.");
+        uint[] malformed = settings[3..13];
+        malformed[1] = malformed[0];
+        try { _ = new WindowFieldKeys(malformed, input.CopyText, input.PasteText); throw new InvalidOperationException("Duplicate field keys accepted."); }
+        catch (InvalidDataException) { }
+        DebugSelector.Check(debug);
+        Console.WriteLine("CX field live keys=10 clipboard=scoped AltGr=declined private=isolated unbound=clean duplicate=refused");
     }
 }

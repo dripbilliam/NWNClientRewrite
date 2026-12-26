@@ -7,17 +7,20 @@ internal sealed unsafe partial class DebugSelector
 {
     // No audio, credentials or server actions. Drive the live Nuklear widgets
     // and inspect the exact messages before the client consumes them.
-    internal static void Check()
+    internal static void Check() => Check(Enumerable.Range(1, 13).Select(i => (uint)i).ToArray());
+
+    internal static void Check(uint[] codes)
     {
+        if (codes.Length != 13) throw new InvalidDataException("Missing debug window keys.");
         const long playback = -9007199254740993L;
-        static string Input(long token, int actor = 0, bool granted = false) => JsonSerializer.Serialize(new {
+        string Input(long token, int actor = 0, bool granted = false) => JsonSerializer.Serialize(new {
             x = 10, y = 10, resman = false, dm = false, sound = false,
             source = 1, maxGain = 100,
             metrics = new[] { new { label = "Cache Hits", value = "0" } },
             sources = new[] { new { priority = 1, name = "Installed", entries = 12 } },
             streams = new[] { new { slot = 0, playback = token, name = "Stream", loop = false,
                 fading = false, gain = 50, position = 5, length = 10 } },
-            scope = actor == 0 ? Array.Empty<object>() : new object[] { 1, 2, 3, actor, granted }, keys = Enumerable.Range(1, 13).ToArray()
+            scope = actor == 0 ? Array.Empty<object>() : new object[] { 1, 2, 3, actor, granted }, keys = codes
         });
         NuklearContext.CheckLocalInput((ctx, finish) =>
         {
@@ -122,9 +125,14 @@ internal sealed unsafe partial class DebugSelector
             panel.Sync(Input(playback, 9));
             Frame();
             Click("password");
-            if (!panel.Editing || !panel.Key('A', 'a', 0, "") || !panel.Key(13, 0, 2, "b") ||
+            if (!panel.Editing || !panel.Key('A', 'a', 0, "") || !panel.Key((int)codes[12], 0, 2, "b") ||
                 panel._password.Text != "ab") throw new InvalidOperationException("Local editor did not receive its input.");
-            panel.Key(1, 0, 0, "");
+            panel.Key((int)codes[9], 0, 2, "");
+            if (!panel._password.HasSelection) throw new InvalidOperationException("Private field did not select all.");
+            panel.Key((int)codes[3], 0, 0, "");
+            if (panel._password.Length != 0) throw new InvalidOperationException("Private field retained a deletion.");
+            panel.Key('A', 'a', 0, "");
+            panel.Key((int)codes[0], 0, 0, "");
             if (panel.Editing || panel._password.Length != 0) throw new InvalidOperationException("Escape retained local input.");
             Click("password");
             panel.Key('A', 'a', 0, "");
@@ -140,7 +148,7 @@ internal sealed unsafe partial class DebugSelector
                 throw new InvalidOperationException("New actor inherited local input.");
             Click("password");
             panel.Key('B', 'b', 0, "");
-            panel.Key(2, 0, 0, "");
+            panel.Key((int)codes[1], 0, 0, "");
             // The user can leave and return to the application between
             // accepting Enter and the client reading its outbound events.
             panel.Pointer(0, 0, -3, false, 0);
@@ -148,7 +156,7 @@ internal sealed unsafe partial class DebugSelector
             Frame();
             Click("password");
             panel.Key('B', 'b', 0, "");
-            panel.Key(2, 0, 0, "");
+            panel.Key((int)codes[1], 0, 0, "");
             var local = Event("dm");
             if (local.GetProperty("scope")[3].GetInt32() != 10 || local.GetProperty("password").GetString() != "b" ||
                 panel.Editing || panel._password.Length != 0)

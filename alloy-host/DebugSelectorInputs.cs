@@ -1,6 +1,10 @@
 using System.Text;
 using System.Text.Json;
+#if NWNANALOG_STANDALONE
+using CX.Engine;
+#else
 using CX.Services.Quickbar;
+#endif
 using CX.Ui;
 using static NWNAnalog.AlloyHost.Nuklear;
 
@@ -119,23 +123,6 @@ internal sealed unsafe partial class DebugSelector(int view = 1)
         }
     }
 
-    // Same CX text input as the settings editor. Never copy a password.
-    private sealed class FieldKeys(uint[] codes, string paste) : ITextInputKeys
-    {
-        public uint Backspace => codes[3];
-        public uint Delete => codes[4];
-        public uint Left => codes[5];
-        public uint Right => codes[6];
-        public uint Home => codes[7];
-        public uint End => codes[8];
-        public uint A => codes[9];
-        public uint C => codes[10];
-        public uint X => codes[11];
-        public uint V => codes[12];
-        public Func<string, bool> CopyText => static _ => false;
-        public Func<string?> PasteText => () => paste;
-    }
-
     internal bool Key(int key, int unicode, int mods, string paste)
     {
         if (!Editing) return false;
@@ -145,8 +132,14 @@ internal sealed unsafe partial class DebugSelector(int view = 1)
         else if (code == keys[1] || code == keys[2]) Submit();
         else
         {
+#if NWNANALOG_STANDALONE
+            int held = ((mods & 1) != 0 ? SdlKeymod.Shift : 0) |
+                       ((mods & 2) != 0 ? SdlKeymod.Ctrl : 0) |
+                       ((mods & 4) != 0 ? SdlKeymod.LAlt : 0);
+#else
             int held = QuickbarService.StandaloneModifiers((mods & 1) != 0, (mods & 2) != 0, (mods & 4) != 0);
-            if (!_password.Key(code, held, out _, new FieldKeys(keys, paste)) &&
+#endif
+            if (!_password.Key(code, held, out _, WindowFieldKeys.Password(keys, paste)) &&
                 (mods & 6) == 0 && unicode >= 32 && Rune.IsValid(unicode))
                 _password.Insert(char.ConvertFromUtf32(unicode));
         }
