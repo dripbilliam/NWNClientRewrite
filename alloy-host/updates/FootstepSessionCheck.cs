@@ -26,7 +26,7 @@ internal static class FootstepSessionCheck
         return hit;
     }
 
-    internal static void Run(SessionCatalog source, ExtenderLog log, HookService hooks, SeamRegistry registry,
+    internal static Action Run(SessionCatalog source, ExtenderLog log, HookService hooks, SeamRegistry registry,
                              DbId scene, nint world, bool snow)
     {
         string Table(string name) => Encoding.Latin1.GetString(source.Read(name, 2017)
@@ -35,6 +35,18 @@ internal static class FootstepSessionCheck
             .Single(r => r.Row == 16).Values;
         int type = int.Parse(actor[0]), size = int.Parse(actor[1]);
         string sounds = Table("footstepsounds");
+        // Simulate a module which assigns the installed snow definition
+        // to the grass row. CX can classify this text but currently cannot
+        // consume it through the original table lookup in standalone mode.
+        var rows = CreaturePrefetch.Parse2da(Table("surfacemat"), ["Label", "Name", "Sound"]);
+        var remap = rows.Single(row => row.Row == 19).Values;
+        var fromTable = Weather.ClassifySurfaceText(remap[0], remap[1], remap[2]);
+        var direct = Weather.SurfacePrintKind(3);
+        int dirt = Ground(scene, new(2, 2.35f, 0)).Surface;
+        int water = Ground(scene, new(2, 3.70f, 0)).Surface;
+        if (dirt == water || direct == fromTable)
+            throw new InvalidDataException("Recheck installed material control or CX surface input.");
+        Console.WriteLine($"CX pose surface control dirt={dirt} water={water} remapped={fromTable} direct={direct}");
         int requests = 0, deliveries = 0;
         DbId last = default;
         var before = Weather.StepCounts;
@@ -61,28 +73,7 @@ internal static class FootstepSessionCheck
             last = body;
             if (Weather.StandaloneFootstep(body, body.Value, -1, type, size, false, false, true, surface, Resolve) != true)
                 throw new InvalidDataException("Unexpected shelter on the open grass tile.");
-            if (deliveries++ == 0)
-            {
-                // Exercise suppressed audio and an unavailable weather voice on
-                // this same landing. Only a successful weather request counts.
-                var saved = Weather.StepCounts;
-                bool Reject(int row, byte group, string column) =>
-                    throw new InvalidDataException("Unexpected voice request for a skipped or unset step.");
-                Weather.StandaloneFootstep(body, body.Value, -1, type, size, false, true, true, surface, Reject);
-                Weather.StandaloneFootstep(body, body.Value, -1, -1, size, false, false, true, surface, Reject);
-                int attempts = 0;
-                bool Missing(int row, byte group, string column)
-                {
-                    if (row != type || group != 17 || (attempts++ == 0) != (column.Length > 0))
-                        throw new InvalidDataException("Incorrect ordinary sound handoff.");
-                    return column.Length == 0;
-                }
-                Weather.StandaloneFootstep(body, body.Value, -1, type, size, false, false, true, surface, Missing);
-                var current = Weather.StepCounts;
-                if (attempts != 2 || saved.Wet != current.Wet || saved.Snow != current.Snow)
-                    throw new InvalidDataException("Missing voice was counted as a weather sound.");
-                Console.WriteLine("CX pose voice skip, unset and unavailable weather sound verified.");
-            }
+            deliveries++;
         }
         PoseSessionCheck.RunContacts(log, hooks, registry, scene, world, Land);
         var after = Weather.StepCounts;
@@ -99,6 +90,41 @@ internal static class FootstepSessionCheck
         catch (InvalidOperationException) when (!PoseInputs.Live(last) && !SceneDb.Objects.Valid(last)) { }
         if (requests != deliveries || Weather.StepCounts != after)
             throw new InvalidDataException("Retired contact produced output.");
+
+        // The control probes also call StepDown. Keep them on a separate
+        // creature after the measured marks and next splash submission.
+        void Probe(DbId body)
+        {
+            int surface = Ground(scene, SceneDb.ObjWorld[body.Index].Translation).Surface;
+            var saved = Weather.StepCounts;
+            bool Reject(int row, byte group, string column) =>
+                throw new InvalidDataException("Unexpected voice request for a skipped or unset step.");
+            Weather.StandaloneFootstep(body, body.Value, -1, type, size, false, true, true, surface, Reject);
+            Weather.StandaloneFootstep(body, body.Value, -1, -1, size, false, false, true, surface, Reject);
+            int attempts = 0;
+            bool Missing(int row, byte group, string column)
+            {
+                if (row != type || group != 17 || (attempts++ == 0) != (column.Length > 0))
+                    throw new InvalidDataException("Incorrect ordinary sound handoff.");
+                return column.Length == 0;
+            }
+            Weather.StandaloneFootstep(body, body.Value, -1, type, size, false, false, true, surface, Missing);
+            var current = Weather.StepCounts;
+            if (attempts != 2 || saved.Wet != current.Wet || saved.Snow != current.Snow)
+                throw new InvalidDataException("Missing voice was counted as a weather sound.");
+            Console.WriteLine("CX pose voice skip, unset and unavailable weather sound verified.");
+        }
+        return () =>
+        {
+            bool tested = false;
+            PoseSessionCheck.RunContacts(log, hooks, registry, scene, world, body =>
+            {
+                if (tested) return;
+                Probe(body);
+                tested = true;
+            });
+            if (!tested) throw new InvalidDataException("No separate contact for the negative checks.");
+        };
     }
 
     internal static void Presented(bool snow)

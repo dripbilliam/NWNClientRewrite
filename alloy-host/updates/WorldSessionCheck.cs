@@ -357,7 +357,8 @@ internal static unsafe class WorldSessionCheck
             int slot = RustHost.CasterSnapshot().FrameSeq;
             int baked = 0;
             int faces = 0;
-            bool switched = false, verifiedGrass = false, contacts = false;
+            bool switched = false, verifiedGrass = false;
+            Action? contactProbes = null;
             for (int frame = 0; frame < 360; ++frame)
             {
                 WaitForCatalog();
@@ -492,13 +493,13 @@ internal static unsafe class WorldSessionCheck
                 }
                 if (frame >= 3 && baked > 0 && delivered.Ready && !LightmapBake.Held)
                 {
-                    if (!contacts)
+                    if (contactProbes == null)
                     {
-                        FootstepSessionCheck.Run(source, log, hooks, registry, scene, world, reentry);
-                        contacts = true;
+                        contactProbes = FootstepSessionCheck.Run(source, log, hooks, registry, scene, world, reentry);
                         continue;
                     }
                     FootstepSessionCheck.Presented(reentry);
+                    contactProbes();
                     GrassField.CheckGrassResident(scene);
                     if (reentry) { verifiedGrass = true; break; }
                     // Leave the first area on the presentation that switches from
