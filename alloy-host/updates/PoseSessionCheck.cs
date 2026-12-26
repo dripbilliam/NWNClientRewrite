@@ -33,7 +33,7 @@ internal static class PoseSessionCheck
         }
     }
 
-    private sealed class Subject(DbId scene, DbId root) : IStandalonePoseSource
+    private sealed class Subject(DbId scene, DbId root, bool running = false) : IStandalonePoseSource
     {
         public DbId Scene => scene;
         public DbId Player => root;
@@ -48,7 +48,9 @@ internal static class PoseSessionCheck
         {
             Reads++;
             if (Reject) throw new InvalidDataException("Actor input control.");
-            actor = new(root, 6, Walking ? 2 : 0, 2f, 4f, Walking ? 1 : 0, false, Walking, 1000, 1000, 16, 2, 3, 0);
+            actor = running
+                ? new(root, 16, 4, 2f, 3.375f, 1, false, true, 1000, 1000, 16, 2, 9, 0)
+                : new(root, 6, Walking ? 2 : 0, 2f, 4f, Walking ? 1 : 0, false, Walking, 1000, 1000, 16, 2, 3, 0);
             return obj == root && !Withdrawn;
         }
 
@@ -126,6 +128,7 @@ internal static class PoseSessionCheck
                 { Console.WriteLine("CX pose callback failure surfaced after the native step."); }
             }
             finally { PoseInputs.Release(source); }
+            Unvoiced(log, hooks, scene, world, create);
             WindSessionCheck.BeforeRemoval(obj, world);
         }
         finally { ObjectSlots.DestroyRecord(obj); }
@@ -133,6 +136,55 @@ internal static class PoseSessionCheck
             RustHost.AnimSceneRayArmed() || DbAnim.PoseBefore != null || DbAnim.PoseAfter != null)
             throw new InvalidDataException("Actor session was not released.");
         Console.WriteLine("CX pose detached with no live actor or callbacks.");
+    }
+
+    // Same installed Curst Swordsman as footfall_gait_check. This run has
+    // no authored snd_footstep. Only the CX pose service can report a landing.
+    private static unsafe void Unvoiced(ExtenderLog log, HookService hooks, DbId scene, nint world,
+                                       delegate* unmanaged<nint, nint, nint, nint> create)
+    {
+        nint shell;
+        fixed (byte* model = "c_curst\0"u8) shell = create((nint)model, 0, 0);
+        var obj = Facade.ObjectId(shell);
+        if (!SceneDb.Objects.Valid(obj)) throw new InvalidDataException("No installed Curst Swordsman.");
+        var source = new Subject(scene, obj, running: true) { Walking = true };
+        try
+        {
+            ((delegate* unmanaged<nint, int, void>)LiveArea.GobSlot(shell, 34))(shell, EngineLayout.GobKindCreature);
+            ((delegate* unmanaged<nint, void>)LiveArea.GobSlot(shell, 67))(shell);
+            ObjectSlots.JoinScene(obj, shell, scene, world);
+            LiveArea.PoseRoot(obj, new Vector3(2, 1, -.34f), Quaternion.Identity);
+            PoseInputs.Attach(log, hooks, source);
+            try
+            {
+                if (!PoseInputs.Live(obj) || DbAnim.PlayAnimation(obj, "crun", 1, 0, 0) == 0)
+                    throw new InvalidDataException("Curst Swordsman could not play crun.");
+                RustHost.TakePoseCheck();
+                for (int tick = 1; tick <= 132; tick++)
+                {
+                    LiveArea.PoseRoot(obj, new Vector3(2, 1 + tick * (3.375f / 60), -.34f), Quaternion.Identity);
+                    LiveArea.AnimateScene(world, 1f / 60);
+                    PoseInputs.Check();
+                }
+                var moving = RustHost.TakePoseCheck();
+                int contacts = source.Footfalls;
+                Console.WriteLine($"CX pose c_curst crun steps={moving.Steps} tile={moving.Tiles} " +
+                    $"strided={moving.Strided} unvoiced={contacts}");
+                if (moving.Steps != 132 || moving.Tiles < 2 || moving.Strided < 1 || contacts < 2)
+                    throw new InvalidDataException("No repeated native touchdown on the installed unvoiced run.");
+                PoseInputs.Retire(obj);
+                source.Withdrawn = true;
+                for (int tick = 0; tick < 20; tick++)
+                {
+                    LiveArea.AnimateScene(world, 1f / 60);
+                    PoseInputs.Check();
+                }
+                if (source.Footfalls != contacts || RustHost.TakePoseCheck() is not { Steps: 0, Rays: 0 })
+                    throw new InvalidDataException("Retired Curst Swordsman still stepping.");
+            }
+            finally { PoseInputs.Release(source); }
+        }
+        finally { ObjectSlots.DestroyRecord(obj); }
     }
 
     internal static void Ground(DbId scene, nint world)
