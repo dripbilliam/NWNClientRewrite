@@ -16,6 +16,7 @@ internal static unsafe class PreviewViewportCheck
 {
     internal static (uint Image, int Width, int Height) Unbound { get; private set; }
     private static NewAurObjectFn _factory;
+    private static Action? _beforeGui;
 
     internal static void Install(ExtenderLog log, HookService hooks)
     {
@@ -43,6 +44,9 @@ internal static unsafe class PreviewViewportCheck
         uint image = NuiModelView.Show("jar", out int w, out int h);
         Unbound = (image, w, h);
         NuiModelView.InstallStandalone(log, Open);
+        if (!FrameRegistry.Global.Register(FramePhase.PrePresent, 2, () => _beforeGui?.Invoke(),
+                "preview test window withdrawal", log))
+            throw new InvalidOperationException("Missing window lifetime test callback.");
         try { NuiModelView.InstallStandalone(log, Open); }
         catch (InvalidOperationException e) when (e.Message == "Cannot install CX model views.") { return; }
         throw new InvalidDataException("Duplicate CX model views installed.");
@@ -111,6 +115,7 @@ internal static unsafe class PreviewViewportCheck
         uint id = 0;
         NuklearContext? owner = null;
         ServerNuiWindow? document = null;
+        NuiModelView.StandaloneImage? widget = null;
         bool playerRejected = false;
         DbId scene = default, camera = default, model = default;
         try
@@ -132,10 +137,23 @@ internal static unsafe class PreviewViewportCheck
                 SceneDb.ObjModel[model.Index]?.Name != "plc_x0_jar" ||
                 slot.Light != NuiModelLook.EngineLight)
                 throw new InvalidDataException("Wrong mounted model, scene, camera or light.");
+            fixed (byte* name = "@model:jar\0"u8)
+            {
+                if (!NuiModelView.IsModelName(name) || NuiModelView.Prepare(name))
+                    throw new InvalidDataException("Unexpected original shared image owner.");
+            }
             ReleaseOwner();
+            if (NuiModelDoll.OfTexture(id) != slot || Show() != id)
+                throw new InvalidDataException("The control card did not retain its own view across document close.");
+            Console.WriteLine("CX original @model:jar Prepare unavailable, card texture still live after document and context close.");
             CheckWindowInput(id);
             WindowStyleCheck.Run(id);
+            NuiModelView.ReleaseAreaViews();
+            if (NuiModelDoll.OfTexture(id) != null || SceneDb.Objects.Valid(model))
+                throw new InvalidDataException("The card image survived area release.");
             OpenOwner(2);
+            slot = LoadWidget();
+            long primed = NuiFlush.StandaloneFrames;
             using (var second = NuklearContext.FromEmbeddedFont(log))
             {
                 RequireRejection(second.Bind);
@@ -144,7 +162,7 @@ internal static unsafe class PreviewViewportCheck
             }
             if (!CX.Ui.LoadScreen.PanelUp) throw new InvalidDataException("Missing loading control before GUI test.");
             Present(id, covered: true);
-            if (NuiFlush.StandaloneFrames != 1 || NuiFlush.StandaloneCommands != 0 || NuiFlush.StandaloneLayers != 0)
+            if (NuiFlush.StandaloneFrames != primed + 1 || NuiFlush.StandaloneCommands != 0 || NuiFlush.StandaloneLayers != 0)
                 throw new InvalidDataException("Window content leaked through the loading screen.");
             finishLoading();
             if (CX.Ui.LoadScreen.PanelUp) throw new InvalidDataException("CX retained the loading control.");
@@ -159,7 +177,7 @@ internal static unsafe class PreviewViewportCheck
                 throw new InvalidDataException("CX rejected server lighting.");
             Update("lightambient", "#00ff00");
             var green = Present(id);
-            if (Show() != id || NuiModelDoll.OfTexture(id) != slot || slot.Light.Ambient != Vector3.UnitY ||
+            if (Resolve(widget!) != id || NuiModelDoll.OfTexture(id) != slot || slot.Light.Ambient != Vector3.UnitY ||
                 red.Ink < 8 || red.Red <= red.Green || green.Ink < 8 || green.Green <= green.Red)
                 throw new InvalidDataException($"CX preview changed owner or failed to shade {red} -> {green}.");
             Console.WriteLine($"CX viewport lit texture={id} red={red.Red} green={green.Green} submitted on same owner");
@@ -175,31 +193,36 @@ internal static unsafe class PreviewViewportCheck
                 throw new InvalidDataException($"Missing CX directional model light {slot.Light}, {direct}.");
             Update("light", "");
             var restored = Present(id);
-            if (Show() != id || NuiModelDoll.OfTexture(id) != slot || slot.Light != NuiModelLook.EngineLight ||
+            if (Resolve(widget!) != id || NuiModelDoll.OfTexture(id) != slot || slot.Light != NuiModelLook.EngineLight ||
                 Facade.ObjectId(slot.Doll.Model) != model || restored != original)
                 throw new InvalidDataException($"CX retained the server light {original} -> {restored}.");
             Console.WriteLine($"CX viewport engine pixels={original.Ink} direct red={direct.Red} restored on same model");
 
             long commands = NuiFlush.StandaloneCommands;
-            if (NuiFlush.StandaloneFrames != 6 || commands < 5)
+            if (NuiFlush.StandaloneFrames != primed + 6 || commands < 5)
                 throw new InvalidDataException("Window recorder lost a presentation.");
+            CheckSibling(original);
+            CheckQueuedRelease(original);
             ReleaseOwner();
             OpenOwner(3);
-            if (Present(id) != original || NuiFlush.StandaloneFrames != 1)
+            slot = LoadWidget();
+            primed = NuiFlush.StandaloneFrames;
+            if (Present(id) != original || NuiFlush.StandaloneFrames != primed + 1)
                 throw new InvalidDataException("Rebound recorder did not display the same lit model.");
 
             Update("target", "player");
+            if (Resolve(widget!) != 0) throw new InvalidDataException("Stale widget texture before PrePresent.");
             Present();
-            if (Show() != 0 || SceneDb.Scenes.Valid(scene) || SceneDb.Cameras.Valid(camera) ||
+            if (Resolve(widget!) != 0 || SceneDb.Scenes.Valid(scene) || SceneDb.Cameras.Valid(camera) ||
                 SceneDb.Objects.Valid(model)) throw new InvalidDataException("Unbound player reused a named model.");
             document!.Tick();
             if (!playerRejected) throw new InvalidDataException("The target refusal did not reach its window.");
             Update("target", "model:cx_missing_view");
             Present();
-            if (Show() != 0) throw new InvalidDataException("Missing model reused a stale image.");
+            if (Resolve(widget!) != 0) throw new InvalidDataException("Missing model reused a stale image.");
             Update("target", "model:plc_x0_jar");
-            for (int i = 0; i < 60 && Show() == 0; ++i) Present();
-            if (Show() != id || !slot.Rendered || !SceneDb.Objects.Valid(Facade.ObjectId(slot.Doll.Model)))
+            for (int i = 0; i < 60 && Resolve(widget!) == 0; ++i) Present();
+            if (Resolve(widget!) != id || !slot.Rendered || !SceneDb.Objects.Valid(Facade.ObjectId(slot.Doll.Model)))
                 throw new InvalidDataException("CX did not rebuild the named view.");
             scene = Facade.SceneId(slot.Doll.Scene);
             camera = Facade.CameraId(slot.Doll.Camera);
@@ -210,7 +233,7 @@ internal static unsafe class PreviewViewportCheck
         }
         finally
         {
-            try { document?.Dispose(); }
+            try { widget?.Dispose(); document?.Dispose(); }
             finally { owner?.Dispose(); }
             NuiModelView.ReleaseAreaViews();
             _factory = null;
@@ -220,6 +243,102 @@ internal static unsafe class PreviewViewportCheck
             scenes != SceneDb.Scenes.Live || ServerPolicy.HasPrefix("model.jar."))
             throw new InvalidDataException("CX retained the retired preview.");
         Console.WriteLine("CX viewport refused player and absent resource, restored model and released all owners");
+
+        static uint Resolve(NuiModelView.StandaloneImage image)
+        {
+            int texture = image.Resolve(out int w, out int h);
+            if (w != 64 || h != 64) throw new InvalidDataException("Bad native image dimensions.");
+            return unchecked((uint)texture);
+        }
+
+        static NuiModelView.StandaloneImage Load(ServerNuiWindow source, NuiModelView.StandaloneImage? held = null) =>
+            NuiModelView.StandaloneImage.Load(source.Context, source.Root.GetProperty("value").GetString()!, held)
+                ?? throw new InvalidDataException("Missing native widget image.");
+
+        uint WaitForImage(NuiModelView.StandaloneImage image)
+        {
+            uint texture = Resolve(image);
+            if (texture != 0) throw new InvalidDataException("Premature native widget image.");
+            for (int i = 0; i < 60 && texture == 0; i++)
+            {
+                Present();
+                texture = Resolve(image);
+            }
+            return texture != 0 ? texture : throw new InvalidDataException("Native image did not draw.");
+        }
+
+        NuiModelDoll.ModelSlot LoadWidget()
+        {
+            widget = Load(document!);
+            if (!ReferenceEquals(widget, Load(document!, widget)))
+                throw new InvalidDataException("The widget was replaced during redraw.");
+            RequireRejection(() => NuiFlush.UnbindStandalone(document!.Context));
+            uint prior = id;
+            id = WaitForImage(widget);
+            var current = NuiModelDoll.OfTexture(id) ?? throw new InvalidDataException("Unowned model texture.");
+            scene = Facade.SceneId(current.Doll.Scene);
+            camera = Facade.CameraId(current.Doll.Camera);
+            model = Facade.ObjectId(current.Doll.Model);
+            if (prior == id || !current.Rendered || current.Doll.Mounted == null ||
+                SceneDb.ObjModel[model.Index]?.Name != "plc_x0_jar" || SceneDb.SceneIsWorld[scene.Index] ||
+                SceneDb.CamScene[camera.Index] != scene || SceneDb.ObjScene[model.Index] != scene)
+                throw new InvalidDataException("Wrong window-owned scene.");
+            return current;
+        }
+
+        void CheckQueuedRelease((int Ink, int Red, int Green) original)
+        {
+            using var transient = new ServerNuiWindow(document!.Context, 9, 109, "transient",
+                ModelDocument.Replace("@model:jar", "@model:temporary"), OnEvent);
+            transient.Update("target", JsonSerializer.SerializeToElement("model:plc_x0_jar"));
+            transient.Tick();
+            using var image = Load(transient);
+            uint other = WaitForImage(image);
+            if (other == id || Present(other) != original)
+                throw new InvalidDataException("No transient model alongside the original.");
+            transient.Update("target", JsonSerializer.SerializeToElement("model:cx_missing_view"));
+            transient.Tick();
+            bool retired = false;
+            _beforeGui = () =>
+            {
+                if (image.PendingStandin.Length != 64 * 64 || image.PendingStandin.ContainsAnyExcept(0u) ||
+                    !NuiModelView.HasPendingStandin(other))
+                    throw new InvalidDataException("No pending window upload before GUI flush.");
+                image.Dispose();
+                transient.Dispose();
+                retired = true;
+            };
+            try
+            {
+                if (Present(id) != original || !retired || !image.PendingStandin.IsEmpty || Resolve(image) != 0 ||
+                    NuiModelView.HasPendingStandin(other) || NuiModelDoll.OfTexture(other) != null)
+                    throw new InvalidDataException("An upload outlived the window's texture.");
+            }
+            finally { _beforeGui = null; }
+            Console.WriteLine($"CX retired queued stand-in texture={other} kept={id} before GUI flush.");
+        }
+
+        void CheckSibling((int Ink, int Red, int Green) original)
+        {
+            using var sibling = new ServerNuiWindow(document!.Context, 8, 108, "sibling",
+                """{"root":{"type":"image","value":"@model:jar"}}""", OnEvent);
+            using var image = Load(sibling);
+            uint second = WaitForImage(image);
+            var other = NuiModelDoll.OfTexture(second) ?? throw new InvalidDataException("Missing second slot.");
+            var otherScene = Facade.SceneId(other.Doll.Scene);
+            var otherCamera = Facade.CameraId(other.Doll.Camera);
+            var otherModel = Facade.ObjectId(other.Doll.Model);
+            if (id == second || otherScene == scene || otherCamera == camera || otherModel == model ||
+                !SceneDb.Objects.Valid(otherModel) || Present(second) != original)
+                throw new InvalidDataException("Two model widgets shared a scene or drew different output.");
+            image.Dispose();
+            sibling.Dispose();
+            if (Resolve(image) != 0 || NuiModelDoll.OfTexture(second) != null || SceneDb.Scenes.Valid(otherScene) ||
+                SceneDb.Cameras.Valid(otherCamera) || SceneDb.Objects.Valid(otherModel) ||
+                Resolve(widget!) != id || Present(id) != original)
+                throw new InvalidDataException("Closing a sibling image affected the surviving owner.");
+            Console.WriteLine("CX two windows held distinct jar textures and scenes, closing one kept the other lit.");
+        }
 
         void OpenOwner(int serial)
         {
@@ -258,6 +377,14 @@ internal static unsafe class PreviewViewportCheck
 
         void ReleaseOwner()
         {
+            if (widget != null)
+            {
+                widget.Dispose();
+                if (Resolve(widget) != 0 || NuiModelDoll.OfTexture(id) != null ||
+                    SceneDb.Scenes.Valid(scene) || SceneDb.Cameras.Valid(camera) || SceneDb.Objects.Valid(model))
+                    throw new InvalidDataException("The released widget kept its slot or scene.");
+                widget = null;
+            }
             document!.Dispose();
             document = null;
             if (ServerPolicy.HasPrefix("model.jar."))

@@ -1,0 +1,56 @@
+#if NWNANALOG_STANDALONE
+using CX.Alloy;
+using CX.Framework;
+
+namespace CX.Services.Nui;
+
+// The window holds a reference until its last use. CX owns the image,
+// its model slot, the texture job and the scene.
+internal static unsafe partial class NuiModelView
+{
+    internal static bool HasWindowImages(nint context) =>
+        context != 0 && _s.Views.Exists(v => v.WindowContext == context);
+
+    internal sealed class StandaloneImage : IDisposable
+    {
+        private readonly ViewData _view;
+        private StandaloneImage(ViewData view) => _view = view;
+
+        internal static StandaloneImage? Load(nint context, string name, StandaloneImage? held)
+        {
+            if (_openViewport == null || !NuiFlush.OwnsStandalone(context))
+                throw new InvalidOperationException("Missing native NUI image owner.");
+            if (!NuiKnobs.Enabled.V || !NuiKnobs.ModelView.V || ImageNames.ModelKey(name) is not { } key) return null;
+            if (key.Length > MaxKey) key = key[..MaxKey];
+            if (held != null && !held._view.Gone && held._view.WindowContext == context && held._view.Key == key)
+                return held;
+
+            TrySize(key, out int width, out int height);
+            var view = ClaimImage(key, width, height, 0, 0, null, "");
+            if (view == null) return null;
+            view.WindowContext = context;
+            return new StandaloneImage(view);
+        }
+
+        internal ReadOnlySpan<uint> PendingStandin => _view.Gone ? default : _view.Standin;
+
+        internal int Resolve(out int width, out int height)
+        {
+            var view = _view;
+            width = view.W;
+            height = view.H;
+            if (view.Gone || !view.Built || !view.Slot.Rendered || !NuiFlush.OwnsStandalone(view.WindowContext) ||
+                view.OwnTex == 0 || NuiModelDoll.OfTexture(view.OwnTex) != view.Slot) return 0;
+            // A target can change in the document before the next PrePresent.
+            if (view.Epoch != ServerPolicy.Epoch &&
+                NuiModelTarget.Parse(Policy(view.Key, "target", "")) != view.BuiltTgt) return 0;
+            return unchecked((int)view.OwnTex);
+        }
+
+        public void Dispose()
+        {
+            if (!_view.Gone) Release(_s, _view);
+        }
+    }
+}
+#endif

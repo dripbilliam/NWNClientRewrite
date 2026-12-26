@@ -91,6 +91,8 @@ internal static unsafe partial class NuiFlush
     {
         if (!OwnsStandalone(ctx) || _recording)
             throw new InvalidOperationException("Stale or busy native window owner.");
+        if (CX.Services.Nui.NuiModelView.HasWindowImages(ctx))
+            throw new InvalidOperationException("A live window model still owns this context.");
         CX.Services.Nui.CxWindows.StopStandalone(ctx);
         ClearOwner(ctx);
     }

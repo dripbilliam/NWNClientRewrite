@@ -290,3 +290,18 @@ if ($rc -or
     Get-Content $modelLog -Tail 20
     throw 'CX storm model session failed.'
 }
+
+foreach ($sessionLog in $log,$modelLog) {
+    foreach ($marker in 'CX original @model:jar Prepare unavailable, card texture still live after document and context close.',
+                      'CX two windows held distinct jar textures and scenes, closing one kept the other lit.') {
+        if (@(Select-String -LiteralPath $sessionLog -SimpleMatch $marker).Count -ne 1) { throw "Missing window control $marker" }
+    }
+    $withdrawal = @(Select-String -LiteralPath $sessionLog -Pattern '^CX retired queued stand-in texture=(\d+) kept=(\d+) before GUI flush\.$')
+    if ($withdrawal.Count -ne 1) { throw 'Expected one window withdrawal before the upload.' }
+    foreach ($index in 1,2) {
+        $texture = $withdrawal[0].Matches[0].Groups[$index].Value
+        if (@(Select-String -LiteralPath $sessionLog -SimpleMatch "GuiPassVk: model view target 64x64 on texture $($texture): a Vulkan image of its own").Count -ne 1) {
+            throw "Missing or recreated window target $texture during a pending upload."
+        }
+    }
+}

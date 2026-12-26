@@ -919,6 +919,12 @@ Verified project push 9857d4f0ca06e4b371241839600ff66367a737e3 and matching stan
 
 Allow a partial declaration for the existing managed callback and Rust module declarations on the separate branch. Share the existing Rust admission, tick, bind ingestion, event fields and release with the real window context, serial, server ID and JSON, ordered updates, registration and refusal callbacks. Keep standalone access in dedicated project and Rust bridge files. Preserve the original hook path and CX gates, policy ownership, expiry, refusal and headless behavior. No fabricated game pointers, rendering changes, widget image lifetime or blanket server UI capability claim.
 
+### 95. Bind individual named model images to their actual windows
+
+Verified project fe6923028056f43282d76502bbf2a9b81d8e20c6 and matching standalone c406d409fcd7e49a248d801d64be3ba737bf4fe3 before this exception. Self-approved only the existing #56 standalone named image lifetime for the #41 lighting preview. Both installed sessions recognized @model:jar but original Prepare returned false. Loaded needs a genuine C++ shared image and Alive dereferences the original control block. The card Show method shared one key and kept the texture after the window and context closed. That is correct for cards. It cannot supply independent widget lifetimes. A bridge alone cannot add a context to the sealed ViewData or let Serve use CX's existing texture jobs for a window without reading game pointers or imposing the card timeout.
+
+Allow the separate branch to expose the window owner on ViewData, share native image admission and use the existing texture creation path in Serve for that owner. Keep access, lifetime and invalidation in a separate project bridge. On release CX drops the slot immediately. A transparent stand-in job for a retired slot otherwise calls ViewOf with no owner and selects slot zero. Carry forward only the existing standalone queued image identity check before that upload. Keep the original C++ path, stock card lifecycle, texture allocation, renderer, camera, lighting and shaders. No new artwork provider, creature, effect, item, pointer or capability claim.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
