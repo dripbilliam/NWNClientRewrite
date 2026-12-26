@@ -83,6 +83,14 @@ namespace NWNAnalog.Upgrade
                 try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Missing target cursor."); }
                 catch (InvalidOperationException) { }
                 _input.Cursor = _casts.Target;
+                _input.Memorize = null;
+                try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Missing prepare request."); }
+                catch (InvalidOperationException) { }
+                _input.Memorize = _preparation.Prepare;
+                _input.Unmemorize = null;
+                try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Missing forget request."); }
+                catch (InvalidOperationException) { }
+                _input.Unmemorize = _preparation.Clear;
                 uint tab = _window.Tab;
                 _window.Tab = _window.Escape;
                 try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Duplicate spell key."); }
@@ -197,6 +205,7 @@ namespace NWNAnalog.Upgrade
                 throw new InvalidDataException("Released a spell icon while drawing.");
             SpellbookService.RememberCastOwner();
             Dispose();
+            SpellbookService.CheckPreparationRelease(_preparation, _reentry);
             SpellbookService.CheckCastRelease(_casts, _reentry);
             try { SpellbookNative.ExamineSpell(_contextSpell); throw new Exception("Accepted a stale Examine request."); }
             catch (InvalidOperationException) { }

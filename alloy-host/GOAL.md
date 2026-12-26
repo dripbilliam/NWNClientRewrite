@@ -1111,6 +1111,12 @@ Carry forward only the approved direct spell cast and cursor callbacks after ver
 
 Only on the separate branch let SpellbookNative read paired standalone output availability, check the current spell service snapshot and use the two active outputs in DirectCast and ActivateNativeTargetCursor. Keep receiver validation and lifetime in project SpellbookCast.Bridge.cs. Reject both together if either is unavailable. Otherwise the original game can choose an unintended direct action when no cursor exists. Retain CX metamagic checks, targeting, Rust classification, packing, spontaneous flag and original game handling unchanged. Do not enable abilities, feat calls or automatic buff control, implement target policy, touch the live bindings, emit live requests from tests or change server authority. Keep the pristine source untouched.
 
+### 128. Connect preparation requests for the current standalone spellbook
+
+Carry forward just the approved prepare and unprepare callbacks after verifying project a89e67570e537b35845043a2be06cd79cf6b5f75 and matching standalone 3b1a221c2387214b571de93e2a93b3c3a9ab4b36. On both installed catalogs at entry and reentry the project callback pair alone received nothing from Forget, a known spell click after withdrawal or applying the real 34-entry saved loadout. The stock non-partial SpellbookNative requires the original GetNWCMessage, SendSpellMemorize and SendSpellUnmemorize symbols. Its private readiness gate also prevents planning. Rebinding window actions would miss context Forget and the native loadout planner. Simulating a game message or computing slot operations externally is forbidden.
+
+Limit the separate CX branch to SpellbookNative.MemReady, the two native request exits and gating ApplyMemLoadout on the current session, snapshot and class. Keep receiver ownership, paired availability and release in the project spell bridges. Preserve CX metamagic validation, slot choice, storage, Rust planning, operation counts, the original-game paths and server authorization. Verify the actual requests and server state separately from the planned operation count. No edits to the live extension or spell table bindings, no messages to a running server, and no changes to the pristine source.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

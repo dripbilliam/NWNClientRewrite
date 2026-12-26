@@ -21,6 +21,47 @@ const levels = fn => Array.from({length:10},(_,lv) => fn(lv));
 const talk = new File([await fs.readFile(path.join(install,'lang/en/data/dialog.tlk'))], 'dialog.tlk');
 const bytes = values => Buffer.from(values).toString('base64');
 
+// Feed each callback directly to the normal local server queue. The menu click
+// and the saved loadout each began from the same single-slot withdrawal.
+async function verifyPreparation(session) {
+  const actor = session.player;
+  const pool = spellClassInfo(actor,0);
+  const initial = structuredClone(pool.memorized);
+  const selected = initial[0][1];
+  const send = async request => {
+    const done = session.queuePlayerSpellPreparation(request);
+    await session.drainPlayerInputs();
+    await done;
+  };
+  const prefix = 'CX spell prepare requests=';
+  for (const log of ['session.txt','storm-model.txt']) {
+    const lines = (await fs.readFile(path.join(path.dirname(output),log),'utf8')).split(/\r?\n/)
+      .filter(line => line.startsWith(prefix));
+    assert.equal(lines.length,2);
+    for (const line of lines) {
+      const events = JSON.parse(line.slice(prefix.length));
+      assert.equal(events.length,3);
+      const [clear,click,load] = events;
+      assert.equal(clear.clear,true);
+      assert.equal(click.clear,false);
+      assert.deepEqual(click,load);
+      for (const prepare of [click,load]) {
+        await send(clear);
+        const expected = structuredClone(initial);
+        expected[0][1] = null;
+        assert.deepEqual(pool.memorized,expected);
+        await send({...prepare,areaId:actor.areaId + 1});
+        assert.deepEqual(pool.memorized,expected);
+        await send(prepare);
+        expected[0][1] = {...selected,ready:0};
+        assert.deepEqual(pool.memorized,expected);
+        assert.equal(session.spellBook.uses(actor,selected.id,0),1);
+      }
+    }
+  }
+  console.log('CX spell preparation server visits=4 clear=8 prepare=8 pending-rest=8 stale-area=8 other-slots=unchanged');
+}
+
 async function snapshot(bic) {
   const resolver = await openLocalModule(install,path.join(install,'data/nwm/Chapter1.nwm'));
   const session = await new ModuleSession(resolver,{
@@ -29,6 +70,7 @@ async function snapshot(bic) {
   await session.enterArea('map_m1q3p001',[5,0,-5]);
   const actor = session.player, source = creatureRoot(actor), rules = session.characterRules;
   assert.equal(session.registry.get(actor.id),actor);
+  if (process.argv[4] === '--verify-preparation') return verifyPreparation(session);
   const providers = session.spellBook.providers(actor);
   const classes = [];
   for (const [index,cls] of source.ClassList.entries()) {
@@ -83,6 +125,10 @@ async function snapshot(bic) {
   return out;
 }
 
-const players = [];
-for (const bic of ['wizard.bic','cleric.bic','sorcerer.bic','palemaster.bic']) players.push(await snapshot(bic));
-await fs.writeFile(output,JSON.stringify(players)+'\n');
+if (process.argv[4] === '--verify-preparation') {
+  await snapshot('wizard.bic');
+} else {
+  const players = [];
+  for (const bic of ['wizard.bic','cleric.bic','sorcerer.bic','palemaster.bic']) players.push(await snapshot(bic));
+  await fs.writeFile(output,JSON.stringify(players)+'\n');
+}

@@ -331,7 +331,14 @@ if ($rc -or
     throw 'CX storm model session failed.'
 }
 
+& node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-preparation
+if ($LASTEXITCODE) { throw 'CX spell preparation failed in the installed Chapter 1 server session.' }
 foreach ($sessionLog in $log,$modelLog) {
+    foreach ($reentry in 'False','True') {
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell prepare reentry=$reentry forget=1 click=1 loadout=1 refused=2 released=True$").Count -ne 1) {
+            throw 'Missing CX preparation request or release.'
+        }
+    }
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX spell cast spell=\d+ self=\d+ door=\d+ direct=2 cursor=2 packed=exact missing=refused invalid=refused$').Count -ne 2) {
         throw 'Missing CX direct spell or packed targeting cursor checks.'
     }

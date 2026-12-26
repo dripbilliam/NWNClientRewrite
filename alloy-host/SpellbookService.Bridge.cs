@@ -13,11 +13,18 @@ public sealed partial class SpellbookService
     private static bool _commandsRegistered;
     private static readonly HashSet<(string Name, float Size)> _heldFaces = new();
 
+    private static SpellbookInput? ActiveSpellPlayer =>
+        _s.Ready && GameGate.InGame && _owner is { } player &&
+        player == StandaloneSpellCatalog.Owner && player.PlayerOid is not (0 or TargetSnapshot.Invalid) &&
+        _s.Snap.PlayerOid == player.PlayerOid && _s.Snap.CharacterKey == player.CharacterKey &&
+        player.HasPlayerData() ? player : null;
+
     internal static void InstallStandalone(ExtenderLog log, HookService hooks, SpellbookInput player,
                                            SpellbookWindowInput window)
     {
         if (_owner != null || !ReferenceEquals(StandaloneSpellCatalog.Owner, player) || !player.HasPlayerData() ||
             player.Examine == null || player.DirectCast == null || player.Cursor == null ||
+            player.Memorize == null || player.Unmemorize == null ||
             player.PlayerOid is 0 or TargetSnapshot.Invalid ||
             WindowSnap.HasSource(WindowSnap.Order.Spellbook) ||
             WindowSnap.HasSource(WindowSnap.Order.Quickcast))

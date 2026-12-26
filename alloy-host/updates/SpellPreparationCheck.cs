@@ -1,3 +1,4 @@
+using System.Text.Json;
 using CX.Framework;
 using CX.Ui;
 
@@ -50,7 +51,8 @@ public sealed partial class SpellbookService
         if (!KnobFile.Holding || _s.Book.SelectedLevel != level || !cv.MemorizesSpells)
             throw new InvalidDataException("Expected a full prepared level in an isolated profile.");
         const string name = "installed-wizard";
-
+        var clear = new SpellPreparationCheck.Request(cls, slot, true, level);
+        var prepare = new SpellPreparationCheck.Request(cls, slot, false, SpellId: spell);
 
         void Click(int index, int button)
         {
@@ -83,6 +85,8 @@ public sealed partial class SpellbookService
                 UiHost.AnySuppressChords || !ReferenceEquals(raw[slot], original) || cv.Memorized[level][slot].IsEmpty)
                 throw new InvalidDataException("Forget did not close cleanly or changed server data.");
 
+            if (!SpellbookNative.MemReady || !output.Requests.SequenceEqual([clear]))
+                throw new InvalidDataException("Forget did not deliver exactly the selected slot.");
             // This exact withdrawal was captured from the installed Chapter 1 session.
             raw[slot] = null;
             return;
@@ -95,17 +99,71 @@ public sealed partial class SpellbookService
                 snap.ReadySpells.Single(s => s.SpellId == spell).UsesLeft != 1 ||
                 cv.Memorized[level].Count(m => m.SpellId == spell) != 1)
                 throw new InvalidDataException("The CX book did not receive the physical slot change.");
+            var entries = new CxLoadoutEntry[SpellbookStore.MaxLoadoutEntries];
+            int count = SpellbookStore.LoadMemLoadout(snap.CharacterKey, cv.ClassId, name, entries);
+            if (count == 0) throw new InvalidDataException("The loadout disappeared before apply.");
+            if (_previousSnapshot is { } old)
+            {
+                var retired = old.Classes.Single();
+                if (old.PlayerOid != snap.PlayerOid || old == snap || retired == cv ||
+                    SpellbookNative.ApplyMemLoadout(retired, old, entries.AsSpan(0, count)) != 0 ||
+                    SpellbookNative.ApplyMemLoadout(retired, snap, entries.AsSpan(0, count)) != 0 ||
+                    SpellbookNative.ApplyMemLoadout(cv, old, entries.AsSpan(0, count)) != 0)
+                    throw new InvalidDataException("A retired loadout crossed player sessions.");
+            }
+
+            var player = _owner!;
+            player.Memorize = null;
+            try
+            {
+                if (SpellbookNative.MemReady || SpellbookNative.SendUnmemorize(cls, level, slot) ||
+                    SpellbookNative.ApplyMemLoadout(cv, snap, entries.AsSpan(0, count)) != 0)
+                    throw new InvalidDataException("Part of a loadout survived callback withdrawal.");
+            }
+            finally { player.Memorize = output.Prepare; }
+            if (SpellbookNative.SendMemorize(cls, spell, slot, 0, 3))
+                throw new InvalidDataException("CX accepted multiple metamagic bits.");
+
+            int refused = 0;
+            player.Memorize = (_, _, _, _, _) => { refused++; return false; };
+            player.Unmemorize = (_, _, _) => { refused++; return false; };
+            try
+            {
+                if (SpellbookNative.SendMemorize(cls, spell, slot, 0, 0) ||
+                    SpellbookNative.SendUnmemorize(cls, level, slot) || refused != 2)
+                    throw new InvalidDataException("The CX sender lost a queue refusal.");
+            }
+            finally { player.Memorize = output.Prepare; player.Unmemorize = output.Clear; }
+            if (!output.Requests.SequenceEqual([clear])) throw new InvalidDataException("Unexpected spell request.");
+
+            // Exercise two independent choices against the same disclosed empty slot.
             Click(-1, 1);
+            if (!output.Requests.SequenceEqual([clear, prepare]))
+                throw new InvalidDataException("The known spell missed its empty slot.");
             _s.Book.OnApplyMemLoadout!(cv, name);
-            if (SpellbookNative.MemReady || output.Requests.Count != 0)
-                throw new InvalidDataException("Preparation control unexpectedly reached an output.");
-            Console.WriteLine($"CX spell prepare control spell={spell} slot={slot} redrawn=True ready=False requests=0");
+            if (!output.Requests.SequenceEqual([clear, prepare, prepare]) ||
+                raw[slot] != null || !cv.Memorized[level][slot].IsEmpty)
+                throw new InvalidDataException("The CX loadout changed a different slot or mutated server data.");
+            Console.WriteLine("CX spell prepare requests=" + JsonSerializer.Serialize(output.Requests,
+                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
         }
         finally
         {
             SpellbookStore.DeleteMemLoadout(snap.CharacterKey, cv.ClassId, name);
             if (SpellbookStore.ListMemLoadouts(snap.CharacterKey, cv.ClassId).Count != 0)
-                throw new InvalidDataException("Could not restore the current spellbook.");
+                throw new InvalidDataException("Could not release the private loadout.");
         }
+    }
+
+    internal static void CheckPreparationRelease(SpellPreparationCheck output, bool reentry)
+    {
+        var clear = output.Requests[0];
+        var prepare = output.Requests[1];
+        if (SpellbookNative.MemReady ||
+            SpellbookNative.SendMemorize(prepare.ClassIndex, prepare.SpellId, prepare.Slot, 0, 0) ||
+            SpellbookNative.SendUnmemorize(clear.ClassIndex, clear.Level, clear.Slot) ||
+            output.Requests.Count != 3)
+            throw new InvalidDataException("Spell preparation survived player release.");
+        Console.WriteLine($"CX spell prepare reentry={reentry} forget=1 click=1 loadout=1 refused=2 released=True");
     }
 }
