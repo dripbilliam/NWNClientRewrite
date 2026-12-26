@@ -121,6 +121,7 @@ internal static unsafe class PreviewViewportCheck
         DbId scene = default, camera = default, model = default;
         try
         {
+            new ItemSourceCheck().Run(log);
             OpenOwner(1);
             if (Show() != 0 || Show() != 0) throw new InvalidDataException("Unrendered texture was exposed.");
             for (int i = 0; i < 60 && id == 0; ++i)
@@ -340,6 +341,19 @@ internal static unsafe class PreviewViewportCheck
             if (id == second || otherScene == scene || otherCamera == camera || otherModel == model ||
                 !SceneDb.Objects.Valid(otherModel) || Present(second) != original)
                 throw new InvalidDataException("Two model widgets shared a scene or drew different output.");
+            // The context cannot be detached with either image still in use.
+            // Neither window is a card that expires after the inactivity interval.
+            RequireRejection(owner!.Dispose);
+            if (NuiItemIcons.InputsReleased || owner.Live.Context != document.Context)
+                throw new InvalidDataException("Rejected context release detached a live image owner.");
+            long seen = Environment.TickCount64;
+            Thread.Sleep(checked((int)NuiModelView.LingerMs + 30));
+            Present();
+            if (!NuiModelView.Lapsed(Environment.TickCount64, seen) || Resolve(image) != second ||
+                Resolve(widget!) != id || NuiModelDoll.OfTexture(second) != other ||
+                Present(second) != original || Present(id) != original)
+                throw new InvalidDataException("A held model window expired as a card.");
+            Console.WriteLine("CX rejected live server context release, both lit windows survived card expiry.");
             image.Dispose();
             sibling.Dispose();
             if (Resolve(image) != 0 || NuiModelDoll.OfTexture(second) != null || SceneDb.Scenes.Valid(otherScene) ||
@@ -351,8 +365,7 @@ internal static unsafe class PreviewViewportCheck
 
         void OpenOwner(int serial)
         {
-            owner = NuklearContext.FromEmbeddedFont(log);
-            owner.Bind();
+            owner = NuklearContext.FromServer(log, static _ => false, null);
             nint ctx = owner.Live.Context;
             if (serial == 1) ServerWindowPolicyCheck.Run(ctx);
             document = new ServerNuiWindow(ctx, serial, serial + 100, "modelview", ModelDocument, OnEvent);
@@ -403,6 +416,7 @@ internal static unsafe class PreviewViewportCheck
             uint atlas = current.Atlas;
             current.Dispose();
             owner = null;
+            if (!NuiItemIcons.InputsReleased) throw new InvalidDataException("Leaked window image inputs or scratch.");
             RequireRejection(() => NuiFlush.UnbindStandalone(ctx));
             if (RustHost.NuiCxArmed || NuiFlush.OwnsStandalone(ctx) || NuiFlush.StandaloneLive || VkTextures.Has(atlas) ||
                 NuiFlush.StandaloneCommands != 0 || NuiFlush.StandaloneFrames != 0 || NuiFlush.StandaloneLayers != 0)

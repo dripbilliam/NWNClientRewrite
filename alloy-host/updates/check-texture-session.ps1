@@ -312,6 +312,10 @@ foreach ($sessionLog in $log,$modelLog) {
                       'matched all 102400 decoded portrait pixels before upload.') {
         if (@(Select-String -LiteralPath $sessionLog -SimpleMatch $marker).Count -ne 1) { throw "Missing window artwork control $marker" }
     }
+    foreach ($marker in 'CX window item=nw_wswls001 blocked=clean denied=unread retained=identity withdrawn=hidden same-id=fresh callbacks=released',
+                      'CX rejected live server context release, both lit windows survived card expiry.') {
+        if (@(Select-String -LiteralPath $sessionLog -SimpleMatch $marker).Count -ne 1) { throw "Missing item lifetime check $marker" }
+    }
     # DbCamera.ClipToScreen clips the 3D pass to this 640x360 window.
     # Both catalog uploads use the full 256x400 crop on that same texture.
     $portrait = (Select-String -LiteralPath $sessionLog -Pattern 'Stand-in texture (\d+) matched all 102400').Matches[0].Groups[1].Value

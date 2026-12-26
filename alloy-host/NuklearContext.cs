@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using CX.Alloy;
 using CX.Framework;
 using CX.Rhi;
+using CX.Services.Nui;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -11,13 +12,29 @@ internal sealed unsafe partial class NuklearContext : IDisposable
 {
     private nint _owner;
     private uint _atlas;
-    private bool _bound;
+    private bool _bound, _serverImages;
     private Inputs _inputs;
     internal Inputs Live => _owner != 0 ? _inputs : throw new ObjectDisposedException(nameof(NuklearContext));
     internal uint Atlas => _atlas;
     internal nuint Queued => nwn_nui_queued(_owner);
 
     internal static NuklearContext FromEmbeddedFont(ExtenderLog log) => new(log, EmbeddedFont(), 16);
+
+    // Register before binding so the session sees the image source at login.
+    // A failed bind unwinds only the registrations this context acquired.
+    internal static NuklearContext FromServer(ExtenderLog log, Func<uint, bool> disclosed,
+        Func<NuiItemIcons.ILookInput>? looks)
+    {
+        var owner = FromEmbeddedFont(log);
+        try
+        {
+            NuiItemIcons.StartStandalone(owner.Live.Context, log, disclosed, looks);
+            owner._serverImages = true;
+            owner.Bind();
+            return owner;
+        }
+        catch { owner.Dispose(); throw; }
+    }
 
     internal NuklearContext(ExtenderLog log, ReadOnlySpan<byte> font, float height)
     {
@@ -77,7 +94,15 @@ internal sealed unsafe partial class NuklearContext : IDisposable
             if (!_bound || !NuiFlush.OwnsStandalone(_inputs.Context))
             {
                 _bound = false;
-                Release();
+                try
+                {
+                    if (_serverImages) NuiItemIcons.StopStandalone(_inputs.Context);
+                }
+                finally
+                {
+                    _serverImages = false;
+                    Release();
+                }
             }
         }
     }

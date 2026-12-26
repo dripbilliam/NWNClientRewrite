@@ -6,6 +6,11 @@ using CX.Alloy.Seam;
 using System.Text;
 using CX.Services.Nui;
 using CX.Services.Radial;
+#if NWNANALOG_STANDALONE
+using IconSource = CX.Services.Nui.NuiItemIcons.IconSource;
+#else
+using IconSource = CX.Services.Radial.RadialIcons.IconSource;
+#endif
 
 namespace NWNAnalog.AlloyHost;
 
@@ -263,7 +268,7 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
         return LiveArea.OpenNuiItemViewport(names, rows[..count], layered, width, height);
     }
 
-    public RadialIcons.IconSource? Make(int baseItem, byte gender, byte effect, ReadOnlySpan<ushort> models,
+    public IconSource? Make(int baseItem, byte gender, byte effect, ReadOnlySpan<ushort> models,
         ReadOnlySpan<byte> colors, ReadOnlySpan<byte> partColors)
     {
         if (models.Length != 19 || colors.Length != 6 || partColors.Length != 114)
@@ -271,13 +276,13 @@ internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, N
         return ReadIcon(0, baseItem, gender, effect, models, colors, partColors, out _);
     }
 
-    internal RadialIcons.IconSource? WorldItemIcon(uint item, byte gender, out bool rotate)
+    internal IconSource? WorldItemIcon(uint item, byte gender, out bool rotate)
     {
         ArgumentOutOfRangeException.ThrowIfZero(item);
         return ReadIcon(item, -1, gender, 0, default, default, default, out rotate);
     }
 
-    private RadialIcons.IconSource? ReadIcon(uint item, int baseItem, byte gender, byte effect,
+    private IconSource? ReadIcon(uint item, int baseItem, byte gender, byte effect,
         ReadOnlySpan<ushort> models, ReadOnlySpan<byte> colors, ReadOnlySpan<byte> partColors, out bool rotate)
     {
         rotate = false;

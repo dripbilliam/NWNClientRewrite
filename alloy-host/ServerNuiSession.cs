@@ -119,22 +119,9 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         Func<NuiItemIcons.ILookInput>? looks = null)
     {
         _text = text;
-        _owner = NuklearContext.FromEmbeddedFont(log);
-        nint context = _owner.Live.Context;
-        bool attached = false;
-        try
-        {
-            NuiItemIcons.StartStandalone(context, log, disclosed, looks);
-            attached = true;
-            _owner.Bind();
-            nk_input_begin(context);
-        }
-        catch
-        {
-            try { if (attached) NuiItemIcons.StopStandalone(context); }
-            finally { _owner.Dispose(); }
-            throw;
-        }
+        _owner = NuklearContext.FromServer(log, disclosed, looks);
+        try { nk_input_begin(_owner.Live.Context); }
+        catch { _owner.Dispose(); throw; }
     }
 
     // Debug Nui observes only this live connection. The CX policy may register
@@ -537,8 +524,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             _debugUpdates = null;
             _unknownBindings = 0;
             _outbound.Clear();
-            try { NuiItemIcons.StopStandalone(_owner.Live.Context); }
-            finally { _owner.Dispose(); }
+            _owner.Dispose();
             _closed = true;
         }
     }

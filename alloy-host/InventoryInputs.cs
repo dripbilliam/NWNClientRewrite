@@ -101,9 +101,6 @@ internal sealed partial class LiveArea
     }
 }
 
-internal sealed record InventoryAppearance(uint ItemId, int BaseItem, byte Gender, ushort[] Models, byte[] Colors)
-    : CX.Services.Nui.NuiItemIcons.IKnownItem;
-
 internal sealed class InventoryConnection
 {
     internal readonly InventoryInput Input;
@@ -155,24 +152,8 @@ internal sealed class InventoryConnection
         Icons.Remove(item);
     }
 
-    // The publisher withdraws a replaced admission before sending the next
-    // item with the same ID. Movement and stack changes keep this identity.
-    internal void SetAppearance(uint item, int baseItem, int gender, ReadOnlySpan<int> models, ReadOnlySpan<int> colors)
-    {
-        if (gender == -1 || models.IsEmpty)
-        {
-            Appearances.Remove(item);
-            return;
-        }
-        byte disclosed = checked((byte)gender);
-        Span<ushort> parts = stackalloc ushort[models.Length];
-        Span<byte> dyes = stackalloc byte[colors.Length];
-        for (int i = 0; i < models.Length; ++i) parts[i] = checked((ushort)models[i]);
-        for (int i = 0; i < colors.Length; ++i) dyes[i] = checked((byte)colors[i]);
-        if (Appearances.TryGetValue(item, out var old) && old.BaseItem == baseItem && old.Gender == disclosed &&
-            parts.SequenceEqual(old.Models) && dyes.SequenceEqual(old.Colors)) return;
-        Appearances[item] = new InventoryAppearance(item, baseItem, disclosed, parts.ToArray(), dyes.ToArray());
-    }
+    internal void SetAppearance(uint item, int baseItem, int gender, ReadOnlySpan<int> models, ReadOnlySpan<int> colors) =>
+        InventoryAppearance.Publish(Appearances, item, baseItem, gender, models, colors);
 
     internal void Emit(string kind, uint oid = 0, int x = 0, int y = 0, WorldHit world = default)
         => Events.Enqueue((kind, oid, 0, x, y, 0, "", "", world, 0, 0, -1, 0));
