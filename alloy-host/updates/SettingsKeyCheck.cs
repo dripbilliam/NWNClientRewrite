@@ -310,7 +310,22 @@ internal static class SettingsKeyCheck
         {
             KnobPanelService.Open();
             if (panel.SearchActive || panel.SearchFocused) throw new InvalidDataException("Leaked menu search.");
-            present();
+            var observed = data.GetProperty("peek_observed").Deserialize<int[]>()!;
+            if (!observed.SequenceEqual(new[] { 1, 1, 0 })) throw new InvalidDataException("Missing window key state.");
+            string priorKey = UiKnobs.PeekKey.V;
+            try
+            {
+                UiKnobs.PeekKey.SetTransient("F12");
+                Send(keys[14]);
+                if (!panel.Peeking || window.WantsKeyboard || !KnobPanelService.PeekEats(keys[14]) ||
+                    KnobPanelService.PeekEats(f))
+                    throw new InvalidDataException("CX did not take the peek key.");
+                bool repeat = Dispatch(keys[14]);
+                present();
+                Console.WriteLine($"CX peek control down={observed[1]} repeat={repeat} peeking={panel.Peeking} keyboard={window.WantsKeyboard}");
+                if (panel.Peeking || !window.WantsKeyboard) throw new InvalidDataException("Unexpected stock poll.");
+            }
+            finally { UiKnobs.PeekKey.SetTransient(priorKey); }
             present();
             const string key = "ui.skin.slider";
             string prior = ServerPolicy.Str(key, "");

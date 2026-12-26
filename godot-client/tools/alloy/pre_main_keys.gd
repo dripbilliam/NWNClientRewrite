@@ -11,6 +11,9 @@ class WindowSource extends RefCounted:
 		var code := OS.find_keycode_from_string(name)
 		return 0 if code == KEY_UNKNOWN else int(code)
 
+	func window_key_down(code: int) -> int:
+		return int(code > 0 and code != KEY_UNKNOWN and Input.is_physical_key_pressed(code))
+
 	func window_key_name(code: int) -> String:
 		return OS.get_keycode_string(code) if code > 0 and code != KEY_UNKNOWN else ""
 
