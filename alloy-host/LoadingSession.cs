@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Framework;
+using CX.Services.Quickbar;
+using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -138,6 +140,69 @@ public static unsafe partial class LiveClient
             *ready = 0;
             var panel = RequireLoading(owner, epoch);
             if (_loadingShown && _window?.Aligned == true && panel.ArtReady) *ready = 1;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    // The cover is a local input owner. Never gate the area acknowledgement
+    // or take a release away from another CX window.
+    private static bool OwnsCoverEvent(int generation, int button, bool down)
+    {
+        RequireOwner();
+        if (button is < 0 or > 5 || (!down && button == 0))
+            throw new ArgumentOutOfRangeException(nameof(button));
+        return (!down || _area != null && _area.Generation == generation) &&
+            LightmapBake.LoadingInputOwner(button, down);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int LoadingCoverOwner(int generation, int button, int down, int* owner)
+    {
+        try
+        {
+            if (owner == null) throw new ArgumentNullException(nameof(owner));
+            *owner = OwnsCoverEvent(generation, button, InputBit(down)) ? 1 : 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int LoadingCoverKey(int generation, int key, int modifiers, int modal, int cutscene, int typing,
+                                      int targeting, int* consumed)
+    {
+        try
+        {
+            if (consumed == null) throw new ArgumentNullException(nameof(consumed));
+            *consumed = 0;
+            if (!OwnsCoverEvent(generation, 0, true)) return 0;
+            var under = new UiInputService.EscUnder(InputBit(modal), InputBit(cutscene),
+                _nui?.Owner.Live.Context ?? 0, _nui?.Editing == true, InputBit(typing)
+#if NWNANALOG_STANDALONE
+                , InputBit(targeting)
+#endif
+            );
+            int mods = QuickbarService.StandaloneModifiers((modifiers & 1) != 0, (modifiers & 2) != 0, (modifiers & 4) != 0);
+            *consumed = LightmapBake.LoadingKey(checked((uint)key), mods, under) ? 1 : 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int LoadingCoverButton(int generation, int button, int down, int x, int y, int stockGui, int* consumed)
+    {
+        try
+        {
+            if (consumed == null) throw new ArgumentNullException(nameof(consumed));
+            *consumed = 0;
+            bool press = InputBit(down);
+            if (button == 0 || !OwnsCoverEvent(generation, button, press)) return 0;
+            bool gui = _loading == null ? InputBit(stockGui) :
+                _loadingShown && _window?.Aligned == true && _loading.Hit(x, y);
+            var under = new UiInputService.PointerUnder(NuiCovers(x, y), gui, UiInputService.MenuWindowAt(x, y));
+            *consumed = LightmapBake.LoadingButton(checked((byte)button), press, x, y, under) ? 1 : 0;
             return 0;
         }
         catch (Exception error) { return Fail(error); }

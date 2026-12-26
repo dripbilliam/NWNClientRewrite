@@ -87,6 +87,7 @@ func configure(viewport: Window) -> String:
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"particle_options", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
 			&"loading_update", &"loading_draw", &"loading_pick", &"loading_art_ready", &"loading_close",
+			&"loading_cover_owner", &"loading_cover_key", &"loading_cover_button",
 			&"debug_sync", &"debug_event", &"debug_pointer", &"debug_key", &"debug_close",
 			&"startup_draw", &"startup_close", &"movie_draw", &"movie_close", &"pre_main_open", &"pre_main_select", &"pre_main_ref", &"pre_main_label", &"pre_main_place", &"pre_main_bounds",
 			&"pre_main_pick", &"pre_main_pointer", &"pre_main_press_lost", &"pre_main_draw", &"pre_main_close", &"panel_surface",
@@ -1342,6 +1343,58 @@ func free_lost() -> void:
 		_free_window(FREE_LOST)
 	_release_free_pointer()
 
+# Only CX knows whether the cover is taking input or owns a late button-up.
+# Query it before collecting hit data so normal input reaches its usual owner once.
+func loading_cover_input(event: InputEvent) -> bool:
+	if not _started or not _fault.is_empty() or not is_instance_valid(_root): return false
+	var button := 0
+	var down := true
+	if event is InputEventKey:
+		if not event.pressed or event.echo: return false
+	elif event is InputEventMouseButton:
+		button = _cx_window_button(event.button_index)
+		if not button: return false
+		down = event.pressed
+	else: return false
+	if down and (not _owner_id or not _root.has_focus()): return false
+	var owner: Variant = ClassDB.class_call_static(BACKEND, &"loading_cover_owner", _generation, button, int(down))
+	if owner is not int or owner not in [0, 1]:
+		_accept(owner)
+		return true
+	if not owner: return false
+	var session := get_tree()
+	var ui = session.get("gameplay_ui")
+	var has_ui: bool = is_instance_valid(ui) and not ui.closed
+	var taken: Variant
+	if event is InputEventKey:
+		var focus := _root.gui_get_focus_owner()
+		var typing: bool = (has_ui and ui.chat.keyboard) or focus is LineEdit or focus is TextEdit \
+				or (is_instance_valid(focus) and focus.get_meta(&"alloy_edit", false))
+		var modal: bool = has_ui and (ui.playing_options_active or ui.modal_order.has_live_top())
+		var targeting: bool = has_ui and is_instance_valid(ui.desktop) and not ui.desktop.target.is_empty()
+		var mods := int(event.shift_pressed) | (int(event.ctrl_pressed) << 1) | (int(event.alt_pressed) << 2)
+		var key := int(event.keycode if event.keycode else event.physical_keycode)
+		taken = ClassDB.class_call_static(BACKEND, &"loading_cover_key", _generation,
+				0x1b if key == KEY_ESCAPE else key, mods, int(modal), int(session.camera_cutscene), int(typing), int(targeting))
+	else:
+		var pixel := Vector2i((_root.get_final_transform() * event.position).floor())
+		var stock: bool = down and not _loading_owner and has_ui and ui.presentation_enabled \
+				and ui.chat._stock_gui_hit(event.position, false)
+		taken = ClassDB.class_call_static(BACKEND, &"loading_cover_button", _generation,
+				button, int(down), pixel.x, pixel.y, int(stock))
+	if taken is int and taken in [0, 1]: return taken == 1
+	_accept(taken)
+	return true
+
+static func _cx_window_button(index: int) -> int:
+	match index:
+		MOUSE_BUTTON_LEFT: return 1
+		MOUSE_BUTTON_MIDDLE: return 2
+		MOUSE_BUTTON_RIGHT: return 3
+		MOUSE_BUTTON_XBUTTON1: return 4
+		MOUSE_BUTTON_XBUTTON2: return 5
+	return 0
+
 func free_input(event: InputEvent) -> bool:
 	if not _owner_id or not _free_camera.get("armed", false) or not _fault.is_empty(): return false
 	if event is InputEventMouseButton and event.pressed and not _root.has_focus(): return free_active()
@@ -1352,12 +1405,8 @@ func free_input(event: InputEvent) -> bool:
 		var button: int = event.button_index
 		if button == MOUSE_BUTTON_WHEEL_UP or button == MOUSE_BUTTON_WHEEL_DOWN:
 			return event.pressed and _free_window(FREE_WHEEL, event, 0, 1 if button == MOUSE_BUTTON_WHEEL_UP else -1)
-		# MouseLook and FreeCamera share the same CX window button codes.
-		match button:
-			MOUSE_BUTTON_LEFT: button = 1
-			MOUSE_BUTTON_MIDDLE: button = 2
-			MOUSE_BUTTON_RIGHT: button = 3
-			_: return false
+		button = _cx_window_button(button)
+		if button < 1 or button > 3: return false
 		return _free_window(FREE_PRESS if event.pressed else FREE_RELEASE, event, button)
 	return false
 

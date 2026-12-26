@@ -761,6 +761,12 @@ The installed LOAD_SCREEN supplied ctl_loadstatus and all three model parts to t
 
 Reverified pushed project d3f504292cc17b19220ccb624185962ae447e1f0 and matching standalone ef768f1833ab95d35cd117d34b336a8ea1733bc2 before carrying the previously authorized loading control input forward. In the separate branch only, load_bar.rs declares panel_bridge and consults it at the identity lookup. The new load_bar/panel_bridge.rs owns one exact shell binding and rejects a game hook or the wrong build. The existing ui/session_bridge.rs exports the binding. NWNAnalog LoadingBar.Bridge.cs passes the real shell, checks its DbId generation and ends the current load before releasing the identity. No synthetic AppManager, hook slot, progress policy or renderer fallback. Artwork during a hold, movement and skip input are outside this change.
 
+### 69. Bind the existing native loading cover to the client input owner for #41 and #39
+
+Without the early window input, native_session_world rejects presses during entry and the Back hit and Escape handlers can run before the cover. The installed control test used the original UiInputService.PumpKeyDown, RoutePress and RouteRelease first. They consumed Escape, passed an ordinary key after lifting the cover, and held a mouse press through panel destruction. A release gate based on PanelUp or Held alone therefore fails. HasPointerGrab names no owner and TakePointerGrab removes a different window's grab. Dispatching to every window again on all gameplay events would duplicate the existing chat, menu and inventory paths.
+
+Reverified pushed 8737493c7ca30e8ba18b7b56ce549906d850fac3 and matching standalone 2e484105718bedc299ff07f2f8d0baeadb0fa0b9. Only NWNAnalog changed. LoadingCover.Bridge.cs uses the existing partial declarations to read the installed window's SuppressChords and match its reference to the stock per-button grab snapshot, without taking it. The original input service, Window callbacks and Rust cover rules own consumption, release of the hold and the paired release. The client supplies the actual key, window button, modifiers, coordinates, modal and focus facts and preceding GUI hits. No game hook, input replay, duplicate pressed-state storage or message delays.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

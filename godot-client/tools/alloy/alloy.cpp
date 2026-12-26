@@ -183,6 +183,9 @@ struct Client {
  int (*loading_update)(int, int, const char*, const char*, const char*, const char*, double, int, int, int);
  int (*loading_draw)(int, int, int, int, double, double);
  int (*loading_art_ready)(int, int, int*);
+ int (*loading_cover_owner)(int, int, int, int*);
+ int (*loading_cover_key)(int, int, int, int, int, int, int, int*);
+ int (*loading_cover_button)(int, int, int, int, int, int, int*);
  int (*loading_pick)(int, int, int, int, int*);
  int (*loading_close)(int, int);
  int (*startup_draw)(int, int, double, double, const char*, int, int);
@@ -768,6 +771,9 @@ void bind_client() {
  bind("LoadingUpdate", api.loading_update);
  bind("LoadingDraw", api.loading_draw);
  bind("LoadingArtReady", api.loading_art_ready);
+ bind("LoadingCoverOwner", api.loading_cover_owner);
+ bind("LoadingCoverKey", api.loading_cover_key);
+ bind("LoadingCoverButton", api.loading_cover_button);
  bind("LoadingPick", api.loading_pick);
  bind("LoadingClose", api.loading_close);
  bind("StartupDraw", api.startup_draw);
@@ -2750,6 +2756,7 @@ enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, De
                 DmTreeLine, DmTreeSelect, DmTreeSpan, DmTreeScroll, DmTreeMetrics,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
                 LoadingUpdate, LoadingDraw, LoadingArtReady, LoadingPick, LoadingClose,
+                LoadingCoverOwner, LoadingCoverKey, LoadingCoverButton,
                 StartupDraw, StartupClose, MovieDraw, MovieClose, PreMainOpenWithFiles, PreMainSelect, PreKeysOpen, PreVideoOpen, PreMainClose, PanelSurface, PreMainKeys, PreMainKey, PreMainDraw, PreMainRef, PreMainLabel, PreMainPlace, PreMainBounds, PreMainPick, PreMainPointer, PreMainPressLost,
                 PreBrowserOpen, PreBrowserRef, PreBrowserLabel, PreResourceProgress, PreBrowserPlace, PreDetailsPlace, PreDetailsRail, LevelOpen, LevelPresented, PreLoginOpen, PreLoginPlace, PreLoginDrop, PreRecordBegin, PreRecordField, PreRecordDetails, PreLobbyInfo, PreRecordRow, PreRecordDescription, PreCreationPlace, PreRadioPlace, PreSkillsPlace, PreFeatsPlace, PreInformationVoice, PreAppearanceBegin, PreAppearancePiece, PreAppearancePose, PreAppearanceColor, PreAppearancePlace, PreDomainsPlace, PreSpellsPlace, PrePortraitBegin, PreListPlace, PreListBegin, PreListRow, PreListWindow, PreListRail, PreBrowserBounds, PreBrowserPick, PreBrowserInput, PreBrowserPointer, PreBrowserText, PreBrowserClose,
                 OptionsOpen, OptionsRef, OptionsLabel, OptionsWindow, OptionsBounds, OptionsPick, OptionsClose,
@@ -2830,6 +2837,9 @@ Method methods[] = {
  {Op::LoadingUpdate, "loading_update", "iissssfiii", {"owner", "epoch", "art", "title", "description", "tip", "percent", "compact", "hover", "pressed"}},
  {Op::LoadingDraw, "loading_draw", "iiiiff", {"owner", "epoch", "width", "height", "delta", "gui_scale"}},
  {Op::LoadingArtReady, "loading_art_ready", "ii", {"owner", "epoch"}},
+ {Op::LoadingCoverOwner, "loading_cover_owner", "iii", {"generation", "button", "down"}},
+ {Op::LoadingCoverKey, "loading_cover_key", "iiiiiii", {"generation", "key", "modifiers", "modal", "cutscene", "typing", "targeting"}},
+ {Op::LoadingCoverButton, "loading_cover_button", "iiiiii", {"generation", "button", "down", "x", "y", "gui"}},
  {Op::LoadingPick, "loading_pick", "iiii", {"owner", "epoch", "x", "y"}},
  {Op::LoadingClose, "loading_close", "ii", {"owner", "epoch"}},
  {Op::StartupDraw, "startup_draw", "iiffsii", {"width", "height", "delta", "gui_scale", "text", "completed", "total"}},
@@ -3612,6 +3622,24 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    int ready{};
    rc = client.loading_art_ready(integers[0], integers[1], &ready);
    if (!rc) result.emplace(static_cast<int64_t>(ready));
+   break;
+  }
+  case Op::LoadingCoverOwner: {
+   int value{};
+   rc = client.loading_cover_owner(integers[0], integers[1], integers[2], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::LoadingCoverKey: {
+   int value{};
+   rc = client.loading_cover_key(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], integers[6], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
+   break;
+  }
+  case Op::LoadingCoverButton: {
+   int value{};
+   rc = client.loading_cover_button(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5], &value);
+   if (!rc) result.emplace(static_cast<int64_t>(value));
    break;
   }
   case Op::LoadingPick: {
@@ -5927,6 +5955,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxInteractKey || method.op == Op::CxMouseActivate || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide ||
        method.op == Op::CxDialogHit || method.op == Op::CxDialogEvent ||
        method.op == Op::CxChatKey ||
+       method.op == Op::LoadingCoverOwner || method.op == Op::LoadingCoverKey || method.op == Op::LoadingCoverButton ||
        method.op == Op::LevelPresented || method.op == Op::LoadingArtReady || method.op == Op::LoadingPick || method.op == Op::PreMainRef || method.op == Op::PreMainBounds || method.op == Op::PreMainPick ||
        method.op == Op::PreMainPointer || method.op == Op::PreMainKey ||
        method.op == Op::PreAppearanceColor || method.op == Op::PreBrowserRef || method.op == Op::PreBrowserBounds || method.op == Op::PreBrowserPick ||

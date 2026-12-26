@@ -5,6 +5,7 @@ using CX.Alloy.Mdl;
 using CX.Alloy.Seam;
 using CX.Framework;
 using CX.Graphics;
+using CX.Ui;
 using NWNAnalog.AlloyHost;
 
 namespace NWNAnalog.Upgrade;
@@ -85,6 +86,39 @@ internal static unsafe class WorldSessionCheck
             {
                 // Travel, then disconnect before the destination's first presentation.
                 int previous = AlloyRenderer.FrameSeq;
+                // The installed area has no NUI, modal dialogs, keyboard editor,
+                // target cursor or radial menu in this trial. Deliver real CX
+                // window inputs after acknowledgement and before the first draw.
+                foreach (string action in new[] { "key", "Escape", "click" })
+                {
+                    LightmapBake.BeginAreaLoad();
+                    LoadingBarCheck.Run(source, registry, () =>
+                    {
+                        Draw(reentry, leaveDuringHold: true);
+                        if (!LightmapBake.Held || !LoadScreen.PanelUp || UiHost.HasPointerGrab)
+                            throw new InvalidDataException("Expected an active loading cover before input.");
+                        bool spent;
+                        if (action == "click")
+                            spent = LightmapBake.LoadingButton(1, true, 47, 52, new UiInputService.PointerUnder(false, false, false));
+                        else
+                            spent = LightmapBake.LoadingKey(action == "Escape" ? 27u : 'w', 0,
+                                new UiInputService.EscUnder(false, false, 0));
+                        Console.WriteLine($"CX loading input {action} spent={spent} held={LightmapBake.Held} grab={UiHost.HasPointerGrab}");
+                        if (LightmapBake.Held || spent != (action != "key") || UiHost.HasPointerGrab != (action == "click"))
+                            throw new InvalidDataException("CX did not handle the loading input.");
+                    });
+                    if (action == "click")
+                    {
+                        var under = new UiInputService.PointerUnder(false, false, false);
+                        if (LightmapBake.LoadingButton(3, false, 50, 54, under) || !UiHost.HasPointerGrab ||
+                            !LightmapBake.LoadingButton(1, false, 50, 54, under) || UiHost.HasPointerGrab ||
+                            LightmapBake.LoadingButton(1, false, 50, 54, under))
+                            throw new InvalidDataException("CX lost the matching release after withdrawing the panel.");
+                        Console.WriteLine("CX loading click release consumed after panel retirement.");
+                    }
+                    if (LightmapBake.LoadingInputOwner(0, true) || LightmapBake.LoadingInputOwner(1, false) ||
+                        AlloyRenderer.FrameSeq != previous) throw new InvalidDataException("Input retained ownership or created a frame.");
+                }
                 LightmapBake.BeginAreaLoad();
                 LoadingBarCheck.Run(source, registry, () => Draw(reentry, leaveDuringHold: true));
                 if (!LightmapBake.Held || previous != AlloyRenderer.FrameSeq)

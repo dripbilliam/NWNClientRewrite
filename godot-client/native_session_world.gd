@@ -2375,10 +2375,11 @@ func shutdown() -> void:
 	# The base shutdown closes gameplay UI before its first await. Release only
 	# this server catalog; the independent pregame catalog closed above.
 
-# Free camera gets first refusal, including Escape. A hidden HUD suspends
+# CX's loading cover receives input first. A hidden HUD suspends
 # Interact shortcuts while the live world keeps its CX mouse input.
 func _alloy_window_input(event: InputEvent, source: Node) -> bool:
 	if source != keyboard or closing or not is_instance_valid(_alloy_renderer): return false
+	if _alloy_renderer.loading_cover_input(event): return true
 	if alloy_entry_blocks_input() and not (event is InputEventKey and not event.pressed \
 			or event is InputEventMouseButton and not event.pressed): return false
 	if _alloy_renderer.free_input(event): return true
