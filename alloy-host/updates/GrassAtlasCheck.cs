@@ -67,11 +67,22 @@ namespace CX.Alloy
             NWNAnalog.Upgrade.WorldSessionCheck.WaitForCatalog();
             CheckStandaloneAtlases(scene);
             TexId id = _standalone!.Atlases[3];
-            if (!TexRegistry.TryResident(id, out uint tid, out var handle) || tid == 0 || handle == 0 ||
+            if (_grassInfo.IsNull || _grassInfo.Count != MaxGrassMaterials || GrassInfo(3).Ptr != HostRecord(3).Ptr ||
+                !AnyGrassMaterialInUse() || GrassInfo(3).InUse == 0 || GrassInfo(17).InUse != 0 ||
                 TexRegistry.GrassCheckReferences(id) != 1 || TexRegistry.ResrefOf(id) != "grass")
-                throw new InvalidDataException("The installed grass atlas was not resident.");
-            Console.WriteLine($"CX grass atlas resident={tid} active={VkOn} record={!_grassInfo.IsNull && !GrassInfo(3).IsNull} " +
-                $"sparse=true early=true missing=true references={TexRegistry.GrassCheckReferences(id)}");
+                throw new InvalidDataException($"Wrong grass input. Atlas {TexRegistry.ResrefOf(id)} references={TexRegistry.GrassCheckReferences(id)}.");
+            Console.WriteLine($"CX grass records active={VkOn} ready={TexRegistry.Resident(id)} sparse=true early=true missing=true");
+        }
+
+        internal static void CheckGrassResident(DbId scene)
+        {
+            CheckStandaloneAtlases(scene);
+            TexId id = _standalone!.Atlases[3];
+            bool full = TexRegistry.TryResident(id, out uint tid, out var handle);
+            Console.WriteLine($"CX grass atlas resident={tid} full={full} handle={handle != 0} active={VkOn} " +
+                $"name={TexRegistry.ResrefOf(id)} references={TexRegistry.GrassCheckReferences(id)}");
+            if (!full || tid == 0 || handle == 0 || TexRegistry.GrassCheckReferences(id) != 1)
+                throw new InvalidDataException("The installed grass atlas was not resident after presentation.");
         }
 
         internal static void CheckGrassDeparture(DbId scene)

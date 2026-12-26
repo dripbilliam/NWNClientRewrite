@@ -785,6 +785,14 @@ On two additional installed-area entries, live_world.gd's input format was suppl
 
 Reverified the pushed NWNAnalog checkpoint 5a5b3045613706dd34210fd8a0c3d7dc86bddd90 and matching standalone ba99521e9d4d1f54f905a82d633b3c73f01af840 before the exception. Limit it to the input source inside PlayerDriving in LightmapBake.Hold.cs on the standalone branch. The original game still reads its application. Both use the same CX test and release path. LoadingDrive.Bridge.cs lends the six unsteered held slots and the separate walk-forward flag to the original frame registry at the world PrePresent, including when no loading panel remains. Dispose clears the input on return or exception. Do not set CX hold flags, steer a player, synthesize an event or change the original server acknowledgement or release logic.
 
+### 73. Attach the actual grass materials at world admission on v0.18.6 for #41 and #43
+
+Carried the existing §4 items 8 and 9 after reverifying published project 34405587f1e6a958f14cbd004ea1e06bf29e7201 with matching standalone 75977edd3f71b119a926acd8848cec3ac263eb8c. NWNAnalog supplies its live CAurGrassInfo array through the public CX EngineList items and count. GrassAtlas.Bridge.cs binds the scene, settings, native atlas references and release. This eliminates former edits to GrassInfo, the diagnostics count and any need to change the new border material reader. World destruction now revokes GrassField.Forget through the CX pass registry.
+
+A real world with an attached catalog still logged unresolved globals, off=True, gameBins=False, reader=True and world=True. Renderer initialization installs the sealed registry before an area can exist. GrassField.Install sets the resolution failure latch from original executable globals and requires its reload detour. The registry offers no per-world source argument. The project binding rejected this failed installation. Clearing the latch later would bypass an initialization failure.
+
+Reverified the pushed checkpoint a9c9190098469afd2b2fa2a5dd7b4ef37b48df56 and matching CX bundle 75977edd3f71b119a926acd8848cec3ac263eb8c. Limit the standalone startup change to GrassField.Install on the separate branch. Keep the registered installer and log, defer the standalone inputs to the actual world and retain the original executable initialization for the game. No game symbols, simulated bins, private latch writes, scheduling changes, new drawing code or shader changes. Atlas sampling, blade readback and a live scene draw require separate verification.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

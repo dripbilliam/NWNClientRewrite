@@ -356,6 +356,7 @@ internal static unsafe class WorldSessionCheck
                 }
                 bool moving = drive != null && coverObserved && !driveSent;
                 if (moving && drive == "strafe") slots[5] = 1;
+                GrassField.CheckStandaloneAtlases(scene);
                 LoadingDrive.RunPrePresent(slots, moving && drive == "walk" ? 1 : 0);
                 if (LoadingDrive.Current != null) throw new InvalidDataException("CX retained a previous input frame.");
                 if (moving)
@@ -437,6 +438,7 @@ internal static unsafe class WorldSessionCheck
                 if (frame >= 3 && baked > 0 && delivered.Ready && !LightmapBake.Held) break;
                 if (frame > 4) Thread.Sleep(8);
             }
+            GrassField.CheckGrassResident(scene);
             if (drive != null && (!driveSent || !driveReleased))
                 throw new InvalidDataException($"CX missed the current {drive} input.");
             RustHost.LoadBarState(out bool active, out bool canSkip, out _);

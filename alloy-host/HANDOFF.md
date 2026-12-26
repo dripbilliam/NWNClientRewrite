@@ -4,6 +4,14 @@ User direction, 18 December 2026 — actual NWNCX:EE Alloy, no translation layer
 
 ## Current rule and status
 
+### v0.18.6 #41 grass records and #43 atlas admission with CX 257e2f8a
+
+After the verified a9c91900 checkpoint, §4.73 keeps only the original-game global lookup and reload detour conditional in GrassField.Install. The standalone registry still installs the pass. NWNAnalog supplies the real per-scene list and owns the binding in GrassAtlas.Bridge.cs. No edits to the pristine checkout, the material reader, count readers, border code, classification, shaders or renderer settings.
+
+The isolated installed catalog check in location-tex18-live/results.txt used the native Rust device and current update assemblies. Eight real world lifetimes passed with sparse material fixtures, shared atlas reference counts, repeated sealing, wrong owner rejection, early departure, absent atlas rejection, valid replacement, the existing border material check and clean release. Four world presentations on the secondary display each had a full installed grass texture, nonzero handle and exactly one reference. The test checks residency after presentation because admission precedes final texture delivery. The other four left during a loading hold. Both modules retired cleanly. The updated check-texture-session.ps1 counts these outcomes. Its script parsed and its assertions passed against the saved run. The broader startup and window suite was deferred when the main client opened.
+
+Scoped compilation resolved the production RequestWorld atlas check, HostGrass.cs, GrassMaterials.cs and the new bridge. This does not resolve the rest of the full client build. The test scene still contains a jar and no terrain. VkOn remained false with no executable bin bucket. The texture sampler and blade classification path also require the original game lookup. Keep native terrain rendering, submitted atlas identity, blade counts, pending readback teardown, travel and full client validation open.
+
 ### v0.18.6 #41 grass startup and #43 catalog control before standalone admission
 
 The main client's RequestWorld called GrassField.CheckStandaloneAtlases, missing in the new release. Shared native production input and lifetime methods now live in GrassMaterials.cs. GrassAtlas.Bridge.cs in NWNAnalog carries the previously approved standalone catalog binding under §4 items 8 and 9. Reverified project 34405587f1e6a958f14cbd004ea1e06bf29e7201 and matching CX 75977edd3f71b119a926acd8848cec3ac263eb8c before it. The installed test uses the same native CAurGrassInfo records and CX EngineList pointer and count. The live array avoids changing GrassInfo and both count readers including the new border path. CX now revokes GrassField.Forget itself on scene destruction. The project only retires per-world inputs, readback resources and receipts. No edits to the CX bundle in this checkpoint.
