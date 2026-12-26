@@ -817,6 +817,12 @@ Reverified pushed 2e964f1c52524f235f26dec0454533c1a5e675c5 with matching CX ba5a
 
 Approve only the remaining #23A standalone startup access. The separate rust/cx_ffi/src/host/services/pose_bridge.rs uses those actual host objects, log, symbols and build records to call pose::init for the bound world. Declare that module in host/services.rs, expose just the binding predicate from pose/standalone_bridge.rs through pose.rs, and select the entry only at the existing pose initialization export in anim/service.rs. Absent bindings and the original game retain their regular checks. The general context, managed CX sources, SceneRay, solver, shaders and original startup are unchanged. No game handles are synthesized.
 
+### 78. Carry the world wind binding into an NWNAnalog file for v0.18.6
+
+Reverified pushed e8d7c43d708d004880e70a5c00e241735475b629 and matching CX ef934e47d51302cce24274d30ec64511d674efce. The original AlloyWind.Attach could not locate DeltaT and Install declined this executable before installing the WindManager hooks. On eight installed pmh0 actors, slot 56 succeeded and the previous position followed a quarter-unit move through scene slot 5. No source appeared. SceneSlots.SetGlobalWind only resolves the scene. SeedWind requires the original constructor and there is no manager for SyncTuning.
+
+Carry forward only §4.41 in alloy-host/AlloyWind.Bridge.cs. The current upstream class is already partial. Bind the actual world and pinned clock after renderer startup, initialize the pair with CX Fill, supply the active area vector and angles and release them with CX Revoke. The host supplies world steps only for the matching scene. Leave CX detection, gusts, noise, sampling, frame handling, hooks and Rust intact. No changes to existing vendor files or the standalone bundle.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

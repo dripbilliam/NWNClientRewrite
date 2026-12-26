@@ -59,7 +59,7 @@ internal static class PoseSessionCheck
         }
     }
 
-    internal static unsafe void Exercise(ExtenderLog log, HookService hooks, SeamRegistry registry, DbId scene, nint world)
+    internal static unsafe void Exercise(ExtenderLog log, HookService hooks, SeamRegistry registry, DbId scene, DbId gui, nint world)
     {
         var create = (delegate* unmanaged<nint, nint, nint, nint>)registry.Replacements
             .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
@@ -75,6 +75,7 @@ internal static class PoseSessionCheck
             ObjectSlots.JoinScene(obj, shell, scene, world);
             LiveArea.PoseRoot(obj, new Vector3(2, 2, -.34f), Quaternion.Identity);
             WindSessionCheck.Original(log, hooks, obj, world);
+            WindSessionCheck.Bind(log, scene, gui, obj, world);
             PoseInputs.Attach(log, hooks, source);
             try
             {
@@ -87,7 +88,7 @@ internal static class PoseSessionCheck
                 if (!bones.Legs) throw new InvalidDataException("The live model has no legs.");
                 for (int i = 0; i < 8; ++i)
                 {
-                    DbAnim.Animate(scene, .016f);
+                    LiveArea.AnimateScene(world, .016f);
                     PoseInputs.Check();
                 }
                 DbAnim.GetAnimation(obj, "pause1", out float at, out _);
@@ -103,7 +104,7 @@ internal static class PoseSessionCheck
                 for (int i = 1; i <= 24; i++)
                 {
                     LiveArea.PoseRoot(obj, new Vector3(2, 2 + i * .032f, -.34f), Quaternion.Identity);
-                    DbAnim.Animate(scene, .016f);
+                    LiveArea.AnimateScene(world, .016f);
                     PoseInputs.Check();
                 }
                 DbAnim.GetAnimation(obj, "walk", out float walk, out _);
@@ -114,17 +115,18 @@ internal static class PoseSessionCheck
                     throw new InvalidDataException("No native stride on installed walk.");
                 PoseInputs.Retire(obj);
                 source.Withdrawn = true;
-                DbAnim.Animate(scene, .016f);
+                LiveArea.AnimateScene(world, .016f);
                 PoseInputs.Check();
                 if (RustHost.TakePoseCheck() is not { Steps: 0, Rays: 0 })
                     throw new InvalidDataException("Retired actor still participating.");
                 source.Reject = true;
-                DbAnim.Animate(scene, .016f);
+                LiveArea.AnimateScene(world, .016f);
                 try { PoseInputs.Check(); throw new InvalidDataException("Actor callback failure lost."); }
                 catch (InvalidOperationException e) when (e.InnerException?.Message == "Actor input control.")
                 { Console.WriteLine("CX pose callback failure surfaced after the native step."); }
             }
             finally { PoseInputs.Release(source); }
+            WindSessionCheck.BeforeRemoval(obj, world);
         }
         finally { ObjectSlots.DestroyRecord(obj); }
         if (PoseInputs.Live(obj) || SceneDb.Objects.Valid(obj) || RustHost.AnimPoseArmed() ||

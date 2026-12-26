@@ -1,19 +1,8 @@
 using System.Runtime.InteropServices;
 using CX.Alloy;
 using CX.Alloy.Db;
-using CX.Framework;
 
 namespace NWNAnalog.AlloyHost;
-
-internal static unsafe partial class WindowInputs
-{
-    internal static void BindWind(ExtenderLog log, DbId scene)
-    {
-        if (_seconds == null) throw new InvalidOperationException("Missing standalone scene clock.");
-        fixed (float* delta = _seconds) AlloyWind.AttachStandalone(log, scene, delta);
-        if (!AlloyWind.Owned) throw new InvalidOperationException("CX wind disabled in the standalone scene.");
-    }
-}
 
 public static unsafe partial class LiveClient
 {

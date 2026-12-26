@@ -61,11 +61,9 @@ internal sealed partial class LiveArea
         StepScene(scene, delta);
     }
 
-    private unsafe void StepScene(nint scene, float delta)
+    private void StepScene(nint scene, float delta)
     {
-        if (CX.Alloy.AlloyWind.StandaloneScene == Scene)
-            CX.Alloy.AlloyWind.Tick(0, delta);
-        ((delegate* unmanaged<nint, float, void>)SceneSlots.Table[5])(scene, delta);
+        AnimateScene(scene, delta);
         CheckActorEvents();
     }
 

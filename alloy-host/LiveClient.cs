@@ -612,13 +612,20 @@ public static unsafe partial class LiveClient
         if (_area == null && _resources == null) return;
         try
         {
-            if (_area?.AreaAcknowledged != true) LightmapBake.FinishAreaLoad(false);
-            if (_area == null) return;
+            if (_area == null)
+            {
+                LightmapBake.FinishAreaLoad(false);
+                return;
+            }
             try
             {
                 try
                 {
-                    try { CloseConfig(); }
+                    try
+                    {
+                        try { if (!_area.AreaAcknowledged) LightmapBake.FinishAreaLoad(false); }
+                        finally { CloseConfig(); }
+                    }
                     finally
                     {
                         try { ReleaseLoading(); }

@@ -1,4 +1,6 @@
 using CX.Alloy;
+using CX.Alloy.Db;
+using CX.Framework;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -14,6 +16,13 @@ internal static unsafe partial class WindowInputs
         _seconds = seconds;
     }
 
+    internal static void BindWind(ExtenderLog log, DbId scene)
+    {
+        if (_seconds == null) throw new InvalidOperationException("Missing standalone scene clock.");
+        fixed (float* delta = _seconds) AlloyWind.AttachStandalone(log, scene, delta);
+        if (!AlloyWind.Owned) throw new InvalidOperationException("CX wind disabled in the standalone scene.");
+    }
+
     internal static void PublishSeconds(float delta)
     {
         if (!float.IsFinite(delta) || delta < 0f) throw new ArgumentOutOfRangeException(nameof(delta));
@@ -24,6 +33,8 @@ internal static unsafe partial class WindowInputs
     internal static void DetachClock()
     {
         if (_seconds == null) return;
+        if (!AlloyWind.StandaloneScene.IsNull)
+            throw new InvalidOperationException("Release world wind before detaching the clock.");
         fixed (float* clock = _seconds) FrameDelta.UnbindStandalone(clock);
         _seconds = null;
     }

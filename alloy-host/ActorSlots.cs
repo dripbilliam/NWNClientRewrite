@@ -1,4 +1,5 @@
 using System.Numerics;
+using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
 
@@ -6,6 +7,16 @@ namespace NWNAnalog.AlloyHost;
 
 internal sealed partial class LiveArea
 {
+    // StepScene is also used by the effects panel. Only the matching
+    // native world shell carries a gameplay delta for the wind clock.
+    internal static unsafe void AnimateScene(nint scene, float delta)
+    {
+        var wind = AlloyWind.StandaloneScene;
+        if (!wind.IsNull && Facade.SceneId(scene) == wind)
+            AlloyWind.Tick(0, delta);
+        ((delegate* unmanaged<nint, float, void>)SceneSlots.Table[5])(scene, delta);
+    }
+
     internal static void PoseRoot(DbId root, Vector3 position, Quaternion rotation)
     {
         Facade.SetXform(root, Facade.ObjectShell(root), position, rotation);

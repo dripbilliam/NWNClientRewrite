@@ -314,7 +314,7 @@ internal static unsafe class WorldSessionCheck
             Grass.Style.Set(reentry ? Grass.StyleBlades : Grass.StyleTextures);
             PlaceGrassTile(scene, world);
             PoseSessionCheck.Ground(scene, world);
-            PoseSessionCheck.Exercise(log, hooks, registry, scene, world);
+            PoseSessionCheck.Exercise(log, hooks, registry, scene, gui, world);
             GrassField.CheckGrassAdmission(scene);
             WindowInputs.PublishViewport(1, .016f);
             var model = ModelCache.Acquire("plc_x0_jar", out string? why) ?? throw new InvalidDataException(why);
@@ -325,7 +325,7 @@ internal static unsafe class WorldSessionCheck
                 throw new InvalidDataException("CX rejected the placed model.");
             Console.WriteLine($"CX placed {model.Name} parts={SceneDb.ObjPartCount[placed.Index]}");
             SceneDb.CamFollow[camera.Index] = placed;
-            WorldShaderInputs.HostCamera(camera, 1000, 0, default);
+            WindSessionCheck.Camera(camera);
             LightmapBake.FinishAreaLoad(true);
             LightmapBake.AcknowledgeAreaLoad();
             Console.WriteLine($"CX area acknowledgement hold={LightmapBake.Held} " +
@@ -471,6 +471,7 @@ internal static unsafe class WorldSessionCheck
                     !ScreenOwner.Present(window.Handle) || vk.Presents != presents + 1)
                     throw new InvalidDataException($"World draw failed. {AlloyGate.CapabilityReason} {vk.LastFault}");
                 frames.Run(FramePhase.PostPresent);
+                WindSessionCheck.Presented(frame, scene, camera);
                 LoadingBarBinding.Presented(bar, barShell);
                 if (LoadingBarBinding.PanelWait() != null)
                     throw new InvalidDataException("CX retained artwork past presentation.");
@@ -527,6 +528,7 @@ internal static unsafe class WorldSessionCheck
         }
         finally
         {
+            WindSessionCheck.Release(scene);
             GrassField.CheckGrassDeparture(scene);
             RenderSnapshot.Fold -= PublishArea;
             if (guiView != 0) Facade.Retire(guiView);
