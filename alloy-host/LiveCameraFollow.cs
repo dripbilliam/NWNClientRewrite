@@ -73,16 +73,7 @@ internal sealed partial class LiveArea
     {
         if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjScene[obj.Index] != Scene)
             throw new InvalidOperationException($"Stale placement {id}.");
-        nint shell = Facade.ObjectShell(obj);
-        if (shell == 0)
-        {
-            shell = Facade.Mint(FacadeKind.Object, obj);
-            if (shell == 0) throw new InvalidOperationException($"CX could not bind placement {id}.");
-            ObjectFns.SeedShell(shell);
-            Facade.SetSceneWord(shell, SceneDb.SceneFacade[Scene.Index]);
-            Facade.SetXform(obj, shell, SceneDb.ObjPos[obj.Index], SceneDb.ObjRot[obj.Index]);
-        }
-        return shell;
+        return PlacementShell(Scene, obj);
     }
 
     internal void AdvanceWorldFollow(float delta, long controlled, int geometry, Vector3 focus, uint attached,

@@ -17,6 +17,22 @@ internal sealed partial class LiveArea
         ((delegate* unmanaged<nint, float, void>)SceneSlots.Table[5])(scene, delta);
     }
 
+    // Lights, camera follow and outlines share one native shell on the placement.
+    // Its owning static cell or ObjectSlots releases it with the scene record.
+    private static nint PlacementShell(DbId scene, DbId obj)
+    {
+        nint shell = Facade.ObjectShell(obj);
+        if (shell == 0)
+        {
+            shell = Facade.Mint(FacadeKind.Object, obj);
+            if (shell == 0) throw new InvalidOperationException($"CX could not bind placement {obj.Value}.");
+            ObjectFns.SeedShell(shell);
+            Facade.SetSceneWord(shell, SceneDb.SceneFacade[scene.Index]);
+            Facade.SetXform(obj, shell, SceneDb.ObjPos[obj.Index], SceneDb.ObjRot[obj.Index]);
+        }
+        return shell;
+    }
+
     internal static void PoseRoot(DbId root, Vector3 position, Quaternion rotation)
     {
         Facade.SetXform(root, Facade.ObjectShell(root), position, rotation);

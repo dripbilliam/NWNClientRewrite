@@ -17,6 +17,18 @@ public sealed unsafe partial class CasterPass
     {
         // Count the baked layers from CX's own dispatch list. A cube image
         // alone can survive several views without receiving any new work.
+        internal static int LocalCubeFaces(int slot, bool dynamicPage)
+        {
+            int page = dynamicPage ? (int)CubeDynPage[slot] - 1 : slot;
+            if (page < 0) return 0;
+            var map = dynamicPage ? CasterMap.CubeDyn : CasterMap.Cubes;
+            int mask = 0;
+            for (int k = 0; k < _vk.Baked; ++k)
+                if (_qMap[k] == map && _qLayer[k] / CubeFaces == page)
+                    mask |= 1 << (_qLayer[k] % CubeFaces);
+            return System.Numerics.BitOperations.PopCount((uint)mask);
+        }
+
         internal static int BakedLightFaces
         {
             get

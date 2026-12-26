@@ -283,6 +283,7 @@ internal static unsafe class WorldSessionCheck
         DbId scene = DbScene.Create("sceneWorldNWNAnalog");
         DbId camera = DbCamera.Create(FacadeParts.NewCameraObject("camera"));
         var lights = new AreaLightInputs();
+        var lamp = new LampSessionCheck();
         FrameHoist lighting = default;
         nint world = Facade.Mint(FacadeKind.Scene, scene);
         nint view = Facade.Mint(FacadeKind.Camera, camera);
@@ -378,6 +379,7 @@ internal static unsafe class WorldSessionCheck
                 var direction = DayNightBlend.FromRust(step.Direction);
                 lighting = lights.Set(scene, current.Words[night ? 13 : 14] != 0, live.Light.Ambient,
                     live.Light.Diffuse, direction, current.Words[12], night, Vector2.One, 1f, checked((byte)current.Words[15]));
+                lighting.PlaceableLights = lamp.Count;
                 if (frame == 0) DbCamera.SetClipDist(camera, .5f, 45f);
                 AreaLightInputs.PublishFog(scene, world, ref lighting, live.Light.Fog, (int)live.Light.FogAmount, 10f, 45f);
                 int steps = LightmapBake.ObservedLightSteps;
@@ -558,6 +560,7 @@ internal static unsafe class WorldSessionCheck
                             InstalledDayNightCheck.Verify(lightPhase++, projection);
                             continue;
                         }
+                        if (reentry && !lamp.Step(source, registry, scene, world, placed)) continue;
                         // Check the identical scene before withdrawing an entire static tile.
                         // That removal changes the lightmap receiver set on the next frame.
                         if (reentry && shaftPhase == 2) VerifyLightmapDelivery();
@@ -614,6 +617,7 @@ internal static unsafe class WorldSessionCheck
         }
         finally
         {
+            lamp.Dispose();
             AreaFogCheck.Release();
             EmitterSessionCheck.Release(brazier);
             if (!shaft.IsNull) ObjectSlots.DestroyRecord(shaft);

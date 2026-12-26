@@ -67,18 +67,10 @@ internal sealed partial class LiveArea
         return new { placed = placed.Count, player, invalid };
     }
 
-    private static int Root(DbId obj)
-    {
-        int first = SceneDb.ObjPartFirst[obj.Index], end = first + SceneDb.ObjPartCount[obj.Index];
-        for (int part = first; part < end; ++part)
-            if (SceneDb.PartParent[part] < 0 && SceneDb.PartObj[part] == obj) return part;
-        throw new InvalidOperationException("Cannot find the Alloy model root.");
-    }
-
     // Live placeable lights use the game's own separate FX model. Its light
     // node owns range, shadow request, priority and intensity. Only the colour
     // and offset come from the appearance and lightcolor table rows.
-    internal void Light(uint id, bool attached, Vector3 position, Vector3 colour)
+    internal unsafe void Light(uint id, bool attached, Vector3 position, Vector3 colour)
     {
         if (!float.IsFinite(position.LengthSquared()) || !float.IsFinite(colour.LengthSquared()))
             throw new InvalidDataException($"Invalid light for {id}.");
@@ -90,46 +82,17 @@ internal sealed partial class LiveArea
         {
             if (!SceneDb.Objects.Valid(obj))
                 throw new InvalidOperationException($"Stale Alloy light {id}.");
-            ApplyLight(obj, parent, position, colour);
+            ApplyLight(Scene, RequireSceneFacade(), obj, parent, position, colour);
             return;
         }
 
-        const string name = "fx_placeable01";
-        obj = AllocateModelObject(name);
-        try
-        {
-            int i = obj.Index;
-            SceneDb.ObjScale[i] = 1f;
-            SceneDb.ObjPos[i] = Vector3.Zero;
-            SceneDb.ObjRot[i] = Quaternion.Identity;
-            DbScene.JoinNew(Scene, obj);
-            BuildObjectTree(obj);
-            ApplyLight(obj, parent, position, colour);
-            _lamps.Add(id, obj);
-        }
+        obj = CreateLamp(LiveClient.NewAurObject, Scene, RequireSceneFacade(), parent, position, colour);
+        try { _lamps.Add(id, obj); }
         catch
         {
             DestroyModelObject(obj);
             throw;
         }
-    }
-
-    private static void ApplyLight(DbId obj, DbId parent, Vector3 position, Vector3 colour)
-    {
-        int o = obj.Index, root = Root(obj);
-        var model = SceneDb.ObjModel[o] ?? throw new InvalidOperationException("Missing Alloy light model.");
-        bool attached = !parent.IsNull;
-        SceneDb.SetAttachTo(o, parent);
-        SceneDb.SetAttachPart(o, attached ? Root(parent) : -1);
-        SceneDb.ObjPos[o] = attached ? Vector3.Zero : position;
-        SceneDb.PartPos[root] = model.Nodes[SceneDb.PartNode[root]].Position + (attached ? position : Vector3.Zero);
-        SceneDb.Touch(obj, Dirty.Anim | Dirty.Xform);
-        DbAnim.PoseWritten(obj);
-        DbAnim.ComposeFor(obj);
-        long applied = DbLightSet.Recoloured;
-        DbLightSet.SetPartColour(obj, "AuroraLight01", colour);
-        if (DbLightSet.Recoloured != applied + 1)
-            throw new InvalidDataException($"Could not set the installed {model.Name} light colour.");
     }
 
     internal void Unlight(uint id)
