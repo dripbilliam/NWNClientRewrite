@@ -75,7 +75,7 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 $log = Join-Path $fixture 'session.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
 $rc = $LASTEXITCODE
-Get-Content $log | Select-String 'LIVE \(Rust\) for the (grass|additive particles|particle)|CX emitter |CX pose |CX wind |CX weather |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
+Get-Content $log | Select-String 'LIVE \(Rust\) for the (grass|additive particles|particle|light shafts)|the Vulkan light shafts are LIVE|CX light shaft |CX emitter |CX pose |CX wind |CX weather |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
 if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog release verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX loading art ready=True issued=' -Quiet) -or
@@ -87,6 +87,14 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     !(Select-String -LiteralPath $log -SimpleMatch 'CX load cover observed=True active=False skip=False held=False' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX loading bake sample verified' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch 'sparse=true early=true missing=true').Count -ne 8 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX light shaft trm02_s10_02 .*range=\d+ sun=True enabled=True staged=1 beams 1 captured').Count -ne 8 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX light shaft trm02_s10_02 .*range=\d+ sun=True enabled=False staged=0 beams off').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX light shaft toggle verified').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX light shaft withdrawal verified').Count -ne 3 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX light shaft module release verified').Count -ne 2 -or
+    @(Select-String -LiteralPath $log -Pattern 'the Vulkan light shafts are LIVE -- 1 of 1 staged volume').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -Pattern 'LIVE \(Rust\) for the light shafts -- its first drawing record drew 1 of its 1 batches').Count -ne 1 -or
+    (Select-String -LiteralPath $log -SimpleMatch 'Beams: prim table unresolved' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'the Vulkan particle pass is LIVE' -Quiet) -or
     !(Select-String -LiteralPath $log -Pattern 'LIVE \(Rust\) for the particles -- its first drawing record drew [1-9]' -Quiet) -or
     !(Select-String -LiteralPath $log -Pattern 'LIVE \(Rust\) for the additive particles -- its first drawing record drew [1-9]' -Quiet) -or

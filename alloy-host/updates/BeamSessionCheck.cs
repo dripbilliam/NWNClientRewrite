@@ -1,10 +1,9 @@
 using System.Numerics;
-using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
 using NWNAnalog.AlloyHost;
 
-namespace NWNAnalog.Upgrade;
+namespace CX.Alloy;
 
 internal static class BeamSessionCheck
 {
@@ -28,14 +27,51 @@ internal static class BeamSessionCheck
         }
     }
 
-    internal static void Observe(DbId obj)
+    // Read the counter delta before PostPresent rolls the reporting period.
+    // Inspect the actual submitted part only after its presentation succeeded.
+    internal static bool Observe(ref DbId obj, int staged, ref int phase, bool withdraw)
     {
+        if (phase == 3)
+        {
+            if (!obj.IsNull || staged != 0 || !Beams.CheckEmpty || !Effects.Beams.V)
+                throw new InvalidDataException("Withdrawn shaft still captured or staged.");
+            Console.WriteLine("CX light shaft withdrawal verified");
+            return true;
+        }
         int first = SceneDb.ObjPartFirst[obj.Index], count = SceneDb.ObjPartCount[obj.Index];
         int part = Enumerable.Range(first, count).Single(DbInputs.IsBeam);
         int range = DrawRecipe.Range(SceneDb.PartRecipe[part]);
+        bool enabled = phase != 1;
         Console.WriteLine($"CX light shaft {SceneDb.ObjModel[obj.Index]?.Name} part={part} range={range} " +
-            $"sun={FrameInputs.HasSun} enabled={Effects.Beams.V} {Beams.Stats()}");
-        if (range < 0 || !FrameInputs.HasSun || !Effects.Beams.V || !SceneDb.PartEnabled[part])
-            throw new InvalidDataException("Missing authored shaft inputs.");
+            $"sun={FrameInputs.HasSun} enabled={Effects.Beams.V} staged={staged} {Beams.Stats()}");
+        if (range < 0 || !FrameInputs.HasSun || !SceneDb.PartEnabled[part] ||
+            Effects.Beams.V != enabled || staged != (enabled ? 1 : 0) ||
+            (enabled && Beams.VkBeam(0) != (part, range)))
+            throw new InvalidDataException("Incorrect shaft submission for the installed model.");
+        ++phase;
+        if (phase < 3)
+        {
+            Effects.Beams.Set(phase == 2);
+            return false;
+        }
+        Console.WriteLine("CX light shaft toggle verified");
+        if (!withdraw) return true;
+        ObjectSlots.DestroyRecord(obj);
+        obj = default;
+        return false;
     }
+
+    internal static void Retired()
+    {
+        if (!Beams.CheckRetired) throw new InvalidDataException("Shaft capture survived module departure.");
+        Console.WriteLine("CX light shaft module release verified");
+    }
+}
+
+// Read-only observations in the isolated test assembly.
+internal static partial class Beams
+{
+    internal static int CheckStaged => _drawn;
+    internal static bool CheckEmpty => _count == 0;
+    internal static bool CheckRetired => CheckEmpty && _dbGen == -1 && _dbScene == 0;
 }

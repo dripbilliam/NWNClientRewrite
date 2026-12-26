@@ -186,6 +186,7 @@ internal static unsafe class WorldSessionCheck
                     GameGate.InModule || seq != AlloyRenderer.FrameSeq)
                     throw new InvalidDataException("CX must retire one module without advancing the frame.");
                 DbFeed.FoldFrame();
+                BeamSessionCheck.Retired();
                 LightmapBake.ReleaseIdle();
                 if (LightmapBake.VkLivePages != 0 || LightmapBake.SetHash != 0 ||
                     !CasterPass.VkBakeCubes.IsNull || LightmapBake.Held)
@@ -361,7 +362,7 @@ internal static unsafe class WorldSessionCheck
             int baked = 0;
             int faces = 0;
             bool switched = false, verifiedGrass = false;
-            int particlePhase = 0;
+            int particlePhase = 0, shaftPhase = 0;
             Action? contactProbes = null;
             for (int frame = 0; frame < 360; ++frame)
             {
@@ -411,6 +412,7 @@ internal static unsafe class WorldSessionCheck
                 bool moving = drive != null && coverObserved && !driveSent;
                 if (moving && drive == "strafe") slots[5] = 1;
                 GrassField.CheckStandaloneAtlases(scene);
+                int stagedBefore = Beams.CheckStaged;
                 int simBefore = EmitterSim.ObservedFrame;
                 // First view is a non-simulating preview. Subsequent world +
                 // loading view pairs must step exactly once between them.
@@ -487,6 +489,7 @@ internal static unsafe class WorldSessionCheck
                     !WindowInputs.HasWorldCommands(vk, submits) || vk.ScreenNow.IsNull || PostChain.ResolveSeq != resolves + 1 ||
                     !ScreenOwner.Present(window.Handle) || vk.Presents != presents + 1)
                     throw new InvalidDataException($"World draw failed. {AlloyGate.CapabilityReason} {vk.LastFault}");
+                int staged = Beams.CheckStaged - stagedBefore;
                 frames.Run(FramePhase.PostPresent);
                 if (frame == 0) EmitterSessionCheck.Check(brazier);
                 WindSessionCheck.Presented(frame, scene, camera);
@@ -508,11 +511,14 @@ internal static unsafe class WorldSessionCheck
                 {
                     if (contactProbes == null)
                     {
-                        if (!EmitterSessionCheck.Observe(brazier, ref particlePhase)) continue;
+                        if (particlePhase < 4 && !EmitterSessionCheck.Observe(brazier, ref particlePhase)) continue;
+                        // Check the identical scene before withdrawing an entire static tile.
+                        // That removal changes the lightmap receiver set on the next frame.
+                        if (reentry && shaftPhase == 2) VerifyLightmapDelivery();
+                        if (!BeamSessionCheck.Observe(ref shaft, staged, ref shaftPhase, withdraw: reentry)) continue;
                         contactProbes = FootstepSessionCheck.Run(source, log, hooks, registry, scene, world, reentry);
                         continue;
                     }
-                    BeamSessionCheck.Observe(shaft);
                     FootstepSessionCheck.Presented(reentry);
                     contactProbes();
                     GrassField.CheckGrassResident(scene);
@@ -539,20 +545,25 @@ internal static unsafe class WorldSessionCheck
             TexRegistry.CheckCatalogAccess();
             WeatherSessionCheck.VerifyWorld(reentry);
             Console.WriteLine($"CX populated presentation verified on {window.DisplayDescription}");
-            Console.WriteLine($"CX area lighting match={FrameInputs.AreaPtr == (nint)scene.Value} enabled={LightmapBake.Enabled} " +
-                $"chart={MeshChart.Armed}/{MeshChart.Offered} empty={LightmapBake.NoStaticLights} {LightmapBake.Describe()}");
-            var delivery = LightmapBake.ObserveDelivery();
-            int receivers = 0;
-            for (int i = 0; i < AlloyRenderer._oDbPart.Length; ++i)
-                if (AlloyRenderer.DbSlot(i) && LightmapBake.HasRecordForSelfCheck(i)) ++receivers;
-            Console.WriteLine($"CX lightmap reentry={reentry} faces={faces} pages={LightmapBake.VkLivePages} " +
-                $"landed={delivery.Landed} cached={delivery.Cached} receivers={receivers} ready={delivery.Ready}");
-            if (FrameInputs.AreaPtr != (nint)scene.Value || !LightmapBake.Enabled || LightmapBake.Held ||
-                LightmapBake.SetHash == 0 || LightmapBake.VkLivePages == 0 || !delivery.Ready ||
-                receivers == 0 || delivery.Landed < receivers ||
-                (reentry ? faces != 0 || delivery.Cached != delivery.Landed : faces == 0 || delivery.Cached != 0))
-                throw new InvalidDataException("Incomplete CX lightmap delivery.");
+            if (!reentry) VerifyLightmapDelivery();
             if (switched) GrassField.RequireGrassRead(scene);
+
+            void VerifyLightmapDelivery()
+            {
+                Console.WriteLine($"CX area lighting match={FrameInputs.AreaPtr == (nint)scene.Value} enabled={LightmapBake.Enabled} " +
+                    $"chart={MeshChart.Armed}/{MeshChart.Offered} empty={LightmapBake.NoStaticLights} {LightmapBake.Describe()}");
+                var delivery = LightmapBake.ObserveDelivery();
+                int receivers = 0;
+                for (int i = 0; i < AlloyRenderer._oDbPart.Length; ++i)
+                    if (AlloyRenderer.DbSlot(i) && LightmapBake.HasRecordForSelfCheck(i)) ++receivers;
+                Console.WriteLine($"CX lightmap reentry={reentry} faces={faces} pages={LightmapBake.VkLivePages} " +
+                    $"landed={delivery.Landed} cached={delivery.Cached} receivers={receivers} ready={delivery.Ready}");
+                if (FrameInputs.AreaPtr != (nint)scene.Value || !LightmapBake.Enabled || LightmapBake.Held ||
+                    LightmapBake.SetHash == 0 || LightmapBake.VkLivePages == 0 || !delivery.Ready ||
+                    receivers == 0 || delivery.Landed < receivers ||
+                    (reentry ? faces != 0 || delivery.Cached != delivery.Landed : faces == 0 || delivery.Cached != 0))
+                    throw new InvalidDataException("Incomplete CX lightmap delivery.");
+            }
         }
         finally
         {

@@ -853,6 +853,12 @@ Self-approved only the particle installation condition under #41 after pushing a
 
 Use the existing WorldSource.UsesGlShim in the standalone branch's Particles.Install condition. The standalone database and native clock have already passed WorldSource.Attach. Retain the unmodified original-game requirements and all existing setup, configuration, resolution latch, enrollment, grouping, shader, drawing and lifetime decisions. No direct modification of the release checkout.
 
+### 84. Require the original beam primitive table only with its original source on v0.18.6
+
+Self-approved only the Beams.Install startup condition under #41 after publishing and verifying project cab5c1b0309732dee50571f89b83bbefe3da8c5f with CX a7ebe45a3201773f0603e271bddd1169a2b283cf. All four installed ruin checks supplied the authored shaft, its native recipe range and sun while the existing user setting was enabled. Install disabled the pass for the missing original-game primitive table. That table has no other reader in Beams. EnrollDb consumes native parts and StageVk uses the arena ranges. No backend input or separate partial can provide the original executable address or change the init-only pass installer. Faking the table or clearing the refusal flag would violate ownership.
+
+Use the existing WorldSource.UsesGlShim in the separate branch's Beams.Install condition. Keep the original game's requirement, all symbol reads, settings, enrollment, direction, alpha, shader and Vulkan paths unchanged. Leave the pristine release untouched. The stock daylight value alone cannot verify changing light at night or during transitions.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
