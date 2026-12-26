@@ -451,6 +451,13 @@ func _play(model, name: String, speed: float, flags: int, time: float) -> int:
 	var result: bool = model.play_effect_clip(name, speed, flags, time)
 	return 1 if result else 0
 
+# Called synchronously only when the native scene admits a new light object.
+func view_light_input(physical: int) -> Variant:
+	if closed or physical != effect_id or not _ordinary_phase_host_read or manager.alloy_view_lights.get(physical) != self:
+		return null
+	if not definition.has("effect_channels"): return []
+	return Definition.EffectTransform.model_input(definition.effect_channels, manager.world._actor_visual_timer)
+
 func type4_head(view: Dictionary) -> String:
 	return Definition.CREATURE_LIGHT_HEAD if view.type == 5 else (view.prefix + "_head_hit" if view.type == 9 else (view.prefix + "hhit" if view.type == 10 else ""))
 

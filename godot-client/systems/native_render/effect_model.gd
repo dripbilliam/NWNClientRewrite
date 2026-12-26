@@ -30,11 +30,9 @@ func admit(ticket: int, id: int, resource: String) -> String:
 	return error
 
 func configure_effect_transform(channels: Array, clock: Callable) -> String:
-	var source := {"legacy":{"channels":channels}}
-	var declared: Variant = Inputs.declaration(source)
-	var curves := Inputs.curves(source, clock)
-	if curves == null or declared == null: return "Invalid effect transform for " + resource_name
-	return ClassDB.class_call_static(CX, &"effect_curves", generation, serial, declared[2], curves)
+	var input: Variant = Inputs.model_input(channels, clock)
+	if input == null: return "Invalid effect transform for " + resource_name
+	return ClassDB.class_call_static(CX, &"effect_curves", generation, serial, input[0], input[1])
 
 func animation_info(clip: String) -> Array:
 	var info: Variant = ClassDB.class_call_static(CX, &"effect_info", generation, serial, clip)

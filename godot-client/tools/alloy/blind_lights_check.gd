@@ -12,6 +12,11 @@ func _loop(id: int, action: String, stale: bool = false, paired: bool = false, v
 	var source: Dictionary = _world.desired[id].object
 	_serial += 1
 	var changes := [{"action":action, "visualId":visual}]
+	if action == "A" and visual in [243, 247]:
+		var channels := []
+		for value in [1.125, 1.0, 1.0, 30.0, 0.0, 0.0, 0.0, 0.0, 0.2, 1.25]:
+			channels.append({"value":value})
+		changes[0].visualTransform = {"keys":[0], "entries":[{"key":0,"value":{"channels":channels}}]}
 	if paired: changes.push_front({"action":action, "visualId":247})
 	_fx.receive_raw({"serial":_serial, "events":[{"kind":"loop", "id":id,
 		"lifetime":source.nativeLifetime, "bodyPartsReceipt":{
@@ -89,6 +94,7 @@ func _vision(focus, visual: int) -> bool:
 	var first := 0
 	var second := 0
 	var observed_contribution := false
+	var refused_foreign := false
 	var changes := ["A", "", "", "", "A", "", "D", "D", ""]
 	for step in changes.size():
 		var change: String = changes[step]
@@ -100,10 +106,21 @@ func _vision(focus, visual: int) -> bool:
 		var expected := 0
 		for effect: int in _fx.alloy_view_lights:
 			var runtime = _fx.alloy_view_lights[effect]
-			if not _check(runtime.state.field110 != 0 and runtime.models.is_empty(), "wrong vision effect"): return false
+			if not _check(runtime.state.field110 != 0 and runtime.models.is_empty() and
+					runtime.definition.has("effect_channels") and runtime.definition.effect_channels[9].value == 1.25,
+					"wrong vision effect or dropped transform"): return false
 			if runtime.state.attached114:
 				if not _check(expected == 0, "two competing vision lights attached"): return false
 				expected = effect
+				if not refused_foreign:
+					var program: Dictionary = runtime.definition.alloy_view_programs[runtime.current_program()]
+					var view: Dictionary = runtime.definition.hosts[str(WIZARD_ID)]
+					var offset: Vector2 = runtime.type4_offset(view)
+					var foreign: String = ClassDB.class_call_static(BACKEND, &"view_light", GENERATION, WIZARD_ID,
+							effect + 10000, program.id, program.resource, program.string.param1.value, program.float.param2.value,
+							runtime._slot_anchor(view, 0), runtime.type4_head(view), offset.x, offset.y, 1, runtime)
+					if not _check("Invalid light transform for physical effect" in foreign, "Foreign effect acquired a light " + foreign): return false
+					refused_foreign = true
 		if step in [1, 2, 3] and not _check(first > 0 and expected == first, "first vision light not attached"): return false
 		if step in [4, 5] and not _check(second > first and expected == second
 				and _presenter._view_lights.has(first), "overlapping vision selection"): return false
@@ -130,6 +147,8 @@ func _vision(focus, visual: int) -> bool:
 			and _presenter._view_lights.is_empty() and _presenter._vision_effect == 0, "vision effects survived removal"): return false
 	if not _ok(ClassDB.class_call_static(BACKEND, &"check_blind_lights", GENERATION, 0, 0)): return false
 	if visual == 243 and not _check(observed_contribution, "active low-light vision made no contribution"): return false
+	if not _check(refused_foreign, "Missing vision source refusal"): return false
+	print("CX transformed vision ", visual, " scale and ownership verified, foreign source rejected")
 	print("CX vision ", visual, " owners ", first, " and ", second, " released, light contribution ", observed_contribution)
 	return _ok(ClassDB.class_call_static(BACKEND, &"area_lights", GENERATION, 0, 0, 0,
 			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0))

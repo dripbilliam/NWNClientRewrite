@@ -224,9 +224,11 @@ internal sealed partial class LiveArea
     internal int EffectListenerCount => _effectListeners.Count;
     internal int EffectCurveCount => _effectCurves.Count;
 
-    internal void BindEffectCurves(int serial, nint declaration, NuiCurveOwner curves)
+    internal void BindEffectCurves(int serial, nint declaration, NuiCurveOwner curves) =>
+        BindEffectCurves(EffectObject(serial), declaration, curves);
+
+    private void BindEffectCurves(DbId obj, nint declaration, NuiCurveOwner curves)
     {
-        var obj = EffectObject(serial);
         _effectCurves.Add(obj, curves);
         try { curves.Bind(Facade.ObjectShell(obj), declaration); }
         catch { _effectCurves.Remove(obj); throw; }

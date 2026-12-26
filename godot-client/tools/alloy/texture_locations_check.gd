@@ -103,15 +103,14 @@ func send_light_inputs() -> Array[WeakRef]:
 		channels.append({"value":value})
 	# One in-flight channel keeps CX sampling the live reader during composition.
 	channels[1] = {"value":1.0, "target":0.5, "duration":1, "parameter":600.0}
-	var source := {"legacy":{"channels":channels}}
 	var owners: Array[WeakRef] = []
 	for serial in range(1, 7):
 		channels[0].value = 2.2 if serial % 2 else 1.75
-		var declared: PackedByteArray = TransformInputs.declaration(source)[2]
-		var curves := TransformInputs.curves(source)
-		owners.append(weakref(curves))
+		var input: Variant = TransformInputs.model_input(channels, Callable())
+		if not check(input is Array, "Missing native effect inputs"): break
+		owners.append(weakref(input[1]))
 		if not check(ClassDB.class_call_static(&"NwnAlloy", &"effect_curves", 1, serial,
-				declared, curves).is_empty(), "Effect curve handoff failed"): break
+				input[0], input[1]).is_empty(), "Effect curve handoff failed"): break
 	return owners
 
 func run(root: String, scratch: String) -> bool:

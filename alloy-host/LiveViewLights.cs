@@ -12,13 +12,16 @@ public static unsafe partial class LiveClient
         _log?.Info($"CX view light {model} has no animation '{clip}'. No run started.");
 
     [UnmanagedCallersOnly]
-    public static int ViewLight(int generation, long id, int effect, int program, byte* model, byte* clip,
-        double speed, byte* anchor, byte* head, double forward, double up, int attached)
+    public static int ViewLightFromSource(int generation, long id, int effect, int program, byte* model, byte* clip,
+        double speed, byte* anchor, byte* head, double forward, double up, int attached, nint runtime,
+        delegate* unmanaged<nint, int, byte*, nint*, int> acquire,
+        delegate* unmanaged<nint, int, float*, int> sample, delegate* unmanaged<nint, int> release)
     {
         try
         {
             CurrentArea(generation, id).ViewLight((uint)id, effect, program, Text(model), Text(clip),
-                (float)speed, Text(anchor), Text(head), new(0, (float)forward, (float)up), Flag(attached));
+                (float)speed, Text(anchor), Text(head), new(0, (float)forward, (float)up), Flag(attached),
+                runtime, acquire, sample, release);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -58,7 +61,9 @@ internal sealed partial class LiveArea
     private readonly Dictionary<int, (DbId Object, int Program, DbId Parent)> _viewLights = new();
 
     internal unsafe void ViewLight(uint id, int effect, int program, string model, string clip, float speed,
-        string anchor, string head, Vector3 offset, bool attached)
+        string anchor, string head, Vector3 offset, bool attached, nint runtime,
+        delegate* unmanaged<nint, int, byte*, nint*, int> acquire,
+        delegate* unmanaged<nint, int, float*, int> sample, delegate* unmanaged<nint, int> release)
     {
         if (effect <= 0 || (uint)program >= ushort.MaxValue || string.IsNullOrWhiteSpace(model) ||
             string.IsNullOrWhiteSpace(clip) || !float.IsFinite(speed) || !float.IsFinite(offset.LengthSquared()))
@@ -68,11 +73,13 @@ internal sealed partial class LiveArea
         {
             if (!SceneDb.Objects.Valid(current.Object) || current.Parent != parent)
                 throw new InvalidOperationException($"Stale parent for view effect {effect}.");
+            if (_effectCurves.TryGetValue(current.Object, out var active)) active.RequireValid();
             SyncViewLight(current.Object, parent, Scene, anchor, head, offset, attached);
             if (current.Program != program)
             {
                 // Type 4 to type 4 keeps the original procedural object.
                 PlayViewClip(current.Object, clip, speed);
+                active?.RequireValid();
                 _viewLights[effect] = (current.Object, program, parent);
             }
             return;
@@ -83,12 +90,29 @@ internal sealed partial class LiveArea
         var obj = CreateViewLight(LiveClient.NewAurObject, model, parent, Scene, anchor, head, offset);
         try
         {
+            // A detached light keeps this shell. Copy the physical transform
+            // only on admission, before CX starts the light's animation.
+            if (runtime == 0 || acquire == null || sample == null || release == null || VisualXform.Size != 640)
+                throw new InvalidDataException("Missing live effect source.");
+            byte* data = stackalloc byte[640];
+            nint source = 0;
+            int received = acquire(runtime, effect, data, &source);
+            if (received == 1 && source != 0)
+            {
+                var curves = new NuiCurveOwner(source, sample, release);
+                try { BindEffectCurves(obj, (nint)data, curves); }
+                catch { curves.Dispose(); throw; }
+            }
+            else if (received != 0 || source != 0)
+                throw new InvalidDataException($"Invalid light transform for physical effect {effect}.");
             PlayViewClip(obj, clip, speed);
+            if (_effectCurves.TryGetValue(obj, out var installed)) installed.RequireValid();
             _viewLights.Add(effect, (obj, program, parent));
         }
         catch
         {
-            DestroyModelObject(obj);
+            try { StopEffect(obj); }
+            finally { DestroyModelObject(obj); }
             throw;
         }
     }
@@ -142,6 +166,7 @@ internal sealed partial class LiveArea
         // The target can retire before the effect list receives the removal.
         if (!_viewLights.TryGetValue(effect, out var light)) return;
         ReleaseVisionSelection(Scene, light.Object);
+        StopEffect(light.Object);
         DestroyModelObject(light.Object);
         _viewLights.Remove(effect);
     }

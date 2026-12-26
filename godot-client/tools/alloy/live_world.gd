@@ -1777,7 +1777,7 @@ func _sync_blind_lights(world) -> bool:
 		var offset: Vector2 = runtime.type4_offset(view)
 		if not _accept(ClassDB.class_call_static(BACKEND, &"view_light", _generation, id, effect, program.id,
 				program.resource, program.string.param1.value, program.float.param2.value,
-				runtime._slot_anchor(view, 0), runtime.type4_head(view), offset.x, offset.y, int(attached))):
+				runtime._slot_anchor(view, 0), runtime.type4_head(view), offset.x, offset.y, int(attached), runtime)):
 			return false
 		live[effect] = true
 		if attached and id == world.controlled_id:

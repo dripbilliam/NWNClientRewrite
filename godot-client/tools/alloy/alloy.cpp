@@ -263,7 +263,8 @@ struct Client {
  int (*set_tile_lights)(int, int, double, double, double, double, double, double);
  int (*light)(int, int64_t, int, double, double, double, double, double, double);
  int (*unlight)(int, int64_t);
- int (*view_light)(int, int64_t, int, int, const char*, const char*, double, const char*, const char*, double, double, int);
+ int (*view_light)(int, int64_t, int, int, const char*, const char*, double, const char*, const char*, double, double, int,
+                   void*, int(*)(void*, int, uint8_t*, void**), NuiCurveSample, NuiCurveRelease);
  int (*remove_view_light)(int, int);
  int (*focus_lighting)(int, int64_t, int, float*);
  int (*blind_lights)(int, int);
@@ -896,7 +897,7 @@ void bind_client() {
  bind("SetTileLights", api.set_tile_lights);
  bind("Light", api.light);
  bind("Unlight", api.unlight);
- bind("ViewLight", api.view_light);
+ bind("ViewLightFromSource", api.view_light);
  bind("RemoveViewLight", api.remove_view_light);
  bind("FocusLighting", api.focus_lighting);
  bind("BlindLights", api.blind_lights);
@@ -2346,6 +2347,34 @@ void* nui_effect_curves(int64_t view, int physical) noexcept {
  } catch (...) { return nullptr; }
 }
 
+// Borrow the current physical effect for this call only. The new shell
+// receives a private curve owner, released by the same path as other effects.
+int view_light_input(void* runtime, int effect, uint8_t* declaration, void** owner) noexcept {
+ try {
+  if (GetCurrentThreadId() != owner_thread || !runtime || effect <= 0 || !declaration || !owner || *owner) return -1;
+  Variant id(static_cast<int64_t>(effect));
+  GDExtensionConstVariantPtr args[] = {id.data};
+  Variant result(*static_cast<Variant*>(runtime), "view_light_input", args, 1);
+  if (type_of(result.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+  auto count = Variant(result, "size", nullptr, 0).integer();
+  if (!count) return 0;
+  if (count != 2) return -1;
+  Variant data(result, 0);
+  if (type_of(data.data) != GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY ||
+      Variant(data, "size", nullptr, 0).integer() != 640) return -1;
+  auto curves = std::make_unique<Variant>(result, 1);
+  if (type_of(curves->data) != GDEXTENSION_VARIANT_TYPE_OBJECT) return -1;
+  auto object = object_from_id(object_id(curves->data));
+  if (!object || !cast_object(object, class_tag(Name("RefCounted").data))) return -1;
+  PackedBytes bytes(data);
+  auto src = byte_at(bytes.data, 0);
+  if (!src) return -1;
+  std::memcpy(declaration, src, 640);
+  *owner = curves.release();
+  return 1;
+ } catch (...) { return -1; }
+}
+
 int nui_curve_sample(void* owner, int index, float* output) noexcept {
  try {
   if (GetCurrentThreadId() != owner_thread || !owner || !output || index < 0 || index >= 10) return -1;
@@ -3047,7 +3076,7 @@ Method methods[] = {
  {Op::SetTileLights, "set_tile_lights", "iiffffff", {"generation", "index", "r1", "g1", "b1", "r2", "g2", "b2"}},
  {Op::Light, "light", "iuiffffff", {"generation", "id", "dynamic", "x", "y", "z", "r", "g", "b"}},
  {Op::Unlight, "unlight", "iu", {"generation", "id"}},
- {Op::ViewLight, "view_light", "iuiissfssffi", {"generation", "id", "effect", "program", "model", "clip", "speed", "anchor", "head", "forward", "up", "attached"}},
+ {Op::ViewLight, "view_light", "iuiissfssffio", {"generation", "id", "effect", "program", "model", "clip", "speed", "anchor", "head", "forward", "up", "attached", "runtime"}},
  {Op::RemoveViewLight, "remove_view_light", "ii", {"generation", "effect"}},
  {Op::BlindLights, "blind_lights", "ii", {"generation", "effect"}},
  {Op::FocusLighting, "focus_lighting", "iuia", {"generation", "controlled", "effect", "color"}},
@@ -4153,10 +4182,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                      numbers[6], numbers[7], numbers[8]);
    break;
   case Op::Unlight: rc = client.unlight(integers[0], id); break;
-  case Op::ViewLight:
+  case Op::ViewLight: {
+   Variant runtime(args[12]);
    rc = client.view_light(integers[0], id, integers[2], integers[3], text[0].c_str(), text[1].c_str(),
-                          numbers[6], text[2].c_str(), text[3].c_str(), numbers[9], numbers[10], integers[11]);
+                          numbers[6], text[2].c_str(), text[3].c_str(), numbers[9], numbers[10], integers[11],
+                          &runtime, view_light_input, nui_curve_sample, nui_curve_release);
    break;
+  }
   case Op::RemoveViewLight: rc = client.remove_view_light(integers[0], integers[1]); break;
   case Op::BlindLights: rc = client.blind_lights(integers[0], integers[1]); break;
   case Op::CheckBlindLights: rc = client.check_blind_lights(integers[0], integers[1], integers[2]); break;

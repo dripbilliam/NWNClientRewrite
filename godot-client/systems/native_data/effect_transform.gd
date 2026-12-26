@@ -117,6 +117,14 @@ class EffectCurves extends RefCounted:
 			if timer == null: return NAN
 		return VisualCurve.sample(curve, timer)
 
+# Each newly admitted CX model gets its own clock copy, including a Type 4 light.
+static func model_input(channels: Array, clock: Callable) -> Variant:
+	var source := {"legacy":{"channels":channels}}
+	var declared: Variant = declaration(source)
+	var reader := curves(source, clock)
+	if declared == null or reader == null: return null
+	return [declared[2], reader]
+
 static func curves(source: Variant, clock: Callable = Callable()) -> EffectCurves:
 	if _effect_declaration(source) == null: return null
 	var channels: Variant = root_channels(source)

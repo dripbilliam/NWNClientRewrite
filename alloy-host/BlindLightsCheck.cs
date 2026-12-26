@@ -30,6 +30,7 @@ public static unsafe partial class LiveClient
 internal sealed partial class LiveArea
 {
     private readonly Dictionary<int, DbId> _checkedBlackouts = new();
+    private readonly Dictionary<int, NuiCurveOwner> _checkedReaders = new();
 
     internal static string CheckVisionClips(string keyPath)
     {
@@ -104,8 +105,15 @@ internal sealed partial class LiveArea
             (blind && (!_playerId.HasValue || SceneDb.ObjAttachTo[expected.Index] != BodyOf(_playerId.Value).Root)))
             throw new InvalidOperationException($"Incorrect blackout owner {SceneDb.BlindLights.Value} for effect {selected}, {_viewLights.Count}/{count}.");
         foreach (var (effect, old) in _checkedBlackouts)
-            if (!_viewLights.ContainsKey(effect) && SceneDb.Objects.Valid(old))
+        {
+            if (_viewLights.ContainsKey(effect)) continue;
+            if (SceneDb.Objects.Valid(old) || _effectCurves.ContainsKey(old))
                 throw new InvalidDataException($"Retired blackout {effect} still owns {old.Value}.");
+            if (!_checkedReaders.Remove(effect, out var oldReader)) continue;
+            try { oldReader.RequireValid(); }
+            catch (ObjectDisposedException) { continue; }
+            throw new InvalidDataException("Removed vision light retained a usable reader.");
+        }
         foreach (var (effect, active) in _viewLights)
         {
             var (obj, program, parent) = active;
@@ -117,6 +125,19 @@ internal sealed partial class LiveArea
                 throw new InvalidDataException($"Wrong installed blackout model for {obj.Value}.");
             if (!ObjectSlots.Has(parent, SeamFlag.Character) || ObjectSlots.Has(obj, SeamFlag.Character))
                 throw new InvalidDataException($"Wrong character ownership of blackout {effect}.");
+            if (vision)
+            {
+                if (!_effectCurves.TryGetValue(obj, out var reader) ||
+                    (!_checkedReaders.TryAdd(effect, reader) && _checkedReaders[effect] != reader))
+                    throw new InvalidDataException("Vision effect lost or restarted its curve owner.");
+                reader.RequireValid();
+                nint shell = Facade.ObjectShell(obj);
+                float scale = ObjectBridge.ObjectVisualScale!(obj);
+                float speed = VisualXform.AnimSpeed(shell);
+                if (scale != 1.125f || speed != 1.25f || VisualXform.Translate(shell).Z != .2f ||
+                    !VisualXform.Angles(shell, out float yaw, out _, out _) || yaw != 30)
+                    throw new InvalidDataException($"Live light {effect} program={program} dropped visual scale={scale} speed={speed}.");
+            }
             // The program plays a one-shot. The selector must survive its end.
             if (_checkedBlackouts.TryAdd(effect, obj))
             {
@@ -124,6 +145,8 @@ internal sealed partial class LiveArea
                 bool run = DbAnim.GetAnimation(obj, clip, out float time, out float length) != 0;
                 if (missing ? run || length != -1 || time != -1 : !run || length <= 0)
                     throw new InvalidDataException($"Unexpected initial {clip} run for {obj.Value}.");
+                if (vision && run && (DbAnim.RunCount(obj) != 1 || DbAnim.RunRate(DbAnim.RunSlot(obj, 0)) != 1.25f))
+                    throw new InvalidDataException("Vision clip did not start with its declared speed.");
                 log.Info($"View light {effect} model={obj.Value} requested={clip} clip={DbAnim.CurrentAnimation(obj)} {time}/{length}");
             }
             else if (_checkedBlackouts[effect] != obj)
@@ -181,6 +204,17 @@ internal sealed partial class LiveArea
             throw new InvalidDataException("The native light walk or fog fold did not honor the selected effect.");
         foreach (var light in _viewLights.Values)
             if (SceneDb.ObjScene[light.Object.Index] == Scene && !sources.Contains(light.Object)) throw new InvalidDataException("Missing CX effect light.");
+        foreach (var (effect, reader) in _checkedReaders)
+        {
+            reader.RequireValid();
+            var id = _viewLights[effect].Object;
+            if (SceneDb.ObjScene[id.Index] != Scene) continue;
+            if (!Matrix4x4.Decompose(SceneDb.ObjWorld[id.Index], out var scale, out _, out _) ||
+                !float.IsFinite(scale.X) || MathF.Abs(scale.X - 1.125f) > .001f)
+                throw new InvalidDataException($"Live vision light {effect} lost transformed scale {scale}.");
+        }
+        if (_viewLights.Count == 0 && _effectCurves.Count != 0)
+            throw new InvalidDataException("Retained vision reader after removal.");
         if (blind && (allowed.Count == 0 || live == 0))
             throw new InvalidDataException("No current light from the selected effect.");
         for (int i = 0; blind && i < live; ++i)
