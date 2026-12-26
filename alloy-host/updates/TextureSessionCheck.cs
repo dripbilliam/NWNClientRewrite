@@ -99,7 +99,7 @@ public static unsafe partial class LiveClient
         finally { if (!copy.Image.IsNull) device.Destroy(copy.Image); }
     }
 
-    internal static void ExerciseTextureSession(ExtenderLog log)
+    internal static void ExerciseTextureSession(ExtenderLog log, HookService hooks)
     {
         var source = _testFiles ?? throw new InvalidOperationException("Expected a live session");
         var device = VkTextures.Device(log) ?? throw new InvalidDataException(VkTextures.Absent(log));
@@ -125,7 +125,7 @@ public static unsafe partial class LiveClient
                 throw new InvalidDataException($"Unexpected foreground jobs: {lanes}");
             Console.WriteLine("CX catalog lanes " + lanes);
             Upgrade.ModelSessionCheck.Run(source, log);
-            Upgrade.WorldSessionCheck.Run(source, log);
+            Upgrade.WorldSessionCheck.Run(source, log, hooks);
             noise = Upgrade.NoiseSessionCheck.Current();
 
             void CheckFile(string name, byte kind, TexKind request = TexKind.Plain)
@@ -191,7 +191,7 @@ public static unsafe partial class LiveClient
             throw new InvalidDataException("The menu advanced or revived a world shadow pass.");
         TexRegistry.RequireRetiredTable();
         TexRegistry.SessionSource = _nextFiles;
-        try { Upgrade.WorldSessionCheck.Run(_nextFiles, log, reentry: true); }
+        try { Upgrade.WorldSessionCheck.Run(_nextFiles, log, hooks, reentry: true); }
         finally { TexRegistry.SessionSource = null; }
         TextureRetirement.Complete();
         Console.WriteLine("CX shadow reentry and retirement verified.");

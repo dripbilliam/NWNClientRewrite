@@ -4,6 +4,7 @@ using CX.Alloy.Seam;
 using CX.Framework;
 using CX.Services.Camera;
 using CX.Services.Anim;
+using NWNAnalog.AlloyHost;
 
 namespace NWNAnalog.Upgrade;
 
@@ -30,6 +31,82 @@ internal static class PoseSessionCheck
             RustHost.AnimSceneRaySetDb(false, 0, 0, 0);
             RustHost.AnimRigSetDb(false, 0, 0);
         }
+    }
+
+    private sealed class Subject(DbId scene, DbId root) : IStandalonePoseSource
+    {
+        public DbId Scene => scene;
+        public DbId Player => root;
+        public int CreatureCount => 1;
+        public int Reads, PlayerReads;
+        internal bool Withdrawn;
+
+        DbId IStandalonePoseSource.Player { get { PlayerReads++; return Withdrawn ? default : Player; } }
+
+        public bool TryActor(DbId obj, out StandalonePoseActor actor)
+        {
+            Reads++;
+            actor = new(root, 6, 0, 2f, 4f, 0, false, false, 1, 1, 16, 2, 2, 0);
+            return obj == root && !Withdrawn;
+        }
+
+        public void Footfall(DbId body) => throw new InvalidDataException("Standing character took a step.");
+    }
+
+    internal static unsafe void Exercise(ExtenderLog log, HookService hooks, SeamRegistry registry, DbId scene, nint world)
+    {
+        var create = (delegate* unmanaged<nint, nint, nint, nint>)registry.Replacements
+            .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
+        nint shell;
+        fixed (byte* model = "pmh0\0"u8) shell = create((nint)model, 0, 0);
+        var obj = Facade.ObjectId(shell);
+        if (!SceneDb.Objects.Valid(obj)) throw new InvalidDataException("No installed player model.");
+        var source = new Subject(scene, obj);
+        try
+        {
+            ((delegate* unmanaged<nint, int, void>)LiveArea.GobSlot(shell, 34))(shell, EngineLayout.GobKindCreature);
+            ((delegate* unmanaged<nint, void>)LiveArea.GobSlot(shell, 67))(shell);
+            ObjectSlots.JoinScene(obj, shell, scene, world);
+            Facade.SetXform(obj, shell, new Vector3(2, 2, -.34f), Quaternion.Identity);
+            DbAnim.ComposeFor(obj);
+            PoseInputs.Attach(log, hooks, source);
+            try
+            {
+                try { PoseInputs.Attach(log, hooks, source); throw new InvalidDataException("Duplicate pose admission."); }
+                catch (InvalidOperationException e) when (e.Message == "Pose service already active.") { }
+                if (!PoseInputs.Live(obj) || DbAnim.PlayAnimation(obj, "pause1", 1, 0, 0) == 0)
+                    throw new InvalidDataException("Player could not play pause1.");
+                PoseService.Bones bones = default;
+                PoseRig.FindBones(obj, RigMap.Stock, ref bones);
+                if (!bones.Legs) throw new InvalidDataException("The live model has no legs.");
+                for (int i = 0; i < 8; ++i)
+                {
+                    DbAnim.Animate(scene, .016f);
+                    PoseInputs.Check();
+                }
+                DbAnim.GetAnimation(obj, "pause1", out float at, out _);
+                var stats = RustHost.AnimPoseStats(1, 0, 0);
+                var counters = System.Text.RegularExpressions.Regex.Match(stats,
+                    @"([0-9]+)\.0 gobs/f, ([0-9]+)\.0 rays/f, hits ([0-9]+)\.0 tile");
+                Console.WriteLine($"CX pose actor model=pmh0 time={at} reads={source.Reads} player={source.PlayerReads} " +
+                    $"ik={AnimKnobs.FootIk.V} contacts={counters.Value}");
+                if (at <= 0 || source.Reads == 0 || source.PlayerReads == 0 || !counters.Success ||
+                    int.Parse(counters.Groups[1].Value) <= 0 || int.Parse(counters.Groups[3].Value) < 2)
+                    throw new InvalidDataException("Missing CX foot contacts on the installed terrain.");
+                PoseInputs.Retire(obj);
+                source.Withdrawn = true;
+                DbAnim.Animate(scene, .016f);
+                PoseInputs.Check();
+                if (!RustHost.AnimPoseStats(1, 0, 0).Contains(" 0.0 gobs/f, 0.0 rays/f,"))
+                    throw new InvalidDataException("Retired actor still participating.");
+            }
+            finally { PoseInputs.Release(source); }
+        }
+        finally { ObjectSlots.DestroyRecord(obj); }
+        if (PoseInputs.Live(obj) || SceneDb.Objects.Valid(obj) || RustHost.AnimPoseArmed() ||
+            RustHost.AnimSceneRayArmed() || DbAnim.PoseBefore != null || DbAnim.PoseAfter != null)
+            throw new InvalidDataException("Actor session was not released.");
+        Console.WriteLine("CX pose detached with no live actor or callbacks.");
     }
 
     internal static void Ground(DbId scene, nint world)

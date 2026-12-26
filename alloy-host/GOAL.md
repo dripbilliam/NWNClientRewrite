@@ -805,6 +805,12 @@ With §4.74 active, the installed tile had a resident atlas matched by the origi
 
 Carried §4 item 8 after reverifying pushed project 7bfa2c74d7d2c3437636b576cbbf2f6b44a706bf and standalone 4a73f2303367602cc027a423002acb78b10200ba. The separate branch reads only the presence of the active standalone scene in place of the original bin address in GrassField.Vk.cs. GrassAtlas.Bridge.cs supplies the exact scene identity and validity from the live pass. Leave the original game input, enabled setting, failure latches, collection, shader selection, classification, scatter, submission and revocation with CX. The startup check uses both stock grass styles on TTR01 and leaves on the actual frame with a pending Vulkan read.
 
+### 76. Standalone character facts and native pose lifetime on v0.18.6
+
+Reverified pushed 204f2715160b675280e53a1762fa1a4bbf25e3a0 and matching CX 0ca7c80fc90f9ac40f973aa3f00e741aea6b0436. Carry forward the approved #23A standalone pose service and data access only. Stock PoseService.Initialize armed the DB ray but neither animation callback. Its Rust init checks original-game functions before using the DB. Actor motion and gait normally read the original executable's creature records, which a CX object shell does not contain. The v0.18.6 near-player check also consumes area population. NWNAnalog supplies the actual creature count and player, never ranks or distances.
+
+Keep the main client's model handles, stock BuildDbVtable, RigMap, PoseRig and SceneRay. PoseInputs.Bridge.cs and services/anim/pose/standalone_bridge.rs bind the actual world and expose actor data, contact delivery, retirement and release. Limit in-file Rust access to the missing pose startup and object reads in pose.rs and the locomotion inputs in anim/bridge.rs. Use CX's existing gait, skating, ranking and pose rules, without imitating original-game memory. No original checkout or managed CX changes. The actor test at this checkpoint still stops before pose::init because the FFI host context has a separate original-game gate.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

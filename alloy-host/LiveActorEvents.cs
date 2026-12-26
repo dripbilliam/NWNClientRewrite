@@ -94,15 +94,6 @@ internal sealed partial class LiveArea
     internal long ActorEventDeliveries { get; private set; }
     internal Exception? EventFailure;
 
-    private static unsafe nint GobSlot(nint shell, int slot)
-    {
-        int logical = SeamVtables.Logical(SeamTable.Gob, slot);
-        int physical = SeamVtables.Order(SeamTable.Gob).IndexOf((short)logical);
-        if (logical < 0 || physical < 0 || shell == 0 || (*(nint**)shell)[physical] == 0)
-            throw new InvalidOperationException($"Missing CX Gob callback slot {slot}.");
-        return (*(nint**)shell)[physical];
-    }
-
     internal unsafe void BindActorEvents(uint id, long serial, nint receiver, nint handler)
     {
         Body body = BodyOf(id);

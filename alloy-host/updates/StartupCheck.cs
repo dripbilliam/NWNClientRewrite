@@ -166,7 +166,7 @@ internal static class StartupCheck
                 throw new InvalidDataException("Missing or duplicate service registration");
             if (args is ["--session-textures"])
             {
-                NWNAnalog.AlloyHost.LiveClient.ExerciseTextureSession(log);
+                NWNAnalog.AlloyHost.LiveClient.ExerciseTextureSession(log, session.Hooks);
                 PoseSessionCheck.WithoutGame(log, session.Hooks);
                 return;
             }

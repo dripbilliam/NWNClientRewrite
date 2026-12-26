@@ -4,6 +4,8 @@ User direction, 18 December 2026 — actual NWNCX:EE Alloy, no translation layer
 
 ## Current rule and status
 
+- **v0.18.6 #23A, actor input checkpoint ba5a7771 (§4.76).** All 11 Rust pose tests passed, including removal from the pending and ranking collections. The installed pmh0 joined the TTR01 scene. Native world binding succeeded but stock PoseService.Initialize failed to arm. The first error is reported before the unpresented world's retirement assertion. cx_ffi::host::services::with_ffi_host_ctx calls with_host_context, which requires a detected original executable. Only the pose-specific caller needs standalone access. No actor runtime or updated full-client claim.
+
 - **v0.18.6 #41, dependency #23A on DbAnim.PlayAnimation.** On pristine pose code (standalone bundle 0ca7c80f), the main client’s current CX scene facade worked directly with SceneRay.Init, the existing Rust world callback and SceneRay.DbCast. Eight TTR01 admissions hit the installed walkmesh below zero at (2,2,-0.34012604), missed above it and detached cleanly. The tile has no object shell, which Rust’s foot_floor_offset accepts as ground. No SceneRay or HitTest patch. PoseTelemetry.Bridge.cs imports three existing diagnostic exports. The separate stock PoseService.Initialize control with RendererSession.Hooks reached DB and ray but Rust reported unarmed and DbAnim had neither callback. services/anim/pose.rs requires original-game functions before arming even in DB mode. Awaiting standalone startup, real creature facts, release and real actor verification.
 
 ### v0.18.6 #41 native grass draw and #43 atlas release with CX 0ca7c80f

@@ -48,7 +48,7 @@ internal static unsafe class WorldSessionCheck
         Console.WriteLine("CX loading drive scope released on cancellation, invalid input rejected.");
     }
 
-    internal static void Run(SessionCatalog source, ExtenderLog log, bool reentry = false)
+    internal static void Run(SessionCatalog source, ExtenderLog log, HookService hooks, bool reentry = false)
     {
         TextRig.Init(log);
         if (!TextRig.Ready) throw new InvalidDataException("Missing native font atlas for the loading cover.");
@@ -72,7 +72,7 @@ internal static unsafe class WorldSessionCheck
             if (LightmapBake.LoadRefusals != refusals + 1 || LightmapBake.Held || LightmapBake.SetHash != 0)
                 throw new InvalidDataException("CX did not refuse the cancelled area.");
             LightmapBake.BeginAreaLoad();
-            LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(reentry, gui, panel, bar));
+            LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(log, hooks, registry, reentry, gui, panel, bar));
             if (LightmapBake.LoadRefusals != refusals + 1)
                 throw new InvalidDataException("CX refused the successful load.");
             if (ShaderResource.FreshLooseOverride != null || VanillaShader.Winner.Content != null)
@@ -125,7 +125,7 @@ internal static unsafe class WorldSessionCheck
                 foreach (string drive in new[] { "strafe", "walk" })
                 {
                     LightmapBake.BeginAreaLoad();
-                    LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(reentry, gui, panel, bar, drive: drive));
+                    LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(log, hooks, registry, reentry, gui, panel, bar, drive: drive));
                 }
                 // Travel, then disconnect before the destination's first presentation.
                 int previous = AlloyRenderer.FrameSeq;
@@ -137,7 +137,7 @@ internal static unsafe class WorldSessionCheck
                     LightmapBake.BeginAreaLoad();
                     LoadingBarCheck.Run(source, registry, (gui, panel, bar) =>
                     {
-                        Draw(reentry, gui, panel, bar, leaveDuringHold: true);
+                        Draw(log, hooks, registry, reentry, gui, panel, bar, leaveDuringHold: true);
                         if (!LightmapBake.Held || !LoadScreen.PanelUp || UiHost.HasPointerGrab)
                             throw new InvalidDataException("Expected an active loading cover before input.");
                         bool spent;
@@ -163,7 +163,7 @@ internal static unsafe class WorldSessionCheck
                         AlloyRenderer.FrameSeq != previous) throw new InvalidDataException("Input retained ownership or created a frame.");
                 }
                 LightmapBake.BeginAreaLoad();
-                LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(reentry, gui, panel, bar, leaveDuringHold: true));
+                LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(log, hooks, registry, reentry, gui, panel, bar, leaveDuringHold: true));
                 if (!LightmapBake.Held || previous != AlloyRenderer.FrameSeq)
                     throw new InvalidDataException("Expected to leave during the destination's loading hold.");
             }
@@ -271,7 +271,7 @@ internal static unsafe class WorldSessionCheck
             throw new InvalidDataException("No live installed tile with grass surfaces.");
     }
 
-    private static void Draw(bool reentry, DbId gui, DbId panel, DbId bar, bool leaveDuringHold = false,
+    private static void Draw(ExtenderLog log, HookService hooks, SeamRegistry registry, bool reentry, DbId gui, DbId panel, DbId bar, bool leaveDuringHold = false,
         string? drive = null)
     {
         var vk = AlloyDevice.VulkanMade ?? throw new InvalidOperationException("No device.");
@@ -314,6 +314,7 @@ internal static unsafe class WorldSessionCheck
             Grass.Style.Set(reentry ? Grass.StyleBlades : Grass.StyleTextures);
             PlaceGrassTile(scene, world);
             PoseSessionCheck.Ground(scene, world);
+            PoseSessionCheck.Exercise(log, hooks, registry, scene, world);
             GrassField.CheckGrassAdmission(scene);
             WindowInputs.PublishViewport(1, .016f);
             var model = ModelCache.Acquire("plc_x0_jar", out string? why) ?? throw new InvalidDataException(why);
