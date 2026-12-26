@@ -15,14 +15,9 @@ internal sealed partial class LiveArea
     internal static unsafe NuiModelView.IViewport? OpenNuiViewport(string resref, int width, int height) =>
         OpenNuiViewport(resref, width, height, (NewAurObjectFn)LiveClient.NewAurObject);
 
-    internal static NuiModelView.IViewport? OpenNuiItemViewport(ReadOnlySpan<string> names,
-        ReadOnlySpan<int> rows, bool layered, int width, int height)
-    {
-        if (names.IsEmpty) return null;
-        if (names.Length is not (1 or 3) || (!rows.IsEmpty && rows.Length != PltColors.Layers))
-            throw new InvalidDataException("Invalid NUI item parts or palette.");
-        return new ServerNuiViewport(NuiModelSource(width, height), default, width, height, names, rows, layered);
-    }
+    internal static unsafe NuiModelView.IViewport? OpenNuiItemViewport(ReadOnlySpan<string> names,
+        ReadOnlySpan<int> rows, bool layered, int width, int height) =>
+        OpenNuiItemViewport(names, rows, layered, width, height, (NewAurObjectFn)LiveClient.NewAurObject);
 
     internal static NuiModelView.IViewport? OpenNuiBlank(ChatConnection chat, int row, string model, int width, int height,
         NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
@@ -81,7 +76,7 @@ internal sealed partial class LiveArea
         private bool _frozen;
         private bool _disposed;
 
-        internal ServerNuiViewport(IResourceSource source, DbId model, int width, int height,
+        internal unsafe ServerNuiViewport(IResourceSource source, DbId model, int width, int height,
             ReadOnlySpan<string> pieces = default, ReadOnlySpan<int> rows = default, bool layered = false,
             (ChatConnection Chat, Body? Owner, int Count, int Appearance, nint Dressed, string? RowModel)? creature = null,
             NuiItemIcons.WearModel? right = null, NuiItemIcons.WearModel? left = null, NuiItemIcons.WearModel? helmet = null)
@@ -105,19 +100,8 @@ internal sealed partial class LiveArea
                 }
                 else
                 {
-                    // Use the dropped-item assembly and its ownership order. Both
-                    // secondary model pieces attach to the first one's root.
                     _body = new Body { IsItem = true };
-                    for (int i = 0; i < pieces.Length; i++)
-                    {
-                        AppendPiece(_body, _scene.Value, _scene, SceneDb.SceneFacade[_scene.Index],
-                            pieces[i], "", 1f, false, "", false, "", i == 0 ? -1 : 0, false);
-                        DbId piece = _body.Pieces[i];
-                        SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
-                        if (layered && source.StorageKind(pieces[i], 6) != 0) ItemPaletteSlots(piece, pieces[i]);
-                        if (!rows.IsEmpty) SetDyeRows(piece, rows);
-                        DbAnim.ComposeFor(piece);
-                    }
+                    JoinNuiItem(_body, _scene, source, (NewAurObjectFn)LiveClient.NewAurObject, pieces, rows, layered);
                     _model = _body.Root;
                 }
                 DbCamera.SetViewPort(_camera, 0, 0, width, height);

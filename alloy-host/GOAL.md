@@ -961,6 +961,12 @@ Reapply approved startup exception 2 for #41 after verifying project 8304676d7c2
 
 On the separate standalone branch extract just that unchanged assignment into the existing approved registration entry and have the original initializer call it at the same site. Keep the standalone call in NWNAnalog's SceneLifetime.Bridge.cs before factory admission for the client and the installed trial. No new query logic, manual object flags, skin solver, lighting, shaders, changes to the pristine source or changes to original game behavior. Verify both installed objects through the public slot and check release.
 
+### 102. Supply installed item appearances to the v0.18.6 lit window
+
+Reapply the approved #56 standalone item appearance access only after verifying project fff358de2441817b5dce1bb4c121c05c63e84017 and matching bundle a13c91d675a2764f64f02942f5d2ffa1d0892592. Both installed sessions bound the project ILookInput on the actual window. CX's Rust parser, the installed base item row, CX's ItemModels and the registered factory resolved and loaded all three sword parts. The original ItemLoadModel was absent and NewItemModel returned zero. The standalone guard refused the target back to window 3 before a single input read or model admission. A project bridge alone cannot supply the private LoadModel, rules, CNWBaseItem and CNWCItem addresses, or pass installed pieces to MeasuredBox. Mounting just a named model would omit two pieces and skip CX's item framing.
+
+Limit access to literal item:@look requests, the installed base row and table bounds, catalog presence, real dropped-item parts and their lifetime. Keep window binding in NWNAnalog's NuiItemModel.Bridge.cs. Share the input declarations through the separate standalone item bridge. Allow only the input parameter through NewItemModel, WearItem, MintLookForModel and its two existing checks and the mounted sources at the view's admission and bounds call sites. Preserve the Rust parser, equip-slot cloak check, model names, bounds union, upright framing, lights, shaders and original game behavior. No hex object access, outfit overrides, capability announcement or pristine source changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

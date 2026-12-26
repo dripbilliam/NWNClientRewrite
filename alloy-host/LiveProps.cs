@@ -85,13 +85,6 @@ internal sealed partial class LiveArea
         }
     }
 
-    private static void DestroyModelObject(DbId obj)
-    {
-        if (!SceneDb.Objects.Valid(obj))
-            throw new InvalidOperationException($"Stale Alloy model object {obj.Value}.");
-        ObjectSlots.DestroyRecord(obj);
-    }
-
     internal void Place(uint id, string resref, int kind)
     {
         if (kind is not (9 or 10) || string.IsNullOrWhiteSpace(resref) || _props.ContainsKey(id) || _actors.ContainsKey(id))

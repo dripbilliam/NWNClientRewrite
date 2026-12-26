@@ -126,6 +126,25 @@ namespace NWNAnalog.Upgrade
 
 namespace CX.Services.Nui
 {
+    internal static unsafe partial class NuiModelView
+    {
+        internal static void CheckItemFrame(NuiModelDoll.ModelSlot slot, DbId[] pieces)
+        {
+            var view = _s.Views.Single(s => s.Slot == slot);
+            if (!view.Built || view.BuiltTgt.Kind != TargetKind.Item || !view.HasBox || !view.Measured ||
+                view.Stand != NuiModelFrame.Upright(view.BoxMax - view.BoxMin))
+                throw new InvalidDataException("CX did not frame the installed item from its meshes.");
+            foreach (var piece in pieces)
+            {
+                var def = SceneDb.ObjModel[piece.Index] ?? throw new InvalidDataException("Unloaded item part.");
+                if (!NuiModelBounds.MeshBox(def, out var lo, out var hi) ||
+                    System.Numerics.Vector3.Min(view.BoxMin, lo) != view.BoxMin ||
+                    System.Numerics.Vector3.Max(view.BoxMax, hi) != view.BoxMax)
+                    throw new InvalidDataException("CX item frame omitted " + def.Name);
+            }
+        }
+    }
+
     internal static unsafe partial class NuiItemIcons
     {
         internal static bool InputsReleased => _owner == 0 && _disclosed == null && _looks == null &&

@@ -110,7 +110,10 @@ internal static unsafe class PreviewViewportCheck
             ReadOnlySpan<byte> colors, ReadOnlySpan<string> names, int width, int height)
         {
             Opens++;
-            throw new InvalidOperationException("Unexpected standalone item admission.");
+            if (baseItem != 1 || models.Length != 19 || models[0] != 61 || models[1] != 11 || models[2] != 11 ||
+                colors.Length != 6 || colors.ContainsAnyExcept((byte)1) || !names.SequenceEqual(Parts))
+                throw new InvalidDataException("CX changed the installed sword look.");
+            return LiveArea.OpenNuiItemViewport(names, default, false, width, height, _factory);
         }
 
         public NuiItemIcons.IKnownItem? Item(uint clientId) =>
@@ -215,6 +218,7 @@ internal static unsafe class PreviewViewportCheck
         ServerNuiWindow? document = null;
         NuiModelView.StandaloneImage? widget = null;
         string? expectedRefusal = null;
+        string expectedReason = "appearance row unavailable";
         var artwork = new WindowItemArtworkCheck();
         var inputs = new ItemInputs(catalog);
         DbId scene = default, camera = default, model = default;
@@ -490,13 +494,58 @@ internal static unsafe class PreviewViewportCheck
             if (itemLoader || NuiModelTarget.NewItemModel(sword.Text, out nint originalItem) != 0 || originalItem != 0)
                 throw new InvalidDataException("Unexpected original-game item access.");
             inputs.Reads = 0;
-            expectedRefusal = ItemInputs.Sword;
+            Update("lightambient", "#ff0000");
             Update("target", ItemInputs.Sword);
-            for (int i = 0; i < 3; ++i) Present();
-            document!.Tick();
-            if (expectedRefusal != null || inputs.Reads != 0 || inputs.Opens != 0 || Resolve(widget!) != 0)
-                throw new InvalidDataException("Review standalone item access.");
-            Console.WriteLine("CX item control installed=3 parsed=rust loader=absent reads=0 opens=0 refused=owner image=0");
+            for (int i = 0; i < 60 && Resolve(widget!) == 0; ++i) Present();
+            if (Resolve(widget!) != id || inputs.Reads != 1 || inputs.Opens != 1 || !slot.Rendered ||
+                slot.Doll.Item != 0 || slot.Doll.Mounted is not NuiModelView.IPieceViewport mounted)
+                throw new InvalidDataException($"No mounted CX item reads={inputs.Reads} opens={inputs.Opens}.");
+            var parts = mounted.ItemPieces.ToArray();
+            var itemScene = Facade.SceneId(slot.Doll.Scene);
+            var itemCamera = Facade.CameraId(slot.Doll.Camera);
+            if (parts.Length != 3 || Facade.ObjectId(slot.Doll.Model) != parts[0] ||
+                !SceneDb.Scenes.Valid(itemScene) || SceneDb.SceneIsWorld[itemScene.Index] ||
+                !SceneDb.Cameras.Valid(itemCamera) || SceneDb.CamScene[itemCamera.Index] != itemScene)
+                throw new InvalidDataException("Expected CX's own item scene, camera and three pieces.");
+            for (int i = 0; i < parts.Length; i++)
+            {
+                int at = parts[i].Index;
+                if (!SceneDb.Objects.Valid(parts[i]) || SceneDb.ObjModel[at]?.Name != names[i] ||
+                    SceneDb.ObjScene[at] != itemScene || (SceneDb.ObjFlags[at] & ObjFlag.Gui) == 0 ||
+                    (i == 0 ? !SceneDb.ObjAttachTo[at].IsNull : SceneDb.ObjAttachTo[at] != parts[0]))
+                    throw new InvalidDataException("Unexpected mounted CX sword part " + names[i]);
+            }
+            NuiModelView.CheckItemFrame(slot, parts);
+            var itemRed = Present(id);
+            Update("lightambient", "#00ff00");
+            var itemGreen = Present(id);
+            if (Resolve(widget!) != id || inputs.Opens != 1 || !ReferenceEquals(slot.Doll.Mounted, mounted) ||
+                !mounted.ItemPieces.SequenceEqual(parts) || slot.Light.Ambient != Vector3.UnitY ||
+                itemRed.Red < 8 || itemRed.Red <= itemRed.Green || itemGreen.Green < 8 || itemGreen.Green <= itemGreen.Red)
+                throw new InvalidDataException($"Missing CX sword lighting red={itemRed} green={itemGreen}.");
+            Console.WriteLine($"CX lit item installed=3 parsed=rust loader=absent attached=2 opens=1 red={itemRed.Red} green={itemGreen.Green}");
+
+            void RefuseItem(string text, string reason, int reads)
+            {
+                expectedReason = reason;
+                expectedRefusal = text;
+                Update("target", text);
+                if (Resolve(widget!) != 0) throw new InvalidDataException("A refused item exposed its predecessor.");
+                Present();
+                document!.Tick();
+                Present();
+                if (Resolve(widget!) != 0 || expectedRefusal != null || inputs.Opens != 1 || inputs.Reads != reads ||
+                    parts.Any(part => SceneDb.Objects.Valid(part)) || SceneDb.Cameras.Valid(itemCamera) ||
+                    SceneDb.Scenes.Valid(itemScene))
+                    throw new InvalidDataException("CX retained or admitted an invalid item " + text);
+            }
+
+            RefuseItem(ItemInputs.Sword.Replace("003d", "ffff"),
+                "the client has no model 'wswls_b_65535' for base item 1", 2);
+            RefuseItem("item:@look:12", "not an @look: string of hex fields", 2);
+            RefuseItem(ItemInputs.Sword.Replace("@look:0001", "@look:ffff"),
+                "base item 65535 is not in the client's baseitems.2da", 3);
+            Console.WriteLine("CX item withdrawal parts=3 camera=gone scene=gone refused=missing,malformed,row image=0");
             Update("light", "");
             Update("target", "model:cx_missing_view");
             Present();
@@ -663,8 +712,8 @@ internal static unsafe class PreviewViewportCheck
                 reply.GetProperty("serial").GetInt64() != document.Serial ||
                 evt.GetProperty("type").GetString() != "refused" || evt.GetProperty("element").GetString() != "cx" ||
                 evt.GetProperty("index").GetInt32() != -1 ||
-                !payload.SequenceEqual(["model", "model.jar.target", expectedRefusal[..Math.Min(64, expectedRefusal.Length)],
-                    expectedRefusal == ItemInputs.Sword ? "game object source is not bound" : "appearance row unavailable"]))
+                !payload.SequenceEqual(["model", "model.jar.target",
+                    expectedRefusal[..Math.Min(PolicyRefusals.MaxValue, expectedRefusal.Length)], expectedReason]))
                 throw new InvalidDataException("Unexpected preview event " + body);
             if (expectedRefusal == "app:65535") Console.WriteLine("CX refused the unsupported target back to its owning window.");
             expectedRefusal = null;

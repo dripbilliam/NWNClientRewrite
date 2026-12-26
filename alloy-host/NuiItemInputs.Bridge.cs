@@ -1,7 +1,6 @@
 #if NWNANALOG_STANDALONE
 using CX.Alloy;
 using CX.Framework;
-using CX.Services.Radial;
 
 namespace CX.Services.Nui;
 
@@ -9,31 +8,10 @@ namespace CX.Services.Nui;
 // an area exists. Resolve the current disclosed identity at the point of use.
 internal static unsafe partial class NuiItemIcons
 {
-    internal readonly record struct LookRow(bool Known, string DefaultIcon, int EffectRows, int CloakRows,
-        int ModelType, string ItemClass, uint EquipSlots);
-
     // A model validated by the same catalog path as an individual item image.
     // Only a disclosed item has an owner. An @look has no object number.
     internal sealed record WearModel(int BaseItem, uint EquipSlots, ushort[] Models, byte[] Colors,
         string[] Names, IKnownItem? Owner);
-    // The inventory owns this identity until withdrawal or an appearance change.
-    internal interface IKnownItem
-    {
-        int BaseItem { get; }
-        byte Gender { get; }
-        ushort[] Models { get; }
-        byte[] Colors { get; }
-    }
-
-    internal interface ILookInput
-    {
-        IKnownItem? Item(uint clientId);
-        LookRow Row(int baseItem);
-        NuiModelView.IViewport? OpenItem(int baseItem, ReadOnlySpan<ushort> models, ReadOnlySpan<byte> colors,
-            ReadOnlySpan<string> names, int width, int height);
-        IconSource? Make(int baseItem, byte gender, byte effect, ReadOnlySpan<ushort> models,
-                         ReadOnlySpan<byte> colors, ReadOnlySpan<byte> partColors);
-    }
 
     internal static IKnownItem? Known(nint context, uint clientId)
     {

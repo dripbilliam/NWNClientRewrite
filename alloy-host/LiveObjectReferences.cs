@@ -6,16 +6,6 @@ namespace NWNAnalog.AlloyHost;
 
 internal sealed partial class LiveArea
 {
-    // Reference instances and equipment share CX's owned-piece list. CX's
-    // bounded iterator must always be able to reach every child at retirement.
-    private static void RequireChildSlot(DbId owner)
-    {
-        int count = 0;
-        foreach (var _ in SceneDb.Pieces(owner))
-            if (++count >= SceneDb.PieceWalkCap - 1)
-                throw new InvalidDataException($"Too many children on {SceneDb.ObjModel[owner.Index]?.Name}.");
-    }
-
     // The standalone host owns game objects. PartTree supplies the real part
     // handle and name for each reference, including references in grafts.
     private static void BuildObjectTree(DbId obj)
