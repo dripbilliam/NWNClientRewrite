@@ -129,6 +129,13 @@ internal static class InstalledDayNightCheck
         float staged = AlloyRenderer.SubmittedShaftAlpha();
         if (projection != expected || staged != MathF.Abs(expected))
             throw new InvalidDataException($"Shaft phase {phase} reported {projection}, staged {staged}.");
-        Console.WriteLine($"CX shaft uniform phase={phase} projection={projection} alpha={staged}");
+        // These installed day, dusk and night samples have direct light.
+        // At the dawn midpoint the prior moon cascades must be unusable.
+        bool lit = phase != 3;
+        int count = CasterPass.CascadeCount;
+        bool fresh = CasterPass.CascadesFresh;
+        if (fresh != lit || count != (lit ? Shadows.Cascades.Boot : 0))
+            throw new InvalidDataException($"CX shadow phase {phase} has {count} cascades, fresh={fresh}, configured={Shadows.Cascades.Boot}.");
+        Console.WriteLine($"CX shaft uniform phase={phase} projection={projection} alpha={staged} cascades={count} fresh={fresh}");
     }
 }
