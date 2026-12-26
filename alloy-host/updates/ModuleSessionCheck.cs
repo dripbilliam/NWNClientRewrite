@@ -64,6 +64,7 @@ internal static class ModuleSessionCheck
                 finally { TexRegistry.Release(image); }
             }
             finally { ModelCache.Release(model); }
+            SettingsKeyCheck.Run();
             Console.WriteLine("CX next menu retained its model and texture through both presentations.");
         }
         finally

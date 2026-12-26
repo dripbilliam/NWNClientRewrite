@@ -156,7 +156,11 @@ internal static class StartupCheck
                 catch (InvalidOperationException e) when (e.Message == "Invalid CX GUI window owner.") { }
             }
             if (args is ["--session-textures"]) PreviewViewportCheck.Install(log, session.Hooks);
-            if (args is ["--session-textures"]) EditSelect.Install(log, session.Hooks);
+            if (args is ["--session-textures"])
+            {
+                EditSelect.Install(log, session.Hooks);
+                SettingsKeyCheck.Install(log, session.Hooks);
+            }
             var frames = FrameRegistry.Global;
             if (client)
             {
@@ -178,6 +182,7 @@ internal static class StartupCheck
                 try { NWNAnalog.AlloyHost.LiveClient.ExerciseTextureSession(log, session.Hooks); }
                 finally
                 {
+                    SettingsKeyCheck.Release();
                     try { CX.Services.Nui.NuiModelView.ReleaseStandalone(); }
                     finally { NuiFlush.ReleaseStandalone(); }
                 }
