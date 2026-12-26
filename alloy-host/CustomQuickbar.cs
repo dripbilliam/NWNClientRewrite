@@ -605,6 +605,7 @@ internal sealed partial class CustomQuickbar : IDisposable
         Input.Drag = default;
         Input.Dragging = Input.Left = false;
         Events.Clear();
+        ReleaseSpellRows();
         Icons.Dispose();
     }
 }

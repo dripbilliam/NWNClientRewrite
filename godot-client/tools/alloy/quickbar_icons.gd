@@ -32,10 +32,17 @@ static func custom_spell_tables(desktop, generation: int, owner: int, view: int)
 	var sent: Dictionary = bar.get_meta(RECEIPTS)
 	var key := [generation, owner, view]
 	if sent.get("spells") == key: return ""
-	var tables: Dictionary = desktop.owner_ui.text.tables
+	var rows := spell_columns(desktop.owner_ui.text.tables)
+	if rows.is_empty(): return "Missing CX quickbar spell tables"
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_bar_spell_tables",
+			generation, owner, view, rows.indices, rows.icons, rows.offsets, rows.children)
+	if error.is_empty(): sent["spells"] = key
+	return error
+
+static func spell_columns(tables: Dictionary) -> Dictionary:
 	var properties: Array = tables.get("iprp_spells", {}).get("orderedRows", [])
 	var spells: Array = tables.get("spells", {}).get("orderedRows", [])
-	if properties.is_empty() or spells.is_empty(): return "Missing CX quickbar spell tables"
+	if properties.is_empty() or spells.is_empty(): return {}
 	var indices := PackedInt32Array()
 	for property in properties:
 		indices.append(Rules.number(Rules.cell(property, "SpellIndex"), -1))
@@ -48,10 +55,7 @@ static func custom_spell_tables(desktop, generation: int, owner: int, view: int)
 		icons.append("" if icon == "****" else icon)
 		for child in ItemRadial.spell_child_slots(spell): children.append(child)
 		offsets.append(children.size())
-	var error: String = ClassDB.class_call_static(BACKEND, &"cx_bar_spell_tables",
-			generation, owner, view, indices, icons, offsets, children)
-	if error.is_empty(): sent["spells"] = key
-	return error
+	return {"indices":indices, "icons":icons, "offsets":offsets, "children":children}
 
 static func custom_item(desktop, generation: int, owner: int, view: int, item_id: int) -> String:
 	var bar = desktop.quickbar

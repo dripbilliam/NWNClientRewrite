@@ -110,6 +110,25 @@ async function snapshot(bic) {
   const [dx,dy,dz] = door.position;
   const out = {facts,name:actor.name,doorId:door.id,
     door:{type:door.objectType,overrideName:door.name,position:{x:dx,y:-dz,z:dy}}};
+  if (bic === 'cleric.bic') {
+    // Use the actor's restored buttons, which hold this session's object IDs.
+    const buttons = actor.nativeQuickbar4e0;
+    const items = new Map();
+    out.itemButtons = [4,5,6].map(index => {
+      const {type,itemId,secondaryItemId,intParam} = buttons[index];
+      assert.equal(type,1);
+      for (const id of [itemId,secondaryItemId]) {
+        if (!id) continue;
+        const item = session.registry.get(id);
+        assert.equal(item?.objectType,6);
+        items.set(id,{id,baseItem:item.baseItem,types:item.activeProperties.map(p => p.type),
+          subTypes:item.activeProperties.map(p => p.subtype)});
+      }
+      return {index,itemId,secondaryItemId,intParam};
+    });
+    assert.equal(items.size,4);
+    out.items = [...items.values()];
+  }
   if (bic === 'wizard.bic') {
     // Withdraw only one of the installed wizard's two Light slots.
     const light = 100, lv = 0, slot = 1;

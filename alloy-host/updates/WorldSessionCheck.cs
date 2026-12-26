@@ -715,6 +715,7 @@ internal static unsafe class WorldSessionCheck
                 }
                 spells.Verify();
                 SpellChoiceCheck.Run(log, hooks, registry, reentry, PresentSpellFrame);
+                QuickbarSpellCheck.Run(reentry);
                 SpellCatalogCheck.Run(reentry);
             }
             if (drive == "strafe")

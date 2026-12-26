@@ -4,6 +4,7 @@ extends SceneTree
 const Catalog = preload("res://systems/native_data/resource_catalog.gd")
 const Talk = preload("res://systems/native_data/talk_text.gd")
 const Table = preload("res://systems/native_data/two_da.gd")
+const Bar = preload("res://tools/alloy/quickbar_icons.gd")
 const Data = preload("res://tools/alloy/cx_spell_data.gd")
 
 func _initialize() -> void:
@@ -22,6 +23,10 @@ func _read(install: String, path: String) -> bool:
 	var parser := Table.new()
 	text.publish_table("spells", parser.parse(catalog.read_resource("spells", 2017).get_string_from_ascii()))
 	if not parser.failure.is_empty(): return false
+	text.publish_table("iprp_spells", parser.parse(catalog.read_resource("iprp_spells", 2017).get_string_from_ascii()))
+	if not parser.failure.is_empty(): return false
+	var bar := Bar.spell_columns(text.tables)
+	if bar.is_empty(): return false
 	var labels := []
 	var fields := PackedInt32Array()
 	var error := Data.spell_rows(text, labels, fields, true)
@@ -39,7 +44,7 @@ func _read(install: String, path: String) -> bool:
 			if old[i * 15 + j] != fields[i * 16 + j]: return false
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null: return false
-	file.store_string(JSON.stringify({"labels": labels, "fields": fields}))
+	file.store_string(JSON.stringify({"labels": labels, "fields": fields, "bar": bar}))
 	file.close()
 	print("Installed CX spell rows ", count, " retained=15 current=16")
 	return true
