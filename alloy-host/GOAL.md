@@ -1105,6 +1105,12 @@ Use the approved spell menu input scope and the pre-change rule after verifying 
 
 Only for this input, let the separate branch pass three native codes to the existing Rust predicate, keeping the original wrapper, signature and contract. Add the standalone FFI bridge and its module declaration. Let the original CascadeMenu admission, row drag and Key switch and SpellbookService drag cancellation use the corresponding codes. Keep per-instance binding in the project CascadeMenu.Bridge.cs with only the spell service supplying it. Preserve original SDL callers and self-checks, UiHost ordering, modifiers, movement, numeric shortcuts, action selection, rendering and server authority. No other window input, live spell-table change, original-game behavior change or pristine edit.
 
+### 127. Connect the two original spell cast outputs to the active standalone player
+
+Carry forward only the approved direct spell cast and cursor callbacks after verified project 56c322ef3c29f3394d303e614b4295b3f89aae33 with matching bundle cd7b8960399b1b335915d36ab13f7a31fe334259. With both callbacks supplied to the installed Wizard on all four visits, the original context paths for Ray of Frost produced neither a direct cast nor a cursor with self, an actual Chapter 1 door or no object. SpellbookNative.CastSpell checks private symbol readiness and the two output functions require an original creature or an allocated CGuiSpellActionTarget. A separate partial cannot supply those calls. Selecting an action before CX or forcing readiness flags would bypass its own dispatcher or call invalid pointers.
+
+Only on the separate branch let SpellbookNative read paired standalone output availability, check the current spell service snapshot and use the two active outputs in DirectCast and ActivateNativeTargetCursor. Keep receiver validation and lifetime in project SpellbookCast.Bridge.cs. Reject both together if either is unavailable. Otherwise the original game can choose an unintended direct action when no cursor exists. Retain CX metamagic checks, targeting, Rust classification, packing, spontaneous flag and original game handling unchanged. Do not enable abilities, feat calls or automatic buff control, implement target policy, touch the live bindings, emit live requests from tests or change server authority. Keep the pristine source untouched.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

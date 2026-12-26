@@ -332,6 +332,9 @@ if ($rc -or
 }
 
 foreach ($sessionLog in $log,$modelLog) {
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX spell cast spell=\d+ self=\d+ door=\d+ direct=2 cursor=2 packed=exact missing=refused invalid=refused$').Count -ne 2) {
+        throw 'Missing CX direct spell or packed targeting cursor checks.'
+    }
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX spell examine spell=\d+ closed=True requests=3 exact=True child=back enter=both pointer=1 movement=free$').Count -ne 2) {
         throw 'Missing exact spell Examine callbacks on entry and reentry.'
     }

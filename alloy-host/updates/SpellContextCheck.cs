@@ -4,7 +4,7 @@ namespace CX.Services.Spellbook;
 
 internal sealed partial class SpellbookWindow
 {
-    internal (int X, int Y, uint Id) CheckLeafHit(bool door = false)
+    internal (int X, int Y, uint Id) CheckLeafHit(bool door = false, bool self = false)
     {
         foreach (var hit in _hits)
         {
@@ -12,6 +12,7 @@ internal sealed partial class SpellbookWindow
                 SpellbookNative.GetSpellInfo(hit.SpellId) is not { HasSubSpells: false } info) continue;
             // Select a visible row with the door bit from the installed spell table.
             if (door && (info.TargetType & 16) == 0) continue;
+            if (self && (info.Hostile || (info.TargetType & 1) == 0)) continue;
             return ((int)((hit.X0 + hit.X1) / 2), (int)((hit.Y0 + hit.Y1) / 2), hit.SpellId);
         }
         throw new InvalidDataException("No visible installed spell leaf.");
@@ -20,9 +21,9 @@ internal sealed partial class SpellbookWindow
 
 public sealed partial class SpellbookService
 {
-    internal static uint CheckContextOpen(bool door = false)
+    internal static uint CheckContextOpen(bool door = false, bool self = false)
     {
-        var (x, y, id) = _s.Book.CheckLeafHit(door);
+        var (x, y, id) = _s.Book.CheckLeafHit(door, self);
         if (UiHost.HitTest(x, y) != _s.BookWin || !UiHost.DispatchMouseButton(true, 3, x, y) ||
             !UiHost.DispatchMouseButton(false, 3, x, y) || UiHost.HasPointerGrab ||
             _s.CtxMenu.Depth != 1 || _s.CtxWin?.SuppressChords != true || UiHost.AnyKeyboardOwner)

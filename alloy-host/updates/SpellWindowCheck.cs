@@ -71,6 +71,14 @@ namespace NWNAnalog.Upgrade
                 try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Missing Examine callback."); }
                 catch (InvalidOperationException) { }
                 _input.Examine = _examined.Add;
+                _input.DirectCast = null;
+                try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Missing direct cast."); }
+                catch (InvalidOperationException) { }
+                _input.DirectCast = _casts.Record;
+                _input.Cursor = null;
+                try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Missing target cursor."); }
+                catch (InvalidOperationException) { }
+                _input.Cursor = _casts.Target;
                 uint tab = _window.Tab;
                 _window.Tab = _window.Escape;
                 try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Duplicate spell key."); }
@@ -181,7 +189,9 @@ namespace NWNAnalog.Upgrade
                 throw new InvalidDataException("Missing spellbook or Quickcast artwork.");
             if (names.Any(name => TexRegistry.Forget(name)))
                 throw new InvalidDataException("Released a spell icon while drawing.");
+            SpellbookService.RememberCastOwner();
             Dispose();
+            SpellbookService.CheckCastRelease(_casts, _reentry);
             try { SpellbookNative.ExamineSpell(_contextSpell); throw new Exception("Accepted a stale Examine request."); }
             catch (InvalidOperationException) { }
             if (_examined.Count != 3) throw new InvalidDataException("Examine outlived its spell player.");
