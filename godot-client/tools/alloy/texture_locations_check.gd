@@ -125,6 +125,12 @@ func run(root: String, scratch: String) -> bool:
 	var look := "#pragma cx_silhouette opacity 41\n#pragma cx_silhouette glow\n" + \
 			"CxSilhouetteLook CxSilhouetteShade(CxSilhouetteSurface s) { return CxSilhouetteLook(vec3(0.12, 0.24, 0.46), 0.0); }\n"
 	if not check(write(scratch.path_join("cx_silhouette.shd"), look.to_utf8_buffer()), "Cannot write silhouette"): return false
+	if session:
+		# In the isolated catalog, provide an actual loose override ahead of
+		# the stock white panel. CX owns selection, decoding and mean color.
+		var flash := PackedByteArray([0,0,2,0,0,0,0,0,0,0,0,0,4,0,4,0,24,32])
+		for i in 16: flash.append_array(PackedByteArray([32,255,0]))
+		if not check(write(scratch.path_join("gui_lightning.tga"), flash), "Cannot write lightning panel"): return false
 	if not check(write(loose, data) and catalog.mount_directory(scratch, 5000000, [DDS, 3, 2002, SHD]), "Cannot mount directory"): return false
 	if not check(catalog.read_resource("cx_silhouette", SHD) == look.to_utf8_buffer(), "Missing loose silhouette"): return false
 	var loc: Variant = catalog.texture_location("LOC_ALIAS", DDS)
@@ -171,7 +177,7 @@ func _initialize() -> void:
 		quit(3)
 		return
 	var ok := run(args[0], scratch)
-	for filename in ["locfile.dds", "locbad.tga", "locbad.mdl", "cx_silhouette.shd", "input.hak"]:
+	for filename in ["locfile.dds", "locbad.tga", "locbad.mdl", "cx_silhouette.shd", "gui_lightning.tga", "input.hak"]:
 		var path: String = scratch.path_join(filename)
 		if FileAccess.file_exists(path): check(DirAccess.remove_absolute(path) == OK, "Fixture cleanup")
 	check(DirAccess.remove_absolute(scratch) == OK, "Scratch cleanup")

@@ -362,6 +362,31 @@ internal static unsafe class WorldSessionCheck
             for (int frame = 0; frame < 360; ++frame)
             {
                 WaitForCatalog();
+                if (!reentry && frame == 5)
+                {
+                    foreach (string name in new[] { "pnl_lightning", "fx_lightning01", "plc_i05", "plc_x0_jar" })
+                    {
+                        var resource = ModelCache.Acquire(name, out string? missing) ?? throw new InvalidDataException(missing);
+                        try
+                        {
+                            bool colored = Weather.TryExtractModelColor(resource, out var tint, out string? primary);
+                            Console.WriteLine($"CX storm asset={name} colored={colored} tint={tint} primary={primary}");
+                        }
+                        finally { ModelCache.Release(resource); }
+                    }
+                    var id = TexRegistry.Acquire("gui_lightning", TexKind.Auto, priority: false);
+                    try
+                    {
+                        WaitForCatalog();
+                        if (!TexRegistry.TryMean(id, out var mean) || mean.Y < .9f || mean.X > .1f)
+                            throw new InvalidDataException($"Tint fixture did not resolve {mean}.");
+                        Console.WriteLine($"CX storm panel installed mean={mean}");
+                    }
+                    finally { TexRegistry.Release(id); }
+                    Weather.NotifyStormTextureReset("gui_lightning");
+                }
+                if (!reentry && frame >= 6 && frame <= 8)
+                    Console.WriteLine($"CX storm auto frame={frame} row={Weather.Type} chance={Weather.EffectiveStormChance} source={Weather.CurrentStormTint.Source} tint={Weather.CurrentStormTint.Linear}");
                 Console.WriteLine("CX ready to draw: " + TexRegistry.Note());
                 // Drive CX from the installed interior header for one frame under
                 // the same sky policy, then return to the exterior and release it.
