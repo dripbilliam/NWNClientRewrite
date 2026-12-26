@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
@@ -22,6 +23,17 @@ internal static unsafe class PreviewViewportCheck
         NuiFlush.Install(log, hooks);
         if (NuiFlush.Stats() != "nui: engine (not armed)")
             throw new InvalidDataException("Unexpected original NUI flush.");
+        // The parser can read the server's request even without a live window.
+        CxWindows.Init(log, hooks);
+        const string document = """{"root":{"type":"image","value":"@model:jar","cx":{"model":{"target":"model:plc_x0_jar","size":"64x64"}}}}""";
+        var plan = CxTranslate.Translate("modelview", document);
+        if (plan.Headless || plan.Refused.Count != 0 || plan.Sets.Count != 2 ||
+            !plan.Sets.Exists(s => s.Key == "model.jar.target" && s.Value == "model:plc_x0_jar") ||
+            !plan.Sets.Exists(s => s.Key == "model.jar.size" && s.Value == "64x64") ||
+            RustHost.NuiCxArmed || ServerPolicy.TryGet("model.jar.target", out _) ||
+            ServerPolicy.TryGet("model.jar.size", out _))
+            throw new InvalidDataException($"Unexpected policy control sets={plan.Sets.Count} refused={plan.Refused.Count} armed={RustHost.NuiCxArmed}.");
+        Console.WriteLine("CX server model document parsed target and size, original hooks unarmed, no policy acquired.");
         WindowInputs.BindRecorder(log);
         NuiFlush.ReleaseStandalone();
         WindowInputs.BindRecorder(log);
@@ -42,11 +54,12 @@ internal static unsafe class PreviewViewportCheck
         return LiveArea.OpenNuiViewport(name, w, h, _factory);
     }
 
-    private static void Set(string key, string value)
-    {
-        if (!ServerPolicy.Set("model.jar." + key, value))
-            throw new InvalidDataException("Rejected model policy " + key);
-    }
+    private const string ModelDocument = """
+        {"root":{"type":"image","value":"@model:jar","cx":{"model":{
+          "size":"64x64","bg":"#000000ff","target":{"bind":"target"},
+          "light":{"bind":"light"},"lightambient":{"bind":"lightambient"},
+          "lightcolor":{"bind":"lightcolor"},"lightdir":{"bind":"lightdir"}}}}}
+        """;
 
     private static uint Show()
     {
@@ -97,12 +110,12 @@ internal static unsafe class PreviewViewportCheck
         _factory = (NewAurObjectFn)registry.Replacements.Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
         uint id = 0;
         NuklearContext? owner = null;
+        ServerNuiWindow? document = null;
+        bool playerRejected = false;
         DbId scene = default, camera = default, model = default;
         try
         {
-            Set("size", "64x64");
-            Set("target", "model:plc_x0_jar");
-            Set("bg", "#000000ff");
+            OpenOwner(1);
             if (Show() != 0 || Show() != 0) throw new InvalidDataException("Unrendered texture was exposed.");
             for (int i = 0; i < 60 && id == 0; ++i)
             {
@@ -119,10 +132,10 @@ internal static unsafe class PreviewViewportCheck
                 SceneDb.ObjModel[model.Index]?.Name != "plc_x0_jar" ||
                 slot.Light != NuiModelLook.EngineLight)
                 throw new InvalidDataException("Wrong mounted model, scene, camera or light.");
+            ReleaseOwner();
             CheckWindowInput(id);
             WindowStyleCheck.Run(id);
-            owner = NuklearContext.FromEmbeddedFont(log);
-            owner.Bind();
+            OpenOwner(2);
             using (var second = NuklearContext.FromEmbeddedFont(log))
             {
                 RequireRejection(second.Bind);
@@ -138,13 +151,13 @@ internal static unsafe class PreviewViewportCheck
             Console.WriteLine("CX window queue cleared under the real loading control, released before drawing");
             var original = Present(id);
             if (original.Ink < 8) throw new InvalidDataException("Empty CX default-lit model.");
-            Set("light", "server");
-            Set("lightambient", "#ff0000");
-            Set("lightcolor", "#000000");
+            Update("light", "server");
+            Update("lightambient", "#ff0000");
+            Update("lightcolor", "#000000");
             var red = Present(id);
             if (!slot.Light.Server || slot.Light.Ambient != Vector3.UnitX || slot.Light.Color != Vector3.Zero)
                 throw new InvalidDataException("CX rejected server lighting.");
-            Set("lightambient", "#00ff00");
+            Update("lightambient", "#00ff00");
             var green = Present(id);
             if (Show() != id || NuiModelDoll.OfTexture(id) != slot || slot.Light.Ambient != Vector3.UnitY ||
                 red.Ink < 8 || red.Red <= red.Green || green.Ink < 8 || green.Green <= green.Red)
@@ -153,14 +166,14 @@ internal static unsafe class PreviewViewportCheck
 
             // The server supplies a non-unit vector. Only CX may normalize it or
             // decide whether it applies. Remove just the mode, leaving the fields.
-            Set("lightambient", "#000000");
-            Set("lightcolor", "#ff0000");
-            Set("lightdir", "0,0,2");
+            Update("lightambient", "#000000");
+            Update("lightcolor", "#ff0000");
+            Update("lightdir", "0,0,2");
             var direct = Present(id);
             if (slot.Light.Dir != Vector3.UnitZ || slot.Light.Color != Vector3.UnitX ||
                 slot.Light.Ambient != Vector3.Zero || direct.Red < 8 || direct.Red <= direct.Green)
                 throw new InvalidDataException($"Missing CX directional model light {slot.Light}, {direct}.");
-            Set("light", "");
+            Update("light", "");
             var restored = Present(id);
             if (Show() != id || NuiModelDoll.OfTexture(id) != slot || slot.Light != NuiModelLook.EngineLight ||
                 Facade.ObjectId(slot.Doll.Model) != model || restored != original)
@@ -171,33 +184,35 @@ internal static unsafe class PreviewViewportCheck
             if (NuiFlush.StandaloneFrames != 6 || commands < 5)
                 throw new InvalidDataException("Window recorder lost a presentation.");
             ReleaseOwner();
-            owner = NuklearContext.FromEmbeddedFont(log);
-            owner.Bind();
+            OpenOwner(3);
             if (Present(id) != original || NuiFlush.StandaloneFrames != 1)
                 throw new InvalidDataException("Rebound recorder did not display the same lit model.");
-            ReleaseOwner();
-            Console.WriteLine($"CX window recorder commands={commands} frames=5 rebound=1 atlas released after each owner");
 
-            Set("target", "player");
+            Update("target", "player");
             Present();
             if (Show() != 0 || SceneDb.Scenes.Valid(scene) || SceneDb.Cameras.Valid(camera) ||
                 SceneDb.Objects.Valid(model)) throw new InvalidDataException("Unbound player reused a named model.");
-            Set("target", "model:cx_missing_view");
+            document!.Tick();
+            if (!playerRejected) throw new InvalidDataException("The target refusal did not reach its window.");
+            Update("target", "model:cx_missing_view");
             Present();
             if (Show() != 0) throw new InvalidDataException("Missing model reused a stale image.");
-            Set("target", "model:plc_x0_jar");
+            Update("target", "model:plc_x0_jar");
             for (int i = 0; i < 60 && Show() == 0; ++i) Present();
             if (Show() != id || !slot.Rendered || !SceneDb.Objects.Valid(Facade.ObjectId(slot.Doll.Model)))
                 throw new InvalidDataException("CX did not rebuild the named view.");
             scene = Facade.SceneId(slot.Doll.Scene);
             camera = Facade.CameraId(slot.Doll.Camera);
             model = Facade.ObjectId(slot.Doll.Model);
+            ReleaseOwner();
+            Console.WriteLine($"CX window recorder commands={commands} frames=5 rebound=1 atlas released after each owner");
+            Console.WriteLine("CX model light binds reached the installed preview through three document owners.");
         }
         finally
         {
-            owner?.Dispose();
+            try { document?.Dispose(); }
+            finally { owner?.Dispose(); }
             NuiModelView.ReleaseAreaViews();
-            Set("*", "");
             _factory = null;
         }
         if (NuiModelDoll.OfTexture(id) != null || SceneDb.Scenes.Valid(scene) || SceneDb.Cameras.Valid(camera) ||
@@ -206,15 +221,54 @@ internal static unsafe class PreviewViewportCheck
             throw new InvalidDataException("CX retained the retired preview.");
         Console.WriteLine("CX viewport refused player and absent resource, restored model and released all owners");
 
+        void OpenOwner(int serial)
+        {
+            owner = NuklearContext.FromEmbeddedFont(log);
+            owner.Bind();
+            nint ctx = owner.Live.Context;
+            if (serial == 1) ServerWindowPolicyCheck.Run(ctx);
+            document = new ServerNuiWindow(ctx, serial, serial + 100, "modelview", ModelDocument, OnEvent);
+            Update("target", "model:plc_x0_jar");
+        }
+
+        void OnEvent(string body, bool close)
+        {
+            using var message = JsonDocument.Parse(body);
+            var reply = message.RootElement;
+            var evt = reply.GetProperty("events").EnumerateArray().Single();
+            var payload = evt.GetProperty("payload").EnumerateArray().Select(p => p.GetString());
+            if (close || playerRejected || document == null || document.Token != 3 ||
+                reply.GetProperty("token").GetInt32() != document.Token ||
+                reply.GetProperty("serial").GetInt64() != document.Serial ||
+                evt.GetProperty("type").GetString() != "refused" || evt.GetProperty("element").GetString() != "cx" ||
+                evt.GetProperty("index").GetInt32() != -1 ||
+                !payload.SequenceEqual(["model", "model.jar.target", "player", "game object source is not bound"]))
+                throw new InvalidDataException("Unexpected preview event " + body);
+            playerRejected = true;
+            Console.WriteLine("CX refused the unsupported target back to its owning window.");
+        }
+
+        void Update(string key, string value)
+        {
+            var live = document ?? throw new InvalidOperationException("Missing model document.");
+            live.Update(key, JsonSerializer.SerializeToElement(value));
+            live.Tick();
+            if (!live.HasPolicyBind(key)) throw new InvalidDataException("Unregistered model input " + key);
+        }
+
         void ReleaseOwner()
         {
+            document!.Dispose();
+            document = null;
+            if (ServerPolicy.HasPrefix("model.jar."))
+                throw new InvalidDataException("CX retained the retired document policy.");
             var current = owner ?? throw new InvalidOperationException("Missing window owner.");
             var ctx = current.Live.Context;
             uint atlas = current.Atlas;
             current.Dispose();
             owner = null;
             RequireRejection(() => NuiFlush.UnbindStandalone(ctx));
-            if (NuiFlush.OwnsStandalone(ctx) || NuiFlush.StandaloneLive || VkTextures.Has(atlas) ||
+            if (RustHost.NuiCxArmed || NuiFlush.OwnsStandalone(ctx) || NuiFlush.StandaloneLive || VkTextures.Has(atlas) ||
                 NuiFlush.StandaloneCommands != 0 || NuiFlush.StandaloneFrames != 0 || NuiFlush.StandaloneLayers != 0)
                 throw new InvalidDataException("CX retained window state or its font atlas.");
         }

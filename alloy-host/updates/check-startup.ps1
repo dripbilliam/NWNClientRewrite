@@ -104,6 +104,12 @@ try {
         if ($LASTEXITCODE) { throw "CX day/night rules failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib alloy::sky::world::tests
         if ($LASTEXITCODE) { throw "CX sky and fog terms failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib nui::cx_windows::
+        if ($LASTEXITCODE) { throw "CX document rules failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::nui::cx_windows::
+        if ($LASTEXITCODE) { throw "CX document ownership failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib nui::cold::
+        if ($LASTEXITCODE) { throw "CX document ABI failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::nui::window_style::
         if ($LASTEXITCODE) { throw "CX native window style or layout failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::anim::pose::tests

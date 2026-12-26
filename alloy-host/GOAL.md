@@ -913,6 +913,12 @@ Verified the pre-change push 61bf6210656e4092b2118f5b566c3b6f06784a9d and matchi
 
 Allow a partial declaration on the separate standalone branch and shared method boundaries for the existing buffer setup, window style subscription, recording and finish. A recorder without an original hook must fail explicitly on conversion or layer refusal. Supply only NWNAnalog's real context and lifetime, convert and clear functions, null texture, commands, actual window dimensions and clock. Keep standalone registration, release, input guards and counters in the project bridge. Keep CX conversion, growth, drawing, layering, load gate, Rust style logic, shaders and original game behavior. No widget service, document, image owner, input routing or new capability under this approval.
 
+### 94. Bind the server window document to v0.18.6 CX
+
+Verified project push 9857d4f0ca06e4b371241839600ff66367a737e3 and matching standalone bundle 123a591eb2f07068a6937f51e817eee64fd860d8 before this exception. Self-approved carrying forward only the existing #56 CxWindows document access for the #41 model window dependency. Both installed catalogs passed the server model fixture to unchanged CxWindows.Init and CxTranslate.Translate. Rust returned the two correct model settings with no refusal. NuiCxArmed stayed false and neither policy was held. The original init requires JsonWindow constructor and update hooks, C++ JSON and a bind deque. Its registration stores a callback before rejecting the hooks. Depending on that failed startup cannot provide a working lifetime. CxTranslate alone has no window ownership, update or release. The actual OnPolicySet callback is private on a non-partial type. Direct client calls to ServerPolicy would bypass the existing window service.
+
+Allow a partial declaration for the existing managed callback and Rust module declarations on the separate branch. Share the existing Rust admission, tick, bind ingestion, event fields and release with the real window context, serial, server ID and JSON, ordered updates, registration and refusal callbacks. Keep standalone access in dedicated project and Rust bridge files. Preserve the original hook path and CX gates, policy ownership, expiry, refusal and headless behavior. No fabricated game pointers, rendering changes, widget image lifetime or blanket server UI capability claim.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

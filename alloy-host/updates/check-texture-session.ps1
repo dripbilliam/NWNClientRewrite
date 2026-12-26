@@ -112,6 +112,11 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'CX viewport window control queued=True layers=0 draws=0 nui: engine (not armed)').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX window style image=255->128 hidden=255 ghost=linked rebound=clean').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX window restart retained one recorder.').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX server model document parsed target and size, original hooks unarmed, no policy acquired.').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX server window jar=64x64 replacement=clean stale=rejected tint=ordered refusal=1 headless=released').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX rejected recursive document close and returned the original callback failure.').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX refused the unsupported target back to its owning window.').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX model light binds reached the installed preview through three document owners.').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX window queue cleared under the real loading control, released before drawing').Count -ne 1 -or
     @(Select-String -LiteralPath $log -Pattern '^CX window recorder commands=[1-9][0-9]* frames=5 rebound=1 atlas released after each owner$').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'NuiFlush: LIVE --').Count -ne 2 -or
@@ -267,6 +272,11 @@ if ($rc -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX viewport window control queued=True layers=0 draws=0 nui: engine (not armed)').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX window style image=255->128 hidden=255 ghost=linked rebound=clean').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX window restart retained one recorder.').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX server model document parsed target and size, original hooks unarmed, no policy acquired.').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX server window jar=64x64 replacement=clean stale=rejected tint=ordered refusal=1 headless=released').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX rejected recursive document close and returned the original callback failure.').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX refused the unsupported target back to its owning window.').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX model light binds reached the installed preview through three document owners.').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX window queue cleared under the real loading control, released before drawing').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX window recorder commands=[1-9][0-9]* frames=5 rebound=1 atlas released after each owner$').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'NuiFlush: LIVE --').Count -ne 2 -or

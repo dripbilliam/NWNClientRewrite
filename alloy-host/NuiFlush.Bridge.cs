@@ -57,6 +57,12 @@ internal static unsafe partial class NuiFlush
         _convert = (NkConvertFn)input.Convert;
         _clear = (NkClearFn)input.Clear;
         _armed = true;
+        try { CX.Services.Nui.CxWindows.StartStandalone(_context); }
+        catch
+        {
+            ClearOwner(_context);
+            throw;
+        }
     }
 
     private static void StandaloneFrame()
@@ -85,6 +91,12 @@ internal static unsafe partial class NuiFlush
     {
         if (!OwnsStandalone(ctx) || _recording)
             throw new InvalidOperationException("Stale or busy native window owner.");
+        CX.Services.Nui.CxWindows.StopStandalone(ctx);
+        ClearOwner(ctx);
+    }
+
+    private static void ClearOwner(nint ctx)
+    {
         NuiWindowLayout.Detach(ctx);
         _armed = _live = false;
         _ctxSlot = null;
