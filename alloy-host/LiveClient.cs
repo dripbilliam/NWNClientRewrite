@@ -287,18 +287,17 @@ public static unsafe partial class LiveClient
                 CX.Services.Camera.FreeCameraService.RegisterStandalone(_log);
             }
             _vk = AlloyRenderer.StartHost(_log);
+            if (RenderSnapshot.Fold == null) throw new InvalidOperationException("Missing CX snapshot fold.");
 #if !NWNANALOG_STANDALONE
             Weather.InstallStandalone(_log);
-#endif
-            // SeamDraw owns the first Fold subscriber. Supply the current area's
-            // value inputs on the game thread before CX publishes the snapshot.
-            if (RenderSnapshot.Fold == null) throw new InvalidOperationException("Missing CX snapshot fold.");
+            // Only the retained v0.16.5 build publishes area values at this event.
             RenderSnapshot.Fold += static frame =>
             {
                 // A GUI-only loading presentation can precede any area light
                 // inputs. The world camera is always first when requested.
                 if (frame.ViewCount > 0 && frame.Views[0].World) _area?.FoldLighting(frame);
             };
+#endif
             // Pixel fixtures need 1:1 output. Real windows use the CX render scale.
             if (offscreenCheck) Post.Scale.V = 1f;
             // Main-menu edits are real user choices, including before login.

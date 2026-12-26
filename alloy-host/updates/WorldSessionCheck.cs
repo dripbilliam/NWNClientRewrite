@@ -284,15 +284,6 @@ internal static unsafe class WorldSessionCheck
         DbId camera = DbCamera.Create(FacadeParts.NewCameraObject("camera"));
         var lights = new AreaLightInputs();
         FrameHoist lighting = default;
-        void PublishArea(RenderSnapshot.Frame frame)
-        {
-            if (frame.ViewCount == 0 || !frame.Views[0].World) return;
-            if (frame.Views[0].Scene != scene || frame.Hoist.HaveArea || frame.Hoist.Area != 0)
-                throw new InvalidDataException("Unexpected owner of the area lighting.");
-            var fog = frame.Views[0].Fog;
-            Console.WriteLine($"CX world fog input path={fog.Path} on={fog.On} amount={fog.Amount} area={lighting.FogAmount} interior={lighting.Interior}");
-            frame.Hoist = lighting;
-        }
         nint world = Facade.Mint(FacadeKind.Scene, scene);
         nint view = Facade.Mint(FacadeKind.Camera, camera);
         DbId guiCamera = default, brazier = default, shaft = default;
@@ -304,7 +295,6 @@ internal static unsafe class WorldSessionCheck
             ((delegate* unmanaged<nint, int, int, int, byte, float, void>)SceneSlots.Table[6])(
                 world, 1, 1, TileBuild.EngineRing, 1, TileBuild.TileSize);
             if (RenderSnapshot.Fold == null) throw new InvalidOperationException("Missing CX snapshot fold.");
-            RenderSnapshot.Fold += PublishArea;
             WorldShaderInputs.BindWorldInputs(camera);
             DbCamera.SetPosition(camera, new(5, 5, 3));
             WindowInputs.PublishSession(true);
@@ -373,21 +363,18 @@ internal static unsafe class WorldSessionCheck
             {
                 WaitForCatalog();
                 Console.WriteLine("CX ready to draw: " + TexRegistry.Note());
-                var step = InstalledDayNightCheck.Update(cycle, scene, header, lightPhase, out bool night);
+                // Drive CX from the installed interior header for one frame under
+                // the same sky policy, then return to the exterior and release it.
+                AreaFogCheck.Policy(frame);
+                var current = frame == 2 ? InstalledDayNightCheck.Read(1) : header;
+                var step = InstalledDayNightCheck.Update(cycle, scene, current, lightPhase, out bool night);
                 float projection = step.Frame.ProjectionAlpha;
                 var live = DayNightBlend.FromRust(in step.Frame);
                 var direction = DayNightBlend.FromRust(step.Direction);
-                lighting = lights.Set(scene, header.Words[night ? 13 : 14] != 0, live.Light.Ambient,
-                    live.Light.Diffuse, direction, header.Words[12], night, Vector2.One, 1f);
-                var fogColor = new CX.Engine.Vec3 { X = live.Light.Fog.X, Y = live.Light.Fog.Y, Z = live.Light.Fog.Z };
-                ((delegate* unmanaged<nint, float, float, void>)SceneSlots.Table[18])(world, 10f, 45f);
-                ((delegate* unmanaged<nint, CX.Engine.Vec3*, void>)SceneSlots.Table[21])(world, &fogColor);
-                ((delegate* unmanaged<nint, void>)SceneSlots.Table[20])(world);
-                lighting.HaveAreaScene = SceneDb.SceneFogOn[scene.Index];
-                lighting.AreaFogStart = SceneDb.SceneFogNear[scene.Index];
-                lighting.AreaFogEnd = SceneDb.SceneFogFar[scene.Index];
-                lighting.FogColour = SceneDb.SceneFogColor[scene.Index];
-                lighting.FogAmount = (int)live.Light.FogAmount;
+                lighting = lights.Set(scene, current.Words[night ? 13 : 14] != 0, live.Light.Ambient,
+                    live.Light.Diffuse, direction, current.Words[12], night, Vector2.One, 1f);
+                if (frame == 0) DbCamera.SetClipDist(camera, .5f, 45f);
+                AreaLightInputs.PublishFog(scene, world, ref lighting, live.Light.Fog, (int)live.Light.FogAmount, 10f, 45f);
                 int steps = LightmapBake.ObservedLightSteps;
                 int seq = AlloyRenderer.FrameSeq, resolves = PostChain.ResolveSeq;
                 long presents = vk.Presents, submits = vk.Submits;
@@ -438,7 +425,14 @@ internal static unsafe class WorldSessionCheck
                 // loading view pairs must step exactly once between them.
                 bool simulate = frame != 0 && particlePhase != 3;
                 if (simulate) EmitterSim.BeginHostStep(scene, .016f);
-                try { cycle.RunPrePresent(scene, slots, moving && drive == "walk" ? 1 : 0); }
+                var snapshot = RenderSnapshot.Building;
+                try
+                {
+                    if (frame == 0) AreaFogCheck.RejectStaleAndUnwind(scene, gui, lighting, cycle);
+                    using var binding = StandaloneArea.Bind(scene, in lighting);
+                    cycle.RunPrePresent(scene, slots, moving && drive == "walk" ? 1 : 0);
+                    AreaFogCheck.Verify(snapshot, binding.WorldFog(), camera, in lighting, frame);
+                }
                 finally { if (simulate) EmitterSim.EndHostStep(); }
                 if (EmitterSim.ObservedFrame != simBefore + (simulate ? 1 : 0))
                     throw new InvalidDataException("Unexpected native emitter simulation count.");
@@ -499,7 +493,7 @@ internal static unsafe class WorldSessionCheck
                     $"views={CasterPass.LastViews} cascades={CasterPass.CascadeCount} fresh={CasterPass.CascadesFresh}");
                 ++slot;
                 if (caster.FrameSeq != slot || !FrameInputs.HasCamera || !FrameInputs.HasFocus ||
-                    !FrameInputs.HasSun || !FrameInputs.HasAreaDiffuse || FrameInputs.Interior)
+                    !FrameInputs.HasSun || !FrameInputs.HasAreaDiffuse || FrameInputs.Interior != lighting.Interior)
                     throw new InvalidDataException("CX missed the camera, sunlight or shadow frame.");
                 if (Vector3.Distance(FrameInputs.AreaDiffuseDir, Vector3.Normalize(direction)) > 1e-5f ||
                     FrameInputs.SunDir != -FrameInputs.AreaDiffuseDir)
@@ -597,12 +591,12 @@ internal static unsafe class WorldSessionCheck
         }
         finally
         {
+            AreaFogCheck.Release();
             EmitterSessionCheck.Release(brazier);
             if (!shaft.IsNull) ObjectSlots.DestroyRecord(shaft);
             WeatherSessionCheck.End();
             WindSessionCheck.Release(scene);
             GrassField.CheckGrassDeparture(scene);
-            RenderSnapshot.Fold -= PublishArea;
             if (guiView != 0) Facade.Retire(guiView);
             if (SceneDb.Cameras.Valid(guiCamera)) DbCamera.Destroy(guiCamera);
             SceneDb.CamFollow[camera.Index] = default;

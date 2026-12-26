@@ -273,10 +273,13 @@ public sealed unsafe partial class AlloyRenderer
         try
         {
 #if NWNANALOG_STANDALONE
-            if (window && LiveClient.FrameArea is { } activeArea)
+            var activeArea = LiveClient.FrameArea;
+            using var inputs = activeArea == null ? default : activeArea.BindFrameLighting();
+            if (window && activeArea != null)
                 activeArea.CurrentDayNight().RunPrePresent(scene, driveKeys, driveWalk);
             else
                 LoadingDrive.RunPrePresent(driveKeys, driveWalk);
+            if (activeArea != null) activeArea.ObserveWorldFog(inputs.WorldFog());
 #else
             FrameRegistry.Global.Run(FramePhase.PrePresent);
 #endif

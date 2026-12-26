@@ -102,6 +102,8 @@ try {
         if ($LASTEXITCODE) { throw "CX scene wind check failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib services::day_night::tests
         if ($LASTEXITCODE) { throw "CX day/night rules failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib alloy::sky::world::tests
+        if ($LASTEXITCODE) { throw "CX sky and fog terms failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::anim::pose::tests
         if ($LASTEXITCODE) { throw "CX pose rules failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::anim::pose::standalone_bridge::tests

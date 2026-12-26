@@ -1,6 +1,8 @@
 using System.Numerics;
 using CX.Alloy;
 using CX.Alloy.Db;
+using CX.Alloy.Seam;
+using CX.Engine;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -76,6 +78,20 @@ internal sealed class AreaLightInputs : IDisposable
             Extent = tiles * TileBuild.TileSize,
             Ambient = ambient, Diffuse = diffuse, RadiusMult = radius
         };
+    }
+
+    internal static unsafe void PublishFog(DbId id, nint scene, ref FrameHoist area,
+        Vector3 colour, float amount, float start, float end)
+    {
+        var rgb = new Vec3 { X = colour.X, Y = colour.Y, Z = colour.Z };
+        ((delegate* unmanaged<nint, float, float, void>)SceneSlots.Table[18])(scene, start, end);
+        ((delegate* unmanaged<nint, Vec3*, void>)SceneSlots.Table[21])(scene, &rgb);
+        ((delegate* unmanaged<nint, void>)SceneSlots.Table[20])(scene);
+        area.HaveAreaScene = SceneDb.SceneFogOn[id.Index];
+        area.AreaFogStart = SceneDb.SceneFogNear[id.Index];
+        area.AreaFogEnd = SceneDb.SceneFogFar[id.Index];
+        area.FogColour = SceneDb.SceneFogColor[id.Index];
+        area.FogAmount = amount;
     }
 
     public void Dispose()

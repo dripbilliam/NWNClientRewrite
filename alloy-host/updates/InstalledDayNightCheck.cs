@@ -11,7 +11,7 @@ internal static class InstalledDayNightCheck
 {
     internal sealed record Header(int[] Words, Vector3 Moon, Vector3 Sun);
 
-    private static Header Read(int visit)
+    internal static Header Read(int visit)
     {
         string path = Environment.GetEnvironmentVariable("NWNANALOG_WEATHER_INPUTS")
             ?? throw new InvalidDataException("Missing installed client area messages.");

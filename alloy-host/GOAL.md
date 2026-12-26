@@ -871,6 +871,12 @@ Self-approved only the projection input after publishing and verifying 61851561a
 
 Use a separate NWNAnalog BeamProjection.Bridge.cs partial to lend only the scene's actual CX projection value to that field for the duration of PrePresent. Reject conflicting owners and always clear it on unwind. Keep the original beam enable rules, signed dusk handling, uniform staging, shaders, and original executable startup unchanged. No CX source edits.
 
+### 87. Receive the standalone area at the normal CX fog read on v0.18.6
+
+Self-approved after pushing and verifying project cc9d122c6a54c442f31d9ae206d157fa5861fd6f with CX b01d486cdc01ecfb5f895b2235a1ee6e5c10d104. The installed area supplied fog amount 15. All 376 observed world views used the scene shell with amount 0. Supplying the public Building.Hoist before publication also lost the value in 333 observed views before a separate particle check stopped the trial. FrameHoist.Fold overwrites the record from SceneInputs.CurrentArea, which needs the original application and module pointers. Neither FrameHoist nor RenderSnapshot has a partial or a callback before the per-view loop. The existing Fold subscriber runs after FoldFog and ReachFog and the latter can only extend a projection. Do not fabricate a game area or repeat those operations.
+
+Permit one standalone-only call after the absent-area reset in managed/Alloy/Db/FrameHoist.cs on the separate branch. Keep the native frame-scoped input and release in managed/Alloy/Db/StandaloneArea.Bridge.cs. Accept only the actual current world and its area facts and let CX read its own SkyEngine.World output for exteriors. Keep existing game startup, original area reads, sky calculations, fog selection, camera calculations and shaders unchanged. Remove the late project write on this build.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -75,15 +75,7 @@ internal sealed partial class LiveArea
             near <= 0 || far <= near || end <= start || end <= near)
             throw new InvalidDataException("Invalid fog range, colour or camera planes.");
         nint scene = RequireSceneFacade();
-        var rgb = new Vec3 { X = colour.X, Y = colour.Y, Z = colour.Z };
-        ((delegate* unmanaged<nint, float, float, void>)SceneSlots.Table[18])(scene, start, end);
-        ((delegate* unmanaged<nint, Vec3*, void>)SceneSlots.Table[21])(scene, &rgb);
-        ((delegate* unmanaged<nint, void>)SceneSlots.Table[20])(scene);
-        _lighting.HaveAreaScene = SceneDb.SceneFogOn[Scene.Index];
-        _lighting.AreaFogStart = SceneDb.SceneFogNear[Scene.Index];
-        _lighting.AreaFogEnd = SceneDb.SceneFogFar[Scene.Index];
-        _lighting.FogColour = SceneDb.SceneFogColor[Scene.Index];
-        _lighting.FogAmount = amount;
+        AreaLightInputs.PublishFog(Scene, scene, ref _lighting, colour, amount, start, end);
         colour.CopyTo(ScreenOwner.ClearRgba);
         CameraPresented = false;
         DbCamera.SetClipDist(Camera, near, far);
@@ -93,6 +85,23 @@ internal sealed partial class LiveArea
     // folded fog for diagnostics, never feed that receipt back into CX.
     private FrameHoist.ViewFog _worldFog;
 
+    private void PrepareAreaLighting()
+    {
+        if (!_lighting.HaveAreaScene) throw new InvalidOperationException("Missing area lighting or fog state.");
+        _lighting.PlaceableLights = Lamps;
+        AlloyLights.LatchAtten(_attenuation.Y, _attenuation.Z, _attenuation.X);
+        if (!AlloyLights.AttenLatched) throw new InvalidOperationException("Alloy rejected lamp falloff.");
+    }
+
+#if NWNANALOG_STANDALONE
+    internal StandaloneArea.Binding BindFrameLighting()
+    {
+        PrepareAreaLighting();
+        return StandaloneArea.Bind(Scene, in _lighting);
+    }
+
+    internal void ObserveWorldFog(FrameHoist.ViewFog fog) => _worldFog = fog;
+#else
     // CX has already read each view's fog from the scene and extended
     // its projection. Only the standalone area facts are absent.
     internal void FoldLighting(RenderSnapshot.Frame frame)
@@ -100,14 +109,12 @@ internal sealed partial class LiveArea
         ref FrameHoist h = ref frame.Hoist;
         if (h.HaveArea || h.Area != 0)
             throw new InvalidOperationException("Another area provider owns this snapshot.");
-        if (!_lighting.HaveAreaScene) throw new InvalidOperationException("Missing area lighting or fog state.");
+        PrepareAreaLighting();
         if (frame.ViewCount > 0 && frame.Views[0].World && frame.Views[0].Scene == Scene)
             _worldFog = frame.Views[0].Fog;
         h = _lighting;
-        h.PlaceableLights = Lamps;
-        AlloyLights.LatchAtten(_attenuation.Y, _attenuation.Z, _attenuation.X);
-        if (!AlloyLights.AttenLatched) throw new InvalidOperationException("Alloy rejected lamp falloff.");
     }
+#endif
 
     internal bool SunShadows => _areaLights.SunShadows;
 
@@ -144,7 +151,12 @@ internal sealed partial class LiveArea
         windZ = AlloyRenderer.HasRuntime ? AlloyRenderer.Rt.AreaWind.Z : 0f,
         blind = FrameInputs.Blind, fog = _worldFog.On, fogStart = _worldFog.Start, fogEnd = _worldFog.End,
         fogR = FrameInputs.FogColor.X, fogG = FrameInputs.FogColor.Y, fogB = FrameInputs.FogColor.Z,
-        fogAmount = _lighting.FogAmount, near = AlloyCamera.WorldView.Near, far = AlloyCamera.WorldView.Far
+#if NWNANALOG_STANDALONE
+        fogAmount = _worldFog.Amount, areaFogAmount = _lighting.FogAmount, fogPath = _worldFog.Path,
+#else
+        fogAmount = _lighting.FogAmount,
+#endif
+        near = AlloyCamera.WorldView.Near, far = AlloyCamera.WorldView.Far
     };
 
     private void ClearAreaLights()
