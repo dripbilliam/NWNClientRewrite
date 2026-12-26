@@ -734,7 +734,7 @@ internal static unsafe class PreviewViewportCheck
                             throw new InvalidDataException("The mounted list escaped the player preview.");
                         Console.WriteLine("CX listed player=16 private=3 actor=unchanged clear=clean");
                         var samples = WorldPlayer.InstalledEffects();
-                        if (samples.Length != 8 || !samples[2].Select(x => (int)x.Row).SequenceEqual([175, 243, 153]) ||
+                        if (samples.Length != 12 || !samples[2].Select(x => (int)x.Row).SequenceEqual([175, 243, 153]) ||
                             samples[4][2].Row != 247 || samples[7].Length != 0 ||
                             samples[1][1] is not { Count: 1, FirstScope: 0, Declared.Length: 640 } ||
                             samples[1][0].Light is not { Attached: true } || samples[2][0].Light is not { Attached: false })
@@ -794,6 +794,25 @@ internal static unsafe class PreviewViewportCheck
                         if (priorReads != replacement.EffectReads || !LiveClient.AllMirrorInputsUsed)
                             throw new InvalidDataException("Replaced actor read or missing physical curve admission.");
                         Console.WriteLine("CX mirror player=16 physical=8 append=stable detach=restored redress=fresh replacement=fresh clear=clean");
+                        if (samples[8].Length != 1 || samples[9].Length != 1 || samples[10].Length != 2 ||
+                            samples[11].Length != 0 || samples[8][0].Id == samples[9][0].Id || samples[9][0].Id == samples[10][0].Id ||
+                            samples[10][0].Light is not { Attached: false } || samples[10][1].Light is not { Attached: true })
+                            throw new InvalidDataException("Failed to replace the same physical light between reads.");
+                        var originalLight = StepMirror(8, 2);
+                        var current = (LiveArea.IPreviewEffects)slot.Doll.Mounted!;
+                        mirror.Physical = samples[9];
+                        Present();
+                        if (current.Calls != 2 || current.PhysicalIds[0] != samples[8][0].Id ||
+                            !originalLight.SequenceEqual(current.Riders))
+                            throw new InvalidDataException("Unexpected unchanged mirror membership.");
+                        mirror.Physical = samples[10];
+                        Present();
+                        if (current.Calls != 3 || current.PhysicalIds[0] != samples[8][0].Id ||
+                            current.Riders.Length != 2 || current.Riders[0] != originalLight[0] ||
+                            current.Riders.Any(rider => SceneDb.ObjAttachTo[rider.Index] != Facade.ObjectId(slot.Doll.Model)))
+                            throw new InvalidDataException("Unexpected prefix membership after a physical ID change.");
+                        StepMirror(11, 3, current.Riders, true);
+                        Console.WriteLine("CX mirror owner control same=stale prefix=stale competing=both-attached");
                         Update("wear", "");
                         Update("vfxmute", "0");
                         Update("vfx", "");
