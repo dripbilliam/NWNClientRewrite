@@ -27,9 +27,9 @@ internal sealed partial class LiveArea
             ReferenceEquals(this, LiveClient.FrameArea?.AdmittedNuiCreature(ActorId, chat)) ? chat : null;
 
         int NuiModelView.ICreature.Appearance => Motion.Appearance;
-        internal event Action<int, NuiModelVfx.SourceLight>? LightState;
+        internal event Action<int, NuiSourceLight>? LightState;
 
-        NuiModelVfx.SourceEffect[] NuiModelView.ICreature.Effects()
+        NuiSourceEffect[] NuiModelView.ICreature.Effects()
         {
             // CX can reread VFX policy before it replaces its previous
             // creature reference. A retired body has no effects to mirror.

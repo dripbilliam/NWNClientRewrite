@@ -195,7 +195,7 @@ internal sealed class ServerNuiProbe
     }
 
     private int _retiredMirrorObjects;
-    internal void ObservedEffect(DbId owner, ushort row, bool shifted, NuiModelVfx.SourceEffect? source, DbId obj)
+    internal void ObservedEffect(DbId owner, ushort row, bool shifted, NuiSourceEffect? source, DbId obj)
     {
         if (!_effectWrites.TryGetValue(owner, out var rows)) _effectWrites.Add(owner, rows = []);
         rows.Add(row);

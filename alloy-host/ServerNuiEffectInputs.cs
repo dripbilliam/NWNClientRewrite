@@ -264,17 +264,17 @@ internal sealed unsafe partial class ChatConnection
     {
         try
         {
-            var rows = (List<NuiModelVfx.SourceEffect>)GCHandle.FromIntPtr(context).Target!;
+            var rows = (List<NuiSourceEffect>)GCHandle.FromIntPtr(context).Target!;
             if (input == null || rows.Count >= 512 || input->Id <= 0 || input->Node == null ||
                 input->Count < 0 || input->DeclaredSize != (input->Count == 0 ? 0 : 640) ||
                 (input->Declared == null) != (input->DeclaredSize == 0)) return -1;
-            NuiModelVfx.SourceLight? light = null;
+            NuiSourceLight? light = null;
             if (input->Model != null)
             {
                 if (input->Clip == null || input->Anchor == null || input->Head == null ||
                     input->Attached is not (0 or 1) || !float.IsFinite(input->Speed) ||
                     !float.IsFinite(input->Forward) || !float.IsFinite(input->Up)) return -1;
-                light = new NuiModelVfx.SourceLight(Marshal.PtrToStringUTF8((nint)input->Model)!,
+                light = new NuiSourceLight(Marshal.PtrToStringUTF8((nint)input->Model)!,
                     Marshal.PtrToStringUTF8((nint)input->Clip)!, input->Speed,
                     Marshal.PtrToStringUTF8((nint)input->Anchor)!, Marshal.PtrToStringUTF8((nint)input->Head)!,
                     input->Forward, input->Up, input->Attached != 0);
@@ -301,11 +301,11 @@ internal sealed unsafe partial class ChatConnection
         return new(View, physical, _effectCurves, _curveSample, _curveRelease);
     }
 
-    internal NuiModelVfx.SourceEffect[] NuiEffectSources(uint id)
+    internal NuiSourceEffect[] NuiEffectSources(uint id)
     {
         if (!ReferenceEquals(LiveClient.NuiAppearances(), this))
             throw new InvalidOperationException("Retired NUI effect source owner.");
-        var rows = new List<NuiModelVfx.SourceEffect>();
+        var rows = new List<NuiSourceEffect>();
         var handle = GCHandle.Alloc(rows);
         try
         {
@@ -326,7 +326,7 @@ internal sealed unsafe partial class ChatConnection
     }
 
     internal bool TryNuiEffect(int appearance, ushort row, byte part, bool mute,
-        ReadOnlySpan<int> prior, Span<byte> attached, out NuiModelVfx.SourceLight? listed, out int scope,
+        ReadOnlySpan<int> prior, Span<byte> attached, out NuiSourceLight? listed, out int scope,
         out string root, out string impact, out string head, out string texture, out float? alpha, out Vector3? tint,
         out bool highlight, out bool freeze, out bool orient, out NuiPulseOwner? pulse)
     {
@@ -387,7 +387,7 @@ internal sealed unsafe partial class ChatConnection
                 if (scope > byte.MaxValue || owner != 0 || !float.IsFinite(light.Speed) ||
                     !float.IsFinite(light.Forward) || !float.IsFinite(light.Up))
                     throw new InvalidDataException("Invalid listed NUI light.");
-                listed = new NuiModelVfx.SourceLight(Marshal.PtrToStringUTF8((nint)model)!,
+                listed = new NuiSourceLight(Marshal.PtrToStringUTF8((nint)model)!,
                     Marshal.PtrToStringUTF8((nint)clip)!, light.Speed, Marshal.PtrToStringUTF8((nint)anchor)!,
                     Marshal.PtrToStringUTF8((nint)socket)!, light.Forward, light.Up, attached[count] != 0);
             }

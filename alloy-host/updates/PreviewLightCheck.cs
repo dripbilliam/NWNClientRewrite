@@ -1,0 +1,120 @@
+using System.Text;
+using CX.Alloy;
+using CX.Alloy.Db;
+using CX.Alloy.Seam;
+using CX.Engine;
+using CX.Framework;
+using CX.Services.Nui;
+using NWNAnalog.AlloyHost;
+
+namespace NWNAnalog.Upgrade;
+
+// The matching installed producer check is light_input_owner_check.gd.
+// This exercises the real model objects independently of the still unbound
+// server window. Only an original creature may be passed to stock Wear.
+internal sealed unsafe class PreviewLightCheck : IDisposable
+{
+    private DbId _scene, _body;
+    private nint _shell;
+    private readonly DbId[] _riders = new DbId[3];
+    private readonly NuiSourceLight[] _inputs = [
+        new("fx_light_clr", "White_15m", 1, "root", "headconjure", .75f, .5f, true),
+        new("fx_light_clr", "Low_Light_Vision", 1, "root", "headconjure", .75f, .5f, false),
+        new("fx_light_clr", "Blue_5m", 1, "root", "headconjure", .75f, .5f, true)
+    ];
+
+    internal void Begin(SeamRegistry registry)
+    {
+        var rows = NuiModelVfx.Parse("175,243,153");
+        if (rows.Length != 3 || rows[0].Row != 175 || rows[1].Row != 243 || rows[2].Row != 153 ||
+            NuiModelVfx.Plan(rows, 1, rows, 3) != NuiModelVfx.Step.Append)
+            throw new InvalidDataException("CX refused the preview list.");
+        int before = SceneDb.Objects.Live;
+        NuiModelVfx.Wear(0, rows, mute: true);
+        if (SceneDb.Objects.Live != before || EngineFn.NewAurObject != null)
+            throw new InvalidDataException("Unexpected original game factory or doll.");
+        Console.WriteLine("CX preview control rows=3 Wear without game creature created=0 original factory unavailable");
+
+        _scene = DbScene.Create("sceneGUI_" + NuiModelDoll.ViewName);
+        _shell = Facade.Mint(FacadeKind.Scene, _scene);
+        if (!_scene.IsNull && _shell != 0 && !SceneDb.SceneIsWorld[_scene.Index])
+        {
+            _body = Create(registry, "pmh0");
+            nint parent = Facade.ObjectShell(_body);
+            ((delegate* unmanaged<nint, int, void>)LiveArea.GobSlot(parent, 34))(parent, EngineLayout.GobKindCreature);
+            ((delegate* unmanaged<nint, void>)LiveArea.GobSlot(parent, 67))(parent);
+            ObjectSlots.JoinScene(_body, parent, _scene, _shell);
+            DbAnim.ComposeFor(_body);
+            return;
+        }
+        throw new InvalidDataException("Missing separate CX model preview scene.");
+    }
+
+    private static DbId Create(SeamRegistry registry, string resource)
+    {
+        var create = (delegate* unmanaged<nint, nint, nint, nint>)registry.Replacements
+            .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
+        nint shell;
+        fixed (byte* name = Encoding.UTF8.GetBytes(resource + "\0")) shell = create((nint)name, 0, 0);
+        var id = Facade.ObjectId(shell);
+        if (!SceneDb.Objects.Valid(id)) throw new InvalidDataException($"Missing installed preview model {resource}.");
+        SceneDb.ObjFlags[id.Index] |= ObjFlag.Gui;
+        return id;
+    }
+
+    internal void Admit(SeamRegistry registry, int index)
+    {
+        var selected = SceneFeed.BlindLights;
+        var input = _inputs[index];
+        var id = _riders[index] = Create(registry, input.Model);
+        LiveArea.SyncPreviewLight(id, _body, _scene, input, input.Attached);
+        if (DbAnim.PlayAnimation(id, input.Clip, input.Speed, 3, 0) == 0)
+            throw new InvalidDataException($"Missing installed preview animation {input.Clip}.");
+        if (index == 2) LiveArea.SyncPreviewLight(_riders[0], _body, _scene, _inputs[0], false);
+        LiveArea.AnimateScene(_shell, .016f);
+        if (SceneFeed.BlindLights != selected)
+            throw new InvalidDataException("A preview changed the selected world light.");
+    }
+
+    internal void Verify(int phase)
+    {
+        int active = phase == 3 ? 2 : 0;
+        for (int i = 0; i < phase; i++)
+        {
+            var id = _riders[i];
+            bool attached = SceneDb.ObjAttachTo[id.Index] == _body && SceneDb.ObjScene[id.Index] == _scene;
+            if ((i == active) != attached || !attached &&
+                    (!SceneDb.ObjAttachTo[id.Index].IsNull || !SceneDb.ObjScene[id.Index].IsNull))
+                throw new InvalidDataException($"Wrong preview light membership {phase}/{i}.");
+        }
+        int found = 0;
+        for (int k = 0; k < DbInputs.LightCount; k++)
+        {
+            if (!DbInputs.Light(k, out var light) || light.Obj.IsNull || !_riders.AsSpan().Contains(light.Obj)) continue;
+            for (int j = 0; j < FrameInputs.LiveLightCount; j++)
+                if (FrameInputs.AreaLightId[j] == light.Id)
+                    throw new InvalidDataException("Preview light leaked into active world lighting.");
+            if (light.Obj == _riders[active] && light.Enabled)
+            {
+                ++found;
+                Console.WriteLine($"CX preview phase={phase} clip={_inputs[active].Clip} world=False radius={light.Radius} position={light.Position}");
+            }
+        }
+        if (found == 0) throw new InvalidDataException("No live light part on the preview.");
+    }
+
+    public void Dispose()
+    {
+        if (_shell == 0) return;
+        var selected = SceneFeed.BlindLights;
+        foreach (var rider in _riders)
+            if (SceneDb.Objects.Valid(rider)) ObjectSlots.DestroyRecord(rider);
+        if (SceneDb.Objects.Valid(_body)) ObjectSlots.DestroyRecord(_body);
+        Facade.Retire(_shell);
+        _shell = 0;
+        DbScene.Destroy(_scene);
+        if (SceneFeed.BlindLights != selected || _riders.Any(id => SceneDb.Objects.Valid(id)))
+            throw new InvalidDataException("Preview release affected the world or retained a rider.");
+        Console.WriteLine("CX preview light objects released");
+    }
+}

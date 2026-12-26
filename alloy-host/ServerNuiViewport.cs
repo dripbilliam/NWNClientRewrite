@@ -98,7 +98,7 @@ internal sealed partial class LiveArea
         private List<DbId>? _materialRiders;
         private byte[] _bodyValues = [], _helmetValues = [];
         private readonly Dictionary<int, DbId> _lights = new();
-        private readonly List<(ushort Row, int Scope, DbId Rider, NuiModelVfx.SourceLight Input)> _listedLights = [];
+        private readonly List<(ushort Row, int Scope, DbId Rider, NuiSourceLight Input)> _listedLights = [];
         private readonly List<DbId> _effects = [];
         private readonly List<(DbId Rider, NuiModelPhaseOwner Timer)> _modelPhases = [];
         private readonly Dictionary<DbId, NuiCurveOwner> _curves = new();
@@ -324,7 +324,7 @@ internal sealed partial class LiveArea
 
         // NuiModelVfx owns the list. These are the game-side operations on
         // the preview's real scene and never touch the world actor.
-        public bool AddEffect(int appearance, ushort row, byte part, bool mute, NuiModelVfx.SourceEffect? source)
+        public bool AddEffect(int appearance, ushort row, byte part, bool mute, NuiSourceEffect? source)
         {
             RequireLive();
             if (LiveClient.NuiAppearances() is not { } chat)
@@ -382,7 +382,7 @@ internal sealed partial class LiveArea
                     for (int i = 0; i < _listedLights.Count; i++)
                     {
                         var item = _listedLights[i];
-                        SyncLight(item.Rider, item.Input, attached[i] != 0);
+                        SyncPreviewLight(item.Rider, _model, _scene, item.Input, attached[i] != 0);
                     }
                     _listedLights.Add((row, scope, listedRider, admitted));
                     LiveClient.NuiTrialProbe?.ObservedListedLight(_model, row, listedRider);
@@ -410,11 +410,11 @@ internal sealed partial class LiveArea
                 }
             }
 
-            DbId StartLight(NuiModelVfx.SourceLight program)
+            DbId StartLight(NuiSourceLight program)
             {
                 var rider = Create(program.Model);
                 if (rider.IsNull) return default;
-                SyncLight(rider, program, program.Attached);
+                SyncPreviewLight(rider, _model, _scene, program, program.Attached);
                 PlayViewClip(rider, program.Clip, program.Speed);
                 return rider;
             }
@@ -475,14 +475,11 @@ internal sealed partial class LiveArea
             return played;
         }
 
-        private void OnLightState(int id, NuiModelVfx.SourceLight light)
+        private void OnLightState(int id, NuiSourceLight light)
         {
             if (!_lights.TryGetValue(id, out var rider)) return;
-            SyncLight(rider, light, light.Attached);
+            SyncPreviewLight(rider, _model, _scene, light, light.Attached);
         }
-
-        private void SyncLight(DbId rider, NuiModelVfx.SourceLight light, bool attached) =>
-            SyncViewLight(rider, _model, _scene, light.Anchor, light.Head, new(0, light.Forward, light.Up), attached);
 
         // A freeze gates only the creature's own animation owners, never
         // the scene, the attached effects, or the actor being previewed.

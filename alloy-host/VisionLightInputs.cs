@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
+using CX.Services.Nui;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -27,6 +28,10 @@ internal sealed partial class LiveArea
             throw;
         }
     }
+
+    internal static void SyncPreviewLight(DbId rider, DbId parent, DbId scene,
+        NuiSourceLight light, bool attached) =>
+        SyncViewLight(rider, parent, scene, light.Anchor, light.Head, new(0, light.Forward, light.Up), attached);
 
     internal static unsafe void SyncViewLight(DbId rider, DbId parent, DbId scene, string anchor, string head,
                                              Vector3 offset, bool attached)
@@ -54,18 +59,12 @@ internal sealed partial class LiveArea
         // The real CX parent and child own the attachment and pose.
         nint owner = PlacementShell(scene, parent);
         if (Facade.ObjectId(owner) != parent) throw new InvalidOperationException("Invalid CX vision parent shell.");
-        int source = ObjectSlots.PartByName(parent, head);
         Vector3 position = offset;
         var rotation = EQuat.Identity;
-        if (source >= 0)
-        {
-            var get = (delegate* unmanaged<nint, nint, EVec*, EQuat*, int>)GobSlot(owner, 42);
-            EVec socket;
-            fixed (byte* name = Encoding.UTF8.GetBytes(head + "\0"))
-                if (get(owner, (nint)name, &socket, &rotation) == 0)
-                    throw new InvalidDataException("CX could not read the vision socket.");
-            position += socket.V;
-        }
+        var get = (delegate* unmanaged<nint, nint, EVec*, EQuat*, int>)GobSlot(owner, 42);
+        EVec socket;
+        fixed (byte* name = Encoding.UTF8.GetBytes(head + "\0"))
+            if (get(owner, (nint)name, &socket, &rotation) != 0) position += socket.V;
         var set = (delegate* unmanaged<nint, nint, EVec, EQuat, int>)GobSlot(shell, 41);
         if (set(shell, 0, EVec.From(position), rotation) == 0)
             throw new InvalidDataException("CX refused the vision effect pose.");

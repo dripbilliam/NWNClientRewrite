@@ -15,6 +15,7 @@ internal sealed unsafe class VisionSessionCheck : IDisposable
     private static readonly Vector3 Offset = new(0, .75f, .5f);
     private DbId _scene, _actor, _effect;
     private int _phase;
+    private readonly PreviewLightCheck _preview = new();
 
     private void Start(SeamRegistry registry, DbId scene, nint world)
     {
@@ -57,6 +58,7 @@ internal sealed unsafe class VisionSessionCheck : IDisposable
         if (FrameInputs.Blind != blind || FrameInputs.LightScene != scene.Value)
             throw new InvalidDataException($"Incorrect CX vision state in phase {_phase}.");
         if (_phase == 0 || _phase >= 5) return false;
+        if (_phase is >= 1 and <= 3) _preview.Verify(_phase);
         int count = FrameInputs.LiveLightCount;
         Console.WriteLine($"CX vision phase={_phase} blind={FrameInputs.Blind} live={count} " +
             $"ambient={FrameInputs.AreaAmbient} diffuse={FrameInputs.HasAreaDiffuse} fog={FrameInputs.FogColor} pages={LightmapBake.VkLivePages}");
@@ -82,7 +84,10 @@ internal sealed unsafe class VisionSessionCheck : IDisposable
     {
         switch (_phase)
         {
-            case 0: Start(registry, scene, world); break;
+            case 0:
+                Start(registry, scene, world);
+                _preview.Begin(registry);
+                break;
             case 1:
                 LiveArea.SyncViewLight(_effect, _actor, scene, "root", "headconjure", Offset, false);
                 if (!SceneDb.ObjScene[_effect.Index].IsNull || !SceneFeed.BlindLights.IsNull)
@@ -102,6 +107,7 @@ internal sealed unsafe class VisionSessionCheck : IDisposable
                 break;
             default: return true;
         }
+        if (_phase < 3) _preview.Admit(registry, _phase);
         return ++_phase == 5;
     }
 
@@ -114,6 +120,7 @@ internal sealed unsafe class VisionSessionCheck : IDisposable
 
     public void Dispose()
     {
+        _preview.Dispose();
         if (SceneDb.Objects.Valid(_effect))
         {
             LiveArea.ReleaseVisionSelection(_scene, _effect);
