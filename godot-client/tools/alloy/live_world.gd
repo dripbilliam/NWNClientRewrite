@@ -2647,7 +2647,7 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	_world_requested = true
 	var submitted_id := int(world.controlled_id)
 	var submitted_generation := _generation
-	if not present_world(delta, submitted_id, timing.now_ms, wind):
+	if not present_world(delta, submitted_id, timing.now_ms, wind, session.get("keyboard")):
 		if _loading_owner and not _loading_pixels_current(): _loading_lost()
 		return
 	if not _sample_presented_focus(world, submitted_generation, submitted_id): return
@@ -2746,7 +2746,7 @@ func options_pointer(event: InputEventMouse, button: int, down: bool, wheel: int
 	if flags & 1: return true
 	return frame.pointer(event, hit, button, down)
 
-func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -> bool:
+func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array, keyboard = null) -> bool:
 	var size := _root.size
 	if not _root.visible or _root.mode == Window.MODE_MINIMIZED or size.x <= 0 or size.y <= 0:
 		_hide_world()
@@ -2783,8 +2783,11 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 	_presenting = true
 	var options_shown := options_active and _login_view < 0 and _options_parent(menu)
 	var ticket: Dictionary = menu.modal_lease.ticket if options_shown else {}
+	# stop(false) and focus loss can clear the held slots without another drive command.
+	var has_drive := is_instance_valid(keyboard) and not keyboard.is_queued_for_deletion()
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"draw", epoch, size.x, size.y,
-			delta, controlled_id, now_ms, wind[0], wind[1], wind[2], _root.content_scale_factor, int(options_active), int(options_shown))
+			delta, controlled_id, now_ms, wind[0], wind[1], wind[2], _root.content_scale_factor, int(options_active), int(options_shown),
+			keyboard.drive_keys() if has_drive else PackedInt32Array(), keyboard.drive_walk() if has_drive else 0)
 	_presenting = false
 	if not _focus_releases.is_empty():
 		if functional_check: print("ALLOY focus release after draw • ", _focus_releases.size())

@@ -656,7 +656,7 @@ struct Client {
  int (*party_anchor)(int, int64_t, const char*, float*);
  int (*party_bounds)(int, int64_t, const char*, float*);
  int (*pick_party)(int, int64_t, int, int, char*, int);
- int (*draw)(int, int, int, double, int64_t, int, double, double, double, double, int, int);
+ int (*draw)(int, int, int, double, int64_t, int, double, double, double, double, int, int, const int*, int, int);
  int (*hide_world)(int);
  int (*retire)();
  int (*shutdown)();
@@ -1235,7 +1235,7 @@ void bind_client() {
  bind("PartyAnchor", api.party_anchor);
  bind("PartyBounds", api.party_bounds);
  bind("PickParty", api.pick_party);
- bind("Draw", api.draw);
+ bind("DrawWithDrive", api.draw);
  bind("HideWorld", api.hide_world);
  bind("Retire", api.retire);
  bind("Shutdown", api.shutdown);
@@ -3310,9 +3310,9 @@ Method methods[] = {
  {Op::PartyAnchor, "party_anchor", "ils", {"generation", "owner", "hook"}},
  {Op::PartyBounds, "party_bounds", "ils", {"generation", "owner", "model"}},
  {Op::PickParty, "pick_party", "ilii", {"generation", "owner", "x", "y"}},
- {Op::Draw, "draw", "iiifuiffffii", {"generation", "width", "height",
+ {Op::Draw, "draw", "iiifuiffffiiIi", {"generation", "width", "height",
                                      "delta", "controlled_id", "world_ms", "wind_x", "wind_y", "wind_z", "gui_scale",
-                                     "options_active", "options_shown"}},
+                                     "options_active", "options_shown", "drive_keys", "drive_walk"}},
  {Op::HideWorld, "hide_world", "i", {"generation"}},
  {Op::Retire, "retire", "", {}},
  {Op::Shutdown, "shutdown", "", {}},
@@ -5824,10 +5824,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) { result.emplace(name); return {}; }
    break;
   }
-  case Op::Draw:
+  case Op::Draw: {
+   PackedInput keys(args[12], as_indices);
    rc = client.draw(integers[0], integers[1], integers[2], numbers[3], id, integers[5],
-                    numbers[6], numbers[7], numbers[8], numbers[9], integers[10], integers[11]);
+                    numbers[6], numbers[7], numbers[8], numbers[9], integers[10], integers[11],
+                    keys.count ? keys.indices() : nullptr, keys.count, integers[13]);
    break;
+  }
   case Op::HideWorld:
    rc = client.hide_world(integers[0]);
    break;

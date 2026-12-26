@@ -460,9 +460,9 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int Draw(int generation, int width, int height,
+    public static int DrawWithDrive(int generation, int width, int height,
                            double delta, long controlled, int nowMs, double windX, double windY, double windZ, double guiScale,
-                           int optionsActive, int optionsShown)
+                           int optionsActive, int optionsShown, int* driveKeys, int driveCount, int driveWalk)
     {
         LiveTiming? timing = null;
         try
@@ -520,8 +520,13 @@ public static unsafe partial class LiveClient
             AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, true, (float)delta, guiScale: (float)guiScale);
             timing?.Present();
             long previous = vk.Presents;
-            if (!ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
-                throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
+#if NWNANALOG_STANDALONE
+            using (LoadingDrive.Borrow(new ReadOnlySpan<int>(driveKeys, driveCount), driveWalk))
+#endif
+            {
+                if (!ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
+                    throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
+            }
             try
             {
                 if (GobGlow.TexName(out bool final, out string glow) == 0 && final && glow.Length != 0)

@@ -86,6 +86,12 @@ internal static unsafe class WorldSessionCheck
                 throw new InvalidDataException("CX dropped the active silhouette on a repeated request.");
             if (reentry)
             {
+                // Exercise a held slot with no new key-down for the cover to consume.
+                foreach (string drive in new[] { "strafe", "walk" })
+                {
+                    LightmapBake.BeginAreaLoad();
+                    LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(reentry, gui, panel, bar, drive: drive));
+                }
                 // Travel, then disconnect before the destination's first presentation.
                 int previous = AlloyRenderer.FrameSeq;
                 // The installed area has no NUI, modal dialogs, keyboard editor,
@@ -169,7 +175,8 @@ internal static unsafe class WorldSessionCheck
             throw new InvalidDataException("World session retained resources.");
     }
 
-    private static void Draw(bool reentry, DbId gui, DbId panel, DbId bar, bool leaveDuringHold = false)
+    private static void Draw(bool reentry, DbId gui, DbId panel, DbId bar, bool leaveDuringHold = false,
+        string? drive = null)
     {
         var vk = AlloyDevice.VulkanMade ?? throw new InvalidOperationException("No device.");
         var frames = FrameRegistry.Global;
@@ -238,7 +245,8 @@ internal static unsafe class WorldSessionCheck
                 throw new InvalidDataException("Missing native loading view or installed artwork.");
             var artwork = LoadingBarBinding.ArtTexture(panel, "ls_load", replaced);
             bool coverObserved = false;
-            bool releasedOnFirstPresent = false;
+            bool releasedOnFirstPresent = false, driveSent = false;
+            int[] slots = new int[6];
             // A new visible material may first request its textures during PrePresent.
             // Require real resident materials on the subsequent submitted view.
             int slot = RustHost.CasterSnapshot().FrameSeq;
@@ -299,7 +307,17 @@ internal static unsafe class WorldSessionCheck
                     }
                     catch (InvalidOperationException e) when (e.Message == "Stale CX loading completion.") { }
                 }
-                frames.Run(FramePhase.PrePresent);
+                bool moving = drive != null && coverObserved && !driveSent;
+                if (moving && drive == "strafe") slots[5] = 1;
+                using (LoadingDrive.Borrow(slots, moving && drive == "walk" ? 1 : 0))
+                    frames.Run(FramePhase.PrePresent);
+                if (LoadingDrive.Current != null) throw new InvalidDataException("CX retained a previous input frame.");
+                if (moving)
+                {
+                    driveSent = true;
+                    Console.WriteLine($"CX loading drive {drive} held={LightmapBake.Held} app={!UiHostService.LiveInternal().IsNull}");
+                    slots[5] = 0;
+                }
                 RustHost.LoadBarState(out bool covering, out bool skip, out float output);
                 if (TextRig.ViewportW != 640 || TextRig.ViewportH != 360)
                     throw new InvalidDataException("CX did not sample the loading viewport.");
@@ -372,6 +390,7 @@ internal static unsafe class WorldSessionCheck
                 if (frame >= 3 && baked > 0 && delivered.Ready && !LightmapBake.Held) break;
                 if (frame > 4) Thread.Sleep(8);
             }
+            if (drive != null && !driveSent) throw new InvalidDataException("Missing held movement input.");
             RustHost.LoadBarState(out bool active, out bool canSkip, out _);
             Console.WriteLine($"CX load cover observed={coverObserved} active={active} skip={canSkip} " +
                 $"held={LightmapBake.Held} firstRelease={releasedOnFirstPresent}");
