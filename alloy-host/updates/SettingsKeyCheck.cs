@@ -14,6 +14,7 @@ internal static class SettingsKeyCheck
     internal static void Install(ExtenderLog log, HookService hooks)
     {
         int count = UiHost.Windows.Count;
+        Theme.Apply();
         _ = General.G;
         new KnobPanelService().Initialize(log, hooks);
         if (UiHost.Windows.Count != count + 1 || UiHost.Windows[count] is not
@@ -183,11 +184,9 @@ internal static class SettingsKeyCheck
                 held = shift;
                 Send(keys[16], held);
                 present();
-                panel.PollHeldModifier(panel.WindowModifiers!.Value);
                 if (!panel.WaitingAny) throw new InvalidDataException("Shift committed while held.");
                 held = 0;
                 present();
-                panel.PollHeldModifier(panel.WindowModifiers!.Value);
                 if (panel.WaitingAny || second.V != names[(int)keys[16]])
                     throw new InvalidDataException($"Shift release failed: {second.V}");
 
@@ -322,7 +321,8 @@ internal static class SettingsKeyCheck
     {
         KnobPanelService.ReleaseStandalone();
         if (KnobPanelService.StandalonePanel != null || KnobPanelService.StandaloneWindow != null ||
-            WindowSnap.HasSource(WindowSnap.Order.Settings) || UiHost.Windows.Contains(_window!))
+            WindowSnap.HasSource(WindowSnap.Order.Settings) || UiHost.Windows.Contains(_window!) ||
+            KnobPanelService.StandaloneVertices != 0)
             throw new InvalidDataException("CX settings window or snap source survived release.");
         _window = null;
         Console.WriteLine("CX settings released window and snap source");

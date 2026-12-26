@@ -63,6 +63,7 @@ namespace CX.Ui
             _facePx = _smallPx = 0;
             _epoch = -1;
             _batch = null;
+            StandaloneVertices = 0;
             _log = _panel.Log = null;
         }
     }

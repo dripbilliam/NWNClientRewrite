@@ -1045,6 +1045,12 @@ Self-approved the necessary #44 input access only after pushing and verifying pr
 
 Carry only input declarations, per-call key values, names, live modifier reads and lookup callbacks in named bridge files for KnobPanel, KeyNames and Rust capture. The standalone branch may parameterize the existing comparisons in cx_core ui knob_panel, connect the FFI beside its existing state sanitizer, and allow the scoped calls in KeyNames, KnobPanel.KeyRow and KnobPanelService for this owner. Keep the original parser, key priority, hold, release, mouse handling, choice, conflict and confirmation rules. No changes to other panels, game mapping, command execution, rendering, original startup or pristine sources. The world action lookup and actual frame draw require separate verification.
 
+### 117. Admit the registered CX settings window to its v0.18.6 Vulkan recorder
+
+Self-approved only the necessary #44 draw gate and existing submission observation after verifying pushed project a94a881281786411b3f36e5ca78705b2c0679867 and matching standalone 3c566ebc05ad45389ca60126faf8e30ade4daeec. With no draw changes, both installed menu catalogs presented real frames through SeamDraw, UiHost and GuiPass. The open service still emitted zero commands with zero changed center pixels. Its Shift capture stayed pending after release. KnobPanelService.Draw returns at NullGl.Active or Gl.Init. The former needs the original SDL window creation and import hooks. The latter logged unresolved SDL_GL_GetProcAddress. No public input, registration or project-only bridge can reach the rest of this private method. A host draw call or imitation of either flag would bypass ownership.
+
+Allow one guarded entry in KnobPanelService.Draw on the separate branch. The project KnobPanel.Recorder.Bridge.cs may check the actual active GuiPass, Vulkan and TextRig recording for this window's own band and observe that band's submitted float count around the original call. Reset the observation on release. Preserve CX's surface transitions, held-key poll, layout, emission, layer order and original-game guard. No changes to skin lookups, application settings, shaders, GL flags or the pristine release.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

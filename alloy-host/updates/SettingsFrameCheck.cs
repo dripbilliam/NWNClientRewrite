@@ -19,6 +19,7 @@ internal static class SettingsFrameCheck
         if (!GameGate.AtMainMenu || !GuiPass.Capturing || !Renderer.OnVulkan || !TextRig.Ready ||
             window.PanelBlocked || vk.HostFrameHeld)
             throw new InvalidDataException("Settings frame has no live Vulkan menu.");
+        bool open = panel.Open;
         int draw = UiHost.DrawFrameNo;
         int sequence = AlloyRenderer.FrameSeq;
         long count = vk.Presents;
@@ -39,7 +40,17 @@ internal static class SettingsFrameCheck
             !GameGate.AtMainMenu || !UiHost.Windows.Contains(window) || window.PanelBlocked)
             throw new InvalidDataException("CX settings did not receive one full frame.");
         Console.WriteLine($"CX settings frame open={panel.Open} waiting={panel.WaitingAny} commands={stream.CmdN} floats={stream.VertN} changed={changed} nullGl={NullGl.Active} vk={Renderer.OnVulkan}");
-        if (stream.CmdN != 0 || stream.VertN != 0 || changed != 0 || panel.Open != panel.WaitingAny)
-            throw new InvalidDataException("Recheck the stock CX draw and release gate.");
+        int floats = KnobPanelService.StandaloneVertices;
+        int skins = 0, text = 0;
+        foreach (ref readonly var cmd in stream.Cmds.AsSpan(0, stream.CmdN))
+        {
+            if (cmd.Kind == UiDrawKind.Skin && cmd.Tex != 0) skins++;
+            if (cmd.Kind == UiDrawKind.Text) text++;
+        }
+        Console.WriteLine($"CX settings output open={open} own={floats} text={text} skin={skins} native={Theme.IsNative}");
+        if (panel.Open != open || TextRig.RecordingInto(stream) ||
+            (open ? floats <= 0 || floats > stream.VertN || text == 0 || changed == 0
+                  : floats != 0 || stream.CmdN != 0 || stream.VertN != 0 || changed != 0 || panel.WaitingAny))
+            throw new InvalidDataException("Settings draw or withdrawal did not reach Vulkan.");
     }
 }
