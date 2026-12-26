@@ -92,6 +92,15 @@ $env:NWNANALOG_CHECK_SOURCES = Join-Path $fixture 'preview-sources.json'
 $env:NWNANALOG_WEATHER_INPUTS = Join-Path $fixture 'daynight-area-check.json'
 & node "$source/tools/alloy/weather_inputs.mjs" --install $game --output $env:NWNANALOG_WEATHER_INPUTS --lightning
 if ($LASTEXITCODE) { throw 'Installed Chapter 1 lighting inputs unavailable.' }
+$spellLog = Join-Path $fixture 'spell-inputs.txt'
+$env:NWNANALOG_SPELL_INPUTS = Join-Path $fixture 'spell-inputs.json'
+& $godot --headless --path $source --no-header --quit-after 12000 --script res://tools/alloy/spell_catalog_check.gd -- $game $env:NWNANALOG_SPELL_INPUTS 2>&1 |
+    Out-File -LiteralPath $spellLog -Encoding utf8
+if ($LASTEXITCODE -or (Select-String -LiteralPath $spellLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+    !(Select-String -LiteralPath $spellLog -SimpleMatch 'Installed CX spell rows ' -Quiet)) {
+    Get-Content -LiteralPath $spellLog -Tail 12
+    throw "Failed installed spell inputs. See $spellLog"
+}
 $noteLog = Join-Path $fixture 'note-inputs.txt'
 $env:NWNANALOG_NOTE_INPUTS = Join-Path $fixture 'note-inputs.json'
 & $godot --headless --path $source --no-header --quit-after 12000 --script res://tools/alloy/map_shortcut_check.gd -- "--install=$game" "--note-inputs=$env:NWNANALOG_NOTE_INPUTS" 2>&1 |

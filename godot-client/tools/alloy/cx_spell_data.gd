@@ -126,11 +126,9 @@ func sync(generation: int, view: int, actor: Dictionary) -> String:
 	ready = true
 	return ""
 
-func _table(text) -> String:
-	var labels: Array = []
-	var fields := PackedInt32Array()
-	var domains := PackedInt32Array()
-	var costs := PackedInt32Array()
+# Physical spell rows, including empty sub-radial slots. CX owns the
+# master and child checks. Retained builds consume the original 15 words.
+static func spell_rows(text, labels: Array, fields: PackedInt32Array, with_feats: bool) -> String:
 	var table: Dictionary = text.tables.spells
 	var lookup := Columns.columns(table)
 	for id in table.orderedRows.size():
@@ -156,15 +154,29 @@ func _table(text) -> String:
 			var child := Columns.integer(table, id, "SubRadSpell%d" % slot, lookup)
 			if not child.ready: return "Unresolved spell %d SubRadSpell%d" % [id, slot]
 			fields.append(int(child.value) if child.ok else -1)
-	table = text.tables.domains
-	lookup = Columns.columns(table)
+		if with_feats:
+			var feat := Columns.integer(table, id, "FeatID", lookup)
+			if not feat.ready: return "Unresolved spell %d FeatID" % id
+			fields.append(int(feat.value) if feat.ok else 0)
+	return ""
+
+func _table(text) -> String:
+	var labels: Array = []
+	var fields := PackedInt32Array()
+	var domains := PackedInt32Array()
+	var costs := PackedInt32Array()
+	var catalog := ClassDB.class_has_method(BACKEND, &"cx_spell_catalog")
+	var error := spell_rows(text, labels, fields, catalog)
+	if not error.is_empty(): return error
+	var table: Dictionary = text.tables.domains
+	var lookup := Columns.columns(table)
 	for id in table.orderedRows.size():
 		for level in 10:
 			var spell := Columns.integer(table, id, "Level_%d" % level, lookup)
 			if not spell.ready: return "Unresolved domain %d spell level %d" % [id, level]
 			domains.append(int(spell.value) if spell.ok else -1)
 	for bit in [1, 2, 4, 8, 16, 32]: costs.append(_desktop.rules.meta_cost(bit))
-	return ClassDB.class_call_static(BACKEND, &"cx_spell_table", _generation, _view, labels, fields, costs, domains)
+	return ClassDB.class_call_static(BACKEND, &"cx_spell_catalog" if catalog else &"cx_spell_table", _generation, _view, labels, fields, costs, domains)
 
 # The native minimum-ability getter exempts the same class enum as
 # src/spell_book.js spellMinAbilityMet, before looking at SpellCaster.

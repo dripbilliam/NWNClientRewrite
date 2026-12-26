@@ -1,0 +1,45 @@
+extends SceneTree
+# Read installed player-facing rows using the same table, language and
+# revision producer as the client. Only the private fixture receives them.
+const Catalog = preload("res://systems/native_data/resource_catalog.gd")
+const Talk = preload("res://systems/native_data/talk_text.gd")
+const Table = preload("res://systems/native_data/two_da.gd")
+const Data = preload("res://tools/alloy/cx_spell_data.gd")
+
+func _initialize() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() != 2 or not _read(args[0], args[1]):
+		push_error("Installed CX spell data unavailable")
+		quit(1)
+		return
+	quit(0)
+
+func _read(install: String, path: String) -> bool:
+	var catalog := Catalog.new()
+	var text := Talk.new()
+	if not catalog.mount_install(install) or not text.base.open_file(install.path_join("lang/en/data/dialog.tlk")):
+		return false
+	var parser := Table.new()
+	text.publish_table("spells", parser.parse(catalog.read_resource("spells", 2017).get_string_from_ascii()))
+	if not parser.failure.is_empty(): return false
+	var labels := []
+	var fields := PackedInt32Array()
+	var error := Data.spell_rows(text, labels, fields, true)
+	if not error.is_empty():
+		push_error(error)
+		return false
+	var count: int = text.tables.spells.orderedRows.size()
+	if count == 0 or fields.size() != count * 16 or labels.size() != count * 5: return false
+	var old_labels := []
+	var old := PackedInt32Array()
+	if not Data.spell_rows(text, old_labels, old, false).is_empty() or old_labels != labels or old.size() != count * 15:
+		return false
+	for i in count:
+		for j in 15:
+			if old[i * 15 + j] != fields[i * 16 + j]: return false
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null: return false
+	file.store_string(JSON.stringify({"labels": labels, "fields": fields}))
+	file.close()
+	print("Installed CX spell rows ", count, " retained=15 current=16")
+	return true

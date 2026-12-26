@@ -70,6 +70,7 @@ internal static unsafe class WorldSessionCheck
             foreach (var afterBuild in registry.AfterBuild) afterBuild();
             if (!reentry) PreviewLightCheck.CheckViewport(log, registry);
             if (!reentry) LiveArea.CheckInstalledEditor();
+            SpellCatalogCheck.Run(reentry);
             var refusals = LightmapBake.LoadRefusals;
             LightmapBake.BeginAreaLoad();
             LightmapBake.FinishAreaLoad(false);
