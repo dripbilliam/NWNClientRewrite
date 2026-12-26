@@ -348,6 +348,35 @@ internal static unsafe class PreviewViewportCheck
             if (Present(id) != original || NuiFlush.StandaloneFrames != primed + 1)
                 throw new InvalidDataException("Rebound recorder did not display the same lit model.");
 
+            const string listed = "175,247,243,153";
+            var blind = SceneFeed.BlindLights;
+            DbId[] CheckLights(LiveArea.IPreviewEffects mount, int applications, bool muted)
+            {
+                DbId owner = Facade.ObjectId(slot.Doll.Model);
+                DbId localScene = Facade.SceneId(slot.Doll.Scene);
+                var riders = mount.Riders;
+                if (slot.Doll.Mounted != mount || slot.Doll.Creature != 0 || Resolve(widget!) != id ||
+                    !SceneDb.Scenes.Valid(localScene) || localScene == worldScene || !SceneDb.Objects.Valid(owner) ||
+                    mount.Calls != 4 * applications || mount.Rejected != applications || mount.Muted != muted ||
+                    riders.Length != 3 || riders.Distinct().Count() != 3 || SceneFeed.BlindLights != blind)
+                    throw new InvalidDataException($"Listed admission calls={mount.Calls} failed={mount.Rejected} riders={riders.Length} muted={mount.Muted}.");
+                for (int i = 0; i < riders.Length; i++)
+                {
+                    var rider = riders[i];
+                    if (!SceneDb.Objects.Valid(rider) || SceneDb.ObjModel[rider.Index]?.Name != "fx_light_clr" ||
+                        (i == 2 ? SceneDb.ObjScene[rider.Index] != localScene || SceneDb.ObjAttachTo[rider.Index] != owner :
+                            !SceneDb.ObjScene[rider.Index].IsNull || !SceneDb.ObjAttachTo[rider.Index].IsNull))
+                        throw new InvalidDataException($"Wrong listed light or attachment at {i}.");
+                }
+                return riders;
+            }
+
+            void CheckLightsGone(DbId[] priorLights)
+            {
+                if (priorLights.Any(light => SceneDb.Objects.Valid(light)) || SceneFeed.BlindLights != blind)
+                    throw new InvalidDataException("A preview left a light in the registry or changed the world selection.");
+            }
+
             PoseSessionCheck.WithPlayer(log, hooks, registry, worldScene, actor =>
             {
                 var definition = SceneDb.ObjModel[actor.Index] ?? throw new InvalidDataException("Missing player model.");
@@ -634,6 +663,23 @@ internal static unsafe class PreviewViewportCheck
                         SceneDb.ObjScene[actor.Index] != worldScene || slot.Gear.Input?.Helmet != null)
                         throw new InvalidDataException("Helmet preview changed the admitted actor.");
                     Console.WriteLine($"CX helmet live socket={originalSocket >= 0} pieces={helmetBody.Length} actor=unchanged released=True");
+                    _appearance = new InstalledAppearance(table);
+                    try
+                    {
+                        Update("vfxmute", "1");
+                        Update("vfx", listed);
+                        Present();
+                        var receiver = (LiveArea.IPreviewEffects)slot.Doll.Mounted!;
+                        var lamps = CheckLights(receiver, 1, true);
+                        Update("vfx", "");
+                        Update("vfxmute", "0");
+                        Present();
+                        CheckLightsGone(lamps);
+                        if (receiver.Riders.Length != 0 || !replacement.Current || SceneDb.ObjScene[actor.Index] != worldScene)
+                            throw new InvalidDataException("The mounted list escaped the player preview.");
+                        Console.WriteLine("CX listed player=16 private=3 actor=unchanged clear=clean");
+                    }
+                    finally { _appearance = null; }
                     Console.WriteLine("CX wear invalid=refused mixed=switched lookup=unwound retried=lit");
                     Console.WriteLine("CX wear id=2a late=lit reuse=fresh withdrawn=hidden retry=clear failed=clean restored=lit");
                 }
@@ -1079,7 +1125,6 @@ internal static unsafe class PreviewViewportCheck
                     throw new InvalidDataException("Cloak-only dressing survived the target change.");
                 Console.WriteLine("CX cloak reuse=fresh shoulders=hidden,restored priority=last invalid=refused clear=clean");
 
-                const string listed = "175,247,243,153";
                 Update("target", "app:16");
                 Update("vfxmute", "1");
                 for (int frame = 0; frame < 60 && Resolve(widget!) == 0; ++frame) Present();
@@ -1087,16 +1132,63 @@ internal static unsafe class PreviewViewportCheck
                     source.VisualEffectRows() <= 247 || !ObjectFns.ResourcePresent("fx_light_clr") ||
                     NuiModelVfx.Parse(listed).Length != 4 || slot.Doll.Creature != 0)
                     throw new InvalidDataException($"Missing inputs image={Resolve(widget!)}/{id}, mounted={slot.Doll.Mounted is LiveArea.IPreviewEffects}, rows={source.VisualEffectRows()}, model={ObjectFns.ResourcePresent("fx_light_clr")}, parsed={NuiModelVfx.Parse(listed).Length}, actor={slot.Doll.Creature != 0}.");
-                expectedField = "vfx";
-                expectedReason = "creature source is not bound";
-                expectedRefusal = listed;
                 Update("vfx", listed);
                 Present();
+                var firstLights = CheckLights(cleanView, 1, true);
+                int clears = cleanView.Clears;
+                Update("lightambient", "#ff0000");
+                Present();
+                Update("lightambient", "#00ff00");
+                Present();
+                if (cleanView.Clears != clears || !firstLights.SequenceEqual(CheckLights(cleanView, 1, true)))
+                    throw new InvalidDataException("Ambient input restarted the effect list.");
+
+                Update("vfxmute", "0");
+                Present();
+                CheckLightsGone(firstLights);
+                var audible = CheckLights(cleanView, 2, false);
+                var badRow = source.VisualEffectRows().ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (!NuiModelVfx.Problem(badRow, source.VisualEffectRows(), out string badPart, out string badReason))
+                    throw new InvalidDataException("The installed visualeffects limit is not enforced.");
+                expectedField = "vfx";
+                expectedReason = $"{badPart}: {badReason}";
+                expectedRefusal = badRow;
+                Update("vfx", badRow);
+                Present();
                 document!.Tick();
-                if (expectedRefusal != null || Resolve(widget!) != 0 || cleanView.Calls != 0 ||
-                    cleanView.Riders.Length != 0 || slot.Doll.Mounted != null)
-                    throw new InvalidDataException("Unexpected installed effect access.");
-                Console.WriteLine("CX listed control app=16 rows=4 game=absent mounts=0 refused=vfx");
+                CheckLightsGone(audible);
+                if (expectedRefusal != null || cleanView.Calls != 8 || cleanView.Riders.Length != 0)
+                    throw new InvalidDataException("An invalid row reached the receiver.");
+
+                Update("vfx", listed);
+                Update("vfxmute", "1");
+                Present();
+                var beforeSwitch = CheckLights(cleanView, 3, true);
+                Update("target", "app:6");
+                Update("wear", ItemInputs.Helmet);
+                Update("vfxmute", "0");
+                Present();
+                for (int frame = 0; frame < 60 && Resolve(widget!) == 0; ++frame) Present();
+                CheckLightsGone(beforeSwitch);
+                if (cleanView.Calls != 12 || cleanView.Riders.Length != 0 ||
+                    slot.Doll.Mounted is not LiveArea.IPreviewEffects nextView || nextView == cleanView)
+                    throw new InvalidDataException("A retired preview received the new effect inputs.");
+                var afterSwitch = CheckLights(nextView, 1, false);
+                Update("vfx", "");
+                Present();
+                CheckLightsGone(afterSwitch);
+                if (nextView.Riders.Length != 0 || nextView.Calls != 4)
+                    throw new InvalidDataException("Clearing left a listed effect in the mounted preview.");
+
+                expectedReason = "creature source is not bound";
+                expectedRefusal = "all";
+                Update("vfx", "all");
+                Present();
+                document!.Tick();
+                if (expectedRefusal != null || slot.Doll.Mounted != null || Resolve(widget!) != 0)
+                    throw new InvalidDataException("Unsupported mirroring was accepted as a list.");
+                Console.WriteLine("CX listed app=16,6 rows=4 rejected=1 riders=3 attached=last repeat=stable mute=changed invalid=refused replace=clean clear=clean");
+                Update("wear", "");
                 expectedField = "target";
                 expectedReason = "appearance row unavailable";
                 Update("vfx", "");

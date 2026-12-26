@@ -1003,6 +1003,12 @@ After verifying project 74d6b53145db3fafa99958661f0b66c8f5b11f7e with matching s
 
 On the separate branch supply the same validated row, actual cloak table count and colors to the existing Plan check and dressing. Track the winning owner's identity alongside the current body key and clear the dressing on final release. Keep the inputs and lifetime in the existing named standalone bridges wherever possible. Retain CX slot order, both validation checks, retry, light, animation and release. No gameplay equip, synthetic identity in the client, host selection, shader change, effects, announcement, original game behavior change or pristine source edit.
 
+### 109. Supply the mounted scene for explicit model-view effects on v0.18.6
+
+Self-approved only after verifying project a52851142af8c2b62f8adb97511d34589a8e0d3f on the published branch with standalone bundle 2d2e08310b67368beca6dd454df144e7bf46db75. For #41 with #56 both installed Vulkan runs supplied the actual visualeffects row count, a mounted app:16 and an effect-capable viewport via NWNAnalog's NuiAppearance.Bridge.cs and NuiEffectInputs.Bridge.cs. NamedInputs refused the four-row list before any addition. Even with the gate open, NuiModelVfx.Wear exits on a null original-game creature and depends on game-only transform, sound and add/clear calls. A separate partial cannot reach the inside of its loop. Invoking the receiver from the host would bypass CX's own list and row rules.
+
+Allow standalone NuiModelView bridge access to the actual table count and current player, creature or appearance viewport's add and clear operations for explicit lists only. Narrow call sites in NuiModelView.cs may deliver changed lists and mute state after the current mount is known, including on a rebuild, so a replaced owner never receives new effects. NuiModelVfx.cs may take that receiver in its existing Wear loop at the original-game access points. Retain CX's parser, guard, order, refusal and lighting. No fabricated creature, mirror support, capability announcement, shader or original-game behavior change. Keep the release checkout pristine.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
