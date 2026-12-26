@@ -48,13 +48,19 @@ internal sealed partial class LiveArea
                 {
                     // Take only the output of the actual installed producer for this exact dressing.
                     var chest = inputs.GetProperty("armor");
-                    bool dyed = armor.ArmorPartColors.SequenceEqual(chest.GetProperty("channels").EnumerateArray().Select(v => v.GetByte()));
-                    if (!blank || row != 6 || !armor.Armor || armor.Cloak ||
-                        !armor.ArmorParts.SequenceEqual(chest.GetProperty("parts").EnumerateArray().Select(p => p.GetUInt16())) ||
-                        !armor.ArmorColors.SequenceEqual(chest.GetProperty("colors").EnumerateArray().Select(c => c.GetByte())) ||
-                        !dyed && armor.ArmorPartColors.Any(c => c != 255))
+                    var cloak = inputs.GetProperty("cloak");
+                    bool dyed = armor.Armor && armor.ArmorPartColors.SequenceEqual(
+                        chest.GetProperty("channels").EnumerateArray().Select(v => v.GetByte()));
+                    if (!blank || row != 6 || (!armor.Armor && !armor.Cloak) ||
+                        armor.Armor && (!armor.ArmorParts.SequenceEqual(chest.GetProperty("parts").EnumerateArray().Select(p => p.GetUInt16())) ||
+                            !armor.ArmorColors.SequenceEqual(chest.GetProperty("colors").EnumerateArray().Select(c => c.GetByte())) ||
+                            !dyed && armor.ArmorPartColors.Any(c => c != 255)) ||
+                        armor.Cloak && (dyed || armor.CloakModel != cloak.GetProperty("row").GetUInt16() ||
+                            !armor.CloakColors.SequenceEqual(cloak.GetProperty("colors").EnumerateArray().Select(c => c.GetUInt16()))))
                         throw new InvalidDataException("Unexpected CX dressing.");
-                    foreach (var part in chest.GetProperty(dyed ? "dyed" : "models").EnumerateArray())
+                    var models = armor.Cloak ? cloak.GetProperty(armor.Armor ? "together" : "models")
+                        : chest.GetProperty(dyed ? "dyed" : "models");
+                    foreach (var part in models.EnumerateArray())
                     {
                         AppendPiece(factory, _body, _scene.Value, _scene, SceneDb.SceneFacade[_scene.Index],
                             part.GetProperty("model").GetString()!, part.GetProperty("anchor").GetString()!,

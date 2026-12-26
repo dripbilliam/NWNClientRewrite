@@ -165,6 +165,18 @@ func send_hand_inputs(catalog) -> bool:
 	var worn := planner.armored_models(null, tables, catalog, [], words, colors, channels, -1, PackedInt32Array(), true, 6)
 	if not check(worn.size() > 1 and worn[0].model == hands["6"].body, "Missing installed armor: " + planner.failure): return false
 	hands["armor"] = {"base":record.root.BaseItem, "parts":Array(words), "colors":Array(colors), "models":worn}
+	var cape := preload("res://systems/native_data/gff_document.gd").new().parse(catalog.get_resource("x2_it_mcloak001", 2025), "UTI ")
+	if not check(cape.has("root") and cape.root.get("BaseItem") == 80, "Missing installed cloak"): return false
+	var cloak_row := Visual.extended(cape.root, cape.field_types[0], "ModelPart1")
+	var cloak_colors := PackedInt32Array()
+	for key in Visual.COLORS: cloak_colors.append(Visual.read(cape.root, cape.field_types[0], key, 0))
+	var bare := planner.armored_models(null, tables, catalog, [], PackedInt32Array(), PackedInt32Array(),
+			PackedInt32Array(), cloak_row, cloak_colors, true, 6)
+	var together := planner.armored_models(null, tables, catalog, [], words, colors, channels, cloak_row, cloak_colors, true, 6)
+	if not check(bare.size() == 2 and bare[1].model == "pmh0_cloak_002" and bare[1].bitmap == "cloak_002" \
+			and together.size() == worn.size() - 1 and together.back().model == bare[1].model,
+			"Unexpected installed cloak: " + planner.failure): return false
+	hands["cloak"] = {"base":cape.root.BaseItem, "row":cloak_row, "colors":Array(cloak_colors), "models":bare, "together":together}
 	# Change only the torso's first material for the server look check.
 	channels[7 * 6] = 42
 	var dyed := planner.armored_models(null, tables, catalog, [], words, colors, channels, -1, PackedInt32Array(), true, 6)

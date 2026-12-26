@@ -971,6 +971,40 @@ internal static unsafe class PreviewViewportCheck
                     slot.Gear.Waiting || slot.Doll.Mounted is not NuiModelView.IPieceViewport reset || !reset.ItemPieces.IsEmpty)
                     throw new InvalidDataException("Stale dressing after switching to a bare row.");
                 Console.WriteLine("CX armor reuse=fresh withdrawal=hidden literal=dyed torso=42 clear=clean");
+
+                var cloakData = LiveArea.CheckAppearanceData().GetProperty("cloak");
+                int cloakBase = cloakData.GetProperty("base").GetInt32();
+                int[] cloakWords = new int[19];
+                cloakWords[0] = cloakData.GetProperty("row").GetInt32();
+                int[] cloakColors = cloakData.GetProperty("colors").EnumerateArray().Select(x => x.GetInt32()).ToArray();
+                var cloakInfo = inputs.Row(cloakBase);
+                if (NuiModelGear.BodyOf(cloakInfo.EquipSlots) != NuiModelGear.CloakSlot ||
+                    cloakBase != 80 || cloakWords[0] != 3 || !NuiModelGuard.RowInTable(cloakWords[0], cloakInfo.CloakRows) ||
+                    cloakData.GetProperty("models").GetArrayLength() != 2 ||
+                    cloakData.GetProperty("together").GetArrayLength() != 17 ||
+                    !ObjectFns.ResourcePresent("pmh0_cloak_002"))
+                    throw new InvalidDataException("Missing installed cloak or wearable model.");
+                void SupplyCloak() => InventoryAppearance.Publish(inputs.Inventory, headId, cloakBase, 0, cloakWords, cloakColors);
+                inputs.Inventory.Clear();
+                inputs.ItemReads = 0;
+                inputs.Disclosed = true;
+                SupplyCloak();
+                Update("target", "app:6");
+                expectedField = "wear";
+                expectedReason = "body equipment source is not bound";
+                expectedRefusal = "2a";
+                Update("wear", "2a");
+                Present();
+                document!.Tick();
+                if (expectedRefusal != null || slot.Gear.Dress.Cloak || slot.Gear.Waiting || inputs.ItemReads == 0 ||
+                    slot.Doll.Mounted is not NuiModelView.IPieceViewport bareCloak || !bareCloak.ItemPieces.IsEmpty ||
+                    inputs.Opens != 0 || NuiModelView.AdmittedCreature(null) != null)
+                    throw new InvalidDataException("Unexpected cloak result before CX dressing access.");
+                Console.WriteLine("CX cloak control x2_it_mcloak001 row=3 slot=cloak available=pmh0_cloak_002 refused=wear mounted=0");
+                expectedField = "target";
+                expectedReason = "appearance row unavailable";
+                Update("wear", "");
+                Present();
                 inputs.Disclosed = false;
                 inputs.Inventory.Clear();
                 inputs.ItemReads = 0;

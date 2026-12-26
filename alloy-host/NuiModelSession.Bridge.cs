@@ -85,7 +85,7 @@ internal static unsafe partial class NuiModelView
     }
 
     private static NuiModelGear.Dressing? MountedDressing(ViewData v) =>
-        v.Slot.Gear is { Input: not null, Dress: { Armor: true } dress } ? dress : null;
+        v.Slot.Gear is { Input: not null, Dress: var dress } && (dress.Armor || dress.Cloak) ? dress : null;
 
     private static bool OpenCreature(ViewData v, ICreature actor, bool idle)
     {
