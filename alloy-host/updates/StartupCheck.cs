@@ -124,6 +124,7 @@ internal static class StartupCheck
                 FrameDelta.Resolve(log);
                 ClockCheck.Run();
             }
+            if (args is ["--session-textures"]) DayNightSessionCheck.Original(session.Hooks);
             bool withClock = args is not ["--no-clock"];
             if (withClock) NWNAnalog.AlloyHost.WindowInputs.Attach();
             try
@@ -144,6 +145,7 @@ internal static class StartupCheck
                 try { session.Initialize(); throw new InvalidDataException("Duplicate startup accepted"); }
                 catch (InvalidOperationException e) when (e.Message.Contains("already committed")) { }
                 CasterInputCheck.Started(log, session.Hooks);
+                if (args is ["--session-textures"]) DayNightSessionCheck.WithoutArea();
                 if (!GuiPass.Capturing || GuiPass.Screen(out _, out _))
                     throw new InvalidDataException("Expected the GUI to await its first viewport.");
                 try
