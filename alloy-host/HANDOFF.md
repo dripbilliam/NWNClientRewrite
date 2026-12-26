@@ -4,6 +4,8 @@ User direction, 18 December 2026 — actual NWNCX:EE Alloy, no translation layer
 
 ## Current rule and status
 
+- **v0.18.6 #41 with #39, custom quickbar pointer control.** Unchanged standalone 189f56a6, both installed catalogs, entry and reentry. The installed assigned spell, name and icon reached the view. QuickbarServiceCheck sampled its center on three presentations with Shift and Ctrl, Ctrl alone and neither. All four sequences read 0,0,0 and no tooltip callback. The bar remained the hit under NUI, GUI and modal coverage and without focus. The external drag flag, spell slot type and swap readiness also failed to reach the service. The earlier explicit coverage check exercised only the three-argument SlotAt. Window hits and the frame read still lack these inputs. No claim of a live client result.
+
 - **v0.18.6 #41 with #39, stock quickbar lifetime and custom grid.** Section 4.138 after verified 839405b0 and standalone d2a7344e. 189f56a6 connects just the standalone active view to QuickbarService.StockSnapRectOut. Both the direct HUD layout query and snap callback had reported an inactive stock panel when the live viewport arrived. The window dimensions remain available to other panels.
 
   Across two installed sessions, eight stock probes agreed with the live panel and all eight inactive probes returned zero rectangles. Four custom grip tests drew the grid at 640 by 360 and released on focus loss. The full migration build still reports the same 23 initial errors in 11 files. Live pointer, remaining slot actions and DensePerf are open.

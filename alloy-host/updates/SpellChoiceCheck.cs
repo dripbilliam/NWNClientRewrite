@@ -95,7 +95,7 @@ namespace NWNAnalog.Upgrade
             var player = SpellSnapshotCheck.Multiclass();
             var bar = new SpellDropCheck();
             var input = SpellbookService.CheckKeys(bar);
-            string assignedIcon = "";
+            string assignedIcon = "", assignedTitle = "";
             var casts = new SpellCastCheck();
             var prepare = new SpellPreparationCheck();
             player.Examine = _ => throw new InvalidDataException("Unexpected examine.");
@@ -119,7 +119,9 @@ namespace NWNAnalog.Upgrade
                     present();
                     SpellbookService.CheckChoice(bar, reentry, present, registry);
                     RustHost.SpellUnpackId(bar.Requests.Single().Packed, out ushort spell, out _, out _, out _, out _);
-                    assignedIcon = SpellbookNative.GetSpellInfo(spell)?.Icon ?? "";
+                    var info = SpellbookNative.GetSpellInfo(spell) ?? throw new InvalidDataException("Missing assigned spell.");
+                    assignedIcon = info.Icon;
+                    assignedTitle = info.Name;
                 }
                 finally { SpellbookService.ReleaseStandalone(player); }
             }
@@ -137,7 +139,7 @@ namespace NWNAnalog.Upgrade
                 casts.Casts.Count != 0 || casts.Cursors.Count != 0 || UiHost.HasPointerGrab || UiHost.AnySuppressChords ||
                 !SpellbookService.CheckRetired || !UiHost.Windows.SequenceEqual(before) || KnobFile.Writes != writes)
                 throw new InvalidDataException("Child spell drop leaked an action or owner.");
-            QuickbarServiceCheck.CheckSpell(sent.Slot, sent.Packed, assignedIcon, reentry, present);
+            QuickbarServiceCheck.CheckSpell(sent.Slot, sent.Packed, assignedIcon, assignedTitle, reentry, present);
         }
     }
 }

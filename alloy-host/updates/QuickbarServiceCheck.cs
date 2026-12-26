@@ -9,7 +9,8 @@ namespace NWNAnalog.Upgrade;
 internal static class QuickbarServiceCheck
 {
     private static QuickbarInput? _input;
-    private static int _visits, _escape;
+    private static int _visits, _escape, _tipReads, _tipSlot = -1;
+    private static string _tip = "";
     private static Dictionary<int, string> _names = [];
     private static int[] _keys = [];
     private static readonly List<int> Pressed = [];
@@ -40,7 +41,12 @@ internal static class QuickbarServiceCheck
             WindowKey = key => codes.GetValueOrDefault(key),
             Press = Pressed.Add,
             Swap = (_, _) => throw new InvalidDataException("Unexpected quickbar swap."),
-            TipText = _ => throw new InvalidDataException("Unexpected quickbar hover."),
+            TipText = index =>
+            {
+                if (index != _tipSlot) throw new InvalidDataException("Unexpected quickbar hover.");
+                ++_tipReads;
+                return _tip;
+            },
         };
         QuickbarService.InstallStandalone(log, hooks, _input);
         try { QuickbarService.InstallStandalone(log, hooks, _input); throw new InvalidDataException("Duplicate quickbar accepted."); }
@@ -49,7 +55,7 @@ internal static class QuickbarServiceCheck
             throw new InvalidDataException("Inactive quickbar claimed a window.");
     }
 
-    internal static void CheckSpell(int slot, long packed, string icon, bool reentry, Action present)
+    internal static void CheckSpell(int slot, long packed, string icon, string title, bool reentry, Action present)
     {
         var view = _input ?? throw new InvalidDataException("Missing quickbar input.");
         if (view.Active || !KnobFile.Holding || !GameGate.InGame || string.IsNullOrEmpty(icon) ||
@@ -113,6 +119,50 @@ internal static class QuickbarServiceCheck
                 }
             }
             if (quads != 1) throw new InvalidDataException($"Expected one quickbar icon {icon}, received {quads}.");
+            if (string.IsNullOrWhiteSpace(title)) throw new InvalidDataException("Missing installed spell label.");
+            _tipSlot = slot;
+            _tip = title;
+            _tipReads = 0;
+            view.MouseX = x;
+            view.MouseY = y;
+            view.Modifiers = QuickbarService.StandaloneModifiers(true, true, false);
+            present();
+            int shift = QuickbarService.StandaloneHeld;
+            view.Modifiers = QuickbarService.StandaloneModifiers(false, true, false);
+            present();
+            int ctrl = QuickbarService.StandaloneHeld;
+            view.Modifiers = 0;
+            present();
+            int plain = QuickbarService.StandaloneHeld;
+            int reads = _tipReads;
+            bool Blocked() => UiHost.HitTest(x, y) != window && QuickbarService.SlotAt(x, y) == -1;
+            view.NuiCovered = true;
+            bool nui = Blocked();
+            present();
+            view.NuiCovered = false;
+            view.GuiCovered = true;
+            bool gui = Blocked();
+            present();
+            view.GuiCovered = false;
+            view.Modal = true;
+            bool modal = Blocked();
+            present();
+            view.Modal = false;
+            view.Focused = false;
+            bool unfocused = Blocked();
+            present();
+            view.Focused = true;
+            view.Dragging = true;
+            bool drag = QuickbarNative.EngineDragging();
+            present();
+            view.Dragging = false;
+            present();
+            int after = _tipReads;
+            bool typed = QuickbarNative.TypeOf(slot) == record.Type;
+            bool swap = QuickbarNative.SwapReady;
+            Console.WriteLine($"CX quickbar pointer slot={slot} held={shift},{ctrl},{plain} tips={reads},{after} nui={nui} gui={gui} modal={modal} unfocused={unfocused} drag={drag} type={typed} swap={swap}");
+            view.MouseX = view.MouseY = -1;
+            present();
             int mods = QuickbarService.StandaloneModifiers(false, reentry, false);
             if (QuickbarService.StandaloneShortcut(key, mods) != slot || UiHost.AnyKeyboardOwner ||
                 UiHost.AnySuppressChords || UiHost.DispatchKey((uint)key, mods))
@@ -197,6 +247,8 @@ internal static class QuickbarServiceCheck
             view.Active = false;
             view.Focused = view.HasCreature = view.AiActive = false;
             view.Modifiers = 0;
+            _tipSlot = -1;
+            _tip = "";
             Pressed.Clear();
             Array.Clear(view.Slots);
             QuickbarKnobs.Arrange.SetTransient(arrangement);
