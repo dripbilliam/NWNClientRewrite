@@ -73,8 +73,8 @@ internal static class PoseSessionCheck
             ((delegate* unmanaged<nint, int, void>)LiveArea.GobSlot(shell, 34))(shell, EngineLayout.GobKindCreature);
             ((delegate* unmanaged<nint, void>)LiveArea.GobSlot(shell, 67))(shell);
             ObjectSlots.JoinScene(obj, shell, scene, world);
-            Facade.SetXform(obj, shell, new Vector3(2, 2, -.34f), Quaternion.Identity);
-            DbAnim.ComposeFor(obj);
+            LiveArea.PoseRoot(obj, new Vector3(2, 2, -.34f), Quaternion.Identity);
+            WindSessionCheck.Original(log, hooks, obj, world);
             PoseInputs.Attach(log, hooks, source);
             try
             {
@@ -102,7 +102,7 @@ internal static class PoseSessionCheck
                 source.Walking = true;
                 for (int i = 1; i <= 24; i++)
                 {
-                    Facade.SetXform(obj, shell, new Vector3(2, 2 + i * .032f, -.34f), Quaternion.Identity);
+                    LiveArea.PoseRoot(obj, new Vector3(2, 2 + i * .032f, -.34f), Quaternion.Identity);
                     DbAnim.Animate(scene, .016f);
                     PoseInputs.Check();
                 }

@@ -447,8 +447,7 @@ internal sealed partial class LiveArea
     private static void PoseBody(Body body, Vector3 position, Quaternion rotation)
     {
         DbId root = body.Root;
-        Facade.SetXform(root, Facade.ObjectShell(root), position, rotation);
-        DbAnim.ComposeFor(root);
+        PoseRoot(root, position, rotation);
         if (!body.Posed)
             foreach (var obj in body.Pieces)
                 if (obj != root) DbAnim.ComposeFor(obj);
