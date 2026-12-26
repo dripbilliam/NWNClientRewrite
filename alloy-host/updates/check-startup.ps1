@@ -110,6 +110,10 @@ try {
         if ($LASTEXITCODE) { throw "CX standalone shortcut capture failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::settings_keys_bridge::tests
         if ($LASTEXITCODE) { throw "CX standalone settings inputs failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib ui::sound::
+        if ($LASTEXITCODE) { throw "CX UI sound tests failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib ui_sound_override_substitutes_only_stock_open_and_close
+        if ($LASTEXITCODE) { throw "CX UI sound routing failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib ui::widgets::
         if ($LASTEXITCODE) { throw "CX widget tests failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::field_keys_bridge::tests

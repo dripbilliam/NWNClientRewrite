@@ -101,7 +101,7 @@ namespace NWNAnalog.Upgrade
                 SpellbookKnobs.Enabled.SetTransient(true);
                 SpellbookKnobs.QuickcastEnabled.SetTransient(true);
                 SpellbookKnobs.QcOpen.SetTransient(true);
-                _audio.Start(_input);
+                _audio.Start();
                 SpellbookService.InstallStandalone(log, hooks, _input, _window);
                 _installed = true;
                 try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Duplicate spell window."); }
@@ -185,11 +185,17 @@ namespace NWNAnalog.Upgrade
             }
             finally
             {
-                if (_bound) StandaloneSpellCatalog.Release(_input);
-                _audio.Dispose();
-                SpellbookKnobs.QcOpen.SetTransient(_open);
-                SpellbookKnobs.QuickcastEnabled.SetTransient(_quick);
-                SpellbookKnobs.Enabled.SetTransient(_master);
+                try { if (_bound) StandaloneSpellCatalog.Release(_input); }
+                finally
+                {
+                    try { _audio.Dispose(); }
+                    finally
+                    {
+                        SpellbookKnobs.QcOpen.SetTransient(_open);
+                        SpellbookKnobs.QuickcastEnabled.SetTransient(_quick);
+                        SpellbookKnobs.Enabled.SetTransient(_master);
+                    }
+                }
             }
         }
 

@@ -21,11 +21,28 @@ func move_visual_clock(id: int, point: Vector3) -> void:
 const THUNDER_BANKS := ["as_wt_thundercl", "as_wt_thunderds"]
 var _thunder_samples := RandomNumberGenerator.new()
 
-func alloy_thunder(generation: int, rolling: int) -> bool:
+func _alloy_active(generation: int) -> bool:
 	if closed or is_queued_for_deletion() or not is_instance_valid(client) or client.closed: return false
 	var room = client.world
 	if not is_instance_valid(room) or room.closed or room.retiring or room.is_queued_for_deletion() \
 			or room.generation != generation or client.world_scope.ticket != generation or client.world_audio != self: return false
+	return true
+
+# CX already chose the resource or supplied the final mono PCM for this call.
+func alloy_ui_sound(generation: int, resource_name: String, pcm: PackedByteArray, rate: int) -> bool:
+	if not _alloy_active(generation) or resource_name.is_empty() or resource_name.length() > 16: return false
+	if pcm.is_empty():
+		return rate == 0 and one_shot(resource_name, null, 0, 9) > 0
+	if rate <= 0 or pcm.size() % 2 != 0: return false
+	var wave := AudioStreamWAV.new()
+	wave.format = AudioStreamWAV.FORMAT_16_BITS
+	wave.mix_rate = rate
+	wave.stereo = false
+	wave.data = pcm
+	return one_shot(resource_name, null, 0, 9, 0, 0, 0, Vector2(1, 20), Vector2i(-1, 0), wave) > 0
+
+func alloy_thunder(generation: int, rolling: int) -> bool:
+	if not _alloy_active(generation): return false
 	if rolling < 0 or rolling >= THUNDER_BANKS.size(): return false
 	return one_shot(THUNDER_BANKS[rolling] + str(_thunder_samples.randi_range(1, 4)), null) > 0
 

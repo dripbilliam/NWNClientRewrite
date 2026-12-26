@@ -334,6 +334,11 @@ if ($rc -or
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-preparation
 if ($LASTEXITCODE) { throw 'CX spell preparation failed in the installed Chapter 1 server session.' }
 foreach ($sessionLog in $log,$modelLog) {
+    $wavKind = if ($sessionLog -eq $modelLog) { 2 } else { 1 }
+    if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX UI sound kind=$wavKind WAV=").Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX spell audio released, disabled UI and book exercised, no managed replacement$').Count -ne 2) {
+        throw 'Missing CX area UI sound playback or release.'
+    }
     foreach ($reentry in 'False','True') {
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell prepare reentry=$reentry forget=1 click=1 loadout=1 refused=2 released=True$").Count -ne 1) {
             throw 'Missing CX preparation request or release.'

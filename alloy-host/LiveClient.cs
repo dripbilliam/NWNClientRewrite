@@ -552,6 +552,9 @@ public static unsafe partial class LiveClient
             if (_interact?.Active?.AimError is { } error) throw new InvalidOperationException("CX aim input failed.", error);
             if (_interact?.Active?.TabError is { } targetError) throw new InvalidOperationException("CX target input failed.", targetError);
             if (_interact?.Active?.FeedbackError is { } feedback) throw new InvalidOperationException("CX action feedback failed.", feedback);
+#if NWNANALOG_STANDALONE
+            area.UiAudio?.Check();
+#endif
             TexRegistry.CheckCatalogAccess();
             timing?.Window();
             bool aligned = _window.TryPlaceBelow(ref width, ref height, true);
@@ -624,7 +627,14 @@ public static unsafe partial class LiveClient
                 {
                     try
                     {
-                        try { if (!_area.AreaAcknowledged) LightmapBake.FinishAreaLoad(false); }
+                        try
+                        {
+#if NWNANALOG_STANDALONE
+                            try { _area.UiAudio?.Dispose(); }
+                            finally
+#endif
+                            { if (!_area.AreaAcknowledged) LightmapBake.FinishAreaLoad(false); }
+                        }
                         finally { CloseConfig(); }
                     }
                     finally

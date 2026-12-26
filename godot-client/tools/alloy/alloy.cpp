@@ -238,6 +238,7 @@ struct Client {
 #ifdef NWNANALOG_STANDALONE
  int (*weather_models)(int, const char**, int);
  int (*storm_audio)(int, uint64_t, int (*)(uint64_t, int, int));
+ int (*ui_audio)(int, uint64_t, int (*)(uint64_t, int, const char*, int, const int16_t*, int, int));
  int (*area_day_night)(int, const int*, int, const float*, const float*, const float*, double, double, double, float*);
  int (*area_fog_range)(int, double, double, double, double);
 #else
@@ -750,6 +751,7 @@ void bind_client() {
 #ifdef NWNANALOG_STANDALONE
  bind("WeatherModels", api.weather_models);
  bind("StormAudio", api.storm_audio);
+ bind("UiAudio", api.ui_audio);
 #endif
 #ifdef NWNANALOG_TEXTURE_CHECK
  bind("CheckLightInput", api.effect_curves);
@@ -2746,6 +2748,8 @@ int storm_audio(uint64_t owner, int generation, int rolling) noexcept {
  } catch (...) { return 0; }
 }
 
+#include "ui_audio.bridge.inl"
+
 // Physical rows come from the same live table that supplies ordinary sound.
 int actor_step_row(void* owner, int64_t id, int row, char* cells, int stride) noexcept {
  if (GetCurrentThreadId() != owner_thread || !active || !active->outer || active->outer->rig_id != id ||
@@ -2879,7 +2883,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op {
  AreaClockVersion, AreaLightTurn,
 #ifdef NWNANALOG_STANDALONE
- AreaDayNight, AreaFogRange, WeatherModels, StormAudio,
+ AreaDayNight, AreaFogRange, WeatherModels, StormAudio, UiAudio,
 #else
  AreaPalette, AreaLights, AreaFog,
 #endif
@@ -3075,6 +3079,7 @@ Method methods[] = {
 #ifdef NWNANALOG_STANDALONE
  {Op::WeatherModels, "weather_models", "ia", {"generation", "models"}},
  {Op::StormAudio, "storm_audio", "io", {"generation", "audio"}},
+ {Op::UiAudio, "ui_audio", "io", {"generation", "audio"}},
  {Op::AreaDayNight, "area_day_night", "iIvvvfff", {"generation", "fields", "moon", "sun", "curve", "elapsed", "duration", "delta"}},
  {Op::AreaFogRange, "area_fog_range", "iffff", {"generation", "start", "end", "near", "far"}},
 #else
@@ -3562,7 +3567,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  }
 #ifdef NWNANALOG_TEXTURE_CHECK
  if (method.op != Op::CheckCatalog && method.op != Op::EffectCurves && method.op != Op::AreaClockVersion &&
-     method.op != Op::AreaLightTurn && method.op != Op::WeatherModels && method.op != Op::StormAudio) return "Isolated texture check only";
+     method.op != Op::AreaLightTurn && method.op != Op::WeatherModels && method.op != Op::StormAudio &&
+     method.op != Op::UiAudio) return "Isolated texture check only";
 #endif
  if (method.op != Op::AreaClockVersion) bind_client();
  int rc;
@@ -4111,6 +4117,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    return {};
   }
 #ifdef NWNANALOG_STANDALONE
+  case Op::UiAudio: {
+   const auto owner = object_id(args[1]);
+   if (!object_from_id(owner)) return "Missing UI audio owner";
+   rc = client.ui_audio(integers[0], owner, ui_audio);
+   break;
+  }
   case Op::StormAudio: {
    const auto owner = object_id(args[1]);
    if (!object_from_id(owner)) return "Missing world audio owner";

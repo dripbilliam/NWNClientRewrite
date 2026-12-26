@@ -15,6 +15,33 @@ public static unsafe partial class LiveClient
     internal static string[]? InstalledWeatherModels;
     internal static Action<int>? InstalledThunder;
 
+    internal static Func<UiSoundBinding>? InstalledUiAudio;
+
+    [UnmanagedCallersOnly]
+    public static int UiAudio(int generation, ulong owner,
+        delegate* unmanaged<ulong, int, byte*, int, short*, int, int, int> play)
+    {
+        try
+        {
+            if (generation != 1 || InstalledUiAudio != null || owner == 0 || play == null)
+                throw new InvalidDataException("Duplicate or stale fixture UI audio output.");
+            InstalledUiAudio = () =>
+            {
+                var binding = new UiSoundBinding(generation, owner, play);
+                try
+                {
+                    if (RustHost.cxrs_ui_sound_output(owner, generation + 1, null, null) != 0 ||
+                        Task.Run(() => RustHost.cxrs_ui_sound_output(owner, generation, null, null)).GetAwaiter().GetResult() != 0)
+                        throw new InvalidDataException("Wrong generation or thread retired a CX UI audio device.");
+                    return binding;
+                }
+                catch { binding.Dispose(); throw; }
+            };
+            return 0;
+        }
+        catch (Exception error) { _fileError = error.ToString(); return 1; }
+    }
+
     [UnmanagedCallersOnly]
     public static int StormAudio(int generation, ulong owner, delegate* unmanaged<ulong, int, int, int> play)
     {
@@ -68,7 +95,7 @@ public static unsafe partial class LiveClient
             Console.Error.WriteLine(_fileError);
             return 1;
         }
-        finally { ClearLightInputs(); _testFiles = _nextFiles = null; InstalledWeatherModels = null; InstalledThunder = null; }
+        finally { ClearLightInputs(); _testFiles = _nextFiles = null; InstalledWeatherModels = null; InstalledThunder = null; InstalledUiAudio = null; }
     }
 
     [UnmanagedCallersOnly]

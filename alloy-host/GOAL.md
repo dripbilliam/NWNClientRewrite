@@ -1117,6 +1117,12 @@ Carry forward just the approved prepare and unprepare callbacks after verifying 
 
 Limit the separate CX branch to SpellbookNative.MemReady, the two native request exits and gating ApplyMemLoadout on the current session, snapshot and class. Keep receiver ownership, paired availability and release in the project spell bridges. Preserve CX metamagic validation, slot choice, storage, Rust planning, operation counts, the original-game paths and server authorization. Verify the actual requests and server state separately from the planned operation count. No edits to the live extension or spell table bindings, no messages to a running server, and no changes to the pristine source.
 
+### 129. Supply the active area audio device to CX UI sound
+
+The old spell callback produced zero requests with both settings enabled and all four WAVs installed on all four visits. Verified the pre-change project 39f4e0d2f4ef93f78a75ad78dc69ded78a641e78 with matching f8ad0eb933dcd4be5d7eb06e611342e853759902. The approved spell sound callback now reaches the shared UI service. Its managed Sink replaces the Rust call for every window and is only a self-check. The public Rust entry accepts only a resref. The private play_ui_sound_with route queries original ExoResMan and PlayGuiSound and can deliver generated PCM only through the original OpenAL buffer hook. The existing SoundHostCallbacks cannot provide these. Never simulate an OpenAL function, use Sink in the client or choose which sounds to play in the project.
+
+Self-approve only the standalone UI sound catalog and device connection required by #39. Keep its native attachment, release, thread and lifetime checks in a separate Rust ui_output_bridge.rs and NWNAnalog bridge files. Limit existing Rust source changes on the separate branch to declaring the module and giving sound.rs the actual WAV storage kind, raw output and genuine mono sample output capability and destination. Preserve CX classification, synthesis, cache, content override, settings and shutdown decisions. Leave original-game and managed CX code untouched. Reuse the existing area audio owner and server catalog. No changes to spell-table bindings, Steam Audio algorithms, positions, shaders or game authority. Test installed sounds, loose override, settings and release on the isolated audio driver.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

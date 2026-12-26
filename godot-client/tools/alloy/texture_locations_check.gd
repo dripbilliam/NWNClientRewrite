@@ -279,6 +279,10 @@ func run(root: String, scratch: String) -> bool:
 		catalog.texture_location("loc_alias", DDS) == loc and catalog.texture_location("locfile", DDS) == bif,
 		"Alias was applied more than once")
 	check(catalog.bif_index_build_count() == 1, "Repeated BIF index read")
+	if custom_weather:
+		# WAVs come from another archive. Finish the one-index DDS check first.
+		if not check(write(scratch.path_join("gui_open.wav"), catalog.read_resource("gui_close", 4)), "Cannot stage a WAV override"): return false
+		if not check(catalog.mount_directory(scratch, 5000000, [4]), "Cannot mount the WAV override"): return false
 	if session:
 		var palettes := catalog.resource_names(6)
 		if not check(palettes.size() >= 2, "Missing installed PLT files"): return false
@@ -358,7 +362,7 @@ func _run_checks() -> void:
 			if retired_audio.is_empty(): break
 		if check(count >= 6 and retired_audio.is_empty(), "Retained thunder player, stream or playback"):
 			print("CX thunder player and stream owners released, weak references cleared=", count)
-	for filename in ["locfile.dds", "locbad.tga", "locbad.mdl", "cx_silhouette.shd", "gui_lightning.tga", "weathertypes.2da", "input.hak"]:
+	for filename in ["locfile.dds", "locbad.tga", "locbad.mdl", "cx_silhouette.shd", "gui_lightning.tga", "weathertypes.2da", "gui_open.wav", "input.hak"]:
 		var path: String = scratch.path_join(filename)
 		if FileAccess.file_exists(path): check(DirAccess.remove_absolute(path) == OK, "Fixture cleanup")
 	check(DirAccess.remove_absolute(scratch) == OK, "Scratch cleanup")

@@ -1,34 +1,40 @@
 using CX.Alloy.Db;
 using CX.Engine;
 using CX.Ui;
+using NWNAnalog.AlloyHost;
 
 namespace CX.Services.Spellbook;
 
-// The retained client's sound output, supplied only to demonstrate whether CX still uses it.
-internal sealed partial class SpellbookInput
-{
-    internal Action<string>? Sound { get; set; }
-}
-
-internal sealed class SpellSoundCheck : IDisposable
+internal sealed unsafe class SpellSoundCheck : IDisposable
 {
     private readonly bool _ui = UiKnobs.Sounds.V;
     private readonly bool _book = SpellbookKnobs.Sounds.V;
-    private readonly List<string> _events = [];
+    private readonly bool _stock = UiKnobs.StockWindowSounds.V;
+    private UiSoundBinding? _device;
 
-    internal void Start(SpellbookInput owner)
+    internal void Start()
     {
-        if (UiSound.Sink != null) throw new InvalidDataException("Unexpected replacement for the Rust UI sound path.");
-        owner.Sound = _events.Add;
+        if (UiSound.Sink != null || EngineFn.PlayGuiSound != null)
+            throw new InvalidDataException("Unexpected replacement or game UI sound output.");
+        var attach = LiveClient.InstalledUiAudio ?? throw new InvalidDataException("No area UI audio device.");
+        _device = attach();
+        try { using var duplicate = attach(); throw new InvalidDataException("Duplicate UI audio device."); }
+        catch (InvalidOperationException) { }
+
+        UiKnobs.StockWindowSounds.SetTransient(false);
         UiKnobs.Sounds.SetTransient(true);
+        SpellbookKnobs.Sounds.SetTransient(false);
+        SpellbookNative.PlaySound(SpellSounds.SpellErase);
         SpellbookKnobs.Sounds.SetTransient(true);
+        UiKnobs.Sounds.SetTransient(false);
+        SpellbookNative.PlaySound(SpellSounds.SpellErase);
+        UiKnobs.Sounds.SetTransient(true);
     }
 
-    internal unsafe void Verify()
+    internal void Verify()
     {
-        if (!UiKnobs.Sounds.V || !SpellbookKnobs.Sounds.V || UiSound.Sink != null || EngineFn.PlayGuiSound != null ||
-            _events.Count != 0)
-            throw new InvalidDataException("Unexpected active spell audio path.");
+        if (!UiKnobs.Sounds.V || !SpellbookKnobs.Sounds.V || UiSound.Sink != null)
+            throw new InvalidDataException("Unexpected spell sound settings.");
         var source = TexRegistry.SessionSource ?? throw new InvalidDataException("Missing GUI sound source.");
         foreach (var cue in new[] { SpellSounds.SpellErase, SpellSounds.SpellMem, UiSound.Open, UiSound.Close })
         {
@@ -37,12 +43,31 @@ internal sealed class SpellSoundCheck : IDisposable
             Console.WriteLine($"CX spell wave name={cue} kind={kind} bytes={file?.Length ?? 0}");
             if (kind <= 0 || file is not { Length: > 44 }) throw new InvalidDataException($"Missing GUI cue {cue}.");
         }
-        Console.WriteLine("CX spell audio control ui=True book=True game=False replacement=False requests=0");
+        foreach (bool stock in new[] { false, true })
+        {
+            UiKnobs.StockWindowSounds.SetTransient(stock);
+            SpellbookNative.PlaySound(UiSound.Open);
+            SpellbookNative.PlaySound(UiSound.Close);
+        }
+        _device!.Check();
     }
 
     public void Dispose()
     {
-        SpellbookKnobs.Sounds.SetTransient(_book);
-        UiKnobs.Sounds.SetTransient(_ui);
+        try
+        {
+            if (_device == null) return;
+            _device.Dispose();
+            _device.Check();
+            _device = null;
+            SpellbookNative.PlaySound(SpellSounds.SpellErase);
+            Console.WriteLine("CX spell audio released, disabled UI and book exercised, no managed replacement");
+        }
+        finally
+        {
+            UiKnobs.StockWindowSounds.SetTransient(_stock);
+            SpellbookKnobs.Sounds.SetTransient(_book);
+            UiKnobs.Sounds.SetTransient(_ui);
+        }
     }
 }

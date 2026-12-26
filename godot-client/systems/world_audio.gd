@@ -69,7 +69,8 @@ func setting(id: int,key: String,value: int) -> void:
 		"setting1401d9f90":profile.loop = value != 0
 		_:push_error("Unknown original effect sound setting")
 
-func one_shot(resource_name: String,point: Variant,height: float = 0,priority: int = 8,delay: int = 0,volume: int = 0,effect_id: int = 0,distance_range := Vector2(1.0,20.0),footstep_limits := Vector2i(-1,0)) -> int:
+func one_shot(resource_name: String,point: Variant,height: float = 0,priority: int = 8,delay: int = 0,volume: int = 0,effect_id: int = 0,distance_range := Vector2(1.0,20.0),footstep_limits := Vector2i(-1,0), generated: AudioStreamWAV = null) -> int:
+	if generated != null and delay != 0: return -1
 	if State.resource_ref(resource_name).is_empty() or closed:return -1
 	var id := create_sound(resource_name,effect_id);var row: Dictionary = voices[id]
 	row.oneShot = true;row.profile.positional = point != null;row.profile.priority = priority&255
@@ -80,7 +81,7 @@ func one_shot(resource_name: String,point: Variant,height: float = 0,priority: i
 		row.profile.maxDistance = distance_range.y
 		if footstep_limits.x >= 0: row.footstep_limits = footstep_limits
 	row.delay = delay&0xffffffff;row.delayStart = Time.get_ticks_msec()&0xffffffff
-	if row.delay == 0:play(id)
+	if row.delay == 0:play(id, generated)
 	else:row.stage = "delayed"
 	return id
 
@@ -92,21 +93,34 @@ func receive_cue(cue: Dictionary) -> void:
 func move(id: int,point: Array,height: float = 0) -> void:
 	if voices.has(id):voices[id].position = State.position(point,height)
 
-func play(id: int) -> void:
+func play(id: int, generated: AudioStreamWAV = null) -> void:
 	if closed or not voices.has(id):return
 	var row: Dictionary = voices[id]
 	if row.name == "":return
 	_stop_player(row);row.requested = true
-	if by_name.has(row.name):
-		row.resourceId = by_name[row.name];stats.cacheHits += 1
+	# A synthesized cue and a catalog WAV with the same resref can play concurrently.
+	var key: Variant = row.name if generated == null else [row.name, generated.mix_rate]
+	if by_name.has(key):
+		row.resourceId = by_name[key];stats.cacheHits += 1
 		if resources[row.resourceId].failed:
 			_fail_voice(row)
 			return
 	else:
 		resource_serial += 1;row.resourceId = resource_serial
 		resources[resource_serial] = {"id":resource_serial,"name":row.name,"transfer":Transfer.new(),"stream":null,"metadata":{},"failed":false,"last":Time.get_ticks_usec(),"bytes":0}
-		by_name[row.name] = resource_serial
-		client.command({"kind":"world-audio-resource","resourceId":resource_serial,"name":row.name,"transferId":client.world_scope.ticket})
+		by_name[key] = resource_serial
+		if generated == null:
+			client.command({"kind":"world-audio-resource","resourceId":resource_serial,"name":row.name,"transferId":client.world_scope.ticket})
+		else:
+			var sample: Dictionary = resources[resource_serial]
+			sample.cache_key = key
+			sample.stream = generated
+			sample.bytes = generated.data.size()
+			sample.metadata = {"channels":1, "sampleRate":generated.mix_rate, "frames":sample.bytes >> 1,
+				"bytes":sample.bytes, "codec":"pcm16", "cxGenerated":true}
+			cache_bytes += sample.bytes
+			stats.imports += 1
+			_trim()
 	row.stage = "loading";_tick(row)
 
 func stop(id: int) -> void:
@@ -323,7 +337,7 @@ func _trim() -> void:
 			if voices.values().any(func(row):return row.resourceId == resource.id):continue
 			if candidate.is_empty() or resource.last < candidate.last:candidate = resource
 		if candidate.is_empty():break
-		resources.erase(candidate.id);by_name.erase(candidate.name);cache_bytes -= int(candidate.bytes)
+		resources.erase(candidate.id);by_name.erase(candidate.get("cache_key", candidate.name));cache_bytes -= int(candidate.bytes)
 
 func snapshot() -> Dictionary:
 	var rows: Array = []
