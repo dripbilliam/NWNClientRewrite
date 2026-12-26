@@ -883,6 +883,12 @@ Self-approved only after pushing and verifying aec1b1beeb0695860af98079b2d234f13
 
 Permit only extraction of the managed body of OnStormAreaUpdate in Weather.Storm.cs, the area and ModelLightning reads in Weather.StormColor.cs and the associated standalone reset in Weather.Area.Bridge.cs on the separate branch. Keep real scene validation, the synchronous loan of area facts and physical weather cells and watcher release in Weather.Storm.Bridge.cs. Use CX’s existing enable gates, row, model and texture acquisition, precedence, palette, dirty flags and publication. Preserve the original game, explicit color, native storm scheduling and shaders. This does not grant a thunder callback or any other service changes.
 
+### 89. Supply the live area thunder output on v0.18.6
+
+Self-approved only after pushing and verifying a2ac11e595f297f0be78d74e4734639182465fdc with matching CX 860e871369fe6881611e4f286f55a84726c06bc9. In two installed Vulkan catalogs all eight requested audible bolts queued a future event and the next area update drained each one without a listener. The stock service needs both the original ThunderFn and the ambient sound object read directly through a CNWCArea pointer. The existing standalone bridge explicitly rejects those functions and has no such pointer. A project callback by itself cannot reach the dispatch. Reading the queue to play it independently would duplicate CX’s scheduler.
+
+Permit only a synchronous area output supplied through Weather.Storm.Bridge.cs and used for availability, ambient pointer access and dispatch in the separate branch’s Weather.Storm.cs. Keep the original game path, time, queue, enable checks, epochs, choice of thunder, strike and lighting code intact. NWNAnalog owns the area sound device and installed audio resources. Supply no original-game handles and retain no callback inside CX.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

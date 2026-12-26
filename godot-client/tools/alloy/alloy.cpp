@@ -231,6 +231,7 @@ struct Client {
 #ifdef NWNANALOG_STANDALONE
  int (*area_light_turn)(const float*, const float*, double, float*);
  int (*weather_models)(int, const char**, int);
+ int (*storm_audio)(int, uint64_t, int (*)(uint64_t, int, int));
  int (*area_day_night)(int, const int*, int, const float*, const float*, const float*, double, double, double, float*);
  int (*area_fog_range)(int, double, double, double, double);
 #else
@@ -736,6 +737,7 @@ void bind_client() {
 #ifdef NWNANALOG_STANDALONE
  bind("AreaLightTurn", api.area_light_turn);
  bind("WeatherModels", api.weather_models);
+ bind("StormAudio", api.storm_audio);
 #endif
 #ifdef NWNANALOG_TEXTURE_CHECK
  bind("CheckTextureSession", api.check_catalog);
@@ -1302,6 +1304,9 @@ GDExtensionInterfaceStringNewWithUtf8Chars make_string;
 GDExtensionInterfaceStringToUtf8Chars utf8;
 GDExtensionTypeFromVariantConstructorFunc as_int, as_double, as_string, as_bytes, as_vector3;
 GDExtensionTypeFromVariantConstructorFunc as_vertices, as_indices, as_scalars;
+#ifdef NWNANALOG_STANDALONE
+GDExtensionVariantFromTypeConstructorFunc from_object;
+#endif
 GDExtensionVariantFromTypeConstructorFunc from_string, from_int, from_bool, from_double, from_vector2, from_vector3, from_rect2;
 GDExtensionInterfaceVariantNewCopy copy_variant;
 GDExtensionInterfaceVariantNewNil nil_variant;
@@ -1361,6 +1366,9 @@ struct Variant {
   int64_t value = *id;
   from_int(data, &value);
  }
+#ifdef NWNANALOG_STANDALONE
+ explicit Variant(GDExtensionObjectPtr* object) { from_object(data, object); }
+#endif
  explicit Variant(GDExtensionConstVariantPtr value) { copy_variant(data, value); }
  explicit Variant(const char* value) { from_string(data, Text(value).data); }
  explicit Variant(int64_t value) { from_int(data, &value); }
@@ -2662,6 +2670,20 @@ int actor_event(int64_t generation, int64_t id, int64_t serial, int model, const
 }
 
 #ifdef NWNANALOG_STANDALONE
+// A world can retire between a lightning strike and its delayed sound.
+// Never hold a Node pointer or a borrowed Variant across frames.
+int storm_audio(uint64_t owner, int generation, int rolling) noexcept {
+ if (!active || GetCurrentThreadId() != owner_thread || active->reading) return 0;
+ try {
+  auto object = object_from_id(owner);
+  if (!object) return 0;
+  Variant audio(&object), gen(static_cast<int64_t>(generation)), kind(static_cast<int64_t>(rolling));
+  GDExtensionConstVariantPtr args[] = {gen.data, kind.data};
+  Variant accepted(audio, "alloy_thunder", args, 2);
+  return type_of(accepted.data) == GDEXTENSION_VARIANT_TYPE_BOOL && booleanize(accepted.data) ? 1 : 0;
+ } catch (...) { return 0; }
+}
+
 // Physical rows come from the same live table that supplies ordinary sound.
 int actor_step_row(void* owner, int64_t id, int row, char* cells, int stride) noexcept {
  if (GetCurrentThreadId() != owner_thread || !active || !active->outer || active->outer->rig_id != id ||
@@ -2795,7 +2817,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op {
  AreaClockVersion,
 #ifdef NWNANALOG_STANDALONE
- AreaDayNight, AreaFogRange, AreaLightTurn, WeatherModels,
+ AreaDayNight, AreaFogRange, AreaLightTurn, WeatherModels, StormAudio,
 #else
  AreaLights, AreaFog,
 #endif
@@ -2989,6 +3011,7 @@ Method methods[] = {
  {Op::AreaClockVersion, "area_clock_version", "", {}},
 #ifdef NWNANALOG_STANDALONE
  {Op::WeatherModels, "weather_models", "ia", {"generation", "models"}},
+ {Op::StormAudio, "storm_audio", "io", {"generation", "audio"}},
  {Op::AreaLightTurn, "area_light_turn", "vvf", {"from", "to", "progress"}},
  {Op::AreaDayNight, "area_day_night", "iIvvvfff", {"generation", "fields", "moon", "sun", "curve", "elapsed", "duration", "delta"}},
  {Op::AreaFogRange, "area_fog_range", "iffff", {"generation", "start", "end", "near", "far"}},
@@ -3476,7 +3499,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  }
 #ifdef NWNANALOG_TEXTURE_CHECK
  if (method.op != Op::CheckCatalog && method.op != Op::AreaClockVersion &&
-     method.op != Op::AreaLightTurn && method.op != Op::WeatherModels) return "Isolated texture check only";
+     method.op != Op::AreaLightTurn && method.op != Op::WeatherModels && method.op != Op::StormAudio) return "Isolated texture check only";
 #endif
  if (method.op != Op::AreaClockVersion) bind_client();
  int rc;
@@ -4013,6 +4036,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
 #endif
    return {};
 #ifdef NWNANALOG_STANDALONE
+  case Op::StormAudio: {
+   const auto owner = object_id(args[1]);
+   if (!object_from_id(owner)) return "Missing world audio owner";
+   rc = client.storm_audio(integers[0], owner, storm_audio);
+   break;
+  }
   case Op::WeatherModels: {
    Variant rows(args[1]);
    const auto n = Variant(rows, "size", nullptr, 0).integer();
@@ -6225,6 +6254,10 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  as_scalars = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY);
  as_indices = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY);
  if (!as_vertices || !as_indices || !as_scalars) return false;
+#ifdef NWNANALOG_STANDALONE
+ from_object = from_type(GDEXTENSION_VARIANT_TYPE_OBJECT);
+ if (!from_object) return false;
+#endif
  from_string = from_type(GDEXTENSION_VARIANT_TYPE_STRING);
  from_int = from_type(GDEXTENSION_VARIANT_TYPE_INT);
  from_bool = from_type(GDEXTENSION_VARIANT_TYPE_BOOL);

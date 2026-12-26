@@ -158,6 +158,7 @@ func run(root: String, scratch: String) -> bool:
 		if not GDExtensionManager.is_extension_loaded(extension):
 			if not check(GDExtensionManager.load_extension(extension) == GDExtensionManager.LOAD_STATUS_OK,
 					"Cannot load the texture check extension"): return false
+		var device
 		if ClassDB.class_has_method(&"NwnAlloy", &"weather_models"):
 			var parser := preload("res://systems/native_data/two_da.gd").new()
 			var table := parser.parse(catalog.get_resource("weathertypes", 2017).get_string_from_ascii())
@@ -167,7 +168,13 @@ func run(root: String, scratch: String) -> bool:
 			if not check(not ClassDB.class_call_static(&"NwnAlloy", &"weather_models", 1, []).is_empty(), "Accepted empty column"): return false
 			if not check(not ClassDB.class_call_static(&"NwnAlloy", &"weather_models", 1, [false]).is_empty(), "Accepted malformed cell"): return false
 			if not check(Models.publish(1, table).is_empty(), "Unable to send the weather model column"): return false
+			device = load("res://tools/alloy/storm_audio_check.gd").new()
+			get_root().add_child(device)
+			if not check(device.begin(catalog), "Unable to bind installed thunder samples"): return false
 		var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
+		if is_instance_valid(device):
+			check(device.finish(), "CX thunder playback")
+			device.free()
 		print("CX stock shader misses ", catalog.missing_stock.keys())
 		if not check(result is String and result.is_empty(), "Native texture session " + str(result)): return false
 		if not check(catalog.missing_stock.is_empty(), "Unresolved stock shader in world check"): return false
@@ -184,6 +191,9 @@ func run(root: String, scratch: String) -> bool:
 	return not failed
 
 func _initialize() -> void:
+	_run_checks.call_deferred()
+
+func _run_checks() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() != 1 and (args.size() != 2 or args[1] not in ["shader-test", "startup-check", "session", "session-model"]):
 		quit(2)

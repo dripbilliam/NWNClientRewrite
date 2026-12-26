@@ -366,8 +366,11 @@ internal static unsafe class WorldSessionCheck
             bool switched = false, verifiedGrass = false;
             int particlePhase = 0, shaftPhase = 0;
             Action? contactProbes = null;
+            var thunder = new StormAudioCheck();
+            bool mute = drive == "strafe";
             for (int frame = 0; frame < 360; ++frame)
             {
+                bool departingStrike = drive == "walk" && verifiedGrass;
                 WaitForCatalog();
                 Console.WriteLine("CX ready to draw: " + TexRegistry.Note());
                 // Drive CX from the installed interior header for one frame under
@@ -441,24 +444,31 @@ internal static unsafe class WorldSessionCheck
                         AreaFogCheck.RejectStaleAndUnwind(scene, gui, lighting, cycle);
                         try
                         {
-                            using var invalid = AreaLightInputs.BindWorld(scene, in lighting, current.Words[12] ^ 1, lightningModels);
+                            using var invalid = AreaLightInputs.BindWorld(scene, in lighting, current.Words[12] ^ 1, lightningModels, thunder.Play);
                             throw new InvalidDataException("CX accepted storm facts from a different area.");
                         }
                         catch (InvalidOperationException e) when (e.Message == "Invalid CX storm area input.") { }
                     }
                     int previousBolt = Weather.StormSegGen;
                     if (frame is 1 or 3) WeatherSessionCheck.RequestFlash(bolt: frame == 3);
+                    if (departingStrike && !ServerPolicy.Set("sky.flash",
+                        """{"kind":"sheet","power":1,"azimuth":210,"thunder":true,"hold":true}"""))
+                        throw new InvalidDataException("CX refused the departure flash.");
+                    thunder.Before(frame, mute);
                     if (frame == 4 && !reentry) AreaLightInputs.ResetTexture("gui_lightning");
-                    using var binding = AreaLightInputs.BindWorld(scene, in lighting, current.Words[12], lightningModels);
+                    using var binding = AreaLightInputs.BindWorld(scene, in lighting, current.Words[12], lightningModels, thunder.Play);
                     cycle.RunPrePresent(scene, slots, moving && drive == "walk" ? 1 : 0);
                     AreaFogCheck.Verify(snapshot, binding.WorldFog(), camera, in lighting, frame);
                     if (frame <= 3) WeatherSessionCheck.VerifyLightning(frame, reentry, previousBolt);
-                    if (frame is 1 or 3 or 4) Weather.TraceThunder(frame);
+                    thunder.After(frame, mute);
+                    if (departingStrike)
+                        Console.WriteLine($"CX thunder departure sheet={Weather.StormStrikeIsSheet} sky={Weather.StormUnderSky} flash={Weather.StormFlashNow} queued={Weather.ObserveThunder().Count}");
                 }
                 finally
                 {
                     if (simulate) EmitterSim.EndHostStep();
-                    if (frame is 1 or 3) WeatherSessionCheck.ReleaseFlash();
+                    if (frame is 1 or 3 || departingStrike) WeatherSessionCheck.ReleaseFlash();
+                    if (mute && frame == 4) StormAudioCheck.ReleaseMute();
                 }
                 if (EmitterSim.ObservedFrame != simBefore + (simulate ? 1 : 0))
                     throw new InvalidDataException("Unexpected native emitter simulation count.");
@@ -547,6 +557,7 @@ internal static unsafe class WorldSessionCheck
                 if (frame != 0 && (census.named == 0 || census.resolved != census.named || census.standIn != 0))
                     throw new InvalidDataException("Installed diffuse textures unresolved. " + TexRegistry.Note());
                 faces += submitted;
+                if (departingStrike) break;
                 var delivered = LightmapBake.ObserveDelivery();
                 if (switched)
                 {
@@ -576,7 +587,13 @@ internal static unsafe class WorldSessionCheck
                     FootstepSessionCheck.Presented(reentry);
                     contactProbes();
                     GrassField.CheckGrassResident(scene);
-                    if (reentry) { verifiedGrass = true; break; }
+                    if (reentry)
+                    {
+                        verifiedGrass = true;
+                        // Submit a single strike immediately before this area retires.
+                        if (drive == "walk") continue;
+                        break;
+                    }
                     // Leave the first area on the presentation that switches from
                     // cards to blades, before the GPU classification can arrive.
                     Grass.Style.Set(Grass.StyleBlades);
@@ -598,6 +615,12 @@ internal static unsafe class WorldSessionCheck
                 throw new InvalidDataException("The world never baked fresh sun cascades.");
             TexRegistry.CheckCatalogAccess();
             WeatherSessionCheck.VerifyWorld(reentry, lightningModels[1]);
+            if (drive == "walk")
+            {
+                if (Weather.ObserveThunder().Count != 1)
+                    throw new InvalidDataException("Missing delayed sound on area departure.");
+                Console.WriteLine("CX thunder pending on departure");
+            }
             watchedStorm = !reentry;
             Console.WriteLine($"CX populated presentation verified on {window.DisplayDescription}");
             if (!reentry) VerifyLightmapDelivery();
@@ -628,6 +651,8 @@ internal static unsafe class WorldSessionCheck
             EmitterSessionCheck.Release(brazier);
             if (!shaft.IsNull) ObjectSlots.DestroyRecord(shaft);
             WeatherSessionCheck.End();
+            if (Weather.ObserveThunder().Count != 0)
+                throw new InvalidDataException("CX thunder survived area release.");
             if (watchedStorm)
             {
                 if (!TexRegistry.Forget("gui_lightning"))

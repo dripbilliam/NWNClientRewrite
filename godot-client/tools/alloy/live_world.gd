@@ -144,7 +144,7 @@ func configure(viewport: Window) -> String:
 	var version: Variant = ClassDB.class_call_static(BACKEND, &"area_clock_version")
 	if not version is int or version not in [16, 18]: return "Unknown Alloy area clock interface"
 	area_clock_version = version
-	var live_inputs := [&"area_day_night", &"area_fog_range", &"area_light_turn", &"weather_models"]
+	var live_inputs := [&"area_day_night", &"area_fog_range", &"area_light_turn", &"weather_models", &"storm_audio"]
 	var legacy_inputs := [&"area_lights", &"area_fog"]
 	for method in live_inputs if version == 18 else legacy_inputs:
 		if not ClassDB.class_has_method(BACKEND, method): return "Alloy is missing " + str(method)
@@ -1000,6 +1000,11 @@ func _begin(world, settings) -> bool:
 	_frames = 0
 	if not _accept(world.terrain.begin_alloy_area(_generation, _profile)):
 		return false
+	if area_clock_version == 18:
+		if not is_instance_valid(world.effects) or not is_instance_valid(world.effects.world_audio):
+			return _accept("Missing area sound owner")
+		if not _accept(ClassDB.class_call_static(BACKEND, &"storm_audio", _generation, world.effects.world_audio)):
+			return false
 	return sync_shiny_water(settings.stock_shiny_water) and _bind_objects(world)
 
 func _bind_objects(world) -> bool:

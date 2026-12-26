@@ -13,6 +13,20 @@ public static unsafe partial class LiveClient
 {
     private static string _fileError = "";
     internal static string[]? InstalledWeatherModels;
+    internal static Action<int>? InstalledThunder;
+
+    [UnmanagedCallersOnly]
+    public static int StormAudio(int generation, ulong owner, delegate* unmanaged<ulong, int, int, int> play)
+    {
+        try
+        {
+            if (generation != 1 || InstalledThunder != null)
+                throw new InvalidDataException("Duplicate or stale fixture thunder output.");
+            InstalledThunder = AreaLightInputs.BindThunder(generation, owner, play);
+            return 0;
+        }
+        catch (Exception error) { _fileError = error.ToString(); return 1; }
+    }
 
     [UnmanagedCallersOnly]
     public static int WeatherModels(int generation, byte** cells, int count)
@@ -54,7 +68,7 @@ public static unsafe partial class LiveClient
             Console.Error.WriteLine(_fileError);
             return 1;
         }
-        finally { _testFiles = _nextFiles = null; InstalledWeatherModels = null; }
+        finally { _testFiles = _nextFiles = null; InstalledWeatherModels = null; InstalledThunder = null; }
     }
 
     [UnmanagedCallersOnly]

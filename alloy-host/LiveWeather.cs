@@ -24,6 +24,19 @@ public static unsafe partial class LiveClient
 
 #if NWNANALOG_STANDALONE
     [UnmanagedCallersOnly]
+    public static int StormAudio(int generation, ulong owner, delegate* unmanaged<ulong, int, int, int> play)
+    {
+        try
+        {
+            var area = CameraArea(generation);
+            if (area.Thunder != null) throw new InvalidOperationException("Duplicate area thunder output.");
+            area.Thunder = AreaLightInputs.BindThunder(generation, owner, play);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int WeatherModels(int generation, byte** cells, int count)
     {
         try
@@ -95,6 +108,7 @@ internal sealed partial class LiveArea
 {
 #if NWNANALOG_STANDALONE
     internal string[]? LightningModels;
+    internal Action<int>? Thunder;
 #endif
     private readonly int _initialWeatherSets = Weather.SetCount;
 

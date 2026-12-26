@@ -63,7 +63,7 @@ while ($queue.Count) {
     $path = Join-Path $source $script
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent "$project/$script"))
     Copy-Item -LiteralPath $path -Destination "$project/$script" -Force
-    foreach ($match in [regex]::Matches([IO.File]::ReadAllText($path), '(?:preload|load)\("res://([a-zA-Z0-9_/-]+\.gd)"\)')) {
+    foreach ($match in [regex]::Matches([IO.File]::ReadAllText($path), '(?:(?:preload|load)\(|extends\s+)"res://([a-zA-Z0-9_/-]+\.gd)"')) {
         $queue.Enqueue($match.Groups[1].Value)
     }
 }
@@ -85,6 +85,10 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'CX fog rejected stale, GUI, missing and conflicting sources and unwound failed presentation').Count -ne 4 -or
     @(Select-String -LiteralPath $log -Pattern 'LIVE \(Rust\) for the storm flash and bolts -- its first drawing record drew [1-9]').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX storm panel released before catalog retirement').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -Pattern '^CX thunder delivered once after deadline rolling=[01]$').Count -ne 3 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX thunder disabled while pending, no playback').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX thunder pending on departure').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX thunder banks=8 played=3 dummy released, duplicate and stale inputs refused').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX storm resolved snow=False source=gui_lightning').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX storm resolved snow=True source=default').Count -ne 3 -or
     @(Select-String -LiteralPath $log -Pattern '^CX lamp phase=[123] faces=\d+ moving=\d+ found=1 .*slot=\d+ bound=[1-9]').Count -ne 9 -or
@@ -211,6 +215,10 @@ $rc = $LASTEXITCODE
 Get-Content $modelLog | Select-String '^CX storm resolved|^CX world check failed|^ERROR' | ForEach-Object { $_.Line }
 if ($rc -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX storm panel released before catalog retirement').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -Pattern '^CX thunder delivered once after deadline rolling=[01]$').Count -ne 3 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX thunder disabled while pending, no playback').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX thunder pending on departure').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX thunder banks=8 played=3 dummy released, duplicate and stale inputs refused').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX storm resolved snow=False source=plc_i05').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX storm resolved snow=True source=default').Count -ne 3 -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX lamp phase=[123] faces=\d+ moving=\d+ found=1 .*slot=\d+ bound=[1-9]').Count -ne 9 -or

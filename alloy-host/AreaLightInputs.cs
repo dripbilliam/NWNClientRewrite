@@ -26,12 +26,27 @@ internal sealed class AreaLightInputs : IDisposable
         return models;
     }
 
-    internal static StandaloneArea.Binding BindWorld(DbId scene, in FrameHoist lighting, int flags, string[]? models)
+    // Keep only the area's weak engine instance ID. Resolve the audio device
+    // when CX actually calls it, on the owner thread of the current frame.
+    internal static unsafe Action<int> BindThunder(int generation, ulong owner,
+        delegate* unmanaged<ulong, int, int, int> play)
+    {
+        if (generation < 0 || owner == 0 || play == null)
+            throw new InvalidDataException("Missing area thunder output.");
+        return rolling =>
+        {
+            if (play(owner, generation, rolling) != 1)
+                throw new InvalidOperationException("Area rejected CX thunder.");
+        };
+    }
+
+    internal static StandaloneArea.Binding BindWorld(DbId scene, in FrameHoist lighting, int flags, string[]? models,
+        Action<int>? thunder)
     {
         var binding = StandaloneArea.Bind(scene, in lighting);
         try
         {
-            Weather.UpdateStandaloneStorm(scene, flags, in lighting, models);
+            Weather.UpdateStandaloneStorm(scene, flags, in lighting, models, thunder);
             return binding;
         }
         catch

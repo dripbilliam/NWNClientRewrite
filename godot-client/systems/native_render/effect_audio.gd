@@ -16,6 +16,19 @@ func move_visual_clock(id: int, point: Vector3) -> void:
 	position[1] = xyz.g
 	position[2] = xyz.b + 0.0
 
+# CNWCAmbientSound::Thunder receives the bank from CX at the instant it is due.
+# The area device only plays a non-spatial sample from that installed bank.
+const THUNDER_BANKS := ["as_wt_thundercl", "as_wt_thunderds"]
+var _thunder_samples := RandomNumberGenerator.new()
+
+func alloy_thunder(generation: int, rolling: int) -> bool:
+	if closed or is_queued_for_deletion() or not is_instance_valid(client) or client.closed: return false
+	var room = client.world
+	if not is_instance_valid(room) or room.closed or room.retiring or room.is_queued_for_deletion() \
+			or room.generation != generation or client.world_scope.ticket != generation or client.world_audio != self: return false
+	if rolling < 0 or rolling >= THUNDER_BANKS.size(): return false
+	return one_shot(THUNDER_BANKS[rolling] + str(_thunder_samples.randi_range(1, 4)), null) > 0
+
 func resource_ready(id: int,result: Dictionary) -> void:
 	if closed or not resources.has(id): return
 	var row: Dictionary=resources[id]; var bytes: PackedByteArray=result.get("bytes",PackedByteArray()); var data: Dictionary=result.get("value",{})
