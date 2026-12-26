@@ -143,12 +143,10 @@ internal sealed partial class LiveArea
                 _art = art;
             }
             _ = ArtTexture();
-            // Updates for text, artwork and hover carry no new progress.
-            if (percent != _percent)
-            {
-                _engineStatus = LoadingBarBinding.Status(_bar, _boundBar, percent);
-                _percent = percent;
-            }
+            // Reuse the last sample for a text or hover change only while CX still owns it.
+            _engineStatus = LoadingBarBinding.Status(_bar, _boundBar, percent,
+                percent == _percent ? _engineStatus : null);
+            _percent = percent;
             ShowNoteObject(_bar, !compact);
             ShowNoteObject(_panel, !compact);
             // DescLabel accepts only one line. Supply the detail, including
@@ -268,6 +266,11 @@ internal sealed partial class LiveArea
                 RequireActive();
                 TexId tex = ArtTexture();
                 DbAnim.GetAnimation(_bar, "percentage", out float sample, out float length);
+#if NWNANALOG_STANDALONE
+                // Diagnostics only. The native callback updates the animation directly.
+                RustHost.LoadBarState(out bool bake, out _, out float shown);
+                float? delivered = LoadingBarBinding.Delivered(_bar, _boundBar);
+#endif
                 Vector3 lo = SceneDb.HitObjBMin[_cancel.Index], hi = SceneDb.HitObjBMax[_cancel.Index];
                 var rect = WindowInputs.PanelRect(_camera, SeamFrame.GuiScale);
                 var origin = (lo - DbCamera.PosOf(_camera)) * (rect.Scale / Unit);
@@ -277,7 +280,13 @@ internal sealed partial class LiveArea
                     scene = _scene.Value, camera = _camera.Value, panel = _panel.Value,
                     model = SceneDb.ObjModel[_panel.Index]?.Name, art = _art, artReady = TexRegistry.Resident(tex),
                     texture = tex.Value, parts = _parts, compact = _compact, bar = _bar.Value,
-                    barModel = SceneDb.ObjModel[_bar.Index]?.Name, engineStatus = _engineStatus, percent = _percent,
+                    barModel = SceneDb.ObjModel[_bar.Index]?.Name, percent = _percent,
+#if NWNANALOG_STANDALONE
+                    engineStatus = delivered ?? _engineStatus,
+                    cxProgress = new { shown, bake, delivered },
+#else
+                    engineStatus = _engineStatus,
+#endif
                     clip = DbAnim.CurrentAnimation(_bar), sample, length,
                     panelUp = LoadScreen.PanelUp, barMatched = LoadScreen.Bar() == Facade.ObjectShell(_bar),
                     issued = _issued, presents = _presents,
@@ -303,7 +312,16 @@ internal sealed partial class LiveArea
         {
             if (_disposed) return;
             _requested = _canHit = false;
-            bool stale = _boundBar != 0 && !LoadingBarBinding.Release(_bar, _boundBar);
+            try
+            {
+                if (_boundBar != 0 && !LoadingBarBinding.Release(_bar, _boundBar))
+                    throw new InvalidOperationException("Stale CX loading bar release.");
+            }
+            finally { DestroyControls(); }
+        }
+
+        private void DestroyControls()
+        {
             _boundBar = 0;
             _disposed = true;
             foreach (DbId id in _labels)
@@ -316,7 +334,6 @@ internal sealed partial class LiveArea
             if (SceneDb.Objects.Valid(_panel)) DestroyModelObject(_panel);
             if (SceneDb.Cameras.Valid(_camera)) DestroySceneCamera(_camera);
             if (SceneDb.Scenes.Valid(_scene)) DestroyScene(_scene);
-            if (stale) throw new InvalidOperationException("Stale CX loading bar release.");
         }
     }
 }

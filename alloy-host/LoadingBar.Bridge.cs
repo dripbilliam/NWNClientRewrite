@@ -11,10 +11,12 @@ namespace CX.Framework
     public static unsafe partial class RustHost
     {
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        private static extern byte cxrs_load_bar_standalone(nint bar, byte attach);
+        private static extern byte cxrs_load_bar_control(nint bar, byte attach,
+            delegate* unmanaged[Cdecl]<nint, float, void> setter);
 
         internal static bool LoadBarStandalone(nint bar, bool attach) =>
-            cxrs_load_bar_standalone(bar, attach ? (byte)1 : (byte)0) != 0;
+            cxrs_load_bar_control(bar, attach ? (byte)1 : (byte)0,
+                attach ? &NWNAnalog.AlloyHost.LoadingBarBinding.ReceiveStatus : null) != 0;
     }
 }
 #endif
@@ -49,10 +51,48 @@ namespace NWNAnalog.AlloyHost
             nint shell = SceneDb.Objects.Valid(bar) ? Facade.ObjectShell(bar) : 0;
             if (shell == 0 || !RustHost.LoadBarStandalone(shell, true))
                 throw new InvalidOperationException("Cannot bind CX loading bar.");
+#if NWNANALOG_STANDALONE
+            _control = (bar, shell);
+#endif
             return shell;
         }
 
 #if NWNANALOG_STANDALONE
+        // CX can finish outside PrePresent, including on input or panel disposal.
+        private static (DbId Bar, nint Shell)? _control;
+        private static float? _delivered;
+        private static bool _bakeDelivery;
+        private static Exception? _failure;
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+        internal static void ReceiveStatus(nint shell, float percent)
+        {
+            try
+            {
+                if (_control is not { } c || c.Shell != shell || !Owns(c.Bar, shell) ||
+                    !float.IsFinite(percent) || percent is < 0 or > 100)
+                    throw new InvalidOperationException("Invalid CX loading status delivery.");
+                ApplyStatus(c.Bar, percent);
+                // End clears CX's phase before issuing a final fill. A bake
+                // sample is temporary if CX ends without issuing that fill.
+                RustHost.LoadBarState(out _bakeDelivery, out _, out _);
+                _delivered = percent;
+            }
+            catch (Exception error)
+            {
+                // Never unwind through the native callback.
+                _failure ??= error;
+            }
+        }
+
+        internal static float? Delivered(DbId bar, nint shell)
+        {
+            if (_failure != null) throw new InvalidOperationException("CX loading status delivery failed.", _failure);
+            if (_control is not { } c || c.Bar != bar || c.Shell != shell)
+                throw new InvalidOperationException("Stale CX loading status owner.");
+            return _delivered;
+        }
+
         // The current view lends its actual IDs for the PrePresent walk.
         // Do not use the last presented frame to describe the one being drawn.
         private static (DbId Bar, nint Shell, DbId Panel, TexId Art, DbId Player)? _view;
@@ -78,15 +118,29 @@ namespace NWNAnalog.AlloyHost
             if (_view is not { } v || v.Bar != bar || v.Shell != shell || !Owns(bar, shell))
                 throw new InvalidOperationException("Stale CX loading completion.");
             _view = null;
+            _ = Delivered(bar, shell);
         }
 #endif
 
         private static bool Owns(DbId bar, nint shell) =>
             shell != 0 && SceneDb.Objects.Valid(bar) && Facade.ObjectShell(bar) == shell && LoadScreen.Bar() == shell;
 
-        internal static float Status(DbId bar, nint shell, float percent)
+        internal static float Status(DbId bar, nint shell, float percent, float? cached = null)
         {
             if (!Owns(bar, shell)) throw new InvalidOperationException("CX lost its loading bar.");
+#if NWNANALOG_STANDALONE
+            if (Delivered(bar, shell) is float delivered)
+            {
+                if (!_bakeDelivery) return delivered;
+                RustHost.LoadBarState(out bool baking, out _, out _);
+                if (baking) return delivered;
+                // This input may have been sent during the hold and never applied.
+                _delivered = null;
+                _bakeDelivery = false;
+                cached = null;
+            }
+#endif
+            if (cached is float previous) return previous;
             float status = LoadScreen.EngineStatus(shell, percent, LightmapBake.AreaHoldAvailable);
             ApplyStatus(bar, status);
             return status;
@@ -107,6 +161,14 @@ namespace NWNAnalog.AlloyHost
             LoadScreen.End();
             if (!RustHost.LoadBarStandalone(shell, false))
                 throw new InvalidOperationException("CX could not release the current loading bar.");
+#if NWNANALOG_STANDALONE
+            Exception? failure = _failure;
+            _control = null;
+            _delivered = null;
+            _bakeDelivery = false;
+            _failure = null;
+            if (failure != null) throw new InvalidOperationException("CX loading status delivery failed.", failure);
+#endif
             return true;
         }
     }

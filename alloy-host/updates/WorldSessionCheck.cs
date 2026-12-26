@@ -300,17 +300,22 @@ internal static unsafe class WorldSessionCheck
                     catch (InvalidOperationException e) when (e.Message == "Stale CX loading completion.") { }
                 }
                 frames.Run(FramePhase.PrePresent);
-                RustHost.LoadBarState(out bool covering, out bool skip, out _);
+                RustHost.LoadBarState(out bool covering, out bool skip, out float output);
                 if (TextRig.ViewportW != 640 || TextRig.ViewportH != 360)
                     throw new InvalidDataException("CX did not sample the loading viewport.");
                 if (DbGui.LastWhy is not ('C' or 'd') || DbGui.LastIssued <= 0 || !TexRegistry.Resident(artwork))
                     throw new InvalidDataException("CX missed the installed loading art. " + DbGui.Stats());
-                if (frame < 3 || !LightmapBake.Held && frame < 6)
+                if (covering)
                 {
-                    RustHost.LoadBarState(out _, out _, out float output);
+                    float? statusPush = LoadingBarBinding.Delivered(bar, barShell);
+                    if (!statusPush.HasValue || Math.Abs(statusPush.Value - output * 100) > .001f ||
+                        LoadingBarBinding.Status(bar, barShell, 93) != statusPush)
+                        throw new InvalidDataException($"CX status lost before the next GUI draw ({statusPush}/{output}).");
                     DbAnim.GetAnimation(bar, "percentage", out float at, out float duration);
-                    Console.WriteLine($"CX loading status frame={frame} held={LightmapBake.Held} bake={covering} " +
-                        $"shown={output} sample={at} length={duration} actual={at * 30}");
+                    if (duration <= 0 || !float.IsFinite(at) || Math.Abs(at * 30 - output * 100) > .001f)
+                        throw new InvalidDataException($"Wrong loading sample {at}/{duration}, CX showed {output}.");
+                    if (frame < 3)
+                        Console.WriteLine($"CX loading bake sample verified frame={frame} shown={output} actual={at * 30}");
                 }
                 if (covering && skip && !coverObserved)
                 {

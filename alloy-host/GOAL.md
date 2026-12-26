@@ -773,6 +773,12 @@ The original standalone trial at 3aa1c8ac used the installed ls_load texture, ac
 
 Reverified pushed project 3aa1c8ac592e4da59e1f5fa1369a72853cbccc72 and matching standalone 2e484105718bedc299ff07f2f8d0baeadb0fa0b9 before the exception. The separate branch adds one standalone data read in LightmapBake.Hold.cs. NWNAnalog's LoadingCover.Bridge.cs and LoadingBar.Bridge.cs supply the current requested panel, bound control, resident bitmap and controlled creature model identity for the active area. A hidden or absent panel supplies no art. Presentation or control release ends the loan. Keep the original game lookup, wait latch, hold, caption placement, submission, input decisions, shader and network timing unchanged.
 
+### 71. Deliver the v0.18.6 loading control output for #41 and #39
+
+The installed ctl_loadstatus clip reached its end on repeated engine input while native progress was 0.825. After suppressing redundant inputs it stayed at 65 percent through both 0.825 and completion. CX load_bar::bake_step and end publish through call_orig. Its only recipient is an original-game SetStatus trampoline. The existing initialization callback only reports hold availability. A project bridge cannot recover the conditional fill from a snapshot because end clears state first. The project must supply the missing control setter.
+
+Reverified pushed project 65c13fd9d94a98d31ef128830023218ce2ec9f1e with standalone 5e824aa71c1121a75502a724502f03bdb11ef2c3 before the exception. Limit it to the standalone status output. In the separate branch load_bar.rs adds one selected-build delivery call in call_orig when the game trampoline is absent. The load_bar/panel_bridge.rs and ui/session_bridge.rs modules bind the actual shell and setter as a pair. They invoke the setter outside the lock and remove it at detach. NWNAnalog's LoadingBar.Bridge.cs validates the current DbId generation and samples the installed control through DbAnim. The original game path, CX progress and fill decisions, baked light processing, frame order and server sends stay unchanged.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

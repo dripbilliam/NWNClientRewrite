@@ -53,7 +53,8 @@ func _observe(panel, owner: int, epoch: int, world: bool, ready: bool) -> void:
 		return
 	if not _active.is_empty() and _active.owner == owner and _active.epoch == epoch \
 			and _active.compact == panel.compact and _active.hit and (_active.ready or not ready) \
-			and (_active.world or not world) and is_equal_approx(panel.native_percent, _active.input): return
+			and _active.get("cxProgress") == null and (_active.world or not world) \
+			and is_equal_approx(panel.native_percent, _active.input): return
 	var state: Dictionary = _renderer.stats()
 	var view: Variant = state.get("loading")
 	if not view is Dictionary or state.loadingOwner != owner or state.loadingEpoch != epoch or not state.loadingShown \
@@ -86,7 +87,7 @@ func _observe(panel, owner: int, epoch: int, world: bool, ready: bool) -> void:
 		"panelUp":view.panelUp,"barMatched":view.barMatched,"submissions":state.loadingOnly,
 		"labels":view.labels.size(), "cancel":view.cancel.button, "detailLines":view.labels[2].lines,
 		"detailVisible":view.labels[2].visibleLines, "detailVertices":view.labels[2].vertices,
-		"sample":view.sample,"length":view.length},true)
+		"sample":view.sample,"length":view.length,"cxProgress":view.get("cxProgress")},true)
 	if not _active.hit and view.cancel.ready and view.cancel.w > 0 and view.cancel.h > 0 and view.cancel.vertices > 0:
 		var x := roundi(view.cancel.x + view.cancel.w * 0.5)
 		var y := roundi(view.cancel.y + view.cancel.h * 0.5)

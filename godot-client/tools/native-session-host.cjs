@@ -1973,6 +1973,18 @@ async function finish(reason){
       Array.isArray(p.picks)&&p.picks.join(',')==='0,2,2'&&p.outside&&p.playDisabled&&p.staleChooser&&
       p.stale&&p.restored&&p.unchanged&&p.legacyIdle&&!report.nativeCreation&&!report.nativeExportRequests;
     };
+    const verifiedBarStatus=p=>{
+     if(!Number.isFinite(p.engineStatus)||p.engineStatus<0||p.engineStatus>100||
+        !Number.isFinite(p.sample)||!Number.isFinite(p.length)||p.length<=0||
+        Math.abs(p.sample-p.engineStatus/30)>0.0001)return false;
+     const progress=p.cxProgress;
+     if(progress==null)return p.engineStatus===p.percent;
+     const {shown,bake,delivered}=progress;
+     if(!Number.isFinite(shown)||shown<0||shown>1||typeof bake!=='boolean')return false;
+     if(delivered==null)return !bake&&(shown===0?p.engineStatus===p.percent:Math.abs(p.engineStatus-shown*100)<0.001);
+     if(delivered!==p.engineStatus)return false;
+     return bake?Math.abs(delivered-shown*100)<0.001:shown===0&&delivered===100;
+    };
     const verifiedLoading=(panels,areas,final)=>{
      if(!Array.isArray(panels)||!Array.isArray(areas)||areas.length!==3||!areas.every(positive)||
         final?.loadingRetired!==panels.length||final.loadingPanelUp!==false||final.loadingShown!==false||final.loading!=null)return false;
@@ -1991,9 +2003,7 @@ async function finish(reason){
        if(p.presents!==0||p.issued!==0||p.only||p.world||p.hit)return false;
       }else if(!positive(p.issued)||!positive(p.presents)||p.clip!=='percentage'||
         !Number.isFinite(p.input)||p.input<0||p.input>100||!Number.isFinite(p.percent)||
-        Math.abs(p.input-p.percent)>0.001||p.engineStatus!==p.percent||
-        !Number.isFinite(p.sample)||!Number.isFinite(p.length)||p.length<=0||
-        Math.abs(p.sample-p.engineStatus/30)>0.0001||
+        Math.abs(p.input-p.percent)>0.001||!verifiedBarStatus(p)||
         !p.world&&(!p.only||!positive(p.submissions)))return false;
       if(p.epoch===-2){if(p.world)return false;continue;}
       if(p.epoch!==areas[next])return false;

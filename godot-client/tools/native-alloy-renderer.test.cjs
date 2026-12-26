@@ -36,6 +36,24 @@ test('retired widget commands cannot reach the local inventory protocol',()=>{
 });
 
 const host=fs.readFileSync(path.join(__dirname,'native-session-host.cjs'),'utf8');
+
+test('loading samples track the engine, native progress and the delivered completion',()=>{
+ const source=host.slice(host.indexOf('const verifiedBarStatus='),host.indexOf('const verifiedLoading='));
+ const validate=runInNewContext(source+'\nverifiedBarStatus');
+ const sample=(engineStatus,cxProgress)=>({percent:100,engineStatus,cxProgress,sample:engineStatus/30,length:3.33333});
+ assert.ok(validate(sample(100)));
+ assert.ok(!validate(sample(65)));
+ assert.ok(validate(sample(65,{shown:0.65,bake:false,delivered:null})));
+ const held={shown:0.825,bake:true,delivered:82.5};
+ assert.ok(validate(sample(82.5,held)));
+ assert.ok(!validate(sample(100,held)));
+ assert.ok(!validate({...sample(82.5,held),sample:65/30}));
+ assert.ok(!validate(sample(82.5,{...held,delivered:null})));
+ assert.ok(!validate(sample(82.5,{...held,shown:0.65})));
+ assert.ok(validate({...sample(100,{shown:0,bake:false,delivered:100}),sample:3.33333}));
+ assert.ok(!validate(sample(65,{shown:0,bake:false,delivered:65})));
+ assert.ok(!validate(sample(NaN,held)));
+});
 const join=fs.readFileSync(path.join(__dirname,'../join-native.ps1'),'utf8');
 const normal=['--local-only','--server=127.0.0.1:5123','--native-screen=1','--run=alloy-smoke'];
 const trial=[...normal,'--alloy-renderer','--alloy-live-trial'];

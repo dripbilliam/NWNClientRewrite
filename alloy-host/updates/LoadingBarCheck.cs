@@ -9,6 +9,45 @@ namespace NWNAnalog.Upgrade;
 
 internal static unsafe class LoadingBarCheck
 {
+    private static void CheckHoldChange(DbId bar)
+    {
+        // Use the real setting override and the installed status control. No writer is armed.
+        var hold = Lightmap.HoldSeconds;
+        if (hold.Enforced || !hold.Enforce("0")) throw new InvalidDataException("Cannot disable the test hold.");
+        try
+        {
+            nint shell = LoadingBarBinding.Attach(bar);
+            try
+            {
+                if (LightmapBake.AreaHoldAvailable || LoadingBarBinding.Status(bar, shell, 25) != 25)
+                    throw new InvalidDataException("CX changed an engine-only load.");
+                LoadScreen.End();
+                if (LoadingBarBinding.Delivered(bar, shell).HasValue || LoadingBarBinding.Status(bar, shell, 35) != 35)
+                    throw new InvalidDataException("CX filled a non-shared control.");
+                hold.Release();
+                if (!LightmapBake.AreaHoldAvailable) throw new InvalidDataException("Missing late hold.");
+                LoadScreen.BakeStep(.5f, "", false);
+                float? pushed = LoadingBarBinding.Delivered(bar, shell);
+                float pending = LoadingBarBinding.Status(bar, shell, 90);
+                if (!pushed.HasValue || pending != pushed)
+                    throw new InvalidDataException("The engine overwrote CX during the late hold.");
+                LoadScreen.End();
+                if (!hold.Enforce("0")) throw new InvalidDataException("Cannot resume the engine load.");
+                // Exactly the same input repeats after the hold. It was suppressed above.
+                float resumed = LoadingBarBinding.Status(bar, shell, 90, pending);
+                DbAnim.GetAnimation(bar, "percentage", out float at, out _);
+                Console.WriteLine($"CX loading late hold pushed={pushed} resumed={resumed} sample={at}");
+                if (resumed != 90 || !float.IsFinite(at) || Math.Abs(at - 3) > .0001f)
+                    throw new InvalidDataException("An ended bake blocked a new engine update.");
+            }
+            finally
+            {
+                if (!LoadingBarBinding.Release(bar, shell)) throw new InvalidDataException("Lost late hold control.");
+            }
+        }
+        finally { hold.Release(); }
+    }
+
     internal static void Run(SessionCatalog source, SeamRegistry registry, Action<DbId, DbId, DbId> present)
     {
         var bytes = source.Read("load_screen", 2047) ?? throw new InvalidDataException("Missing LOAD_SCREEN.");
@@ -72,6 +111,8 @@ internal static unsafe class LoadingBarCheck
                 }
                 finally { ObjectSlots.DestroyRecord(other); }
 
+                if (LoadingBarBinding.Delivered(bar, shell).HasValue)
+                    throw new InvalidDataException("A retired control's output leaked into this load.");
                 float status = LoadingBarBinding.Status(bar, shell, 100);
                 float regressed = LoadingBarBinding.Status(bar, shell, 20);
                 RustHost.LoadBarState(out bool bake, out bool skip, out float shown);
@@ -88,8 +129,15 @@ internal static unsafe class LoadingBarCheck
                 if (length <= 0 || Math.Abs(start - status / 30f) > .0001f)
                     throw new InvalidDataException($"Missing loading animation at {start}/{length}, status={status}.");
                 present(scene, panel, bar);
-                DbAnim.GetAnimation(bar, "percentage", out float stop, out _);
-                Console.WriteLine($"CX loading status after hold={LightmapBake.Held} start={start} stop={stop} length={length} actual={stop * 30}");
+                if (!LightmapBake.Held)
+                {
+                    if (LoadingBarBinding.Delivered(bar, shell) != 100 || LoadingBarBinding.Status(bar, shell, 10) != 100)
+                        throw new InvalidDataException("CX did not deliver or retain the final status.");
+                    DbAnim.GetAnimation(bar, "percentage", out float stop, out _);
+                    if (!float.IsFinite(stop) || Math.Abs(stop - length) > .0001f)
+                        throw new InvalidDataException($"CX ended the hold at {stop}/{length}.");
+                    Console.WriteLine($"CX loading final sample verified start={start} stop={stop} length={length}");
+                }
                 RustHost.LoadBarState(out _, out _, out float afterHold);
                 if (LoadScreen.Bar() != shell || !LoadScreen.PanelUp ||
                     (!LightmapBake.Held && afterHold != 0))
@@ -101,11 +149,15 @@ internal static unsafe class LoadingBarCheck
                 if (!LoadingBarBinding.Release(bar, shell))
                     throw new InvalidDataException("CX lost the bound control during presentation.");
             }
+            DbAnim.GetAnimation(bar, "percentage", out float final, out float duration);
+            if (duration <= 0 || !float.IsFinite(final) || Math.Abs(final - duration) > .0001f)
+                throw new InvalidDataException("CX lost final status on withdrawal.");
             RustHost.LoadBarState(out bool active, out bool open, out float remaining);
             if (LoadScreen.PanelUp || RustHost.LoadBarStandalone(shell, false) ||
                 active || open || remaining != 0 || !SceneDb.Objects.Valid(bar))
                 throw new InvalidDataException("CX retained a loading control or released it too soon.");
             Console.WriteLine("CX loading bar released before destruction, stale owner rejected.");
+            if (!LightmapBake.Held) CheckHoldChange(bar);
         }
         finally
         {
