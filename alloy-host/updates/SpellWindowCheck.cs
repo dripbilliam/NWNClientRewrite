@@ -45,6 +45,7 @@ namespace NWNAnalog.Upgrade
         private readonly Window[] _before;
         private readonly int _writes;
         private readonly SpellSoundCheck _audio = new();
+        private readonly SpellDropCheck _bar = new();
         private readonly bool _master, _quick, _open;
         private readonly List<(Window Window, Action Draw)> _callbacks = [];
         private int _draws, _bookIcons, _quickIcons, _skinDraws;
@@ -62,7 +63,7 @@ namespace NWNAnalog.Upgrade
             _input.Unmemorize = _preparation.Clear;
             _input.DirectCast = _casts.Record;
             _input.Cursor = _casts.Target;
-            _window = SpellbookService.CheckKeys();
+            _window = SpellbookService.CheckKeys(_bar);
             _master = SpellbookKnobs.Enabled.V;
             _quick = SpellbookKnobs.QuickcastEnabled.V;
             _open = SpellbookKnobs.QcOpen.V;
@@ -125,12 +126,13 @@ namespace NWNAnalog.Upgrade
 
         internal bool Drawn => _draws != 0;
 
-        internal void AfterPresentation(int frame)
+        internal void AfterPresentation(int frame, CX.Alloy.Seam.SeamRegistry registry)
         {
             if (frame == 0) SpellbookService.CheckWheelOpen();
             if (frame == 1)
             {
                 SpellbookService.CheckWheelKeys();
+                AlloyHost.LiveArea.CheckSpellDrop(registry, _bar, _reentry);
                 SpellbookService.CheckPreparation(_preparation, _withdrawn, afterRedraw: false);
                 _contextSpell = SpellbookService.CheckContextOpen();
             }

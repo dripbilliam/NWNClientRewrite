@@ -17,7 +17,7 @@ internal sealed partial class SpellbookWindow
 
 public sealed partial class SpellbookService
 {
-    internal static SpellbookWindowInput CheckKeys()
+    internal static SpellbookWindowInput CheckKeys(SpellDropCheck bar)
     {
         using var doc = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
         var keys = doc.RootElement.GetProperty("spell_keys").Deserialize<uint[]>()!;
@@ -27,6 +27,7 @@ public sealed partial class SpellbookService
         return new()
         {
             Focused = true,
+            StockQuickSlot = bar.Pick, AssignSpell = bar.Assign,
             Escape = keys[0], Return = keys[1], KpEnter = keys[2], Backspace = keys[3], Delete = keys[4],
             Tab = keys[5], Left = keys[6], Right = keys[7], Up = keys[8], Down = keys[9], Home = keys[10],
             End = keys[11], F2 = keys[12], A = keys[13], C = keys[14], E = keys[15], Q = keys[16], V = keys[17], X = keys[18],

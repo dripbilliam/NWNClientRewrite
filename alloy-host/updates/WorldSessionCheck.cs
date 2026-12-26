@@ -707,7 +707,7 @@ internal static unsafe class WorldSessionCheck
                     frames.Run(FramePhase.PostPresent);
                     if (vk.Presents != presented + 1 || vk.HostFrameHeld || vk.Faults != 0 || !window.Poll())
                         throw new InvalidDataException("Spell window frame ownership failed. " + vk.LastFault);
-                    spells.AfterPresentation(frame);
+                    spells.AfterPresentation(frame, registry);
                 }
                 spells.Verify();
                 SpellCatalogCheck.Run(reentry);
