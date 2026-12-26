@@ -172,7 +172,7 @@ internal static unsafe class PreviewViewportCheck
     private const string ModelDocument = """
         {"root":{"type":"image","value":"@model:jar","cx":{"model":{
           "size":"64x64","bg":"#000000ff","target":{"bind":"target"},"anim":{"bind":"anim"},
-          "light":{"bind":"light"},"lightambient":{"bind":"lightambient"},
+          "wear":{"bind":"wear"},"light":{"bind":"light"},"lightambient":{"bind":"lightambient"},
           "lightcolor":{"bind":"lightcolor"},"lightdir":{"bind":"lightdir"}}}}}
         """;
 
@@ -232,6 +232,7 @@ internal static unsafe class PreviewViewportCheck
         ServerNuiWindow? document = null;
         NuiModelView.StandaloneImage? widget = null;
         string? expectedRefusal = null;
+        string expectedField = "target";
         string expectedReason = "appearance row unavailable";
         var artwork = new WindowItemArtworkCheck();
         var inputs = new ItemInputs(catalog);
@@ -403,6 +404,30 @@ internal static unsafe class PreviewViewportCheck
                         !SceneDb.Objects.Valid(actor) || SceneDb.ObjScene[actor.Index] != worldScene || ServerPolicy.Epoch != epoch)
                         throw new InvalidDataException("Withdrawing the player left a doll or changed the world.");
                     Console.WriteLine($"CX player window actor={definition.Name} row={row.Row} world=True app={app} lookup={lookup} dress={dress} red={warm.Red} green={cool.Green} clip=crun readmission=fresh withdrawal=clean");
+
+                    _player = replacement;
+                    Present();
+                    var bare = Facade.ObjectId(slot.Doll.Model);
+                    string token = NuiModelTarget.Parse(ItemInputs.Sword).Text;
+                    if (Resolve(widget!) != id || !SceneDb.Objects.Valid(bare) ||
+                        !RustHost.NuiItemIconsParseLook(System.Text.Encoding.ASCII.GetBytes(token), out var handLook) ||
+                        NuiModelGear.HandOf(inputs.Row((int)handLook.BaseItem).EquipSlots) != NuiModelGear.RightHand ||
+                        SymbolMap.Require(log, "Window equip", SymbolMap.NwcCreatureEquip))
+                        throw new InvalidDataException("Unexpected installed hand input or game attachment access.");
+                    expectedRefusal = token;
+                    expectedReason = "creature source is not bound";
+                    expectedField = "wear";
+                    Update("wear", token);
+                    Present();
+                    document!.Tick();
+                    if (expectedRefusal != null || Resolve(widget!) != 0 || SceneDb.Objects.Valid(bare) ||
+                        !SceneDb.Objects.Valid(actor) || SceneDb.ObjScene[actor.Index] != worldScene || inputs.Opens != 0)
+                        throw new InvalidDataException("Unexpected mounted hand model before the gear connection.");
+                    Console.WriteLine("CX wear control sword=right equip=False refused=wear image=0 actor=live");
+                    expectedField = "target";
+                    expectedReason = "appearance row unavailable";
+                    Update("wear", "");
+                    Present();
                 }
                 finally { _player = null; }
                 if (admitted.Current || NuiModelView.AdmittedCreature(null) != null)
@@ -825,7 +850,7 @@ internal static unsafe class PreviewViewportCheck
                 reply.GetProperty("serial").GetInt64() != document.Serial ||
                 evt.GetProperty("type").GetString() != "refused" || evt.GetProperty("element").GetString() != "cx" ||
                 evt.GetProperty("index").GetInt32() != -1 ||
-                !payload.SequenceEqual(["model", "model.jar.target",
+                !payload.SequenceEqual(["model", "model.jar." + expectedField,
                     expectedRefusal[..Math.Min(PolicyRefusals.MaxValue, expectedRefusal.Length)], expectedReason]))
                 throw new InvalidDataException("Unexpected preview event " + body);
             if (expectedRefusal == "app:65535") Console.WriteLine("CX refused the unsupported target back to its owning window.");
