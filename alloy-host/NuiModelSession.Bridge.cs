@@ -21,6 +21,40 @@ internal static unsafe partial class NuiModelView
     private static Func<uint?, ICreature?>? _creatureSource;
     internal static ICreature? AdmittedCreature(uint? clientId) => _creatureSource?.Invoke(clientId);
 
+    private sealed partial class ViewData
+    {
+        public ICreature? CreatureSource;
+    }
+
+    private static ICreature? CurrentCreature(ViewData v) => v.Tgt.FollowsCreature
+        ? AdmittedCreature(v.Tgt.Kind == TargetKind.Player ? null : CreatureId(v))
+        : null;
+
+    private static bool BindCreature(ViewState s, ViewData v, uint texture)
+    {
+        var actor = CurrentCreature(v);
+        if (!ReferenceEquals(actor, v.CreatureSource))
+        {
+            if (v.Built) Teardown(s, v, texture);
+            v.CreatureSource = actor;
+            v.BuildFailed = false;
+        }
+        return actor != null;
+    }
+
+    private static bool OpenCreature(ViewData v, ICreature actor, bool idle)
+    {
+        // No overrides are admitted yet. Open the actual equipped appearance.
+        if (!OpenMounted(v, actor.Open(v.W, v.H, null, null, null, null))) return false;
+        if (!idle) return true;
+        var clip = actor.Idle;
+        if (!string.IsNullOrEmpty(clip) && NuiModelPose.Play(v.Slot.Doll.Model, clip, 1f, true)) return true;
+        NuiModelDoll.Destroy(v.Slot);
+        Refuse(v.Key, "target", Policy(v.Key, "target", ""), string.IsNullOrEmpty(clip)
+            ? "no creature idle input" : $"creature has no idle animation '{clip}'");
+        return false;
+    }
+
     // Original-game initialization installs hooks and enables Prepare/Loaded.
     // A standalone owner supplies an actual viewport and uses CX's Frame and Show.
     internal static void InstallStandalone(ExtenderLog log, Func<string, int, int, IViewport?> open,

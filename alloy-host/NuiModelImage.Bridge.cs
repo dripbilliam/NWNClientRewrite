@@ -52,6 +52,9 @@ internal static unsafe partial class NuiModelView
                      Policy(view.Key, "standinrect", "") != view.StandinRect)) return 0;
                 return unchecked((int)view.OwnTex);
             }
+            // Actor replacement is independent of document revisions.
+            if (view.CreatureSource != null && !ReferenceEquals(view.CreatureSource, CurrentCreature(view)))
+                return 0;
             // A target can change in the document before the next PrePresent.
             if (view.Epoch != ServerPolicy.Epoch &&
                 NuiModelTarget.Parse(Policy(view.Key, "target", "")) != view.BuiltTgt) return 0;

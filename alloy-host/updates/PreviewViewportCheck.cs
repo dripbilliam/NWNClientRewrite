@@ -91,7 +91,7 @@ internal static unsafe class PreviewViewportCheck
 
     private const string ModelDocument = """
         {"root":{"type":"image","value":"@model:jar","cx":{"model":{
-          "size":"64x64","bg":"#000000ff","target":{"bind":"target"},
+          "size":"64x64","bg":"#000000ff","target":{"bind":"target"},"anim":{"bind":"anim"},
           "light":{"bind":"light"},"lightambient":{"bind":"lightambient"},
           "lightcolor":{"bind":"lightcolor"},"lightdir":{"bind":"lightdir"}}}}}
         """;
@@ -151,7 +151,7 @@ internal static unsafe class PreviewViewportCheck
         NuklearContext? owner = null;
         ServerNuiWindow? document = null;
         NuiModelView.StandaloneImage? widget = null;
-        bool playerRejected = false;
+        bool appearanceRejected = false;
         var artwork = new WindowItemArtworkCheck();
         DbId scene = default, camera = default, model = default;
         try
@@ -274,20 +274,63 @@ internal static unsafe class PreviewViewportCheck
                     if (!ReferenceEquals(NuiModelView.AdmittedCreature(null), admitted) ||
                         !string.Equals(admitted.AppearanceCell("RACE"), definition.Name, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("The native session did not get the active player.");
+                    if (app || lookup || dress) throw new InvalidDataException("Review native creature access.");
+                    Update("anim", "crun");
                     Update("target", "player");
                     if (Resolve(widget!) != 0) throw new InvalidDataException("Stale widget texture before PrePresent.");
+                    for (int i = 0; i < 60 && Resolve(widget!) == 0; ++i) Present();
+                    if (Resolve(widget!) != id || SceneDb.Scenes.Valid(scene) || SceneDb.Cameras.Valid(camera) ||
+                        SceneDb.Objects.Valid(model) || admitted.Opens != 1 || !slot.Rendered)
+                        throw new InvalidDataException($"Player failed to replace the installed model opens={admitted.Opens}.");
+                    var copy = Facade.ObjectId(slot.Doll.Model);
+                    var view = Facade.SceneId(slot.Doll.Scene);
+                    if (!SceneDb.Objects.Valid(copy) || copy == actor || view == worldScene || SceneDb.SceneIsWorld[view.Index] ||
+                        SceneDb.ObjScene[copy.Index] != view || SceneDb.ObjScene[actor.Index] != worldScene ||
+                        SceneDb.ObjModel[copy.Index] != definition)
+                        throw new InvalidDataException("The player preview borrowed a world object or used unrelated geometry.");
+
+                    Update("light", "server");
+                    Update("lightcolor", "#000000");
+                    Update("lightambient", "#ff0000");
+                    var warm = Present(id);
+                    Update("lightambient", "#00ff00");
+                    var cool = Present(id);
+                    if (warm.Red < 8 || warm.Red <= warm.Green || cool.Green < 8 || cool.Green <= cool.Red ||
+                        admitted.Opens != 1 || Facade.ObjectId(slot.Doll.Model) != copy)
+                        throw new InvalidDataException($"Missing player lighting {warm} -> {cool}.");
+                    if (DbAnim.GetAnimation(copy, "crun", out float at, out _) == 0 || at <= 0)
+                        throw new InvalidDataException("CX did not advance the actor preview.");
+                    Update("light", "");
                     Present();
-                    if (Resolve(widget!) != 0 || SceneDb.Scenes.Valid(scene) || SceneDb.Cameras.Valid(camera) ||
-                        SceneDb.Objects.Valid(model)) throw new InvalidDataException("Unbound player reused a named model.");
+                    int epoch = ServerPolicy.Epoch;
+                    var replacement = new WorldPlayer(actor, worldScene, row.Row, table);
+                    _player = replacement;
+                    if (Resolve(widget!) != 0 || admitted.Current)
+                        throw new InvalidDataException("A previous appearance was exposed on readmission.");
+                    Present();
+                    var fresh = Facade.ObjectId(slot.Doll.Model);
+                    if (Resolve(widget!) != id || replacement.Opens != 1 || !SceneDb.Objects.Valid(fresh) ||
+                        SceneDb.Objects.Valid(copy) || SceneDb.Scenes.Valid(view) || fresh == actor ||
+                        slot.Light != NuiModelLook.EngineLight || ServerPolicy.Epoch != epoch)
+                        throw new InvalidDataException("The native preview failed to follow the current admission.");
+                    _player = null;
+                    if (Resolve(widget!) != 0) throw new InvalidDataException("Withdrawal exposed the old image.");
+                    Present();
                     document!.Tick();
-                    if (!playerRejected) throw new InvalidDataException("The target refusal did not reach its window.");
-                    Console.WriteLine($"CX player window actor={definition.Name} row={row.Row} world=True opens={admitted.Opens} app={app} lookup={lookup} dress={dress} refused={playerRejected}");
-                    if (admitted.Opens != 0 || app || lookup || dress) throw new InvalidDataException("Review native creature access.");
+                    if (Resolve(widget!) != 0 || SceneDb.Objects.Valid(fresh) ||
+                        !SceneDb.Objects.Valid(actor) || SceneDb.ObjScene[actor.Index] != worldScene || ServerPolicy.Epoch != epoch)
+                        throw new InvalidDataException("Withdrawing the player left a doll or changed the world.");
+                    Console.WriteLine($"CX player window actor={definition.Name} row={row.Row} world=True app={app} lookup={lookup} dress={dress} red={warm.Red} green={cool.Green} clip=crun readmission=fresh withdrawal=clean");
                 }
                 finally { _player = null; }
                 if (admitted.Current || NuiModelView.AdmittedCreature(null) != null)
                     throw new InvalidDataException("Player input outlived its admission.");
             });
+            Update("anim", "");
+            Update("target", "app:16");
+            Present();
+            document!.Tick();
+            if (!appearanceRejected || Resolve(widget!) != 0) throw new InvalidDataException("An unbound appearance escaped refusal.");
             Update("target", "model:cx_missing_view");
             Present();
             if (Resolve(widget!) != 0) throw new InvalidDataException("Missing model reused a stale image.");
@@ -313,7 +356,7 @@ internal static unsafe class PreviewViewportCheck
             SceneDb.Objects.Valid(model) || objects != SceneDb.Objects.Live || cameras != SceneDb.Cameras.Live ||
             scenes != SceneDb.Scenes.Live || ServerPolicy.HasPrefix("model.jar."))
             throw new InvalidDataException("CX retained the retired preview.");
-        Console.WriteLine("CX viewport refused player and absent resource, restored model and released all owners");
+        Console.WriteLine("CX viewport refused unbound appearance and absent resource, restored model and released all owners");
 
         static uint Resolve(NuiModelView.StandaloneImage image)
         {
@@ -448,14 +491,14 @@ internal static unsafe class PreviewViewportCheck
             var reply = message.RootElement;
             var evt = reply.GetProperty("events").EnumerateArray().Single();
             var payload = evt.GetProperty("payload").EnumerateArray().Select(p => p.GetString());
-            if (close || playerRejected || document == null || document.Token != 3 ||
+            if (close || appearanceRejected || document == null || document.Token != 3 ||
                 reply.GetProperty("token").GetInt32() != document.Token ||
                 reply.GetProperty("serial").GetInt64() != document.Serial ||
                 evt.GetProperty("type").GetString() != "refused" || evt.GetProperty("element").GetString() != "cx" ||
                 evt.GetProperty("index").GetInt32() != -1 ||
-                !payload.SequenceEqual(["model", "model.jar.target", "player", "game object source is not bound"]))
+                !payload.SequenceEqual(["model", "model.jar.target", "app:16", "game object source is not bound"]))
                 throw new InvalidDataException("Unexpected preview event " + body);
-            playerRejected = true;
+            appearanceRejected = true;
             Console.WriteLine("CX refused the unsupported target back to its owning window.");
         }
 

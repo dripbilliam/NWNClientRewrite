@@ -122,7 +122,7 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'NuiFlush: LIVE --').Count -ne 2 -or
     @(Select-String -LiteralPath $log -Pattern '^CX viewport engine pixels=[1-9][0-9]* direct red=[1-9][0-9]* restored on same model$').Count -ne 1 -or
     @(Select-String -LiteralPath $log -Pattern '^CX viewport lit texture=[1-9][0-9]* red=[1-9][0-9]* green=[1-9][0-9]* submitted on same owner$').Count -ne 1 -or
-    @(Select-String -LiteralPath $log -SimpleMatch 'CX viewport refused player and absent resource, restored model and released all owners').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX viewport refused unbound appearance and absent resource, restored model and released all owners').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX exterior lightmap ready before interior check tiles=11 landed=30 cached=30 faces=0').Count -ne 3 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX lightmap reentry=True faces=0 pages=2 landed=30 cached=30 receivers=15 ready=True').Count -ne 3 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX lightning flash sky=True sheet=True aerial=True color=knob').Count -ne 4 -or
@@ -282,7 +282,7 @@ if ($rc -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'NuiFlush: LIVE --').Count -ne 2 -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX viewport engine pixels=[1-9][0-9]* direct red=[1-9][0-9]* restored on same model$').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX viewport lit texture=[1-9][0-9]* red=[1-9][0-9]* green=[1-9][0-9]* submitted on same owner$').Count -ne 1 -or
-    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX viewport refused player and absent resource, restored model and released all owners').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX viewport refused unbound appearance and absent resource, restored model and released all owners').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX exterior lightmap ready before interior check tiles=11 landed=30 cached=30 faces=0').Count -ne 3 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX lightmap reentry=True faces=0 pages=2 landed=30 cached=30 receivers=15 ready=True').Count -ne 3 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX native catalog release verified').Count -ne 1 -or
@@ -327,8 +327,8 @@ foreach ($sessionLog in $log,$modelLog) {
                       'CX window named=is_light size=32x32 windows=2 toolbar=12 crop=changed restored=exact missing=rejected detach=rejected retired=clean') {
         if (@(Select-String -LiteralPath $sessionLog -SimpleMatch $marker).Count -ne 1) { throw "Missing native server window texture check $marker" }
     }
-    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX player window actor=c_curst row=16 world=True opens=0 app=False lookup=False dress=False refused=True').Count -ne 1) {
-        throw 'Review player window prerequisites or native lookup.'
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX player window actor=c_curst row=16 world=True app=False lookup=False dress=False red=[1-9][0-9]* green=[1-9][0-9]* clip=crun readmission=fresh withdrawal=clean$').Count -ne 1) {
+        throw 'Missing live player preview lighting or admission check.'
     }
     # DbCamera.ClipToScreen clips the 3D pass to this 640x360 window.
     # Both catalog uploads use the full 256x400 crop on that same texture.
