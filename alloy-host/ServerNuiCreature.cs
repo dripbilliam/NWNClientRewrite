@@ -27,6 +27,10 @@ internal sealed partial class LiveArea
             ReferenceEquals(this, LiveClient.FrameArea?.AdmittedNuiCreature(ActorId, chat)) ? chat : null;
 
         int NuiModelView.ICreature.Appearance => Motion.Appearance;
+#if NWNANALOG_STANDALONE
+        string? NuiModelView.ICreature.AppearanceCell(string column) =>
+            CurrentSource?.AppearanceCell(Motion.Appearance, column);
+#endif
         internal event Action<int, NuiSourceLight>? LightState;
 
         NuiSourceEffect[] NuiModelView.ICreature.Effects()

@@ -43,11 +43,11 @@ internal static unsafe class PreviewViewportCheck
         Console.WriteLine("CX window restart retained one recorder.");
         uint image = NuiModelView.Show("jar", out int w, out int h);
         Unbound = (image, w, h);
-        NuiModelView.InstallStandalone(log, Open);
+        NuiModelView.InstallStandalone(log, Open, Creature);
         if (!FrameRegistry.Global.Register(FramePhase.PrePresent, 2, () => _beforeGui?.Invoke(),
                 "preview test window withdrawal", log))
             throw new InvalidOperationException("Missing window lifetime test callback.");
-        try { NuiModelView.InstallStandalone(log, Open); }
+        try { NuiModelView.InstallStandalone(log, Open, Creature); }
         catch (InvalidOperationException e) when (e.Message == "Cannot install CX model views.") { return; }
         throw new InvalidDataException("Duplicate CX model views installed.");
     }
@@ -57,6 +57,37 @@ internal static unsafe class PreviewViewportCheck
         if (_factory == null) throw new InvalidOperationException("Preview requested outside the current module.");
         return LiveArea.OpenNuiViewport(name, w, h, _factory);
     }
+
+    private static WorldPlayer? _player;
+
+    private sealed class WorldPlayer(DbId actor, DbId scene, int row, string table) : NuiModelView.ICreature
+    {
+        internal bool Current => ReferenceEquals(_player, this) && SceneDb.Objects.Valid(actor) &&
+            SceneDb.ObjScene[actor.Index] == scene && SceneDb.Scenes.Valid(scene) && SceneDb.SceneIsWorld[scene.Index];
+        public int Appearance => row;
+        public string? AppearanceCell(string column) => Current
+            ? CreaturePrefetch.Parse2da(table, [column]).Single(r => r.Row == row).Values[0] : null;
+        // This control has no equipped idle override or replicated effects.
+        public string? Idle => null;
+        public NuiSourceEffect[] Effects() => [];
+        public int Opens { get; private set; }
+
+        public NuiModelView.IViewport? Open(int w, int h, NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left,
+            NuiItemIcons.WearModel? helmet, NuiModelGear.Dressing? armor)
+        {
+            if (!Current) return null;
+            if (right != null || left != null || helmet != null || armor != null)
+                throw new InvalidDataException("Unexpected equipment on the unmodified world actor.");
+            var name = SceneDb.ObjModel[actor.Index]?.Name ?? throw new InvalidDataException("No current model.");
+            Opens++;
+            return PreviewViewportCheck.Open(name, w, h);
+        }
+    }
+
+    // No network object has been disclosed in the installed session. Only
+    // the controlled pose subject exists. Never treat a DbId as a server ID.
+    private static NuiModelView.ICreature? Creature(uint? id) =>
+        !id.HasValue && _player is { Current: true } live ? live : null;
 
     private const string ModelDocument = """
         {"root":{"type":"image","value":"@model:jar","cx":{"model":{
@@ -105,7 +136,8 @@ internal static unsafe class PreviewViewportCheck
         finally { Nuklear.nk_end(ctx); }
     }
 
-    internal static void Run(ExtenderLog log, SeamRegistry registry, SecondaryWindow window, Action finishLoading)
+    internal static void Run(ExtenderLog log, HookService hooks, SeamRegistry registry, SecondaryWindow window,
+                             SessionCatalog catalog, DbId worldScene, Action finishLoading)
     {
         var vk = AlloyDevice.VulkanMade ?? throw new InvalidOperationException("Missing CX Vulkan device.");
         var frames = FrameRegistry.Global;
@@ -218,13 +250,44 @@ internal static unsafe class PreviewViewportCheck
             if (Present(id) != original || NuiFlush.StandaloneFrames != primed + 1)
                 throw new InvalidDataException("Rebound recorder did not display the same lit model.");
 
-            Update("target", "player");
-            if (Resolve(widget!) != 0) throw new InvalidDataException("Stale widget texture before PrePresent.");
-            Present();
-            if (Resolve(widget!) != 0 || SceneDb.Scenes.Valid(scene) || SceneDb.Cameras.Valid(camera) ||
-                SceneDb.Objects.Valid(model)) throw new InvalidDataException("Unbound player reused a named model.");
-            document!.Tick();
-            if (!playerRejected) throw new InvalidDataException("The target refusal did not reach its window.");
+            PoseSessionCheck.WithPlayer(log, hooks, registry, worldScene, actor =>
+            {
+                var definition = SceneDb.ObjModel[actor.Index] ?? throw new InvalidDataException("Missing player model.");
+                string table = System.Text.Encoding.Latin1.GetString(catalog.Read("appearance", 2017)
+                    ?? throw new InvalidDataException("Missing appearance table."));
+                var row = CreaturePrefetch.Parse2da(table, ["RACE"]).Single(r => r.Row == 16);
+                if (!string.Equals(row.Values[0], definition.Name, StringComparison.OrdinalIgnoreCase) ||
+                    !NuiModelBounds.MeshBox(definition, out var min, out var max) || max.Z <= min.Z ||
+                    NuiModelTarget.Parse("player").Kind != TargetKind.Player)
+                    throw new InvalidDataException($"Missing installed player appearance {row.Values[0]} / {definition.Name}.");
+
+                // App() dereferences the game manager before its first null check.
+                // Probe each prerequisite independently. Never call through an absent slot.
+                bool app = SymbolMap.Require(log, "Player window", SymbolMap.AppManager);
+                bool lookup = SymbolMap.Require(log, "Player lookup", SymbolMap.GetGameObject);
+                bool dress = SymbolMap.Require(log, "Player appearance", SymbolMap.NwcCreatureSetAppearance);
+                if (NuiModelView.AdmittedCreature(null) != null) throw new InvalidDataException("Unexpected prior actor.");
+                var admitted = new WorldPlayer(actor, worldScene, row.Row, table);
+                _player = admitted;
+                try
+                {
+                    if (!ReferenceEquals(NuiModelView.AdmittedCreature(null), admitted) ||
+                        !string.Equals(admitted.AppearanceCell("RACE"), definition.Name, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("The native session did not get the active player.");
+                    Update("target", "player");
+                    if (Resolve(widget!) != 0) throw new InvalidDataException("Stale widget texture before PrePresent.");
+                    Present();
+                    if (Resolve(widget!) != 0 || SceneDb.Scenes.Valid(scene) || SceneDb.Cameras.Valid(camera) ||
+                        SceneDb.Objects.Valid(model)) throw new InvalidDataException("Unbound player reused a named model.");
+                    document!.Tick();
+                    if (!playerRejected) throw new InvalidDataException("The target refusal did not reach its window.");
+                    Console.WriteLine($"CX player window actor={definition.Name} row={row.Row} world=True opens={admitted.Opens} app={app} lookup={lookup} dress={dress} refused={playerRejected}");
+                    if (admitted.Opens != 0 || app || lookup || dress) throw new InvalidDataException("Review native creature access.");
+                }
+                finally { _player = null; }
+                if (admitted.Current || NuiModelView.AdmittedCreature(null) != null)
+                    throw new InvalidDataException("Player input outlived its admission.");
+            });
             Update("target", "model:cx_missing_view");
             Present();
             if (Resolve(widget!) != 0) throw new InvalidDataException("Missing model reused a stale image.");

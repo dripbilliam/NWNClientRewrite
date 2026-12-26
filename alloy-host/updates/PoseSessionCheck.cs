@@ -150,8 +150,17 @@ internal static class PoseSessionCheck
         Unvoiced(log, hooks, scene, world, create, land);
     }
 
+    internal static unsafe void WithPlayer(ExtenderLog log, HookService hooks, SeamRegistry registry,
+                                           DbId scene, Action<DbId> visit)
+    {
+        var create = (delegate* unmanaged<nint, nint, nint, nint>)registry.Replacements
+            .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
+        Unvoiced(log, hooks, scene, SceneDb.SceneFacade[scene.Index], create, visit: visit);
+    }
+
     private static unsafe void Unvoiced(ExtenderLog log, HookService hooks, DbId scene, nint world,
-                                       delegate* unmanaged<nint, nint, nint, nint> create, Action<DbId>? land = null)
+                                       delegate* unmanaged<nint, nint, nint, nint> create, Action<DbId>? land = null,
+                                       Action<DbId>? visit = null)
     {
         nint shell;
         fixed (byte* model = "c_curst\0"u8) shell = create((nint)model, 0, 0);
@@ -174,6 +183,21 @@ internal static class PoseSessionCheck
             {
                 if (!PoseInputs.Live(obj) || DbAnim.PlayAnimation(obj, "crun", 1, 0, 0) == 0)
                     throw new InvalidDataException("Curst Swordsman could not play crun.");
+                if (visit != null)
+                {
+                    LiveArea.AnimateScene(world, 1f / 60);
+                    PoseInputs.Check();
+                    if (source.PlayerReads == 0 || source.Reads == 0 || source.Player != obj ||
+                        !SceneDb.SceneIsWorld[scene.Index] || SceneDb.ObjScene[obj.Index] != scene)
+                        throw new InvalidDataException("Missing live world player for the window.");
+                    visit(source.Player);
+                    if (!PoseInputs.Live(obj) || SceneDb.ObjScene[obj.Index] != scene)
+                        throw new InvalidDataException("The window retired its source creature.");
+                    PoseInputs.Retire(obj);
+                    source.Withdrawn = true;
+                    RustHost.TakePoseCheck();
+                    return;
+                }
                 RustHost.TakePoseCheck();
                 for (int tick = 1; tick <= 132; tick++)
                 {

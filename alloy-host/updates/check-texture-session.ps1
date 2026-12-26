@@ -327,6 +327,9 @@ foreach ($sessionLog in $log,$modelLog) {
                       'CX window named=is_light size=32x32 windows=2 toolbar=12 crop=changed restored=exact missing=rejected detach=rejected retired=clean') {
         if (@(Select-String -LiteralPath $sessionLog -SimpleMatch $marker).Count -ne 1) { throw "Missing native server window texture check $marker" }
     }
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX player window actor=c_curst row=16 world=True opens=0 app=False lookup=False dress=False refused=True').Count -ne 1) {
+        throw 'Review player window prerequisites or native lookup.'
+    }
     # DbCamera.ClipToScreen clips the 3D pass to this 640x360 window.
     # Both catalog uploads use the full 256x400 crop on that same texture.
     $portrait = (Select-String -LiteralPath $sessionLog -Pattern 'Stand-in texture (\d+) matched all 102400').Matches[0].Groups[1].Value

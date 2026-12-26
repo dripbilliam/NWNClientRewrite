@@ -681,7 +681,7 @@ internal static unsafe class WorldSessionCheck
             // A preview's own frame walk and readback must not sit between them.
             if (drive == "walk")
             {
-                PreviewViewportCheck.Run(log, registry, window, finishLoading ?? throw new InvalidDataException("Missing panel owner."));
+                PreviewViewportCheck.Run(log, hooks, registry, window, source, scene, finishLoading ?? throw new InvalidDataException("Missing panel owner."));
                 if (Weather.ObserveThunder().Count != 1)
                     throw new InvalidDataException("GUI preview consumed a pending world event.");
             }
