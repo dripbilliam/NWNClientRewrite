@@ -77,11 +77,11 @@ internal static unsafe class PreviewViewportCheck
             NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
             NuiModelGear.Dressing? armor)
         {
-            if (_appearance != this || armor != null || model != AppearanceBody(row))
+            if (_appearance != this || model != AppearanceBody(row))
                 throw new InvalidDataException("Unexpected installed appearance input.");
             Opens++;
-            return right == null && left == null && helmet == null ? Open(model, width, height)
-                : LiveArea.OpenHandCheck(model, row, width, height, _factory, right, left, helmet, blank: true);
+            return right == null && left == null && helmet == null && armor == null ? Open(model, width, height)
+                : LiveArea.OpenHandCheck(model, row, width, height, _factory, right, left, helmet, blank: true, armor: armor);
         }
     }
 
@@ -889,6 +889,35 @@ internal static unsafe class PreviewViewportCheck
                 if (slot.Gear.Waiting || slot.Doll.Mounted?.Head != 0)
                     throw new InvalidDataException("Cleared helmet kept a retry.");
                 Console.WriteLine("CX helmet id=db_orcishhelm invalid=refused repeat=stable reuse=fresh withdrawn=hidden clear=clean");
+
+                var chestData = LiveArea.CheckAppearanceData().GetProperty("armor");
+                int chestBase = chestData.GetProperty("base").GetInt32();
+                int[] chestWords = chestData.GetProperty("parts").EnumerateArray().Select(x => x.GetInt32()).ToArray();
+                int[] chestColors = chestData.GetProperty("colors").EnumerateArray().Select(x => x.GetInt32()).ToArray();
+                if (NuiModelGear.BodyOf(inputs.Row(chestBase).EquipSlots) != NuiModelGear.ChestSlot ||
+                    chestWords.Length != 19 || chestColors.Length != 6 || chestData.GetProperty("models").GetArrayLength() != 18)
+                    throw new InvalidDataException("Missing installed chest or wearable models.");
+                void SupplyChest() => InventoryAppearance.Publish(inputs.Inventory, headId, chestBase, 0, chestWords, chestColors);
+                inputs.Disclosed = true;
+                SupplyChest();
+                expectedField = "wear";
+                expectedReason = "body equipment source is not bound";
+                expectedRefusal = "2a";
+                Update("wear", "2a");
+                Present();
+                document!.Tick();
+                if (expectedRefusal != null || slot.Gear.Dress.Armor || slot.Gear.Waiting || inputs.ItemReads == 0 ||
+                    slot.Doll.Mounted is not NuiModelView.IPieceViewport undressed || !undressed.ItemPieces.IsEmpty ||
+                    inputs.Opens != 0 || NuiModelView.AdmittedCreature(null) != null)
+                    throw new InvalidDataException("Unexpected armor result before CX dressing access.");
+                Console.WriteLine("CX armor control nw_aarcl001 words=19 pieces=18 slot=chest refused=wear mounted=0");
+                expectedField = "target";
+                expectedReason = "appearance row unavailable";
+                Update("wear", "");
+                Present();
+                inputs.Disclosed = false;
+                inputs.Inventory.Clear();
+                inputs.ItemReads = 0;
             }
             finally { _appearance = null; }
             if (NuiModelView.CurrentAppearance != null) throw new InvalidDataException("Leaked appearance table.");

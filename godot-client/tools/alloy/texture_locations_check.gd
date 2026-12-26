@@ -152,6 +152,19 @@ func send_hand_inputs(catalog) -> bool:
 				data.rows = Items.master_palette_rows(kind, data.colors)
 				data.kind = kind
 				hands["%d/%d/%d" % [appearance, slot, base_item]] = data
+	const Visual = preload("res://systems/native_data/bic_visual.gd")
+	var record := preload("res://systems/native_data/gff_document.gd").new().parse(catalog.get_resource("nw_aarcl001", 2025), "UTI ")
+	if not check(record.has("root") and record.root.get("BaseItem") == 16, "Missing installed chest"): return false
+	var words := PackedInt32Array()
+	var colors := PackedInt32Array()
+	for key in Visual.ARMOR: words.append(Visual.extended(record.root, record.field_types[0], key))
+	for key in Visual.COLORS: colors.append(Visual.read(record.root, record.field_types[0], key, 0))
+	var channels := PackedInt32Array()
+	channels.resize(words.size() * colors.size())
+	channels.fill(255)
+	var worn := planner.armored_models(null, tables, catalog, [], words, colors, channels, -1, PackedInt32Array(), true, 6)
+	if not check(worn.size() > 1 and worn[0].model == hands["6"].body, "Missing installed armor: " + planner.failure): return false
+	hands["armor"] = {"base":record.root.BaseItem, "parts":Array(words), "colors":Array(colors), "models":worn}
 	OS.set_environment("NWNANALOG_CHECK_HANDS", JSON.stringify(hands))
 	return OS.has_environment("NWNANALOG_CHECK_HANDS")
 

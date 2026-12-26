@@ -16,8 +16,8 @@ internal sealed partial class LiveArea
             ?? throw new InvalidDataException("Missing installed equipment data."));
     internal static unsafe NuiModelView.IViewport OpenHandCheck(string model, int row, int width, int height,
         NewAurObjectFn factory, NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left,
-        NuiItemIcons.WearModel? helmet = null, bool blank = false) =>
-        new ModelViewport(NuiModelSource(width, height, factory), model, row, width, height, factory, right, left, helmet, blank);
+        NuiItemIcons.WearModel? helmet = null, bool blank = false, NuiModelGear.Dressing? armor = null) =>
+        new ModelViewport(NuiModelSource(width, height, factory), model, row, width, height, factory, right, left, helmet, blank, armor);
 
     private sealed partial class ModelViewport
     {
@@ -33,7 +33,7 @@ internal sealed partial class LiveArea
 
         internal unsafe ModelViewport(IResourceSource source, string name, int row, int width, int height,
             NewAurObjectFn factory, NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left,
-            NuiItemIcons.WearModel? helmet, bool blank)
+            NuiItemIcons.WearModel? helmet, bool blank, NuiModelGear.Dressing? armor)
         {
             _source = source;
             try
@@ -41,11 +41,35 @@ internal sealed partial class LiveArea
                 var inputs = CheckAppearanceData();
                 (_scene, _camera) = MapScene(NuiModelDoll.ViewName);
                 _body = new Body();
-                AppendPiece(factory, _body, _scene.Value, _scene, SceneDb.SceneFacade[_scene.Index],
-                    name, "", 1f, false, "", false, "", -1, false);
+                if (armor == null)
+                    AppendPiece(factory, _body, _scene.Value, _scene, SceneDb.SceneFacade[_scene.Index],
+                        name, "", 1f, false, "", false, "", -1, false);
+                else
+                {
+                    // Take only the output of the actual installed producer for this exact dressing.
+                    var chest = inputs.GetProperty("armor");
+                    if (!blank || row != 6 || !armor.Armor || armor.Cloak ||
+                        !armor.ArmorParts.SequenceEqual(chest.GetProperty("parts").EnumerateArray().Select(p => p.GetUInt16())) ||
+                        !armor.ArmorColors.SequenceEqual(chest.GetProperty("colors").EnumerateArray().Select(c => c.GetByte())) ||
+                        armor.ArmorPartColors.Any(c => c != 255))
+                        throw new InvalidDataException("Unexpected CX dressing.");
+                    foreach (var part in chest.GetProperty("models").EnumerateArray())
+                    {
+                        AppendPiece(factory, _body, _scene.Value, _scene, SceneDb.SceneFacade[_scene.Index],
+                            part.GetProperty("model").GetString()!, part.GetProperty("anchor").GetString()!,
+                            part.TryGetProperty("scale", out var scale) ? scale.GetSingle() : 1f,
+                            part.GetProperty("follow").GetBoolean(), part.GetProperty("bitmap").GetString()!,
+                            part.GetProperty("is_plt").GetBoolean(),
+                            part.TryGetProperty("reflectionMap", out var map) ? map.GetString()! : "",
+                            part.GetProperty("parent_model").GetInt32(), part.TryGetProperty("graft", out var graft) && graft.GetBoolean());
+                        var piece = _body.Pieces[^1];
+                        SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
+                        SetDyeRows(piece, part.GetProperty("plt_rows").EnumerateArray().Select(v => v.GetInt32()).ToArray());
+                    }
+                }
                 _model = _body.Root;
                 SceneDb.ObjFlags[_model.Index] |= ObjFlag.Gui;
-                if (blank)
+                if (blank && armor == null)
                 {
                     var root = inputs.GetProperty(row.ToString());
                     if (root.GetProperty("body").GetString() != name)

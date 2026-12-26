@@ -84,12 +84,16 @@ internal static unsafe partial class NuiModelView
         finally { hands.Retain = false; }
     }
 
+    private static NuiModelGear.Dressing? MountedDressing(ViewData v) =>
+        v.Slot.Gear is { Input: not null, Dress: { Armor: true } dress } ? dress : null;
+
     private static bool OpenCreature(ViewData v, ICreature actor, bool idle)
     {
         var hands = v.Slot.Gear.Input;
         try
         {
-            if (!OpenMounted(v, actor.Open(v.W, v.H, hands?.Right, hands?.Left, hands?.Helmet, null))) return false;
+            if (!OpenMounted(v, actor.Open(v.W, v.H, hands?.Right, hands?.Left, hands?.Helmet,
+                MountedDressing(v)))) return false;
             return !idle || StartIdle(v, actor.Idle);
         }
         finally { ReleaseUnbuiltHands(v); }
