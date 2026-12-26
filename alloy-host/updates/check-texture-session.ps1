@@ -340,6 +340,14 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX spell drop released, old hit and assignment refused$').Count -ne 2) {
         throw 'Retained stock spell drop output.'
     }
+    foreach ($icon in 'is_resurrec','is_flmstrike') {
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX quickbar artwork $icon [1-9][0-9]*x[1-9][0-9]* original-lookup=0 quickbar=6$").Count -ne 4) {
+            throw "Missing CX quickbar icon on button or shared owner: $icon."
+        }
+    }
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar artwork replacement, drag, sharing, malformed name and release passed').Count -ne 2) {
+        throw 'Missing CX quickbar artwork lifetime checks.'
+    }
     foreach ($visit in 'False','True') {
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX quickbar items reentry=$visit server=4 pair=empty icons=is_resurrec,is_flmstrike blueprint-checks=9 rebound=clean released=True$").Count -ne 1) {
             throw 'Missing CX quickbar item inputs or release.'

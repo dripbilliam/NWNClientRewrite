@@ -1141,6 +1141,12 @@ Self-approved under the user's checkpoint rule after verifying published project
 
 Keep the raw input entry and tests in day_night/standalone_bridge.rs on the separate update branch. Allow only extracting the original time read and held-time write expressions into shared private functions in cx_host's day_night.rs. Keep the original lazy module reads. Use phase_from_flags, phase_to_u8, seed, check_owned and advance unchanged. NWNAnalog supplies the active game clock, area flags and palette data and consumes the held seconds. Remove host phase selection and normalized progress from the updated build and the script multiplication on its output. Preserve the pinned release, the retained build, original startup, lighting algorithms, shaders and server authority.
 
+### 133. Supply held CX texture IDs to the #39 custom quickbar in v0.18.6
+
+Within the approved standalone icon access and lifetime scope, after verifying published project 4f83c1e9e40ceb207e062ced82547039d07dcf40 and matching bundle 3fef060ce4600584a0fc9b30abe72a364a89e5c2. The project-only QuickbarArtwork.Bridge.cs acquired the installed cleric icons in TexRegistry. All 16 calls through QuickbarService.DrawSquareIcon still recorded nothing. TextRig.DrawIcon(string) requires the original game's texture function and AurTex before it looks up any name. There is no standalone reader on that call. The existing TextRig.DrawIconTid produced the correct icon, texture and bounds in the same recorder. A separate file cannot change overload selection in this private static caller.
+
+Allow only the DrawSquareIcon call in managed/Services/Quickbar/QuickbarService.Cx.cs on the separate update branch to use TextRig.DrawIconTid with the button or drag's current CX texture ID in standalone mode. The project bridge owns the references for the live view. CX retains selection, layout, texture management, recording and drawing. Keep the original game call, TextRig, icon geometry, foreground item path, shaders and pristine sources intact.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

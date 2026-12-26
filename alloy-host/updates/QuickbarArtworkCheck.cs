@@ -29,10 +29,10 @@ public sealed unsafe partial class QuickbarService
             TextRig.Record(commands);
             try
             {
-                DrawSquareIcon(name, 10, 12, 60, 44, 1f);
+                TextRig.DrawIcon(name, 19, 12, 32, 32);
                 if (commands.CmdN != 0 || commands.VertN != 0)
                     throw new InvalidDataException("Stock name unexpectedly drew without original-game textures.");
-                TextRig.DrawIconTid(texture, 19, 12, 32, 32);
+                DrawSquareIcon(name, 10, 12, 60, 44, 1f);
             }
             finally { TextRig.Record(null); }
             if (commands.CmdN != 1 || commands.VertN != 6 * VertexBatch.Floats || commands.Cmds[0].Count != 6 ||
@@ -40,7 +40,7 @@ public sealed unsafe partial class QuickbarService
                 commands.Verts[2 * VertexBatch.Floats] != 51 || commands.Verts[2 * VertexBatch.Floats + 1] != 44 ||
                 commands.Cmds[0].Kind != UiDrawKind.Icon || commands.Cmds[0].Tex != (uint)texture)
                 throw new InvalidDataException($"No CX icon quad for {name}.");
-            Console.WriteLine($"CX quickbar artwork {name} {w}x{h} stock=0 id=6");
+            Console.WriteLine($"CX quickbar artwork {name} {w}x{h} original-lookup=0 quickbar=6");
         }
         CheckIcon(first, a);
         CheckIcon(second, b);
