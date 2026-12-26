@@ -793,6 +793,12 @@ A real world with an attached catalog still logged unresolved globals, off=True,
 
 Reverified the pushed checkpoint a9c9190098469afd2b2fa2a5dd7b4ef37b48df56 and matching CX bundle 75977edd3f71b119a926acd8848cec3ac263eb8c. Limit the standalone startup change to GrassField.Install on the separate branch. Keep the registered installer and log, defer the standalone inputs to the actual world and retain the original executable initialization for the game. No game symbols, simulated bins, private latch writes, scheduling changes, new drawing code or shader changes. Atlas sampling, blade readback and a live scene draw require separate verification.
 
+### 74. Bind the grass atlas for #41 and #43 on v0.18.6
+
+Carried §4 item 9 after reverifying pushed project 38a21a2830e8af147cdc822a3e8ed66f2f22640d and standalone 257e2f8a6d3c1a8fbaa91d98a59694172e479ce7. The installed world supplied an eligible surface with 35 grass faces, the material list, a full atlas and a live texture handle. Both private atlas consumers still used the original AurTextureGet function, absent from the standalone process. There is no CAurTexture or game CPU copy behind this registry entry. The renderer cannot submit it until those reads and the world gate are connected. Do not fabricate a texture pointer, call a missing function or introduce a second decoder.
+
+GrassAtlas.Bridge.cs reads the currently resident texture ID from the native registry for the live material. Limit the separate branch changes to the source read in GrassField.Samplers.cs and the absent original CPU image input in GrassField.Blades.cs. TexScan already accepts a null image and CX handles Vulkan readback, classification and buffer ownership. Preserve the original game reads, all presence decisions and the active scene release. Test the sampler on both the held material and an unused slot before engaging the world gate. The draw and blade checks remain separate requirements.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

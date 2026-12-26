@@ -4,6 +4,12 @@ User direction, 18 December 2026 — actual NWNCX:EE Alloy, no translation layer
 
 ## Current rule and status
 
+### v0.18.6 #41 and #43 native atlas binding control with 4a73f230
+
+After the verified 38a21a28 checkpoint, §4.74 provides the sampler with the active ID through GrassAtlas.Bridge.cs. In the isolated TTR01 scene the native registry reported name 1073741855 for the installed grass texture. GrassField.ResolveTextures returned 1073741855 at slot 3 and zero at retired slot 17. CX has no original-game CPU copy to read, so Classified now receives that absence and retains its own Vulkan path. The stronger draw test still failed at HostRecorded as expected. Blade readback has yet to execute.
+
+The remaining readiness input in GrassField.VkOn is a pointer to executable bins. The native scene has the faces and stock Collect only calls CollectDb for AlloyRenderer's current scene. NWNAnalog cannot present that ownership through the legacy bin address. No duplicate grass generator, fake bin list, substitute texture or drawing fallback is present.
+
 ### v0.18.6 #41 and #43 terrain submission control against CX 257e2f8a
 
 WorldSessionCheck now also places installed TTR01 tile 50 at its native cell, with the tileset height step, PlaceWithRing and the regular scene completion call. Eight admissions reported one eligible inline AABB with 35 surface-3 faces from ttr01_g01_01. In four populated presentations the real grass atlas was resident with one reference, yet VkOn remained false. With the production HostRecorded guard enabled the first world failed at Requested Alloy grass pass is unavailable. The module still retired. This is an expected failing control for the isolated update. The main launcher uses the preserved baseline.

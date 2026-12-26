@@ -61,6 +61,13 @@ internal static unsafe partial class GrassField
         _standalone = world;
     }
 
+    // Resolve again each frame. A preview can be replaced before the next draw.
+    private static int StandaloneAtlas(int material)
+    {
+        TexId id = _standalone!.Atlases[material];
+        return TexRegistry.TryResident(id, out uint name, out _) ? (int)name : 0;
+    }
+
     internal static void CheckStandaloneAtlases(DbId scene)
     {
         if (_standalone is not { } world || world.Scene != scene || !SceneDb.Scenes.Valid(scene))

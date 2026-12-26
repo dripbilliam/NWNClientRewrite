@@ -83,6 +83,12 @@ namespace CX.Alloy
                 $"name={TexRegistry.ResrefOf(id)} references={TexRegistry.GrassCheckReferences(id)}");
             if (!full || tid == 0 || handle == 0 || TexRegistry.GrassCheckReferences(id) != 1)
                 throw new InvalidDataException("The installed grass atlas was not resident after presentation.");
+            int* tids = stackalloc int[MaxGrassMaterials];
+            bool* live = stackalloc bool[MaxGrassMaterials];
+            ResolveTextures(tids, live);
+            if (!live[3] || tids[3] != tid || live[17] || tids[17] != 0)
+                throw new InvalidDataException("Grass sampler did not use the active scene atlas.");
+            Console.WriteLine($"CX grass sampler slot3={tids[3]} inactive17={tids[17]}");
             HostRecorded();
             VkFrame frame = VkLast(out bool ground);
             bool matched = false;
