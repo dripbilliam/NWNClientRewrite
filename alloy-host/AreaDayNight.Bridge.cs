@@ -12,8 +12,9 @@ namespace CX.Framework
     public static unsafe partial class RustHost
     {
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern byte cxrs_daynight_area(ref RustDayNightReading reading,
-            ref RustDayNightMemory memory, float dt, out RustDayNightStep step);
+        internal static extern byte cxrs_daynight_sample(ref RustDayNightReading reading,
+            ref RustDayNightMemory memory, int dawn, int dusk, float elapsed, float duration,
+            float dt, out RustDayNightStep step, out float heldSeconds);
     }
 }
 #endif
@@ -90,18 +91,23 @@ namespace NWNAnalog.AlloyHost
                 throw new InvalidDataException("Invalid ClientArea lighting or clock.");
             int period = fields[9];
             bool cycle = fields[10] != 0;
+#if !NWNANALOG_STANDALONE
+            // Only the retained AreaPalette API consumes a precomputed phase.
             var phase = cycle && elapsed < duration ? period switch
             {
                 3 => DayNightPhase.Dawn, 4 => DayNightPhase.Dusk, _ => DayNightPhase.None
             } : DayNightPhase.None;
+#endif
             return new RustHost.RustDayNightReading
             {
                 Night = Palette(fields[0], fields[1], fields[2], fields[3]),
                 Day = Palette(fields[4], fields[5], fields[6], fields[7]),
                 Opacity = checked((byte)fields[8]),
-                Running = (byte)phase,
                 IsNight = (byte)(cycle ? (period is 2 or 4 ? 1 : 0) : fields[11]),
+#if !NWNANALOG_STANDALONE
+                Running = (byte)phase,
                 T = phase == DayNightPhase.None ? 0 : elapsed / duration
+#endif
             };
         }
     }
@@ -116,6 +122,7 @@ namespace NWNAnalog.AlloyHost
         private RustHost.RustDayNightMemory _memory;
         private RustHost.RustLightFrame _light;
         private bool _ready, _presenting, _disposed;
+        internal float HeldSeconds { get; private set; } = -1;
 
         internal AreaDayNight(DbId scene)
         {
@@ -137,12 +144,17 @@ namespace NWNAnalog.AlloyHost
             var reading = AreaLightClock.ReadClock(fields, elapsed, duration);
             reading.MoonDir = DayNightBlend.ToRust(moon);
             reading.SunDir = DayNightBlend.ToRust(sun);
-            var step = Update(scene, ref reading, delta);
+            // The server sets timeOfDay until its next clock message. A fixed
+            // area runs neither transition, even if the module is in dusk.
+            int period = fields[10] != 0 ? fields[9] : 0;
+            var step = Update(scene, ref reading, period == 3 ? 1 : 0, period == 4 ? 1 : 0,
+                elapsed, duration, delta);
             night = reading.IsNight != 0;
             return step;
         }
 
-        internal RustHost.RustDayNightStep Update(DbId scene, ref RustHost.RustDayNightReading reading, float delta)
+        internal RustHost.RustDayNightStep Update(DbId scene, ref RustHost.RustDayNightReading reading,
+            int dawn, int dusk, float elapsed, float duration, float delta)
         {
             RequireOwner();
             if (_presenting || scene != _scene || !SceneDb.Scenes.Valid(scene))
@@ -150,8 +162,10 @@ namespace NWNAnalog.AlloyHost
             if (!Valid(reading.Day) || !Valid(reading.Night) || !Valid(reading.SunDir) || !Valid(reading.MoonDir))
                 throw new InvalidDataException("Invalid day/night palette or direction.");
             reading.Area = (nint)_scene.Value;
-            if (RustHost.cxrs_daynight_area(ref reading, ref _memory, delta, out var step) == 0)
+            if (RustHost.cxrs_daynight_sample(ref reading, ref _memory, dawn, dusk, elapsed, duration,
+                delta, out var step, out float heldSeconds) == 0)
                 throw new InvalidDataException("CX rejected the area clock or transition.");
+            HeldSeconds = heldSeconds;
             _light = step.Frame;
             _ready = true;
             return step;
@@ -185,6 +199,7 @@ namespace NWNAnalog.AlloyHost
             if (_disposed) return;
             RequireOwner();
             if (_presenting) throw new InvalidOperationException("Day/night presentation in progress.");
+            HeldSeconds = -1;
             _light = default;
             _memory = default;
             _disposed = true;

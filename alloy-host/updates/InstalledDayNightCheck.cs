@@ -3,6 +3,7 @@ using System.Text.Json;
 using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Framework;
+using CX.Services.DayNight;
 using NWNAnalog.AlloyHost;
 
 namespace NWNAnalog.Upgrade;
@@ -32,24 +33,9 @@ internal static class InstalledDayNightCheck
         var words = (int[])exterior.Words.Clone();
         words[9] = 4;
         using var clock = new AreaDayNight(scene);
-        var reading = AreaLightClock.ReadClock(words, 30, 120);
-        reading.MoonDir = CX.Services.DayNight.DayNightBlend.ToRust(exterior.Moon);
-        reading.SunDir = CX.Services.DayNight.DayNightBlend.ToRust(exterior.Sun);
-        var prepared = clock.Update(scene, ref reading, 0);
-        if (MathF.Abs(prepared.Frame.ProjectionAlpha + .0375f) > 1e-6f || reading.IsNight != 0)
-            throw new InvalidDataException("Installed dusk did not reach the native day/night service.");
-
-        // Remove the two decisions currently made in the host. No other
-        // clock fields or standalone parameters can carry elapsed and duration.
-        var unbound = AreaLightClock.ReadClock(words, 30, 120);
-        unbound.MoonDir = reading.MoonDir;
-        unbound.SunDir = reading.SunDir;
-        unbound.Running = 0;
-        unbound.T = 0;
-        var without = clock.Update(scene, ref unbound, 0);
-        if (without.Frame.ProjectionAlpha != 0 || unbound.IsNight != 1)
-            throw new InvalidDataException("Unexpected native clock source with the host calculation removed.");
-        Console.WriteLine($"CX area clock control dusk={prepared.Frame.ProjectionAlpha} disconnected={without.Frame.ProjectionAlpha}");
+        var prepared = clock.Sample(scene, words, exterior.Moon, exterior.Sun, 30, 120, 0, out bool isNight);
+        if (MathF.Abs(prepared.Frame.ProjectionAlpha + .0375f) > 1e-6f || isNight || clock.HeldSeconds != -1)
+            throw new InvalidDataException("Raw installed dusk did not reach the CX day/night service.");
 
         foreach (int period in new[] { 3, 4 })
         {
@@ -63,6 +49,35 @@ internal static class InstalledDayNightCheck
                     throw new InvalidDataException($"Wrong installed lighting at period {period}, second {elapsed}.");
             }
         }
+        // A steady update can carry the previous transition timestamp.
+        words[9] = 2;
+        var steady = clock.Sample(scene, words, exterior.Moon, exterior.Sun, 59, 120, 0, out bool nightAfter);
+        if (!nightAfter || steady.Frame.ProjectionAlpha != 0 || clock.HeldSeconds != -1)
+            throw new InvalidDataException("A previous transition leaked into steady night.");
+
+        // A rewind uses the module's current length, not the length when CX
+        // last saw that fraction. The client must receive seconds directly.
+        using var owned = new AreaDayNight(scene);
+        words[9] = 3;
+        try
+        {
+            if (DayNightPolicy.Read() || !ServerPolicy.Set(DayNightPolicy.Key, "1") || !DayNightPolicy.Read())
+                throw new InvalidDataException("Unexpected day/night policy.");
+            owned.Sample(scene, words, exterior.Moon, exterior.Sun, 0, 120, 0, out _);
+            owned.Sample(scene, words, exterior.Moon, exterior.Sun, 60, 120, 0, out _);
+            var rewind = owned.Sample(scene, words, exterior.Moon, exterior.Sun, 12, 90, .016f, out _);
+            if (rewind.Restart == 0 || owned.HeldSeconds != 45 || rewind.HoldT != .5f)
+                throw new InvalidDataException("CX lost its held module clock.");
+            var end = owned.Sample(scene, words, exterior.Moon, exterior.Sun, 90, 90, .016f, out _);
+            if (end.Shade == 0 || end.Aim == 0 || end.Frame.ProjectionAlpha != .05f || owned.HeldSeconds != -1)
+                throw new InvalidDataException("Host ended the server transition before CX.");
+            words[9] = 1;
+            var day = owned.Sample(scene, words, exterior.Moon, exterior.Sun, 90, 90, .016f, out _);
+            if (day.Shade != 0 || day.Push != 0 || owned.HeldSeconds != -1)
+                throw new InvalidDataException("CX retained the completed transition.");
+        }
+        finally { ServerPolicy.Set(DayNightPolicy.Key, ""); }
+        Console.WriteLine("CX area clock raw=seconds boundaries=14 steady=night held=45 terminal=owned ended=clean");
     }
 
     internal static Header Prepare(AreaDayNight owner, DbId scene, DbId gui, bool reentry)
@@ -78,7 +93,8 @@ internal static class InstalledDayNightCheck
         using (var interior = new AreaDayNight(scene))
         {
             var h = Read(1);
-            var dark = interior.Sample(scene, h.Words, h.Moon, h.Sun, 0, 120, 0, out bool night);
+            h.Words[9] = 3;
+            var dark = interior.Sample(scene, h.Words, h.Moon, h.Sun, 60, 120, 0, out bool night);
             if (!night || dark.Frame.ProjectionAlpha != 0 || dark.Frame.Light.Diffuse.X != (h.Words[1] & 255) / 255f)
                 throw new InvalidDataException("Fixed-night palette did not reach CX.");
         }

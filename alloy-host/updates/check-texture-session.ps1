@@ -334,6 +334,9 @@ if ($rc -or
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-preparation
 if ($LASTEXITCODE) { throw 'CX spell preparation failed in the installed Chapter 1 server session.' }
 foreach ($sessionLog in $log,$modelLog) {
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX area clock raw=seconds boundaries=14 steady=night held=45 terminal=owned ended=clean').Count -ne 4) {
+        throw 'Missing raw area clock, terminal frame or rewind coverage.'
+    }
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX spell drop released, old hit and assignment refused$').Count -ne 2) {
         throw 'Retained stock spell drop output.'
     }

@@ -55,18 +55,22 @@ internal static class DayNightSessionCheck
         using var cycle = new AreaDayNight(scene);
         RustHost.RustDayNightStep Sample(DayNightPhase phase, float t, bool night = false)
         {
-            input.Running = (byte)phase;
-            input.T = t;
+            // Neither precomputed field can influence the standalone phase or fraction.
+            input.Running = byte.MaxValue;
+            input.T = float.NaN;
             input.IsNight = night ? (byte)1 : (byte)0;
-            return cycle.Update(scene, ref input, .016f);
+            var step = cycle.Update(scene, ref input, phase == DayNightPhase.Dawn ? 1 : 0,
+                phase == DayNightPhase.Dusk ? 1 : 0, t * 120, 120, .016f);
+            Require(input.Running == (byte)phase && Near(input.T, t));
+            return step;
         }
 
         Require(!DayNightPolicy.Read());
-        Reject(() => cycle.Update(other, ref input, .016f));
-        Reject(() => cycle.Update(scene, ref input, -1));
-        Reject(() => Sample((DayNightPhase)3, 0));
+        Reject(() => cycle.Update(other, ref input, 0, 0, 0, 120, .016f));
+        Reject(() => cycle.Update(scene, ref input, 0, 0, 0, 120, -1));
+        Reject(() => cycle.Update(scene, ref input, 3, 0, 0, 120, 0));
         Reject(() => Sample(DayNightPhase.Dawn, float.NaN));
-        Task.Run(() => Reject(() => cycle.Update(scene, ref input, .016f))).GetAwaiter().GetResult();
+        Task.Run(() => Reject(() => cycle.Update(scene, ref input, 0, 0, 0, 120, .016f))).GetAwaiter().GetResult();
         Require(Near(Sample(DayNightPhase.None, 0).Frame.ProjectionAlpha, .05f));
         Require(Sample(DayNightPhase.None, 0, true).Frame.ProjectionAlpha == 0);
         var dusk = Sample(DayNightPhase.Dusk, .25f);
@@ -89,12 +93,13 @@ internal static class DayNightSessionCheck
                 Near(owned.Frame.ShadowAlpha, .8f) && Near(owned.Frame.ProjectionAlpha, .025f) &&
                 Near(owned.Direction.X, .70710678f) && Near(owned.Direction.Z, .70710678f));
             var rewind = Sample(DayNightPhase.Dawn, .2f);
-            Require(rewind.Restart != 0 && Near(rewind.HoldT, .5f) &&
+            Require(rewind.Restart != 0 && Near(rewind.HoldT, .5f) && Near(cycle.HeldSeconds, 60) &&
                 Near(rewind.Frame.ProjectionAlpha, owned.Frame.ProjectionAlpha));
         }
         finally { ServerPolicy.Set(DayNightPolicy.Key, ""); }
         Require(!DayNightPolicy.Read() && Near(Sample(DayNightPhase.Dusk, .25f).Frame.ProjectionAlpha, -.0375f));
         cycle.Dispose();
+        Require(cycle.HeldSeconds == -1);
         Reject(() => Sample(DayNightPhase.None, 0));
         Console.WriteLine("CX day/night palettes, direction, policy, rewind and release verified");
     }

@@ -1135,6 +1135,12 @@ The user separately authorized the standalone item-spell inputs. Project c479116
 
 On the separate update branch only, allow QuickbarNative.ItemSpellIcon, TryReadCastSpellProp and SpellIconResRef to borrow the current QuickbarSpell.Bridge.cs inputs when supplied. The physical SpellIndex column replaces only the original C2DA pointer access. Do not invent a table address or retain references to released rows. Keep the original pointer cache for the original game. Preserve CX's item checks, Rust unpacking and suppression, child selection, decoding and button cache. No changes to generated views, live spellbook table bindings, quickbar layout, shaders or original startup. Verify restored items, the installed blueprints, rejected inputs, replacement and release.
 
+### 132. Return the #41 and #27 area clock read and held time to v0.18.6 CX
+
+Self-approved under the user's checkpoint rule after verifying published project 7e5804c576159107ad92b2468208349cc8546bdd and matching bundle 039c28739dc9fcc14f45810987edf38ac79f4469. Without the host-prepared phase and normalized time, the installed Chapter 1 quarter-dusk reading fell to steady night in all eight controls. The existing bridge accepts only a completed DayNightReading. The public progress function rebases a fraction. It cannot read seconds. Only the private on_update_day_night_cycle callback reads transition length and elapsed time and writes held seconds, via pointers that do not exist here. A project-only call or a standalone file alone would require repeating those expressions or inventing game pointers.
+
+Keep the raw input entry and tests in day_night/standalone_bridge.rs on the separate update branch. Allow only extracting the original time read and held-time write expressions into shared private functions in cx_host's day_night.rs. Keep the original lazy module reads. Use phase_from_flags, phase_to_u8, seed, check_owned and advance unchanged. NWNAnalog supplies the active game clock, area flags and palette data and consumes the held seconds. Remove host phase selection and normalized progress from the updated build and the script multiplication on its output. Preserve the pinned release, the retained build, original startup, lighting algorithms, shaders and server authority.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

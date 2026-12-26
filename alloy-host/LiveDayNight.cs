@@ -65,7 +65,7 @@ internal sealed partial class LiveArea
         receipt[10] = live.ShadowAlpha;
         receipt[11] = night ? 1 : 0;
         direction.CopyTo(receipt[12..]);
-        receipt[15] = step.HoldT;
+        receipt[15] = cycle.HeldSeconds;
     }
 
     internal void UpdateFogRange(float start, float end, float near, float far)

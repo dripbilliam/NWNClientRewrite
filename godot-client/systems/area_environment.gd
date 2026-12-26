@@ -209,7 +209,8 @@ func sample_cx_lighting(room: Node, generation: int, delta: float) -> String:
 			room.focus_lighting.enhanced_curve, elapsed, duration, delta)
 	if light is String: return light if not light.is_empty() else "CX area clock returned no result"
 	if not light is Array or light.size() != 16: return "Invalid CX area lighting receipt"
-	if light[15] >= 0.0: elapsed = Core.f(light[15] * duration)
+	# CX returns the original module clock write in seconds.
+	if light[15] >= 0.0: elapsed = light[15]
 	if sample.is_empty() or not sample.complete: phase_updates += 1
 	sample = _light_sample(light, light[11] != 0,
 			not bool(fields.d8) or int(source.time.timeOfDay) < 3 or elapsed >= duration)
