@@ -16,6 +16,7 @@ var _targets := {}
 var _remaining := {}
 var _calendar: Dictionary = {}
 var _frame := -1
+var failure := ""
 
 func get_direction(role: int, authored: Vector3) -> Vector3:
 	return _directions.get(role, authored)
@@ -40,8 +41,8 @@ func stage(role: int, authored: Vector3, direction: Vector3, seconds: float) -> 
 func pending() -> bool:
 	return not _remaining.is_empty()
 
-func advance(timing: Dictionary) -> void:
-	if not pending() or timing.get("source") != "native-primary-world-snapshot-v1" \
+func advance(timing: Dictionary, cx_day_night: bool) -> void:
+	if not failure.is_empty() or not pending() or timing.get("source") != "native-primary-world-snapshot-v1" \
 			or not timing.get("ready", false) or not timing.get("frame") is int or timing.frame <= _frame \
 			or not timing.get("now_day") is int or not timing.get("now_ms") is int or not timing.get("day_length") is int: return
 	var day_length: int = timing.day_length
@@ -63,7 +64,15 @@ func advance(timing: Dictionary) -> void:
 			_targets.erase(role)
 		elif delta.time > 0:
 			var fraction := Scalar.f(Scalar.f(delta.time) / Scalar.f(remaining))
-			_directions[role] = interpolate(_directions[role], _targets[role], fraction)
+			if cx_day_night:
+				var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"area_light_turn",
+						_directions[role], _targets[role], fraction)
+				if not result is Vector3 or not result.is_finite():
+					failure = "CX area light turn failed • " + str(result)
+					return
+				_directions[role] = result
+			else:
+				_directions[role] = interpolate(_directions[role], _targets[role], fraction)
 			_remaining[role] -= delta.time
 
 static func _milliseconds(seconds: float) -> int:

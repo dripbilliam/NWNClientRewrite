@@ -72,17 +72,26 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 [void][IO.Directory]::CreateDirectory("$project/.godot")
 # This isolated project includes only explicit script loads and has no global classes.
 [IO.File]::WriteAllText("$project/.godot/global_script_class_cache.cfg", "list=[]`n")
+$env:NWNANALOG_WEATHER_INPUTS = Join-Path $fixture 'daynight-area-check.json'
+& node "$source/tools/alloy/weather_inputs.mjs" --install $game --output $env:NWNANALOG_WEATHER_INPUTS
+if ($LASTEXITCODE) { throw 'Installed Chapter 1 lighting inputs unavailable.' }
 $log = Join-Path $fixture 'session.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
 $rc = $LASTEXITCODE
-Get-Content $log | Select-String 'LIVE \(Rust\) for the (grass|additive particles|particle|light shafts)|the Vulkan light shafts are LIVE|CX day/night |CX light shaft |CX emitter |CX pose |CX wind |CX weather |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
+Get-Content $log | Select-String 'CX area turns|CX world fog input|LIVE \(Rust\) for the (grass|additive particles|particle|light shafts)|the Vulkan light shafts are LIVE|CX day/night |CX installed day/night |CX shaft uniform |CX light shaft |CX emitter |CX pose |CX wind |CX weather |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
 if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog release verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'CX area turns verified across midnight with legacy color inputs disconnected' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX loading art ready=True issued=' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'app=False panel=True backdrop=False' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX palette upload verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX model generation verified' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX module retired once').Count -ne 2 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX installed day/night input and failed presentation release verified').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX shaft uniform phase=0 projection=0.05 alpha=0.05').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX shaft uniform phase=1 projection=-0.0375 alpha=0.0375').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX shaft uniform phase=2 projection=0 alpha=0').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX shaft uniform phase=3 projection=0.025 alpha=0.025').Count -ne 4 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX day/night original service=False gameAlpha=False').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX day/night palettes, direction, policy, rewind and release verified').Count -ne 8 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX area acknowledgement hold=True hooked=True').Count -ne 8 -or

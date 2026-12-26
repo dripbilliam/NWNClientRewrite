@@ -865,6 +865,12 @@ Self-approved after pushing and verifying project 18a41c0537ba98814505e0c7937ee3
 
 On the separate CX branch expose the existing Rust seed and return its existing night choice. Add the day/night service's native standalone bridge module declaration to reach the private check_owned policy. Limit the bridge to accepting real area readings, lending per-area memory, invoking the existing seed, check_owned and advance and returning their results. Keep math, rules, normal startup and original game callbacks unchanged. No shader or pristine release changes.
 
+### 86. Bind the CX projection result during a standalone area presentation on v0.18.6
+
+Self-approved only the projection input after publishing and verifying 61851561ab85321b8585ffd0b644485f10139076 with CX b01d486cdc01ecfb5f895b2235a1ee6e5c10d104. The service now returns the correct projection including zero at night. The unbound real StageVk still reads daylight 0.05. Its sole input is Beams._alpha, normally an original executable global. FrameHoist.Night and the area light records cannot carry this value. Neither a synthetic game global nor a host alpha calculation is acceptable.
+
+Use a separate NWNAnalog BeamProjection.Bridge.cs partial to lend only the scene's actual CX projection value to that field for the duration of PrePresent. Reject conflicting owners and always clear it on unwind. Keep the original beam enable rules, signed dusk handling, uniform staging, shaders, and original executable startup unchanged. No CX source edits.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

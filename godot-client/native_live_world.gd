@@ -441,7 +441,9 @@ func client_window_title(base_title: String = "NWN · Alloy") -> String:
 func configure_area_audio_transition(_opening: Node3D) -> void: pass
 func configure_world_presentation(opening: Node3D) -> void:
 	# Both the staged and synchronous admission paths publish the same owner.
-	if is_instance_valid(_alloy_renderer): opening.set_meta("alloy_world_output", true)
+	if is_instance_valid(_alloy_renderer):
+		opening.set_meta("alloy_world_output", true)
+		opening.set_meta("alloy_area_clock", _alloy_renderer.area_clock_version)
 func native_world_catalog_ready() -> void: pass
 func native_gameplay_ui_ready() -> void: pass
 func native_camera_obstruction_inputs() -> Dictionary: return {}

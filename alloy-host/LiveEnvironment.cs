@@ -7,6 +7,7 @@ using CX.Engine;
 
 namespace NWNAnalog.AlloyHost;
 
+#if !NWNANALOG_STANDALONE
 public static unsafe partial class LiveClient
 {
     [UnmanagedCallersOnly]
@@ -43,6 +44,7 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 }
+#endif
 
 internal sealed partial class LiveArea
 {
@@ -149,6 +151,10 @@ internal sealed partial class LiveArea
     {
         FrameInputs.FogOn = false;
         Array.Clear(ScreenOwner.ClearRgba, 0, 3);
+#if NWNANALOG_STANDALONE
+        _dayNight?.Dispose();
+        _dayNight = null;
+#endif
         _areaLights.Dispose();
     }
 }

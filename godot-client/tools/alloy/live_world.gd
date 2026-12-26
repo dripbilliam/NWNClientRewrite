@@ -73,6 +73,8 @@ var _view_lights: Dictionary[int, bool] = {}
 var _vision_effect := 0
 var _focus_color: Array[Vector3] = [Vector3.ZERO]
 
+var area_clock_version := 0
+
 func configure(viewport: Window) -> String:
 	if DisplayServer.get_name() == "headless":
 		return "Alloy requires a graphical client"
@@ -81,7 +83,7 @@ func configure(viewport: Window) -> String:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"device_open", &"device_receive", &"device_event", &"device_close",
 			&"nui_receive", &"nui_event", &"nui_debug", &"nui_pointer", &"nui_key",
-			&"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"action_marker", &"place", &"pose", &"remove",
+			&"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_material", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"action_marker", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"actor_wind", &"area_wind",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"particle_options", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
@@ -137,6 +139,17 @@ func configure(viewport: Window) -> String:
 			&"video_close", &"video_rail", &"video_modes", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
+	if not ClassDB.class_has_method(BACKEND, &"area_clock_version"):
+		return "Rebuild the Alloy extension to identify its area clock"
+	var version: Variant = ClassDB.class_call_static(BACKEND, &"area_clock_version")
+	if not version is int or version not in [16, 18]: return "Unknown Alloy area clock interface"
+	area_clock_version = version
+	var live_inputs := [&"area_day_night", &"area_fog_range", &"area_light_turn"]
+	var legacy_inputs := [&"area_lights", &"area_fog"]
+	for method in live_inputs if version == 18 else legacy_inputs:
+		if not ClassDB.class_has_method(BACKEND, method): return "Alloy is missing " + str(method)
+	for method in legacy_inputs if version == 18 else live_inputs:
+		if ClassDB.class_has_method(BACKEND, method): return "Conflicting Alloy lighting input " + str(method)
 	_profile = OS.get_cmdline_user_args().has("--alloy-live-check") and not functional_check
 	_root = viewport
 	_root.disable_3d = true
@@ -2576,7 +2589,10 @@ func _area_frame(session, world, settings, delta: float) -> void:
 		_accept("The active Alloy world clock did not advance to the current frame")
 		return
 	var environment = session.environment
-	if not is_instance_valid(environment) or environment.sample.is_empty() or environment.range_state.is_empty(): return
+	if not is_instance_valid(environment) or environment.source.is_empty(): return
+	if area_clock_version == 18:
+		if not _accept(environment.sample_cx_lighting(world, _generation, delta)): return
+	if environment.sample.is_empty() or environment.range_state.is_empty(): return
 	# A moving actor can deliver a cue on the first scene step. Let the
 	# outstanding rule-table reads finish before binding its callbacks.
 	if _frames == 0 and is_instance_valid(world.effects) and world.effects.footstep_tables_pending(): return

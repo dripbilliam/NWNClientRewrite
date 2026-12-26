@@ -7,6 +7,8 @@ const AreaDirections := preload("res://systems/native_data/area_light_directions
 var camera: Camera3D
 var controller
 var _alloy_output := false
+var _cx_day_night := false
+var _cx_light_words := PackedInt32Array()
 var _alloy_phase := -1
 var _alloy_curve := Vector3.INF
 var _alloy_range: Dictionary = {}
@@ -86,6 +88,8 @@ func _weather_elapsed(delta: float) -> int:
 func configure(_metadata: Dictionary,room: Node) -> void:
 	lighting_world=weakref(room)
 	_alloy_output = bool(room.get_meta("alloy_world_output", false))
+	_cx_day_night = _alloy_output and room.get_meta("alloy_area_clock", 0) == 18
+	_cx_light_words.clear()
 	_alloy_phase = -1
 	_alloy_range = {}
 	_alloy_sky.clear()
@@ -125,7 +129,9 @@ func receive(message: Dictionary) -> bool:
 		_area_directions = AreaDirections.new()
 		_alloy_direction = Vector3.INF
 		_header_generation = next_generation
-	colors = {"moonAmbient":packed(int(fields["98"])),"moonDiffuse":packed(int(fields["9c"])),"moonFog":packed(int(fields.a0)),"sunAmbient":packed(int(fields.b8)),"sunDiffuse":packed(int(fields.bc)),"sunFog":packed(int(fields.c0))}
+	_cx_light_words.clear()
+	if not _cx_day_night:
+		colors = {"moonAmbient":packed(int(fields["98"])),"moonDiffuse":packed(int(fields["9c"])),"moonFog":packed(int(fields.a0)),"sunAmbient":packed(int(fields.b8)),"sunDiffuse":packed(int(fields.bc)),"sunFog":packed(int(fields.c0))}
 	sample.clear()
 	advance(0)
 	return true
@@ -137,11 +143,12 @@ func _process(delta: float) -> void:
 func _profile_process(delta: float) -> void:
 	advance(delta)
 	if _area_directions.pending() and direction_calendar_source.is_valid():
-		_area_directions.advance(direction_calendar_source.call())
+		_area_directions.advance(direction_calendar_source.call(), _cx_day_night)
 
 func advance(delta: float) -> void:
 	if source.is_empty() or not is_instance_valid(camera): return
 	elapsed = Core.f(elapsed+Core.f(delta))
+	if _cx_day_night: return
 	var fields: Dictionary = source.fields
 	var period := int(source.time.timeOfDay)
 	var cycle := bool(fields.d8)
@@ -150,6 +157,44 @@ func advance(delta: float) -> void:
 	if sample.is_empty() or not sample.complete:
 		sample = Core.phase_sample(colors,{"moon":fields.a4,"sun":fields.c4},mode,elapsed,Core.f(float(source.minutesPerHour)*60),fields["104"],night)
 		phase_updates += 1
+	_apply_gameplay_sample(fields)
+
+# The area receipt may precede OpenArea. LiveWorld calls this only after
+# the terrain, generation and module clock belong to the same frame.
+func sample_cx_lighting(room: Node, generation: int, delta: float) -> String:
+	if not _cx_day_night or not _weather_scope(room, generation) or generation != _header_generation:
+		return "Stale CX area lighting source"
+	if not _area_directions.failure.is_empty(): return _area_directions.failure
+	if not is_instance_valid(camera) or not is_instance_valid(room.focus_lighting) or source.is_empty():
+		return "Missing CX area camera or light data"
+	var fields: Dictionary = source.fields
+	if _cx_light_words.is_empty():
+		if not fields.has("8"): return "Missing area flag word"
+		var flags := int(fields["8"])
+		if flags < -2147483648 or flags > 0xffffffff: return "Invalid NWN area flag word"
+		if flags > 0x7fffffff: flags -= 0x100000000
+		_cx_light_words = PackedInt32Array([fields["98"], fields["9c"], fields.a0, fields.a4,
+				fields.b8, fields.bc, fields.c0, fields.c4, fields["104"], source.time.timeOfDay,
+				fields.d8, fields.dc, flags, fields.a8, fields.c8])
+	var duration := Core.f(float(source.minutesPerHour) * 60.0)
+	var moon := AreaDirections.Role.MOON
+	var sun := AreaDirections.Role.SUN
+	var light: Variant = ClassDB.class_call_static(&"NwnAlloy", &"area_day_night", generation, _cx_light_words,
+			_area_directions.get_direction(moon, _authored_direction(moon)),
+			_area_directions.get_direction(sun, _authored_direction(sun)),
+			room.focus_lighting.enhanced_curve, elapsed, duration, delta)
+	if light is String: return light if not light.is_empty() else "CX area clock returned no result"
+	if not light is Array or light.size() != 16: return "Invalid CX area lighting receipt"
+	if light[15] >= 0.0: elapsed = Core.f(light[15] * duration)
+	if sample.is_empty() or not sample.complete: phase_updates += 1
+	sample = {"ambient":[light[0],light[1],light[2]], "diffuse":[light[3],light[4],light[5]],
+			"fog":[light[6],light[7],light[8]], "amount":int(light[9]), "shadow":light[10],
+			"isNight":light[11] != 0, "complete":not bool(fields.d8) or int(source.time.timeOfDay) < 3 or elapsed >= duration}
+	_alloy_direction = Vector3(light[12], light[13], light[14])
+	_apply_gameplay_sample(fields)
+	return ""
+
+func _apply_gameplay_sample(fields: Dictionary) -> void:
 	var room=lighting_world.get_ref() if lighting_world!=null else null
 	var reference: WeakRef=room.get_meta("native_focus_light_owner") if is_instance_valid(room) and room.has_meta("native_focus_light_owner") else null
 	var focus_owner=reference.get_ref() if reference!=null else null
@@ -237,7 +282,7 @@ func publish_alloy_environment(room: Node, generation: int) -> String:
 	var curve: Vector3 = room.focus_lighting.enhanced_curve
 	var changed := _alloy_phase != phase_updates or _alloy_curve != curve
 	var direction := area_to_light()
-	if changed or direction != _alloy_direction:
+	if not _cx_day_night and (changed or direction != _alloy_direction):
 		var fields: Dictionary = source.fields
 		var night: bool = sample.isNight
 		var ambient: Array = sample.ambient
@@ -256,7 +301,14 @@ func publish_alloy_environment(room: Node, generation: int) -> String:
 		var error: String = ClassDB.class_call_static(&"NwnAlloy", &"tile_time", generation,
 			int(source.time.timeOfDay), int(bool(fields.d8)), int(bool(fields.dc)), elapsed, Core.f(float(source.minutesPerHour)*60))
 		if not error.is_empty(): return error
-	if changed or _alloy_range != range_state:
+	if _cx_day_night:
+		var error: String = ClassDB.class_call_static(&"NwnAlloy", &"area_fog_range", generation,
+				range_state.start, range_state.end, range_state.near, range_state.far)
+		if not error.is_empty(): return error
+		_alloy_phase = phase_updates
+		_alloy_curve = curve
+		_alloy_range = range_state
+	elif changed or _alloy_range != range_state:
 		var fog: Array = sample.fog
 		var error: String = ClassDB.class_call_static(&"NwnAlloy", &"area_fog", generation,
 			fog[0], fog[1], fog[2], sample.amount, range_state.start, range_state.end, range_state.near, range_state.far)
@@ -278,6 +330,7 @@ func _authored_direction(role: int) -> Vector3:
 	return Vector3(float(fields.get("ac" if moon else "cc",0)),float(fields.get("b0" if moon else "d0",0)),float(fields.get("b4" if moon else "d4",0)))
 
 func area_to_light() -> Vector3:
+	if _cx_day_night: return _alloy_direction
 	var role := AreaDirections.Role.MOON if sample.isNight else AreaDirections.Role.SUN
 	return _area_directions.get_direction(role, _authored_direction(role))
 

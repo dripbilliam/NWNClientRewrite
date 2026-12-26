@@ -59,12 +59,16 @@ internal sealed class AreaLightInputs : IDisposable
         int d = _diffuse.Index;
         SceneDb.LitColour[d] = diffuse;
         SceneDb.LitShadow[d] = shadows;
+#if NWNANALOG_STANDALONE
+        // DbLights.AreaTerm owns normalization, zero rejection and the direction
+        // shared by the lighting and shadow passes.
+        SceneDb.LitPos[d] = direction * SceneDb.LitRange[d];
+#else
         Vector3 position = direction.LengthSquared() > 1e-8f
             ? Vector3.Normalize(direction) * SceneDb.LitRange[d] : Vector3.Zero;
-        // DbLights can reuse the entire rig across frames. Invalidate the sun
-        // only when its source changes or the area retires.
         if (SceneDb.LitPos[d] != position) FrameInputs.HasSun = false;
         SceneDb.LitPos[d] = position;
+#endif
         return new FrameHoist
         {
             // The snapshot uses the area identity only for cache invalidation.

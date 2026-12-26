@@ -62,6 +62,39 @@ func check_cx(root: String, name: String, location: Array, table_kind: int) -> b
 	for line in output: print(str(line).strip_edges())
 	return check(rc == 0, "CX rejected the catalog location")
 
+func check_area_turns() -> bool:
+	const Directions = preload("res://systems/native_data/area_light_directions.gd")
+	const CX := &"NwnAlloy"
+	if not check(ClassDB.class_call_static(CX, &"area_clock_version") == 18
+			and not ClassDB.class_has_method(CX, &"area_lights")
+			and not ClassDB.class_has_method(CX, &"area_fog"), "Old light inputs still reachable"): return false
+	var clock := {"ready":true, "source":"native-primary-world-snapshot-v1", "frame":1,
+			"now_day":1, "now_ms":1439500, "day_length":1440000}
+	var lights := Directions.new()
+	if not check(lights.stage(1, Vector3.RIGHT, Vector3.LEFT, 2.0)
+			and lights.stage(0, Vector3.ZERO, Vector3.BACK, 2.0), "Unable to stage area light turns"): return false
+	lights.advance(clock, true)
+	clock.merge({"frame":2, "now_day":2, "now_ms":500}, true)
+	lights.advance(clock, true)
+	if not check(lights.failure.is_empty() and lights.pending()
+			and lights.get_direction(1, Vector3.ZERO) == Vector3.LEFT
+			and lights.get_direction(0, Vector3.ZERO) == Vector3.BACK, "CX opposite or zero turn " + lights.failure): return false
+	if not check(lights.stage(0, Vector3.ZERO, Vector3.UP, 1.0), "Cannot retarget the moon"): return false
+	clock.now_ms = 1000
+	lights.advance(clock, true)
+	if not check(lights.get_direction(0, Vector3.ZERO) == Vector3.BACK, "Advanced a second time this frame"): return false
+	clock.frame = 3
+	lights.advance(clock, true)
+	if not check(lights.get_direction(0, Vector3.ZERO).is_equal_approx(Vector3(0,1,1).normalized()),
+			"CX direction midpoint"): return false
+	clock.merge({"frame":4, "now_ms":1500}, true)
+	lights.advance(clock, true)
+	if not check(not lights.pending() and lights.get_direction(0, Vector3.ZERO) == Vector3.UP
+			and ClassDB.class_call_static(CX, &"area_light_turn", Vector3.UP, Vector3.RIGHT, -0.5) is String,
+			"Area direction release or invalid progress"): return false
+	print("CX area turns verified across midnight with legacy color inputs disconnected")
+	return true
+
 func run(root: String, scratch: String) -> bool:
 	var session := OS.get_cmdline_user_args().size() == 2 and OS.get_cmdline_user_args()[1] == "session"
 	var catalog := ShaderCatalog.new()
@@ -116,6 +149,7 @@ func run(root: String, scratch: String) -> bool:
 		print("CX stock shader misses ", catalog.missing_stock.keys())
 		if not check(result is String and result.is_empty(), "Native texture session " + str(result)): return false
 		if not check(catalog.missing_stock.is_empty(), "Unresolved stock shader in world check"): return false
+		if not check_area_turns(): return false
 	if not check_cx(root, name, bif, catalog.resource_kind(name, DDS)): return false
 	if not check_cx(root, name, erf, old.resource_kind("loc_alias", DDS)): return false
 	if not check_cx(root, name, loc, catalog.resource_kind("loc_alias", DDS)): return false

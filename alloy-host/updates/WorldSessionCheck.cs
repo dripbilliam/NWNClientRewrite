@@ -5,6 +5,7 @@ using CX.Alloy.Mdl;
 using CX.Alloy.Seam;
 using CX.Framework;
 using CX.Graphics;
+using CX.Services.DayNight;
 using CX.Ui;
 using NWNAnalog.AlloyHost;
 
@@ -288,6 +289,8 @@ internal static unsafe class WorldSessionCheck
             if (frame.ViewCount == 0 || !frame.Views[0].World) return;
             if (frame.Views[0].Scene != scene || frame.Hoist.HaveArea || frame.Hoist.Area != 0)
                 throw new InvalidDataException("Unexpected owner of the area lighting.");
+            var fog = frame.Views[0].Fog;
+            Console.WriteLine($"CX world fog input path={fog.Path} on={fog.On} amount={fog.Amount} area={lighting.FogAmount} interior={lighting.Interior}");
             frame.Hoist = lighting;
         }
         nint world = Facade.Mint(FacadeKind.Scene, scene);
@@ -300,8 +303,6 @@ internal static unsafe class WorldSessionCheck
             DbCamera.AttachToScene(camera, scene);
             ((delegate* unmanaged<nint, int, int, int, byte, float, void>)SceneSlots.Table[6])(
                 world, 1, 1, TileBuild.EngineRing, 1, TileBuild.TileSize);
-            lighting = lights.Set(scene, true, new(.65f), new(.35f), Vector3.UnitZ,
-                0, false, Vector2.One, 1f);
             if (RenderSnapshot.Fold == null) throw new InvalidOperationException("Missing CX snapshot fold.");
             RenderSnapshot.Fold += PublishArea;
             WorldShaderInputs.BindWorldInputs(camera);
@@ -342,6 +343,9 @@ internal static unsafe class WorldSessionCheck
             DayNightSessionCheck.Exercise(scene, gui);
             if (leaveDuringHold) return;
             shaft = BeamSessionCheck.Place(scene, world);
+            using var cycle = new AreaDayNight(scene);
+            var header = InstalledDayNightCheck.Prepare(cycle, scene, gui, reentry);
+            int lightPhase = 0;
             guiCamera = DbCamera.Create(FacadeParts.NewCameraObject("pnl_loadscreen"));
             guiView = Facade.Mint(FacadeKind.Camera, guiCamera);
             DbCamera.AttachToScene(guiCamera, gui);
@@ -369,6 +373,21 @@ internal static unsafe class WorldSessionCheck
             {
                 WaitForCatalog();
                 Console.WriteLine("CX ready to draw: " + TexRegistry.Note());
+                var step = InstalledDayNightCheck.Update(cycle, scene, header, lightPhase, out bool night);
+                float projection = step.Frame.ProjectionAlpha;
+                var live = DayNightBlend.FromRust(in step.Frame);
+                var direction = DayNightBlend.FromRust(step.Direction);
+                lighting = lights.Set(scene, header.Words[night ? 13 : 14] != 0, live.Light.Ambient,
+                    live.Light.Diffuse, direction, header.Words[12], night, Vector2.One, 1f);
+                var fogColor = new CX.Engine.Vec3 { X = live.Light.Fog.X, Y = live.Light.Fog.Y, Z = live.Light.Fog.Z };
+                ((delegate* unmanaged<nint, float, float, void>)SceneSlots.Table[18])(world, 10f, 45f);
+                ((delegate* unmanaged<nint, CX.Engine.Vec3*, void>)SceneSlots.Table[21])(world, &fogColor);
+                ((delegate* unmanaged<nint, void>)SceneSlots.Table[20])(world);
+                lighting.HaveAreaScene = SceneDb.SceneFogOn[scene.Index];
+                lighting.AreaFogStart = SceneDb.SceneFogNear[scene.Index];
+                lighting.AreaFogEnd = SceneDb.SceneFogFar[scene.Index];
+                lighting.FogColour = SceneDb.SceneFogColor[scene.Index];
+                lighting.FogAmount = (int)live.Light.FogAmount;
                 int steps = LightmapBake.ObservedLightSteps;
                 int seq = AlloyRenderer.FrameSeq, resolves = PostChain.ResolveSeq;
                 long presents = vk.Presents, submits = vk.Submits;
@@ -419,7 +438,7 @@ internal static unsafe class WorldSessionCheck
                 // loading view pairs must step exactly once between them.
                 bool simulate = frame != 0 && particlePhase != 3;
                 if (simulate) EmitterSim.BeginHostStep(scene, .016f);
-                try { LoadingDrive.RunPrePresent(slots, moving && drive == "walk" ? 1 : 0); }
+                try { cycle.RunPrePresent(scene, slots, moving && drive == "walk" ? 1 : 0); }
                 finally { if (simulate) EmitterSim.EndHostStep(); }
                 if (EmitterSim.ObservedFrame != simBefore + (simulate ? 1 : 0))
                     throw new InvalidDataException("Unexpected native emitter simulation count.");
@@ -482,6 +501,9 @@ internal static unsafe class WorldSessionCheck
                 if (caster.FrameSeq != slot || !FrameInputs.HasCamera || !FrameInputs.HasFocus ||
                     !FrameInputs.HasSun || !FrameInputs.HasAreaDiffuse || FrameInputs.Interior)
                     throw new InvalidDataException("CX missed the camera, sunlight or shadow frame.");
+                if (Vector3.Distance(FrameInputs.AreaDiffuseDir, Vector3.Normalize(direction)) > 1e-5f ||
+                    FrameInputs.SunDir != -FrameInputs.AreaDiffuseDir)
+                    throw new InvalidDataException("CX lost the active area direction between shading and cascades.");
                 if (CasterPass.CascadesFresh && CasterPass.CascadeCount > 0) baked += CasterPass.LastViews;
                 var census = DrawRecipe.DiffuseCensus();
                 Console.WriteLine($"CX populated view: {AlloyRenderer.HostDraws} draws, {AlloyRenderer.HostSkipped} skipped, " +
@@ -490,6 +512,7 @@ internal static unsafe class WorldSessionCheck
                     !WindowInputs.HasWorldCommands(vk, submits) || vk.ScreenNow.IsNull || PostChain.ResolveSeq != resolves + 1 ||
                     !ScreenOwner.Present(window.Handle) || vk.Presents != presents + 1)
                     throw new InvalidDataException($"World draw failed. {AlloyGate.CapabilityReason} {vk.LastFault}");
+                if (!Beams.ProjectionDetached) throw new InvalidDataException("Projection survived a world draw.");
                 int staged = Beams.CheckStaged - stagedBefore;
                 frames.Run(FramePhase.PostPresent);
                 if (frame == 0) EmitterSessionCheck.Check(brazier);
@@ -513,6 +536,12 @@ internal static unsafe class WorldSessionCheck
                     if (contactProbes == null)
                     {
                         if (particlePhase < 4 && !EmitterSessionCheck.Observe(brazier, ref particlePhase)) continue;
+                        if (lightPhase < 4)
+                        {
+                            if (staged != 1) throw new InvalidDataException("No single shaft for projection check.");
+                            InstalledDayNightCheck.Verify(lightPhase++, projection);
+                            continue;
+                        }
                         // Check the identical scene before withdrawing an entire static tile.
                         // That removal changes the lightmap receiver set on the next frame.
                         if (reentry && shaftPhase == 2) VerifyLightmapDelivery();

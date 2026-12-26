@@ -228,8 +228,15 @@ struct Client {
  int (*grass_options)(int, int, double, double, double, double, int);
  int (*grass_material)(int, int, const char*, double, double, double, double, double,
                        double, double, double, double, double, double, double);
+#ifdef NWNANALOG_STANDALONE
+ int (*area_light_turn)(const float*, const float*, double, float*);
+ int (*area_day_night)(int, const int*, int, const float*, const float*, const float*, double, double, double, float*);
+ int (*area_fog_range)(int, double, double, double, double);
+#else
  int (*area_lights)(int, int, int, int, double, double, double, double, double, double,
                     double, double, double, double, double, double);
+ int (*area_fog)(int, double, double, double, double, double, double, double, double);
+#endif
  int (*tileset_environment)(int, const char*);
  int (*weather_tileset)(int, const char*);
  int (*weather_placed)(int);
@@ -242,7 +249,6 @@ struct Client {
  int (*particle_options)(int, int, int);
  int (*sky_alpha)(int, double, int);
  int (*check_scene_sky)(int, int, int, const char*, const char*, const char*, const char*);
- int (*area_fog)(int, double, double, double, double, double, double, double, double);
  int (*tile_time)(int, int, int, int, double, double);
  int (*place_border)(int, const char*, int, int, int, int, int);
  int (*check_borders)(int, int, int);
@@ -726,6 +732,9 @@ void bind_client() {
   std::memcpy(&destination, &function, sizeof(function));
  };
  Client api{};
+#ifdef NWNANALOG_STANDALONE
+ bind("AreaLightTurn", api.area_light_turn);
+#endif
 #ifdef NWNANALOG_TEXTURE_CHECK
  bind("CheckTextureSession", api.check_catalog);
  bind("TextureSessionError", api.last_error);
@@ -851,8 +860,13 @@ void bind_client() {
  bind("CheckCatalogWithFiles", api.check_catalog);
  bind("GrassOptions", api.grass_options);
  bind("GrassMaterial", api.grass_material);
+#ifdef NWNANALOG_STANDALONE
+ bind("AreaDayNightFrame", api.area_day_night);
+ bind("AreaFogRange", api.area_fog_range);
+#else
  bind("AreaLights", api.area_lights);
  bind("AreaFogInput", api.area_fog);
+#endif
  bind("TilesetEnvironment", api.tileset_environment);
  bind("WeatherTileset", api.weather_tileset);
  bind("WeatherPlaced", api.weather_placed);
@@ -2776,10 +2790,17 @@ int resource_kind(const char* name, int type_id) noexcept {
 
 #include "texture_file.bridge.inl"
 
-enum class Op { PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiDebug, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
+enum class Op {
+ AreaClockVersion,
+#ifdef NWNANALOG_STANDALONE
+ AreaDayNight, AreaFogRange, AreaLightTurn,
+#else
+ AreaLights, AreaFog,
+#endif
+ PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiDebug, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
                 DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey,
                 ConfigOpen, ConfigSync, ConfigEvent, ConfigClose, ConfigPointer, ConfigKey, ConfigFlags, ConfigBounds,
-                CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, ParticleOptions, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, FocusLighting, CheckBlindLights, ActionMarker, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
+                CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, ParticleOptions, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, FocusLighting, CheckBlindLights, ActionMarker, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
                 CxInteractBegin, CxInteractKey, CxTabKey, CxTabClick, CxTabState,
@@ -2963,9 +2984,18 @@ Method methods[] = {
  {Op::GrassOptions, "grass_options", "iiffffi", {"generation", "mode", "far_squared", "near_squared", "density_scale", "wind_scale", "parting"}},
  {Op::GrassMaterial, "grass_material", "iisffffffffffff", {"generation", "index", "texture", "density", "height",
      "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "q0", "q1", "q2", "q3"}},
+ {Op::AreaClockVersion, "area_clock_version", "", {}},
+#ifdef NWNANALOG_STANDALONE
+ {Op::AreaLightTurn, "area_light_turn", "vvf", {"from", "to", "progress"}},
+ {Op::AreaDayNight, "area_day_night", "iIvvvfff", {"generation", "fields", "moon", "sun", "curve", "elapsed", "duration", "delta"}},
+ {Op::AreaFogRange, "area_fog_range", "iffff", {"generation", "start", "end", "near", "far"}},
+#else
  {Op::AreaLights, "area_lights", "iiiiffffffffffff", {"generation", "area_flags", "night", "shadows",
     "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "to_x", "to_y", "to_z",
     "radius_multiplier", "at_range", "maximum"}},
+ {Op::AreaFog, "area_fog", "iffffffff", {"generation", "red", "green", "blue", "amount",
+    "start", "end", "near", "far"}},
+#endif
  {Op::TilesetEnvironment, "tileset_environment", "is", {"generation", "resref"}},
  {Op::WeatherTileset, "weather_tileset", "is", {"generation", "resref"}},
  {Op::WeatherPlaced, "weather_placed", "i", {"generation"}},
@@ -2978,8 +3008,6 @@ Method methods[] = {
  {Op::ParticleOptions, "particle_options", "iii", {"generation", "enabled", "shadows"}},
  {Op::SkyAlpha, "sky_alpha", "ifi", {"generation", "value", "mode"}},
  {Op::CheckSceneSky, "check_scene_sky", "iiissss", {"generation", "row", "enabled", "dawn", "day", "dusk", "night"}},
- {Op::AreaFog, "area_fog", "iffffffff", {"generation", "red", "green", "blue", "amount",
-    "start", "end", "near", "far"}},
  {Op::TileTime, "tile_time", "iiiiff", {"generation", "period", "cycle", "fixed_night", "elapsed", "duration"}},
  {Op::PlaceBorder, "place_border", "isiiiii", {"generation", "model", "x", "y", "height", "orientation", "border"}},
  {Op::CheckBorders, "check_borders", "iii", {"generation", "seeds", "width"}},
@@ -3444,9 +3472,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
  }
 #ifdef NWNANALOG_TEXTURE_CHECK
- if (method.op != Op::CheckCatalog) return "Isolated texture check only";
+ if (method.op != Op::CheckCatalog && method.op != Op::AreaClockVersion &&
+     method.op != Op::AreaLightTurn) return "Isolated texture check only";
 #endif
- bind_client();
+ if (method.op != Op::AreaClockVersion) bind_client();
  int rc;
  switch (method.op) {
   case Op::Start:
@@ -3973,11 +4002,50 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.grass_material(integers[0], integers[1], text[0].c_str(), numbers[3], numbers[4],
      numbers[5], numbers[6], numbers[7], numbers[8], numbers[9], numbers[10],
      numbers[11], numbers[12], numbers[13], numbers[14]); break;
+  case Op::AreaClockVersion:
+#ifdef NWNANALOG_STANDALONE
+   result.emplace(int64_t{18});
+#else
+   result.emplace(int64_t{16});
+#endif
+   return {};
+#ifdef NWNANALOG_STANDALONE
+  case Op::AreaLightTurn: {
+   float source[3], target_dir[3], value[3];
+   as_vector3(source, const_cast<void*>(args[0]));
+   as_vector3(target_dir, const_cast<void*>(args[1]));
+   if (client.area_light_turn(source, target_dir, numbers[2], value)) return "CX refused the area light turn";
+   result.emplace(value);
+   return {};
+  }
+  case Op::AreaDayNight: {
+   PackedInput fields(args[1], as_indices);
+   float moon[3], sun[3], curve[3], receipt[16]{};
+   as_vector3(moon, const_cast<void*>(args[2]));
+   as_vector3(sun, const_cast<void*>(args[3]));
+   as_vector3(curve, const_cast<void*>(args[4]));
+   rc = client.area_day_night(integers[0], fields.indices(), fields.count, moon, sun, curve,
+                              numbers[5], numbers[6], numbers[7], receipt);
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    for (float x : receipt) result->append(Variant(static_cast<double>(x)));
+   }
+   break;
+  }
+  case Op::AreaFogRange:
+   rc = client.area_fog_range(integers[0], numbers[1], numbers[2], numbers[3], numbers[4]);
+   break;
+#else
   case Op::AreaLights:
    rc = client.area_lights(integers[0], integers[1], integers[2], integers[3],
                            numbers[4], numbers[5], numbers[6], numbers[7], numbers[8], numbers[9],
                            numbers[10], numbers[11], numbers[12], numbers[13], numbers[14], numbers[15]);
    break;
+  case Op::AreaFog:
+   rc = client.area_fog(integers[0], numbers[1], numbers[2], numbers[3], numbers[4],
+                        numbers[5], numbers[6], numbers[7], numbers[8]);
+   break;
+#endif
   case Op::ShinyWater: rc = client.shiny_water(integers[0], integers[1]); break;
   case Op::ParticleOptions: rc = client.particle_options(integers[0], integers[1], integers[2]); break;
   case Op::SkyAlpha: rc = client.sky_alpha(integers[0], numbers[1], integers[2]); break;
@@ -4012,10 +4080,6 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CheckSceneSky:
    rc = (method.op == Op::AreaSky ? client.area_sky : client.check_scene_sky)(
            integers[0], integers[1], integers[2], text[0].c_str(), text[1].c_str(), text[2].c_str(), text[3].c_str());
-   break;
-  case Op::AreaFog:
-   rc = client.area_fog(integers[0], numbers[1], numbers[2], numbers[3], numbers[4],
-                        numbers[5], numbers[6], numbers[7], numbers[8]);
    break;
   case Op::TileTime:
    rc = client.tile_time(integers[0], integers[1], integers[2], integers[3], numbers[4], numbers[5]);
@@ -6001,7 +6065,11 @@ void initialize(void*, GDExtensionInitializationLevel level) {
   }
   binding.arguments_info = args;
   binding.arguments_metadata = metadata;
-  if (method.op == Op::CursorPixels || method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasureTooltip ||
+  if (method.op == Op::AreaClockVersion ||
+#ifdef NWNANALOG_STANDALONE
+       method.op == Op::AreaDayNight || method.op == Op::AreaLightTurn ||
+#endif
+       method.op == Op::CursorPixels || method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasureTooltip ||
        method.op == Op::EffectInfo || method.op == Op::EffectPart || method.op == Op::EffectFades ||
        method.op == Op::NoteBounds ||
        method.op == Op::NoteInput || method.op == Op::NoteText ||

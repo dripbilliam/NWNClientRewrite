@@ -7,7 +7,7 @@ using System.Text;
 
 namespace NWNAnalog.AlloyHost;
 
-// The isolated extension binds only check_catalog. All four native inputs and
+// The isolated extension binds the catalog and the stateless CX area turn. The native inputs and
 // the session lifetime below are the same ones used by the main client.
 public static unsafe partial class LiveClient
 {
