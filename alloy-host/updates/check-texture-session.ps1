@@ -72,6 +72,23 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 [void][IO.Directory]::CreateDirectory("$project/.godot")
 # This isolated project includes only explicit script loads and has no global classes.
 [IO.File]::WriteAllText("$project/.godot/global_script_class_cache.cfg", "list=[]`n")
+# Only the gameplay producer runs here. Its admitted physical records are
+# consumed below by the isolated v0.18.6 player window on both catalogs.
+$sourceLog = Join-Path $fixture 'physical.txt'
+$catalogBefore = $env:NWNANALOG_CATALOG_TEST_INSTALL
+try {
+    $env:NWNANALOG_CATALOG_TEST_INSTALL = $game
+    & $godot --headless --path $source --no-header --quit-after 12000 --script res://tools/alloy/preview_sources_check.gd 2>&1 |
+        Out-File -LiteralPath $sourceLog -Encoding utf8
+    if ($LASTEXITCODE -or (Select-String -LiteralPath $sourceLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+        !(Select-String -LiteralPath $sourceLog -SimpleMatch 'Installed actor pose gameplay verified' -Quiet)) {
+        throw "Failed physical source admission. See $sourceLog"
+    }
+} finally { $env:NWNANALOG_CATALOG_TEST_INSTALL = $catalogBefore }
+$physical = @(Select-String -LiteralPath $sourceLog -Pattern '^CX physical sources (.+)$')
+if ($physical.Count -ne 1) { throw 'No installed actor effect sequence.' }
+$env:NWNANALOG_CHECK_SOURCES = Join-Path $fixture 'preview-sources.json'
+[IO.File]::WriteAllText($env:NWNANALOG_CHECK_SOURCES, $physical[0].Matches[0].Groups[1].Value)
 $env:NWNANALOG_WEATHER_INPUTS = Join-Path $fixture 'daynight-area-check.json'
 & node "$source/tools/alloy/weather_inputs.mjs" --install $game --output $env:NWNANALOG_WEATHER_INPUTS --lightning
 if ($LASTEXITCODE) { throw 'Installed Chapter 1 lighting inputs unavailable.' }
@@ -346,6 +363,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX wear sword=right shield=left copy=lit repeat=stable clear=clean malformed=refused actor=live').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX wear invalid=refused mixed=switched lookup=unwound retried=lit').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX listed player=16 private=3 actor=unchanged clear=clean').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX mirror control player=16 physical=3 game=absent reads=0 refused=all').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX listed app=16,6 rows=4 rejected=1 riders=3 attached=last repeat=stable mute=changed invalid=refused replace=clean clear=clean').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX cloak x2_it_mcloak001 row=3 model=pmh0_cloak_002 attached=root red=[1-9][0-9]* green=[1-9][0-9]* repeat=stable$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX cloak reuse=fresh shoulders=hidden,restored priority=last invalid=refused clear=clean').Count -ne 1 -or

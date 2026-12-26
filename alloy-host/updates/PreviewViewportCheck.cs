@@ -161,9 +161,31 @@ internal static unsafe class PreviewViewportCheck
         public int Appearance => row;
         public string? AppearanceCell(string column) => Current
             ? CreaturePrefetch.Parse2da(table, [column]).Single(r => r.Row == row).Values[0] : null;
-        // This control has no equipped idle override or replicated effects.
         public string? Idle => null;
-        public NuiSourceEffect[] Effects() => [];
+        public NuiSourceEffect[] Physical = [];
+        public int EffectReads { get; private set; }
+        public NuiSourceEffect[] Effects()
+        {
+            if (!Current) throw new InvalidOperationException("Read from a released player.");
+            ++EffectReads;
+            return Physical;
+        }
+
+        internal static NuiSourceEffect[][] InstalledEffects()
+        {
+            var file = Environment.GetEnvironmentVariable("NWNANALOG_CHECK_SOURCES")
+                ?? throw new InvalidDataException("Missing physical player input.");
+            using var data = JsonDocument.Parse(File.ReadAllBytes(file));
+            return data.RootElement.EnumerateArray().Select(sample => sample.EnumerateArray().Select(row =>
+            {
+                var values = row[9];
+                var light = new NuiSourceLight(values[0].GetString()!, values[1].GetString()!, values[2].GetSingle(),
+                    values[3].GetString()!, values[4].GetString()!, values[5].GetSingle(), values[6].GetSingle(), values[7].GetInt32() != 0);
+                return new NuiSourceEffect(row[0].GetInt32(), row[1].GetUInt16(), row[2].GetByte(), row[3].GetByte(),
+                    row[4].GetUInt32(), row[5].GetString()!, row[6].GetInt32(), row[7].GetInt32(),
+                    Convert.FromHexString(row[8].GetString()!), light);
+            }).ToArray()).ToArray();
+        }
         public int Opens { get; private set; }
 
         public NuiModelView.IViewport? Open(int w, int h, NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left,
@@ -678,6 +700,27 @@ internal static unsafe class PreviewViewportCheck
                         if (receiver.Riders.Length != 0 || !replacement.Current || SceneDb.ObjScene[actor.Index] != worldScene)
                             throw new InvalidDataException("The mounted list escaped the player preview.");
                         Console.WriteLine("CX listed player=16 private=3 actor=unchanged clear=clean");
+                        var samples = WorldPlayer.InstalledEffects();
+                        if (samples.Length != 8 || !samples[2].Select(x => (int)x.Row).SequenceEqual([175, 243, 153]) ||
+                            samples[4][2].Row != 247 || samples[7].Length != 0 ||
+                            samples[1][1] is not { Count: 1, FirstScope: 0, Declared.Length: 640 } ||
+                            samples[1][0].Light is not { Attached: true } || samples[2][0].Light is not { Attached: false })
+                            throw new InvalidDataException("Unexpected installed effect membership.");
+                        replacement.Physical = samples[2];
+                        expectedField = "vfx";
+                        expectedReason = "creature source is not bound";
+                        expectedRefusal = "all";
+                        Update("vfx", "all");
+                        Present();
+                        document!.Tick();
+                        if (expectedRefusal != null || replacement.EffectReads != 0 || !replacement.Current ||
+                            slot.Doll.Mounted != null || Resolve(widget!) != 0)
+                            throw new InvalidDataException("Unexpected mirrored effect access.");
+                        Console.WriteLine("CX mirror control player=16 physical=3 game=absent reads=0 refused=all");
+                        expectedField = "target";
+                        expectedReason = "appearance row unavailable";
+                        Update("vfx", "");
+                        Present();
                     }
                     finally { _appearance = null; }
                     Console.WriteLine("CX wear invalid=refused mixed=switched lookup=unwound retried=lit");

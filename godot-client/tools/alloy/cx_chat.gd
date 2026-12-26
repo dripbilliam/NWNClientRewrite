@@ -358,6 +358,9 @@ func nui_effect_curves(physical: int) -> Variant:
 func nui_effect_sources(id: int) -> Variant:
 	var effects = _nui_effect_manager()
 	if effects == null or _nui_actor_world(id) != effects.world: return null
+	return current_effect_sources(effects, id)
+
+static func current_effect_sources(effects, id: int) -> Variant:
 	var result := []
 	for entry: Dictionary in effects._selection_entries(id, 0):
 		var record: Variant = _effect_record(effects, entry, id)
