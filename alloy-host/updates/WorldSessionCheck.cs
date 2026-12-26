@@ -312,6 +312,7 @@ internal static unsafe class WorldSessionCheck
             catch (InvalidOperationException e) when (e.Message == "Cannot retire a live caster set.") { }
             PresentTarget.Ensure(640, 360);
             Grass.Style.Set(reentry ? Grass.StyleBlades : Grass.StyleTextures);
+            WeatherSessionCheck.Begin(reentry);
             PlaceGrassTile(scene, world);
             PoseSessionCheck.Ground(scene, world);
             PoseSessionCheck.Exercise(log, hooks, registry, scene, gui, world);
@@ -326,6 +327,9 @@ internal static unsafe class WorldSessionCheck
             Console.WriteLine($"CX placed {model.Name} parts={SceneDb.ObjPartCount[placed.Index]}");
             SceneDb.CamFollow[camera.Index] = placed;
             WindSessionCheck.Camera(camera);
+            // The session publishes area-ready before the lamp batch is sealed.
+            // The standalone lightmap hold governs presentation, not that send.
+            WeatherSessionCheck.Acknowledge();
             LightmapBake.FinishAreaLoad(true);
             LightmapBake.AcknowledgeAreaLoad();
             Console.WriteLine($"CX area acknowledgement hold={LightmapBake.Held} " +
@@ -510,6 +514,7 @@ internal static unsafe class WorldSessionCheck
             if (!CasterPass.CascadesFresh || CasterPass.CascadeCount == 0 || baked == 0)
                 throw new InvalidDataException("The world never baked fresh sun cascades.");
             TexRegistry.CheckCatalogAccess();
+            WeatherSessionCheck.VerifyWorld(reentry);
             Console.WriteLine($"CX populated presentation verified on {window.DisplayDescription}");
             Console.WriteLine($"CX area lighting match={FrameInputs.AreaPtr == (nint)scene.Value} enabled={LightmapBake.Enabled} " +
                 $"chart={MeshChart.Armed}/{MeshChart.Offered} empty={LightmapBake.NoStaticLights} {LightmapBake.Describe()}");
@@ -528,6 +533,7 @@ internal static unsafe class WorldSessionCheck
         }
         finally
         {
+            WeatherSessionCheck.End();
             WindSessionCheck.Release(scene);
             GrassField.CheckGrassDeparture(scene);
             RenderSnapshot.Fold -= PublishArea;

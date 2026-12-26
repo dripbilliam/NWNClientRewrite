@@ -75,7 +75,7 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 $log = Join-Path $fixture 'session.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
 $rc = $LASTEXITCODE
-Get-Content $log | Select-String 'LIVE \(Rust\) for the grass|CX pose |CX wind |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
+Get-Content $log | Select-String 'LIVE \(Rust\) for the grass|CX pose |CX wind |CX weather |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
 if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog release verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX loading art ready=True issued=' -Quiet) -or
@@ -91,6 +91,12 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'CX wind movement=1 panel=unchanged lifetime=0.25 zero=live expired=True tuning=True').Count -ne 8 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX wind present stepped=0.25 unticked=0.234 nextStep=0.218 calm=True').Count -ne 4 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX wind released, late tuning refused.').Count -ne 8 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX weather world wet=1 snow=0 cover=True .*Rain .*count [1-9]').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX weather world wet=0 snow=1 cover=True .*Snow .*count [1-9]').Count -ne 3 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX weather map live=True weather Rain').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX weather map live=False weather Snow').Count -ne 3 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX weather held surface until area-ready.').Count -ne 8 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX weather scene released.').Count -ne 8 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX pose ray armed=True current=True renderer=True scene=True').Count -ne 8 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX pose floor hit=True').Count -ne 8 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX pose original DB=True ray=True armed=False before=False after=False').Count -ne 1 -or

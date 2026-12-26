@@ -40,6 +40,11 @@ internal static class StartupCheck
             MaterialInputCheck.Run(key, log);
             return;
         }
+        if (args is ["--weather-only"])
+        {
+            WeatherSessionCheck.Receiver();
+            return;
+        }
         if (args is ["--clock-only"])
         {
             FrameDelta.Resolve(log);

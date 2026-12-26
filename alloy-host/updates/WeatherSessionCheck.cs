@@ -1,0 +1,104 @@
+using CX.Alloy;
+using CX.Framework;
+using NWNAnalog.AlloyHost;
+
+namespace NWNAnalog.Upgrade;
+
+internal static class WeatherSessionCheck
+{
+    internal static void Begin(bool snow)
+    {
+        if (Weather.Tileset.Length != 0 || Weather.WetShown != 0 || Weather.SnowShown != 0)
+            throw new InvalidDataException("Previous weather survived area release.");
+        Weather.ResetArea(awaitingPlacement: true);
+        Weather.SetTileset("ttr01"u8);
+        if (Weather.CaptureWeather(snow ? (byte)2 : (byte)1, 100) != 0 ||
+            Weather.Density != 1 || !Weather.AwaitingPlacement || Weather.Placed ||
+            Weather.WetShown != 0 || Weather.SnowShown != 0)
+            throw new InvalidDataException("CX did not keep provisional weather gated.");
+    }
+
+    internal static void Acknowledge()
+    {
+        RustAlloyLitTerms terms = default;
+        Weather.TrackLatch tracks = default;
+        Weather.LitTerms(ref terms, false, ref tracks);
+        if (!Weather.AwaitingPlacement || Weather.Placed || terms.Weather.X != 0 ||
+            terms.Weather.Y != 0 || terms.Weather.Z != 0)
+            throw new InvalidDataException("Weather reached the surface before area-ready.");
+        Weather.PlaceArea();
+        if (Weather.AwaitingPlacement || !Weather.Placed)
+            throw new InvalidDataException("Area-ready did not release the CX surface gate.");
+        Console.WriteLine("CX weather held surface until area-ready.");
+    }
+
+    internal static void VerifyWorld(bool snow)
+    {
+        string status = Weather.Describe();
+        Console.WriteLine($"CX weather map live={Weather.MapLive} {Weather.Stats()}");
+        if (Weather.MapLive == snow)
+            throw new InvalidDataException("The wetness map did not follow the active area.");
+        Console.WriteLine($"CX weather world wet={Weather.WetShown} snow={Weather.SnowShown} cover={CasterPass.CoverFresh} {status}");
+        if (!Weather.Placed || Weather.AwaitingPlacement || Weather.Tileset != "ttr01" ||
+            Weather.CurrentKind != (snow ? Weather.Kind.Snow : Weather.Kind.Rain) ||
+            (snow ? Weather.SnowShown <= 0 || Weather.WetShown != 0 : Weather.WetShown <= 0 || Weather.SnowShown != 0) ||
+            !Weather.CoverWanted || !CasterPass.CoverFresh ||
+            !System.Text.RegularExpressions.Regex.IsMatch(status, @"\bcount [1-9][0-9]* drips"))
+            throw new InvalidDataException("Missing CX outdoor precipitation, cover or surface.");
+    }
+
+    internal static void End()
+    {
+        Weather.ResetArea(awaitingPlacement: false);
+        Weather.SetTileset(default);
+        if (Weather.MapLive || Weather.Placed || Weather.AwaitingPlacement || Weather.CoverWanted ||
+            Weather.WetShown != 0 || Weather.SnowShown != 0 || Weather.Tileset.Length != 0)
+            throw new InvalidDataException("Weather remained after release.");
+        Console.WriteLine("CX weather scene released.");
+    }
+
+    internal static void Receiver()
+    {
+        WeatherStartupCheck.Run();
+        int before = Weather.SetCount;
+        for (int i = 0; i < 2; ++i)
+        {
+            Weather.ResetArea(awaitingPlacement: true);
+            if (Weather.Tileset.Length != 0 || Weather.Placed || !Weather.AwaitingPlacement ||
+                Weather.Type != 0 || Weather.Density != 0 || Weather.CoverWanted)
+                throw new InvalidDataException("Weather leaked into the next area.");
+            try { Weather.SetTileset("0123456789abcdefg"u8); throw new InvalidDataException("Overlong tileset."); }
+            catch (ArgumentOutOfRangeException) { }
+            Weather.SetTileset("ttr01"u8);
+            if (Weather.Tileset != "ttr01") throw new InvalidDataException("Tileset did not reach CX.");
+            // In the capable standalone profile CX silences the area emitter
+            // for its own precipitation and clamps the visual density.
+            if (!AlloyGate.Capable || Weather.CaptureWeather(1, 150) != 0 || Weather.CurrentKind != Weather.Kind.Rain ||
+                Weather.Density != 1 || Weather.WetShown != 0)
+                throw new InvalidDataException("Incorrect provisional rain or feedback.");
+            Weather.CaptureWeather(2, 100);
+            if (Weather.CurrentKind != Weather.Kind.Snow || Weather.SnowShown != 0)
+                throw new InvalidDataException("Provisional kind switch was lost.");
+            Weather.PlaceArea();
+            if (!Weather.Placed || Weather.AwaitingPlacement)
+                throw new InvalidDataException("Placement did not reach CX.");
+            Weather.CaptureWeather(0, 100);
+            if (Weather.CurrentKind != Weather.Kind.None || Weather.Type != 0 || Weather.CoverWanted)
+                throw new InvalidDataException("Arrival stop retained provisional weather.");
+            Weather.CaptureWeather(1, -5);
+            if (Weather.Density != 0) throw new InvalidDataException("Negative rain was not clamped.");
+            Weather.CaptureWeather(2, 75);
+            if (Weather.Density != .75f || Weather.CurrentKind != Weather.Kind.Snow)
+                throw new InvalidDataException("Active snow lost its input.");
+            if (Weather.CaptureWeather(255, 65) != 65 || Weather.CurrentKind != Weather.Kind.None)
+                throw new InvalidDataException("Unclassified area row was silenced.");
+            Weather.ResetArea(awaitingPlacement: false);
+            Weather.SetTileset(default);
+            if (Weather.Type != 0 || Weather.Density != 0 || Weather.CurrentKind != Weather.Kind.None ||
+                Weather.Placed || Weather.AwaitingPlacement || Weather.Tileset.Length != 0)
+                throw new InvalidDataException("Weather release leaked area state.");
+        }
+        if (Weather.SetCount - before != 12) throw new InvalidDataException("Wrong weather delivery count.");
+        Console.WriteLine("CX area weather receiver passed 12 updates, placement, early stop, clamping and release.");
+    }
+}

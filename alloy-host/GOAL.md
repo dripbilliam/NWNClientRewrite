@@ -823,6 +823,12 @@ Reverified pushed e8d7c43d708d004880e70a5c00e241735475b629 and matching CX ef934
 
 Carry forward only §4.41 in alloy-host/AlloyWind.Bridge.cs. The current upstream class is already partial. Bind the actual world and pinned clock after renderer startup, initialize the pair with CX Fill, supply the active area vector and angles and release them with CX Revoke. The host supplies world steps only for the matching scene. Leave CX detection, gusts, noise, sampling, frame handling, hooks and Rust intact. No changes to existing vendor files or the standalone bundle.
 
+### 79. Share the CX area weather receiver on v0.18.6
+
+Reverified pushed b0f827e31d09c7bf46ad4ca830a191b89216afec with CX ef934e47d51302cce24274d30ec64511d674efce. The preceding eight installed worlds recorded Weather.Install standing down for the missing AreaSetWeather symbol. That left the weather service off before the first area. OnSetWeather returns without an original function. OnLoadArea invokes the original load chain and cancels placement in its absence. No input-only bridge can deliver a real game function or preserve those callbacks by resetting the private off flag.
+
+Apply only existing section 4 permission 16 for #38, required by #20. Keep standalone access in managed/Alloy/Pass/Weather.Area.Bridge.cs on the separate branch. Require no original hook recipients before sending the real tileset and placement through CX's unchanged handlers. Weather.cs selects standalone inputs only for the missing game hook registration. Both paths retain InstallDraw, InstallStorm and ArmWetStep. Share the existing reset and density handling in BeginAreaWeather and ReceiveWeather, including the upstream resets for storms and foot dust. Preserve the original callbacks and their return values. The updated NWNAnalog startup uses the pass registry directly. No changes to shader code, weather classification, wetness, placement decisions, storm logic, original-game inputs or Rust.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

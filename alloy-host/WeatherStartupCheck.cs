@@ -12,7 +12,12 @@ internal static class WeatherStartupCheck
         var log = new ExtenderLog { Tap = line => Console.Error.WriteLine(line) };
         if (Native.Sym(SymbolMap.AreaSetWeather) != 0)
             throw new InvalidOperationException("The weather startup check requires a standalone client.");
+#if NWNANALOG_STANDALONE
+        using var hooks = new HookService(log);
+        Weather.Install(log, hooks);
+#else
         Weather.InstallStandalone(log);
+#endif
         Weather.ResetArea(awaitingPlacement: true);
         if (!Weather.AwaitingPlacement || Weather.Placed || Weather.Type != 0 || Weather.Density != 0)
             throw new InvalidOperationException("Invalid standalone weather reset.");

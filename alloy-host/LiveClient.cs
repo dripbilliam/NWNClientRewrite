@@ -287,7 +287,9 @@ public static unsafe partial class LiveClient
                 CX.Services.Camera.FreeCameraService.RegisterStandalone(_log);
             }
             _vk = AlloyRenderer.StartHost(_log);
+#if !NWNANALOG_STANDALONE
             Weather.InstallStandalone(_log);
+#endif
             // SeamDraw owns the first Fold subscriber. Supply the current area's
             // value inputs on the game thread before CX publishes the snapshot.
             if (RenderSnapshot.Fold == null) throw new InvalidOperationException("Missing CX snapshot fold.");
