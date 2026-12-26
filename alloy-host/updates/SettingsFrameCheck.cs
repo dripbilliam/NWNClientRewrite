@@ -11,7 +11,7 @@ namespace NWNAnalog.Upgrade;
 // control, sampled before presentation without recording any desktop content.
 internal static class SettingsFrameCheck
 {
-    internal static void Present(SecondaryWindow surface, ExtenderLog log, bool missing = false)
+    internal static void Present(SecondaryWindow surface, ExtenderLog log, bool missing = false, bool peek = false)
     {
         var panel = KnobPanelService.StandalonePanel ?? throw new InvalidDataException("Missing settings panel.");
         var window = KnobPanelService.StandaloneWindow ?? throw new InvalidDataException("Missing settings window.");
@@ -37,7 +37,12 @@ internal static class SettingsFrameCheck
             {
                 var layer = UiHostService.Windows(window.DrawBand);
                 if (!TextRig.RecordingInto(layer)) throw new InvalidDataException("Missing CX draw recorder.");
-                if (missing) panel.CheckRefusal(layer);
+                if (peek)
+                {
+                    if (!panel.Peeking || window.WantsKeyboard || layer.CmdN != 0)
+                        throw new InvalidDataException("Peek kept keyboard ownership or drew content.");
+                }
+                else if (missing) panel.CheckRefusal(layer);
                 else if (open) panel.CheckSettingsImages(layer);
                 else panel.CheckReleasedImages();
                 observations++;
@@ -70,6 +75,13 @@ internal static class SettingsFrameCheck
             if (cmd.Kind == UiDrawKind.Text) text++;
         }
         Console.WriteLine($"CX settings output open={open} own={floats} text={text} skin={skins} native={Theme.IsNative}");
+        if (peek)
+        {
+            if (!open || !panel.Open || !panel.Peeking || window.WantsKeyboard || TextRig.RecordingInto(stream) ||
+                floats != 0 || stream.CmdN != 0 || stream.VertN != 0 || changed != 0)
+                throw new InvalidDataException("Peek did not expose the original clear.");
+            return;
+        }
         if (panel.Open != open || TextRig.RecordingInto(stream) ||
             (open ? floats <= 0 || floats > stream.VertN || text == 0 || changed == 0
                   : floats != 0 || stream.CmdN != 0 || stream.VertN != 0 || changed != 0 || panel.WaitingAny))

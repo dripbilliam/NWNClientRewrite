@@ -1057,6 +1057,12 @@ Rechecked the approved standalone skin lookup and lifetime exception for #44 aft
 
 Allow the separate standalone Skin.cs only the partial declaration and guarded access points for catalog presence, retirement on re-probe and the ID overload at Begin. Keep access and references in NWNAnalog's Skin.Catalog.Bridge.cs. Release before catalog retirement, including both the settings frame and the clipped rows. Preserve the original type list, Rust validation, policy, whole-skin refusal, native theme choice, layout, slicing, drawing and original-game path. No texture substitute, shader, opacity, GL hook or pristine source change.
 
+### 119. Supply the current window key state to the native v0.18.6 settings peek
+
+Self-approved only the missing #44 physical key input after verifying project 9bd95f6da902c6a0387c12862c7f383365658a88 and matching standalone f80b4c6cd4256e4a5a0992cfc2e9603addf7590a. With the upstream hold poll unchanged both installed settings windows entered peek but drew again on the first presentation. Godot's in-process F12 poll still read down. KnobPanelService.Draw statically passes an int to KpPeekHolds. Its sole native entry calls the original game's SDL keyboard and focus functions. No current callback can deliver the window state to it. Suppressing the draw in the client or emulating SDL would bypass CX.
+
+Allow only the hold input at that call site on the separate branch and a standalone entry in the existing Rust input bridge calling the unchanged core peek_holds with the actual down bit. Keep the focused owner and C# binding in named NWNAnalog files. Deliver repeats through the existing CX PeekEats before the owner check, including in the pregame and spell window input paths. Preserve CX's chord parsing, start, hold, consumption, release and drawing decisions, original startup and the pristine tree. No event latch, global key logging or keyboard interception.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

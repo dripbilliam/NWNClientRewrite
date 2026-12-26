@@ -395,6 +395,8 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX settings frame open=True waiting=False commands=[1-9]\d* floats=[1-9]\d* changed=[1-9]\d* nullGl=False vk=True$').Count -ne 5 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX settings output open=True own=[1-9]\d* text=[1-9]\d* skin=[1-9]\d* native=True$').Count -ne 5 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX settings art parts=14 frame=[1-9]\d* rows=[1-9]\d* resident=True$').Count -ne 5 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX peek live down=hidden repeat=consumed other=free release=draw focus-loss=draw').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX settings frame open=True waiting=False commands=0 floats=0 changed=0').Count -ne 4 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX settings live missing slider refused frame=clear rows=clear').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX settings frame open=False waiting=False commands=0 floats=0 changed=0').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX capture live peek=F12 clear=backspace conflict=cancel-enter-keypad held=Shift mouse=Ctrl+Mouse4 release=clean writes=0').Count -ne 1 -or

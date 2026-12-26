@@ -277,6 +277,9 @@ func window_key(name: String) -> int:
 	var key := OS.find_keycode_from_string(name)
 	return 0 if key == KEY_UNKNOWN else int(key)
 
+func window_key_down(code: int) -> int:
+	return int(_current() and code > 0 and code != KEY_UNKNOWN and Input.is_physical_key_pressed(code))
+
 func window_key_name(code: int) -> Variant:
 	if not _current(): return null
 	return OS.get_keycode_string(code) if code > 0 and code != KEY_UNKNOWN else ""

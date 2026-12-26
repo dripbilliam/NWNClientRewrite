@@ -48,7 +48,7 @@ internal static class SettingsKeyCheck
             throw new InvalidDataException("Settings retained the menu keyboard.");
     }
 
-    internal static unsafe void Run(Action present, Action presentRefused)
+    internal static unsafe void Run(Action present, Action presentRefused, Action presentPeek)
     {
         Control();
         using var doc = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
@@ -69,8 +69,14 @@ internal static class SettingsKeyCheck
         var codes = data.GetProperty("settings_codes").Deserialize<Dictionary<string, int>>()!;
         if (codes["F"] != f || codes["Slash"] != slash || names[(int)keys[14]] != "F12")
             throw new InvalidDataException("Settings key source changed.");
-        int held = 0;
-        var input = new KnobPanel.WindowKeys(field, keys[0], keys[1], keys[2], keys[13], keys[14], () => held,
+        int held = 0, polls = 0, physical = 0;
+        bool focused = true;
+        bool Pressed(int code)
+        {
+            polls++;
+            return physical == 1 && code == keys[14];
+        }
+        var input = new KnobPanel.WindowKeys(field, keys[0], keys[1], keys[2], keys[13], keys[14], () => held, () => focused, Pressed,
             new(keys[15], keys[16], keys[17], keys[18], name => codes.GetValueOrDefault(name),
                 key => names.GetValueOrDefault(key, "")));
         static bool Dispatch(uint key, int mods = 0, string text = "")
@@ -316,17 +322,35 @@ internal static class SettingsKeyCheck
             try
             {
                 UiKnobs.PeekKey.SetTransient("F12");
-                Send(keys[14]);
-                if (!panel.Peeking || window.WantsKeyboard || !KnobPanelService.PeekEats(keys[14]) ||
-                    KnobPanelService.PeekEats(f))
-                    throw new InvalidDataException("CX did not take the peek key.");
-                bool repeat = Dispatch(keys[14]);
-                present();
-                Console.WriteLine($"CX peek control down={observed[1]} repeat={repeat} peeking={panel.Peeking} keyboard={window.WantsKeyboard}");
-                if (panel.Peeking || !window.WantsKeyboard) throw new InvalidDataException("Unexpected stock poll.");
+                foreach (bool loseFocus in new[] { false, true })
+                {
+                    physical = observed[0];
+                    Send(keys[14]);
+                    if (!panel.Peeking || window.WantsKeyboard || !KnobPanelService.PeekEats(keys[14]) ||
+                        KnobPanelService.PeekEats(f))
+                        throw new InvalidDataException("CX did not take the peek key.");
+                    int before = polls;
+                    presentPeek();
+                    physical = observed[1];
+                    if (!Dispatch(keys[14])) throw new InvalidDataException("CX passed the repeat through.");
+                    presentPeek();
+                    if (polls != before + 2) throw new InvalidDataException("Unexpected held key poll count.");
+                    focused = !loseFocus;
+                    if (focused) physical = observed[2];
+                    present();
+                    if (panel.Peeking || !window.WantsKeyboard || KnobPanelService.PeekEats(keys[14]) ||
+                        polls != before + (focused ? 3 : 2))
+                        throw new InvalidDataException("CX retained peek or polled an unfocused window.");
+                    focused = true;
+                }
+                Console.WriteLine("CX peek live down=hidden repeat=consumed other=free release=draw focus-loss=draw");
             }
-            finally { UiKnobs.PeekKey.SetTransient(priorKey); }
-            present();
+            finally
+            {
+                physical = 0;
+                focused = true;
+                UiKnobs.PeekKey.SetTransient(priorKey);
+            }
             const string key = "ui.skin.slider";
             string prior = ServerPolicy.Str(key, "");
             try

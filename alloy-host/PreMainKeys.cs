@@ -28,6 +28,9 @@ public static unsafe partial class LiveClient
     public static int PreMainKeys(int view, long owner, int* keys, int count,
         delegate* unmanaged<long, byte*, int> windowKey,
         delegate* unmanaged<long, int, byte*, int, int> windowName,
+#if NWNANALOG_STANDALONE
+        delegate* unmanaged<long, int, int> down,
+#endif
         delegate* unmanaged<long, byte*, int> copy,
         delegate* unmanaged<long, byte*, int, int> paste)
     {
@@ -42,7 +45,11 @@ public static unsafe partial class LiveClient
             var field = new WindowFieldKeys(key[3..13], input.WriteSelection, input.ReadSelection);
             input.Copy = copy;
             input.Paste = paste;
-            KnobPanelService.StandaloneKeys(source.Bind(field, key[0], key[1], key[2], key[13..], () => input.Modifiers));
+            KnobPanelService.StandaloneKeys(source.Bind(field, key[0], key[1], key[2],
+#if NWNANALOG_STANDALONE
+                down, () => input.Focused,
+#endif
+                key[13..], () => input.Modifiers));
             input.Owner = owner;
             return 0;
         }
@@ -60,7 +67,14 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException("Invalid pregame keyboard event.");
             *flags = 0;
             input.Modifiers = WindowFieldKeys.Modifiers(shift != 0, ctrl != 0, alt != 0);
+#if NWNANALOG_STANDALONE
+            input.Focused = focused != 0 && _window?.Aligned == true && GameGate.AtMainMenu;
+            if (!input.Focused) return 0;
+            if (key > 0 && KnobPanelService.PeekEats((uint)key)) { *flags = 1; return 0; }
+            if (KnobPanelService.StandaloneWindow?.WantsKeyboard != true)
+#else
             if (focused == 0 || _window?.Aligned != true || !GameGate.AtMainMenu || KnobPanelService.StandaloneWindow?.WantsKeyboard != true)
+#endif
                 return 0;
             // The same input also supplies the live modifiers for mouse presses
             // and the panel's own held-key poll, without dispatching a key.
@@ -80,6 +94,9 @@ public static unsafe partial class LiveClient
     {
         internal long Owner;
         internal int Modifiers;
+#if NWNANALOG_STANDALONE
+        internal bool Focused;
+#endif
         internal bool Dispatching;
         internal delegate* unmanaged<long, byte*, int> Copy;
         internal delegate* unmanaged<long, byte*, int, int> Paste;

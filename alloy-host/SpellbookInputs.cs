@@ -29,6 +29,9 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly]
     public static int CxSpellBegin(int generation, long view, uint player, byte* character, int* keys, int count,
         delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> target,
+#if NWNANALOG_STANDALONE
+        delegate* unmanaged<long, int, int> down,
+#endif
         delegate* unmanaged<long, byte*, int> windowKey,
         delegate* unmanaged<long, int, byte*, int, int> windowName)
     {
@@ -38,7 +41,11 @@ public static unsafe partial class LiveClient
                 view == 0 || target == null || windowKey == null || windowName == null ||
                 keys == null || count != 25 || string.IsNullOrWhiteSpace(Text(character)))
                 throw new InvalidOperationException("Invalid CX spellbook session.");
-            _spells = new(generation, view, player, Text(character), new ReadOnlySpan<uint>(keys, count), target, windowKey, windowName);
+            _spells = new(generation, view, player, Text(character), new ReadOnlySpan<uint>(keys, count), target,
+#if NWNANALOG_STANDALONE
+                down,
+#endif
+                windowKey, windowName);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -255,6 +262,11 @@ public static unsafe partial class LiveClient
             try
             {
                 bool used;
+#if NWNANALOG_STANDALONE
+                if (key > 0 && session.Window.Focused && !session.Window.Modal && GameGate.InGame &&
+                    KnobPanelService.PeekEats((uint)key)) used = true;
+                else
+#endif
                 if (KnobPanelService.StandaloneWindow?.WantsKeyboard == true)
                 {
                     var input = session.Window;
@@ -314,6 +326,9 @@ internal sealed unsafe class SpellbookConnection : IDisposable
 
     internal SpellbookConnection(int generation, long view, uint player, string character, ReadOnlySpan<uint> key,
         delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> lookup,
+#if NWNANALOG_STANDALONE
+        delegate* unmanaged<long, int, int> down,
+#endif
         delegate* unmanaged<long, byte*, int> windowKey,
         delegate* unmanaged<long, int, byte*, int, int> windowName)
     {
@@ -351,7 +366,11 @@ internal sealed unsafe class SpellbookConnection : IDisposable
             CopyText = text => { Events.Enqueue(new("copy", Text: text)); return true; },
             PasteText = () => Paste
         };
-        _settingsKeys = source.Bind(Window, Window.Escape, Window.Return, Window.KpEnter, key[19..], () => Window.Modifiers);
+        _settingsKeys = source.Bind(Window, Window.Escape, Window.Return, Window.KpEnter,
+#if NWNANALOG_STANDALONE
+            down, () => Window.Focused,
+#endif
+            key[19..], () => Window.Modifiers);
     }
 
     private int StockQuickSlot(int x, int y)

@@ -65,7 +65,8 @@ internal static class ModuleSessionCheck
             }
             finally { ModelCache.Release(model); }
             SettingsKeyCheck.Run(() => SettingsFrameCheck.Present(window, log),
-                () => SettingsFrameCheck.Present(window, log, missing: true));
+                () => SettingsFrameCheck.Present(window, log, missing: true),
+                () => SettingsFrameCheck.Present(window, log, peek: true));
             Console.WriteLine("CX next menu retained its model and texture through both presentations.");
         }
         finally

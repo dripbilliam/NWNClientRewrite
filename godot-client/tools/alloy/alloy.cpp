@@ -30,6 +30,9 @@ using ReadFn = int (*)(const char*, int, const uint8_t**);
 using SpellTarget = int (*)(int64_t, uint32_t, int*, int*, float*, char*, int);
 using SpellWindowKey = int (*)(int64_t, const char*);
 using SpellWindowName = int (*)(int64_t, int, char*, int);
+#ifdef NWNANALOG_STANDALONE
+using WindowKeyDown = int (*)(int64_t, int);
+#endif
 using InteractThing = int (*)(void*, uint32_t, int, const float*, const float*, int, const int*);
 using InteractQueue = int (*)(void*, int, int, uint32_t);
 using InteractArea = int (*)(int64_t, float*, uint32_t*, void*, InteractThing, InteractQueue);
@@ -203,6 +206,9 @@ struct Client {
  int (*pre_main_close)(int);
  int (*panel_surface)(int,int);
  int (*pre_main_keys)(int, int64_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
+#ifdef NWNANALOG_STANDALONE
+                      WindowKeyDown,
+#endif
                       int (*)(int64_t, const char*), int (*)(int64_t, char*, int));
  int (*pre_main_key)(int, int, int, int, int, int, const char*, int*);
  int (*pre_main_draw)(int, int, int, double, double, int, int, int, int, int, int, int, double, const char*);
@@ -367,7 +373,11 @@ struct Client {
  int (*note_scroll_span)(int, int, int, double, float*);
  int (*note_scroll)(int, int, int, double, double, const char*, const char*);
  int (*note_close)(int, int, int);
- int (*cx_spell_begin)(int, int64_t, uint32_t, const char*, const int32_t*, int, SpellTarget, SpellWindowKey, SpellWindowName);
+ int (*cx_spell_begin)(int, int64_t, uint32_t, const char*, const int32_t*, int, SpellTarget,
+#ifdef NWNANALOG_STANDALONE
+                       WindowKeyDown,
+#endif
+                       SpellWindowKey, SpellWindowName);
  int (*cx_spell_table)(int, int64_t, const char**, int, const int32_t*, int, const int32_t*, int, const int32_t*, int);
  int (*cx_spell_player)(int, int64_t, const int32_t*, int, const int32_t*, int, int);
  int (*cx_spell_class)(int, int64_t, int, const char*, const int32_t*, int, const int32_t*, int, const int32_t*, int, const int32_t*, int, const int32_t*, int);
@@ -1530,6 +1540,26 @@ int pre_main_window_name(int64_t owner, int code, char* name, int capacity) noex
  return catalog && catalog->pre_main ?
         key_label(catalog->key_source, "window_key_name", owner, code, name, capacity) : -1;
 }
+
+#ifdef NWNANALOG_STANDALONE
+int window_key_down(std::optional<Variant>& owner, int64_t view, int code) noexcept {
+ try {
+  if (code <= 0 || !current_window_owner(owner, view)) return 0;
+  Variant key(static_cast<int64_t>(code));
+  GDExtensionConstVariantPtr args[] = {key.data};
+  Variant state(*owner, "window_key_down", args, 1);
+  return type_of(state.data) == GDEXTENSION_VARIANT_TYPE_INT && state.integer() == 1 ? 1 : 0;
+ } catch (...) { return 0; }
+}
+
+int pre_main_key_down(int64_t view, int code) noexcept {
+ return catalog && catalog->pre_main ? window_key_down(catalog->key_source, view, code) : 0;
+}
+
+int spell_key_down(int64_t view, int code) noexcept {
+ return window_key_down(spell_owner, view, code);
+}
+#endif
 
 int pre_main_copy(int64_t owner, const char* text) noexcept {
  try {
@@ -3851,7 +3881,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    PackedInput keys(args[2], as_indices);
    catalog->key_source.emplace(args[1]);
    rc = client.pre_main_keys(integers[0], static_cast<int64_t>(object_id(args[1])), keys.indices(), keys.count,
-                             pre_main_window_key, pre_main_window_name, pre_main_copy, pre_main_paste);
+                             pre_main_window_key, pre_main_window_name,
+#ifdef NWNANALOG_STANDALONE
+                             pre_main_key_down,
+#endif
+                             pre_main_copy, pre_main_paste);
    if (rc) catalog->key_source.reset();
    break;
   }
@@ -4703,7 +4737,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     return "Invalid or repeated spellbook owner";
    PackedInput keys(args[5], as_indices);
    spell_owner.emplace(args[2]);
-   rc = client.cx_spell_begin(integers[0], signed64, object_ids[3], text[0].c_str(), keys.indices(), keys.count, spell_target, spell_window_key, spell_window_name);
+   rc = client.cx_spell_begin(integers[0], signed64, object_ids[3], text[0].c_str(), keys.indices(), keys.count, spell_target,
+#ifdef NWNANALOG_STANDALONE
+                              spell_key_down,
+#endif
+                              spell_window_key, spell_window_name);
    if (rc) spell_owner.reset();
    break;
   }

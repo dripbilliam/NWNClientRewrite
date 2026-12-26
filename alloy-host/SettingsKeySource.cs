@@ -20,9 +20,23 @@ internal sealed unsafe class SettingsKeySource
     }
 
     internal KnobPanel.WindowKeys Bind(ITextInputKeys field, uint escape, uint enter, uint keypadEnter,
+#if NWNANALOG_STANDALONE
+        delegate* unmanaged<long, int, int> down, Func<bool> focused,
+#endif
         ReadOnlySpan<uint> keys, Func<int> modifiers)
         => new(field, escape, enter, keypadEnter, keys[0], keys[1], modifiers,
+#if NWNANALOG_STANDALONE
+            focused, Poll(down),
+#endif
             new(keys[2], keys[3], keys[4], keys[5], Code, Name));
+
+#if NWNANALOG_STANDALONE
+    private Func<int, bool> Poll(delegate* unmanaged<long, int, int> down)
+    {
+        if (down == null) throw new ArgumentException("No settings key poll.", nameof(down));
+        return code => down(_owner, code) == 1;
+    }
+#endif
 
     internal static bool Dispatch(int key, byte* text, int modifiers)
     {

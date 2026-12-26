@@ -8,8 +8,10 @@ namespace CX.Ui
     public sealed partial class KnobPanel
     {
         internal sealed record WindowKeys(ITextInputKeys Field, uint Escape, uint Return, uint KpEnter,
-            uint F1, uint F12, Func<int> Modifiers, Framework.KeyNames.WindowKeys Keys)
+            uint F1, uint F12, Func<int> Modifiers, Func<bool> Focused, Func<int, bool> Pressed,
+            Framework.KeyNames.WindowKeys Keys)
         {
+            internal bool Down(int code) => Focused() && Pressed(code);
             internal uint Find { get; } = checked((uint)Keys.Code("F"));
             internal uint Slash { get; } = checked((uint)Keys.Code("Slash"));
         }
@@ -30,7 +32,8 @@ namespace CX.Ui
                 if (_window == null || _panel.WindowInput != null)
                     throw new InvalidOperationException("Missing or repeated CX settings input owner.");
                 if (input.Field.CopyText == null || input.Field.PasteText == null ||
-                    input.Keys.Name == null || input.Modifiers == null || input.F1 == 0 || input.F12 - input.F1 != 11)
+                    input.Keys.Name == null || input.Modifiers == null || input.Focused == null ||
+                    input.Pressed == null || input.F1 == 0 || input.F12 - input.F1 != 11)
                     throw new InvalidDataException("Incomplete CX settings input.");
                 var field = input.Field;
                 ReadOnlySpan<uint> keys = [input.Escape, input.Return, input.KpEnter, input.Find, input.Slash,
