@@ -49,7 +49,7 @@ if ((Get-FileHash "$bin/cxrs.dll").Hash -ne (Get-FileHash $RustLibrary).Hash) { 
 $headers = "$tools/packs/Microsoft.NETCore.App.Host.win-x64/10.0.16/runtimes/win-x64/native"
 Push-Location -LiteralPath $extension
 try {
-    & cl.exe /nologo /DNWNANALOG_TEXTURE_CHECK /O2 /EHsc /W4 /WX /std:c++17 /MD /LD `
+    & cl.exe /nologo /DNWNANALOG_STANDALONE /DNWNANALOG_TEXTURE_CHECK /O2 /EHsc /W4 /WX /std:c++17 /MD /LD `
         /I "$source/.tools/extension-api" /I $headers "$source/tools/alloy/alloy.cpp" /Fe:alloy.dll /link /INCREMENTAL:NO
     if ($LASTEXITCODE) { throw 'Texture extension build failed.' }
 } finally { Pop-Location }
@@ -105,6 +105,9 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'CX pose callback failure surfaced after the native step.').Count -ne 8 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX pose detached with no live actor or callbacks.').Count -ne 8 -or
     @(Select-String -LiteralPath $log -Pattern 'CX pose c_curst crun steps=132 .*unvoiced=[1-9][0-9]*').Count -ne 16 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX pose per-foot queries=[1-9]').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX pose custom surface=Snow released=None failed=False lookups=[1-9]').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX pose custom surface=Snow released=None failed=True lookups=[1-9]').Count -ne 3 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX pose voice skip, unset and unavailable weather sound verified.').Count -ne 4 -or
     @(Select-String -LiteralPath $log -Pattern 'CX pose contacts=[1-9][0-9]* .* wet=[1-9][0-9]* snow=0').Count -ne 1 -or
     @(Select-String -LiteralPath $log -Pattern 'CX pose contacts=[1-9][0-9]* .* wet=0 snow=[1-9][0-9]* prints=[1-9]').Count -ne 3 -or

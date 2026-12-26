@@ -17,18 +17,24 @@ internal static unsafe partial class Weather
         (_prints, _footSplashes, _stepCounts.Wet, _stepCounts.Snow, _stepCounts.Sheltered);
 
     internal static bool? StandaloneFootstep(DbId body, uint id, int own, int appearance, int size,
-        bool soft, bool skip, bool player, int surface, PlayStep play)
+        bool soft, bool skip, bool player, int surface, StepGround ground, PlayStep play)
     {
         RequireAreaInputs();
         if (_wetArmed || !PoseInputs.Live(body) || (SceneDb.ObjFlags[body.Index] & ObjFlag.Creature) == 0)
             throw new InvalidOperationException("Footstep needs a current standalone creature.");
+        if (_contactGround.HasValue) throw new InvalidOperationException("Nested standalone contact.");
+        ArgumentNullException.ThrowIfNull(ground.MaterialAt);
+        ArgumentNullException.ThrowIfNull(ground.ReadRow);
         ArgumentNullException.ThrowIfNull(play);
         ref readonly Matrix4x4 world = ref SceneDb.ObjWorld[body.Index];
         Vector3 at = world.Translation;
         bool active = BeginStep(out bool weatherSurface);
         bool open = StepOpen(at, weatherSurface);
         var s = new StepFacts(at, new Vector2(world.M21, world.M22), id, open, own, appearance, size, soft, body, surface);
-        StepKind kind = active ? Contact(in s, Shown(SceneDb.ObjTint[body.Index].W), weatherSurface) : StepKind.Engine;
+        StepKind kind;
+        _contactGround = ground;
+        try { kind = active ? Contact(in s, Shown(SceneDb.ObjTint[body.Index].W), weatherSurface) : StepKind.Engine; }
+        finally { _contactGround = null; }
         int row = skip ? -1 : StepRow(in s);
         if (row != -1)
         {

@@ -35,18 +35,23 @@ internal static class FootstepSessionCheck
             .Single(r => r.Row == 16).Values;
         int type = int.Parse(actor[0]), size = int.Parse(actor[1]);
         string sounds = Table("footstepsounds");
-        // Simulate a module which assigns the installed snow definition
-        // to the grass row. CX can classify this text but currently cannot
-        // consume it through the original table lookup in standalone mode.
-        var rows = CreaturePrefetch.Parse2da(Table("surfacemat"), ["Label", "Name", "Sound"]);
-        var remap = rows.Single(row => row.Row == 19).Values;
+        // The fixture uses the base install. Gameplay supplies the active
+        // table's ordered cells directly, even for nonnumeric row labels.
+        var installed = CreaturePrefetch.Parse2da(Table("surfacemat"), ["Label", "Name", "Sound"]);
+        if (installed.Where((r, i) => r.Row != i).Any()) throw new InvalidDataException("Expected stock surface rows.");
+        // Exercise a module remap of an installed definition, without
+        // changing the active catalog or the measured grass run.
+        var remap = installed[19].Values;
         var fromTable = Weather.ClassifySurfaceText(remap[0], remap[1], remap[2]);
         var direct = Weather.SurfacePrintKind(3);
-        int dirt = Ground(scene, new(2, 2.35f, 0)).Surface;
-        int water = Ground(scene, new(2, 3.70f, 0)).Surface;
-        if (dirt == water || direct == fromTable)
-            throw new InvalidDataException("Recheck installed material control or CX surface input.");
-        Console.WriteLine($"CX pose surface control dirt={dirt} water={water} remapped={fromTable} direct={direct}");
+        if (direct == fromTable) throw new InvalidDataException("No distinct surface control.");
+        int samples = 0;
+        int Underfoot(Vector3 foot)
+        {
+            samples++;
+            return Ground(scene, foot).Surface;
+        }
+        var ground = new Weather.StepGround(Underfoot, row => installed[row].Values);
         int requests = 0, deliveries = 0;
         DbId last = default;
         var before = Weather.StepCounts;
@@ -71,12 +76,14 @@ internal static class FootstepSessionCheck
             if (surface != 3 || Vector3.Distance(pos, floor.Point) > .001f)
                 throw new InvalidDataException("Actor is off the installed walkmesh.");
             last = body;
-            if (Weather.StandaloneFootstep(body, body.Value, -1, type, size, false, false, true, surface, Resolve) != true)
+            if (Weather.StandaloneFootstep(body, body.Value, -1, type, size, false, false, true, surface, ground, Resolve) != true)
                 throw new InvalidDataException("Unexpected shelter on the open grass tile.");
             deliveries++;
         }
         PoseSessionCheck.RunContacts(log, hooks, registry, scene, world, Land);
         var after = Weather.StepCounts;
+        if (samples == 0) throw new InvalidDataException("No native per-foot queries.");
+        Console.WriteLine($"CX pose per-foot queries={samples}");
         int wet = after.Wet - before.Wet, cold = after.Snow - before.Snow, prints = after.Prints - before.Prints;
         Console.WriteLine($"CX pose contacts={deliveries} resolved={requests} wet={wet} snow={cold} prints={prints}");
         if (deliveries < 2 || requests != deliveries || wet != (snow ? 0 : deliveries) ||
@@ -84,7 +91,7 @@ internal static class FootstepSessionCheck
             throw new InvalidDataException("CX foot contacts did not reach the installed world.");
         try
         {
-            Weather.StandaloneFootstep(last, last.Value, -1, type, size, false, false, true, -1, Resolve);
+            Weather.StandaloneFootstep(last, last.Value, -1, type, size, false, false, true, -1, ground, Resolve);
             throw new InvalidDataException("Retired contact accepted.");
         }
         catch (InvalidOperationException) when (!PoseInputs.Live(last) && !SceneDb.Objects.Valid(last)) { }
@@ -99,8 +106,30 @@ internal static class FootstepSessionCheck
             var saved = Weather.StepCounts;
             bool Reject(int row, byte group, string column) =>
                 throw new InvalidDataException("Unexpected voice request for a skipped or unset step.");
-            Weather.StandaloneFootstep(body, body.Value, -1, type, size, false, true, true, surface, Reject);
-            Weather.StandaloneFootstep(body, body.Value, -1, -1, size, false, false, true, surface, Reject);
+            int materialCalls = 0;
+            int CustomFloor(Vector3 foot)
+            {
+                materialCalls++;
+                int row = Ground(scene, foot).Surface;
+                if (row != surface || Weather.SurfacePrintKind(row) != fromTable)
+                    throw new InvalidDataException("Lost the active custom surface row.");
+                if (snow) throw new IOException("Withdrawn surface test.");
+                return row;
+            }
+            int marks = Weather.StepCounts.Prints;
+            try
+            {
+                Weather.StandaloneFootstep(body, body.Value, -1, type, size, false, true, true, surface,
+                    new Weather.StepGround(CustomFloor, row => row == 3 ? remap : installed[row].Values), Reject);
+                if (snow || Weather.StepCounts.Prints <= marks)
+                    throw new InvalidDataException("Missing remapped footprint or failed query.");
+            }
+            catch (IOException e) when (snow && e.Message == "Withdrawn surface test.") { }
+            if (materialCalls == 0 || Weather.SurfacePrintKind(surface) != direct)
+                throw new InvalidDataException("Borrowed per-foot surface was absent or escaped the callback.");
+            Console.WriteLine($"CX pose custom surface={fromTable} released={direct} failed={snow} lookups={materialCalls}");
+            Weather.StandaloneFootstep(body, body.Value, -1, type, size, false, true, true, surface, ground, Reject);
+            Weather.StandaloneFootstep(body, body.Value, -1, -1, size, false, false, true, surface, ground, Reject);
             int attempts = 0;
             bool Missing(int row, byte group, string column)
             {
@@ -108,7 +137,7 @@ internal static class FootstepSessionCheck
                     throw new InvalidDataException("Incorrect ordinary sound handoff.");
                 return column.Length == 0;
             }
-            Weather.StandaloneFootstep(body, body.Value, -1, type, size, false, false, true, surface, Missing);
+            Weather.StandaloneFootstep(body, body.Value, -1, type, size, false, false, true, surface, ground, Missing);
             var current = Weather.StepCounts;
             if (attempts != 2 || saved.Wet != current.Wet || saved.Snow != current.Snow)
                 throw new InvalidDataException("Missing voice was counted as a weather sound.");

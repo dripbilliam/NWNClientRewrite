@@ -132,6 +132,10 @@ using LocateFn = int64_t (*)(const char*, int, void*, CompleteRead);
 // A null name delivers a pose contact to the dedicated footfall callback.
 using ActorEventFn = int (*)(int64_t, int64_t, int64_t, int, const char*);
 using StepSoundFn = int (*)(void*, int64_t, int, int, const char*, int);
+#ifdef NWNANALOG_STANDALONE
+using StepSurfaceFn = int (*)(void*, int64_t, float, float, int*);
+using StepRowFn = int (*)(void*, int64_t, int, char*, int);
+#endif
 using RunFn = int (*)(void*, const char*, int, float, float, float, float);
 struct Client {
  int (*start_window)(int64_t, int);
@@ -291,7 +295,11 @@ struct Client {
  int (*cx_drive_end)(int, uint32_t, uint32_t, int, int*);
  int (*advance_world_follow)(int, double, int64_t, int, const float*, uint32_t, const float*, const int*, int, const float*, int, double, int*, float*);
  int (*advance_world_scene)(int, double, int64_t, int, double, double, double);
+#ifdef NWNANALOG_STANDALONE
+ int (*actor_footstep)(int, int64_t, int, int, int, int, int, int, StepSurfaceFn, StepRowFn, StepSoundFn, void*);
+#else
  int (*actor_footstep)(int, int64_t, int, int, int, int, int, int, StepSoundFn, void*);
+#endif
  int (*bind_actor_events)(int, int64_t, int64_t, ActorEventFn);
  int (*unbind_actor_events)(int, int64_t, int64_t);
  int (*actor_runs)(int, int64_t, int, RunFn, void*);
@@ -899,7 +907,11 @@ void bind_client() {
  bind("CheckProgramTexture", api.check_program_texture);
  bind("ProgrammedActorPart", api.programmed_actor_part);
  bind("ActorMotion", api.actor_motion);
+#ifdef NWNANALOG_STANDALONE
+ bind("ActorFootstepWithSurfaces", api.actor_footstep);
+#else
  bind("ActorFootstep", api.actor_footstep);
+#endif
  bind("BeginLookAt", api.begin_look_at);
  bind("EndLookAt", api.end_look_at);
  bind("RemoveActor", api.remove_actor);
@@ -2633,6 +2645,47 @@ int actor_event(int64_t generation, int64_t id, int64_t serial, int model, const
  } catch (...) { return 0; }
 }
 
+#ifdef NWNANALOG_STANDALONE
+// Physical rows come from the same live table that supplies ordinary sound.
+int actor_step_row(void* owner, int64_t id, int row, char* cells, int stride) noexcept {
+ if (GetCurrentThreadId() != owner_thread || !active || !active->outer || active->outer->rig_id != id ||
+     !owner || !cells || row < 0 || stride <= 0) return 0;
+ try {
+  Variant actor(id), index(static_cast<int64_t>(row));
+  GDExtensionConstVariantPtr args[] = {actor.data, index.data};
+  Variant fields(*static_cast<Variant*>(owner), "actor_step_row", args, 2);
+  if (type_of(fields.data) != GDEXTENSION_VARIANT_TYPE_ARRAY ||
+      Variant(fields, "size", nullptr, 0).integer() != 3) return 0;
+  for (int i = 0; i < 3; ++i) {
+   Variant field(fields, i);
+   if (type_of(field.data) != GDEXTENSION_VARIANT_TYPE_STRING) return 0;
+   const auto bytes = Text(field.data).bytes();
+   const size_t n = (std::min)(bytes.size(), static_cast<size_t>(stride - 1));
+   std::memcpy(cells, bytes.data(), n);
+   cells[n] = 0;
+   cells += stride;
+  }
+  return 1;
+ } catch (...) { return 0; }
+}
+
+// Same rig event and borrowed world as the sound. The terrain query uses
+// native NWN X/Y coordinates, including the physical order of stacked faces.
+int actor_step_surface(void* owner, int64_t id, float x, float y, int* result) noexcept {
+ if (GetCurrentThreadId() != owner_thread || !active || !active->outer || active->outer->rig_id != id ||
+     !owner || !result || !std::isfinite(x) || !std::isfinite(y)) return 0;
+ try {
+  Variant actor(id), px(static_cast<double>(x)), py(static_cast<double>(y));
+  GDExtensionConstVariantPtr args[] = {actor.data, px.data, py.data};
+  Variant row(*static_cast<Variant*>(owner), "actor_step_surface", args, 3);
+  int64_t index = row.integer();
+  if (index < 0 || index > INT32_MAX) return 0;
+  *result = static_cast<int>(index);
+  return 1;
+ } catch (...) { return 0; }
+}
+#endif
+
 // The table and audio owner is borrowed for the duration of ActorFootstep.
 int play_actor_step(void* owner, int64_t id, int row, int group, const char* column, int surface) noexcept {
  if (GetCurrentThreadId() != owner_thread || !active || !owner || !column) return -1;
@@ -4044,7 +4097,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!invocation.outer || invocation.outer->rig_id != id) return "No active Alloy footstep owner";
    Variant audio(args[8]);
    rc = client.actor_footstep(integers[0], id, integers[2], integers[3], integers[4],
-                              integers[5], integers[6], integers[7], play_actor_step, &audio);
+                              integers[5], integers[6], integers[7],
+#ifdef NWNANALOG_STANDALONE
+                              actor_step_surface, actor_step_row,
+#endif
+                              play_actor_step, &audio);
    break;
   }
   case Op::ActorMotion:

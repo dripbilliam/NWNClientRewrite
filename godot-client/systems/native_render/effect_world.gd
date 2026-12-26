@@ -175,6 +175,25 @@ func _play_footstep_sound(id: int, appearance_id: int, footstep_type: int, posit
 		priority = 18 if size >= 1 and size <= 3 else 16
 	_step_sound(footstep_type, priority, "", material, position)
 
+# The contact is synchronous. A withdrawn actor cannot borrow a later area's WOK.
+func _step_owner_current(id: int) -> bool:
+	if closed or not is_instance_valid(world) or world_scope.get("ticket") != world.generation \
+			or not world.get_meta(&"alloy_world_output", false) or not is_instance_valid(world.surface) \
+			or not world.surface.ready(): return false
+	var instance: Node3D = world.instances.get(id)
+	return world.alloy_placement_current(id, instance) and instance.rigs.alloy_actor_bound(id)
+
+func actor_step_surface(id: int, x: float, y: float) -> int:
+	if not _step_owner_current(id) or not is_finite(x) or not is_finite(y): return -1
+	return world.surface.material_at_xy(x, y)
+
+func actor_step_row(id: int, row: int) -> Array:
+	if not _step_owner_current(id) or row < 0: return []
+	var table: Dictionary = world.surface.table
+	return [Definition.query(table,row,"Label","string").value,
+			Definition.query(table,row,"Name","string").value,
+			Definition.query(table,row,"Sound","string").value]
+
 # CX selected the row, group and any weather column. Only its request for
 # an ordinary step consults the game's own surface and sound variation.
 func play_actor_step(id: int, row: int, priority: int, column: String, material: int) -> bool:

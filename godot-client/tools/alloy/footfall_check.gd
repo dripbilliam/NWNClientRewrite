@@ -5,6 +5,7 @@ extends "res://tools/alloy/actor_callback_check.gd"
 const Terrain := preload("res://systems/native_render/area_stream.gd")
 const Effects := preload("res://systems/native_render/effect_world.gd")
 const AT := Vector3(9,1,0)
+const SurfaceTable := preload("res://systems/native_data/two_da.gd")
 var _fx: Effects
 var _material := -1
 var _row := -1
@@ -82,6 +83,21 @@ func _arrive(kind: int) -> bool:
 		_reject(gen,TRANSFER_ID)
 		_reject(gen,id,2))
 	if not _check(_presenter._bind_objects(_world), "bind " + _presenter._fault) or not _sync_step(0.0,true): return false
+	# Native foot coordinates use the area's original XY material query.
+	if not _check(_fx.actor_step_surface(WIZARD_ID, AT.x, AT.y) == _material
+			and _fx.actor_step_surface(WIZARD_ID, 2.0, 2.35) == 1
+			and _fx.actor_step_surface(WIZARD_ID, 2.0, 3.70) == 6
+			and _fx.actor_step_surface(TRANSFER_ID, AT.x, AT.y) == -1
+			and _fx.actor_step_surface(WIZARD_ID, NAN, AT.y) == -1, "live foot terrain inputs"): return false
+	var installed: Dictionary = _world.surface.table
+	var names: Array = _fx.actor_step_row(WIZARD_ID, _material)
+	if not _check(names.size() == 3 and str(names[1]).to_lower() == "grass"
+			and _fx.actor_step_row(TRANSFER_ID, _material).is_empty(), "installed material fields"): return false
+	_world.surface.table = SurfaceTable.new().parse("2DA V2.0\n\nLabel Name Sound\n19 Stone Stone ST\n; comment\nHere Sand Sand SD\n19 Snow Snow SW\n")
+	var custom: bool = _fx.actor_step_row(WIZARD_ID, 1) == ["Sand","Sand","SD"] \
+			and _fx.actor_step_row(WIZARD_ID, 2) == ["Snow","Snow","SW"]
+	_world.surface.table = installed
+	if not _check(custom and _fx.actor_step_row(WIZARD_ID, _material) == names, "physical surface row order"): return false
 	if not _ok(ClassDB.class_call_static(BACKEND,&"area_lights",gen,0,0,1,
 			0.35,0.35,0.35,0.65,0.65,0.65,0.65,0.45,1.0,1.0,1.0,2.0)): return false
 	if not _check(_presenter._request_weather(kind,0.0 if kind == 0 else 100.0) == 0
@@ -155,6 +171,8 @@ func _withdraw() -> bool:
 	_cues.clear()
 	if not _check(_actor.set_renderer_disclosure_opacity(0.0),"hide") or not _sync_step(0.0,false): return false
 	if not _reject(_world.generation,WIZARD_ID): return false
+	if not _check(_fx.actor_step_surface(WIZARD_ID, AT.x, AT.y) == -1
+			and _fx.actor_step_row(WIZARD_ID, _material).is_empty(), "withdrawn foot terrain owner"): return false
 	for i in 5:
 		_actor.rigs._update(0.1)
 		if not _sync_step(0.1,false): return false

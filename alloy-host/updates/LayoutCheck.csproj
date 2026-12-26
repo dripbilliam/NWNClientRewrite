@@ -6,7 +6,13 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="LayoutCheck.cs" />
-    <Compile Include="../ParticleLayout.cs;../NuklearLayout.Bridge.cs" Condition="'$(LayoutCase)' != 'original'" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LayoutCase)' != 'original'">
+    <Compile Include="../ParticleLayout.cs;../NuklearLayout.Bridge.cs" />
+    <Compile Include="../WeatherGround.Bridge.cs;../GrassAtlas.Bridge.cs" />
+    <Compile Include="../LoadingDrive.Bridge.cs;../LoadingCover.Bridge.cs;../LoadingBar.Bridge.cs;../ControlAnimation.cs;../AreaAcknowledgement.Bridge.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <EmbeddedResource Remove="$(Cx)/managed/Framework/Builds/*.tsv" Condition="'$(LayoutCase)' == 'missing' Or '$(LayoutCase)' == 'malformed'" />
     <EmbeddedResource Include="$(Fixture)" LogicalName="builds/8193.37-17.tsv" Condition="'$(LayoutCase)' == 'malformed'" />
     <EmbeddedResource Include="$(Fixture)" LogicalName="builds/duplicate.tsv" Condition="'$(LayoutCase)' == 'ambiguous'" />

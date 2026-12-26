@@ -125,9 +125,10 @@ func collision_geometry(resource: String):
 	collision_meshes[resource]=geometry; return geometry
 func ready() -> bool: return done and stats.errors.is_empty() and not table.is_empty()
 func material_at(point: Vector3) -> int:
+	return material_at_xy(point.x, -point.z)
+
+func material_at_xy(nwn_x: float, nwn_y: float) -> int:
 	if closed or definition.is_empty(): return 0
-	var nwn_x := point.x
-	var nwn_y := -point.z
 	var width := int(definition.width)
 	var height_in_tiles := int(definition.height)
 	if not is_finite(nwn_x) or not is_finite(nwn_y) or nwn_x < 0.0 or nwn_y < 0.0 \
