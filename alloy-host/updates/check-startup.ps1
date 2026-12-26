@@ -112,6 +112,8 @@ try {
         if ($LASTEXITCODE) { throw "CX standalone shortcut capture failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::settings_keys_bridge::tests
         if ($LASTEXITCODE) { throw "CX standalone settings inputs failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::quickbar_keys_bridge::tests
+        if ($LASTEXITCODE) { throw "CX window chord gate failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib services::quickbar::tests
         if ($LASTEXITCODE) { throw "CX quickbar tests failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib ui::sound::

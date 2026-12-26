@@ -286,6 +286,9 @@ public static unsafe partial class LiveClient
             input.Left = InputBit(left);
             input.Modifiers = Mods(shift, ctrl, alt);
             input.Typing = InputBit(typing);
+#if NWNANALOG_STANDALONE
+            input.NuiEditing = _nui?.Editing == true;
+#endif
             input.Modal = InputBit(modal);
             input.NuiCovered = InputBit(nuiCovered);
             input.GuiCovered = InputBit(guiCovered);

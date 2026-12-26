@@ -1153,6 +1153,12 @@ Within the approved standalone quickbar lifecycle, window key and slot inputs, a
 
 Keep the input object, view changes, slot access, startup checks and cleanup in project-owned QuickbarInput.Bridge.cs and QuickbarService.Bridge.cs. On the separate update branch allow only standalone entry at the original hook gates in QuickbarService.Initialize and InitCx, retaining the chord consumer for cleanup, requiring a live view for the custom bar, using the window's key lookup for active row parsing, and letting QuickbarNative.Read take the current real button. Keep the original registration order, model scheduling, layout, drawing, key parsing, Rust decisions, original game startup and pinned tree intact. This does not authorize substitutes for the missing Rust viewport, pointer input or item artwork.
 
+### 135. Connect physical quickbar shortcuts and binding to v0.18.6 CX for #39
+
+Within the approved standalone quickbar input and activation scope after verifying published project d8942e09cb07c246507b4824891b0b8b5bc9edf4 and matching bundle b51c77f7a76d1272a93780103b4f9ab121ece736. On four installed visits the unmodified chord matched the actual slot, but QuickbarNative.Press returned at the missing game button pointer. ChordGateClear stayed open while unfocused, typing or modal. Binding consumed the physical Escape without leaving the mode. A project-only caller cannot supply a button to Press, replace the SDL constants, names and pointer in the private BindKey callback or give the two-argument gate the four environment facts read from game state. Sending an imitation SDL key, inventing a game pointer or matching the shortcut again in our host is prohibited.
+
+Keep the window event, active button access and callback in QuickbarKeys.Bridge.cs and QuickbarInput.Bridge.cs. On the separate update branch allow only a standalone input and output at QuickbarNative.Press, standalone key facts and pointer reads in QuickbarService.BindKey and a module declaration for quickbar_keys_bridge.rs exposing the existing Rust arbiter with all six inputs. Preserve UiHost dispatch, Chords, QuickbarCanPress, binding decisions and persistence, sound, original-game paths, pristine release and server authority. Pointer actions, drag and swaps remain separate.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

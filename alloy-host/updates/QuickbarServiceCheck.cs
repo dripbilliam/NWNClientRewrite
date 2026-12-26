@@ -10,6 +10,8 @@ internal static class QuickbarServiceCheck
 {
     private static QuickbarInput? _input;
     private static int _visits, _escape;
+    private static Dictionary<int, string> _names = [];
+    private static int[] _keys = [];
     private static readonly List<int> Pressed = [];
 
     internal static void Original(ExtenderLog log, HookService hooks)
@@ -29,7 +31,9 @@ internal static class QuickbarServiceCheck
         using var doc = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
         var codes = doc.RootElement.GetProperty("settings_codes").Deserialize<Dictionary<string, int>>()!;
         if (Enumerable.Range(1, 12).Any(n => codes[$"F{n}"] <= 0)) throw new InvalidDataException("Missing window keys.");
-        _escape = doc.RootElement.GetProperty("settings_keys")[0].GetInt32();
+        _keys = doc.RootElement.GetProperty("settings_keys").Deserialize<int[]>()!;
+        _escape = _keys[0];
+        _names = doc.RootElement.GetProperty("settings_names").Deserialize<Dictionary<int, string>>()!;
         var before = UiHost.Windows.ToArray();
         _input = new QuickbarInput
         {
@@ -107,27 +111,40 @@ internal static class QuickbarServiceCheck
                 UiHost.AnySuppressChords || UiHost.DispatchKey((uint)key, mods))
                 throw new InvalidDataException("Quickbar chord did not reach the service.");
             view.Modifiers = mods;
-            bool ready = UiInputService.ChordGateClear();
+            Pressed.Clear();
+            bool Shortcut() => QuickbarService.StandaloneKey(key, _names[key], false, false, false, false);
+            bool Escape() => QuickbarService.StandaloneKey(_escape, _names[_escape], false, true, false, false);
             view.Focused = false;
-            bool unfocused = UiInputService.ChordGateClear();
+            if (Shortcut()) throw new InvalidDataException("Unfocused shortcut.");
             view.Focused = true;
             view.Typing = true;
-            bool typing = UiInputService.ChordGateClear();
+            if (Shortcut()) throw new InvalidDataException("Typing leaked to quickbar.");
             view.Typing = false;
             view.Modal = true;
-            bool modal = UiInputService.ChordGateClear();
+            if (Shortcut()) throw new InvalidDataException("Modal leaked to quickbar.");
             view.Modal = false;
-            if (ready && !unfocused && !typing && !modal) throw new InvalidDataException("Original gate reads all standalone facts.");
-            Console.WriteLine($"CX quickbar gate original ready={ready} unfocused={unfocused} typing={typing} modal={modal}");
-            UiHost.FireChords((uint)key, mods);
-            if (Pressed.Count != 0 || QuickbarNative.TypeOf(slot) != 0 || QuickbarNative.SwapReady ||
-                QuickbarNative.TipText(slot) != "")
-                throw new InvalidDataException("Recheck original quickbar action hooks.");
-            Console.WriteLine($"CX quickbar chord control key={key} matched={slot} presses=0 button=missing swap=missing");
+            view.NuiEditing = true;
+            if (Shortcut()) throw new InvalidDataException("NUI edit leaked to quickbar.");
+            view.NuiEditing = false;
+            view.Modifiers = QuickbarService.StandaloneModifiers(false, false, true);
+            if (Shortcut()) throw new InvalidDataException("Unbound Alt+F2 consumed.");
+            view.Modifiers = mods;
+            view.AiActive = false;
+            if (!Shortcut()) throw new InvalidDataException("Disabled command leaked to gameplay.");
+            view.AiActive = true;
+            view.OptionsOpen = true;
+            if (!Shortcut()) throw new InvalidDataException("Options shortcut leaked to gameplay.");
+            view.OptionsOpen = false;
+            QuickbarNative.Press(-1);
+            QuickbarNative.Press(view.Slots.Length);
+            if (Pressed.Count != 0 || !Shortcut() || !Pressed.SequenceEqual([slot]) ||
+                view.Key.HasValue || view.Matched)
+                throw new InvalidDataException($"Wrong CX quickbar press for {slot}, got [{string.Join(",", Pressed)}].");
             QuickbarKnobs.Hidden.SetTransient(true);
             present();
             if (QuickbarService.CxShowing || QuickbarService.SnapRectOut(out _) || UiHost.HitTest(x, y) == window ||
-                UiHost.ResolveChord(key) == prior) throw new InvalidDataException("Hidden quickbar hit or lost its keyboard.");
+                UiHost.ResolveChord(key) == prior || !Shortcut() || !Pressed.SequenceEqual([slot, slot]))
+                throw new InvalidDataException("Hidden quickbar hit or lost its keyboard.");
             QuickbarKnobs.Hidden.SetTransient(false);
             present();
             int gx = (int)(layout.X + (QuickbarLayout.PadPx + layout.Grip * .5f) * layout.S);
@@ -141,19 +158,30 @@ internal static class QuickbarServiceCheck
                 throw new InvalidDataException("Quickbar could not acquire keyboard.");
             view.MouseX = x;
             view.MouseY = y;
-            if (!UiHost.DispatchKey((uint)_escape, 0) || !QuickbarService.StandaloneBinding)
-                throw new InvalidDataException("Recheck original Escape handling.");
-            Console.WriteLine($"CX quickbar binding control escape={_escape} consumed=True stillBinding=True");
+            CheckBinding(view, slot, key, mods);
+            view.Modal = true;
+            if (Escape() || !QuickbarService.StandaloneBinding)
+                throw new InvalidDataException("Binding took another window's Escape.");
+            view.Modal = false;
+            if (!Escape() || QuickbarService.StandaloneBinding || UiHost.AnyKeyboardOwner || view.Key.HasValue)
+                throw new InvalidDataException("CX binding retained the keyboard.");
+            QuickbarService.StartBinding();
+            if (!QuickbarService.StandaloneBinding) throw new InvalidDataException("Binding did not reopen.");
             view.MouseX = view.MouseY = -1;
             view.Active = false;
-            if (view.Slots[slot] != record || QuickbarNative.Read(default, slot) != default ||
+            QuickbarNative.Press(slot);
+            if (Shortcut() || Escape() || !Pressed.SequenceEqual([slot, slot]) ||
+                view.Slots[slot] != record || QuickbarNative.Read(default, slot) != default ||
                 QuickbarService.StandaloneShortcut(key, mods) != -1 || UiHost.ResolveChord(key) != prior)
                 throw new InvalidDataException("CX still sees a withdrawn button or chord before data release.");
+            Console.WriteLine($"CX quickbar keys reentry={reentry} slot={slot} visible=1 hidden=1 blocked=clean escape=released stale=refused");
         }
         finally
         {
             view.Active = false;
             view.Focused = view.HasCreature = view.AiActive = false;
+            view.Modifiers = 0;
+            Pressed.Clear();
             Array.Clear(view.Slots);
             QuickbarKnobs.Arrange.SetTransient(arrangement);
             QuickbarKnobs.Rows.SetTransient(rows);
@@ -168,6 +196,42 @@ internal static class QuickbarServiceCheck
             throw new InvalidDataException("Quickbar view leaked a window, slot or input owner.");
         ++_visits;
         Console.WriteLine($"CX custom quickbar reentry={reentry} slot={slot} icon={icon} loose={reentry} grip=cancelled quads=1 covered=refused hidden=keys released=clean");
+    }
+
+    private static void CheckBinding(QuickbarInput view, int slot, int key, int modifiers)
+    {
+        var rows = QuickbarKnobs.Keys;
+        if (!KnobFile.Holding || rows.Any(row => row.Enforced)) throw new InvalidDataException("Unsafe key profile.");
+        string[] saved = rows.Select(row => row.V).ToArray();
+        int other = view.WindowKey("F");
+        bool Send(int code) => QuickbarService.StandaloneKey(code, _names[code],
+            code == _keys[16], false, code == _keys[3], code == _keys[4]);
+        try
+        {
+            if (!Send(_keys[16]) || !rows.Select(r => r.V).SequenceEqual(saved))
+                throw new InvalidDataException("A modifier alone changed the row.");
+            foreach (int erase in new[] { _keys[3], _keys[4] })
+            {
+                if (!Send(other) || QuickbarService.StandaloneShortcut(other, modifiers) != slot ||
+                    QuickbarService.StandaloneShortcut(key, modifiers) != -1)
+                    throw new InvalidDataException($"CX did not bind the hovered button {slot}.");
+                if (!Send(erase) || QuickbarService.StandaloneShortcut(other, modifiers) != -1)
+                    throw new InvalidDataException("CX did not clear the hovered button.");
+            }
+            if (!Send(key) || QuickbarService.StandaloneShortcut(key, modifiers) != slot ||
+                !rows.Select(r => r.V).SequenceEqual(saved) || !QuickbarService.StandaloneBinding ||
+                !Pressed.SequenceEqual([slot, slot]))
+                throw new InvalidDataException("Restoring a binding issued a command or changed another row.");
+            var row = rows[slot / QuickbarLayout.Slots];
+            bool held = row.BindsKey!(row.V, key);
+            var holder = KnobGroup.KeyHolder(key, UiKnobs.PeekKey, view.WindowKey);
+            Console.WriteLine($"CX quickbar bind slot={slot} modifier=ignored clear=both restored=True conflict={held} holder={holder?.Key ?? "none"}");
+        }
+        finally
+        {
+            for (int i = 0; i < rows.Length; i++) rows[i].SetTransient(saved[i]);
+            QuickbarService.KeysChanged();
+        }
     }
 
     internal static void Release(ExtenderLog log, HookService hooks)

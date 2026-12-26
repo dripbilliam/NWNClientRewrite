@@ -352,6 +352,9 @@ foreach ($sessionLog in $log,$modelLog) {
         throw 'Missing CX quickbar service lifetime checks.'
     }
     foreach ($visit in 'False','True') {
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX quickbar keys reentry=$visit slot=[0-9]+ visible=1 hidden=1 blocked=clean escape=released stale=refused$").Count -ne 1) {
+            throw 'Missing CX quickbar keyboard activation, refusal or release.'
+        }
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX custom quickbar reentry=$visit slot=[0-9]+ icon=\S+ loose=$visit grip=cancelled quads=1 covered=refused hidden=keys released=clean$").Count -ne 1) {
             throw 'Missing CX window, spell icon, slot or keyboard release.'
         }

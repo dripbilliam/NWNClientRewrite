@@ -26,6 +26,20 @@ internal sealed class QuickbarInput
     internal bool Left { get; set; }
     internal bool Focused { get; set; }
     internal bool Typing { get; set; }
+    internal bool NuiEditing { get; set; }
+    internal readonly record struct KeyEvent(uint Code, string Name, bool Modifier, bool Escape, bool Backspace, bool Delete);
+    internal KeyEvent? Key { get; set; }
+    internal bool Matched { get; set; }
+
+    // Only CX calls Press after matching a chord. Even when command of the
+    // player is suspended, the exact shortcut belongs to that consumer.
+    internal bool CanPress(int button)
+    {
+        bool present = Active && (uint)button < Slots.Length;
+        if (Key.HasValue && present) Matched = true;
+        return CX.Framework.RustHost.QuickbarCanPress(present, OptionsOpen, HasCreature, AiActive);
+    }
+
     internal bool Modal { get; set; }
     internal bool NuiCovered { get; set; }
     internal bool GuiCovered { get; set; }
