@@ -900,19 +900,37 @@ internal static unsafe class PreviewViewportCheck
                 void SupplyChest() => InventoryAppearance.Publish(inputs.Inventory, headId, chestBase, 0, chestWords, chestColors);
                 inputs.Disclosed = true;
                 SupplyChest();
-                DbId[] CheckArmor(InventoryAppearance? known, bool dyed = false)
+                var cloakData = LiveArea.CheckAppearanceData().GetProperty("cloak");
+                int cloakBase = cloakData.GetProperty("base").GetInt32();
+                int[] cloakWords = new int[19];
+                cloakWords[0] = cloakData.GetProperty("row").GetInt32();
+                int[] cloakColors = cloakData.GetProperty("colors").EnumerateArray().Select(x => x.GetInt32()).ToArray();
+                var cloakInfo = inputs.Row(cloakBase);
+                if (NuiModelGear.BodyOf(cloakInfo.EquipSlots) != NuiModelGear.CloakSlot ||
+                    cloakBase != 80 || cloakWords[0] != 3 || cloakInfo.CloakRows <= 0 || !NuiModelGuard.RowInTable(cloakWords[0], cloakInfo.CloakRows) ||
+                    cloakData.GetProperty("models").GetArrayLength() != 2 ||
+                    cloakData.GetProperty("together").GetArrayLength() != 17 ||
+                    !ObjectFns.ResourcePresent("pmh0_cloak_002"))
+                    throw new InvalidDataException("Missing installed cloak or wearable model.");
+                const uint cloakId = ImageNames.ServerIdBit | 0x19u;
+                void SupplyCloak() => InventoryAppearance.Publish(inputs.Inventory, cloakId, cloakBase, 0, cloakWords, cloakColors);
+                DbId[] CheckOutfit(InventoryAppearance? known, bool dyed = false, InventoryAppearance? cloak = null,
+                    bool literal = false, bool chest = true, bool waiting = false)
                 {
+                    bool cloaked = cloak != null || literal;
                     for (int frame = 0; frame < 60 && Resolve(widget!) == 0; ++frame) Present();
                     var gear = slot.Gear;
-                    if (Resolve(widget!) != id || !slot.Rendered || !gear.Dress.Armor || gear.Dress.Cloak ||
-                        gear.Input == null || !ReferenceEquals(gear.Input.ArmorOwner, known) || gear.Waiting ||
+                    if (Resolve(widget!) != id || !slot.Rendered || gear.Dress.Armor != chest || gear.Dress.Cloak != cloaked ||
+                        gear.Input == null || !ReferenceEquals(gear.Input.ArmorOwner, known) ||
+                        !ReferenceEquals(gear.Input.CloakOwner, cloak) || gear.Waiting != waiting ||
                         slot.Doll.Mounted is not NuiModelView.IPieceViewport armorView ||
                         inputs.Opens != 0 || NuiModelView.AdmittedCreature(null) != null)
-                        throw new InvalidDataException($"Missing CX chest item {gear.RefusedWhy}.");
+                        throw new InvalidDataException($"Wrong mounted outfit {gear.RefusedWhy}.");
                     var body = armorView.ItemPieces.ToArray();
-                    var recipe = chestData.GetProperty(dyed ? "dyed" : "models");
+                    var recipe = cloaked ? cloakData.GetProperty(chest ? "together" : "models")
+                        : chestData.GetProperty(dyed ? "dyed" : "models");
                     var area = Facade.SceneId(slot.Doll.Scene);
-                    if (body.Length != 18 || body[0] != Facade.ObjectId(slot.Doll.Model) ||
+                    if (body.Length != recipe.GetArrayLength() || body[0] != Facade.ObjectId(slot.Doll.Model) ||
                         SceneDb.SceneIsWorld[area.Index] || DbAnim.GetAnimation(body[0], "pause1", out float at, out _) == 0 || at <= 0)
                         throw new InvalidDataException("Wrong armor scene, body or idle.");
                     for (int i = 0; i < body.Length; i++)
@@ -920,8 +938,16 @@ internal static unsafe class PreviewViewportCheck
                         var part = recipe[i];
                         var piece = body[i];
                         if (!SceneDb.Objects.Valid(piece) || SceneDb.ObjScene[piece.Index] != area ||
-                            SceneDb.ObjModel[piece.Index]?.Name != part.GetProperty("model").GetString() ||
-                            i > 0 && (!DbAnim.Grafted(piece.Index) || SceneDb.ObjSeamAppendOwner[piece.Index] != body[0]))
+                            SceneDb.ObjModel[piece.Index]?.Name != part.GetProperty("model").GetString())
+                            throw new InvalidDataException($"Wrong outfit piece at {i}.");
+                        if (cloaked && i == body.Length - 1)
+                        {
+                            if (DbAnim.Grafted(piece.Index) || SceneDb.ObjAttachTo[piece.Index] != body[0] ||
+                                SceneDb.ObjAttachPart[piece.Index] != SceneDb.ObjPartFirst[body[0].Index] ||
+                                SceneDb.ObjModel[piece.Index]?.Name != "pmh0_cloak_002")
+                                throw new InvalidDataException("Cloak is not attached to the body's root.");
+                        }
+                        else if (i > 0 && (!DbAnim.Grafted(piece.Index) || SceneDb.ObjSeamAppendOwner[piece.Index] != body[0]))
                             throw new InvalidDataException($"Invalid armor owner at {i}.");
                         var rows = part.GetProperty("plt_rows");
                         for (int layer = 0; layer < 10; layer++)
@@ -931,7 +957,7 @@ internal static unsafe class PreviewViewportCheck
                     return body;
                 }
                 Update("wear", "2a");
-                var equipped = CheckArmor(inputs.Inventory[headId]);
+                var equipped = CheckOutfit(inputs.Inventory[headId]);
                 Update("lightambient", "#ff0000");
                 var armorRed = Present(id);
                 Update("lightambient", "#00ff00");
@@ -939,14 +965,14 @@ internal static unsafe class PreviewViewportCheck
                 SupplyChest();
                 Present();
                 if (armorRed.Red <= armorRed.Green || armorGreen.Green <= armorGreen.Red ||
-                    !equipped.SequenceEqual(CheckArmor(inputs.Inventory[headId])))
+                    !equipped.SequenceEqual(CheckOutfit(inputs.Inventory[headId])))
                     throw new InvalidDataException($"Chest light or identity changed {armorRed} -> {armorGreen}.");
                 Console.WriteLine($"CX armor nw_aarcl001 pmh0 grafts=17 palette=180 red={armorRed.Red} green={armorGreen.Green} repeat=stable");
                 int inventoryEpoch = ServerPolicy.Epoch;
                 InventoryAppearance.Publish(inputs.Inventory, headId, chestBase, -1, [], []);
                 SupplyChest();
                 if (Resolve(widget!) != 0) throw new InvalidDataException("Stale armor after ID reuse.");
-                var secondSuit = CheckArmor(inputs.Inventory[headId]);
+                var secondSuit = CheckOutfit(inputs.Inventory[headId]);
                 if (equipped.Any(piece => SceneDb.Objects.Valid(piece))) throw new InvalidDataException("Old armor remained.");
                 int armorReads = inputs.ItemReads;
                 inputs.Disclosed = false;
@@ -961,7 +987,7 @@ internal static unsafe class PreviewViewportCheck
                     string.Concat(chestColors.Select(value => value.ToString("x2"))) +
                     Convert.ToHexString(chestData.GetProperty("channels").EnumerateArray().Select(v => v.GetByte()).ToArray());
                 Update("wear", chestLook);
-                var dyedBody = CheckArmor(null, dyed: true);
+                var dyedBody = CheckOutfit(null, dyed: true);
                 if (slot.Gear.Dress.ArmorPartColors[42] != 42 || PltColors.Row(dyedBody[8], 6) != 1280 + 42)
                     throw new InvalidDataException("CX lost the torso's selected color.");
                 Update("target", "app:127");
@@ -972,39 +998,77 @@ internal static unsafe class PreviewViewportCheck
                     throw new InvalidDataException("Stale dressing after switching to a bare row.");
                 Console.WriteLine("CX armor reuse=fresh withdrawal=hidden literal=dyed torso=42 clear=clean");
 
-                var cloakData = LiveArea.CheckAppearanceData().GetProperty("cloak");
-                int cloakBase = cloakData.GetProperty("base").GetInt32();
-                int[] cloakWords = new int[19];
-                cloakWords[0] = cloakData.GetProperty("row").GetInt32();
-                int[] cloakColors = cloakData.GetProperty("colors").EnumerateArray().Select(x => x.GetInt32()).ToArray();
-                var cloakInfo = inputs.Row(cloakBase);
-                if (NuiModelGear.BodyOf(cloakInfo.EquipSlots) != NuiModelGear.CloakSlot ||
-                    cloakBase != 80 || cloakWords[0] != 3 || !NuiModelGuard.RowInTable(cloakWords[0], cloakInfo.CloakRows) ||
-                    cloakData.GetProperty("models").GetArrayLength() != 2 ||
-                    cloakData.GetProperty("together").GetArrayLength() != 17 ||
-                    !ObjectFns.ResourcePresent("pmh0_cloak_002"))
-                    throw new InvalidDataException("Missing installed cloak or wearable model.");
-                void SupplyCloak() => InventoryAppearance.Publish(inputs.Inventory, headId, cloakBase, 0, cloakWords, cloakColors);
                 inputs.Inventory.Clear();
                 inputs.ItemReads = 0;
                 inputs.Disclosed = true;
                 SupplyCloak();
                 Update("target", "app:6");
+                Update("wear", "19");
+                var cloakOnly = CheckOutfit(null, cloak: inputs.Inventory[cloakId], chest: false);
+                Update("lightambient", "#ff0000");
+                var cloakRed = Present(id);
+                Update("lightambient", "#00ff00");
+                var cloakGreen = Present(id);
+                SupplyCloak();
+                Present();
+                if (cloakRed.Red <= cloakRed.Green || cloakGreen.Green <= cloakGreen.Red ||
+                    !cloakOnly.SequenceEqual(CheckOutfit(null, cloak: inputs.Inventory[cloakId], chest: false)))
+                    throw new InvalidDataException($"Cloak light or identity changed {cloakRed} -> {cloakGreen}.");
+                Console.WriteLine($"CX cloak x2_it_mcloak001 row=3 model=pmh0_cloak_002 attached=root red={cloakRed.Red} green={cloakGreen.Green} repeat=stable");
+                InventoryAppearance.Publish(inputs.Inventory, cloakId, cloakBase, -1, [], []);
+                SupplyCloak();
+                if (Resolve(widget!) != 0) throw new InvalidDataException("Stale cloak on ID reuse.");
+                var newCloak = CheckOutfit(null, cloak: inputs.Inventory[cloakId], chest: false);
+                if (cloakOnly.Any(piece => SceneDb.Objects.Valid(piece))) throw new InvalidDataException("Stale cloak owner.");
+
+                SupplyChest();
+                Update("wear", "2a,19");
+                var combined = CheckOutfit(inputs.Inventory[headId], cloak: inputs.Inventory[cloakId]);
+                if (newCloak.Any(piece => SceneDb.Objects.Valid(piece)) ||
+                    combined.Any(piece => SceneDb.ObjModel[piece.Index]?.Name is "pmh0_shor015" or "pmh0_shol015"))
+                    throw new InvalidDataException("Original cloak or covered shoulders still present.");
+                int cloakEpoch = ServerPolicy.Epoch;
+                InventoryAppearance.Publish(inputs.Inventory, cloakId, cloakBase, -1, [], []);
+                if (Resolve(widget!) != 0) throw new InvalidDataException("Stale cloak after withdrawal.");
+                var uncovered = CheckOutfit(inputs.Inventory[headId], waiting: true);
+                if (combined.Any(piece => SceneDb.Objects.Valid(piece)) || ServerPolicy.Epoch != cloakEpoch ||
+                    !uncovered.Any(piece => SceneDb.ObjModel[piece.Index]?.Name == "pmh0_shor015") ||
+                    !uncovered.Any(piece => SceneDb.ObjModel[piece.Index]?.Name == "pmh0_shol015"))
+                    throw new InvalidDataException("The chest did not recover its uncovered shoulders.");
+
+                string CloakLook(int number) => $"@look:{cloakBase:x4}0000{number:x4}" + new string('0', 18 * 4) +
+                    string.Concat(cloakColors.Select(value => value.ToString("x2")));
+                string cloakText = CloakLook(cloakWords[0]);
+                SupplyCloak();
+                Update("wear", "19," + cloakText);
+                var literalCloak = CheckOutfit(null, literal: true, chest: false);
+                Update("wear", cloakText + ",19");
+                var disclosedCloak = CheckOutfit(null, cloak: inputs.Inventory[cloakId], chest: false);
+                if (literalCloak.Any(piece => SceneDb.Objects.Valid(piece)))
+                    throw new InvalidDataException("Cloak priority did not replace the literal.");
                 expectedField = "wear";
-                expectedReason = "body equipment source is not bound";
-                expectedRefusal = "2a";
-                Update("wear", "2a");
+                expectedReason = $"cloak model {cloakInfo.CloakRows} is past the rows the client's cloakmodel.2da has";
+                expectedRefusal = CloakLook(cloakInfo.CloakRows);
+                Update("wear", expectedRefusal);
                 Present();
                 document!.Tick();
-                if (expectedRefusal != null || slot.Gear.Dress.Cloak || slot.Gear.Waiting || inputs.ItemReads == 0 ||
-                    slot.Doll.Mounted is not NuiModelView.IPieceViewport bareCloak || !bareCloak.ItemPieces.IsEmpty ||
-                    inputs.Opens != 0 || NuiModelView.AdmittedCreature(null) != null)
-                    throw new InvalidDataException("Unexpected cloak result before CX dressing access.");
-                Console.WriteLine("CX cloak control x2_it_mcloak001 row=3 slot=cloak available=pmh0_cloak_002 refused=wear mounted=0");
+                if (expectedRefusal != null || slot.Gear.Dress.Cloak || slot.Gear.Waiting ||
+                    slot.Gear.Input?.CloakOwner != null || disclosedCloak.Any(piece => SceneDb.Objects.Valid(piece)) ||
+                    slot.Doll.Mounted is not NuiModelView.IPieceViewport bareCloak || !bareCloak.ItemPieces.IsEmpty)
+                    throw new InvalidDataException("An out-of-range cloak row retained the last model.");
                 expectedField = "target";
                 expectedReason = "appearance row unavailable";
+                inputs.Disclosed = false;
+                Update("wear", cloakText);
+                var lastCloak = CheckOutfit(null, literal: true, chest: false);
+                Update("target", "app:127");
                 Update("wear", "");
                 Present();
+                if (lastCloak.Any(piece => SceneDb.Objects.Valid(piece)) || slot.Gear.Dress.Cloak ||
+                    slot.Gear.Input != null || slot.Gear.Waiting ||
+                    slot.Doll.Mounted is not NuiModelView.IPieceViewport nextRow || !nextRow.ItemPieces.IsEmpty)
+                    throw new InvalidDataException("Cloak-only dressing survived the target change.");
+                Console.WriteLine("CX cloak reuse=fresh shoulders=hidden,restored priority=last invalid=refused clear=clean");
                 inputs.Disclosed = false;
                 inputs.Inventory.Clear();
                 inputs.ItemReads = 0;

@@ -997,6 +997,12 @@ After verifying project f1e58a170d401706245558956e3c9b064fab2c7b with unchanged 
 
 In Plan allow just this slot to read the validated wearable fields from the existing HandInput bridge. Compare the selected disclosed owner with the body key so a reused ID retires its prior copy. Clear the standalone dressing on final release. Keep CX's item validation, slot selection, per-part color parsing, retry, lights, posing, framing and drawing. No changes to cloak or effects, original executable behavior, live gear, server authority, capability announcements, shaders or upstream checkout.
 
+### 108. Connect the v0.18.6 mounted cloak slot to the validated wearable
+
+After verifying project 74d6b53145db3fafa99958661f0b66c8f5b11f7e with matching standalone b1a3591980358a28c5f70ebb58665244dd2922be, carry forward only standalone #56 cloak input access. In both installed Vulkan sessions the project accepted cloak-only dressing and the native appearance producer found x2_it_mcloak001 row 3 with six colors and pmh0_cloak_002. With the disclosed identity, the window still reported a body equipment refusal and zero cloak mounts. NuiModelGear.Plan rejects standalone CloakSlot before the original game item and table reads. A project bridge alone cannot reach that branch, choose the winning item or provide a CNWCItem.
+
+On the separate branch supply the same validated row, actual cloak table count and colors to the existing Plan check and dressing. Track the winning owner's identity alongside the current body key and clear the dressing on final release. Keep the inputs and lifetime in the existing named standalone bridges wherever possible. Retain CX slot order, both validation checks, retry, light, animation and release. No gameplay equip, synthetic identity in the client, host selection, shader change, effects, announcement, original game behavior change or pristine source edit.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
