@@ -1087,6 +1087,12 @@ Use the explicit standalone spell artwork approval after verifying project afcf7
 
 Bind the six real skins and hold plain icon references for the active player and catalog in a project SpellbookArtwork.Bridge.cs. Release them with that owner. Limit changes on the separate CX branch to the six name-based texture inputs in SpellbookService.cs, using those names to supply the same TextRig routines with the actual ID for unclipped and clipped icons. This keeps unrelated windows out of the spellbook lifetime and leaves TextRig itself unchanged. Preserve CX clipping, UVs, drag state, layout, rendering, skins and all original-game calls. No live client binding, input or action edits.
 
+### 124. Supply physical keys to the standalone spellbook and spell wheel
+
+Use the explicit spell window input approval after verifying project 5f27ae5436b9758b9de7ef244c1e94efeed06940 with matching standalone bundle 7ad21b95cde2faaeb8daddb58489814b16ad2900. With unchanged CX windows and the actual keys published by cx_spellbook.gd, the popup drew and paged with the mouse, but Tab, F2 and Escape were refused. The book search accepted a pointer click and UTF-8 text. Its keyboard owner consumed Backspace, Enter, keypad Enter and Escape without changing the text or releasing focus. Reproduced on four installed visits. UiHost already owns the keyboard walk, so replacing dispatch or substituting SDL key numbers would bypass it or translate events. The two original Key methods compare SDL constants internally and select the original-game TextInput overload. A project partial cannot supply those private comparisons or field arguments alone.
+
+Keep window facts, key and text admission, owner lifetime and the existing ITextInputKeys callbacks in the project SpellbookWindow.Bridge.cs. Only the keyboard comparisons and three editor calls in SpellbookWindow.Key and SpellRadialWindow.Key may take these inputs on the separate standalone branch. Use the existing TextInput window overload and CX Rust field classifier. Preserve physical events, UiHost, focus and movement rules, page cycling, editor behavior, spell actions, original game and pristine checkout. This does not change the live spell-table binding, chord parser, quickbar, modal stack, buff bindings or game actions.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

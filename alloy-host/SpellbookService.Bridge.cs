@@ -13,13 +13,16 @@ public sealed partial class SpellbookService
     private static bool _commandsRegistered;
     private static readonly HashSet<(string Name, float Size)> _heldFaces = new();
 
-    internal static void InstallStandalone(ExtenderLog log, HookService hooks, SpellbookInput player)
+    internal static void InstallStandalone(ExtenderLog log, HookService hooks, SpellbookInput player,
+                                           SpellbookWindowInput window)
     {
         if (_owner != null || !ReferenceEquals(StandaloneSpellCatalog.Owner, player) || !player.HasPlayerData() ||
             player.PlayerOid is 0 or TargetSnapshot.Invalid || WindowSnap.HasSource(WindowSnap.Order.Spellbook) ||
             WindowSnap.HasSource(WindowSnap.Order.Quickcast))
             throw new InvalidOperationException("Missing or already owned CX spellbook session.");
+        window.Validate();
         _owner = player;
+        _windowInput = window;
         try
         {
             BindStandaloneArt();
@@ -78,6 +81,7 @@ public sealed partial class SpellbookService
             foreach (var face in _heldFaces) TextRig.ReleaseFace(face.Name, face.Size, FaceOwner);
             _heldFaces.Clear();
             _s = new();
+            _windowInput = null;
             _owner = null;
         }
     }

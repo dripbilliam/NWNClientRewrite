@@ -332,6 +332,10 @@ if ($rc -or
 }
 
 foreach ($sessionLog in $log,$modelLog) {
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX spell wheel commands=[1-9]\d* scroll=restored tab=both movement=free rename=cancel closed=clean$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX spell search type=accepted backspace=edited clipboard=cut-paste enter=free keypad=free escape=free').Count -ne 2) {
+        throw 'Missing native spell wheel and search keyboard checks.'
+    }
     foreach ($again in 'False','True') {
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell service reentry=$again windows=4 commands=3 coveredDraws=0 ready=26 textured=both released=[1-9]\d*$").Count -ne 1) {
             throw "Missing covered and textured CX spell windows on reentry=$again"

@@ -17,13 +17,21 @@ internal sealed partial class SpellbookWindow
 
 public sealed partial class SpellbookService
 {
-    internal static uint[] CheckKeys()
+    internal static SpellbookWindowInput CheckKeys()
     {
         using var doc = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
         var keys = doc.RootElement.GetProperty("spell_keys").Deserialize<uint[]>()!;
         if (keys.Length != 25 || keys.Distinct().Count() != keys.Length || keys.Contains(0u))
             throw new InvalidDataException("Invalid live spell window keys.");
-        return keys;
+        string? copied = null;
+        return new()
+        {
+            Focused = true,
+            Escape = keys[0], Return = keys[1], KpEnter = keys[2], Backspace = keys[3], Delete = keys[4],
+            Tab = keys[5], Left = keys[6], Right = keys[7], Up = keys[8], Down = keys[9], Home = keys[10],
+            End = keys[11], F2 = keys[12], A = keys[13], C = keys[14], E = keys[15], Q = keys[16], V = keys[17], X = keys[18],
+            CopyText = value => { copied = value; return true; }, PasteText = () => copied
+        };
     }
 
     internal static void CheckWheelOpen()
@@ -34,7 +42,7 @@ public sealed partial class SpellbookService
             throw new InvalidDataException("Missing selective CX radial window.");
     }
 
-    internal static void CheckWheelKeys(uint[] keys)
+    internal static void CheckWheelKeys()
     {
         var wheel = _s.Radial;
         var popup = UiHostService.Windows(_s.RadialWin!.DrawBand);
@@ -44,30 +52,63 @@ public sealed partial class SpellbookService
         if (!UiHost.DispatchMouseWheel(-1, true, 320, 180) || wheel.ActivePage == initial ||
             !UiHost.DispatchMouseWheel(1, true, 320, 180) || wheel.ActivePage != initial)
             throw new InvalidDataException("CX lost spell wheel paging.");
-        bool tab = UiHost.DispatchKey(keys[5], 0);
-        bool f2 = UiHost.DispatchKey(keys[12], 0);
-        bool escape = UiHost.DispatchKey(keys[0], 0);
-        Console.WriteLine($"CX spell wheel control commands={popup.CmdN} scroll=restored tab={tab} rename={f2} escape={escape} open={wheel.Open}");
-        if (tab || f2 || escape || !wheel.Open || wheel.Renaming || wheel.ActivePage != initial)
-            throw new InvalidDataException("Review original spell wheel window key support.");
-        OpenRadialAt(320, 180);
-        if (wheel.Open || UiHost.AnySuppressChords || UiHost.AnyKeyboardOwner)
-            throw new InvalidDataException("The spell wheel retained input.");
+        var input = WindowInput;
+        input.Focused = false;
+        if (StandaloneKey(input.Tab) || wheel.ActivePage != initial)
+            throw new InvalidDataException("Unfocused wheel took keyboard input.");
+        input.Focused = true;
+        input.Modal = true;
+        if (StandaloneKey(input.Tab) || wheel.ActivePage != initial)
+            throw new InvalidDataException("Wheel took input through a modal.");
+        input.Modal = false;
+        if (StandaloneKey(input.Q) || !StandaloneKey(input.Tab) || wheel.ActivePage == initial)
+            throw new InvalidDataException("CX wheel lost selective key dispatch.");
+        input.Shift = true;
+        if (!StandaloneKey(input.Tab) || wheel.ActivePage != initial)
+            throw new InvalidDataException("Shift+Tab did not restore the original page.");
+        input.Shift = false;
+        if (!StandaloneKey(input.F2) || !wheel.Renaming || !StandaloneKeyboard || !StandaloneTyping ||
+            !StandaloneText("Test") || !StandaloneKey(input.Backspace) ||
+            !StandaloneKey(input.Escape) || wheel.Renaming || !wheel.Open || StandaloneTyping ||
+            StandaloneText("lost") || !StandaloneKey(input.Escape) || wheel.Open ||
+            UiHost.AnySuppressChords || UiHost.AnyKeyboardOwner)
+            throw new InvalidDataException("Spell wheel rename or keyboard release failed.");
+        Console.WriteLine($"CX spell wheel commands={popup.CmdN} scroll=restored tab=both movement=free rename=cancel closed=clean");
     }
 
-    internal static unsafe void CheckBookKeys(uint[] keys)
+    internal static void CheckBookKeys()
     {
-        var (x, y) = _s.Book.SearchHit();
-        if (UiHost.HitTest(x, y) != _s.BookWin || !UiHost.DispatchMouseButton(true, 1, x, y) ||
-            !UiHost.DispatchMouseButton(false, 1, x, y) || _s.BookWin?.WantsKeyboard != true ||
-            UiHost.HasPointerGrab)
-            throw new InvalidDataException($"Missing CX book search at {x},{y}.");
-        fixed (byte* text = "Light\0"u8)
-            if (!UiHost.DispatchText((nint)text) || _s.Book.SearchText != "Light")
-                throw new InvalidDataException("Missing CX book text.");
-        foreach (uint key in new[] { keys[3], keys[1], keys[2], keys[0] })
-            if (!UiHost.DispatchKey(key, 0) || _s.Book.SearchText != "Light" || !_s.BookWin.WantsKeyboard)
-                throw new InvalidDataException($"Review original spell search key {key}.");
-        Console.WriteLine("CX spell search control type=accepted delete=unchanged enter=held keypad=held escape=held");
+        var input = WindowInput;
+        void Focus()
+        {
+            var (x, y) = _s.Book.SearchHit();
+            if (UiHost.HitTest(x, y) != _s.BookWin || !UiHost.DispatchMouseButton(true, 1, x, y) ||
+                !UiHost.DispatchMouseButton(false, 1, x, y) || !StandaloneTyping || !StandaloneKeyboard ||
+                _s.BookWin?.WantsKeyboard != true || UiHost.HasPointerGrab)
+                throw new InvalidDataException($"Missing CX book search at {x},{y}.");
+        }
+
+        void Leave(uint key)
+        {
+            if (!StandaloneKey(key) || StandaloneTyping || !_s.Book.Open || UiHost.AnyKeyboardOwner ||
+                StandaloneText("lost") || _s.Book.SearchText != "Ligh")
+                throw new InvalidDataException($"CX book search failed to release keyboard on {key}.");
+        }
+
+        Focus();
+        if (!StandaloneText("Light") || _s.Book.SearchText != "Light" ||
+            !StandaloneKey(input.Backspace) || _s.Book.SearchText != "Ligh")
+            throw new InvalidDataException("CX spell search editing failed.");
+        input.Ctrl = true;
+        if (!StandaloneKey(input.A) || !StandaloneKey(input.X) || _s.Book.SearchText.Length != 0 ||
+            input.PasteText() != "Ligh" || !StandaloneKey(input.V) || _s.Book.SearchText != "Ligh")
+            throw new InvalidDataException("CX spell search clipboard failed.");
+        input.Ctrl = false;
+        Leave(input.Return);
+        Focus();
+        Leave(input.KpEnter);
+        Focus();
+        Leave(input.Escape);
+        Console.WriteLine("CX spell search type=accepted backspace=edited clipboard=cut-paste enter=free keypad=free escape=free");
     }
 }

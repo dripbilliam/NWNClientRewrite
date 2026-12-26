@@ -17,7 +17,7 @@ namespace CX.Services.Spellbook
             TexRegistry.TryResident(id, out uint active, out _) && active == texture);
         internal static string[] HeldIconNames() => _spellImages.Keys.ToArray();
         internal static int CheckIcon(string name) => StandaloneSpellTexture(name);
-        internal static bool CheckRetired => _owner == null && !_s.Ready && _s.BookWin == null &&
+        internal static bool CheckRetired => _windowInput == null && _owner == null && !_s.Ready && _s.BookWin == null &&
             _s.QcWin == null && _s.RadialWin == null && _s.CtxWin == null && _s.Snap.Classes.Count == 0 &&
             _s.Snap.ReadySpells.Count == 0 && _heldFaces.Count == 0 &&
             _spellFiles == null && _spellImages.Count == 0 && _s.LoadedCharKey.Length == 0;
@@ -35,6 +35,7 @@ namespace NWNAnalog.Upgrade
         private static CommandRegistry.Command[]? _commands;
         private readonly bool _reentry;
         private readonly SpellbookInput _input;
+        private readonly SpellbookWindowInput _window;
         private readonly Window[] _before;
         private readonly int _writes;
         private readonly bool _master, _quick, _open, _sounds;
@@ -50,23 +51,31 @@ namespace NWNAnalog.Upgrade
             _writes = KnobFile.Writes;
             _before = UiHost.Windows.ToArray();
             _input = SpellSnapshotCheck.Wizard();
+            _window = SpellbookService.CheckKeys();
             _master = SpellbookKnobs.Enabled.V;
             _quick = SpellbookKnobs.QuickcastEnabled.V;
             _open = SpellbookKnobs.QcOpen.V;
             _sounds = SpellbookKnobs.Sounds.V;
             try
             {
-                try { SpellbookService.InstallStandalone(log, hooks, _input); throw new Exception("Admitted absent spell owner."); }
+                try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Admitted absent spell owner."); }
                 catch (InvalidOperationException) { }
                 StandaloneSpellCatalog.Bind(_input);
                 _bound = true;
+                uint tab = _window.Tab;
+                _window.Tab = _window.Escape;
+                try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Duplicate spell key."); }
+                catch (InvalidDataException) { }
+                finally { _window.Tab = tab; }
+                if (!SpellbookService.CheckRetired || !UiHost.Windows.SequenceEqual(_before))
+                    throw new InvalidDataException("A refused key set retained the spell service.");
                 SpellbookKnobs.Enabled.SetTransient(true);
                 SpellbookKnobs.QuickcastEnabled.SetTransient(true);
                 SpellbookKnobs.QcOpen.SetTransient(true);
                 SpellbookKnobs.Sounds.SetTransient(false);
-                SpellbookService.InstallStandalone(log, hooks, _input);
+                SpellbookService.InstallStandalone(log, hooks, _input, _window);
                 _installed = true;
-                try { SpellbookService.InstallStandalone(log, hooks, _input); throw new Exception("Duplicate spell window."); }
+                try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Duplicate spell window."); }
                 catch (InvalidOperationException) { }
                 var commands = CommandRegistry.Global.Commands
                     .Where(c => c.Name is "/quickcast" or "/spellradial" or "/autobuff").ToArray();
@@ -87,14 +96,12 @@ namespace NWNAnalog.Upgrade
 
         internal bool Drawn => _draws != 0;
 
-        internal static void AfterPresentation(int frame, uint[] keys)
+        internal static void AfterPresentation(int frame)
         {
             if (frame == 0) SpellbookService.CheckWheelOpen();
-            if (frame == 1) SpellbookService.CheckWheelKeys(keys);
-            if (frame == 2) SpellbookService.CheckBookKeys(keys);
+            if (frame == 1) SpellbookService.CheckWheelKeys();
+            if (frame == 2) SpellbookService.CheckBookKeys();
         }
-
-        internal static uint[] Keys => SpellbookService.CheckKeys();
 
         private void Observe(Window window, bool book)
         {
@@ -164,7 +171,8 @@ namespace NWNAnalog.Upgrade
             Console.WriteLine($"CX spell service reentry={_reentry} windows=4 commands=3 coveredDraws=0 ready=26 textured=both released={names.Length}");
             if (!SpellbookService.CheckRetired || !UiHost.Windows.SequenceEqual(_before) ||
                 WindowSnap.HasSource(WindowSnap.Order.Spellbook) || WindowSnap.HasSource(WindowSnap.Order.Quickcast) ||
-                KnobFile.Writes != _writes || UiHost.HasPointerGrab)
+                KnobFile.Writes != _writes || UiHost.HasPointerGrab || UiHost.AnyKeyboardOwner ||
+                UiHost.AnySuppressChords || SpellbookService.StandaloneKey(_window.Tab) || SpellbookService.StandaloneText("gone"))
                 throw new InvalidDataException("Spellbook window retirement failed.");
         }
     }
