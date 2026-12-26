@@ -985,6 +985,12 @@ Reapply the hand portion of the approved #56 appearance-row access after verifyi
 
 Admit row wear in NuiModelView.Bridge.cs. Change only the existing standalone hand call condition in Serve to let the project bridge guard a row after a failed build or lost table. BindCreature's false result stops only creature targets. Serve otherwise reaches pointer-based Plan before it checks BuildFailed, including after the input has been released. Keeping a dummy item or a failed view's callbacks alive is not an alternative. Use the same Plan, Sync, lifetime and actual window, table and model inputs as the admitted creature. Preserve all CX lighting, framing and animation, row checks, other target kinds and original game behavior. No new body gear, VFX, advertised capability or world identity.
 
+### 106. Supply the validated helmet to the v0.18.6 mounted preview
+
+Carry forward only the #56 head-slot access after verifying project a2c96139013096fedb7c31b79a5c4d67674e3c77 and matching standalone 4e1027b662bc106fd7f76f8f9bc09fbe836b1481. Both installed Vulkan sessions found the modular root, idle and head socket, the base item head mask and the six-color helm_001. Even with the actual attachment producer available the window received a body equipment refusal and no head. NuiModelGear.Plan rejects standalone body gear before its HeadSlot branch. SetHelm then requires a registered CNWCItem. The project cannot supply that pointer or select the helmet itself.
+
+On the separate branch let the existing standalone input retain the validated helmet selected by Plan and compare its disclosed identity with the existing body key. Refuse a helmet without geometry. Use the actual mounted view instead of registering an original-game item. Pass the result and CX's existing dirty state to the admitted creature or installed row. Keep CX slot priority, validation, retry, framing, lighting and lifetime. No live equipment change, invented ID, armor, cloak, effects, capability announcement, shader or original game edit.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

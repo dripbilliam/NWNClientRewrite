@@ -45,7 +45,7 @@ internal static unsafe partial class NuiModelView
             return false;
         }
         var hands = v.Slot.Gear.Input;
-        if (!OpenMounted(v, source.OpenBlank(row, model, v.W, v.H, hands?.Right, hands?.Left, null, null))) return false;
+        if (!OpenMounted(v, source.OpenBlank(row, model, v.W, v.H, hands?.Right, hands?.Left, hands?.Helmet, null))) return false;
         return !idle || StartIdle(v, source.AppearanceIdle(row));
     }
 

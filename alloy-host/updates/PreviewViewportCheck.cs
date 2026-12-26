@@ -93,7 +93,8 @@ internal static unsafe class PreviewViewportCheck
         internal const string Sword = "item:@look:00010000003d000b000b0000000000000000000000000000000000000000000000000000000000000000010101010101";
         internal static readonly string[] Parts = ["wswls_b_061", "wswls_m_011", "wswls_t_011"];
         internal int Reads, Opens, ItemReads;
-        internal bool Disclosed, EmptyShieldModel, FailHandRead;
+        internal bool Disclosed, FailHandRead;
+        internal int? EmptyModel;
         internal readonly Dictionary<uint, InventoryAppearance> Inventory = new();
         internal bool Visible(uint id) => Disclosed && Inventory.ContainsKey(id);
         private string Table(string name) => System.Text.Encoding.Latin1.GetString(catalog.Read(name, 2017)
@@ -110,7 +111,7 @@ internal static unsafe class PreviewViewportCheck
                 ? Convert.ToUInt32(cells[3], 16) : uint.Parse(cells[3]);
             return new(true, cells[0], CreaturePrefetch.Parse2da(Table("iprp_visualfx"), ["Label"]).Count,
                 CreaturePrefetch.Parse2da(Table("cloakmodel"), ["Model"]).Count,
-                EmptyShieldModel && baseItem == 57 ? 255 : int.Parse(cells[1]), cells[2], slots);
+                baseItem == EmptyModel ? 255 : int.Parse(cells[1]), cells[2], slots);
         }
 
         public NuiModelView.IViewport? OpenItem(int baseItem, ReadOnlySpan<ushort> models,
@@ -161,12 +162,11 @@ internal static unsafe class PreviewViewportCheck
             NuiItemIcons.WearModel? helmet, NuiModelGear.Dressing? armor)
         {
             if (!Current || Decline) return null;
-            if (helmet != null || armor != null)
-                throw new InvalidDataException("Unexpected equipment on the unmodified world actor.");
+            if (armor != null) throw new InvalidDataException("Unexpected armor on the world actor.");
             var name = SceneDb.ObjModel[actor.Index]?.Name ?? throw new InvalidDataException("No current model.");
             Opens++;
-            return right == null && left == null ? PreviewViewportCheck.Open(name, w, h)
-                : LiveArea.OpenHandCheck(name, row, w, h, _factory, right, left);
+            return right == null && left == null && helmet == null ? PreviewViewportCheck.Open(name, w, h)
+                : LiveArea.OpenHandCheck(name, row, w, h, _factory, right, left, helmet);
         }
     }
 
@@ -178,7 +178,7 @@ internal static unsafe class PreviewViewportCheck
     private const string ModelDocument = """
         {"root":{"type":"image","value":"@model:jar","cx":{"model":{
           "size":"64x64","bg":"#000000ff","target":{"bind":"target"},"anim":{"bind":"anim"},
-          "wear":{"bind":"wear"},"light":{"bind":"light"},"lightambient":{"bind":"lightambient"},
+          "wear":{"bind":"wear"},"fitzone":{"bind":"fitzone"},"light":{"bind":"light"},"lightambient":{"bind":"lightambient"},
           "lightcolor":{"bind":"lightcolor"},"lightdir":{"bind":"lightdir"}}}}}
         """;
 
@@ -471,7 +471,7 @@ internal static unsafe class PreviewViewportCheck
                         throw new InvalidDataException($"Unstable lit hands {redHand} -> {greenHand}.");
                     // A malformed module row can advertise a hand without a
                     // model. The other valid selection must survive the refusal.
-                    inputs.EmptyShieldModel = true;
+                    inputs.EmptyModel = 57;
                     expectedField = "wear";
                     expectedRefusal = shield;
                     expectedReason = "no standalone hand model";
@@ -480,7 +480,7 @@ internal static unsafe class PreviewViewportCheck
                     document!.Tick();
                     if (expectedRefusal != null || !armed.SequenceEqual(Equipped()))
                         throw new InvalidDataException("Invalid hand replaced an installed sword.");
-                    inputs.EmptyShieldModel = false;
+                    inputs.EmptyModel = null;
                     Update("wear", token + "," + shield);
                     Present();
                     var both = Equipped(true);
@@ -605,6 +605,26 @@ internal static unsafe class PreviewViewportCheck
                     Update("light", "");
                     Present();
                     Retired(retried);
+
+                    int originalSocket = DbAnim.PartByName(actor, "head_g");
+                    Update("wear", ItemInputs.Helmet);
+                    for (int n = 0; n < 60 && Resolve(widget!) == 0; ++n) Present();
+                    if (Resolve(widget!) != id || slot.Gear.Input?.Helmet == null ||
+                        slot.Doll.Mounted is not NuiModelView.IPieceViewport headView ||
+                        headView.ItemPieces.Length != (originalSocket < 0 ? 1 : 2) ||
+                        (headView.Head == 0) != (originalSocket < 0) || headView.ItemPieces[0] == actor)
+                        throw new InvalidDataException("The mounted preview did not respect the actual helmet socket.");
+                    var helmetBody = headView.ItemPieces.ToArray();
+                    if (originalSocket >= 0 && (Facade.ObjectId(headView.Head) != helmetBody[1] ||
+                        SceneDb.ObjAttachPart[helmetBody[1].Index] != DbAnim.PartByName(helmetBody[0], "head_g")))
+                        throw new InvalidDataException("Helmet attached to the wrong owner.");
+                    Update("wear", "");
+                    Present();
+                    Retired(helmetBody);
+                    if (!replacement.Current || DbAnim.PartByName(actor, "head_g") != originalSocket ||
+                        SceneDb.ObjScene[actor.Index] != worldScene || slot.Gear.Input?.Helmet != null)
+                        throw new InvalidDataException("Helmet preview changed the admitted actor.");
+                    Console.WriteLine($"CX helmet live socket={originalSocket >= 0} pieces={helmetBody.Length} actor=unchanged released=True");
                     Console.WriteLine("CX wear invalid=refused mixed=switched lookup=unwound retried=lit");
                     Console.WriteLine("CX wear id=2a late=lit reuse=fresh withdrawn=hidden retry=clear failed=clean restored=lit");
                 }
@@ -775,23 +795,100 @@ internal static unsafe class PreviewViewportCheck
                     throw new InvalidDataException("Missing installed helmet, body or idle.");
                 Update("anim", "");
                 Update("target", "app:6");
-                expectedField = "wear";
-                expectedReason = "body equipment source is not bound";
-                expectedRefusal = ItemInputs.Helmet;
+                Update("fitzone", "0.75,1");
                 Update("wear", ItemInputs.Helmet);
+                DbId[] CheckHelmet(string name, InventoryAppearance? inventory = null)
+                {
+                    for (int frame = 0; frame < 60 && Resolve(widget!) == 0; ++frame) Present();
+                    if (Resolve(widget!) != id || !slot.Rendered ||
+                        slot.Doll.Mounted is not NuiModelView.IPieceViewport mountedHead || mountedHead.Head == 0 ||
+                        slot.Gear.Input?.Helmet is not { } selected || !ReferenceEquals(selected.Owner, inventory) ||
+                        !selected.Names.SequenceEqual([name]) || NuiModelView.AdmittedCreature(null) != null || inputs.Opens != 0)
+                        throw new InvalidDataException($"Missing installed helmet {name}: {slot.Gear.RefusedWhy}.");
+                    var worn = mountedHead.ItemPieces.ToArray();
+                    if (worn.Length != 2 || !SceneDb.Objects.Valid(worn[0]) || !SceneDb.Objects.Valid(worn[1]) ||
+                        Facade.ObjectId(mountedHead.Head) != worn[1] || Facade.ObjectId(slot.Doll.Model) != worn[0] ||
+                        SceneDb.ObjModel[worn[0].Index]?.Name != source.AppearanceBody(6) ||
+                        SceneDb.ObjModel[worn[1].Index]?.Name != name || SceneDb.ObjAttachTo[worn[1].Index] != worn[0] ||
+                        SceneDb.ObjAttachPart[worn[1].Index] != DbAnim.PartByName(worn[0], "head_g") ||
+                        SceneDb.ObjScene[worn[1].Index] != Facade.SceneId(slot.Doll.Scene) ||
+                        DbAnim.GetAnimation(worn[0], "pause1", out float at, out _) == 0 || at <= 0)
+                        throw new InvalidDataException($"Wrong head, parent or animation for {name}.");
+                    int[] palette = [0, 256, 517, 774, 1027, 1028, 1281, 1282, 1536, 1536];
+                    for (int layer = 0; layer < palette.Length; ++layer)
+                        if (PltColors.Row(worn[1], layer) != palette[layer])
+                            throw new InvalidDataException($"Wrong {name} palette layer {layer}.");
+                    return worn;
+                }
+                var literal = CheckHelmet("helm_001");
+                Update("lightambient", "#ff0000");
+                var helmetRed = Present(id);
+                Update("lightambient", "#00ff00");
+                var helmetGreen = Present(id);
+                if (helmetRed.Red <= helmetRed.Green || helmetGreen.Green <= helmetGreen.Red ||
+                    !literal.SequenceEqual(CheckHelmet("helm_001")))
+                    throw new InvalidDataException($"Helmet lighting or owner changed {helmetRed} -> {helmetGreen}.");
+                Console.WriteLine($"CX helmet root=pmh0 idle=pause1 head=helm_001 socket=head_g palette=10 red={helmetRed.Red} green={helmetGreen.Green}");
+
+                // Invalid metadata from a custom table cannot turn a head
+                // selection into an item with no physical model.
+                expectedField = "wear";
+                expectedReason = "no standalone helmet model";
+                expectedRefusal = ItemInputs.Helmet;
+                inputs.EmptyModel = 17;
+                Update("wear", ItemInputs.Helmet + " ");
                 Present();
                 document!.Tick();
-                var skeleton = Facade.ObjectId(slot.Doll.Model);
-                if (expectedRefusal != null || !SceneDb.Objects.Valid(skeleton) ||
-                    SceneDb.ObjModel[skeleton.Index]?.Name != source.AppearanceBody(6) ||
-                    DbAnim.PartByName(skeleton, "head_g") < 0 || slot.Doll.Mounted?.Head != 0 ||
-                    DbAnim.GetAnimation(skeleton, "pause1", out _, out _) == 0 ||
-                    NuiModelView.AdmittedCreature(null) != null || inputs.Opens != 0)
-                    throw new InvalidDataException("Unexpected helmet admission on the installed blank appearance.");
-                Console.WriteLine("CX helmet control root=pmh0 idle=pause1 socket=head_g helm_001=present refused=wear head=absent");
+                inputs.EmptyModel = null;
+                if (expectedRefusal != null || slot.Gear.Input?.Helmet != null || slot.Doll.Mounted?.Head != 0 ||
+                    literal.Any(part => SceneDb.Objects.Valid(part)))
+                    throw new InvalidDataException("Invalid helmet kept its previous image.");
                 expectedField = "target";
                 expectedReason = "appearance row unavailable";
+
+                var helmetBytes = TexRegistry.ReadResourceBytes("db_orcishhelm", 2025, out var helmetWhy)
+                    ?? throw new InvalidDataException(helmetWhy);
+                var template = Gff.TryParse(helmetBytes, out helmetWhy) ?? throw new InvalidDataException(helmetWhy);
+                int helmetBase = checked((int)(template.Top.Get("BaseItem")?.Integer ?? -1));
+                int helmetModel = checked((int)(template.Top.Get("ModelPart1")?.Integer ?? -1));
+                if (template.FileType != "UTI " || helmetBase != 17 || helmetModel != 3)
+                    throw new InvalidDataException("Missing installed helmet template.");
+                var headId = installedSword.ItemId;
+                var headWords = new int[19];
+                headWords[0] = helmetModel;
+                void SupplyHead() => InventoryAppearance.Publish(inputs.Inventory, headId, helmetBase, 0,
+                    headWords, [1, 2, 3, 4, 5, 6]);
+                inputs.Disclosed = true;
+                SupplyHead();
+                Update("wear", "2a");
+                var knownHead = CheckHelmet("helm_003", inputs.Inventory[headId]);
+                int wearEpoch = ServerPolicy.Epoch;
+                SupplyHead();
+                Present();
+                if (!knownHead.SequenceEqual(CheckHelmet("helm_003", inputs.Inventory[headId])))
+                    throw new InvalidDataException("Repeat delivery replaced the independent helmet.");
+                InventoryAppearance.Publish(inputs.Inventory, headId, helmetBase, -1, [], []);
+                SupplyHead();
+                if (Resolve(widget!) != 0) throw new InvalidDataException("Reused helmet ID exposed its predecessor.");
+                var nextHead = CheckHelmet("helm_003", inputs.Inventory[headId]);
+                if (knownHead.Any(piece => SceneDb.Objects.Valid(piece)))
+                    throw new InvalidDataException("Same-ID helmet retained the earlier model.");
+                inputs.Disclosed = false;
+                int readsBeforeWithdrawal = inputs.ItemReads;
+                if (Resolve(widget!) != 0) throw new InvalidDataException("Withdrawn helmet is still visible.");
+                Present();
+                if (nextHead.Any(piece => SceneDb.Objects.Valid(piece)) || !slot.Gear.Waiting ||
+                    inputs.ItemReads != readsBeforeWithdrawal || slot.Doll.Mounted?.Head != 0 ||
+                    slot.Gear.Input?.Helmet != null || ServerPolicy.Epoch != wearEpoch)
+                    throw new InvalidDataException("Wrong withdrawn head or item lifetime.");
+                inputs.Inventory.Clear();
+                inputs.ItemReads = 0;
                 Update("wear", "");
+                Update("fitzone", "");
+                Present();
+                if (slot.Gear.Waiting || slot.Doll.Mounted?.Head != 0)
+                    throw new InvalidDataException("Cleared helmet kept a retry.");
+                Console.WriteLine("CX helmet id=db_orcishhelm invalid=refused repeat=stable reuse=fresh withdrawn=hidden clear=clean");
             }
             finally { _appearance = null; }
             if (NuiModelView.CurrentAppearance != null) throw new InvalidDataException("Leaked appearance table.");

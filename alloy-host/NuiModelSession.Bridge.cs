@@ -74,7 +74,7 @@ internal static unsafe partial class NuiModelView
             else NuiModelGear.Release(gear, 0, false);
             throw;
         }
-        if (!hands.Changed) return;
+        if (!hands.Changed && !gear.Dirty) return;
         hands.Changed = false;
         if (!v.Built) return;
         // Retire just the old viewport. The newly selected gear already
@@ -89,7 +89,7 @@ internal static unsafe partial class NuiModelView
         var hands = v.Slot.Gear.Input;
         try
         {
-            if (!OpenMounted(v, actor.Open(v.W, v.H, hands?.Right, hands?.Left, null, null))) return false;
+            if (!OpenMounted(v, actor.Open(v.W, v.H, hands?.Right, hands?.Left, hands?.Helmet, null))) return false;
             return !idle || StartIdle(v, actor.Idle);
         }
         finally { ReleaseUnbuiltHands(v); }
