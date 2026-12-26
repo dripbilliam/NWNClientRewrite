@@ -88,6 +88,15 @@ internal sealed unsafe class LampSessionCheck : IDisposable
             if (SceneDb.ObjAttachTo[_lamp.Index] != parent || SceneDb.ObjScene[_lamp.Index] != scene)
                 throw new InvalidDataException("Missing CX lamp attachment.");
             CheckParent(parent, _lamp, true);
+            var lampShell = Facade.ObjectShell(_lamp);
+            long refused = SeamBridge.Refused, missed = DbLightSet.Missed;
+            var radius = ((delegate* unmanaged<nint, float>)LiveArea.GobSlot(lampShell, 54))(lampShell);
+            fixed (byte* absent = "not_a_lamp_part\0"u8)
+                ((delegate* unmanaged<nint, nint, EVec, void>)LiveArea.GobSlot(lampShell, 66))(
+                    lampShell, (nint)absent, EVec.From(_colour));
+            if (SeamBridge.Refused != refused || DbLightSet.Missed != missed + 1)
+                throw new InvalidDataException("CX missed the lamp callbacks or accepted an absent part.");
+            Console.WriteLine($"CX lamp slots radius={radius} refused=0 missed=1");
             Console.WriteLine($"CX lamp admitted offset={_offset} colour={_colour}");
             ++_phase;
             return false;
@@ -133,6 +142,12 @@ internal sealed unsafe class LampSessionCheck : IDisposable
             CasterPass.CubeFade[slot] <= 0 || Vector3.Distance(CasterPass.CubeLight[slot].At, light.Position) > .001f)
             throw new InvalidDataException("Missing native lamp, shadow cube or receiver binding.");
 
+        nint activeShell = Facade.ObjectShell(_lamp);
+        float activeRadius = ((delegate* unmanaged<nint, float>)LiveArea.GobSlot(activeShell, 54))(activeShell);
+        if (activeRadius != light.Radius || !(activeRadius > 0))
+            throw new InvalidDataException("CX light radius disagrees with the single installed emitter.");
+        Console.WriteLine($"CX lamp slot 54 phase={_phase} range={activeRadius}");
+
         if (_phase == 5)
         {
             _initial = light.Position;
@@ -177,7 +192,8 @@ internal sealed unsafe class LampSessionCheck : IDisposable
         if (!_lamp.IsNull)
         {
             ObjectSlots.DestroyRecord(_lamp);
-            if (SceneDb.Objects.Valid(_lamp)) throw new InvalidDataException("Lamp survived CX retirement.");
+            if (SceneDb.Objects.Valid(_lamp) || DbLightSet.MaxRadius(_lamp) != 0)
+                throw new InvalidDataException("Lamp survived CX retirement.");
             _lamp = default;
         }
         if (!_mobile.IsNull)

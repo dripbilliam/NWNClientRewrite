@@ -70,7 +70,8 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException("CX rejected the lamp offset.");
         DbAnim.ComposeFor(obj);
         long applied = DbLightSet.Recoloured;
-        DbLightSet.SetPartColour(obj, "AuroraLight01", colour);
+        fixed (byte* part = "AuroraLight01\0"u8)
+            ((delegate* unmanaged<nint, nint, EVec, void>)GobSlot(shell, 66))(shell, (nint)part, EVec.From(colour));
         if (DbLightSet.Recoloured != applied + 1)
             throw new InvalidDataException($"Could not set the installed {model.Name} light colour.");
     }

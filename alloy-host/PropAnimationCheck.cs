@@ -289,8 +289,7 @@ internal sealed partial class LiveArea
             PropCheck(lamp ? lit > 1200 : lit < 100 && (off ? blue > 500 : blue < 100), $"{stage} pool of light");
             PropCheck(FrameInputs.LiveLightCount == FrameInputs.LightCount, $"{stage} lights still fading");
         }
-        PropCheck(Lamps == (lamp ? 1 : 0) && DbInputs.LightCount == (removed ? 2 : lamp ? 5 : 4),
-            $"light ownership at {stage}");
+        PropCheck(Lamps == (lamp ? 1 : 0), $"generated lamp ownership at {stage}");
         foreach (var (id, obj) in _props)
         {
             string? clip = DbAnim.CurrentAnimation(obj);
@@ -301,11 +300,24 @@ internal sealed partial class LiveArea
             if (id == 744 && stage == "light_peak") PropCheck(Math.Abs(t - 3.3f) < .002f, $"jar time {t}");
             log.Info($"Prop check {stage} {id} clip={clip} t={t}/{len}");
         }
+        // SetLighting admits the installed sun as a real object. Account for
+        // its two parts separately from the tile, props and generated lamp.
+        DbId sun = default;
+        int ambient = 0, diffuse = 0;
         bool torchFound = false, jarFound = false, fxFound = false;
         for (int k = 0; k < DbInputs.LightCount; ++k)
         {
             PropCheck(DbInputs.Light(k, out var light), "missing published part light");
             int p = light.Part;
+            PropCheck(SceneDb.Objects.Valid(light.Obj) && SceneDb.ObjScene[light.Obj.Index] == Scene,
+                $"foreign or retired light at {stage}");
+            if (SceneDb.ObjSeamModelName[light.Obj.Index] == "gidy_sun")
+            {
+                PropCheck((sun.IsNull || sun == light.Obj) && light.Lit < 0, $"unexpected sun owner at {stage}");
+                sun = light.Obj;
+                if (DbInputs.AmbientOnly(in light)) ++ambient;
+                else ++diffuse;
+            }
             if (light.Obj == _props.GetValueOrDefault(743u))
             {
                 torchFound = true;
@@ -332,6 +344,8 @@ internal sealed partial class LiveArea
             }
             log.Info($"Prop check {stage} model={SceneDb.ObjModel[light.Obj.Index]?.Name} p={p} xyz={light.Position} radius={light.Radius} raw={DbAnim.LitRadius1(p, -1)} colour={light.Colour} on={light.Enabled}");
         }
+        PropCheck(ambient == 1 && diffuse == 1 && DbInputs.LightCount - ambient - diffuse == (removed ? 2 : lamp ? 5 : 4),
+            $"light ownership at {stage}, sun={ambient}/{diffuse}, total={DbInputs.LightCount}");
         PropCheck(torchFound == !removed && jarFound == !removed && fxFound == lamp, $"{stage} lights on wrong objects");
     }
 }

@@ -18,7 +18,6 @@ public static unsafe partial class LiveClient
         BindSceneObjects();
         SceneSlots.Attach(log);
         SeamService.RegisterSkinnedMeshQuery();
-        SeamBridge.ObjectBounds = ObjectSlots.PartRangeBounds;
         var registry = new SeamRegistry();
         ISeamProvider[] providers = [new ObjectFns(), new ObjectSlots(), new SceneProvider(), new StringSlots()];
         foreach (var provider in providers)

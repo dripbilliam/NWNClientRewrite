@@ -9,6 +9,9 @@ public static unsafe partial class LiveClient
     internal static void BindSceneObjects()
     {
         SeamService.RegisterVisualTransforms();
+        SeamBridge.ObjectBounds = ObjectSlots.PartRangeBounds;
+        SeamBridge.MaxLightRadius = DbLightSet.MaxRadius;
+        SeamBridge.SetPartLightColour = DbLightSet.SetPartColour;
         ObjectBridge.ObjectDestroy = ObjectSlots.DestroyRecord;
         ObjectBridge.ObjectSceneDestroyed = ObjectSlots.LeaveDeadScene;
     }

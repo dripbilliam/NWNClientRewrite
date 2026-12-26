@@ -44,6 +44,25 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
                 throw new InvalidDataException("Unexpected original-game preview access.");
         }
         finally { ObjectSlots.DestroyRecord(model); }
+
+        // Query the bit left by the factory, with and without an installed skin.
+        foreach (string resource in new[] { "pme0_robe005", name })
+        {
+            int before = SceneDb.Objects.Live;
+            long refused = SeamBridge.Refused;
+            var obj = Create(registry, resource);
+            try
+            {
+                nint shell = Facade.ObjectShell(obj);
+                var def = SceneDb.ObjModel[obj.Index] ?? throw new InvalidDataException("Missing installed model.");
+                int skins = def.Nodes.Count(node => node.Skin != null);
+                byte value = ((delegate* unmanaged<nint, byte>)LiveArea.GobSlot(shell, 79))(shell);
+                Console.WriteLine($"CX model skin resource={def.Name} skins={skins} slot={value} refused={SeamBridge.Refused - refused}");
+            }
+            finally { ObjectSlots.DestroyRecord(obj); }
+            if (SceneDb.Objects.Live != before || SceneDb.Objects.Valid(obj))
+                throw new InvalidDataException("A factory subject survived release.");
+        }
     }
 
     internal void Begin(SeamRegistry registry)
@@ -146,6 +165,12 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
             }
         }
         if (found != 2) throw new InvalidDataException("The installed preview lost an active light part.");
+        var shell = Facade.ObjectShell(_riders[active]);
+        long refused = SeamBridge.Refused;
+        float range = ((delegate* unmanaged<nint, float>)LiveArea.GobSlot(shell, 54))(shell);
+        if (!float.IsFinite(range) || range <= 0 || range < radius || SeamBridge.Refused != refused)
+            throw new InvalidDataException($"Missing CX animated radius {range} at phase {phase}.");
+        Console.WriteLine($"CX preview radius phase={phase} range={range}");
         if (phase == 3) LiveClient.CheckLightOutput(_riders[2], _curves ?? throw new InvalidDataException("Missing effect reader."));
         if (phase == 1) _firstRadius = radius;
         if (phase == 2 && radius == _firstRadius)

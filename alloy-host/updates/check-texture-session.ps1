@@ -342,6 +342,11 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX appearance replaced withdrawn restored rejected=65535 no stale image or world actor').Count -ne 1) {
         throw 'Missing lit appearance transitions, replacement or rejection.'
     }
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX lamp slots radius=0 refused=0 missed=1').Count -ne 3 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX lamp slot 54 phase=[12356] range=10$').Count -ne 15 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX preview radius phase=[123] range=50$').Count -ne 9) {
+        throw 'Missing native lamp and preview light controller checks.'
+    }
     # DbCamera.ClipToScreen clips the 3D pass to this 640x360 window.
     # Both catalog uploads use the full 256x400 crop on that same texture.
     $portrait = (Select-String -LiteralPath $sessionLog -Pattern 'Stand-in texture (\d+) matched all 102400').Matches[0].Groups[1].Value
