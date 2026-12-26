@@ -36,6 +36,8 @@ namespace NWNAnalog.Upgrade
         private readonly bool _reentry;
         private readonly SpellbookInput _input;
         private readonly SpellbookWindowInput _window;
+        private readonly List<uint> _examined = [];
+        private uint _contextSpell;
         private readonly Window[] _before;
         private readonly int _writes;
         private readonly bool _master, _quick, _open, _sounds;
@@ -51,6 +53,7 @@ namespace NWNAnalog.Upgrade
             _writes = KnobFile.Writes;
             _before = UiHost.Windows.ToArray();
             _input = SpellSnapshotCheck.Wizard();
+            _input.Examine = _examined.Add;
             _window = SpellbookService.CheckKeys();
             _master = SpellbookKnobs.Enabled.V;
             _quick = SpellbookKnobs.QuickcastEnabled.V;
@@ -96,11 +99,19 @@ namespace NWNAnalog.Upgrade
 
         internal bool Drawn => _draws != 0;
 
-        internal static void AfterPresentation(int frame)
+        internal void AfterPresentation(int frame)
         {
             if (frame == 0) SpellbookService.CheckWheelOpen();
-            if (frame == 1) SpellbookService.CheckWheelKeys();
-            if (frame == 2) SpellbookService.CheckBookKeys();
+            if (frame == 1)
+            {
+                SpellbookService.CheckWheelKeys();
+                _contextSpell = SpellbookService.CheckContextOpen();
+            }
+            if (frame == 2)
+            {
+                SpellbookService.CheckContextKeys(_contextSpell, _examined);
+                SpellbookService.CheckBookKeys();
+            }
         }
 
         private void Observe(Window window, bool book)
