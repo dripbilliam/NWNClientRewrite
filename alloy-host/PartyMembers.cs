@@ -126,12 +126,7 @@ internal sealed partial class LiveArea
             SceneDb.Touch(obj, Dirty.Visible);
         }
         if (!show) return;
-        DbAnim.GetAnimation(obj, clip, out float time, out float duration);
-        if (duration < 0) throw new InvalidDataException($"Missing party member animation {clip}.");
-        if (DbAnim.CurrentAnimation(obj) == clip && time == sample) return;
-        if (DbAnim.PlayAnimation(obj, clip, 0, RunFlags.NoFadeIn | RunFlags.NoReuse, sample) == 0)
-            throw new InvalidDataException($"CX rejected party member animation {clip}.");
-        DbAnim.AnimateObject(obj, 0);
+        ControlAnimation.Sample(obj, clip, sample);
     }
 
     private MemberRow CreateMember(uint id, int entry)

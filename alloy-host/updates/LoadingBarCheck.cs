@@ -84,7 +84,12 @@ internal static unsafe class LoadingBarCheck
                     throw new InvalidDataException("The earlier generation released the current loading bar.");
                 RustHost.LoadBarState(out _, out _, out float retained);
                 if (retained != shown) throw new InvalidDataException("Stale release reset loading progress.");
+                DbAnim.GetAnimation(bar, "percentage", out float start, out float length);
+                if (length <= 0 || Math.Abs(start - status / 30f) > .0001f)
+                    throw new InvalidDataException($"Missing loading animation at {start}/{length}, status={status}.");
                 present(scene, panel, bar);
+                DbAnim.GetAnimation(bar, "percentage", out float stop, out _);
+                Console.WriteLine($"CX loading status after hold={LightmapBake.Held} start={start} stop={stop} length={length} actual={stop * 30}");
                 RustHost.LoadBarState(out _, out _, out float afterHold);
                 if (LoadScreen.Bar() != shell || !LoadScreen.PanelUp ||
                     (!LightmapBake.Held && afterHold != 0))

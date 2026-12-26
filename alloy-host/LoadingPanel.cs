@@ -22,7 +22,7 @@ internal sealed partial class LiveArea
         private Vector4 _buttonBox;
         private int _width, _height, _parts, _presents, _issued;
         private string _art = "";
-        private float _percent, _engineStatus;
+        private float _percent = -1, _engineStatus;
         private nint _boundBar;
         private bool _compact, _placed, _requested, _disposed, _canHit;
 
@@ -143,10 +143,12 @@ internal sealed partial class LiveArea
                 _art = art;
             }
             _ = ArtTexture();
-            _percent = percent;
-            _engineStatus = LoadingBarBinding.Status(_bar, _boundBar, percent);
-            // CGuiStatusBar::SetStatus samples the percentage animation at percent / 30.
-            MemberPose(_bar, "percentage", _engineStatus / 30f);
+            // Updates for text, artwork and hover carry no new progress.
+            if (percent != _percent)
+            {
+                _engineStatus = LoadingBarBinding.Status(_bar, _boundBar, percent);
+                _percent = percent;
+            }
             ShowNoteObject(_bar, !compact);
             ShowNoteObject(_panel, !compact);
             // DescLabel accepts only one line. Supply the detail, including

@@ -305,6 +305,13 @@ internal static unsafe class WorldSessionCheck
                     throw new InvalidDataException("CX did not sample the loading viewport.");
                 if (DbGui.LastWhy is not ('C' or 'd') || DbGui.LastIssued <= 0 || !TexRegistry.Resident(artwork))
                     throw new InvalidDataException("CX missed the installed loading art. " + DbGui.Stats());
+                if (frame < 3 || !LightmapBake.Held && frame < 6)
+                {
+                    RustHost.LoadBarState(out _, out _, out float output);
+                    DbAnim.GetAnimation(bar, "percentage", out float at, out float duration);
+                    Console.WriteLine($"CX loading status frame={frame} held={LightmapBake.Held} bake={covering} " +
+                        $"shown={output} sample={at} length={duration} actual={at * 30}");
+                }
                 if (covering && skip && !coverObserved)
                 {
                     var face = TextRig.Atlas ?? throw new InvalidDataException("Missing CX loading caption font.");

@@ -87,7 +87,15 @@ namespace NWNAnalog.AlloyHost
         internal static float Status(DbId bar, nint shell, float percent)
         {
             if (!Owns(bar, shell)) throw new InvalidOperationException("CX lost its loading bar.");
-            return LoadScreen.EngineStatus(shell, percent, LightmapBake.AreaHoldAvailable);
+            float status = LoadScreen.EngineStatus(shell, percent, LightmapBake.AreaHoldAvailable);
+            ApplyStatus(bar, status);
+            return status;
+        }
+
+        private static void ApplyStatus(DbId bar, float percent)
+        {
+            // CGuiStatusBar::SetStatus samples the percentage animation at percent / 30.
+            ControlAnimation.Sample(bar, "percentage", percent / 30f);
         }
 
         internal static bool Release(DbId bar, nint shell)
