@@ -34,9 +34,10 @@ internal static unsafe partial class NuiModelView
     {
         var actor = CurrentCreature(v);
         var table = v.Tgt.Kind == TargetKind.Appearance ? CurrentAppearance : null;
-        if (!ReferenceEquals(actor, v.CreatureSource) || !ReferenceEquals(table, v.AppearanceSource))
+        if (!ReferenceEquals(actor, v.CreatureSource) || !ReferenceEquals(table, v.AppearanceSource) || !CurrentItem(v))
         {
             if (v.Built) Teardown(s, v, texture);
+            ForgetItem(v);
             v.CreatureSource = actor;
             v.AppearanceSource = table;
             v.BuildFailed = false;

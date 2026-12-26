@@ -14,10 +14,8 @@ public static unsafe partial class LiveClient
 
     internal static InventoryAppearance? NuiItemAppearance(uint item)
     {
-        if (_area?.Inventory is { } player && player.Input.Items.ContainsKey(item))
-            return player.Appearances.GetValueOrDefault(item);
-        if (_area?.AssociateInventory is { } associate && associate.Input.Items.ContainsKey(item))
-            return associate.Appearances.GetValueOrDefault(item);
+        if (_area?.NuiItemInventory(item) is { } owner)
+            return owner.Appearances.GetValueOrDefault(item);
         return _area?.NuiWorldItemAppearance(item);
     }
 

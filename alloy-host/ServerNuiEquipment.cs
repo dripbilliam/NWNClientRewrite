@@ -34,10 +34,16 @@ internal sealed partial class LiveArea
         return body;
     }
 
+    // Disclosure and the 3D copy must consult the same current membership.
+    internal InventoryConnection? NuiItemInventory(uint item)
+    {
+        if (Inventory?.Input.Items.ContainsKey(item) == true) return Inventory;
+        return AssociateInventory?.Input.Items.ContainsKey(item) == true ? AssociateInventory : null;
+    }
+
     internal bool NuiItemDisclosed(uint item, ChatConnection? chat)
     {
-        if (Inventory?.Input.Items.ContainsKey(item) == true ||
-            AssociateInventory?.Input.Items.ContainsKey(item) == true)
+        if (NuiItemInventory(item) != null)
         {
             WithdrawNuiEquipment(item);
             return true;

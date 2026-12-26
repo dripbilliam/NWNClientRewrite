@@ -113,7 +113,14 @@ internal static unsafe class PreviewViewportCheck
             ReadOnlySpan<byte> colors, ReadOnlySpan<string> names, int width, int height)
         {
             Opens++;
-            if (baseItem != 1 || models.Length != 19 || models[0] != 61 || models[1] != 11 || models[2] != 11 ||
+            if (Inventory.Count != 0)
+            {
+                var published = Inventory.Values.Single();
+                if (!Disclosed || baseItem != published.BaseItem || !models.SequenceEqual(published.Models) ||
+                    !colors.SequenceEqual(published.Colors) || !names.SequenceEqual(Parts))
+                    throw new InvalidDataException("CX did not use the active inventory appearance.");
+            }
+            else if (baseItem != 1 || models.Length != 19 || models[0] != 61 || models[1] != 11 || models[2] != 11 ||
                 colors.Length != 6 || colors.ContainsAnyExcept((byte)1) || !names.SequenceEqual(Parts))
                 throw new InvalidDataException("CX changed the installed sword look.");
             return LiveArea.OpenNuiItemViewport(names, default, false, width, height, _factory);
@@ -570,14 +577,87 @@ internal static unsafe class PreviewViewportCheck
             inputs.ItemReads = 0;
             inputs.Reads = 0;
             inputs.Opens = 0;
-            expectedReason = "game object source is not bound";
-            expectedRefusal = inventoryTarget;
+            inputs.Disclosed = false;
             Update("target", inventoryTarget);
             for (int i = 0; i < 3; ++i) Present();
             document!.Tick();
-            if (expectedRefusal != null || inputs.ItemReads != 0 || inputs.Opens != 0 || Resolve(widget!) != 0)
-                throw new InvalidDataException("Review disclosed item model control.");
-            Console.WriteLine($"CX item id control disclosed=nw_wswls001 owner=known reads=0 opens=0 image=0 parts={string.Join(",", installedParts)}");
+            if (inputs.ItemReads != 0 || inputs.Opens != 0 || Resolve(widget!) != 0)
+                throw new InvalidDataException("An undisclosed item reached the 3D window.");
+            int itemEpoch = ServerPolicy.Epoch;
+            DbId[] lastParts = [];
+            DbId lastScene = default, lastCamera = default;
+
+            void NoPreviousImage()
+            {
+                if (Resolve(widget!) != 0 || ServerPolicy.Epoch != itemEpoch)
+                    throw new InvalidDataException("Stale inventory image or unrelated policy change.");
+            }
+
+            void CheckRetired()
+            {
+                if (lastParts.Any(part => SceneDb.Objects.Valid(part)) ||
+                    SceneDb.Cameras.Valid(lastCamera) || SceneDb.Scenes.Valid(lastScene))
+                    throw new InvalidDataException("Retired inventory preview still live.");
+            }
+
+            void CheckInventoryImage(int admission)
+            {
+                NoPreviousImage();
+                for (int i = 0; i < 60 && Resolve(widget!) == 0; ++i) Present();
+                if (Resolve(widget!) != id || inputs.Opens != admission || inputs.Reads != admission ||
+                    ServerPolicy.Epoch != itemEpoch || slot.Doll.Mounted is not NuiModelView.IPieceViewport current)
+                    throw new InvalidDataException($"CX failed inventory admission {admission} reads={inputs.Reads} opens={inputs.Opens}.");
+                if (lastParts.Length != 0) CheckRetired();
+                lastParts = current.ItemPieces.ToArray();
+                lastScene = Facade.SceneId(slot.Doll.Scene);
+                lastCamera = Facade.CameraId(slot.Doll.Camera);
+                if (lastParts.Length != installedParts.Length || Facade.ObjectId(slot.Doll.Model) != lastParts[0] ||
+                    !SceneDb.Scenes.Valid(lastScene) || !SceneDb.Cameras.Valid(lastCamera) ||
+                    SceneDb.CamScene[lastCamera.Index] != lastScene || SceneDb.SceneIsWorld[lastScene.Index])
+                    throw new InvalidDataException("Incomplete CX inventory model.");
+                for (int i = 0; i < lastParts.Length; ++i)
+                    if (!SceneDb.Objects.Valid(lastParts[i]) || SceneDb.ObjModel[lastParts[i].Index]?.Name != installedParts[i] ||
+                        SceneDb.ObjScene[lastParts[i].Index] != lastScene ||
+                        (i > 0 && SceneDb.ObjAttachTo[lastParts[i].Index] != lastParts[0]))
+                        throw new InvalidDataException("Unexpected inventory model part " + installedParts[i]);
+                NuiModelView.CheckItemFrame(slot, lastParts);
+                var sample = Present(id);
+                if (sample.Green < 8 || sample.Green <= sample.Red || inputs.Opens != admission)
+                    throw new InvalidDataException("Missing lit inventory image " + sample);
+            }
+
+            inputs.Disclosed = true;
+            CheckInventoryImage(1);
+            var words = Array.ConvertAll(installedSword.Models, value => (int)value);
+            var dye = Array.ConvertAll(installedSword.Colors, value => (int)value);
+            void PublishItem() => InventoryAppearance.Publish(inputs.Inventory, clientId, installedSword.BaseItem,
+                installedSword.Gender, words, dye);
+            PublishItem();
+            Present();
+            if (Resolve(widget!) != id || inputs.Opens != 1 || Facade.ObjectId(slot.Doll.Model) != lastParts[0] ||
+                !ReferenceEquals(installedSword, inputs.Inventory[clientId]))
+                throw new InvalidDataException("Repeat delivery rebuilt a live sword.");
+
+            dye[0] ^= 1;
+            PublishItem();
+            CheckInventoryImage(2);
+            var priorSword = inputs.Inventory[clientId];
+            InventoryAppearance.Publish(inputs.Inventory, clientId, installedSword.BaseItem, -1, [], []);
+            NoPreviousImage();
+            PublishItem();
+            if (ReferenceEquals(priorSword, inputs.Inventory[clientId]))
+                throw new InvalidDataException("Inventory reused a withdrawn appearance.");
+            CheckInventoryImage(3);
+            inputs.Disclosed = false;
+            int seen = inputs.ItemReads;
+            NoPreviousImage();
+            Present();
+            NoPreviousImage();
+            CheckRetired();
+            if (inputs.ItemReads != seen) throw new InvalidDataException("Read an item after withdrawal.");
+            inputs.Disclosed = true;
+            CheckInventoryImage(4);
+            Console.WriteLine("CX item id nw_wswls001 hidden=unread late=lit repeat=stable dye=fresh reuse=fresh withdrawal=clear restored=lit opens=4");
             Update("light", "");
             Update("target", "model:cx_missing_view");
             Present();

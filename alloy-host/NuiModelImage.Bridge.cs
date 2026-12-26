@@ -52,7 +52,8 @@ internal static unsafe partial class NuiModelView
                      Policy(view.Key, "standinrect", "") != view.StandinRect)) return 0;
                 return unchecked((int)view.OwnTex);
             }
-            // Actor replacement is independent of document revisions.
+            // A disclosure or appearance can change before the next frame.
+            if (!CurrentItem(view)) return 0;
             if (view.CreatureSource != null && !ReferenceEquals(view.CreatureSource, CurrentCreature(view)))
                 return 0;
             if (view.AppearanceSource != null && !ReferenceEquals(view.AppearanceSource, CurrentAppearance))
@@ -66,6 +67,7 @@ internal static unsafe partial class NuiModelView
         public void Dispose()
         {
             if (!_view.Gone) Release(_s, _view);
+            ForgetItem(_view);
         }
     }
 }

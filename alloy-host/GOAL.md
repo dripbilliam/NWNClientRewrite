@@ -967,6 +967,12 @@ Reapply the approved #56 standalone item appearance access only after verifying 
 
 Limit access to literal item:@look requests, the installed base row and table bounds, catalog presence, real dropped-item parts and their lifetime. Keep window binding in NWNAnalog's NuiItemModel.Bridge.cs. Share the input declarations through the separate standalone item bridge. Allow only the input parameter through NewItemModel, WearItem, MintLookForModel and its two existing checks and the mounted sources at the view's admission and bounds call sites. Preserve the Rust parser, equip-slot cloak check, model names, bounds union, upright framing, lights, shaders and original game behavior. No hex object access, outfit overrides, capability announcement or pristine source changes.
 
+### 103. Supply the disclosed item identity to the v0.18.6 lit window
+
+Reapply only the approved #56 disclosed item model access after verifying project 8492c8ef0d7fbbada66831bd92679d5ce0e8567d and matching standalone d75c1f911af92a5c05e0a197b064829c86b0ea6b. In both installed trials the window's Known lookup returned the exact published nw_wswls001 appearance, and CX found its three installed models. The same document requested item:2a. It received the unbound refusal and no image after three submissions. The model made zero item reads and zero opens. The live item bridge cannot enter WearItem's original RadialIcons.Item lookup or MintCopy's CNWCItem dereferences. Turning it into a literal would lose the lifetime of that particular item and duplicate the copy.
+
+Permit the separate standalone branch's WearItem to pass the ID it already parses to the current disclosure lookup on the model load. Let MintCopy accept the live base row, gender, model words and colors and use the very same validation and mounted item path as the literal. Keep identity and withdrawal on NWNAnalog's window and session bridges. Check the same admission before exposing or refreshing an image and permit a later admission without a policy change. No extra item visibility, outfits, changes to original game access, lighting, shaders, private state overrides or pristine edits.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
