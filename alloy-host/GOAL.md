@@ -1075,6 +1075,12 @@ Carry forward the approved #39 SpellbookNative player, class, feat, known and pr
 
 Use NWNAnalog SpellSnapshot.Bridge.cs for raw facts, scope validation and access to the current owner in SpellCatalog.Bridge.cs. Allow only the original-game data reads in SpellbookNative.FillSnapshot and its class name, spell level, domain, feat and target readers on the separate branch. Retain CX's own class and slot walks, signed costs, level and domain gates, target precedence, grouping and cache. No authority, actions, live extension or live catalog binding changes. Verify the stock build as well as the registered server characters, withdrawal and owner replacement. Spell UI startup and the pending live client binding are separate.
 
+### 122. Admit and retire the v0.18.6 spellbook service with a live player
+
+Use the explicit standalone SpellbookService lifecycle permission after verifying project 7a4412f5f203d5f18bceee163ae73fb2cb798b64 and matching bundle 5c790332a1b477622ccec39b933223daecd7e09d. With the published game, settings and Wizard admitted, Initialize stood down and ToggleSpellbook added no window on four real attempts. The original Attach requires original-game symbols. A project partial can call CreateWindows but cannot reach the service's initialization block, including the enabled, initial font and Quickcast settings decisions, without copying them or setting Ready itself. The original static readonly state includes the character, four windows, pooled snapshot and buff callbacks. Closing modals leaves the Quickcast window, snap sources and state alive. CommandRegistry has no removal API and refuses registration of the same name twice.
+
+Keep admission, service state lifetime, cleanup, command registration lifetime and recording the typeface and size of each actual deferred request in the project SpellbookService.Bridge.cs. The separate service source may use those inputs at the original-game Attach check, state declaration, command registration and the two face request sites only. The original service runs its own initialization, callbacks, master and Quickcast settings, windows and drawing. Preserve the original executable and pristine source. This is confined to the service lifecycle. No live binding changes, alternate startup policy, shortcut or action exception, or claim of interactive completion.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

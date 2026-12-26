@@ -1,0 +1,89 @@
+#if NWNANALOG_STANDALONE
+using CX.Framework;
+using CX.Ui;
+
+namespace CX.Services.Spellbook;
+
+// The catalog and player must remain bound until all four CX windows retire.
+// Only commands live for the lifetime of the process.
+public sealed partial class SpellbookService
+{
+    private static ServiceState _s = new();
+    private static SpellbookInput? _owner;
+    private static bool _commandsRegistered;
+    private static readonly HashSet<(string Name, float Size)> _heldFaces = new();
+
+    internal static void InstallStandalone(ExtenderLog log, HookService hooks, SpellbookInput player)
+    {
+        if (_owner != null || !ReferenceEquals(StandaloneSpellCatalog.Owner, player) || !player.HasPlayerData() ||
+            player.PlayerOid is 0 or TargetSnapshot.Invalid || WindowSnap.HasSource(WindowSnap.Order.Spellbook) ||
+            WindowSnap.HasSource(WindowSnap.Order.Quickcast))
+            throw new InvalidOperationException("Missing or already owned CX spellbook session.");
+        _owner = player;
+        try
+        {
+            new SpellbookService().Initialize(log, hooks);
+            if (!_s.Ready) throw new InvalidOperationException("CX did not start the spellbook service.");
+        }
+        catch
+        {
+            ReleaseStandalone(player);
+            throw;
+        }
+    }
+
+    private static void RequireStandalonePlayer()
+    {
+        if (_s.Ready || _owner == null || _owner != StandaloneSpellCatalog.Owner)
+            throw new InvalidOperationException("No pending CX spellbook admission.");
+    }
+
+    private static void RegisterStandaloneCommands()
+    {
+        if (_commandsRegistered) return;
+        var registry = CommandRegistry.Global;
+        int count = registry.Commands.Count;
+        RegisterCommands();
+        if (registry.Commands.Count != count + 3)
+            throw new InvalidOperationException("CX spellbook command collision.");
+        _commandsRegistered = true;
+    }
+
+    private static void RememberStandaloneFaces(string face, float body, float small)
+    {
+        _heldFaces.Add((face, body));
+        _heldFaces.Add((face, small));
+    }
+
+    internal static void ReleaseStandalone(SpellbookInput player)
+    {
+        if (_owner != player) throw new InvalidOperationException("Stale CX spellbook release.");
+        try
+        {
+            UiHost.RemoveChordConsumer(_chord);
+            OnAreaTransition();
+            _s.Qc.Open = false;
+            _s.Qc.CancelPlacement();
+        }
+        finally
+        {
+            WindowSnap.Unregister(WindowSnap.Order.Spellbook);
+            WindowSnap.Unregister(WindowSnap.Order.Quickcast);
+            if (_s.CtxWin != null) UiHost.Unregister(_s.CtxWin);
+            if (_s.RadialWin != null) UiHost.Unregister(_s.RadialWin);
+            if (_s.QcWin != null) UiHost.Unregister(_s.QcWin);
+            if (_s.BookWin != null) UiHost.Unregister(_s.BookWin);
+            _s.CtxSkin.Raw.ReleaseStandalone();
+            _s.RadialSkin.Raw.ReleaseStandalone();
+            _s.QcTipSkin.Raw.ReleaseStandalone();
+            _s.QcSkin.Raw.ReleaseStandalone();
+            _s.BookOverSkin.Raw.ReleaseStandalone();
+            _s.BookSkin.Raw.ReleaseStandalone();
+            foreach (var face in _heldFaces) TextRig.ReleaseFace(face.Name, face.Size, FaceOwner);
+            _heldFaces.Clear();
+            _s = new();
+            _owner = null;
+        }
+    }
+}
+#endif

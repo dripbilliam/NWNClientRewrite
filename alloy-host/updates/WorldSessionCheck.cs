@@ -76,7 +76,8 @@ internal static unsafe class WorldSessionCheck
             if (LightmapBake.LoadRefusals != refusals + 1 || LightmapBake.Held || LightmapBake.SetHash != 0)
                 throw new InvalidDataException("CX did not refuse the cancelled area.");
             LightmapBake.BeginAreaLoad();
-            LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(source, log, hooks, registry, reentry, gui, panel, bar));
+            LoadingBarCheck.Run(source, registry, (gui, panel, bar, finish) =>
+                Draw(source, log, hooks, registry, reentry, gui, panel, bar, finishLoading: finish));
             if (LightmapBake.LoadRefusals != refusals + 1)
                 throw new InvalidDataException("CX refused the successful load.");
             if (ShaderResource.FreshLooseOverride != null || VanillaShader.Winner.Content != null)
@@ -297,6 +298,7 @@ internal static unsafe class WorldSessionCheck
         nint world = Facade.Mint(FacadeKind.Scene, scene);
         nint view = Facade.Mint(FacadeKind.Camera, camera);
         bool watchedStorm = false;
+        SpellWindowCheck? spells = null;
         DbId guiCamera = default, brazier = default, shaft = default;
         nint guiView = 0;
         try
@@ -605,6 +607,8 @@ internal static unsafe class WorldSessionCheck
                             if (staged != 1) throw new InvalidDataException("No single shaft for projection check.");
                             Console.WriteLine($"CX sun palette phase={lightPhase} blackAmbient={FrameInputs.AreaAmbient == Vector3.Zero} cascades={CasterPass.CascadeCount}");
                             InstalledDayNightCheck.Verify(lightPhase++, projection);
+                            if (drive == null && lightPhase == 1)
+                                spells = new SpellWindowCheck(reentry, log, hooks);
                             continue;
                         }
                         if (reentry && !lamp.Step(source, registry, scene, world, placed)) continue;
@@ -647,7 +651,6 @@ internal static unsafe class WorldSessionCheck
                 throw new InvalidDataException("The world never baked fresh sun cascades.");
             TexRegistry.CheckCatalogAccess();
             WeatherSessionCheck.VerifyWorld(reentry, lightningModels[1]);
-            if (drive == null) SpellCatalogCheck.Run(reentry, log, hooks);
             if (drive == "walk")
             {
                 if (Weather.ObserveThunder().Count != 1)
@@ -658,6 +661,17 @@ internal static unsafe class WorldSessionCheck
             Console.WriteLine($"CX populated presentation verified on {window.DisplayDescription}");
             if (!reentry) VerifyLightmapDelivery();
             if (switched) GrassField.RequireGrassRead(scene);
+            if (drive == null)
+            {
+                // The loading control hides CX's window layers until its owner
+                // releases it, even after the lightmap hold has ended.
+                if (spells == null || !LoadScreen.PanelUp || spells.Drawn)
+                    throw new InvalidDataException("Unexpected spell window under the loading panel.");
+                (finishLoading ?? throw new InvalidDataException("No loading control owner."))();
+                if (LoadScreen.PanelUp) throw new InvalidDataException("The loading control remained attached.");
+                spells.Verify();
+                SpellCatalogCheck.Run(reentry);
+            }
             if (drive == "strafe")
             {
                 // Present only the existing loading camera between two installed
@@ -707,6 +721,7 @@ internal static unsafe class WorldSessionCheck
         }
         finally
         {
+            spells?.Dispose();
             vision.Dispose();
             lamp.Dispose();
             AreaFogCheck.Release();

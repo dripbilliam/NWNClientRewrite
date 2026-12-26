@@ -1,19 +1,24 @@
 using System.Text;
 using System.Text.Json;
-using CX.Framework;
 using CX.Services.Spellbook;
 
 namespace NWNAnalog.Upgrade;
 
 internal static class SpellCatalogCheck
 {
-    internal static void Run(bool reentry, ExtenderLog log, HookService hooks)
+    internal static (string[] Labels, int[] Fields) Read()
     {
         var path = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")
             ?? throw new InvalidDataException("Missing spell inputs.");
         using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
         var labels = doc.RootElement.GetProperty("labels").Deserialize<string[]>()!;
         var fields = doc.RootElement.GetProperty("fields").Deserialize<int[]>()!;
+        return (labels, fields);
+    }
+
+    internal static void Run(bool reentry)
+    {
+        var (labels, fields) = Read();
         int rows = fields.Length / 16;
         if (fields.Length != rows * 16 || labels.Length != rows * 5 || rows == 0)
             throw new InvalidDataException("Incomplete spell table.");
@@ -29,7 +34,7 @@ internal static class SpellCatalogCheck
         }
         if (named == 0 || feats == 0 || children == 0)
             throw new InvalidDataException($"No named spells, feats or children {named} {feats} {children}.");
-        SpellSnapshotCheck.Run(reentry, labels, fields, log, hooks);
+        SpellSnapshotCheck.Run(reentry, labels, fields);
         var input = new SpellbookInput();
         var other = new SpellbookInput();
         StandaloneSpellCatalog.Publish(input, labels, fields);
