@@ -78,7 +78,7 @@ if ($LASTEXITCODE) { throw 'Installed Chapter 1 lighting inputs unavailable.' }
 $log = Join-Path $fixture 'session.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
 $rc = $LASTEXITCODE
-Get-Content $log | Select-String 'CX lamp |CX storm resolved|CX lightning|CX area turns|CX area fold|CX fog rejected|LIVE \(Rust\) for the (grass|additive particles|particle|light shafts)|the Vulkan light shafts are LIVE|CX day/night |CX installed day/night |CX shaft uniform |CX light shaft |CX emitter |CX pose |CX wind |CX weather |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
+Get-Content $log | Select-String 'CX vision |CX lamp |CX storm resolved|CX lightning|CX area turns|CX area fold|CX fog rejected|LIVE \(Rust\) for the (grass|additive particles|particle|light shafts)|the Vulkan light shafts are LIVE|CX day/night |CX installed day/night |CX shaft uniform |CX light shaft |CX emitter |CX pose |CX wind |CX weather |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
 if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog release verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX area turns verified across midnight with legacy color inputs disconnected' -Quiet) -or
@@ -89,6 +89,7 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'CX storm resolved snow=True source=default').Count -ne 3 -or
     @(Select-String -LiteralPath $log -Pattern '^CX lamp phase=[123] faces=\d+ moving=\d+ found=1 .*slot=\d+ bound=[1-9]').Count -ne 9 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX lamp withdrawn from live lighting and local casters').Count -ne 3 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX vision selection, detach, reattach, stale rejection and release verified').Count -ne 3 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX lightning flash sky=True sheet=True aerial=True color=knob').Count -ne 4 -or
     @(Select-String -LiteralPath $log -Pattern 'CX lightning bolt active=True sheet=False segments=[1-9][0-9]* generations=1$').Count -ne 4 -or
     (Select-String -LiteralPath $log -Pattern 'Vulkan storm .* REFUSED' -Quiet) -or
@@ -213,6 +214,7 @@ if ($rc -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX storm resolved snow=True source=default').Count -ne 3 -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX lamp phase=[123] faces=\d+ moving=\d+ found=1 .*slot=\d+ bound=[1-9]').Count -ne 9 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX lamp withdrawn from live lighting and local casters').Count -ne 3 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX vision selection, detach, reattach, stale rejection and release verified').Count -ne 3 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX native catalog release verified').Count -ne 1 -or
     (Select-String -LiteralPath $modelLog -Pattern 'SCRIPT ERROR|^ERROR|CX world check failed|Vulkan storm .* REFUSED' -Quiet)) {
     Get-Content $modelLog -Tail 20

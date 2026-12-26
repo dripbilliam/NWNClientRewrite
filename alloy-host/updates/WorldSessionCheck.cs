@@ -284,6 +284,7 @@ internal static unsafe class WorldSessionCheck
         DbId camera = DbCamera.Create(FacadeParts.NewCameraObject("camera"));
         var lights = new AreaLightInputs();
         var lamp = new LampSessionCheck();
+        var vision = new VisionSessionCheck();
         FrameHoist lighting = default;
         nint world = Facade.Mint(FacadeKind.Scene, scene);
         nint view = Facade.Mint(FacadeKind.Camera, camera);
@@ -516,11 +517,13 @@ internal static unsafe class WorldSessionCheck
                 Console.WriteLine($"CX shadow slot={caster.FrameSeq} bounds={CasterGatherVk.BoundsStanding} " +
                     $"views={CasterPass.LastViews} cascades={CasterPass.CascadeCount} fresh={CasterPass.CascadesFresh}");
                 ++slot;
+                bool blind = vision.Verify(scene, lighting.FogColour);
                 if (caster.FrameSeq != slot || !FrameInputs.HasCamera || !FrameInputs.HasFocus ||
-                    !FrameInputs.HasSun || !FrameInputs.HasAreaDiffuse || FrameInputs.Interior != lighting.Interior)
-                    throw new InvalidDataException("CX missed the camera, sunlight or shadow frame.");
-                if (Vector3.Distance(FrameInputs.AreaDiffuseDir, Vector3.Normalize(direction)) > 1e-5f ||
-                    FrameInputs.SunDir != -FrameInputs.AreaDiffuseDir)
+                    FrameInputs.Interior != lighting.Interior)
+                    throw new InvalidDataException("CX missed the camera or shadow frame.");
+                if (!blind && (!FrameInputs.HasSun || !FrameInputs.HasAreaDiffuse ||
+                    Vector3.Distance(FrameInputs.AreaDiffuseDir, Vector3.Normalize(direction)) > 1e-5f ||
+                    FrameInputs.SunDir != -FrameInputs.AreaDiffuseDir))
                     throw new InvalidDataException("CX lost the active area direction between shading and cascades.");
                 if (CasterPass.CascadesFresh && CasterPass.CascadeCount > 0) baked += CasterPass.LastViews;
                 var census = DrawRecipe.DiffuseCensus();
@@ -561,6 +564,7 @@ internal static unsafe class WorldSessionCheck
                             continue;
                         }
                         if (reentry && !lamp.Step(source, registry, scene, world, placed)) continue;
+                        if (reentry && !vision.Step(registry, scene, world)) continue;
                         // Check the identical scene before withdrawing an entire static tile.
                         // That removal changes the lightmap receiver set on the next frame.
                         if (reentry && shaftPhase == 2) VerifyLightmapDelivery();
@@ -617,6 +621,7 @@ internal static unsafe class WorldSessionCheck
         }
         finally
         {
+            vision.Dispose();
             lamp.Dispose();
             AreaFogCheck.Release();
             EmitterSessionCheck.Release(brazier);
