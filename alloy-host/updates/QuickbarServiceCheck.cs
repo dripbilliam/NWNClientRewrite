@@ -14,6 +14,7 @@ internal static class QuickbarServiceCheck
     private static Dictionary<int, string> _names = [];
     private static int[] _keys = [];
     private static readonly List<int> Pressed = [];
+    private static readonly List<(int From, int To)> Swaps = [];
 
     internal static void Original(ExtenderLog log, HookService hooks)
     {
@@ -40,7 +41,7 @@ internal static class QuickbarServiceCheck
         {
             WindowKey = key => codes.GetValueOrDefault(key),
             Press = Pressed.Add,
-            Swap = (_, _) => throw new InvalidDataException("Unexpected quickbar swap."),
+            Swap = (from, to) => { Swaps.Add((from, to)); return true; },
             TipText = index =>
             {
                 if (index != _tipSlot) throw new InvalidDataException("Unexpected quickbar hover.");
@@ -174,6 +175,7 @@ internal static class QuickbarServiceCheck
             Console.WriteLine($"CX quickbar pointer slot={slot} held={shift},{ctrl},{plain} tips={reads},{after} nui={nui} gui={gui} modal={modal} unfocused={unfocused} drag={drag} type={typed} swap={swap}");
             if ((shift, ctrl, plain) != (1, 2, 0) || reads != 1 || after != 2 || !nui || !gui || !modal || !unfocused || !drag)
                 throw new InvalidDataException("Wrong CX quickbar held set, hover cache or pointer coverage.");
+            CheckSlotDrag(view, slot, layout, cell, held, x, y, texture, present);
             view.MouseX = view.MouseY = -1;
             present();
             int mods = QuickbarService.StandaloneModifiers(false, reentry, false);
@@ -283,6 +285,65 @@ internal static class QuickbarServiceCheck
             throw new InvalidDataException("Quickbar view leaked a window, slot or input owner.");
         ++_visits;
         Console.WriteLine($"CX custom quickbar reentry={reentry} slot={slot} icon={icon} loose={reentry} grip=cancelled quads=1 covered=refused hidden=keys released=clean");
+    }
+
+    private static void CheckSlotDrag(QuickbarInput view, int slot, QuickbarLayout layout, int cell, int held,
+        int x, int y, int texture, Action present)
+    {
+        int other = (cell + 1) % layout.Count;
+        layout.SlotRect(other, out float x0, out float y0, out float x1, out float y1);
+        int tx = (int)((x0 + x1) / 2), ty = (int)((y0 + y1) / 2);
+        int to = layout.ButtonOf(other, held);
+        var initial = view.Slots.ToArray();
+        if (QuickbarService.SlotAt(x, y) != slot || QuickbarService.SlotAt(tx, ty) != to ||
+            initial[slot].Type != QuickbarNative.TypeSpell || initial[to].Type != 0 || Swaps.Count != 0)
+            throw new InvalidDataException($"Missing CX drag source {slot} or empty destination {to}.");
+        void Sample(int px, int py, bool down)
+        {
+            view.MouseX = px;
+            view.MouseY = py;
+            view.Left = down;
+            present();
+        }
+        bool locked = QuickbarKnobs.LockSlots.V;
+        try
+        {
+            QuickbarKnobs.LockSlots.SetTransient(false);
+            Sample(x, y, true);
+            Sample(tx, ty, true);
+            bool captured = QuickbarService.SlotDragging;
+            int icons = DragIcons(texture, tx, ty);
+            Sample(tx, ty, false);
+            int emitted = Swaps.Count;
+            bool direct = !captured && QuickbarNative.Swap(slot, to, null);
+            Console.WriteLine($"CX quickbar swap from={slot} to={to} captured={captured} icons={icons} emitted={emitted} direct={direct}");
+            if (!view.Slots.SequenceEqual(initial) || Pressed.Count != 0 || QuickbarService.SlotDragging)
+                throw new InvalidDataException("Client changed authoritative slots or activated a spell on release.");
+        }
+        finally
+        {
+            Swaps.Clear();
+            view.Left = false;
+            QuickbarKnobs.LockSlots.SetTransient(locked);
+        }
+    }
+
+    private static int DragIcons(int texture, int x, int y)
+    {
+        var popup = UiHostService.Windows(UiLayer.Popup);
+        int found = 0;
+        foreach (var cmd in popup.Cmds.AsSpan(0, popup.CmdN))
+        {
+            if (cmd.Kind != UiDrawKind.Icon || cmd.Tex != (uint)texture) continue;
+            for (int v = cmd.First; v + 5 < cmd.First + cmd.Count; v += 6)
+            {
+                int a = v * VertexBatch.Floats, b = (v + 2) * VertexBatch.Floats;
+                float cx = (popup.Verts[a] + popup.Verts[b]) / 2 + cmd.OffX;
+                float cy = (popup.Verts[a + 1] + popup.Verts[b + 1]) / 2 + cmd.OffY;
+                if (Math.Abs(cx - x) <= .5f && Math.Abs(cy - y) <= .5f) ++found;
+            }
+        }
+        return found;
     }
 
     private static void CheckBinding(QuickbarInput view, int slot, int key, int modifiers)
