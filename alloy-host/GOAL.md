@@ -1147,6 +1147,12 @@ Within the approved standalone icon access and lifetime scope, after verifying p
 
 Allow only the DrawSquareIcon call in managed/Services/Quickbar/QuickbarService.Cx.cs on the separate update branch to use TextRig.DrawIconTid with the button or drag's current CX texture ID in standalone mode. The project bridge owns the references for the live view. CX retains selection, layout, texture management, recording and drawing. Keep the original game call, TextRig, icon geometry, foreground item path, shaders and pristine sources intact.
 
+### 134. Activate the v0.18.6 #39 quickbar service with the live window and button records
+
+Within the approved standalone quickbar lifecycle, window key and slot inputs, after verifying published project 75234a3a7fd2e4450ec60746ce2035e7724b9736 and matching bundle f9dc934a6ca4c7477c573abd67219a87b5e70a9a. In a separate profile process, Initialize stopped after registering the snap source. Both reposition symbols were absent, the button hooks failed independently and no models callback or windows existed. In populated areas QuickbarNative.Read returned the default value even for the restored cleric buttons. A separate partial could call NewWindow but would have to reconstruct InitCx, the mover registrations and the tick. It cannot supply a QuickSlot to the existing Read calls. A manufactured panel would violate the ownership rule.
+
+Keep the input object, view changes, slot access, startup checks and cleanup in project-owned QuickbarInput.Bridge.cs and QuickbarService.Bridge.cs. On the separate update branch allow only standalone entry at the original hook gates in QuickbarService.Initialize and InitCx, retaining the chord consumer for cleanup, requiring a live view for the custom bar, using the window's key lookup for active row parsing, and letting QuickbarNative.Read take the current real button. Keep the original registration order, model scheduling, layout, drawing, key parsing, Rust decisions, original game startup and pinned tree intact. This does not authorize substitutes for the missing Rust viewport, pointer input or item artwork.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

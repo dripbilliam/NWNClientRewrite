@@ -1,0 +1,45 @@
+#if NWNANALOG_STANDALONE
+namespace CX.Services.Quickbar;
+
+// The game supplies the same 36 button records and one drag to the frame and
+// input callbacks. A view can end while the process UI host remains alive.
+internal sealed class QuickbarInput
+{
+    private bool _active;
+    internal bool Active
+    {
+        get => _active;
+        set
+        {
+            if (_active == value) return;
+            if (!ReferenceEquals(this, QuickbarService.StandaloneInput))
+                throw new InvalidOperationException("Stale quickbar view.");
+            _active = value;
+            try { QuickbarService.StandaloneViewChanged(value); }
+            catch { _active = false; throw; }
+        }
+    }
+
+    internal readonly QuickSlot[] Slots = new QuickSlot[QuickbarNative.Buttons];
+    internal int MouseX = -1, MouseY = -1;
+    internal int Modifiers { get; set; }
+    internal bool Left { get; set; }
+    internal bool Focused { get; set; }
+    internal bool Typing { get; set; }
+    internal bool Modal { get; set; }
+    internal bool NuiCovered { get; set; }
+    internal bool GuiCovered { get; set; }
+    internal bool HasCreature { get; set; }
+    internal bool AiActive { get; set; }
+    internal bool OptionsOpen { get; set; }
+    internal bool Dragging { get; set; }
+    internal QuickSlot Drag { get; set; }
+    internal int DragColumns { get; set; }
+    internal int DragRows { get; set; }
+
+    internal required Action<int> Press { get; init; }
+    internal required Func<int, int, bool> Swap { get; init; }
+    internal required Func<int, string> TipText { get; init; }
+    internal required Func<string, int> WindowKey { get; init; }
+}
+#endif

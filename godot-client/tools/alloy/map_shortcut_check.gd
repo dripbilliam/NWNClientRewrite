@@ -51,7 +51,8 @@ func _write_inputs(catalog, editor) -> void:
 	_check(find == KEY_F and slash == KEY_SLASH, "Missing settings search keys")
 	var codes := {}
 	var names := {}
-	for key in preload("res://tools/alloy/pre_main_keys.gd").KEYS + [KEY_F, KEY_SLASH, KEY_SPACE, KEY_TAB]:
+	for key in preload("res://tools/alloy/pre_main_keys.gd").KEYS + [KEY_F, KEY_SLASH, KEY_SPACE, KEY_TAB,
+			KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F11]:
 		var label := source.window_key_name(key)
 		var code := source.window_key(label)
 		_check(not label.is_empty() and code == key, "Settings key did not round trip " + label)

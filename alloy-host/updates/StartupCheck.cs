@@ -161,6 +161,7 @@ internal static class StartupCheck
             {
                 EditSelect.Install(log, session.Hooks);
                 SettingsKeyCheck.Install(log, session.Hooks);
+                QuickbarServiceCheck.Install(log, session.Hooks);
             }
             var frames = FrameRegistry.Global;
             if (client)
@@ -180,7 +181,11 @@ internal static class StartupCheck
                 throw new InvalidDataException("Missing or duplicate service registration");
             if (args is ["--session-textures"])
             {
-                try { NWNAnalog.AlloyHost.LiveClient.ExerciseTextureSession(log, session.Hooks); }
+                try
+                {
+                    NWNAnalog.AlloyHost.LiveClient.ExerciseTextureSession(log, session.Hooks);
+                    QuickbarServiceCheck.Release(log, session.Hooks);
+                }
                 finally
                 {
                     SettingsKeyCheck.Release();
@@ -236,12 +241,19 @@ internal static class StartupCheck
         }
         finally
         {
-            try { NWNAnalog.AlloyHost.RendererSession.ReleaseDevice(); }
+            try
+            {
+                if (args is ["--session-textures"]) CX.Services.Quickbar.QuickbarService.ReleaseStandalone();
+            }
             finally
             {
-                FramePump.Available = false;
-                try { NWNAnalog.AlloyHost.WindowInputs.DetachWindow(); }
-                finally { session.Dispose(); }
+                try { NWNAnalog.AlloyHost.RendererSession.ReleaseDevice(); }
+                finally
+                {
+                    FramePump.Available = false;
+                    try { NWNAnalog.AlloyHost.WindowInputs.DetachWindow(); }
+                    finally { session.Dispose(); }
+                }
             }
             if (window) FrameInputCheck.Released();
         }

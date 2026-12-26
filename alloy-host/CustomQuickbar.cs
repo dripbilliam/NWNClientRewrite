@@ -23,14 +23,20 @@ public static unsafe partial class LiveClient
     internal static void InstallUi(ExtenderLog log)
     {
         if (!HasGuiRuntime) return;
+#if NWNANALOG_STANDALONE
+        QuickbarService.InstallStandalone(log, CX.Alloy.AlloyRenderer.PoseHooks, new QuickbarInput
+#else
         UiHostService.InstallStandalone(log, static () => _resumeOptions = true);
         QuickbarService.InstallStandalone(log, new QuickbarInput
+#endif
         {
             Press = index => CurrentBar().Emit("press", index),
             Swap = (from, to) => { CurrentBar().Emit("swap", from, to); return true; },
             WindowKey = static name => (WindowInputs.HudKeys ??
                 throw new InvalidOperationException("Missing quickbar window keys.")).Code(name),
+#if !NWNANALOG_STANDALONE
             Move = (x, y) => CurrentBar().Move(x, y),
+#endif
             TipText = index => CurrentBar().Tip(index)
         });
         InstallInventory(log);
@@ -61,7 +67,11 @@ public static unsafe partial class LiveClient
     {
         _recordingNotice?.Dispose();
         _recordingNotice = null;
+#if NWNANALOG_STANDALONE
+        if (QuickbarService.StandaloneInput == null) return;
+#else
         if (!UiHostService.StandaloneActive) return;
+#endif
         ServerPing.ReleaseStandalone();
         KnobPanelService.ReleaseStandalone();
         if (_streamingWindow is { } bar)
@@ -78,7 +88,9 @@ public static unsafe partial class LiveClient
         ReleaseChat();
         CX.Services.Inventory.InventoryService.ReleaseStandalone();
         QuickbarService.ReleaseStandalone();
+#if !NWNANALOG_STANDALONE
         UiHostService.ReleaseStandalone();
+#endif
     }
 
     private static CustomQuickbar CurrentBar() =>
@@ -349,7 +361,11 @@ public static unsafe partial class LiveClient
         {
             ActiveBar(generation, owner, view);
             if (InputBit(active)) QuickbarService.StartBinding();
+#if NWNANALOG_STANDALONE
+            else QuickbarService.StandaloneStopBinding();
+#else
             else QuickbarService.StopBinding();
+#endif
             if (QuickbarService.StandaloneBinding != (active != 0)) throw new InvalidOperationException("CX rejected quickbar focus.");
             return 0;
         }
@@ -393,8 +409,10 @@ internal sealed partial class CustomQuickbar : IDisposable
     internal readonly string[] Tips = new string[QuickbarNative.Buttons];
     internal readonly Queue<(string Name, int[]? Values, Vector2 Position)> Events = new();
     private readonly bool[] _submitted = new bool[QuickbarNative.Buttons];
+#if !NWNANALOG_STANDALONE
     private Vector2 _saved;
     private bool _placing;
+#endif
     private QuickbarTrial? _fixture;
     internal bool StateReady;
     private int _presented, _tipRequests, _tipIndex = -1;
@@ -407,7 +425,9 @@ internal sealed partial class CustomQuickbar : IDisposable
     }
 
     internal void Emit(string type, params int[] values) => Events.Enqueue((type, values, default));
+#if !NWNANALOG_STANDALONE
     internal void Move(float x, float y) => Events.Enqueue(("move", null, new Vector2(x, y)));
+#endif
 
     internal readonly PlayerItemIcons Icons;
 #if NWNANALOG_STANDALONE
@@ -433,6 +453,7 @@ internal sealed partial class CustomQuickbar : IDisposable
         (_fixture ??= new QuickbarTrial()).Apply(banks, side, size, gap, locked, lockSlots, labels, hidden);
     }
 
+#if !NWNANALOG_STANDALONE
     internal void Place(float x, float y)
     {
         if (!float.IsFinite(x + y) || (x != -1 || y != -1) && (x is < 0 or > 1 || y is < 0 or > 1))
@@ -443,6 +464,7 @@ internal sealed partial class CustomQuickbar : IDisposable
         QuickbarService.Relayout();
         QuickbarService.LayoutChanged();
     }
+#endif
 
     internal void Slot(int index, QuickSlot slot, string tip)
     {
@@ -486,7 +508,11 @@ internal sealed partial class CustomQuickbar : IDisposable
             if (Input.Left || QuickbarService.StandaloneMoving || QuickbarService.SlotDragging)
                 Input.Active = false;
             else if (QuickbarService.StandaloneBinding)
+#if NWNANALOG_STANDALONE
+                QuickbarService.StandaloneStopBinding();
+#else
                 QuickbarService.StopBinding();
+#endif
         }
         Input.Focused = focused;
     }
@@ -503,6 +529,7 @@ internal sealed partial class CustomQuickbar : IDisposable
             throw new InvalidOperationException("Missing installed quickbar artwork: " + missing);
         }
         if (!QuickbarService.CxActive) throw new InvalidOperationException("CX quickbar startup failed.");
+#if !NWNANALOG_STANDALONE
         if (_placing && QuickbarService.StandaloneLayout.W > 0)
         {
             // Persisted desktop locations are fractions of available travel.
@@ -514,6 +541,7 @@ internal sealed partial class CustomQuickbar : IDisposable
             QuickbarService.Relayout();
             _placing = false;
         }
+#endif
     }
 
     internal void Presented() => ++_presented;
@@ -522,12 +550,17 @@ internal sealed partial class CustomQuickbar : IDisposable
     {
         if (index is < -2 or >= QuickbarNative.Buttons) throw new ArgumentOutOfRangeException(nameof(index));
         if (!QuickbarService.CxShowing || _presented == 0) return default;
+#if NWNANALOG_STANDALONE
+        var l = QuickbarService.StandaloneButtonLayout(index, out int held);
+#else
         var l = QuickbarService.StandaloneLayout;
+        int held = QuickbarService.StandaloneHeld;
+#endif
         if (index == -1) return new(l.X, l.Y, l.W, l.H);
         if (index == -2) return new(l.X, l.Y, (QuickbarLayout.PadPx + l.Grip) * l.S, l.H);
         for (int cell = 0; cell < l.Count; ++cell)
         {
-            if (l.ButtonOf(cell, QuickbarService.StandaloneHeld) != index) continue;
+            if (l.ButtonOf(cell, held) != index) continue;
             l.SlotRect(cell, out float x, out float y, out float endX, out float endY);
             return new(x, y, endX - x, endY - y);
         }
@@ -644,7 +677,9 @@ internal sealed partial class LiveArea
         try
         {
             CustomBar ??= new CustomQuickbar(this, owner, view);
+#if !NWNANALOG_STANDALONE
             CustomBar.Place(x, y);
+#endif
         }
         catch { CloseCustomBar(); throw; }
     }

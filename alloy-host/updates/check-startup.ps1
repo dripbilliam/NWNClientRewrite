@@ -207,7 +207,8 @@ try {
             (Select-String -LiteralPath $result -Pattern 'ERROR_SURFACE_LOST_KHR|window refused a swapchain' -Quiet))) {
             throw 'Missing presents, wrong resize or stale Win32 surface during window replacement.'
         }
-        if ($mode -eq 'profile' -and (@(Select-String -LiteralPath $result -SimpleMatch 'CX viewport ').Count -ne 3 -or
+        if ($mode -eq 'profile' -and (@(Select-String -LiteralPath $result -SimpleMatch 'CX quickbar unbound refused, no windows, snap source or models').Count -ne 1 -or
+            @(Select-String -LiteralPath $result -SimpleMatch 'CX viewport ').Count -ne 3 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'CX GUI sample ').Count -ne 3 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'CX GUI window ').Count -ne 3 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'CX released frame rect 0x0, scale 1, target 0x0').Count -ne 2 -or

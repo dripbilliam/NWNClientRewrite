@@ -348,7 +348,13 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar artwork replacement, drag, sharing, malformed name and release passed').Count -ne 2) {
         throw 'Missing CX quickbar artwork lifetime checks.'
     }
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar service visits=2 models=1 stale=refused late=refused snap=released').Count -ne 1) {
+        throw 'Missing CX quickbar service lifetime checks.'
+    }
     foreach ($visit in 'False','True') {
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX custom quickbar reentry=$visit slot=[0-9]+ icon=\S+ loose=$visit grip=cancelled quads=1 covered=refused hidden=keys released=clean$").Count -ne 1) {
+            throw 'Missing CX window, spell icon, slot or keyboard release.'
+        }
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX quickbar items reentry=$visit server=4 pair=empty icons=is_resurrec,is_flmstrike blueprint-checks=9 rebound=clean released=True$").Count -ne 1) {
             throw 'Missing CX quickbar item inputs or release.'
         }
