@@ -53,7 +53,6 @@ namespace NWNAnalog.Upgrade
             _writes = KnobFile.Writes;
             _before = UiHost.Windows.ToArray();
             _input = SpellSnapshotCheck.Wizard();
-            _input.Examine = _examined.Add;
             _window = SpellbookService.CheckKeys();
             _master = SpellbookKnobs.Enabled.V;
             _quick = SpellbookKnobs.QuickcastEnabled.V;
@@ -65,6 +64,9 @@ namespace NWNAnalog.Upgrade
                 catch (InvalidOperationException) { }
                 StandaloneSpellCatalog.Bind(_input);
                 _bound = true;
+                try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Missing Examine callback."); }
+                catch (InvalidOperationException) { }
+                _input.Examine = _examined.Add;
                 uint tab = _window.Tab;
                 _window.Tab = _window.Escape;
                 try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Duplicate spell key."); }
@@ -175,6 +177,9 @@ namespace NWNAnalog.Upgrade
             if (names.Any(name => TexRegistry.Forget(name)))
                 throw new InvalidDataException("Released a spell icon while drawing.");
             Dispose();
+            try { SpellbookNative.ExamineSpell(_contextSpell); throw new Exception("Accepted a stale Examine request."); }
+            catch (InvalidOperationException) { }
+            if (_examined.Count != 1) throw new InvalidDataException("Examine outlived its spell player.");
             if (skins.Any(skin => !skin.ReleasedForCheck) || names.Any(name => !TexRegistry.Forget(name)))
                 throw new InvalidDataException("A spell image stayed referenced.");
             try { SpellbookService.CheckIcon(names[0]); throw new InvalidDataException("Accepted stale spell art."); }

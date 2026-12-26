@@ -17,7 +17,8 @@ public sealed partial class SpellbookService
                                            SpellbookWindowInput window)
     {
         if (_owner != null || !ReferenceEquals(StandaloneSpellCatalog.Owner, player) || !player.HasPlayerData() ||
-            player.PlayerOid is 0 or TargetSnapshot.Invalid || WindowSnap.HasSource(WindowSnap.Order.Spellbook) ||
+            player.Examine == null || player.PlayerOid is 0 or TargetSnapshot.Invalid ||
+            WindowSnap.HasSource(WindowSnap.Order.Spellbook) ||
             WindowSnap.HasSource(WindowSnap.Order.Quickcast))
             throw new InvalidOperationException("Missing or already owned CX spellbook session.");
         window.Validate();

@@ -1093,6 +1093,12 @@ Use the explicit spell window input approval after verifying project 5f27ae5436b
 
 Keep window facts, key and text admission, owner lifetime and the existing ITextInputKeys callbacks in the project SpellbookWindow.Bridge.cs. Only the keyboard comparisons and three editor calls in SpellbookWindow.Key and SpellRadialWindow.Key may take these inputs on the separate standalone branch. Use the existing TextInput window overload and CX Rust field classifier. Preserve physical events, UiHost, focus and movement rules, page cycling, editor behavior, spell actions, original game and pristine checkout. This does not change the live spell-table binding, chord parser, quickbar, modal stack, buff bindings or game actions.
 
+### 125. Deliver the standalone spell examination request
+
+Use the explicitly approved spell examine callback after verifying project 38b93573ae114380ec905e74157ec6d17159dc35 with matching standalone 1bb4b93f89744697a3f92a30b332938da00cadcb. The original v0.18.6 context action closed the actual menu for installed spell 37 with zero requests on all four visits. The active player had a bound Examine callback. The leaf handler calls SpellbookNative.ExamineSpell directly and the original method requires an original-game operator new, CSpellInfoPanel constructor and modal activation. A project partial cannot supply this private engine state. Rebinding a book callback would miss Quickcast, child and radial menu calls. A second menu handler would duplicate the selection.
+
+Allow one standalone call at that original examine output in SpellbookNative.cs on the separate branch. Keep the owner check, callback, admission and lifetime in NWNAnalog spell bridge files. Preserve the actual spell argument, CX selection, original game, clean release and server authority. This does not cover context key handling, live table bindings, a replacement examine panel, casts or other actions.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

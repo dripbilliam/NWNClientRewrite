@@ -58,7 +58,8 @@ public sealed partial class SpellbookService
         if (!UiHost.DispatchMouseButton(true, 1, x, y) || !UiHost.DispatchMouseButton(false, 1, x, y) ||
             menu.Open || UiHost.HasPointerGrab || UiHost.AnySuppressChords || !_s.Book.Open)
             throw new InvalidDataException("Spell examine press or release failed.");
-        Console.WriteLine($"CX spell examine control spell={spell} closed=True requests={examined.Count}");
-        if (examined.Count != 0) throw new InvalidDataException("Recheck spell examine provider.");
+        if (examined.Count != 1 || examined[0] != spell)
+            throw new InvalidDataException($"CX Examine lost spell {spell} or sent it more than once.");
+        Console.WriteLine($"CX spell examine spell={spell} closed=True requests=1 exact=True");
     }
 }
