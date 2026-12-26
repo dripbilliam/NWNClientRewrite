@@ -83,6 +83,10 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX area turns verified across midnight with legacy color inputs disconnected' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX fog rejected stale, GUI, missing and conflicting sources and unwound failed presentation').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -Pattern 'LIVE \(Rust\) for the storm flash and bolts -- its first drawing record drew [1-9]').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX lightning flash sky=True sheet=True aerial=True color=knob').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX lightning bolt active=True sheet=False segments=[1-9][0-9]* generations=1$').Count -ne 4 -or
+    (Select-String -LiteralPath $log -Pattern 'Vulkan storm .* REFUSED' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX lightning raw=80 interior=0 override=65 restored=80').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX lightning raw=0 interior=0 override=65 restored=0').Count -ne 3 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'the Vulkan thunderstorm pass is LIVE (chance 80%').Count -ne 1 -or

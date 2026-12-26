@@ -32,13 +32,50 @@ internal static class WeatherSessionCheck
         Console.WriteLine("CX weather held surface until area-ready.");
     }
 
-    internal static void VerifyLightning(int frame, bool reentry)
+    internal static void RequestFlash(bool bolt)
+    {
+        // A cloudless sky gives heat lightning. After sky policy release CX's
+        // ordinary storm can produce a forked bolt. Hold both at their peak.
+        string request = bolt
+            ? """{"kind":"bolt","power":1,"azimuth":90,"thunder":false,"hold":true}"""
+            : """{"kind":"sheet","power":1,"azimuth":90,"thunder":false,"hold":true}""";
+        if ((!bolt && !ServerPolicy.Set("weather.stormcolor", "#ff2010")) ||
+            !ServerPolicy.Set("sky.flash", request))
+            throw new InvalidDataException("CX rejected the lightning policy.");
+    }
+
+    internal static void ReleaseFlash()
+    {
+        bool flash = ServerPolicy.Set("sky.flash", "");
+        bool tint = ServerPolicy.Set("weather.stormcolor", "");
+        if (!flash || !tint || Weather.CurrentStormTint.Valid)
+            throw new InvalidDataException("CX retained the lightning policy.");
+    }
+
+    internal static void VerifyLightning(int frame, bool reentry, int previousBolt)
     {
         int expected = reentry || frame == 2 ? 0 : 80;
         if (FrameInputs.ChanceLightning != expected || Weather.EffectiveStormChance != expected ||
             Weather.Storming != (expected > 0))
             throw new InvalidDataException($"CX lightning frame={frame} raw={FrameInputs.ChanceLightning} effective={Weather.EffectiveStormChance} storm={Weather.Storming} expected={expected}");
+        if (frame == 0 && (Weather.StormFlashNow != 0 || Weather.StormAerialActive || Weather.CurrentStormTint.Valid))
+            throw new InvalidDataException("A lightning flash survived the preceding area.");
+        if (frame == 1)
+        {
+            var tint = Weather.CurrentStormTint;
+            Console.WriteLine($"CX lightning flash sky={Weather.StormUnderSky} sheet={Weather.StormStrikeIsSheet} aerial={Weather.StormAerialActive} color={tint.Source} ambient={Weather.StormFlashAmbient} diffuse={Weather.StormFlashDiffuse} fog={Weather.StormFlashFog}");
+            if (!Weather.StormUnderSky || !Weather.StormStrikeIsSheet || !Weather.StormAerialActive ||
+                !tint.Valid || tint.Source != "knob" || !(tint.Linear.X > tint.Linear.Y) ||
+                !(Weather.StormFlashNow > 0 && Weather.StormFlashAmbient.X > 0 &&
+                  Weather.StormFlashDiffuse.X > 0 && Weather.StormFlashFog.X > 0))
+                throw new InvalidDataException("CX did not light the current world and fog from the requested flash.");
+        }
         if (frame != 3) return;
+        Console.WriteLine($"CX lightning bolt active={Weather.StormBoltsActive} sheet={Weather.StormStrikeIsSheet} segments={Weather.StormSegments.Length} generations={Weather.StormSegGen - previousBolt}");
+        if (Weather.StormUnderSky || Weather.StormStrikeIsSheet || !Weather.StormBoltsActive ||
+            Weather.StormSegments.IsEmpty || Weather.StormSegGen != previousBolt + 1 ||
+            !(Weather.StormFlashNow > 0 && Weather.StormBoltNow > 0) || Weather.CurrentStormTint.Valid)
+            throw new InvalidDataException("CX did not generate one lightning bolt after sky and tint release.");
         try
         {
             if (!ServerPolicy.Set("weather.stormchance", "65") || Weather.EffectiveStormChance != 65 ||

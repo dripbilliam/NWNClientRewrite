@@ -429,12 +429,18 @@ internal static unsafe class WorldSessionCheck
                 try
                 {
                     if (frame == 0) AreaFogCheck.RejectStaleAndUnwind(scene, gui, lighting, cycle);
+                    int previousBolt = Weather.StormSegGen;
+                    if (frame is 1 or 3) WeatherSessionCheck.RequestFlash(bolt: frame == 3);
                     using var binding = StandaloneArea.Bind(scene, in lighting);
                     cycle.RunPrePresent(scene, slots, moving && drive == "walk" ? 1 : 0);
                     AreaFogCheck.Verify(snapshot, binding.WorldFog(), camera, in lighting, frame);
-                    if (frame <= 3) WeatherSessionCheck.VerifyLightning(frame, reentry);
+                    if (frame <= 3) WeatherSessionCheck.VerifyLightning(frame, reentry, previousBolt);
                 }
-                finally { if (simulate) EmitterSim.EndHostStep(); }
+                finally
+                {
+                    if (simulate) EmitterSim.EndHostStep();
+                    if (frame is 1 or 3) WeatherSessionCheck.ReleaseFlash();
+                }
                 if (EmitterSim.ObservedFrame != simBefore + (simulate ? 1 : 0))
                     throw new InvalidDataException("Unexpected native emitter simulation count.");
                 if (LoadingDrive.Current != null) throw new InvalidDataException("CX retained a previous input frame.");
