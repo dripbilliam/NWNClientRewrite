@@ -13,12 +13,27 @@ func _check_installed() -> bool:
 	if install.is_empty() or not catalog.mount_install(install): return false
 	catalog.build_resource_index()
 	var tables := {}
-	for table in ["appearance", "visualeffects", "progfx"]:
+	for table in ["appearance", "visualeffects", "progfx", "gender", "racialtypes", "phenotype"]:
 		var raw := catalog.get_resource(table, 2017)
 		if not catalog.failure.is_empty() or raw.is_empty(): return false
 		var parser := Area.TwoDA.new()
 		tables[table] = parser.parse(Area.Binary.new(raw).text(0, raw.size()))
 		if not parser.failure.is_empty(): return false
+	# Check the same bare body and idle producers used by the live session.
+	# The lit window test exercises named clips with two of these rows.
+	const Appearance := preload("res://systems/native_data/creature_appearance.gd")
+	const Animations := preload("res://systems/native_data/animation_lookup.gd")
+	for row: int in [16, 179, 127, 6]:
+		var body := Appearance.new()
+		var model: String = body.blank_body(row, tables, catalog)
+		var lookup := Animations.new()
+		var context := lookup.appearance_context(row, tables)
+		var idle: String = lookup.name_for(0, context) if not context.is_empty() else ""
+		var race := str(tables.appearance.orderedRows[row].RACE).to_lower()
+		if model.is_empty() or model != ("pmh0" if row == 6 else race) or idle.is_empty():
+			push_error("Missing preview inputs for row %d, model %s, idle %s, %s" % [row, model, idle, body.failure])
+			return false
+		print("Installed CX preview row=", row, " body=", model, " idle=", idle)
 	var loader := Visual.new()
 	var target := {"id":9,"objectType":5,"appearance":{"appearance":0}}
 	var hosts := {9:{"type":5,"parts":["root","headconjure"]}}

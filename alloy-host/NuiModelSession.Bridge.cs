@@ -33,10 +33,12 @@ internal static unsafe partial class NuiModelView
     private static bool BindCreature(ViewState s, ViewData v, uint texture)
     {
         var actor = CurrentCreature(v);
-        if (!ReferenceEquals(actor, v.CreatureSource))
+        var table = v.Tgt.Kind == TargetKind.Appearance ? CurrentAppearance : null;
+        if (!ReferenceEquals(actor, v.CreatureSource) || !ReferenceEquals(table, v.AppearanceSource))
         {
             if (v.Built) Teardown(s, v, texture);
             v.CreatureSource = actor;
+            v.AppearanceSource = table;
             v.BuildFailed = false;
         }
         return actor != null;
@@ -46,8 +48,11 @@ internal static unsafe partial class NuiModelView
     {
         // No overrides are admitted yet. Open the actual equipped appearance.
         if (!OpenMounted(v, actor.Open(v.W, v.H, null, null, null, null))) return false;
-        if (!idle) return true;
-        var clip = actor.Idle;
+        return !idle || StartIdle(v, actor.Idle);
+    }
+
+    private static bool StartIdle(ViewData v, string? clip)
+    {
         if (!string.IsNullOrEmpty(clip) && NuiModelPose.Play(v.Slot.Doll.Model, clip, 1f, true)) return true;
         NuiModelDoll.Destroy(v.Slot);
         Refuse(v.Key, "target", Policy(v.Key, "target", ""), string.IsNullOrEmpty(clip)

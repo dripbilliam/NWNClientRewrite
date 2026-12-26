@@ -42,7 +42,11 @@ public static unsafe partial class LiveClient
         // installed table, so a parsed row and an available one differ.
         var absent = NuiModelTarget.Parse("app:65535");
         if (absent.Kind != TargetKind.Appearance || absent.Row != NuiModelTarget.MaxRow ||
+#if NWNANALOG_STANDALONE
+            NuiModelTarget.AppearanceKnown(absent.Row) || NuiModelTarget.AppearanceCell(absent.Row, "RACE") != null)
+#else
             NuiModelTarget.AppearanceKnown(absent.Row, _chat) || _chat.AppearanceCell(absent.Row, "RACE") != null)
+#endif
             throw new InvalidDataException("CX accepted an unavailable appearance row.");
         return (_chat.AppearanceRows(), _chat.AppearanceCell(row, "RACE"), _chat.AppearanceIdle(row));
     }

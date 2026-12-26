@@ -949,6 +949,12 @@ Self-approved this narrow carry-forward for #41 and #56 after verifying project 
 
 Limit the separate branch to VisualXform.Bridge.cs for the exact live shell reader, withdrawal and CX BehaviorMath rotation, the partial declaration and sample sites in VisualXform, the shell argument in the adjusted orientation getter and sharing the unchanged visual callback registration in SeamService. Only the existing standalone effect owners, including the preview and its live source, can bind. Preserve the stock Rust visual adjustment, scale sanitization and animation, lighting, executable path, shaders and pristine pin. Do not supply an adjusted pose or matrix or add effect decisions in the client. Require withdrawal before shell retirement. Keep the unbound control, verify the attached model in both installed trials and leave the networked effect checks open.
 
+### 100. Supply real appearance rows to the v0.18.6 lit model window
+
+Self-approved the existing #56 appearance input scope for #41 after verifying project 5a5286d745ad01d4b09876c8d40a6f3e8ac6a392 and standalone b16426c8843fec7d1ed61cc5a7e16b33530c368a. Both installed trials bound the project-only NuiAppearance.Bridge.cs table, parsed 15100 rows and found c_curst at row 16. CX's original Rules path returned -1 and the standalone window refused app:16 with zero opens. Enabling the target alone leads to BuildFromInfo, which requires the original game application, allocator and creature registration. The normal guard accepts an unknown table count. A partial declaration cannot feed those reads, redirect the original game allocation or provide the missing row inside MeasuredBox.
+
+On the separate standalone branch allow just the appearance window input gate, current row count and cell reads in NuiModelTarget, and the appearance source, mounted opening and release sites of NuiModelView. Keep separable inputs and lifetimes in named bridge files. Reject a missing standalone count and release a replaced table's view even if the policy did not change. Preserve the actual app: target and CX parser, row guard, framing, camera, animation, lighting and drawing. No fabricated actor, row conversion, copied render decision, wear or effects extension, announcement, shader change or edit to the original game or pristine pin. The installed trials do not establish live modular outfit or network coverage.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

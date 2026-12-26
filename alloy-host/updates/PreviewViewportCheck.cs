@@ -177,7 +177,7 @@ internal static unsafe class PreviewViewportCheck
         NuklearContext? owner = null;
         ServerNuiWindow? document = null;
         NuiModelView.StandaloneImage? widget = null;
-        bool appearanceRejected = false;
+        string? expectedRefusal = null;
         var artwork = new WindowItemArtworkCheck();
         DbId scene = default, camera = default, model = default;
         try
@@ -352,26 +352,87 @@ internal static unsafe class PreviewViewportCheck
                 if (admitted.Current || NuiModelView.AdmittedCreature(null) != null)
                     throw new InvalidDataException("Player input outlived its admission.");
             });
-            var source = new InstalledAppearance(System.Text.Encoding.Latin1.GetString(catalog.Read("appearance", 2017)
-                ?? throw new InvalidDataException("Missing installed appearance table.")));
-            var request = NuiModelTarget.Parse("app:16");
+            string installedTable = System.Text.Encoding.Latin1.GetString(catalog.Read("appearance", 2017)
+                ?? throw new InvalidDataException("Missing installed appearance table."));
+            var source = new InstalledAppearance(installedTable);
             _appearance = source;
             try
             {
-                if (request.Kind != TargetKind.Appearance || NuiModelView.CurrentAppearance != source ||
-                    !NuiModelGuard.RowInTable(request.Row, source.AppearanceRows()) || source.AppearanceBody(request.Row) != "c_curst")
-                    throw new InvalidDataException("Missing installed appearance input.");
-                int originalRows = NuiModelTarget.AppearanceRows();
-                Update("target", "app:16");
+                if (NuiModelView.AdmittedCreature(null) != null || NuiModelTarget.AppearanceRows() != source.AppearanceRows())
+                    throw new InvalidDataException("Expected the installed table without a world actor.");
+
+                Update("anim", "ctaunt");
+                Update("light", "server");
+                Update("lightcolor", "#000000");
+                Update("lightambient", "#ff0000");
+                int opened = 0;
+                DbId former = default, oldView = default, oldCamera = default;
+                foreach (int row in new[] { 179, 127, 179 })
+                {
+                    string target = $"app:{row}";
+                    var request = NuiModelTarget.Parse(target);
+                    if (request.Kind != TargetKind.Appearance || request.Row != row || !NuiModelTarget.AppearanceKnown(row))
+                        throw new InvalidDataException("Missing appearance row " + target);
+                    string? name = NuiModelTarget.AppearanceCell(row, "RACE")?.Trim().ToLowerInvariant();
+                    Update("target", target);
+                    if (Resolve(widget!) != 0) throw new InvalidDataException("A new row exposed the previous image.");
+                    for (int i = 0; i < 60 && Resolve(widget!) == 0; ++i) Present();
+                    if (Resolve(widget!) != id || !slot.Rendered || source.Opens != ++opened ||
+                        (opened > 1 && (SceneDb.Objects.Valid(former) || SceneDb.Scenes.Valid(oldView) || SceneDb.Cameras.Valid(oldCamera))))
+                        throw new InvalidDataException($"CX failed row transition {row}, opens={source.Opens}.");
+                    former = Facade.ObjectId(slot.Doll.Model);
+                    oldView = Facade.SceneId(slot.Doll.Scene);
+                    oldCamera = Facade.CameraId(slot.Doll.Camera);
+                    if (!SceneDb.Objects.Valid(former) || SceneDb.ObjModel[former.Index]?.Name != name ||
+                        SceneDb.ObjScene[former.Index] != oldView || !SceneDb.Scenes.Valid(oldView) ||
+                        SceneDb.SceneIsWorld[oldView.Index] || !SceneDb.Cameras.Valid(oldCamera))
+                        throw new InvalidDataException("CX did not mount the requested row " + target);
+                    Update("lightambient", "#ff0000");
+                    var rowRed = Present(id);
+                    Update("lightambient", "#00ff00");
+                    var rowGreen = Present(id);
+                    if (rowRed.Red < 8 || rowRed.Red <= rowRed.Green || rowGreen.Green < 8 || rowGreen.Green <= rowGreen.Red ||
+                        source.Opens != opened || Facade.ObjectId(slot.Doll.Model) != former ||
+                        DbAnim.GetAnimation(former, "ctaunt", out float at, out _) == 0 || at <= 0)
+                        throw new InvalidDataException($"Missing lit animated row {row} model={name} red={rowRed} green={rowGreen}.");
+                    Console.WriteLine($"CX lit appearance row={row} model={name} clip=ctaunt red={rowRed.Red} green={rowGreen.Green} opens={opened}");
+                }
+
+                int epoch = ServerPolicy.Epoch;
+                var replacement = new InstalledAppearance(installedTable);
+                _appearance = replacement;
+                if (Resolve(widget!) != 0) throw new InvalidDataException("Retired table exposed a stale image.");
+                Present();
+                if (Resolve(widget!) != id || replacement.Opens != 1 || SceneDb.Objects.Valid(former) ||
+                    SceneDb.Scenes.Valid(oldView) || SceneDb.Cameras.Valid(oldCamera) || ServerPolicy.Epoch != epoch)
+                    throw new InvalidDataException("Table replacement failed at unchanged policy.");
+                var fresh = Facade.ObjectId(slot.Doll.Model);
+                _appearance = null;
+                if (Resolve(widget!) != 0) throw new InvalidDataException("Table withdrawal exposed a stale image.");
+                expectedRefusal = "app:179";
                 Present();
                 document!.Tick();
-                if (!appearanceRejected || Resolve(widget!) != 0 || source.Opens != 0 || originalRows != -1)
-                    throw new InvalidDataException("Check whether CX already consumed the appearance table.");
-                Console.WriteLine($"CX appearance before installed={source.AppearanceRows()} original={originalRows} row={request.Row} body={source.AppearanceBody(request.Row)} opens={source.Opens} refused={appearanceRejected}");
+                if (expectedRefusal != null || Resolve(widget!) != 0 || SceneDb.Objects.Valid(fresh) ||
+                    ServerPolicy.Epoch != epoch || NuiModelTarget.AppearanceKnown(179))
+                    throw new InvalidDataException("An unbound appearance escaped refusal.");
+                _appearance = source;
+                Present();
+                if (Resolve(widget!) != id || source.Opens != opened + 1 || ServerPolicy.Epoch != epoch)
+                    throw new InvalidDataException("A valid table failed to restore the row.");
+                fresh = Facade.ObjectId(slot.Doll.Model);
+                expectedRefusal = "app:65535";
+                Update("target", expectedRefusal);
+                Present();
+                document!.Tick();
+                if (expectedRefusal != null || Resolve(widget!) != 0 || SceneDb.Objects.Valid(fresh) ||
+                    source.Opens != opened + 1 || NuiModelTarget.AppearanceKnown(65535))
+                    throw new InvalidDataException("An unavailable appearance escaped refusal.");
+                Console.WriteLine("CX appearance replaced withdrawn restored rejected=65535 no stale image or world actor");
             }
             finally { _appearance = null; }
             if (NuiModelView.CurrentAppearance != null) throw new InvalidDataException("Leaked appearance table.");
             Update("anim", "");
+            Update("light", "");
             Update("target", "model:cx_missing_view");
             Present();
             if (Resolve(widget!) != 0) throw new InvalidDataException("Missing model reused a stale image.");
@@ -532,15 +593,15 @@ internal static unsafe class PreviewViewportCheck
             var reply = message.RootElement;
             var evt = reply.GetProperty("events").EnumerateArray().Single();
             var payload = evt.GetProperty("payload").EnumerateArray().Select(p => p.GetString());
-            if (close || appearanceRejected || document == null || document.Token != 3 ||
+            if (close || expectedRefusal == null || document == null || document.Token != 3 ||
                 reply.GetProperty("token").GetInt32() != document.Token ||
                 reply.GetProperty("serial").GetInt64() != document.Serial ||
                 evt.GetProperty("type").GetString() != "refused" || evt.GetProperty("element").GetString() != "cx" ||
                 evt.GetProperty("index").GetInt32() != -1 ||
-                !payload.SequenceEqual(["model", "model.jar.target", "app:16", "game object source is not bound"]))
+                !payload.SequenceEqual(["model", "model.jar.target", expectedRefusal, "appearance row unavailable"]))
                 throw new InvalidDataException("Unexpected preview event " + body);
-            appearanceRejected = true;
-            Console.WriteLine("CX refused the unsupported target back to its owning window.");
+            if (expectedRefusal == "app:65535") Console.WriteLine("CX refused the unsupported target back to its owning window.");
+            expectedRefusal = null;
         }
 
         void Update(string key, string value)

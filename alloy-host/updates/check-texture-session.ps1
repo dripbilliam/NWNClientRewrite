@@ -336,6 +336,12 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX light input owners released=6').Count -ne 1) {
         throw 'Missing native light transform or curve release check.'
     }
+    $rows = @(Select-String -LiteralPath $sessionLog -Pattern '^CX lit appearance row=(\d+) model=(\w+) clip=ctaunt red=[1-9][0-9]* green=[1-9][0-9]* opens=(\d+)$' |
+        ForEach-Object { $_.Matches[0].Groups[1].Value + '/' + $_.Matches[0].Groups[2].Value + '/' + $_.Matches[0].Groups[3].Value })
+    if (($rows -join ',') -cne '179/c_hellhound/1,127/c_ogrea/2,179/c_hellhound/3' -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX appearance replaced withdrawn restored rejected=65535 no stale image or world actor').Count -ne 1) {
+        throw 'Missing lit appearance transitions, replacement or rejection.'
+    }
     # DbCamera.ClipToScreen clips the 3D pass to this 640x360 window.
     # Both catalog uploads use the full 256x400 crop on that same texture.
     $portrait = (Select-String -LiteralPath $sessionLog -Pattern 'Stand-in texture (\d+) matched all 102400').Matches[0].Groups[1].Value
