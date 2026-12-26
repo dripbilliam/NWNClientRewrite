@@ -71,7 +71,8 @@ static func custom_item(desktop, generation: int, owner: int, view: int, item_id
 	var receipt := "item:%d" % item_id
 	if sent.get(receipt) == key: return ""
 	var error := publish_item(ui, generation, owner, view, item_id, item, gender, false)
-	if error.is_empty(): sent[receipt] = key
+	# Keep the last published value even when a property changes in place.
+	if error.is_empty(): sent[receipt] = key.duplicate(true)
 	return error
 
 # CX asks for the icon of an appearance while composing a NUI image. This

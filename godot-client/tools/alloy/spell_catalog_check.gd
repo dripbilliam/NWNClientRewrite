@@ -4,6 +4,7 @@ extends SceneTree
 const Catalog = preload("res://systems/native_data/resource_catalog.gd")
 const Talk = preload("res://systems/native_data/talk_text.gd")
 const Table = preload("res://systems/native_data/two_da.gd")
+const BarCheck = preload("res://tools/alloy/quickbar_spell_check.gd")
 const Bar = preload("res://tools/alloy/quickbar_icons.gd")
 const Data = preload("res://tools/alloy/cx_spell_data.gd")
 
@@ -27,6 +28,15 @@ func _read(install: String, path: String) -> bool:
 	if not parser.failure.is_empty(): return false
 	var bar := Bar.spell_columns(text.tables)
 	if bar.is_empty(): return false
+	var samples := []
+	for sample in BarCheck.CASES:
+		var item: Variant = BarCheck.read_item(catalog.read_resource(sample[0], 2025), sample)
+		if item is String:
+			push_error(item)
+			return false
+		var prop: Dictionary = item.PropertiesList[0]
+		samples.append({"base":item.BaseItem, "property":prop.PropertyName, "sub":prop.Subtype, "queries":sample[3]})
+	bar.samples = samples
 	var labels := []
 	var fields := PackedInt32Array()
 	var error := Data.spell_rows(text, labels, fields, true)

@@ -1129,6 +1129,12 @@ The user approved standalone spell window input and quickbar action callbacks. V
 
 Keep the access in the existing project SpellbookWindow.Bridge.cs with the current window and spell player. Allow only the standalone branches at the two QuickbarNative input and output sites on the separate update branch. Supply the current modal and NUI coverage, the real stock button hit and the packed assignment callback. Use CX's own covered SlotAt overload for its custom bar. Leave window order, Rust routing, secondary spell menus, packing, both CX sound calls and original-game behavior untouched. No edits to the pending live spell-table bindings. Verify the stock route and rejection and release in isolation. The custom bar requires its actual service startup before live verification.
 
+### 131. Supply item properties and native spell columns for the v0.18.6 custom quickbar
+
+The user separately authorized the standalone item-spell inputs. Project c479116a34104fa4bd191e84ccd8729d309c9734 and bundle a17f256e141819ac9f2e581ad4baf15281c7077b were pushed and verified before this change. QuickbarSpell.Bridge.cs and the project producers supplied real server properties, spell indices and child spans. In both installed catalogs on entry and reentry the actual cleric had four server items but the original Panel was absent. Even direct access from a test partial returned empty from the private ItemSpellIcon on both enchanted items. The original methods only accept game pointers. A partial alone cannot supply values at the CNWCItem, CNWSpellArray and C2DA reads. A substitute game object, host icon selection or copy of the older implementation is disallowed.
+
+On the separate update branch only, allow QuickbarNative.ItemSpellIcon, TryReadCastSpellProp and SpellIconResRef to borrow the current QuickbarSpell.Bridge.cs inputs when supplied. The physical SpellIndex column replaces only the original C2DA pointer access. Do not invent a table address or retain references to released rows. Keep the original pointer cache for the original game. Preserve CX's item checks, Rust unpacking and suppression, child selection, decoding and button cache. No changes to generated views, live spellbook table bindings, quickbar layout, shaders or original startup. Verify restored items, the installed blueprints, rejected inputs, replacement and release.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

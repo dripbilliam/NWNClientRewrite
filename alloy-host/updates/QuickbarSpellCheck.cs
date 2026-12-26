@@ -3,59 +3,92 @@ using System.Text.Json;
 using CX.Services.Quickbar;
 using NWNAnalog.AlloyHost;
 
-namespace NWNAnalog.Upgrade
-{
-    internal static class QuickbarSpellCheck
-    {
-        internal static void Run(bool reentry)
-        {
-            using var catalog = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")!));
-            using var players = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
-            var cleric = players.RootElement.EnumerateArray().Single(x => x.TryGetProperty("itemButtons", out _));
-            var bar = new CustomQuickbar();
-            var columns = catalog.RootElement.GetProperty("bar");
-            int[] indices = columns.GetProperty("indices").Deserialize<int[]>()!;
-            string[] icons = columns.GetProperty("icons").Deserialize<string[]>()!;
-            int[] offsets = columns.GetProperty("offsets").Deserialize<int[]>()!;
-            uint[] children = Array.ConvertAll(columns.GetProperty("children").Deserialize<int[]>()!, x => unchecked((uint)x));
-            var rows = new QuickbarSpell[icons.Length];
-            if (indices.Length == 0 || rows.Length == 0 || offsets.Length != rows.Length + 1 ||
-                offsets[0] != 0 || offsets[^1] != children.Length || children.Length == 0)
-                throw new InvalidDataException("Missing installed quickbar rules.");
-            for (int i = 0; i < rows.Length; i++)
-                rows[i] = new QuickbarSpell(Encoding.UTF8.GetBytes(icons[i]), children[offsets[i]..offsets[i + 1]]);
-            bar.SetSpellRows(indices, rows);
-            foreach (var item in cleric.GetProperty("items").EnumerateArray())
-                bar.SetProperties(item.GetProperty("id").GetUInt32(), item.GetProperty("baseItem").GetInt32(),
-                    item.GetProperty("types").Deserialize<int[]>()!, item.GetProperty("subTypes").Deserialize<int[]>()!);
-            var buttons = cleric.GetProperty("itemButtons");
-            if (buttons.GetArrayLength() != 3 || QuickbarNative.Panel() != IntPtr.Zero)
-                throw new InvalidDataException("Unexpected quickbar ownership.");
-            foreach (var button in buttons.EnumerateArray())
-            {
-                int index = button.GetProperty("index").GetInt32();
-                uint id = button.GetProperty("itemId").GetUInt32();
-                uint second = button.GetProperty("secondaryItemId").GetUInt32();
-                int param = button.GetProperty("intParam").GetInt32();
-                var item = bar.Item(id) ?? throw new InvalidDataException("No server item.");
-                if (index == 4 ? bar.Item(second) == null : second != 0 || param != 0xff0000 ||
-                    item.ActiveProperties.Length != 1 || bar.SpellAt(bar.SpellIndex(item.ActiveProperties[0].SubType)) == null)
-                    throw new InvalidDataException("Missing restored item or its spell.");
-                if (QuickbarNative.Read(QuickbarNative.Panel(), index) != default ||
-                    QuickbarNative.UnboundIcon(id, second, param, index) != "")
-                    throw new InvalidDataException("Original quickbar unexpectedly used the installed data.");
-            }
-            bar.ReleaseSpellRows();
-            Console.WriteLine($"CX quickbar unbound reentry={reentry} server-items=4 spells={rows.Length} buttons=3 icons=0");
-        }
-    }
-}
+namespace NWNAnalog.Upgrade;
 
-namespace CX.Services.Quickbar
+internal static class QuickbarSpellCheck
 {
-    internal static unsafe partial class QuickbarNative
+    internal static void Run(bool reentry)
     {
-        internal static string UnboundIcon(uint id, uint second, int param, int index)
-            => ItemSpellIcon(id, second, param, index);
+        using var catalog = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")!));
+        using var players = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
+        var cleric = players.RootElement.EnumerateArray().Single(x => x.TryGetProperty("itemButtons", out _));
+        var bar = new CustomQuickbar();
+        var columns = catalog.RootElement.GetProperty("bar");
+        int[] indices = columns.GetProperty("indices").Deserialize<int[]>()!;
+        string[] icons = columns.GetProperty("icons").Deserialize<string[]>()!;
+        int[] offsets = columns.GetProperty("offsets").Deserialize<int[]>()!;
+        uint[] children = Array.ConvertAll(columns.GetProperty("children").Deserialize<int[]>()!, x => unchecked((uint)x));
+        var rows = new QuickbarSpell[icons.Length];
+        if (indices.Length == 0 || rows.Length == 0 || offsets.Length != rows.Length + 1 ||
+            offsets[0] != 0 || offsets[^1] != children.Length || children.Length == 0)
+            throw new InvalidDataException("Missing installed quickbar rules.");
+        for (int i = 0; i < rows.Length; i++)
+            rows[i] = new QuickbarSpell(Encoding.UTF8.GetBytes(icons[i]), children[offsets[i]..offsets[i + 1]]);
+        bar.SetSpellRows(indices, rows);
+        foreach (var item in cleric.GetProperty("items").EnumerateArray())
+            bar.SetProperties(item.GetProperty("id").GetUInt32(), item.GetProperty("baseItem").GetInt32(),
+                item.GetProperty("types").Deserialize<int[]>()!, item.GetProperty("subTypes").Deserialize<int[]>()!);
+        var buttons = cleric.GetProperty("itemButtons");
+        if (buttons.GetArrayLength() != 3 || QuickbarNative.Panel() != IntPtr.Zero)
+            throw new InvalidDataException("Unexpected quickbar ownership.");
+        foreach (var button in buttons.EnumerateArray())
+        {
+            int index = button.GetProperty("index").GetInt32();
+            uint id = button.GetProperty("itemId").GetUInt32();
+            uint second = button.GetProperty("secondaryItemId").GetUInt32();
+            int param = button.GetProperty("intParam").GetInt32();
+            var item = bar.Item(id) ?? throw new InvalidDataException("No server item.");
+            if (index == 4 ? bar.Item(second) == null : second != 0 || param != 0xff0000 ||
+                item.ActiveProperties.Length != 1 || bar.SpellAt(bar.SpellIndex(item.ActiveProperties[0].SubType)) == null)
+                throw new InvalidDataException("Missing restored item or its spell.");
+            if (QuickbarNative.Read(QuickbarNative.Panel(), index) != default ||
+                QuickbarNative.ItemSpellIcon(id, second, param, index) != "")
+                throw new InvalidDataException("Original quickbar unexpectedly used the installed data.");
+            string expected = index switch { 4 => "", 5 => "is_resurrec", 6 => "is_flmstrike", _ => throw new InvalidDataException() };
+            var icon = QuickbarNative.ItemSpellIcon(id, second, param, index, bar);
+            if (icon != expected || !ReferenceEquals(icon, QuickbarNative.ItemSpellIcon(id, second, param, index, bar)))
+                throw new InvalidDataException($"Restored button {index} received '{icon}', expected '{expected}'.");
+            if (index == 4) continue;
+            uint shield = buttons[0].GetProperty("secondaryItemId").GetUInt32();
+            if (QuickbarNative.ItemSpellIcon(id, shield, param, index, bar) != "" ||
+                QuickbarNative.ItemSpellIcon(id, 0, param | 255, index, bar) != "")
+                throw new InvalidDataException("Paired or unassigned item retained a spell background.");
+        }
+        int checks = 0;
+        foreach (var sample in columns.GetProperty("samples").EnumerateArray())
+        {
+            // No synthetic IDs for the three installed UTI blueprints.
+            var item = new QuickbarItem(sample.GetProperty("base").GetInt32(),
+                [new QuickbarProperty(sample.GetProperty("property").GetUInt16(), sample.GetProperty("sub").GetUInt16())]);
+            foreach (var query in sample.GetProperty("queries").EnumerateArray())
+            {
+                string actual = QuickbarNative.TryReadCastSpellProp(default, query[0].GetInt32(), out ushort type, out byte child, item)
+                    ? Encoding.UTF8.GetString(QuickbarNative.SpellIconResRef(default, bar.SpellIndex(type), child, bar))
+                    : "";
+                if (!string.Equals(actual, query[1].GetString(), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Installed quickbar blueprint {item.BaseItem} returned '{actual}' for {query}.");
+                ++checks;
+            }
+        }
+
+        // Exercise a property replacement on the same ID and button, then
+        // revoke the table, the item, and finally the entire view.
+        uint first = buttons[1].GetProperty("itemId").GetUInt32();
+        int packed = buttons[1].GetProperty("intParam").GetInt32();
+        string Current() => QuickbarNative.ItemSpellIcon(first, 0, packed, 5, bar);
+        var next = bar.Item(buttons[2].GetProperty("itemId").GetUInt32())!;
+        var property = next.ActiveProperties.Single();
+        bar.SetProperties(first, next.BaseItem, [property.PropertyName], [property.SubType]);
+        if (Current() != "is_flmstrike") throw new InvalidDataException("Old property on reused quickbar ID.");
+        bar.SetSpellRows([], []);
+        if (Current() != "") throw new InvalidDataException("Retained withdrawn table.");
+        bar.SetSpellRows(indices, rows);
+        if (Current() != "is_flmstrike") throw new InvalidDataException("Table rebind failed.");
+        bar.SetProperties(first, next.BaseItem, [], []);
+        if (Current() != "") throw new InvalidDataException("Retained withdrawn property.");
+        bar.ReleaseSpellRows();
+        if (bar.Item(first) != null || bar.SpellAt(0) != null || bar.SpellIndex(property.SubType) != -1 || Current() != "")
+            throw new InvalidDataException("Retained retired quickbar data.");
+        Console.WriteLine($"CX quickbar items reentry={reentry} server=4 pair=empty icons=is_resurrec,is_flmstrike blueprint-checks={checks} rebound=clean released=True");
     }
 }

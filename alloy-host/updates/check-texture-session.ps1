@@ -338,6 +338,9 @@ foreach ($sessionLog in $log,$modelLog) {
         throw 'Retained stock spell drop output.'
     }
     foreach ($visit in 'False','True') {
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX quickbar items reentry=$visit server=4 pair=empty icons=is_resurrec,is_flmstrike blueprint-checks=9 rebound=clean released=True$").Count -ne 1) {
+            throw 'Missing CX quickbar item inputs or release.'
+        }
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell chooser reentry=$visit parent=\d+ child=\d+ slot=\d+ cancel=clean modal=blocked requests=1$").Count -ne 1) {
             throw 'Missing installed child spell assignment.'
         }
