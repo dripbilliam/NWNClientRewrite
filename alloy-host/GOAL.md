@@ -901,6 +901,12 @@ The pre-change push a77bcd640edc6512cb4c2c378c5d82ad144fe6dd and matching CX 7d8
 
 Carry forward only the #56 named model view approval for this #41 dependency. Supply the real mounted model, scene, camera, scene submission, installed mesh, session and area lifetime through separate bridge files. Allow only the readiness test for owned views, named input at BuildDoll and MeasuredBox, submission after Orbit, refusal before unavailable game-only target access and the mounted input and release in NuiModelDoll on the separate standalone branch. Keep Frame, Serve, parsing, fitting, pose, lighting, texture jobs, renderer and original game unchanged in behavior. Withhold the full capability. No creature, item, gear, effect, native window image, pointer, original checkout or shader changes under this approval.
 
+### 92. Bind the native window style layout on v0.18.6
+
+Verified pre-change push 6b69b3edef25a7b0427e3a6471a5d73ca294f18e with matching CX 823c1a54105595600af57808ccfc7973de8d0c12. Self-approved the necessary Rust layout input for the existing #56 recorder scope. Two installed #41 preview runs queued the real lit texture through nk_image. Original NuiFlush.Install requires the absent nk_sdl_render. The existing native layout input in ParticleLayout reaches only managed fields. The unchanged Rust exports construct NkOffs from the executable table. The window list offset there is 0x6720, beyond our entire 0x4938-byte context. The checked NWNAnalog DLL returns 0x4908. Four other offsets differ, as does NK_WINDOW_HIDDEN (0x2000 vs 0x4000). Passing a live pointer into the incompatible walk is unsafe. The private window style state retains snapshots after finish. An external file alone cannot supply the hidden bit at apply, restore the proper offsets at finish or release that state.
+
+Carry only the actual context identity, five differing offsets, sizes, hidden flag and matching release through separate window bridge files. Keep the remaining fields checked against the native queue. Allow module declarations in the two Rust window files, attachment to window style state and selection of those inputs at apply and finish. Preserve the original game, layout registry, styling, time, fades, snapshot and drawing rules. No change to the C# recorder, widget hooks, image ownership, document policy or capability announcement under this exception.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

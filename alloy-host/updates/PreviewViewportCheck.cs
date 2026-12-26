@@ -62,7 +62,7 @@ internal static unsafe class PreviewViewportCheck
         });
     }
 
-    private static void QueueWindow(nint ctx, uint texture)
+    internal static void QueueWindow(nint ctx, uint texture)
     {
         if (!GuiPass.Screen(out int width, out int height) || NuiModelDoll.OfTexture(texture) is not { Rendered: true })
             throw new InvalidDataException("Missing live preview for the window.");
@@ -112,6 +112,7 @@ internal static unsafe class PreviewViewportCheck
                 slot.Light != NuiModelLook.EngineLight)
                 throw new InvalidDataException("Wrong mounted model, scene, camera or light.");
             CheckWindowInput(id);
+            WindowStyleCheck.Run(id);
             var original = Present(id);
             if (original.Ink < 8) throw new InvalidDataException("Empty CX default-lit model.");
             Set("light", "server");
