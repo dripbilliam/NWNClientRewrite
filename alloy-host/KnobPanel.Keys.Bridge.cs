@@ -41,7 +41,11 @@ namespace CX.Ui
                     if (keys[i] is 0 or > int.MaxValue || keys[..i].Contains(keys[i]) || keys[i] >= input.F1 && keys[i] <= input.F12)
                         throw new InvalidDataException("Invalid or repeated CX settings key.");
             }
-            else if (_panel.WindowInput != null) Close();
+            else if (_panel.WindowInput != null)
+            {
+                Close();
+                _panel.ReleaseStandaloneArt();
+            }
             _peek.Spec = null;
             _panel.WindowInput = input;
         }
@@ -50,6 +54,7 @@ namespace CX.Ui
         {
             if (_window is not { } window) return;
             Close();
+            _panel.ReleaseStandaloneArt();
             _panel.WindowInput = null;
             _peek.Panel = null;
             _peek.Spec = null;

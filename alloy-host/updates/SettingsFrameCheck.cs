@@ -11,7 +11,7 @@ namespace NWNAnalog.Upgrade;
 // control, sampled before presentation without recording any desktop content.
 internal static class SettingsFrameCheck
 {
-    internal static void Present(SecondaryWindow surface, ExtenderLog log)
+    internal static void Present(SecondaryWindow surface, ExtenderLog log, bool missing = false)
     {
         var panel = KnobPanelService.StandalonePanel ?? throw new InvalidDataException("Missing settings panel.");
         var window = KnobPanelService.StandaloneWindow ?? throw new InvalidDataException("Missing settings window.");
@@ -26,7 +26,27 @@ internal static class SettingsFrameCheck
         var frames = FrameRegistry.Global;
         frames.Run(FramePhase.Start);
         FrameInputCheck.QueueGui(exposeClear: true);
-        frames.Run(FramePhase.PrePresent);
+        // A reactivated slot can get a new sampler name in CX's deferred work
+        // after the GUI flush, still within PrePresent. Observe the layer while
+        // its actual window is recording, before the recorder is released.
+        int observations = 0;
+        Exception? invalid = null;
+        void Observe()
+        {
+            try
+            {
+                var layer = UiHostService.Windows(window.DrawBand);
+                if (!TextRig.RecordingInto(layer)) throw new InvalidDataException("Missing CX draw recorder.");
+                if (missing) panel.CheckRefusal(layer);
+                else if (open) panel.CheckSettingsImages(layer);
+                else panel.CheckReleasedImages();
+                observations++;
+            }
+            catch (Exception error) { invalid = error; }
+        }
+        window.DrawContent += Observe;
+        try { frames.Run(FramePhase.PrePresent); }
+        finally { window.DrawContent -= Observe; }
         var stream = UiHostService.Windows(window.DrawBand);
         byte[] pixels = new byte[64 * 64 * 3];
         PreviewPixelCheck.Read(log, pixels);
@@ -35,6 +55,8 @@ internal static class SettingsFrameCheck
             if (pixels[i] != 0 || pixels[i + 1] != 255 || pixels[i + 2] != 0) changed++;
         if (!ScreenOwner.Present(surface.Handle)) throw new InvalidDataException("Settings presentation refused.");
         frames.Run(FramePhase.PostPresent);
+        if (invalid != null || observations != 1)
+            throw new InvalidDataException($"Invalid CX settings observations {observations}.", invalid);
         if (!surface.Poll() || vk.HostFrameHeld || vk.Faults != 0 || vk.Presents != count + 1 ||
             AlloyRenderer.FrameSeq != sequence + 1 || UiHost.DrawFrameNo != draw + 1 ||
             !GameGate.AtMainMenu || !UiHost.Windows.Contains(window) || window.PanelBlocked)

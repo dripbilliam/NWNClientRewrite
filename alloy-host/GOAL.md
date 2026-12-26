@@ -1051,6 +1051,12 @@ Self-approved only the necessary #44 draw gate and existing submission observati
 
 Allow one guarded entry in KnobPanelService.Draw on the separate branch. The project KnobPanel.Recorder.Bridge.cs may check the actual active GuiPass, Vulkan and TextRig recording for this window's own band and observe that band's submitted float count around the original call. Reset the observation on release. Preserve CX's surface transitions, held-key poll, layout, emission, layer order and original-game guard. No changes to skin lookups, application settings, shaders, GL flags or the pristine release.
 
+### 118. Connect the v0.18.6 settings skins to the current CX texture catalog
+
+Rechecked the approved standalone skin lookup and lifetime exception for #44 after verifying pushed project 9142ffdaa205a8bcadb01148d8b73a3d8a65392e and matching standalone 02dde1e6a7ef7af63e26375d6398a5f3b64bd201. Both installed menus asked for the native skin but CX reported all fourteen parts missing and submitted only text. Skin.Exists calls ResLocate.Attach, which needs the original game addresses. Skin.Begin calls TextRig.ResolveSized(string), which requires the original game's texture pointer. Both calls are private or statically bound inside a sealed class. A separate project file cannot supply either input on its own. The existing project overload already accepts real CX texture IDs.
+
+Allow the separate standalone Skin.cs only the partial declaration and guarded access points for catalog presence, retirement on re-probe and the ID overload at Begin. Keep access and references in NWNAnalog's Skin.Catalog.Bridge.cs. Release before catalog retirement, including both the settings frame and the clipped rows. Preserve the original type list, Rust validation, policy, whole-skin refusal, native theme choice, layout, slicing, drawing and original-game path. No texture substitute, shader, opacity, GL hook or pristine source change.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

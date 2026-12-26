@@ -64,11 +64,13 @@ internal static class ModuleSessionCheck
                 finally { TexRegistry.Release(image); }
             }
             finally { ModelCache.Release(model); }
-            SettingsKeyCheck.Run(() => SettingsFrameCheck.Present(window, log));
+            SettingsKeyCheck.Run(() => SettingsFrameCheck.Present(window, log),
+                () => SettingsFrameCheck.Present(window, log, missing: true));
             Console.WriteLine("CX next menu retained its model and texture through both presentations.");
         }
         finally
         {
+            CX.Ui.KnobPanelService.StandalonePanel?.ReleaseStandaloneArt();
             WindowInputs.ReleaseSession();
             try { DbFeed.ModuleEdge(log); }
             finally

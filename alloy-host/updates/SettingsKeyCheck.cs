@@ -48,7 +48,7 @@ internal static class SettingsKeyCheck
             throw new InvalidDataException("Settings retained the menu keyboard.");
     }
 
-    internal static unsafe void Run(Action present)
+    internal static unsafe void Run(Action present, Action presentRefused)
     {
         Control();
         using var doc = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
@@ -310,10 +310,26 @@ internal static class SettingsKeyCheck
         {
             KnobPanelService.Open();
             if (panel.SearchActive || panel.SearchFocused) throw new InvalidDataException("Leaked menu search.");
+            present();
+            present();
+            const string key = "ui.skin.slider";
+            string prior = ServerPolicy.Str(key, "");
+            try
+            {
+                if (!ServerPolicy.Set(key, "zz_missing_176"))
+                    throw new InvalidDataException("Failed to redirect slider.");
+                presentRefused();
+            }
+            finally
+            {
+                if (!ServerPolicy.Set(key, prior)) throw new InvalidDataException("Failed to release skin override.");
+            }
+            present();
             Send(keys[0]);
             if (panel.Open) throw new InvalidDataException("Rebound menu did not close.");
         }
         finally { KnobPanelService.StandaloneKeys(null); }
+        panel.CheckReleasedImages();
         Console.WriteLine("CX settings live search=palette edit=cancelled copy=cut-paste owner=rebound duplicate=refused");
     }
 

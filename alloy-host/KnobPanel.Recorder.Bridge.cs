@@ -25,6 +25,7 @@ public sealed unsafe partial class KnobPanelService
             if (window == null || !Renderer.OnVulkan || !GuiPass.Capturing) return;
             var layer = UiHostService.Windows(window.DrawBand);
             if (!TextRig.RecordingInto(layer)) return;
+            if (_panel.Open) _panel.BindStandaloneArt();
             _layer = layer;
             _start = layer.VertN;
         }
@@ -33,7 +34,9 @@ public sealed unsafe partial class KnobPanelService
 
         public void Dispose()
         {
-            if (_layer != null) StandaloneVertices = _layer.VertN - _start;
+            if (_layer == null) return;
+            StandaloneVertices = _layer.VertN - _start;
+            _panel.ReleaseSkippedRowArt();
         }
     }
 }
