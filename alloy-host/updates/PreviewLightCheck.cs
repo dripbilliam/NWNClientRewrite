@@ -23,6 +23,27 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
         new("fx_light_clr", "Blue_5m", 1, "root", "headconjure", .75f, .5f, true)
     ];
 
+    internal static void CheckViewport(ExtenderLog log, SeamRegistry registry)
+    {
+        // This is the original executable's startup. Never invoke BuildModel
+        // through an absent allocator or a null CGuiViewport constructor.
+        const string name = "plc_x0_jar";
+        var model = Create(registry, name);
+        try
+        {
+            var definition = SceneDb.ObjModel[model.Index]!;
+            bool box = NuiModelBounds.MeshBox(definition, out var lo, out var hi);
+            bool ready = NuiModelDoll.Init(log);
+            bool ctor = EngineFn.GuiViewportCtor != null;
+            bool camera = EngineFn.GuiViewportGetCamera != null;
+            uint image = NuiModelView.Show("jar", out int width, out int height);
+            Console.WriteLine($"CX viewport control installed={definition.Name} box={box} ready={ready} ctor={ctor} camera={camera} image={image} size={width}x{height}");
+            if (!box || hi.Z <= lo.Z || ready || ctor || camera || image != 0 || width != 0 || height != 0)
+                throw new InvalidDataException("Unexpected original-game preview access.");
+        }
+        finally { ObjectSlots.DestroyRecord(model); }
+    }
+
     internal void Begin(SeamRegistry registry)
     {
         var rows = NuiModelVfx.Parse("175,243,153");
