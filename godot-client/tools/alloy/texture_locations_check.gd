@@ -125,7 +125,7 @@ func send_hand_inputs(catalog) -> bool:
 		if not check(parser.failure.is_empty(), "Missing equipment table " + name): return false
 	var planner := Stream.Appearance.new()
 	var hands := {}
-	for appearance in [16]:
+	for appearance in [16, 127, 179]:
 		var row := planner.row(tables, "appearance", appearance)
 		if not check(not row.is_empty(), "Missing equipment appearance"): return false
 		for base_item in [1, 57]:

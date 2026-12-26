@@ -76,11 +76,12 @@ internal static unsafe class PreviewViewportCheck
             NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
             NuiModelGear.Dressing? armor)
         {
-            if (_appearance != this || right != null || left != null || helmet != null || armor != null ||
+            if (_appearance != this || helmet != null || armor != null ||
                 AppearanceCell(row, "MODELTYPE") == "P" || model != AppearanceBody(row))
                 throw new InvalidDataException("Unexpected installed appearance input.");
             Opens++;
-            return Open(model, width, height);
+            return right == null && left == null ? Open(model, width, height)
+                : LiveArea.OpenHandCheck(model, row, width, height, _factory, right, left);
         }
     }
 
@@ -678,6 +679,20 @@ internal static unsafe class PreviewViewportCheck
                 if (Resolve(widget!) != id || source.Opens != opened + 1 || ServerPolicy.Epoch != epoch)
                     throw new InvalidDataException("A valid table failed to restore the row.");
                 fresh = Facade.ObjectId(slot.Doll.Model);
+                string rowSword = NuiModelTarget.Parse(ItemInputs.Sword).Text;
+                expectedField = "wear";
+                expectedReason = "creature source is not bound";
+                expectedRefusal = rowSword;
+                Update("wear", rowSword);
+                Present();
+                document!.Tick();
+                if (expectedRefusal != null || Resolve(widget!) != 0 || SceneDb.Objects.Valid(fresh) ||
+                    source.Opens != opened + 1 || !NuiModelTarget.AppearanceKnown(179) || NuiModelView.AdmittedCreature(null) != null)
+                    throw new InvalidDataException("Unexpected equipment on the unbound appearance row.");
+                Console.WriteLine("CX row hand control installed=True actor=False wear=refused mounts=0 stale=False");
+                Update("wear", "");
+                expectedField = "target";
+                expectedReason = "appearance row unavailable";
                 expectedRefusal = "app:65535";
                 Update("target", expectedRefusal);
                 Present();

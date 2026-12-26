@@ -38,7 +38,8 @@ internal static unsafe partial class NuiModelView
             Refuse(v.Key, "target", $"app:{row}", "no complete body model");
             return false;
         }
-        if (!OpenMounted(v, source.OpenBlank(row, model, v.W, v.H, null, null, null, null))) return false;
+        var hands = v.Slot.Gear.Input;
+        if (!OpenMounted(v, source.OpenBlank(row, model, v.W, v.H, hands?.Right, hands?.Left, null, null))) return false;
         return !idle || StartIdle(v, source.AppearanceIdle(row));
     }
 
