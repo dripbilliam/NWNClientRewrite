@@ -3,7 +3,6 @@ extends Node
 const Sample=preload("res://systems/native_render/focus_light_sample.gd")
 const LightPolicy=preload("res://systems/native_render/native_light_policy.gd")
 var world: Node3D
-var members: Dictionary={}
 var gate:=Sample.new()
 var sample_valid := false
 var controlled: WeakRef
@@ -43,7 +42,7 @@ func snapshot() -> Dictionary:
 	return {"sample":[value.x,value.y,value.z],"active":gate.active,"samples":samples,
 		"sample_valid":sample_valid,"excluded_effect":excluded_effect,"closed":closed}
 func close() -> void:
-	closed=true; requested=false; members.clear(); controlled=null
+	closed=true; requested=false; controlled=null
 	sample_valid=false; gate.active=false; excluded_effect=0
 	if is_instance_valid(world) and world.has_meta("native_focus_light_owner"): world.remove_meta("native_focus_light_owner")
 func _exit_tree() -> void: close()

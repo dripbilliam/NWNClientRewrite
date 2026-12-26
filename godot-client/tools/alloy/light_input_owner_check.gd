@@ -81,6 +81,20 @@ func _check_preview(loader: Visual, tables: Dictionary) -> bool:
 	print("Installed CX preview light order and world-only refusals verified")
 	return true
 
+# SceneFeed.LightingAt is the only light query. The client may consume its
+# sample and validate settings, but must have no second scene or light math.
+func _check_owner(focus: Focus) -> bool:
+	var ok := true
+	var policy: Script = Focus.LightPolicy
+	for method: Dictionary in policy.get_script_method_list():
+		if str(method.name) in ["linear", "linear_color", "linear_rgb", "linear_vector", "point", "attenuation"]:
+			push_error("Duplicate light calculation " + str(method.name))
+			ok = false
+	if "members" in focus or FileAccess.file_exists("res://systems/native_render/native_atmosphere.gd"):
+		push_error("Retired local light registry or atmosphere still present")
+		ok = false
+	return ok
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -93,7 +107,7 @@ func _run() -> void:
 	world.add_child(focus)
 	focus.configure(world)
 	var report := Report.new()
-	var accepted := report.configure(OS.get_cmdline_user_args()) and _check_installed()
+	var accepted := report.configure(OS.get_cmdline_user_args()) and _check_installed() and _check_owner(focus)
 	var counters := Report.feature_totals()
 	accepted = accepted and typeof(counters.get("available")) == TYPE_BOOL \
 		and not report.resolved.has("light-input-registry") and not report.capabilities.has("light_input_registry") \
