@@ -955,6 +955,12 @@ Self-approved the existing #56 appearance input scope for #41 after verifying pr
 
 On the separate standalone branch allow just the appearance window input gate, current row count and cell reads in NuiModelTarget, and the appearance source, mounted opening and release sites of NuiModelView. Keep separable inputs and lifetimes in named bridge files. Reject a missing standalone count and release a replaced table's view even if the policy did not change. Preserve the actual app: target and CX parser, row guard, framing, camera, animation, lighting and drawing. No fabricated actor, row conversion, copied render decision, wear or effects extension, announcement, shader change or edit to the original game or pristine pin. The installed trials do not establish live modular outfit or network coverage.
 
+### 101. Reuse the v0.18.6 object factory's skinned mesh query
+
+Reapply approved startup exception 2 for #41 after verifying project 8304676d7c229c35857f772d3349d1ce734cc07a and matching bundle d902248a4e786bd7a443552470e98b500c2a6b6b. Both installed sessions used the project bridge and the actual factory with a robe containing one skinned mesh and a rigid jar. After binding bounds and the light queries both objects still had a refusal on creation. Gob slot 79 reported zero for both. ObjectFns calls NoteSkinned before handing over the object. The only assignment of the query in this release is an inline anonymous function inside SeamService.Initialize. Calling Initialize would require the game scene hooks and turn off standalone Alloy on refusal. The previous standalone RegisterSkinnedMeshQuery method does not exist upstream. A separate project bridge alone would have to reproduce the mesh test.
+
+On the separate standalone branch extract just that unchanged assignment into the existing approved registration entry and have the original initializer call it at the same site. Keep the standalone call in NWNAnalog's SceneLifetime.Bridge.cs before factory admission for the client and the installed trial. No new query logic, manual object flags, skin solver, lighting, shaders, changes to the pristine source or changes to original game behavior. Verify both installed objects through the public slot and check release.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

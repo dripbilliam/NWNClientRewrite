@@ -57,10 +57,13 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
                 var def = SceneDb.ObjModel[obj.Index] ?? throw new InvalidDataException("Missing installed model.");
                 int skins = def.Nodes.Count(node => node.Skin != null);
                 byte value = ((delegate* unmanaged<nint, byte>)LiveArea.GobSlot(shell, 79))(shell);
+                if (SceneDb.ObjPartCount[obj.Index] == 0 || skins != (resource == name ? 0 : 1) ||
+                    value != (skins != 0 ? 1 : 0) || SeamBridge.Refused != refused)
+                    throw new InvalidDataException($"CX object {def.Name} skin query {value}, skins={skins}, refused={SeamBridge.Refused - refused}.");
                 Console.WriteLine($"CX model skin resource={def.Name} skins={skins} slot={value} refused={SeamBridge.Refused - refused}");
             }
             finally { ObjectSlots.DestroyRecord(obj); }
-            if (SceneDb.Objects.Live != before || SceneDb.Objects.Valid(obj))
+            if (SceneDb.Objects.Live != before || SceneDb.Objects.Valid(obj) || Facade.ObjectShell(obj) != 0)
                 throw new InvalidDataException("A factory subject survived release.");
         }
     }

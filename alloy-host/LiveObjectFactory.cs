@@ -17,7 +17,6 @@ public static unsafe partial class LiveClient
         Facade.Log = log;
         BindSceneObjects();
         SceneSlots.Attach(log);
-        SeamService.RegisterSkinnedMeshQuery();
         var registry = new SeamRegistry();
         ISeamProvider[] providers = [new ObjectFns(), new ObjectSlots(), new SceneProvider(), new StringSlots()];
         foreach (var provider in providers)

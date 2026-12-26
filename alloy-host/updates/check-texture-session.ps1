@@ -347,6 +347,12 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX preview radius phase=[123] range=50$').Count -ne 9) {
         throw 'Missing native lamp and preview light controller checks.'
     }
+    foreach ($control in 'CX model skin resource=pme0_robe005 skins=1 slot=1 refused=0',
+                         'CX model skin resource=plc_x0_jar skins=0 slot=0 refused=0') {
+        if (@(Select-String -LiteralPath $sessionLog -SimpleMatch $control).Count -ne 1) {
+            throw "Missing CX factory result $control"
+        }
+    }
     # DbCamera.ClipToScreen clips the 3D pass to this 640x360 window.
     # Both catalog uploads use the full 256x400 crop on that same texture.
     $portrait = (Select-String -LiteralPath $sessionLog -Pattern 'Stand-in texture (\d+) matched all 102400').Matches[0].Groups[1].Value
