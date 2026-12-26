@@ -859,6 +859,12 @@ Self-approved only the Beams.Install startup condition under #41 after publishin
 
 Use the existing WorldSource.UsesGlShim in the separate branch's Beams.Install condition. Keep the original game's requirement, all symbol reads, settings, enrollment, direction, alpha, shader and Vulkan paths unchanged. Leave the pristine release untouched. The stock daylight value alone cannot verify changing light at night or during transitions.
 
+### 85. Supply the CX day/night service with standalone area data on v0.18.6
+
+Self-approved after pushing and verifying project 18a41c0537ba98814505e0c7937ee365ef7ca15d with CX 7db3eb27db7cfa9c8f1e09b92da20cf28b596f45. The real startup call rejected the missing original executable. The unbound beam pass returned daylight 0.05 even though CX's own steady night projection is zero. Calling only DayNightMachine.Advance would force the owned policy. The individual exposed blending methods do not return the light role picked in seed. It cannot be inferred from the resulting direction because moon and sun can be identical. Repeating the midpoint rule, changing the policy in NWNAnalog or fabricating area pointers is prohibited.
+
+On the separate CX branch expose the existing Rust seed and return its existing night choice. Add the day/night service's native standalone bridge module declaration to reach the private check_owned policy. Limit the bridge to accepting real area readings, lending per-area memory, invoking the existing seed, check_owned and advance and returning their results. Keep math, rules, normal startup and original game callbacks unchanged. No shader or pristine release changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

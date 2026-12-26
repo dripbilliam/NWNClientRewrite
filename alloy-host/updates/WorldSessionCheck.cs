@@ -339,6 +339,7 @@ internal static unsafe class WorldSessionCheck
             if (!LightmapBake.Held || !LightmapBake.AreaHoldAvailable)
                 throw new InvalidDataException("CX missed the area acknowledgement.");
             EmitterSessionCheck.Scope(scene, gui);
+            DayNightSessionCheck.Exercise(scene, gui);
             if (leaveDuringHold) return;
             shaft = BeamSessionCheck.Place(scene, world);
             guiCamera = DbCamera.Create(FacadeParts.NewCameraObject("pnl_loadscreen"));
