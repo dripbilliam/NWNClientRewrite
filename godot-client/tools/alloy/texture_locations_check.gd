@@ -96,6 +96,23 @@ func check_area_turns() -> bool:
 	print("CX area turns verified across midnight with legacy color inputs disconnected")
 	return true
 
+# Each physical, transformed light is admitted four times across the append,
+# removal, redress and actor replacement checks. Bind fresh readers each time.
+func send_mirror_inputs() -> Array[WeakRef]:
+	const TransformInputs = preload("res://systems/native_data/effect_transform.gd")
+	var samples: Variant = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("NWNANALOG_CHECK_SOURCES")))
+	var owners: Array[WeakRef] = []
+	for record in samples[4]:
+		if record[10] == null: continue
+		for admission in 4:
+			var reader := TransformInputs.curves(record[10])
+			var declaration: PackedByteArray = record[8].hex_decode()
+			if not check(reader != null and declaration.size() == 640, "Physical transform missing"): return []
+			if not check(ClassDB.class_call_static(&"NwnAlloy", &"effect_curves", 2, int(record[0]),
+					declaration, reader).is_empty(), "Mirror reader handoff failed"): return []
+			owners.append(weakref(reader))
+	return owners
+
 func send_light_inputs() -> Array[WeakRef]:
 	const TransformInputs = preload("res://systems/native_data/effect_transform.gd")
 	var channels := []
@@ -271,6 +288,7 @@ func run(root: String, scratch: String) -> bool:
 			if not check(GDExtensionManager.load_extension(extension) == GDExtensionManager.LOAD_STATUS_OK,
 					"Cannot load the texture check extension"): return false
 		var curves: Array[WeakRef] = []
+		var physical: Array[WeakRef] = []
 		var device
 		if ClassDB.class_has_method(&"NwnAlloy", &"weather_models"):
 			var parser := preload("res://systems/native_data/two_da.gd").new()
@@ -285,9 +303,14 @@ func run(root: String, scratch: String) -> bool:
 			get_root().add_child(device)
 			if not check(device.begin(catalog), "Unable to bind installed thunder samples"): return false
 			if not check(send_hand_inputs(catalog), "Cannot prepare native hand inputs"): return false
+			physical = send_mirror_inputs()
+			if physical.size() != 8 or physical.any(func(ref: WeakRef) -> bool: return ref.get_ref() == null): return false
 			curves = send_light_inputs()
 			if curves.size() != 6 or curves.any(func(ref: WeakRef) -> bool: return ref.get_ref() == null): return false
 		var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
+		if not physical.is_empty():
+			if not check(physical.all(func(ref: WeakRef) -> bool: return ref.get_ref() == null), "Retained mirror curves"): return false
+			print("CX mirror curve owners released=", physical.size())
 		if not curves.is_empty():
 			if not check(curves.all(func(ref: WeakRef) -> bool: return ref.get_ref() == null), "Retained effect curves"): return false
 			print("CX light input owners released=", curves.size())

@@ -151,6 +151,34 @@ internal static unsafe class PreviewViewportCheck
             throw new InvalidOperationException("A 3D item requested an icon.");
     }
 
+    private static void CheckMirrorRules(NuiSourceEffect[] sample)
+    {
+        var effect = sample[1];
+        var rows = new NuiModelVfx.VfxRow[NuiModelVfx.MaxRows];
+        Span<int> indices = stackalloc int[rows.Length];
+        var changed = effect with { Declared = effect.Declared.ToArray() };
+        changed.Declared[4] ^= 1;
+        var clockOnly = effect with { Declared = effect.Declared.ToArray() };
+        clockOnly.Declared[56] ^= 1;
+        NuiSourceEffect[] mixed =
+        [
+            effect with { Shown = 0 }, effect with { Lasting = 0 }, effect with { Source = 42 },
+            effect, effect, clockOnly, changed, effect with { Node = "impact" }, sample[0]
+        ];
+        int count = NuiModelVfx.Read(0, rows, null, mixed, indices);
+        if (count != 4 || !indices[..count].SequenceEqual([3, 6, 7, 8]) || rows[0].Part != 0 || rows[2].Part != 1 ||
+            rows[0].Transform == rows[1].Transform || rows[0].Transform != rows[2].Transform ||
+            NuiModelVfx.Plan(rows, 1, [rows[1]], 1) != NuiModelVfx.Step.Rewear)
+            throw new InvalidDataException($"Unexpected native mirror filtering count={count}.");
+        try
+        {
+            NuiModelVfx.Read(0, rows, null, [effect with { Declared = new byte[639] }], indices);
+            throw new InvalidDataException("Accepted an incomplete native effect declaration.");
+        }
+        catch (ArgumentException) { }
+        Console.WriteLine("CX mirror rules filtered=3 duplicates=2 declared=rewear clock=stable malformed=refused");
+    }
+
     private static WorldPlayer? _player;
 
     private sealed class WorldPlayer(DbId actor, DbId scene, int row, string table) : NuiModelView.ICreature
@@ -162,12 +190,15 @@ internal static unsafe class PreviewViewportCheck
         public string? AppearanceCell(string column) => Current
             ? CreaturePrefetch.Parse2da(table, [column]).Single(r => r.Row == row).Values[0] : null;
         public string? Idle => null;
+        private LiveArea.IPreviewEffects? _effects;
         public NuiSourceEffect[] Physical = [];
         public int EffectReads { get; private set; }
         public NuiSourceEffect[] Effects()
         {
             if (!Current) throw new InvalidOperationException("Read from a released player.");
             ++EffectReads;
+            foreach (ref readonly var effect in Physical.AsSpan())
+                if (effect.Light is { } light) _effects?.LightState(effect.Id, light);
             return Physical;
         }
 
@@ -195,8 +226,10 @@ internal static unsafe class PreviewViewportCheck
             if (armor != null) throw new InvalidDataException("Unexpected armor on the world actor.");
             var name = SceneDb.ObjModel[actor.Index]?.Name ?? throw new InvalidDataException("No current model.");
             Opens++;
-            return right == null && left == null && helmet == null ? PreviewViewportCheck.Open(name, w, h)
+            var view = right == null && left == null && helmet == null ? PreviewViewportCheck.Open(name, w, h)
                 : LiveArea.OpenHandCheck(name, row, w, h, _factory, right, left, helmet);
+            _effects = view as LiveArea.IPreviewEffects;
+            return view;
         }
     }
 
@@ -706,19 +739,63 @@ internal static unsafe class PreviewViewportCheck
                             samples[1][1] is not { Count: 1, FirstScope: 0, Declared.Length: 640 } ||
                             samples[1][0].Light is not { Attached: true } || samples[2][0].Light is not { Attached: false })
                             throw new InvalidDataException("Unexpected installed effect membership.");
-                        replacement.Physical = samples[2];
-                        expectedField = "vfx";
-                        expectedReason = "creature source is not bound";
-                        expectedRefusal = "all";
+                        var mirror = replacement;
+                        var baselineBlind = SceneFeed.BlindLights;
+                        DbId[] StepMirror(int sample, int additions, DbId[]? prior = null, bool fresh = false)
+                        {
+                            var expected = samples[sample];
+                            mirror.Physical = expected;
+                            int reads = mirror.EffectReads;
+                            Present();
+                            var view = (LiveArea.IPreviewEffects)slot.Doll.Mounted!;
+                            var riders = view.Riders;
+                            if (!mirror.Current || mirror.EffectReads != reads + 1 || view.Calls != additions ||
+                                !view.PhysicalIds.SequenceEqual(expected.Select(record => record.Id)) ||
+                                riders.Length != expected.Length || !view.Muted || Resolve(widget!) != id ||
+                                SceneFeed.BlindLights != baselineBlind || SceneDb.ObjScene[actor.Index] != worldScene)
+                                throw new InvalidDataException($"Mirror step {sample} calls={view.Calls}/{additions} reads={mirror.EffectReads - reads} ids={string.Join(',', view.PhysicalIds)}.");
+                            if (prior != null)
+                            {
+                                if (fresh) CheckLightsGone(prior);
+                                else if (!riders.Take(prior.Length).SequenceEqual(prior))
+                                    throw new InvalidDataException("CX rebuilt an unchanged mirror prefix.");
+                            }
+                            for (int i = 0; i < riders.Length; i++)
+                            {
+                                var rider = riders[i];
+                                if (!SceneDb.Objects.Valid(rider) || expected[i].Light is not { } input ||
+                                    SceneDb.ObjModel[rider.Index]?.Name != input.Model ||
+                                    (input.Attached ? SceneDb.ObjScene[rider.Index] != Facade.SceneId(slot.Doll.Scene) ||
+                                        SceneDb.ObjAttachTo[rider.Index] != Facade.ObjectId(slot.Doll.Model) :
+                                        !SceneDb.ObjScene[rider.Index].IsNull || !SceneDb.ObjAttachTo[rider.Index].IsNull))
+                                    throw new InvalidDataException($"Wrong mirrored light state at {sample}/{i}.");
+                            }
+                            return riders;
+                        }
+
+                        CheckMirrorRules(samples[1]);
+                        int previousCalls = receiver.Calls;
+                        Update("vfxmute", "1");
                         Update("vfx", "all");
-                        Present();
-                        document!.Tick();
-                        if (expectedRefusal != null || replacement.EffectReads != 0 || !replacement.Current ||
-                            slot.Doll.Mounted != null || Resolve(widget!) != 0)
-                            throw new InvalidDataException("Unexpected mirrored effect access.");
-                        Console.WriteLine("CX mirror control player=16 physical=3 game=absent reads=0 refused=all");
-                        expectedField = "target";
-                        expectedReason = "appearance row unavailable";
+                        var oneLight = StepMirror(0, previousCalls + 1);
+                        var pair = StepMirror(1, previousCalls + 2, oneLight);
+                        StepMirror(1, previousCalls + 2, pair);
+                        var three = StepMirror(2, previousCalls + 3, pair);
+                        Update("wear", ItemInputs.Helmet);
+                        var dressedLights = StepMirror(2, 3, three, true);
+                        var restoredLights = StepMirror(3, 5, dressedLights, true);
+                        var withDarkness = StepMirror(4, 6, restoredLights);
+                        var twoPhysical = StepMirror(5, 8, withDarkness, true);
+                        var darkness = StepMirror(6, 9, twoPhysical, true);
+                        int priorReads = mirror.EffectReads;
+                        _player = mirror = new WorldPlayer(actor, worldScene, row.Row, table);
+                        var newOwner = StepMirror(6, 1, darkness, true);
+                        StepMirror(7, 1, newOwner, true);
+                        if (priorReads != replacement.EffectReads || !LiveClient.AllMirrorInputsUsed)
+                            throw new InvalidDataException("Replaced actor read or missing physical curve admission.");
+                        Console.WriteLine("CX mirror player=16 physical=8 append=stable detach=restored redress=fresh replacement=fresh clear=clean");
+                        Update("wear", "");
+                        Update("vfxmute", "0");
                         Update("vfx", "");
                         Present();
                     }

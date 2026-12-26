@@ -13,6 +13,8 @@ internal sealed partial class LiveArea
     internal interface IPreviewEffects : NuiModelView.IEffectViewport
     {
         DbId[] Riders { get; }
+        int[] PhysicalIds { get; }
+        void LightState(int id, NuiSourceLight light);
         int Calls { get; }
         int Clears { get; }
         int Rejected { get; }
@@ -22,7 +24,16 @@ internal sealed partial class LiveArea
     private sealed partial class ModelViewport : IPreviewEffects, IDisposable
     {
         private readonly List<(ushort Row, int Scope, DbId Rider, NuiSourceLight Input)> _listed = [];
-        public DbId[] Riders => _listed.Select(v => v.Rider).ToArray();
+        private readonly Dictionary<int, (DbId Rider, NuiCurveOwner? Owner)> _mirrored = [];
+        public DbId[] Riders => _listed.Select(v => v.Rider).Concat(_mirrored.Values.Select(v => v.Rider)).ToArray();
+        public int[] PhysicalIds => _mirrored.Keys.ToArray();
+
+        public void LightState(int id, NuiSourceLight light)
+        {
+            if (_mirrored.TryGetValue(id, out var entry))
+                SyncPreviewLight(entry.Rider, _model, _scene, light, light.Attached);
+        }
+
         public int Calls { get; private set; }
         public int Clears { get; private set; }
         public int Rejected { get; private set; }
@@ -33,6 +44,25 @@ internal sealed partial class LiveArea
             RequireLive();
             Calls++;
             Muted = mute;
+            if (source is { Light: { } program } physical)
+            {
+                if (part != 0 || appearance != 16 || physical.Row != row || _listed.Count != 0)
+                    throw new InvalidDataException("Unexpected physical light target.");
+                var obj = PreviewViewportCheck.CreateEffect(program.Model);
+                NuiCurveOwner? curves = null;
+                try
+                {
+                    SceneDb.ObjFlags[obj.Index] |= ObjFlag.Gui;
+                    if (physical.Count != 0) curves = LiveClient.BindMirror(obj, physical);
+                    SyncPreviewLight(obj, _model, _scene, program, program.Attached);
+                    bool played = RequestEffectAnimation(obj, program.Clip, program.Speed, 3, 0);
+                    if (played != (DbAnim.GetAnimation(obj, program.Clip, out _, out _) != 0))
+                        throw new InvalidDataException("CX did not respect the installed mirror clip.");
+                    _mirrored.Add(physical.Id, (obj, curves));
+                    return true;
+                }
+                catch { curves?.Dispose(); DestroyModelObject(obj); throw; }
+            }
             if (source != null || part != 0 || appearance is not (6 or 16))
                 throw new InvalidDataException("Unexpected listed effect target.");
             var entry = CheckAppearanceData().GetProperty("effects").GetProperty($"{appearance}/{row}");
@@ -61,6 +91,13 @@ internal sealed partial class LiveArea
         public void ClearEffects()
         {
             Clears++;
+            foreach (var entry in _mirrored.Values)
+            {
+                entry.Owner?.RequireValid();
+                entry.Owner?.Dispose();
+                DestroyModelObject(entry.Rider);
+            }
+            _mirrored.Clear();
             foreach (var light in _listed) DestroyModelObject(light.Rider);
             _listed.Clear();
         }

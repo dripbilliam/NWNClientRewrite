@@ -1009,6 +1009,12 @@ Self-approved only after verifying project a52851142af8c2b62f8adb97511d34589a8e0
 
 Allow standalone NuiModelView bridge access to the actual table count and current player, creature or appearance viewport's add and clear operations for explicit lists only. Narrow call sites in NuiModelView.cs may deliver changed lists and mute state after the current mount is known, including on a rebuild, so a replaced owner never receives new effects. NuiModelVfx.cs may take that receiver in its existing Wear loop at the original-game access points. Retain CX's parser, guard, order, refusal and lighting. No fabricated creature, mirror support, capability announcement, shader or original-game behavior change. Keep the release checkout pristine.
 
+### 110. Connect the mounted player to the v0.18.6 effect mirror
+
+Self-approved for #41 with #56 after verifying project cbd13f5d075da3c6564b2c63ef66a3fc170a86d0 and matching standalone bundle 4cb3a3043eaa9bf3025dd202f9f19c6a186362b4 on the published branch. Both Vulkan controls had the real ordered player effects 175, 243 and 153 including their physical attachments and transform declarations. NamedInputs rejected all with zero reads. Even with the gate open, Follow requires two original-game pointers. Read walks an engine list, and ObjectVisualTransformData.Fingerprint requires an original tree. The Rust plan accepts fingerprints only. Supplying a forged list or tree, computing a second fingerprint, or having the host replay a list would bypass CX. A separate partial cannot reach the body of the existing getter or the service's selection loop.
+
+Permit only the current admitted actor's physical records and synchronous add/clear access through the standalone effect bridges. Connect the mounted lifecycle in NuiModelView and the existing Follow, Read and Wear sites in NuiModelVfx. Share the original VisualTransform.cs fingerprint body with a named bridge for count, scope and declared native lerps. Keep the original pointer path, filtering, part selection, maximum walk, transform comparison, duplicate rules, Rust plan, mute and release policy in CX. No changes to the pristine tree, shaders, server, transform playback or capability announcement. No mirror for a bare appearance.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

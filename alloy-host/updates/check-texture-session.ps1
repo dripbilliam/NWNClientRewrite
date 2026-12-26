@@ -363,7 +363,9 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX wear sword=right shield=left copy=lit repeat=stable clear=clean malformed=refused actor=live').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX wear invalid=refused mixed=switched lookup=unwound retried=lit').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX listed player=16 private=3 actor=unchanged clear=clean').Count -ne 1 -or
-        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX mirror control player=16 physical=3 game=absent reads=0 refused=all').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX mirror rules filtered=3 duplicates=2 declared=rewear clock=stable malformed=refused').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX mirror player=16 physical=8 append=stable detach=restored redress=fresh replacement=fresh clear=clean').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX mirror curve owners released=8').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX listed app=16,6 rows=4 rejected=1 riders=3 attached=last repeat=stable mute=changed invalid=refused replace=clean clear=clean').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX cloak x2_it_mcloak001 row=3 model=pmh0_cloak_002 attached=root red=[1-9][0-9]* green=[1-9][0-9]* repeat=stable$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX cloak reuse=fresh shoulders=hidden,restored priority=last invalid=refused clear=clean').Count -ne 1 -or

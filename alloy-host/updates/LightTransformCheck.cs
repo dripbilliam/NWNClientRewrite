@@ -13,16 +13,25 @@ public static unsafe partial class LiveClient
 {
     private static readonly Queue<(byte[] Data, NuiCurveOwner Reader)> LightInputs = new();
 
+    private static readonly Dictionary<int, Queue<(byte[] Data, NuiCurveOwner Reader)>> MirroredInputs = [];
+
     [UnmanagedCallersOnly]
     public static int CheckLightInput(int generation, int serial, byte* declaration, nint owner,
         delegate* unmanaged<nint, int, float*, int> sample, delegate* unmanaged<nint, int> release)
     {
         try
         {
-            if (generation != 1 || serial != LightInputs.Count + 1 || serial > 6 ||
-                declaration == null || sample == null || release == null || owner == 0)
+            if (declaration == null || sample == null || release == null || owner == 0)
                 throw new InvalidDataException("Invalid light input.");
-            LightInputs.Enqueue((new ReadOnlySpan<byte>(declaration, 640).ToArray(),
+            var inputs = LightInputs;
+            if (generation == 2 && serial > 0)
+            {
+                if (!MirroredInputs.TryGetValue(serial, out inputs)) MirroredInputs[serial] = inputs = new();
+                if (inputs.Count >= 4) throw new InvalidDataException("Unexpected mirror admission.");
+            }
+            else if (generation != 1 || serial != LightInputs.Count + 1 || serial > 6)
+                throw new InvalidDataException("Invalid light serial.");
+            inputs.Enqueue((new ReadOnlySpan<byte>(declaration, 640).ToArray(),
                 new NuiCurveOwner(owner, sample, release)));
             return 0;
         }
@@ -32,6 +41,28 @@ public static unsafe partial class LiveClient
     internal static void ClearLightInputs()
     {
         while (LightInputs.TryDequeue(out var input)) input.Reader.Dispose();
+        foreach (var queue in MirroredInputs.Values)
+            while (queue.TryDequeue(out var physical)) physical.Reader.Dispose();
+        MirroredInputs.Clear();
+    }
+
+    internal static bool AllMirrorInputsUsed => MirroredInputs.Count == 2 && MirroredInputs.Values.All(q => q.Count == 0);
+
+    internal static NuiCurveOwner BindMirror(DbId rider, CX.Services.Nui.NuiSourceEffect input)
+    {
+        var (data, owner) = MirroredInputs[input.Id].Dequeue();
+        try
+        {
+            if (input.Count != 1 || input.FirstScope != 0 || !data.AsSpan().SequenceEqual(input.Declared))
+                throw new InvalidDataException("CX selected the wrong effect declaration.");
+            nint shell = Facade.ObjectShell(rider);
+            fixed (byte* bytes = data) owner.Bind(shell, (nint)bytes);
+            if (ObjectBridge.ObjectVisualScale!(rider) != 1.125f || VisualXform.AnimSpeed(shell) != 1.25f)
+                throw new InvalidDataException("The mounted effect did not receive its native transform.");
+            owner.RequireValid();
+            return owner;
+        }
+        catch { owner.Dispose(); throw; }
     }
 
     internal static NuiCurveOwner CheckLightShell(DbId obj, DbId sibling)
