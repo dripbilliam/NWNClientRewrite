@@ -26,6 +26,45 @@ internal static class InstalledDayNightCheck
             new(Real("ac"), Real("b0"), Real("b4")), new(Real("cc"), Real("d0"), Real("d4")));
     }
 
+    private static void CheckClock(DbId scene, Header exterior)
+    {
+        // Use the same installed header and both directions for each reading.
+        var words = (int[])exterior.Words.Clone();
+        words[9] = 4;
+        using var clock = new AreaDayNight(scene);
+        var reading = AreaLightClock.ReadClock(words, 30, 120);
+        reading.MoonDir = CX.Services.DayNight.DayNightBlend.ToRust(exterior.Moon);
+        reading.SunDir = CX.Services.DayNight.DayNightBlend.ToRust(exterior.Sun);
+        var prepared = clock.Update(scene, ref reading, 0);
+        if (MathF.Abs(prepared.Frame.ProjectionAlpha + .0375f) > 1e-6f || reading.IsNight != 0)
+            throw new InvalidDataException("Installed dusk did not reach the native day/night service.");
+
+        // Remove the two decisions currently made in the host. No other
+        // clock fields or standalone parameters can carry elapsed and duration.
+        var unbound = AreaLightClock.ReadClock(words, 30, 120);
+        unbound.MoonDir = reading.MoonDir;
+        unbound.SunDir = reading.SunDir;
+        unbound.Running = 0;
+        unbound.T = 0;
+        var without = clock.Update(scene, ref unbound, 0);
+        if (without.Frame.ProjectionAlpha != 0 || unbound.IsNight != 1)
+            throw new InvalidDataException("Unexpected native clock source with the host calculation removed.");
+        Console.WriteLine($"CX area clock control dusk={prepared.Frame.ProjectionAlpha} disconnected={without.Frame.ProjectionAlpha}");
+
+        foreach (int period in new[] { 3, 4 })
+        {
+            words[9] = period;
+            foreach (int elapsed in new[] { 0, 59, 60, 61, 119, 120, 121 })
+            {
+                var step = clock.Sample(scene, words, exterior.Moon, exterior.Sun, elapsed, 120, 0, out bool night);
+                if (night != (period == 3 ? elapsed < 60 : elapsed >= 60) ||
+                    (elapsed == 60 && step.Frame.ShadowAlpha != 0) ||
+                    (elapsed >= 120 && step.Frame.ProjectionAlpha != (period == 3 ? .05f : 0)))
+                    throw new InvalidDataException($"Wrong installed lighting at period {period}, second {elapsed}.");
+            }
+        }
+    }
+
     internal static Header Prepare(AreaDayNight owner, DbId scene, DbId gui, bool reentry)
     {
         static void Reject(Action input)
@@ -44,6 +83,7 @@ internal static class InstalledDayNightCheck
                 throw new InvalidDataException("Fixed-night palette did not reach CX.");
         }
         var area = Read(reentry ? 2 : 0);
+        CheckClock(scene, area);
         Reject(() => owner.Sample(scene, area.Words, area.Moon, area.Sun, 0, 0, 0, out _));
         Reject(() => owner.Sample(scene, area.Words.AsSpan(0, area.Words.Length - 1), area.Moon, area.Sun, 0, 120, 0, out _));
         foreach (int value in new[] { -1, 256 })
