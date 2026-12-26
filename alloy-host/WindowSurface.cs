@@ -57,6 +57,12 @@ internal static unsafe partial class WindowInputs
     }
 #endif
 
+    internal static void BindRecorder(CX.Framework.ExtenderLog log)
+    {
+        int[] rect = _rect ?? throw new InvalidOperationException("Missing recorder window inputs.");
+        fixed (int* p = rect) NuiFlush.InstallStandalone(log, p + 2, p + 3);
+    }
+
     internal static void PublishViewport(float guiScale, float delta)
     {
         int[] rect = _rect ?? throw new InvalidOperationException("Missing window inputs.");

@@ -54,8 +54,12 @@ internal sealed unsafe partial class NuklearContext : IDisposable
     {
         var src = Live;
         if (_bound) throw new InvalidOperationException("NUI context is already bound.");
+#if NWNANALOG_STANDALONE
+        NuiFlush.BindStandalone(in src);
+#else
         NuiFlush.BindStandalone(src.Context, src.Commands, src.NullTexture, src.Convert, src.Clear,
             checked((uint)NativeLayout.Hidden), src.ContextSlot, src.WidgetSpace, nwn_nui_widget_layout(34));
+#endif
         _bound = true;
     }
 

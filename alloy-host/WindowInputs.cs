@@ -40,7 +40,7 @@ internal static unsafe partial class WindowInputs
         fixed (int* p = rect) GuiPass.InstallStandalone(log, p + 2, p + 3);
 #endif
         if (!GuiPass.Capturing) throw new InvalidOperationException($"CX GUI startup refused. {GuiPass.Stats()}");
-        fixed (int* p = rect) NuiFlush.InstallStandalone(log, p + 2, p + 3);
+        BindRecorder(log);
 #if NWNANALOG_STANDALONE
         CX.Services.Nui.NuiModelView.InstallStandalone(log, LiveArea.OpenNuiViewport);
 #else

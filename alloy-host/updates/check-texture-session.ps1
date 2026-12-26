@@ -111,6 +111,10 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'CX viewport control installed=plc_x0_jar box=True ready=False ctor=False camera=False image=0 size=0x0').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX viewport window control queued=True layers=0 draws=0 nui: engine (not armed)').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX window style image=255->128 hidden=255 ghost=linked rebound=clean').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX window restart retained one recorder.').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX window queue cleared under the real loading control, released before drawing').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -Pattern '^CX window recorder commands=[1-9][0-9]* frames=5 rebound=1 atlas released after each owner$').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'NuiFlush: LIVE --').Count -ne 2 -or
     @(Select-String -LiteralPath $log -Pattern '^CX viewport engine pixels=[1-9][0-9]* direct red=[1-9][0-9]* restored on same model$').Count -ne 1 -or
     @(Select-String -LiteralPath $log -Pattern '^CX viewport lit texture=[1-9][0-9]* red=[1-9][0-9]* green=[1-9][0-9]* submitted on same owner$').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX viewport refused player and absent resource, restored model and released all owners').Count -ne 1 -or
@@ -262,6 +266,10 @@ if ($rc -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX viewport control installed=plc_x0_jar box=True ready=False ctor=False camera=False image=0 size=0x0').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX viewport window control queued=True layers=0 draws=0 nui: engine (not armed)').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX window style image=255->128 hidden=255 ghost=linked rebound=clean').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX window restart retained one recorder.').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX window queue cleared under the real loading control, released before drawing').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -Pattern '^CX window recorder commands=[1-9][0-9]* frames=5 rebound=1 atlas released after each owner$').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'NuiFlush: LIVE --').Count -ne 2 -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX viewport engine pixels=[1-9][0-9]* direct red=[1-9][0-9]* restored on same model$').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX viewport lit texture=[1-9][0-9]* red=[1-9][0-9]* green=[1-9][0-9]* submitted on same owner$').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX viewport refused player and absent resource, restored model and released all owners').Count -ne 1 -or

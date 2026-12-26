@@ -907,6 +907,12 @@ Verified pre-change push 6b69b3edef25a7b0427e3a6471a5d73ca294f18e with matching 
 
 Carry only the actual context identity, five differing offsets, sizes, hidden flag and matching release through separate window bridge files. Keep the remaining fields checked against the native queue. Allow module declarations in the two Rust window files, attachment to window style state and selection of those inputs at apply and finish. Preserve the original game, layout registry, styling, time, fades, snapshot and drawing rules. No change to the C# recorder, widget hooks, image ownership, document policy or capability announcement under this exception.
 
+### 93. Connect the native window recorder on v0.18.6
+
+Verified the pre-change push 61bf6210656e4092b2118f5b566c3b6f06784a9d and matching standalone 952f72ec1bfdf1fbcdedf5dca8346bac5c9bc303. Self-approved carrying forward only the recorder portion of the existing #56 native window exception for #41. Both installed contexts queued a real image and passed Rust opacity, fade and lifetime checks. In both, the untouched NuiFlush.Install still rejected the missing nk_sdl_render hook and reported unarmed. No native layer or command was recorded. The only entry calls the original refresh and GL cache functions. Prepare, conversion, layout and clearing are private in a non-partial type. Changing the backend alone cannot enter them. Reimplementing the queue walk, writing private fields from outside the owner or supplying fake callbacks would violate the goal.
+
+Allow a partial declaration on the separate standalone branch and shared method boundaries for the existing buffer setup, window style subscription, recording and finish. A recorder without an original hook must fail explicitly on conversion or layer refusal. Supply only NWNAnalog's real context and lifetime, convert and clear functions, null texture, commands, actual window dimensions and clock. Keep standalone registration, release, input guards and counters in the project bridge. Keep CX conversion, growth, drawing, layering, load gate, Rust style logic, shaders and original game behavior. No widget service, document, image owner, input routing or new capability under this approval.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -175,7 +175,11 @@ internal static class StartupCheck
             if (args is ["--session-textures"])
             {
                 try { NWNAnalog.AlloyHost.LiveClient.ExerciseTextureSession(log, session.Hooks); }
-                finally { CX.Services.Nui.NuiModelView.ReleaseStandalone(); }
+                finally
+                {
+                    try { CX.Services.Nui.NuiModelView.ReleaseStandalone(); }
+                    finally { NuiFlush.ReleaseStandalone(); }
+                }
                 PoseSessionCheck.WithoutGame(log, session.Hooks);
                 return;
             }

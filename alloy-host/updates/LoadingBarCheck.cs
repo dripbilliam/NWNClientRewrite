@@ -48,7 +48,10 @@ internal static unsafe class LoadingBarCheck
         finally { hold.Release(); }
     }
 
-    internal static void Run(SessionCatalog source, SeamRegistry registry, Action<DbId, DbId, DbId> present)
+    internal static void Run(SessionCatalog source, SeamRegistry registry, Action<DbId, DbId, DbId> present) =>
+        Run(source, registry, (scene, panel, bar, _) => present(scene, panel, bar));
+
+    internal static void Run(SessionCatalog source, SeamRegistry registry, Action<DbId, DbId, DbId, Action> present)
     {
         var bytes = source.Read("load_screen", 2047) ?? throw new InvalidDataException("Missing LOAD_SCREEN.");
         if (Gff.TryParse(bytes, out string? why) is not { FileType: "GUI " } gui ||
@@ -94,6 +97,7 @@ internal static unsafe class LoadingBarCheck
             if (SceneDb.ObjScene[panel.Index] != scene || SceneDb.ObjScene[bar.Index] != scene ||
                 SceneDb.ObjAttachTo[bar.Index] != panel)
                 throw new InvalidDataException("CX did not attach the installed status control.");
+            bool released = false;
             int parts = SceneDb.ObjPartCount[bar.Index];
             if (parts == 0 || !LightmapBake.AreaHoldAvailable || SceneDb.Objects.Valid(retired))
                 throw new InvalidDataException("Missing installed control or previous generation is live.");
@@ -128,25 +132,34 @@ internal static unsafe class LoadingBarCheck
                 DbAnim.GetAnimation(bar, "percentage", out float start, out float length);
                 if (length <= 0 || Math.Abs(start - status / 30f) > .0001f)
                     throw new InvalidDataException($"Missing loading animation at {start}/{length}, status={status}.");
-                present(scene, panel, bar);
-                if (!LightmapBake.Held)
+                void FinishLoading()
                 {
-                    if (LoadingBarBinding.Delivered(bar, shell) != 100 || LoadingBarBinding.Status(bar, shell, 10) != 100)
-                        throw new InvalidDataException("CX did not deliver or retain the final status.");
-                    DbAnim.GetAnimation(bar, "percentage", out float stop, out _);
-                    if (!float.IsFinite(stop) || Math.Abs(stop - length) > .0001f)
-                        throw new InvalidDataException($"CX ended the hold at {stop}/{length}.");
-                    Console.WriteLine($"CX loading final sample verified start={start} stop={stop} length={length}");
+                    if (released) throw new InvalidDataException("Loading control was released twice.");
+                    if (!LightmapBake.Held)
+                    {
+                        if (LoadingBarBinding.Delivered(bar, shell) != 100 || LoadingBarBinding.Status(bar, shell, 10) != 100)
+                            throw new InvalidDataException("CX did not deliver or retain the final status.");
+                        DbAnim.GetAnimation(bar, "percentage", out float stop, out _);
+                        if (!float.IsFinite(stop) || Math.Abs(stop - length) > .0001f)
+                            throw new InvalidDataException($"CX ended the hold at {stop}/{length}.");
+                        Console.WriteLine($"CX loading final sample verified start={start} stop={stop} length={length}");
+                    }
+                    RustHost.LoadBarState(out _, out _, out float afterHold);
+                    if (LoadScreen.Bar() != shell || !LoadScreen.PanelUp ||
+                        (!LightmapBake.Held && afterHold != 0))
+                        throw new InvalidDataException("CX confused progress reset with control lifetime.");
+                    Console.WriteLine($"CX loading panel attached={panelName} hook={hook} held={LightmapBake.Held} after={afterHold}");
+                    if (!LoadingBarBinding.Release(bar, shell))
+                        throw new InvalidDataException("CX refused to release the loading control.");
+                    released = true;
                 }
-                RustHost.LoadBarState(out _, out _, out float afterHold);
-                if (LoadScreen.Bar() != shell || !LoadScreen.PanelUp ||
-                    (!LightmapBake.Held && afterHold != 0))
-                    throw new InvalidDataException("CX confused progress reset with control lifetime.");
-                Console.WriteLine($"CX loading panel attached={panelName} hook={hook} held={LightmapBake.Held} after={afterHold}");
+
+                present(scene, panel, bar, FinishLoading);
+                if (!released) FinishLoading();
             }
             finally
             {
-                if (!LoadingBarBinding.Release(bar, shell))
+                if (!released && !LoadingBarBinding.Release(bar, shell))
                     throw new InvalidDataException("CX lost the bound control during presentation.");
             }
             DbAnim.GetAnimation(bar, "percentage", out float final, out float duration);

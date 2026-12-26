@@ -22,6 +22,12 @@ internal static unsafe class PreviewViewportCheck
         NuiFlush.Install(log, hooks);
         if (NuiFlush.Stats() != "nui: engine (not armed)")
             throw new InvalidDataException("Unexpected original NUI flush.");
+        WindowInputs.BindRecorder(log);
+        NuiFlush.ReleaseStandalone();
+        WindowInputs.BindRecorder(log);
+        if (FrameRegistry.Global.Names(FramePhase.PrePresent).Count(name => name == "NuiFlush.record") != 1)
+            throw new InvalidDataException("Window restart did not retain exactly one CX recorder.");
+        Console.WriteLine("CX window restart retained one recorder.");
         uint image = NuiModelView.Show("jar", out int w, out int h);
         Unbound = (image, w, h);
         NuiModelView.InstallStandalone(log, Open);
@@ -55,7 +61,7 @@ internal static unsafe class PreviewViewportCheck
         {
             QueueWindow(ctx, texture);
             if (GuiCapture.LayerN != 0 || GuiCapture.DrawN != 0 ||
-                FrameRegistry.Global.Names(FramePhase.PrePresent).Contains("NuiFlush.record"))
+                NuiFlush.StandaloneLive || NuiFlush.StandaloneCommands != 0)
                 throw new InvalidDataException("Unexpected standalone NUI capture.");
             clear(true);
             Console.WriteLine($"CX viewport window control queued=True layers=0 draws=0 {NuiFlush.Stats()}");
@@ -79,16 +85,18 @@ internal static unsafe class PreviewViewportCheck
         finally { Nuklear.nk_end(ctx); }
     }
 
-    internal static void Run(ExtenderLog log, SeamRegistry registry, SecondaryWindow window)
+    internal static void Run(ExtenderLog log, SeamRegistry registry, SecondaryWindow window, Action finishLoading)
     {
         var vk = AlloyDevice.VulkanMade ?? throw new InvalidOperationException("Missing CX Vulkan device.");
         var frames = FrameRegistry.Global;
         if (frames.Names(FramePhase.PrePresent).Count(n => n == "NuiModelView.frame") != 1 ||
+            frames.Names(FramePhase.PrePresent).Count(n => n == "NuiFlush.record") != 1 ||
             ServerPolicy.HasPrefix("model.jar.") || _factory != null)
             throw new InvalidDataException("Unexpected model view owner.");
         int objects = SceneDb.Objects.Live, scenes = SceneDb.Scenes.Live, cameras = SceneDb.Cameras.Live;
         _factory = (NewAurObjectFn)registry.Replacements.Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
         uint id = 0;
+        NuklearContext? owner = null;
         DbId scene = default, camera = default, model = default;
         try
         {
@@ -113,6 +121,21 @@ internal static unsafe class PreviewViewportCheck
                 throw new InvalidDataException("Wrong mounted model, scene, camera or light.");
             CheckWindowInput(id);
             WindowStyleCheck.Run(id);
+            owner = NuklearContext.FromEmbeddedFont(log);
+            owner.Bind();
+            using (var second = NuklearContext.FromEmbeddedFont(log))
+            {
+                RequireRejection(second.Bind);
+                RequireRejection(() => NuiFlush.UnbindStandalone(second.Live.Context));
+                RequireRejection(NuiFlush.ReleaseStandalone);
+            }
+            if (!CX.Ui.LoadScreen.PanelUp) throw new InvalidDataException("Missing loading control before GUI test.");
+            Present(id, covered: true);
+            if (NuiFlush.StandaloneFrames != 1 || NuiFlush.StandaloneCommands != 0 || NuiFlush.StandaloneLayers != 0)
+                throw new InvalidDataException("Window content leaked through the loading screen.");
+            finishLoading();
+            if (CX.Ui.LoadScreen.PanelUp) throw new InvalidDataException("CX retained the loading control.");
+            Console.WriteLine("CX window queue cleared under the real loading control, released before drawing");
             var original = Present(id);
             if (original.Ink < 8) throw new InvalidDataException("Empty CX default-lit model.");
             Set("light", "server");
@@ -144,6 +167,17 @@ internal static unsafe class PreviewViewportCheck
                 throw new InvalidDataException($"CX retained the server light {original} -> {restored}.");
             Console.WriteLine($"CX viewport engine pixels={original.Ink} direct red={direct.Red} restored on same model");
 
+            long commands = NuiFlush.StandaloneCommands;
+            if (NuiFlush.StandaloneFrames != 6 || commands < 5)
+                throw new InvalidDataException("Window recorder lost a presentation.");
+            ReleaseOwner();
+            owner = NuklearContext.FromEmbeddedFont(log);
+            owner.Bind();
+            if (Present(id) != original || NuiFlush.StandaloneFrames != 1)
+                throw new InvalidDataException("Rebound recorder did not display the same lit model.");
+            ReleaseOwner();
+            Console.WriteLine($"CX window recorder commands={commands} frames=5 rebound=1 atlas released after each owner");
+
             Set("target", "player");
             Present();
             if (Show() != 0 || SceneDb.Scenes.Valid(scene) || SceneDb.Cameras.Valid(camera) ||
@@ -161,6 +195,7 @@ internal static unsafe class PreviewViewportCheck
         }
         finally
         {
+            owner?.Dispose();
             NuiModelView.ReleaseAreaViews();
             Set("*", "");
             _factory = null;
@@ -171,16 +206,49 @@ internal static unsafe class PreviewViewportCheck
             throw new InvalidDataException("CX retained the retired preview.");
         Console.WriteLine("CX viewport refused player and absent resource, restored model and released all owners");
 
-        (int Ink, int Red, int Green) Present(uint texture = 0)
+        void ReleaseOwner()
+        {
+            var current = owner ?? throw new InvalidOperationException("Missing window owner.");
+            var ctx = current.Live.Context;
+            uint atlas = current.Atlas;
+            current.Dispose();
+            owner = null;
+            RequireRejection(() => NuiFlush.UnbindStandalone(ctx));
+            if (NuiFlush.OwnsStandalone(ctx) || NuiFlush.StandaloneLive || VkTextures.Has(atlas) ||
+                NuiFlush.StandaloneCommands != 0 || NuiFlush.StandaloneFrames != 0 || NuiFlush.StandaloneLayers != 0)
+                throw new InvalidDataException("CX retained window state or its font atlas.");
+        }
+
+        static void RequireRejection(Action action)
+        {
+            try { action(); }
+            catch (InvalidOperationException) { return; }
+            throw new InvalidDataException("Accepted an invalid window lifetime.");
+        }
+
+        (int Ink, int Red, int Green) Present(uint texture = 0, bool covered = false)
         {
             long previous = vk.Presents;
             frames.Run(FramePhase.Start);
             // The view's name is minted by the normal GUI flush. Keep a real
             // background layer while the requested model has no image.
+            long before = NuiFlush.StandaloneCommands;
             if (texture == 0) FrameInputCheck.QueueGui();
-            else PreviewPixelCheck.Queue(texture);
+            else
+            {
+                if (owner == null || !NuiFlush.OwnsStandalone(owner.Live.Context) ||
+                    !VkTextures.Resident(owner.Atlas) || owner.Queued != 0 ||
+                    GuiCapture.LayerN != 0 || GuiCapture.DrawN != 0)
+                    throw new InvalidDataException("Unexpected GUI source before native window recording.");
+                QueueWindow(owner.Live.Context, texture);
+                if (owner.Queued == 0) throw new InvalidDataException("No native window commands queued.");
+                if (covered) FrameInputCheck.QueueGui();
+            }
             frames.Run(FramePhase.PrePresent);
-            var sample = texture == 0 ? default : PreviewPixelCheck.Read(log);
+            if (texture != 0 && ((!covered && (NuiFlush.StandaloneCommands <= before || NuiFlush.StandaloneLayers <= 0)) ||
+                owner!.Queued != 0 || !NuiFlush.StandaloneLive))
+                throw new InvalidDataException("CX did not record and consume the native window. " + NuiFlush.Stats());
+            var sample = texture == 0 || covered ? default : PreviewPixelCheck.Read(log);
             if (!ScreenOwner.Present(window.Handle)) throw new InvalidDataException("CX preview did not present.");
             frames.Run(FramePhase.PostPresent);
             if (vk.Presents != previous + 1 || vk.HostFrameHeld || vk.Faults != 0 || !window.Poll())

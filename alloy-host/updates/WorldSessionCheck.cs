@@ -128,7 +128,8 @@ internal static unsafe class WorldSessionCheck
                 foreach (string drive in new[] { "strafe", "walk" })
                 {
                     LightmapBake.BeginAreaLoad();
-                    LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(source, log, hooks, registry, reentry, gui, panel, bar, drive: drive));
+                    LoadingBarCheck.Run(source, registry, (gui, panel, bar, finish) =>
+                        Draw(source, log, hooks, registry, reentry, gui, panel, bar, drive: drive, finishLoading: finish));
                 }
                 // Travel, then disconnect before the destination's first presentation.
                 int previous = AlloyRenderer.FrameSeq;
@@ -277,7 +278,7 @@ internal static unsafe class WorldSessionCheck
     }
 
     private static void Draw(SessionCatalog source, ExtenderLog log, HookService hooks, SeamRegistry registry, bool reentry, DbId gui, DbId panel, DbId bar, bool leaveDuringHold = false,
-        string? drive = null)
+        string? drive = null, Action? finishLoading = null)
     {
         var vk = AlloyDevice.VulkanMade ?? throw new InvalidOperationException("No device.");
         var frames = FrameRegistry.Global;
@@ -680,7 +681,7 @@ internal static unsafe class WorldSessionCheck
             // A preview's own frame walk and readback must not sit between them.
             if (drive == "walk")
             {
-                PreviewViewportCheck.Run(log, registry, window);
+                PreviewViewportCheck.Run(log, registry, window, finishLoading ?? throw new InvalidDataException("Missing panel owner."));
                 if (Weather.ObserveThunder().Count != 1)
                     throw new InvalidDataException("GUI preview consumed a pending world event.");
             }

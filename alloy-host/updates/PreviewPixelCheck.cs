@@ -1,9 +1,7 @@
 using System.IO;
-using System.Numerics;
 using CX.Alloy;
 using CX.Framework;
 using CX.Graphics;
-using CX.Services.Nui;
 
 namespace NWNAnalog.Upgrade;
 
@@ -16,29 +14,6 @@ internal static unsafe class PreviewPixelCheck
         if (!GuiPass.Screen(out int width, out int height) || width < Size || height < Size)
             throw new InvalidDataException("Missing screen for the CX model preview.");
         return ((width - Size) / 2, (height - Size) / 2);
-    }
-
-    // Queue before PrePresent. CX partitions this raw layer after the model
-    // view, so the screen samples the texture that CX draws in this frame.
-    internal static void Queue(uint tex)
-    {
-        if (tex == 0 || NuiModelDoll.OfTexture(tex) is not { TargetW: Size, TargetH: Size })
-            throw new InvalidDataException($"Expected a live {Size}x{Size} CX model texture, got {tex}.");
-        var (x, y) = SampleOrigin();
-        if (!GuiPass.Capturing || GuiCapture.LayerN != 0 || GuiCapture.DrawN != 0 ||
-            !GuiCapture.BeginRawLayer(x, y, Size, Size, x, y, Size, Size))
-            throw new InvalidDataException("Expected an empty CX GUI for the model sample.");
-
-        float* quad = stackalloc float[]
-        {
-            -1, -1, 0, 0, 0,    1, -1, 0, 1, 0,    1,  1, 0, 1, 1,
-            -1, -1, 0, 0, 0,    1,  1, 0, 1, 1,   -1,  1, 0, 0, 1
-        };
-        GuiCapture.Raw((byte*)quad, GuiCapture.TextVertexStride, GuiStream.FmtPos | GuiStream.FmtUv0,
-            null, 6, 0, EngineTokens.TRIANGLES, Matrix4x4.Identity, unchecked((int)tex),
-            AlloyRenderer.GlOne, AlloyRenderer.GlZero);
-        if (GuiCapture.LayerN != 1 || GuiCapture.DrawN != 1)
-            throw new InvalidDataException("CX refused the preview sampling quad.");
     }
 
     // Read once after PrePresent and before Present. ReadScreen returns packed RGB.
