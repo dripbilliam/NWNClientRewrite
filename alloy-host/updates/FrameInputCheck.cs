@@ -38,6 +38,9 @@ internal static unsafe class FrameInputCheck
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
             if (!GuiPass.Capturing || !GuiPass.Screen(out int guiW, out int guiH) || guiW != width || guiH != height)
                 throw new InvalidDataException("CX GUI lost the shared viewport.");
+            RustHost.QuickbarRefreshViewport(out int qw, out int qh);
+            if ((qw, qh) != (width, height))
+                throw new InvalidDataException($"Quickbar screen {qw}x{qh} diverged at scale {scale}.");
             Console.WriteLine($"CX GUI window {guiW}x{guiH} capturing={GuiPass.Capturing} owner={ScreenOwner.Owned}");
             if (RenderSnapshot.Building.ViewCount != 0) throw new InvalidDataException("Prior snapshot still building.");
             RenderSnapshot.RequestView(scene, camera);
@@ -137,6 +140,9 @@ internal static unsafe class FrameInputCheck
             throw new InvalidOperationException("Frame inputs were retained.");
         if (GuiPass.Armed || GuiPass.Capturing || GuiPass.Screen(out _, out _) || GuiPassVk.Stats().Length != 0)
             throw new InvalidOperationException("CX retained GUI inputs or device resources.");
+        RustHost.QuickbarViewport(out int qw, out int qh);
+        if ((qw, qh) != (0, 0) || RustHost.QuickbarRefreshViewport(out _, out _))
+            throw new InvalidOperationException("CX retained a quickbar viewport after window teardown.");
         var plan = RustHost.P19RendererPresentPlanEnsure(640, 360);
         Console.WriteLine($"CX next target 640x360 action {plan.Action}, resize {RustHost.P19PresentActResize}");
         if (PresentTarget.Width != 0 || PresentTarget.Height != 0 || PresentTarget.Composed ||

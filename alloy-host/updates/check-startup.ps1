@@ -114,6 +114,8 @@ try {
         if ($LASTEXITCODE) { throw "CX standalone settings inputs failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::quickbar_keys_bridge::tests
         if ($LASTEXITCODE) { throw "CX window chord gate failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::hud::quickbar::viewport_bridge::tests
+        if ($LASTEXITCODE) { throw "CX quickbar viewport inputs failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib services::quickbar::tests
         if ($LASTEXITCODE) { throw "CX quickbar tests failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib ui::sound::
@@ -202,6 +204,7 @@ try {
         }
         # Native Rust surface diagnostics are on the process stream, outside the managed log tail.
         if ($mode -eq 'window' -and (
+            @(Select-String -LiteralPath $result -SimpleMatch 'CX window quickbar ').Count -ne 10 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'CX window presented ').Count -ne 10 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'CX window released ').Count -ne 2 -or
             @(Select-String -LiteralPath $result -SimpleMatch 'swapchain 800x600 ').Count -lt 2 -or

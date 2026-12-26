@@ -1165,6 +1165,12 @@ Self-approved under the checkpoint rule after verifying project a3b73d8964cde2bb
 
 Allow only two standalone call sites on the separate update branch. Register the original QuickbarKeys.Holds with a typed key reader at QuickbarKnobs and supply KeyHolder's current key lookup for that registered text row in KnobGroup. Keep the per-call access in the project QuickbarKeys.Bridge.cs. The ordinary two-argument callback continues to use the original key reader, including server policy checks. Keep conflict ordering, modifier rules, confirmation, scope, server restrictions and the original game intact.
 
+### 137. Supply the physical window to CX's Rust quickbar viewport read for #41 and #39
+
+Self-approved under the checkpoint rule after verifying published project 71a7c871fba12ac3c62f04112e783c648ef04ea1 and matching bundle 5e45faad09e5882e53a7ca4fb4e32630ab5bf498. With the backend already supplying real screen dimensions, installed visits and reentries reached TextRig at 640 by 360. RustHost.QuickbarRefreshViewport returned zero on each axis. The API has output pointers only. WindowSnap.Sync calls it before QuickbarService.Tick and while no bar is active. The only other native writer is a game panel reposition hook. No backend-only size change can populate CGuiMan without impersonating that engine. Writing snap values from the client would bypass Rust.
+
+Use WindowSurface.cs and a separate QuickbarViewport.Bridge.cs to publish the physical client extent with GuiPass and withdraw it with the window. On the separate CX branch allow only the viewport_bridge module declaration and its input read in hud/quickbar.rs when the original symbol is absent. The native module accepts a dimension pair only for the selected standalone records and retains no window pointer. Leave the original game poll, changed and dirty flags, grid, scale, alignment and layout logic intact. This exception does not change stock bar presence or pointer handling.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

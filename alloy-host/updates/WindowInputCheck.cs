@@ -46,7 +46,14 @@ internal static class WindowInputCheck
                     if (!SetWindowPos(window.Handle, 0, 0, 0, width, height, 0x16) || !window.Poll())
                         throw new InvalidDataException("Window resize failed.");
                     PresentTarget.Ensure(width, height);
+                    RustHost.QuickbarViewport(out int oldW, out int oldH);
                     WindowInputs.PublishViewport(1f, .016f);
+                    bool resized = RustHost.QuickbarRefreshViewport(out int qw, out int qh);
+                    if ((qw, qh) != (width, height) || resized != ((oldW, oldH) != (width, height)) ||
+                        RustHost.QuickbarRefreshViewport(out int repeatedW, out int repeatedH) ||
+                        (repeatedW, repeatedH) != (width, height))
+                        throw new InvalidDataException("Quickbar viewport missed or repeated a size change.");
+                    Console.WriteLine($"CX window quickbar {qw}x{qh} changed={resized} repeated=False");
                     long count = vk.Presents;
                     int seq = AlloyRenderer.FrameSeq;
                     if (vk.HostFrameHeld) throw new InvalidDataException("Prior frame still held.");

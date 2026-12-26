@@ -71,6 +71,9 @@ internal static unsafe partial class WindowInputs
         if (PresentTarget.Width <= 0 || PresentTarget.Height <= 0)
             throw new InvalidOperationException("Missing presentation target.");
         PublishSeconds(delta);
+#if NWNANALOG_STANDALONE
+        PublishQuickbarViewport(PresentTarget.Width, PresentTarget.Height);
+#endif
         rect[2] = PresentTarget.Width;
         rect[3] = PresentTarget.Height;
         _guiScale = guiScale;
@@ -96,8 +99,12 @@ internal static unsafe partial class WindowInputs
                         }
                         finally
                         {
-                            SeamFrame.UnbindStandalone(p);
-                            _frameBound = false;
+                            try { ReleaseQuickbarViewport(); }
+                            finally
+                            {
+                                SeamFrame.UnbindStandalone(p);
+                                _frameBound = false;
+                            }
                         }
                     }
                 }

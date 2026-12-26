@@ -59,6 +59,7 @@ internal static class QuickbarServiceCheck
         int writes = KnobFile.Writes, key = view.WindowKey("F2");
         var prior = UiHost.ResolveChord(key);
         bool master = QuickbarKnobs.Enabled.V, replace = QuickbarKnobs.Replace.V, hidden = QuickbarKnobs.Hidden.V;
+        bool snap = UiKnobs.Snap.V, edges = UiKnobs.EdgeSnap.V;
         int rows = QuickbarKnobs.Rows.V;
         string arrangement = QuickbarKnobs.Arrange.V;
         using var artwork = new QuickbarArtwork();
@@ -67,6 +68,8 @@ internal static class QuickbarServiceCheck
         view.Slots[slot] = record;
         try
         {
+            UiKnobs.Snap.SetTransient(true);
+            UiKnobs.EdgeSnap.SetTransient(true);
             QuickbarKnobs.Enabled.SetTransient(true);
             QuickbarKnobs.Replace.SetTransient(true);
             QuickbarKnobs.Hidden.SetTransient(false);
@@ -75,6 +78,10 @@ internal static class QuickbarServiceCheck
             view.Focused = view.HasCreature = view.AiActive = true;
             view.Active = true;
             present();
+            if (WindowSnap.VpW != TextRig.ViewportW || WindowSnap.VpH != TextRig.ViewportH ||
+                WindowSnap.CentreX != TextRig.ViewportW * .5f || WindowSnap.CentreY != TextRig.ViewportH * .5f ||
+                WindowSnap.EdgeThresh <= 0 || WindowSnap.GridPx <= 0)
+                throw new InvalidDataException($"Incorrect CX grid {WindowSnap.CentreX},{WindowSnap.CentreY} at {WindowSnap.VpW}x{WindowSnap.VpH}.");
             present();
             var window = UiHost.Windows.Single(QuickbarService.IsBar);
             var primary = QuickbarService.StandaloneLayout;
@@ -169,6 +176,8 @@ internal static class QuickbarServiceCheck
             if (!QuickbarService.StandaloneBinding) throw new InvalidDataException("Binding did not reopen.");
             view.MouseX = view.MouseY = -1;
             view.Active = false;
+            present();
+            WithoutPanel();
             QuickbarNative.Press(slot);
             if (Shortcut() || Escape() || !Pressed.SequenceEqual([slot, slot]) ||
                 view.Slots[slot] != record || QuickbarNative.Read(default, slot) != default ||
@@ -188,6 +197,8 @@ internal static class QuickbarServiceCheck
             QuickbarKnobs.Hidden.SetTransient(hidden);
             QuickbarKnobs.Replace.SetTransient(replace);
             QuickbarKnobs.Enabled.SetTransient(master);
+            UiKnobs.Snap.SetTransient(snap);
+            UiKnobs.EdgeSnap.SetTransient(edges);
         }
         if (QuickbarService.StandaloneShortcut(key, 0) != -1 ||
             QuickbarService.StandaloneBinding || UiHost.AnyKeyboardOwner || UiHost.HasPointerGrab ||
@@ -262,9 +273,13 @@ internal static class QuickbarServiceCheck
     internal static void WithoutPanel()
     {
         RustHost.QuickbarRefreshViewport(out int w, out int h);
-        if (!GameGate.InGame || TextRig.ViewportW <= 0 || TextRig.ViewportH <= 0 ||
-            w != 0 || h != 0 || QuickbarService.SnapRectOut(out _) || QuickbarService.CxShowing)
+        if (!GameGate.InGame || w <= 0 || h <= 0 || (w, h) != (TextRig.ViewportW, TextRig.ViewportH) ||
+            QuickbarService.StandaloneInput is not { Active: false } || QuickbarService.CxShowing)
             throw new InvalidDataException($"Recheck quickbar viewport {w}x{h} vs {TextRig.ViewportW}x{TextRig.ViewportH}.");
-        Console.WriteLine($"CX quickbar control game=True window={TextRig.ViewportW}x{TextRig.ViewportH} native={w}x{h} snap=missing");
+        Span<NuiSnapRect> rects = stackalloc NuiSnapRect[QuickbarLayout.Sets];
+        var sink = new SnapRectSink(rects, null);
+        QuickbarService.WriteSnapRects(ref sink);
+        bool stock = QuickbarService.SnapRectOut(out var rect);
+        Console.WriteLine($"CX quickbar viewport={w}x{h} active=False stock={stock} rects={sink.Count} bounds={rect}");
     }
 }
