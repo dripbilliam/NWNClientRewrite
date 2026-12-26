@@ -4,6 +4,12 @@ User direction, 18 December 2026 — actual NWNCX:EE Alloy, no translation layer
 
 ## Current rule and status
 
+### v0.18.6 #41 and #43 terrain submission control against CX 257e2f8a
+
+WorldSessionCheck now also places installed TTR01 tile 50 at its native cell, with the tileset height step, PlaceWithRing and the regular scene completion call. Eight admissions reported one eligible inline AABB with 35 surface-3 faces from ttr01_g01_01. In four populated presentations the real grass atlas was resident with one reference, yet VkOn remained false. With the production HostRecorded guard enabled the first world failed at Requested Alloy grass pass is unavailable. The module still retired. This is an expected failing control for the isolated update. The main launcher uses the preserved baseline.
+
+GrassField.VkOn requires a non-null original game bin list. Stock Collect uses the DB scene exclusively. Supplying a fake game bin pointer is prohibited. Two more private consumers still read the original texture function, ResolveTextures and Classified. The full installed texture is already in the CX registry. An active pass with the unchanged sampler would call a missing function. The stronger check requires a matching submitted slot in texture mode and a completed classification with an actual blade draw in blade mode. Neither passed on this revision.
+
 ### v0.18.6 #41 grass records and #43 atlas admission with CX 257e2f8a
 
 After the verified a9c91900 checkpoint, §4.73 keeps only the original-game global lookup and reload detour conditional in GrassField.Install. The standalone registry still installs the pass. NWNAnalog supplies the real per-scene list and owns the binding in GrassAtlas.Bridge.cs. No edits to the pristine checkout, the material reader, count readers, border code, classification, shaders or renderer settings.

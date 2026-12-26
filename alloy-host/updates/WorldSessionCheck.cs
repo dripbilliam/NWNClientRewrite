@@ -231,6 +231,45 @@ internal static unsafe class WorldSessionCheck
         }
     }
 
+    // Installed TTR01 tile 50 uses a height transition of five. The terrain
+    // is a grid tile, with a separate WOK on installations that provide one.
+    private static void PlaceGrassTile(DbId scene, nint world)
+    {
+        const string name = "ttr01_g01_01";
+        TileBuild.SetTileset(5f, "TTR01");
+        var pos = TileBuild.CellPos(0, 0, 0);
+        var model = ModelCache.Acquire(name, out string? why) ?? throw new InvalidDataException(why);
+        try
+        {
+            if (model.Nodes.Any(n => n.Reference is { Model.Length: > 0 }))
+                throw new InvalidDataException("The grass test tile now requires child model ownership.");
+            int tile = TileBuild.PlaceWithRing(scene, model, pos, 0, 0);
+            if (tile < 0 || TileBuild.At(scene, pos) != tile || !SceneDb.Objects.Valid(SceneDb.TileObj[tile]))
+                throw new InvalidDataException($"CX rejected {name}.");
+        }
+        finally { ModelCache.Release(model); }
+        ((delegate* unmanaged<nint, void>)SceneSlots.Table[25])(world);
+        DbAnim.Settle();
+        DbFeed.FoldFrame();
+        MeshArena.Pump();
+
+        int surfaces = 0, parts = 0;
+        for (int p = 0; p < SceneDb.Parts.High; ++p)
+        {
+            if (!SceneDb.Parts.LiveAt(p) || !SceneDb.PartEnabled[p] || SceneDb.PartKindOf[p] != PartKind.Aabb) continue;
+            GrassField.MeshDefHas(p, scene, out bool eligible);
+            if (!eligible) continue;
+            if (SceneDb.PartReveal[p] <= 0 || SceneDb.PartRadius[p] <= 0)
+                throw new InvalidDataException("The installed grass surface is hidden or empty.");
+            ++parts;
+            foreach (var face in SceneDb.PartMeshDef[p]!.Faces)
+                if (face.Surface == 3) ++surfaces;
+        }
+        Console.WriteLine($"CX grass tile {name} eligible={parts} surface3={surfaces} inline={TileBuild.Plan(model).AabbNodes}");
+        if (surfaces == 0 || ModelCache.RefsOf(model) == 0)
+            throw new InvalidDataException("No live installed tile with grass surfaces.");
+    }
+
     private static void Draw(bool reentry, DbId gui, DbId panel, DbId bar, bool leaveDuringHold = false,
         string? drive = null)
     {
@@ -271,6 +310,8 @@ internal static unsafe class WorldSessionCheck
             try { CasterPass.RetireStandaloneModule(); throw new InvalidDataException("Retired active casters."); }
             catch (InvalidOperationException e) when (e.Message == "Cannot retire a live caster set.") { }
             PresentTarget.Ensure(640, 360);
+            Grass.Style.Set(reentry ? Grass.StyleBlades : Grass.StyleTextures);
+            PlaceGrassTile(scene, world);
             GrassField.CheckGrassAdmission(scene);
             WindowInputs.PublishViewport(1, .016f);
             var model = ModelCache.Acquire("plc_x0_jar", out string? why) ?? throw new InvalidDataException(why);
@@ -478,6 +519,7 @@ internal static unsafe class WorldSessionCheck
             DbCamera.Destroy(camera);
             lights.Dispose();
             LiveClient.RetireUntiledPlacements(scene);
+            if (SceneDb.Tiles.Live != 0) throw new InvalidDataException("Grass terrain survived scene retirement.");
             if (world != 0) Facade.Retire(world);
             DbScene.Destroy(scene);
         }

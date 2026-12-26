@@ -83,6 +83,21 @@ namespace CX.Alloy
                 $"name={TexRegistry.ResrefOf(id)} references={TexRegistry.GrassCheckReferences(id)}");
             if (!full || tid == 0 || handle == 0 || TexRegistry.GrassCheckReferences(id) != 1)
                 throw new InvalidDataException("The installed grass atlas was not resident after presentation.");
+            HostRecorded();
+            VkFrame frame = VkLast(out bool ground);
+            bool matched = false;
+            for (int k = 0; k < frame.Slots; ++k)
+                if (VkSlot(k, out _, out _) == tid) matched = true;
+            bool blades = Grass.Style.V == Grass.StyleBlades;
+            bool classified = _cls[3].Done && _cls[3].Tid == tid;
+            Console.WriteLine($"CX grass submission blades={blades} card={matched} classified={classified} " +
+                $"kinds={_cls[3].Kinds} near={frame.BladeNear} far={frame.BladeFar} patches={frame.Patches} " +
+                $"faces={_faceCount} ground={ground} atlas={_vkg.Tids[3]}");
+            if (_bg.AabbEnrolled == 0 || _faceCount == 0 || _hostDraws == 0 || frame.Patches == 0 ||
+                !_vkg.Live[3] || _vkg.Tids[3] != tid || _refused != 0 || _dbOverflow != 0)
+                throw new InvalidDataException("Missing CX grass submission for the installed surface.");
+            if (blades ? !classified || _cls[3].Kinds == 0 || frame.BladeNear + frame.BladeFar == 0 : !matched)
+                throw new InvalidDataException("Missing the requested CX grass style.");
         }
 
         internal static void CheckGrassDeparture(DbId scene)
