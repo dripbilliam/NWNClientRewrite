@@ -1039,6 +1039,12 @@ Carry forward the narrow #44 keyboard and keyboard-owner release access under th
 
 Use project KnobPanel.Keys.Bridge.cs for the current owner, named key inputs, field and clipboard callbacks, access to the existing service and symmetric release. Allow only the partial declaration in KnobPanelService, key source call sites in KnobPanel.Edit and KnobPanel.Search, and registration and parameter access for settings_keys_bridge.rs in the standalone Rust modules. Keep the original dispatch, priorities, selection, actions, defaults and original-game startup. No changes to key capture, conflict policy, rendering, shaders or the pristine release.
 
+### 116. Connect the v0.18.6 settings shortcut capture to the current window
+
+Self-approved the necessary #44 input access only after pushing and verifying project c2005255d40f76003ebb0bacb713e887d525fe6e with standalone 4597e087636499498e430ea0035569851b9bd1ce. The stock waiting row remained open through both real Escape and F12 in both installed catalogs even with the editor and the window name callbacks bound. Rust key_capture_on_key and mod_bit_of compare fixed SDL codes. KeyNames has no provider for the current window, and the private row and service read SDL directly. A separate file cannot supply those inputs by itself. Replacing events, assigning knob values from the backend or duplicating the capture state machine would bypass CX.
+
+Carry only input declarations, per-call key values, names, live modifier reads and lookup callbacks in named bridge files for KnobPanel, KeyNames and Rust capture. The standalone branch may parameterize the existing comparisons in cx_core ui knob_panel, connect the FFI beside its existing state sanitizer, and allow the scoped calls in KeyNames, KnobPanel.KeyRow and KnobPanelService for this owner. Keep the original parser, key priority, hold, release, mouse handling, choice, conflict and confirmation rules. No changes to other panels, game mapping, command execution, rendering, original startup or pristine sources. The world action lookup and actual frame draw require separate verification.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

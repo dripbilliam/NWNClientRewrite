@@ -7,11 +7,8 @@ namespace CX.Ui
 {
     public sealed partial class KnobPanel
     {
-        internal sealed record WindowNames(uint Ctrl, uint Shift, uint Alt, uint Meta,
-            Func<string, int> Code, Func<int, string> Name);
-
         internal sealed record WindowKeys(ITextInputKeys Field, uint Escape, uint Return, uint KpEnter,
-            uint F1, uint F12, Func<int> Modifiers, WindowNames Keys)
+            uint F1, uint F12, Func<int> Modifiers, Framework.KeyNames.WindowKeys Keys)
         {
             internal uint Find { get; } = checked((uint)Keys.Code("F"));
             internal uint Slash { get; } = checked((uint)Keys.Code("Slash"));
@@ -33,17 +30,19 @@ namespace CX.Ui
                 if (_window == null || _panel.WindowInput != null)
                     throw new InvalidOperationException("Missing or repeated CX settings input owner.");
                 if (input.Field.CopyText == null || input.Field.PasteText == null ||
-                    input.F1 == 0 || input.F12 - input.F1 != 11)
+                    input.Keys.Name == null || input.Modifiers == null || input.F1 == 0 || input.F12 - input.F1 != 11)
                     throw new InvalidDataException("Incomplete CX settings input.");
                 var field = input.Field;
                 ReadOnlySpan<uint> keys = [input.Escape, input.Return, input.KpEnter, input.Find, input.Slash,
                     field.Backspace, field.Delete, field.Left, field.Right, field.Home, field.End,
-                    field.A, field.C, field.X, field.V];
+                    field.A, field.C, field.X, field.V,
+                    input.Keys.Ctrl, input.Keys.Shift, input.Keys.Alt, input.Keys.Meta];
                 for (int i = 0; i < keys.Length; i++)
-                    if (keys[i] == 0 || keys[..i].Contains(keys[i]) || keys[i] >= input.F1 && keys[i] <= input.F12)
+                    if (keys[i] is 0 or > int.MaxValue || keys[..i].Contains(keys[i]) || keys[i] >= input.F1 && keys[i] <= input.F12)
                         throw new InvalidDataException("Invalid or repeated CX settings key.");
             }
             else if (_panel.WindowInput != null) Close();
+            _peek.Spec = null;
             _panel.WindowInput = input;
         }
 

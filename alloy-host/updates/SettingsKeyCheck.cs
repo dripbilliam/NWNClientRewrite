@@ -1,6 +1,7 @@
 using System.Text.Json;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Spellbook;
 using CX.Ui;
 using NWNAnalog.AlloyHost;
 
@@ -46,7 +47,7 @@ internal static class SettingsKeyCheck
             throw new InvalidDataException("Settings retained the menu keyboard.");
     }
 
-    internal static unsafe void Run()
+    internal static unsafe void Run(Action present)
     {
         Control();
         using var doc = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
@@ -67,7 +68,8 @@ internal static class SettingsKeyCheck
         var codes = data.GetProperty("settings_codes").Deserialize<Dictionary<string, int>>()!;
         if (codes["F"] != f || codes["Slash"] != slash || names[(int)keys[14]] != "F12")
             throw new InvalidDataException("Settings key source changed.");
-        var input = new KnobPanel.WindowKeys(field, keys[0], keys[1], keys[2], keys[13], keys[14], () => 0,
+        int held = 0;
+        var input = new KnobPanel.WindowKeys(field, keys[0], keys[1], keys[2], keys[13], keys[14], () => held,
             new(keys[15], keys[16], keys[17], keys[18], name => codes.GetValueOrDefault(name),
                 key => names.GetValueOrDefault(key, "")));
         static bool Dispatch(uint key, int mods = 0, string text = "")
@@ -83,9 +85,14 @@ internal static class SettingsKeyCheck
         {
             if (!KnobFile.Holding) throw new InvalidOperationException("Settings writer is live.");
             KnobPanelService.Open(knob.Group);
-            Send(f, ctrl);
-            Send(0, text: knob.Label);
-            Send(keys[1]);
+            // Locate the same row without needing a keyboard in the unbound control.
+            if (panel.WindowInput == null) panel.SetSearchQuery(knob.Label);
+            else
+            {
+                Send(f, ctrl);
+                Send(0, text: knob.Label);
+                Send(keys[1]);
+            }
             var row = panel.Rows.Single(r => r.K == knob);
             panel.List.Offset = row.Top;
             panel.List.Clamp();
@@ -111,10 +118,118 @@ internal static class SettingsKeyCheck
             }
             finally { KnobPanelService.Close(); }
         }
+        void CaptureLive()
+        {
+            var first = SpellbookKnobs.QuickcastKey;
+            var second = SpellbookKnobs.RadialKey;
+            var master = SpellbookKnobs.Enabled;
+            if (!KnobFile.Holding || master.Enforced || first.Enforced || second.Enforced || UiKnobs.PeekKey.Enforced)
+                throw new InvalidOperationException("Shortcut tests require the isolated startup profile.");
+            string original = UiKnobs.PeekKey.V, oldFirst = first.V, oldSecond = second.V;
+            int writes = KnobFile.Writes;
+            bool enabled = master.V;
+            try
+            {
+                Listen(UiKnobs.PeekKey);
+                Send(keys[0]);
+                if (panel.WaitingAny || !panel.Open || UiKnobs.PeekKey.V != original)
+                    throw new InvalidDataException("Escape did not cancel assignment.");
+                Listen(UiKnobs.PeekKey);
+                Send(keys[14]);
+                if (panel.WaitingAny || UiKnobs.PeekKey.V != "F12")
+                    throw new InvalidDataException($"Function key name missing: {UiKnobs.PeekKey.V}");
+                Listen(UiKnobs.PeekKey);
+                Send(keys[3]);
+                if (panel.WaitingAny || UiKnobs.PeekKey.V != "")
+                    throw new InvalidDataException("Backspace did not clear the binding.");
+                KnobPanelService.Close();
+                UiKnobs.PeekKey.SetTransient(original);
+
+                master.SetTransient(true);
+                Listen(first);
+                Send(keys[15], ctrl);
+                var row = panel.Rows.Single(r => r.K == first);
+                if (!panel.Waiting(row) || panel.KeyBoxText(row) != "Ctrl+...")
+                    throw new InvalidDataException($"Missing held Ctrl prompt: {panel.KeyBoxText(row)}");
+                // Let CX use the held modifier recorded by the preceding key.
+                Send(keys[14]);
+                if (panel.WaitingAny || first.V != "Ctrl+F12")
+                    throw new InvalidDataException($"Missing Quickcast assignment: {first.V}");
+                void Conflict()
+                {
+                    Listen(second);
+                    Send(keys[14], ctrl);
+                    var pending = panel.Rows.Single(r => r.K == second);
+                    if (!panel.Waiting(pending) || panel.KeyWarning?.Contains(first.Label) != true ||
+                        panel.KeyBoxText(pending) != first.V || second.V != oldSecond)
+                        throw new InvalidDataException($"Incorrect pending shortcut: {panel.KeyWarning} {second.V}");
+                }
+                Conflict();
+                Send(keys[0]);
+                if (panel.KeyWarning != null || panel.WaitingAny || !panel.Open || second.V != oldSecond)
+                    throw new InvalidDataException("Conflict cancellation changed the binding.");
+                foreach (uint enter in new[] { keys[1], keys[2] })
+                {
+                    Conflict();
+                    Send(enter);
+                    if (panel.KeyWarning != null || panel.WaitingAny || second.V != first.V)
+                        throw new InvalidDataException("CX did not confirm the pending shortcut.");
+                    Listen(second);
+                    Send(keys[3]);
+                    if (second.V != "") throw new InvalidDataException("Unbinding the second key failed.");
+                }
+
+                Listen(second);
+                held = shift;
+                Send(keys[16], held);
+                present();
+                panel.PollHeldModifier(panel.WindowModifiers!.Value);
+                if (!panel.WaitingAny) throw new InvalidDataException("Shift committed while held.");
+                held = 0;
+                present();
+                panel.PollHeldModifier(panel.WindowModifiers!.Value);
+                if (panel.WaitingAny || second.V != names[(int)keys[16]])
+                    throw new InvalidDataException($"Shift release failed: {second.V}");
+
+                Listen(second);
+                held = ctrl;
+                window.OnMouseButton!(true, 4, (int)window.X + 1, (int)window.Y + 1);
+                held = 0;
+                if (panel.WaitingAny || second.V != "Ctrl+Mouse4")
+                    throw new InvalidDataException($"Missing modified mouse assignment: {second.V}");
+                Listen(second);
+                Send(keys[3]);
+                Conflict();
+                KnobPanelService.StandaloneKeys(null);
+                present();
+                if (panel.KeyWarning != null || panel.WaitingAny || panel.Open || window.WantsKeyboard ||
+                    panel.WindowModifiers != null || panel.CaptureNames != null || second.V != oldSecond ||
+                    KnobFile.Writes != writes)
+                    throw new InvalidDataException("Owner release retained or committed pending input.");
+                KnobPanelService.StandaloneKeys(input);
+                Console.WriteLine("CX capture live peek=F12 clear=backspace conflict=cancel-enter-keypad held=Shift mouse=Ctrl+Mouse4 release=clean writes=0");
+            }
+            finally
+            {
+                held = 0;
+                KnobPanelService.Close();
+                UiKnobs.PeekKey.SetTransient(original);
+                first.SetTransient(oldFirst);
+                second.SetTransient(oldSecond);
+                master.SetTransient(enabled);
+            }
+        }
         try
         {
             KnobPanelService.StandaloneKeys(input with { Return = keys[0] });
             throw new InvalidDataException("Accepted conflicting settings keys.");
+        }
+        catch (InvalidDataException e) when (e.Message.Contains("Invalid or repeated")) { }
+        CaptureControl();
+        try
+        {
+            KnobPanelService.StandaloneKeys(input with { Keys = input.Keys with { Ctrl = keys[0] } });
+            throw new InvalidDataException("Accepted overlapping modifier and Escape.");
         }
         catch (InvalidDataException e) when (e.Message.Contains("Invalid or repeated")) { }
         KnobPanelService.StandaloneKeys(input);
@@ -126,7 +241,7 @@ internal static class SettingsKeyCheck
                 throw new InvalidDataException("Replaced a live keyboard owner.");
             }
             catch (InvalidOperationException e) when (e.Message.Contains("repeated")) { }
-            CaptureControl();
+            CaptureLive();
             KnobPanelService.Open(UiKnobs.G);
             Send(f, SdlKeymod.LCtrl | SdlKeymod.RAlt);
             if (panel.SearchFocused) throw new InvalidDataException("AltGr started search.");
