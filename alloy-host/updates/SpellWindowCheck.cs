@@ -87,6 +87,15 @@ namespace NWNAnalog.Upgrade
 
         internal bool Drawn => _draws != 0;
 
+        internal static void AfterPresentation(int frame, uint[] keys)
+        {
+            if (frame == 0) SpellbookService.CheckWheelOpen();
+            if (frame == 1) SpellbookService.CheckWheelKeys(keys);
+            if (frame == 2) SpellbookService.CheckBookKeys(keys);
+        }
+
+        internal static uint[] Keys => SpellbookService.CheckKeys();
+
         private void Observe(Window window, bool book)
         {
             var draw = window.DrawContent ?? throw new InvalidDataException("Window has no draw callback.");

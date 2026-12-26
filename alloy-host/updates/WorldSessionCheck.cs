@@ -697,6 +697,7 @@ internal static unsafe class WorldSessionCheck
                     throw new InvalidDataException("Unexpected spell window under the loading panel.");
                 (finishLoading ?? throw new InvalidDataException("No loading control owner."))();
                 if (LoadScreen.PanelUp) throw new InvalidDataException("The loading control remained attached.");
+                var spellKeys = SpellWindowCheck.Keys;
                 for (int frame = 0; frame < 3; frame++)
                 {
                     long presented = vk.Presents;
@@ -707,6 +708,7 @@ internal static unsafe class WorldSessionCheck
                     frames.Run(FramePhase.PostPresent);
                     if (vk.Presents != presented + 1 || vk.HostFrameHeld || vk.Faults != 0 || !window.Poll())
                         throw new InvalidDataException("Spell window frame ownership failed. " + vk.LastFault);
+                    SpellWindowCheck.AfterPresentation(frame, spellKeys);
                 }
                 spells.Verify();
                 SpellCatalogCheck.Run(reentry);
