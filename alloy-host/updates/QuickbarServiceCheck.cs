@@ -9,7 +9,7 @@ namespace NWNAnalog.Upgrade;
 internal static class QuickbarServiceCheck
 {
     private static QuickbarInput? _input;
-    private static int _visits;
+    private static int _visits, _escape;
     private static readonly List<int> Pressed = [];
 
     internal static void Original(ExtenderLog log, HookService hooks)
@@ -29,6 +29,7 @@ internal static class QuickbarServiceCheck
         using var doc = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
         var codes = doc.RootElement.GetProperty("settings_codes").Deserialize<Dictionary<string, int>>()!;
         if (Enumerable.Range(1, 12).Any(n => codes[$"F{n}"] <= 0)) throw new InvalidDataException("Missing window keys.");
+        _escape = doc.RootElement.GetProperty("settings_keys")[0].GetInt32();
         var before = UiHost.Windows.ToArray();
         _input = new QuickbarInput
         {
@@ -105,6 +106,19 @@ internal static class QuickbarServiceCheck
             if (QuickbarService.StandaloneShortcut(key, mods) != slot || UiHost.AnyKeyboardOwner ||
                 UiHost.AnySuppressChords || UiHost.DispatchKey((uint)key, mods))
                 throw new InvalidDataException("Quickbar chord did not reach the service.");
+            view.Modifiers = mods;
+            bool ready = UiInputService.ChordGateClear();
+            view.Focused = false;
+            bool unfocused = UiInputService.ChordGateClear();
+            view.Focused = true;
+            view.Typing = true;
+            bool typing = UiInputService.ChordGateClear();
+            view.Typing = false;
+            view.Modal = true;
+            bool modal = UiInputService.ChordGateClear();
+            view.Modal = false;
+            if (ready && !unfocused && !typing && !modal) throw new InvalidDataException("Original gate reads all standalone facts.");
+            Console.WriteLine($"CX quickbar gate original ready={ready} unfocused={unfocused} typing={typing} modal={modal}");
             UiHost.FireChords((uint)key, mods);
             if (Pressed.Count != 0 || QuickbarNative.TypeOf(slot) != 0 || QuickbarNative.SwapReady ||
                 QuickbarNative.TipText(slot) != "")
@@ -125,6 +139,12 @@ internal static class QuickbarServiceCheck
             QuickbarService.StartBinding();
             if (!QuickbarService.StandaloneBinding || !UiHost.AnyKeyboardOwner)
                 throw new InvalidDataException("Quickbar could not acquire keyboard.");
+            view.MouseX = x;
+            view.MouseY = y;
+            if (!UiHost.DispatchKey((uint)_escape, 0) || !QuickbarService.StandaloneBinding)
+                throw new InvalidDataException("Recheck original Escape handling.");
+            Console.WriteLine($"CX quickbar binding control escape={_escape} consumed=True stillBinding=True");
+            view.MouseX = view.MouseY = -1;
             view.Active = false;
             if (view.Slots[slot] != record || QuickbarNative.Read(default, slot) != default ||
                 QuickbarService.StandaloneShortcut(key, mods) != -1 || UiHost.ResolveChord(key) != prior)
