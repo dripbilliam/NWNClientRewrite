@@ -165,6 +165,12 @@ func send_hand_inputs(catalog) -> bool:
 	var worn := planner.armored_models(null, tables, catalog, [], words, colors, channels, -1, PackedInt32Array(), true, 6)
 	if not check(worn.size() > 1 and worn[0].model == hands["6"].body, "Missing installed armor: " + planner.failure): return false
 	hands["armor"] = {"base":record.root.BaseItem, "parts":Array(words), "colors":Array(colors), "models":worn}
+	# Change only the torso's first material for the server look check.
+	channels[7 * 6] = 42
+	var dyed := planner.armored_models(null, tables, catalog, [], words, colors, channels, -1, PackedInt32Array(), true, 6)
+	if not check(dyed.size() == worn.size() and dyed[8].partIndex == 7, "Unexpected dyed armor"): return false
+	hands.armor.channels = Array(channels)
+	hands.armor.dyed = dyed
 	OS.set_environment("NWNANALOG_CHECK_HANDS", JSON.stringify(hands))
 	return OS.has_environment("NWNANALOG_CHECK_HANDS")
 

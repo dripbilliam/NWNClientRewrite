@@ -991,6 +991,12 @@ Carry forward only the #56 head-slot access after verifying project a2c961390130
 
 On the separate branch let the existing standalone input retain the validated helmet selected by Plan and compare its disclosed identity with the existing body key. Refuse a helmet without geometry. Use the actual mounted view instead of registering an original-game item. Pass the result and CX's existing dirty state to the admitted creature or installed row. Keep CX slot priority, validation, retry, framing, lighting and lifetime. No live equipment change, invented ID, armor, cloak, effects, capability announcement, shader or original game edit.
 
+### 107. Read validated chest fields for the standalone v0.18.6 mounted preview
+
+After verifying project f1e58a170d401706245558956e3c9b064fab2c7b with unchanged standalone bundle b4a45c1e62cd8d7b1a2f4d1197ae77a9123cd1d8, carry only the #56 chest input to the separate branch. The project connected both mounted sources to the existing Dressing output. Both installed Vulkan sessions prepared 18 pieces from nw_aarcl001 with all 19 model words and six colors. With the real inventory identity and slot mask, NuiModelGear.Plan still refused the chest before its ChestSlot block and mounted no armor. The block reads a CNWCItem that does not exist here. A separate caller cannot reach that read or the winning token without selecting the outfit itself.
+
+In Plan allow just this slot to read the validated wearable fields from the existing HandInput bridge. Compare the selected disclosed owner with the body key so a reused ID retires its prior copy. Clear the standalone dressing on final release. Keep CX's item validation, slot selection, per-part color parsing, retry, lights, posing, framing and drawing. No changes to cloak or effects, original executable behavior, live gear, server authority, capability announcements, shaders or upstream checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

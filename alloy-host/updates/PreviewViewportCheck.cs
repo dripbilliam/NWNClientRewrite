@@ -900,21 +900,77 @@ internal static unsafe class PreviewViewportCheck
                 void SupplyChest() => InventoryAppearance.Publish(inputs.Inventory, headId, chestBase, 0, chestWords, chestColors);
                 inputs.Disclosed = true;
                 SupplyChest();
-                expectedField = "wear";
-                expectedReason = "body equipment source is not bound";
-                expectedRefusal = "2a";
+                DbId[] CheckArmor(InventoryAppearance? known, bool dyed = false)
+                {
+                    for (int frame = 0; frame < 60 && Resolve(widget!) == 0; ++frame) Present();
+                    var gear = slot.Gear;
+                    if (Resolve(widget!) != id || !slot.Rendered || !gear.Dress.Armor || gear.Dress.Cloak ||
+                        gear.Input == null || !ReferenceEquals(gear.Input.ArmorOwner, known) || gear.Waiting ||
+                        slot.Doll.Mounted is not NuiModelView.IPieceViewport armorView ||
+                        inputs.Opens != 0 || NuiModelView.AdmittedCreature(null) != null)
+                        throw new InvalidDataException($"Missing CX chest item {gear.RefusedWhy}.");
+                    var body = armorView.ItemPieces.ToArray();
+                    var recipe = chestData.GetProperty(dyed ? "dyed" : "models");
+                    var area = Facade.SceneId(slot.Doll.Scene);
+                    if (body.Length != 18 || body[0] != Facade.ObjectId(slot.Doll.Model) ||
+                        SceneDb.SceneIsWorld[area.Index] || DbAnim.GetAnimation(body[0], "pause1", out float at, out _) == 0 || at <= 0)
+                        throw new InvalidDataException("Wrong armor scene, body or idle.");
+                    for (int i = 0; i < body.Length; i++)
+                    {
+                        var part = recipe[i];
+                        var piece = body[i];
+                        if (!SceneDb.Objects.Valid(piece) || SceneDb.ObjScene[piece.Index] != area ||
+                            SceneDb.ObjModel[piece.Index]?.Name != part.GetProperty("model").GetString() ||
+                            i > 0 && (!DbAnim.Grafted(piece.Index) || SceneDb.ObjSeamAppendOwner[piece.Index] != body[0]))
+                            throw new InvalidDataException($"Invalid armor owner at {i}.");
+                        var rows = part.GetProperty("plt_rows");
+                        for (int layer = 0; layer < 10; layer++)
+                            if (PltColors.Row(piece, layer) != rows[layer].GetInt32())
+                                throw new InvalidDataException($"Wrong armor palette on piece {i} layer {layer}.");
+                    }
+                    return body;
+                }
                 Update("wear", "2a");
+                var equipped = CheckArmor(inputs.Inventory[headId]);
+                Update("lightambient", "#ff0000");
+                var armorRed = Present(id);
+                Update("lightambient", "#00ff00");
+                var armorGreen = Present(id);
+                SupplyChest();
                 Present();
-                document!.Tick();
-                if (expectedRefusal != null || slot.Gear.Dress.Armor || slot.Gear.Waiting || inputs.ItemReads == 0 ||
-                    slot.Doll.Mounted is not NuiModelView.IPieceViewport undressed || !undressed.ItemPieces.IsEmpty ||
-                    inputs.Opens != 0 || NuiModelView.AdmittedCreature(null) != null)
-                    throw new InvalidDataException("Unexpected armor result before CX dressing access.");
-                Console.WriteLine("CX armor control nw_aarcl001 words=19 pieces=18 slot=chest refused=wear mounted=0");
-                expectedField = "target";
-                expectedReason = "appearance row unavailable";
+                if (armorRed.Red <= armorRed.Green || armorGreen.Green <= armorGreen.Red ||
+                    !equipped.SequenceEqual(CheckArmor(inputs.Inventory[headId])))
+                    throw new InvalidDataException($"Chest light or identity changed {armorRed} -> {armorGreen}.");
+                Console.WriteLine($"CX armor nw_aarcl001 pmh0 grafts=17 palette=180 red={armorRed.Red} green={armorGreen.Green} repeat=stable");
+                int inventoryEpoch = ServerPolicy.Epoch;
+                InventoryAppearance.Publish(inputs.Inventory, headId, chestBase, -1, [], []);
+                SupplyChest();
+                if (Resolve(widget!) != 0) throw new InvalidDataException("Stale armor after ID reuse.");
+                var secondSuit = CheckArmor(inputs.Inventory[headId]);
+                if (equipped.Any(piece => SceneDb.Objects.Valid(piece))) throw new InvalidDataException("Old armor remained.");
+                int armorReads = inputs.ItemReads;
+                inputs.Disclosed = false;
+                if (Resolve(widget!) != 0) throw new InvalidDataException("Undisclosed chest remained visible.");
+                Present();
+                if (secondSuit.Any(piece => SceneDb.Objects.Valid(piece)) || slot.Gear.Dress.Armor ||
+                    slot.Gear.Input?.ArmorOwner != null || !slot.Gear.Waiting || inputs.ItemReads != armorReads ||
+                    ServerPolicy.Epoch != inventoryEpoch)
+                    throw new InvalidDataException("Withdrawn armor remained mounted.");
+                // CX parses the literal with one per-part color on the torso.
+                string chestLook = "@look:00104d00" + string.Concat(chestWords.Select(word => word.ToString("x4"))) +
+                    string.Concat(chestColors.Select(value => value.ToString("x2"))) +
+                    Convert.ToHexString(chestData.GetProperty("channels").EnumerateArray().Select(v => v.GetByte()).ToArray());
+                Update("wear", chestLook);
+                var dyedBody = CheckArmor(null, dyed: true);
+                if (slot.Gear.Dress.ArmorPartColors[42] != 42 || PltColors.Row(dyedBody[8], 6) != 1280 + 42)
+                    throw new InvalidDataException("CX lost the torso's selected color.");
+                Update("target", "app:127");
                 Update("wear", "");
                 Present();
+                if (dyedBody.Any(piece => SceneDb.Objects.Valid(piece)) || slot.Gear.Dress.Armor || slot.Gear.Input != null ||
+                    slot.Gear.Waiting || slot.Doll.Mounted is not NuiModelView.IPieceViewport reset || !reset.ItemPieces.IsEmpty)
+                    throw new InvalidDataException("Stale dressing after switching to a bare row.");
+                Console.WriteLine("CX armor reuse=fresh withdrawal=hidden literal=dyed torso=42 clear=clean");
                 inputs.Disclosed = false;
                 inputs.Inventory.Clear();
                 inputs.ItemReads = 0;
