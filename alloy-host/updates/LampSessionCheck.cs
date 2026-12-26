@@ -14,7 +14,8 @@ namespace NWNAnalog.Upgrade;
 // withdraw it. Observe the cube actually bound by CX for the same light.
 internal sealed unsafe class LampSessionCheck : IDisposable
 {
-    private DbId _lamp;
+    private DbId _lamp, _mobile;
+    private static readonly Vector3 Origin = new(4, 4, 0);
     private Vector3 _offset, _colour, _initial;
     private nint _id;
     private int _phase;
@@ -30,6 +31,20 @@ internal sealed unsafe class LampSessionCheck : IDisposable
         for (int i = 0; i < entries.Count; ++i) if (entries[i] == shell) ++matches;
         if (matches != (expected ? 1 : 0)) throw new InvalidDataException("Unexpected CX attachment count.");
     }
+    private void AdmitMobile(SeamRegistry registry, DbId scene, nint world)
+    {
+        var create = (delegate* unmanaged<nint, nint, nint, nint>)registry.Replacements
+            .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
+        nint shell;
+        fixed (byte* model = "plc_x0_jar\0"u8) shell = create((nint)model, 0, 0);
+        _mobile = Facade.ObjectId(shell);
+        if (!SceneDb.Objects.Valid(_mobile)) throw new InvalidDataException("Missing mobile jar.");
+        ObjectSlots.JoinScene(_mobile, shell, scene, world);
+        LiveArea.PoseRoot(_mobile, Origin, Quaternion.Identity);
+        _lamp = LiveArea.CreateLamp(create, scene, world, _mobile, _offset, _colour);
+        CheckParent(_mobile, _lamp, true);
+    }
+
     internal int Count => _lamp.IsNull ? 0 : 1;
 
     private void RejectRetired(DbId scene, nint world, DbId obj, DbId parent)
@@ -77,15 +92,22 @@ internal sealed unsafe class LampSessionCheck : IDisposable
             ++_phase;
             return false;
         }
-        if (_phase == 4)
+        if (_phase is 4 or 7)
         {
             if (Array.IndexOf(FrameInputs.LocalLightId, _id, 0, FrameInputs.LocalLightCount) >= 0 ||
                 Array.IndexOf(FrameInputs.AreaLightId, _id, 0, FrameInputs.LiveLightCount) >= 0)
                 throw new InvalidDataException("Withdrawn lamp is still live.");
-            Console.WriteLine("CX lamp withdrawn from live lighting and local casters");
+            if (_phase == 4)
+            {
+                Console.WriteLine("CX lamp withdrawn from live lighting and local casters");
+                AdmitMobile(registry, scene, world);
+                ++_phase;
+                return false;
+            }
+            Console.WriteLine("CX parent movement and attached lamp retirement verified");
             ++_phase;
         }
-        if (_phase == 5) return true;
+        if (_phase == 8) return true;
 
         DbLight light = default;
         int found = 0;
@@ -101,7 +123,7 @@ internal sealed unsafe class LampSessionCheck : IDisposable
         bool bound = (uint)slot < (uint)CasterPass.CubeCount;
         int faces = bound ? CasterPass.ShadowObservation.LocalCubeFaces(slot, false) : 0;
         int moving = bound ? CasterPass.ShadowObservation.LocalCubeFaces(slot, true) : 0;
-        CheckParent(parent, _lamp, _phase < 3);
+        CheckParent(_phase >= 5 ? _mobile : parent, _lamp, _phase != 3);
         Console.WriteLine($"CX lamp phase={_phase} faces={faces} moving={moving} found={found} id={light.Id} row={row} local={local} " +
             $"slot={slot} bound={FrameInputs.LightsWithCube} at={light.Position} colour={light.Colour} shadow={light.Def?.Shadow}");
         if ((faces != 6 && moving != 6) || found != 1 || light.Id == 0 || !light.Enabled || light.Colour != _colour ||
@@ -111,7 +133,21 @@ internal sealed unsafe class LampSessionCheck : IDisposable
             CasterPass.CubeFade[slot] <= 0 || Vector3.Distance(CasterPass.CubeLight[slot].At, light.Position) > .001f)
             throw new InvalidDataException("Missing native lamp, shadow cube or receiver binding.");
 
-        if (_phase == 1)
+        if (_phase == 5)
+        {
+            _initial = light.Position;
+            _id = light.Id;
+            // Change only the prop. The attachment and the light controller remain untouched.
+            LiveArea.PoseRoot(_mobile, Origin + Vector3.UnitY, Quaternion.Identity);
+            LiveArea.AnimateScene(world, .016f);
+        }
+        else if (_phase == 6)
+        {
+            if (light.Id != _id || Vector3.Distance(light.Position, _initial + Vector3.UnitY) > .001f)
+                throw new InvalidDataException("Parent motion failed to carry the light and its shadow together.");
+            Dispose();
+        }
+        else if (_phase == 1)
         {
             _initial = light.Position;
             _id = light.Id;
@@ -138,9 +174,19 @@ internal sealed unsafe class LampSessionCheck : IDisposable
 
     public void Dispose()
     {
-        if (_lamp.IsNull) return;
-        ObjectSlots.DestroyRecord(_lamp);
-        if (SceneDb.Objects.Valid(_lamp)) throw new InvalidDataException("Lamp survived CX retirement.");
-        _lamp = default;
+        if (!_lamp.IsNull)
+        {
+            ObjectSlots.DestroyRecord(_lamp);
+            if (SceneDb.Objects.Valid(_lamp)) throw new InvalidDataException("Lamp survived CX retirement.");
+            _lamp = default;
+        }
+        if (!_mobile.IsNull)
+        {
+            var shell = Facade.ObjectShell(_mobile);
+            if (shell == 0 || new Gob(shell).AttachArray.Count != 0)
+                throw new InvalidDataException("Retired lamp remained on the mobile jar.");
+            ObjectSlots.DestroyRecord(_mobile);
+            _mobile = default;
+        }
     }
 }
