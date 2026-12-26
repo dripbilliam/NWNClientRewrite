@@ -34,14 +34,14 @@ async function snapshot(bic) {
   for (const [index,cls] of source.ClassList.entries()) {
     const pool = spellClassInfo(actor,index), classId = cls.Class;
     const field = key => intEntry(rules.classes,classId,key).value;
-    const isSpellCaster = !!field('SpellCaster');
+    const isSpellCaster = field('SpellCaster');
     const name = await session.talkTable.getString(field('Name'));
     assert.ok(name.length);
     classes.push({
       classId,level:cls.ClassLevel,name,school:cls.School ?? 255,
       domain1:cls.Domain1 ?? 255,domain2:cls.Domain2 ?? 255,
-      isSpellCaster, memorizesSpells:!!field('MemorizesSpells'),
-      spellbookRestricted:!!field('SpellbookRestricted'),pickDomains:!!field('PickDomains'),
+      isSpellCaster, memorizesSpells:field('MemorizesSpells'),
+      spellbookRestricted:field('SpellbookRestricted'),pickDomains:field('PickDomains'),
       spellsPerDayLeft:bytes(pool.perDay),
       minAbilityMet:levels(lv => !!spellMinAbilityMet(actor,index,lv,rules,providers)),
       gainWithBonus:bytes(levels(lv => spellGainWithBonus(actor,index,lv,rules,providers))),
@@ -49,7 +49,7 @@ async function snapshot(bic) {
       known:pool.known,
       memorized:pool.memorized.map((slots,lv) => slots.map((_,slot) => {
         const row = memorizedSlotDetails(pool,lv,slot);
-        return row && {spellId:row.id,metaType:row.metamagic,isDomain:!!row.domain,readied:!!row.ready};
+        return row && {spellId:row.id,metaType:row.metamagic,isDomain:row.domain,readied:row.ready};
       }))
     });
   }
@@ -63,7 +63,11 @@ async function snapshot(bic) {
     feats:source.FeatList.map(f => f.Feat),bonusFeats:bonusFeats(actor),
     metaCosts:bytes([0,1,2,4,8,16,32].map(bit=>metamagicLevelCost(rules,bit))),
     numClasses:rules.classes.orderedRows.length,classes,domains};
-  const out = {facts,name:actor.name};
+  const door = session.currentArea.objects.map(id => session.registry.get(id)).find(o => o?.objectType === 10);
+  assert.ok(door && door.areaId === actor.areaId);
+  const [dx,dy,dz] = door.position;
+  const out = {facts,name:actor.name,doorId:door.id,
+    door:{type:door.objectType,overrideName:door.name,position:{x:dx,y:-dz,z:dy}}};
   if (bic === 'wizard.bic') {
     // Withdraw only one of the installed wizard's two Light slots.
     const light = 100, lv = 0, slot = 1;

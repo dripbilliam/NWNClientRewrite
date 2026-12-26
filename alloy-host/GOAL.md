@@ -1069,6 +1069,12 @@ Carry forward only the approved #39 spell table access after verifying pushed pr
 
 Limit the separate source branch to the read in SpellbookNative.GetSpellInfo and letting its existing ReadValidSubSpells loop take the raw child span. Keep the engine overload. Put the live table, physical fields including FeatID, ownership, replacement and release in NWNAnalog's SpellCatalog.Bridge.cs. Use CX's existing ClearCaches, icon decoding, names, fallback IDs, validation, sub-radial selection and cache. No original executable change, shader, fabricated pointer, private cache writes, spell selection, action, snapshot or window exception here.
 
+### 121. Read the standalone player's actual class and target facts in v0.18.6
+
+Carry forward the approved #39 SpellbookNative player, class, feat, known and prepared slot, use, rule and target inputs only. Verified project 9bc5d7c0862cdbe5c386c71ced74837796452a09 and matching standalone 78c302eec84c54bb3bb6c4bbd7e08191804f2f1f. In both installed sessions with a working spell catalog, the original FillSnapshot returned no player on entry or reentry. The four Chapter 1 server profiles had 122 prepared and 116 known entries. The only caller of private AggregateReadySpells is FillSnapshot. Its inputs are an output object and a target ID. A bridge alone cannot supply the hardwired player, stats, rules and target pointers. Prefilling its output would also be cleared at the start of the call. No game memory proxies, fabricated slots or alternate aggregation.
+
+Use NWNAnalog SpellSnapshot.Bridge.cs for raw facts, scope validation and access to the current owner in SpellCatalog.Bridge.cs. Allow only the original-game data reads in SpellbookNative.FillSnapshot and its class name, spell level, domain, feat and target readers on the separate branch. Retain CX's own class and slot walks, signed costs, level and domain gates, target precedence, grouping and cache. No authority, actions, live extension or live catalog binding changes. Verify the stock build as well as the registered server characters, withdrawal and owner replacement. Spell UI startup and the pending live client binding are separate.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

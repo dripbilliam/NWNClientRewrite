@@ -26,6 +26,7 @@ internal sealed class SpellbookSpellInput
 internal static class StandaloneSpellCatalog
 {
     private static SpellbookInput? _owner;
+    internal static SpellbookInput? Owner => _owner;
     internal static SpellbookSpellInput[]? Current => _owner?.Spells;
 
     internal static void Bind(SpellbookInput input)

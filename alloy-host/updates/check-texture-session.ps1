@@ -331,8 +331,8 @@ if ($rc -or
 
 foreach ($sessionLog in $log,$modelLog) {
     foreach ($again in 'False','True') {
-        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell player control reentry=$again players=4 slots=[1-9]\d* known=[1-9]\d* snapshots=0$").Count -ne 1) {
-            throw "Missing CX player control on reentry=$again"
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell player reentry=$again players=4 slots=122 known=116 domains=[1-9]\d* spontaneous=[1-9]\d* uses=2-1 gain=independent zero=retained target=clean released=all$").Count -ne 1) {
+            throw "Missing CX spell snapshot on reentry=$again"
         }
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell catalog reentry=$again rows=[1-9]\d* named=[1-9]\d* high=[1-9]\d* parents=[1-9]\d* refresh=clean invalid=refused released=all$").Count -ne 1) {
             throw "Missing CX spell catalog on reentry=$again"

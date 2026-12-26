@@ -28,13 +28,13 @@ internal static class SpellCatalogCheck
         }
         if (named == 0 || feats == 0 || children == 0)
             throw new InvalidDataException($"No named spells, feats or children {named} {feats} {children}.");
+        SpellSnapshotCheck.Run(reentry, labels, fields);
         var input = new SpellbookInput();
         var other = new SpellbookInput();
         StandaloneSpellCatalog.Publish(input, labels, fields);
         StandaloneSpellCatalog.Bind(input);
         try
         {
-            SpellSnapshotCheck.Run(reentry);
             int resolved = 0;
             uint sample = uint.MaxValue;
             for (uint i = 0; i < rows; i++)
