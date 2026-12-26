@@ -96,6 +96,7 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
         var selected = SceneFeed.BlindLights;
         var input = _inputs[index];
         var id = _riders[index] = Create(registry, input.Model);
+        if (index == 2) LiveClient.CheckLightShell(id);
         LiveArea.SyncPreviewLight(id, _body, _scene, input, input.Attached);
         if (DbAnim.PlayAnimation(id, input.Clip, input.Speed, 3, 0) == 0)
             throw new InvalidDataException($"Missing installed preview animation {input.Clip}.");

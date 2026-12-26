@@ -330,6 +330,10 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX player window actor=c_curst row=16 world=True app=False lookup=False dress=False red=[1-9][0-9]* green=[1-9][0-9]* clip=crun readmission=fresh withdrawal=clean$').Count -ne 1) {
         throw 'Missing live player preview lighting or admission check.'
     }
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX light input declared=640 scale=2.2 yaw=90 z=1.5 unbound=identity').Count -ne 3 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX light input owners released=3').Count -ne 1) {
+        throw 'Missing native light transform or curve release check.'
+    }
     # DbCamera.ClipToScreen clips the 3D pass to this 640x360 window.
     # Both catalog uploads use the full 256x400 crop on that same texture.
     $portrait = (Select-String -LiteralPath $sessionLog -Pattern 'Stand-in texture (\d+) matched all 102400').Matches[0].Groups[1].Value

@@ -68,7 +68,7 @@ public static unsafe partial class LiveClient
             Console.Error.WriteLine(_fileError);
             return 1;
         }
-        finally { _testFiles = _nextFiles = null; InstalledWeatherModels = null; InstalledThunder = null; }
+        finally { ClearLightInputs(); _testFiles = _nextFiles = null; InstalledWeatherModels = null; InstalledThunder = null; }
     }
 
     [UnmanagedCallersOnly]

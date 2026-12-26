@@ -740,6 +740,7 @@ void bind_client() {
  bind("StormAudio", api.storm_audio);
 #endif
 #ifdef NWNANALOG_TEXTURE_CHECK
+ bind("CheckLightInput", api.effect_curves);
  bind("CheckTextureSession", api.check_catalog);
  bind("TextureSessionError", api.last_error);
 #else
@@ -3498,7 +3499,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
  }
 #ifdef NWNANALOG_TEXTURE_CHECK
- if (method.op != Op::CheckCatalog && method.op != Op::AreaClockVersion &&
+ if (method.op != Op::CheckCatalog && method.op != Op::EffectCurves && method.op != Op::AreaClockVersion &&
      method.op != Op::AreaLightTurn && method.op != Op::WeatherModels && method.op != Op::StormAudio) return "Isolated texture check only";
 #endif
  if (method.op != Op::AreaClockVersion) bind_client();

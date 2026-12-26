@@ -96,6 +96,21 @@ func check_area_turns() -> bool:
 	print("CX area turns verified across midnight with legacy color inputs disconnected")
 	return true
 
+func send_light_inputs() -> Array[WeakRef]:
+	const TransformInputs = preload("res://systems/native_data/effect_transform.gd")
+	var channels := []
+	for value in [2.2, 1.0, 1.0, 90.0, 0.0, 0.0, 0.0, 0.0, 1.5, 1.25]:
+		channels.append({"value":value})
+	var source := {"legacy":{"channels":channels}}
+	var declared: PackedByteArray = TransformInputs.declaration(source)[2]
+	var owners: Array[WeakRef] = []
+	for serial in range(1, 4):
+		var curves := TransformInputs.curves(source)
+		owners.append(weakref(curves))
+		if not check(ClassDB.class_call_static(&"NwnAlloy", &"effect_curves", 1, serial,
+				declared, curves).is_empty(), "Effect curve handoff failed"): break
+	return owners
+
 func run(root: String, scratch: String) -> bool:
 	var session := OS.get_cmdline_user_args().size() == 2 and OS.get_cmdline_user_args()[1] in ["session", "session-model"]
 	var custom_weather := session and OS.get_cmdline_user_args()[1] == "session-model"
@@ -159,6 +174,7 @@ func run(root: String, scratch: String) -> bool:
 		if not GDExtensionManager.is_extension_loaded(extension):
 			if not check(GDExtensionManager.load_extension(extension) == GDExtensionManager.LOAD_STATUS_OK,
 					"Cannot load the texture check extension"): return false
+		var curves: Array[WeakRef] = []
 		var device
 		if ClassDB.class_has_method(&"NwnAlloy", &"weather_models"):
 			var parser := preload("res://systems/native_data/two_da.gd").new()
@@ -172,7 +188,12 @@ func run(root: String, scratch: String) -> bool:
 			device = load("res://tools/alloy/storm_audio_check.gd").new()
 			get_root().add_child(device)
 			if not check(device.begin(catalog), "Unable to bind installed thunder samples"): return false
+			curves = send_light_inputs()
+			if curves.size() != 3 or curves.any(func(ref: WeakRef) -> bool: return ref.get_ref() == null): return false
 		var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
+		if not curves.is_empty():
+			if not check(curves.all(func(ref: WeakRef) -> bool: return ref.get_ref() == null), "Retained effect curves"): return false
+			print("CX light input owners released=", curves.size())
 		if is_instance_valid(device):
 			check(device.finish(), "CX thunder playback")
 			retired_audio.append_array(device.world_audio.retired_players)
