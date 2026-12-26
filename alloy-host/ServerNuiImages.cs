@@ -62,7 +62,7 @@ internal sealed unsafe partial class ServerNuiBody
         if (name.StartsWith('@') && !name.StartsWith(ImageNames.Item, StringComparison.Ordinal) &&
             !name.StartsWith(ImageNames.Look, StringComparison.Ordinal) && !name.StartsWith(ImageNames.Model, StringComparison.Ordinal))
             throw new NotSupportedException("Unsupported server NUI image type.");
-        if (!UiHostService.StandaloneActive || !RadialIcons.Standalone)
+        if (!UiHostService.StandaloneActive || !ItemArtwork.Standalone)
             throw new InvalidOperationException("Server NUI images require the active CX icon catalog.");
 
         float w = Dimension(region, "w", 0, index), h = Dimension(region, "h", 0, index);

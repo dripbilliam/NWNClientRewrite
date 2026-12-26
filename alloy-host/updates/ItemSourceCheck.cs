@@ -91,6 +91,22 @@ namespace NWNAnalog.Upgrade
                 var next = NuiItemIcons.Known(context, client);
                 if (next == null || next == first || !ReferenceEquals(next, _items[client]))
                     throw new InvalidDataException("Re-admission reused a retired item.");
+                var sheet = TexRegistry.ReadResourceBytes("ihelm_001", ResTypes.Plt, out var reason)
+                    ?? throw new InvalidDataException(reason ?? "No installed helm.");
+                if (!PltImage.Parse(sheet, out int pw, out int ph, out _, out _, out reason))
+                    throw new InvalidDataException(reason);
+                Span<byte> name = stackalloc byte[CX.Services.Radial.RadialIcons.ResRefLen];
+                name.Clear();
+                "ihelm_001"u8.CopyTo(name);
+                var frame = CX.Services.Radial.IconFrames.Read(name, true);
+                bool objectLookup = SymbolMap.Require(log, "Window item identity", SymbolMap.AppManager, SymbolMap.GetGameObject);
+                bool prepare = SymbolMap.Require(log, "Window item prepare", SymbolMap.NkLoadImg, SymbolMap.ExoResManGet);
+                bool raster = SymbolMap.Require(log, "Window item sheet", SymbolMap.AurGetLayeredRasterWrapper, SymbolMap.PaletteImage);
+                bool ready = ResLocate.Attach(out _);
+                Console.WriteLine($"CX window sheet lookup={objectLookup} hooks={prepare} raster={raster} sheet={pw}x{ph} master={PltPalettes.Loaded} ready={ready} frame={frame.Known}");
+                if (objectLookup || prepare || raster || ready || !PltPalettes.Loaded || pw != 64 || ph != 64 ||
+                    !frame.Known || frame.Tw != pw || frame.Th != ph)
+                    throw new InvalidDataException("Review item access control.");
                 if (Capabilities.Collect("0.18.6").Any(k => k.Name is "cx_cap_itemicon" or "cx_cap_lookicon"))
                     throw new InvalidDataException("The item input alone advertised image support.");
             }

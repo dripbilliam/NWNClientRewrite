@@ -11,7 +11,7 @@ internal sealed partial class LiveArea
     private sealed record WorldItem(Body SourceBody, long OwnerNative, long OwnerKnown,
         long ItemNative, long ItemKnown, uint Slot, InventoryAppearance Appearance)
     {
-        internal RadialIcons.ItemIconSource? Icon;
+        internal ItemArtwork.ItemIconSource? Icon;
         internal bool Used;
 
         internal bool Matches(Body body, in NuiWorldItemInput input) =>
@@ -84,14 +84,14 @@ internal sealed partial class LiveArea
         var source = chat.WorldItemIcon(item, record.Appearance.Gender, out bool rotate);
         if (source == null) return false;
         var icon = record.Icon;
-        if (icon == null || !ReferenceEquals(icon, RadialIcons.FindStandaloneItem(item)) ||
+        if (icon == null || !ReferenceEquals(icon, ItemArtwork.FindStandaloneItem(item)) ||
             icon.Kind != source.Kind || icon.Width != source.Width || icon.Height != source.Height ||
             icon.CanRotate != rotate || !icon.Names.AsSpan().SequenceEqual(source.Names) ||
             !icon.Rows.AsSpan().SequenceEqual(source.Rows))
         {
             _worldItemIcons ??= new PlayerItemIcons(this);
             _worldItemIcons.Set(item, source.Kind, source.Width, source.Height, rotate, source.Names, source.Rows);
-            record.Icon = RadialIcons.FindStandaloneItem(item)
+            record.Icon = ItemArtwork.FindStandaloneItem(item)
                 ?? throw new InvalidOperationException("Missing NUI world item icon.");
         }
         record.Used = true;
@@ -99,7 +99,7 @@ internal sealed partial class LiveArea
     }
 
     internal bool NuiWorldItemIconCurrent(uint item) =>
-        _nuiWorldItems.GetValueOrDefault(item)?.Icon is { } icon && ReferenceEquals(icon, RadialIcons.FindStandaloneItem(item));
+        _nuiWorldItems.GetValueOrDefault(item)?.Icon is { } icon && ReferenceEquals(icon, ItemArtwork.FindStandaloneItem(item));
 
     private void WithdrawNuiEquipment(uint item)
     {

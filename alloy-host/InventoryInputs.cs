@@ -8,41 +8,9 @@ using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
 
-// One CX item catalog for the controlled player. Neither window owns the
-// other's icon references. CX holds the actual layers, including replacements.
-internal sealed class PlayerItemIcons : IDisposable
+internal sealed partial class PlayerItemIcons
 {
-    private readonly HashSet<uint> _items = new();
-    private readonly LiveArea _area;
-    internal PlayerItemIcons(LiveArea area)
-    {
-        _area = area;
-        if (area.IconOwners.Count == 0) RadialIcons.BeginStandalone();
-        area.IconOwners.Add(this);
-    }
-
-    internal void Set(uint item, IconKind kind, int width, int height, bool rotate,
-                      ReadOnlySpan<string> names, ReadOnlySpan<int> rows)
-    {
-        ObjectDisposedException.ThrowIf(!_area.IconOwners.Contains(this), this);
-        RadialIcons.SetStandaloneItem(item, kind, width, height, rotate, names, rows);
-        _items.Add(item);
-    }
-
-    internal void Remove(uint item)
-    {
-        if (_items.Remove(item) && !_area.IconOwners.Any(owner => owner._items.Contains(item)))
-            RadialIcons.RemoveStandaloneItem(item);
-    }
-
-    public void Dispose()
-    {
-        if (!_area.IconOwners.Remove(this)) return;
-        if (_area.IconOwners.Count == 0) RadialIcons.EndStandalone();
-        else foreach (uint item in _items)
-            if (!_area.IconOwners.Any(owner => owner._items.Contains(item))) RadialIcons.RemoveStandaloneItem(item);
-        _items.Clear();
-    }
+    internal PlayerItemIcons(LiveArea area) : this(area.IconOwners) { }
 }
 
 internal sealed partial class LiveArea
@@ -410,7 +378,7 @@ public static unsafe partial class LiveClient
             if (propertiesCount < 0 || propertiesCount > 0 && properties == null ||
                 modelCount is not (0 or 1 or 3 or 19) || modelCount > 0 && models == null ||
                 colorCount is not (0 or 6) || colorCount > 0 && colors == null ||
-                !RadialIcons.StandaloneItemCells(item, out int width, out int height))
+                !ItemArtwork.StandaloneItemCells(item, out int width, out int height))
                 throw new InvalidDataException($"Incomplete CX inventory item {item}.");
             var active = new ushort[propertiesCount];
             for (int n = 0; n < active.Length; ++n) active[n] = checked((ushort)properties[n]);

@@ -9,8 +9,6 @@ namespace CX.Services.Nui;
 // an area exists. Resolve the current disclosed identity at the point of use.
 internal static unsafe partial class NuiItemIcons
 {
-    internal record IconSource(IconKind Kind, int Width, int Height, string[] Names, int[] Rows);
-
     internal readonly record struct LookRow(bool Known, string DefaultIcon, int EffectRows, int CloakRows,
         int ModelType, string ItemClass, uint EquipSlots);
 
@@ -65,7 +63,7 @@ internal static unsafe partial class NuiItemIcons
 
     internal static void StopStandalone(nint context)
     {
-        if (_owner == 0 || _owner != context || _ref != null || NuiFlush.OwnsStandalone(context))
+        if (_owner == 0 || _owner != context || _ref != null || _windowImages != 0 || NuiFlush.OwnsStandalone(context))
             throw new InvalidOperationException("Stale or busy NUI item image owner.");
         _owner = 0;
         _disclosed = null;

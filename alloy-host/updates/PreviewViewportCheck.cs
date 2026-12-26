@@ -88,7 +88,9 @@ internal static unsafe class PreviewViewportCheck
     internal static void QueueWindow(nint ctx, uint texture)
     {
         if (!GuiPass.Screen(out int width, out int height) ||
-            (NuiModelDoll.OfTexture(texture) is not { Rendered: true } && !GuiPassVk.HasStandin(texture)))
+            (NuiModelDoll.OfTexture(texture) is { } slot
+                ? !slot.Rendered && !GuiPassVk.HasStandin(texture)
+                : !VkTextures.Resident(texture)))
             throw new InvalidDataException("Missing live preview for the window.");
         var box = new Nuklear.Bounds { X = (width - 96) / 2, Y = (height - 96) / 2, W = 96, H = 96 };
         Nuklear.nk_input_begin(ctx);
@@ -118,6 +120,7 @@ internal static unsafe class PreviewViewportCheck
         ServerNuiWindow? document = null;
         NuiModelView.StandaloneImage? widget = null;
         bool playerRejected = false;
+        var artwork = new WindowItemArtworkCheck();
         DbId scene = default, camera = default, model = default;
         try
         {
@@ -208,6 +211,7 @@ internal static unsafe class PreviewViewportCheck
             StandinWindowCheck.Run(log, document!.Context, PresentArt);
             ReleaseOwner();
             OpenOwner(3);
+            artwork.Run(document!.Context, PresentArt);
             slot = LoadWidget();
             primed = NuiFlush.StandaloneFrames;
             if (Present(id) != original || NuiFlush.StandaloneFrames != primed + 1)
@@ -365,7 +369,7 @@ internal static unsafe class PreviewViewportCheck
 
         void OpenOwner(int serial)
         {
-            owner = NuklearContext.FromServer(log, static _ => false, null);
+            owner = NuklearContext.FromServer(log, artwork.Disclosed, null);
             nint ctx = owner.Live.Context;
             if (serial == 1) ServerWindowPolicyCheck.Run(ctx);
             document = new ServerNuiWindow(ctx, serial, serial + 100, "modelview", ModelDocument, OnEvent);

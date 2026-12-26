@@ -316,6 +316,13 @@ foreach ($sessionLog in $log,$modelLog) {
                       'CX rejected live server context release, both lit windows survived card expiry.') {
         if (@(Select-String -LiteralPath $sessionLog -SimpleMatch $marker).Count -ne 1) { throw "Missing item lifetime check $marker" }
     }
+    foreach ($marker in 'CX window sheet lookup=False hooks=False raster=False sheet=64x64 master=True ready=False frame=True',
+                      'CX window artwork helm=64x64 dye=changed sword=3 plain=is_light owners=2 blocked=empty withdrawn=empty same-id=exact retired=clean') {
+        if (@(Select-String -LiteralPath $sessionLog -SimpleMatch $marker).Count -ne 1) { throw "Missing item artwork check $marker" }
+    }
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'NuiItemIcons: @item:2a is not an item this client knows').Count -ne 3) {
+        throw 'Expected the original CX empty icon for shortcut-only, withdrawn and removed artwork.'
+    }
     # DbCamera.ClipToScreen clips the 3D pass to this 640x360 window.
     # Both catalog uploads use the full 256x400 crop on that same texture.
     $portrait = (Select-String -LiteralPath $sessionLog -Pattern 'Stand-in texture (\d+) matched all 102400').Matches[0].Groups[1].Value
