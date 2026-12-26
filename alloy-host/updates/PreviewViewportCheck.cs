@@ -679,27 +679,92 @@ internal static unsafe class PreviewViewportCheck
                 if (Resolve(widget!) != id || source.Opens != opened + 1 || ServerPolicy.Epoch != epoch)
                     throw new InvalidDataException("A valid table failed to restore the row.");
                 fresh = Facade.ObjectId(slot.Doll.Model);
-                string rowSword = NuiModelTarget.Parse(ItemInputs.Sword).Text;
-                expectedField = "wear";
-                expectedReason = "creature source is not bound";
-                expectedRefusal = rowSword;
-                Update("wear", rowSword);
-                Present();
-                document!.Tick();
-                if (expectedRefusal != null || Resolve(widget!) != 0 || SceneDb.Objects.Valid(fresh) ||
-                    source.Opens != opened + 1 || !NuiModelTarget.AppearanceKnown(179) || NuiModelView.AdmittedCreature(null) != null)
-                    throw new InvalidDataException("Unexpected equipment on the unbound appearance row.");
-                Console.WriteLine("CX row hand control installed=True actor=False wear=refused mounts=0 stale=False");
+                int mounts = source.Opens;
+                DbId[] prior = [fresh];
+                DbId priorScene = Facade.SceneId(slot.Doll.Scene);
+                DbId priorCamera = Facade.CameraId(slot.Doll.Camera);
+                void CheckReleasedRow()
+                {
+                    if (prior.Any(piece => SceneDb.Objects.Valid(piece)) ||
+                        SceneDb.Scenes.Valid(priorScene) || SceneDb.Cameras.Valid(priorCamera))
+                        throw new InvalidDataException("A row hand outlived its viewport.");
+                }
+
+                void CheckRowHand(int row)
+                {
+                    if (Resolve(widget!) != 0) throw new InvalidDataException("Stale equipped row before the native frame.");
+                    for (int n = 0; n < 60 && Resolve(widget!) == 0; ++n) Present();
+                    CheckReleasedRow();
+                    if (Resolve(widget!) != id || source.Opens != ++mounts || NuiModelView.AdmittedCreature(null) != null ||
+                        slot.Doll.Mounted is not NuiModelView.IPieceViewport ownerView ||
+                        slot.Gear.Input is not { Right: { Owner: null }, Left: null })
+                        throw new InvalidDataException($"Missing row {row} with a literal sword.");
+                    prior = ownerView.ItemPieces.ToArray();
+                    priorScene = Facade.SceneId(slot.Doll.Scene);
+                    priorCamera = Facade.CameraId(slot.Doll.Camera);
+                    if (prior.Length != 4 || prior[0] != Facade.ObjectId(slot.Doll.Model) ||
+                        SceneDb.ObjModel[prior[0].Index]?.Name != source.AppearanceBody(row) ||
+                        SceneDb.SceneIsWorld[priorScene.Index] || !SceneDb.Cameras.Valid(priorCamera))
+                        throw new InvalidDataException("The dressed row lost its private scene.");
+                    int socket = DbAnim.PartByName(prior[0], "rhand");
+                    if ((socket >= 0) != (row == 127))
+                        throw new InvalidDataException($"Unexpected installed hand socket on row {row}.");
+                    int parent = socket >= 0 ? socket : SceneDb.ObjPartFirst[prior[0].Index];
+                    for (int index = 1; index < prior.Length; ++index)
+                    {
+                        int part = prior[index].Index;
+                        if (!SceneDb.Objects.Valid(prior[index]) || SceneDb.ObjScene[part] != priorScene ||
+                            SceneDb.ObjAttachTo[part] != prior[0] || SceneDb.ObjAttachPart[part] != parent ||
+                            SceneDb.ObjModel[part]?.Name != ItemInputs.Parts[index - 1])
+                            throw new InvalidDataException($"Incorrect equipped part {index} on row {row}.");
+                    }
+                    Update("lightambient", "#ff0000");
+                    var red = Present(id);
+                    Update("lightambient", "#00ff00");
+                    var green = Present(id);
+                    if (red.Red < 8 || red.Red <= red.Green || green.Green < 8 || green.Green <= green.Red ||
+                        !ownerView.ItemPieces.SequenceEqual(prior) || !ReferenceEquals(slot.Doll.Mounted, ownerView) ||
+                        DbAnim.GetAnimation(prior[0], "ctaunt", out float time, out _) == 0 || time <= 0)
+                        throw new InvalidDataException($"Inconsistent lit row {row} with equipment.");
+                }
+
+                void RefusedRow(string target)
+                {
+                    expectedRefusal = target;
+                    if (Resolve(widget!) != 0) throw new InvalidDataException("Retired table or row exposed the old image.");
+                    Present();
+                    document!.Tick();
+                    CheckReleasedRow();
+                    int reads = inputs.Reads;
+                    Present();
+                    Present();
+                    if (expectedRefusal != null || inputs.Reads != reads || Resolve(widget!) != 0 ||
+                        slot.Gear.Input != null || slot.Doll.Mounted != null || source.Opens != mounts)
+                        throw new InvalidDataException("A failed row retained its hands or retried the catalog.");
+                }
+
+                Update("wear", NuiModelTarget.Parse(ItemInputs.Sword).Text);
+                CheckRowHand(179);
+                Update("target", "app:127");
+                CheckRowHand(127);
+                Update("target", "app:179");
+                CheckRowHand(179);
+                _appearance = null;
+                RefusedRow("app:179");
+                _appearance = source;
+                CheckRowHand(179);
+                Update("target", "app:65535");
+                RefusedRow("app:65535");
+                if (NuiModelTarget.AppearanceKnown(65535)) throw new InvalidDataException("Missing row became available.");
+                Update("target", "app:127");
+                CheckRowHand(127);
                 Update("wear", "");
-                expectedField = "target";
-                expectedReason = "appearance row unavailable";
-                expectedRefusal = "app:65535";
-                Update("target", expectedRefusal);
                 Present();
-                document!.Tick();
-                if (expectedRefusal != null || Resolve(widget!) != 0 || SceneDb.Objects.Valid(fresh) ||
-                    source.Opens != opened + 1 || NuiModelTarget.AppearanceKnown(65535))
-                    throw new InvalidDataException("An unavailable appearance escaped refusal.");
+                CheckReleasedRow();
+                if (Resolve(widget!) != id || slot.Gear.Input?.Right != null || source.Opens != mounts + 1 ||
+                    slot.Doll.Mounted is not NuiModelView.IPieceViewport bareRow || !bareRow.ItemPieces.IsEmpty)
+                    throw new InvalidDataException("Appearance failed to return to the bare row.");
+                Console.WriteLine("CX row hand actor=none 179=root 127=rhand 179=root lights=stable table=restored invalid=clean clear=clean");
                 Console.WriteLine("CX appearance replaced withdrawn restored rejected=65535 no stale image or world actor");
             }
             finally { _appearance = null; }

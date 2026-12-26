@@ -42,20 +42,26 @@ internal static unsafe partial class NuiModelView
             v.AppearanceSource = table;
             v.BuildFailed = false;
         }
-        if (actor == null || v.BuildFailed) return false;
+        if ((actor == null && table == null) || v.BuildFailed) return false;
         if (v.Wear.Length != 0 && v.Slot.Gear.Input == null)
         {
             var input = NuiItemIcons.ModelInputs(v.WindowContext)
                 ?? throw new InvalidOperationException("Lost the current window's equipment source.");
             v.Slot.Gear.Input = new(input, v.W, v.H, id => NuiItemIcons.Known(v.WindowContext, id));
         }
-        return true;
+        return actor != null;
     }
+
+    // A row has no world actor. Even while its table is unavailable or
+    // its build failed, its wear string must never reach a game lookup.
+    private static bool UsesWindowHands(ViewData v) =>
+        v.Slot.Gear.Input != null || (v.WindowContext != 0 && v.Tgt.Kind == TargetKind.Appearance && v.Wear.Length != 0);
 
     private static void PlanMountedHands(ViewState s, ViewData v, uint texture)
     {
+        if (v.BuildFailed || (v.Tgt.Kind == TargetKind.Appearance && v.AppearanceSource == null)) return;
         var gear = v.Slot.Gear;
-        var hands = gear.Input!;
+        var hands = gear.Input ?? throw new InvalidOperationException("Missing window hand source.");
         try
         {
             NuiModelGear.Plan(gear, v.Wear, Environment.TickCount64);
@@ -86,12 +92,14 @@ internal static unsafe partial class NuiModelView
             if (!OpenMounted(v, actor.Open(v.W, v.H, hands?.Right, hands?.Left, null, null))) return false;
             return !idle || StartIdle(v, actor.Idle);
         }
-        finally
-        {
-            // An empty slot will not call Destroy on release.
-            if (v.Slot.Doll.Mounted == null && v.Slot.Gear.Input != null)
-                NuiModelGear.Release(v.Slot.Gear, 0, false);
-        }
+        finally { ReleaseUnbuiltHands(v); }
+    }
+
+    private static void ReleaseUnbuiltHands(ViewData v)
+    {
+        // An empty slot will not call Destroy on release.
+        if (v.Slot.Doll.Mounted == null && v.Slot.Gear.Input != null)
+            NuiModelGear.Release(v.Slot.Gear, 0, false);
     }
 
     private static bool StartIdle(ViewData v, string? clip)

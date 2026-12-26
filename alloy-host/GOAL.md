@@ -979,6 +979,12 @@ Carry forward only the approved #56 hand override access after verifying project
 
 Limit access to passing the validated model, slot mask and real item identity through the existing item bridge, selection and release in NuiModelGear, and one mounted sync before building in NuiModelView. Keep separable state, input and lifetime in named bridge files. Use existing CX parsing, slot priority, refusal, retry and sync. Redress only the preview on change and withdraw obsolete images immediately. No appearance-row wear, body gear, effects, live equipment changes, new capability announcement, shader, original-game or upstream edits.
 
+### 105. Admit row-only hand inputs to the existing v0.18.6 preview
+
+Reapply the hand portion of the approved #56 appearance-row access after verifying f81d4009544eb519eea10ba605979ede1b4391a8 with matching standalone a10d1e4ec0a432f36b4633267edc08253ce1fc4d. In both installed sessions the active appearance table, real attachment producer and OpenBlank callback were available. The same sword that worked on the player received a wear refusal on app:179. NamedInputs allows only targets following a creature. A row has no actor. Giving it an actor would change the server's choice.
+
+Admit row wear in NuiModelView.Bridge.cs. Change only the existing standalone hand call condition in Serve to let the project bridge guard a row after a failed build or lost table. BindCreature's false result stops only creature targets. Serve otherwise reaches pointer-based Plan before it checks BuildFailed, including after the input has been released. Keeping a dummy item or a failed view's callbacks alive is not an alternative. Use the same Plan, Sync, lifetime and actual window, table and model inputs as the admitted creature. Preserve all CX lighting, framing and animation, row checks, other target kinds and original game behavior. No new body gear, VFX, advertised capability or world identity.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

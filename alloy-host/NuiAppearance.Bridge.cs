@@ -23,6 +23,12 @@ internal static unsafe partial class NuiModelView
 
     private static bool OpenAppearance(ViewData v, bool idle)
     {
+        try { return MountAppearance(v, idle); }
+        finally { ReleaseUnbuiltHands(v); }
+    }
+
+    private static bool MountAppearance(ViewData v, bool idle)
+    {
         int row = v.Tgt.Row;
         var source = v.AppearanceSource;
         if (source == null || !NuiModelTarget.AppearanceKnown(row))
