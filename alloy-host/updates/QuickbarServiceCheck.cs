@@ -158,8 +158,15 @@ internal static class QuickbarServiceCheck
             if (!layout.GripAt(gx, y) || !UiHost.DispatchMouseButton(true, 1, gx, y) ||
                 !QuickbarService.StandaloneMoving || !UiHost.HasPointerGrab)
                 throw new InvalidDataException("CX did not take the quickbar grip.");
+            present();
+            var overlay = QuickbarService.ExtraFrames;
+            if (!WindowSnap.GridShown || overlay.Length != 1 || overlay[0].Count <= 0)
+                throw new InvalidDataException($"Missing drag grid: shown={WindowSnap.GridShown} frames={overlay.Length}.");
             UiHost.NotifyFocusLost();
-            if (QuickbarService.StandaloneMoving) throw new InvalidDataException("Focus loss retained the mover.");
+            present();
+            if (QuickbarService.StandaloneMoving || WindowSnap.GridShown || QuickbarService.ExtraFrames.Length != 0)
+                throw new InvalidDataException("Focus loss retained the mover or its grid.");
+            Console.WriteLine($"CX quickbar grid {WindowSnap.VpW}x{WindowSnap.VpH} centre={WindowSnap.CentreX},{WindowSnap.CentreY} vertices={overlay[0].Count} released=True");
             QuickbarService.StartBinding();
             if (!QuickbarService.StandaloneBinding || !UiHost.AnyKeyboardOwner)
                 throw new InvalidDataException("Quickbar could not acquire keyboard.");
@@ -280,6 +287,7 @@ internal static class QuickbarServiceCheck
         var sink = new SnapRectSink(rects, null);
         QuickbarService.WriteSnapRects(ref sink);
         bool stock = QuickbarService.SnapRectOut(out var rect);
-        Console.WriteLine($"CX quickbar viewport={w}x{h} active=False stock={stock} rects={sink.Count} bounds={rect}");
+        if (stock || sink.Count != 0) throw new InvalidDataException($"Stale quickbar snap {rect}, rectangles={sink.Count}.");
+        Console.WriteLine($"CX quickbar viewport={w}x{h} active=False stock={stock} rects={sink.Count}");
     }
 }

@@ -1171,6 +1171,12 @@ Self-approved under the checkpoint rule after verifying published project 71a7c8
 
 Use WindowSurface.cs and a separate QuickbarViewport.Bridge.cs to publish the physical client extent with GuiPass and withdraw it with the window. On the separate CX branch allow only the viewport_bridge module declaration and its input read in hud/quickbar.rs when the original symbol is absent. The native module accepts a dimension pair only for the selected standalone records and retains no window pointer. Leave the original game poll, changed and dirty flags, grid, scale, alignment and layout logic intact. This exception does not change stock bar presence or pointer handling.
 
+### 138. Leave no stock snap target after a standalone quickbar withdraws in #39
+
+Self-approved after verifying remote project 839405b0ed1373aff0a0056dca34af99bfcc97b5 and matching bundle d2a7344e076d423a2498c76c3e25f32b97597c92 under the checkpoint rule. After connecting the actual 640 by 360 screen, QuickbarService.SnapRectOut and QuickbarService.WriteSnapRects both reported a stock bar at (-80, 324, 800, 36) with no active panel. This happened both before a view and after a further present following withdrawal. The view windows, press and models inputs were already withdrawn. Removing a snap registration cannot cover HudPanelDraw.Room, which invokes WriteSnapRects directly. Clearing the Rust screen would break the live WindowSnap grid used by the other windows. There is no panel input in the stock query.
+
+In the separate standalone branch allow only StockSnapRectOut to read the existing QuickbarInput.Active view lifetime before reporting a panel. Keep the real window input available until window teardown. No changes to the stock geometry, scale, grid, custom bar layout, original game, or Rust policy.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

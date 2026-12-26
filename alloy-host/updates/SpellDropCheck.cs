@@ -163,7 +163,20 @@ namespace NWNAnalog.AlloyHost
                     if (slot / QuickbarLayout.Slots != page) throw new InvalidDataException("Unexpected quickbar page.");
                     (bar.X, bar.Y, bar.Slot) = (x, y, slot);
                     bar.StockHit = (px, py) => PickQuickbar(scene, camera, panel, slots, page, px, height - py);
-                    drop(bar, reentry);
+                    var view = QuickbarService.StandaloneInput ?? throw new InvalidDataException("No stock bar service.");
+                    if (view.Active || QuickbarKnobs.Cx || QuickbarKnobs.Hidden.V)
+                        throw new InvalidDataException("Unexpected pre-existing bar during installed stock drop.");
+                    view.Active = true;
+                    try
+                    {
+                        if (!QuickbarService.SnapRectOut(out var stock) || stock != r)
+                            throw new InvalidDataException($"Stock quickbar snap {stock} disagrees with {r}.");
+                        drop(bar, reentry);
+                    }
+                    finally { view.Active = false; }
+                    if (QuickbarService.SnapRectOut(out _) || QuickbarService.ExtraFrames.Length != 0)
+                        throw new InvalidDataException("Stock target survived the end of the installed drop.");
+                    Console.WriteLine($"CX quickbar stock slot={slot} snap=matched released=True");
                     return;
                 }
                 throw new InvalidDataException($"No exposed installed quickbar slot at {width}x{height} y={y} panel={r}.");

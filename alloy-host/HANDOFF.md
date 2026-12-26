@@ -4,6 +4,10 @@ User direction, 18 December 2026 — actual NWNCX:EE Alloy, no translation layer
 
 ## Current rule and status
 
+- **v0.18.6 #41 with #39, stock quickbar lifetime and custom grid.** Section 4.138 after verified 839405b0 and standalone d2a7344e. 189f56a6 connects just the standalone active view to QuickbarService.StockSnapRectOut. Both the direct HUD layout query and snap callback had reported an inactive stock panel when the live viewport arrived. The window dimensions remain available to other panels.
+
+  Across two installed sessions, eight stock probes agreed with the live panel and all eight inactive probes returned zero rectangles. Four custom grip tests drew the grid at 640 by 360 and released on focus loss. The full migration build still reports the same 23 initial errors in 11 files. Live pointer, remaining slot actions and DensePerf are open.
+
 - **v0.18.6 #41 with #39, Rust quickbar viewport.** Section 4.137 after verified 71a7c871 and standalone 5e45faad. d2a7344e admits the physical GUI extent through WindowSurface.cs, QuickbarViewport.Bridge.cs and the separate hud/quickbar/viewport_bridge.rs. The existing refresh_viewport in hud/quickbar.rs receives this input only when the game symbol is absent. CX keeps its own dimension cache and dirty flag. No window pointer crosses the new call. The window lifetime is independent of the selected bar.
 
   Installed sessions now saw 640 by 360 instead of zero. Both layouts got the grid centre and edge bounds on the first frame. Ten secondary window presentations across resize and replacement checked changes, unchanged dimensions and repeated reads. The profile used 1x, 1.5x and 2x scale and release left both dimensions zero. The retained host and separate Vulkan checks passed. Full migration build remains at 23 initial errors in 11 files. The new dimensions exposed a separate lifetime problem in all eight probes. After withdrawal both StockSnapRectOut and the multi-rectangle query still returned the 800 by 36 stock bar. The active stock and drag grid, live game and remaining quickbar inputs still require verification.
