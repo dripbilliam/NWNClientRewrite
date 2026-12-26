@@ -183,6 +183,27 @@ func send_hand_inputs(catalog) -> bool:
 	if not check(dyed.size() == worn.size() and dyed[8].partIndex == 7, "Unexpected dyed armor"): return false
 	hands.armor.channels = Array(channels)
 	hands.armor.dyed = dyed
+	# The real visual producer receives previously admitted row/scope pairs.
+	for name in ["visualeffects", "progfx"]:
+		tables[name] = parser.parse(catalog.get_resource(name, 2017).get_string_from_ascii())
+		if not check(parser.failure.is_empty(), "Missing preview table " + name): return false
+	var loader := preload("res://systems/native_data/visual_definition.gd").new()
+	var fx := {"rows":tables.visualeffects.orderedRows.size()}
+	for appearance in [6, 16]:
+		var prior := PackedInt32Array()
+		for visual in [175, 247, 243, 153]:
+			var output: Variant = loader.preview(appearance, visual, true, tables, {"quality64":1, "violence40":2}, prior)
+			if visual == 247:
+				if not check(output is int and output == -1, "Expected a world-only effect"): return false
+				fx["%d/%d" % [appearance, visual]] = output
+				continue
+			if not check(output is Array and output.size() == 14, "Missing listed preview light"): return false
+			var light: Array = output[13]
+			light[8] = Array(light[8])
+			fx["%d/%d" % [appearance, visual]] = {"light":light, "prior":Array(prior)}
+			prior.append(visual)
+			prior.append(light[7])
+	hands["effects"] = fx
 	OS.set_environment("NWNANALOG_CHECK_HANDS", JSON.stringify(hands))
 	return OS.has_environment("NWNANALOG_CHECK_HANDS")
 

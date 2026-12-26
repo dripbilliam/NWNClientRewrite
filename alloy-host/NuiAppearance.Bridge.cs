@@ -8,6 +8,7 @@ internal static unsafe partial class NuiModelView
     internal interface IAppearanceTable
     {
         int AppearanceRows();
+        int VisualEffectRows();
         string? AppearanceCell(int row, string column);
         string? AppearanceBody(int row);
         string? AppearanceIdle(int row);

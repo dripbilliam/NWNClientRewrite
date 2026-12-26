@@ -58,6 +58,13 @@ internal static unsafe class PreviewViewportCheck
         return LiveArea.OpenNuiViewport(name, w, h, _factory);
     }
 
+    internal static DbId CreateEffect(string name)
+    {
+        var rider = LiveArea.NewNuiModel(name, _factory);
+        if (!SceneDb.Objects.Valid(rider)) throw new InvalidDataException("Missing installed effect " + name);
+        return rider;
+    }
+
     private static InstalledAppearance? _appearance;
 
     // Use the installed game producer for the bare root and idle, including
@@ -66,6 +73,7 @@ internal static unsafe class PreviewViewportCheck
     {
         private readonly int _count = CreaturePrefetch.Parse2da(table, ["RACE"]).Count;
         public int AppearanceRows() => _count;
+        public int VisualEffectRows() => _inputs.GetProperty("effects").GetProperty("rows").GetInt32();
         public string? AppearanceCell(int row, string column) =>
             CreaturePrefetch.Parse2da(table, [column]).Single(r => r.Row == row).Values[0];
         private readonly JsonElement _inputs = LiveArea.CheckAppearanceData();
@@ -178,6 +186,7 @@ internal static unsafe class PreviewViewportCheck
     private const string ModelDocument = """
         {"root":{"type":"image","value":"@model:jar","cx":{"model":{
           "size":"64x64","bg":"#000000ff","target":{"bind":"target"},"anim":{"bind":"anim"},
+          "vfx":{"bind":"vfx"},"vfxmute":{"bind":"vfxmute"},
           "wear":{"bind":"wear"},"fitzone":{"bind":"fitzone"},"light":{"bind":"light"},"lightambient":{"bind":"lightambient"},
           "lightcolor":{"bind":"lightcolor"},"lightdir":{"bind":"lightdir"}}}}}
         """;
@@ -1069,6 +1078,30 @@ internal static unsafe class PreviewViewportCheck
                     slot.Doll.Mounted is not NuiModelView.IPieceViewport nextRow || !nextRow.ItemPieces.IsEmpty)
                     throw new InvalidDataException("Cloak-only dressing survived the target change.");
                 Console.WriteLine("CX cloak reuse=fresh shoulders=hidden,restored priority=last invalid=refused clear=clean");
+
+                const string listed = "175,247,243,153";
+                Update("target", "app:16");
+                Update("vfxmute", "1");
+                for (int frame = 0; frame < 60 && Resolve(widget!) == 0; ++frame) Present();
+                if (Resolve(widget!) != id || slot.Doll.Mounted is not LiveArea.IPreviewEffects cleanView ||
+                    source.VisualEffectRows() <= 247 || !ObjectFns.ResourcePresent("fx_light_clr") ||
+                    NuiModelVfx.Parse(listed).Length != 4 || slot.Doll.Creature != 0)
+                    throw new InvalidDataException($"Missing inputs image={Resolve(widget!)}/{id}, mounted={slot.Doll.Mounted is LiveArea.IPreviewEffects}, rows={source.VisualEffectRows()}, model={ObjectFns.ResourcePresent("fx_light_clr")}, parsed={NuiModelVfx.Parse(listed).Length}, actor={slot.Doll.Creature != 0}.");
+                expectedField = "vfx";
+                expectedReason = "creature source is not bound";
+                expectedRefusal = listed;
+                Update("vfx", listed);
+                Present();
+                document!.Tick();
+                if (expectedRefusal != null || Resolve(widget!) != 0 || cleanView.Calls != 0 ||
+                    cleanView.Riders.Length != 0 || slot.Doll.Mounted != null)
+                    throw new InvalidDataException("Unexpected installed effect access.");
+                Console.WriteLine("CX listed control app=16 rows=4 game=absent mounts=0 refused=vfx");
+                expectedField = "target";
+                expectedReason = "appearance row unavailable";
+                Update("vfx", "");
+                Update("vfxmute", "0");
+                Present();
                 inputs.Disclosed = false;
                 inputs.Inventory.Clear();
                 inputs.ItemReads = 0;

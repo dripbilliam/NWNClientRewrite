@@ -22,9 +22,11 @@ internal sealed partial class LiveArea
     internal static NuiModelView.IViewport? OpenNuiBlank(ChatConnection chat, int row, string model, int width, int height,
         NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
         NuiModelGear.Dressing? armor) =>
+#if !NWNANALOG_STANDALONE
         right == null && left == null && helmet == null && armor == null
-            ? OpenNuiViewport(model, width, height)
-            : OpenNuiCreatureViewport(chat, null, width, height, row, right, left, helmet, armor, model);
+            ? OpenNuiViewport(model, width, height) :
+#endif
+        OpenNuiCreatureViewport(chat, null, width, height, row, right, left, helmet, armor, model);
 
     private static NuiModelView.IViewport? OpenNuiCreatureViewport(ChatConnection chat, Body? owner, int width, int height,
         int appearance, NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
@@ -51,7 +53,11 @@ internal sealed partial class LiveArea
     internal static ReadOnlySpan<DbId> NuiCreaturePieces(NuiModelView.IViewport viewport) =>
         viewport is ServerNuiViewport native ? native.CreaturePieces : default;
 
+#if NWNANALOG_STANDALONE
+    private sealed class ServerNuiViewport : NuiModelView.IEffectViewport
+#else
     private sealed class ServerNuiViewport : NuiModelView.IViewport
+#endif
     {
         private readonly IResourceSource _source;
         private readonly DbId _scene, _camera, _model, _head;
@@ -296,14 +302,7 @@ internal sealed partial class LiveArea
                 if (!mute) sound = chat.NuiEffectAudio(row, SceneDb.ObjPos[_model.Index]);
                 if (listed is { } admitted)
                 {
-                    // The game selected this doll's own effects in CX admission order.
-                    // Apply earlier attachment changes only after the new rider loaded.
-                    for (int i = 0; i < _listedLights.Count; i++)
-                    {
-                        var item = _listedLights[i];
-                        SyncPreviewLight(item.Rider, _model, _scene, item.Input, attached[i] != 0);
-                    }
-                    _listedLights.Add((row, scope, listedRider, admitted));
+                    AdmitListedLight(_model, _scene, _listedLights, row, scope, listedRider, admitted, attached);
                     LiveClient.NuiTrialProbe?.ObservedListedLight(_model, row, listedRider);
                 }
                 LiveClient.NuiTrialProbe?.ObservedEffect(_model, row, alpha.HasValue || tint.HasValue, source,

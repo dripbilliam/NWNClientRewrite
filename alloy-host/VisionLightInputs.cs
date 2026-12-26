@@ -29,6 +29,20 @@ internal sealed partial class LiveArea
         }
     }
 
+    // Apply the new attachment states only after the incoming rider loaded.
+    // Both the active world and the installed check use the viewport's scene.
+    private static void AdmitListedLight(DbId model, DbId scene,
+        List<(ushort Row, int Scope, DbId Rider, NuiSourceLight Input)> lights,
+        ushort row, int scope, DbId rider, NuiSourceLight input, ReadOnlySpan<byte> attached)
+    {
+        for (int i = 0; i < lights.Count; i++)
+        {
+            var item = lights[i];
+            SyncPreviewLight(item.Rider, model, scene, item.Input, attached[i] != 0);
+        }
+        lights.Add((row, scope, rider, input));
+    }
+
     internal static void SyncPreviewLight(DbId rider, DbId parent, DbId scene,
         NuiSourceLight light, bool attached) =>
         SyncViewLight(rider, parent, scene, light.Anchor, light.Head, new(0, light.Forward, light.Up), attached);
