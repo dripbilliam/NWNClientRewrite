@@ -34,6 +34,7 @@ internal static class SpellCatalogCheck
         StandaloneSpellCatalog.Bind(input);
         try
         {
+            SpellSnapshotCheck.Run(reentry);
             int resolved = 0;
             uint sample = uint.MaxValue;
             for (uint i = 0; i < rows; i++)

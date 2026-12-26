@@ -92,6 +92,9 @@ $env:NWNANALOG_CHECK_SOURCES = Join-Path $fixture 'preview-sources.json'
 $env:NWNANALOG_WEATHER_INPUTS = Join-Path $fixture 'daynight-area-check.json'
 & node "$source/tools/alloy/weather_inputs.mjs" --install $game --output $env:NWNANALOG_WEATHER_INPUTS --lightning
 if ($LASTEXITCODE) { throw 'Installed Chapter 1 lighting inputs unavailable.' }
+$env:NWNANALOG_SPELL_PLAYERS = Join-Path $fixture 'spell-players.json'
+& node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS
+if ($LASTEXITCODE) { throw 'Installed Chapter 1 spell pools unavailable.' }
 $spellLog = Join-Path $fixture 'spell-inputs.txt'
 $env:NWNANALOG_SPELL_INPUTS = Join-Path $fixture 'spell-inputs.json'
 & $godot --headless --path $source --no-header --quit-after 12000 --script res://tools/alloy/spell_catalog_check.gd -- $game $env:NWNANALOG_SPELL_INPUTS 2>&1 |
@@ -328,6 +331,9 @@ if ($rc -or
 
 foreach ($sessionLog in $log,$modelLog) {
     foreach ($again in 'False','True') {
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell player control reentry=$again players=4 slots=[1-9]\d* known=[1-9]\d* snapshots=0$").Count -ne 1) {
+            throw "Missing CX player control on reentry=$again"
+        }
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell catalog reentry=$again rows=[1-9]\d* named=[1-9]\d* high=[1-9]\d* parents=[1-9]\d* refresh=clean invalid=refused released=all$").Count -ne 1) {
             throw "Missing CX spell catalog on reentry=$again"
         }
