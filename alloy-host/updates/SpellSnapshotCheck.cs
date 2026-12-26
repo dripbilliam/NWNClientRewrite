@@ -9,7 +9,7 @@ internal static class SpellSnapshotCheck
 {
     private static readonly JsonSerializerOptions Json = new() { IncludeFields = true, PropertyNameCaseInsensitive = true };
 
-    internal static SpellbookInput Wizard()
+    internal static SpellbookInput Wizard(out uint doorId)
     {
         string file = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")
             ?? throw new InvalidDataException("Missing installed Wizard.");
@@ -17,7 +17,10 @@ internal static class SpellSnapshotCheck
         var record = data.RootElement.EnumerateArray().Single(x => x.TryGetProperty("withdrawn", out _));
         var input = record.GetProperty("facts").Deserialize<SpellbookInput>(Json)!;
         var self = new SpellbookTargetInput { Type = 5, OverrideName = record.GetProperty("name").GetString()!, Position = input.PlayerPos };
-        input.Lookup = id => id == input.PlayerOid ? self : null;
+        uint idDoor = record.GetProperty("doorId").GetUInt32();
+        doorId = idDoor;
+        var door = record.GetProperty("door").Deserialize<SpellbookTargetInput>(Json)!;
+        input.Lookup = id => id == input.PlayerOid ? self : id == idDoor ? door : null;
         var (labels, fields) = SpellCatalogCheck.Read();
         StandaloneSpellCatalog.Publish(input, labels, fields);
         return input;
