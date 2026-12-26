@@ -49,7 +49,15 @@ func _write_inputs(catalog, editor) -> void:
 	var find := source.window_key("F")
 	var slash := source.window_key("Slash")
 	_check(find == KEY_F and slash == KEY_SLASH, "Missing settings search keys")
-	var inputs := {"settings_find":find, "settings_slash":slash, "font":font, "txi":metrics.get_string_from_ascii(), "single":PackedInt32Array(table.single),
+	var codes := {}
+	var names := {}
+	for key in preload("res://tools/alloy/pre_main_keys.gd").KEYS + [KEY_F, KEY_SLASH, KEY_SPACE, KEY_TAB]:
+		var label := source.window_key_name(key)
+		var code := source.window_key(label)
+		_check(not label.is_empty() and code == key, "Settings key did not round trip " + label)
+		codes[label] = code
+		names[str(key)] = label
+	var inputs := {"settings_codes":codes, "settings_names":names, "settings_find":find, "settings_slash":slash, "font":font, "txi":metrics.get_string_from_ascii(), "single":PackedInt32Array(table.single),
 			"settings_keys":preload("res://tools/alloy/pre_main_keys.gd").KEYS,
 			"debug_keys":preload("res://tools/alloy/cx_debug_selector.gd").INPUT_KEYS,
 			"keys":preload("res://tools/alloy/cx_note_input.gd").KEYS, "shift":KEY_MASK_SHIFT, "ctrl":KEY_MASK_CTRL}

@@ -391,6 +391,7 @@ foreach ($sessionLog in $log,$modelLog) {
         throw 'Missing lit appearance transitions, replacement or rejection.'
     }
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX preview light socket rejection, attachment and colour release verified').Count -ne 3 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX capture control escapeWaiting=True f12Waiting=True unchanged=True').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX settings live search=palette edit=cancelled copy=cut-paste owner=rebound duplicate=refused').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX settings released window and snap source').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX settings control menu=live').Count -ne 1 -or

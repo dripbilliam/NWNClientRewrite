@@ -63,10 +63,13 @@ internal static class SettingsKeyCheck
 
         string clip = "";
         var field = new WindowFieldKeys(keys.AsSpan(3, 10), s => { clip = s; return true; }, () => clip);
-        var names = new Dictionary<string, uint> { ["F"] = f, ["Slash"] = slash };
+        var names = data.GetProperty("settings_names").Deserialize<Dictionary<int, string>>()!;
+        var codes = data.GetProperty("settings_codes").Deserialize<Dictionary<string, int>>()!;
+        if (codes["F"] != f || codes["Slash"] != slash || names[(int)keys[14]] != "F12")
+            throw new InvalidDataException("Settings key source changed.");
         var input = new KnobPanel.WindowKeys(field, keys[0], keys[1], keys[2], keys[13], keys[14], () => 0,
-            new(keys[15], keys[16], keys[17], keys[18], name => checked((int)names[name]),
-                key => names.Single(k => k.Value == key).Key));
+            new(keys[15], keys[16], keys[17], keys[18], name => codes.GetValueOrDefault(name),
+                key => names.GetValueOrDefault(key, "")));
         static bool Dispatch(uint key, int mods = 0, string text = "")
         {
             fixed (byte* bytes = System.Text.Encoding.UTF8.GetBytes(text + "\0"))
@@ -75,6 +78,38 @@ internal static class SettingsKeyCheck
         static void Send(uint key, int mods = 0, string text = "")
         {
             if (!Dispatch(key, mods, text)) throw new InvalidDataException($"Settings lost key {key}.");
+        }
+        void Listen(Knob<string> knob)
+        {
+            if (!KnobFile.Holding) throw new InvalidOperationException("Settings writer is live.");
+            KnobPanelService.Open(knob.Group);
+            Send(f, ctrl);
+            Send(0, text: knob.Label);
+            Send(keys[1]);
+            var row = panel.Rows.Single(r => r.K == knob);
+            panel.List.Offset = row.Top;
+            panel.List.Clamp();
+            panel.BoxRect(row, panel.RowTop(row), out float l, out float r, out float t, out float b);
+            int x = (int)((l + r) * .5f), y = (int)((t + b) * .5f);
+            window.OnMouseButton!(true, 1, x, y);
+            window.OnMouseButton!(false, 1, x, y);
+            if (!panel.Waiting(row)) throw new InvalidDataException($"No key capture for {knob.Label} at {x},{y}.");
+        }
+        void CaptureControl()
+        {
+            string original = UiKnobs.PeekKey.V;
+            try
+            {
+                Listen(UiKnobs.PeekKey);
+                Send(keys[0]);
+                bool escape = panel.WaitingAny;
+                Send(keys[14]);
+                bool function = panel.WaitingAny;
+                Console.WriteLine($"CX capture control escapeWaiting={escape} f12Waiting={function} unchanged={UiKnobs.PeekKey.V == original}");
+                if (!escape || !function || UiKnobs.PeekKey.V != original)
+                    throw new InvalidDataException("Recheck CX's unbound settings key capture.");
+            }
+            finally { KnobPanelService.Close(); }
         }
         try
         {
@@ -91,6 +126,7 @@ internal static class SettingsKeyCheck
                 throw new InvalidDataException("Replaced a live keyboard owner.");
             }
             catch (InvalidOperationException e) when (e.Message.Contains("repeated")) { }
+            CaptureControl();
             KnobPanelService.Open(UiKnobs.G);
             Send(f, SdlKeymod.LCtrl | SdlKeymod.RAlt);
             if (panel.SearchFocused) throw new InvalidDataException("AltGr started search.");
