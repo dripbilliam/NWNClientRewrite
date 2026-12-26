@@ -17,7 +17,7 @@ internal static unsafe class PreviewPixelCheck
     }
 
     // Read once after PrePresent and before Present. ReadScreen returns packed RGB.
-    internal static (int Ink, int Red, int Green) Read(ExtenderLog log)
+    internal static (int Ink, int Red, int Green) Read(ExtenderLog log, byte[]? capture = null)
     {
         var (x, y) = SampleOrigin();
         if (GuiCapture.LayerN != 0 || GuiCapture.DrawN != 0 ||
@@ -28,6 +28,12 @@ internal static unsafe class PreviewPixelCheck
         if (error != null) throw new InvalidDataException(error);
         if (vk.HostFrameHeld || vk.ScreenNow.IsNull || vk.Faults != 0)
             throw new InvalidDataException("CX preview readback failed to leave a presentable screen.");
+
+        if (capture != null)
+        {
+            if (capture.Length != Size * Size * 3) throw new ArgumentException(nameof(capture));
+            new ReadOnlySpan<byte>(rgb, capture.Length).CopyTo(capture);
+        }
 
         // Ignore near-black samples and small channel differences on neutral edges.
         const int tolerance = 8;

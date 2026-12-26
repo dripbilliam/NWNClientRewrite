@@ -87,7 +87,8 @@ internal static unsafe class PreviewViewportCheck
 
     internal static void QueueWindow(nint ctx, uint texture)
     {
-        if (!GuiPass.Screen(out int width, out int height) || NuiModelDoll.OfTexture(texture) is not { Rendered: true })
+        if (!GuiPass.Screen(out int width, out int height) ||
+            (NuiModelDoll.OfTexture(texture) is not { Rendered: true } && !GuiPassVk.HasStandin(texture)))
             throw new InvalidDataException("Missing live preview for the window.");
         var box = new Nuklear.Bounds { X = (width - 96) / 2, Y = (height - 96) / 2, W = 96, H = 96 };
         Nuklear.nk_input_begin(ctx);
@@ -203,6 +204,7 @@ internal static unsafe class PreviewViewportCheck
                 throw new InvalidDataException("Window recorder lost a presentation.");
             CheckSibling(original);
             CheckQueuedRelease(original);
+            StandinWindowCheck.Run(log, document!.Context, PresentArt);
             ReleaseOwner();
             OpenOwner(3);
             slot = LoadWidget();
@@ -284,6 +286,13 @@ internal static unsafe class PreviewViewportCheck
                 SceneDb.CamScene[camera.Index] != scene || SceneDb.ObjScene[model.Index] != scene)
                 throw new InvalidDataException("Wrong window-owned scene.");
             return current;
+        }
+
+        byte[] PresentArt(uint texture)
+        {
+            byte[] capture = texture == 0 ? [] : new byte[64 * 64 * 3];
+            Present(texture, capture: capture);
+            return capture;
         }
 
         void CheckQueuedRelease((int Ink, int Red, int Green) original)
@@ -407,7 +416,7 @@ internal static unsafe class PreviewViewportCheck
             throw new InvalidDataException("Accepted an invalid window lifetime.");
         }
 
-        (int Ink, int Red, int Green) Present(uint texture = 0, bool covered = false)
+        (int Ink, int Red, int Green) Present(uint texture = 0, bool covered = false, byte[]? capture = null)
         {
             long previous = vk.Presents;
             frames.Run(FramePhase.Start);
@@ -429,7 +438,7 @@ internal static unsafe class PreviewViewportCheck
             if (texture != 0 && ((!covered && (NuiFlush.StandaloneCommands <= before || NuiFlush.StandaloneLayers <= 0)) ||
                 owner!.Queued != 0 || !NuiFlush.StandaloneLive))
                 throw new InvalidDataException("CX did not record and consume the native window. " + NuiFlush.Stats());
-            var sample = texture == 0 || covered ? default : PreviewPixelCheck.Read(log);
+            var sample = texture == 0 || covered ? default : PreviewPixelCheck.Read(log, capture);
             if (!ScreenOwner.Present(window.Handle)) throw new InvalidDataException("CX preview did not present.");
             frames.Run(FramePhase.PostPresent);
             if (vk.Presents != previous + 1 || vk.HostFrameHeld || vk.Faults != 0 || !window.Poll())

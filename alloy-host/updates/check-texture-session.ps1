@@ -305,3 +305,23 @@ foreach ($sessionLog in $log,$modelLog) {
         }
     }
 }
+
+foreach ($sessionLog in $log,$modelLog) {
+    foreach ($marker in 'CX window portrait=po_crimprpht_h crop=256x400 shifted=changed restored=exact replacement=ir_attack owners=2 withdrawn=released resupply=exact',
+                      'CX portrait to lit model red to green to exact crop on one texture.',
+                      'matched all 102400 decoded portrait pixels before upload.') {
+        if (@(Select-String -LiteralPath $sessionLog -SimpleMatch $marker).Count -ne 1) { throw "Missing window artwork control $marker" }
+    }
+    # DbCamera.ClipToScreen clips the 3D pass to this 640x360 window.
+    # Both catalog uploads use the full 256x400 crop on that same texture.
+    $portrait = (Select-String -LiteralPath $sessionLog -Pattern 'Stand-in texture (\d+) matched all 102400').Matches[0].Groups[1].Value
+    $targets = @(Select-String -LiteralPath $sessionLog -Pattern "GuiPassVk: model view target (\d+x\d+) on texture $($portrait): a Vulkan image of its own" |
+        ForEach-Object { $_.Matches[0].Groups[1].Value })
+    if (($targets -join ',') -ne '256x400,256x360,256x400' -or
+        @(Select-String -LiteralPath $sessionLog -Pattern 'GuiPassVk: model view target 256x384 on texture \d+: a Vulkan image of its own').Count -ne 1) {
+        throw "Unexpected native window artwork allocations for texture $portrait ($targets)."
+    }
+    if (Select-String -LiteralPath $sessionLog -Pattern 'GuiPassVk: the stand-in for model view texture .*REFUSED' -Quiet) {
+        throw 'The native GUI rejected a model view upload.'
+    }
+}

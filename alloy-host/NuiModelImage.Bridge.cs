@@ -25,10 +25,12 @@ internal static unsafe partial class NuiModelView
             if (held != null && !held._view.Gone && held._view.WindowContext == context && held._view.Key == key)
                 return held;
 
-            TrySize(key, out int width, out int height);
-            var view = ClaimImage(key, width, height, 0, 0, null, "");
+            PreparePixels(key, out uint[] pixels, out int width, out int height, out string standin, out string rect);
+            CX.Alloy.Db.TexRegistry.CheckCatalogAccess();
+            var view = ClaimImage(key, width, height, 0, 0, standin.Length == 0 ? null : pixels, standin);
             if (view == null) return null;
             view.WindowContext = context;
+            view.StandinRect = rect;
             return new StandaloneImage(view);
         }
 
@@ -39,8 +41,17 @@ internal static unsafe partial class NuiModelView
             var view = _view;
             width = view.W;
             height = view.H;
-            if (view.Gone || !view.Built || !view.Slot.Rendered || !NuiFlush.OwnsStandalone(view.WindowContext) ||
+            if (view.Gone || !NuiFlush.OwnsStandalone(view.WindowContext) ||
                 view.OwnTex == 0 || NuiModelDoll.OfTexture(view.OwnTex) != view.Slot) return 0;
+            if (!view.Built || !view.Slot.Rendered)
+            {
+                if (view.StandinName.Length == 0 || view.Standin != null || !GuiPassVk.HasStandin(view.OwnTex))
+                    return 0;
+                if (view.Epoch != ServerPolicy.Epoch &&
+                    (Policy(view.Key, "standin", "") != view.StandinName ||
+                     Policy(view.Key, "standinrect", "") != view.StandinRect)) return 0;
+                return unchecked((int)view.OwnTex);
+            }
             // A target can change in the document before the next PrePresent.
             if (view.Epoch != ServerPolicy.Epoch &&
                 NuiModelTarget.Parse(Policy(view.Key, "target", "")) != view.BuiltTgt) return 0;

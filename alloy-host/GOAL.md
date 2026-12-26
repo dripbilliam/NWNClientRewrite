@@ -925,6 +925,12 @@ Verified project fe6923028056f43282d76502bbf2a9b81d8e20c6 and matching standalon
 
 Allow the separate branch to expose the window owner on ViewData, share native image admission and use the existing texture creation path in Serve for that owner. Keep access, lifetime and invalidation in a separate project bridge. On release CX drops the slot immediately. A transparent stand-in job for a retired slot otherwise calls ViewOf with no owner and selects slot zero. Carry forward only the existing standalone queued image identity check before that upload. Keep the original C++ path, stock card lifecycle, texture allocation, renderer, camera, lighting and shaders. No new artwork provider, creature, effect, item, pointer or capability claim.
 
+### 96. Connect model stand-in artwork on v0.18.6
+
+Verified project push 8a427940015dfccc3785dfdf872d62904b2890f8 and matching standalone ad8735d3b8eab2bdb3e56b36b6fa3abc485e98e9 before this exception. Self-approved carrying forward only the existing #56 model stand-in approval for the #41 model window. Both installed catalogs resolved po_crimprpht_h as a 256 by 512 type 10 TGA and validated the server's 256 by 400 crop. Both original raster symbols and Prepare were unavailable. The real window still had no pending pixels and no texture after three submissions. TexLoad.Winner already uses the attached catalog. The raw branch of NuiItemIcons.AddPlain calls missing game raster functions. ModelImage writes an unallocated game resref even after a DDS read. A bridge alone cannot supply that input or bypass the unsafe write. The hook-only Prepare owns the sizing code. Serve associates a texture only after a model builds. ViewStandin returns no success and a texture ID can outlive the pixels it identified.
+
+Limit the separate-branch changes to sharing ordinary layer ingestion and preparation, selecting real catalog input for the absent game raster, avoiding the game-only synthetic resource output, assigning the window texture before a model exists, and reporting when the existing upload succeeded or a later model pass replaced it. Keep all separable access in dedicated bridges. Reuse CX's original format selection, decoding, layer blending, crop, sizing, texture jobs, slot mapping, Rust GUI pass and shaders. No new render path, model selection, creature, item or capability changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
