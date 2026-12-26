@@ -1,3 +1,4 @@
+using System.Numerics;
 using CX.Alloy;
 using CX.Framework;
 using CX.Alloy.Db;
@@ -7,6 +8,27 @@ namespace NWNAnalog.Upgrade;
 
 internal static class AreaFogCheck
 {
+    internal static void VerifyClear(Vector3 expected)
+    {
+        var state = RustHost.P19RendererScreenStats();
+        var rgb = ScreenOwner.ClearRgba;
+        if (new Vector3(state.ClearR, state.ClearG, state.ClearB) != expected ||
+            state.ClearA != 1f || new Vector3(rgb) != expected || rgb[3] != 1f)
+            throw new InvalidDataException($"CX screen clear disagrees with {expected}.");
+    }
+
+    internal static void RefuseForeignClear(AreaLightInputs lights, DbId other, nint scene, FrameHoist source)
+    {
+        try { lights.PublishFog(other, scene, ref source, Vector3.Zero, 0, 2, 8); }
+        catch (InvalidOperationException e) when (e.Message == "Stale CX fog scene.")
+        {
+            VerifyClear(source.FogColour);
+            Console.WriteLine($"CX screen clear managed and Rust agree {source.FogColour}, foreign scene refused");
+            return;
+        }
+        throw new InvalidDataException("Accepted another scene's clear colour.");
+    }
+
     internal static void Policy(int frame)
     {
         if (frame == 0)
@@ -67,6 +89,7 @@ internal static class AreaFogCheck
     internal static void Verify(RenderSnapshot.Frame snapshot, FrameHoist.ViewFog fog, DbId camera,
                                 in FrameHoist source, int frame)
     {
+        VerifyClear(source.FogColour);
         ref readonly var h = ref snapshot.Hoist;
         ref readonly var world = ref snapshot.Views[0];
         if (!h.HaveArea || !h.HaveAreaScene || h.Area != source.Area || h.Night != source.Night ||
@@ -78,7 +101,7 @@ internal static class AreaFogCheck
             snapshot.ViewCount != 2 || snapshot.Views[1].World || !float.IsFinite(world.Far) ||
             SceneDb.CamRenderFar[camera.Index] != world.Far)
             throw new InvalidDataException($"Incorrect CX world fog path={fog.Path} amount={fog.Amount} area={source.FogAmount} far={world.Far}");
-        if (frame < 4)
+        if (frame is >= 0 and < 4)
             Console.WriteLine($"CX area fold phase={frame} path={fog.Path} amount={fog.Amount} authored={source.FogAmount} range={fog.Start}/{fog.End} far={world.Far} mixed=True interior={h.Interior} see={h.SkySee} light={h.SkyLight}");
         if (frame == 1)
         {

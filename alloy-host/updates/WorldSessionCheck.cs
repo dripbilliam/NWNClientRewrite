@@ -373,6 +373,9 @@ internal static unsafe class WorldSessionCheck
             Action? contactProbes = null;
             var thunder = new StormAudioCheck();
             bool mute = drive == "strafe";
+            // A warm entry can refine the ground on the second update. Keep the
+            // same exterior header as the cold bake until those tiles arrive.
+            int weatherPhase = reentry ? -1 : 0;
             for (int frame = 0; frame < 360; ++frame)
             {
                 bool departingStrike = drive == "walk" && verifiedGrass;
@@ -380,8 +383,8 @@ internal static unsafe class WorldSessionCheck
                 Console.WriteLine("CX ready to draw: " + TexRegistry.Note());
                 // Drive CX from the installed interior header for one frame under
                 // the same sky policy, then return to the exterior and release it.
-                AreaFogCheck.Policy(frame);
-                var current = frame == 2 ? InstalledDayNightCheck.Read(1) : header;
+                AreaFogCheck.Policy(weatherPhase);
+                var current = weatherPhase == 2 ? InstalledDayNightCheck.Read(1) : header;
                 var step = InstalledDayNightCheck.Update(cycle, scene, current, lightPhase, out bool night);
                 float projection = step.Frame.ProjectionAlpha;
                 var live = DayNightBlend.FromRust(in step.Frame);
@@ -396,7 +399,8 @@ internal static unsafe class WorldSessionCheck
                     throw new InvalidDataException("Scene ambient or light ownership changed.");
                 lighting.PlaceableLights = lamp.Count;
                 if (frame == 0) DbCamera.SetClipDist(camera, .5f, 45f);
-                AreaLightInputs.PublishFog(scene, world, ref lighting, live.Light.Fog, (int)live.Light.FogAmount, 10f, 45f);
+                lights.PublishFog(scene, world, ref lighting, live.Light.Fog, (int)live.Light.FogAmount, 10f, 45f);
+                if (frame == 0) AreaFogCheck.RefuseForeignClear(lights, gui, world, lighting);
                 int steps = LightmapBake.ObservedLightSteps;
                 int seq = AlloyRenderer.FrameSeq, resolves = PostChain.ResolveSeq;
                 long presents = vk.Presents, submits = vk.Submits;
@@ -461,25 +465,25 @@ internal static unsafe class WorldSessionCheck
                         catch (InvalidOperationException e) when (e.Message == "Invalid CX storm area input.") { }
                     }
                     int previousBolt = Weather.StormSegGen;
-                    if (frame is 1 or 3) WeatherSessionCheck.RequestFlash(bolt: frame == 3);
+                    if (weatherPhase is 1 or 3) WeatherSessionCheck.RequestFlash(bolt: weatherPhase == 3);
                     if (departingStrike && !ServerPolicy.Set("sky.flash",
                         """{"kind":"sheet","power":1,"azimuth":210,"thunder":true,"hold":true}"""))
                         throw new InvalidDataException("CX refused the departure flash.");
-                    thunder.Before(frame, mute);
-                    if (frame == 4 && !reentry) AreaLightInputs.ResetTexture("gui_lightning");
+                    thunder.Before(weatherPhase, mute);
+                    if (weatherPhase == 4 && !reentry) AreaLightInputs.ResetTexture("gui_lightning");
                     using var binding = AreaLightInputs.BindWorld(scene, in lighting, current.Words[12], lightningModels, thunder.Play);
                     cycle.RunPrePresent(scene, slots, moving && drive == "walk" ? 1 : 0);
-                    AreaFogCheck.Verify(snapshot, binding.WorldFog(), camera, in lighting, frame);
-                    if (frame <= 3) WeatherSessionCheck.VerifyLightning(frame, reentry, previousBolt);
-                    thunder.After(frame, mute);
+                    AreaFogCheck.Verify(snapshot, binding.WorldFog(), camera, in lighting, weatherPhase);
+                    if (weatherPhase is >= 0 and <= 3) WeatherSessionCheck.VerifyLightning(weatherPhase, reentry, previousBolt);
+                    thunder.After(weatherPhase, mute);
                     if (departingStrike)
                         Console.WriteLine($"CX thunder departure sheet={Weather.StormStrikeIsSheet} sky={Weather.StormUnderSky} flash={Weather.StormFlashNow} queued={Weather.ObserveThunder().Count}");
                 }
                 finally
                 {
                     if (simulate) EmitterSim.EndHostStep();
-                    if (frame is 1 or 3 || departingStrike) WeatherSessionCheck.ReleaseFlash();
-                    if (mute && frame == 4) StormAudioCheck.ReleaseMute();
+                    if (weatherPhase is 1 or 3 || departingStrike) WeatherSessionCheck.ReleaseFlash();
+                    if (mute && weatherPhase == 4) StormAudioCheck.ReleaseMute();
                 }
                 if (EmitterSim.ObservedFrame != simBefore + (simulate ? 1 : 0))
                     throw new InvalidDataException("Unexpected native emitter simulation count.");
@@ -573,12 +577,22 @@ internal static unsafe class WorldSessionCheck
                 faces += submitted;
                 if (departingStrike) break;
                 var delivered = LightmapBake.ObserveDelivery();
+                if (weatherPhase < 0)
+                {
+                    if (delivered.Ready && !LightmapBake.Held && LightmapBake.FineTileCount() > 0)
+                    {
+                        Console.WriteLine($"CX exterior lightmap ready before interior check tiles={LightmapBake.FineTileCount()} landed={delivered.Landed} cached={delivered.Cached} faces={faces}");
+                        weatherPhase = 0;
+                    }
+                    continue;
+                }
+                if (weatherPhase++ < 3) continue;
                 if (switched)
                 {
                     verifiedGrass = true;
                     break;
                 }
-                if (frame >= 3 && baked > 0 && delivered.Ready && !LightmapBake.Held)
+                if (baked > 0 && delivered.Ready && !LightmapBake.Held)
                 {
                     if (contactProbes == null)
                     {
@@ -640,6 +654,27 @@ internal static unsafe class WorldSessionCheck
             Console.WriteLine($"CX populated presentation verified on {window.DisplayDescription}");
             if (!reentry) VerifyLightmapDelivery();
             if (switched) GrassField.RequireGrassRead(scene);
+            if (drive == "strafe")
+            {
+                // Present only the existing loading camera between two installed
+                // worlds. No host writes to the published view or fog state.
+                if (!FrameInputs.FogOn || !FrameInputs.HasAreaFogAmount)
+                    throw new InvalidDataException("No active area fog before loading view.");
+                WaitForCatalog();
+                var standalone = RenderSnapshot.Building;
+                ((delegate* unmanaged<nint, void>)CameraSlots.Table[3])(guiView);
+                long presented = vk.Presents;
+                frames.Run(FramePhase.PrePresent);
+                if (standalone.ViewCount != 1 || standalone.Views[0].Scene != gui || standalone.Views[0].World ||
+                    standalone.Hoist.HaveArea || standalone.Views[0].Fog.On || FrameInputs.FogOn ||
+                    FrameInputs.HasAreaFogAmount || FrameInputs.FogAmount != 0)
+                    throw new InvalidDataException("CX did not replace the last world fog on the loading camera.");
+                if (!ScreenOwner.Present(window.Handle)) throw new InvalidDataException("Failed loading camera presentation.");
+                frames.Run(FramePhase.PostPresent);
+                if (vk.Presents != presented + 1 || vk.HostFrameHeld || vk.Faults != 0 || !window.Poll())
+                    throw new InvalidDataException("CX failed to release the loading view.");
+                Console.WriteLine("CX loading camera replaced area fog before the next world");
+            }
 
             void VerifyLightmapDelivery()
             {
@@ -684,6 +719,11 @@ internal static unsafe class WorldSessionCheck
             DbCamera.Destroy(camera);
             lights.Dispose();
             InstalledDayNightCheck.VerifySunRelease(sun);
+            if (!sun.IsNull)
+            {
+                AreaFogCheck.VerifyClear(Vector3.Zero);
+                Console.WriteLine("CX area clear released to black on retirement");
+            }
             LiveClient.RetireUntiledPlacements(scene);
             if (SceneDb.Tiles.Live != 0) throw new InvalidDataException("Grass terrain survived scene retirement.");
             if (world != 0) Facade.Retire(world);

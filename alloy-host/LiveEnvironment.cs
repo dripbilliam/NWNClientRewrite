@@ -76,8 +76,7 @@ internal sealed partial class LiveArea
             near <= 0 || far <= near || end <= start || end <= near)
             throw new InvalidDataException("Invalid fog range, colour or camera planes.");
         nint scene = RequireSceneFacade();
-        AreaLightInputs.PublishFog(Scene, scene, ref _lighting, colour, amount, start, end);
-        colour.CopyTo(ScreenOwner.ClearRgba);
+        _areaLights.PublishFog(Scene, scene, ref _lighting, colour, amount, start, end);
         CameraPresented = false;
         DbCamera.SetClipDist(Camera, near, far);
     }
@@ -163,8 +162,6 @@ internal sealed partial class LiveArea
 
     private void ClearAreaLights()
     {
-        FrameInputs.FogOn = false;
-        Array.Clear(ScreenOwner.ClearRgba, 0, 3);
 #if NWNANALOG_STANDALONE
         _dayNight?.Dispose();
         _dayNight = null;

@@ -56,8 +56,8 @@ internal sealed partial class LiveArea
         SetLighting(fields[12], night, fields[night ? 13 : 14] != 0,
             live.Light.Ambient, live.Light.Diffuse, direction, curve, checked((byte)fields[15]));
 
-        // The gameplay focus light, camera clip range, clock and diagnostics
-        // consume this receipt. Renderer colors stay in the native area.
+        // Camera clip range, clock and diagnostics consume this receipt.
+        // Gameplay queries the completed CX scene for its focus light.
         live.Light.Ambient.CopyTo(receipt);
         live.Light.Diffuse.CopyTo(receipt[3..]);
         live.Light.Fog.CopyTo(receipt[6..]);

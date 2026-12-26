@@ -11,6 +11,7 @@ namespace NWNAnalog.AlloyHost;
 internal sealed class AreaLightInputs : IDisposable
 {
     private DbId _sun;
+    private bool _hasClearColour;
 
 #if NWNANALOG_STANDALONE
     // The original table is indexed by physical row. CX reads it only on a
@@ -125,9 +126,23 @@ internal sealed class AreaLightInputs : IDisposable
         };
     }
 
-    internal static unsafe void PublishFog(DbId id, nint scene, ref FrameHoist area,
+    private static void SupplyClearColour(Vector3 colour)
+    {
+#if NWNANALOG_STANDALONE
+        ScreenOwner.SupplyClearColor(colour);
+#else
+        // Retained v0.16.5 requires RGB input here. Its GL hook calls the
+        // original game unconditionally and has no Rust screen state.
+        colour.CopyTo(ScreenOwner.ClearRgba);
+#endif
+    }
+
+    internal unsafe void PublishFog(DbId id, nint scene, ref FrameHoist area,
         Vector3 colour, float amount, float start, float end)
     {
+        if (!SceneDb.Scenes.Valid(id) || !SceneDb.Objects.Valid(_sun) || SceneDb.ObjScene[_sun.Index] != id ||
+            scene == 0 || SceneDb.SceneFacade[id.Index] != scene || area.Area != (nint)id.Value)
+            throw new InvalidOperationException("Stale CX fog scene.");
         var rgb = new Vec3 { X = colour.X, Y = colour.Y, Z = colour.Z };
         ((delegate* unmanaged<nint, float, float, void>)SceneSlots.Table[18])(scene, start, end);
         ((delegate* unmanaged<nint, Vec3*, void>)SceneSlots.Table[21])(scene, &rgb);
@@ -137,10 +152,17 @@ internal sealed class AreaLightInputs : IDisposable
         area.AreaFogEnd = SceneDb.SceneFogFar[id.Index];
         area.FogColour = SceneDb.SceneFogColor[id.Index];
         area.FogAmount = amount;
+        SupplyClearColour(colour);
+        _hasClearColour = true;
     }
 
     public void Dispose()
     {
+        if (_hasClearColour)
+        {
+            SupplyClearColour(Vector3.Zero);
+            _hasClearColour = false;
+        }
         if (SceneDb.Objects.Valid(_sun)) ObjectSlots.DestroyRecord(_sun);
         _sun = default;
     }

@@ -68,14 +68,14 @@ internal static unsafe class FrameInputCheck
 
     // Native GUI test inputs only. The registered SeamDraw callback must flush both
     // layers, including the inner scissor, before the next frame sees the capture.
-    internal static void QueueGui()
+    internal static void QueueGui(bool exposeClear = false)
     {
         if (!GuiPass.Capturing || !GuiPass.Screen(out int width, out int height) || GuiCapture.LayerN != 0)
             throw new InvalidDataException("Expected an empty live GUI.");
         float* vertices = stackalloc float[] { -1,-1,0,0,0, 3,-1,0,0,0, -1,3,0,0,0 };
         for (int i = 0; i < 2; i++)
         {
-            int inset = i * width / 4;
+            int inset = exposeClear && i == 0 ? width / 5 : i * width / 4;
             if (!GuiCapture.BeginRawLayer(0, 0, width, height, inset, 0, width - 2 * inset, height))
                 throw new InvalidDataException("GUI layer refused.");
             GuiCapture.TextRun(vertices, 3, EngineTokens.TRIANGLES, Matrix4x4.Identity, 0,
@@ -86,7 +86,7 @@ internal static unsafe class FrameInputCheck
             throw new InvalidDataException("Missing GUI inputs before the frame walk.");
     }
 
-    internal static void ReadGui(ExtenderLog log)
+    internal static void ReadGui(ExtenderLog log, bool exposeClear = false)
     {
         if (GuiCapture.LayerN != 0 || GuiCapture.DrawN != 0 || !GuiPass.Screen(out int width, out int height) ||
             AlloyDevice.VulkanMade is not { Faults: 0 } vk)
@@ -99,7 +99,7 @@ internal static unsafe class FrameInputCheck
             if (error != null) throw new InvalidDataException(error);
             Console.WriteLine($"CX GUI sample {x} RGB {rgb[0]},{rgb[1]},{rgb[2]}");
             bool inner = x == width / 2;
-            if (rgb[0] != (inner ? 0 : 255) || rgb[1] != (inner ? 255 : 0) || rgb[2] != 0)
+            if (rgb[0] != (inner || exposeClear ? 0 : 255) || rgb[1] != (inner ? 255 : 0) || rgb[2] != 0)
                 throw new InvalidDataException($"Unexpected GUI scissor result. {GuiPass.Stats()}");
         }
         if (vk.HostFrameHeld || vk.ScreenNow.IsNull)

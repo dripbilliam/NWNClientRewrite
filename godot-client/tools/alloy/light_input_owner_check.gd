@@ -97,6 +97,7 @@ func _run() -> void:
 	var counters := Report.feature_totals()
 	accepted = accepted and typeof(counters.get("available")) == TYPE_BOOL \
 		and not report.resolved.has("light-input-registry") and not report.capabilities.has("light_input_registry") \
+		and "area" not in focus and not focus.has_method("set_area") \
 		and "_input_registry" not in focus and not focus.has_method("enable_history") \
 		and not focus.has_method("input_registry_snapshot") and not focus.has_method("set_stock_full_light_sink")
 	accepted = accepted and not focus.gate.has_method("sample") and not focus.has_method("particle_lighting") and not focus.has_method("native_point") \

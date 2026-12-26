@@ -200,11 +200,6 @@ func sample_cx_lighting(room: Node, generation: int, delta: float) -> String:
 	return ""
 
 func _apply_gameplay_sample(fields: Dictionary) -> void:
-	var room=lighting_world.get_ref() if lighting_world!=null else null
-	var reference: WeakRef=room.get_meta("native_focus_light_owner") if is_instance_valid(room) and room.has_meta("native_focus_light_owner") else null
-	var focus_owner=reference.get_ref() if reference!=null else null
-	if is_instance_valid(focus_owner):
-		focus_owner.set_area(sample.ambient,sample.diffuse)
 	var distance: float = float(controller.distance) if is_instance_valid(controller) else 20.0
 	if is_instance_valid(controller) and controller.follow_state != null: distance = controller.follow_state.state.distance
 	range_state = Core.fog_range(camera.near,fields["108"],distance,sample.amount,int(fields.e0) != 0,sky_boxes_enabled)

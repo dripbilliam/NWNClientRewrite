@@ -7,7 +7,6 @@ var members: Dictionary={}
 var gate:=Sample.new()
 var sample_valid := false
 var controlled: WeakRef
-var area: Dictionary={}
 var requested:=false
 var closed:=false
 var value:=Vector3.ZERO
@@ -16,9 +15,6 @@ var excluded_effect := 0
 var enhanced_curve := LightPolicy.DEFAULT_CURVE
 func configure(owner: Node3D) -> void:
 	world=owner; world.set_meta("native_focus_light_owner",weakref(self))
-func set_area(ambient: Array,diffuse: Array) -> void:
-	if not area.is_empty() and area.ambient.color==ambient and area.diffuse.color==diffuse: return
-	area={"ambient":{"color":ambient.duplicate(),"fade":1.0},"diffuse":{"color":diffuse.duplicate(),"fade":1.0}}
 # The gameplay decision uses the last complete CX scene, never an estimate
 # from local helper nodes or the previous controlled character.
 func view_gate(actor: Node3D) -> bool:

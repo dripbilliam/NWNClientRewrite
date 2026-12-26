@@ -40,8 +40,11 @@ internal static class ModuleSessionCheck
                         int before = AlloyRenderer.FrameSeq;
                         long count = vk.Presents;
                         frames.Run(FramePhase.Start);
-                        FrameInputCheck.QueueGui();
+                        AreaFogCheck.VerifyClear(System.Numerics.Vector3.Zero);
+                        FrameInputCheck.QueueGui(exposeClear: true);
                         frames.Run(FramePhase.PrePresent);
+                        FrameInputCheck.ReadGui(log, exposeClear: true);
+                        Console.WriteLine($"CX menu clear exposed black on view {k + 1}");
                         if (!ScreenOwner.Present(window.Handle)) throw new InvalidDataException("Menu presentation failed.");
                         frames.Run(FramePhase.PostPresent);
                         if (!GameGate.AtMainMenu || GameGate.InModule || !window.Poll() ||

@@ -6,6 +6,19 @@ internal static unsafe partial class LightmapBake
 {
     internal static int ObservedLightSteps => _bakeSteps;
 
+    // A GUI frame can change which update lands the outdoor refinement.
+    // Observe the native results before exercising the unrelated interior.
+    internal static int FineTileCount()
+    {
+        int count = 0;
+        for (int i = 0; i < _rectN; ++i)
+        {
+            ref readonly var r = ref _rects[i];
+            if (r.State == RState.Landed && r.Tier == 0 && AlloyRenderer.TileSlot(r.Slot)) ++count;
+        }
+        return count;
+    }
+
     internal static (int Landed, int Cached, bool Ready) ObserveDelivery()
         => (_landed, _landedHits, _landed > 0 && _pending == 0 && _toPack.Count == 0 &&
             _bakePage < 0 && ReadbackIdle && Volatile.Read(ref _cache.Outstanding) == 0);

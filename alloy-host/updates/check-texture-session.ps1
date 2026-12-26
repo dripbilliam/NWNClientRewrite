@@ -104,6 +104,12 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'CX ambient scene isolated, gidy_sun one ambient and one diffuse, no tile rows').Count -ne 4 -or
     @(Select-String -LiteralPath $log -Pattern '^CX sun palette phase=[0-3] ').Count -ne 16 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX sun object and parts retired').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -Pattern '^CX screen clear managed and Rust agree .*foreign scene refused$').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX area clear released to black on retirement').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -Pattern '^CX menu clear exposed black on view [12]$').Count -ne 2 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX loading camera replaced area fog before the next world').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX exterior lightmap ready before interior check tiles=11 landed=30 cached=30 faces=0').Count -ne 3 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX lightmap reentry=True faces=0 pages=2 landed=30 cached=30 receivers=15 ready=True').Count -ne 3 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX lightning flash sky=True sheet=True aerial=True color=knob').Count -ne 4 -or
     @(Select-String -LiteralPath $log -Pattern 'CX lightning bolt active=True sheet=False segments=[1-9][0-9]* generations=1$').Count -ne 4 -or
     (Select-String -LiteralPath $log -Pattern 'Vulkan storm .* REFUSED' -Quiet) -or
@@ -243,6 +249,12 @@ if ($rc -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX ambient scene isolated, gidy_sun one ambient and one diffuse, no tile rows').Count -ne 4 -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX sun palette phase=[0-3] ').Count -ne 16 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX sun object and parts retired').Count -ne 4 -or
+    @(Select-String -LiteralPath $modelLog -Pattern '^CX screen clear managed and Rust agree .*foreign scene refused$').Count -ne 4 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX area clear released to black on retirement').Count -ne 4 -or
+    @(Select-String -LiteralPath $modelLog -Pattern '^CX menu clear exposed black on view [12]$').Count -ne 2 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX loading camera replaced area fog before the next world').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX exterior lightmap ready before interior check tiles=11 landed=30 cached=30 faces=0').Count -ne 3 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX lightmap reentry=True faces=0 pages=2 landed=30 cached=30 receivers=15 ready=True').Count -ne 3 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX native catalog release verified').Count -ne 1 -or
     (Select-String -LiteralPath $modelLog -Pattern 'SCRIPT ERROR|^ERROR|CX world check failed|Vulkan storm .* REFUSED' -Quiet)) {
     Get-Content $modelLog -Tail 20
