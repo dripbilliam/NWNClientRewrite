@@ -113,6 +113,8 @@ async function snapshot(bic) {
   if (bic === 'cleric.bic') {
     // Use the actor's restored buttons, which hold this session's object IDs.
     const buttons = actor.nativeQuickbar4e0;
+    out.gender = source.Gender;
+    assert.ok(Number.isInteger(out.gender));
     const items = new Map();
     out.itemButtons = [4,5,6].map(index => {
       const {type,itemId,secondaryItemId,intParam} = buttons[index];
@@ -121,7 +123,9 @@ async function snapshot(bic) {
         if (!id) continue;
         const item = session.registry.get(id);
         assert.equal(item?.objectType,6);
-        items.set(id,{id,baseItem:item.baseItem,types:item.activeProperties.map(p => p.type),
+        items.set(id,{id,baseItem:item.baseItem,parts:item.modelParts,colors:item.colors,
+          properties:item.activeProperties.map(({type,subtype}) => ({type,subtype})),
+          types:item.activeProperties.map(p => p.type),
           subTypes:item.activeProperties.map(p => p.subtype)});
       }
       return {index,itemId,secondaryItemId,intParam};

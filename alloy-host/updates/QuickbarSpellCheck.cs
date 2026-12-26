@@ -57,6 +57,7 @@ internal static class QuickbarSpellCheck
                 QuickbarNative.ItemSpellIcon(id, 0, param | 255, index, bar) != "")
                 throw new InvalidDataException("Paired or unassigned item retained a spell background.");
         }
+        QuickbarItemCheck.Run(columns.GetProperty("itemArt"), buttons, installed, reentry, present);
         int checks = 0;
         foreach (var sample in columns.GetProperty("samples").EnumerateArray())
         {

@@ -44,6 +44,22 @@ func _read(install: String, path: String) -> bool:
 		var prop: Dictionary = item.PropertiesList[0]
 		samples.append({"base":item.BaseItem, "property":prop.PropertyName, "sub":prop.Subtype, "queries":sample[3]})
 	bar.samples = samples
+	text.publish_table("baseitems", parser.parse(catalog.read_resource("baseitems", 2017).get_string_from_ascii()))
+	if not parser.failure.is_empty(): return false
+	var players: Variant = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("NWNANALOG_SPELL_PLAYERS")))
+	if not players is Array: return false
+	var artwork := []
+	for player in players:
+		if not player.has("itemButtons"): continue
+		for item in player.items:
+			var icon: Variant = Bar.item_icon({"text":text, "catalog":catalog}, item, int(player.gender), false)
+			if icon is String:
+				push_error(icon)
+				return false
+			icon.id = int(item.id)
+			artwork.append(icon)
+	if artwork.size() != 4: return false
+	bar.itemArt = artwork
 	var labels := []
 	var fields := PackedInt32Array()
 	var error := Data.spell_rows(text, labels, fields, true)
