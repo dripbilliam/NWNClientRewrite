@@ -847,6 +847,12 @@ Confirmed project f2aeb8f9ed959a94404c752c8b77b86974480a90 and matching CX 49f18
 
 Use the project-owned EmitterClock.Bridge.cs to lend the same pinned seconds only during a simulating world PrePresent. Verify scene, clock, owner and release, and use CX Reset before retirement. No second clock or simulation driver. Leave the original service, step, pool, shaders and both CX checkouts intact. This access does not authorize any change to Particles.Install.
 
+### 83. Limit original particle helper requirements to their original source on v0.18.6
+
+Self-approved only the particle installation condition under #41 after pushing and confirming c228bb222cfc8863e5f6e4c440d7d0a53b92f4cd with CX 49f180ad824a8c57041ac8f66f57fb99df836caf. The project clock bridge alone gave four working simulations with 54, 23, 23 and 23 live particles sampled and zero GPU groups. The sealed pass registry calls Particles.Install directly. It latches the pass off when the original game's texture binder, four emitter helpers or AurTex are absent. All five helpers are used only by this startup test. The sole Enroll caller supplies real database parts. A partial cannot supply an original-game texture manager or replace an init-only installer. Clearing the resolution latch later would bypass CX's refusal.
+
+Use the existing WorldSource.UsesGlShim in the standalone branch's Particles.Install condition. The standalone database and native clock have already passed WorldSource.Attach. Retain the unmodified original-game requirements and all existing setup, configuration, resolution latch, enrollment, grouping, shader, drawing and lifetime decisions. No direct modification of the release checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

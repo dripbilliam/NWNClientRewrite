@@ -20,6 +20,9 @@ internal static unsafe partial class EmitterSim
     // pass, including any collections between setup and the emitter walk.
     internal static void BeginHostStep(DbId scene, float delta)
     {
+        // The first call after a reset must already belong to the window thread.
+        if (!NWNAnalog.AlloyHost.WindowInputs.OwnsClock)
+            throw new InvalidOperationException("Emitter step outside the frame clock thread.");
         CheckHostOwner();
         if (!float.IsFinite(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
         if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index] ||

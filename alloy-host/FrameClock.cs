@@ -7,6 +7,9 @@ namespace NWNAnalog.AlloyHost;
 internal static unsafe partial class WindowInputs
 {
     private static float[]? _seconds;
+    private static int _clockThread;
+
+    internal static bool OwnsClock => _clockThread == Environment.CurrentManagedThreadId;
 
     internal static void AttachClock()
     {
@@ -14,6 +17,7 @@ internal static unsafe partial class WindowInputs
         float[] seconds = GC.AllocateArray<float>(1, pinned: true);
         fixed (float* clock = seconds) FrameDelta.BindStandalone(clock);
         _seconds = seconds;
+        _clockThread = Environment.CurrentManagedThreadId;
     }
 
     internal static void BindWind(ExtenderLog log, DbId scene)
@@ -40,5 +44,6 @@ internal static unsafe partial class WindowInputs
             throw new InvalidOperationException("Release world wind before detaching the clock.");
         fixed (float* clock = _seconds) FrameDelta.UnbindStandalone(clock);
         _seconds = null;
+        _clockThread = 0;
     }
 }

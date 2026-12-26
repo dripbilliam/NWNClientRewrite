@@ -360,6 +360,7 @@ internal static unsafe class WorldSessionCheck
             int baked = 0;
             int faces = 0;
             bool switched = false, verifiedGrass = false;
+            int particlePhase = 0;
             Action? contactProbes = null;
             for (int frame = 0; frame < 360; ++frame)
             {
@@ -409,9 +410,15 @@ internal static unsafe class WorldSessionCheck
                 bool moving = drive != null && coverObserved && !driveSent;
                 if (moving && drive == "strafe") slots[5] = 1;
                 GrassField.CheckStandaloneAtlases(scene);
-                EmitterSim.BeginHostStep(scene, .016f);
+                int simBefore = EmitterSim.ObservedFrame;
+                // First view is a non-simulating preview. Subsequent world +
+                // loading view pairs must step exactly once between them.
+                bool simulate = frame != 0 && particlePhase != 3;
+                if (simulate) EmitterSim.BeginHostStep(scene, .016f);
                 try { LoadingDrive.RunPrePresent(slots, moving && drive == "walk" ? 1 : 0); }
-                finally { EmitterSim.EndHostStep(); }
+                finally { if (simulate) EmitterSim.EndHostStep(); }
+                if (EmitterSim.ObservedFrame != simBefore + (simulate ? 1 : 0))
+                    throw new InvalidDataException("Unexpected native emitter simulation count.");
                 if (LoadingDrive.Current != null) throw new InvalidDataException("CX retained a previous input frame.");
                 if (moving)
                 {
@@ -500,10 +507,10 @@ internal static unsafe class WorldSessionCheck
                 {
                     if (contactProbes == null)
                     {
+                        if (!EmitterSessionCheck.Observe(brazier, ref particlePhase)) continue;
                         contactProbes = FootstepSessionCheck.Run(source, log, hooks, registry, scene, world, reentry);
                         continue;
                     }
-                    EmitterSessionCheck.Observe();
                     FootstepSessionCheck.Presented(reentry);
                     contactProbes();
                     GrassField.CheckGrassResident(scene);
@@ -547,8 +554,7 @@ internal static unsafe class WorldSessionCheck
         }
         finally
         {
-            EmitterSim.HostReset();
-            if (!brazier.IsNull) ObjectSlots.DestroyRecord(brazier);
+            EmitterSessionCheck.Release(brazier);
             WeatherSessionCheck.End();
             WindSessionCheck.Release(scene);
             GrassField.CheckGrassDeparture(scene);
