@@ -709,8 +709,9 @@ internal sealed partial class LiveArea
                 {
                     // Refuse the entire insertion before CX consumes a selection.
                     // Each admitted character takes one byte in the game document.
-                    int total = EditSelect.Total(doc), anchor = Math.Min(doc.SelAnchor, total);
-                    int selected = anchor < 0 ? 0 : Math.Abs(anchor - EditSelect.CaretAt(doc));
+                    int total = EditSelect.Total(doc);
+                    var (from, to) = PanelEditor.Selection(doc);
+                    int selected = to - from;
                     int limit = IsAssociate ? AssociateNameLimit : Role == Login ? LoginLimit(_focus) : Role == PlayerPassword ? PasswordLimit : ModuleLimit;
                     if (text.Length > limit - (total - selected)) return "input_limit";
                 }

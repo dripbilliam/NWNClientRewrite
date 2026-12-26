@@ -57,13 +57,25 @@ internal sealed partial class LiveArea
             return new(doc.TotalHeight / unit, top / unit, doc.FontHeight, doc.VisibleLines);
         }
 
+        internal static (int From, int To) Selection(TextDoc doc)
+        {
+            int total = EditSelect.Total(doc), caret = EditSelect.CaretAt(doc);
+#if NWNANALOG_STANDALONE
+            return CX.Framework.RustHost.EditRange(doc.SelAnchor, caret, total);
+#else
+            // The retained v0.16.5 build predates the Rust document export.
+            int anchor = Math.Min(doc.SelAnchor, total);
+            return anchor < 0 ? (0, 0) : (Math.Min(caret, anchor), Math.Max(caret, anchor));
+#endif
+        }
+
         internal string Content(bool selected)
         {
             var doc = Document;
             ReadOnlySpan<byte> bytes = EditSelect.Joined(doc);
             if (!selected) return PanelTextString(bytes);
-            int caret = EditSelect.CaretAt(doc), anchor = Math.Min(doc.SelAnchor, bytes.Length);
-            return anchor < 0 ? "" : PanelTextString(bytes[Math.Min(caret, anchor)..Math.Max(caret, anchor)]);
+            var (from, to) = Selection(doc);
+            return PanelTextString(bytes[from..to]);
         }
 
         private void MoveCaret(int pos)
@@ -157,6 +169,9 @@ internal sealed partial class LiveArea
                         if (ctrl) MoveCaret(length);
                         else if (line < doc.LineCount) TextSlots.SetCaretColumnPos(_edit, doc.Lines[line].VisibleLength);
                         break;
+                    // Modern editing can be disabled in CX. A declined
+                    // selection shortcut has no ordinary text to insert.
+                    case var _ when ctrl && (value == keys.A || value == keys.C || value == keys.X): break;
                     default: throw new InvalidDataException($"Unhandled editor key {value}.");
                 }
             }

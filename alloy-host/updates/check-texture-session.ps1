@@ -391,6 +391,7 @@ foreach ($sessionLog in $log,$modelLog) {
         throw 'Missing lit appearance transitions, replacement or rejection.'
     }
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX preview light socket rejection, attachment and colour release verified').Count -ne 3 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX editor live drag=quads copy=reverse paste=checked cut=localized word=rust transfer=clean stale=refused disabled=plain release=clean').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX editor language entries=256 display=verified invalid=refused released=True').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX editor control .* visible=True select=False anchor=-1 byte=128 original=128 installed=8364$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX area turns verified across midnight with legacy color inputs disconnected').Count -ne 1 -or
