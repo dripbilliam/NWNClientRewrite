@@ -320,7 +320,7 @@ internal static unsafe class WorldSessionCheck
             WeatherSessionCheck.Begin(reentry);
             PlaceGrassTile(scene, world);
             PoseSessionCheck.Ground(scene, world);
-            PoseSessionCheck.Exercise(log, hooks, registry, scene, gui, world);
+            if (drive == null) PoseSessionCheck.Exercise(log, hooks, registry, scene, gui, world);
             GrassField.CheckGrassAdmission(scene);
             WindowInputs.PublishViewport(1, .016f);
             brazier = EmitterSessionCheck.Place(registry, scene, world);
@@ -332,7 +332,7 @@ internal static unsafe class WorldSessionCheck
                 throw new InvalidDataException("CX rejected the placed model.");
             Console.WriteLine($"CX placed {model.Name} parts={SceneDb.ObjPartCount[placed.Index]}");
             SceneDb.CamFollow[camera.Index] = placed;
-            WindSessionCheck.Camera(camera);
+            if (drive == null) WindSessionCheck.Camera(camera);
             // The session publishes area-ready before the lamp batch is sealed.
             // The standalone lightmap hold governs presentation, not that send.
             WeatherSessionCheck.Acknowledge();
@@ -368,6 +368,34 @@ internal static unsafe class WorldSessionCheck
             bool coverObserved = false;
             bool releasedOnFirstPresent = false, driveSent = false, driveReleased = false;
             int[] slots = new int[6];
+            // A cached bake can finish before the second world view, and CX
+            // checks completion before movement. Present the installed loading
+            // panel first, so the held input is live on the first world view.
+            if (drive != null)
+            {
+                WaitForCatalog();
+                long before = vk.Presents;
+                var barShell = Facade.ObjectShell(bar);
+                ((delegate* unmanaged<nint, void>)CameraSlots.Table[3])(guiView);
+                LoadingBarBinding.Request(bar, barShell, panel, "ls_load", replaced, default);
+                frames.Run(FramePhase.PrePresent);
+                RustHost.LoadBarState(out bool covering, out bool skip, out _);
+                if (!covering || !skip || !LightmapBake.Held || LoadingBarBinding.PanelWait() != true ||
+                    DbGui.LastIssued <= 0 || !TexRegistry.Resident(artwork) ||
+                    !ScreenOwner.Present(window.Handle))
+                    throw new InvalidDataException($"Missing panel before {drive} covering={covering} skip={skip} held={LightmapBake.Held}.");
+                frames.Run(FramePhase.PostPresent);
+                LoadingBarBinding.Presented(bar, barShell);
+                if (vk.Presents != before + 1 || vk.HostFrameHeld || vk.Faults != 0 ||
+                    !window.Poll() || !LightmapBake.Held || LoadingBarBinding.PanelWait() != null)
+                    throw new InvalidDataException($"Lost loading presentation before {drive}.");
+                coverObserved = true;
+                Console.WriteLine($"CX loading panel presented before {drive} with hold active");
+                // The movement gust belongs to the first world presentation.
+                // The preceding panel is a full CX frame with its own clock.
+                PoseSessionCheck.Exercise(log, hooks, registry, scene, gui, world);
+                WindSessionCheck.Camera(camera);
+            }
             // A new visible material may first request its textures during PrePresent.
             // Require real resident materials on the subsequent submitted view.
             int slot = RustHost.CasterSnapshot().FrameSeq;
@@ -638,7 +666,7 @@ internal static unsafe class WorldSessionCheck
                 if (frame > 4) Thread.Sleep(8);
             }
             if (!verifiedGrass) throw new InvalidDataException("The grass submission check never completed.");
-            if (drive != null && (!driveSent || !driveReleased))
+            if (drive != null && (!driveSent || !driveReleased || !releasedOnFirstPresent))
                 throw new InvalidDataException($"CX missed the current {drive} input.");
             RustHost.LoadBarState(out bool active, out bool canSkip, out _);
             Console.WriteLine($"CX load cover observed={coverObserved} active={active} skip={canSkip} " +
@@ -669,6 +697,17 @@ internal static unsafe class WorldSessionCheck
                     throw new InvalidDataException("Unexpected spell window under the loading panel.");
                 (finishLoading ?? throw new InvalidDataException("No loading control owner."))();
                 if (LoadScreen.PanelUp) throw new InvalidDataException("The loading control remained attached.");
+                for (int frame = 0; frame < 3; frame++)
+                {
+                    long presented = vk.Presents;
+                    WaitForCatalog();
+                    FrameInputCheck.QueueGui();
+                    frames.Run(FramePhase.PrePresent);
+                    if (!ScreenOwner.Present(window.Handle)) throw new InvalidDataException("Spell window presentation failed.");
+                    frames.Run(FramePhase.PostPresent);
+                    if (vk.Presents != presented + 1 || vk.HostFrameHeld || vk.Faults != 0 || !window.Poll())
+                        throw new InvalidDataException("Spell window frame ownership failed. " + vk.LastFault);
+                }
                 spells.Verify();
                 SpellCatalogCheck.Run(reentry);
             }

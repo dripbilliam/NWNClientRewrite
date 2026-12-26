@@ -249,6 +249,8 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'CX loading panel attached=pnl_loadscreen').Count -ne 8 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX loading bar released before destruction, stale owner rejected.').Count -ne 8 -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX loading drive scope released on cancellation' -Quiet) -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX loading panel presented before strafe with hold active').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX loading panel presented before walk with hold active').Count -ne 1 -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX loading drive strafe held=False app=False' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX loading drive walk held=False app=False' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch '(the player is moving)').Count -ne 2 -or
@@ -331,8 +333,8 @@ if ($rc -or
 
 foreach ($sessionLog in $log,$modelLog) {
     foreach ($again in 'False','True') {
-        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell service reentry=$again windows=4 commands=3 coveredDraws=0 ready=26$").Count -ne 1) {
-            throw "Missing covered CX spell window check on reentry=$again"
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell service reentry=$again windows=4 commands=3 coveredDraws=0 ready=26 textured=both released=[1-9]\d*$").Count -ne 1) {
+            throw "Missing covered and textured CX spell windows on reentry=$again"
         }
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell player reentry=$again players=4 slots=122 known=116 domains=[1-9]\d* spontaneous=[1-9]\d* uses=2-1 gain=independent zero=retained target=clean released=all$").Count -ne 1) {
             throw "Missing CX spell snapshot on reentry=$again"

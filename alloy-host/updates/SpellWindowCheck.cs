@@ -1,16 +1,26 @@
+using CX.Alloy;
+using CX.Alloy.Db;
 using CX.Framework;
 using CX.Services.Spellbook;
 using CX.Ui;
 
 namespace CX.Services.Spellbook
 {
-    // Observe only during the original UI recorder's visit to the book.
+    // Test-only observations of the actual per-window draw lists.
     public sealed partial class SpellbookService
     {
         internal static Window CheckBookWindow => _s.BookWin ?? throw new InvalidDataException("No CX book window.");
+        internal static Window CheckQuickWindow => _s.QcWin ?? throw new InvalidDataException("No Quickcast window.");
+        internal static Skin[] CheckSkins() =>
+            [_s.BookSkin.Raw, _s.BookOverSkin.Raw, _s.QcSkin.Raw, _s.QcTipSkin.Raw, _s.RadialSkin.Raw, _s.CtxSkin.Raw];
+        internal static bool OwnsIcon(uint texture) => _spellImages.Values.Any(id =>
+            TexRegistry.TryResident(id, out uint active, out _) && active == texture);
+        internal static string[] HeldIconNames() => _spellImages.Keys.ToArray();
+        internal static int CheckIcon(string name) => StandaloneSpellTexture(name);
         internal static bool CheckRetired => _owner == null && !_s.Ready && _s.BookWin == null &&
             _s.QcWin == null && _s.RadialWin == null && _s.CtxWin == null && _s.Snap.Classes.Count == 0 &&
-            _s.Snap.ReadySpells.Count == 0 && _heldFaces.Count == 0 && _s.LoadedCharKey.Length == 0;
+            _s.Snap.ReadySpells.Count == 0 && _heldFaces.Count == 0 &&
+            _spellFiles == null && _spellImages.Count == 0 && _s.LoadedCharKey.Length == 0;
         internal static bool CheckOpened => _s.Book.Open && _s.Qc.Open && _s.Ready &&
             _s.Snap.PlayerOid == _owner?.PlayerOid && _s.LoadedCharKey == _owner.CharacterKey &&
             _s.Snap.ReadySpells.Count == 26;
@@ -28,8 +38,8 @@ namespace NWNAnalog.Upgrade
         private readonly Window[] _before;
         private readonly int _writes;
         private readonly bool _master, _quick, _open, _sounds;
-        private int _draws;
-        private Window? _book;
+        private readonly List<(Window Window, Action Draw)> _callbacks = [];
+        private int _draws, _bookIcons, _quickIcons, _skinDraws;
         private bool _installed, _bound, _disposed;
 
         internal SpellWindowCheck(bool reentry, ExtenderLog log, HookService hooks)
@@ -64,11 +74,12 @@ namespace NWNAnalog.Upgrade
                     !commands.Zip(_commands).All(p => ReferenceEquals(p.First, p.Second)))))
                     throw new InvalidDataException("Missing or replaced CX spellbook commands.");
                 _commands = commands;
-                _book = SpellbookService.CheckBookWindow;
-                if (UiHost.Windows.Except(_before).Count() != 4 || !UiHost.Windows.Contains(_book) ||
+                var book = SpellbookService.CheckBookWindow;
+                if (UiHost.Windows.Except(_before).Count() != 4 || !UiHost.Windows.Contains(book) ||
                     !WindowSnap.HasSource(WindowSnap.Order.Spellbook) || !WindowSnap.HasSource(WindowSnap.Order.Quickcast))
                     throw new InvalidDataException("Missing CX spell windows or snap sources.");
-                _book.DrawContent += Observe;
+                Observe(book, true);
+                Observe(SpellbookService.CheckQuickWindow, false);
                 SpellbookService.ToggleSpellbook();
             }
             catch { Dispose(); throw; }
@@ -76,7 +87,35 @@ namespace NWNAnalog.Upgrade
 
         internal bool Drawn => _draws != 0;
 
-        private void Observe() => _draws++;
+        private void Observe(Window window, bool book)
+        {
+            var draw = window.DrawContent ?? throw new InvalidDataException("Window has no draw callback.");
+            _callbacks.Add((window, draw));
+            window.DrawContent = () =>
+            {
+                var layer = UiHostService.Windows(window.DrawBand);
+                int first = layer.CmdN;
+                draw();
+                if (!TextRig.RecordingInto(layer) || !SpellbookService.CheckOpened)
+                    throw new InvalidDataException("Lost native recorder or active spell owner.");
+                ++_draws;
+                for (int i = first; i < layer.CmdN; ++i)
+                {
+                    ref var cmd = ref layer.Cmds[i];
+                    if (cmd.Kind is not (UiDrawKind.Icon or UiDrawKind.Skin)) continue;
+                    if (cmd.Count < 6 || !VkTextures.Resident(cmd.Tex))
+                        throw new InvalidDataException("Empty or unbound spell artwork.");
+                    if (cmd.Kind == UiDrawKind.Skin) ++_skinDraws;
+                    else
+                    {
+                        if (!SpellbookService.OwnsIcon(cmd.Tex))
+                            throw new InvalidDataException("Unowned spell icon draw.");
+                        if (book) ++_bookIcons;
+                        else ++_quickIcons;
+                    }
+                }
+            };
+        }
 
         public void Dispose()
         {
@@ -84,7 +123,8 @@ namespace NWNAnalog.Upgrade
             _disposed = true;
             try
             {
-                if (_book != null) _book.DrawContent -= Observe;
+                foreach (var (window, draw) in _callbacks) window.DrawContent = draw;
+                _callbacks.Clear();
                 if (_installed) SpellbookService.ReleaseStandalone(_input);
             }
             finally
@@ -99,10 +139,20 @@ namespace NWNAnalog.Upgrade
 
         internal void Verify()
         {
-            if (!SpellbookService.CheckOpened || Drawn || LoadScreen.PanelUp)
-                throw new InvalidDataException("Spellbook did not open or drew through the loading panel.");
+            var skins = SpellbookService.CheckSkins();
+            var names = SpellbookService.HeldIconNames();
+            Console.WriteLine($"CX spell artwork draws={_draws} book={_bookIcons} quick={_quickIcons} skin={_skinDraws} held={names.Length}");
+            if (!SpellbookService.CheckOpened || LoadScreen.PanelUp || _draws != 6 ||
+                _bookIcons == 0 || _quickIcons == 0 || _skinDraws == 0 || names.Length == 0)
+                throw new InvalidDataException("Missing spellbook or Quickcast artwork.");
+            if (names.Any(name => TexRegistry.Forget(name)))
+                throw new InvalidDataException("Released a spell icon while drawing.");
             Dispose();
-            Console.WriteLine($"CX spell service reentry={_reentry} windows=4 commands=3 coveredDraws={_draws} ready=26");
+            if (skins.Any(skin => !skin.ReleasedForCheck) || names.Any(name => !TexRegistry.Forget(name)))
+                throw new InvalidDataException("A spell image stayed referenced.");
+            try { SpellbookService.CheckIcon(names[0]); throw new InvalidDataException("Accepted stale spell art."); }
+            catch (InvalidOperationException) { }
+            Console.WriteLine($"CX spell service reentry={_reentry} windows=4 commands=3 coveredDraws=0 ready=26 textured=both released={names.Length}");
             if (!SpellbookService.CheckRetired || !UiHost.Windows.SequenceEqual(_before) ||
                 WindowSnap.HasSource(WindowSnap.Order.Spellbook) || WindowSnap.HasSource(WindowSnap.Order.Quickcast) ||
                 KnobFile.Writes != _writes || UiHost.HasPointerGrab)

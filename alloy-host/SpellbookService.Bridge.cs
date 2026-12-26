@@ -22,6 +22,7 @@ public sealed partial class SpellbookService
         _owner = player;
         try
         {
+            BindStandaloneArt();
             new SpellbookService().Initialize(log, hooks);
             if (!_s.Ready) throw new InvalidOperationException("CX did not start the spellbook service.");
         }
@@ -73,12 +74,7 @@ public sealed partial class SpellbookService
             if (_s.RadialWin != null) UiHost.Unregister(_s.RadialWin);
             if (_s.QcWin != null) UiHost.Unregister(_s.QcWin);
             if (_s.BookWin != null) UiHost.Unregister(_s.BookWin);
-            _s.CtxSkin.Raw.ReleaseStandalone();
-            _s.RadialSkin.Raw.ReleaseStandalone();
-            _s.QcTipSkin.Raw.ReleaseStandalone();
-            _s.QcSkin.Raw.ReleaseStandalone();
-            _s.BookOverSkin.Raw.ReleaseStandalone();
-            _s.BookSkin.Raw.ReleaseStandalone();
+            ReleaseStandaloneArt();
             foreach (var face in _heldFaces) TextRig.ReleaseFace(face.Name, face.Size, FaceOwner);
             _heldFaces.Clear();
             _s = new();

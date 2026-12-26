@@ -1081,6 +1081,12 @@ Use the explicit standalone SpellbookService lifecycle permission after verifyin
 
 Keep admission, service state lifetime, cleanup, command registration lifetime and recording the typeface and size of each actual deferred request in the project SpellbookService.Bridge.cs. The separate service source may use those inputs at the original-game Attach check, state declaration, command registration and the two face request sites only. The original service runs its own initialization, callbacks, master and Quickcast settings, windows and drawing. Preserve the original executable and pristine source. This is confined to the service lifecycle. No live binding changes, alternate startup policy, shortcut or action exception, or claim of interactive completion.
 
+### 123. Supply the spellbook with its actual standalone catalog images
+
+Use the explicit standalone spell artwork approval after verifying project afcf7f9268cb3e06cba109d03075db88b0f4de1d with bundle 5055b0cfa4965d08a875b3a03e79c2a0b9864b54. With the real loading control released, Quickcast reached DrawIcons, ResolveTid and ResolveTexture and faulted at the original AurTextureGet call with 0xC0000005. Unclipped DrawIcon returns before lookup without that same function. The installed skin was also refused because its catalog was unbound. A project partial alone cannot supply a CAurTexture pointer or change the original private DrawIcons calls. TextRig already accepts real Vulkan names at DrawIconTid and DrawIconRegion. WindowTextures.Bridge.cs resolves them for a held registry ID. ServerWindowTextures requires a NUI document, which these windows do not own.
+
+Bind the six real skins and hold plain icon references for the active player and catalog in a project SpellbookArtwork.Bridge.cs. Release them with that owner. Limit changes on the separate CX branch to the six name-based texture inputs in SpellbookService.cs, using those names to supply the same TextRig routines with the actual ID for unclipped and clipped icons. This keeps unrelated windows out of the spellbook lifetime and leaves TextRig itself unchanged. Preserve CX clipping, UVs, drag state, layout, rendering, skins and all original-game calls. No live client binding, input or action edits.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
