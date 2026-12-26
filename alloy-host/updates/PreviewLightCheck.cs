@@ -1,3 +1,4 @@
+using System.Numerics;
 using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
@@ -121,7 +122,34 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
         var input = _inputs[index];
         var id = _riders[index] = Create(registry, input.Model);
         if (index == 2) _curves = LiveClient.CheckLightShell(id, _riders[1]);
+        if (index == 0)
+        {
+            try
+            {
+                LiveArea.SyncPreviewLight(id, _body, _scene, input with { Anchor = "missing_socket" }, true);
+                throw new InvalidDataException("CX accepted an absent preview socket.");
+            }
+            catch (InvalidDataException e) when (e.Message == "CX refused the light attachment.") { }
+            if (!SceneDb.ObjAttachTo[id.Index].IsNull || !SceneDb.ObjScene[id.Index].IsNull)
+                throw new InvalidDataException("Refused light retained its parent or scene.");
+        }
         LiveArea.SyncPreviewLight(id, _body, _scene, input, input.Attached);
+        if (index == 0)
+        {
+            var saved = SceneDb.ObjTint[_body.Index];
+            var emission = SceneDb.ObjEmissive[_body.Index];
+            var colour = new Vector3(.125f, .25f, .5f);
+            LiveArea.SetPreviewIllumination(_body, colour);
+            LiveArea.SetPreviewTint(_body, colour, .75f);
+            if (SceneDb.ObjEmissive[_body.Index] != colour || SceneDb.ObjTint[_body.Index] != new Vector4(colour, .75f) ||
+                SceneDb.HitObjAlpha[_body.Index] != .75f || SceneDb.ObjAttachTo[id.Index] != _body)
+                throw new InvalidDataException("CX did not apply the mounted preview colour.");
+            LiveArea.SetPreviewIllumination(_body, emission);
+            LiveArea.SetPreviewTint(_body, new(saved.X, saved.Y, saved.Z), saved.W);
+            if (SceneDb.ObjEmissive[_body.Index] != emission || SceneDb.ObjTint[_body.Index] != saved)
+                throw new InvalidDataException("Preview colour survived release.");
+            Console.WriteLine("CX preview light socket rejection, attachment and colour release verified");
+        }
         if (!LiveArea.RequestEffectAnimation(id, input.Clip, input.Speed, 3, 0))
             throw new InvalidDataException($"Missing installed preview animation {input.Clip}.");
         float rate = index == 2 ? 1.25f : input.Speed;

@@ -1,4 +1,3 @@
-#if NWNANALOG_STANDALONE
 using System.Runtime.InteropServices;
 using System.Numerics;
 using CX.Alloy;
@@ -7,6 +6,7 @@ using CX.Services.DayNight;
 using CX.Alloy.Db;
 using CX.Framework;
 
+#if NWNANALOG_STANDALONE
 namespace CX.Framework
 {
     public static unsafe partial class RustHost
@@ -16,6 +16,7 @@ namespace CX.Framework
             ref RustDayNightMemory memory, float dt, out RustDayNightStep step);
     }
 }
+#endif
 
 namespace NWNAnalog.AlloyHost
 {
@@ -36,10 +37,77 @@ namespace NWNAnalog.AlloyHost
             }
             catch (Exception) { return 1; }
         }
+
+#if !NWNANALOG_STANDALONE
+        // The retained client has CX's original vanilla and fixed palette APIs.
+        // Its engine clock can receive ClientArea before scene admission.
+        [UnmanagedCallersOnly]
+        public static int AreaPalette(int* words, int count, double elapsed, double duration, float* result)
+        {
+            if (words == null || count != 12 || result == null) return 1;
+            try
+            {
+                var reading = AreaLightClock.ReadClock(new ReadOnlySpan<int>(words, count), (float)elapsed, (float)duration);
+                var moon = DayNightBlend.FromRust(in reading.Night);
+                var sun = DayNightBlend.FromRust(in reading.Day);
+                var phase = (DayNightPhase)reading.Running;
+                bool night = reading.IsNight != 0;
+                var frame = phase switch
+                {
+                    DayNightPhase.Dawn => DayNightBlend.Vanilla(moon, sun, reading.T, phase, reading.Opacity),
+                    DayNightPhase.Dusk => DayNightBlend.Vanilla(sun, moon, reading.T, phase, reading.Opacity),
+                    _ => DayNightBlend.Steady(night ? moon : sun, night, reading.Opacity)
+                };
+                var receipt = new Span<float>(result, 11);
+                frame.Light.Ambient.CopyTo(receipt);
+                frame.Light.Diffuse.CopyTo(receipt[3..]);
+                frame.Light.Fog.CopyTo(receipt[6..]);
+                receipt[9] = frame.Light.FogAmount;
+                receipt[10] = frame.ShadowAlpha;
+                return 0;
+            }
+            catch (Exception) { return 1; }
+        }
+#endif
     }
 
+    internal static class AreaLightClock
+    {
+        // ClientArea stores each RGB in the low three bytes, red first.
+        internal static RustHost.RustLightSet Palette(int ambient, int diffuse, int fog, int amount)
+        {
+            static RustHost.RustVec3 Rgb(int value) => new()
+            {
+                X = (value & 255) / 255f, Y = ((value >> 8) & 255) / 255f, Z = ((value >> 16) & 255) / 255f
+            };
+            return new() { Ambient = Rgb(ambient), Diffuse = Rgb(diffuse), Fog = Rgb(fog), FogAmount = checked((byte)amount) };
+        }
+
+        internal static RustHost.RustDayNightReading ReadClock(ReadOnlySpan<int> fields, float elapsed, float duration)
+        {
+            if (fields.Length < 12 || (uint)fields[9] > 4 || (uint)fields[10] > 1 || (uint)fields[11] > 1 ||
+                !float.IsFinite(elapsed) || elapsed < 0 || !float.IsFinite(duration) || duration <= 0)
+                throw new InvalidDataException("Invalid ClientArea lighting or clock.");
+            int period = fields[9];
+            bool cycle = fields[10] != 0;
+            var phase = cycle && elapsed < duration ? period switch
+            {
+                3 => DayNightPhase.Dawn, 4 => DayNightPhase.Dusk, _ => DayNightPhase.None
+            } : DayNightPhase.None;
+            return new RustHost.RustDayNightReading
+            {
+                Night = Palette(fields[0], fields[1], fields[2], fields[3]),
+                Day = Palette(fields[4], fields[5], fields[6], fields[7]),
+                Opacity = checked((byte)fields[8]),
+                Running = (byte)phase,
+                IsNight = (byte)(cycle ? (period is 2 or 4 ? 1 : 0) : fields[11]),
+                T = phase == DayNightPhase.None ? 0 : elapsed / duration
+            };
+        }
+    }
+
+#if NWNANALOG_STANDALONE
     // One real scene owns both the update history and the native result.
-    // A scene ID is only an identity. CX never dereferences it.
     internal sealed class AreaDayNight : IDisposable
     {
         internal const int FieldCount = 16;
@@ -55,16 +123,6 @@ namespace NWNAnalog.AlloyHost
             _scene = scene;
         }
 
-        // ClientArea stores each RGB in the low three bytes, red first.
-        internal static RustHost.RustLightSet Palette(int ambient, int diffuse, int fog, int amount)
-        {
-            static RustHost.RustVec3 Rgb(int value) => new()
-            {
-                X = (value & 255) / 255f, Y = ((value >> 8) & 255) / 255f, Z = ((value >> 16) & 255) / 255f
-            };
-            return new() { Ambient = Rgb(ambient), Diffuse = Rgb(diffuse), Fog = Rgb(fog), FogAmount = checked((byte)amount) };
-        }
-
         internal RustHost.RustLightSet Light => _ready && !_disposed ? _light.Light :
             throw new InvalidOperationException("No current CX light frame.");
 
@@ -74,26 +132,11 @@ namespace NWNAnalog.AlloyHost
             Vector3 moon, Vector3 sun, float elapsed, float duration, float delta, out bool night)
         {
             if (fields.Length != FieldCount || (uint)fields[15] > byte.MaxValue ||
-                (uint)fields[9] > 4 || (uint)fields[10] > 1 || (uint)fields[11] > 1 ||
-                (uint)fields[13] > 1 || (uint)fields[14] > 1 ||
-                !float.IsFinite(elapsed) || elapsed < 0 || !float.IsFinite(duration) || duration <= 0)
-                throw new InvalidDataException("Invalid ClientArea lighting or clock.");
-            int period = fields[9];
-            bool cycle = fields[10] != 0;
-            var phase = cycle && elapsed < duration ? period switch
-            {
-                3 => DayNightPhase.Dawn, 4 => DayNightPhase.Dusk, _ => DayNightPhase.None
-            } : DayNightPhase.None;
-            var reading = new RustHost.RustDayNightReading
-            {
-                Night = Palette(fields[0], fields[1], fields[2], fields[3]),
-                Day = Palette(fields[4], fields[5], fields[6], fields[7]),
-                MoonDir = DayNightBlend.ToRust(moon), SunDir = DayNightBlend.ToRust(sun),
-                Opacity = checked((byte)fields[8]),
-                Running = (byte)phase,
-                IsNight = (byte)(cycle ? (period is 2 or 4 ? 1 : 0) : fields[11]),
-                T = phase == DayNightPhase.None ? 0 : elapsed / duration
-            };
+                (uint)fields[13] > 1 || (uint)fields[14] > 1)
+                throw new InvalidDataException("Invalid ClientArea flags.");
+            var reading = AreaLightClock.ReadClock(fields, elapsed, duration);
+            reading.MoonDir = DayNightBlend.ToRust(moon);
+            reading.SunDir = DayNightBlend.ToRust(sun);
             var step = Update(scene, ref reading, delta);
             night = reading.IsNight != 0;
             return step;
@@ -147,5 +190,5 @@ namespace NWNAnalog.AlloyHost
             _disposed = true;
         }
     }
-}
 #endif
+}

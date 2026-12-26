@@ -13,12 +13,14 @@ func _probe(generation: int, p: Vector3) -> String:
 func _light(clock: AreaEnvironment, gen: int, dusk: bool) -> bool:
 	var area: Dictionary = _areas[_visits].area
 	var fields: Dictionary = area.fields
+	# Use the ordinary ClientArea receiver and the same gameplay camera input as live entry.
+	if not is_instance_valid(clock.camera):
+		clock.camera = Camera3D.new()
+		clock.add_child(clock.camera)
 	if not _check(clock.receive({"revision":2 if dusk else 1, "state":{"fields":fields, "elapsed":60.0,
 			"minutesPerHour":2.0, "time":{"timeOfDay":4 if dusk else 0}}}), "Chapter 1 area lighting"): return false
-	# Supply the gameplay clock's midpoint of dusk. The received moon
-	# direction remains valid while the diffuse colour goes to zero.
-	clock.sample = AreaEnvironment.Core.phase_sample(clock.colors,{"moon":fields.a4,"sun":fields.c4},
-			"dusk" if dusk else "fixed",60.0,120.0,fields["104"],bool(fields.dc))
+	if not _check(not clock.sample.is_empty() and (not dusk or clock.sample.shadow == 0.0),
+			"missing CX area palette"): return false
 	var ambient: Array = clock.sample.ambient
 	var diffuse: Array = clock.sample.diffuse
 	var direction := clock.area_to_light()

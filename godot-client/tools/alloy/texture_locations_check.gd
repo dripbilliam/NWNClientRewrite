@@ -67,6 +67,7 @@ func check_area_turns() -> bool:
 	const Directions = preload("res://systems/native_data/area_light_directions.gd")
 	const CX := &"NwnAlloy"
 	if not check(ClassDB.class_call_static(CX, &"area_clock_version") == 18
+			and not ClassDB.class_has_method(CX, &"area_palette")
 			and not ClassDB.class_has_method(CX, &"area_lights")
 			and not ClassDB.class_has_method(CX, &"area_fog"), "Old light inputs still reachable"): return false
 	var clock := {"ready":true, "source":"native-primary-world-snapshot-v1", "frame":1,
@@ -74,22 +75,22 @@ func check_area_turns() -> bool:
 	var lights := Directions.new()
 	if not check(lights.stage(1, Vector3.RIGHT, Vector3.LEFT, 2.0)
 			and lights.stage(0, Vector3.ZERO, Vector3.BACK, 2.0), "Unable to stage area light turns"): return false
-	lights.advance(clock, true)
+	lights.advance(clock)
 	clock.merge({"frame":2, "now_day":2, "now_ms":500}, true)
-	lights.advance(clock, true)
+	lights.advance(clock)
 	if not check(lights.failure.is_empty() and lights.pending()
 			and lights.get_direction(1, Vector3.ZERO) == Vector3.LEFT
 			and lights.get_direction(0, Vector3.ZERO) == Vector3.BACK, "CX opposite or zero turn " + lights.failure): return false
 	if not check(lights.stage(0, Vector3.ZERO, Vector3.UP, 1.0), "Cannot retarget the moon"): return false
 	clock.now_ms = 1000
-	lights.advance(clock, true)
+	lights.advance(clock)
 	if not check(lights.get_direction(0, Vector3.ZERO) == Vector3.BACK, "Advanced a second time this frame"): return false
 	clock.frame = 3
-	lights.advance(clock, true)
+	lights.advance(clock)
 	if not check(lights.get_direction(0, Vector3.ZERO).is_equal_approx(Vector3(0,1,1).normalized()),
 			"CX direction midpoint"): return false
 	clock.merge({"frame":4, "now_ms":1500}, true)
-	lights.advance(clock, true)
+	lights.advance(clock)
 	if not check(not lights.pending() and lights.get_direction(0, Vector3.ZERO) == Vector3.UP
 			and ClassDB.class_call_static(CX, &"area_light_turn", Vector3.UP, Vector3.RIGHT, -0.5) is String,
 			"Area direction release or invalid progress"): return false

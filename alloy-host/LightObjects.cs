@@ -6,6 +6,16 @@ namespace NWNAnalog.AlloyHost;
 
 internal sealed partial class LiveArea
 {
+    // Pass the attachment name to CX. Its native slot resolves the part,
+    // applies attachment flags and inherits the owner's scene.
+    private static unsafe void AttachLight(nint shell, nint owner, ReadOnlySpan<byte> name)
+    {
+        var attach = (delegate* unmanaged<nint, nint, nint, int, nint>)GobSlot(shell, 20);
+        fixed (byte* part = name)
+            if (attach(shell, owner, (nint)part, 0) != shell)
+                throw new InvalidDataException("CX refused the light attachment.");
+    }
+
     private static int Root(DbId obj)
     {
         int part = ObjectSlots.PartByName(obj, "root");
@@ -55,12 +65,11 @@ internal sealed partial class LiveArea
         }
         else
         {
-            int anchor = Root(parent);
             nint owner = PlacementShell(scene, parent);
             if (Facade.ObjectId(owner) != parent || Facade.SceneWord(owner) != world)
                 throw new InvalidOperationException("Stale CX lamp parent.");
-            if (SceneDb.ObjAttachTo[obj.Index] != parent || SceneDb.ObjAttachPart[obj.Index] != anchor)
-                ObjectSlots.AttachAt(obj, shell, parent, anchor, ObjectSlots.Mode(0));
+            if (SceneDb.ObjAttachTo[obj.Index] != parent)
+                AttachLight(shell, owner, "root\0"u8);
             local += position;
         }
         if (SceneDb.ObjScene[obj.Index] != scene || Facade.SceneWord(shell) != world)

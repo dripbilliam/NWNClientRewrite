@@ -228,13 +228,14 @@ struct Client {
  int (*grass_options)(int, int, double, double, double, double, int);
  int (*grass_material)(int, int, const char*, double, double, double, double, double,
                        double, double, double, double, double, double, double);
-#ifdef NWNANALOG_STANDALONE
  int (*area_light_turn)(const float*, const float*, double, float*);
+#ifdef NWNANALOG_STANDALONE
  int (*weather_models)(int, const char**, int);
  int (*storm_audio)(int, uint64_t, int (*)(uint64_t, int, int));
  int (*area_day_night)(int, const int*, int, const float*, const float*, const float*, double, double, double, float*);
  int (*area_fog_range)(int, double, double, double, double);
 #else
+ int (*area_palette)(const int*, int, double, double, float*);
  int (*area_lights)(int, int, int, int, double, double, double, double, double, double,
                     double, double, double, double, double, double);
  int (*area_fog)(int, double, double, double, double, double, double, double, double);
@@ -735,8 +736,8 @@ void bind_client() {
   std::memcpy(&destination, &function, sizeof(function));
  };
  Client api{};
-#ifdef NWNANALOG_STANDALONE
  bind("AreaLightTurn", api.area_light_turn);
+#ifdef NWNANALOG_STANDALONE
  bind("WeatherModels", api.weather_models);
  bind("StormAudio", api.storm_audio);
 #endif
@@ -870,6 +871,7 @@ void bind_client() {
  bind("AreaDayNightFrame", api.area_day_night);
  bind("AreaFogRange", api.area_fog_range);
 #else
+ bind("AreaPalette", api.area_palette);
  bind("AreaLights", api.area_lights);
  bind("AreaFogInput", api.area_fog);
 #endif
@@ -2845,11 +2847,11 @@ int resource_kind(const char* name, int type_id) noexcept {
 #include "texture_file.bridge.inl"
 
 enum class Op {
- AreaClockVersion,
+ AreaClockVersion, AreaLightTurn,
 #ifdef NWNANALOG_STANDALONE
- AreaDayNight, AreaFogRange, AreaLightTurn, WeatherModels, StormAudio,
+ AreaDayNight, AreaFogRange, WeatherModels, StormAudio,
 #else
- AreaLights, AreaFog,
+ AreaPalette, AreaLights, AreaFog,
 #endif
  PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiDebug, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
                 DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey,
@@ -3039,13 +3041,14 @@ Method methods[] = {
  {Op::GrassMaterial, "grass_material", "iisffffffffffff", {"generation", "index", "texture", "density", "height",
      "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "q0", "q1", "q2", "q3"}},
  {Op::AreaClockVersion, "area_clock_version", "", {}},
+ {Op::AreaLightTurn, "area_light_turn", "vvf", {"from", "to", "progress"}},
 #ifdef NWNANALOG_STANDALONE
  {Op::WeatherModels, "weather_models", "ia", {"generation", "models"}},
  {Op::StormAudio, "storm_audio", "io", {"generation", "audio"}},
- {Op::AreaLightTurn, "area_light_turn", "vvf", {"from", "to", "progress"}},
  {Op::AreaDayNight, "area_day_night", "iIvvvfff", {"generation", "fields", "moon", "sun", "curve", "elapsed", "duration", "delta"}},
  {Op::AreaFogRange, "area_fog_range", "iffff", {"generation", "start", "end", "near", "far"}},
 #else
+ {Op::AreaPalette, "area_palette", "Iff", {"fields", "elapsed", "duration"}},
  {Op::AreaLights, "area_lights", "iiiiffffffffffff", {"generation", "area_flags", "night", "shadows",
     "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "to_x", "to_y", "to_z",
     "radius_multiplier", "at_range", "maximum"}},
@@ -4065,6 +4068,14 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    result.emplace(int64_t{16});
 #endif
    return {};
+  case Op::AreaLightTurn: {
+   float source[3], target_dir[3], value[3];
+   as_vector3(source, const_cast<void*>(args[0]));
+   as_vector3(target_dir, const_cast<void*>(args[1]));
+   if (client.area_light_turn(source, target_dir, numbers[2], value)) return "CX refused the area light turn";
+   result.emplace(value);
+   return {};
+  }
 #ifdef NWNANALOG_STANDALONE
   case Op::StormAudio: {
    const auto owner = object_id(args[1]);
@@ -4087,14 +4098,6 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.weather_models(integers[0], cells.data(), static_cast<int>(n));
    break;
   }
-  case Op::AreaLightTurn: {
-   float source[3], target_dir[3], value[3];
-   as_vector3(source, const_cast<void*>(args[0]));
-   as_vector3(target_dir, const_cast<void*>(args[1]));
-   if (client.area_light_turn(source, target_dir, numbers[2], value)) return "CX refused the area light turn";
-   result.emplace(value);
-   return {};
-  }
   case Op::AreaDayNight: {
    PackedInput fields(args[1], as_indices);
    float moon[3], sun[3], curve[3], receipt[16]{};
@@ -4113,6 +4116,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.area_fog_range(integers[0], numbers[1], numbers[2], numbers[3], numbers[4]);
    break;
 #else
+  case Op::AreaPalette: {
+   PackedInput fields(args[0], as_indices);
+   float receipt[11]{};
+   if (client.area_palette(fields.indices(), fields.count, numbers[1], numbers[2], receipt))
+    return "CX refused the area palette";
+   result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+   for (float x : receipt) result->append(Variant(static_cast<double>(x)));
+   return {};
+  }
   case Op::AreaLights:
    rc = client.area_lights(integers[0], integers[1], integers[2], integers[3],
                            numbers[4], numbers[5], numbers[6], numbers[7], numbers[8], numbers[9],
@@ -6145,9 +6157,11 @@ void initialize(void*, GDExtensionInitializationLevel level) {
   }
   binding.arguments_info = args;
   binding.arguments_metadata = metadata;
-  if (method.op == Op::AreaClockVersion ||
+  if (method.op == Op::AreaClockVersion || method.op == Op::AreaLightTurn ||
 #ifdef NWNANALOG_STANDALONE
-       method.op == Op::AreaDayNight || method.op == Op::AreaLightTurn ||
+       method.op == Op::AreaDayNight ||
+#else
+       method.op == Op::AreaPalette ||
 #endif
        method.op == Op::CursorPixels || method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasureTooltip ||
        method.op == Op::EffectInfo || method.op == Op::EffectPart || method.op == Op::EffectFades ||

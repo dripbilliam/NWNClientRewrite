@@ -74,7 +74,7 @@ func _visit(visit: Dictionary, first: bool, cx_clock := false) -> void:
 		var chance := int(header.area.fields.e3)
 		_expect(publish_area_environment(header, epoch), "CX lighting header")
 		_expect(environment._cx_light_words.size() == 16 and environment._cx_light_words[15] == chance
-				and environment.sample.is_empty() and environment.colors.is_empty(), "CX ClientArea lighting inputs")
+				and environment.sample.is_empty() and "colors" not in environment, "CX ClientArea lighting inputs")
 		var previous: int = environment.revision
 		for invalid in [null, -1, 256, true, 0.5]:
 			if invalid == null: header.area.fields.erase("e3")
@@ -134,6 +134,39 @@ func _visit(visit: Dictionary, first: bool, cx_clock := false) -> void:
 		_send_direction(0, Vector3.LEFT, 0.0)
 		_tick(14, 2, 4000)
 		_expect(environment.area_to_light() == Vector3.LEFT, "immediate command lost to prior timer")
+		_send_direction(0, Vector3.RIGHT, 2.0)
+		_tick(15, 2, 4500)
+		_tick(16, 2, 5500)
+		_expect(environment.area_to_light() == Vector3.RIGHT, "CX opposite direction midpoint")
+		_send_direction(0, Vector3.ZERO, 0.0)
+		_send_direction(0, Vector3.BACK, 2.0)
+		_tick(17, 2, 6000)
+		_tick(18, 2, 6500)
+		_expect(environment.area_to_light() == Vector3.BACK, "CX zero source turn")
+		var revision: int = environment.revision
+		var before: Dictionary = environment.sample.duplicate(true)
+		for key in ["a4", "c4", "104", "d8", "dc", "a8", "c8"]:
+			var invalid := header.duplicate(true)
+			invalid.area.fields[key] = 256
+			_expect(not publish_area_environment(invalid, epoch) and environment.revision == revision
+					and environment.sample == before, "bad " + key + " displaced accepted area light")
+		var words: PackedInt32Array = environment._cx_light_words
+		_expect(words.size() == 12 and not environment.has_method("packed")
+				and not environment._area_directions.has_method("interpolate"), "script lighting still connected")
+		_expect(ClassDB.class_call_static(&"NwnAlloy", &"area_palette", words, 0.0, 0.0) is String
+				and ClassDB.class_call_static(&"NwnAlloy", &"area_palette", words.slice(1), 0.0, 60.0) is String
+				and ClassDB.class_call_static(&"NwnAlloy", &"area_light_turn", Vector3.UP, Vector3.LEFT, 1.5) is String,
+				"invalid clock, palette or turn was accepted")
+		for phase in [3, 4]:
+			header.time.timeOfDay = phase
+			_expect(publish_area_environment(header, epoch), "transition header")
+			environment.advance(29.5)
+			_expect(environment.sample.isNight == (phase == 3) and environment.sample.shadow > 0.0, "before crossover")
+			environment.advance(0.5)
+			_expect(environment.sample.isNight == (phase == 4) and environment.sample.shadow == 0.0
+					and environment.sample.diffuse == [0.0, 0.0, 0.0], "CX transition midpoint")
+			environment.advance(30)
+			_expect(environment.sample.complete and environment.sample.shadow > 0.0, "steady light after transition")
 	else:
 		_expect(environment.area_to_light() == Vector3.BACK, "old direction leaked across areas")
 	_expect(not environment.receive_area_direction(world, epoch - 1, 0, Vector3.UP, 0.0), "stale direction")
@@ -151,6 +184,11 @@ func _run() -> void:
 	session_connection = 4
 	if DisplayServer.get_name() == "headless" and FileAccess.file_exists(path) \
 			and catalog.mount_install(OS.get_environment("NWNANALOG_CATALOG_TEST_INSTALL")):
+		const EXT := "res://tools/alloy/alloy.gdextension"
+		if not GDExtensionManager.is_extension_loaded(EXT) and GDExtensionManager.load_extension(EXT) != GDExtensionManager.LOAD_STATUS_OK:
+			push_error("Missing Alloy extension")
+			quit(1)
+			return
 		catalog.build_resource_index()
 		var visits: Array = JSON.parse_string(FileAccess.get_file_as_string(path)).areas
 		_expect(visits.size() == 3, "missing area headers")

@@ -442,26 +442,14 @@ internal sealed partial class LiveArea
             if (tint is { } rgb)
             {
                 _unlit ??= SceneDb.ObjEmissive[_model.Index];
-                Illuminate(rgb);
+                SetPreviewIllumination(_model, rgb);
                 if (highlight)
                 {
                     DbScene.AddHighlight(_scene, _model, rgb);
                     _highlighted = true;
                 }
             }
-            Shift(tint ?? new Vector3(prior.X, prior.Y, prior.Z), _effectAlpha ?? prior.W);
-        }
-
-        private void Illuminate(Vector3 rgb)
-        {
-            nint shell = Facade.ObjectShell(_model);
-            ObjectSlots.Shift(_model, shell, shell, rgb, 0f, true, true, 0);
-        }
-
-        private void Shift(Vector3 tint, float alpha)
-        {
-            nint shell = Facade.ObjectShell(_model);
-            ObjectSlots.Shift(_model, shell, shell, tint, alpha, false, true, 0);
+            SetPreviewTint(_model, tint ?? new Vector3(prior.X, prior.Y, prior.Z), _effectAlpha ?? prior.W);
         }
 
         private void RemoveEffects(int start)
@@ -522,7 +510,7 @@ internal sealed partial class LiveArea
             _effectAlpha = null;
             if (_unlit is { } emission)
             {
-                Illuminate(emission);
+                SetPreviewIllumination(_model, emission);
                 _unlit = null;
             }
             if (_highlighted)
@@ -532,7 +520,7 @@ internal sealed partial class LiveArea
             }
             LiveClient.NuiTrialProbe?.EffectsCleared(_model);
             if (_unshifted is not { } original) return;
-            Shift(new(original.X, original.Y, original.Z), original.W);
+            SetPreviewTint(_model, new(original.X, original.Y, original.Z), original.W);
             _unshifted = null;
         }
 

@@ -79,8 +79,8 @@ internal sealed partial class LiveArea
         if (joined && SceneDb.ObjAttachTo[rider.Index] == parent) return;
         if (!SceneDb.ObjScene[rider.Index].IsNull && !joined)
             throw new InvalidOperationException("Unexpected CX vision scene.");
-        int at = ObjectSlots.PartByName(parent, anchor);
-        if (at < 0) throw new InvalidDataException($"View effect {rider.Value} requires {anchor} on {parent.Value}.");
+        if (anchor.Contains('\0') || head.Contains('\0'))
+            throw new InvalidDataException("Invalid vision attachment name.");
         // Type 4 takes its offset from the target's head socket in local space.
         // The real CX parent and child own the attachment and pose.
         nint owner = PlacementShell(scene, parent);
@@ -94,9 +94,21 @@ internal sealed partial class LiveArea
         var set = (delegate* unmanaged<nint, nint, EVec, EQuat, int>)GobSlot(shell, 41);
         if (set(shell, 0, EVec.From(position), rotation) == 0)
             throw new InvalidDataException("CX refused the vision effect pose.");
-        ObjectSlots.AttachAt(rider, shell, parent, at, ObjectSlots.Mode(0));
+        AttachLight(shell, owner, Encoding.UTF8.GetBytes(anchor + "\0"));
         if (SceneDb.ObjScene[rider.Index] != scene || SceneDb.ObjAttachTo[rider.Index] != parent)
             throw new InvalidOperationException($"Unattached view effect {rider.Value} on {parent.Value}.");
+    }
+
+    internal static unsafe void SetPreviewIllumination(DbId model, Vector3 rgb)
+    {
+        nint shell = Facade.ObjectShell(model);
+        ((delegate* unmanaged<nint, EVec, int, void>)GobSlot(shell, 49))(shell, EVec.From(rgb), 1);
+    }
+
+    internal static unsafe void SetPreviewTint(DbId model, Vector3 tint, float alpha)
+    {
+        nint shell = Facade.ObjectShell(model);
+        ((delegate* unmanaged<nint, EVec, float, int, void>)GobSlot(shell, 48))(shell, EVec.From(tint), alpha, 1);
     }
 
     internal static unsafe void SetVisionSelection(DbId scene, DbId owner)

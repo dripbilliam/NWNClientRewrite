@@ -23,7 +23,7 @@ var revision := -1
 var sample: Dictionary = {}
 var range_state: Dictionary = {}
 var updates := 0
-var colors: Dictionary = {}
+var _palette_error := ""
 var phase_updates := 0
 var sky_boxes_enabled := true
 var weather = preload("res://systems/weather_state.gd").new()
@@ -106,9 +106,6 @@ func configure(_metadata: Dictionary,room: Node) -> void:
 	# After the camera and connection owners; no bridge/JS calls per frame.
 	process_priority = 90
 
-static func packed(value: int) -> Array:
-	return [Core.f(float(value&255)/255.0),Core.f(float((value>>8)&255)/255.0),Core.f(float((value>>16)&255)/255.0)]
-
 func set_sky_boxes_enabled(enabled: bool) -> void:
 	if sky_boxes_enabled==enabled: return
 	sky_boxes_enabled=enabled
@@ -123,18 +120,29 @@ func receive(message: Dictionary) -> bool:
 	for key in ["98","9c","a0","a4","a8","b8","bc","c0","c4","c8","d8","dc","e0","104","108"]:
 		if not fields.has(key) or not is_finite(float(fields[key])): return false
 	if not state.get("time") is Dictionary or not is_finite(float(state.get("elapsed",NAN))) or not is_finite(float(state.get("minutesPerHour",NAN))) or float(state.minutesPerHour) <= 0: return false
+	# Reject invalid native inputs before replacing the last accepted header.
+	const Fields = preload("res://systems/native_data/overhead_speech_scope.gd")
+	for key in ["a4", "c4", "104"]:
+		if not Fields.integer(fields[key], 0, 255): return false
+	for key in ["d8", "dc", "a8", "c8"]:
+		if not Fields.integer(fields[key], 0, 1): return false
+	var seconds := Core.f(float(state.elapsed))
+	var duration := Core.f(float(state.minutesPerHour) * 60.0)
+	if not is_finite(seconds) or seconds < 0 or not is_finite(duration) or duration <= 0: return false
 	var period := int(state.time.get("timeOfDay",-1))
 	if period < 0 or period > 4: return false
+	var words := PackedInt32Array([fields["98"], fields["9c"], fields.a0, fields.a4,
+			fields.b8, fields.bc, fields.c0, fields.c4, fields["104"], period, fields.d8, fields.dc])
 	if _cx_day_night:
-		if not preload("res://systems/native_data/overhead_speech_scope.gd").integer(fields.get("e3"), 0, 255): return false
+		if not Fields.integer(fields.get("e3"), 0, 255): return false
 		if not fields.has("8"): return false
 		var flags := int(fields["8"])
 		if flags < -2147483648 or flags > 0xffffffff: return false
 		if flags > 0x7fffffff: flags -= 0x100000000
-		_cx_light_words = PackedInt32Array([fields["98"], fields["9c"], fields.a0, fields.a4,
-				fields.b8, fields.bc, fields.c0, fields.c4, fields["104"], period,
-				fields.d8, fields.dc, flags, fields.a8, fields.c8, fields.e3])
-	source = state.duplicate(true); elapsed = Core.f(state.elapsed); revision = next
+		words.append_array(PackedInt32Array([flags, fields.a8, fields.c8, fields.e3]))
+	_cx_light_words = words
+	_palette_error = ""
+	source = state.duplicate(true); elapsed = seconds; revision = next
 	var room: Node = lighting_world.get_ref() if lighting_world != null else null
 	var generation: Variant = room.get("generation") if is_instance_valid(room) else null
 	var next_generation: int = generation if generation is int else -1
@@ -142,11 +150,9 @@ func receive(message: Dictionary) -> bool:
 		_area_directions = AreaDirections.new()
 		_alloy_direction = Vector3.INF
 		_header_generation = next_generation
-	if not _cx_day_night:
-		colors = {"moonAmbient":packed(int(fields["98"])),"moonDiffuse":packed(int(fields["9c"])),"moonFog":packed(int(fields.a0)),"sunAmbient":packed(int(fields.b8)),"sunDiffuse":packed(int(fields.bc)),"sunFog":packed(int(fields.c0))}
 	sample.clear()
 	advance(0)
-	return true
+	return _palette_error.is_empty()
 
 func _process(delta: float) -> void:
 	var began:=Timing.begin()
@@ -155,21 +161,34 @@ func _process(delta: float) -> void:
 func _profile_process(delta: float) -> void:
 	advance(delta)
 	if _area_directions.pending() and direction_calendar_source.is_valid():
-		_area_directions.advance(direction_calendar_source.call(), _cx_day_night)
+		_area_directions.advance(direction_calendar_source.call())
 
 func advance(delta: float) -> void:
-	if source.is_empty() or not is_instance_valid(camera): return
+	if source.is_empty() or not is_instance_valid(camera) or not _palette_error.is_empty(): return
 	elapsed = Core.f(elapsed+Core.f(delta))
 	if _cx_day_night: return
 	var fields: Dictionary = source.fields
-	var period := int(source.time.timeOfDay)
-	var cycle := bool(fields.d8)
-	var night := bool(fields.dc) if not cycle else period in [2,3]
-	var mode := "dawn" if cycle and period == 3 else "dusk" if cycle and period == 4 else "fixed"
 	if sample.is_empty() or not sample.complete:
-		sample = Core.phase_sample(colors,{"moon":fields.a4,"sun":fields.c4},mode,elapsed,Core.f(float(source.minutesPerHour)*60),fields["104"],night)
+		var duration := Core.f(float(source.minutesPerHour) * 60.0)
+		var light: Variant = ClassDB.class_call_static(&"NwnAlloy", &"area_palette", _cx_light_words, elapsed, duration)
+		if not light is Array or light.size() != 11:
+			_palette_error = light if light is String and not light.is_empty() else "Missing CX palette"
+			sample.clear()
+			return
+		# The retained game clock supplies the current light role. CX v0.18
+		# supplies that role itself as part of its full area receipt below.
+		var period := int(source.time.timeOfDay)
+		var night := bool(fields.dc) if not fields.d8 else period in [2,3]
+		var changing := bool(fields.d8) and period in [3,4]
+		if changing and Core.f(elapsed / duration) >= 0.5: night = period == 4
+		sample = _light_sample(light, night, not changing or elapsed >= duration)
 		phase_updates += 1
 	_apply_gameplay_sample(fields)
+
+static func _light_sample(light: Array, night: bool, complete: bool) -> Dictionary:
+	return {"ambient":[light[0],light[1],light[2]], "diffuse":[light[3],light[4],light[5]],
+			"fog":[light[6],light[7],light[8]], "amount":int(light[9]), "shadow":light[10],
+			"isNight":night, "complete":complete}
 
 # The area receipt may precede OpenArea. LiveWorld calls this only after
 # the terrain, generation and module clock belong to the same frame.
@@ -192,9 +211,8 @@ func sample_cx_lighting(room: Node, generation: int, delta: float) -> String:
 	if not light is Array or light.size() != 16: return "Invalid CX area lighting receipt"
 	if light[15] >= 0.0: elapsed = Core.f(light[15] * duration)
 	if sample.is_empty() or not sample.complete: phase_updates += 1
-	sample = {"ambient":[light[0],light[1],light[2]], "diffuse":[light[3],light[4],light[5]],
-			"fog":[light[6],light[7],light[8]], "amount":int(light[9]), "shadow":light[10],
-			"isNight":light[11] != 0, "complete":not bool(fields.d8) or int(source.time.timeOfDay) < 3 or elapsed >= duration}
+	sample = _light_sample(light, light[11] != 0,
+			not bool(fields.d8) or int(source.time.timeOfDay) < 3 or elapsed >= duration)
 	_alloy_direction = Vector3(light[12], light[13], light[14])
 	_apply_gameplay_sample(fields)
 	return ""
@@ -272,6 +290,8 @@ func publish_alloy_sky_phase(room: Node, generation: int) -> String:
 func publish_alloy_environment(room: Node, generation: int) -> String:
 	if not _alloy_output or lighting_world == null or not is_instance_valid(room) or lighting_world.get_ref() != room or room.generation != generation:
 		return "Stale Alloy area environment"
+	if not _palette_error.is_empty(): return _palette_error
+	if not _area_directions.failure.is_empty(): return _area_directions.failure
 	if sample.is_empty() or range_state.is_empty() or not is_instance_valid(room.focus_lighting):
 		return "Missing Alloy area sample"
 	var sky_error := publish_alloy_sky(room, generation)

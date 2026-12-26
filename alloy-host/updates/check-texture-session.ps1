@@ -381,7 +381,9 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX appearance replaced withdrawn restored rejected=65535 no stale image or world actor').Count -ne 1) {
         throw 'Missing lit appearance transitions, replacement or rejection.'
     }
-    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX lamp slots radius=0 refused=0 missed=1').Count -ne 3 -or
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX preview light socket rejection, attachment and colour release verified').Count -ne 3 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX area turns verified across midnight with legacy color inputs disconnected').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX lamp slots radius=0 refused=0 missed=1').Count -ne 3 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX lamp slot 54 phase=[12356] range=10$').Count -ne 15 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX preview radius phase=[123] range=50$').Count -ne 9) {
         throw 'Missing native lamp and preview light controller checks.'
