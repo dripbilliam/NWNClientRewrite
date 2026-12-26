@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using CX.Services.Radial;
 using CX.Services.Nui;
@@ -148,17 +147,4 @@ internal sealed unsafe partial class ServerNuiBody
         if (clicked != 0 && enabled && id.Length != 0)
             _window.Event("click", id, index);
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativeImage
-    {
-        public nint Handle;
-        public ushort Width, Height;
-        public fixed ushort Region[4];
-    }
-
-    [DllImport(NuklearContext.Library)] private static extern NativeImage nk_image_id(int id);
-    [DllImport(NuklearContext.Library)] private static extern NativeImage nk_subimage_id(int id, ushort w, ushort h, Bounds region);
-    [DllImport(NuklearContext.Library)] private static extern void nk_image(nint ctx, NativeImage image);
-    [DllImport(NuklearContext.Library)] private static extern int nk_button_image(nint ctx, NativeImage image);
 }

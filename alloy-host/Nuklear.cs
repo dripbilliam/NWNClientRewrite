@@ -95,4 +95,17 @@ internal static unsafe class Nuklear
     [DllImport(Lib)] internal static extern void nk_spacer(nint context);
     [DllImport(Lib)] internal static extern void nk_widget_disable_begin(nint context);
     [DllImport(Lib)] internal static extern void nk_widget_disable_end(nint context);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeImage
+    {
+        public nint Handle;
+        public ushort Width, Height;
+        public fixed ushort Region[4];
+    }
+
+    [DllImport(NuklearContext.Library)] internal static extern NativeImage nk_image_id(int id);
+    [DllImport(NuklearContext.Library)] internal static extern NativeImage nk_subimage_id(int id, ushort w, ushort h, Bounds region);
+    [DllImport(NuklearContext.Library)] internal static extern void nk_image(nint ctx, NativeImage image);
+    [DllImport(NuklearContext.Library)] internal static extern int nk_button_image(nint ctx, NativeImage image);
 }

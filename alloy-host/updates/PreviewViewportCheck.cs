@@ -16,8 +16,12 @@ internal static unsafe class PreviewViewportCheck
     internal static (uint Image, int Width, int Height) Unbound { get; private set; }
     private static NewAurObjectFn _factory;
 
-    internal static void Install(ExtenderLog log)
+    internal static void Install(ExtenderLog log, HookService hooks)
     {
+        // Control for the original executable. No synthetic SDL hook or game context.
+        NuiFlush.Install(log, hooks);
+        if (NuiFlush.Stats() != "nui: engine (not armed)")
+            throw new InvalidDataException("Unexpected original NUI flush.");
         uint image = NuiModelView.Show("jar", out int w, out int h);
         Unbound = (image, w, h);
         NuiModelView.InstallStandalone(log, Open);
@@ -45,6 +49,36 @@ internal static unsafe class PreviewViewportCheck
         return tex;
     }
 
+    private static void CheckWindowInput(uint texture)
+    {
+        NuklearContext.CheckLocalInput((ctx, clear) =>
+        {
+            QueueWindow(ctx, texture);
+            if (GuiCapture.LayerN != 0 || GuiCapture.DrawN != 0 ||
+                FrameRegistry.Global.Names(FramePhase.PrePresent).Contains("NuiFlush.record"))
+                throw new InvalidDataException("Unexpected standalone NUI capture.");
+            clear(true);
+            Console.WriteLine($"CX viewport window control queued=True layers=0 draws=0 {NuiFlush.Stats()}");
+        });
+    }
+
+    private static void QueueWindow(nint ctx, uint texture)
+    {
+        if (!GuiPass.Screen(out int width, out int height) || NuiModelDoll.OfTexture(texture) is not { Rendered: true })
+            throw new InvalidDataException("Missing live preview for the window.");
+        var box = new Nuklear.Bounds { X = (width - 96) / 2, Y = (height - 96) / 2, W = 96, H = 96 };
+        Nuklear.nk_input_begin(ctx);
+        Nuklear.nk_input_end(ctx);
+        int shown = Nuklear.nk_begin_titled(ctx, "modelview", "modelview", box, Nuklear.NoScrollbar);
+        try
+        {
+            if (shown == 0) throw new InvalidDataException("Nuklear refused the window.");
+            Nuklear.nk_layout_row_dynamic(ctx, 72, 1);
+            Nuklear.nk_image(ctx, Nuklear.nk_image_id(unchecked((int)texture)));
+        }
+        finally { Nuklear.nk_end(ctx); }
+    }
+
     internal static void Run(ExtenderLog log, SeamRegistry registry, SecondaryWindow window)
     {
         var vk = AlloyDevice.VulkanMade ?? throw new InvalidOperationException("Missing CX Vulkan device.");
@@ -60,9 +94,6 @@ internal static unsafe class PreviewViewportCheck
         {
             Set("size", "64x64");
             Set("target", "model:plc_x0_jar");
-            Set("light", "server");
-            Set("lightambient", "#ff0000");
-            Set("lightcolor", "#000000");
             Set("bg", "#000000ff");
             if (Show() != 0 || Show() != 0) throw new InvalidDataException("Unrendered texture was exposed.");
             for (int i = 0; i < 60 && id == 0; ++i)
@@ -78,15 +109,39 @@ internal static unsafe class PreviewViewportCheck
                 !SceneDb.Scenes.Valid(scene) || SceneDb.SceneIsWorld[scene.Index] ||
                 SceneDb.CamScene[camera.Index] != scene || SceneDb.ObjScene[model.Index] != scene ||
                 SceneDb.ObjModel[model.Index]?.Name != "plc_x0_jar" ||
-                !slot.Light.Server || slot.Light.Ambient != Vector3.UnitX || slot.Light.Color != Vector3.Zero)
+                slot.Light != NuiModelLook.EngineLight)
                 throw new InvalidDataException("Wrong mounted model, scene, camera or light.");
+            CheckWindowInput(id);
+            var original = Present(id);
+            if (original.Ink < 8) throw new InvalidDataException("Empty CX default-lit model.");
+            Set("light", "server");
+            Set("lightambient", "#ff0000");
+            Set("lightcolor", "#000000");
             var red = Present(id);
+            if (!slot.Light.Server || slot.Light.Ambient != Vector3.UnitX || slot.Light.Color != Vector3.Zero)
+                throw new InvalidDataException("CX rejected server lighting.");
             Set("lightambient", "#00ff00");
             var green = Present(id);
             if (Show() != id || NuiModelDoll.OfTexture(id) != slot || slot.Light.Ambient != Vector3.UnitY ||
                 red.Ink < 8 || red.Red <= red.Green || green.Ink < 8 || green.Green <= green.Red)
                 throw new InvalidDataException($"CX preview changed owner or failed to shade {red} -> {green}.");
             Console.WriteLine($"CX viewport lit texture={id} red={red.Red} green={green.Green} submitted on same owner");
+
+            // The server supplies a non-unit vector. Only CX may normalize it or
+            // decide whether it applies. Remove just the mode, leaving the fields.
+            Set("lightambient", "#000000");
+            Set("lightcolor", "#ff0000");
+            Set("lightdir", "0,0,2");
+            var direct = Present(id);
+            if (slot.Light.Dir != Vector3.UnitZ || slot.Light.Color != Vector3.UnitX ||
+                slot.Light.Ambient != Vector3.Zero || direct.Red < 8 || direct.Red <= direct.Green)
+                throw new InvalidDataException($"Missing CX directional model light {slot.Light}, {direct}.");
+            Set("light", "");
+            var restored = Present(id);
+            if (Show() != id || NuiModelDoll.OfTexture(id) != slot || slot.Light != NuiModelLook.EngineLight ||
+                Facade.ObjectId(slot.Doll.Model) != model || restored != original)
+                throw new InvalidDataException($"CX retained the server light {original} -> {restored}.");
+            Console.WriteLine($"CX viewport engine pixels={original.Ink} direct red={direct.Red} restored on same model");
 
             Set("target", "player");
             Present();

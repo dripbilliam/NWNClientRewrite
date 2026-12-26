@@ -155,7 +155,7 @@ internal static class StartupCheck
                 }
                 catch (InvalidOperationException e) when (e.Message == "Invalid CX GUI window owner.") { }
             }
-            if (args is ["--session-textures"]) PreviewViewportCheck.Install(log);
+            if (args is ["--session-textures"]) PreviewViewportCheck.Install(log, session.Hooks);
             var frames = FrameRegistry.Global;
             if (client)
             {
