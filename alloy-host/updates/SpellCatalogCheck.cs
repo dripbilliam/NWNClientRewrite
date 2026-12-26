@@ -1,12 +1,13 @@
 using System.Text;
 using System.Text.Json;
+using CX.Framework;
 using CX.Services.Spellbook;
 
 namespace NWNAnalog.Upgrade;
 
 internal static class SpellCatalogCheck
 {
-    internal static void Run(bool reentry)
+    internal static void Run(bool reentry, ExtenderLog log, HookService hooks)
     {
         var path = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")
             ?? throw new InvalidDataException("Missing spell inputs.");
@@ -28,7 +29,7 @@ internal static class SpellCatalogCheck
         }
         if (named == 0 || feats == 0 || children == 0)
             throw new InvalidDataException($"No named spells, feats or children {named} {feats} {children}.");
-        SpellSnapshotCheck.Run(reentry, labels, fields);
+        SpellSnapshotCheck.Run(reentry, labels, fields, log, hooks);
         var input = new SpellbookInput();
         var other = new SpellbookInput();
         StandaloneSpellCatalog.Publish(input, labels, fields);

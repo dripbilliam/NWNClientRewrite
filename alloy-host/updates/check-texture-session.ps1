@@ -331,6 +331,9 @@ if ($rc -or
 
 foreach ($sessionLog in $log,$modelLog) {
     foreach ($again in 'False','True') {
+        if (@(Select-String -LiteralPath $sessionLog -SimpleMatch "CX spell service control reentry=$again game=True settings=True windows=0 commands=0").Count -ne 1) {
+            throw "Missing original spell startup control on reentry=$again"
+        }
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell player reentry=$again players=4 slots=122 known=116 domains=[1-9]\d* spontaneous=[1-9]\d* uses=2-1 gain=independent zero=retained target=clean released=all$").Count -ne 1) {
             throw "Missing CX spell snapshot on reentry=$again"
         }

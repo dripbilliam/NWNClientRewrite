@@ -1,5 +1,7 @@
 using System.Text.Json;
+using CX.Framework;
 using CX.Services.Spellbook;
+using CX.Ui;
 
 namespace NWNAnalog.Upgrade;
 
@@ -7,9 +9,27 @@ namespace NWNAnalog.Upgrade;
 // synthetic game pointers, hand-filled class views or action callbacks.
 internal static class SpellSnapshotCheck
 {
+    // Check the actual service while the published world, settings,
+    // spell catalog and installed player's snapshot are all present.
+    private static void CheckService(bool reentry, ExtenderLog log, HookService hooks)
+    {
+        var before = UiHost.Windows.ToArray();
+        int commands = CommandRegistry.Global.Commands.Count;
+        if (!GameGate.InGame || !WindowSnap.HasSource(WindowSnap.Order.Settings))
+            throw new InvalidDataException($"Missing spell window context game={GameGate.InGame} settings={WindowSnap.HasSource(WindowSnap.Order.Settings)}.");
+        new SpellbookService().Initialize(log, hooks);
+        SpellbookService.ToggleSpellbook();
+        if (!new Checker(log).ExpectFlushed() || !ExtenderLog.TailHas("SpellbookService: stood down -- the stock spellbook runs") || !UiHost.Windows.SequenceEqual(before) ||
+            WindowSnap.HasSource(WindowSnap.Order.Spellbook) || WindowSnap.HasSource(WindowSnap.Order.Quickcast) ||
+            CommandRegistry.Global.Commands.Count != commands || CommandRegistry.Global.Knows("/qc") ||
+            CommandRegistry.Global.Knows("/srad") || CommandRegistry.Global.Knows("/autobuff"))
+            throw new InvalidDataException("Unexpected original game spell service admission.");
+        Console.WriteLine($"CX spell service control reentry={reentry} game=True settings=True windows=0 commands=0");
+    }
+
     private static readonly JsonSerializerOptions Json = new() { IncludeFields = true, PropertyNameCaseInsensitive = true };
 
-    internal static void Run(bool reentry, string[] labels, int[] fields)
+    internal static void Run(bool reentry, string[] labels, int[] fields, ExtenderLog log, HookService hooks)
     {
         string file = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")
             ?? throw new InvalidDataException("Missing installed player data.");
@@ -102,6 +122,7 @@ internal static class SpellSnapshotCheck
                 }
                 if (player.TryGetProperty("withdrawn", out var change))
                 {
+                    CheckService(reentry, log, hooks);
                     int lv = change.GetProperty("lv").GetInt32(), slot = change.GetProperty("slot").GetInt32();
                     uint spell = change.GetProperty("spell").GetUInt32();
                     int Uses() => snap.ReadySpells.Single(item => item.SpellId == spell).UsesLeft;

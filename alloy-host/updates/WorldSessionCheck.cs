@@ -70,7 +70,6 @@ internal static unsafe class WorldSessionCheck
             foreach (var afterBuild in registry.AfterBuild) afterBuild();
             if (!reentry) PreviewLightCheck.CheckViewport(log, registry);
             if (!reentry) LiveArea.CheckInstalledEditor();
-            SpellCatalogCheck.Run(reentry);
             var refusals = LightmapBake.LoadRefusals;
             LightmapBake.BeginAreaLoad();
             LightmapBake.FinishAreaLoad(false);
@@ -648,6 +647,7 @@ internal static unsafe class WorldSessionCheck
                 throw new InvalidDataException("The world never baked fresh sun cascades.");
             TexRegistry.CheckCatalogAccess();
             WeatherSessionCheck.VerifyWorld(reentry, lightningModels[1]);
+            if (drive == null) SpellCatalogCheck.Run(reentry, log, hooks);
             if (drive == "walk")
             {
                 if (Weather.ObserveThunder().Count != 1)
