@@ -410,6 +410,9 @@ internal sealed partial class CustomQuickbar : IDisposable
     internal void Move(float x, float y) => Events.Enqueue(("move", null, new Vector2(x, y)));
 
     internal readonly PlayerItemIcons Icons;
+#if NWNANALOG_STANDALONE
+    private readonly QuickbarArtwork _artwork;
+#endif
 
     internal CustomQuickbar(LiveArea area, long owner, long view)
     {
@@ -418,6 +421,10 @@ internal sealed partial class CustomQuickbar : IDisposable
         Input = QuickbarService.StandaloneInput ?? throw new InvalidOperationException("No standalone CX UI host.");
         if (Input.Active) throw new InvalidOperationException("Previous quickbar still active.");
         Icons = new PlayerItemIcons(area);
+#if NWNANALOG_STANDALONE
+        try { _artwork = new QuickbarArtwork(); }
+        catch { Icons.Dispose(); throw; }
+#endif
     }
 
     internal void ConfigureFixture(int banks, bool side, float size, float gap, bool locked, bool lockSlots,
@@ -446,8 +453,12 @@ internal sealed partial class CustomQuickbar : IDisposable
         var old = drag ? Input.Drag : Input.Slots[index];
         if (old.Icon != slot.Icon)
         {
+#if NWNANALOG_STANDALONE
+            _artwork.Set(index, slot.Icon);
+#else
             if (!string.IsNullOrEmpty(slot.Icon)) TextRig.HoldStandaloneIcon(slot.Icon);
             if (!string.IsNullOrEmpty(old.Icon)) TextRig.DropStandaloneIcon(old.Icon);
+#endif
         }
         if (drag)
         {
@@ -529,7 +540,11 @@ internal sealed partial class CustomQuickbar : IDisposable
     {
         var bounds = Bounds(index);
         if (bounds.Z <= 0 || bounds.W <= 0) return false;
+#if NWNANALOG_STANDALONE
+        uint id = (uint)QuickbarArtwork.Resolve(icon);
+#else
         uint id = (uint)TextRig.ResolveTid(icon);
+#endif
         if (id == 0) return false;
         foreach (var layer in UiHost.Layers)
         {
@@ -598,9 +613,13 @@ internal sealed partial class CustomQuickbar : IDisposable
         Input.Focused = Input.HasCreature = Input.AiActive = false;
         _fixture?.Dispose();
         _fixture = null;
+#if NWNANALOG_STANDALONE
+        _artwork.Dispose();
+#else
         foreach (var slot in Input.Slots)
             if (!string.IsNullOrEmpty(slot.Icon)) TextRig.DropStandaloneIcon(slot.Icon);
         if (!string.IsNullOrEmpty(Input.Drag.Icon)) TextRig.DropStandaloneIcon(Input.Drag.Icon);
+#endif
         Array.Clear(Input.Slots);
         Input.Drag = default;
         Input.Dragging = Input.Left = false;

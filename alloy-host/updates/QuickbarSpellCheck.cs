@@ -7,7 +7,7 @@ namespace NWNAnalog.Upgrade;
 
 internal static class QuickbarSpellCheck
 {
-    internal static void Run(bool reentry)
+    internal static void Run(bool reentry, Action present)
     {
         using var catalog = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")!));
         using var players = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
@@ -31,6 +31,7 @@ internal static class QuickbarSpellCheck
         var buttons = cleric.GetProperty("itemButtons");
         if (buttons.GetArrayLength() != 3 || QuickbarNative.Panel() != IntPtr.Zero)
             throw new InvalidDataException("Unexpected quickbar ownership.");
+        var installed = new Dictionary<int, string>();
         foreach (var button in buttons.EnumerateArray())
         {
             int index = button.GetProperty("index").GetInt32();
@@ -49,6 +50,7 @@ internal static class QuickbarSpellCheck
             if (icon != expected || !ReferenceEquals(icon, QuickbarNative.ItemSpellIcon(id, second, param, index, bar)))
                 throw new InvalidDataException($"Restored button {index} received '{icon}', expected '{expected}'.");
             if (index == 4) continue;
+            installed.Add(index, icon);
             uint shield = buttons[0].GetProperty("secondaryItemId").GetUInt32();
             if (QuickbarNative.ItemSpellIcon(id, shield, param, index, bar) != "" ||
                 QuickbarNative.ItemSpellIcon(id, 0, param | 255, index, bar) != "")
@@ -78,7 +80,11 @@ internal static class QuickbarSpellCheck
         string Current() => QuickbarNative.ItemSpellIcon(first, 0, packed, 5, bar);
         var next = bar.Item(buttons[2].GetProperty("itemId").GetUInt32())!;
         var property = next.ActiveProperties.Single();
-        bar.SetProperties(first, next.BaseItem, [property.PropertyName], [property.SubType]);
+        QuickbarService.CheckInstalledArt(present, installed[5], installed[6], () =>
+        {
+            bar.SetProperties(first, next.BaseItem, [property.PropertyName], [property.SubType]);
+            return Current();
+        });
         if (Current() != "is_flmstrike") throw new InvalidDataException("Old property on reused quickbar ID.");
         bar.SetSpellRows([], []);
         if (Current() != "") throw new InvalidDataException("Retained withdrawn table.");
