@@ -42,15 +42,13 @@ namespace CX.Services.Spellbook
 
     public sealed partial class SpellbookService
     {
-        internal static void CheckDrop(SpellDropCheck bar, bool reentry)
+        private static void DragSpell(SpellDropCheck bar, int x, int y)
         {
             var input = WindowInput;
-            var (x, y, spell) = _s.Book.CheckLeafHit(self: true);
             int sx = bar.X, sy = bar.Y;
             if (UiHost.HitTest(x, y) != _s.BookWin || UiHost.HitTest(sx, sy) != null ||
                 !input.Focused || input.Modal || input.NuiCovered || QuickbarService.CxShowing)
                 throw new InvalidDataException("No accessible stock quickbar drop.");
-            int oldX = input.MouseX, oldY = input.MouseY;
             input.MouseX = x;
             input.MouseY = y;
             if (!UiHost.DispatchMouseButton(true, 1, x, y) || !UiHost.HasPointerGrab)
@@ -60,6 +58,15 @@ namespace CX.Services.Spellbook
             UiHost.DispatchMouseMotion(sx, sy);
             if (!UiHost.DispatchMouseButton(false, 1, sx, sy) || UiHost.HasPointerGrab)
                 throw new InvalidDataException("Spell drag did not release the pointer.");
+        }
+
+        internal static void CheckDrop(SpellDropCheck bar, bool reentry)
+        {
+            var input = WindowInput;
+            var (x, y, spell) = _s.Book.CheckLeafHit(self: true);
+            int sx = bar.X, sy = bar.Y;
+            int oldX = input.MouseX, oldY = input.MouseY;
+            DragSpell(bar, x, y);
             if (bar.Picks != 1 || bar.Requests.Count != 1)
                 throw new InvalidDataException($"CX drop lost stock slot {bar.Slot} picks={bar.Picks} requests={bar.Requests.Count}.");
             var sent = bar.Requests.Single();
@@ -106,7 +113,7 @@ namespace NWNAnalog.AlloyHost
     {
         // Build the stock strip from its installed models. Query the same CX scene and
         // use the exact same picker and bottom-origin pixel convention as QuickbarPick.
-        internal static unsafe void CheckSpellDrop(SeamRegistry registry, SpellDropCheck bar, bool reentry)
+        internal static unsafe void CheckSpellDrop(SeamRegistry registry, SpellDropCheck bar, bool reentry, Action<SpellDropCheck, bool> drop)
         {
             if (!GuiPass.Screen(out int width, out int height)) throw new InvalidDataException("No GUI viewport.");
             var (scene, camera) = MapScene("pnl_quick_bar");
@@ -156,7 +163,7 @@ namespace NWNAnalog.AlloyHost
                     if (slot / QuickbarLayout.Slots != page) throw new InvalidDataException("Unexpected quickbar page.");
                     (bar.X, bar.Y, bar.Slot) = (x, y, slot);
                     bar.StockHit = (px, py) => PickQuickbar(scene, camera, panel, slots, page, px, height - py);
-                    SpellbookService.CheckDrop(bar, reentry);
+                    drop(bar, reentry);
                     return;
                 }
                 throw new InvalidDataException($"No exposed installed quickbar slot at {width}x{height} y={y} panel={r}.");

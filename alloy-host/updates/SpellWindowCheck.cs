@@ -132,7 +132,7 @@ namespace NWNAnalog.Upgrade
             if (frame == 1)
             {
                 SpellbookService.CheckWheelKeys();
-                AlloyHost.LiveArea.CheckSpellDrop(registry, _bar, _reentry);
+                AlloyHost.LiveArea.CheckSpellDrop(registry, _bar, _reentry, SpellbookService.CheckDrop);
                 SpellbookService.CheckPreparation(_preparation, _withdrawn, afterRedraw: false);
                 _contextSpell = SpellbookService.CheckContextOpen();
             }

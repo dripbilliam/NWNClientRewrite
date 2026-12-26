@@ -17,6 +17,20 @@ internal static class SpellSnapshotCheck
         var record = data.RootElement.EnumerateArray().Single(x => x.TryGetProperty("withdrawn", out _));
         var change = record.GetProperty("withdrawn");
         withdrawn = (change.GetProperty("lv").GetByte(), change.GetProperty("slot").GetByte(), change.GetProperty("spell").GetUInt32());
+        return Installed(record, out doorId);
+    }
+
+    internal static SpellbookInput Multiclass()
+    {
+        string file = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")
+            ?? throw new InvalidDataException("Missing installed player data.");
+        using var data = JsonDocument.Parse(File.ReadAllBytes(file));
+        return Installed(data.RootElement.EnumerateArray().Single(x =>
+            x.GetProperty("facts").GetProperty("classes").GetArrayLength() > 1), out _);
+    }
+
+    private static SpellbookInput Installed(JsonElement record, out uint doorId)
+    {
         var input = record.GetProperty("facts").Deserialize<SpellbookInput>(Json)!;
         var self = new SpellbookTargetInput { Type = 5, OverrideName = record.GetProperty("name").GetString()!, Position = input.PlayerPos };
         uint idDoor = record.GetProperty("doorId").GetUInt32();
