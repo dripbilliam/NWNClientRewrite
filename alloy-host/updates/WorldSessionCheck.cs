@@ -14,6 +14,40 @@ namespace NWNAnalog.Upgrade;
 // the view, drives its frame phases and presents to the hidden test window.
 internal static unsafe class WorldSessionCheck
 {
+    private static void CheckDriveScope()
+    {
+        if (LoadingDrive.Borrow([], 0) != null || LoadingDrive.Current != null)
+            throw new InvalidDataException("No keyboard published drive inputs.");
+        void Reject(int[] slots, int walk)
+        {
+            try { using var invalid = LoadingDrive.Borrow(slots, walk); }
+            catch (InvalidDataException) when (LoadingDrive.Current == null) { return; }
+            throw new InvalidDataException("Malformed movement state was accepted.");
+        }
+        Reject([], 1);
+        Reject(new int[5], 0);
+        Reject(new int[7], 0);
+        Reject([0, 0, 0, -1, 0, 0], 0);
+        Reject(new int[6], 2);
+        // Rejection of a second owner must preserve the first input until unwind.
+        try
+        {
+            using var first = LoadingDrive.Borrow([1, 0, 0, 0, 0, 0], 0);
+            try { using var second = LoadingDrive.Borrow(new int[6], 1); }
+            catch (InvalidOperationException e) when (e.Message == "Nested loading drive input.")
+            {
+                if (LoadingDrive.Current == first && first!.DriveKeys[0] == 1 && first.DriveWalk == 0)
+                    throw new OperationCanceledException();
+            }
+            throw new InvalidDataException("Nested frame stole the movement input.");
+        }
+        catch (OperationCanceledException)
+        {
+            if (LoadingDrive.Current != null) throw new InvalidDataException("Cancelled drive input still borrowed.");
+        }
+        Console.WriteLine("CX loading drive scope released on cancellation, invalid input rejected.");
+    }
+
     internal static void Run(SessionCatalog source, ExtenderLog log, bool reentry = false)
     {
         TextRig.Init(log);
@@ -86,6 +120,7 @@ internal static unsafe class WorldSessionCheck
                 throw new InvalidDataException("CX dropped the active silhouette on a repeated request.");
             if (reentry)
             {
+                CheckDriveScope();
                 // Exercise a held slot with no new key-down for the cover to consume.
                 foreach (string drive in new[] { "strafe", "walk" })
                 {
@@ -245,7 +280,7 @@ internal static unsafe class WorldSessionCheck
                 throw new InvalidDataException("Missing native loading view or installed artwork.");
             var artwork = LoadingBarBinding.ArtTexture(panel, "ls_load", replaced);
             bool coverObserved = false;
-            bool releasedOnFirstPresent = false, driveSent = false;
+            bool releasedOnFirstPresent = false, driveSent = false, driveReleased = false;
             int[] slots = new int[6];
             // A new visible material may first request its textures during PrePresent.
             // Require real resident materials on the subsequent submitted view.
@@ -309,12 +344,12 @@ internal static unsafe class WorldSessionCheck
                 }
                 bool moving = drive != null && coverObserved && !driveSent;
                 if (moving && drive == "strafe") slots[5] = 1;
-                using (LoadingDrive.Borrow(slots, moving && drive == "walk" ? 1 : 0))
-                    frames.Run(FramePhase.PrePresent);
+                LoadingDrive.RunPrePresent(slots, moving && drive == "walk" ? 1 : 0);
                 if (LoadingDrive.Current != null) throw new InvalidDataException("CX retained a previous input frame.");
                 if (moving)
                 {
                     driveSent = true;
+                    driveReleased = !LightmapBake.Held;
                     Console.WriteLine($"CX loading drive {drive} held={LightmapBake.Held} app={!UiHostService.LiveInternal().IsNull}");
                     slots[5] = 0;
                 }
@@ -390,7 +425,8 @@ internal static unsafe class WorldSessionCheck
                 if (frame >= 3 && baked > 0 && delivered.Ready && !LightmapBake.Held) break;
                 if (frame > 4) Thread.Sleep(8);
             }
-            if (drive != null && !driveSent) throw new InvalidDataException("Missing held movement input.");
+            if (drive != null && (!driveSent || !driveReleased))
+                throw new InvalidDataException($"CX missed the current {drive} input.");
             RustHost.LoadBarState(out bool active, out bool canSkip, out _);
             Console.WriteLine($"CX load cover observed={coverObserved} active={active} skip={canSkip} " +
                 $"held={LightmapBake.Held} firstRelease={releasedOnFirstPresent}");

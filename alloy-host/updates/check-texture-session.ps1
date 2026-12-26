@@ -91,8 +91,10 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'CX installed LOAD_SCREEN control=ctl_loadstatus').Count -ne 8 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX loading panel attached=pnl_loadscreen').Count -ne 8 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX loading bar released before destruction, stale owner rejected.').Count -ne 8 -or
-    !(Select-String -LiteralPath $log -SimpleMatch 'CX loading drive strafe held=' -Quiet) -or
-    !(Select-String -LiteralPath $log -SimpleMatch 'CX loading drive walk held=' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'CX loading drive scope released on cancellation' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'CX loading drive strafe held=False app=False' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'CX loading drive walk held=False app=False' -Quiet) -or
+    @(Select-String -LiteralPath $log -SimpleMatch '(the player is moving)').Count -ne 2 -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX loading input key spent=False held=False grab=False' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX loading input Escape spent=True held=False grab=False' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX loading input click spent=True held=False grab=True' -Quiet) -or

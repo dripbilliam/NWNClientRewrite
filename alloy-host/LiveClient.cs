@@ -517,16 +517,13 @@ public static unsafe partial class LiveClient
                 _config.Queue(width, height, _loading != null || area.OptionsShown || _loginPanel != null);
             else
                 _nui?.QueueWindows(width, height, _loading == null && !area.OptionsActive && area.HudVisible, _debug);
-            AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, true, (float)delta, guiScale: (float)guiScale);
+            if (driveKeys == null && driveCount != 0) throw new InvalidDataException("Missing world drive keys.");
+            AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, true, (float)delta, guiScale: (float)guiScale,
+                driveKeys: new ReadOnlySpan<int>(driveKeys, driveCount), driveWalk: driveWalk);
             timing?.Present();
             long previous = vk.Presents;
-#if NWNANALOG_STANDALONE
-            using (LoadingDrive.Borrow(new ReadOnlySpan<int>(driveKeys, driveCount), driveWalk))
-#endif
-            {
-                if (!ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
-                    throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
-            }
+            if (!ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
+                throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
             try
             {
                 if (GobGlow.TexName(out bool final, out string glow) == 0 && final && glow.Length != 0)

@@ -1,4 +1,6 @@
 #if NWNANALOG_STANDALONE
+using CX.Framework;
+
 namespace CX.Alloy;
 
 // The event queue is independent of held movement. Borrow the current
@@ -12,6 +14,13 @@ internal sealed class LoadingDrive : IDisposable
     internal static LoadingDrive? Current { get; private set; }
     internal ReadOnlySpan<int> DriveKeys => _keys;
     internal int DriveWalk { get; private set; }
+
+    // The cover is processed by RequestWorld, before ScreenOwner.Present.
+    internal static void RunPrePresent(ReadOnlySpan<int> keys, int walk)
+    {
+        using var input = Borrow(keys, walk);
+        FrameRegistry.Global.Run(FramePhase.PrePresent);
+    }
 
     internal static LoadingDrive? Borrow(ReadOnlySpan<int> keys, int walk)
     {

@@ -779,6 +779,12 @@ The installed ctl_loadstatus clip reached its end on repeated engine input while
 
 Reverified pushed project 65c13fd9d94a98d31ef128830023218ce2ec9f1e with standalone 5e824aa71c1121a75502a724502f03bdb11ef2c3 before the exception. Limit it to the standalone status output. In the separate branch load_bar.rs adds one selected-build delivery call in call_orig when the game trampoline is absent. The load_bar/panel_bridge.rs and ui/session_bridge.rs modules bind the actual shell and setter as a pair. They invoke the setter outside the lock and remove it at detach. NWNAnalog's LoadingBar.Bridge.cs validates the current DbId generation and samples the installed control through DbAnim. The original game path, CX progress and fill decisions, baked light processing, frame order and server sends stay unchanged.
 
+### 72. Supply the current held movement inputs to #41 and #39 on v0.18.6
+
+On two additional installed-area entries, live_world.gd's input format was supplied through the project frame bridge to PrePresent with the cover up. Held strafe and walk-forward each left Held true until CX logged baseline in. No key event was sent. The existing key-down path would lift the cover for an unrelated reason. The original PlayerDriving reads only DriveWalk and DriveKeys through UiHostService.LiveInternal. This is null without the original game. A separate partial declaration cannot supply those fields past the private null check, and the previous drive command can be stale after stop(false).
+
+Reverified the pushed NWNAnalog checkpoint 5a5b3045613706dd34210fd8a0c3d7dc86bddd90 and matching standalone ba99521e9d4d1f54f905a82d633b3c73f01af840 before the exception. Limit it to the input source inside PlayerDriving in LightmapBake.Hold.cs on the standalone branch. The original game still reads its application. Both use the same CX test and release path. LoadingDrive.Bridge.cs lends the six unsteered held slots and the separate walk-forward flag to the original frame registry at the world PrePresent, including when no loading panel remains. Dispose clears the input on return or exception. Do not set CX hold flags, steer a player, synthesize an event or change the original server acknowledgement or release logic.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

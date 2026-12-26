@@ -221,7 +221,8 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     internal static ImageId RequestWorld(VkBackend vk, DbId scene, DbId camera,
-                                         bool window, float delta, bool simulate = true, float guiScale = 1f)
+                                         bool window, float delta, bool simulate = true, float guiScale = 1f,
+                                         ReadOnlySpan<int> driveKeys = default, int driveWalk = 0)
     {
         if (!AlloyGate.Alloy || AlloyGate.Failed || vk.HostFrameHeld || RenderSnapshot.Building.ViewCount != 0 ||
 #if NWNANALOG_STANDALONE
@@ -267,7 +268,14 @@ public sealed unsafe partial class AlloyRenderer
         if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX frame.");
         if (LiveClient.FrameArea != null) CasterPass.ShadowObservation.BeforeView();
         if (simulate) EmitterSim.BeginHostStep(scene, delta);
-        try { FrameRegistry.Global.Run(FramePhase.PrePresent); }
+        try
+        {
+#if NWNANALOG_STANDALONE
+            LoadingDrive.RunPrePresent(driveKeys, driveWalk);
+#else
+            FrameRegistry.Global.Run(FramePhase.PrePresent);
+#endif
+        }
         finally { if (simulate) EmitterSim.EndHostStep(); }
         RenderWidth = _vkc.W;
         RenderHeight = _vkc.H;

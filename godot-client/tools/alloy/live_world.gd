@@ -2784,7 +2784,7 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array, k
 	var options_shown := options_active and _login_view < 0 and _options_parent(menu)
 	var ticket: Dictionary = menu.modal_lease.ticket if options_shown else {}
 	# stop(false) and focus loss can clear the held slots without another drive command.
-	var has_drive := is_instance_valid(keyboard) and not keyboard.is_queued_for_deletion()
+	var has_drive: bool = is_instance_valid(keyboard) and not keyboard.is_queued_for_deletion()
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"draw", epoch, size.x, size.y,
 			delta, controlled_id, now_ms, wind[0], wind[1], wind[2], _root.content_scale_factor, int(options_active), int(options_shown),
 			keyboard.drive_keys() if has_drive else PackedInt32Array(), keyboard.drive_walk() if has_drive else 0)
