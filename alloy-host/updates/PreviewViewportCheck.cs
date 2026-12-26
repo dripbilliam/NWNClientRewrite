@@ -60,28 +60,28 @@ internal static unsafe class PreviewViewportCheck
 
     private static InstalledAppearance? _appearance;
 
-    // Installed non-modular rows name the whole model. This trial has no
-    // equipped parts or game animation table and requests its clip by name.
+    // Use the installed game producer for the bare root and idle, including
+    // modular rows whose RACE cell alone is not a model name.
     private sealed class InstalledAppearance(string table) : NuiModelView.IAppearanceTable
     {
         private readonly int _count = CreaturePrefetch.Parse2da(table, ["RACE"]).Count;
         public int AppearanceRows() => _count;
         public string? AppearanceCell(int row, string column) =>
             CreaturePrefetch.Parse2da(table, [column]).Single(r => r.Row == row).Values[0];
-        public string? AppearanceBody(int row) => AppearanceCell(row, "RACE")?.Trim().ToLowerInvariant();
-        public string? AppearanceIdle(int row) => null;
+        private readonly JsonElement _inputs = LiveArea.CheckAppearanceData();
+        public string? AppearanceBody(int row) => _inputs.GetProperty(row.ToString()).GetProperty("body").GetString();
+        public string? AppearanceIdle(int row) => _inputs.GetProperty(row.ToString()).GetProperty("idle").GetString();
         public int Opens { get; private set; }
 
         public NuiModelView.IViewport? OpenBlank(int row, string model, int width, int height,
             NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
             NuiModelGear.Dressing? armor)
         {
-            if (_appearance != this || helmet != null || armor != null ||
-                AppearanceCell(row, "MODELTYPE") == "P" || model != AppearanceBody(row))
+            if (_appearance != this || armor != null || model != AppearanceBody(row))
                 throw new InvalidDataException("Unexpected installed appearance input.");
             Opens++;
-            return right == null && left == null ? Open(model, width, height)
-                : LiveArea.OpenHandCheck(model, row, width, height, _factory, right, left);
+            return right == null && left == null && helmet == null ? Open(model, width, height)
+                : LiveArea.OpenHandCheck(model, row, width, height, _factory, right, left, helmet, blank: true);
         }
     }
 
@@ -89,6 +89,7 @@ internal static unsafe class PreviewViewportCheck
     // ground substitute, colour palette or inventory object behind the look.
     private sealed class ItemInputs(SessionCatalog catalog) : NuiItemIcons.ILookInput
     {
+        internal const string Helmet = "@look:001100000001000000000000000000000000000000000000000000000000000000000000000000000000010203040506";
         internal const string Sword = "item:@look:00010000003d000b000b0000000000000000000000000000000000000000000000000000000000000000010101010101";
         internal static readonly string[] Parts = ["wswls_b_061", "wswls_m_011", "wswls_t_011"];
         internal int Reads, Opens, ItemReads;
@@ -766,6 +767,31 @@ internal static unsafe class PreviewViewportCheck
                     throw new InvalidDataException("Appearance failed to return to the bare row.");
                 Console.WriteLine("CX row hand actor=none 179=root 127=rhand 179=root lights=stable table=restored invalid=clean clear=clean");
                 Console.WriteLine("CX appearance replaced withdrawn restored rejected=65535 no stale image or world actor");
+
+                if (source.AppearanceBody(6) != "pmh0" || source.AppearanceIdle(6) != "pause1" ||
+                    !RustHost.NuiItemIconsParseLook(System.Text.Encoding.ASCII.GetBytes(ItemInputs.Helmet), out var helmLook) ||
+                    NuiModelGear.BodyOf(inputs.Row((int)helmLook.BaseItem).EquipSlots) != NuiModelGear.HeadSlot ||
+                    !ObjectFns.ResourcePresent("helm_001"))
+                    throw new InvalidDataException("Missing installed helmet, body or idle.");
+                Update("anim", "");
+                Update("target", "app:6");
+                expectedField = "wear";
+                expectedReason = "body equipment source is not bound";
+                expectedRefusal = ItemInputs.Helmet;
+                Update("wear", ItemInputs.Helmet);
+                Present();
+                document!.Tick();
+                var skeleton = Facade.ObjectId(slot.Doll.Model);
+                if (expectedRefusal != null || !SceneDb.Objects.Valid(skeleton) ||
+                    SceneDb.ObjModel[skeleton.Index]?.Name != source.AppearanceBody(6) ||
+                    DbAnim.PartByName(skeleton, "head_g") < 0 || slot.Doll.Mounted?.Head != 0 ||
+                    DbAnim.GetAnimation(skeleton, "pause1", out _, out _) == 0 ||
+                    NuiModelView.AdmittedCreature(null) != null || inputs.Opens != 0)
+                    throw new InvalidDataException("Unexpected helmet admission on the installed blank appearance.");
+                Console.WriteLine("CX helmet control root=pmh0 idle=pause1 socket=head_g helm_001=present refused=wear head=absent");
+                expectedField = "target";
+                expectedReason = "appearance row unavailable";
+                Update("wear", "");
             }
             finally { _appearance = null; }
             if (NuiModelView.CurrentAppearance != null) throw new InvalidDataException("Leaked appearance table.");

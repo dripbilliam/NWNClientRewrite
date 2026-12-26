@@ -114,26 +114,42 @@ func send_light_inputs() -> Array[WeakRef]:
 	return owners
 
 # Test only. Exercise the same equipment tables and attachment producer as
-# cx_chat.nui_hand on the installed pose subject and the two ladder items.
+# cx_chat on the installed pose subject and the server appearance rows.
 func send_hand_inputs(catalog) -> bool:
 	const Stream = preload("res://systems/native_render/creature_stream.gd")
 	const Items = preload("res://systems/native_data/item_appearance.gd")
 	var parser := preload("res://systems/native_data/two_da.gd").new()
 	var tables := {}
-	for name in ["appearance", "baseitems"]:
+	for name in Stream.ACTOR_RULE_TABLES:
 		tables[name] = parser.parse(catalog.get_resource(name, 2017).get_string_from_ascii())
 		if not check(parser.failure.is_empty(), "Missing equipment table " + name): return false
 	var planner := Stream.Appearance.new()
 	var hands := {}
-	for appearance in [16, 127, 179]:
+	const Lookup = preload("res://systems/native_data/animation_lookup.gd")
+	var lookup := Lookup.new()
+	for appearance in [6, 16, 127, 179]:
 		var row := planner.row(tables, "appearance", appearance)
 		if not check(not row.is_empty(), "Missing equipment appearance"): return false
+		var actor := Stream.Appearance.blank_appearance(appearance)
+		var blank := planner.blank_body(appearance, tables, catalog)
+		var idle := lookup.name_for(0, lookup.appearance_context(appearance, tables))
+		if not check(not blank.is_empty() and not idle.is_empty(), "Missing installed body or idle for " + str(appearance)): return false
+		var pieces := planner.armored_models(null, tables, catalog, [], PackedInt32Array(), PackedInt32Array(),
+				PackedInt32Array(), -1, PackedInt32Array(), true, appearance)
+		if not check(pieces.size() == 1 and pieces[0].model == blank, "Unexpected appearance root"): return false
+		hands[str(appearance)] = {"body":blank, "idle":idle, "rows":pieces[0].plt_rows}
+		var helm := Stream.helmet_attachment(actor, row, planner)
+		helm.kind = Items.model_type_of(planner.row(tables, "baseitems", 17))
+		helm.colors = [1, 2, 3, 4, 5, 6]
+		helm.rows = Items.master_palette_rows(helm.kind, helm.colors)
+		hands["%d/1/17" % appearance] = helm
 		for base_item in [1, 57]:
 			var kind := Items.model_type_of(planner.row(tables, "baseitems", base_item))
 			if not check(kind >= 0, "Missing equipment row"): return false
 			for slot in [16, 32]:
 				var data := Stream.hand_attachment(row, planner, slot, base_item)
-				data.rows = Items.master_palette_rows(kind, [1, 1, 1, 1, 1, 1])
+				data.colors = [1, 1, 1, 1, 1, 1]
+				data.rows = Items.master_palette_rows(kind, data.colors)
 				data.kind = kind
 				hands["%d/%d/%d" % [appearance, slot, base_item]] = data
 	OS.set_environment("NWNANALOG_CHECK_HANDS", JSON.stringify(hands))

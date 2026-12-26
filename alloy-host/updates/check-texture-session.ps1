@@ -345,6 +345,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch "CxWindows: window 'modelview' closed, 9 key(s) released").Count -ne 3 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX wear sword=right shield=left copy=lit repeat=stable clear=clean malformed=refused actor=live').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX wear invalid=refused mixed=switched lookup=unwound retried=lit').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX helmet control root=pmh0 idle=pause1 socket=head_g helm_001=present refused=wear head=absent').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX row hand actor=none 179=root 127=rhand 179=root lights=stable table=restored invalid=clean clear=clean').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX wear id=2a late=lit reuse=fresh withdrawn=hidden retry=clear failed=clean restored=lit').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX item id nw_wswls001 hidden=unread late=lit repeat=stable dye=fresh reuse=fresh withdrawal=clear restored=lit opens=4').Count -ne 1 -or
