@@ -44,7 +44,8 @@ namespace NWNAnalog.Upgrade
         private uint _contextSpell;
         private readonly Window[] _before;
         private readonly int _writes;
-        private readonly bool _master, _quick, _open, _sounds;
+        private readonly SpellSoundCheck _audio = new();
+        private readonly bool _master, _quick, _open;
         private readonly List<(Window Window, Action Draw)> _callbacks = [];
         private int _draws, _bookIcons, _quickIcons, _skinDraws;
         private bool _installed, _bound, _disposed;
@@ -65,7 +66,6 @@ namespace NWNAnalog.Upgrade
             _master = SpellbookKnobs.Enabled.V;
             _quick = SpellbookKnobs.QuickcastEnabled.V;
             _open = SpellbookKnobs.QcOpen.V;
-            _sounds = SpellbookKnobs.Sounds.V;
             try
             {
                 try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Admitted absent spell owner."); }
@@ -101,7 +101,7 @@ namespace NWNAnalog.Upgrade
                 SpellbookKnobs.Enabled.SetTransient(true);
                 SpellbookKnobs.QuickcastEnabled.SetTransient(true);
                 SpellbookKnobs.QcOpen.SetTransient(true);
-                SpellbookKnobs.Sounds.SetTransient(false);
+                _audio.Start(_input);
                 SpellbookService.InstallStandalone(log, hooks, _input, _window);
                 _installed = true;
                 try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Duplicate spell window."); }
@@ -186,7 +186,7 @@ namespace NWNAnalog.Upgrade
             finally
             {
                 if (_bound) StandaloneSpellCatalog.Release(_input);
-                SpellbookKnobs.Sounds.SetTransient(_sounds);
+                _audio.Dispose();
                 SpellbookKnobs.QcOpen.SetTransient(_open);
                 SpellbookKnobs.QuickcastEnabled.SetTransient(_quick);
                 SpellbookKnobs.Enabled.SetTransient(_master);
@@ -203,6 +203,7 @@ namespace NWNAnalog.Upgrade
                 throw new InvalidDataException("Missing spellbook or Quickcast artwork.");
             if (names.Any(name => TexRegistry.Forget(name)))
                 throw new InvalidDataException("Released a spell icon while drawing.");
+            _audio.Verify();
             SpellbookService.RememberCastOwner();
             Dispose();
             SpellbookService.CheckPreparationRelease(_preparation, _reentry);
