@@ -261,6 +261,9 @@ public sealed unsafe partial class AlloyRenderer
             throw new InvalidOperationException("CX refused the world camera.");
         if (LiveClient.LoadingActive) LiveClient.RequestLoadingView();
         int resolves = PostChain.ResolveSeq, frames = FrameSeq;
+#if NWNANALOG_STANDALONE
+        long submits = vk.Submits;
+#endif
         if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX frame.");
         if (LiveClient.FrameArea != null) CasterPass.ShadowObservation.BeforeView();
         if (simulate) EmitterSim.BeginHostStep(scene, delta);
@@ -272,7 +275,7 @@ public sealed unsafe partial class AlloyRenderer
         if (FrameSeq != frames || FramePump.Presents != unchecked(frames + 1) ||
 #if NWNANALOG_STANDALONE
             // Rust can acquire at present and blit its spare on the first frame or during resize.
-            !vk.HostFrameHeld || target.IsNull ||
+            !WindowInputs.HasWorldCommands(vk, submits) || target.IsNull ||
 #else
             !vk.HostFrameHeld || target.IsNull || (window && !vk.AcquiredHostImage) ||
 #endif

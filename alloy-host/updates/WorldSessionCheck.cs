@@ -16,6 +16,8 @@ internal static unsafe class WorldSessionCheck
 {
     internal static void Run(SessionCatalog source, ExtenderLog log, bool reentry = false)
     {
+        TextRig.Init(log);
+        if (!TextRig.Ready) throw new InvalidDataException("Missing native font atlas for the loading cover.");
         LiveClient.BindSceneObjects();
         var registry = new SeamRegistry { Owner = nameof(SceneProvider) };
         new SceneProvider().Register(registry);
@@ -36,7 +38,7 @@ internal static unsafe class WorldSessionCheck
             if (LightmapBake.LoadRefusals != refusals + 1 || LightmapBake.Held || LightmapBake.SetHash != 0)
                 throw new InvalidDataException("CX did not refuse the cancelled area.");
             LightmapBake.BeginAreaLoad();
-            LoadingBarCheck.Run(source, registry, () => Draw(reentry));
+            LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(reentry, gui, panel, bar));
             if (LightmapBake.LoadRefusals != refusals + 1)
                 throw new InvalidDataException("CX refused the successful load.");
             if (ShaderResource.FreshLooseOverride != null || VanillaShader.Winner.Content != null)
@@ -92,9 +94,9 @@ internal static unsafe class WorldSessionCheck
                 foreach (string action in new[] { "key", "Escape", "click" })
                 {
                     LightmapBake.BeginAreaLoad();
-                    LoadingBarCheck.Run(source, registry, () =>
+                    LoadingBarCheck.Run(source, registry, (gui, panel, bar) =>
                     {
-                        Draw(reentry, leaveDuringHold: true);
+                        Draw(reentry, gui, panel, bar, leaveDuringHold: true);
                         if (!LightmapBake.Held || !LoadScreen.PanelUp || UiHost.HasPointerGrab)
                             throw new InvalidDataException("Expected an active loading cover before input.");
                         bool spent;
@@ -120,7 +122,7 @@ internal static unsafe class WorldSessionCheck
                         AlloyRenderer.FrameSeq != previous) throw new InvalidDataException("Input retained ownership or created a frame.");
                 }
                 LightmapBake.BeginAreaLoad();
-                LoadingBarCheck.Run(source, registry, () => Draw(reentry, leaveDuringHold: true));
+                LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(reentry, gui, panel, bar, leaveDuringHold: true));
                 if (!LightmapBake.Held || previous != AlloyRenderer.FrameSeq)
                     throw new InvalidDataException("Expected to leave during the destination's loading hold.");
             }
@@ -167,7 +169,7 @@ internal static unsafe class WorldSessionCheck
             throw new InvalidDataException("World session retained resources.");
     }
 
-    private static void Draw(bool reentry, bool leaveDuringHold = false)
+    private static void Draw(bool reentry, DbId gui, DbId panel, DbId bar, bool leaveDuringHold = false)
     {
         var vk = AlloyDevice.VulkanMade ?? throw new InvalidOperationException("No device.");
         var frames = FrameRegistry.Global;
@@ -186,6 +188,8 @@ internal static unsafe class WorldSessionCheck
         }
         nint world = Facade.Mint(FacadeKind.Scene, scene);
         nint view = Facade.Mint(FacadeKind.Camera, camera);
+        DbId guiCamera = default;
+        nint guiView = 0;
         try
         {
             if (world == 0 || view == 0) throw new InvalidDataException("No live world camera.");
@@ -221,6 +225,21 @@ internal static unsafe class WorldSessionCheck
             if (!LightmapBake.Held || !LightmapBake.AreaHoldAvailable)
                 throw new InvalidDataException("CX missed the area acknowledgement.");
             if (leaveDuringHold) return;
+            guiCamera = DbCamera.Create(FacadeParts.NewCameraObject("pnl_loadscreen"));
+            guiView = Facade.Mint(FacadeKind.Camera, guiCamera);
+            DbCamera.AttachToScene(guiCamera, gui);
+            DbCamera.SetViewAngle(guiCamera, 0);
+            DbCamera.SetOrientation(guiCamera, Quaternion.Identity);
+            DbCamera.SetViewPort(guiCamera, 0, 0, 640, 360);
+            DbCamera.SetPosition(guiCamera, new(-320 * TextObjects.UnitPerPixel, -180 * TextObjects.UnitPerPixel, 10));
+            DbAnim.ComposeFor(SceneDb.CamObj[guiCamera.Index]);
+            int replaced = ObjectTex.Replace(panel, "gui_replace01", "ls_load", kind: TexKind.Plain);
+            if (replaced <= 0 || guiView == 0)
+                throw new InvalidDataException("Missing native loading view or installed artwork.");
+            var artwork = Enumerable.Range(SceneDb.ObjPartFirst[panel.Index], SceneDb.ObjPartCount[panel.Index])
+                .Select(p => SceneDb.PartTex(p, 0))
+                .Where(tex => !tex.IsNull && TexRegistry.ResrefOf(tex).Equals("ls_load", StringComparison.OrdinalIgnoreCase))
+                .Distinct().Single();
             bool coverObserved = false;
             bool releasedOnFirstPresent = false;
             // A new visible material may first request its textures during PrePresent.
@@ -244,12 +263,38 @@ internal static unsafe class WorldSessionCheck
                 Console.WriteLine("CX ready to draw: " + TexRegistry.Note());
                 int steps = LightmapBake.ObservedLightSteps;
                 int seq = AlloyRenderer.FrameSeq, resolves = PostChain.ResolveSeq;
-                long presents = vk.Presents;
+                long presents = vk.Presents, submits = vk.Submits;
+                if (vk.HostFrameHeld || WindowInputs.HasWorldCommands(vk, submits))
+                    throw new InvalidDataException("CX reported world work before the view.");
                 ((delegate* unmanaged<nint, void>)CameraSlots.Table[3])(view);
                 if (RenderSnapshot.Building.ViewCount != 1 || DbFeed.ViewCount != 1)
                     throw new InvalidDataException("Missing native view.");
+                ((delegate* unmanaged<nint, void>)CameraSlots.Table[3])(guiView);
+                if (RenderSnapshot.Building.ViewCount != 2 || DbFeed.ViewCount != 2 ||
+                    RenderSnapshot.Building.Views[1].Scene != gui || RenderSnapshot.Building.Views[1].World)
+                    throw new InvalidDataException("CX did not admit the loading view.");
                 frames.Run(FramePhase.PrePresent);
-                RustHost.LoadBarState(out bool covering, out bool skip, out _);
+                RustHost.LoadBarState(out bool covering, out bool skip, out float progress);
+                if (TextRig.ViewportW != 640 || TextRig.ViewportH != 360)
+                    throw new InvalidDataException("CX did not sample the loading viewport.");
+                if (DbGui.LastWhy is not ('C' or 'd') || DbGui.LastIssued <= 0 || !TexRegistry.Resident(artwork))
+                    throw new InvalidDataException("CX missed the installed loading art. " + DbGui.Stats());
+                if (covering && skip && !coverObserved)
+                {
+                    var face = TextRig.Atlas ?? throw new InvalidDataException("Missing CX loading caption font.");
+                    bool Hit(bool panelUp)
+                    {
+                        var layout = RustHost.UiHostLoadScreenLayout(TextRig.ViewportW, TextRig.ViewportH, Metrics.Scale,
+                            face.LineHeight, face.Ascent, 0, panelUp, true);
+                        return LoadScreen.HitSkip(TextRig.ViewportW * .5f, layout.SkipY);
+                    }
+                    Console.WriteLine($"CX loading art ready={TexRegistry.Resident(artwork)} issued={DbGui.LastIssued} " +
+                        $"app={!UiHostService.LiveInternal().IsNull} panel={Hit(true)} backdrop={Hit(false)} " +
+                        $"submits={vk.Submits - submits} held={vk.HostFrameHeld}");
+                    if (Hit(true) == Hit(false) || vk.HostFrameHeld || vk.Submits <= submits ||
+                        LoadScreen.Bar() != Facade.ObjectShell(bar))
+                        throw new InvalidDataException("CX did not submit a single loading caption over the current control.");
+                }
                 coverObserved |= covering && skip && LightmapBake.Held;
                 if (frame == 0) releasedOnFirstPresent = !LightmapBake.Held;
                 // EndFrame clears period totals. Read the counter and submitted
@@ -271,7 +316,7 @@ internal static unsafe class WorldSessionCheck
                 Console.WriteLine($"CX populated view: {AlloyRenderer.HostDraws} draws, {AlloyRenderer.HostSkipped} skipped, " +
                     $"{census.resolved}/{census.named} diffuse, held={vk.HostFrameHeld}, resolves={PostChain.ResolveSeq - resolves}");
                 if (AlloyRenderer.DbPassScene != scene || AlloyRenderer.HostDraws <= 0 || AlloyRenderer.HostSkipped != 0 ||
-                    !vk.HostFrameHeld || vk.ScreenNow.IsNull || PostChain.ResolveSeq != resolves + 1 ||
+                    !WindowInputs.HasWorldCommands(vk, submits) || vk.ScreenNow.IsNull || PostChain.ResolveSeq != resolves + 1 ||
                     !ScreenOwner.Present(window.Handle) || vk.Presents != presents + 1)
                     throw new InvalidDataException($"World draw failed. {AlloyGate.CapabilityReason} {vk.LastFault}");
                 frames.Run(FramePhase.PostPresent);
@@ -312,6 +357,8 @@ internal static unsafe class WorldSessionCheck
         finally
         {
             RenderSnapshot.Fold -= PublishArea;
+            if (guiView != 0) Facade.Retire(guiView);
+            if (SceneDb.Cameras.Valid(guiCamera)) DbCamera.Destroy(guiCamera);
             SceneDb.CamFollow[camera.Index] = default;
             WorldShaderInputs.UnbindWorldInputs(camera);
             if (view != 0) Facade.Retire(view);

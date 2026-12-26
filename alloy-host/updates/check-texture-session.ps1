@@ -22,9 +22,11 @@ $game = Split-Path -Parent (Split-Path -Parent (Resolve-Path -LiteralPath $Key).
 if ((Resolve-Path -LiteralPath "$game/data/nwn_base.key").Path -ne (Resolve-Path -LiteralPath $Key).Path) {
     throw 'Expected the base installation KEY.'
 }
-$godot = Join-Path $source '.tools/Godot_v4.7.2-stable_win64_console.exe'
-if ((Get-FileHash -LiteralPath $godot).Hash -ne 'C8F0A6BC45A19B33541501E57F6F7CD972AB18453743266339D495CBBE846643') {
-    throw 'Unexpected Godot binary.'
+# CX's atlas needs the real client's TrueType exports, even when run headless.
+$runtime = Get-Content -LiteralPath "$source/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
+$godot = Join-Path $source $runtime.relative
+if ((Get-FileHash -LiteralPath $godot).Hash -ne $runtime.sha256) {
+    throw 'Unexpected Alloy UI runtime.'
 }
 foreach ($folder in $bin, $extension, "$project/tools/alloy") {
     [void][IO.Directory]::CreateDirectory($folder)
@@ -67,12 +69,16 @@ while ($queue.Count) {
 }
 Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$project/tools/alloy" -Force
 [IO.File]::WriteAllText("$project/project.godot", "config_version=5`n[application]`nconfig/name=`"NWNAnalogTextureCheck`"`n")
+[void][IO.Directory]::CreateDirectory("$project/.godot")
+# This isolated project includes only explicit script loads and has no global classes.
+[IO.File]::WriteAllText("$project/.godot/global_script_class_cache.cfg", "list=[]`n")
 $log = Join-Path $fixture 'session.txt'
-& $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session *> $log
+& $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
 $rc = $LASTEXITCODE
-Get-Content $log | Select-String 'CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
+Get-Content $log | Select-String 'CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
 if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog release verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'CX loading art ready=True issued=' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX palette upload verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX model generation verified' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX module retired once').Count -ne 2 -or

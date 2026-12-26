@@ -35,6 +35,11 @@ internal static unsafe partial class WindowInputs
 #if NWNANALOG_STANDALONE
     private static bool _frameBound, _guiBound;
 
+    // GuiPassVk.ReplayNow submits the loading caption immediately. CX queues
+    // any held commands first, so the hold can already be empty at present.
+    internal static bool HasWorldCommands(CX.Graphics.Rhi.VkBackend vk, long submitsBefore) =>
+        vk.HostFrameHeld || vk.Submits > submitsBefore;
+
     internal static void BindGuiWindow(CX.Framework.ExtenderLog log, CX.Framework.HookService hooks)
     {
         if (!_frameBound || _rect == null) throw new InvalidOperationException("Missing CX window.");

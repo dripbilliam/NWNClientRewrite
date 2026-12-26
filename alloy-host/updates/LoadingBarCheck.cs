@@ -9,7 +9,7 @@ namespace NWNAnalog.Upgrade;
 
 internal static unsafe class LoadingBarCheck
 {
-    internal static void Run(SessionCatalog source, SeamRegistry registry, Action present)
+    internal static void Run(SessionCatalog source, SeamRegistry registry, Action<DbId, DbId, DbId> present)
     {
         var bytes = source.Read("load_screen", 2047) ?? throw new InvalidDataException("Missing LOAD_SCREEN.");
         if (Gff.TryParse(bytes, out string? why) is not { FileType: "GUI " } gui ||
@@ -84,7 +84,7 @@ internal static unsafe class LoadingBarCheck
                     throw new InvalidDataException("The earlier generation released the current loading bar.");
                 RustHost.LoadBarState(out _, out _, out float retained);
                 if (retained != shown) throw new InvalidDataException("Stale release reset loading progress.");
-                present();
+                present(scene, panel, bar);
                 RustHost.LoadBarState(out _, out _, out float afterHold);
                 if (LoadScreen.Bar() != shell || !LoadScreen.PanelUp ||
                     (!LightmapBake.Held && afterHold != 0))
