@@ -355,6 +355,9 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar bind slot=[0-9]+ modifier=ignored clear=both restored=True holder=quickbar\.keys scoped=True policy=preserved$').Count -ne 2) {
         throw 'Missing quickbar key conflict, confirmation or policy checks.'
     }
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar pointer slot=[0-9]+ held=1,2,0 tips=1,2 nui=True gui=True modal=True unfocused=True drag=True ').Count -ne 2) {
+        throw 'Missing CX quickbar pointer, layer or modifier checks.'
+    }
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar viewport=640x360 active=False stock=False rects=0').Count -ne 4 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar grid 640x360 centre=320,180 vertices=[1-9][0-9]* released=True$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar stock slot=[0-9]+ snap=matched released=True$').Count -ne 4) {

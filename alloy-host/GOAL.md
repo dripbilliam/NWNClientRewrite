@@ -1177,6 +1177,12 @@ Self-approved after verifying remote project 839405b0ed1373aff0a0056dca34af99bfc
 
 In the separate standalone branch allow only StockSnapRectOut to read the existing QuickbarInput.Active view lifetime before reporting a panel. Keep the real window input available until window teardown. No changes to the stock geometry, scale, grid, custom bar layout, original game, or Rust policy.
 
+### 139. Read the active quickbar pointer, modifiers and tooltip source in #39
+
+Self-approved only for the previously authorized pointer, modifier, coverage and tooltip inputs after verifying project f2b823677698b0c67ab80c3c4bfd678c0b544025 and matching bundle 189f56a608f83b0a3307a8a05e596a620a13dbb5. On all four installed visits Shift plus Ctrl, Ctrl and neither all returned plain. The assigned spell never requested its name. The bar still took hits while covered or unfocused and QuickbarNative.EngineDragging missed the active external drag. The window and QuickbarInput.Bridge.cs have the actual values. The explicit SlotAt overload cannot supply the state polled in DrawBar. Dispatching events does not change SDL or supply an original CGuiQuickButton or CGuiMan.
+
+Keep the original window hit delegate and use its public binding in QuickbarService.Bridge.cs to supply focus, modal, GUI and NUI coverage through the CX window. Allow only the separate standalone branch to source HeldSet and DrawBar from the active view in QuickbarService.Cx.cs, plus the text and external drag flag reads in QuickbarNative.cs. Preserve CX modifier priority, layout, layer order, hover cache, decoding and drawing. No changes to SDL, original hooks, slot swaps or server actions.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

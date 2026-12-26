@@ -1,6 +1,13 @@
 #if NWNANALOG_STANDALONE
 namespace CX.Services.Quickbar;
 
+internal static unsafe partial class QuickbarNative
+{
+    private static string StandaloneTipText(int b) =>
+        QuickbarService.StandaloneInput is { Active: true } view && (uint)b < view.Slots.Length
+            ? view.TipText(b) : "";
+}
+
 // The game supplies the same 36 button records and one drag to the frame and
 // input callbacks. A view can end while the process UI host remains alive.
 internal sealed class QuickbarInput

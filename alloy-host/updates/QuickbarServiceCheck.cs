@@ -139,6 +139,14 @@ internal static class QuickbarServiceCheck
             view.NuiCovered = true;
             bool nui = Blocked();
             present();
+            bool above = QuickbarKnobs.AboveNui.V;
+            try
+            {
+                QuickbarKnobs.AboveNui.SetTransient(true);
+                if (UiHost.HitTest(x, y) != window || QuickbarService.SlotAt(x, y) != slot)
+                    throw new InvalidDataException("CX lost the slot when raised above NUI.");
+            }
+            finally { QuickbarKnobs.AboveNui.SetTransient(above); }
             view.NuiCovered = false;
             view.GuiCovered = true;
             bool gui = Blocked();
@@ -158,9 +166,14 @@ internal static class QuickbarServiceCheck
             view.Dragging = false;
             present();
             int after = _tipReads;
+            if (QuickbarNative.TipText(slot) != title.Trim() || _tipReads != after + 1 ||
+                QuickbarNative.TipText(-1) != "" || QuickbarNative.TipText(view.Slots.Length) != "")
+                throw new InvalidDataException("Missing CX spell tip or invalid tooltip requested.");
             bool typed = QuickbarNative.TypeOf(slot) == record.Type;
             bool swap = QuickbarNative.SwapReady;
             Console.WriteLine($"CX quickbar pointer slot={slot} held={shift},{ctrl},{plain} tips={reads},{after} nui={nui} gui={gui} modal={modal} unfocused={unfocused} drag={drag} type={typed} swap={swap}");
+            if ((shift, ctrl, plain) != (1, 2, 0) || reads != 1 || after != 2 || !nui || !gui || !modal || !unfocused || !drag)
+                throw new InvalidDataException("Wrong CX quickbar held set, hover cache or pointer coverage.");
             view.MouseX = view.MouseY = -1;
             present();
             int mods = QuickbarService.StandaloneModifiers(false, reentry, false);
@@ -235,6 +248,10 @@ internal static class QuickbarServiceCheck
             view.Active = false;
             present();
             WithoutPanel();
+            view.Dragging = true;
+            if (QuickbarNative.EngineDragging() || QuickbarNative.TipText(slot) != "" || window.Hit(x, y))
+                throw new InvalidDataException("Withdrawn quickbar still has a hover or drag.");
+            view.Dragging = false;
             QuickbarNative.Press(slot);
             if (Shortcut() || Escape() || !Pressed.SequenceEqual([slot, slot]) ||
                 view.Slots[slot] != record || QuickbarNative.Read(default, slot) != default ||

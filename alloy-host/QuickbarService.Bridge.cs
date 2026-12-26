@@ -9,6 +9,9 @@ public sealed unsafe partial class QuickbarService
 {
     private static readonly Chords StandaloneChords = new();
     internal static QuickbarInput? StandaloneInput { get; private set; }
+    private static QuickbarInput StandalonePointer => StandaloneInput is { Active: true } view
+        ? view : throw new InvalidOperationException("Quickbar drew without an active view.");
+
     internal static QuickbarLayout StandaloneLayout => PrimaryLayout();
     internal static int StandaloneHeld => _cx.Held;
 
@@ -63,6 +66,14 @@ public sealed unsafe partial class QuickbarService
                 !WindowSnap.HasSource(WindowSnap.Order.Quickbar) ||
                 frames.Names(FramePhase.Start).Count(n => n == "Quickbar.models") != 1)
                 throw new InvalidOperationException("CX did not start the quickbar.");
+            // Preserve the original hit test for every strip. Supply the
+            // window input state here as drop queries go through UiHost.HitTest
+            // without calling SlotAt.
+            var window = _cx.Window;
+            var hit = window.HitTestOverride ?? throw new InvalidOperationException("Missing CX quickbar hit test.");
+            window.HitTestOverride = (x, y) => input.Active && input.Focused && !input.Modal &&
+                !input.GuiCovered && !window.CoveredByNui(input.NuiCovered) && hit(x, y);
+
             // CX constructs both windows in Initialize. They belong to the
             // selected HUD view, which can change without replacing the device.
             UiHost.Unregister(_cx.Window);
