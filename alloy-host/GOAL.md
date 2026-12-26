@@ -973,6 +973,12 @@ Reapply only the approved #56 disclosed item model access after verifying projec
 
 Permit the separate standalone branch's WearItem to pass the ID it already parses to the current disclosure lookup on the model load. Let MintCopy accept the live base row, gender, model words and colors and use the very same validation and mounted item path as the literal. Keep identity and withdrawal on NWNAnalog's window and session bridges. Check the same admission before exposing or refreshing an image and permit a later admission without a policy change. No extra item visibility, outfits, changes to original game access, lighting, shaders, private state overrides or pristine edits.
 
+### 104. Supply player and disclosed creature hand inputs to the v0.18.6 lit preview
+
+Carry forward only the approved #56 hand override access after verifying project 82bae2ff48311948e9e338a77121f61d13ddb8f4 and matching standalone 9e5d6185ea86428a89bb81c79d2f92f16d38d3c5. Both installed sessions supplied the player's active window with the showcase sword. The Rust parser and the installed slot mask selected the right hand. NamedInputs refused wear, the image became unavailable, and NwcCreatureEquip was absent. Supplying a catalog or opening another independent item viewport cannot connect Gear.Plan to the model load, or Sync to the preview. Plan reads game item pointers directly, Sync calls the game's Put, and Serve only syncs nonzero game creatures after building the doll.
+
+Limit access to passing the validated model, slot mask and real item identity through the existing item bridge, selection and release in NuiModelGear, and one mounted sync before building in NuiModelView. Keep separable state, input and lifetime in named bridge files. Use existing CX parsing, slot priority, refusal, retry and sync. Redress only the preview on change and withdraw obsolete images immediately. No appearance-row wear, body gear, effects, live equipment changes, new capability announcement, shader, original-game or upstream edits.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

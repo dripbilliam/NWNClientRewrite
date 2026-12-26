@@ -42,14 +42,56 @@ internal static unsafe partial class NuiModelView
             v.AppearanceSource = table;
             v.BuildFailed = false;
         }
-        return actor != null;
+        if (actor == null || v.BuildFailed) return false;
+        if (v.Wear.Length != 0 && v.Slot.Gear.Input == null)
+        {
+            var input = NuiItemIcons.ModelInputs(v.WindowContext)
+                ?? throw new InvalidOperationException("Lost the current window's equipment source.");
+            v.Slot.Gear.Input = new(input, v.W, v.H, id => NuiItemIcons.Known(v.WindowContext, id));
+        }
+        return true;
+    }
+
+    private static void PlanMountedHands(ViewState s, ViewData v, uint texture)
+    {
+        var gear = v.Slot.Gear;
+        var hands = gear.Input!;
+        try
+        {
+            NuiModelGear.Plan(gear, v.Wear, Environment.TickCount64);
+            NuiModelGear.Sync(gear, 0, 0);
+        }
+        catch
+        {
+            // A catalog lookup can fail before an empty slot owns a viewport.
+            if (v.Built) Teardown(s, v, texture);
+            else NuiModelGear.Release(gear, 0, false);
+            throw;
+        }
+        if (!hands.Changed) return;
+        hands.Changed = false;
+        if (!v.Built) return;
+        // Retire just the old viewport. The newly selected gear already
+        // belongs to the replacement in this same CX slot.
+        hands.Retain = true;
+        try { Teardown(s, v, texture); }
+        finally { hands.Retain = false; }
     }
 
     private static bool OpenCreature(ViewData v, ICreature actor, bool idle)
     {
-        // No overrides are admitted yet. Open the actual equipped appearance.
-        if (!OpenMounted(v, actor.Open(v.W, v.H, null, null, null, null))) return false;
-        return !idle || StartIdle(v, actor.Idle);
+        var hands = v.Slot.Gear.Input;
+        try
+        {
+            if (!OpenMounted(v, actor.Open(v.W, v.H, hands?.Right, hands?.Left, null, null))) return false;
+            return !idle || StartIdle(v, actor.Idle);
+        }
+        finally
+        {
+            // An empty slot will not call Destroy on release.
+            if (v.Slot.Doll.Mounted == null && v.Slot.Gear.Input != null)
+                NuiModelGear.Release(v.Slot.Gear, 0, false);
+        }
     }
 
     private static bool StartIdle(ViewData v, string? clip)

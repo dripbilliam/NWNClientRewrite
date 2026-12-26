@@ -341,7 +341,11 @@ foreach ($sessionLog in $log,$modelLog) {
     if (($rows -join ',') -cne '179/c_hellhound/1,127/c_ogrea/2,179/c_hellhound/3' -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX lit item installed=3 parsed=rust loader=absent attached=2 opens=1 red=[1-9][0-9]* green=[1-9][0-9]*$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX item withdrawal parts=3 camera=gone scene=gone refused=missing,malformed,row image=0').Count -ne 1 -or
-        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX wear control sword=right equip=False refused=wear image=0 actor=live').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch "CxWindows: window 'modelview' set 9 key(s), 0 refused, 7 bound").Count -ne 3 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch "CxWindows: window 'modelview' closed, 9 key(s) released").Count -ne 3 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX wear sword=right shield=left copy=lit repeat=stable clear=clean malformed=refused actor=live').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX wear invalid=refused mixed=switched lookup=unwound retried=lit').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX wear id=2a late=lit reuse=fresh withdrawn=hidden retry=clear failed=clean restored=lit').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX item id nw_wswls001 hidden=unread late=lit repeat=stable dye=fresh reuse=fresh withdrawal=clear restored=lit opens=4').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX appearance replaced withdrawn restored rejected=65535 no stale image or world actor').Count -ne 1) {
         throw 'Missing lit appearance transitions, replacement or rejection.'

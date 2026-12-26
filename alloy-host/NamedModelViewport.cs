@@ -64,6 +64,37 @@ internal sealed partial class LiveArea
         }
     }
 
+    private static unsafe DbId AttachNuiGear(NewAurObjectFn factory, Body body, long owner, DbId scene,
+        IResourceSource source, List<(DbId Piece, string Bitmap, bool IsPlt, string ItemPalette)>? primary,
+        NuiItemIcons.WearModel item, (string Anchor, float Scale, int[] Rows, bool Layered, bool OccupiesBoth) hand,
+        bool helmet = false)
+    {
+        // CX's model-view contract places a hand item on the creature
+        // root when that skeleton has no matching hand. A missing
+        // helmet socket remains distinct. See ui-policy-contract.md.
+        string anchor = hand.Anchor;
+        if (DbAnim.PartByName(body.Root, anchor) < 0)
+        {
+            if (helmet) return default;
+            anchor = "root";
+        }
+        int first = body.Pieces.Count;
+        foreach (string model in item.Names)
+        {
+            bool secondary = hand.OccupiesBoth && body.Pieces.Count > first;
+            AppendPiece(factory, body, owner, scene, SceneDb.SceneFacade[scene.Index], model,
+                secondary ? "root" : anchor, hand.Scale, false, "", false, "",
+                secondary ? first : 0, false);
+            DbId piece = body.Pieces[^1];
+            SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
+            string palette = hand.Layered && source.StorageKind(model, 6) != 0 ? model : "";
+            if (palette.Length != 0) ItemPaletteSlots(piece, palette);
+            primary?.Add((piece, "", false, palette));
+            if (hand.Rows.Length > 0) SetDyeRows(piece, hand.Rows);
+        }
+        return body.Pieces[first];
+    }
+
     private static void JoinNamedNuiModel(DbId scene, DbId model)
     {
         SceneDb.ObjFlags[model.Index] |= ObjFlag.Gui;
@@ -84,7 +115,7 @@ internal sealed partial class LiveArea
     }
 
 #if NWNANALOG_STANDALONE
-    private sealed class ModelViewport : NuiModelView.IPieceViewport
+    private sealed partial class ModelViewport : NuiModelView.IPieceViewport
     {
         private readonly IResourceSource _source;
         private readonly DbId _scene, _camera, _model;

@@ -113,6 +113,32 @@ func send_light_inputs() -> Array[WeakRef]:
 				input[0], input[1]).is_empty(), "Effect curve handoff failed"): break
 	return owners
 
+# Test only. Exercise the same equipment tables and attachment producer as
+# cx_chat.nui_hand on the installed pose subject and the two ladder items.
+func send_hand_inputs(catalog) -> bool:
+	const Stream = preload("res://systems/native_render/creature_stream.gd")
+	const Items = preload("res://systems/native_data/item_appearance.gd")
+	var parser := preload("res://systems/native_data/two_da.gd").new()
+	var tables := {}
+	for name in ["appearance", "baseitems"]:
+		tables[name] = parser.parse(catalog.get_resource(name, 2017).get_string_from_ascii())
+		if not check(parser.failure.is_empty(), "Missing equipment table " + name): return false
+	var planner := Stream.Appearance.new()
+	var hands := {}
+	for appearance in [16]:
+		var row := planner.row(tables, "appearance", appearance)
+		if not check(not row.is_empty(), "Missing equipment appearance"): return false
+		for base_item in [1, 57]:
+			var kind := Items.model_type_of(planner.row(tables, "baseitems", base_item))
+			if not check(kind >= 0, "Missing equipment row"): return false
+			for slot in [16, 32]:
+				var data := Stream.hand_attachment(row, planner, slot, base_item)
+				data.rows = Items.master_palette_rows(kind, [1, 1, 1, 1, 1, 1])
+				data.kind = kind
+				hands["%d/%d/%d" % [appearance, slot, base_item]] = data
+	OS.set_environment("NWNANALOG_CHECK_HANDS", JSON.stringify(hands))
+	return OS.has_environment("NWNANALOG_CHECK_HANDS")
+
 func run(root: String, scratch: String) -> bool:
 	var session := OS.get_cmdline_user_args().size() == 2 and OS.get_cmdline_user_args()[1] in ["session", "session-model"]
 	var custom_weather := session and OS.get_cmdline_user_args()[1] == "session-model"
@@ -190,6 +216,7 @@ func run(root: String, scratch: String) -> bool:
 			device = load("res://tools/alloy/storm_audio_check.gd").new()
 			get_root().add_child(device)
 			if not check(device.begin(catalog), "Unable to bind installed thunder samples"): return false
+			if not check(send_hand_inputs(catalog), "Cannot prepare native hand inputs"): return false
 			curves = send_light_inputs()
 			if curves.size() != 6 or curves.any(func(ref: WeakRef) -> bool: return ref.get_ref() == null): return false
 		var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)

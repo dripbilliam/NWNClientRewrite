@@ -8,11 +8,6 @@ namespace CX.Services.Nui;
 // an area exists. Resolve the current disclosed identity at the point of use.
 internal static unsafe partial class NuiItemIcons
 {
-    // A model validated by the same catalog path as an individual item image.
-    // Only a disclosed item has an owner. An @look has no object number.
-    internal sealed record WearModel(int BaseItem, uint EquipSlots, ushort[] Models, byte[] Colors,
-        string[] Names, IKnownItem? Owner);
-
     internal static IKnownItem? Known(nint context, uint clientId)
     {
         if (context == 0 || context != _owner || !NuiFlush.OwnsStandalone(context) ||

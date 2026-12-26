@@ -129,6 +129,9 @@ namespace CX.Services.Nui
 {
     internal static unsafe partial class NuiModelView
     {
+        internal static void CheckHandRead(NuiModelDoll.ModelSlot slot) =>
+            Serve(_s, _s.Views.Single(view => view.Slot == slot));
+
         internal static void CheckItemFrame(NuiModelDoll.ModelSlot slot, DbId[] pieces)
         {
             var view = _s.Views.Single(s => s.Slot == slot);

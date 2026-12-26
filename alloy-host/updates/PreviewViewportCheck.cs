@@ -91,7 +91,7 @@ internal static unsafe class PreviewViewportCheck
         internal const string Sword = "item:@look:00010000003d000b000b0000000000000000000000000000000000000000000000000000000000000000010101010101";
         internal static readonly string[] Parts = ["wswls_b_061", "wswls_m_011", "wswls_t_011"];
         internal int Reads, Opens, ItemReads;
-        internal bool Disclosed;
+        internal bool Disclosed, EmptyShieldModel, FailHandRead;
         internal readonly Dictionary<uint, InventoryAppearance> Inventory = new();
         internal bool Visible(uint id) => Disclosed && Inventory.ContainsKey(id);
         private string Table(string name) => System.Text.Encoding.Latin1.GetString(catalog.Read(name, 2017)
@@ -100,13 +100,15 @@ internal static unsafe class PreviewViewportCheck
         public NuiItemIcons.LookRow Row(int baseItem)
         {
             Reads++;
+            if (FailHandRead) throw new InvalidDataException("Interrupted hand catalog read.");
             var (_, cells) = CreaturePrefetch.Parse2da(Table("baseitems"),
                 ["DefaultIcon", "ModelType", "ItemClass", "EquipableSlots"]).SingleOrDefault(r => r.Row == baseItem);
             if (cells == null) return default;
             uint slots = cells[3].StartsWith("0x", StringComparison.OrdinalIgnoreCase)
                 ? Convert.ToUInt32(cells[3], 16) : uint.Parse(cells[3]);
             return new(true, cells[0], CreaturePrefetch.Parse2da(Table("iprp_visualfx"), ["Label"]).Count,
-                CreaturePrefetch.Parse2da(Table("cloakmodel"), ["Model"]).Count, int.Parse(cells[1]), cells[2], slots);
+                CreaturePrefetch.Parse2da(Table("cloakmodel"), ["Model"]).Count,
+                EmptyShieldModel && baseItem == 57 ? 255 : int.Parse(cells[1]), cells[2], slots);
         }
 
         public NuiModelView.IViewport? OpenItem(int baseItem, ReadOnlySpan<ushort> models,
@@ -142,6 +144,7 @@ internal static unsafe class PreviewViewportCheck
 
     private sealed class WorldPlayer(DbId actor, DbId scene, int row, string table) : NuiModelView.ICreature
     {
+        internal bool Decline;
         internal bool Current => ReferenceEquals(_player, this) && SceneDb.Objects.Valid(actor) &&
             SceneDb.ObjScene[actor.Index] == scene && SceneDb.Scenes.Valid(scene) && SceneDb.SceneIsWorld[scene.Index];
         public int Appearance => row;
@@ -155,12 +158,13 @@ internal static unsafe class PreviewViewportCheck
         public NuiModelView.IViewport? Open(int w, int h, NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left,
             NuiItemIcons.WearModel? helmet, NuiModelGear.Dressing? armor)
         {
-            if (!Current) return null;
-            if (right != null || left != null || helmet != null || armor != null)
+            if (!Current || Decline) return null;
+            if (helmet != null || armor != null)
                 throw new InvalidDataException("Unexpected equipment on the unmodified world actor.");
             var name = SceneDb.ObjModel[actor.Index]?.Name ?? throw new InvalidDataException("No current model.");
             Opens++;
-            return PreviewViewportCheck.Open(name, w, h);
+            return right == null && left == null ? PreviewViewportCheck.Open(name, w, h)
+                : LiveArea.OpenHandCheck(name, row, w, h, _factory, right, left);
         }
     }
 
@@ -414,20 +418,193 @@ internal static unsafe class PreviewViewportCheck
                         NuiModelGear.HandOf(inputs.Row((int)handLook.BaseItem).EquipSlots) != NuiModelGear.RightHand ||
                         SymbolMap.Require(log, "Window equip", SymbolMap.NwcCreatureEquip))
                         throw new InvalidDataException("Unexpected installed hand input or game attachment access.");
-                    expectedRefusal = token;
-                    expectedReason = "creature source is not bound";
-                    expectedField = "wear";
+                    const string shield = "@look:00390000000b000000000000000000000000000000000000000000000000000000000000000000000000010101010101";
+                    DbId[] Equipped(bool withShield = false)
+                    {
+                        for (int retry = 0; retry < 60 && Resolve(widget!) == 0; ++retry) Present();
+                        if (Resolve(widget!) != id || !slot.Rendered || !SceneDb.Objects.Valid(actor) ||
+                            SceneDb.ObjScene[actor.Index] != worldScene || inputs.Opens != 0 ||
+                            slot.Doll.Mounted is not NuiModelView.IPieceViewport equipped ||
+                            slot.Gear.Input is not { Right: { } main } active || (active.Left != null) != withShield)
+                            throw new InvalidDataException($"Missing mounted hands image={Resolve(widget!)} rendered={slot.Rendered} active={replacement.Current} itemViews={inputs.Opens} right={slot.Gear.Input?.Right?.BaseItem} left={slot.Gear.Input?.Left?.BaseItem} waiting={slot.Gear.Waiting} refused={slot.Gear.RefusedWhy}.");
+                        var pieces = equipped.ItemPieces.ToArray();
+                        if (pieces.Length != (withShield ? 5 : 4) || pieces[0] == actor ||
+                            pieces[0] != Facade.ObjectId(slot.Doll.Model) || SceneDb.ObjModel[pieces[0].Index] != definition ||
+                            main.BaseItem != handLook.BaseItem || !main.Names.SequenceEqual(ItemInputs.Parts) ||
+                            withShield && active.Left?.BaseItem != 57)
+                            throw new InvalidDataException("Wrong models on the preview.");
+                        for (int i = 1; i < pieces.Length; ++i)
+                        {
+                            int at = pieces[i].Index;
+                            int socket = DbAnim.PartByName(pieces[0], i == 4 ? "lforearm" : "rhand");
+                            if (!SceneDb.Objects.Valid(pieces[i]) || SceneDb.ObjAttachTo[at] != pieces[0] ||
+                                SceneDb.ObjAttachPart[at] != (socket < 0 ? SceneDb.ObjPartFirst[pieces[0].Index] : socket) ||
+                                SceneDb.ObjModel[at]?.Name != (i == 4 ? active.Left!.Names[0] : main.Names[i - 1]) ||
+                                SceneDb.ObjScene[at] != Facade.SceneId(slot.Doll.Scene) || (SceneDb.ObjFlags[at] & ObjFlag.Gui) == 0)
+                                throw new InvalidDataException($"Wrong hand attachment {i}.");
+                        }
+                        return pieces;
+                    }
+
+                    void Retired(DbId[] previous)
+                    {
+                        if (previous.Any(piece => SceneDb.Objects.Valid(piece)))
+                            throw new InvalidDataException("Retained an obsolete dressed copy.");
+                    }
+
+                    Update("wear", token);
+                    if (Resolve(widget!) != 0) throw new InvalidDataException("Stale image on wear change.");
+                    Present();
+                    var armed = Equipped();
+                    Retired([bare]);
+                    Update("light", "server");
+                    Update("lightambient", "#ff0000");
+                    var redHand = Present(id);
+                    Update("lightambient", "#00ff00");
+                    var greenHand = Present(id);
                     Update("wear", token);
                     Present();
+                    if (redHand.Red < 8 || redHand.Red <= redHand.Green || greenHand.Green < 8 ||
+                        greenHand.Green <= greenHand.Red || !armed.SequenceEqual(Equipped()))
+                        throw new InvalidDataException($"Unstable lit hands {redHand} -> {greenHand}.");
+                    // A malformed module row can advertise a hand without a
+                    // model. The other valid selection must survive the refusal.
+                    inputs.EmptyShieldModel = true;
+                    expectedField = "wear";
+                    expectedRefusal = shield;
+                    expectedReason = "no standalone hand model";
+                    Update("wear", token + " " + shield);
+                    Present();
                     document!.Tick();
-                    if (expectedRefusal != null || Resolve(widget!) != 0 || SceneDb.Objects.Valid(bare) ||
-                        !SceneDb.Objects.Valid(actor) || SceneDb.ObjScene[actor.Index] != worldScene || inputs.Opens != 0)
-                        throw new InvalidDataException("Unexpected mounted hand model before the gear connection.");
-                    Console.WriteLine("CX wear control sword=right equip=False refused=wear image=0 actor=live");
-                    expectedField = "target";
-                    expectedReason = "appearance row unavailable";
+                    if (expectedRefusal != null || !armed.SequenceEqual(Equipped()))
+                        throw new InvalidDataException("Invalid hand replaced an installed sword.");
+                    inputs.EmptyShieldModel = false;
+                    Update("wear", token + "," + shield);
+                    Present();
+                    var both = Equipped(true);
+                    Retired(armed);
                     Update("wear", "");
                     Present();
+                    if (Resolve(widget!) != id || slot.Gear.Input is not { Right: null, Left: null })
+                        throw new InvalidDataException("Server clear retained an equipped hand.");
+                    Retired(both);
+
+                    expectedField = "wear";
+                    expectedRefusal = "@look:12";
+                    expectedReason = "not an @look: string of hex fields";
+                    Update("wear", expectedRefusal);
+                    Present();
+                    document!.Tick();
+                    if (expectedRefusal != null || Resolve(widget!) != id || slot.Gear.Input!.Right != null)
+                        throw new InvalidDataException("Malformed hand did not leave a live unmodified preview.");
+                    Console.WriteLine("CX wear sword=right shield=left copy=lit repeat=stable clear=clean malformed=refused actor=live");
+                    expectedField = "target";
+                    expectedReason = "appearance row unavailable";
+
+                    uint ownerId = installedSword.ItemId;
+                    inputs.Inventory.Add(ownerId, installedSword);
+                    Update("wear", "2a");
+                    Present();
+                    if (!slot.Gear.Waiting || inputs.ItemReads != 0 || slot.Gear.Input!.Right != null)
+                        throw new InvalidDataException("CX did not wait for the actual item disclosure.");
+                    int samePolicy = ServerPolicy.Epoch;
+                    inputs.Disclosed = true;
+                    long until = Environment.TickCount64 + 2500;
+                    while (slot.Gear.Waiting && Environment.TickCount64 < until)
+                    {
+                        System.Threading.Thread.Sleep(25);
+                        Present();
+                    }
+                    var firstHand = Equipped();
+                    if (!ReferenceEquals(slot.Gear.Input!.Right?.Owner, installedSword) || inputs.ItemReads == 0)
+                        throw new InvalidDataException("No current inventory owner for the held sword.");
+                    InventoryAppearance.Publish(inputs.Inventory, ownerId, installedSword.BaseItem, -1, [], []);
+                    InventoryAppearance.Publish(inputs.Inventory, ownerId, installedSword.BaseItem, installedSword.Gender,
+                        Array.ConvertAll(installedSword.Models, x => (int)x), Array.ConvertAll(installedSword.Colors, x => (int)x));
+                    if (Resolve(widget!) != 0) throw new InvalidDataException("Reused item id exposed its predecessor.");
+                    Present();
+                    var nextHand = Equipped();
+                    Retired(firstHand);
+                    if (!ReferenceEquals(slot.Gear.Input!.Right?.Owner, inputs.Inventory[ownerId]) ||
+                        ReferenceEquals(installedSword, inputs.Inventory[ownerId]))
+                        throw new InvalidDataException("Stale held item identity.");
+                    inputs.Disclosed = false;
+                    int previousReads = inputs.ItemReads;
+                    if (Resolve(widget!) != 0) throw new InvalidDataException("Withdrawn hand was still visible.");
+                    Present();
+                    Retired(nextHand);
+                    if (!slot.Gear.Waiting || slot.Gear.Input!.Right != null || Resolve(widget!) != id ||
+                        inputs.ItemReads != previousReads || ServerPolicy.Epoch != samePolicy)
+                        throw new InvalidDataException("The retired hand survived disclosure withdrawal.");
+                    inputs.Disclosed = true;
+                    Update("wear", "2a," + token);
+                    Present();
+                    var hidden = Equipped();
+                    if (slot.Gear.Input!.Right!.Owner != null ||
+                        !RustHost.NuiItemIconsParseLook(System.Text.Encoding.ASCII.GetBytes(shield), out var parsedShield))
+                        throw new InvalidDataException("Last valid hand token did not win.");
+                    int mixedEpoch = ServerPolicy.Epoch;
+                    InventoryAppearance.Publish(inputs.Inventory, ownerId, installedSword.BaseItem, -1, [], []);
+                    InventoryAppearance.Publish(inputs.Inventory, ownerId, (int)parsedShield.BaseItem, 0,
+                        Array.ConvertAll(((ReadOnlySpan<ushort>)parsedShield.Models).ToArray(), x => (int)x),
+                        Array.ConvertAll(((ReadOnlySpan<byte>)parsedShield.Colors).ToArray(), x => (int)x));
+                    if (Resolve(widget!) != 0) throw new InvalidDataException("Overridden hand ownership was lost.");
+                    Present();
+                    var mixed = Equipped(true);
+                    Retired(hidden);
+                    if (slot.Gear.Input!.Right!.Owner != null || ServerPolicy.Epoch != mixedEpoch ||
+                        !ReferenceEquals(slot.Gear.Input.Left?.Owner, inputs.Inventory[ownerId]))
+                        throw new InvalidDataException("Reused item failed to move to the other hand.");
+                    inputs.Disclosed = false;
+                    Present();
+                    Retired(mixed);
+                    Equipped();
+                    if (!slot.Gear.Waiting) throw new InvalidDataException("No retry for withdrawn mixed hand.");
+                    inputs.Inventory.Clear();
+                    inputs.ItemReads = 0;
+                    Update("wear", "");
+                    Present();
+                    if (slot.Gear.Waiting) throw new InvalidDataException("Retry survived the server clearing wear.");
+
+                    replacement.Decline = true;
+                    Update("wear", token);
+                    Present();
+                    if (slot.Gear.Input != null || Resolve(widget!) != 0 || slot.Doll.Mounted != null)
+                        throw new InvalidDataException("Failed viewport retained the hand.");
+                    Present();
+                    replacement.Decline = false;
+                    Update("wear", "");
+                    Present();
+                    Update("wear", token);
+                    Present();
+                    var recovered = Equipped();
+                    _player = null;
+                    if (Resolve(widget!) != 0) throw new InvalidDataException("Player withdrawal exposed a held item.");
+                    Present();
+                    Retired(recovered);
+                    if (slot.Gear.Input != null || !SceneDb.Objects.Valid(actor) || SceneDb.ObjScene[actor.Index] != worldScene)
+                        throw new InvalidDataException("Hand ownership survived the actor.");
+                    _player = replacement;
+                    inputs.FailHandRead = true;
+                    try
+                    {
+                        // Invoke the installed view directly so the test can catch
+                        // the expected exception outside the native frame dispatcher.
+                        NuiModelView.CheckHandRead(slot);
+                        throw new InvalidDataException("Expected a failed hand lookup.");
+                    }
+                    catch (InvalidDataException e) when (e.Message == "Interrupted hand catalog read.") { }
+                    finally { inputs.FailHandRead = false; }
+                    if (slot.Gear.Input != null || slot.Doll.Mounted != null || Resolve(widget!) != 0)
+                        throw new InvalidDataException("A failed initial read retained the window.");
+                    Present();
+                    var retried = Equipped();
+                    Update("wear", "");
+                    Update("light", "");
+                    Present();
+                    Retired(retried);
+                    Console.WriteLine("CX wear invalid=refused mixed=switched lookup=unwound retried=lit");
+                    Console.WriteLine("CX wear id=2a late=lit reuse=fresh withdrawn=hidden retry=clear failed=clean restored=lit");
                 }
                 finally { _player = null; }
                 if (admitted.Current || NuiModelView.AdmittedCreature(null) != null)

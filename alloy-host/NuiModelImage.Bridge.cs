@@ -53,14 +53,15 @@ internal static unsafe partial class NuiModelView
                 return unchecked((int)view.OwnTex);
             }
             // A disclosure or appearance can change before the next frame.
-            if (!CurrentItem(view)) return 0;
+            if (!CurrentItem(view) || view.Slot.Gear.Input?.Current() == false) return 0;
             if (view.CreatureSource != null && !ReferenceEquals(view.CreatureSource, CurrentCreature(view)))
                 return 0;
             if (view.AppearanceSource != null && !ReferenceEquals(view.AppearanceSource, CurrentAppearance))
                 return 0;
             // A target can change in the document before the next PrePresent.
             if (view.Epoch != ServerPolicy.Epoch &&
-                NuiModelTarget.Parse(Policy(view.Key, "target", "")) != view.BuiltTgt) return 0;
+                (NuiModelTarget.Parse(Policy(view.Key, "target", "")) != view.BuiltTgt ||
+                 Policy(view.Key, "wear", "") != view.Wear)) return 0;
             return unchecked((int)view.OwnTex);
         }
 

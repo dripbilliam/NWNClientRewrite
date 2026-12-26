@@ -110,7 +110,7 @@ internal sealed partial class LiveArea
             catch { Dispose(); throw; }
         }
 
-        private DbId AddCreature(Body body, ChatConnection chat, uint? id, int count, int appearance, nint dressed,
+        private unsafe DbId AddCreature(Body body, ChatConnection chat, uint? id, int count, int appearance, nint dressed,
             NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet, string? rowModel)
         {
             // A row-only preview has a private scene and no world actor.
@@ -189,38 +189,12 @@ internal sealed partial class LiveArea
             for (; source < count; ++source)
                 chat.NuiCreaturePiece(id, dressed, source, Write);
 
-            DbId Attach(NuiItemIcons.WearModel item,
-                (string Anchor, float Scale, int[] Rows, bool Layered, bool OccupiesBoth) hand)
-            {
-                // CX's model-view contract places a hand item on the creature
-                // root when that skeleton has no matching hand. A missing
-                // helmet socket remains distinct. See ui-policy-contract.md.
-                string anchor = hand.Anchor;
-                if (DbAnim.PartByName(body.Root, anchor) < 0)
-                {
-                    if (ReferenceEquals(item, helmet)) return default;
-                    anchor = "root";
-                }
-                int first = body.Pieces.Count;
-                foreach (string model in item.Names)
-                {
-                    bool secondary = hand.OccupiesBoth && body.Pieces.Count > first;
-                    AppendPiece(body, owner, _scene, SceneDb.SceneFacade[_scene.Index], model,
-                        secondary ? "root" : anchor, hand.Scale, false, "", false, "",
-                        secondary ? first : 0, false);
-                    DbId piece = body.Pieces[^1];
-                    SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
-                    string palette = hand.Layered && _source.StorageKind(model, 6) != 0 ? model : "";
-                    if (palette.Length != 0) ItemPaletteSlots(piece, palette);
-                    _primary.Add((piece, "", false, palette));
-                    if (hand.Rows.Length > 0) SetDyeRows(piece, hand.Rows);
-                }
-                return body.Pieces[first];
-            }
-
-            if (helmet != null) head = Attach(helmet, helm);
-            if (right != null) Attach(right, main);
-            if (left != null && !main.OccupiesBoth) Attach(left, off);
+            if (helmet != null) head = AttachNuiGear((NewAurObjectFn)LiveClient.NewAurObject, body, owner,
+                _scene, _source, _primary, helmet, helm, helmet: true);
+            if (right != null) AttachNuiGear((NewAurObjectFn)LiveClient.NewAurObject, body, owner,
+                _scene, _source, _primary, right, main);
+            if (left != null && !main.OccupiesBoth) AttachNuiGear((NewAurObjectFn)LiveClient.NewAurObject,
+                body, owner, _scene, _source, _primary, left, off);
             PoseBody(body, Vector3.Zero, Quaternion.Identity);
             return head;
         }
