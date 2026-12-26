@@ -38,6 +38,8 @@ namespace NWNAnalog.Upgrade
         private readonly SpellbookWindowInput _window;
         private readonly List<uint> _examined = [];
         private readonly SpellCastCheck _casts = new();
+        private readonly SpellPreparationCheck _preparation = new();
+        private readonly (byte, byte, uint) _withdrawn;
         private readonly uint _door;
         private uint _contextSpell;
         private readonly Window[] _before;
@@ -54,7 +56,9 @@ namespace NWNAnalog.Upgrade
             _reentry = reentry;
             _writes = KnobFile.Writes;
             _before = UiHost.Windows.ToArray();
-            _input = SpellSnapshotCheck.Wizard(out _door);
+            _input = SpellSnapshotCheck.Wizard(out _door, out _withdrawn);
+            _input.Memorize = _preparation.Prepare;
+            _input.Unmemorize = _preparation.Clear;
             _input.DirectCast = _casts.Record;
             _input.Cursor = _casts.Target;
             _window = SpellbookService.CheckKeys();
@@ -119,11 +123,13 @@ namespace NWNAnalog.Upgrade
             if (frame == 1)
             {
                 SpellbookService.CheckWheelKeys();
+                SpellbookService.CheckPreparation(_preparation, _withdrawn, afterRedraw: false);
                 _contextSpell = SpellbookService.CheckContextOpen();
             }
             if (frame == 2)
             {
                 SpellbookService.CheckContextKeys(_contextSpell, _examined);
+                SpellbookService.CheckPreparation(_preparation, _withdrawn, afterRedraw: true);
                 SpellbookService.CheckCastRoutes(_casts, _door);
                 SpellbookService.CheckBookKeys();
             }

@@ -9,12 +9,14 @@ internal static class SpellSnapshotCheck
 {
     private static readonly JsonSerializerOptions Json = new() { IncludeFields = true, PropertyNameCaseInsensitive = true };
 
-    internal static SpellbookInput Wizard(out uint doorId)
+    internal static SpellbookInput Wizard(out uint doorId, out (byte, byte, uint) withdrawn)
     {
         string file = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")
             ?? throw new InvalidDataException("Missing installed Wizard.");
         using var data = JsonDocument.Parse(File.ReadAllBytes(file));
         var record = data.RootElement.EnumerateArray().Single(x => x.TryGetProperty("withdrawn", out _));
+        var change = record.GetProperty("withdrawn");
+        withdrawn = (change.GetProperty("lv").GetByte(), change.GetProperty("slot").GetByte(), change.GetProperty("spell").GetUInt32());
         var input = record.GetProperty("facts").Deserialize<SpellbookInput>(Json)!;
         var self = new SpellbookTargetInput { Type = 5, OverrideName = record.GetProperty("name").GetString()!, Position = input.PlayerPos };
         uint idDoor = record.GetProperty("doorId").GetUInt32();
