@@ -69,6 +69,7 @@ internal static unsafe class WorldSessionCheck
             ObjectFns.ResourcePresent = source.HasModel;
             foreach (var afterBuild in registry.AfterBuild) afterBuild();
             if (!reentry) PreviewLightCheck.CheckViewport(log, registry);
+            if (!reentry) LiveArea.CheckInstalledEditor();
             var refusals = LightmapBake.LoadRefusals;
             LightmapBake.BeginAreaLoad();
             LightmapBake.FinishAreaLoad(false);

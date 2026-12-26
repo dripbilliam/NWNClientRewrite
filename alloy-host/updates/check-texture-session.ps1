@@ -92,6 +92,15 @@ $env:NWNANALOG_CHECK_SOURCES = Join-Path $fixture 'preview-sources.json'
 $env:NWNANALOG_WEATHER_INPUTS = Join-Path $fixture 'daynight-area-check.json'
 & node "$source/tools/alloy/weather_inputs.mjs" --install $game --output $env:NWNANALOG_WEATHER_INPUTS --lightning
 if ($LASTEXITCODE) { throw 'Installed Chapter 1 lighting inputs unavailable.' }
+$noteLog = Join-Path $fixture 'note-inputs.txt'
+$env:NWNANALOG_NOTE_INPUTS = Join-Path $fixture 'note-inputs.json'
+& $godot --headless --path $source --no-header --quit-after 12000 --script res://tools/alloy/map_shortcut_check.gd -- "--install=$game" "--note-inputs=$env:NWNANALOG_NOTE_INPUTS" 2>&1 |
+    Out-File -LiteralPath $noteLog -Encoding utf8
+if ($LASTEXITCODE -or (Select-String -LiteralPath $noteLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+    !(Select-String -LiteralPath $noteLog -SimpleMatch 'Map shortcut lifetime PASS' -Quiet)) {
+    Get-Content -LiteralPath $noteLog -Tail 12
+    throw "Failed installed editor inputs. See $noteLog"
+}
 $log = Join-Path $fixture 'session.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
 $rc = $LASTEXITCODE
@@ -382,6 +391,7 @@ foreach ($sessionLog in $log,$modelLog) {
         throw 'Missing lit appearance transitions, replacement or rejection.'
     }
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX preview light socket rejection, attachment and colour release verified').Count -ne 3 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX editor control .* visible=True select=False anchor=-1 byte=128 original=128 installed=8364$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX area turns verified across midnight with legacy color inputs disconnected').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX lamp slots radius=0 refused=0 missed=1').Count -ne 3 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX lamp slot 54 phase=[12356] range=10$').Count -ne 15 -or
