@@ -331,7 +331,9 @@ foreach ($sessionLog in $log,$modelLog) {
         throw 'Missing live player preview lighting or admission check.'
     }
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX light input declared=640 scale=2.2 yaw=90 z=1.5 unbound=identity').Count -ne 3 -or
-        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX light input owners released=3').Count -ne 1) {
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX light effect bound yaw=90 speed=1.25 moving=True sibling=released duplicate=rejected foreign=rejected composed=True').Count -ne 3 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX light effect detached and unbound before shell retirement').Count -ne 3 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX light input owners released=6').Count -ne 1) {
         throw 'Missing native light transform or curve release check.'
     }
     # DbCamera.ClipToScreen clips the 3D pass to this 640x360 window.

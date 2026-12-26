@@ -529,16 +529,18 @@ internal sealed partial class LiveArea
 
     internal static void PlayAnimation(DbId obj, string clip, float speed, int flags, float start)
     {
-        if (!RequestAnimation(obj, clip, speed, flags, start) && (flags & RunFlags.EndOnly) == 0)
+        if (!RequestAnimation(obj, clip, speed, flags, start)) PlaybackMiss(obj, clip, flags);
+    }
+
+    internal static void PlaybackMiss(DbId obj, string clip, int flags)
+    {
+        if ((flags & RunFlags.EndOnly) == 0)
             throw new InvalidOperationException($"Alloy rejected '{clip}' on {SceneDb.ObjModel[obj.Index]?.Name}.");
     }
 
     private static bool RequestAnimation(DbId obj, string clip, float speed, int flags, float start)
     {
-        if (!SceneDb.Objects.Valid(obj) || !float.IsFinite(speed) || !float.IsFinite(start) ||
-            (flags & ~(RunFlags.FadeOut | RunFlags.NoFadeIn | RunFlags.Loop | RunFlags.AddIn | RunFlags.InheritTime |
-                       RunFlags.Queued | RunFlags.NoReuse | RunFlags.EndOnly | RunFlags.Trace | RunFlags.FadeNow)) != 0)
-            throw new InvalidDataException("Invalid Alloy model playback.");
+        ValidatePlayback(obj, speed, flags, start);
         // CX owns queue reuse and clip lookup, including active runs whose
         // source is no longer the base model. Report its playback result.
         return DbAnim.PlayAnimation(obj, clip, speed, flags, start) != 0;

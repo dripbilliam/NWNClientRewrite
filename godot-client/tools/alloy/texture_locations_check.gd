@@ -101,10 +101,13 @@ func send_light_inputs() -> Array[WeakRef]:
 	var channels := []
 	for value in [2.2, 1.0, 1.0, 90.0, 0.0, 0.0, 0.0, 0.0, 1.5, 1.25]:
 		channels.append({"value":value})
+	# One in-flight channel keeps CX sampling the live reader during composition.
+	channels[1] = {"value":1.0, "target":0.5, "duration":1, "parameter":600.0}
 	var source := {"legacy":{"channels":channels}}
-	var declared: PackedByteArray = TransformInputs.declaration(source)[2]
 	var owners: Array[WeakRef] = []
-	for serial in range(1, 4):
+	for serial in range(1, 7):
+		channels[0].value = 2.2 if serial % 2 else 1.75
+		var declared: PackedByteArray = TransformInputs.declaration(source)[2]
 		var curves := TransformInputs.curves(source)
 		owners.append(weakref(curves))
 		if not check(ClassDB.class_call_static(&"NwnAlloy", &"effect_curves", 1, serial,
@@ -189,7 +192,7 @@ func run(root: String, scratch: String) -> bool:
 			get_root().add_child(device)
 			if not check(device.begin(catalog), "Unable to bind installed thunder samples"): return false
 			curves = send_light_inputs()
-			if curves.size() != 3 or curves.any(func(ref: WeakRef) -> bool: return ref.get_ref() == null): return false
+			if curves.size() != 6 or curves.any(func(ref: WeakRef) -> bool: return ref.get_ref() == null): return false
 		var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
 		if not curves.is_empty():
 			if not check(curves.all(func(ref: WeakRef) -> bool: return ref.get_ref() == null), "Retained effect curves"): return false

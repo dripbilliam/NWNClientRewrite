@@ -16,7 +16,6 @@ public static unsafe partial class LiveClient
         if (NewAurObject != null) return;
         Facade.Log = log;
         BindSceneObjects();
-        SeamService.RegisterVisualTransforms();
         SceneSlots.Attach(log);
         SeamService.RegisterSkinnedMeshQuery();
         SeamBridge.ObjectBounds = ObjectSlots.PartRangeBounds;

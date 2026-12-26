@@ -39,6 +39,7 @@ internal sealed partial class LiveArea
         var model = MdlParser.Parse(bytes, name, out var error) ?? throw new InvalidDataException(error);
         if (model.Refusals != 0 || model.SuperName.Length > 0)
             throw new InvalidDataException($"Unexpected {name} model. Supermodel '{model.SuperName}', {model.RefusalNote}");
+        LiveClient.RegisterObjectFactory(FrameRegistry.Global, new ExtenderLog());
         int objects = SceneDb.Objects.Live, parts = SceneDb.Parts.Live;
         // Include every authored clip alongside the known vision requests.
         // A fresh shell per direction avoids CX's intentional run reuse.
@@ -49,6 +50,7 @@ internal sealed partial class LiveArea
         {
             var obj = SceneDb.Objects.Alloc();
             if (obj.IsNull) throw new InvalidOperationException("CX vision object allocation failed.");
+            nint shell = 0;
             try
             {
                 int o = obj.Index;
@@ -60,6 +62,9 @@ internal sealed partial class LiveArea
                 if (!PartTree.Build(obj, model)) throw new InvalidDataException("Missing vision part tree.");
                 DbAnim.ObjectCreated(obj);
                 DbAnim.ComposeFor(obj);
+                shell = Facade.Mint(FacadeKind.Object, obj);
+                if (shell == 0) throw new InvalidOperationException("Missing CX vision object shell.");
+                ObjectFns.SeedShell(shell);
                 bool played = PlayViewClip(obj, clip, rate);
                 bool running = DbAnim.GetAnimation(obj, clip, out float time, out float length) != 0;
                 Console.WriteLine($"{name} {clip} rate={rate} played={played} run={running} time={time} length={length}");
@@ -77,6 +82,7 @@ internal sealed partial class LiveArea
             }
             finally
             {
+                if (shell != 0) Facade.Retire(shell);
                 DbAnim.ObjectRetired(obj);
                 PartTree.Free(obj);
                 SceneDb.ObjModel[obj.Index] = null;

@@ -99,7 +99,7 @@ internal sealed partial class LiveArea
     {
         if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjModel[obj.Index] is not { } model || string.IsNullOrWhiteSpace(clip))
             throw new InvalidDataException("Invalid CX view light or animation name.");
-        if (RequestAnimation(obj, clip, speed, 3, 0)) return true;
+        if (RequestEffectAnimation(obj, clip, speed, 3, 0)) return true;
         if (DbAnim.GetAnimation(obj, clip, out _, out float length) != 0 || length != -1f)
             throw new InvalidOperationException($"Alloy rejected '{clip}' on {model.Name}.");
         LiveClient.MissingViewClip(model.Name, clip);

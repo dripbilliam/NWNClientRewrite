@@ -16,6 +16,8 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
     private DbId _scene, _body;
     private nint _shell;
     private float _firstRadius;
+    private System.Numerics.Vector3 _originalPosition;
+    private NuiCurveOwner? _curves;
     private readonly DbId[] _riders = new DbId[3];
     private readonly NuiSourceLight[] _inputs = [
         new("fx_light_clr", "White_15m", 1, "root", "headconjure", .75f, .5f, true),
@@ -96,10 +98,15 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
         var selected = SceneFeed.BlindLights;
         var input = _inputs[index];
         var id = _riders[index] = Create(registry, input.Model);
-        if (index == 2) LiveClient.CheckLightShell(id);
+        if (index == 2) _curves = LiveClient.CheckLightShell(id, _riders[1]);
         LiveArea.SyncPreviewLight(id, _body, _scene, input, input.Attached);
-        if (DbAnim.PlayAnimation(id, input.Clip, input.Speed, 3, 0) == 0)
+        if (!LiveArea.RequestEffectAnimation(id, input.Clip, input.Speed, 3, 0))
             throw new InvalidDataException($"Missing installed preview animation {input.Clip}.");
+        float rate = index == 2 ? 1.25f : input.Speed;
+        if (DbAnim.RunCount(id) != 1 || DbAnim.RunRate(DbAnim.RunSlot(id, 0)) != rate ||
+            LiveArea.RequestEffectAnimation(id, "darkness", 1, 3, 0) ||
+            DbAnim.RunCount(id) != 1 || DbAnim.RunRate(DbAnim.RunSlot(id, 0)) != rate)
+            throw new InvalidDataException("Effect speed missing or a rejected clip displaced the current run.");
         if (index == 2) LiveArea.SyncPreviewLight(_riders[0], _body, _scene, _inputs[0], false);
         LiveArea.AnimateScene(_shell, .016f);
         if (SceneFeed.BlindLights != selected)
@@ -129,12 +136,17 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
             {
                 if (!float.IsFinite(light.Position.LengthSquared()) || !float.IsFinite(light.Radius))
                     throw new InvalidDataException("Invalid CX preview light controller.");
+                if (phase == 1) _originalPosition = light.Position;
+                if (light.Position != SceneDb.PartWorld[light.Part].Translation ||
+                    phase == 3 && light.Position == _originalPosition)
+                    throw new InvalidDataException("Light missed its transformed CX node.");
                 radius = MathF.Min(light.Radius, radius);
                 ++found;
                 Console.WriteLine($"CX preview phase={phase} clip={_inputs[active].Clip} world=False radius={light.Radius} position={light.Position}");
             }
         }
         if (found != 2) throw new InvalidDataException("The installed preview lost an active light part.");
+        if (phase == 3) LiveClient.CheckLightOutput(_riders[2], _curves ?? throw new InvalidDataException("Missing effect reader."));
         if (phase == 1) _firstRadius = radius;
         if (phase == 2 && radius == _firstRadius)
             throw new InvalidDataException("CX did not advance the preview light animation.");
@@ -144,6 +156,17 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
     {
         if (_shell == 0) return;
         var selected = SceneFeed.BlindLights;
+        if (_curves != null)
+        {
+            var id = _riders[2];
+            LiveArea.SyncPreviewLight(id, _body, _scene, _inputs[2], false);
+            _curves.RequireValid();
+            _curves.Dispose();
+            _curves = null;
+            if (ObjectBridge.ObjectVisualScale!(id) != 1f || VisualXform.AnimSpeed(Facade.ObjectShell(id)) != 1f)
+                throw new InvalidDataException("Detached light retained a withdrawn reader.");
+            Console.WriteLine("CX light effect detached and unbound before shell retirement");
+        }
         foreach (var rider in _riders)
             if (SceneDb.Objects.Valid(rider)) ObjectSlots.DestroyRecord(rider);
         if (SceneDb.Objects.Valid(_body)) ObjectSlots.DestroyRecord(_body);

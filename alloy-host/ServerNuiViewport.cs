@@ -392,11 +392,12 @@ internal sealed partial class LiveArea
                         throw new InvalidDataException("Invalid NUI effect transform.");
                     nint shell = Facade.ObjectShell(effect);
                     var curves = chat.NuiEffectCurves(input.Id);
-                    try { VisualXform.BindPreview(shell, curves.Sample); }
+                    try
+                    {
+                        fixed (byte* data = input.Declared) curves.Bind(shell, (nint)data);
+                        _curves.Add(effect, curves);
+                    }
                     catch { curves.Dispose(); throw; }
-                    _curves.Add(effect, curves);
-                    fixed (byte* data = input.Declared)
-                        ((delegate* unmanaged<nint, nint, void>)GobSlot(shell, 28))(shell, (nint)data);
                     curves.RequireValid();
                 }
                 return effect;
@@ -422,14 +423,12 @@ internal sealed partial class LiveArea
 
         // The Aurora slot applies this rider's animation-speed transform.
         // A missing optional clip is a normal result for an effect model.
-        private unsafe bool PlayEffectClip(DbId rider, ReadOnlySpan<byte> name, int flags, out float length)
+        private bool PlayEffectClip(DbId rider, ReadOnlySpan<byte> name, int flags, out float length)
         {
             if (!SceneDb.Objects.Valid(rider) || SceneDb.ObjAttachTo[rider.Index] != _model ||
                 SceneDb.ObjScene[rider.Index] != _scene)
                 throw new InvalidOperationException("Retired NUI effect animation target.");
-            var gob = new CX.Engine.Gob(Facade.ObjectShell(rider));
-            bool played;
-            fixed (byte* text = name) played = gob.PlayAnimation((nint)text, 1, flags, 0) != 0;
+            bool played = RequestEffectAnimation(rider, name, 1, flags, 0);
             string clip = System.Text.Encoding.UTF8.GetString(name[..^1]);
             DbAnim.GetAnimation(rider, clip, out _, out length);
             LiveClient.NuiTrialProbe?.ObservedModelClip(_model, rider, clip, played, length);
@@ -501,11 +500,7 @@ internal sealed partial class LiveArea
                     _modelPhases[^1].Timer.Dispose();
                     _modelPhases.RemoveAt(_modelPhases.Count - 1);
                 }
-                if (_curves.Remove(model, out var curves))
-                {
-                    try { VisualXform.ReleasePreview(Facade.ObjectShell(model), curves.Sample); }
-                    finally { curves.Dispose(); }
-                }
+                if (_curves.Remove(model, out var curves)) curves.Dispose();
                 DestroyModelObject(model);
                 _effects.RemoveAt(_effects.Count - 1);
             }

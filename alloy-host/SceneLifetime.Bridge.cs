@@ -8,6 +8,7 @@ public static unsafe partial class LiveClient
 {
     internal static void BindSceneObjects()
     {
+        SeamService.RegisterVisualTransforms();
         ObjectBridge.ObjectDestroy = ObjectSlots.DestroyRecord;
         ObjectBridge.ObjectSceneDestroyed = ObjectSlots.LeaveDeadScene;
     }

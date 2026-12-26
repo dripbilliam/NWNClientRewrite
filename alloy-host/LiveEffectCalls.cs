@@ -75,7 +75,9 @@ public static unsafe partial class LiveClient
         try
         {
             var area = CurrentArea(generation, 0);
-            LiveArea.PlayAnimation(area.EffectObject(serial), Text(clip), (float)speed, flags, (float)time);
+            var obj = area.EffectObject(serial);
+            if (!LiveArea.RequestEffectAnimation(obj, clip, (float)speed, flags, (float)time))
+                LiveArea.PlaybackMiss(obj, Text(clip), flags);
             return 0;
         }
         catch (Exception e) { return Fail(e); }
@@ -222,15 +224,12 @@ internal sealed partial class LiveArea
     internal int EffectListenerCount => _effectListeners.Count;
     internal int EffectCurveCount => _effectCurves.Count;
 
-    internal unsafe void BindEffectCurves(int serial, nint declaration, NuiCurveOwner curves)
+    internal void BindEffectCurves(int serial, nint declaration, NuiCurveOwner curves)
     {
         var obj = EffectObject(serial);
-        nint shell = Facade.ObjectShell(obj);
-        var declare = (delegate* unmanaged<nint, nint, void>)GobSlot(shell, 28);
         _effectCurves.Add(obj, curves);
-        try { VisualXform.BindPreview(shell, curves.Sample); }
+        try { curves.Bind(Facade.ObjectShell(obj), declaration); }
         catch { _effectCurves.Remove(obj); throw; }
-        declare(shell, declaration);
     }
 
     private unsafe void ListenEffect(int serial, DbId obj)
@@ -245,11 +244,7 @@ internal sealed partial class LiveArea
 
     private unsafe void StopEffect(DbId obj)
     {
-        if (_effectCurves.Remove(obj, out var curves))
-        {
-            VisualXform.ReleasePreview(Facade.ObjectShell(obj), curves.Sample);
-            curves.Dispose();
-        }
+        if (_effectCurves.Remove(obj, out var curves)) curves.Dispose();
         if (!_effectListeners.Remove(obj, out var listener)) return;
         nint shell = Facade.ObjectShell(obj);
         ((delegate* unmanaged<nint, nint, void>)GobSlot(shell, 83))(shell, listener.Handle);
