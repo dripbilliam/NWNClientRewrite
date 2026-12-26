@@ -22,11 +22,13 @@ internal static unsafe partial class EmitterSim
     {
         CheckHostOwner();
         if (!float.IsFinite(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
-        if (!SceneDb.Scenes.Valid(scene) || (!_hostScene.IsNull && _hostScene != scene))
+        if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index] ||
+            (!_hostScene.IsNull && _hostScene != scene))
             throw new InvalidOperationException("Invalid or unretired Alloy emitter scene.");
+        if (_hostScene.IsNull) CX.Framework.EngineLayout.RequireParticleLayout();
+        BeginStandaloneStep(AlloyRenderer._log!, delta);
         if (_hostScene.IsNull)
         {
-            CX.Framework.EngineLayout.RequireParticleLayout();
             _hostThread = Environment.CurrentManagedThreadId;
             _hostScene = scene;
             _hostMissingBase = AlloyRenderer.HostMissingParticleTextures;
@@ -36,7 +38,6 @@ internal static unsafe partial class EmitterSim
         _liveBefore = _emitters;
         _particlesBefore = _particles;
         _lostBefore = _capLost;
-        BeginStandaloneStep(AlloyRenderer._log!, delta);
     }
 
     internal static void EndHostStep()

@@ -46,12 +46,8 @@ internal sealed partial class LiveArea
         var camera = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, -ray, Vector3.UnitZ));
         byte[] Frame(float dt)
         {
-            // ReadFrame requests a non-simulating view. Bind the ordinary world
-            // emitter clock here so the original CX emitter pass runs as well.
             PreparePresentation(ControlledId, 0);
-            EmitterSim.BeginHostStep(Scene, dt);
-            try { return TilePixelCheck.ReadFrame(this, vk, target + ray * 4.7f, camera, 40, dt); }
-            finally { EmitterSim.EndHostStep(); }
+            return TilePixelCheck.ReadFrame(this, vk, target + ray * 4.7f, camera, 40, dt, simulate: true);
         }
         byte[] Settled()
         {

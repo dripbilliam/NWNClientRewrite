@@ -152,7 +152,7 @@ internal static class TilePixelCheck
     }
 
     internal static byte[] ReadFrame(LiveArea area, VkBackend vk, Vector3 eye, Quaternion rotation, float fov,
-                                     float delta = 0, Action? checkTextures = null, float guiScale = 1f)
+                                     float delta = 0, Action? checkTextures = null, float guiScale = 1f, bool simulate = false)
     {
         area.CustomBar?.Publish();
         for (int i = 0; i < 1800; ++i)
@@ -161,7 +161,7 @@ internal static class TilePixelCheck
             checkTextures?.Invoke();
             area.SetCamera(eye, rotation, fov);
             area.PresentCamera(0, Vector3.Zero);
-            var image = AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, false, delta, false, guiScale);
+            var image = AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, false, delta, simulate, guiScale);
             if (!vk.WaitSubmitted() || vk.ScreenFormat != Format.Bgra8)
                 throw new InvalidOperationException("Missing BGRA8 world output.");
             int width = PresentTarget.Width, height = PresentTarget.Height;

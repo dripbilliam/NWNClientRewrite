@@ -337,6 +337,7 @@ internal static unsafe class WorldSessionCheck
                 $"hooked={LightmapBake.AreaHoldAvailable} seconds={Lightmap.HoldSeconds.V}");
             if (!LightmapBake.Held || !LightmapBake.AreaHoldAvailable)
                 throw new InvalidDataException("CX missed the area acknowledgement.");
+            EmitterSessionCheck.Scope(scene, gui);
             if (leaveDuringHold) return;
             guiCamera = DbCamera.Create(FacadeParts.NewCameraObject("pnl_loadscreen"));
             guiView = Facade.Mint(FacadeKind.Camera, guiCamera);
@@ -408,7 +409,9 @@ internal static unsafe class WorldSessionCheck
                 bool moving = drive != null && coverObserved && !driveSent;
                 if (moving && drive == "strafe") slots[5] = 1;
                 GrassField.CheckStandaloneAtlases(scene);
-                LoadingDrive.RunPrePresent(slots, moving && drive == "walk" ? 1 : 0);
+                EmitterSim.BeginHostStep(scene, .016f);
+                try { LoadingDrive.RunPrePresent(slots, moving && drive == "walk" ? 1 : 0); }
+                finally { EmitterSim.EndHostStep(); }
                 if (LoadingDrive.Current != null) throw new InvalidDataException("CX retained a previous input frame.");
                 if (moving)
                 {
@@ -500,6 +503,7 @@ internal static unsafe class WorldSessionCheck
                         contactProbes = FootstepSessionCheck.Run(source, log, hooks, registry, scene, world, reentry);
                         continue;
                     }
+                    EmitterSessionCheck.Observe();
                     FootstepSessionCheck.Presented(reentry);
                     contactProbes();
                     GrassField.CheckGrassResident(scene);
@@ -543,6 +547,7 @@ internal static unsafe class WorldSessionCheck
         }
         finally
         {
+            EmitterSim.HostReset();
             if (!brazier.IsNull) ObjectSlots.DestroyRecord(brazier);
             WeatherSessionCheck.End();
             WindSessionCheck.Release(scene);

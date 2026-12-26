@@ -841,6 +841,12 @@ Self-approved the two standalone input sites for #20 after verifying project 985
 
 Only the two missing reads in Weather.Tracks.cs on the separate branch may use the current contact's actual terrain query and loaded surface entries. Use the project-owned WeatherGround.Bridge.cs and WeatherFootstep.Bridge.cs to lend them during the synchronous contact only, including failure cleanup. Keep weather and material precedence, geometry, footprint decisions, textures, sounds and Rust unchanged. Keep the original game hooks and the unmodified upstream checkout. Use NWNAnalog's physical WOK query and the active ordered Label, Name and Sound cells. A second parser using printed numeric labels disagrees with gameplay for custom rows. Keep the original CX classifier. The versioned native client binding must reject incompatible hosts.
 
+### 82. Supply the existing world frame clock to the v0.18.6 emitter service
+
+Confirmed project f2aeb8f9ed959a94404c752c8b77b86974480a90 and matching CX 49f180ad824a8c57041ac8f66f57fb99df836caf before carrying forward the approved emitter clock and teardown (§4, existing exception 3). The installed plc_i05 published five emitters in each of four submitted worlds. FrameDelta already had the game delta of 0.016 seconds. EmitterSim.Install still reported DeltaT missing. Its original-game camera, animation and renderer lookups do not supply this independent pointer. DbDrawView calls StepDb, which exits before reading any part without its own active clock.
+
+Use the project-owned EmitterClock.Bridge.cs to lend the same pinned seconds only during a simulating world PrePresent. Verify scene, clock, owner and release, and use CX Reset before retirement. No second clock or simulation driver. Leave the original service, step, pool, shaders and both CX checkouts intact. This access does not authorize any change to Particles.Install.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

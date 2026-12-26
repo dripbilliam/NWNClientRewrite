@@ -33,6 +33,9 @@ internal static unsafe partial class WindowInputs
     internal static void DetachClock()
     {
         if (_seconds == null) return;
+#if NWNANALOG_STANDALONE
+        if (EmitterSim.Armed) throw new InvalidOperationException("Release the emitter clock before detaching.");
+#endif
         if (!AlloyWind.StandaloneScene.IsNull)
             throw new InvalidOperationException("Release world wind before detaching the clock.");
         fixed (float* clock = _seconds) FrameDelta.UnbindStandalone(clock);

@@ -9,6 +9,39 @@ namespace NWNAnalog.Upgrade;
 
 internal static unsafe class EmitterSessionCheck
 {
+    private static void Reject(Action action)
+    {
+        try { action(); }
+        catch (InvalidOperationException) { return; }
+        throw new InvalidDataException("Emitter clock accepted an invalid owner or lifetime.");
+    }
+
+    internal static void Scope(DbId scene, DbId panel)
+    {
+        Reject(() => EmitterSim.BeginHostStep(panel, .016f));
+        Reject(() => EmitterSim.BeginHostStep(scene, .125f));
+        if (EmitterSim.Armed) throw new InvalidDataException("Invalid request took the emitter clock.");
+        EmitterSim.BeginHostStep(scene, .016f);
+        try
+        {
+            Reject(() => EmitterSim.BeginHostStep(scene, .016f));
+            Reject(EmitterSim.HostReset);
+            Reject(WindowInputs.DetachClock);
+            Task.Run(() => Reject(EmitterSim.EndHostStep)).GetAwaiter().GetResult();
+            if (!EmitterSim.Armed) throw new InvalidDataException("Owner lost the emitter clock.");
+        }
+        finally { EmitterSim.EndHostStep(); }
+        Reject(EmitterSim.EndHostStep);
+        Console.WriteLine("CX emitter clock scope verified");
+    }
+
+    internal static void Observe()
+    {
+        Console.WriteLine($"CX emitter submitted {System.Text.Json.JsonSerializer.Serialize(EmitterSim.HostStats)}");
+        if (EmitterSim.Armed || EmitterSim.HostParticleCount <= 0)
+            throw new InvalidDataException("Missing native simulation or retained emitter clock.");
+    }
+
     // The normal record fold publishes emitter membership at draw time.
     internal static void Check(DbId obj)
     {
