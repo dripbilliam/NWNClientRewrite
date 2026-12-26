@@ -168,6 +168,11 @@ internal static unsafe class WorldSessionCheck
                     throw new InvalidDataException("Expected to leave during the destination's loading hold.");
             }
         }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine($"CX world check failed before retirement: {error}");
+            throw;
+        }
         finally
         {
             try
@@ -210,6 +215,22 @@ internal static unsafe class WorldSessionCheck
             throw new InvalidDataException("World session retained resources.");
     }
 
+    internal static void WaitForCatalog()
+    {
+        var frames = FrameRegistry.Global;
+        long deadline = Environment.TickCount64 + 15000;
+        while (true)
+        {
+            frames.Run(FramePhase.Start);
+            if (!AlloyGate.Alloy) throw new InvalidDataException(AlloyGate.Reason);
+            TexRegistry.CheckCatalogAccess();
+            if (TexRegistry.InFlight == 0 && TexRegistry.FastInFlight == 0) break;
+            FramePump.RunDeferred();
+            if (Environment.TickCount64 > deadline) throw new TimeoutException(TexRegistry.Note());
+            Thread.Sleep(1);
+        }
+    }
+
     private static void Draw(bool reentry, DbId gui, DbId panel, DbId bar, bool leaveDuringHold = false,
         string? drive = null)
     {
@@ -250,6 +271,7 @@ internal static unsafe class WorldSessionCheck
             try { CasterPass.RetireStandaloneModule(); throw new InvalidDataException("Retired active casters."); }
             catch (InvalidOperationException e) when (e.Message == "Cannot retire a live caster set.") { }
             PresentTarget.Ensure(640, 360);
+            GrassField.CheckGrassAdmission(scene);
             WindowInputs.PublishViewport(1, .016f);
             var model = ModelCache.Acquire("plc_x0_jar", out string? why) ?? throw new InvalidDataException(why);
             DbId placed;
@@ -289,17 +311,7 @@ internal static unsafe class WorldSessionCheck
             int faces = 0;
             for (int frame = 0; frame < 360; ++frame)
             {
-                long deadline = Environment.TickCount64 + 15000;
-                while (true)
-                {
-                    frames.Run(FramePhase.Start);
-                    if (!AlloyGate.Alloy) throw new InvalidDataException(AlloyGate.Reason);
-                    TexRegistry.CheckCatalogAccess();
-                    if (TexRegistry.InFlight == 0 && TexRegistry.FastInFlight == 0) break;
-                    FramePump.RunDeferred();
-                    if (Environment.TickCount64 > deadline) throw new TimeoutException(TexRegistry.Note());
-                    Thread.Sleep(1);
-                }
+                WaitForCatalog();
                 Console.WriteLine("CX ready to draw: " + TexRegistry.Note());
                 int steps = LightmapBake.ObservedLightSteps;
                 int seq = AlloyRenderer.FrameSeq, resolves = PostChain.ResolveSeq;
@@ -454,6 +466,7 @@ internal static unsafe class WorldSessionCheck
         }
         finally
         {
+            GrassField.CheckGrassDeparture(scene);
             RenderSnapshot.Fold -= PublishArea;
             if (guiView != 0) Facade.Retire(guiView);
             if (SceneDb.Cameras.Valid(guiCamera)) DbCamera.Destroy(guiCamera);

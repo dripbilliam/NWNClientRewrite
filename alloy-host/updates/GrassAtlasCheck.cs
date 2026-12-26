@@ -1,0 +1,88 @@
+using System.Numerics;
+using CX.Alloy.Db;
+using CX.Framework;
+
+namespace CX.Alloy.Db
+{
+    internal static unsafe partial class TexRegistry
+    {
+        internal static int GrassCheckReferences(TexId id)
+        {
+            lock (_lock) return Valid(id) ? cxrs_tex_slot_refs(_tbl, id.Index) : 0;
+        }
+    }
+}
+
+namespace CX.Alloy
+{
+    internal static unsafe partial class GrassField
+    {
+        private static void CheckGrassOwner(DbId scene)
+        {
+            try { CheckStandaloneAtlases(scene); }
+            catch (InvalidOperationException e) when (e.Message == "Wrong standalone grass scene.") { return; }
+            throw new InvalidDataException("Accepted a different or retired grass scene.");
+        }
+
+        // Use the production material writer on a real world with the installed atlas.
+        // Slot 3 is the standard grass surface. Slot 17 tests a sparse shared reference.
+        internal static void CheckGrassAdmission(DbId scene)
+        {
+            void Write(int slot, string name)
+                => HostMaterial(slot, name, 5f, 1.2f, new(.5f, .6f, .3f), new(.3f, .4f, .8f), new Vector4(.25f));
+            Console.WriteLine($"CX grass startup off={_off} gameBins={!_binBucket.IsNull} records={!_grassInfo.IsNull} " +
+                $"reader={TexRegistry.CatalogReader != null} world={SceneDb.SceneIsWorld[scene.Index]}");
+            CheckGrassOwner(scene);
+            HostBegin(scene);
+            Write(3, "grass");
+            Write(17, "grass");
+            HostSeal(scene);
+            TexId shared = _standalone!.Atlases[3];
+            HostSeal(scene);
+            if (!TexRegistry.Valid(shared) || !_standalone.Atlases[17].Equals(shared) ||
+                !_standalone.Atlases[4].IsNull || TexRegistry.GrassCheckReferences(shared) != 2)
+                throw new InvalidDataException("Sparse grass material references did not match.");
+            CheckGrassOwner(default);
+            try { HostBegin(scene); throw new InvalidDataException("Accepted another grass owner."); }
+            catch (InvalidOperationException e) when (e.Message == "Alloy grass requires a single live world.") { }
+            try { HostEnd(default); throw new InvalidDataException("Retired the wrong scene."); }
+            catch (InvalidOperationException e) when (e.Message == "Wrong grass scene retired.") { }
+            CheckStandaloneAtlases(scene);
+            HostEnd(scene);
+            if (TexRegistry.GrassCheckReferences(shared) != 0 || HostRecord(17).InUse != 0)
+                throw new InvalidDataException("Early departure retained the grass materials.");
+            CheckGrassOwner(scene);
+            NWNAnalog.Upgrade.WorldSessionCheck.WaitForCatalog();
+
+            HostBegin(scene);
+            Write(3, "cx_grass_absent");
+            HostSeal(scene);
+            NWNAnalog.Upgrade.WorldSessionCheck.WaitForCatalog();
+            try { CheckStandaloneAtlases(scene); throw new InvalidDataException("Accepted the absent atlas."); }
+            catch (InvalidOperationException e) when (e.Message == "Unavailable grass atlas cx_grass_absent.") { }
+            HostEnd(scene);
+            HostBegin(scene);
+            Write(3, "grass");
+            HostSeal(scene);
+            NWNAnalog.Upgrade.WorldSessionCheck.WaitForCatalog();
+            CheckStandaloneAtlases(scene);
+            TexId id = _standalone!.Atlases[3];
+            if (!TexRegistry.TryResident(id, out uint tid, out var handle) || tid == 0 || handle == 0 ||
+                TexRegistry.GrassCheckReferences(id) != 1 || TexRegistry.ResrefOf(id) != "grass")
+                throw new InvalidDataException("The installed grass atlas was not resident.");
+            Console.WriteLine($"CX grass atlas resident={tid} active={VkOn} record={!_grassInfo.IsNull && !GrassInfo(3).IsNull} " +
+                $"sparse=true early=true missing=true references={TexRegistry.GrassCheckReferences(id)}");
+        }
+
+        internal static void CheckGrassDeparture(DbId scene)
+        {
+            TexId id = _standalone?.Atlases[3] ?? default;
+            HostEnd(scene);
+            if (_standalone != null || _gr.M >= 0 || _gr.Pending || !_gr.Buf.IsNull || _gr.Cl != null ||
+                VkOn || !_grassInfo.IsNull || _grassEnabled != null || _farDist != null || _nearRadius != null ||
+                TexRegistry.GrassCheckReferences(id) != 0 || HostRecord(3).InUse != 0)
+                throw new InvalidDataException("Grass retained a scene input.");
+            CheckGrassOwner(scene);
+        }
+    }
+}
