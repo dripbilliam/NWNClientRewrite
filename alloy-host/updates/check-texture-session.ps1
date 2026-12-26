@@ -332,7 +332,7 @@ if ($rc -or
 }
 
 foreach ($sessionLog in $log,$modelLog) {
-    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX spell examine spell=\d+ closed=True requests=1 exact=True$').Count -ne 2) {
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX spell examine spell=\d+ closed=True requests=3 exact=True child=back enter=both pointer=1 movement=free$').Count -ne 2) {
         throw 'Missing exact spell Examine callbacks on entry and reentry.'
     }
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX spell wheel commands=[1-9]\d* scroll=restored tab=both movement=free rename=cancel closed=clean$').Count -ne 2 -or

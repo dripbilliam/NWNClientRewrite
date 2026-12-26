@@ -1099,6 +1099,12 @@ Use the explicitly approved spell examine callback after verifying project 38b93
 
 Allow one standalone call at that original examine output in SpellbookNative.cs on the separate branch. Keep the owner check, callback, admission and lifetime in NWNAnalog spell bridge files. Preserve the actual spell argument, CX selection, original game, clean release and server authority. This does not cover context key handling, live table bindings, a replacement examine panel, casts or other actions.
 
+### 126. Supply the standalone spell context menu with three physical window keys
+
+Use the approved spell menu input scope and the pre-change rule after verifying project ed722a0306a799ff7e5d1e87bbc76ffb4547f45f with matching standalone bundle 2adfd54d52367d7dfab7ffad4d0a87034ee6f13d. All four installed wizard visits accepted the pointer and delivered the correct Examine request. The same visible popup ignored both physical Enter keys, and TakesKey refused the physical Escape code. The prior release's parameterized calls are gone. v0.18.6 compares the three SDL constants inside Rust cascade_takes_key and C# CascadeMenu.Key. DispatchCtxKey also compares the SDL Escape during a drag. A partial alone cannot feed the fixed comparisons. Converting events to SDL or deciding which keys to consume in the project would bypass CX's Rust predicate, numeric shortcuts or movement policy.
+
+Only for this input, let the separate branch pass three native codes to the existing Rust predicate, keeping the original wrapper, signature and contract. Add the standalone FFI bridge and its module declaration. Let the original CascadeMenu admission, row drag and Key switch and SpellbookService drag cancellation use the corresponding codes. Keep per-instance binding in the project CascadeMenu.Bridge.cs with only the spell service supplying it. Preserve original SDL callers and self-checks, UiHost ordering, modifiers, movement, numeric shortcuts, action selection, rendering and server authority. No other window input, live spell-table change, original-game behavior change or pristine edit.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

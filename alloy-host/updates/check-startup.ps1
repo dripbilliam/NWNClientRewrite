@@ -114,6 +114,8 @@ try {
         if ($LASTEXITCODE) { throw "CX widget tests failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::field_keys_bridge::tests
         if ($LASTEXITCODE) { throw "CX standalone field keys failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::cascade_keys_bridge::tests
+        if ($LASTEXITCODE) { throw "CX standalone menu keys failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib nui::cx_windows::
         if ($LASTEXITCODE) { throw "CX document rules failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::nui::cx_windows::

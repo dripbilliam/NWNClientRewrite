@@ -22,6 +22,7 @@ public sealed partial class SpellbookService
             WindowSnap.HasSource(WindowSnap.Order.Quickcast))
             throw new InvalidOperationException("Missing or already owned CX spellbook session.");
         window.Validate();
+        _s.CtxMenu.WindowKeys = new CascadeMenu.NavigationKeys(window.Return, window.KpEnter, window.Escape);
         _owner = player;
         _windowInput = window;
         try

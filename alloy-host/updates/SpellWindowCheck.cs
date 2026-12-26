@@ -179,7 +179,7 @@ namespace NWNAnalog.Upgrade
             Dispose();
             try { SpellbookNative.ExamineSpell(_contextSpell); throw new Exception("Accepted a stale Examine request."); }
             catch (InvalidOperationException) { }
-            if (_examined.Count != 1) throw new InvalidDataException("Examine outlived its spell player.");
+            if (_examined.Count != 3) throw new InvalidDataException("Examine outlived its spell player.");
             if (skins.Any(skin => !skin.ReleasedForCheck) || names.Any(name => !TexRegistry.Forget(name)))
                 throw new InvalidDataException("A spell image stayed referenced.");
             try { SpellbookService.CheckIcon(names[0]); throw new InvalidDataException("Accepted stale spell art."); }
