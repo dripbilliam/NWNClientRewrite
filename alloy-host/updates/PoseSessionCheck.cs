@@ -41,6 +41,7 @@ internal static class PoseSessionCheck
         public int Reads, PlayerReads;
         internal bool Withdrawn, Walking, Reject;
         internal int Footfalls;
+        internal Action<DbId>? OnLanding;
 
         DbId IStandalonePoseSource.Player { get { PlayerReads++; return Withdrawn ? default : Player; } }
 
@@ -49,7 +50,7 @@ internal static class PoseSessionCheck
             Reads++;
             if (Reject) throw new InvalidDataException("Actor input control.");
             actor = running
-                ? new(root, 16, 4, 2f, 3.375f, 1, false, true, 1000, 1000, 16, 2, 9, 0)
+                ? new(root, 16, 4, 2f, 3.375f, 1, false, true, 1000, 1000, 16, OnLanding == null ? 2 : 9, 9, 0)
                 : new(root, 6, Walking ? 2 : 0, 2f, 4f, Walking ? 1 : 0, false, Walking, 1000, 1000, 16, 2, 3, 0);
             return obj == root && !Withdrawn;
         }
@@ -58,6 +59,7 @@ internal static class PoseSessionCheck
         {
             if (!Walking || body != root) throw new InvalidDataException("Unexpected step owner.");
             Footfalls++;
+            OnLanding?.Invoke(body);
         }
     }
 
@@ -140,20 +142,33 @@ internal static class PoseSessionCheck
 
     // Same installed Curst Swordsman as footfall_gait_check. This run has
     // no authored snd_footstep. Only the CX pose service can report a landing.
+    internal static unsafe void RunContacts(ExtenderLog log, HookService hooks, SeamRegistry registry,
+                                            DbId scene, nint world, Action<DbId> land)
+    {
+        var create = (delegate* unmanaged<nint, nint, nint, nint>)registry.Replacements
+            .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
+        Unvoiced(log, hooks, scene, world, create, land);
+    }
+
     private static unsafe void Unvoiced(ExtenderLog log, HookService hooks, DbId scene, nint world,
-                                       delegate* unmanaged<nint, nint, nint, nint> create)
+                                       delegate* unmanaged<nint, nint, nint, nint> create, Action<DbId>? land = null)
     {
         nint shell;
         fixed (byte* model = "c_curst\0"u8) shell = create((nint)model, 0, 0);
         var obj = Facade.ObjectId(shell);
         if (!SceneDb.Objects.Valid(obj)) throw new InvalidDataException("No installed Curst Swordsman.");
-        var source = new Subject(scene, obj, running: true) { Walking = true };
+        var source = new Subject(scene, obj, running: true) { Walking = true, OnLanding = land };
         try
         {
             ((delegate* unmanaged<nint, int, void>)LiveArea.GobSlot(shell, 34))(shell, EngineLayout.GobKindCreature);
             ((delegate* unmanaged<nint, void>)LiveArea.GobSlot(shell, 67))(shell);
             ObjectSlots.JoinScene(obj, shell, scene, world);
-            LiveArea.PoseRoot(obj, new Vector3(2, 1, -.34f), Quaternion.Identity);
+            // The pre-placement stride control crosses the inlet at a fixed
+            // height. Use the actual grass route of footfall_gait_check for
+            // weather, following every height on the installed walkmesh.
+            Vector3 Position(float y) => land == null ? new Vector3(2, y, -.34f)
+                : FootstepSessionCheck.Ground(scene, new(9, y, 0)).Point;
+            LiveArea.PoseRoot(obj, Position(1), Quaternion.Identity);
             PoseInputs.Attach(log, hooks, source);
             try
             {
@@ -162,7 +177,7 @@ internal static class PoseSessionCheck
                 RustHost.TakePoseCheck();
                 for (int tick = 1; tick <= 132; tick++)
                 {
-                    LiveArea.PoseRoot(obj, new Vector3(2, 1 + tick * (3.375f / 60), -.34f), Quaternion.Identity);
+                    LiveArea.PoseRoot(obj, Position(1 + tick * (3.375f / 60)), Quaternion.Identity);
                     LiveArea.AnimateScene(world, 1f / 60);
                     PoseInputs.Check();
                 }

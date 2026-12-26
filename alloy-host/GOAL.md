@@ -829,6 +829,12 @@ Reverified pushed b0f827e31d09c7bf46ad4ca830a191b89216afec with CX ef934e47d5130
 
 Apply only existing section 4 permission 16 for #38, required by #20. Keep standalone access in managed/Alloy/Pass/Weather.Area.Bridge.cs on the separate branch. Require no original hook recipients before sending the real tileset and placement through CX's unchanged handlers. Weather.cs selects standalone inputs only for the missing game hook registration. Both paths retain InstallDraw, InstallStorm and ArmWetStep. Share the existing reset and density handling in BeginAreaWeather and ReceiveWeather, including the upstream resets for storms and foot dust. Preserve the original callbacks and their return values. The updated NWNAnalog startup uses the pass registry directly. No changes to shader code, weather classification, wetness, placement decisions, storm logic, original-game inputs or Rust.
 
+### 80. Share CX foot contact with the standalone pose owner on v0.18.6
+
+Verified the push of 83ed6316ec915c3044271cce66d443eebee60271 with bundle e79f1cdc22a8ded81b76f51dd0d584590750a1be before carrying forward permission 17. The existing pose input delivered five landings per installed Curst run in eight separate worlds. Weather.WetStep still rejected C2DAGetCExoStringEntry. Weather.Footstep dereferences an original CNWCObject and StepSound requires game tables and sound pointers. Calling the accessible StepDown in isolation loses eligibility, cover, timing and sound selection. A project-only partial would have to repeat those decisions.
+
+Use only the separate branch's Weather.WetStep.cs to share the existing weather and dust gates, cover read, visibility check, timed contact, sound selection, variant pick and successful sound count with the original path. NWNAnalog's alloy-host/WeatherFootstep.Bridge.cs supplies a live CX body, its transform and alpha, the game facts, and a synchronous sound receiver. Preserve the ordinary sound request when CX leaves sound to the game. Do not arm original-game symbols, forge a creature pointer or change weather classification, track timing, animation, pose or audio playback rules. Weather.Feet uses the current shell directly. No carry-forward of the old synthetic rig key. Separately verify per-foot terrain and custom surface rows before crediting the updated entry.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

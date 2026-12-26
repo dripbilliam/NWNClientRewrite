@@ -104,6 +104,12 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -Pattern 'CX pose walk .*steps=24 rays=[1-9][0-9]* tile=[1-9][0-9]* strided=[1-9]').Count -ne 8 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX pose callback failure surfaced after the native step.').Count -ne 8 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX pose detached with no live actor or callbacks.').Count -ne 8 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX pose c_curst crun steps=132 .*unvoiced=[1-9][0-9]*').Count -ne 12 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX pose voice skip, unset and unavailable weather sound verified.').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX pose contacts=[1-9][0-9]* .* wet=[1-9][0-9]* snow=0').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX pose contacts=[1-9][0-9]* .* wet=0 snow=[1-9][0-9]* prints=[1-9]').Count -ne 3 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX pose splash submission=[1-9][0-9]* snow=False').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX pose splash submission=0 snow=True').Count -ne 3 -or
     @(Select-String -LiteralPath $log -Pattern 'CX grass tile ttr01_g01_01 eligible=[1-9][0-9]* surface3=[1-9]').Count -ne 8 -or
     @(Select-String -LiteralPath $log -Pattern 'CX grass atlas resident=[1-9][0-9]* full=True handle=True active=True name=grass references=1').Count -ne 4 -or
     @(Select-String -LiteralPath $log -Pattern 'CX grass submission blades=False card=True ').Count -ne 1 -or

@@ -72,7 +72,7 @@ internal static unsafe class WorldSessionCheck
             if (LightmapBake.LoadRefusals != refusals + 1 || LightmapBake.Held || LightmapBake.SetHash != 0)
                 throw new InvalidDataException("CX did not refuse the cancelled area.");
             LightmapBake.BeginAreaLoad();
-            LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(log, hooks, registry, reentry, gui, panel, bar));
+            LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(source, log, hooks, registry, reentry, gui, panel, bar));
             if (LightmapBake.LoadRefusals != refusals + 1)
                 throw new InvalidDataException("CX refused the successful load.");
             if (ShaderResource.FreshLooseOverride != null || VanillaShader.Winner.Content != null)
@@ -125,7 +125,7 @@ internal static unsafe class WorldSessionCheck
                 foreach (string drive in new[] { "strafe", "walk" })
                 {
                     LightmapBake.BeginAreaLoad();
-                    LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(log, hooks, registry, reentry, gui, panel, bar, drive: drive));
+                    LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(source, log, hooks, registry, reentry, gui, panel, bar, drive: drive));
                 }
                 // Travel, then disconnect before the destination's first presentation.
                 int previous = AlloyRenderer.FrameSeq;
@@ -137,7 +137,7 @@ internal static unsafe class WorldSessionCheck
                     LightmapBake.BeginAreaLoad();
                     LoadingBarCheck.Run(source, registry, (gui, panel, bar) =>
                     {
-                        Draw(log, hooks, registry, reentry, gui, panel, bar, leaveDuringHold: true);
+                        Draw(source, log, hooks, registry, reentry, gui, panel, bar, leaveDuringHold: true);
                         if (!LightmapBake.Held || !LoadScreen.PanelUp || UiHost.HasPointerGrab)
                             throw new InvalidDataException("Expected an active loading cover before input.");
                         bool spent;
@@ -163,7 +163,7 @@ internal static unsafe class WorldSessionCheck
                         AlloyRenderer.FrameSeq != previous) throw new InvalidDataException("Input retained ownership or created a frame.");
                 }
                 LightmapBake.BeginAreaLoad();
-                LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(log, hooks, registry, reentry, gui, panel, bar, leaveDuringHold: true));
+                LoadingBarCheck.Run(source, registry, (gui, panel, bar) => Draw(source, log, hooks, registry, reentry, gui, panel, bar, leaveDuringHold: true));
                 if (!LightmapBake.Held || previous != AlloyRenderer.FrameSeq)
                     throw new InvalidDataException("Expected to leave during the destination's loading hold.");
             }
@@ -271,7 +271,7 @@ internal static unsafe class WorldSessionCheck
             throw new InvalidDataException("No live installed tile with grass surfaces.");
     }
 
-    private static void Draw(ExtenderLog log, HookService hooks, SeamRegistry registry, bool reentry, DbId gui, DbId panel, DbId bar, bool leaveDuringHold = false,
+    private static void Draw(SessionCatalog source, ExtenderLog log, HookService hooks, SeamRegistry registry, bool reentry, DbId gui, DbId panel, DbId bar, bool leaveDuringHold = false,
         string? drive = null)
     {
         var vk = AlloyDevice.VulkanMade ?? throw new InvalidOperationException("No device.");
@@ -357,7 +357,7 @@ internal static unsafe class WorldSessionCheck
             int slot = RustHost.CasterSnapshot().FrameSeq;
             int baked = 0;
             int faces = 0;
-            bool switched = false, verifiedGrass = false;
+            bool switched = false, verifiedGrass = false, contacts = false;
             for (int frame = 0; frame < 360; ++frame)
             {
                 WaitForCatalog();
@@ -492,6 +492,13 @@ internal static unsafe class WorldSessionCheck
                 }
                 if (frame >= 3 && baked > 0 && delivered.Ready && !LightmapBake.Held)
                 {
+                    if (!contacts)
+                    {
+                        FootstepSessionCheck.Run(source, log, hooks, registry, scene, world, reentry);
+                        contacts = true;
+                        continue;
+                    }
+                    FootstepSessionCheck.Presented(reentry);
                     GrassField.CheckGrassResident(scene);
                     if (reentry) { verifiedGrass = true; break; }
                     // Leave the first area on the presentation that switches from
