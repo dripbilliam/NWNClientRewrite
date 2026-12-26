@@ -1,7 +1,7 @@
 extends "res://native_session_world.gd"
 
-# Exercise the session receiver with real Chapter 1 headers. Only the server
-# direction commands and the world calendar are controlled by this test.
+# Exercise the session receiver with Chapter 1 headers, controlled direction
+# commands and calendar, and the optional server lightning input.
 var _issues: Array[String] = []
 var _time := {}
 
@@ -21,12 +21,13 @@ func _tick(frame: int, day: int, ms: int) -> void:
 			"now_day":day,"now_ms":ms,"day_length":1440000}
 	environment._profile_process(0.0)
 
-func _visit(visit: Dictionary, first: bool) -> void:
+func _visit(visit: Dictionary, first: bool, cx_clock := false) -> void:
 	epoch = int(visit.generation)
 	world = World.new()
 	world.generation = epoch
 	world.area_id = int(visit.area.id)
 	world.set_meta(&"alloy_world_output", true)
+	if cx_clock: world.set_meta(&"alloy_area_clock", 18)
 	world.catalog = catalog
 	world.set_process(false)
 	environment = AreaEnvironment.new()
@@ -36,6 +37,25 @@ func _visit(visit: Dictionary, first: bool) -> void:
 	environment.direction_calendar_source = func() -> Dictionary: return _time
 	var header := {"area":visit.area.duplicate(true), "time":{"timeOfDay":1, "transition":0},
 			"module":{"minutesPerHour":1}}
+	if cx_clock:
+		var chance := int(header.area.fields.e3)
+		_expect(publish_area_environment(header, epoch), "CX lighting header")
+		_expect(environment._cx_light_words.size() == 16 and environment._cx_light_words[15] == chance
+				and environment.sample.is_empty() and environment.colors.is_empty(), "CX ClientArea lighting inputs")
+		var previous: int = environment.revision
+		for invalid in [null, -1, 256, true, 0.5]:
+			if invalid == null: header.area.fields.erase("e3")
+			else: header.area.fields.e3 = invalid
+			_expect(not publish_area_environment(header, epoch) and environment.revision == previous
+					and environment._cx_light_words[15] == chance, "malformed lightning update replaced CX input")
+		header.area.fields.e3 = 255
+		_expect(publish_area_environment(header, epoch) and environment._cx_light_words[15] == 255,
+				"lightning byte was clamped before CX")
+		header.area.fields.e3 = 0
+		_expect(publish_area_environment(header, epoch) and environment._cx_light_words[15] == 0,
+				"stale lightning input after server change")
+		_release_visit()
+		return
 	header.area.fields.d8 = 1
 	header.area.fields.cc = 0.0
 	header.area.fields.d0 = 0.0
@@ -84,6 +104,9 @@ func _visit(visit: Dictionary, first: bool) -> void:
 	else:
 		_expect(environment.area_to_light() == Vector3.BACK, "old direction leaked across areas")
 	_expect(not environment.receive_area_direction(world, epoch - 1, 0, Vector3.UP, 0.0), "stale direction")
+	_release_visit()
+
+func _release_visit() -> void:
 	environment.camera.free()
 	environment.free()
 	environment = null
@@ -98,7 +121,9 @@ func _run() -> void:
 		catalog.build_resource_index()
 		var visits: Array = JSON.parse_string(FileAccess.get_file_as_string(path)).areas
 		_expect(visits.size() == 3, "missing area headers")
-		for i in visits.size(): _visit(visits[i], i == 0)
+		for i in visits.size():
+			_visit(visits[i], i == 0)
+			_visit(visits[i], i == 0, true)
 	else: _issues.append("need installed Chapter 1 input and headless display")
 	render_pool.clear()
 	catalog = null

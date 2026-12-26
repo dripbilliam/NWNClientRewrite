@@ -121,6 +121,15 @@ func receive(message: Dictionary) -> bool:
 	if not state.get("time") is Dictionary or not is_finite(float(state.get("elapsed",NAN))) or not is_finite(float(state.get("minutesPerHour",NAN))) or float(state.minutesPerHour) <= 0: return false
 	var period := int(state.time.get("timeOfDay",-1))
 	if period < 0 or period > 4: return false
+	if _cx_day_night:
+		if not preload("res://systems/native_data/overhead_speech_scope.gd").integer(fields.get("e3"), 0, 255): return false
+		if not fields.has("8"): return false
+		var flags := int(fields["8"])
+		if flags < -2147483648 or flags > 0xffffffff: return false
+		if flags > 0x7fffffff: flags -= 0x100000000
+		_cx_light_words = PackedInt32Array([fields["98"], fields["9c"], fields.a0, fields.a4,
+				fields.b8, fields.bc, fields.c0, fields.c4, fields["104"], period,
+				fields.d8, fields.dc, flags, fields.a8, fields.c8, fields.e3])
 	source = state.duplicate(true); elapsed = Core.f(state.elapsed); revision = next
 	var room: Node = lighting_world.get_ref() if lighting_world != null else null
 	var generation: Variant = room.get("generation") if is_instance_valid(room) else null
@@ -129,7 +138,6 @@ func receive(message: Dictionary) -> bool:
 		_area_directions = AreaDirections.new()
 		_alloy_direction = Vector3.INF
 		_header_generation = next_generation
-	_cx_light_words.clear()
 	if not _cx_day_night:
 		colors = {"moonAmbient":packed(int(fields["98"])),"moonDiffuse":packed(int(fields["9c"])),"moonFog":packed(int(fields.a0)),"sunAmbient":packed(int(fields.b8)),"sunDiffuse":packed(int(fields.bc)),"sunFog":packed(int(fields.c0))}
 	sample.clear()
@@ -168,14 +176,7 @@ func sample_cx_lighting(room: Node, generation: int, delta: float) -> String:
 	if not is_instance_valid(camera) or not is_instance_valid(room.focus_lighting) or source.is_empty():
 		return "Missing CX area camera or light data"
 	var fields: Dictionary = source.fields
-	if _cx_light_words.is_empty():
-		if not fields.has("8"): return "Missing area flag word"
-		var flags := int(fields["8"])
-		if flags < -2147483648 or flags > 0xffffffff: return "Invalid NWN area flag word"
-		if flags > 0x7fffffff: flags -= 0x100000000
-		_cx_light_words = PackedInt32Array([fields["98"], fields["9c"], fields.a0, fields.a4,
-				fields.b8, fields.bc, fields.c0, fields.c4, fields["104"], source.time.timeOfDay,
-				fields.d8, fields.dc, flags, fields.a8, fields.c8])
+	if _cx_light_words.is_empty(): return "Missing CX area lighting header"
 	var duration := Core.f(float(source.minutesPerHour) * 60.0)
 	var moon := AreaDirections.Role.MOON
 	var sun := AreaDirections.Role.SUN

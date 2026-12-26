@@ -372,7 +372,7 @@ internal static unsafe class WorldSessionCheck
                 var live = DayNightBlend.FromRust(in step.Frame);
                 var direction = DayNightBlend.FromRust(step.Direction);
                 lighting = lights.Set(scene, current.Words[night ? 13 : 14] != 0, live.Light.Ambient,
-                    live.Light.Diffuse, direction, current.Words[12], night, Vector2.One, 1f);
+                    live.Light.Diffuse, direction, current.Words[12], night, Vector2.One, 1f, checked((byte)current.Words[15]));
                 if (frame == 0) DbCamera.SetClipDist(camera, .5f, 45f);
                 AreaLightInputs.PublishFog(scene, world, ref lighting, live.Light.Fog, (int)live.Light.FogAmount, 10f, 45f);
                 int steps = LightmapBake.ObservedLightSteps;
@@ -432,6 +432,7 @@ internal static unsafe class WorldSessionCheck
                     using var binding = StandaloneArea.Bind(scene, in lighting);
                     cycle.RunPrePresent(scene, slots, moving && drive == "walk" ? 1 : 0);
                     AreaFogCheck.Verify(snapshot, binding.WorldFog(), camera, in lighting, frame);
+                    if (frame <= 3) WeatherSessionCheck.VerifyLightning(frame, reentry);
                 }
                 finally { if (simulate) EmitterSim.EndHostStep(); }
                 if (EmitterSim.ObservedFrame != simBefore + (simulate ? 1 : 0))

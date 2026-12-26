@@ -973,9 +973,10 @@ func publish_area_environment(data: Dictionary,generation_value: int) -> bool:
 	var minutes: Variant=data.module.get("minutesPerHour")
 	if not (minutes is int or minutes is float) or not is_finite(float(minutes)) or float(minutes)<=0:return false
 	var fields: Dictionary={}
-	for key in ["8","98","9c","a0","a4","a8","ac","b0","b4","b8","bc","c0","c4","c8","cc","d0","d4","d8","dc","e0","104","108"]:
+	for key in ["8","98","9c","a0","a4","a8","ac","b0","b4","b8","bc","c0","c4","c8","cc","d0","d4","d8","dc","e0","e3","104","108"]:
 		if not data.area.fields.has(key):continue
 		var value: Variant=data.area.fields[key]
+		if key=="e3" and value is bool:return false
 		if value is bool:fields[key]=1 if value else 0
 		elif (value is int or value is float) and is_finite(float(value)):fields[key]=value
 		else:return false

@@ -73,16 +73,21 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 # This isolated project includes only explicit script loads and has no global classes.
 [IO.File]::WriteAllText("$project/.godot/global_script_class_cache.cfg", "list=[]`n")
 $env:NWNANALOG_WEATHER_INPUTS = Join-Path $fixture 'daynight-area-check.json'
-& node "$source/tools/alloy/weather_inputs.mjs" --install $game --output $env:NWNANALOG_WEATHER_INPUTS
+& node "$source/tools/alloy/weather_inputs.mjs" --install $game --output $env:NWNANALOG_WEATHER_INPUTS --lightning
 if ($LASTEXITCODE) { throw 'Installed Chapter 1 lighting inputs unavailable.' }
 $log = Join-Path $fixture 'session.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
 $rc = $LASTEXITCODE
-Get-Content $log | Select-String 'CX area turns|CX area fold|CX fog rejected|LIVE \(Rust\) for the (grass|additive particles|particle|light shafts)|the Vulkan light shafts are LIVE|CX day/night |CX installed day/night |CX shaft uniform |CX light shaft |CX emitter |CX pose |CX wind |CX weather |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
+Get-Content $log | Select-String 'CX lightning|CX area turns|CX area fold|CX fog rejected|LIVE \(Rust\) for the (grass|additive particles|particle|light shafts)|the Vulkan light shafts are LIVE|CX day/night |CX installed day/night |CX shaft uniform |CX light shaft |CX emitter |CX pose |CX wind |CX weather |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
 if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog release verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX area turns verified across midnight with legacy color inputs disconnected' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX fog rejected stale, GUI, missing and conflicting sources and unwound failed presentation').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX lightning raw=80 interior=0 override=65 restored=80').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX lightning raw=0 interior=0 override=65 restored=0').Count -ne 3 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'the Vulkan thunderstorm pass is LIVE (chance 80%').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX lightning storm=True').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX lightning storm=False strength=0 sun=1').Count -ne 3 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX area fold phase=0 path=1 amount=15 authored=15 range=10/45 far=48 mixed=True interior=False see=0 light=<0, 0, 0>').Count -ne 4 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX area fold phase=1 path=1 amount=30 authored=15 range=0/20 far=45 mixed=True interior=False see=20 light=<0, 0.09, 0>').Count -ne 4 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX area fold phase=2 path=1 amount=15 authored=15 range=10/45 far=48 mixed=True interior=True see=0 light=<0, 0, 0>').Count -ne 4 -or

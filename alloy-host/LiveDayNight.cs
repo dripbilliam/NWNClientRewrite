@@ -18,7 +18,7 @@ public static unsafe partial class LiveClient
         {
             RequireOwner();
             if (_area == null || _area.Generation != generation || !_area.Ready ||
-                fields == null || count != 15 || moon == null || sun == null || curve == null || receipt == null)
+                fields == null || count != AreaDayNight.FieldCount || moon == null || sun == null || curve == null || receipt == null)
                 throw new InvalidOperationException("Missing or stale area lighting inputs.");
             _area.UpdateDayNight(new ReadOnlySpan<int>(fields, count), *moon, *sun, *curve,
                 (float)elapsed, (float)duration, (float)delta, new Span<float>(receipt, 16));
@@ -54,7 +54,7 @@ internal sealed partial class LiveArea
         var live = DayNightBlend.FromRust(in step.Frame);
         var direction = DayNightBlend.FromRust(step.Direction);
         SetLighting(fields[12], night, fields[night ? 13 : 14] != 0,
-            live.Light.Ambient, live.Light.Diffuse, direction, curve);
+            live.Light.Ambient, live.Light.Diffuse, direction, curve, checked((byte)fields[15]));
 
         // The gameplay focus light, camera clip range, clock and diagnostics
         // consume this receipt. Renderer colors stay in the native area.

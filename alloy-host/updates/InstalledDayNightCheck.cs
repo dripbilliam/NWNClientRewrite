@@ -22,7 +22,7 @@ internal static class InstalledDayNightCheck
         if (visit == 1 ? Int("d8") != 0 || Int("dc") == 0 : Int("d8") == 0)
             throw new InvalidDataException("Expected exterior, fixed night interior and exterior again.");
         return new Header([Int("98"), Int("9c"), Int("a0"), Int("a4"), Int("b8"), Int("bc"), Int("c0"), Int("c4"),
-            Int("104"), 1, Int("d8"), Int("dc"), Int("8"), Int("a8"), Int("c8")],
+            Int("104"), 1, Int("d8"), Int("dc"), Int("8"), Int("a8"), Int("c8"), Int("e3")],
             new(Real("ac"), Real("b0"), Real("b4")), new(Real("cc"), Real("d0"), Real("d4")));
     }
 
@@ -45,7 +45,13 @@ internal static class InstalledDayNightCheck
         }
         var area = Read(reentry ? 2 : 0);
         Reject(() => owner.Sample(scene, area.Words, area.Moon, area.Sun, 0, 0, 0, out _));
-        Reject(() => owner.Sample(scene, area.Words.AsSpan(1), area.Moon, area.Sun, 0, 120, 0, out _));
+        Reject(() => owner.Sample(scene, area.Words.AsSpan(0, area.Words.Length - 1), area.Moon, area.Sun, 0, 120, 0, out _));
+        foreach (int value in new[] { -1, 256 })
+        {
+            int[] invalid = (int[])area.Words.Clone();
+            invalid[15] = value;
+            Reject(() => owner.Sample(scene, invalid, area.Moon, area.Sun, 0, 120, 0, out _));
+        }
         var step = owner.Sample(scene, area.Words, area.Moon, area.Sun, 0, 120, 0, out bool darkOutside);
         if (darkOutside || step.Frame.Light.Ambient.X != (area.Words[4] & 255) / 255f ||
             step.Frame.Light.Diffuse.Z != ((area.Words[5] >> 16) & 255) / 255f)

@@ -13,7 +13,7 @@ import {decodeServerGameMessage} from '../../../src/network_game_messages.js';
 import {NetworkWorld} from '../../../src/network_world.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const {values} = parseArgs({options:{install:{type:'string'},output:{type:'string'}}});
+const {values} = parseArgs({options:{install:{type:'string'},output:{type:'string'},lightning:{type:'boolean'}}});
 const install = path.resolve(values.install ?? process.env.NWNANALOG_CATALOG_TEST_INSTALL ?? path.resolve(root,'../FullDecomp/NwnRootInstall'));
 const cache = path.join(root,'.cache');
 const output = path.resolve(root,values.output ?? '.cache/alloy-host/weather_inputs.json');
@@ -44,6 +44,9 @@ function receive(writer,major,minor) {
 async function enter(name,generation) {
   await session.enterArea(name,[5,0,-5]);
   const source = session.currentArea, writer = new NativeServerMessage(1);
+  // Chapter 1 has zero chance here. Change the server's input before packing
+  // the first ClientArea, then restore the original value on outdoor reentry.
+  if (values.lightning && name === outdoor) source.nativeChanceLightningE3 = generation === 1 ? 80 : 0;
   const native = ([x,y,z]) => [x,-z,y];
   client.nativeAreaTransitionBmp20 = -1;
   let receipt;
@@ -61,6 +64,7 @@ async function enter(name,generation) {
   assert.equal(resRef,name);
   assert.equal(world.areaId,id);
   assert.equal(fields['8'],source.flags);
+  assert.equal(fields.e3,source.nativeChanceLightningE3);
   assert.deepEqual(world.registry.get(id).state.weather,weather);
   return {name,generation,area:{id,resRef,tileset,width,height,fields:{...fields},weather:{...weather}},changes:[]};
 }

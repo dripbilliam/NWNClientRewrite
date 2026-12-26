@@ -38,7 +38,7 @@ internal sealed class AreaLightInputs : IDisposable
     }
 
     internal FrameHoist Set(DbId scene, bool shadows, Vector3 ambient, Vector3 diffuse, Vector3 direction,
-        int areaFlags, bool night, Vector2 tiles, float radius)
+        int areaFlags, bool night, Vector2 tiles, float radius, byte chanceLightning)
     {
         if (_sky.IsNull)
         {
@@ -76,6 +76,9 @@ internal sealed class AreaLightInputs : IDisposable
             // The snapshot uses the area identity only for cache invalidation.
             Area = (nint)scene.Value, HaveArea = true, Night = night, Interior = (areaFlags & 1) != 0,
             Extent = tiles * TileBuild.TileSize,
+#if NWNANALOG_STANDALONE
+            ChanceLightning = chanceLightning,
+#endif
             Ambient = ambient, Diffuse = diffuse, RadiusMult = radius
         };
     }

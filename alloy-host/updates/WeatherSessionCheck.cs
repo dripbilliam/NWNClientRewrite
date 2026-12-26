@@ -32,8 +32,33 @@ internal static class WeatherSessionCheck
         Console.WriteLine("CX weather held surface until area-ready.");
     }
 
+    internal static void VerifyLightning(int frame, bool reentry)
+    {
+        int expected = reentry || frame == 2 ? 0 : 80;
+        if (FrameInputs.ChanceLightning != expected || Weather.EffectiveStormChance != expected ||
+            Weather.Storming != (expected > 0))
+            throw new InvalidDataException($"CX lightning frame={frame} raw={FrameInputs.ChanceLightning} effective={Weather.EffectiveStormChance} storm={Weather.Storming} expected={expected}");
+        if (frame != 3) return;
+        try
+        {
+            if (!ServerPolicy.Set("weather.stormchance", "65") || Weather.EffectiveStormChance != 65 ||
+                FrameInputs.ChanceLightning != expected || !Weather.Storming)
+                throw new InvalidDataException("CX did not apply its storm override.");
+        }
+        finally
+        {
+            if (!ServerPolicy.Set("weather.stormchance", "") || Weather.EffectiveStormChance != expected)
+                throw new InvalidDataException("CX did not release its storm override.");
+        }
+        Console.WriteLine($"CX lightning raw={FrameInputs.ChanceLightning} interior=0 override=65 restored={Weather.EffectiveStormChance}");
+    }
+
     internal static void VerifyWorld(bool snow)
     {
+        Console.WriteLine($"CX lightning storm={Weather.Storming} strength={Weather.StormStrength} sun={Weather.StormSunDim}");
+        if (Weather.Storming == snow || !(snow ? Weather.StormStrength == 0 && Weather.StormSunDim == 1 :
+                Weather.StormStrength > 0 && Weather.StormSunDim < 1))
+            throw new InvalidDataException("CX storm lighting did not follow the current area.");
         string status = Weather.Describe();
         Console.WriteLine($"CX weather map live={Weather.MapLive} {Weather.Stats()}");
         if (Weather.MapLive == snow)

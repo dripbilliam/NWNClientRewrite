@@ -42,6 +42,7 @@ namespace NWNAnalog.AlloyHost
     // A scene ID is only an identity. CX never dereferences it.
     internal sealed class AreaDayNight : IDisposable
     {
+        internal const int FieldCount = 16;
         private readonly int _thread = Environment.CurrentManagedThreadId;
         private readonly DbId _scene;
         private RustHost.RustDayNightMemory _memory;
@@ -72,7 +73,8 @@ namespace NWNAnalog.AlloyHost
         internal RustHost.RustDayNightStep Sample(DbId scene, ReadOnlySpan<int> fields,
             Vector3 moon, Vector3 sun, float elapsed, float duration, float delta, out bool night)
         {
-            if (fields.Length != 15 || (uint)fields[9] > 4 || (uint)fields[10] > 1 || (uint)fields[11] > 1 ||
+            if (fields.Length != FieldCount || (uint)fields[15] > byte.MaxValue ||
+                (uint)fields[9] > 4 || (uint)fields[10] > 1 || (uint)fields[11] > 1 ||
                 (uint)fields[13] > 1 || (uint)fields[14] > 1 ||
                 !float.IsFinite(elapsed) || elapsed < 0 || !float.IsFinite(duration) || duration <= 0)
                 throw new InvalidDataException("Invalid ClientArea lighting or clock.");

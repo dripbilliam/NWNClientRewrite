@@ -54,14 +54,14 @@ internal sealed partial class LiveArea
     private Vector3 _attenuation;
 
     internal void SetLighting(int areaFlags, bool night, bool shadows, Vector3 ambient, Vector3 diffuse,
-                              Vector3 direction, Vector3 curve)
+                              Vector3 direction, Vector3 curve, byte chanceLightning = 0)
     {
         if (!float.IsFinite(ambient.LengthSquared()) || !float.IsFinite(diffuse.LengthSquared()) ||
             !float.IsFinite(direction.LengthSquared()) || !float.IsFinite(curve.LengthSquared()) ||
             curve.X <= 0 || curve.Y <= 0 || curve.Z < curve.Y)
             throw new InvalidDataException("Invalid area palette, direction or enhanced lamp settings.");
         _lighting = _areaLights.Set(Scene, shadows, ambient, diffuse, direction,
-            areaFlags, night, new(_width, _cells / _width), curve.X);
+            areaFlags, night, new(_width, _cells / _width), curve.X, chanceLightning);
         _areaFlags = areaFlags;
         _attenuation = curve;
     }
