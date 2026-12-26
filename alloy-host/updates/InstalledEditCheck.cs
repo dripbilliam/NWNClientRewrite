@@ -36,6 +36,29 @@ internal sealed partial class LiveArea
             Console.WriteLine($"CX editor control {font.Name} visible={doc.CaretVisible} select={took} anchor={doc.SelAnchor} byte={unmapped} original={Native.Codepoint((byte)unmapped)} installed={single[unmapped]}");
             if (!doc.CaretVisible || took || doc.SelAnchor != prior || EditSelect.Total(doc) != 2)
                 throw new InvalidDataException("Recheck original document access.");
+            int original = Native.Codepoint((byte)unmapped);
+            try
+            {
+                WindowInputs.SetCodepage(single);
+                WindowInputs.SetCodepage(single);
+                if (Enumerable.Range(0, 256).Any(i => Native.Codepoint((byte)i) != single[i]))
+                    throw new InvalidDataException("CX did not receive the complete code page.");
+                string expected = char.ConvertFromUtf32(single[unmapped]);
+                string display = Native.EngineText(((char)unmapped).ToString());
+                if (display != expected || PanelTextString([(byte)unmapped]) != expected ||
+                    !PanelTextBytes(expected).AsSpan().SequenceEqual([(byte)unmapped]))
+                    throw new InvalidDataException("Unexpected language mapping in the editor.");
+                int[] bad = (int[])single.Clone();
+                bad[unmapped] = 0x110000;
+                try { WindowInputs.SetCodepage(bad); throw new InvalidOperationException("Invalid language table accepted."); }
+                catch (InvalidDataException) { }
+                if (Native.Codepoint((byte)unmapped) != single[unmapped])
+                    throw new InvalidDataException("Invalid input replaced the active language table.");
+            }
+            finally { WindowInputs.ReleaseLanguage(); }
+            if (Native.Codepoint((byte)unmapped) != original || WindowInputs.HasGameByte((char)single[unmapped]))
+                throw new InvalidDataException("Language table survived release.");
+            Console.WriteLine("CX editor language entries=256 display=verified invalid=refused released=True");
         }
         finally
         {

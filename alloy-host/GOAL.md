@@ -1021,6 +1021,10 @@ Self-approved only after verifying project b9f6405ae00f8d1f174268972a1a3797e1906
 
 Permit only the standalone effect bridge to receive CX's actual worn ordinal on add and the corresponding selected source for rows CX retains. In NuiModelVfx.Wear pass the existing loop index. In Follow notify that bridge after the existing Rust plan, before returning unchanged or appending. Replace the stale ID event in the updated client. Keep the original equality, duplicate filtering, add and replay decisions, transforms, sound, server and shaders unchanged. No pristine source edit.
 
+### 112. Supply the active language table to Native.Codepoint on v0.18.6
+
+Carry forward only the approved 256-entry code page input for #41 with #39 after verifying project push 9f95d0b31b9dc44055cce1a231fb2ca99e7e920d with standalone 413a75b5521d1e3215ed175203152cc773fd6c33. Both installed document controls returned 128 for byte 128 with the real table specifying 8364. Native.Codepoint has no input other than the generated read-only EncodingSingleCharToUtf8 game export. A separate project reader cannot serve CX's own glyph and clipboard callers. No replacement engine symbol. In the isolated standalone branch only, permit one read at the start of Codepoint under NWNANALOG_STANDALONE. Keep binding and release in Native.Codepage.Bridge.cs and the real language producer in NWNAnalog. Preserve original startup, font baking, character set, Rust and shaders. EditSelect access is separate.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
