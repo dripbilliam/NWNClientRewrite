@@ -1826,7 +1826,7 @@ internal static class ServerNuiCheck
             if (session.Next() != null || root.HeldImages != 1 || root.DrawingKinds != 255 || !seen.Contains("original")
                 || !seen.Contains("edit") || !seen.Contains("chart") || nextButton.W <= 0 || nextButton.H <= 0)
                 throw new InvalidOperationException("Missing authored widget body or duplicate event.");
-            if (CX.Ui.TextRig.ResolveTid("is_light") == 0) throw new InvalidOperationException("Missing installed server artwork.");
+            if (root.HeldTexture("is_light", out _, out _) == 0) throw new InvalidOperationException("Missing installed server artwork.");
             void Click(Bounds b, string id, int row = -1)
             {
                 x = (int)(b.X + b.W / 2);
@@ -1868,16 +1868,16 @@ internal static class ServerNuiCheck
             if (moved.GetProperty("type").GetString() != "range" || moved.GetProperty("element").GetString() != "rows" ||
                 moved.GetProperty("payload").GetProperty("a").GetInt32() <= 0 || session.Next() != null)
                 throw new InvalidOperationException("Unexpected list range after queued wheel.");
-            int resident = CX.Ui.TextRig.ResolveSized("is_light", out int iw, out int ih);
+            int resident = root.HeldTexture("is_light", out int iw, out int ih);
             Console.WriteLine($"NUI stage before replacement tid={resident} {iw}x{ih}");
             Receive(8);
             seen.Clear();
             session.Update(catalog);
-            if (root.HeldImages != 1 || CX.Ui.TextRig.ResolveTid("is_light") != resident)
+            if (root.HeldImages != 1 || root.HeldTexture("is_light", out _, out _) != resident)
                 throw new InvalidOperationException("Lost server icon on a label-only update.");
             Step();
             if (!seen.Contains("replaced") || seen.Contains("original") || root.HeldImages != 1 ||
-                CX.Ui.TextRig.ResolveSized("is_light", out int w, out int h) != resident || w != iw || h != ih)
+                root.HeldTexture("is_light", out int w, out int h) != resident || w != iw || h != ih)
                 throw new InvalidOperationException("A label replacement invalidated unrelated native icon data.");
             Receive(9);
             session.Update(catalog);
@@ -1888,7 +1888,7 @@ internal static class ServerNuiCheck
                 throw new InvalidOperationException("Server toolbar or replacement not applied.");
             Receive(10);
             Step();
-            if (root.HeldImages != 1 || toolbar.HeldImages != 0 || CX.Ui.TextRig.ResolveTid("is_light") != resident)
+            if (root.HeldImages != 1 || toolbar.HeldImages != 0 || root.HeldTexture("is_light", out _, out _) != resident)
                 throw new InvalidOperationException("Closing the toolbar invalidated the root texture.");
             root.Document.Update("collapsed", JsonSerializer.SerializeToElement(true));
             Step();

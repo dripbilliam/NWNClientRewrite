@@ -85,7 +85,7 @@ internal static unsafe class PreviewViewportCheck
         });
     }
 
-    internal static void QueueWindow(nint ctx, uint texture)
+    internal static void QueueWindow(nint ctx, uint texture, Nuklear.NativeImage? region = null)
     {
         if (!GuiPass.Screen(out int width, out int height) ||
             (NuiModelDoll.OfTexture(texture) is { } slot
@@ -100,7 +100,7 @@ internal static unsafe class PreviewViewportCheck
         {
             if (shown == 0) throw new InvalidDataException("Nuklear refused the window.");
             Nuklear.nk_layout_row_dynamic(ctx, 72, 1);
-            Nuklear.nk_image(ctx, Nuklear.nk_image_id(unchecked((int)texture)));
+            Nuklear.nk_image(ctx, region ?? Nuklear.nk_image_id(unchecked((int)texture)));
         }
         finally { Nuklear.nk_end(ctx); }
     }
@@ -211,7 +211,8 @@ internal static unsafe class PreviewViewportCheck
             StandinWindowCheck.Run(log, document!.Context, PresentArt);
             ReleaseOwner();
             OpenOwner(3);
-            artwork.Run(document!.Context, PresentArt);
+            byte[] plain = artwork.Run(document!.Context, PresentArt);
+            WindowNamedImageCheck.Run(document.Context, PresentRegion, plain);
             slot = LoadWidget();
             primed = NuiFlush.StandaloneFrames;
             if (Present(id) != original || NuiFlush.StandaloneFrames != primed + 1)
@@ -293,10 +294,12 @@ internal static unsafe class PreviewViewportCheck
             return current;
         }
 
-        byte[] PresentArt(uint texture)
+        byte[] PresentArt(uint texture) => PresentRegion(texture, null);
+
+        byte[] PresentRegion(uint texture, Nuklear.NativeImage? region)
         {
             byte[] capture = texture == 0 ? [] : new byte[64 * 64 * 3];
-            Present(texture, capture: capture);
+            Present(texture, capture: capture, region: region);
             return capture;
         }
 
@@ -434,7 +437,8 @@ internal static unsafe class PreviewViewportCheck
             throw new InvalidDataException("Accepted an invalid window lifetime.");
         }
 
-        (int Ink, int Red, int Green) Present(uint texture = 0, bool covered = false, byte[]? capture = null)
+        (int Ink, int Red, int Green) Present(uint texture = 0, bool covered = false, byte[]? capture = null,
+            Nuklear.NativeImage? region = null)
         {
             long previous = vk.Presents;
             frames.Run(FramePhase.Start);
@@ -448,7 +452,7 @@ internal static unsafe class PreviewViewportCheck
                     !VkTextures.Resident(owner.Atlas) || owner.Queued != 0 ||
                     GuiCapture.LayerN != 0 || GuiCapture.DrawN != 0)
                     throw new InvalidDataException("Unexpected GUI source before native window recording.");
-                QueueWindow(owner.Live.Context, texture);
+                QueueWindow(owner.Live.Context, texture, region);
                 if (owner.Queued == 0) throw new InvalidDataException("No native window commands queued.");
                 if (covered) FrameInputCheck.QueueGui();
             }

@@ -13,7 +13,7 @@ internal sealed class WindowItemArtworkCheck
 
     internal bool Disclosed(uint id) => id != 0 && id == _disclosed;
 
-    internal void Run(nint context, Func<uint, byte[]> present)
+    internal unsafe byte[] Run(nint context, Func<uint, byte[]> present)
     {
         using var window = new ServerNuiWindow(context, 205, 205, "itemart",
             """{"root":{"type":"image","value":"@item:2a?1"}}""",
@@ -26,6 +26,7 @@ internal sealed class WindowItemArtworkCheck
         var owners = new HashSet<PlayerItemIcons>();
         using var player = new PlayerItemIcons(owners);
         using var shortcut = new PlayerItemIcons(owners);
+        byte[] plain;
         Image? held = null;
         try
         {
@@ -79,10 +80,16 @@ internal sealed class WindowItemArtworkCheck
             Changed(dye, sword, "helm to sword");
 
             player.Set(item, IconKind.Plain, 1, 1, true, ["is_light"], []);
-            var plain = Show(true, 32, 32, plain: true);
+            plain = Show(true, 32, 32, plain: true);
             Changed(empty, plain, "plain catalog icon");
             Changed(sword, plain, "sword to plain icon");
             Retained(plain);
+            // Isolation control. ResolveTid calls the original function unconditionally.
+            int naked = CX.Ui.TextRig.ResolveSized("is_light", out int tw, out int th);
+            bool original = CX.Ui.TextRig._aurGet != null;
+            Console.WriteLine($"CX window name before engine={AurTex.Ready} get={original} size={tw}x{th} resolved={naked} held={held!.Resolve(out int iw, out int ih) != 0} item={iw}x{ih}");
+            if (original || AurTex.Ready || naked != 0 || tw != 0 || th != 0 || iw != 32 || ih != 32)
+                throw new InvalidDataException("Review original texture control.");
 
             _disclosed = 0;
             if (!Show(false, 1, 1).AsSpan().SequenceEqual(empty))
@@ -106,6 +113,7 @@ internal sealed class WindowItemArtworkCheck
         player.Dispose();
         if (owners.Count != 0 || NuiItemIcons.HasWindowImages(context) || ItemArtwork.Standalone) throw new InvalidDataException("The icon publishers survived release.");
         Console.WriteLine("CX window artwork helm=64x64 dye=changed sword=3 plain=is_light owners=2 blocked=empty withdrawn=empty same-id=exact retired=clean");
+        return plain;
 
         void Helm(PlayerItemIcons owner) => owner.Set(item, IconKind.Layered, 2, 2, true, ["ihelm_001"],
             [0,256,770,771,1028,1029,1286,1287,1536,1536]);

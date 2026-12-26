@@ -45,23 +45,9 @@ internal static unsafe partial class NuiItemIcons
         {
             if (_released || _context != _owner || !NuiFlush.OwnsStandalone(_context))
                 throw new ObjectDisposedException(nameof(StandaloneImage));
-            w = h = 0;
-            uint texture = Texture;
-            if (!_plain.IsNull)
-            {
-                if (TexRegistry.Final(_plain) || !TexRegistry.Valid(_plain))
-                    throw new InvalidOperationException("Lost CX item texture " + Name);
-                if (!TexRegistry.TryResident(_plain, out texture, out _)) return 0;
-                if (TexRegistry.KindOf(_plain) != TexKind.Plain)
-                    throw new InvalidOperationException("Unexpected item texture kind.");
-            }
-            var image = VkTextures.Image(unchecked((int)texture));
-            if (image.IsNull || !VkTextures.Resident(texture)) return 0;
-            if (AlloyDevice.VulkanMade is not { } vk || !vk.DescOf(image, out var desc))
-                throw new InvalidOperationException("Missing native item image.");
-            w = desc.W;
-            h = desc.H;
-            return unchecked((int)texture);
+            return _plain.IsNull
+                ? CX.Ui.TextRig.ResolveSized(Texture, out w, out h)
+                : CX.Ui.TextRig.ResolveSized(_plain, out w, out h);
         }
 
         public void Dispose()

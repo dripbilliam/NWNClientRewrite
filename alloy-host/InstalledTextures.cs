@@ -88,12 +88,6 @@ internal static unsafe partial class TexRegistry
         return present;
     }
 
-    internal static bool SamplersReady()
-    {
-        CheckCatalogAccess();
-        lock (_lock) return _samplerQ.Count == 0;
-    }
-
     internal static bool OwnersReady(bool streaming = false)
     {
         if (!SamplersReady()) return false;

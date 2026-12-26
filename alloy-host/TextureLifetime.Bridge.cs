@@ -4,6 +4,12 @@ internal static unsafe partial class TexRegistry
 {
     internal static bool HasRemints { get { lock (_gate) return _reminted.Count != 0; } }
 
+    internal static bool SamplersReady()
+    {
+        CheckCatalogAccess();
+        lock (_lock) return _samplerQ.Count == 0;
+    }
+
     // CountOwners reports the active scene. Retirement also has to account for
     // detached owners and idle images that have left that scene.
     internal static void RequireRetiredTable()

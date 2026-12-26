@@ -10,24 +10,17 @@ namespace NWNAnalog.AlloyHost;
 
 internal sealed unsafe partial class ServerNuiBody
 {
-    // A single resref may occur in multiple rows and subimages of this window.
-    // Retain the reference through the flush, never a texture ID across frames.
-    private readonly HashSet<string> _heldImages = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _frameImages = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ServerWindowTextures _namedImages = new();
     private readonly HashSet<string> _frameItems = new(StringComparer.Ordinal);
     private readonly Dictionary<string, NuiItemIcons.StandaloneImage> _itemImages = new(StringComparer.Ordinal);
     private readonly Dictionary<string, NuiModelView.StandaloneImage> _modelImages = new(StringComparer.Ordinal);
-    internal int HeldImages => _heldImages.Count + _itemImages.Count + _modelImages.Count;
+    internal int HeldImages => _namedImages.Count + _itemImages.Count + _modelImages.Count;
+    internal int HeldTexture(string name, out int w, out int h) => _namedImages.ResolveHeld(name, out w, out h);
     internal Action<string, int, int, bool>? InspectItem;
 
     internal void SweepImages()
     {
-        _heldImages.RemoveWhere(name =>
-        {
-            if (_frameImages.Contains(name)) return false;
-            TextRig.DropStandaloneIcon(name);
-            return true;
-        });
+        _namedImages.Sweep();
         foreach (var (name, image) in _itemImages)
         {
             if (_frameItems.Contains(name)) continue;
@@ -40,7 +33,6 @@ internal sealed unsafe partial class ServerNuiBody
             image.Dispose();
             _modelImages.Remove(name);
         }
-        _frameImages.Clear();
         _frameItems.Clear();
     }
 
@@ -52,7 +44,7 @@ internal sealed unsafe partial class ServerNuiBody
 
     internal void ReleaseImages()
     {
-        _frameImages.Clear();
+        _namedImages.Dispose();
         _frameItems.Clear();
         SweepImages();
     }
@@ -62,8 +54,13 @@ internal sealed unsafe partial class ServerNuiBody
         if (name.StartsWith('@') && !name.StartsWith(ImageNames.Item, StringComparison.Ordinal) &&
             !name.StartsWith(ImageNames.Look, StringComparison.Ordinal) && !name.StartsWith(ImageNames.Model, StringComparison.Ordinal))
             throw new NotSupportedException("Unsupported server NUI image type.");
+#if NWNANALOG_STANDALONE
+        if (!CX.Alloy.NuiFlush.StandaloneLive || !CX.Alloy.NuiFlush.OwnsStandalone(_window.Context))
+            throw new InvalidOperationException("Server NUI images require their CX window context.");
+#else
         if (!UiHostService.StandaloneActive || !ItemArtwork.Standalone)
             throw new InvalidOperationException("Server NUI images require the active CX icon catalog.");
+#endif
 
         float w = Dimension(region, "w", 0, index), h = Dimension(region, "h", 0, index);
         int tid, width, height;
@@ -93,32 +90,14 @@ internal sealed unsafe partial class ServerNuiBody
             _frameItems.Add(name);
             tid = image.Resolve(out width, out height);
         }
-        else
-        {
-            if (_heldImages.Add(name))
-            {
-                try { TextRig.HoldStandaloneIcon(name); }
-                catch { _heldImages.Remove(name); throw; }
-            }
-            _frameImages.Add(name);
-            tid = TextRig.ResolveSized(name, out width, out height);
-        }
+        else tid = _namedImages.Use(_window.Context, name, out width, out height);
         // Reacquiring an idle catalog slot can expose the old name while
         // CX queues a replacement sampler. Wait for the remint, but let
         // unrelated area textures load while this CX image is in use.
         if (tid == 0 || !TexRegistry.SamplersReady()) return default;
         if (w <= 0 || h <= 0) return nk_image_id(tid);
-
-        // The server supplies pixel coordinates. Keep the native uint16 fields
-        // in range before the C cast, leaving subimage UVs to Nuklear.
-        static ushort Pixel(float value) => unchecked((ushort)(int)(value % 65536f));
-        var rect = new Bounds
-        {
-            X = Pixel(Dimension(region, "x", 0, index)),
-            Y = Pixel(Dimension(region, "y", 0, index)),
-            W = Pixel(w), H = Pixel(h)
-        };
-        return nk_subimage_id(tid, checked((ushort)width), checked((ushort)height), rect);
+        return ServerWindowTextures.Region(tid, width, height,
+            Dimension(region, "x", 0, index), Dimension(region, "y", 0, index), w, h);
     }
 
     private void Image(nint ctx, JsonElement element, string type, string id, int index, bool enabled, string image)
