@@ -167,6 +167,7 @@ internal static class StartupCheck
             if (args is ["--session-textures"])
             {
                 NWNAnalog.AlloyHost.LiveClient.ExerciseTextureSession(log);
+                PoseSessionCheck.WithoutGame(log, session.Hooks);
                 return;
             }
             if (args is ["--texture", ..])

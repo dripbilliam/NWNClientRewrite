@@ -313,6 +313,7 @@ internal static unsafe class WorldSessionCheck
             PresentTarget.Ensure(640, 360);
             Grass.Style.Set(reentry ? Grass.StyleBlades : Grass.StyleTextures);
             PlaceGrassTile(scene, world);
+            PoseSessionCheck.Ground(scene, world);
             GrassField.CheckGrassAdmission(scene);
             WindowInputs.PublishViewport(1, .016f);
             var model = ModelCache.Acquire("plc_x0_jar", out string? why) ?? throw new InvalidDataException(why);

@@ -4,6 +4,8 @@ User direction, 18 December 2026 — actual NWNCX:EE Alloy, no translation layer
 
 ## Current rule and status
 
+- **v0.18.6 #41, dependency #23A on DbAnim.PlayAnimation.** On pristine pose code (standalone bundle 0ca7c80f), the main client’s current CX scene facade worked directly with SceneRay.Init, the existing Rust world callback and SceneRay.DbCast. Eight TTR01 admissions hit the installed walkmesh below zero at (2,2,-0.34012604), missed above it and detached cleanly. The tile has no object shell, which Rust’s foot_floor_offset accepts as ground. No SceneRay or HitTest patch. PoseTelemetry.Bridge.cs imports three existing diagnostic exports. The separate stock PoseService.Initialize control with RendererSession.Hooks reached DB and ray but Rust reported unarmed and DbAnim had neither callback. services/anim/pose.rs requires original-game functions before arming even in DB mode. Awaiting standalone startup, real creature facts, release and real actor verification.
+
 ### v0.18.6 #41 native grass draw and #43 atlas release with CX 0ca7c80f
 
 Reverified 7bfa2c74 and matching standalone 4a73f230 before §4.75. The current valid CX world in GrassAtlas.Bridge.cs supplies the scene identity to the standalone VkOn check in GrassField.Vk.cs. The original game keeps its original bin pointer condition. The standalone path has no simulated bin, private enable write, second material reader, copied shader, camera substitute or Godot drawing path.

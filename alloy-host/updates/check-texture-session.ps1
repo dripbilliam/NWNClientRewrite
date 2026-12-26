@@ -87,6 +87,9 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     !(Select-String -LiteralPath $log -SimpleMatch 'CX load cover observed=True active=False skip=False held=False' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX loading bake sample verified' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch 'sparse=true early=true missing=true').Count -ne 8 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX pose ray armed=True current=True renderer=True scene=True').Count -ne 8 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX pose floor hit=True').Count -ne 8 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX pose original DB=True ray=True armed=False before=False after=False').Count -ne 1 -or
     @(Select-String -LiteralPath $log -Pattern 'CX grass tile ttr01_g01_01 eligible=[1-9][0-9]* surface3=[1-9]').Count -ne 8 -or
     @(Select-String -LiteralPath $log -Pattern 'CX grass atlas resident=[1-9][0-9]* full=True handle=True active=True name=grass references=1').Count -ne 4 -or
     @(Select-String -LiteralPath $log -Pattern 'CX grass submission blades=False card=True ').Count -ne 1 -or
