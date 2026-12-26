@@ -28,7 +28,7 @@ namespace NWNAnalog.Upgrade
             ReadOnlySpan<byte> colors, ReadOnlySpan<byte> partColors) =>
             throw new InvalidOperationException("Unexpected icon request.");
 
-        internal void Run(ExtenderLog log)
+        internal InventoryAppearance Run(ExtenderLog log)
         {
             var bytes = TexRegistry.ReadResourceBytes("nw_wswls001", 2025, out var why)
                 ?? throw new InvalidDataException("Missing installed sword. " + why);
@@ -113,6 +113,7 @@ namespace NWNAnalog.Upgrade
             if (NuiItemIcons.Known(context, client) != null || !NuiItemIcons.InputsReleased)
                 throw new InvalidDataException("Detached inventory reached the session.");
             Console.WriteLine("CX window item=nw_wswls001 blocked=clean denied=unread retained=identity withdrawn=hidden same-id=fresh callbacks=released");
+            return _items[client];
         }
 
         private static void Rejected(Action action)

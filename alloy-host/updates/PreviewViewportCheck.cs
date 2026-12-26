@@ -90,7 +90,10 @@ internal static unsafe class PreviewViewportCheck
     {
         internal const string Sword = "item:@look:00010000003d000b000b0000000000000000000000000000000000000000000000000000000000000000010101010101";
         internal static readonly string[] Parts = ["wswls_b_061", "wswls_m_011", "wswls_t_011"];
-        internal int Reads, Opens;
+        internal int Reads, Opens, ItemReads;
+        internal bool Disclosed;
+        internal readonly Dictionary<uint, InventoryAppearance> Inventory = new();
+        internal bool Visible(uint id) => Disclosed && Inventory.ContainsKey(id);
         private string Table(string name) => System.Text.Encoding.Latin1.GetString(catalog.Read(name, 2017)
             ?? throw new InvalidDataException("Missing installed table " + name));
 
@@ -116,8 +119,12 @@ internal static unsafe class PreviewViewportCheck
             return LiveArea.OpenNuiItemViewport(names, default, false, width, height, _factory);
         }
 
-        public NuiItemIcons.IKnownItem? Item(uint clientId) =>
-            throw new InvalidOperationException("A literal item look queried the inventory.");
+        public NuiItemIcons.IKnownItem? Item(uint clientId)
+        {
+            if (!Visible(clientId)) throw new InvalidOperationException("Read an undisclosed item.");
+            ItemReads++;
+            return Inventory[clientId];
+        }
 
         public NuiItemIcons.IconSource? Make(int baseItem, byte gender, byte effect, ReadOnlySpan<ushort> models,
             ReadOnlySpan<byte> colors, ReadOnlySpan<byte> partColors) =>
@@ -224,7 +231,7 @@ internal static unsafe class PreviewViewportCheck
         DbId scene = default, camera = default, model = default;
         try
         {
-            new ItemSourceCheck().Run(log);
+            var installedSword = new ItemSourceCheck().Run(log);
             OpenOwner(1);
             if (Show() != 0 || Show() != 0) throw new InvalidDataException("Unrendered texture was exposed.");
             for (int i = 0; i < 60 && id == 0; ++i)
@@ -546,6 +553,31 @@ internal static unsafe class PreviewViewportCheck
             RefuseItem(ItemInputs.Sword.Replace("@look:0001", "@look:ffff"),
                 "base item 65535 is not in the client's baseitems.2da", 3);
             Console.WriteLine("CX item withdrawal parts=3 camera=gone scene=gone refused=missing,malformed,row image=0");
+            const string inventoryTarget = "item:2a";
+            var clientId = installedSword.ItemId;
+            if (inputs.ItemReads != 0 || clientId != (0x2au | ImageNames.ServerIdBit))
+                throw new InvalidDataException("Wrong inventory owner for item model.");
+            inputs.Inventory.Add(clientId, installedSword);
+            inputs.Disclosed = true;
+            if (!ReferenceEquals(NuiItemIcons.Known(document!.Context, clientId), installedSword))
+                throw new InvalidDataException("Item record not available to its window.");
+            var installedRow = inputs.Row(installedSword.BaseItem);
+            string[] installedParts = new string[3];
+            if (!installedRow.Known || NuiModelGuard.ItemModels(checked((byte)installedRow.ModelType),
+                    installedRow.ItemClass, installedSword.Models, installedParts) != 3 ||
+                !installedParts.All(name => ObjectFns.ResourcePresent(name)))
+                throw new InvalidDataException("Missing installed inventory sword models " + string.Join(",", installedParts));
+            inputs.ItemReads = 0;
+            inputs.Reads = 0;
+            inputs.Opens = 0;
+            expectedReason = "game object source is not bound";
+            expectedRefusal = inventoryTarget;
+            Update("target", inventoryTarget);
+            for (int i = 0; i < 3; ++i) Present();
+            document!.Tick();
+            if (expectedRefusal != null || inputs.ItemReads != 0 || inputs.Opens != 0 || Resolve(widget!) != 0)
+                throw new InvalidDataException("Review disclosed item model control.");
+            Console.WriteLine($"CX item id control disclosed=nw_wswls001 owner=known reads=0 opens=0 image=0 parts={string.Join(",", installedParts)}");
             Update("light", "");
             Update("target", "model:cx_missing_view");
             Present();
@@ -694,7 +726,8 @@ internal static unsafe class PreviewViewportCheck
 
         void OpenOwner(int serial)
         {
-            owner = NuklearContext.FromServer(log, artwork.Disclosed, serial == 3 ? () => inputs : null);
+            owner = serial == 3 ? NuklearContext.FromServer(log, id => artwork.Disclosed(id) || inputs.Visible(id), () => inputs)
+                : NuklearContext.FromServer(log, artwork.Disclosed, null);
             nint ctx = owner.Live.Context;
             if (serial == 1) ServerWindowPolicyCheck.Run(ctx);
             document = new ServerNuiWindow(ctx, serial, serial + 100, "modelview", ModelDocument, OnEvent);
