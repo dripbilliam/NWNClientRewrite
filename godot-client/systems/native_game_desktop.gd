@@ -160,7 +160,7 @@ func configure(ui,layout: String="user://native-menu-layout.cfg") -> void:
 	alloy_menu.setup(self,ui.inventory.alloy_inventory)
 	quickbar.suppress_chords=ui.inventory.alloy_inventory.suppress_chords
 	ui.inventory.item_context.opened.connect(cancel)
-	quickbar.record_valid=sheet.can_drag
+	quickbar.record_valid = func(data: Dictionary) -> bool: return not quickbar_drag_binding(data).is_empty()
 	owner_ui.inventory.ability_requested.connect(use_inventory_item)
 	quick_chat = preload("res://systems/native_data/quick_chat_menu.gd").new()
 	add_child(quick_chat)

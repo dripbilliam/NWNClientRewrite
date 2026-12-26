@@ -111,6 +111,19 @@ namespace NWNAnalog.AlloyHost
 {
     internal sealed partial class LiveArea
     {
+        private static unsafe DbId QuickbarObject(SeamRegistry registry, string model)
+        {
+            var create = (delegate* unmanaged<nint, nint, nint, nint>)registry.Replacements
+                .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
+            fixed (byte* p = System.Text.Encoding.UTF8.GetBytes(model + "\0"))
+            {
+                var id = Facade.ObjectId(create((nint)p, 0, 0));
+                if (!SceneDb.Objects.Valid(id)) throw new InvalidDataException($"Missing quickbar model {model}.");
+                SceneDb.ObjFlags[id.Index] |= ObjFlag.Gui;
+                return id;
+            }
+        }
+
         // Build the stock strip from its installed models. Query the same CX scene and
         // use the exact same picker and bottom-origin pixel convention as QuickbarPick.
         internal static unsafe void CheckSpellDrop(SeamRegistry registry, SpellDropCheck bar, bool reentry, Action<SpellDropCheck, bool> drop)
@@ -121,18 +134,7 @@ namespace NWNAnalog.AlloyHost
             DbId panel = default;
             try
             {
-                var create = (delegate* unmanaged<nint, nint, nint, nint>)registry.Replacements
-                    .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
-                DbId Create(string model)
-                {
-                    fixed (byte* p = System.Text.Encoding.UTF8.GetBytes(model + "\0"))
-                    {
-                        var id = Facade.ObjectId(create((nint)p, 0, 0));
-                        if (!SceneDb.Objects.Valid(id)) throw new InvalidDataException($"Missing quickbar model {model}.");
-                        SceneDb.ObjFlags[id.Index] |= ObjFlag.Gui;
-                        return id;
-                    }
-                }
+                DbId Create(string model) => QuickbarObject(registry, model);
 
                 DbCamera.SetPosition(camera, new(0, 0, 10));
                 DbAnim.ComposeFor(SceneDb.CamObj[camera.Index]);

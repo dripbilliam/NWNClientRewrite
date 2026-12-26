@@ -24,7 +24,6 @@ var _left := false
 var _shift := false
 var _ctrl := false
 var _alt := false
-var _drag_sent := false
 var _pointer := Vector2.INF
 
 func _init(source) -> void:
@@ -160,12 +159,8 @@ func _state(event: InputEvent, focus_out := false) -> String:
 	var raw: Dictionary = actor.get("replicated", {})
 	var active := int(raw.field8D4) != 0 if raw.has("field8D4") else ControlMode.allows_control_mode(raw)
 	var dragging := viewport.gui_is_dragging()
-	if dragging or _drag_sent:
-		var source: Variant = viewport.gui_get_drag_data() if dragging else null
-		var binding: Dictionary = desktop.quickbar_drag_binding(source) if source is Dictionary else {}
-		var error := _slot(36, binding, desktop.shortcut_row(binding) if not binding.is_empty() else {})
-		if not error.is_empty(): return error
-		_drag_sent = dragging
+	# CX draws the sheet's MouseOverlay after its own windows. The quickbar
+	# only needs drag state for input and hover suppression.
 	return ClassDB.class_call_static(BACKEND, &"cx_bar_state", generation, owner, view, at.x, at.y,
 		int(_left), int(_shift), int(_ctrl), int(_alt), int(_focused), int(_typing), int(modal),
 		int(nui), int(covered), int(creature), int(active), int(ui.playing_options_active), int(dragging))

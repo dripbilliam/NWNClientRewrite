@@ -5,13 +5,13 @@ using CX.Ui;
 
 namespace CX.Services.Quickbar;
 
-// A button and a drag can show the same name. Each holds its own CX reference
+// Two buttons can show the same name. Each holds its own CX reference
 // until replacement or withdrawal. Only the registry owns the Vulkan texture.
 internal sealed class QuickbarArtwork : IDisposable
 {
     private static QuickbarArtwork? _active;
     private readonly TexRegistry.ITextureFiles _files;
-    private readonly TexId[] _buttons = new TexId[QuickbarNative.Buttons + 1];
+    private readonly TexId[] _buttons = new TexId[QuickbarNative.Buttons];
 
     internal QuickbarArtwork()
     {

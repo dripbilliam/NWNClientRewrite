@@ -8,8 +8,8 @@ internal static unsafe partial class QuickbarNative
             ? view.TipText(b) : "";
 }
 
-// The game supplies the same 36 button records and one drag to the frame and
-// input callbacks. A view can end while the process UI host remains alive.
+// The window supplies the 36 buttons and drag state. Character-sheet art
+// remains in the CX MouseOverlay scene throughout a drag.
 internal sealed class QuickbarInput
 {
     private bool _active;
@@ -56,9 +56,6 @@ internal sealed class QuickbarInput
     internal bool AiActive { get; set; }
     internal bool OptionsOpen { get; set; }
     internal bool Dragging { get; set; }
-    internal QuickSlot Drag { get; set; }
-    internal int DragColumns { get; set; }
-    internal int DragRows { get; set; }
 
     internal required Action<int> Press { get; init; }
     internal required Func<int, int, bool> Swap { get; init; }

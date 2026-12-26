@@ -46,12 +46,15 @@ public sealed unsafe partial class QuickbarService
         CheckIcon(second, b);
         try { artwork.Set(5, first + "\0"); throw new InvalidDataException("Accepted malformed name."); }
         catch (ArgumentException) { }
-        if (artwork.Set(QuickbarNative.Buttons, first) != a || TexRegistry.GrassCheckReferences(a) != aRefs + 1 ||
+        try { artwork.Set(QuickbarNative.Buttons, first); throw new InvalidDataException("Accepted a 37th button."); }
+        catch (ArgumentOutOfRangeException) { }
+        const int last = QuickbarNative.Buttons - 1;
+        if (artwork.Set(last, first) != a || TexRegistry.GrassCheckReferences(a) != aRefs + 1 ||
             artwork.Set(5, replace()) != b || TexRegistry.GrassCheckReferences(a) != aRefs ||
             TexRegistry.GrassCheckReferences(b) != bRefs + 1)
-            throw new InvalidDataException("Replacement retired the drag or lost a shared slot.");
+            throw new InvalidDataException("Replacement lost a shared slot.");
         CheckIcon(first, a);
-        artwork.Set(QuickbarNative.Buttons, null);
+        artwork.Set(last, null);
         artwork.Set(6, "");
         if (TexRegistry.GrassCheckReferences(a) != aRefs - 1 || TexRegistry.GrassCheckReferences(b) != bRefs)
             throw new InvalidDataException("Incorrect withdrawal of shared icons.");
@@ -63,6 +66,6 @@ public sealed unsafe partial class QuickbarService
             throw new InvalidDataException("Final slot retained.");
         try { QuickbarArtwork.Resolve(second); throw new InvalidDataException("Retired view still exposed."); }
         catch (InvalidOperationException) { }
-        Console.WriteLine("CX quickbar artwork replacement, drag, sharing, malformed name and release passed");
+        Console.WriteLine("CX quickbar artwork replacement, sharing, invalid index, malformed name and release passed");
     }
 }

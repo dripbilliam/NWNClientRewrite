@@ -477,11 +477,10 @@ internal sealed partial class CustomQuickbar : IDisposable
 
     internal void Slot(int index, QuickSlot slot, string tip)
     {
-        bool drag = index == QuickbarNative.Buttons;
-        if (!drag && (uint)index >= QuickbarNative.Buttons) throw new ArgumentOutOfRangeException(nameof(index));
-        if (!drag && slot.Type == QuickbarNative.TypeItem)
+        if ((uint)index >= QuickbarNative.Buttons) throw new ArgumentOutOfRangeException(nameof(index));
+        if (slot.Type == QuickbarNative.TypeItem)
             slot = slot with { Icon = QuickbarNative.ItemSpellIcon(slot.Item, slot.Item2, slot.Param, index, this) };
-        var old = drag ? Input.Drag : Input.Slots[index];
+        var old = Input.Slots[index];
         if (old.Icon != slot.Icon)
         {
 #if NWNANALOG_STANDALONE
@@ -490,18 +489,6 @@ internal sealed partial class CustomQuickbar : IDisposable
             if (!string.IsNullOrEmpty(slot.Icon)) TextRig.HoldStandaloneIcon(slot.Icon);
             if (!string.IsNullOrEmpty(old.Icon)) TextRig.DropStandaloneIcon(old.Icon);
 #endif
-        }
-        if (drag)
-        {
-            Input.Drag = slot;
-            if (slot.Type == QuickbarNative.TypeItem)
-            {
-                QuickbarNative.ItemCells(slot.Item, out int w, out int h);
-                Input.DragColumns = w;
-                Input.DragRows = h;
-            }
-            else Input.DragColumns = Input.DragRows = 1;
-            return;
         }
         Input.Slots[index] = slot;
         Tips[index] = tip;
@@ -660,10 +647,8 @@ internal sealed partial class CustomQuickbar : IDisposable
 #else
         foreach (var slot in Input.Slots)
             if (!string.IsNullOrEmpty(slot.Icon)) TextRig.DropStandaloneIcon(slot.Icon);
-        if (!string.IsNullOrEmpty(Input.Drag.Icon)) TextRig.DropStandaloneIcon(Input.Drag.Icon);
 #endif
         Array.Clear(Input.Slots);
-        Input.Drag = default;
         Input.Dragging = Input.Left = false;
         Events.Clear();
         ReleaseSpellRows();

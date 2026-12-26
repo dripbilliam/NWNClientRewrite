@@ -364,8 +364,11 @@ foreach ($sessionLog in $log,$modelLog) {
             throw "Missing CX quickbar icon on button or shared owner: $icon."
         }
     }
-    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar artwork replacement, drag, sharing, malformed name and release passed').Count -ne 2) {
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar artwork replacement, sharing, invalid index, malformed name and release passed').Count -ne 2) {
         throw 'Missing CX quickbar artwork lifetime checks.'
+    }
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar cursor icon=\S+ at=\d+,\d+ visible=\d+ changed=\d+ onTop=[1-9]\d* restored=True$').Count -ne 2) {
+        throw 'Missing independent sheet overlay over an installed quickbar.'
     }
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar service visits=2 models=1 stale=refused late=refused snap=released').Count -ne 1) {
         throw 'Missing CX quickbar service lifetime checks.'

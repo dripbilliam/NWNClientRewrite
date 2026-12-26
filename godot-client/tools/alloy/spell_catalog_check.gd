@@ -26,6 +26,13 @@ func _read(install: String, path: String) -> bool:
 	if not parser.failure.is_empty(): return false
 	text.publish_table("iprp_spells", parser.parse(catalog.read_resource("iprp_spells", 2017).get_string_from_ascii()))
 	if not parser.failure.is_empty(): return false
+	text.publish_table("feat", parser.parse(catalog.read_resource("feat", 2017).get_string_from_ascii()))
+	if not parser.failure.is_empty(): return false
+	var rules := preload("res://systems/native_data/game_ui_rules.gd").new()
+	rules.text = text
+	var feat_icons := []
+	for i in text.tables.feat.orderedRows.size():
+		feat_icons.append(rules.icon("feat", i).to_lower())
 	var bar := Bar.spell_columns(text.tables)
 	if bar.is_empty(): return false
 	var samples := []
@@ -54,7 +61,7 @@ func _read(install: String, path: String) -> bool:
 			if old[i * 15 + j] != fields[i * 16 + j]: return false
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null: return false
-	file.store_string(JSON.stringify({"labels": labels, "fields": fields, "bar": bar}))
+	file.store_string(JSON.stringify({"labels": labels, "fields": fields, "bar": bar, "featIcons": feat_icons}))
 	file.close()
 	print("Installed CX spell rows ", count, " retained=15 current=16")
 	return true

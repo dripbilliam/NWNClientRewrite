@@ -697,12 +697,14 @@ internal static unsafe class WorldSessionCheck
                     throw new InvalidDataException("Unexpected spell window under the loading panel.");
                 (finishLoading ?? throw new InvalidDataException("No loading control owner."))();
                 if (LoadScreen.PanelUp) throw new InvalidDataException("The loading control remained attached.");
-                void PresentSpellFrame()
+                void PresentSpellFrame() => PresentAndRead(null);
+                void PresentAndRead(Action? read)
                 {
                     long presented = vk.Presents;
                     WaitForCatalog();
                     FrameInputCheck.QueueGui();
                     frames.Run(FramePhase.PrePresent);
+                    read?.Invoke();
                     if (!ScreenOwner.Present(window.Handle)) throw new InvalidDataException("Spell window presentation failed.");
                     frames.Run(FramePhase.PostPresent);
                     if (vk.Presents != presented + 1 || vk.HostFrameHeld || vk.Faults != 0 || !window.Poll())
@@ -714,7 +716,7 @@ internal static unsafe class WorldSessionCheck
                     spells.AfterPresentation(frame, registry);
                 }
                 spells.Verify();
-                SpellChoiceCheck.Run(log, hooks, registry, reentry, PresentSpellFrame);
+                SpellChoiceCheck.Run(log, hooks, registry, reentry, PresentSpellFrame, PresentAndRead);
                 QuickbarSpellCheck.Run(reentry, PresentSpellFrame);
                 SpellCatalogCheck.Run(reentry);
             }

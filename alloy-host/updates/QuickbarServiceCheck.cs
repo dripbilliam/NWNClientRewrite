@@ -56,7 +56,7 @@ internal static class QuickbarServiceCheck
             throw new InvalidDataException("Inactive quickbar claimed a window.");
     }
 
-    internal static void CheckSpell(int slot, long packed, string icon, string title, bool reentry, Action present)
+    internal static void CheckSpell(int slot, long packed, string icon, string title, bool reentry, Action present, Action<int, int> cursor)
     {
         var view = _input ?? throw new InvalidDataException("Missing quickbar input.");
         if (view.Active || !KnobFile.Holding || !GameGate.InGame || string.IsNullOrEmpty(icon) ||
@@ -176,6 +176,11 @@ internal static class QuickbarServiceCheck
             if ((shift, ctrl, plain) != (1, 2, 0) || reads != 1 || after != 2 || !nui || !gui || !modal || !unfocused || !drag)
                 throw new InvalidDataException("Wrong CX quickbar held set, hover cache or pointer coverage.");
             CheckSlotDrag(view, slot, layout, cell, held, x, y, texture, present);
+            view.MouseX = x;
+            view.MouseY = y;
+            view.Dragging = true;
+            try { cursor(x, y); }
+            finally { view.Dragging = false; }
             view.MouseX = view.MouseY = -1;
             present();
             int mods = QuickbarService.StandaloneModifiers(false, reentry, false);

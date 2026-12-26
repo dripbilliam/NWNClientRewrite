@@ -90,7 +90,7 @@ namespace NWNAnalog.Upgrade
 {
     internal static class SpellChoiceCheck
     {
-        internal static void Run(ExtenderLog log, HookService hooks, SeamRegistry registry, bool reentry, Action present)
+        internal static void Run(ExtenderLog log, HookService hooks, SeamRegistry registry, bool reentry, Action present, Action<Action?> capture)
         {
             var player = SpellSnapshotCheck.Multiclass();
             var bar = new SpellDropCheck();
@@ -139,7 +139,8 @@ namespace NWNAnalog.Upgrade
                 casts.Casts.Count != 0 || casts.Cursors.Count != 0 || UiHost.HasPointerGrab || UiHost.AnySuppressChords ||
                 !SpellbookService.CheckRetired || !UiHost.Windows.SequenceEqual(before) || KnobFile.Writes != writes)
                 throw new InvalidDataException("Child spell drop leaked an action or owner.");
-            QuickbarServiceCheck.CheckSpell(sent.Slot, sent.Packed, assignedIcon, assignedTitle, reentry, present);
+            QuickbarServiceCheck.CheckSpell(sent.Slot, sent.Packed, assignedIcon, assignedTitle, reentry, present,
+                (x, y) => LiveArea.CheckQuickbarCursor(log, registry, x, y, capture));
         }
     }
 }
