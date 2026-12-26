@@ -12,6 +12,7 @@ internal static class QuickbarSpellCheck
         using var catalog = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")!));
         using var players = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
         var cleric = players.RootElement.EnumerateArray().Single(x => x.TryGetProperty("itemButtons", out _));
+        QuickbarServiceCheck.WithoutPanel();
         var bar = new CustomQuickbar();
         var columns = catalog.RootElement.GetProperty("bar");
         int[] indices = columns.GetProperty("indices").Deserialize<int[]>()!;
