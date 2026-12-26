@@ -58,7 +58,11 @@ internal sealed partial class LiveArea
         DbId root = body.Root;
         if (body.AdmissionOpen || !_poseOwners.ContainsKey(root) ||
             !_listeners.TryGetValue(root, out var owner) || owner.Id != id ||
+#if NWNANALOG_STANDALONE
+            !PoseInputs.Live(root))
+#else
             PoseService.StandaloneObject((nint)root.Value) != root)
+#endif
             throw new InvalidOperationException($"No live footstep owner for actor {id}.");
         _stepOpen = Weather.StandaloneFootstep(root, id, own, appearance, size, soft, skip,
                                              _playerId == id, surface, play);

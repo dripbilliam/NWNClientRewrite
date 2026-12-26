@@ -17,6 +17,8 @@ public sealed unsafe partial class AlloyRenderer
     internal static int RenderHeight { get; private set; }
 #if NWNANALOG_STANDALONE
     private static RendererSession? _rendererSession;
+    internal static HookService PoseHooks => _rendererSession?.Hooks ??
+        throw new InvalidOperationException("No active standalone renderer session.");
 #endif
 
     internal static VkBackend StartHost(ExtenderLog log)

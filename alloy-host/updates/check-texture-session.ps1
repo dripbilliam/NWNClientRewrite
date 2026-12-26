@@ -75,7 +75,7 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 $log = Join-Path $fixture 'session.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
 $rc = $LASTEXITCODE
-Get-Content $log | Select-String 'LIVE \(Rust\) for the grass|CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
+Get-Content $log | Select-String 'LIVE \(Rust\) for the grass|CX pose |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
 if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog release verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX loading art ready=True issued=' -Quiet) -or
@@ -90,6 +90,10 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'CX pose ray armed=True current=True renderer=True scene=True').Count -ne 8 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX pose floor hit=True').Count -ne 8 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX pose original DB=True ray=True armed=False before=False after=False').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX pose actor model=pmh0 .*ik=True steps=8 rays=[1-9][0-9]* tile=[1-9]').Count -ne 8 -or
+    @(Select-String -LiteralPath $log -Pattern 'CX pose walk .*steps=24 rays=[1-9][0-9]* tile=[1-9][0-9]* strided=[1-9]').Count -ne 8 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX pose callback failure surfaced after the native step.').Count -ne 8 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX pose detached with no live actor or callbacks.').Count -ne 8 -or
     @(Select-String -LiteralPath $log -Pattern 'CX grass tile ttr01_g01_01 eligible=[1-9][0-9]* surface3=[1-9]').Count -ne 8 -or
     @(Select-String -LiteralPath $log -Pattern 'CX grass atlas resident=[1-9][0-9]* full=True handle=True active=True name=grass references=1').Count -ne 4 -or
     @(Select-String -LiteralPath $log -Pattern 'CX grass submission blades=False card=True ').Count -ne 1 -or

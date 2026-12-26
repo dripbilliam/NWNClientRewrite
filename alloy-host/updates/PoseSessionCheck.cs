@@ -39,18 +39,24 @@ internal static class PoseSessionCheck
         public DbId Player => root;
         public int CreatureCount => 1;
         public int Reads, PlayerReads;
-        internal bool Withdrawn;
+        internal bool Withdrawn, Walking, Reject;
+        internal int Footfalls;
 
         DbId IStandalonePoseSource.Player { get { PlayerReads++; return Withdrawn ? default : Player; } }
 
         public bool TryActor(DbId obj, out StandalonePoseActor actor)
         {
             Reads++;
-            actor = new(root, 6, 0, 2f, 4f, 0, false, false, 1, 1, 16, 2, 2, 0);
+            if (Reject) throw new InvalidDataException("Actor input control.");
+            actor = new(root, 6, Walking ? 2 : 0, 2f, 4f, Walking ? 1 : 0, false, Walking, 1000, 1000, 16, 2, 3, 0);
             return obj == root && !Withdrawn;
         }
 
-        public void Footfall(DbId body) => throw new InvalidDataException("Standing character took a step.");
+        public void Footfall(DbId body)
+        {
+            if (!Walking || body != root) throw new InvalidDataException("Unexpected step owner.");
+            Footfalls++;
+        }
     }
 
     internal static unsafe void Exercise(ExtenderLog log, HookService hooks, SeamRegistry registry, DbId scene, nint world)
@@ -85,20 +91,38 @@ internal static class PoseSessionCheck
                     PoseInputs.Check();
                 }
                 DbAnim.GetAnimation(obj, "pause1", out float at, out _);
-                var stats = RustHost.AnimPoseStats(1, 0, 0);
-                var counters = System.Text.RegularExpressions.Regex.Match(stats,
-                    @"([0-9]+)\.0 gobs/f, ([0-9]+)\.0 rays/f, hits ([0-9]+)\.0 tile");
+                var idle = RustHost.TakePoseCheck();
                 Console.WriteLine($"CX pose actor model=pmh0 time={at} reads={source.Reads} player={source.PlayerReads} " +
-                    $"ik={AnimKnobs.FootIk.V} contacts={counters.Value}");
-                if (at <= 0 || source.Reads == 0 || source.PlayerReads == 0 || !counters.Success ||
-                    int.Parse(counters.Groups[1].Value) <= 0 || int.Parse(counters.Groups[3].Value) < 2)
+                    $"ik={AnimKnobs.FootIk.V} steps={idle.Steps} rays={idle.Rays} tile={idle.Tiles}");
+                if (at <= 0 || source.Reads == 0 || source.PlayerReads == 0 ||
+                    idle.Steps != 8 || idle.Tiles < 2 || idle.Placeables != 0)
                     throw new InvalidDataException("Missing CX foot contacts on the installed terrain.");
+                if (DbAnim.PlayAnimation(obj, "walk", 1, 0, 0) == 0)
+                    throw new InvalidDataException("Player could not walk.");
+                source.Walking = true;
+                for (int i = 1; i <= 24; i++)
+                {
+                    Facade.SetXform(obj, shell, new Vector3(2, 2 + i * .032f, -.34f), Quaternion.Identity);
+                    DbAnim.Animate(scene, .016f);
+                    PoseInputs.Check();
+                }
+                DbAnim.GetAnimation(obj, "walk", out float walk, out _);
+                var moving = RustHost.TakePoseCheck();
+                Console.WriteLine($"CX pose walk time={walk} steps={moving.Steps} rays={moving.Rays} " +
+                    $"tile={moving.Tiles} strided={moving.Strided} unvoiced={source.Footfalls}");
+                if (walk <= 0 || moving.Steps != 24 || moving.Tiles < 2 || moving.Strided < 1)
+                    throw new InvalidDataException("No native stride on installed walk.");
                 PoseInputs.Retire(obj);
                 source.Withdrawn = true;
                 DbAnim.Animate(scene, .016f);
                 PoseInputs.Check();
-                if (!RustHost.AnimPoseStats(1, 0, 0).Contains(" 0.0 gobs/f, 0.0 rays/f,"))
+                if (RustHost.TakePoseCheck() is not { Steps: 0, Rays: 0 })
                     throw new InvalidDataException("Retired actor still participating.");
+                source.Reject = true;
+                DbAnim.Animate(scene, .016f);
+                try { PoseInputs.Check(); throw new InvalidDataException("Actor callback failure lost."); }
+                catch (InvalidOperationException e) when (e.InnerException?.Message == "Actor input control.")
+                { Console.WriteLine("CX pose callback failure surfaced after the native step."); }
             }
             finally { PoseInputs.Release(source); }
         }

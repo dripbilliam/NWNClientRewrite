@@ -20,5 +20,17 @@ public static unsafe partial class RustHost
     internal static bool AnimSceneRayArmed() => cxrs_anim_scene_ray_armed() != 0;
     internal static nint AnimSceneRayWorldScene() => cxrs_anim_scene_ray_world_scene();
     internal static bool AnimPoseArmed() => cxrs_anim_pose_armed() != 0;
+
+    // Diagnostics only. Use one as the divisor to collect exact event totals
+    // from CX's period report. No gameplay or rendering decisions read this.
+    internal static (int Steps, int Rays, int Tiles, int Placeables, int Strided) TakePoseCheck()
+    {
+        var report = AnimPoseStats(1, 0, 0);
+        var match = System.Text.RegularExpressions.Regex.Match(report,
+            @" ([0-9]+)\.0 gobs/f, ([0-9]+)\.0 rays/f, hits ([0-9]+)\.0 tile \+ ([0-9]+)\.0 placeable/f, .*? ([0-9]+)\.0 strided,");
+        if (!match.Success) throw new InvalidDataException("Cannot read native CX pose counters.");
+        int Read(int i) => int.Parse(match.Groups[i].Value, System.Globalization.CultureInfo.InvariantCulture);
+        return (Read(1), Read(2), Read(3), Read(4), Read(5));
+    }
 }
 #endif

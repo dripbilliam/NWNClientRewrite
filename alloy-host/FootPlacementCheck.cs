@@ -22,15 +22,26 @@ internal sealed partial class LiveArea
             if (!ok) throw new InvalidDataException($"Foot inputs 23A {stage} failed. {detail}");
         }
         var source = (IStandalonePoseSource)this;
+#if NWNANALOG_STANDALONE
+        static bool Current(DbId id) => PoseInputs.Live(id);
+#else
+        static bool Current(DbId id) => !id.IsNull && PoseService.StandaloneObject((nint)id.Value) == id;
+#endif
+#if NWNANALOG_STANDALONE
+        Require(PoseRig.Db && RustHost.AnimPoseArmed() && DbAnim.PoseBefore != null && DbAnim.PoseAfter != null &&
+                AnimKnobs.FootIk.V && RustHost.AnimSceneRayArmed() && DbScene.World() == Scene &&
+                RustHost.AnimSceneRayWorldScene() == RequireSceneFacade(),
+#else
         Require(PoseService.Standalone && PoseRig.Db && RustHost.AnimPoseArmed() &&
                 DbAnim.PoseWearer != null && DbAnim.PoseBefore != null && DbAnim.PoseAfter != null && AnimKnobs.FootIk.V &&
                 SceneRay.Armed && SceneRay.WorldScene() == (nint)Scene.Value && DbScene.World() == Scene && RequireSceneFacade() != 0,
+#endif
             "standalone DB pose or scene ray inactive");
         if (stage == "feet-removed")
         {
             Require(ActorCount == 0 && ActorParts == 0 && PoseOwners == 0 && source.Player.IsNull &&
                 _poseHandles.Length > 0 && _poseHandles.All(o => !SceneDb.Objects.Valid(o) &&
-                !source.TryActor(o, out _) && PoseService.StandaloneObject((nint)o.Value).IsNull), "retained parts");
+                !source.TryActor(o, out _) && !Current(o)), "retained parts");
             return;
         }
         Require(stage is "feet-ramp" or "feet-turn" or "feet-turned" or "feet-stairs" or "feet-settle", "unknown stage");
@@ -46,7 +57,7 @@ internal sealed partial class LiveArea
         Require(actor.Posed && actor.Pieces.SequenceEqual(_poseHandles) && ActorCount == 1 &&
             source.Player == root && PoseOwners == _poseHandles.Length &&
             _poseHandles.All(o => SceneDb.ObjFacade[o.Index] != 0 && CX.Alloy.Seam.Facade.ObjectId(SceneDb.ObjFacade[o.Index]) == o && source.TryActor(o, out var a) &&
-                a.Owner == root && PoseService.StandaloneObject((nint)o.Value) == o), "changed owner or facade");
+                a.Owner == root && Current(o)), "changed owner or facade");
         for (int i = 0; !TexRegistry.TexturesReady(); ++i)
         {
             if (i >= 1800) throw new TimeoutException("Foot check textures did not become resident.");
@@ -97,10 +108,18 @@ internal sealed partial class LiveArea
         }
         var right = Joint(bones.RFoot);
         var left = Joint(bones.LFoot);
-        int rays = FootPlacement.Rays, hits = FootPlacement.Tile;
-        log.Info($"Foot inputs 23A {stage} armed={RustHost.AnimPoseArmed()} before={DbAnim.PoseBefore != null} after={DbAnim.PoseAfter != null} ray={SceneRay.Armed} rays={rays} sceneShell={SceneDb.SceneFacade[Scene.Index] != 0} actorShell={SceneDb.ObjFacade[root.Index] != 0} R={right} L={left} tile={hits} placeable={FootPlacement.Placeable}");
+#if NWNANALOG_STANDALONE
+        var contacts = RustHost.TakePoseCheck();
+        int rays = _footRays + contacts.Rays, hits = _footTileHits + contacts.Tiles;
+        int placeable = contacts.Placeables;
+        bool rayArmed = RustHost.AnimSceneRayArmed();
+#else
+        int rays = FootPlacement.Rays, hits = FootPlacement.Tile, placeable = FootPlacement.Placeable;
+        bool rayArmed = SceneRay.Armed;
+#endif
+        log.Info($"Foot inputs 23A {stage} armed={RustHost.AnimPoseArmed()} before={DbAnim.PoseBefore != null} after={DbAnim.PoseAfter != null} ray={rayArmed} rays={rays} sceneShell={SceneDb.SceneFacade[Scene.Index] != 0} actorShell={SceneDb.ObjFacade[root.Index] != 0} R={right} L={left} tile={hits} placeable={placeable}");
         Require(rays >= _footRays + 2 && hits >= _footTileHits + 2 && hits <= rays &&
-            FootPlacement.Placeable == 0, "missing CX tile contacts during animation");
+            placeable == 0, "missing CX tile contacts during animation");
         _footRays = rays;
         _footTileHits = hits;
 
@@ -110,9 +129,19 @@ internal sealed partial class LiveArea
         {
             var high = new Vector3(at.X, at.Y, point.Z + AnimKnobs.Max.V);
             var low = new Vector3(at.X, at.Y, point.Z - AnimKnobs.Max.V);
+#if NWNANALOG_STANDALONE
+            if (!SceneRay.DbCast(RequireSceneFacade(), high, low, CX.Alloy.Seam.Facade.ObjectShell(root),
+                    out var hit, out var shell, statics: true))
+                return float.NaN;
+            // CX returns no shell for static ground. The fixture has no placeables.
+            var support = shell == 0 ? default : CX.Alloy.Seam.Facade.ObjectId(shell);
+            Require(shell == 0 || (SceneDb.Objects.Valid(support) && (SceneDb.ObjFlags[support.Index] & ObjFlag.Tile) != 0),
+                $"Unexpected support below {at}");
+#else
             if (!SceneRay.Cast((nint)Scene.Value, high, low, (nint)root.Value, out var hit, out var obj, statics: true))
                 return float.NaN;
             Require(SceneRay.IsTile(obj) && !SceneRay.IsPlaceable(obj), $"wrong support {obj} below {at}");
+#endif
             return hit.Z;
         }
         var axis = stairs ? Vector3.UnitY * .30f : Vector3.UnitX * .10f;
@@ -126,7 +155,12 @@ internal sealed partial class LiveArea
         Vector3 expected = stairs ? new(.20f, .40f, .60f) : new(.5702f, .6127f, .6551f);
         Require(Vector3.Distance(new(low, mid, high), expected) < .003f, "wrong installed surface");
         Require(float.IsNaN(Height(new(-10, -10, 0))), "hit outside both tiles");
+#if NWNANALOG_STANDALONE
+        Require(RustHost.TakePoseCheck() is { Rays: 0, Tiles: 0, Placeables: 0 },
+            "inspection changed CX probe counts");
+#else
         Require(FootPlacement.Rays == rays && FootPlacement.Tile == hits, "inspection changed CX probe counts");
+#endif
         Require(error <= (stage == "feet-turn" ? .09f : .035f) &&
             right.Z - rightFloor is > .09f and < .23f && left.Z - leftFloor is > .09f and < .23f,
             $"ankles did not follow floor, spread={spread} floor={floor} error={error}");

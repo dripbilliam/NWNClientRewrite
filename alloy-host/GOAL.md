@@ -811,6 +811,12 @@ Reverified pushed 204f2715160b675280e53a1762fa1a4bbf25e3a0 and matching CX 0ca7c
 
 Keep the main client's model handles, stock BuildDbVtable, RigMap, PoseRig and SceneRay. PoseInputs.Bridge.cs and services/anim/pose/standalone_bridge.rs bind the actual world and expose actor data, contact delivery, retirement and release. Limit in-file Rust access to the missing pose startup and object reads in pose.rs and the locomotion inputs in anim/bridge.rs. Use CX's existing gait, skating, ranking and pose rules, without imitating original-game memory. No original checkout or managed CX changes. The actor test at this checkpoint still stops before pose::init because the FFI host context has a separate original-game gate.
 
+### 77. Give the bound pose service its standalone host context on v0.18.6
+
+Reverified pushed 2e964f1c52524f235f26dec0454533c1a5e675c5 with matching CX ba5a7771237c011255abdc4003d8d6bd245aa041. After #23A's input binding, the mounted player reached the stock managed PoseService.Initialize and failed before pose::init. The only cxrs_anim_pose_init caller in Rust uses with_ffi_host_ctx, whose with_host_context will only run on the original executable. The actual client owns a HookService and FrameRegistry but cannot provide that executable. Reusing the general service context would affect every service.
+
+Approve only the remaining #23A standalone startup access. The separate rust/cx_ffi/src/host/services/pose_bridge.rs uses those actual host objects, log, symbols and build records to call pose::init for the bound world. Declare that module in host/services.rs, expose just the binding predicate from pose/standalone_bridge.rs through pose.rs, and select the entry only at the existing pose initialization export in anim/service.rs. Absent bindings and the original game retain their regular checks. The general context, managed CX sources, SceneRay, solver, shaders and original startup are unchanged. No game handles are synthesized.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

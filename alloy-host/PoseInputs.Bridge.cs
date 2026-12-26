@@ -56,6 +56,7 @@ internal static unsafe class PoseInputs
     private static DbId _scene;
     private static nint _world;
     private static Exception? _failure;
+    private static bool _reported;
 
     internal static void Attach(ExtenderLog log, HookService hooks, IStandalonePoseSource source)
     {
@@ -106,14 +107,17 @@ internal static unsafe class PoseInputs
         _source = null;
         _scene = default;
         _world = 0;
-        var failure = _failure;
+        var failure = _reported ? null : _failure;
         _failure = null;
+        _reported = false;
         if (failure != null) throw new InvalidOperationException("Pose input failed.", failure);
     }
 
     internal static void Check()
     {
-        if (_failure != null) throw new InvalidOperationException("Pose input failed.", _failure);
+        if (_failure == null) return;
+        _reported = true;
+        throw new InvalidOperationException("Pose input failed.", _failure);
     }
 
     internal static bool Live(DbId id) =>

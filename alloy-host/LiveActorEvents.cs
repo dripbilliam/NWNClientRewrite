@@ -156,6 +156,9 @@ internal sealed partial class LiveArea
 
     private void CheckActorEvents()
     {
+#if NWNANALOG_STANDALONE
+        PoseInputs.Check();
+#endif
         if (EventFailure is not { } error) return;
         EventFailure = null;
         throw new InvalidOperationException("CX gameplay callback failed.", error);

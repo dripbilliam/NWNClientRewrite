@@ -48,11 +48,19 @@ internal sealed partial class LiveArea : IStandalonePoseSource
         return false;
     }
 
+#if NWNANALOG_STANDALONE
+    int IStandalonePoseSource.CreatureCount => ActorCount;
+#else
     bool IStandalonePoseSource.IsPlaceable(DbId obj) => _placeables.Contains(obj) && !_unposed.Contains(obj);
+#endif
 
     internal void StartPoses(ExtenderLog log)
     {
+#if NWNANALOG_STANDALONE
+        PoseInputs.Attach(log, CX.Alloy.AlloyRenderer.PoseHooks, this);
+#else
         PoseService.InitializeStandalone(log, this);
+#endif
         _poseStarted = true;
     }
 
@@ -89,14 +97,25 @@ internal sealed partial class LiveArea : IStandalonePoseSource
     private void RetirePoseOwner(Body body)
     {
         foreach (var piece in body.Pieces)
-            if (_poseOwners.Remove(piece)) PoseService.RetireStandalone(piece);
+        {
+            if (!_poseOwners.Remove(piece)) continue;
+#if NWNANALOG_STANDALONE
+            PoseInputs.Retire(piece);
+#else
+            PoseService.RetireStandalone(piece);
+#endif
+        }
     }
 
     private void EndPoses()
     {
         if (!_poseStarted) return;
         _poseStarted = false;
+#if NWNANALOG_STANDALONE
+        PoseInputs.Release(this);
+#else
         PoseService.ReleaseStandalone();
+#endif
         _poseOwners.Clear();
         _playerId = null;
     }
