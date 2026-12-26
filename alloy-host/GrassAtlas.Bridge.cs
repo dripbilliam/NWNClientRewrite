@@ -61,6 +61,11 @@ internal static unsafe partial class GrassField
         _standalone = world;
     }
 
+    // The pass collects the database scene set by DrawOwned, without game bins.
+    private static bool StandaloneWorldInPass
+        => _standalone is { } world && world.Scene == AlloyRenderer.DbPassScene &&
+           SceneDb.Scenes.Valid(world.Scene);
+
     // Resolve again each frame. A preview can be replaced before the next draw.
     private static int StandaloneAtlas(int material)
     {

@@ -193,6 +193,7 @@ internal static unsafe class WorldSessionCheck
                 RustHost.LoadBarState(out bool active, out bool skip, out _);
                 if (active || skip) throw new InvalidDataException("CX retained the loading bar after departure.");
                 if (reentry) Console.WriteLine("CX departure during loading hold verified.");
+                GrassField.RequireNoGrassResult();
                 Console.WriteLine($"CX module retired once at frame {seq}.");
                 var retired = RustHost.CasterSnapshot();
                 Console.WriteLine($"CX shadow departure after slot={retired.FrameSeq} " +
@@ -350,6 +351,7 @@ internal static unsafe class WorldSessionCheck
             int slot = RustHost.CasterSnapshot().FrameSeq;
             int baked = 0;
             int faces = 0;
+            bool switched = false, verifiedGrass = false;
             for (int frame = 0; frame < 360; ++frame)
             {
                 WaitForCatalog();
@@ -476,10 +478,23 @@ internal static unsafe class WorldSessionCheck
                     throw new InvalidDataException("Installed diffuse textures unresolved. " + TexRegistry.Note());
                 faces += submitted;
                 var delivered = LightmapBake.ObserveDelivery();
-                if (frame >= 3 && baked > 0 && delivered.Ready && !LightmapBake.Held) break;
+                if (switched)
+                {
+                    verifiedGrass = true;
+                    break;
+                }
+                if (frame >= 3 && baked > 0 && delivered.Ready && !LightmapBake.Held)
+                {
+                    GrassField.CheckGrassResident(scene);
+                    if (reentry) { verifiedGrass = true; break; }
+                    // Leave the first area on the presentation that switches from
+                    // cards to blades, before the GPU classification can arrive.
+                    Grass.Style.Set(Grass.StyleBlades);
+                    switched = true;
+                }
                 if (frame > 4) Thread.Sleep(8);
             }
-            GrassField.CheckGrassResident(scene);
+            if (!verifiedGrass) throw new InvalidDataException("The grass submission check never completed.");
             if (drive != null && (!driveSent || !driveReleased))
                 throw new InvalidDataException($"CX missed the current {drive} input.");
             RustHost.LoadBarState(out bool active, out bool canSkip, out _);
@@ -506,6 +521,7 @@ internal static unsafe class WorldSessionCheck
                 receivers == 0 || delivery.Landed < receivers ||
                 (reentry ? faces != 0 || delivery.Cached != delivery.Landed : faces == 0 || delivery.Cached != 0))
                 throw new InvalidDataException("Incomplete CX lightmap delivery.");
+            if (switched) GrassField.RequireGrassRead(scene);
         }
         finally
         {
@@ -522,6 +538,7 @@ internal static unsafe class WorldSessionCheck
             if (SceneDb.Tiles.Live != 0) throw new InvalidDataException("Grass terrain survived scene retirement.");
             if (world != 0) Facade.Retire(world);
             DbScene.Destroy(scene);
+            GrassField.RequireNoGrassResult();
         }
     }
 }

@@ -4,6 +4,16 @@ User direction, 18 December 2026 — actual NWNCX:EE Alloy, no translation layer
 
 ## Current rule and status
 
+### v0.18.6 #41 native grass draw and #43 atlas release with CX 0ca7c80f
+
+Reverified 7bfa2c74 and matching standalone 4a73f230 before §4.75. The current valid CX world in GrassAtlas.Bridge.cs supplies the scene identity to the standalone VkOn check in GrassField.Vk.cs. The original game keeps its original bin pointer condition. The standalone path has no simulated bin, private enable write, second material reader, copied shader, camera substitute or Godot drawing path.
+
+check-startup.ps1 with the installed KEY, native Rust and check-texture-session.ps1 exercised the installed TTR01 stream tile in eight worlds. MeshDefHas admitted one inline AABB and 35 surface-3 faces each time. The first presented world used texture cards. All 66 selected Rust test executions passed. Its submitted slot matched the real atlas ID. CX can report a patch plan even without a successful colour batch. The test therefore requires three distinct kind-specific lines from cx_alloy/src/world/mod.rs, emitted only for recorded passes with positive drawn counts. Rust reported two of two main grass batches, one velocity batch and one cascade batch. Those first-record lines are per kind, not a per-frame draw count.
+
+The first world switched to blades before leaving. The submitted atlas read was still awaiting its result at release. HostEnd advanced the generation and released the read, references, settings and inputs. CX's own revoke removed the terrain. No stale classification or residual patch survived. Three returning world presentations classified the 256x256 installed atlas via Vulkan, recognized all four blade regions and planned 3920 near blade records per scene. Two of those entries exercised held movement. The other four worlds left during a loading hold. The missing atlas and intentionally absent solid_noise checks were rejected. Two window lifetimes completed ten presentations and resizing with zero faults.
+
+Remaining work includes actor-dependent grass parting with modular grafts. The new VisitPusherObject still rejects empty root bounds. The update does not yet have the live pose interfaces in LiveActorMotion.cs. Do not port the prior WalkPushers exception without retesting those actors. The full updated project still produced the same 120 declaration errors across 29 files. The four production entry and grass files checked without local semantic errors. The preserved client compiled separately. No live updated DensePerf session or whole-client claim. The package licence and NwSync store self-checks still skip on this isolated host.
+
 ### v0.18.6 #41 and #43 native atlas binding control with 4a73f230
 
 After the verified 38a21a28 checkpoint, §4.74 provides the sampler with the active ID through GrassAtlas.Bridge.cs. In the isolated TTR01 scene the native registry reported name 1073741855 for the installed grass texture. GrassField.ResolveTextures returned 1073741855 at slot 3 and zero at retired slot 17. CX has no original-game CPU copy to read, so Classified now receives that absence and retains its own Vulkan path. The stronger draw test still failed at HostRecorded as expected. Blade readback has yet to execute.

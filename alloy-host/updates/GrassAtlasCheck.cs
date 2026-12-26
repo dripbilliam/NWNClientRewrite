@@ -30,6 +30,7 @@ namespace CX.Alloy
         {
             void Write(int slot, string name)
                 => HostMaterial(slot, name, 5f, 1.2f, new(.5f, .6f, .3f), new(.3f, .4f, .8f), new Vector4(.25f));
+            RequireNoGrassResult();
             Console.WriteLine($"CX grass startup off={_off} gameBins={!_binBucket.IsNull} records={!_grassInfo.IsNull} " +
                 $"reader={TexRegistry.CatalogReader != null} world={SceneDb.SceneIsWorld[scene.Index]}");
             CheckGrassOwner(scene);
@@ -67,7 +68,7 @@ namespace CX.Alloy
             NWNAnalog.Upgrade.WorldSessionCheck.WaitForCatalog();
             CheckStandaloneAtlases(scene);
             TexId id = _standalone!.Atlases[3];
-            if (_grassInfo.IsNull || _grassInfo.Count != MaxGrassMaterials || GrassInfo(3).Ptr != HostRecord(3).Ptr ||
+            if (_cls[3].Done || _grassInfo.IsNull || _grassInfo.Count != MaxGrassMaterials || GrassInfo(3).Ptr != HostRecord(3).Ptr ||
                 !AnyGrassMaterialInUse() || GrassInfo(3).InUse == 0 || GrassInfo(17).InUse != 0 ||
                 TexRegistry.GrassCheckReferences(id) != 1 || TexRegistry.ResrefOf(id) != "grass")
                 throw new InvalidDataException($"Wrong grass input. Atlas {TexRegistry.ResrefOf(id)} references={TexRegistry.GrassCheckReferences(id)}.");
@@ -106,10 +107,32 @@ namespace CX.Alloy
                 throw new InvalidDataException("Missing the requested CX grass style.");
         }
 
+        internal static void RequireGrassRead(DbId scene)
+        {
+            CheckStandaloneAtlases(scene);
+            TexId id = _standalone!.Atlases[3];
+            if (_gr.M != 3 || _gr.Pending || _gr.Buf.IsNull || _gr.Cl == null || _cls[3].Done ||
+                !TexRegistry.TryResident(id, out uint tid, out _) || tid != _gr.Tid)
+                throw new InvalidDataException($"Expected a submitted grass read at departure. material={_gr.M} " +
+                    $"pending={_gr.Pending} classified={_cls[3].Done} buffer={!_gr.Buf.IsNull}.");
+            Console.WriteLine($"CX grass departing with submitted read material={_gr.M} atlas={tid} generation={_gr.Gen}");
+        }
+
+        internal static void RequireNoGrassResult()
+        {
+            if (_cls[3].Done || _gr.M >= 0 || _standalone != null || _dbListN != 0 || _faceCount != 0 ||
+                _bladesResident != 0 || VkLast(out _).Patches != 0)
+                throw new InvalidDataException("A departed scene left grass data or a completed read.");
+        }
+
         internal static void CheckGrassDeparture(DbId scene)
         {
             TexId id = _standalone?.Atlases[3] ?? default;
+            int oldGeneration = _gr.Gen;
+            bool pending = _gr.M >= 0;
             HostEnd(scene);
+            if (pending && oldGeneration == _gr.Gen)
+                throw new InvalidDataException("The departing grass callback still owns the readback buffer.");
             if (_standalone != null || _gr.M >= 0 || _gr.Pending || !_gr.Buf.IsNull || _gr.Cl != null ||
                 VkOn || !_grassInfo.IsNull || _grassEnabled != null || _farDist != null || _nearRadius != null ||
                 TexRegistry.GrassCheckReferences(id) != 0 || HostRecord(3).InUse != 0)

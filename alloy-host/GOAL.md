@@ -799,6 +799,12 @@ Carried §4 item 9 after reverifying pushed project 38a21a2830e8af147cdc822a3e8e
 
 GrassAtlas.Bridge.cs reads the currently resident texture ID from the native registry for the live material. Limit the separate branch changes to the source read in GrassField.Samplers.cs and the absent original CPU image input in GrassField.Blades.cs. TexScan already accepts a null image and CX handles Vulkan readback, classification and buffer ownership. Preserve the original game reads, all presence decisions and the active scene release. Test the sampler on both the held material and an unused slot before engaging the world gate. The draw and blade checks remain separate requirements.
 
+### 75. Accept the live grass scene for #41 on v0.18.6
+
+With §4.74 active, the installed tile had a resident atlas matched by the original sampler, yet GrassField.HostRecorded failed because GrassField.VkOn still required a bin list from the original executable. CX's Collect uses only CollectDb and the current database scene. No bin object exists for this input. A project bridge can identify the scene but cannot satisfy the private original pointer condition. An invented list or forced enable flag would be invalid.
+
+Carried §4 item 8 after reverifying pushed project 7bfa2c74d7d2c3437636b576cbbf2f6b44a706bf and standalone 4a73f2303367602cc027a423002acb78b10200ba. The separate branch reads only the presence of the active standalone scene in place of the original bin address in GrassField.Vk.cs. GrassAtlas.Bridge.cs supplies the exact scene identity and validity from the live pass. Leave the original game input, enabled setting, failure latches, collection, shader selection, classification, scatter, submission and revocation with CX. The startup check uses both stock grass styles on TTR01 and leaves on the actual frame with a pending Vulkan read.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
