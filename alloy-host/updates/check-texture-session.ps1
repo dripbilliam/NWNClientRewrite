@@ -327,6 +327,11 @@ if ($rc -or
 }
 
 foreach ($sessionLog in $log,$modelLog) {
+    foreach ($again in 'False','True') {
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell catalog reentry=$again rows=[1-9]\d* named=[1-9]\d* high=[1-9]\d* parents=[1-9]\d* refresh=clean invalid=refused released=all$").Count -ne 1) {
+            throw "Missing CX spell catalog on reentry=$again"
+        }
+    }
     foreach ($marker in 'CX original @model:jar Prepare unavailable, card texture still live after document and context close.',
                       'CX two windows held distinct jar textures and scenes, closing one kept the other lit.') {
         if (@(Select-String -LiteralPath $sessionLog -SimpleMatch $marker).Count -ne 1) { throw "Missing window control $marker" }

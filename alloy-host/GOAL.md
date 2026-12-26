@@ -1063,6 +1063,12 @@ Self-approved only the missing #44 physical key input after verifying project 9b
 
 Allow only the hold input at that call site on the separate branch and a standalone entry in the existing Rust input bridge calling the unchanged core peek_holds with the actual down bit. Keep the focused owner and C# binding in named NWNAnalog files. Deliver repeats through the existing CX PeekEats before the owner check, including in the pregame and spell window input paths. Preserve CX's chord parsing, start, hold, consumption, release and drawing decisions, original startup and the pristine tree. No event latch, global key logging or keyboard interception.
 
+### 120. Connect the active spell catalog to v0.18.6 SpellbookNative
+
+Carry forward only the approved #39 spell table access after verifying pushed project f2340b767b634a4811c023e15ca1a6d5cb77dd9e and matching standalone d9f632ce0febd7c33798f935e2b720c4d958d106. On entry and reentry in both installed sessions, the real producer returned 840 physical spell rows and 751 named spells. The unchanged GetSpellInfo resolved none. It is static on a non-partial class. After its cache check it reads only a CNWRules pointer from original-game startup. No API admits standalone rows. A separate bridge alone would have to forge a rules object, prefill the private cache or construct SpellInfo itself.
+
+Limit the separate source branch to the read in SpellbookNative.GetSpellInfo and letting its existing ReadValidSubSpells loop take the raw child span. Keep the engine overload. Put the live table, physical fields including FeatID, ownership, replacement and release in NWNAnalog's SpellCatalog.Bridge.cs. Use CX's existing ClearCaches, icon decoding, names, fallback IDs, validation, sub-radial selection and cache. No original executable change, shader, fabricated pointer, private cache writes, spell selection, action, snapshot or window exception here.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
