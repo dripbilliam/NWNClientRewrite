@@ -53,15 +53,16 @@ internal sealed partial class LiveArea
     private int _areaFlags;
     private Vector3 _attenuation;
 
-    internal void SetLighting(int areaFlags, bool night, bool shadows, Vector3 ambient, Vector3 diffuse,
+    internal unsafe void SetLighting(int areaFlags, bool night, bool shadows, Vector3 ambient, Vector3 diffuse,
                               Vector3 direction, Vector3 curve, byte chanceLightning = 0)
     {
         if (!float.IsFinite(ambient.LengthSquared()) || !float.IsFinite(diffuse.LengthSquared()) ||
             !float.IsFinite(direction.LengthSquared()) || !float.IsFinite(curve.LengthSquared()) ||
             curve.X <= 0 || curve.Y <= 0 || curve.Z < curve.Y)
             throw new InvalidDataException("Invalid area palette, direction or enhanced lamp settings.");
-        _lighting = _areaLights.Set(Scene, shadows, ambient, diffuse, direction,
-            areaFlags, night, new(_width, _cells / _width), curve.X, chanceLightning);
+        _lighting = _areaLights.Set(Scene, ambient, diffuse, direction,
+            areaFlags, night, new(_width, _cells / _width), curve.X, chanceLightning, LiveClient.NewAurObject);
+        SunShadows = shadows;
         _areaFlags = areaFlags;
         _attenuation = curve;
     }
@@ -116,7 +117,8 @@ internal sealed partial class LiveArea
     }
 #endif
 
-    internal bool SunShadows => _areaLights.SunShadows;
+    // Authored area setting for diagnostics. CX decides whether to cast.
+    private bool SunShadows { get; set; }
 
     internal object LightStats() => new
     {
@@ -168,5 +170,6 @@ internal sealed partial class LiveArea
         _dayNight = null;
 #endif
         _areaLights.Dispose();
+        SunShadows = false;
     }
 }

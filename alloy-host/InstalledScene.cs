@@ -50,7 +50,6 @@ internal sealed class InstalledScene : IDisposable, IResourceSource
             Scene = DbScene.Create("sceneWorldNWNAnalog");
             if (Scene.IsNull) throw new InvalidOperationException("Alloy scene allocation failed.");
             SceneDb.SceneIsWorld[Scene.Index] = true;
-            SceneDb.SceneAmbient[Scene.Index] = new Vector3(.26f);
 
             ObjectId = SceneDb.Objects.Alloc();
             if (ObjectId.IsNull) throw new InvalidOperationException("Alloy model allocation failed.");

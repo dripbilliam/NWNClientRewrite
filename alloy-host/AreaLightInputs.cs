@@ -6,11 +6,11 @@ using CX.Engine;
 
 namespace NWNAnalog.AlloyHost;
 
-// One native pair per area. The client supplies scene records and CX's
-// DbLights walk chooses and publishes the directional light.
+// One installed Aurora sun per world. CX owns its part tree, light registry,
+// directional classification, color correction and shadow direction.
 internal sealed class AreaLightInputs : IDisposable
 {
-    private DbId _sky, _ambient, _diffuse;
+    private DbId _sun;
 
 #if NWNANALOG_STANDALONE
     // The original table is indexed by physical row. CX reads it only on a
@@ -63,65 +63,56 @@ internal sealed class AreaLightInputs : IDisposable
     }
 #endif
 
-    internal bool SunShadows => SceneDb.Lights.Valid(_diffuse) && SceneDb.LitShadow[_diffuse.Index];
-
-    // Alloy's own scene light records. Both belong to the area, independent
-    // of the local lights carried by tiles and actors. A reach past the
-    // directional threshold identifies the sun in DbLights.Walk.
-    private DbId AreaLight(bool ambient)
+    private static unsafe DbId CreateSun(DbId scene, nint world, delegate* unmanaged<nint, nint, nint, nint> create)
     {
-        const float reach = 10000f; // DbLights.SunReach
-        var id = SceneDb.Lights.Alloc();
-        if (id.IsNull) throw new InvalidOperationException("Alloy area light allocation failed.");
-        int k = id.Index;
-        SceneDb.LitObj[k] = _sky;
-        SceneDb.LitTile[k] = default;
-        SceneDb.LitPart[k] = SceneDb.LitMainSlot[k] = -1;
-        SceneDb.LitDef[k] = null;
-        SceneDb.LitPriority[k] = 0;
-        SceneDb.LitRange[k] = SceneDb.LitRangeAlt[k] = reach;
-        SceneDb.LitMultiplier[k] = 1f;
-        SceneDb.LitAmbientOnly[k] = ambient;
-        SceneDb.LitDynamic[k] = true;
-        SceneDb.LitShadow[k] = false;
-        SceneDb.LitPos[k] = Vector3.Zero;
-        return id;
+        if (create == null) throw new InvalidOperationException("Missing CX sun factory.");
+        nint shell;
+        fixed (byte* model = "gidy_sun\0"u8)
+        fixed (byte* name = "sun\0"u8)
+            shell = create((nint)model, (nint)name, 0);
+        if (shell == 0) throw new InvalidDataException("Missing installed gidy_sun.");
+        DbId sun = Facade.ObjectId(shell);
+        if (!SceneDb.Objects.Valid(sun)) throw new InvalidDataException("Invalid CX sun object.");
+        try
+        {
+            if (SceneDb.ObjModel[sun.Index] == null || ObjectSlots.PartByName(sun, "gidy_sun_amb") < 0 ||
+                ObjectSlots.PartByName(sun, "gidy_sun_diff") < 0)
+                throw new InvalidDataException("CX could not build the installed sun lights.");
+            ObjectSlots.JoinScene(sun, shell, scene, world);
+            if (SceneDb.ObjScene[sun.Index] != scene || Facade.SceneWord(shell) != world)
+                throw new InvalidOperationException("CX refused the sun scene.");
+            return sun;
+        }
+        catch
+        {
+            ObjectSlots.DestroyRecord(sun);
+            throw;
+        }
     }
 
-    internal FrameHoist Set(DbId scene, bool shadows, Vector3 ambient, Vector3 diffuse, Vector3 direction,
-        int areaFlags, bool night, Vector2 tiles, float radius, byte chanceLightning)
+    internal unsafe FrameHoist Set(DbId scene, Vector3 ambient, Vector3 diffuse, Vector3 direction,
+        int areaFlags, bool night, Vector2 tiles, float radius, byte chanceLightning,
+        delegate* unmanaged<nint, nint, nint, nint> create)
     {
-        if (_sky.IsNull)
-        {
-            _sky = SceneDb.Objects.Alloc();
-            if (_sky.IsNull) throw new InvalidOperationException("Alloy could not allocate the area light owner.");
-            int o = _sky.Index;
-            DbFeed.InitObject(o);
-            SceneDb.ObjKindOf[o] = ObjKind.Empty;
-            SceneDb.ObjModel[o] = null;
-            SceneDb.ObjPos[o] = Vector3.Zero;
-            SceneDb.ObjRot[o] = Quaternion.Identity;
-            SceneDb.ObjScale[o] = 1f;
-            DbScene.JoinNew(scene, _sky);
-            DbAnim.ObjectCreated(_sky);
-            _ambient = AreaLight(true);
-            _diffuse = AreaLight(false);
-        }
+        if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index])
+            throw new InvalidOperationException("Invalid CX sun scene.");
+        nint world = SceneDb.SceneFacade[scene.Index];
+        if (world == 0 || Facade.SceneId(world) != scene)
+            throw new InvalidOperationException("Missing CX world facade.");
+        if (_sun.IsNull) _sun = CreateSun(scene, world, create);
+        if (!SceneDb.Objects.Valid(_sun) || SceneDb.ObjScene[_sun.Index] != scene)
+            throw new InvalidOperationException("Stale CX sun owner.");
+        nint shell = Facade.ObjectShell(_sun);
+        if (shell == 0 || Facade.ObjectId(shell) != _sun || Facade.SceneWord(shell) != world)
+            throw new InvalidOperationException("Stale CX sun facade.");
 
-        SceneDb.SceneAmbient[scene.Index] = SceneDb.LitColour[_ambient.Index] = ambient;
-        int d = _diffuse.Index;
-        SceneDb.LitColour[d] = diffuse;
-        SceneDb.LitShadow[d] = shadows;
-#if NWNANALOG_STANDALONE
-        // DbLights.AreaTerm owns normalization, zero rejection and the direction
-        // shared by the lighting and shadow passes.
-        SceneDb.LitPos[d] = direction * SceneDb.LitRange[d];
-#else
-        Vector3 position = direction.LengthSquared() > 1e-8f
-            ? Vector3.Normalize(direction) * SceneDb.LitRange[d] : Vector3.Zero;
-        if (SceneDb.LitPos[d] != position) FrameInputs.HasSun = false;
-        SceneDb.LitPos[d] = position;
-#endif
+        SceneAmbientInput.Set(world, ambient);
+        DbLights.SunColour(true, ambient);
+        DbLights.SunColour(false, diffuse);
+        // The original area's SetGlobalLightDirection places gidy_sun at this
+        // distance (CX Framework/SymbolMap.cs). CX reads radius from the model.
+        Facade.SetXform(_sun, shell, direction * 9233.093f, Quaternion.Identity);
+        DbAnim.ComposeFor(_sun);
         return new FrameHoist
         {
             // The snapshot uses the area identity only for cache invalidation.
@@ -150,15 +141,7 @@ internal sealed class AreaLightInputs : IDisposable
 
     public void Dispose()
     {
-        FrameInputs.HasSun = false;
-        if (SceneDb.Lights.Valid(_ambient)) SceneDb.Lights.Free(_ambient);
-        if (SceneDb.Lights.Valid(_diffuse)) SceneDb.Lights.Free(_diffuse);
-        if (SceneDb.Objects.Valid(_sky))
-        {
-            DbScene.ObjectDied(_sky);
-            DbAnim.ObjectRetired(_sky);
-            SceneDb.Objects.Free(_sky);
-        }
-        _sky = _ambient = _diffuse = default;
+        if (SceneDb.Objects.Valid(_sun)) ObjectSlots.DestroyRecord(_sun);
+        _sun = default;
     }
 }

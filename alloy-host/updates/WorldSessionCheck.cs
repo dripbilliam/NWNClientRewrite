@@ -216,7 +216,7 @@ internal static unsafe class WorldSessionCheck
             }
         }
         if (SceneDb.Scenes.Live != 0 || SceneDb.Cameras.Live != 0 || SceneDb.Objects.Live != 0 ||
-            SceneDb.Lights.Live != 0 || ModelCache.Resident != 0 || TexRegistry.InFlight != 0 || ScreenOwner.Owned)
+            SceneDb.Lights.Live != 0 || DbInputs.LightCount != 0 || ModelCache.Resident != 0 || TexRegistry.InFlight != 0 || ScreenOwner.Owned)
             throw new InvalidDataException("World session retained resources.");
     }
 
@@ -285,6 +285,9 @@ internal static unsafe class WorldSessionCheck
         DbId scene = DbScene.Create("sceneWorldNWNAnalog");
         DbId camera = DbCamera.Create(FacadeParts.NewCameraObject("camera"));
         var lights = new AreaLightInputs();
+        var create = (delegate* unmanaged<nint, nint, nint, nint>)registry.Replacements
+            .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
+        DbId sun = default;
         var lamp = new LampSessionCheck();
         var vision = new VisionSessionCheck();
         FrameHoist lighting = default;
@@ -383,8 +386,14 @@ internal static unsafe class WorldSessionCheck
                 float projection = step.Frame.ProjectionAlpha;
                 var live = DayNightBlend.FromRust(in step.Frame);
                 var direction = DayNightBlend.FromRust(step.Direction);
-                lighting = lights.Set(scene, current.Words[night ? 13 : 14] != 0, live.Light.Ambient,
-                    live.Light.Diffuse, direction, current.Words[12], night, Vector2.One, 1f, checked((byte)current.Words[15]));
+                int tileLights = SceneDb.Lights.Live;
+                Vector3 guiAmbient = SceneFeed.LightingAt(gui, default);
+                if (frame == 0) InstalledDayNightCheck.CheckSunInput(lights, scene, gui, world);
+                lighting = lights.Set(scene, live.Light.Ambient,
+                    live.Light.Diffuse, direction, current.Words[12], night, Vector2.One, 1f, checked((byte)current.Words[15]), create);
+                if (SceneDb.Lights.Live != tileLights || SceneDb.SceneAmbient[scene.Index] != live.Light.Ambient ||
+                    SceneFeed.LightingAt(gui, default) != guiAmbient)
+                    throw new InvalidDataException("Scene ambient or light ownership changed.");
                 lighting.PlaceableLights = lamp.Count;
                 if (frame == 0) DbCamera.SetClipDist(camera, .5f, 45f);
                 AreaLightInputs.PublishFog(scene, world, ref lighting, live.Light.Fog, (int)live.Light.FogAmount, 10f, 45f);
@@ -530,11 +539,14 @@ internal static unsafe class WorldSessionCheck
                 Console.WriteLine($"CX shadow slot={caster.FrameSeq} bounds={CasterGatherVk.BoundsStanding} " +
                     $"views={CasterPass.LastViews} cascades={CasterPass.CascadeCount} fresh={CasterPass.CascadesFresh}");
                 ++slot;
+                if (frame == 0) sun = InstalledDayNightCheck.RegisteredSun(scene);
                 bool blind = vision.Verify(scene, lighting.FogColour);
                 if (caster.FrameSeq != slot || !FrameInputs.HasCamera || !FrameInputs.HasFocus ||
                     FrameInputs.Interior != lighting.Interior)
                     throw new InvalidDataException("CX missed the camera or shadow frame.");
-                if (!blind && (!FrameInputs.HasSun || !FrameInputs.HasAreaDiffuse ||
+                if (!blind && (!FrameInputs.HasSun || !FrameInputs.HasAreaDiffuse || !FrameInputs.HasAreaAmbient ||
+                    (FrameInputs.AreaAmbient == Vector3.Zero) != (live.Light.Ambient == Vector3.Zero) ||
+                    (FrameInputs.AreaDiffuse == Vector3.Zero) != (live.Light.Diffuse == Vector3.Zero) ||
                     Vector3.Distance(FrameInputs.AreaDiffuseDir, Vector3.Normalize(direction)) > 1e-5f ||
                     FrameInputs.SunDir != -FrameInputs.AreaDiffuseDir))
                     throw new InvalidDataException("CX lost the active area direction between shading and cascades.");
@@ -574,6 +586,7 @@ internal static unsafe class WorldSessionCheck
                         if (lightPhase < 4)
                         {
                             if (staged != 1) throw new InvalidDataException("No single shaft for projection check.");
+                            Console.WriteLine($"CX sun palette phase={lightPhase} blackAmbient={FrameInputs.AreaAmbient == Vector3.Zero} cascades={CasterPass.CascadeCount}");
                             InstalledDayNightCheck.Verify(lightPhase++, projection);
                             continue;
                         }
@@ -670,10 +683,12 @@ internal static unsafe class WorldSessionCheck
             if (view != 0) Facade.Retire(view);
             DbCamera.Destroy(camera);
             lights.Dispose();
+            InstalledDayNightCheck.VerifySunRelease(sun);
             LiveClient.RetireUntiledPlacements(scene);
             if (SceneDb.Tiles.Live != 0) throw new InvalidDataException("Grass terrain survived scene retirement.");
             if (world != 0) Facade.Retire(world);
             DbScene.Destroy(scene);
+            if (!sun.IsNull) InstalledDayNightCheck.RejectNonWorld(lights, scene);
             GrassField.RequireNoGrassResult();
         }
     }

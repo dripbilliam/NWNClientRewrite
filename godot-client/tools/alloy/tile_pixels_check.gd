@@ -482,9 +482,9 @@ func _run(folder: String, install: String) -> void:
 			_check(retired.get("generation") == -1 and retired.get("tiles") == 0
 					and retired.get("textureReferences") == 0, "area or texture references survived retirement")
 			var models: Dictionary = retired.get("modelRetirement", {})
-			# 46 world and HUD models plus the nine installed action marker models.
-			_check(models.get("before") == 55 and models.before == models.evicted and models.remaining == 0
-					and models.observed == 55 and models.indexed == 0 and models.held == [], "world or panel models survived " + str(models))
+			# 46 world and HUD models, nine action markers and the installed gidy_sun.
+			_check(models.get("before") == 56 and models.before == models.evicted and models.remaining == 0
+					and models.observed == 56 and models.indexed == 0 and models.held == [], "world or panel models survived " + str(models))
 	var closed := _call(&"shutdown")
 	stream.free()
 	_finished = closed and _pixels_verified and not _failed

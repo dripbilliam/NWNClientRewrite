@@ -71,6 +71,58 @@ internal static class InstalledDayNightCheck
         return owner.Sample(scene, area.Words, area.Moon, area.Sun, elapsed, 120, .016f, out night);
     }
 
+    internal static unsafe void CheckSunInput(AreaLightInputs lights, DbId scene, DbId gui, nint world)
+    {
+        try
+        {
+            lights.Set(scene, default, default, default, 0, false, Vector2.One, 1f, 0, null);
+            throw new InvalidDataException("Accepted a missing sun factory.");
+        }
+        catch (InvalidOperationException e) when (e.Message == "Missing CX sun factory.") { }
+        RejectNonWorld(lights, gui);
+        SceneAmbientInput.Set(world, new(.11f, .62f, .09f));
+        if (SceneDb.SceneAmbient[scene.Index] != new Vector3(.11f, .62f, .09f))
+            throw new InvalidDataException("CX scene ambient entry did not execute.");
+    }
+
+    internal static unsafe void RejectNonWorld(AreaLightInputs lights, DbId scene)
+    {
+        try { lights.Set(scene, default, default, default, 0, false, Vector2.One, 1f, 0, null); }
+        catch (InvalidOperationException e) when (e.Message == "Invalid CX sun scene.") { return; }
+        throw new InvalidDataException("CX sun accepted a GUI or retired scene.");
+    }
+
+    // CX registers model lights in the created-part fold of the first frame.
+    internal static DbId RegisteredSun(DbId scene)
+    {
+        DbId sun = default;
+        int ambientParts = 0, diffuseParts = 0;
+        for (int k = 0; k < DbInputs.LightCount; ++k)
+        {
+            if (!DbInputs.Light(k, out var light) || SceneDb.ObjScene[light.Obj.Index] != scene ||
+                SceneDb.ObjSeamModelName[light.Obj.Index] != "gidy_sun") continue;
+            Console.WriteLine($"CX sun part={light.Part} tile={light.Lit} reach={light.Radius} position={light.Position}");
+            if (light.Lit >= 0 || light.Radius != 100000f || (!sun.IsNull && light.Obj != sun))
+                throw new InvalidDataException("Unexpected sun range, tile ownership or second model.");
+            sun = light.Obj;
+            if (DbInputs.AmbientOnly(in light)) ++ambientParts;
+            else ++diffuseParts;
+        }
+        if (ambientParts != 1 || diffuseParts != 1) throw new InvalidDataException("Missing CX sun parts.");
+        Console.WriteLine("CX ambient scene isolated, gidy_sun one ambient and one diffuse, no tile rows");
+        return sun;
+    }
+
+    internal static void VerifySunRelease(DbId sun)
+    {
+        if (sun.IsNull) return;
+        if (SceneDb.Objects.Valid(sun)) throw new InvalidDataException("Retained CX sun object.");
+        for (int k = 0; k < DbInputs.LightCount; ++k)
+            if (DbInputs.Light(k, out var retired) && retired.Obj == sun)
+                throw new InvalidDataException("Retained CX sun part.");
+        Console.WriteLine("CX sun object and parts retired");
+    }
+
     internal static void Verify(int phase, float projection)
     {
         float expected = phase switch { 0 => .05f, 1 => -.0375f, 2 => 0, 3 => .025f, _ => throw new InvalidDataException() };

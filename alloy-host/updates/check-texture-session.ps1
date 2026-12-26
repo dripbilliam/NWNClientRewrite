@@ -101,6 +101,9 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -Pattern '^CX preview phase=[12] clip=White_15m world=False').Count -ne 12 -or
     @(Select-String -LiteralPath $log -Pattern '^CX preview phase=3 clip=Blue_5m world=False').Count -ne 6 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX preview light objects released').Count -ne 3 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX ambient scene isolated, gidy_sun one ambient and one diffuse, no tile rows').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -Pattern '^CX sun palette phase=[0-3] ').Count -ne 16 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX sun object and parts retired').Count -ne 4 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX lightning flash sky=True sheet=True aerial=True color=knob').Count -ne 4 -or
     @(Select-String -LiteralPath $log -Pattern 'CX lightning bolt active=True sheet=False segments=[1-9][0-9]* generations=1$').Count -ne 4 -or
     (Select-String -LiteralPath $log -Pattern 'Vulkan storm .* REFUSED' -Quiet) -or
@@ -237,6 +240,9 @@ if ($rc -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX preview phase=[12] clip=White_15m world=False').Count -ne 12 -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX preview phase=3 clip=Blue_5m world=False').Count -ne 6 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX preview light objects released').Count -ne 3 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX ambient scene isolated, gidy_sun one ambient and one diffuse, no tile rows').Count -ne 4 -or
+    @(Select-String -LiteralPath $modelLog -Pattern '^CX sun palette phase=[0-3] ').Count -ne 16 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX sun object and parts retired').Count -ne 4 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX native catalog release verified').Count -ne 1 -or
     (Select-String -LiteralPath $modelLog -Pattern 'SCRIPT ERROR|^ERROR|CX world check failed|Vulkan storm .* REFUSED' -Quiet)) {
     Get-Content $modelLog -Tail 20
