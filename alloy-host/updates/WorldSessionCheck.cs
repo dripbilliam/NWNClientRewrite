@@ -291,7 +291,7 @@ internal static unsafe class WorldSessionCheck
         }
         nint world = Facade.Mint(FacadeKind.Scene, scene);
         nint view = Facade.Mint(FacadeKind.Camera, camera);
-        DbId guiCamera = default, brazier = default;
+        DbId guiCamera = default, brazier = default, shaft = default;
         nint guiView = 0;
         try
         {
@@ -339,6 +339,7 @@ internal static unsafe class WorldSessionCheck
                 throw new InvalidDataException("CX missed the area acknowledgement.");
             EmitterSessionCheck.Scope(scene, gui);
             if (leaveDuringHold) return;
+            shaft = BeamSessionCheck.Place(scene, world);
             guiCamera = DbCamera.Create(FacadeParts.NewCameraObject("pnl_loadscreen"));
             guiView = Facade.Mint(FacadeKind.Camera, guiCamera);
             DbCamera.AttachToScene(guiCamera, gui);
@@ -511,6 +512,7 @@ internal static unsafe class WorldSessionCheck
                         contactProbes = FootstepSessionCheck.Run(source, log, hooks, registry, scene, world, reentry);
                         continue;
                     }
+                    BeamSessionCheck.Observe(shaft);
                     FootstepSessionCheck.Presented(reentry);
                     contactProbes();
                     GrassField.CheckGrassResident(scene);
@@ -555,6 +557,7 @@ internal static unsafe class WorldSessionCheck
         finally
         {
             EmitterSessionCheck.Release(brazier);
+            if (!shaft.IsNull) ObjectSlots.DestroyRecord(shaft);
             WeatherSessionCheck.End();
             WindSessionCheck.Release(scene);
             GrassField.CheckGrassDeparture(scene);
