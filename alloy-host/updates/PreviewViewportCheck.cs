@@ -43,11 +43,11 @@ internal static unsafe class PreviewViewportCheck
         Console.WriteLine("CX window restart retained one recorder.");
         uint image = NuiModelView.Show("jar", out int w, out int h);
         Unbound = (image, w, h);
-        NuiModelView.InstallStandalone(log, Open, Creature);
+        NuiModelView.InstallStandalone(log, Open, Creature, static () => _appearance);
         if (!FrameRegistry.Global.Register(FramePhase.PrePresent, 2, () => _beforeGui?.Invoke(),
                 "preview test window withdrawal", log))
             throw new InvalidOperationException("Missing window lifetime test callback.");
-        try { NuiModelView.InstallStandalone(log, Open, Creature); }
+        try { NuiModelView.InstallStandalone(log, Open, Creature, static () => _appearance); }
         catch (InvalidOperationException e) when (e.Message == "Cannot install CX model views.") { return; }
         throw new InvalidDataException("Duplicate CX model views installed.");
     }
@@ -56,6 +56,32 @@ internal static unsafe class PreviewViewportCheck
     {
         if (_factory == null) throw new InvalidOperationException("Preview requested outside the current module.");
         return LiveArea.OpenNuiViewport(name, w, h, _factory);
+    }
+
+    private static InstalledAppearance? _appearance;
+
+    // Installed non-modular rows name the whole model. This trial has no
+    // equipped parts or game animation table and requests its clip by name.
+    private sealed class InstalledAppearance(string table) : NuiModelView.IAppearanceTable
+    {
+        private readonly int _count = CreaturePrefetch.Parse2da(table, ["RACE"]).Count;
+        public int AppearanceRows() => _count;
+        public string? AppearanceCell(int row, string column) =>
+            CreaturePrefetch.Parse2da(table, [column]).Single(r => r.Row == row).Values[0];
+        public string? AppearanceBody(int row) => AppearanceCell(row, "RACE")?.Trim().ToLowerInvariant();
+        public string? AppearanceIdle(int row) => null;
+        public int Opens { get; private set; }
+
+        public NuiModelView.IViewport? OpenBlank(int row, string model, int width, int height,
+            NuiItemIcons.WearModel? right, NuiItemIcons.WearModel? left, NuiItemIcons.WearModel? helmet,
+            NuiModelGear.Dressing? armor)
+        {
+            if (_appearance != this || right != null || left != null || helmet != null || armor != null ||
+                AppearanceCell(row, "MODELTYPE") == "P" || model != AppearanceBody(row))
+                throw new InvalidDataException("Unexpected installed appearance input.");
+            Opens++;
+            return Open(model, width, height);
+        }
     }
 
     private static WorldPlayer? _player;
@@ -326,11 +352,26 @@ internal static unsafe class PreviewViewportCheck
                 if (admitted.Current || NuiModelView.AdmittedCreature(null) != null)
                     throw new InvalidDataException("Player input outlived its admission.");
             });
+            var source = new InstalledAppearance(System.Text.Encoding.Latin1.GetString(catalog.Read("appearance", 2017)
+                ?? throw new InvalidDataException("Missing installed appearance table.")));
+            var request = NuiModelTarget.Parse("app:16");
+            _appearance = source;
+            try
+            {
+                if (request.Kind != TargetKind.Appearance || NuiModelView.CurrentAppearance != source ||
+                    !NuiModelGuard.RowInTable(request.Row, source.AppearanceRows()) || source.AppearanceBody(request.Row) != "c_curst")
+                    throw new InvalidDataException("Missing installed appearance input.");
+                int originalRows = NuiModelTarget.AppearanceRows();
+                Update("target", "app:16");
+                Present();
+                document!.Tick();
+                if (!appearanceRejected || Resolve(widget!) != 0 || source.Opens != 0 || originalRows != -1)
+                    throw new InvalidDataException("Check whether CX already consumed the appearance table.");
+                Console.WriteLine($"CX appearance before installed={source.AppearanceRows()} original={originalRows} row={request.Row} body={source.AppearanceBody(request.Row)} opens={source.Opens} refused={appearanceRejected}");
+            }
+            finally { _appearance = null; }
+            if (NuiModelView.CurrentAppearance != null) throw new InvalidDataException("Leaked appearance table.");
             Update("anim", "");
-            Update("target", "app:16");
-            Present();
-            document!.Tick();
-            if (!appearanceRejected || Resolve(widget!) != 0) throw new InvalidDataException("An unbound appearance escaped refusal.");
             Update("target", "model:cx_missing_view");
             Present();
             if (Resolve(widget!) != 0) throw new InvalidDataException("Missing model reused a stale image.");

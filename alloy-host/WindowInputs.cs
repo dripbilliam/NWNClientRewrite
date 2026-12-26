@@ -43,7 +43,7 @@ internal static unsafe partial class WindowInputs
         BindRecorder(log);
 #if NWNANALOG_STANDALONE
         CX.Services.Nui.NuiModelView.InstallStandalone(log, LiveArea.OpenNuiViewport,
-            static id => LiveClient.NuiAppearances()?.Creature(id));
+            static id => LiveClient.NuiAppearances()?.Creature(id), LiveClient.NuiAppearances);
 #else
         CX.Services.Nui.NuiModelView.InstallStandalone(log, LiveArea.OpenNuiViewport, LiveClient.NuiAppearances);
 #endif

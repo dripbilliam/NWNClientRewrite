@@ -7,8 +7,10 @@ using System.Text;
 using CX.Services.Nui;
 using CX.Services.Radial;
 #if NWNANALOG_STANDALONE
+using AppearanceTable = CX.Services.Nui.NuiModelView.IAppearanceTable;
 using IconSource = CX.Services.Nui.NuiItemIcons.IconSource;
 #else
+using AppearanceTable = CX.Services.Nui.NuiModelTarget.IAppearanceTable;
 using IconSource = CX.Services.Radial.RadialIcons.IconSource;
 #endif
 
@@ -20,7 +22,7 @@ internal delegate void NuiPieceWriter(string model, string anchor, float scale, 
 
 // The view already owns the active talk table, catalog and item rules.
 // These are synchronous facts for the current CX call only.
-internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, NuiModelTarget.IAppearanceTable
+internal sealed unsafe partial class ChatConnection : NuiItemIcons.ILookInput, AppearanceTable
 {
     private readonly delegate* unmanaged<long, int, byte*, int, int*, int*, int*, byte*, uint*, int> _lookRow;
     private readonly delegate* unmanaged<long, uint*, int, uint, int, byte*, int, float*, int*, int> _hand;

@@ -58,17 +58,19 @@ internal static unsafe partial class NuiModelView
     // Original-game initialization installs hooks and enables Prepare/Loaded.
     // A standalone owner supplies an actual viewport and uses CX's Frame and Show.
     internal static void InstallStandalone(ExtenderLog log, Func<string, int, int, IViewport?> open,
-        Func<uint?, ICreature?> creature)
+        Func<uint?, ICreature?> creature, Func<IAppearanceTable?> appearance)
     {
         ArgumentNullException.ThrowIfNull(log);
         ArgumentNullException.ThrowIfNull(open);
         ArgumentNullException.ThrowIfNull(creature);
+        ArgumentNullException.ThrowIfNull(appearance);
         if (_openViewport != null || _s.Ready || !GuiPass.Capturing || _s.Views.Count != 0 ||
             !FrameRegistry.Global.Register(FramePhase.PrePresent, 1, Frame, "NuiModelView.frame", log))
             throw new InvalidOperationException("Cannot install CX model views.");
         _s.Log = log;
         _openViewport = open;
         _creatureSource = creature;
+        _appearanceSource = appearance;
     }
 
     // A card can outlive its last Show by LingerMs. A retiring module cannot
@@ -94,6 +96,7 @@ internal static unsafe partial class NuiModelView
         _s.CapSaid = false;
         _s.Log = null;
         _creatureSource = null;
+        _appearanceSource = null;
         _openViewport = null;
     }
 }
