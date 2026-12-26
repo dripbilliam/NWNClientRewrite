@@ -47,7 +47,7 @@ func _write_inputs(catalog, editor) -> void:
 		return
 	var source := preload("res://tools/alloy/pre_main_keys.gd").WindowSource.new()
 	var find := source.window_key("F")
-	var slash := source.window_key(source.window_key_name(KEY_SLASH))
+	var slash := source.window_key("Slash")
 	_check(find == KEY_F and slash == KEY_SLASH, "Missing settings search keys")
 	var inputs := {"settings_find":find, "settings_slash":slash, "font":font, "txi":metrics.get_string_from_ascii(), "single":PackedInt32Array(table.single),
 			"settings_keys":preload("res://tools/alloy/pre_main_keys.gd").KEYS,

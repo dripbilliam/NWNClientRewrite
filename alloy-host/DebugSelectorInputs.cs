@@ -1,10 +1,5 @@
 using System.Text;
 using System.Text.Json;
-#if NWNANALOG_STANDALONE
-using CX.Engine;
-#else
-using CX.Services.Quickbar;
-#endif
 using CX.Ui;
 using static NWNAnalog.AlloyHost.Nuklear;
 
@@ -132,13 +127,7 @@ internal sealed unsafe partial class DebugSelector(int view = 1)
         else if (code == keys[1] || code == keys[2]) Submit();
         else
         {
-#if NWNANALOG_STANDALONE
-            int held = ((mods & 1) != 0 ? SdlKeymod.Shift : 0) |
-                       ((mods & 2) != 0 ? SdlKeymod.Ctrl : 0) |
-                       ((mods & 4) != 0 ? SdlKeymod.LAlt : 0);
-#else
-            int held = QuickbarService.StandaloneModifiers((mods & 1) != 0, (mods & 2) != 0, (mods & 4) != 0);
-#endif
+            int held = WindowFieldKeys.Modifiers((mods & 1) != 0, (mods & 2) != 0, (mods & 4) != 0);
             if (!_password.Key(code, held, out _, WindowFieldKeys.Password(keys, paste)) &&
                 (mods & 6) == 0 && unicode >= 32 && Rune.IsValid(unicode))
                 _password.Insert(char.ConvertFromUtf32(unicode));

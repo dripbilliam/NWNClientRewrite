@@ -295,56 +295,6 @@ public static unsafe partial class LiveClient
     }
 }
 
-// The same settings window can own input in a world or at the main menu.
-// Keep the actual window callbacks bound only to the admitting owner.
-internal sealed unsafe class SettingsKeySource
-{
-    private readonly long _owner;
-    private readonly delegate* unmanaged<long, byte*, int> _windowKey;
-    private readonly delegate* unmanaged<long, int, byte*, int, int> _windowName;
-
-    internal SettingsKeySource(long owner, delegate* unmanaged<long, byte*, int> windowKey,
-        delegate* unmanaged<long, int, byte*, int, int> windowName)
-    {
-        _owner = owner;
-        _windowKey = windowKey;
-        _windowName = windowName;
-    }
-
-    internal KnobPanel.WindowKeys Bind(ITextInputKeys field, uint escape, uint enter, uint keypadEnter,
-        ReadOnlySpan<uint> keys, Func<int> modifiers)
-        => new(field, escape, enter, keypadEnter, keys[0], keys[1], modifiers,
-            new(keys[2], keys[3], keys[4], keys[5], Code, Name));
-
-    internal static bool Dispatch(int key, byte* text, int modifiers)
-    {
-        bool used = key != 0 && UiHost.DispatchKey(checked((uint)key), modifiers);
-        if (KnobPanelService.StandaloneWindow?.WantsKeyboard == true && text != null && *text != 0)
-            used |= UiHost.DispatchText((nint)text);
-        return used;
-    }
-
-    internal int Code(string name)
-    {
-        fixed (byte* text = Encoding.UTF8.GetBytes(name + "\0"))
-        {
-            int key = _windowKey(_owner, text);
-            return key >= 0 ? key : throw new InvalidOperationException("Lost the current window key input.");
-        }
-    }
-
-    private string Name(int key)
-    {
-        const int capacity = 128;
-        byte* text = stackalloc byte[capacity];
-        int size = _windowName(_owner, key, text, capacity);
-        if (size == 0) return "";
-        if (size < 0 || size > capacity || text[size - 1] != 0)
-            throw new InvalidOperationException("Invalid or stale window key name.");
-        return Encoding.UTF8.GetString(text, size - 1);
-    }
-}
-
 internal sealed unsafe class SpellbookConnection : IDisposable
 {
     internal readonly record struct Request(string Kind, uint Spell = 0, uint Target = TargetSnapshot.Invalid,

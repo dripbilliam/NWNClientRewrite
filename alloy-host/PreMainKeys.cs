@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Framework;
-using CX.Services.Quickbar;
 using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
@@ -60,7 +59,7 @@ public static unsafe partial class LiveClient
                 (uint)focused > 1 || (uint)shift > 1 || (uint)ctrl > 1 || (uint)alt > 1)
                 throw new InvalidOperationException("Invalid pregame keyboard event.");
             *flags = 0;
-            input.Modifiers = QuickbarService.StandaloneModifiers(shift != 0, ctrl != 0, alt != 0);
+            input.Modifiers = WindowFieldKeys.Modifiers(shift != 0, ctrl != 0, alt != 0);
             if (focused == 0 || _window?.Aligned != true || !GameGate.AtMainMenu || KnobPanelService.StandaloneWindow?.WantsKeyboard != true)
                 return 0;
             // The same input also supplies the live modifiers for mouse presses

@@ -104,6 +104,10 @@ try {
         if ($LASTEXITCODE) { throw "CX day/night rules failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib alloy::sky::world::tests
         if ($LASTEXITCODE) { throw "CX sky and fog terms failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib ui::knob_panel::
+        if ($LASTEXITCODE) { throw "CX settings tests failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::settings_keys_bridge::tests
+        if ($LASTEXITCODE) { throw "CX standalone settings inputs failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib ui::widgets::
         if ($LASTEXITCODE) { throw "CX widget tests failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::field_keys_bridge::tests

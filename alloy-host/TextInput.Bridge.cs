@@ -44,11 +44,14 @@ namespace CX.Framework
         private static extern byte cxrs_ui_field_key_classify(uint key, int mods, TextKeys keys);
 
         internal static byte FieldKey(uint key, int mods, CX.Ui.ITextInputKeys input)
-            => cxrs_ui_field_key_classify(key, mods, new TextKeys
+            => cxrs_ui_field_key_classify(key, mods, FieldKeys(input));
+
+        private static TextKeys FieldKeys(CX.Ui.ITextInputKeys input)
+            => new TextKeys
             {
                 Backspace = input.Backspace, Delete = input.Delete, Left = input.Left, Right = input.Right,
                 Home = input.Home, End = input.End, A = input.A, C = input.C, X = input.X, V = input.V
-            });
+            };
     }
 }
 #endif

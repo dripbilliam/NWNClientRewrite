@@ -1,4 +1,9 @@
 using CX.Ui;
+#if NWNANALOG_STANDALONE
+using CX.Engine;
+#else
+using CX.Services.Quickbar;
+#endif
 
 namespace NWNAnalog.AlloyHost;
 
@@ -37,6 +42,13 @@ internal sealed class WindowFieldKeys : ITextInputKeys
         CopyText = copy;
         PasteText = paste;
     }
+
+    internal static int Modifiers(bool shift, bool ctrl, bool alt)
+#if NWNANALOG_STANDALONE
+        => (shift ? SdlKeymod.Shift : 0) | (ctrl ? SdlKeymod.Ctrl : 0) | (alt ? SdlKeymod.LAlt : 0);
+#else
+        => QuickbarService.StandaloneModifiers(shift, ctrl, alt);
+#endif
 
     internal static WindowFieldKeys Password(uint[] codes, string paste)
         => new(codes.AsSpan(3, 10), static _ => false, () => paste);
