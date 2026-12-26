@@ -334,6 +334,14 @@ if ($rc -or
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-preparation
 if ($LASTEXITCODE) { throw 'CX spell preparation failed in the installed Chapter 1 server session.' }
 foreach ($sessionLog in $log,$modelLog) {
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX spell drop released, old hit and assignment refused$').Count -ne 2) {
+        throw 'Retained stock spell drop output.'
+    }
+    foreach ($visit in 'False','True') {
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell drop reentry=$visit spell=\d+ stock=\d+ picks=1 requests=1 packed=exact covered=refused$").Count -ne 1) {
+            throw 'Missing CX quickbar assignment from the installed spellbook.'
+        }
+    }
     $wavKind = if ($sessionLog -eq $modelLog) { 2 } else { 1 }
     if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX UI sound kind=$wavKind WAV=").Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX spell audio released, disabled UI and book exercised, no managed replacement$').Count -ne 2) {

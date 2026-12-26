@@ -42,6 +42,8 @@ internal sealed class SpellbookWindowInput : ITextInputKeys
 
     internal void Validate()
     {
+        ArgumentNullException.ThrowIfNull(StockQuickSlot);
+        ArgumentNullException.ThrowIfNull(AssignSpell);
         ReadOnlySpan<uint> keys = [Escape, Return, KpEnter, Backspace, Delete, Tab, Left, Right, Up,
             Down, Home, End, F2, A, C, E, Q, V, X];
         for (int i = 0; i < keys.Length; i++)
@@ -55,6 +57,11 @@ public sealed partial class SpellbookService
     private static SpellbookWindowInput? _windowInput;
     internal static SpellbookWindowInput WindowInput => _windowInput ??
         throw new InvalidOperationException("Spell window input has been released.");
+
+    // The stock panel provides the current CX scene hit on release. Only
+    // QuickbarNative decides whether that hit can receive an assignment.
+    internal static SpellbookWindowInput? QuickbarWindow =>
+        AcceptsWindowInput && ActiveSpellPlayer != null ? _windowInput : null;
 
     internal static bool OwnsStandaloneWindow(Window? w) => _owner != null && w != null &&
         (w == _s.BookWin || w == _s.QcWin || w == _s.RadialWin || w == _s.CtxWin);

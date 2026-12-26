@@ -214,6 +214,7 @@ namespace NWNAnalog.Upgrade
             _audio.Verify();
             SpellbookService.RememberCastOwner();
             Dispose();
+            _bar.VerifyReleased();
             SpellbookService.CheckPreparationRelease(_preparation, _reentry);
             SpellbookService.CheckCastRelease(_casts, _reentry);
             try { SpellbookNative.ExamineSpell(_contextSpell); throw new Exception("Accepted a stale Examine request."); }

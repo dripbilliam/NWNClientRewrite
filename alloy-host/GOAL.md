@@ -1123,6 +1123,12 @@ The old spell callback produced zero requests with both settings enabled and all
 
 Self-approve only the standalone UI sound catalog and device connection required by #39. Keep its native attachment, release, thread and lifetime checks in a separate Rust ui_output_bridge.rs and NWNAnalog bridge files. Limit existing Rust source changes on the separate branch to declaring the module and giving sound.rs the actual WAV storage kind, raw output and genuine mono sample output capability and destination. Preserve CX classification, synthesis, cache, content override, settings and shutdown decisions. Leave original-game and managed CX code untouched. Reuse the existing area audio owner and server catalog. No changes to spell-table bindings, Steam Audio algorithms, positions, shaders or game authority. Test installed sounds, loose override, settings and release on the isolated audio driver.
 
+### 130. Supply the current stock button hit and assignment to the v0.18.6 spell drop
+
+The user approved standalone spell window input and quickbar action callbacks. Verified 2c3993d204325b4e926f19da0fd27b9a7a2861a9 with unchanged faef69e9ee72c274e35dc6706f6ec0b612b29f01. On four installed wizard drags the shared CX scene query hit stock slots 1 and 25. QuickbarNative.SlotAtScreen instead returned -1, consulted the supplied pick zero times and emitted nothing. Its modal, coverage and stock lookups read original game functions. Its only AssignSpell path requires original quick button setters, pointers and sender. A partial class cannot provide those calls or override these existing methods. Calling RouteQuickbarDrop or invoking the callbacks ourselves would bypass CX.
+
+Keep the access in the existing project SpellbookWindow.Bridge.cs with the current window and spell player. Allow only the standalone branches at the two QuickbarNative input and output sites on the separate update branch. Supply the current modal and NUI coverage, the real stock button hit and the packed assignment callback. Use CX's own covered SlotAt overload for its custom bar. Leave window order, Rust routing, secondary spell menus, packing, both CX sound calls and original-game behavior untouched. No edits to the pending live spell-table bindings. Verify the stock route and rejection and release in isolation. The custom bar requires its actual service startup before live verification.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

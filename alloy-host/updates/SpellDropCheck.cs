@@ -11,19 +11,32 @@ namespace CX.Services.Spellbook
 {
     internal sealed class SpellDropCheck
     {
-        internal int X, Y, Slot = -1, Picks;
+        internal int X, Y, Slot = -1, Picks, Refused;
+        internal Func<int, int, int>? StockHit;
+        internal bool Accept = true;
         internal readonly List<(int Slot, long Packed, bool Sla)> Requests = [];
 
         internal int Pick(int x, int y)
         {
             ++Picks;
-            return x == X && y == Y ? Slot : -1;
+            return StockHit?.Invoke(x, y) ?? throw new InvalidDataException("The stock panel was released.");
         }
 
         internal bool Assign(int slot, long packed, bool sla)
         {
+            if (!Accept) { ++Refused; return false; }
             Requests.Add((slot, packed, sla));
             return true;
+        }
+
+        internal void VerifyReleased()
+        {
+            var first = Requests.Single();
+            int before = Picks;
+            if (QuickbarNative.SlotAtScreen(X, Y) != -1 || QuickbarNative.AssignSpell(first.Slot, first.Packed) ||
+                Picks != before || Requests.Count != 1 || Refused != 1)
+                throw new InvalidDataException("Released player retained the spell drop callbacks.");
+            Console.WriteLine("CX spell drop released, old hit and assignment refused");
         }
     }
 
@@ -37,6 +50,7 @@ namespace CX.Services.Spellbook
             if (UiHost.HitTest(x, y) != _s.BookWin || UiHost.HitTest(sx, sy) != null ||
                 !input.Focused || input.Modal || input.NuiCovered || QuickbarService.CxShowing)
                 throw new InvalidDataException("No accessible stock quickbar drop.");
+            int oldX = input.MouseX, oldY = input.MouseY;
             input.MouseX = x;
             input.MouseY = y;
             if (!UiHost.DispatchMouseButton(true, 1, x, y) || !UiHost.HasPointerGrab)
@@ -46,10 +60,42 @@ namespace CX.Services.Spellbook
             UiHost.DispatchMouseMotion(sx, sy);
             if (!UiHost.DispatchMouseButton(false, 1, sx, sy) || UiHost.HasPointerGrab)
                 throw new InvalidDataException("Spell drag did not release the pointer.");
-            int resolved = QuickbarNative.SlotAtScreen(sx, sy);
-            Console.WriteLine($"CX spell drop control reentry={reentry} spell={spell} stock={bar.Slot} resolved={resolved} picks={bar.Picks} requests={bar.Requests.Count}");
-            if (resolved != -1 || bar.Picks != 0 || bar.Requests.Count != 0)
-                throw new InvalidDataException("The original quickbar already accepts standalone input.");
+            if (bar.Picks != 1 || bar.Requests.Count != 1)
+                throw new InvalidDataException($"CX drop lost stock slot {bar.Slot} picks={bar.Picks} requests={bar.Requests.Count}.");
+            var sent = bar.Requests.Single();
+            var packed = RustHost.SpellPackId((ushort)spell, _s.Snap.Classes.Single().MultiClassIdx, 0, 0, false);
+            if (sent != (bar.Slot, packed, false))
+                throw new InvalidDataException($"Drop changed slot or spell data {sent}, wanted {bar.Slot}/{packed}.");
+            try
+            {
+                input.Modal = true;
+                // The sub-spell picker can report its choice after a modal has opened.
+                if (QuickbarNative.SlotAtScreen(sx, sy) != -1 || QuickbarNative.AssignSpell(bar.Slot, packed))
+                    throw new InvalidDataException("Modal leaked a spell drop or deferred assignment.");
+                input.Modal = false;
+                input.NuiCovered = true;
+                if (QuickbarNative.SlotAtScreen(sx, sy) != -1) throw new InvalidDataException("NUI leaked a spell drop.");
+                input.NuiCovered = false;
+                if (QuickbarNative.SlotAtScreen(x, y) != -1 || bar.Picks != 1)
+                    throw new InvalidDataException("Covered stock slot was consulted.");
+                input.Focused = false;
+                if (QuickbarNative.SlotAtScreen(sx, sy) != -1 || QuickbarNative.AssignSpell(bar.Slot, packed))
+                    throw new InvalidDataException("Unfocused spell drop succeeded.");
+                input.Focused = true;
+                bar.Accept = false;
+                if (QuickbarNative.AssignSpell(-1, packed) || QuickbarNative.AssignSpell(QuickbarNative.Buttons, packed) ||
+                    QuickbarNative.AssignSpell(bar.Slot, packed) || bar.Refused != 1 || bar.Requests.Count != 1)
+                    throw new InvalidDataException("CX lost a rejected spell assignment or submitted an invalid slot.");
+            }
+            finally
+            {
+                input.Focused = true;
+                input.Modal = input.NuiCovered = false;
+                input.MouseX = oldX;
+                input.MouseY = oldY;
+                bar.Accept = true;
+            }
+            Console.WriteLine($"CX spell drop reentry={reentry} spell={spell} stock={bar.Slot} picks=1 requests=1 packed=exact covered=refused");
         }
     }
 }
@@ -107,7 +153,9 @@ namespace NWNAnalog.AlloyHost
                     if (UiHost.HitTest(x, y) != null) continue;
                     int slot = PickQuickbar(scene, camera, panel, slots, page, x, height - y);
                     if (slot < 0) continue;
+                    if (slot / QuickbarLayout.Slots != page) throw new InvalidDataException("Unexpected quickbar page.");
                     (bar.X, bar.Y, bar.Slot) = (x, y, slot);
+                    bar.StockHit = (px, py) => PickQuickbar(scene, camera, panel, slots, page, px, height - py);
                     SpellbookService.CheckDrop(bar, reentry);
                     return;
                 }
@@ -115,6 +163,7 @@ namespace NWNAnalog.AlloyHost
             }
             finally
             {
+                bar.StockHit = null;
                 bar.Slot = -1;
                 foreach (var control in slots)
                     if (SceneDb.Objects.Valid(control.Button)) ObjectSlots.DestroyRecord(control.Button);
