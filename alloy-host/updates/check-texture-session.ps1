@@ -339,6 +339,7 @@ foreach ($sessionLog in $log,$modelLog) {
     $rows = @(Select-String -LiteralPath $sessionLog -Pattern '^CX lit appearance row=(\d+) model=(\w+) clip=ctaunt red=[1-9][0-9]* green=[1-9][0-9]* opens=(\d+)$' |
         ForEach-Object { $_.Matches[0].Groups[1].Value + '/' + $_.Matches[0].Groups[2].Value + '/' + $_.Matches[0].Groups[3].Value })
     if (($rows -join ',') -cne '179/c_hellhound/1,127/c_ogrea/2,179/c_hellhound/3' -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX item control installed=3 parsed=rust loader=absent reads=0 opens=0 refused=owner image=0').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX appearance replaced withdrawn restored rejected=65535 no stale image or world actor').Count -ne 1) {
         throw 'Missing lit appearance transitions, replacement or rejection.'
     }

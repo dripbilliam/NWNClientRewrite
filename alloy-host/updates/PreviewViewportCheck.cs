@@ -84,6 +84,43 @@ internal static unsafe class PreviewViewportCheck
         }
     }
 
+    // The original showcase sword requests three installed models, with no
+    // ground substitute, colour palette or inventory object behind the look.
+    private sealed class ItemInputs(SessionCatalog catalog) : NuiItemIcons.ILookInput
+    {
+        internal const string Sword = "item:@look:00010000003d000b000b0000000000000000000000000000000000000000000000000000000000000000010101010101";
+        internal static readonly string[] Parts = ["wswls_b_061", "wswls_m_011", "wswls_t_011"];
+        internal int Reads, Opens;
+        private string Table(string name) => System.Text.Encoding.Latin1.GetString(catalog.Read(name, 2017)
+            ?? throw new InvalidDataException("Missing installed table " + name));
+
+        public NuiItemIcons.LookRow Row(int baseItem)
+        {
+            Reads++;
+            var (_, cells) = CreaturePrefetch.Parse2da(Table("baseitems"),
+                ["DefaultIcon", "ModelType", "ItemClass", "EquipableSlots"]).SingleOrDefault(r => r.Row == baseItem);
+            if (cells == null) return default;
+            uint slots = cells[3].StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? Convert.ToUInt32(cells[3], 16) : uint.Parse(cells[3]);
+            return new(true, cells[0], CreaturePrefetch.Parse2da(Table("iprp_visualfx"), ["Label"]).Count,
+                CreaturePrefetch.Parse2da(Table("cloakmodel"), ["Model"]).Count, int.Parse(cells[1]), cells[2], slots);
+        }
+
+        public NuiModelView.IViewport? OpenItem(int baseItem, ReadOnlySpan<ushort> models,
+            ReadOnlySpan<byte> colors, ReadOnlySpan<string> names, int width, int height)
+        {
+            Opens++;
+            throw new InvalidOperationException("Unexpected standalone item admission.");
+        }
+
+        public NuiItemIcons.IKnownItem? Item(uint clientId) =>
+            throw new InvalidOperationException("A literal item look queried the inventory.");
+
+        public NuiItemIcons.IconSource? Make(int baseItem, byte gender, byte effect, ReadOnlySpan<ushort> models,
+            ReadOnlySpan<byte> colors, ReadOnlySpan<byte> partColors) =>
+            throw new InvalidOperationException("A 3D item requested an icon.");
+    }
+
     private static WorldPlayer? _player;
 
     private sealed class WorldPlayer(DbId actor, DbId scene, int row, string table) : NuiModelView.ICreature
@@ -179,6 +216,7 @@ internal static unsafe class PreviewViewportCheck
         NuiModelView.StandaloneImage? widget = null;
         string? expectedRefusal = null;
         var artwork = new WindowItemArtworkCheck();
+        var inputs = new ItemInputs(catalog);
         DbId scene = default, camera = default, model = default;
         try
         {
@@ -432,6 +470,33 @@ internal static unsafe class PreviewViewportCheck
             finally { _appearance = null; }
             if (NuiModelView.CurrentAppearance != null) throw new InvalidDataException("Leaked appearance table.");
             Update("anim", "");
+            var sword = NuiModelTarget.Parse(ItemInputs.Sword);
+            if (sword.Kind != TargetKind.Item ||
+                !RustHost.NuiItemIconsParseLook(System.Text.Encoding.ASCII.GetBytes(sword.Text), out var parsed))
+                throw new InvalidDataException("CX did not recognize the showcase item.");
+            var itemRow = inputs.Row((int)parsed.BaseItem);
+            var names = new string[3];
+            if (!itemRow.Known || NuiModelGuard.ItemModels(checked((byte)itemRow.ModelType), itemRow.ItemClass,
+                    parsed.Models, names) != 3 || !names.SequenceEqual(ItemInputs.Parts) ||
+                !names.All(name => ObjectFns.ResourcePresent(name)))
+                throw new InvalidDataException("Expected three installed sword parts.");
+            foreach (string name in names)
+            {
+                var part = LiveArea.NewNuiModel(name, _factory);
+                if (part.IsNull) throw new InvalidDataException("CX could not load " + name);
+                ObjectSlots.DestroyRecord(part);
+            }
+            bool itemLoader = SymbolMap.Require(log, "NUI item model", SymbolMap.ItemLoadModel);
+            if (itemLoader || NuiModelTarget.NewItemModel(sword.Text, out nint originalItem) != 0 || originalItem != 0)
+                throw new InvalidDataException("Unexpected original-game item access.");
+            inputs.Reads = 0;
+            expectedRefusal = ItemInputs.Sword;
+            Update("target", ItemInputs.Sword);
+            for (int i = 0; i < 3; ++i) Present();
+            document!.Tick();
+            if (expectedRefusal != null || inputs.Reads != 0 || inputs.Opens != 0 || Resolve(widget!) != 0)
+                throw new InvalidDataException("Review standalone item access.");
+            Console.WriteLine("CX item control installed=3 parsed=rust loader=absent reads=0 opens=0 refused=owner image=0");
             Update("light", "");
             Update("target", "model:cx_missing_view");
             Present();
@@ -580,7 +645,7 @@ internal static unsafe class PreviewViewportCheck
 
         void OpenOwner(int serial)
         {
-            owner = NuklearContext.FromServer(log, artwork.Disclosed, null);
+            owner = NuklearContext.FromServer(log, artwork.Disclosed, serial == 3 ? () => inputs : null);
             nint ctx = owner.Live.Context;
             if (serial == 1) ServerWindowPolicyCheck.Run(ctx);
             document = new ServerNuiWindow(ctx, serial, serial + 100, "modelview", ModelDocument, OnEvent);
@@ -598,7 +663,8 @@ internal static unsafe class PreviewViewportCheck
                 reply.GetProperty("serial").GetInt64() != document.Serial ||
                 evt.GetProperty("type").GetString() != "refused" || evt.GetProperty("element").GetString() != "cx" ||
                 evt.GetProperty("index").GetInt32() != -1 ||
-                !payload.SequenceEqual(["model", "model.jar.target", expectedRefusal, "appearance row unavailable"]))
+                !payload.SequenceEqual(["model", "model.jar.target", expectedRefusal[..Math.Min(64, expectedRefusal.Length)],
+                    expectedRefusal == ItemInputs.Sword ? "game object source is not bound" : "appearance row unavailable"]))
                 throw new InvalidDataException("Unexpected preview event " + body);
             if (expectedRefusal == "app:65535") Console.WriteLine("CX refused the unsupported target back to its owning window.");
             expectedRefusal = null;
