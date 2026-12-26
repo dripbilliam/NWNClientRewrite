@@ -9,25 +9,11 @@ namespace NWNAnalog.AlloyHost;
 
 internal sealed partial class LiveArea
 {
-    private static unsafe IResourceSource NuiModelSource(int width, int height)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-        if (LiveClient.NewAurObject == null || TexRegistry.SessionSource is not { } source ||
-            !ReferenceEquals(source, ModelCache.Source))
-            throw new InvalidOperationException("Missing CX NUI model factory or catalog.");
+    private static unsafe IResourceSource NuiModelSource(int width, int height) =>
+        NuiModelSource(width, height, (NewAurObjectFn)LiveClient.NewAurObject);
 
-        return source;
-    }
-
-    // Model images are GUI scene members, independent of world object identity.
-    // NuiModelView owns their slot, framing and camera pose.
-    internal static unsafe NuiModelView.IViewport? OpenNuiViewport(string resref, int width, int height)
-    {
-        var source = NuiModelSource(width, height);
-        DbId model = NewNuiModel(resref, (NewAurObjectFn)LiveClient.NewAurObject);
-        return model.IsNull ? null : new ServerNuiViewport(source, model, width, height);
-    }
+    internal static unsafe NuiModelView.IViewport? OpenNuiViewport(string resref, int width, int height) =>
+        OpenNuiViewport(resref, width, height, (NewAurObjectFn)LiveClient.NewAurObject);
 
     internal static NuiModelView.IViewport? OpenNuiItemViewport(ReadOnlySpan<string> names,
         ReadOnlySpan<int> rows, bool layered, int width, int height)
@@ -115,9 +101,7 @@ internal sealed partial class LiveArea
                 }
                 else if (pieces.IsEmpty)
                 {
-                    SceneDb.ObjFlags[_model.Index] |= ObjFlag.Gui;
-                    ObjectSlots.JoinScene(_model, Facade.ObjectShell(_model), _scene, SceneDb.SceneFacade[_scene.Index]);
-                    DbAnim.ComposeFor(_model);
+                    JoinNamedNuiModel(_scene, _model);
                 }
                 else
                 {
@@ -260,14 +244,7 @@ internal sealed partial class LiveArea
         private void RequireLive()
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (!ReferenceEquals(_source, TexRegistry.SessionSource) || !ReferenceEquals(_source, ModelCache.Source) ||
-                !SceneDb.Scenes.Valid(_scene) || SceneDb.SceneIsWorld[_scene.Index] ||
-                !SceneDb.Cameras.Valid(_camera) || SceneDb.CamScene[_camera.Index] != _scene ||
-                !SceneDb.Objects.Valid(_model) || SceneDb.ObjScene[_model.Index] != _scene ||
-                Facade.SceneId(SceneDb.SceneFacade[_scene.Index]) != _scene ||
-                Facade.CameraId(SceneDb.CamFacade[_camera.Index]) != _camera ||
-                Facade.ObjectId(Facade.ObjectShell(_model)) != _model)
-                throw new InvalidOperationException("Stale CX NUI viewport.");
+            RequireNuiViewport(_source, _scene, _camera, _model);
         }
 
         public nint Scene { get { RequireLive(); return SceneDb.SceneFacade[_scene.Index]; } }

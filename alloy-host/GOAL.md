@@ -895,6 +895,12 @@ Verified project 5188a8edbf11cf8ff674c934464b4af6cf7dcc32 and matching CX 4e6d02
 
 Permit only the optional registered factory argument to NewModel and selection of the existing ObjectFns.ResourcePresent input and factory on the separate standalone branch. Keep CX’s name preparation, absence handling, object construction and original startup. The project binds only the actual factory and checks returned model lifetime in NuiModelFactory.Bridge.cs. No approval for other targets, item rules, preview policies, service lifecycle or VFX changes.
 
+### 91. Carry forward the named model viewport input on v0.18.6
+
+The pre-change push a77bcd640edc6512cb4c2c378c5d82ad144fe6dd and matching CX 7d80334a9a5514732f17c036915b1170a1b20927 were verified. In both installed catalog controls CX read plc_x0_jar and measured its mesh. NuiModelDoll.Init failed on the missing AppManager, GuiViewportCtor and GuiViewportGetCamera were null and Show returned 0 at 0x0. The approved NewModel input alone cannot reach the draw. Show in NuiModelView refuses a non-game session. BuildModel unconditionally enters the original allocator and CGuiViewport constructor. Destroy dereferences the game application even for a raw model. A separate file cannot supply these private call sites or replace the non-partial doll. Setting Ready or writing slot fields from the client would bypass the original lifecycle.
+
+Carry forward only the #56 named model view approval for this #41 dependency. Supply the real mounted model, scene, camera, scene submission, installed mesh, session and area lifetime through separate bridge files. Allow only the readiness test for owned views, named input at BuildDoll and MeasuredBox, submission after Orbit, refusal before unavailable game-only target access and the mounted input and release in NuiModelDoll on the separate standalone branch. Keep Frame, Serve, parsing, fitting, pose, lighting, texture jobs, renderer and original game unchanged in behavior. Withhold the full capability. No creature, item, gear, effect, native window image, pointer, original checkout or shader changes under this approval.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

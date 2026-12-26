@@ -79,12 +79,4 @@ internal sealed partial class LiveArea
         SceneDb.CamFollow[Camera.Index] = (ulong)controlled <= uint.MaxValue &&
             _actors.TryGetValue((uint)controlled, out var body) && !body.IsItem && body.Posed ? body.Root : default;
     }
-
-    private static unsafe void DestroyScene(DbId scene)
-    {
-        nint shell = SceneDb.SceneFacade[scene.Index];
-        if (shell == 0 || Facade.SceneId(shell) != scene)
-            throw new InvalidOperationException("Lost CX scene before retirement.");
-        ((delegate* unmanaged<nint, void>)SceneSlots.Table[1])(shell);
-    }
 }

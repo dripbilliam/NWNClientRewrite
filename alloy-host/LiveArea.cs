@@ -59,66 +59,6 @@ internal sealed partial class LiveArea : IDisposable
         }
     }
 
-    private static unsafe nint CreateScene(string title)
-    {
-        byte[] name = System.Text.Encoding.UTF8.GetBytes(title + "\0");
-        delegate* unmanaged<byte*, nint> create = &SceneFns.OnNewCAurScene;
-        fixed (byte* p = name)
-        {
-            nint shell = create(p);
-            return shell != 0 ? shell : throw new InvalidOperationException($"CX refused scene {title}.");
-        }
-    }
-
-    internal static DbId CreateWorldCamera(nint world, string name) => CreateSceneCamera(world, name, true);
-
-    private static unsafe DbId CreateSceneCamera(nint scene, string name, bool world)
-    {
-        byte[] cameraName = System.Text.Encoding.UTF8.GetBytes(name + "\0");
-        delegate* unmanaged<byte*, nint> newCamera = &SceneFns.OnNewCAurCamera;
-        nint view;
-        fixed (byte* p = cameraName) view = newCamera(p);
-        if (view == 0) throw new InvalidOperationException("CX refused the scene camera.");
-        DbId camera = Facade.CameraId(view);
-        try
-        {
-            if (!SceneDb.Cameras.Valid(camera) ||
-                ((delegate* unmanaged<nint, nint, int>)CameraSlots.Table[6])(view, scene) != 1)
-                throw new InvalidOperationException("CX could not attach the camera to this scene.");
-            DbId obj = SceneDb.CamObj[camera.Index];
-            if (!SceneDb.Objects.Valid(obj)) throw new InvalidOperationException("Missing CX camera object.");
-            // SceneSlots.Animate advances a world camera separately after its
-            // objects. Enrolling the embedded Gob as well would solve a live
-            // follow twice. Panel cameras still carry their GUI riders.
-            if (world)
-            {
-                DbId owner = SceneDb.CamScene[camera.Index];
-                if (!SceneDb.ObjScene[obj.Index].IsNull || !SceneDb.Scenes.Valid(owner) ||
-                    owner != Facade.SceneId(scene) || !SceneDb.SceneIsWorld[owner.Index])
-                    throw new InvalidOperationException("Incorrect CX world camera scene ownership.");
-                // The camera itself joined the scene, not its embedded Gob.
-                // Give CX the actual scene kind for its shell retirement policy.
-                SeamShell.NoteScene(view, SceneDb.SceneIsWorld[owner.Index]);
-                WorldShaderInputs.BindWorldInputs(camera);
-            }
-            else ObjectSlots.JoinScene(obj, new CX.Engine.Camera(view).GobSub, Facade.SceneId(scene), scene);
-            return camera;
-        }
-        catch
-        {
-            ((delegate* unmanaged<nint, void>)CameraSlots.Table[1])(view);
-            throw;
-        }
-    }
-
-    private static unsafe void DestroySceneCamera(DbId camera)
-    {
-        nint view = SceneDb.CamFacade[camera.Index];
-        if (view == 0 || Facade.CameraId(view) != camera)
-            throw new InvalidOperationException("Lost CX camera before retirement.");
-        ((delegate* unmanaged<nint, void>)CameraSlots.Table[1])(view);
-    }
-
     // Placement texture overrides are owned and released by CX. The original
     // placeholder name stays constant across changes and an empty row clears it.
     internal static void ApplyTileTexture(DbId scene, Vector3 pos, string texture)

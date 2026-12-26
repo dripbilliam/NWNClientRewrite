@@ -676,6 +676,14 @@ internal static unsafe class WorldSessionCheck
                     throw new InvalidDataException("CX failed to release the loading view.");
                 Console.WriteLine("CX loading camera replaced area fog before the next world");
             }
+            // Exercise the standalone GUI after both cached movement visits.
+            // A preview's own frame walk and readback must not sit between them.
+            if (drive == "walk")
+            {
+                PreviewViewportCheck.Run(log, registry, window);
+                if (Weather.ObserveThunder().Count != 1)
+                    throw new InvalidDataException("GUI preview consumed a pending world event.");
+            }
 
             void VerifyLightmapDelivery()
             {

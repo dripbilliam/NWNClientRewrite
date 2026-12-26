@@ -155,6 +155,7 @@ internal static class StartupCheck
                 }
                 catch (InvalidOperationException e) when (e.Message == "Invalid CX GUI window owner.") { }
             }
+            if (args is ["--session-textures"]) PreviewViewportCheck.Install(log);
             var frames = FrameRegistry.Global;
             if (client)
             {
@@ -173,7 +174,8 @@ internal static class StartupCheck
                 throw new InvalidDataException("Missing or duplicate service registration");
             if (args is ["--session-textures"])
             {
-                NWNAnalog.AlloyHost.LiveClient.ExerciseTextureSession(log, session.Hooks);
+                try { NWNAnalog.AlloyHost.LiveClient.ExerciseTextureSession(log, session.Hooks); }
+                finally { CX.Services.Nui.NuiModelView.ReleaseStandalone(); }
                 PoseSessionCheck.WithoutGame(log, session.Hooks);
                 return;
             }

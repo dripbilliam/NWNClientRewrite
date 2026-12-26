@@ -360,19 +360,4 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException($"Member panel submission failed {GuiPassVk.Stats()}.");
         }
     }
-
-    private static unsafe void RequestGuiView(DbId scene, DbId camera, bool perspective = false)
-    {
-        if (!SceneDb.Scenes.Valid(scene) || !SceneDb.Cameras.Valid(camera) || SceneDb.CamScene[camera.Index] != scene)
-            throw new InvalidOperationException("Missing native GUI scene or camera.");
-        nint shell = SceneDb.CamFacade[camera.Index];
-        if (shell == 0 || Facade.CameraId(shell) != camera) throw new InvalidOperationException("Unbound CX GUI camera.");
-        var frame = RenderSnapshot.Building;
-        int view = frame.ViewCount;
-        ((delegate* unmanaged<nint, void>)CameraSlots.Table[3])(shell);
-        if (frame.ViewCount != view + 1 || DbFeed.ViewCount != frame.ViewCount ||
-            frame.Views[view].World || frame.Views[view].Perspective != perspective ||
-            frame.Views[view].Scene != scene || frame.Views[view].Camera != camera)
-            throw new InvalidOperationException("CX rejected a native GUI view.");
-    }
 }

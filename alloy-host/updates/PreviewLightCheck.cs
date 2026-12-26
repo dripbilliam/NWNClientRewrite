@@ -36,7 +36,7 @@ internal sealed unsafe class PreviewLightCheck : IDisposable
             bool ready = NuiModelDoll.Init(log);
             bool ctor = EngineFn.GuiViewportCtor != null;
             bool camera = EngineFn.GuiViewportGetCamera != null;
-            uint image = NuiModelView.Show("jar", out int width, out int height);
+            var (image, width, height) = PreviewViewportCheck.Unbound;
             Console.WriteLine($"CX viewport control installed={definition.Name} box={box} ready={ready} ctor={ctor} camera={camera} image={image} size={width}x{height}");
             if (!box || hi.Z <= lo.Z || ready || ctor || camera || image != 0 || width != 0 || height != 0)
                 throw new InvalidDataException("Unexpected original-game preview access.");

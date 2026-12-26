@@ -192,26 +192,6 @@ internal sealed partial class LiveArea
         }
     }
 
-    private static (DbId Scene, DbId Camera) MapScene(string name)
-    {
-        nint shell = CreateScene("sceneGUI_" + name);
-        DbId scene = Facade.SceneId(shell);
-        DbId camera = default;
-        try
-        {
-            camera = CreateSceneCamera(shell, name, false);
-            DbCamera.SetViewAngle(camera, 0);
-            DbCamera.SetOrientation(camera, Quaternion.Identity);
-            return (scene, camera);
-        }
-        catch
-        {
-            if (SceneDb.Cameras.Valid(camera)) DestroySceneCamera(camera);
-            DestroyScene(scene);
-            throw;
-        }
-    }
-
     private static void TintMap(DbId obj, float alpha)
     {
         nint shell = Facade.ObjectShell(obj);

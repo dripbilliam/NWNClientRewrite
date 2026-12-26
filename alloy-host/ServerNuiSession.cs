@@ -494,6 +494,9 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             }
         }
         foreach (var body in _windows.Values) body.ReleaseModels();
+#if NWNANALOG_STANDALONE
+        NuiModelView.ReleaseAreaViews();
+#endif
         LiveClient.FrameArea?.SweepNuiEquipmentIcons(release: true);
     }
 
