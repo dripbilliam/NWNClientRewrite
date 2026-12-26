@@ -1015,6 +1015,12 @@ Self-approved for #41 with #56 after verifying project cbd13f5d075da3c6564b2c63e
 
 Permit only the current admitted actor's physical records and synchronous add/clear access through the standalone effect bridges. Connect the mounted lifecycle in NuiModelView and the existing Follow, Read and Wear sites in NuiModelVfx. Share the original VisualTransform.cs fingerprint body with a named bridge for count, scope and declared native lerps. Keep the original pointer path, filtering, part selection, maximum walk, transform comparison, duplicate rules, Rust plan, mute and release policy in CX. No changes to the pristine tree, shaders, server, transform playback or capability announcement. No mirror for a bare appearance.
 
+### 111. Supply the current physical source for a retained CX mirror row
+
+Self-approved only after verifying project b9f6405ae00f8d1f174268972a1a3797e1906435 with matching standalone 506aadb1ebbb050d4484615ed7b33214ee4d871c. Both #41 with #56 installed sessions on the unchanged branch reproduced the same result. A removed and readmitted 175 kept its row, node and transform. On the next replacement together with a new 153, the character detached 175 but the preview kept both attached. The original physical ID no longer existed. The project event sees raw records before selection and the existing CX add callback only runs on new effects. The selected indices exist solely inside Follow. Guessing the retained record in NWNAnalog or replaying Read and Plan there would duplicate CX decisions.
+
+Permit only the standalone effect bridge to receive CX's actual worn ordinal on add and the corresponding selected source for rows CX retains. In NuiModelVfx.Wear pass the existing loop index. In Follow notify that bridge after the existing Rust plan, before returning unchanged or appending. Replace the stale ID event in the updated client. Keep the original equality, duplicate filtering, add and replay decisions, transforms, sound, server and shaders unchanged. No pristine source edit.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

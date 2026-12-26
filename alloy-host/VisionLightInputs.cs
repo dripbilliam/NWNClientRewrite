@@ -43,6 +43,18 @@ internal sealed partial class LiveArea
         lights.Add((row, scope, rider, input));
     }
 
+#if NWNANALOG_STANDALONE
+    // Use the slot that CX retained. The current physical ID can change
+    // even though CX correctly kept the same model, clip and transform.
+    private static void RetainPreviewLight(DbId model, DbId scene, Dictionary<int, (int Physical, DbId Rider)> lights,
+        int index, NuiSourceEffect source)
+    {
+        if (source.Light is not { } light || !lights.TryGetValue(index, out var current)) return;
+        SyncPreviewLight(current.Rider, model, scene, light, light.Attached);
+        if (source.Id != current.Physical) lights[index] = (source.Id, current.Rider);
+    }
+#endif
+
     internal static void SyncPreviewLight(DbId rider, DbId parent, DbId scene,
         NuiSourceLight light, bool attached) =>
         SyncViewLight(rider, parent, scene, light.Anchor, light.Head, new(0, light.Forward, light.Up), attached);

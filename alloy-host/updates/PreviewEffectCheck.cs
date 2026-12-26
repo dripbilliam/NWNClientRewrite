@@ -14,7 +14,6 @@ internal sealed partial class LiveArea
     {
         DbId[] Riders { get; }
         int[] PhysicalIds { get; }
-        void LightState(int id, NuiSourceLight light);
         int Calls { get; }
         int Clears { get; }
         int Rejected { get; }
@@ -24,22 +23,20 @@ internal sealed partial class LiveArea
     private sealed partial class ModelViewport : IPreviewEffects, IDisposable
     {
         private readonly List<(ushort Row, int Scope, DbId Rider, NuiSourceLight Input)> _listed = [];
-        private readonly Dictionary<int, (DbId Rider, NuiCurveOwner? Owner)> _mirrored = [];
-        public DbId[] Riders => _listed.Select(v => v.Rider).Concat(_mirrored.Values.Select(v => v.Rider)).ToArray();
-        public int[] PhysicalIds => _mirrored.Keys.ToArray();
+        private readonly Dictionary<int, (int Physical, DbId Rider)> _lights = new();
+        private readonly List<NuiCurveOwner> _lightCurves = [];
+        public DbId[] Riders => _listed.Select(v => v.Rider).Concat(_lights.Values.Select(v => v.Rider)).ToArray();
+        public int[] PhysicalIds => _lights.Values.Select(v => v.Physical).ToArray();
 
-        public void LightState(int id, NuiSourceLight light)
-        {
-            if (_mirrored.TryGetValue(id, out var entry))
-                SyncPreviewLight(entry.Rider, _model, _scene, light, light.Attached);
-        }
+        public void RetainEffect(int index, NuiSourceEffect source) =>
+            RetainPreviewLight(_model, _scene, _lights, index, source);
 
         public int Calls { get; private set; }
         public int Clears { get; private set; }
         public int Rejected { get; private set; }
         public bool Muted { get; private set; }
 
-        public bool AddEffect(int appearance, ushort row, byte part, bool mute, NuiSourceEffect? source)
+        public bool AddEffect(int appearance, ushort row, byte part, bool mute, NuiSourceEffect? source, int index)
         {
             RequireLive();
             Calls++;
@@ -58,7 +55,8 @@ internal sealed partial class LiveArea
                     bool played = RequestEffectAnimation(obj, program.Clip, program.Speed, 3, 0);
                     if (played != (DbAnim.GetAnimation(obj, program.Clip, out _, out _) != 0))
                         throw new InvalidDataException("CX did not respect the installed mirror clip.");
-                    _mirrored.Add(physical.Id, (obj, curves));
+                    _lights.Add(index, (physical.Id, obj));
+                    if (curves != null) _lightCurves.Add(curves);
                     return true;
                 }
                 catch { curves?.Dispose(); DestroyModelObject(obj); throw; }
@@ -91,13 +89,14 @@ internal sealed partial class LiveArea
         public void ClearEffects()
         {
             Clears++;
-            foreach (var entry in _mirrored.Values)
+            foreach (var owner in _lightCurves)
             {
-                entry.Owner?.RequireValid();
-                entry.Owner?.Dispose();
-                DestroyModelObject(entry.Rider);
+                owner.RequireValid();
+                owner.Dispose();
             }
-            _mirrored.Clear();
+            _lightCurves.Clear();
+            foreach (var entry in _lights.Values) DestroyModelObject(entry.Rider);
+            _lights.Clear();
             foreach (var light in _listed) DestroyModelObject(light.Rider);
             _listed.Clear();
         }

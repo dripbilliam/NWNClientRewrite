@@ -31,7 +31,9 @@ internal sealed partial class LiveArea
         string? NuiModelView.ICreature.AppearanceCell(string column) =>
             CurrentSource?.AppearanceCell(Motion.Appearance, column);
 #endif
+#if !NWNANALOG_STANDALONE
         internal event Action<int, NuiSourceLight>? LightState;
+#endif
 
         NuiSourceEffect[] NuiModelView.ICreature.Effects()
         {
@@ -40,11 +42,13 @@ internal sealed partial class LiveArea
             if (!SceneDb.Objects.Valid(Root)) return [];
             var effects = CurrentSource?.NuiEffectSources(ActorId) ??
                 throw new InvalidOperationException("Retired NUI effect source.");
+#if !NWNANALOG_STANDALONE
             // Physical attachment can change without a change to CX's row,
             // part or transform. Only already-admitted riders listen here.
             if (LightState is { } publish)
                 foreach (ref readonly var effect in effects.AsSpan())
                     if (effect.Light is { } light) publish(effect.Id, light);
+#endif
             return effects;
         }
         string? NuiModelView.ICreature.Idle => CurrentSource?.NuiCreatureIdle(ActorId);

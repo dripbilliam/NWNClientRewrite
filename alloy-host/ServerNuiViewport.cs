@@ -68,7 +68,11 @@ internal sealed partial class LiveArea
         private readonly List<(DbId Piece, string Bitmap, bool IsPlt, string ItemPalette)> _primary = [];
         private List<DbId>? _materialRiders;
         private byte[] _bodyValues = [], _helmetValues = [];
+#if NWNANALOG_STANDALONE
+        private readonly Dictionary<int, (int Physical, DbId Rider)> _lights = new();
+#else
         private readonly Dictionary<int, DbId> _lights = new();
+#endif
         private readonly List<(ushort Row, int Scope, DbId Rider, NuiSourceLight Input)> _listedLights = [];
         private readonly List<DbId> _effects = [];
         private readonly List<(DbId Rider, NuiModelPhaseOwner Timer)> _modelPhases = [];
@@ -249,7 +253,11 @@ internal sealed partial class LiveArea
 
         // NuiModelVfx owns the list. These are the game-side operations on
         // the preview's real scene and never touch the world actor.
+#if NWNANALOG_STANDALONE
+        public bool AddEffect(int appearance, ushort row, byte part, bool mute, NuiSourceEffect? source, int index)
+#else
         public bool AddEffect(int appearance, ushort row, byte part, bool mute, NuiSourceEffect? source)
+#endif
         {
             RequireLive();
             if (LiveClient.NuiAppearances() is not { } chat)
@@ -267,8 +275,12 @@ internal sealed partial class LiveArea
                     if (rider.IsNull) return false;
                     if (!mute) sound = chat.NuiEffectAudio(row, SceneDb.ObjPos[_model.Index]);
                     LiveClient.NuiTrialProbe?.ObservedEffect(_model, row, false, source, rider);
+#if NWNANALOG_STANDALONE
+                    _lights.Add(index, (physical.Id, rider));
+#else
                     _lights.Add(physical.Id, rider);
                     if (_lights.Count == 1) _owner.LightState += OnLightState;
+#endif
                     complete = true;
                     return true;
                 }
@@ -392,11 +404,16 @@ internal sealed partial class LiveArea
             return played;
         }
 
+#if NWNANALOG_STANDALONE
+        public void RetainEffect(int index, NuiSourceEffect source) =>
+            RetainPreviewLight(_model, _scene, _lights, index, source);
+#else
         private void OnLightState(int id, NuiSourceLight light)
         {
             if (!_lights.TryGetValue(id, out var rider)) return;
             SyncPreviewLight(rider, _model, _scene, light, light.Attached);
         }
+#endif
 
         // A freeze gates only the creature's own animation owners, never
         // the scene, the attached effects, or the actor being previewed.
@@ -467,7 +484,9 @@ internal sealed partial class LiveArea
         {
             if (_lights.Count != 0)
             {
+#if !NWNANALOG_STANDALONE
                 _owner!.LightState -= OnLightState;
+#endif
                 _lights.Clear();
             }
             // CX kills the preview effects as one set. An unrelated one-shot
