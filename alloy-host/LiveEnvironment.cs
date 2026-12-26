@@ -97,7 +97,7 @@ internal sealed partial class LiveArea
     internal StandaloneArea.Binding BindFrameLighting()
     {
         PrepareAreaLighting();
-        return StandaloneArea.Bind(Scene, in _lighting);
+        return AreaLightInputs.BindWorld(Scene, in _lighting, _areaFlags, LightningModels);
     }
 
     internal void ObserveWorldFog(FrameHoist.ViewFog fog) => _worldFog = fog;

@@ -1531,8 +1531,13 @@ func apply_server_resource_override(message: Dictionary) -> void:
 	var type := int(message.resourceType)
 	var reload_model := type in [2002, 2016] and is_instance_valid(_alloy_renderer) and is_instance_valid(world)
 	var previous: String = catalog.resolve_resource_alias(source, type) if reload_model else ""
+	var revision: int = catalog.resource_alias_revision
 	if not catalog.apply_resource_alias(action, type, source, str(message.replacement) if action == "S" else ""):
 		return
+	if revision != catalog.resource_alias_revision and is_instance_valid(world) and not world.closed and not world.retiring \
+			and world.generation == epoch and world.catalog == catalog and world.get_meta(&"alloy_area_clock", 0) == 18 \
+			and is_instance_valid(world.effects):
+		world.effects.queue_texture_override(source, type)
 	if reload_model and previous != catalog.resolve_resource_alias(source, type):
 		# Alias changes apply even when local directory watching is disabled.
 		_ensure_development_assets()

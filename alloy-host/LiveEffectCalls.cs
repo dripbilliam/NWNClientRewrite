@@ -174,7 +174,11 @@ public static unsafe partial class LiveClient
             string name = Text(resource);
             if (string.IsNullOrWhiteSpace(name)) throw new InvalidDataException("Missing texture name.");
             OwnedTextures.InvalidateWarm([name]);
+#if NWNANALOG_STANDALONE
+            AreaLightInputs.ResetTexture(name);
+#else
             TexRegistry.QueueResetMany([name]);
+#endif
             TexLoad.InvalidateLoose();
             return 0;
         }

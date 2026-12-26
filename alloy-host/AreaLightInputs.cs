@@ -12,6 +12,42 @@ internal sealed class AreaLightInputs : IDisposable
 {
     private DbId _sky, _ambient, _diffuse;
 
+#if NWNANALOG_STANDALONE
+    // The original table is indexed by physical row. CX reads it only on a
+    // weather or resource change. Keep empty entries and leave the row to CX.
+    internal static unsafe string[] ReadWeatherModels(byte** cells, int count)
+    {
+        if (cells == null || count is < 1 or > 256)
+            throw new InvalidDataException("Invalid weather model column.");
+        var models = new string[count];
+        for (int i = 0; i < count; i++)
+            models[i] = System.Runtime.InteropServices.Marshal.PtrToStringUTF8((nint)cells[i]) ??
+                throw new InvalidDataException("Missing weather model cell.");
+        return models;
+    }
+
+    internal static StandaloneArea.Binding BindWorld(DbId scene, in FrameHoist lighting, int flags, string[]? models)
+    {
+        var binding = StandaloneArea.Bind(scene, in lighting);
+        try
+        {
+            Weather.UpdateStandaloneStorm(scene, flags, in lighting, models);
+            return binding;
+        }
+        catch
+        {
+            binding.Dispose();
+            throw;
+        }
+    }
+
+    internal static void ResetTexture(string name)
+    {
+        TexRegistry.QueueReset(name);
+        Weather.NotifyStormTextureReset(name);
+    }
+#endif
+
     internal bool SunShadows => SceneDb.Lights.Valid(_diffuse) && SceneDb.LitShadow[_diffuse.Index];
 
     // Alloy's own scene light records. Both belong to the area, independent

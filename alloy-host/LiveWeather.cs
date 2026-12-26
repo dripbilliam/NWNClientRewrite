@@ -22,6 +22,21 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
+#if NWNANALOG_STANDALONE
+    [UnmanagedCallersOnly]
+    public static int WeatherModels(int generation, byte** cells, int count)
+    {
+        try
+        {
+            var area = CameraArea(generation);
+            if (area.LightningModels != null) throw new InvalidOperationException("Duplicate area weather table.");
+            area.LightningModels = AreaLightInputs.ReadWeatherModels(cells, count);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+#endif
+
     [UnmanagedCallersOnly]
     public static int WeatherTileset(int generation, byte* resref)
     {
@@ -78,6 +93,9 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
+#if NWNANALOG_STANDALONE
+    internal string[]? LightningModels;
+#endif
     private readonly int _initialWeatherSets = Weather.SetCount;
 
     internal object WeatherStats => new

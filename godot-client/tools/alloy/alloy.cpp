@@ -230,6 +230,7 @@ struct Client {
                        double, double, double, double, double, double, double);
 #ifdef NWNANALOG_STANDALONE
  int (*area_light_turn)(const float*, const float*, double, float*);
+ int (*weather_models)(int, const char**, int);
  int (*area_day_night)(int, const int*, int, const float*, const float*, const float*, double, double, double, float*);
  int (*area_fog_range)(int, double, double, double, double);
 #else
@@ -734,6 +735,7 @@ void bind_client() {
  Client api{};
 #ifdef NWNANALOG_STANDALONE
  bind("AreaLightTurn", api.area_light_turn);
+ bind("WeatherModels", api.weather_models);
 #endif
 #ifdef NWNANALOG_TEXTURE_CHECK
  bind("CheckTextureSession", api.check_catalog);
@@ -2793,7 +2795,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 enum class Op {
  AreaClockVersion,
 #ifdef NWNANALOG_STANDALONE
- AreaDayNight, AreaFogRange, AreaLightTurn,
+ AreaDayNight, AreaFogRange, AreaLightTurn, WeatherModels,
 #else
  AreaLights, AreaFog,
 #endif
@@ -2986,6 +2988,7 @@ Method methods[] = {
      "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "q0", "q1", "q2", "q3"}},
  {Op::AreaClockVersion, "area_clock_version", "", {}},
 #ifdef NWNANALOG_STANDALONE
+ {Op::WeatherModels, "weather_models", "ia", {"generation", "models"}},
  {Op::AreaLightTurn, "area_light_turn", "vvf", {"from", "to", "progress"}},
  {Op::AreaDayNight, "area_day_night", "iIvvvfff", {"generation", "fields", "moon", "sun", "curve", "elapsed", "duration", "delta"}},
  {Op::AreaFogRange, "area_fog_range", "iffff", {"generation", "start", "end", "near", "far"}},
@@ -3473,7 +3476,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  }
 #ifdef NWNANALOG_TEXTURE_CHECK
  if (method.op != Op::CheckCatalog && method.op != Op::AreaClockVersion &&
-     method.op != Op::AreaLightTurn) return "Isolated texture check only";
+     method.op != Op::AreaLightTurn && method.op != Op::WeatherModels) return "Isolated texture check only";
 #endif
  if (method.op != Op::AreaClockVersion) bind_client();
  int rc;
@@ -4010,6 +4013,21 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
 #endif
    return {};
 #ifdef NWNANALOG_STANDALONE
+  case Op::WeatherModels: {
+   Variant rows(args[1]);
+   const auto n = Variant(rows, "size", nullptr, 0).integer();
+   if (n < 1 || n > 256) return "Invalid CX weather table length";
+   std::vector<std::string> names(static_cast<size_t>(n));
+   std::vector<const char*> cells(static_cast<size_t>(n));
+   for (int i = 0; i < n; ++i) {
+    Variant cell(rows, i);
+    if (type_of(cell.data) != GDEXTENSION_VARIANT_TYPE_STRING) return "Expected ModelLightning cell";
+    names[i] = Text(cell.data).bytes();
+    cells[i] = names[i].c_str();
+   }
+   rc = client.weather_models(integers[0], cells.data(), static_cast<int>(n));
+   break;
+  }
   case Op::AreaLightTurn: {
    float source[3], target_dir[3], value[3];
    as_vector3(source, const_cast<void*>(args[0]));

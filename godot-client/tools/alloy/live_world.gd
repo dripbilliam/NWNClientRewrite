@@ -144,7 +144,7 @@ func configure(viewport: Window) -> String:
 	var version: Variant = ClassDB.class_call_static(BACKEND, &"area_clock_version")
 	if not version is int or version not in [16, 18]: return "Unknown Alloy area clock interface"
 	area_clock_version = version
-	var live_inputs := [&"area_day_night", &"area_fog_range", &"area_light_turn"]
+	var live_inputs := [&"area_day_night", &"area_fog_range", &"area_light_turn", &"weather_models"]
 	var legacy_inputs := [&"area_lights", &"area_fog"]
 	for method in live_inputs if version == 18 else legacy_inputs:
 		if not ClassDB.class_has_method(BACKEND, method): return "Alloy is missing " + str(method)

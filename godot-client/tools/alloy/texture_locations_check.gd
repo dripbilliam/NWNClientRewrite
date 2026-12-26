@@ -50,7 +50,7 @@ func make_hak(data: PackedByteArray) -> PackedByteArray:
 
 func check_cx(root: String, name: String, location: Array, table_kind: int) -> bool:
 	var args := OS.get_cmdline_user_args()
-	if args.size() == 1 or args[1] == "session": return true
+	if args.size() == 1 or args[1] in ["session", "session-model"]: return true
 	var repo := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
 	var dotnet := repo.path_join(".cache/alloy-toolchain/dotnet/dotnet.exe")
 	var assembly := repo.path_join(".cache/cx18/.cache/" + args[1] + "/bin/StartupCheck.dll")
@@ -96,7 +96,8 @@ func check_area_turns() -> bool:
 	return true
 
 func run(root: String, scratch: String) -> bool:
-	var session := OS.get_cmdline_user_args().size() == 2 and OS.get_cmdline_user_args()[1] == "session"
+	var session := OS.get_cmdline_user_args().size() == 2 and OS.get_cmdline_user_args()[1] in ["session", "session-model"]
+	var custom_weather := session and OS.get_cmdline_user_args()[1] == "session-model"
 	var catalog := ShaderCatalog.new()
 	if session:
 		if not check(catalog.mount_install(root), catalog.failure): return false
@@ -125,13 +126,19 @@ func run(root: String, scratch: String) -> bool:
 	var look := "#pragma cx_silhouette opacity 41\n#pragma cx_silhouette glow\n" + \
 			"CxSilhouetteLook CxSilhouetteShade(CxSilhouetteSurface s) { return CxSilhouetteLook(vec3(0.12, 0.24, 0.46), 0.0); }\n"
 	if not check(write(scratch.path_join("cx_silhouette.shd"), look.to_utf8_buffer()), "Cannot write silhouette"): return false
-	if session:
+	if session and not custom_weather:
 		# In the isolated catalog, provide an actual loose override ahead of
 		# the stock white panel. CX owns selection, decoding and mean color.
 		var flash := PackedByteArray([0,0,2,0,0,0,0,0,0,0,0,0,4,0,4,0,24,32])
 		for i in 16: flash.append_array(PackedByteArray([32,255,0]))
 		if not check(write(scratch.path_join("gui_lightning.tga"), flash), "Cannot write lightning panel"): return false
-	if not check(write(loose, data) and catalog.mount_directory(scratch, 5000000, [DDS, 3, 2002, SHD]), "Cannot mount directory"): return false
+	if custom_weather:
+		# Replace just the lightning model for rain with the installed brazier.
+		# Use nonnumeric and duplicate row labels to expose indexing by label.
+		var rows := "2DA V2.0\n\nLabel Model Animation mOdElLightning FadeTime\n" + \
+				"5 Clear **** **** **** ****\nrain Rain fx_rain rain plc_i05 6000\n5 Snow fx_snow snow fx_lightning01 6000\n"
+		if not check(write(scratch.path_join("weathertypes.2da"), rows.to_ascii_buffer()), "Cannot write weather table"): return false
+	if not check(write(loose, data) and catalog.mount_directory(scratch, 5000000, [DDS, 3, 2002, SHD, 2017]), "Cannot mount directory"): return false
 	if not check(catalog.read_resource("cx_silhouette", SHD) == look.to_utf8_buffer(), "Missing loose silhouette"): return false
 	var loc: Variant = catalog.texture_location("LOC_ALIAS", DDS)
 	check(loc is Array and loc[0] == 3 and loc[2] == loose and loc[4] == -1 and
@@ -151,6 +158,15 @@ func run(root: String, scratch: String) -> bool:
 		if not GDExtensionManager.is_extension_loaded(extension):
 			if not check(GDExtensionManager.load_extension(extension) == GDExtensionManager.LOAD_STATUS_OK,
 					"Cannot load the texture check extension"): return false
+		if ClassDB.class_has_method(&"NwnAlloy", &"weather_models"):
+			var parser := preload("res://systems/native_data/two_da.gd").new()
+			var table := parser.parse(catalog.get_resource("weathertypes", 2017).get_string_from_ascii())
+			if not check(parser.failure.is_empty() and table.orderedRows.size() >= 3, "Missing installed weather table"): return false
+			const Models := preload("res://systems/native_data/area_weather_models.gd")
+			if custom_weather and not check(Models.column(table) == ["****", "plc_i05", "fx_lightning01"], "Weather row order changed"): return false
+			if not check(not ClassDB.class_call_static(&"NwnAlloy", &"weather_models", 1, []).is_empty(), "Accepted empty column"): return false
+			if not check(not ClassDB.class_call_static(&"NwnAlloy", &"weather_models", 1, [false]).is_empty(), "Accepted malformed cell"): return false
+			if not check(Models.publish(1, table).is_empty(), "Unable to send the weather model column"): return false
 		var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
 		print("CX stock shader misses ", catalog.missing_stock.keys())
 		if not check(result is String and result.is_empty(), "Native texture session " + str(result)): return false
@@ -169,7 +185,7 @@ func run(root: String, scratch: String) -> bool:
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 1 and (args.size() != 2 or args[1] not in ["shader-test", "startup-check", "session"]):
+	if args.size() != 1 and (args.size() != 2 or args[1] not in ["shader-test", "startup-check", "session", "session-model"]):
 		quit(2)
 		return
 	var scratch := OS.get_user_data_dir().path_join("texture-location-" + str(OS.get_process_id()) + "-" + str(Time.get_ticks_usec()))
@@ -177,7 +193,7 @@ func _initialize() -> void:
 		quit(3)
 		return
 	var ok := run(args[0], scratch)
-	for filename in ["locfile.dds", "locbad.tga", "locbad.mdl", "cx_silhouette.shd", "gui_lightning.tga", "input.hak"]:
+	for filename in ["locfile.dds", "locbad.tga", "locbad.mdl", "cx_silhouette.shd", "gui_lightning.tga", "weathertypes.2da", "input.hak"]:
 		var path: String = scratch.path_join(filename)
 		if FileAccess.file_exists(path): check(DirAccess.remove_absolute(path) == OK, "Fixture cleanup")
 	check(DirAccess.remove_absolute(scratch) == OK, "Scratch cleanup")

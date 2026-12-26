@@ -286,6 +286,7 @@ internal static unsafe class WorldSessionCheck
         FrameHoist lighting = default;
         nint world = Facade.Mint(FacadeKind.Scene, scene);
         nint view = Facade.Mint(FacadeKind.Camera, camera);
+        bool watchedStorm = false;
         DbId guiCamera = default, brazier = default, shaft = default;
         nint guiView = 0;
         try
@@ -335,6 +336,10 @@ internal static unsafe class WorldSessionCheck
             shaft = BeamSessionCheck.Place(scene, world);
             using var cycle = new AreaDayNight(scene);
             var header = InstalledDayNightCheck.Prepare(cycle, scene, gui, reentry);
+            var lightningModels = LiveClient.InstalledWeatherModels ?? throw new InvalidDataException("No installed weather rows.");
+            if (lightningModels.Length < 3 || lightningModels[1] is not ("fx_lightning01" or "plc_i05") ||
+                lightningModels[2] != "fx_lightning01")
+                throw new InvalidDataException("Unexpected installed storm model cells.");
             int lightPhase = 0;
             guiCamera = DbCamera.Create(FacadeParts.NewCameraObject("pnl_loadscreen"));
             guiView = Facade.Mint(FacadeKind.Camera, guiCamera);
@@ -362,31 +367,6 @@ internal static unsafe class WorldSessionCheck
             for (int frame = 0; frame < 360; ++frame)
             {
                 WaitForCatalog();
-                if (!reentry && frame == 5)
-                {
-                    foreach (string name in new[] { "pnl_lightning", "fx_lightning01", "plc_i05", "plc_x0_jar" })
-                    {
-                        var resource = ModelCache.Acquire(name, out string? missing) ?? throw new InvalidDataException(missing);
-                        try
-                        {
-                            bool colored = Weather.TryExtractModelColor(resource, out var tint, out string? primary);
-                            Console.WriteLine($"CX storm asset={name} colored={colored} tint={tint} primary={primary}");
-                        }
-                        finally { ModelCache.Release(resource); }
-                    }
-                    var id = TexRegistry.Acquire("gui_lightning", TexKind.Auto, priority: false);
-                    try
-                    {
-                        WaitForCatalog();
-                        if (!TexRegistry.TryMean(id, out var mean) || mean.Y < .9f || mean.X > .1f)
-                            throw new InvalidDataException($"Tint fixture did not resolve {mean}.");
-                        Console.WriteLine($"CX storm panel installed mean={mean}");
-                    }
-                    finally { TexRegistry.Release(id); }
-                    Weather.NotifyStormTextureReset("gui_lightning");
-                }
-                if (!reentry && frame >= 6 && frame <= 8)
-                    Console.WriteLine($"CX storm auto frame={frame} row={Weather.Type} chance={Weather.EffectiveStormChance} source={Weather.CurrentStormTint.Source} tint={Weather.CurrentStormTint.Linear}");
                 Console.WriteLine("CX ready to draw: " + TexRegistry.Note());
                 // Drive CX from the installed interior header for one frame under
                 // the same sky policy, then return to the exterior and release it.
@@ -453,10 +433,20 @@ internal static unsafe class WorldSessionCheck
                 var snapshot = RenderSnapshot.Building;
                 try
                 {
-                    if (frame == 0) AreaFogCheck.RejectStaleAndUnwind(scene, gui, lighting, cycle);
+                    if (frame == 0)
+                    {
+                        AreaFogCheck.RejectStaleAndUnwind(scene, gui, lighting, cycle);
+                        try
+                        {
+                            using var invalid = AreaLightInputs.BindWorld(scene, in lighting, current.Words[12] ^ 1, lightningModels);
+                            throw new InvalidDataException("CX accepted storm facts from a different area.");
+                        }
+                        catch (InvalidOperationException e) when (e.Message == "Invalid CX storm area input.") { }
+                    }
                     int previousBolt = Weather.StormSegGen;
                     if (frame is 1 or 3) WeatherSessionCheck.RequestFlash(bolt: frame == 3);
-                    using var binding = StandaloneArea.Bind(scene, in lighting);
+                    if (frame == 4 && !reentry) AreaLightInputs.ResetTexture("gui_lightning");
+                    using var binding = AreaLightInputs.BindWorld(scene, in lighting, current.Words[12], lightningModels);
                     cycle.RunPrePresent(scene, slots, moving && drive == "walk" ? 1 : 0);
                     AreaFogCheck.Verify(snapshot, binding.WorldFog(), camera, in lighting, frame);
                     if (frame <= 3) WeatherSessionCheck.VerifyLightning(frame, reentry, previousBolt);
@@ -599,7 +589,8 @@ internal static unsafe class WorldSessionCheck
             if (!CasterPass.CascadesFresh || CasterPass.CascadeCount == 0 || baked == 0)
                 throw new InvalidDataException("The world never baked fresh sun cascades.");
             TexRegistry.CheckCatalogAccess();
-            WeatherSessionCheck.VerifyWorld(reentry);
+            WeatherSessionCheck.VerifyWorld(reentry, lightningModels[1]);
+            watchedStorm = !reentry;
             Console.WriteLine($"CX populated presentation verified on {window.DisplayDescription}");
             if (!reentry) VerifyLightmapDelivery();
             if (switched) GrassField.RequireGrassRead(scene);
@@ -627,6 +618,12 @@ internal static unsafe class WorldSessionCheck
             EmitterSessionCheck.Release(brazier);
             if (!shaft.IsNull) ObjectSlots.DestroyRecord(shaft);
             WeatherSessionCheck.End();
+            if (watchedStorm)
+            {
+                if (!TexRegistry.Forget("gui_lightning"))
+                    throw new InvalidDataException("A CX lightning watch survived the catalog.");
+                Console.WriteLine("CX storm panel released before catalog retirement");
+            }
             WindSessionCheck.Release(scene);
             GrassField.CheckGrassDeparture(scene);
             if (guiView != 0) Facade.Retire(guiView);

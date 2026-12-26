@@ -1169,6 +1169,14 @@ func ensure_models(resources: Dictionary) -> bool:
 func model_available(resource: String) -> bool:
 	return world.catalog.has_resource(resource, 2002) or world.catalog.has_resource(resource, 2078)
 
+# The catalog has already applied the server change. Queue the logical name
+# once, even for a visual override covering several resource types.
+func queue_texture_override(resource: String, type: int) -> void:
+	const CatalogTypes := preload("res://systems/native_data/resource_catalog.gd")
+	if closed or world_scope.get("ticket") != world.generation: return
+	if type == CatalogTypes.VISUAL_ALIAS_TYPE or type in CatalogTypes.RASTER_FORMAT_ORDER:
+		_pending_textures[resource.to_lower()] = true
+
 func refresh_development_models(resources: Dictionary) -> void:
 	# The live catalog and CX's ModelHotReload already own MDL changes.
 	# Texture edits also have to reach logical names remapped to that file.

@@ -21,6 +21,38 @@ func _tick(frame: int, day: int, ms: int) -> void:
 			"now_day":day,"now_ms":ms,"day_length":1440000}
 	environment._profile_process(0.0)
 
+func _check_lightning_overrides() -> void:
+	world.effects = preload("res://systems/native_render/effect_world.gd").new()
+	world.add_child(world.effects)
+	world.effects.configure(world)
+	resource_override_catalog_ready = true
+	var message := {"kind":"resource-override", "operation":"set", "connection":session_connection,
+			"source":"GUI_Lightning", "replacement":"fxpa_flare", "resourceType":Catalog.VISUAL_ALIAS_TYPE}
+	var pending: Dictionary = world.effects._pending_textures
+	receive(message.merged({"connection":session_connection - 1}, true))
+	receive(message.merged({"replacement":""}, true))
+	_expect(pending.is_empty(), "stale or invalid texture override")
+	receive(message)
+	_expect(pending.keys() == ["gui_lightning"] and catalog.resolve_resource_alias("gui_lightning", 3) == "fxpa_flare",
+			"visual alias did not reach CX reset queue")
+	pending.clear()
+	receive(message)
+	_expect(pending.is_empty(), "duplicate override queued another reset")
+	receive(message.merged({"operation":"clear"}, true))
+	_expect(pending.keys() == ["gui_lightning"] and catalog.resolve_resource_alias("gui_lightning", 3) == "gui_lightning",
+			"cleared alias did not reach CX reset queue")
+	pending.clear()
+	message.resourceType = 2033
+	receive(message)
+	_expect(pending.keys() == ["gui_lightning"], "typed DDS override missed reset queue")
+	pending.clear()
+	world.retiring = true
+	receive(message.merged({"operation":"clear"}, true))
+	_expect(pending.is_empty(), "retired area received a texture reset")
+	world.retiring = false
+	resource_override_catalog_ready = false
+	world.effects.close()
+
 func _visit(visit: Dictionary, first: bool, cx_clock := false) -> void:
 	epoch = int(visit.generation)
 	world = World.new()
@@ -38,6 +70,7 @@ func _visit(visit: Dictionary, first: bool, cx_clock := false) -> void:
 	var header := {"area":visit.area.duplicate(true), "time":{"timeOfDay":1, "transition":0},
 			"module":{"minutesPerHour":1}}
 	if cx_clock:
+		if first: _check_lightning_overrides()
 		var chance := int(header.area.fields.e3)
 		_expect(publish_area_environment(header, epoch), "CX lighting header")
 		_expect(environment._cx_light_words.size() == 16 and environment._cx_light_words[15] == chance

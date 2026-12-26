@@ -877,6 +877,12 @@ Self-approved after pushing and verifying project cc9d122c6a54c442f31d9ae206d157
 
 Permit one standalone-only call after the absent-area reset in managed/Alloy/Db/FrameHoist.cs on the separate branch. Keep the native frame-scoped input and release in managed/Alloy/Db/StandaloneArea.Bridge.cs. Accept only the actual current world and its area facts and let CX read its own SkyEngine.World output for exteriors. Keep existing game startup, original area reads, sky calculations, fog selection, camera calculations and shaders unchanged. Remove the late project write on this build.
 
+### 88. Feed the native automatic lightning tint on v0.18.6
+
+Self-approved only after pushing and verifying aec1b1beeb0695860af98079b2d234f138fca214 with matching CX dc88db2008f46b25b1e8fc809006fe502c952a14. CX decoded an isolated green panel with mean (0, 1, 0.1254902). Its normal reset notification and three subsequent submitted world frames left automatic lightning at default in rain with chance 80. Weather.InstallStorm could not chain the original area update or acquire the original table reader. A project partial can reach RefreshStormColorGameThread but cannot supply the CNWCArea pointer it directly reads or the original rule, C2DA and string function pointers. Driving inspection and selection helpers separately would repeat CX decisions. Do not fabricate those pointers.
+
+Permit only extraction of the managed body of OnStormAreaUpdate in Weather.Storm.cs, the area and ModelLightning reads in Weather.StormColor.cs and the associated standalone reset in Weather.Area.Bridge.cs on the separate branch. Keep real scene validation, the synchronous loan of area facts and physical weather cells and watcher release in Weather.Storm.Bridge.cs. Use CX’s existing enable gates, row, model and texture acquisition, precedence, palette, dirty flags and publication. Preserve the original game, explicit color, native storm scheduling and shaders. This does not grant a thunder callback or any other service changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

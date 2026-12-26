@@ -12,6 +12,21 @@ namespace NWNAnalog.AlloyHost;
 public static unsafe partial class LiveClient
 {
     private static string _fileError = "";
+    internal static string[]? InstalledWeatherModels;
+
+    [UnmanagedCallersOnly]
+    public static int WeatherModels(int generation, byte** cells, int count)
+    {
+        try
+        {
+            if (generation != 1 || InstalledWeatherModels != null)
+                throw new InvalidDataException("Duplicate or stale fixture weather input.");
+            InstalledWeatherModels = AreaLightInputs.ReadWeatherModels(cells, count);
+            return 0;
+        }
+        catch (Exception error) { _fileError = error.ToString(); return 1; }
+    }
+
     private static SessionCatalog? _testFiles, _nextFiles;
 
     [UnmanagedCallersOnly]
@@ -39,7 +54,7 @@ public static unsafe partial class LiveClient
             Console.Error.WriteLine(_fileError);
             return 1;
         }
-        finally { _testFiles = _nextFiles = null; }
+        finally { _testFiles = _nextFiles = null; InstalledWeatherModels = null; }
     }
 
     [UnmanagedCallersOnly]

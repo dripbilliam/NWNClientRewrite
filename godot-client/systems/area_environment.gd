@@ -68,8 +68,12 @@ func advance_alloy_weather(room: Node, generation: int, delta: float, submit: Ca
 		var bytes: PackedByteArray = room.catalog.get_resource("weathertypes", 2017)
 		if not room.catalog.failure.is_empty(): return room.catalog.failure
 		var parser := TwoDA.new()
-		var rows: Array = parser.parse(bytes.get_string_from_ascii()).get("orderedRows", [])
+		var table := parser.parse(bytes.get_string_from_ascii())
+		var rows: Array = table.get("orderedRows", [])
 		if not parser.failure.is_empty() or rows.is_empty(): return "weathertypes.2da " + parser.failure
+		if _cx_day_night:
+			var error := preload("res://systems/native_data/area_weather_models.gd").publish(generation, table)
+			if not error.is_empty(): return error
 		for index in mini(rows.size(), 256):
 			var duration := str(rows[index].get("FadeTime", ""))
 			if duration.is_valid_int(): weather_fades[str(index)] = int(duration)

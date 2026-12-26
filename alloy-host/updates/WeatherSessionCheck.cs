@@ -1,4 +1,5 @@
 using CX.Alloy;
+using CX.Alloy.Db;
 using CX.Framework;
 using NWNAnalog.AlloyHost;
 
@@ -8,6 +9,7 @@ internal static class WeatherSessionCheck
 {
     internal static void Begin(bool snow)
     {
+        if (Weather.CurrentStormTint.Valid) throw new InvalidDataException("Storm tint leaked across areas.");
         if (Weather.Tileset.Length != 0 || Weather.WetShown != 0 || Weather.SnowShown != 0)
             throw new InvalidDataException("Previous weather survived area release.");
         Weather.ResetArea(awaitingPlacement: true);
@@ -48,7 +50,7 @@ internal static class WeatherSessionCheck
     {
         bool flash = ServerPolicy.Set("sky.flash", "");
         bool tint = ServerPolicy.Set("weather.stormcolor", "");
-        if (!flash || !tint || Weather.CurrentStormTint.Valid)
+        if (!flash || !tint || Weather.CurrentStormTint.Source == "knob")
             throw new InvalidDataException("CX retained the lightning policy.");
     }
 
@@ -58,7 +60,7 @@ internal static class WeatherSessionCheck
         if (FrameInputs.ChanceLightning != expected || Weather.EffectiveStormChance != expected ||
             Weather.Storming != (expected > 0))
             throw new InvalidDataException($"CX lightning frame={frame} raw={FrameInputs.ChanceLightning} effective={Weather.EffectiveStormChance} storm={Weather.Storming} expected={expected}");
-        if (frame == 0 && (Weather.StormFlashNow != 0 || Weather.StormAerialActive || Weather.CurrentStormTint.Valid))
+        if (frame == 0 && (Weather.StormFlashNow != 0 || Weather.StormAerialActive))
             throw new InvalidDataException("A lightning flash survived the preceding area.");
         if (frame == 1)
         {
@@ -74,7 +76,7 @@ internal static class WeatherSessionCheck
         Console.WriteLine($"CX lightning bolt active={Weather.StormBoltsActive} sheet={Weather.StormStrikeIsSheet} segments={Weather.StormSegments.Length} generations={Weather.StormSegGen - previousBolt}");
         if (Weather.StormUnderSky || Weather.StormStrikeIsSheet || !Weather.StormBoltsActive ||
             Weather.StormSegments.IsEmpty || Weather.StormSegGen != previousBolt + 1 ||
-            !(Weather.StormFlashNow > 0 && Weather.StormBoltNow > 0) || Weather.CurrentStormTint.Valid)
+            !(Weather.StormFlashNow > 0 && Weather.StormBoltNow > 0) || Weather.CurrentStormTint.Source == "knob")
             throw new InvalidDataException("CX did not generate one lightning bolt after sky and tint release.");
         try
         {
@@ -90,12 +92,27 @@ internal static class WeatherSessionCheck
         Console.WriteLine($"CX lightning raw={FrameInputs.ChanceLightning} interior=0 override=65 restored={Weather.EffectiveStormChance}");
     }
 
-    internal static void VerifyWorld(bool snow)
+    internal static void VerifyWorld(bool snow, string rainModel)
     {
         Console.WriteLine($"CX lightning storm={Weather.Storming} strength={Weather.StormStrength} sun={Weather.StormSunDim}");
         if (Weather.Storming == snow || !(snow ? Weather.StormStrength == 0 && Weather.StormSunDim == 1 :
                 Weather.StormStrength > 0 && Weather.StormSunDim < 1))
             throw new InvalidDataException("CX storm lighting did not follow the current area.");
+        if (!snow && TexRegistry.Forget("gui_lightning"))
+            throw new InvalidDataException("The active lightning texture had no CX owner.");
+        var tint = Weather.CurrentStormTint;
+        Console.WriteLine($"CX storm resolved snow={snow} source={tint.Source} color={tint.Linear}");
+        if (snow)
+        {
+            if (tint.Valid) throw new InvalidDataException("A dry area inherited a lightning tint.");
+        }
+        else if (rainModel == "plc_i05")
+        {
+            if (!tint.Valid || tint.Source != rainModel || !(tint.Linear.X > .9f && tint.Linear.Y < .3f))
+                throw new InvalidDataException("CX did not use the physical weather row's installed model.");
+        }
+        else if (!tint.Valid || tint.Source != "gui_lightning" || !(tint.Linear.Y > .9f && tint.Linear.X < .1f))
+            throw new InvalidDataException("CX did not use the loose panel override.");
         string status = Weather.Describe();
         Console.WriteLine($"CX weather map live={Weather.MapLive} {Weather.Stats()}");
         if (Weather.MapLive == snow)
@@ -113,6 +130,7 @@ internal static class WeatherSessionCheck
     {
         Weather.ResetArea(awaitingPlacement: false);
         Weather.SetTileset(default);
+        if (Weather.CurrentStormTint.Valid) throw new InvalidDataException("Storm tint survived area release.");
         if (Weather.MapLive || Weather.Placed || Weather.AwaitingPlacement || Weather.CoverWanted ||
             Weather.WetShown != 0 || Weather.SnowShown != 0 || Weather.Tileset.Length != 0)
             throw new InvalidDataException("Weather remained after release.");
