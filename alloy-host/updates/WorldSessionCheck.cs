@@ -453,6 +453,7 @@ internal static unsafe class WorldSessionCheck
                     cycle.RunPrePresent(scene, slots, moving && drive == "walk" ? 1 : 0);
                     AreaFogCheck.Verify(snapshot, binding.WorldFog(), camera, in lighting, frame);
                     if (frame <= 3) WeatherSessionCheck.VerifyLightning(frame, reentry, previousBolt);
+                    if (frame is 1 or 3 or 4) Weather.TraceThunder(frame);
                 }
                 finally
                 {

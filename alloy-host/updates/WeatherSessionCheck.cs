@@ -39,7 +39,7 @@ internal static class WeatherSessionCheck
         // A cloudless sky gives heat lightning. After sky policy release CX's
         // ordinary storm can produce a forked bolt. Hold both at their peak.
         string request = bolt
-            ? """{"kind":"bolt","power":1,"azimuth":90,"thunder":false,"hold":true}"""
+            ? """{"kind":"bolt","power":1,"azimuth":90,"thunder":true,"hold":true}"""
             : """{"kind":"sheet","power":1,"azimuth":90,"thunder":false,"hold":true}""";
         if ((!bolt && !ServerPolicy.Set("weather.stormcolor", "#ff2010")) ||
             !ServerPolicy.Set("sky.flash", request))
