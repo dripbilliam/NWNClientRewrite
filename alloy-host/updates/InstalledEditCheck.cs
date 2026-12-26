@@ -20,6 +20,7 @@ internal sealed partial class LiveArea
         if (single.Length != 256 || keys.Length != 19 || ctrl == 0 || shift == 0 ||
             !TextFonts.ParseTxi(data.GetProperty("font").GetString()!, data.GetProperty("txi").GetString()!, out var font))
             throw new InvalidDataException("Invalid installed editor inputs.");
+        InstalledFieldCheck.Run(data, font.Name);
         var (scene, camera) = MapScene("map_pin_text");
         DbId edit = default;
         try

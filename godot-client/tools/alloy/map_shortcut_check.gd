@@ -46,6 +46,8 @@ func _write_inputs(catalog, editor) -> void:
 		failures.append("Could not create private note inputs")
 		return
 	var inputs := {"font":font, "txi":metrics.get_string_from_ascii(), "single":PackedInt32Array(table.single),
+			"settings_keys":preload("res://tools/alloy/pre_main_keys.gd").KEYS,
+			"debug_keys":preload("res://tools/alloy/cx_debug_selector.gd").INPUT_KEYS,
 			"keys":preload("res://tools/alloy/cx_note_input.gd").KEYS, "shift":KEY_MASK_SHIFT, "ctrl":KEY_MASK_CTRL}
 	_check(file.store_string(JSON.stringify(inputs)), "Could not write private note inputs")
 	file.close()
