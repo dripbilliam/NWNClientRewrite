@@ -12,11 +12,23 @@ namespace NWNAnalog.AlloyHost
         internal static bool Revealed(InventoryInput input, int button, bool down, int x, int y, int wheel)
         {
             if (!input.HasPlayerRepository || !input.Revealed || input.Modal || !GameGate.InWorld || GameGate.InGame)
+            {
+                input.ClearWorld();
                 return false;
+            }
             return Route(input, button, down, x, y, wheel, nui: false, gui: false);
         }
 
         internal static bool Route(InventoryInput? input, int button, bool down, int x, int y, int wheel, bool nui, bool gui)
+        {
+            // A menu can receive the next press before a new inventory publication.
+            if (nui || gui || CX.Services.NuiItems.ItemMenuService.IsOpen) input?.ClearWorld();
+            else input?.BeginWorldDispatch(button, x, y);
+            try { return Dispatch(input, button, down, x, y, wheel, nui, gui); }
+            finally { input?.ClearWorld(); }
+        }
+
+        private static bool Dispatch(InventoryInput? input, int button, bool down, int x, int y, int wheel, bool nui, bool gui)
         {
             if (button is < 0 or > 5 || wheel is < -1 or > 1 || (button != 0 && wheel != 0))
                 throw new InvalidDataException("Invalid HUD pointer event.");
@@ -45,6 +57,7 @@ namespace CX.Services.Inventory
 
         internal void PointerState(bool shift, bool ctrl, bool alt, int clicks, bool revealed)
         {
+            ClearWorld();
             if (clicks is < 1 or > 2) throw new InvalidDataException("Invalid inventory click count.");
             Clicks = clicks;
             Modifiers = NWNAnalog.AlloyHost.WindowFieldKeys.Modifiers(shift, ctrl, alt);

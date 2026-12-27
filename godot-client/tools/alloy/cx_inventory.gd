@@ -28,6 +28,7 @@ var opened := false
 var _dirty := true
 var _failure := ""
 var _player_lifetime := []
+var _world_target := []
 var _published := {}
 var _adds := {}
 var _equipment := []
@@ -120,6 +121,7 @@ func retire() -> String:
 	dragging = false
 	keyboard = false
 	_player_lifetime.clear()
+	_world_target.clear()
 	_published.clear()
 	_adds.clear()
 	_equipment.clear()
@@ -495,6 +497,7 @@ func cycle_backpack_tab(direction: int) -> void:
 			Input.is_key_pressed(KEY_CTRL), Input.is_key_pressed(KEY_ALT), "")
 
 func pointer_input(event: InputEventMouse) -> String:
+	_world_target.clear()
 	if not _current(): return ""
 	if _dirty:
 		var published := _publish(inventory.objects[player])
@@ -534,10 +537,17 @@ func _target(point: Vector2) -> String:
 	var container := false
 	if slot < 0 and tag == 0 and not ui.blocks_pointer(point) \
 			and is_instance_valid(ui.world_registry) and is_instance_valid(ui.world_camera):
-		var hit: Dictionary = ui.world_registry.pick(ui.world_camera, point)
+		var segment: PackedVector3Array = ui.world_registry.alloy_segment(ui.world_camera, point)
+		var hit: Dictionary = ui.world_registry.pick_native_from_segment(segment, -1)
+		if not hit.is_empty() and int(hit.id) >= 0:
+			var picked: Dictionary = inventory.objects.get(int(hit.id), {})
+			if picked.get("clientKnownLifetime") == null or not is_instance_valid(ui.alloy_interact) \
+					or not ui.alloy_interact.inventory_target_current(int(hit.id), picked):
+				hit = {}
+			else:
+				_world_target = [int(hit.id), picked.get("nativeLifetime"), picked.clientKnownLifetime]
 		if not hit.is_empty():
-			var p: Vector3 = hit.position
-			position = Vector3(p.x, -p.z, p.y)
+			position = hit.position
 			if int(hit.id) < 0:
 				kind = 1
 			else:
@@ -607,6 +617,16 @@ func _action(event: Array) -> String:
 	var target: int = event[9]
 	if _associate and (not _disclosed(player) or inventory.window_serial != _window_serial or kind not in ["Status", "SelectPanel"]):
 		return "Invalid CX associate inventory callback " + kind
+	var world_drop := {}
+	if kind in ["drop", "use", "barter", "gold"]:
+		if _associate or _player_lifetime.size() != 2: return ""
+		world_drop = {"actorId":player, "actorLifetime":_player_lifetime[1]}
+		if target != INVALID and (kind != "gold" or id != INVALID):
+			var source: Dictionary = inventory.objects.get(target, {})
+			if _world_target != [target, source.get("nativeLifetime"), source.get("clientKnownLifetime")]: return ""
+			world_drop.targetLifetime = _world_target[2]
+		_world_target.clear()
+		if kind != "gold" and inventory._action_cell(id).get("inventoryAdmission") == null: return ""
 	if not event[7].is_empty(): ui.gui_sound_requested.emit(event[7])
 	match kind:
 		"Status":
@@ -680,14 +700,15 @@ func _action(event: Array) -> String:
 			elif _published.has(id) and inventory._action_cell(id).get("channel") == "R":
 				ui.barter.item_command("add", id, x, y)
 		"drop":
-			inventory.send_command({"kind":"item-action", "operation":"drop", "itemId":id, "position":event.slice(11, 14)})
+			inventory.send_command({"kind":"item-action", "operation":"drop", "itemId":id,
+					"position":event.slice(11, 14), "worldDrop":world_drop})
 		"use":
-			inventory.send_command({"kind":"item-use", "itemId":id, "targetId":target})
+			inventory.send_command({"kind":"item-use", "itemId":id, "targetId":target, "worldDrop":world_drop})
 		"barter":
 			ui.desktop.command({"kind":"native-barter", "operation":"start", "targetId":target, "itemId":id,
-					"sourceCell":inventory._action_cell(id)})
+					"sourceCell":inventory._action_cell(id), "worldDrop":world_drop})
 		"gold":
-			var payment := {"kind":"inventory-gold", "actorId":player, "amount":x, "targetId":id}
+			var payment := {"kind":"inventory-gold", "actorId":player, "amount":x, "targetId":id, "worldDrop":world_drop}
 			if id == INVALID: payment.position = event.slice(11, 14)
 			inventory.send_command(payment)
 		_:

@@ -495,24 +495,95 @@ namespace NWNAnalog.Upgrade
             }
         }
 
-        private static void CheckWorldDrop(InventoryInput input, JsonElement data, InventoryEvents commands)
+        private static void CheckWorldDrop(InventoryWindow view, InventoryInput input, JsonElement data,
+            Dictionary<uint, (int X, int Y)> targets, InventoryEvents commands, Action<InventoryEvents> publish)
         {
             var point = data.GetProperty("position").Deserialize<float[]>()!;
             var self = new WorldHit(WorldKind.Object, input.PlayerId, data.GetProperty("type").GetInt32(),
                 new System.Numerics.Vector3(point[0], point[1], point[2]));
             var ground = new WorldHit(WorldKind.Ground, InventoryModel.Invalid, 0, self.Point);
             var bag = input.Items.First(p => p.Value.RepoX >= 0 && p.Value.Possessor == input.PlayerId);
-            var picked = InventoryNative.PickWorld(1, 1);
-            string? onSelf = InventoryNative.DropVerb(bag.Key, false, self);
-            string? atFeet = InventoryNative.DropVerb(bag.Key, false, ground);
-            if (self.Type != InventoryNative.HitCreature || picked.Kind != WorldKind.None ||
-                onSelf != "barter" || atFeet != "drop" ||
-                !InventoryNative.GoldTarget(self, out uint recipient) || recipient != input.PlayerId)
-                throw new InvalidDataException($"Unexpected game-only world drop {picked} self={onSelf} ground={atFeet}.");
-            InventoryNative.DropOn(atFeet, bag.Key, ground);
-            InventoryNative.SendGold(InventoryModel.Invalid, 1, ground);
-            if (commands.Count != 0) throw new InvalidDataException("Unexpected game-only world command.");
-            Console.WriteLine("CX inventory world original self=barter gold=self ground=drop outputs=absent");
+            var at = targets[bag.Key];
+            int x = 1, y = 1;
+            while (x < 1280 && UiHost.HitTest(x, y) != null) x += 23;
+            if (x >= 1280 || self.Type != InventoryNative.HitCreature) throw new InvalidDataException("Missing world area.");
+            void Pick(WorldHit hit)
+            {
+                input.PointerState(false, false, false, 1, false);
+                input.WorldPixel(x, y);
+                input.WorldFacts(hit, 0, InventoryModel.Invalid, false);
+            }
+            void Release(WorldHit hit, bool cancel = false, bool covered = false)
+            {
+                if (!Pointer(input, 1, true, at.X, at.Y) || !UiHost.HasPointerGrab)
+                    throw new InvalidDataException("World drag did not start.");
+                Pointer(input, 0, false, x, y);
+                if (!view.DragIcon(out var icon) || icon.Oid != bag.Key)
+                    throw new InvalidDataException("Inventory did not carry the item.");
+                Pick(hit);
+                if (cancel) InventoryService.StandalonePointerLost();
+                HudPointer.Route(input, 1, false, x, y, 0, false, covered);
+                if (UiHost.HasPointerGrab || view.Dragging || InventoryNative.PickWorld(x, y).Kind != WorldKind.None)
+                    throw new InvalidDataException("World drag retained a hit or grab.");
+            }
+            const string key = "inventory.drop.route";
+            string previous = ServerPolicy.Str(key, "");
+            var sender = ServerPolicy.Send;
+            var routed = new List<string>();
+            bool enabled = InventoryKnobs.DragDrop.V;
+            try
+            {
+                InventoryKnobs.DragDrop.SetTransient(true);
+                ServerPolicy.Send = (_, body) => routed.Add(body);
+                Pick(ground);
+                input.BeginWorldDispatch(1, x + 1, y);
+                if (InventoryNative.PickWorld(x, y).Kind != WorldKind.None)
+                    throw new InvalidDataException("Used an unrelated pixel.");
+                Pick(ground);
+                HudPointer.Revealed(input, 1, false, x, y, 0);
+                input.BeginWorldDispatch(1, x, y);
+                if (InventoryNative.PickWorld(x, y).Kind != WorldKind.None)
+                    throw new InvalidDataException("Reused an abandoned dispatch.");
+                Pick(self);
+                input.BeginWorldDispatch(1, x, y);
+                if (InventoryNative.PickWorld(x, y) != self || InventoryNative.DropVerb(bag.Key, false, self) != null ||
+                    !InventoryNative.GoldTarget(self, out uint to) || to != InventoryModel.Invalid)
+                    throw new InvalidDataException("The inventory still treats the player as a trade partner.");
+                InventoryNative.SendGold(to, 1, self);
+                var gold = commands.Dequeue();
+                if (gold.Kind != "gold" || gold.Oid != InventoryModel.Invalid || gold.X != 1 || gold.World != self)
+                    throw new InvalidDataException("Incorrect gold at feet.");
+                input.ClearWorld();
+                InventoryNative.SendGold(to, 1, self);
+                Release(self);
+                Release(ground, cancel: true);
+                Release(ground, covered: true);
+                Release(default);
+                if (!ServerPolicy.Set(key, "deny")) throw new InvalidDataException("Unable to deny drop.");
+                Release(ground);
+                if (routed.Count != 0 || commands.Count != 0) throw new InvalidDataException("Rejected drop escaped.");
+                if (!ServerPolicy.Set(key, "server")) throw new InvalidDataException("Unable to route drop.");
+                Release(ground);
+                if (routed.Count != 1 || !routed[0].StartsWith($"inventory.drop;{bag.Key:x};") || commands.Count != 0)
+                    throw new InvalidDataException($"No world drop policy output: {string.Join(",", routed)}.");
+                if (!ServerPolicy.Set(key, previous)) throw new InvalidDataException("Unable to restore drop.");
+                Release(ground);
+                var drop = commands.Single();
+                if (drop.Kind != "drop" || drop.Oid != bag.Key || drop.World != ground || routed.Count != 1)
+                    throw new InvalidDataException($"Wrong world drop {drop}.");
+                publish(commands);
+                view.ApplyPending();
+                if (!view.Info(bag.Key).Ghost) throw new InvalidDataException("CX did not mark the drop pending.");
+                InventoryNative.Fill(view.Model);
+                Console.WriteLine("CX inventory world self=quiet gold=feet cancelled=quiet miss=quiet policy=matched ground=pending");
+            }
+            finally
+            {
+                input.ClearWorld();
+                InventoryKnobs.DragDrop.SetTransient(enabled);
+                ServerPolicy.Send = sender;
+                if (!ServerPolicy.Set(key, previous)) throw new InvalidDataException("Unable to restore inventory drop policy.");
+            }
         }
 
         private static void CheckStoreDrop(InventoryWindow view, InventoryInput input, JsonElement stock,
@@ -956,6 +1027,7 @@ namespace NWNAnalog.Upgrade
                 HideContainer = menus.CloseContainer,
                 Purchase = menus.Purchase,
                 TargetItem = menus.TargetItem,
+                WorldCommand = menus.WorldCommand,
                 Radial = menus.Radial,
                 Unequip = menus.Unequip
             };
@@ -1091,8 +1163,8 @@ namespace NWNAnalog.Upgrade
                     InventoryNative.Radial(equipped, 25, 26, InventoryNative.RadialPossessed);
                     ExpectMenu(menus, equipped, 25, 26, InventoryNative.RadialPossessed);
 
-                    CheckWorldDrop(input, data, menus);
                     CheckStoreDrop(view, input, trade.GetProperty("items")[0], equipped, targets[equipped], menus, publish);
+                    CheckWorldDrop(view, input, data, targets, menus, publish);
                     CheckPointer(view, input, targets, menus, visit, publish);
 
                     // No paper-doll update. The creature still discloses the equipped item.

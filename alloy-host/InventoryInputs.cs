@@ -88,8 +88,10 @@ internal sealed partial class InventoryConnection
         : InventoryService.StandaloneWindow;
     internal readonly Dictionary<uint, string> Words = new();
     internal readonly InventoryEvents Events = new();
+#if !NWNANALOG_STANDALONE
     internal int Slot = -1, GuiTag;
     internal WorldHit Target;
+#endif
 
     internal InventoryConnection(LiveArea area, uint owner, long view, InventoryInput input, int serial = 0, int receipt = 0)
     {
@@ -174,6 +176,7 @@ public static unsafe partial class LiveClient
             Status = open => CurrentInventory().Events.Status(open),
             Purchase = (id, x, y, view) => CurrentInventory().Events.Purchase(id, x, y, view),
             TargetItem = id => CurrentInventory().Events.TargetItem(id),
+            WorldCommand = (kind, oid, amount, hit) => CurrentInventory().Events.WorldCommand(kind, oid, amount, hit),
             LootStep = (id, receipt, forward) => CurrentInventory().Events.LootStep(id, receipt, forward),
             HideContainer = (id, receipt) => CurrentInventory().Events.CloseContainer(id, receipt),
             SelectPanel = page => CurrentInventory().Emit("SelectPanel", x: page),
@@ -586,6 +589,7 @@ public static unsafe partial class LiveClient
             input.Modal = InputBit(modal);
 #if NWNANALOG_STANDALONE
             input.PointerState(InputBit(shift), InputBit(ctrl), InputBit(alt), clicks, InputBit(revealed));
+            input.WorldPixel(x, y);
             input.ControlFacts(associateType, allAssociatesCanInteract);
             input.InteractionFacts(InputBit(targeting), InputBit(dragging), storeW == 0 && storeH == 0
                 ? default : _area!.InventoryStock(owner, storeItem));
@@ -621,12 +625,20 @@ public static unsafe partial class LiveClient
             if (kind is < 0 or > 2 || slot is < -1 or >= CX.Services.Quickbar.QuickbarNative.Buttons ||
                 !float.IsFinite((float)x) || !float.IsFinite((float)y) || !float.IsFinite((float)z))
                 throw new InvalidDataException("Invalid inventory target.");
+            var hit = new WorldHit((WorldKind)kind, target, type, new Vector3((float)x, (float)y, (float)z));
+            bool isContainer = InputBit(container);
+#if NWNANALOG_STANDALONE
+            if (kind != 0 && (slot >= 0 || guiTag != 0))
+                throw new InvalidDataException("Covered inventory world hit.");
+            inv.Input.WorldFacts(hit, associateType, master, isContainer);
+#else
             inv.Slot = slot;
             inv.GuiTag = guiTag;
-            inv.Target = new WorldHit((WorldKind)kind, target, type, new Vector3((float)x, (float)y, (float)z));
+            inv.Target = hit;
             inv.Input.TargetAssociateType = associateType;
             inv.Input.TargetMasterId = master;
-            inv.Input.TargetContainer = InputBit(container);
+            inv.Input.TargetContainer = isContainer;
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }

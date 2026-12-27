@@ -1351,6 +1351,12 @@ Self-approved after verifying origin/main 66fab656933cb5781257a0179f7623ab09f78c
 
 Permit only the Buy and FireTarget output selectors on the separate branch in InventoryNative.cs. Bind the existing window inputs, merchant view lifetime and outbound requests in the project inventory bridge. Keep the stock C# window, CX event routing and policy, Rust, original game hooks and server validation intact. No emulated game objects, new click handling, layout or drag rules.
 
+### 168. Supply the world drop selected for the current CX inventory pointer event
+
+Self-approved after verifying origin/main db36cc094b77369e562495dcc882eb8f43a5e666 and matching v0.18.6 bundle 283d74dc44758928cce8e50a54634be7834bb001. Three installed cleric admissions reproduced barter with self and gold addressed to self even when given the real player ID. The existing pick reads CGuiMan and the Rust drop classifiers read the original application, creature and item pointers. Neither the pick nor the player and source facts have standalone parameters. The original senders need the absent message object and produced no item or gold event. Substituting an inventory action callback would bypass DropInWorld, DropGold, their policy and pending rules. Supplying an invented GUI or creature pointer is prohibited.
+
+Permit only the InventoryNative.cs selectors for PickWorld, DropVerb, GoldTarget, DropOn and SendGold on the separate branch. Share the Rust drop_verb input read in inventory.rs so its existing ownership and verb rules accept player, associate, master and base item facts. Keep the new Rust calls in inventory_bridge.rs and use gold_target_with_player unchanged. Bind the current CX hit and the authorized send outputs in a project bridge with pointer and owner lifetime. Preserve original-game startup, core rules, policy, coordinates, server authority and the existing window. No new GUI target rules, gold prompt, quickbar, portrait or trading-panel changes in this exception.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -68,7 +68,7 @@ async function verifyPreparation(session) {
 
 // Use the actual extension and player-window receipts with the installed
 // NetworkWorld. Only the transport is isolated. No socket or account is used.
-async function verifyUnequip(world) {
+async function verifyUnequip(world,position) {
   const {EventEmitter} = await import('node:events');
   const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
   const {unequipItemRequest} = await import('../../../src/network_player_requests.js');
@@ -91,7 +91,7 @@ async function verifyUnequip(world) {
       const {itemId,destinationId,x,y,sourceCell} = command;
       assert.equal(command.kind,'item-action');
       assert.equal(command.operation,'unequip');
-      assert.equal(command.requestId,i+7+6*Math.floor(i/2));
+      assert.equal(command.requestId,i+8+7*Math.floor(i/2));
       assert.deepEqual({itemId,destinationId,x,y},expected[i]);
       const item = world.registry.get(itemId);
       assert.equal(destinationId,world.localObjectId);
@@ -109,15 +109,35 @@ async function verifyUnequip(world) {
       assert.equal(item.equipmentOwnerId,world.localObjectId);
     }
     const {NativeCommandPump} = await import('../native-command-pump.mjs');
-    const {inventoryWindowRequest} = await import('../../../src/network_player_requests.js');
+    const {inventoryWindowRequest,dropItemRequest} = await import('../../../src/network_player_requests.js');
     const ownerId = world.localObjectId;
     const actorLifetime = world.entityDisclosures.token(world.registry.get(ownerId));
+    const drops = values('CX inventory world request=');
+    assert.equal(drops.length,3);
+    for (const [i,command] of drops.entries()) {
+      const {itemId,sourceCell,worldDrop} = command;
+      assert.equal(command.requestId,7+9*i);
+      assert.equal(command.operation,'drop');
+      assert.equal(command.kind,'item-action');
+      assert.deepEqual(command.position,position);
+      assert.deepEqual(worldDrop,{actorId:ownerId,actorLifetime});
+      assert.equal(sourceCell.channel,'R');
+      const at = packets.length;
+      const send = changes => client.itemAction({...scope,...command,...changes});
+      await assert.rejects(send({worldDrop:{...worldDrop,actorLifetime:actorLifetime+1}}),/world target changed/);
+      await assert.rejects(send({sourceCell:{...sourceCell,inventoryAdmission:sourceCell.inventoryAdmission+1}}),/selection changed/);
+      assert.equal(packets.length,at);
+      await send({});
+      assert.deepEqual(packets.slice(at),[[...dropItemRequest({itemId,position})]]);
+      assert.equal(world.registry.get(itemId).inventoryLocation.channel,'R');
+    }
+    console.log('CX world drop packets=3 stale=6 item=authoritative');
     const warmup = values('CX inventory warmup status=');
     assert.equal(warmup.length,6);
     const start = packets.length;
     for (const [i,status] of warmup.entries()) {
       const open = i%2===0;
-      const requestId = 1+Math.floor(i/2)*8+i%2;
+      const requestId = 1+Math.floor(i/2)*9+i%2;
       assert.deepEqual(status,open
         ? {kind:'inventory-open',ownerId,actorLifetime,requestId,windowOnly:true}
         : {kind:'inventory-close',ownerId,actorLifetime,requestId});
@@ -136,7 +156,7 @@ async function verifyUnequip(world) {
     for (const [i,command] of turns.entries()) {
       const operation = ['next','previous','close'][i%3];
       assert.deepEqual(command,{kind:'inventory-container',operation,targetId,containerReceipt,
-        requestId:3+Math.floor(i/3)*8+i%3});
+        requestId:3+Math.floor(i/3)*9+i%3});
       const send = () => client.containerInput({...scope,actorId:ownerId,...command});
       if (i < 3) {
         await send();
@@ -156,7 +176,7 @@ async function verifyUnequip(world) {
       ? client.inventoryWindow({...scope,...message,open:false})
       : client.possessFamiliar({...scope,...message}),error => errors.push(error));
     for (const [i,status] of statuses.entries()) {
-      assert.deepEqual(status,{kind:'inventory-close',ownerId,actorLifetime,requestId:6+i*8});
+      assert.deepEqual(status,{kind:'inventory-close',ownerId,actorLifetime,requestId:6+i*9});
       await client.inventoryWindow({...scope,ownerId,open:true});
       const at = packets.length;
       await Promise.all([pump.push(status),pump.push(request)]);
@@ -239,7 +259,7 @@ async function inventoryRecords(session) {
       item:obj.item,inventoryLocation:where,inventoryAdmission:obj.inventoryAdmission});
   }
   const slots = world.registry.get(player).clientEquipmentSlots;
-  if (process.argv[4] === '--verify-unequip') return verifyUnequip(world);
+  if (process.argv[4] === '--verify-unequip') return verifyUnequip(world,[...actor.position]);
   return {player,items:inputs.slice(0,items),container:targetId,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
     position:[...actor.position],type:actor.objectType,
     loot:{receipt,panel,pageSerial,pageCount,title,items:inputs.slice(items)},

@@ -43,7 +43,7 @@ namespace CX.Services.Inventory
             if (_device != null || input.PlayerId != InventoryModel.Invalid ||
                 input.Word == null || input.SelectPanel == null || input.Status == null || input.Radial == null ||
                 input.Unequip == null || input.Purchase == null || input.TargetItem == null ||
-                input.LootStep == null || input.HideContainer == null)
+                input.LootStep == null || input.HideContainer == null || input.WorldCommand == null)
                 throw new InvalidOperationException("Duplicate or incomplete inventory owner.");
             _device = (log, hooks);
             StandaloneInput = input;
@@ -111,6 +111,7 @@ namespace CX.Services.Inventory
                 StandaloneInput.Modal = false;
                 StandaloneInput.ResetControl();
                 StandaloneInput.ResetInteraction();
+                StandaloneInput.ClearWorld();
             }
             RustHost.InvSetArmed(false);
             _inv.HoverItem = null;

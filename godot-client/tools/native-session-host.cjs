@@ -3962,12 +3962,12 @@ async function finish(reason){
   }
   else if(message.kind==='inventory-container')await session.containerInput({...scope,actorId:session.world.localObjectId,targetId:message.targetId,operation:message.operation,containerReceipt:message.containerReceipt});
   else if(message.kind==='inventory-gold'){
-   const result=await session.transferGold({...scope,actorId:message.actorId,targetId:message.targetId,amount:message.amount,position:message.position,placement:message.placement??false,x:message.x??0,y:message.y??0,barterSerial:message.barterSerial});
+   const result=await session.transferGold({...scope,actorId:message.actorId,targetId:message.targetId,amount:message.amount,position:message.position,placement:message.placement??false,x:message.x??0,y:message.y??0,barterSerial:message.barterSerial,worldDrop:message.worldDrop});
    if(barterTicket)barterTicket.sent=result?.sent===true;
   }
-  else if(message.kind==='item-use')await session.useInventoryItem({...scope,itemId:message.itemId,targetId:message.targetId,sourceCell:message.sourceCell});
+  else if(message.kind==='item-use')await session.useInventoryItem({...scope,itemId:message.itemId,targetId:message.targetId,sourceCell:message.sourceCell,worldDrop:message.worldDrop});
   else if(message.kind==='item-action'){if(actionQuickbarCheck){report.quickbarItemTrace??=[];if(report.quickbarItemTrace.length<128)report.quickbarItemTrace.push({at:Date.now(),direction:'client-preflight',kind:message.kind,operation:message.operation,item:quickbarTestItemState(session.world,message.itemId)});}
-   const result=await session.itemAction({...scope,itemId:message.itemId,operation:message.operation,...Object.fromEntries(['slot','x','y','destinationId','amount','containerReceipt','targetItemId','sourceCell','targetCell','destinationReceipt','destinationCell','position'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]))});
+   const result=await session.itemAction({...scope,itemId:message.itemId,operation:message.operation,...Object.fromEntries(['slot','x','y','destinationId','amount','containerReceipt','targetItemId','sourceCell','targetCell','destinationReceipt','destinationCell','position','worldDrop'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]))});
    if(storeFixture)merchant.storeSent(report,session,message.operation,result?.sent);
   }
   else throw Error('Unsupported native protocol command');

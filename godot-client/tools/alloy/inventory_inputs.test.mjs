@@ -884,6 +884,45 @@ test('independent Godot stack splits keep the existing inventory request',async 
  assert.deepEqual(sent,[[...splitItemRequest(request)]]);
 });
 
+test('CX world drops keep the player, target and source item admissions through dispatch',async t=>{
+ const {s,sent,deliver}=harness(),itemId=0x80001022,targetId=0x80001023;
+ t.after(()=>s.disconnect());
+ const w=s.world,life=w.entityDisclosures,actor=w.registry.get(PC);
+ w.cxInventory=true;
+ actor.playerState={combat:{field898:50}};
+ w.registry.addObjectAtPos(targetId,{id:targetId,objectType:5,areaId:AREA});
+ const target=w.registry.get(targetId);
+ await deliver({kind:'object-updates',complete:true,records:[
+  {action:'inventory',channel:'R',operation:'A',id:itemId,x:1,y:0,item:{baseItem:49,field454:1}}]});
+ const scope={areaId:AREA,areaGeneration:2,actorId:PC,itemId};
+ const sourceCell={ownerId:PC,channel:'R',x:1,y:0,stack:1,inventoryAdmission:w.registry.get(itemId).inventoryAdmission};
+ const ground={actorId:PC,actorLifetime:life.token(actor)};
+ const worldDrop={...ground,targetLifetime:life.token(target)};
+ const barter=pick=>s.barterInput({...scope,operation:'start',targetId,sourceCell,worldDrop:pick});
+ const use=pick=>s.useInventoryItem({...scope,targetId,sourceCell,worldDrop:pick});
+ const gold=pick=>s.transferGold({...scope,targetId,amount:2,worldDrop:pick});
+ const drop=pick=>s.itemAction({...scope,operation:'drop',position:[1,2,3],sourceCell,worldDrop:pick});
+ for(const send of [barter,use,gold])await assert.rejects(send(ground),/world target changed/);
+ await assert.rejects(drop({...ground,actorId:targetId}),/world target changed/);
+ assert.deepEqual(sent,[]);
+ await barter(worldDrop);
+ await gold(worldDrop);
+ await use(worldDrop);
+ await drop(ground);
+ assert.equal(sent.length,4);
+ life.observeAccepted([{action:'delete',id:targetId}],w.registry);
+ for(const send of [barter,use,gold])await assert.rejects(send(worldDrop),/world target changed/);
+ assert.equal(life.existingToken(target),null);
+ const fresh={...ground,targetLifetime:life.token(target)};
+ assert.notEqual(fresh.targetLifetime,worldDrop.targetLifetime);
+ for(const send of [barter,use,gold])await assert.rejects(send(worldDrop),/world target changed/);
+ life.observeAccepted([{action:'delete',id:PC}],w.registry);
+ for(const send of [barter,use,gold])await assert.rejects(send(fresh),/world target changed/);
+ await assert.rejects(drop(ground),/world target changed/);
+ assert.equal(life.existingToken(actor),null);
+ assert.equal(sent.length,4);
+});
+
 test('a withdrawn drag cannot act on the same item re-admitted in the same cell',async t=>{
  const {s,sent,deliver}=harness(),itemId=0x80000102,partner=0x80000103;
  t.after(()=>s.disconnect());

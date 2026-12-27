@@ -1241,8 +1241,17 @@ export class NetworkGameSession extends EventEmitter {
   }
   return{sent:true};
  }
- async barterInput({areaId,areaGeneration,actorId,serial,operation,targetId=OBJECT_INVALID,itemId=OBJECT_INVALID,value=false,x=255,y=255,offerLockRevision,sourceCell}){
+ // A numeric object ID can be reused between the CX hit and dispatch.
+ requireInventoryWorldDrop(pick,actor,targetId=OBJECT_INVALID){
+  const current=(obj,token)=>obj&&!obj.destroyed&&!obj.replicationRemoved&&Number.isSafeInteger(token)&&token>0&&
+    this.world.entityDisclosures.existingToken(obj)===token;
+  if(!this.world.cxInventory||pick?.actorId!==actor.id||!current(actor,pick.actorLifetime)||
+     (targetId===OBJECT_INVALID?pick.targetLifetime!==undefined:!current(this.world.registry.get(targetId),pick.targetLifetime)))
+   throw Error('Inventory world target changed');
+ }
+ async barterInput({areaId,areaGeneration,actorId,serial,operation,targetId=OBJECT_INVALID,itemId=OBJECT_INVALID,value=false,x=255,y=255,offerLockRevision,sourceCell,worldDrop}){
   const actor=this.controlledActor(areaId,areaGeneration),state=this.world.barter;
+  if(worldDrop!==undefined)this.requireInventoryWorldDrop(worldDrop,actor,targetId);
   if(actor.id!==actorId)throw Error('Native barter belongs to an old controlled creature');
   if(this.world.cxInventory&&sourceCell!==undefined&&(operation==='add'||operation==='start'))
    this.requireInventoryCell(itemId,sourceCell,actor.id);
@@ -1262,8 +1271,9 @@ export class NetworkGameSession extends EventEmitter {
   }
   await this.peer.sendGameMessage(barterRequest({operation,targetId,itemId,value,x,y}));return{sent:true};
  }
- async transferGold({areaId,areaGeneration,actorId,targetId=OBJECT_INVALID,amount,position,placement=false,x=0,y=0,barterSerial}){
+ async transferGold({areaId,areaGeneration,actorId,targetId=OBJECT_INVALID,amount,position,placement=false,x=0,y=0,barterSerial,worldDrop}){
   const actor=this.controlledActor(areaId,areaGeneration),balance=actor.playerState?.combat?.field898;
+  if(worldDrop!==undefined)this.requireInventoryWorldDrop(worldDrop,actor,targetId);
   if(actorId!==actor.id||!Number.isInteger(balance)||!Number.isInteger(amount)||amount<=0||amount>balance)throw Error('Native gold selection is stale');
   if(targetId!==OBJECT_INVALID){
    const target=this.world.registry.get(targetId),container=this.world.containers.get('C'),location=target?.inventoryLocation,ownedContainer=target?.objectType===6&&(container!==undefined&&container!==OBJECT_INVALID&&targetId===container||location?.ownerId===actor.id&&['R','I'].includes(location.channel)||container!==undefined&&container!==OBJECT_INVALID&&location?.channel==='C'&&location.ownerId===container);
@@ -1275,7 +1285,8 @@ export class NetworkGameSession extends EventEmitter {
  currentContainerReceipt(receipt){
   return Number.isSafeInteger(receipt)&&receipt>0&&this.world.inventories.get('C')?.receipt===receipt;
  }
- async useInventoryItem({areaId,areaGeneration,itemId,allBackpackPages=false,backpackCell,sourceCell,targetId}){
+ async useInventoryItem({areaId,areaGeneration,itemId,allBackpackPages=false,backpackCell,sourceCell,targetId,worldDrop}){
+  if(worldDrop!==undefined)this.requireInventoryWorldDrop(worldDrop,this.controlledActor(areaId,areaGeneration),targetId);
   if(sourceCell!==undefined)this.requireInventoryCell(itemId,sourceCell,this.controlledActor(areaId,areaGeneration).id);
   if(targetId!==undefined){
    if(!this.world.cxInventory||!sourceCell||allBackpackPages||backpackCell!==undefined||
@@ -1325,8 +1336,9 @@ export class NetworkGameSession extends EventEmitter {
      Math.floor(y/6)!==this.primaryInventoryPanel&&!rows.some(row=>row.id===id))return;
   throw Error('Inventory selection changed');
  }
- async itemAction({areaId,areaGeneration,itemId,operation,slot,x=255,y=255,position,destinationId,amount,allBackpackPages=false,containerReceipt,targetItemId,sourceCell,targetCell,destinationReceipt,destinationCell}){
+ async itemAction({areaId,areaGeneration,itemId,operation,slot,x=255,y=255,position,destinationId,amount,allBackpackPages=false,containerReceipt,targetItemId,sourceCell,targetCell,destinationReceipt,destinationCell,worldDrop}){
   const actor=this.controlledActor(areaId,areaGeneration),item=this.world.registry.get(itemId),location=item?.inventoryLocation;
+  if(worldDrop!==undefined)this.requireInventoryWorldDrop(worldDrop,actor);
   if(item?.objectType!==6||item.replicationRemoved)throw new Error('Native item is unavailable');
   const cx=this.world.cxInventory===true&&!allBackpackPages;
   const checkSelection=()=>{

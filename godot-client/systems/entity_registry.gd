@@ -423,6 +423,14 @@ func pick(camera: Camera3D, screen: Vector2, excluded_entity: int = -1) -> Dicti
 
 # CX compares world and object hits in the same native segment.
 func pick_from_segment(segment: PackedVector3Array, excluded_entity: int) -> Dictionary:
+	var hit := pick_native_from_segment(segment, excluded_entity)
+	if not hit.is_empty():
+		var point: Vector3 = hit.position
+		hit.position = Vector3(point.x,point.z,-point.y)
+	return hit
+
+# CX inventory and server requests use the original world coordinates.
+func pick_native_from_segment(segment: PackedVector3Array, excluded_entity: int) -> Dictionary:
 	alloy_ground_pending = true
 	if segment.size() != 2 or not _alloy_surface_ready(): return {}
 	var eligible := []
@@ -449,4 +457,4 @@ func pick_from_segment(segment: PackedVector3Array, excluded_entity: int) -> Dic
 	if reply == "miss": return {}
 	var id := int(output[1])
 	var point: Vector3 = output[0]
-	return {"id":id,"position":Vector3(point.x,point.z,-point.y),"entity":entities.get(id,{})}
+	return {"id":id,"position":point,"entity":entities.get(id,{})}

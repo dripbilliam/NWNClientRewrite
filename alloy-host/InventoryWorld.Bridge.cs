@@ -1,0 +1,107 @@
+#if NWNANALOG_STANDALONE
+using CX.Framework;
+using System.Runtime.InteropServices;
+
+namespace CX.Services.Inventory
+{
+    internal sealed partial class InventoryInput
+    {
+        internal Action<string, uint, int, WorldHit> WorldCommand = null!;
+
+        // Only the matching dispatched pointer edge may borrow this CX pick.
+        private readonly record struct Pick(int X, int Y, WorldHit Hit, int Associate, uint Master, bool Container);
+        private (int X, int Y)? _pixel;
+        private Pick? _nextPick, _pick;
+
+        internal void WorldPixel(int x, int y)
+        {
+            ClearWorld();
+            _pixel = (x, y);
+        }
+
+        internal void WorldFacts(WorldHit hit, int associate, uint master, bool container)
+        {
+            _nextPick = null;
+            var pixel = _pixel;
+            _pixel = null;
+            if (pixel == null || Modal || hit.Kind == WorldKind.None) return;
+            if (hit.Kind == WorldKind.Object && (hit.Oid == InventoryModel.Invalid || hit.Type <= 2) ||
+                hit.Kind == WorldKind.Ground && (hit.Oid != InventoryModel.Invalid || hit.Type != 0))
+                throw new InvalidDataException("Invalid inventory world hit.");
+            _nextPick = new Pick(pixel.Value.X, pixel.Value.Y, hit, associate, master, container);
+        }
+
+        internal void BeginWorldDispatch(int button, int x, int y)
+        {
+            var hit = _nextPick;
+            ClearWorld();
+            if (button == 1 && !Modal && HasPlayerRepository && hit is { } picked && picked.X == x && picked.Y == y)
+                _pick = picked;
+        }
+
+        internal void ClearWorld()
+        {
+            _pixel = null;
+            _nextPick = _pick = null;
+        }
+
+        internal WorldHit WorldAt(int x, int y) =>
+            _pick is { } pick && pick.X == x && pick.Y == y ? pick.Hit : default;
+
+        internal byte WorldVerb(uint oid, bool notBackpack, WorldHit hit, RustInvWorldHit raw)
+        {
+            if (_pick is not { } pick || pick.Hit != hit || !Items.TryGetValue(oid, out var item)) return 0;
+            return RustHost.InventoryWorldVerb(Repository, notBackpack, raw, pick.Associate, pick.Master, item.BaseItem);
+        }
+
+        internal bool WorldGold(WorldHit hit, RustInvWorldHit raw, out uint target)
+        {
+            target = InventoryModel.Invalid;
+            return _pick is { } pick && pick.Hit == hit &&
+                RustHost.InventoryWorldGold(Repository, raw, pick.Container, out target);
+        }
+
+        internal void SendWorldItem(string verb, uint oid, WorldHit hit)
+        {
+            if (_pick is { } pick && pick.Hit == hit && Items.ContainsKey(oid))
+                WorldCommand(verb, oid, 0, hit);
+        }
+
+        internal void SendWorldGold(uint target, int amount, WorldHit hit)
+        {
+            if (_pick is { } pick && pick.Hit == hit) WorldCommand("gold", target, amount, hit);
+        }
+    }
+}
+
+namespace CX.Framework
+{
+    public static unsafe partial class RustHost
+    {
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int cxrs_inv_repository_drop_verb(InventoryRepository view, uint owner,
+            byte notBackpack, RustInvWorldHit* hit, int associate, uint master, int baseItem);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int cxrs_inv_repository_gold_target(InventoryRepository view, uint owner,
+            RustInvWorldHit* hit, byte container, out uint target);
+
+        internal static byte InventoryWorldVerb(InventoryRepository view, bool notBackpack,
+            RustInvWorldHit hit, int associate, uint master, int baseItem)
+        {
+            int code = cxrs_inv_repository_drop_verb(view, view.Owner, (byte)(notBackpack ? 1 : 0),
+                &hit, associate, master, baseItem);
+            if (code < 0) throw new InvalidDataException("CX refused inventory drop inputs.");
+            return checked((byte)code);
+        }
+
+        internal static bool InventoryWorldGold(InventoryRepository view, RustInvWorldHit hit,
+            bool container, out uint target) =>
+            cxrs_inv_repository_gold_target(view, view.Owner, &hit, (byte)(container ? 1 : 0), out target) switch
+            {
+                1 => true,
+                0 => false,
+                _ => throw new InvalidDataException("CX refused gold drop inputs.")
+            };
+    }
+}
+#endif

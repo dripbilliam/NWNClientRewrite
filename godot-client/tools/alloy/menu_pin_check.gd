@@ -66,7 +66,7 @@ func run(root: String) -> bool:
 # The extension uses its ordinary event writer. Run those commands through
 # the player inventory and capture the request before any network send.
 func inventory_actions(events: Array) -> int:
-	if events.size() != 33 * 18: return 1
+	if events.size() != 36 * 18: return 1
 	var inventory := preload("res://systems/native_inventory.gd").new()
 	var panel := preload("res://tools/alloy/cx_inventory.gd").new()
 	inventory.add_child(panel)
@@ -83,9 +83,19 @@ func inventory_actions(events: Array) -> int:
 	inventory.containers["C"] = int(trade.inventory.container)
 	inventory.inventories["C"] = {"receipt":receipt}
 	var i := 0
-	for raw in 33:
+	for raw in 36:
 		var event := events.slice(raw * 18, (raw + 1) * 18)
-		var role := raw % 11
+		var role := raw % 12
+		if role == 9:
+			if event[0] != "drop" or event[8] != 1 or not inventory.objects.has(event[1]) or inventory.objects[event[1]].channel != "R":
+				inventory.free()
+				return 1
+			if not panel._action(event).is_empty() or sent.size() != i + 1:
+				inventory.free()
+				return 1
+			print("CX inventory world request=", JSON.stringify(sent[i]))
+			i += 1
+			continue
 		if role in [6, 7, 8]:
 			if role == 8:
 				if event[0] != "Target" or not inventory.objects.has(event[1]) or inventory.objects[event[1]].channel != "I":
@@ -97,7 +107,7 @@ func inventory_actions(events: Array) -> int:
 			print("CX inventory merchant output=", JSON.stringify({"kind":event[0], "itemId":event[1],
 					"x":event[3], "y":event[4], "view":event[5]}))
 			continue
-		var column := i % 8
+		var column := i % 9
 		var valid: bool
 		if column in [2, 3, 4]:
 			valid = event[0] == ("CloseContainer" if column == 4 else "LootStep")
