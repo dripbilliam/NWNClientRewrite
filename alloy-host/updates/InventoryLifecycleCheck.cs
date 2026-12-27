@@ -677,6 +677,14 @@ namespace NWNAnalog.Upgrade
                     InventoryService.SetStandaloneVisible(true, false);
                     if (!view.Open) throw new InvalidDataException("Key policy blocked the server show.");
                     input.ControlFacts(associate, allInteract);
+                    // Current level entry issues just this direct close. A subsequent
+                    // popup toggle can run while the other GUIs are being closed.
+                    int atLevel = events.Count;
+                    InventoryService.OnSetVisible(false, true);
+                    if (view.Open || events.Count != atLevel + 1 || events[^1] != "close" ||
+                        !InventoryService.ToggleStandalone(false) || !view.Open || events[atLevel + 1] != "open")
+                        throw new InvalidDataException("Level-up direct close no longer exposes popup reentry.");
+                    Console.WriteLine("CX inventory direct level close=once nested-show=reopened");
                     view.Layout(Metrics.Scale * InventoryKnobs.Size.V, InventoryKnobs.Mode.V == InventoryKnobs.ModeScrolled,
                         InventoryKnobs.Search.V, 1280, 800);
                     InventoryNative.Fill(view.Model);
