@@ -36,6 +36,7 @@ internal static class ItemArtwork
         if (_owner == null) return;
         foreach (var source in Items.Values) source.Release();
         _items.Clear();
+        RadialIconsPlt.ReleaseCatalog();
         IconFrames.ReleaseCatalog();
         _owner = null;
     }
@@ -65,10 +66,13 @@ internal static class ItemArtwork
                                                           ReadOnlySpan<string> names, ReadOnlySpan<int> rows)
     {
         bool plt = ValidateSource(kind, names, rows);
-        var source = new ItemIconSource(kind, cellsW, cellsH, canRotate, names.ToArray(), new TexId[names.Length], rows.ToArray());
+        // Armor is a list of candidates. CX resolves PLTs on demand and
+        // retains the pairs in RadialIconsPlt for the content lifetime.
+        var source = new ItemIconSource(kind, cellsW, cellsH, canRotate, names.ToArray(),
+            kind == IconKind.Armor ? [] : new TexId[names.Length], rows.ToArray());
         try
         {
-            for (int i = 0; i < names.Length; i++)
+            for (int i = 0; i < source.Layers.Length; i++)
                 source.Layers[i] = AcquireIcon(names[i], plt ? TexKind.Plt : TexKind.Plain);
             TexRegistry.CheckCatalogAccess();
             return source;
@@ -135,6 +139,11 @@ internal static class ItemArtwork
         cellsW = cellsH = 0;
         return false;
     }
+}
+
+internal static partial class RadialIconsPlt
+{
+    internal static void ReleaseCatalog() => Forget();
 }
 
 internal static partial class IconFrames

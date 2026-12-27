@@ -1312,6 +1312,9 @@ std::string output(Client::Output read) {
 GDExtensionClassLibraryPtr library;
 GDExtensionInterfaceClassdbRegisterExtensionClass6 register_class;
 GDExtensionInterfaceClassdbRegisterExtensionClassMethod register_method;
+#ifdef NWNANALOG_STANDALONE
+GDExtensionInterfaceClassdbRegisterExtensionClassIntegerConstant register_constant;
+#endif
 GDExtensionInterfaceClassdbUnregisterExtensionClass unregister_class;
 GDExtensionInterfaceVariantGetType type_of;
 GDExtensionInterfaceVariantGetPtrDestructor destructor;
@@ -6181,6 +6184,9 @@ void initialize(void*, GDExtensionInitializationLevel level) {
  info.is_abstract = info.is_exposed = info.is_runtime = true;
  info.free_instance_func = free_instance;
  register_class(library, owner.data, base.data, &info);
+#ifdef NWNANALOG_STANDALONE
+ register_constant(library, owner.data, empty.data, Name("CX_ARMOR_CANDIDATES").data, 1, false);
+#endif
  for (auto& method : methods) {
   Name name(method.name);
   GDExtensionPropertyInfo result{};
@@ -6309,6 +6315,9 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
 #define LOAD(field, symbol) field = reinterpret_cast<decltype(field)>(address(symbol)); if (!field) return false
  LOAD(register_class, "classdb_register_extension_class6");
  LOAD(register_method, "classdb_register_extension_class_method");
+#ifdef NWNANALOG_STANDALONE
+ LOAD(register_constant, "classdb_register_extension_class_integer_constant");
+#endif
  LOAD(unregister_class, "classdb_unregister_extension_class");
  LOAD(type_of, "variant_get_type");
  LOAD(copy_variant, "variant_new_copy");

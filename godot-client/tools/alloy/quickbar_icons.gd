@@ -16,12 +16,17 @@ static func _layers(selected: Dictionary, names: Array[String], rows: PackedInt3
 	for layer in selected.layers:
 		names.append(layer.name)
 		if int(layer.type) != 6: continue
-		if not layer.palette is Array or layer.palette.size() != ICON_BANKS.size():
-			return "Incomplete quickbar item palette"
-		for channel in ICON_BANKS.size():
-			var value := int(layer.palette[channel])
-			if value < 0 or value > 255: return "Invalid quickbar palette index"
-			rows.append(256 * ICON_BANKS[channel] + value)
+		var error := _palette(layer.palette, rows)
+		if not error.is_empty(): return error
+	return ""
+
+static func _palette(palette: Variant, rows: PackedInt32Array) -> String:
+	if not palette is Array or palette.size() != ICON_BANKS.size():
+		return "Incomplete quickbar item palette"
+	for channel in ICON_BANKS.size():
+		var value := int(palette[channel])
+		if value < 0 or value > 255: return "Invalid quickbar palette index"
+		rows.append(256 * ICON_BANKS[channel] + value)
 	return ""
 
 static func custom_spell_tables(desktop, generation: int, owner: int, view: int) -> String:
@@ -75,6 +80,20 @@ static func custom_item(desktop, generation: int, owner: int, view: int, item_id
 	if error.is_empty(): sent[receipt] = key.duplicate(true)
 	return error
 
+# The updated client accepts the original armor candidates. Leave missing
+# resources in order and send the unmodified scheme table for CX to index.
+static func _item_layers(decoder, plan: Dictionary, catalog, names: Array[String], rows: PackedInt32Array) -> String:
+	if plan.kind == "armor" and ClassDB.class_exists(BACKEND) and ClassDB.class_has_integer_constant(BACKEND, &"CX_ARMOR_CANDIDATES"):
+		for layer in plan.layers:
+			if layer == null: continue
+			names.append(layer.primary)
+		for i in names.size():
+			var error := _palette(plan.palettes[i], rows)
+			if not error.is_empty(): return error
+		return ""
+	var selected: Dictionary = decoder.select_layers(plan, catalog)
+	return decoder.failure if selected.is_empty() else _layers(selected, names, rows)
+
 # CX asks for the icon of an appearance while composing a NUI image. This
 # borrows the session's existing tables and catalog without publishing an item.
 static func look_icon(ui, item: Dictionary, gender_byte: int) -> Variant:
@@ -89,24 +108,20 @@ static func look_icon(ui, item: Dictionary, gender_byte: int) -> Variant:
 	var decoder := ItemIcon.new()
 	var plan := decoder.plan_appearance(item, tables, gender_byte)
 	if plan.is_empty(): return []
-	var selected := decoder.select_layers(plan, ui.catalog)
-	if selected.is_empty(): return []
 	var names: Array[String] = []
 	var rows := PackedInt32Array()
-	if not _layers(selected, names, rows).is_empty(): return null
+	if not _item_layers(decoder, plan, ui.catalog, names, rows).is_empty(): return null
 	return [kind, ItemIcon.number(base.get("InvSlotWidth")), ItemIcon.number(base.get("InvSlotHeight")), names, rows]
 
 # Read the received item's icon without entering any CX publication callback.
-# The inventory and NUI use base item cells, the quickbar uses the plan size.
+# Inventory, NUI and the custom quickbar share the same item record.
 static func item_icon(ui, item: Dictionary, gender: int) -> Variant:
 	var decoder := ItemIcon.new()
 	var plan := decoder.plan(item, ui.text.tables, gender)
 	if plan.is_empty(): return decoder.failure
-	var selected := decoder.select_layers(plan, ui.catalog)
-	if selected.is_empty(): return decoder.failure
 	var names: Array[String] = []
 	var rows := PackedInt32Array()
-	var error := _layers(selected, names, rows)
+	var error := _item_layers(decoder, plan, ui.catalog, names, rows)
 	if not error.is_empty(): return error
 	# The original BASEITEMS.ModelType values are CX.Services.Radial.IconKind.
 	var base := ItemIcon.row(ui.text.tables, "baseitems", int(item.baseItem))

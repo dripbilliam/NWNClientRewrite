@@ -201,6 +201,25 @@ func send_hand_inputs(catalog) -> bool:
 	if not check(dyed.size() == worn.size() and dyed[8].partIndex == 7, "Unexpected dyed armor"): return false
 	hands.armor.channels = Array(channels)
 	hands.armor.dyed = dyed
+	# This blueprint has an absent belt between its chest and shoulders.
+	const Bar = preload("res://tools/alloy/quickbar_icons.gd")
+	for name in ["capart", "parts_robe"]:
+		tables[name] = parser.parse(catalog.get_resource(name, 2017).get_string_from_ascii())
+		if not check(parser.failure.is_empty(), "Missing armor table " + name): return false
+	var ui := {"text":{"tables":tables}, "catalog":catalog}
+	var item := {"baseItem":record.root.BaseItem, "parts":Array(words), "colors":Array(colors)}
+	for state in ["installed", "tinted", "missing"]:
+		if state == "tinted":
+			item.partColors = {7:Array(channels.slice(42, 48)), 8:[33], 15:[17], 14:[29]}
+		if state == "missing":
+			for part in [6, 7, 8, 14, 15]: item.parts[part] = 999
+		var icon: Variant = Bar.item_icon(ui, item, 0)
+		if not check(icon is Dictionary and icon.names.size() == 5 and icon.rows.size() == 50, "Expected unfiltered CX armor " + state): return false
+		var look: Variant = Bar.look_icon(ui, item, 77)
+		if not check(look == [icon.kind, icon.width, icon.height, icon.names, icon.rows], "Unequal appearance and player armor sources"): return false
+		var found: Array = icon.names.map(func(n): return catalog.has_resource(n, 6))
+		if not check(found == ([false, false, false, false, false] if state == "missing" else [true, true, false, true, true]), "Unexpected installed armor hole"): return false
+		hands.armor[state] = icon
 	# The real visual producer receives previously admitted row/scope pairs.
 	for name in ["visualeffects", "progfx"]:
 		tables[name] = parser.parse(catalog.get_resource(name, 2017).get_string_from_ascii())

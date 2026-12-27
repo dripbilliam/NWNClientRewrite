@@ -13,7 +13,7 @@ internal static class QuickbarItemCheck
                              bool reentry, Action present)
     {
         var view = QuickbarService.StandaloneInput ?? throw new InvalidDataException("No quickbar owner.");
-        if (view.Active || ItemArtwork.Standalone) throw new InvalidDataException("Previous item owner still active.");
+        if (view.Active || ItemArtwork.Standalone || RadialIconsPlt.HeldCount != 0) throw new InvalidDataException("Previous item owner still active.");
         var owners = new HashSet<PlayerItemIcons>();
         using var icons = new PlayerItemIcons(owners);
         using var art = new QuickbarArtwork();
@@ -108,6 +108,7 @@ internal static class QuickbarItemCheck
                     Quads(4, texture, true, palette) != 1 || Quads(4, shieldTex, false) != 0)
                     throw new InvalidDataException("Missing dyed helm or stale shield.");
             }
+            Armor(icons, owners, pair.Item, present);
             icons.Set(pair.Item, sword.Kind, sword.Width, sword.Height, sword.CanRotate, sword.Names, sword.Rows);
             var restored = ItemArtwork.FindStandaloneItem(pair.Item)!;
             // A reactivated idle texture may be replaced during presentation.
@@ -135,6 +136,9 @@ internal static class QuickbarItemCheck
                 if (Resident(id) == 0 || Quads(4, Resident(id), restored.CanRotate) != 1)
                     throw new InvalidDataException("Missing restored weapon after texture replacement.");
             Console.WriteLine($"CX item restore reminted={reminted} first=3 next=3");
+            icons.Dispose();
+            if (RadialIconsPlt.HeldCount != 0 || ItemArtwork.Standalone)
+                throw new InvalidDataException("Armor survived the last item owner.");
             Console.WriteLine("CX quickbar item shared=held withdrawn=gone palette=changed composite=restored");
         }
         finally
@@ -146,6 +150,47 @@ internal static class QuickbarItemCheck
             QuickbarKnobs.Hidden.SetTransient(hidden);
             QuickbarKnobs.Replace.SetTransient(custom);
             QuickbarKnobs.Enabled.SetTransient(enabled);
+        }
+    }
+
+    private static void Armor(PlayerItemIcons icons, HashSet<PlayerItemIcons> owners, uint item, Action present)
+    {
+        var armor = LiveArea.CheckAppearanceData().GetProperty("armor");
+        foreach (var state in new[] { "installed", "tinted", "missing" })
+        {
+            var input = armor.GetProperty(state);
+            var names = input.GetProperty("names").Deserialize<string[]>()!;
+            var rows = input.GetProperty("rows").Deserialize<int[]>()!;
+            Console.WriteLine($"CX armor {state} inputs={string.Join(',', names)}");
+            icons.Set(item, (IconKind)input.GetProperty("kind").GetInt32(), input.GetProperty("width").GetInt32(),
+                input.GetProperty("height").GetInt32(), input.GetProperty("rotate").GetInt32() != 0, names, rows);
+            using var shared = new PlayerItemIcons(owners);
+            var source = ItemArtwork.FindStandaloneItem(item)!;
+            if (source.Kind != IconKind.Armor || source.Layers.Length != 0 || !source.Names.SequenceEqual(names))
+                throw new InvalidDataException("Lost the received armor source.");
+            shared.Set(item, source.Kind, source.Width, source.Height, source.CanRotate, names, rows);
+            icons.Remove(item);
+            string fallback = System.Text.Encoding.ASCII.GetString(RadialIcons.DefaultArmorResRef[..^1]);
+            for (int i = 0; i < 4; ++i)
+            {
+                present();
+                if (state != "missing" && RadialIconsPlt.HeldTexture(fallback) != 0)
+                    throw new InvalidDataException("Default armor appeared while real layers were available.");
+            }
+            string[] expected = state == "missing" ? [fallback] : [names[0], names[1], names[3], names[4]];
+            int drawn = 0;
+            for (int i = 0; i < expected.Length; i++)
+            {
+                uint tex = RadialIconsPlt.HeldTexture(expected[i]);
+                if (tex != 0) drawn += Quads(4, tex, false, rows[(i * 10)..(i * 10 + 10)]);
+            }
+            Console.WriteLine($"CX armor {state} candidates={names.Length} held={RadialIconsPlt.HeldCount} quads={drawn}/{expected.Length}");
+            if (drawn != expected.Length) throw new InvalidDataException($"Missing {state} armor layers.");
+            shared.Dispose();
+            present();
+            if (ItemArtwork.FindStandaloneItem(item) != null ||
+                expected.Any(name => Quads(4, RadialIconsPlt.HeldTexture(name), false) != 0))
+                throw new InvalidDataException("Armor remained after withdrawal.");
         }
     }
 
