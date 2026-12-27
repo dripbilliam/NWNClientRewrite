@@ -1,6 +1,9 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Services.Camera;
+#if !NWNANALOG_STANDALONE
+using CameraWindow = CX.Services.Camera.CameraService;
+#endif
 
 namespace NWNAnalog.AlloyHost;
 
@@ -57,8 +60,8 @@ internal sealed partial class LiveArea
 {
     internal void RequireDrivePlayer(uint player)
     {
-        if (_followTarget.IsNull || _followPlayer != player || CameraService.StandaloneSolves == 0 ||
-            CameraService.StandaloneInputs(Camera).Controlled != player)
+        if (_followTarget.IsNull || _followPlayer != player || CameraWindow.StandaloneSolves == 0 ||
+            CameraWindow.StandaloneInputs(Camera).Controlled != player)
             throw new InvalidOperationException("Stale drive player or camera.");
     }
 }

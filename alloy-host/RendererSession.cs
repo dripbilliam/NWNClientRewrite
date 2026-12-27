@@ -38,6 +38,7 @@ internal sealed class RendererSession : IDisposable
         if (RustHost.CasterSnapshot().Armed != 1)
             throw new InvalidOperationException("CX's native shadow service did not start.");
         WindowInputs.BindGuiWindow(_log, Hooks);
+        CameraWindow.Register();
         CX.Services.Camera.MouseLookService.RegisterWindowAim();
         if (RustHost.cxrs_mouse_hud_register(FrameRegistry.Global.RustHandle) != 1)
             throw new InvalidOperationException("CX refused native HUD cursor registration.");
@@ -50,6 +51,8 @@ internal sealed class RendererSession : IDisposable
             throw new InvalidOperationException("CX requires exactly one native shadow frame callback.");
         if (frames.Names(FramePhase.PrePresent).Count(name => name == "GuiPass.flush") != 1)
             throw new InvalidOperationException("CX requires exactly one GUI frame callback.");
+        if (frames.Names(FramePhase.PostPresent).Count(name => name == "CameraService") != 1)
+            throw new InvalidOperationException("CX requires exactly one camera callback.");
         if (frames.Names(FramePhase.PostPresent).Count(name => name == "AimAssist") != 1)
             throw new InvalidOperationException("CX requires exactly one native aim callback.");
         if (frames.Names(FramePhase.PostPresent).Count(name => name == "MouseLook.hudCursor") != 1)

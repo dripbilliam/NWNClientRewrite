@@ -732,6 +732,8 @@ internal static unsafe class WorldSessionCheck
                 SpellCatalogCheck.Run(reentry);
                 // These are full scene ticks. Run after the wind and frame-count checks.
                 LiveArea.CheckWorldFollow(camera, scene, placed);
+                PoseSessionCheck.WithPlayer(log, hooks, registry, scene,
+                    player => LiveArea.CheckCameraMode(camera, scene, player, placed));
             }
             if (drive == "strafe")
             {

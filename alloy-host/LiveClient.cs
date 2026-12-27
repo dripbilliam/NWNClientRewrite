@@ -279,10 +279,14 @@ public static unsafe partial class LiveClient
             RegisterObjectFactory(FrameRegistry.Global, _log);
             HitTest.Log = _log;
             HitFeed.Logger(_log);
+#if !NWNANALOG_STANDALONE
             CX.Services.Camera.CameraService.RegisterStandalone(_log);
+#endif
             if (_ui != 0)
             {
+#if !NWNANALOG_STANDALONE
                 CX.Services.Camera.MouseLookService.RegisterStandaloneAim(_log);
+#endif
                 CX.Services.Camera.TabTargetService.RegisterStandalone(_log);
                 CX.Services.Camera.FreeCameraService.RegisterStandalone(_log);
             }

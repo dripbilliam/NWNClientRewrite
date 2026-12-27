@@ -1,5 +1,7 @@
 using System.Numerics;
 using CX.Alloy.Db;
+using CX.Framework;
+using CX.Services.Camera;
 using CX.Alloy.Seam;
 
 namespace NWNAnalog.AlloyHost;
@@ -67,5 +69,118 @@ internal sealed partial class LiveArea
                 throw new InvalidDataException("CX retained a retired camera follow.");
         }
         Console.WriteLine("CX camera follow owners=2 reader=matched solves=2 clamp=held sameScene=required release=clean");
+    }
+
+    internal static unsafe void CheckCameraMode(DbId camera, DbId scene, DbId player, DbId placement)
+    {
+        var callbacks = FrameRegistry.Global.Names(FramePhase.PostPresent).ToList();
+        if (callbacks.Count(n => n == "CameraService") != 1 || callbacks.IndexOf("CameraService") >= callbacks.IndexOf("AimAssist") ||
+            DbAnimCamera.FeelBefore != null || DbAnimCamera.FeelAfter != null || CameraService.Mode != -1 ||
+            CameraWindow.cxrs_camera_window_register(FrameRegistry.Global.RustHandle) != 0)
+            throw new InvalidDataException("Unpaired camera service or callbacks out of order.");
+
+        var start = DbCamera.PosOf(camera);
+        var rotation = DbCamera.RotOf(camera);
+        float view = DbCamera.ViewAngleOf(camera);
+        int writes = KnobFile.Writes;
+        var fov = CameraModes.TopDown.Fov;
+        var offset = CameraModes.TopDown.OffsetX;
+        if (!KnobFile.Holding || fov.Enforced || offset.Enforced)
+            throw new InvalidOperationException("Expected a private camera profile.");
+        WindowFollow.BindStandalone(camera, player);
+        try
+        {
+            if (!fov.Enforce("53") || !offset.Enforce("0.25"))
+                throw new InvalidDataException("Missing top-down camera profile.");
+            CameraWindow.StartStandalone(camera);
+            nint address = WindowFollow.StandaloneFollow(camera).Ptr;
+            CameraWindow.Inputs stale = default;
+            try
+            {
+                ref var input = ref CameraWindow.StandaloneInputs(camera);
+                input.Controlled = input.Attached = player.Value;
+                input.CreatureType = CameraService.CreatureType;
+                input.Mode = 1;
+                input.Position = SceneDb.ObjPos[player.Index];
+                input.Orientation = Vector3.UnitY;
+                input.Animation = 3; // The installed creature is running crun.
+                var b = WindowFollow.StandaloneFollow(camera);
+                b.Focus = input.Position;
+                b.Yaw = 16; b.Pitch = 58; b.Dist = 5;
+                b.YawImpulse = 4;
+                int count = 0;
+                void Tick(CameraService.Gate gate)
+                {
+                    ref var state = ref CameraWindow.StandaloneInputs(camera);
+                    state.PredictYawImpulse = 3;
+                    state.PredictPitchImpulse = -2;
+                    AnimateScene(SceneDb.SceneFacade[scene.Index], .016f);
+                    CameraWindow.StandaloneInputs(camera);
+                    var report = RustHost.CameraReport();
+                    if (CameraWindow.StandaloneSolves != ++count || report.Live == 0 || report.ProbeOk == 0 ||
+                        report.Mode != state.Mode || report.Mode != CameraService.Mode || report.Gate != (byte)gate ||
+                        state.PredictYawImpulse != 0 || state.PredictPitchImpulse != 0 ||
+                        CameraService.Module() != 0 || CameraService.App() != 0)
+                        throw new InvalidDataException($"CX camera expected {gate}, got {report.Gate}, mode={report.Mode}, live={report.Live}, probe={report.ProbeOk}, solves={CameraWindow.StandaloneSolves}.");
+                }
+                if (CameraWindow.cxrs_camera_window_edge(address, ref input, .016f, 0) != 0 ||
+                    CameraWindow.cxrs_camera_window_edge(address, ref input, float.NaN, 1) != 0 ||
+                    CameraWindow.cxrs_camera_window_edge(0, ref input, .016f, 1) != 0 ||
+                    CameraWindow.cxrs_camera_window_unbind(address, 0, ref input.CameraFlags) != 0)
+                    throw new InvalidDataException("Accepted out-of-order or invalid camera input.");
+
+                Tick(CameraService.Gate.Active);
+                if (b.Yaw != 20 || b.YawImpulse != 0 || DbCamera.ViewAngleOf(camera) != 53 ||
+                    DbCamera.PosOf(camera) == start || RustHost.CameraReport().OffsetOn == 0 || input.CameraFlags == 0)
+                    throw new InvalidDataException($"CX camera profile not applied, yaw={b.Yaw}, fov={DbCamera.ViewAngleOf(camera)}, offset={RustHost.CameraReport().OffsetOn}, flags={input.CameraFlags}.");
+                Exception? failure = null;
+                var other = new System.Threading.Thread(() =>
+                {
+                    try { CameraWindow.ReleaseFollow(camera); }
+                    catch (Exception e) { failure = e; }
+                });
+                other.Start();
+                other.Join();
+                if (failure is not InvalidOperationException || WindowFollow.StandaloneFollow(camera).Ptr != address ||
+                    DbAnimCamera.FeelBefore == null || DbAnimCamera.FeelAfter == null || CameraService.Mode != 1)
+                    throw new InvalidDataException("Wrong-thread release lost the active CX camera.", failure);
+                input.Dialog = 1;
+                Tick(CameraService.Gate.Dialog);
+                if (input.CameraFlags != 0) throw new InvalidDataException("CX retained its collision flag during a dialog.");
+                input.Dialog = 0; input.CutsceneRate = 1;
+                Tick(CameraService.Gate.Cutscene);
+                input.CutsceneRate = 0; input.FindClearView = 1;
+                Tick(CameraService.Gate.ClearView);
+                input.FindClearView = 0; input.Attached = placement.Value;
+                Tick(CameraService.Gate.Attached);
+                input.Attached = player.Value;
+                b.PitchClamp = 1; b.PitchMin[0] = b.PitchMin[1] = 51;
+                Tick(CameraService.Gate.Locked);
+                b.PitchClamp = 0;
+                Tick(CameraService.Gate.Active);
+                stale = input;
+            }
+            finally
+            {
+                if (CameraWindow.StopStandalone(camera) != 0)
+                    throw new InvalidDataException("CX retained its collision hold after release.");
+            }
+            if (CameraWindow.cxrs_camera_window_edge(address, ref stale, .016f, 1) != 0 ||
+                CameraService.Mode != -1 || RustHost.CameraReport().Live != 0 ||
+                DbAnimCamera.FeelBefore != null || DbAnimCamera.FeelAfter != null)
+                throw new InvalidDataException("Camera state survived release.");
+        }
+        finally
+        {
+            offset.Release();
+            fov.Release();
+            if (DbAnimCamera.FeelBefore == null && DbAnimCamera.FeelAfter == null)
+                WindowFollow.ReleaseStandalone(camera);
+            DbCamera.SetPosition(camera, start);
+            DbCamera.SetOrientation(camera, rotation);
+            DbCamera.SetViewAngle(camera, view);
+        }
+        if (KnobFile.Writes != writes) throw new InvalidDataException("Camera check persisted settings.");
+        Console.WriteLine("CX camera service active=1 gates=dialog,cutscene,clear,attached,lock mode=1 fov=53 release=clean thread=refused stale=refused");
     }
 }

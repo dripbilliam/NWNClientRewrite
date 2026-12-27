@@ -5,6 +5,9 @@ using CX.Alloy.Db;
 using CX.Alloy.Seam;
 using CX.Framework;
 using CX.Services.Camera;
+#if !NWNANALOG_STANDALONE
+using CameraWindow = CX.Services.Camera.CameraService;
+#endif
 #if NWNANALOG_STANDALONE
 using FollowOwner = CX.Alloy.Db.WindowFollow;
 #else
@@ -46,21 +49,25 @@ internal sealed partial class LiveArea
     private void ReleaseCameraFollow()
     {
         if (_followTarget.IsNull) return;
-        try
-        {
-            try { LiveClient.ReleaseFlight(); }
-            finally
-            {
-                try { CameraDriveService.StopStandalone(); }
-                finally { CameraService.StopStandalone(Camera); }
-            }
-        }
+        try { LiveClient.ReleaseFlight(); }
         finally
         {
-            FollowOwner.ReleaseStandalone(Camera);
-            _followTarget = default;
-            _cameraReady = CameraPresented = false;
+            try { CameraDriveService.StopStandalone(); }
+            finally { RetireFollow(); }
         }
+    }
+
+    private void RetireFollow()
+    {
+        _cameraReady = CameraPresented = false;
+#if NWNANALOG_STANDALONE
+        CameraWindow.ReleaseFollow(Camera);
+#else
+        CameraWindow.StopStandalone(Camera);
+        FollowOwner.ReleaseStandalone(Camera);
+#endif
+        _followTarget = default;
+        _followPlayer = 0;
     }
 
     private DbId FollowObject(uint id)
@@ -106,16 +113,7 @@ internal sealed partial class LiveArea
         if (entering)
         {
             FollowOwner.BindStandalone(Camera, target);
-            try
-            {
-                CameraService.StartStandalone(Camera);
-                try { CameraDriveService.StartStandalone(Camera); }
-                catch
-                {
-                    CameraService.StopStandalone(Camera);
-                    throw;
-                }
-            }
+            try { CameraWindow.StartStandalone(Camera); }
             catch
             {
                 FollowOwner.ReleaseStandalone(Camera);
@@ -123,8 +121,14 @@ internal sealed partial class LiveArea
             }
             _followTarget = target;
             _followPlayer = (uint)controlled;
+            try { CameraDriveService.StartStandalone(Camera); }
+            catch
+            {
+                RetireFollow();
+                throw;
+            }
         }
-        ref var s = ref CameraService.StandaloneInputs(Camera);
+        ref var s = ref CameraWindow.StandaloneInputs(Camera);
         s.Controlled = (uint)controlled;
         s.Attached = attached;
         s.Mode = state[0]; s.Dialog = state[1]; s.CutsceneRate = state[2];
@@ -160,24 +164,25 @@ internal sealed partial class LiveArea
             DbCamera.SetViewAngle(Camera, fov);
             _followFov = fov;
         }
-        int before = CameraService.StandaloneSolves;
+        int before = CameraWindow.StandaloneSolves;
         AdvanceWorldScene(delta, controlled, geometry, focus, true);
-        CameraService.StandaloneInputs(Camera);
-        if (CameraService.StandaloneSolves != before + 1 || !CameraService.Live || CameraService.Mode != s.Mode)
-            throw new InvalidOperationException($"CX world camera did not solve once, solves={CameraService.StandaloneSolves - before}, mode={CameraService.Mode}, gate={CameraService.GateName}.");
+        CameraWindow.StandaloneInputs(Camera);
+        var report = RustHost.CameraReport();
+        if (CameraWindow.StandaloneSolves != before + 1 || report.Live == 0 || report.ProbeOk == 0 || CameraService.Mode != s.Mode)
+            throw new InvalidOperationException($"CX world camera did not solve once, solves={CameraWindow.StandaloneSolves - before}, mode={CameraService.Mode}, gate={report.Gate}.");
         Vector3 p = DbCamera.PosOf(Camera);
         Quaternion q = DbCamera.RotOf(Camera);
         float angle = DbCamera.ViewAngleOf(Camera);
         if (!float.IsFinite(p.LengthSquared()) || !float.IsFinite(q.LengthSquared()) ||
             MathF.Abs(q.LengthSquared() - 1f) > .001f || !(angle > 0 && angle < 180))
             throw new InvalidDataException("Invalid CX follow result.");
-        receipt[0] = 1; receipt[1] = CameraService.Mode; receipt[2] = RustHost.CameraGate();
+        receipt[0] = 1; receipt[1] = CameraService.Mode; receipt[2] = report.Gate;
         receipt[3] = s.CameraFlags; receipt[4] = s.ChaseSuppressed; receipt[5] = s.ChaseWasIdle;
-        receipt[6] = CameraService.StandaloneSolves;
+        receipt[6] = CameraWindow.StandaloneSolves;
         pose[0] = p.X; pose[1] = p.Y; pose[2] = p.Z;
         pose[3] = q.W; pose[4] = q.X; pose[5] = q.Y; pose[6] = q.Z; pose[7] = angle;
-        pose[8] = s.Focus.X; pose[9] = s.Focus.Y; pose[10] = s.Focus.Z;
-        pose[11] = s.Yaw; pose[12] = s.Pitch; pose[13] = s.Dist;
+        pose[8] = follow.Focus.X; pose[9] = follow.Focus.Y; pose[10] = follow.Focus.Z;
+        pose[11] = follow.Yaw; pose[12] = follow.Pitch; pose[13] = follow.Dist;
         pose[14] = s.PredictYawImpulse; pose[15] = s.PredictPitchImpulse;
         if (state[10] != 0) AlloyRenderer.CameraCut();
         _cameraReady = true;

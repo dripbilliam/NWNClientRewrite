@@ -1685,6 +1685,12 @@ Verified origin/main 178f9912f69fc8f8f360cd5ed253b72df6b66d1a and its matching f
 
 Carry forward only the approved #51 standalone registration and release with its two exact identity checks in DbAnim.Behavior.cs and DbCamera.cs. Isolate lifetime and layout access in WindowFollow.Bridge.cs. Use the original camera slots to install and clear the record. Keep the original solver, table dispatch, camera service and game path intact. The live actor, prop, static cell and area already release before destruction. Do not restore the previous CameraSlots refactor or broad destruction hooks here.
 
+### 224. Give v0.18.6 CameraService the standalone world and player inputs
+
+Verified main 78e6692e5542e1ba649699ceb7097f63be3f928f against origin and its matching 0651c66410b8b36ee313206b56c8f665a4dee419 bundle. The managed and native service sources matched v0.18.6. Stock CameraService.Initialize left module zero, both DB edges absent, no frame registration and mode -1. Supplying its public DB edge callbacks directly around the live scene walk with the registered native follow produced live 1, probe 0, mode -1 and gate 1. The original first_call requires a CNWCModule probe. Even with that probe, check_gate, recenter, settle_collision and clear_predicted access the original game's module, player or options.
+
+Use the approved #51 standalone service access only. Put the binding, real scene camera and target lifetime, validated player facts and frame registration in a separate window_bridge.rs, its exports in follow_bridge.rs and the window callbacks in a project bridge. In the isolated service.rs expose the module and allow the missing reads, writes, probe and release to use that bound input. Keep the existing database solver callbacks, frame handler, gate classification, profile, chase rules, recentering, targeting, collision decisions, FOV and mode publication. Use the actual registered follow allocation directly through the release's own typed views. Do not reinstate the legacy copies of its fields, synthesize game objects or set the active mode from the host. Leave the original executable path and pristine trees untouched.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -3,6 +3,9 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Services.Camera;
+#if !NWNANALOG_STANDALONE
+using CameraWindow = CX.Services.Camera.CameraService;
+#endif
 using CX.Services.Chat;
 
 namespace NWNAnalog.AlloyHost;
@@ -76,7 +79,7 @@ public static unsafe partial class LiveClient
                     owner.Generation == generation && owner.Player == player)
                 {
                     bool entering = _flight.Camera == 0;
-                    ref var world = ref CameraService.StandaloneInputs(area.Camera);
+                    ref var world = ref CameraWindow.StandaloneInputs(area.Camera);
                     _flight = new()
                     {
                         Camera = world.WorldCamera, CreatureType = world.CreatureType, Position = *position,
