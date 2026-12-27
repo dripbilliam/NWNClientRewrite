@@ -8,7 +8,11 @@ namespace NWNAnalog.Upgrade;
 
 internal static class StartupCheck
 {
-    public static void Main(string[] args)
+    public static void Main(string[] args) => Run(args, null);
+
+    internal static void CheckMenus(Action installed) => Run(["--radial-only"], installed);
+
+    private static void Run(string[] args, Action? installed)
     {
         bool window = args is ["--window"] or ["--show-window"];
         bool client = window || args is ["--session-textures"] or ["--texture", ..] or ["--material", _] or ["--profile"] or ["--device-only"] or ["--caster-original"];
@@ -49,11 +53,16 @@ internal static class StartupCheck
         {
             using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
             MenuActionCheck.Original(log, owner.Hooks);
+
             bool header = CX.Services.Radial.RadialIcons.Init(log);
             bool named;
             unsafe { named = CX.Ui.TextRig._aurGet != null && AurTex.Ready; }
             Console.WriteLine($"CX original menu art header={header} named={named}");
             if (header || named) throw new InvalidDataException("Unexpected original-game icon owner.");
+            // Scan the mounted menu catalog before inventory self-checks start
+            // UiHost drawing. CX budgets frame reads once UI frames exist.
+            installed?.Invoke();
+            InventoryEquipmentCheck.Original(log, owner.Hooks);
             if (!new Checker(log).ExpectFlushed() || AlloyDevice.VulkanMade != null)
                 throw new InvalidDataException("CX menu checks need a flushed log and no device.");
             var lines = Directory.GetFiles(logs, "cx*.log").SelectMany(File.ReadLines).ToArray();
@@ -61,7 +70,9 @@ internal static class StartupCheck
                 Console.WriteLine(line);
             foreach (string suite in new[] { "RadialTree", "RadialIcons", "RadialService", "SelfActions", "RadialPins",
                                              "RadialKeysApprovedExamples", "RadialKeysRegressions",
-                                             "RadialSizeApprovedExamples", "RadialSizeRegressions" })
+                                             "RadialSizeApprovedExamples", "RadialSizeRegressions",
+                                             "PolicyRefusals", "ServerPolicy", "InventoryWindow", "WornSlot", "WornIds",
+                                             "WornWarmup", "InventoryLabelState" })
                 if (!lines.Any(l => l.Contains(suite + ".SelfCheck: passed")))
                     throw new InvalidDataException($"Missing passing {suite} self-check.");
             if (lines.Any(l => l.Contains("FAIL") && l.Contains("SelfCheck")))

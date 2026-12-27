@@ -26,6 +26,7 @@ public sealed unsafe partial class RadialService
             string action = actions[i++];
             var entries = source.Slots(0);
             var input = new MenuTradeInput(source.Source, store);
+            if (i is 8 or 9) NWNAnalog.Upgrade.InventoryEquipmentCheck.CheckHead(item, input);
             using var tree = new RadialMenuSource(entries, input);
             var vanilla = RadialTree.BuildItems(tree.Menu);
             if (entries.Length < 2 || vanilla.Length != entries.Length || source.Selection != 0 ||

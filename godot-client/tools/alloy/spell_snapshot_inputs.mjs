@@ -105,6 +105,7 @@ async function menuTrade(session) {
       partColors:session.items.baseInfo(o).modelType === 3 ? o.armorParts.map((_,part) =>
         Array.from({length:6},(_,channel) => getItemPartColor(o,channel,part))) : undefined,
       colors:o.colors,name:o.authored.LocalizedName,
+      boxes:(world.inventories.get('I')?.entries ?? []).flatMap(({slot,id}) => [slot,id|0]),
       worn:{...slots},headSlot:head?.inventoryEquipmentSlot,
       slots:session.items.baseInfo(o).equipableSlots,store:world.store.open,owned:entry.inventoryLocation.ownerId === player};
   };
@@ -126,11 +127,13 @@ async function menuTrade(session) {
   const helmet = external(helm.id);
   receive({...add('I',helm),slot:1});
   items.push(read(helm));
+  assert.ok(items.at(-1).boxes.includes(helmet|0));
   world.apply({kind:'inventory-result',operation:'unequip',success:true,itemId:helmet});
   assert.equal(world.registry.get(helmet).inventoryEquipmentSlot,-1);
   receive({...add('R',helm),x:3});
   assert.equal(world.registry.get(player).clientEquipmentSlots[1],helmet);
   items.push(read(helm));
+  assert.ok(!items.at(-1).boxes.includes(helmet|0));
   world.apply({kind:'store-close'});
   await session.lifecycle.destroy(shop);
   assert.ok(goods.every(id => !session.registry.get(id)));

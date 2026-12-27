@@ -103,6 +103,9 @@ try {
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX pin rejection=clean withdrawn=clean rebound=fresh' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -Pattern '^CX pin spell=\d+ self=True receipt=True$' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -Pattern '^CX pin spell=\d+ self=False receipt=False$' -Quiet) -or
+        !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory original windows=0 player=missing equipment=empty' -Quiet) -or
+        !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory head box=True itemSlot=1 creature=True raw=True' -Quiet) -or
+        !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory head box=False itemSlot=4294967295 creature=True raw=True' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX original menu art header=False named=False' -Quiet) -or
         @(Select-String -LiteralPath $pinLog -Pattern '^CX trade frames owner=[12] headers=9 actions=[1-9]\d* missing=refused cache=clean$').Count -ne 2 -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX trade checks roots=9 worn=2 detachedHead=clean pending=2 sameSlot=refused withdrawal=clean' -Quiet) -or
@@ -110,7 +113,7 @@ try {
         Get-Content -LiteralPath $pinLog -Tail 24
         throw 'Missing installed menu pin input checks.'
     }
-    Get-Content -LiteralPath $pinLog | Select-String '^CX pin |^CX commands |^CX trade |^CX original menu art '
+    Get-Content -LiteralPath $pinLog | Select-String '^CX pin |^CX commands |^CX trade |^CX inventory |^CX original menu art '
 } finally {
     $env:CX_SELFCHECK = $beforeChecks
     $env:NWNANALOG_MENU_CHECK = $beforeMenu
