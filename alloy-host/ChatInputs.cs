@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -433,10 +432,8 @@ internal sealed unsafe partial class ChatConnection
     : ChatService.IStandaloneInput, ChatService.IStandaloneFacts
 #endif
 {
-    private readonly delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> _area;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _label;
-    internal readonly long View;
-    private int _areaReads, _areaCount, _namedVisible, _labels;
+    private int _labels;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _nuiLabel;
     private readonly delegate* unmanaged<long, uint, NuiWorldItemInput*, byte*, int, int*, int*, int> _worldItem;
     internal int Delivered, Sent, FocusEvents;
@@ -541,42 +538,9 @@ internal sealed unsafe partial class ChatConnection
         return Encoding.UTF8.GetString(data);
     }
 
-    [UnmanagedCallersOnly]
-    private static int ReadCreature(nint context, uint id, int visible, byte* name, float* position)
-    {
-        try
-        {
-            var rows = (List<ChatService.AreaCreature>)GCHandle.FromIntPtr(context).Target!;
-            rows.Add(new(id, visible != 0, ByteText(Marshal.PtrToStringUTF8((nint)name)!),
-                new Vector3(position[0], position[1], position[2])));
-            return 0;
-        }
-        catch { return 1; }
-    }
-
-    public (uint ControlledId, Vector3 ControlledPosition, IReadOnlyList<ChatService.AreaCreature> AreaCreatures) CompletionArea()
-    {
-        var rows = new List<ChatService.AreaCreature>();
-        var handle = GCHandle.Alloc(rows);
-        try
-        {
-            uint self;
-            float* origin = stackalloc float[3];
-            if (_area(View, &self, origin, GCHandle.ToIntPtr(handle), &ReadCreature) != rows.Count)
-                throw new InvalidOperationException("Lost the active chat completion area.");
-            ++_areaReads;
-            _areaCount = rows.Count;
-            uint actor = self;
-            _namedVisible = rows.Count(row => row.Visible && row.Id != actor && row.Name.Length != 0);
-            return (self, new Vector3(origin[0], origin[1], origin[2]), rows);
-        }
-        finally { handle.Free(); }
-    }
-
     public bool NuiCovers(float x, float y) => LiveClient.NuiCovers(x, y);
 
     public byte[] EngineBytes(string text) => WindowInputs.EncodeChat(text);
-    internal static string ByteText(string text) => Encoding.Latin1.GetString(WindowInputs.EncodeChat(text));
 
     public void Send(Channel channel, uint? playerId, string? tellName, string text)
     {
