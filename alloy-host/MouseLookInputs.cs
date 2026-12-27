@@ -6,6 +6,16 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
+#if NWNANALOG_STANDALONE
+    internal static void PublishMouseHud(LiveArea area)
+    {
+        if (_interact?.Active is not { MouseTargetBound: true } owner) return;
+        if (_area != area || owner.Generation != area.Generation)
+            throw new InvalidOperationException("Stale HUD cursor area.");
+        MouseHudInput.Publish(owner.Generation, owner.View, owner.Player, area.Camera);
+    }
+#endif
+
     // The key lookup and the camera belong to the same controlled-player
     // admission as Interact. Never carry a capture across a player change.
     private static void StartMouseLook(InteractArea input)
@@ -224,7 +234,13 @@ public static unsafe partial class LiveClient
             if (_interact?.Active is not { MouseActive: true } owner ||
                 owner.Generation != generation || owner.View != view)
                 throw new InvalidOperationException("Stale CX pointer owner.");
-            if (fields[0] != 6) CurrentInteract(generation, view);
+            if (fields[0] != 6)
+            {
+                CurrentInteract(generation, view);
+#if NWNANALOG_STANDALONE
+                PublishMouseHud(_area!);
+#endif
+            }
             MouseWindowInput.Deliver(generation, view, owner.Player, new(fields, count), new(result, 11), new(turns, 2));
             if (fields[0] != 0) ++owner.MouseEvents;
             owner.MouseFlags = result[0];

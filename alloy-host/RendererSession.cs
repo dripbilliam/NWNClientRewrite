@@ -39,6 +39,8 @@ internal sealed class RendererSession : IDisposable
             throw new InvalidOperationException("CX's native shadow service did not start.");
         WindowInputs.BindGuiWindow(_log, Hooks);
         CX.Services.Camera.MouseLookService.RegisterWindowAim();
+        if (RustHost.cxrs_mouse_hud_register(FrameRegistry.Global.RustHandle) != 1)
+            throw new InvalidOperationException("CX refused native HUD cursor registration.");
     }
 
     internal static void RequireShadowFrame()
@@ -50,6 +52,8 @@ internal sealed class RendererSession : IDisposable
             throw new InvalidOperationException("CX requires exactly one GUI frame callback.");
         if (frames.Names(FramePhase.PostPresent).Count(name => name == "AimAssist") != 1)
             throw new InvalidOperationException("CX requires exactly one native aim callback.");
+        if (frames.Names(FramePhase.PostPresent).Count(name => name == "MouseLook.hudCursor") != 1)
+            throw new InvalidOperationException("CX requires exactly one HUD cursor callback.");
     }
 
     // CX registers both the Vulkan device and its consumers in the same walk.

@@ -43,6 +43,74 @@ internal static unsafe class MouseAimCheck
         return 0;
     }
 
+    private static void CheckHud(int generation, long view, uint player, DbId camera, Action present)
+    {
+        var frames = FrameRegistry.Global;
+        var post = frames.Names(FramePhase.PostPresent).ToList();
+        var hide = CX.Ui.UiKnobs.HideHudCursor;
+        bool focused = RustHost.UiAppFocused();
+        int writes = KnobFile.Writes;
+        if (!KnobFile.Holding || hide.Enforced || hide.V || !GameGate.InGame ||
+            post.Count(n => n == "MouseLook.hudCursor") != 1 || post.IndexOf("AimAssist") >= post.IndexOf("MouseLook.hudCursor") ||
+            RustHost.cxrs_mouse_hud_register(frames.RustHandle) != 0 ||
+            RustHost.cxrs_mouse_hud_inputs(generation, view, player, 2, 0) != 0 ||
+            RustHost.cxrs_mouse_hud_inputs(generation, view + 1, player, 0, 0) != 0 ||
+            RustHost.cxrs_mouse_hud_hidden(generation + 1, view, player) != -1)
+            throw new InvalidDataException("Invalid CX HUD cursor lifetime.");
+        void Frame(bool expected)
+        {
+            if (MouseHudInput.Hidden(generation, view, player) != expected)
+                throw new InvalidDataException("CX supplied the previous frame's HUD verdict to the software cursor.");
+            present();
+            var capture = RustHost.PointerCaptureStats();
+            if (MouseHudInput.Hidden(generation, view, player) != expected || (capture.Held != 0) != expected ||
+                capture.Active != 0 || MouseLookService.ActionHeld)
+                throw new InvalidDataException($"CX HUD cursor expected hidden={expected}, held={capture.Held}, world={GameGate.InWorld}, game={GameGate.InGame}, focus={RustHost.UiAppFocused()}.");
+        }
+        try
+        {
+            MouseHudInput.Publish(generation, view, player, camera);
+            if (!hide.Enforce("1") || !hide.V)
+                throw new InvalidDataException("CX refused the private HUD cursor setting.");
+            RustHost.UiSetAppFocused(true);
+            WindowInputs.PublishSession(true, hudHidden: true);
+            if (RustHost.PointerCaptureStats().Held != 0)
+                throw new InvalidDataException("HUD switch took the cursor hold before the CX tick.");
+            Frame(true);
+            RustHost.UiSetAppFocused(false);
+            Frame(false);
+            RustHost.UiSetAppFocused(true);
+            Frame(true);
+            WindowInputs.PublishSession(true, modal: true, hudHidden: true, optionsShown: true);
+            Frame(false);
+            WindowInputs.PublishSession(true, hudHidden: true);
+            Frame(true);
+            // Isolate each exclusion through the native input. Publish the
+            // actual camera and dialog again before returning the window.
+            if (RustHost.cxrs_mouse_hud_inputs(generation, view, player, 0, 1) != 1)
+                throw new InvalidDataException("CX refused a native dialog input.");
+            Frame(false);
+            MouseHudInput.Publish(generation, view, player, camera);
+            Frame(true);
+            if (RustHost.cxrs_mouse_hud_inputs(generation, view, player, 1, 0) != 1)
+                throw new InvalidDataException("CX refused a cutscene input.");
+            Frame(false);
+            MouseHudInput.Publish(generation, view, player, camera);
+            Frame(true);
+            WindowInputs.PublishSession(true);
+            Frame(false);
+        }
+        finally
+        {
+            WindowInputs.PublishSession(true);
+            RustHost.UiSetAppFocused(focused);
+            hide.Release();
+        }
+        if (KnobFile.Writes != writes || hide.V || hide.Enforced)
+            throw new InvalidDataException("HUD cursor check changed the user settings.");
+        Console.WriteLine("CX mouse hudCursor frames=10 beforeDraw=matched hidden=held focus=release options=release dialog=release cutscene=release visible=release stale=refused");
+    }
+
     internal static void Run(DbId camera, DbId scene, Action present)
     {
         var wizard = SpellSnapshotCheck.Wizard(out uint id, out _);
@@ -82,6 +150,7 @@ internal static unsafe class MouseAimCheck
         try
         {
             MouseLookService.BindWindowAim(generation, view, player, &Read);
+            CheckHud(generation, view, player, camera, present);
             if (!RustHost.AimAssistReady || RustHost.MouseLookReport().AssistReady != 1 ||
                 RustHost.cxrs_mouse_aim_bind(frames.RustHandle, generation, view, player, &Read) != 0)
                 throw new InvalidDataException("Invalid active aim owner.");
@@ -133,7 +202,10 @@ internal static unsafe class MouseAimCheck
         }
         finally { MouseLookService.ReleaseWindowTarget(generation, view, player); }
         Refused(generation);
-        if (_reads != start + 9 || _fires != 0 || RustHost.AimAssistReady || RustHost.TargetFireReady ||
+        if (RustHost.cxrs_mouse_hud_hidden(generation, view, player) != -1 ||
+            RustHost.cxrs_mouse_hud_inputs(generation, view, player, 0, 0) != 0 ||
+            RustHost.PointerCaptureStats().Held != 0 ||
+            _reads != start + 9 || _fires != 0 || RustHost.AimAssistReady || RustHost.TargetFireReady ||
             RustHost.AimAssistTarget != 0 || RustHost.MouseLookReport().AssistReady != 0)
             throw new InvalidDataException("CX kept a withdrawn aim reader or result.");
         Console.WriteLine("CX mouse aim scan=door hidden=excluded highlight=required withdrawn=excluded self=excluded idle=quiet release=clean");

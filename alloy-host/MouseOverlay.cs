@@ -32,7 +32,20 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
-    internal static void RequestPointer() => _pointer?.Request();
+    internal static void RequestPointer(LiveArea? world = null)
+    {
+#if NWNANALOG_STANDALONE
+        // Software mode itself holds the OS cursor. Only the HUD-specific
+        // verdict suppresses the live model. Loading and menus own their view.
+        if (_pointer != null && world != null && _interact?.Active is { MouseTargetBound: true } owner)
+        {
+            if (_area != world || owner.Generation != world.Generation)
+                throw new InvalidOperationException("Stale CX cursor view.");
+            if (MouseHudInput.Hidden(owner.Generation, owner.View, owner.Player)) return;
+        }
+#endif
+        _pointer?.Request();
+    }
 
     private static void ReleasePointer()
     {
@@ -55,7 +68,7 @@ internal sealed partial class LiveArea
             if (_storePlaced && !_storeDragScene.IsNull) RequestDragView(_storeDragScene, _storeDragCamera);
             if (_barterPlaced && !_barterDragScene.IsNull) RequestDragView(_barterDragScene, _barterDragCamera);
         }
-        LiveClient.RequestPointer();
+        LiveClient.RequestPointer(this);
     }
 
     internal sealed class MouseOverlay : IDisposable

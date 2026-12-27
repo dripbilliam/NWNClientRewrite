@@ -1667,6 +1667,12 @@ Verified origin/main 599ac4b7f98359e71c79cdbe529c36de69ab6f0b and matching stand
 
 Carry forward only the approved MouseLook window and camera input and output access on the isolated branch. Keep event access and lifetime in mouse_look/event_bridge.rs, target_bridge.rs and the native and managed MouseWindow bindings. In mouse_look.rs let the same handler borrow either event source, use the actual viewport and cursor and deliver the existing turn, tilt and deferred press to the owning window. Preserve the current decision order, mode, focus, HUD and UI gates, action, drag, movement and picking rules. Reject other owners, threads and retired windows. No SDL impersonation, forced camera mode, new control rules or changes to the original checkout. Active camera and HUD cursor inputs require separate verification.
 
+### 221. Attach the native v0.18.6 MouseLook HUD cursor callback to the current window
+
+Verified origin/main 7bf5cbcb5e4998b7c3bc9c450aaab91ec1d02d99 with matching bundle 0772f4eff3e01a079754240bcb6999e228409efc before approval. The installed original startup check still returns false before the PostPresent registration at priority 61. The available cxrs_mouse_look_sync_action can release action capture and reset keys. It cannot register the HUD callback, read the HUD-only verdict or supply the missing original-game cutscene and native-dialog pointers. The public capture statistics combine software and HUD holds. Using that combined flag would suppress the software pointer whenever software mode is on.
+
+Use separate native and managed MouseLook HUD bridge files on the isolated branch and in NWNAnalog. Register the original on_hud_cursor_tick with its original order, supply the current camera cutscene and stock dialog facts on the admitting thread, clear them on withdrawal and expose only CX's HUD suppression flag to the live software model. In mouse_look.rs limit edits to the module, the unavailable reads and the standalone lifetime guard. Preserve the stock rules, actual window focus, GameGate, keyboard ownership, action and crosshair decisions, original game and all menus. No forced action state. The system cursor visibility sink and software mode input to PointerCapture are a separate dependency.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -64,6 +64,7 @@ internal static unsafe partial class WindowInputs
         var covered = LiveClient.LoadingActive || !area.Ready;
         PublishSession(modulePresent: true, modal: covered || area.OptionsActive,
             hudHidden: !area.HudVisible, optionsShown: area.OptionsShown);
+        LiveClient.PublishMouseHud(area);
     }
 #endif
 
