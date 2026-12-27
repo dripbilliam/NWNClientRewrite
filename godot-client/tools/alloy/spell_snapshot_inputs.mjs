@@ -580,6 +580,8 @@ async function snapshot(bic) {
   if (bic === 'cleric.bic') {
     // Use the actor's restored buttons, which hold this session's object IDs.
     const buttons = actor.nativeQuickbar4e0;
+    out.appearance = source.Appearance_Type;
+    assert.ok(Number.isInteger(out.appearance));
     out.gender = source.Gender;
     assert.ok(Number.isInteger(out.gender));
     const items = new Map();

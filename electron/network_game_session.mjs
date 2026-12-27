@@ -20,6 +20,8 @@ import {networkDoorClickState} from '../src/network_door.js';
 import {chatSwearFilterDeviceProperty,deviceEchoResponse,loginWaypointResponse,uiScaleDeviceProperty} from '../src/network_runtime_messages.js';
 import {chatRequest} from '../src/network_chat_input.js';
 import {quickbarAssignmentRequest} from '../src/network_quickbar.js';
+import {bindNetworkItem} from '../src/network_quickbar_items.js';
+import {isDeepStrictEqual} from 'node:util';
 import {emptyQuickbarButton} from '../src/quickbar.js';
 import {OBJECT_INVALID} from '../src/game_object_array.js';
 import {CLIENT_PERMISSION_SOURCE,DM_PERMISSION_SOURCE} from '../src/network_dm_permission.js';
@@ -801,9 +803,12 @@ export class NetworkGameSession extends EventEmitter {
   // A CX inventory release names one disclosed source. Existing bar buttons
   // are independent of that view and may be rearranged after it closes.
   const fromInventory=this.world.cxInventory&&sourceCell!==undefined;
+  const previous=fromInventory?structuredClone(this.world.quickbar[index]):null;
   const requireShortcutSource=()=>{
+   if(!previous||!Number.isInteger(index)||!isDeepStrictEqual(this.world.quickbar[index],previous))
+    throw Error('Inventory shortcut slot changed');
    const item=this.world.registry.get(b.itemId);
-   if(b.type!==1||normalized.secondaryItemId!==OBJECT_INVALID||item?.inventoryLocationStatus!=='current'||
+   if(b.type!==1||(b.secondaryItemId??OBJECT_INVALID)!==OBJECT_INVALID||item?.inventoryLocationStatus!=='current'||
       !Number.isSafeInteger(sourceCell?.inventoryAdmission)||!Number.isSafeInteger(sourceCell.stack)||sourceCell.stack<=0)
     throw Error('Inventory shortcut source changed');
    this.requireInventoryCell(b.itemId,sourceCell,actor.id);
@@ -816,8 +821,15 @@ export class NetworkGameSession extends EventEmitter {
      throw Error('Inventory shortcut bag is unavailable');
    }
   };
-  if(fromInventory)requireShortcutSource();
-  else if(b.type===1)for(const id of [b.itemId,normalized.secondaryItemId]){
+  if(fromInventory){
+   requireShortcutSource();
+   const tables=await this.objectRules.itemShortcutTables();
+   if(this.controlledActor(areaId,areaGeneration)!==actor)throw Error('Native quickbar assignment retired');
+   requireShortcutSource();
+   const binding=bindNetworkItem(this.world,tables,previous,b);
+   if(!binding)throw Error('Item shortcut unavailable');
+   Object.assign(normalized,binding);
+  }else if(b.type===1)for(const id of [b.itemId,normalized.secondaryItemId]){
    if(id===OBJECT_INVALID)continue;
    const item=this.world.registry.get(id),location=item?.inventoryLocation,
     existing=this.world.quickbar.some(q=>q.type===1&&(q.itemId===id||q.secondaryItemId===id));

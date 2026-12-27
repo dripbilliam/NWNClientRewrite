@@ -417,15 +417,19 @@ if ($LASTEXITCODE -or (Select-String -LiteralPath $moveLog -Pattern 'SCRIPT ERRO
 Get-Content -LiteralPath $moveLog | Select-String '^CX quickbar commands' | ForEach-Object { $_.Line }
 $priorMoves = $env:NWNANALOG_CHECK_QUICKBAR_MOVES
 try {
+    $env:NWNANALOG_CATALOG_TEST_INSTALL = $game
     $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $moveLog
     $packets = & node --test --test-name-pattern="CX installed quickbar (moves|releases)" "$source/tools/alloy/inventory_inputs.test.mjs"
     if ($LASTEXITCODE -or !($packets -match 'CX move packets verified across four visits') -or
-        !($packets -match 'CX inventory shortcut packets=24 stale=24 enchanted=2 owned=8 saved=matched')) {
+        !($packets -match 'CX inventory shortcut packets=24 stale=24 enchanted=2 owned=8 saved=matched equipment-orders=2')) {
         $packets | Write-Output
         throw 'CX quickbar assignment packet check failed.'
     }
     $packets | Select-String 'CX move packets verified|CX inventory shortcut packets=' | ForEach-Object { $_.Line }
-} finally { $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $priorMoves }
+} finally {
+    $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $priorMoves
+    $env:NWNANALOG_CATALOG_TEST_INSTALL = $catalogBefore
+}
 foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX area clock raw=seconds boundaries=14 steady=night held=45 terminal=owned ended=clean').Count -ne 4) {
         throw 'Missing raw area clock, terminal frame or rewind coverage.'

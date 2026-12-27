@@ -46,45 +46,51 @@ export function updateItemQuickbarCount(button,p){
 // Configure item button140867760. Client registry, cached CanUseItem flag,
 // owned icons, clear/count/animation/widget notification are explicit lower
 // boundaries. Does not serialize GUI pointer layout into creature QBList.
-export function configureItemQuickbar(button,id,packed,force,p){
+export function itemQuickbarBinding(button,id,packed,force,p){
  id=integer(id,'item ID')>>>0;packed=integer(packed,'packed property');force=integer(force,'force');
- const actor=p.controlled();if(!actor)return false;
- let item=p.item(id);if(!item)return false;
- if(integer(item.identified,'identified flag')===0){p.feedback(97);return false;}
+ const actor=p.controlled();if(!actor)return null;
+ const item=p.item(id);if(!item)return null;
+ if(integer(item.identified,'identified flag')===0){p.feedback(97);return null;}
  const base=p.baseInfo(item);
- if(!base||force===0&&integer(p.canUse(item),'client CanUseItem flag')===0||base.container===0&&base.equipableSlots===0&&item.activeProperties.length<1){p.feedback(23);return false;}
- let paired=false;
+ if(!base||force===0&&integer(p.canUse(item),'client CanUseItem flag')===0||base.container===0&&base.equipableSlots===0&&item.activeProperties.length<1){p.feedback(23);return null;}
  if(button.type===1&&button.secondaryItemId===OBJECT_INVALID&&(button.intParam&65535)===255&&(packed&255)===255&&id!==button.itemId){
   const previous=p.item(button.itemId);
   if(previous){
-   const oldBase=p.baseInfo(previous);if(!oldBase)return false;
+   const oldBase=p.baseInfo(previous);if(!oldBase)return null;
    const oldWield=p.wield(actor,previous)&255;
    if(oldWield!==0){
     const newWield=p.wield(actor,item)&255;
     if(newWield!==0&&(oldWield===2?newWield!==2&&shield(item.baseItem):newWield!==2||shield(previous.baseItem))){
      const normal=(oldBase.equipableSlots&16)!==0&&(base.equipableSlots&32)!==0,
       swapped=!normal&&(oldBase.equipableSlots&32)!==0&&(base.equipableSlots&16)!==0;
-     if(normal||swapped){
-      button.secondaryItemId=swapped?button.itemId:id;if(swapped)button.itemId=id;
-      item=p.item(button.itemId);const second=p.item(button.secondaryItemId);
-      if(item&&second){p.destroyIcon(button);p.icons(button,p.itemIcon(item),p.itemIcon(second));}
-      paired=true;
-     }
+     if(normal||swapped)return {type:1,itemId:swapped?id:button.itemId,
+      secondaryItemId:swapped?button.itemId:id,intParam:button.intParam};
     }
    }
   }
  }
- if(!paired){
-  p.clear(button);Object.assign(button,{type:1,itemId:id,secondaryItemId:OBJECT_INVALID,intParam:packed});
-  if((packed&255)===255){
-   if((((integer(base.qbBehaviour,'QBBehaviour')&255)-1)&255)<=1){
-    for(let i=0;i<item.activeProperties.length;i++){
-     const spellId=p.propertySpell(item,i);if((spellId|0)===-1)continue;
-     const spell=p.spell(spellId>>>0);if(!spell)continue;
-     button.intParam=(i|((spell.children.length&255)>0?0:0xff0000))|0;break;
-    }
-   }else if(base.equipableSlots===0&&item.activeProperties.length>0)button.intParam=0xff0000;
-  }
+ if((packed&255)===255){
+  if((((integer(base.qbBehaviour,'QBBehaviour')&255)-1)&255)<=1){
+   for(let i=0;i<item.activeProperties.length;i++){
+    const spellId=p.propertySpell(item,i);if((spellId|0)===-1)continue;
+    const spell=p.spell(spellId>>>0);if(!spell)continue;
+    packed=(i|((spell.children.length&255)>0?0:0xff0000))|0;break;
+   }
+  }else if(base.equipableSlots===0&&item.activeProperties.length>0)packed=0xff0000;
+ }
+ return {type:1,itemId:id,secondaryItemId:OBJECT_INVALID,intParam:packed};
+}
+
+export function configureItemQuickbar(button,id,packed,force,p){
+ const binding=itemQuickbarBinding(button,id,packed,force,p);
+ if(!binding)return false;
+ const item=p.item(binding.itemId);
+ if(binding.secondaryItemId!==OBJECT_INVALID){
+  Object.assign(button,binding);
+  const second=p.item(button.secondaryItemId);
+  if(item&&second){p.destroyIcon(button);p.icons(button,p.itemIcon(item),p.itemIcon(second));}
+ }else{
+  p.clear(button);Object.assign(button,binding);
   const index=button.intParam&255,variant=(button.intParam>>>16)&255;
   let spell=p.spell(p.propertySpell(item,index)>>>0);
   if(spell&&variant!==255&&(spell.children.length&255)>0)spell=p.spell(p.subRadialSpell(spell,variant)>>>0);

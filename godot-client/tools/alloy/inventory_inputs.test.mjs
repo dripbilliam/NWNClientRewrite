@@ -154,7 +154,13 @@ test('CX character record sends scoped pages and rejects old clicks after the sa
 if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar releases carry both enchanted items through the native sender',async t=>{
  const cleric=JSON.parse(readFileSync(process.env.NWNANALOG_SPELL_PLAYERS,'utf8')).find(p=>p.trade);
  const {items,player,areaId,owned}=cleric.trade.inventory;
+ const {openLocalModule}=await import('../../../scripts/local-module.mjs');
+ const {loadNetworkObjectRules}=await import('../../../src/network_object_rules.js');
+ const {join}=await import('node:path');
+ const root=process.env.NWNANALOG_CATALOG_TEST_INSTALL;
+ const rules=await loadNetworkObjectRules(await openLocalModule(root,join(root,'data/nwm/Chapter1.nwm')));
  const [bag,child]=owned.items;
+ assert.deepEqual(rules.quickbarItemInfo(bag.item.baseItem),owned.bagRule);
  assert.equal(child.owner,bag.id);
  assert.deepEqual(child.item.properties,items.find(i=>i.id===owned.original).item.properties);
  const backpack=items.filter(i=>i.channel==='R');
@@ -173,6 +179,7 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
    const {s,sent}=harness(),replies=[];
    t.after(()=>s.disconnect());
    s.world=new NetworkWorld();
+   s.objectRules=rules;
    const world=s.world;
    world.localObjectId=player;world.areaId=areaId;world.cxInventory=true;
    s.areaGeneration=1;
@@ -187,7 +194,6 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
      world.apply({kind:'container-status',primary:1,targetId:bag.id});
      world.apply({kind:'object-updates',complete:true,records:[
       {action:'inventory',channel:'C',operation:'P',pageCount:owned.pageCount},received(child)]});
-     s.objectRules.quickbarItemInfo=id=>id===bag.item.baseItem?owned.bagRule:null;
     }
     const source=index<4?original:child;
     const restoredId=index<4?original.id:owned.original;
@@ -201,6 +207,8 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
     assert.equal(message.index,Number(hit[3]));
     assert.equal(message.kind,'native-quickbar-assign');
     assert.equal(message.button.itemId,source.id);
+    assert.equal(message.button.intParam,0xff00ff);
+    assert.equal(Object.hasOwn(message.button,'spellId'),false);
     assert.equal(message.sourceCell.inventoryAdmission,source.inventoryAdmission);
     assert.equal(message.sourceCell.channel,source.channel);
     if(source===child){
@@ -232,7 +240,48 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
    }
   }
  }
- console.log('CX inventory shortcut packets=24 stale=24 enchanted=2 owned=8 saved=matched');
+ // Separately verify the native setter against the character's restored pair.
+ // These are sender checks. Only the enchanted drops above came from pointer events.
+ const pair=cleric.itemButtons.find(b=>b.secondaryItemId);
+ assert.ok(pair);
+ const hands=[pair.itemId,pair.secondaryItemId].map(id=>((id|0x80000000)>>>0));
+ const {s,sent}=harness(),replies=[];
+ t.after(()=>s.disconnect());
+ s.objectRules=rules;
+ const world=s.world=new NetworkWorld();
+ world.localObjectId=player;world.areaId=areaId;world.cxInventory=true;
+ world.registry.addObjectAtPos(player,{id:player,objectType:5,areaId,replicated:{},appearance:{appearance:cleric.appearance}});
+ world.apply({kind:'object-updates',complete:true,records:items.map(({id,item,inventoryLocation})=>
+  ({action:'inventory',operation:'A',id,item,...inventoryLocation}))});
+ const command=nativeActions(s,replies,{},true);
+ for(const [index,order] of [hands,[...hands].reverse()].entries()){
+  for(const itemId of order){
+   const row=items.find(i=>i.id===itemId);
+   assert.equal(row.channel,'I');
+   await command({kind:'native-quickbar-assign',generation:s.areaGeneration,areaId,actorId:player,index,
+    button:{type:1,itemId,intParam:0xff00ff},sourceCell:{...row.inventoryLocation,
+     inventoryAdmission:row.inventoryAdmission,stack:row.item.stackSize??row.item.field454}});
+   const result=replies.shift();
+   assert.equal(result.accepted,true,result.text);
+  }
+  assert.equal(sent.length,2);
+  const packet=Uint8Array.from(sent[1]);
+  sent.length=0;
+  assert.deepEqual([...packet.slice(0,3)],[112,30,2]);
+  const reader=new NativeMessageReader(1);
+  assert.equal(reader.setReadMessage(packet.subarray(3),packet.length-3,0xffffffff,1),1);
+  assert.equal(reader.readByte(),index);
+  assert.equal(reader.readByte(),1);
+  assert.equal(reader.readObjectIdClient(),hands[0]);
+  assert.equal(reader.readInt(),pair.intParam);
+  assert.equal(reader.readBool(),1);
+  assert.equal(reader.readObjectIdClient(),hands[1]);
+  assert.equal(reader.messageReadOverflow(),0);
+  assert.equal(reader.messageReadUnderflow(),0);
+  assert.equal(world.quickbar[index].itemId,hands[0]);
+  assert.equal(world.quickbar[index].secondaryItemId,hands[1]);
+ }
+ console.log('CX inventory shortcut packets=24 stale=24 enchanted=2 owned=8 saved=matched equipment-orders=2');
 });
 
 if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar moves reach the two native assignments once',async t=>{
@@ -931,13 +980,68 @@ test('CX stack splits require the same admission, cell and count and send only t
  assert.deepEqual(sent[1],[...splitItemRequest({itemId,amount:4})]);
 });
 
+function shortcutRules(){
+ const baseitems={orderedRows:[]};
+ baseitems.orderedRows[75]={EquipableSlots:'16',WeaponType:'1',WeaponSize:'3',WeaponWield:'0',QBBehaviour:'0'};
+ baseitems.orderedRows[76]={...baseitems.orderedRows[75],EquipableSlots:'32'};
+ baseitems.orderedRows[77]={EquipableSlots:'0',QBBehaviour:'1'};
+ return {baseitems,appearance:{orderedRows:[{SIZECATEGORY:'3'}]},iprp_spells:{orderedRows:[{SpellIndex:'0'}]},
+  spells:{columns:['SubRadSpell1','SubRadSpell2'],orderedRows:[{SubRadSpell1:'1',SubRadSpell2:'2'},{},{}]}};
+}
+
+test('CX inventory shortcuts use the item setter for variants, restrictions and equipment pairs',async t=>{
+ const {s,sent,deliver}=harness(),w=s.world,replies=[],dispatch=nativeActions(s,replies,{},true);
+ t.after(()=>s.disconnect());
+ w.cxInventory=true;
+ w.registry.get(PC).appearance={appearance:0};
+ s.objectRules.itemShortcutTables=shortcutRules;
+ const main=0x80000061,off=main+1,spell=main+2,unknown=main+3,unusable=main+4;
+ const add=(id,baseItem,changes={})=>({action:'inventory',channel:'R',operation:'A',id,x:id-main,y:0,
+  item:{baseItem,identified:1,canUse:1,field454:1,properties:[],...changes}});
+ await deliver({kind:'object-updates',complete:true,records:[
+  add(main,75),add(off,76),add(spell,77,{properties:[{type:2},{type:15,subtype:0}]}),
+  add(unknown,75,{identified:0}),add(unusable,75,{canUse:0})]});
+ const assign=async(itemId,index,accepted=true)=>{
+  const item=w.registry.get(itemId),before=sent.length;
+  await dispatch({kind:'native-quickbar-assign',generation:2,areaId:AREA,actorId:PC,index,
+   button:{type:1,itemId,intParam:0xff00ff},
+   sourceCell:{...item.inventoryLocation,inventoryAdmission:item.inventoryAdmission,stack:1}});
+  const reply=replies.shift();
+  assert.equal(reply.accepted,accepted,reply.text);
+  assert.equal(sent.length,before+Number(accepted));
+ };
+ await assign(spell,1);
+ assert.equal(w.quickbar[1].intParam,1,'first child of the second property');
+ for(const [index,first,second] of [[2,main,off],[3,off,main]]){
+  await assign(first,index);
+  await assign(second,index);
+  assert.equal(w.quickbar[index].itemId,main);
+  assert.equal(w.quickbar[index].secondaryItemId,off);
+  assert.deepEqual(sent.at(-1),[...quickbarAssignmentRequest({index,
+   button:{type:1,itemId:main,secondaryItemId:off,intParam:0xff00ff}})]);
+ }
+ const before=structuredClone(w.quickbar);
+ await assign(unknown,1,false);
+ await assign(unusable,3,false);
+ assert.deepEqual(w.quickbar,before);
+ // A delayed catalog read must not turn an old release into a fresh pair.
+ s.objectRules.itemShortcutTables=async()=>{
+  w.applyQuickbar({entries:[{index:4,button:{type:1,itemId:main,secondaryItemId:0x7f000000,intParam:0xff00ff},items:[]}]});
+  return shortcutRules();
+ };
+ await assign(off,4,false);
+ assert.equal(w.quickbar[4].itemId,main);
+ assert.equal(w.quickbar[4].secondaryItemId,0x7f000000);
+});
+
 test('CX inventory shortcuts follow the original item and current owned bag through native dispatch',async t=>{
  const {s,sent,deliver,peer}=harness(),bag=0x80000121,itemId=0x80000122,partner=0x80000123;
  t.after(()=>s.disconnect());
  const w=s.world,replies=[],dispatch=nativeActions(s,replies,{},true);
  w.cxInventory=true;
  const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
- const add={action:'inventory',channel:'R',operation:'A',id:itemId,x:1,y:3,item:{baseItem:75,field454:2}};
+ s.objectRules.itemShortcutTables=shortcutRules;
+ const add={action:'inventory',channel:'R',operation:'A',id:itemId,x:1,y:3,item:{baseItem:75,field454:2,identified:1,canUse:1}};
  const remove={...add,operation:'D'};
  const btn={type:1,itemId,intParam:0xff00ff};
  const msg={kind:'native-quickbar-assign',connection:1,generation:2,areaId:AREA,actorId:PC,button:btn,index:1};

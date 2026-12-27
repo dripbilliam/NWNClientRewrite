@@ -1,11 +1,11 @@
 import {intEntry} from './combat_stats.js';
-import {configureItemQuickbar,clientItemWield,updateItemQuickbarCount} from './item_quickbar.js';
+import {configureItemQuickbar,itemQuickbarBinding,clientItemWield,updateItemQuickbarCount} from './item_quickbar.js';
 import {castingSpell,talentSpell,spellStringEntry} from './spell_metadata.js';
 import {itemIconDescriptor} from './item_icon.js';
 
 // Native client-only item-widget adapter. CanUse/identified/property-use flags
 // come from replication; item use and equipment changes remain server actions.
-export function networkItemQuickbarProviders(world,tables,presentation,{notify=()=>{},feedback=()=>{},report=()=>{}}={}){
+function itemBindingProviders(world,tables,feedback){
  const p={controlled:()=>world.registry.get(world.localObjectId),controlledId:()=>world.localObjectId,
   item:id=>{const o=world.registry.get(id),i=o?.item;if(o?.objectType!==6||!i||o.replicationRemoved)return null;return{...i,id:o.id,canonical:o,identified:Number(i.identified),stackSize:i.stackSize??i.field454,activeProperties:(i.properties??[]).map(v=>({...v}))};},
   baseInfo:i=>{if(!tables.baseitems.orderedRows[i.baseItem])return null;const field=name=>intEntry(tables.baseitems,i.baseItem,name).value;return{equipableSlots:field('EquipableSlots')>>>0,container:field('Container'),stacking:field('Stacking'),qbBehaviour:field('QBBehaviour'),weaponType:field('WeaponType'),weaponSize:field('WeaponSize'),weaponWield:field('WeaponWield')};},
@@ -14,10 +14,26 @@ export function networkItemQuickbarProviders(world,tables,presentation,{notify=(
   propertySpell:(i,n)=>{const prop=i.activeProperties[n];if(prop?.type!==15)return-1;const entry=intEntry(tables.iprp_spells,prop.subtype,'SpellIndex');return entry.found?entry.value:-1;},
   spell:id=>{const spell=castingSpell(tables,id);return spell?{...spell,children:talentSpell(tables,id).children}:null;},subRadialSpell:(s,n)=>s.children[n]??-1,
   sizeCategory:actor=>{const e=intEntry(tables.appearance,actor.appearance.appearance,'SIZECATEGORY');return{status:Number(e.found),value:e.value};},
+  feedback};
+ p.wield=(...a)=>clientItemWield(...a,p);
+ return p;
+}
+
+// CX supplies the unmodified SetButtonItem arguments and owns presentation.
+// Only the engine's actual button fields go to the native sender.
+export function bindNetworkItem(world,tables,previous,binding){
+ const p=itemBindingProviders(world,tables,code=>{
+  throw Error(code===97?'This item is unidentified':'This item cannot be assigned');
+ });
+ return itemQuickbarBinding(previous,binding.itemId,binding.intParam,0,p);
+}
+
+export function networkItemQuickbarProviders(world,tables,presentation,{notify=()=>{},feedback=()=>{},report=()=>{}}={}){
+ const p={...itemBindingProviders(world,tables,feedback),
   equippedOwner:i=>{const o=i.canonical,id=o.equipmentOwnerId??(o.inventoryLocation?.channel==='I'?o.inventoryLocation.ownerId:null);return world.registry.get(id)??null;},
   itemIcon:i=>itemIconDescriptor(i,world.registry.get(world.localObjectId)?.appearance?.gender??0),
-  feedback,clear:()=>Object.assign(presentation,{icon:null,secondaryIcon:null,uses:'',enabled:true,animation:null}),destroyIcon:()=>Object.assign(presentation,{icon:null,secondaryIcon:null}),icons:(_b,icon,secondaryIcon)=>Object.assign(presentation,{icon,secondaryIcon}),
+  clear:()=>Object.assign(presentation,{icon:null,secondaryIcon:null,uses:'',enabled:true,animation:null}),destroyIcon:()=>Object.assign(presentation,{icon:null,secondaryIcon:null}),icons:(_b,icon,secondaryIcon)=>Object.assign(presentation,{icon,secondaryIcon}),
   createSpellIcon:s=>spellStringEntry(tables.spells,s.id,'IconResRef'),releaseSpellIcon:()=>{},text:(_b,uses)=>presentation.uses=uses,enable:(_b,v)=>presentation.enabled=v!==0,animation:(_b,v)=>presentation.animation=v,notify};
- p.wield=(...a)=>clientItemWield(...a,p);p.refreshCount=b=>updateItemQuickbarCount(b,p);return p;
+ p.refreshCount=b=>updateItemQuickbarCount(b,p);return p;
 }
 export function configureNetworkItemShortcut(world,tables,previous,binding,options){const presentation={},draft=structuredClone(previous),p=networkItemQuickbarProviders(world,tables,presentation,options);if(!configureItemQuickbar(draft,binding.itemId,binding.intParam??0xff00ff,0,p))return null;return{button:draft,presentation};}

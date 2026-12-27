@@ -6,11 +6,18 @@ import {nativeStringEntry} from './spell_metadata.js';
 // Wire shape depends on the selected module/HAK's baseitems table. This owner
 // reads resources only; it never constructs a singleplayer simulation.
 export async function loadNetworkObjectRules(resolver){
- const [baseitems,classes,visualeffects,skills,spells,feat]=await Promise.all(['baseitems','classes','visualeffects','skills','spells','feat'].map(async name=>parse2da(decodeResourceText(await resolver.getResource(name,RESOURCE_TYPE.TWO_DA)))));
+ const table=async name=>parse2da(decodeResourceText(await resolver.getResource(name,RESOURCE_TYPE.TWO_DA)));
+ const [baseitems,classes,visualeffects,skills,spells,feat]=await Promise.all(['baseitems','classes','visualeffects','skills','spells','feat'].map(table));
+ let itemTables;
  return{
   // CNWRules::LoadSkillInfo2ac6f0 stores the physical row count as BYTE107.
   skillCount:skills.orderedRows.length&255,
   baseItemModelType:id=>{const result=intEntry(baseitems,id,'ModelType');return result.found?result.value&255:null;},
+  // These lookups belong to this module and its overrides. A session that
+  // never assigns an inventory item does not need the two extra tables.
+  itemShortcutTables:()=>itemTables??=Promise.all([table('iprp_spells'),table('appearance')])
+   .then(([iprp_spells,appearance])=>({baseitems,spells,iprp_spells,appearance}))
+   .catch(error=>{itemTables=undefined;throw error;}),
   quickbarItemInfo:id=>baseitems.orderedRows[id]?{container:intEntry(baseitems,id,'Container').value,equipableSlots:intEntry(baseitems,id,'EquipableSlots').value>>>0}:null,
   spellInputInfo:id=>Number.isInteger(id)&&id>=0&&spells.orderedRows[id]?{targetType:intEntry(spells,id,'TargetType').value&65535}:null,
   featInputInfo:id=>Number.isInteger(id)&&id>=0&&id<65536&&intEntry(feat,id,'Feat').found?{}:null,
