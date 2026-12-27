@@ -740,10 +740,12 @@ func shortcut_row(binding: Dictionary) -> Dictionary:
 				elif cost!=1: uses=item.get("propertyUses",item.get("field351",[])).get(str(index),0) if item.get("propertyUses",item.get("field351",[])) is Dictionary else item.get("propertyUses",item.get("field351",[]))[index] if index<item.get("propertyUses",item.get("field351",[])).size() else 0
 
 	return {"empty":type==0,"label":label,"enabled":bool(spell_shortcut.enabled) if type==2 else type!=0 and (uses==null or uses is String and uses=="*" or int(uses)>0),"uses":uses,"itemIcon":type==1,"icon":action_icon if type==4 and not action_icon.is_empty() else rules.icon(table,id) if not table.is_empty() else action_icon}
-func assign(index: int,binding: Dictionary) -> void:
+func assign(index: int,binding: Dictionary,source_cell: Dictionary = {}) -> void:
 	if index<0 or index>=36: return
 	var button: Dictionary=item_binding(binding) if int(binding.get("type",0))==1 else FeatRadial.binding(int(binding.intParam),int(binding.get("auxiliary",(int(binding.intParam)>>16)&65535))) if int(binding.get("type",0))==4 else binding
-	command({"kind":"native-quickbar-assign","index":index,"button":button})
+	var request_data := {"kind":"native-quickbar-assign","index":index,"button":button}
+	if not source_cell.is_empty(): request_data.sourceCell = source_cell
+	command(request_data)
 func swap_quickbar_slots(source: int, target: int) -> void:
 	# CX already checked the custom bar's lock when it took the drag.
 	if not quickbar.custom_quickbar() and quickbar.quickbar_lock_slots: return

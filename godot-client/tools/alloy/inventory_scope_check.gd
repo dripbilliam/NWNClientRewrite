@@ -308,18 +308,42 @@ func _trade() -> void:
 	trade.objects = inventory.objects
 	ui.barter = trade
 	var panel = inventory.alloy_inventory
-	panel._published[ITEM] = [[3,5,12],bag.item.duplicate(true),ACTOR,"R",2,1,0,0]
+	panel._published[ITEM] = [[3,5,12],bag.item.duplicate(true),ACTOR,"R",2,1,0,0,inventory._action_cell(ITEM)]
 	var action := ["offer",ITEM,0,2,7,ASSOCIATE,"","",0,0,0,0,0,0,0,0,12,0]
 	var before := sent.size()
 	bag.inventoryAdmission += 1
 	_check(panel._action(action).is_empty() and sent.size() == before, "offer followed a reused bag id")
 	panel._published[ITEM][0][2] = bag.inventoryAdmission
+	panel._published[ITEM][8] = inventory._action_cell(ITEM)
 	bag.item.stackSize += 1
 	_check(panel._action(action).is_empty() and sent.size() == before, "offer followed a changed stack")
 	bag.item.stackSize -= 1
 	_check(panel._action(action).is_empty() and sent.size() == before + 1 and sent.back().operation == "add"
 			and sent.back().sourceCell == inventory._action_cell(ITEM) and sent.back().x == 2 and sent.back().y == 7,
 			"CX offer lost its admitted stack or cell")
+	ui.desktop = desktop
+	desktop.rules.text = ui.text
+	desktop.objects[ITEM] = bag
+	var shortcut := ["quickbar",ITEM,0,25,0,0,"","",0,0,0,0,0,0,0,0,-1,0]
+	before = sent.size()
+	bag.inventoryAdmission += 1
+	_check(panel._action(shortcut).is_empty() and sent.size() == before, "shortcut followed a reused item id")
+	bag.inventoryAdmission -= 1
+	_check(panel._action(shortcut).is_empty() and sent.size() == before + 1 and sent.back().kind == "native-quickbar-assign"
+			and sent.back().index == 25 and sent.back().sourceCell == inventory._action_cell(ITEM)
+			and sent.back().button.itemId == ITEM and sent.back().button.intParam == 0xff00ff, "lost CX shortcut or source")
+	before = sent.size()
+	bag.inventoryLocation = {"channel":"I","ownerId":ACTOR,"slot":2}
+	panel._published[ITEM][8] = inventory._action_cell(ITEM)
+	bag.inventoryLocation.slot = 4
+	_check(panel._action(shortcut).is_empty() and sent.size() == before, "shortcut followed a changed equipment slot")
+	bag.inventoryLocation = {"channel":"C","ownerId":BAG,"x":2,"y":1}
+	inventory.inventories["C"] = {"receipt":20}
+	panel._published[ITEM][8] = inventory._action_cell(ITEM)
+	inventory.inventories.C.receipt += 1
+	_check(panel._action(shortcut).is_empty() and sent.size() == before, "shortcut followed a reopened bag")
+	inventory.inventories.erase("C")
+	ui.desktop = null
 	panel._published.erase(ITEM)
 	inventory.objects = prior
 	ui.barter = null

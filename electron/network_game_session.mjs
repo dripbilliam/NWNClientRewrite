@@ -792,14 +792,39 @@ export class NetworkGameSession extends EventEmitter {
    this.off('message',onMessage);
   }
  }
- async assignQuickbar({areaId,areaGeneration,index,button}){
+ async assignQuickbar({areaId,areaGeneration,index,button,sourceCell}){
   const actor=this.controlledActor(areaId,areaGeneration),b=button??{type:0},normalized=Object.fromEntries(Object.keys(emptyQuickbarButton()).filter(k=>Object.hasOwn(b,k)).map(k=>[k,structuredClone(b[k])]));
   // The wire's omitted secondary-item field means OBJECT_INVALID. Reflect
   // that same value in the client-owned layout rather than retaining a zero
   // constructor field or a previous pair through Object.assign.
   if(b.type===1)normalized.secondaryItemId=b.secondaryItemId??OBJECT_INVALID;
-  if(b.type===1)for(const id of [b.itemId,b.secondaryItemId??0x7f000000]){if(id===0x7f000000)continue;const item=this.world.registry.get(id),location=item?.inventoryLocation,existing=this.world.quickbar.some(q=>q.type===1&&(q.itemId===id||q.secondaryItemId===id));if(item?.objectType!==6||item.replicationRemoved||!(existing||location?.ownerId===actor.id&&['R','I'].includes(location.channel)))throw new Error('Native quickbar item is unavailable');}
-  const packet=quickbarAssignmentRequest({index,button:normalized});await this.peer.sendGameMessage(packet);this.controlledActor(areaId,areaGeneration);
+  // A CX inventory release names one disclosed source. Existing bar buttons
+  // are independent of that view and may be rearranged after it closes.
+  const fromInventory=this.world.cxInventory&&sourceCell!==undefined;
+  if(fromInventory){
+   const item=this.world.registry.get(b.itemId);
+   if(b.type!==1||normalized.secondaryItemId!==OBJECT_INVALID||item?.inventoryLocationStatus!=='current'||
+      !Number.isSafeInteger(sourceCell?.inventoryAdmission)||!Number.isSafeInteger(sourceCell.stack)||sourceCell.stack<=0)
+    throw Error('Inventory shortcut source changed');
+   this.requireInventoryCell(b.itemId,sourceCell,actor.id);
+   if(sourceCell.channel==='C'){
+    const bag=this.world.registry.get(sourceCell.ownerId),location=bag?.inventoryLocation;
+    if(bag?.objectType!==6||bag.replicationRemoved||bag.inventoryLocationStatus!=='current'||
+       location?.ownerId!==actor.id||!['R','I'].includes(location.channel))
+     throw Error('Inventory shortcut bag is unavailable');
+   }
+  }else if(b.type===1)for(const id of [b.itemId,normalized.secondaryItemId]){
+   if(id===OBJECT_INVALID)continue;
+   const item=this.world.registry.get(id),location=item?.inventoryLocation,
+    existing=this.world.quickbar.some(q=>q.type===1&&(q.itemId===id||q.secondaryItemId===id));
+   if(item?.objectType!==6||item.replicationRemoved||!(existing||location?.ownerId===actor.id&&['R','I'].includes(location.channel)))
+    throw Error('Native quickbar item is unavailable');
+  }
+  const packet=quickbarAssignmentRequest({index,button:normalized});
+  await this.peer.sendGameMessage(packet);
+  if(this.controlledActor(areaId,areaGeneration)!==actor||fromInventory&&
+     this.world.registry.get(b.itemId)?.inventoryAdmission!==sourceCell.inventoryAdmission)
+   throw Error('Native quickbar assignment retired');
   // Native8602a0 sends after the local widget changes and suppresses sends
   // during server refresh. This is a client-owned shortcut layout, not a
   // fabricated server packet or a local gameplay action/result.

@@ -846,6 +846,63 @@ test('CX stack splits require the same admission, cell and count and send only t
  assert.deepEqual(sent[1],[...splitItemRequest({itemId,amount:4})]);
 });
 
+test('CX inventory shortcuts follow the original item and current owned bag through native dispatch',async t=>{
+ const {s,sent,deliver,peer}=harness(),bag=0x80000121,itemId=0x80000122,partner=0x80000123;
+ t.after(()=>s.disconnect());
+ const w=s.world,replies=[],dispatch=nativeActions(s,replies,{},true);
+ w.cxInventory=true;
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ const add={action:'inventory',channel:'R',operation:'A',id:itemId,x:1,y:3,item:{baseItem:75,field454:2}};
+ const remove={...add,operation:'D'};
+ const btn={type:1,itemId,intParam:0xff00ff};
+ const msg={kind:'native-quickbar-assign',connection:1,generation:2,areaId:AREA,actorId:PC,button:btn,index:1};
+ const cell=()=>{
+  const o=w.registry.get(itemId),where=o.inventoryLocation;
+  return {...where,inventoryAdmission:o.inventoryAdmission,stack:2,
+   ...(where.channel==='C'?{receipt:w.inventories.get('C').receipt}:{})};
+ };
+ const send=async(sourceCell,accepted,index=1)=>{
+  const count=sent.length;
+  await dispatch({...msg,index,sourceCell});
+  const result=replies.shift();
+  assert.equal(result.accepted,accepted,result.text??'unexpected assignment');
+  if(accepted)assert.deepEqual(sent.slice(count),[[...quickbarAssignmentRequest({index,button:btn})]]);
+  else assert.equal(sent.length,count);
+ };
+ await update(add);
+ const held=cell();
+ await update(remove,add);
+ assert.notEqual(held.inventoryAdmission,cell().inventoryAdmission);
+ await send(held,false);
+ await send({...cell(),stack:1},false);
+ await send({...cell(),inventoryAdmission:undefined},false);
+ await send(cell(),true);
+ // The existing shortcut cannot make a new inventory drag eligible.
+ await update(remove,{...add,channel:'I',slot:16});
+ await send(held,false);
+ await send(cell(),true,25);
+ const open=()=>deliver({kind:'container-status',primary:1,targetId:bag});
+ const contained={...add,channel:'C'};
+ await open();
+ await update({...remove,channel:'I',slot:16},contained);
+ await send(cell(),false);
+ await update({action:'inventory',channel:'R',operation:'A',id:bag,x:0,y:0,item:{baseItem:24}});
+ const first=cell();
+ await open();
+ await update(contained);
+ const current=cell();
+ assert.notEqual(first.receipt,current.receipt);
+ await send({...current,receipt:first.receipt},false);
+ await send(current,true,4);
+ await update({...remove,channel:'C'},add);
+ w.registry.addObjectAtPos(partner,{id:partner,objectType:5,areaId:AREA});
+ const before=structuredClone(w.quickbar[6]);
+ peer.sendGameMessage=async()=>{w.localObjectId=partner;};
+ await dispatch({...msg,index:6,sourceCell:cell()});
+ assert.equal(replies.shift().accepted,false);
+ assert.deepEqual(w.quickbar[6],before);
+});
+
 test('CX splits require a live owned container and its current opening receipt',async t=>{
  const {s,sent,deliver}=harness(),bag=0x80000121,itemId=0x80000122;
  t.after(()=>s.disconnect());

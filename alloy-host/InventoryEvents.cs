@@ -18,12 +18,14 @@ internal sealed class InventoryEvents : Queue<(string Kind, uint Oid, uint Mask,
 
     // A new publication may reuse the numeric ID before the client drains
     // the previous release. Leave other items and the gold offer in order.
-    internal void RetireOffer(uint item)
+    internal void RetireItemDrop(uint item)
     {
         for (int left = Count; left > 0; --left)
         {
             var action = Dequeue();
-            if (action.Kind != "offer" || action.Oid != item || action.Amount != 0) Enqueue(action);
+            if (action.Oid == item && (action.Kind == "quickbar" || (action.Kind == "offer" && action.Amount == 0)))
+                continue;
+            Enqueue(action);
         }
     }
 

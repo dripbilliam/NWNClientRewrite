@@ -1,5 +1,7 @@
 using System.Text.Json;
 using CX.Alloy.Db;
+using CX.Alloy.Seam;
+using CX.Services.Spellbook;
 using CX.Framework;
 using CX.Services.Inventory;
 using CX.Services.Radial;
@@ -29,7 +31,7 @@ internal static unsafe class InventoryFrameCheck
     private static JsonDocument Read(string variable) =>
         JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable(variable)!));
 
-    internal static void Run(bool reentry, Action present)
+    internal static void Run(bool reentry, Action present, SeamRegistry registry)
     {
         using var players = Read("NWNANALOG_SPELL_PLAYERS");
         using var doc = Read("NWNANALOG_SPELL_INPUTS");
@@ -154,6 +156,8 @@ internal static unsafe class InventoryFrameCheck
             VerifyHits(surface, second, otherBag);
             Clear(first);
             VerifyHits(primary, first, ownBag);
+            LiveArea.CheckSpellDrop(registry, new SpellDropCheck(), reentry,
+                (bar, _) => CheckItemDrop(player, first, primary, ownBag, bar));
             var gold = InventoryLifecycleCheck.OpenGold(player, first, primary);
             int balance = player.Gold;
             if (!gold.Open || balance != gold.Max || gold.Qty != balance || !second.Open)
@@ -267,6 +271,51 @@ internal static unsafe class InventoryFrameCheck
                     icon.GetProperty("names").Deserialize<string[]>()!, icon.GetProperty("rows").Deserialize<int[]>()!);
             }
             return ids;
+        }
+    }
+
+    // Borrow the same installed panel and press path as normal inventory input.
+    private static void CheckItemDrop(InventoryInput player, InventoryWindow bag, Window surface,
+        List<uint> ids, SpellDropCheck bar)
+    {
+        int x = bar.X, y = bar.Y, slot = bar.Pick(x, y);
+        if (slot < 0 || slot != bar.Slot || UiHost.HitTest(x, y) != null)
+            throw new InvalidDataException("No installed stock button.");
+        var source = (from py in Enumerable.Range((int)bag.Y, (int)bag.H)
+                      where py % 4 == 0
+                      from px in Enumerable.Range((int)bag.X, (int)bag.W)
+                      where px % 4 == 0 && UiHost.HitTest(px, py) == surface &&
+                            bag.TryGetHoveredItem(px, py, out uint id, out _, out _, out _, out _) && ids.Contains(id)
+                      select (X: px, Y: py)).First();
+        var queue = new InventoryEvents();
+        var original = player.WorldCommand;
+        const string key = "inventory.quickbar.route";
+        string before = ServerPolicy.Str(key, "");
+        var sender = ServerPolicy.Send;
+        var routed = new List<string>();
+        try
+        {
+            player.WorldCommand = queue.WorldCommand;
+            ServerPolicy.Send = (_, body) => routed.Add(body);
+            if (!ServerPolicy.Set(key, "server")) throw new InvalidDataException("Missing inventory shortcut policy.");
+            player.PointerState(false, false, false, 1, false);
+            if (!HudPointer.Route(player, 1, true, source.X, source.Y, 0, false, false))
+                throw new InvalidDataException("CX missed the backpack press.");
+            HudPointer.Route(player, 0, false, x, y, 0, false, true);
+            if (!bag.DragIcon(out var icon) || !ids.Contains(icon.Oid))
+                throw new InvalidDataException("CX lost the carried item.");
+            player.WorldPixel(x, y);
+            player.WorldFacts(default, 0, InventoryModel.Invalid, false, slot: slot);
+            HudPointer.Route(player, 1, false, x, y, 0, false, true);
+            if (UiHost.HasPointerGrab || bag.Dragging || player.QuickSlotAt(x, y) >= 0)
+                throw new InvalidDataException("Quickbar retained the inventory release.");
+            Console.WriteLine($"CX inventory quickbar probe item={icon.Oid:x} button={slot} policy={routed.Count} commands={queue.Count}");
+        }
+        finally
+        {
+            player.WorldCommand = original;
+            ServerPolicy.Send = sender;
+            if (!ServerPolicy.Set(key, before)) throw new InvalidDataException("Cannot restore shortcut policy.");
         }
     }
 

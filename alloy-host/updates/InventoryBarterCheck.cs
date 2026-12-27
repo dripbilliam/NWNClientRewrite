@@ -56,9 +56,10 @@ internal static unsafe partial class InventoryLifecycleCheck
             commands.Offer(serial, partner, item, 0, 0, 0);
             commands.Offer(serial, partner, InventoryModel.Invalid, 1, 0, 0);
             commands.Status(true);
-            commands.RetireOffer(item);
+            commands.WorldCommand("quickbar", item, 0, default);
+            commands.RetireItemDrop(item);
             if (commands.Count != 2 || commands.Dequeue().Amount != 1 || commands.Dequeue().Kind != "Status")
-                throw new InvalidDataException("Retiring an offer disturbed the dispatch queue.");
+                throw new InvalidDataException("Retiring an item drop disturbed the dispatch queue.");
             if (!ServerPolicy.Set(policy, "server")) throw new InvalidDataException("Missing inventory.offer policy.");
             Release();
             if (routed.Count != 1 || !routed[0].StartsWith($"inventory.offer;{item:x};0;0;0;") || commands.Count != 0)

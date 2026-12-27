@@ -106,7 +106,7 @@ func inventory_actions(events: Array) -> int:
 		inventory.objects[int(item.id)] = item
 		if item.channel == "R" and offers > 0:
 			panel._published[int(item.id)] = [[item.get("nativeLifetime"), item.clientKnownLifetime, item.inventoryAdmission],
-					item.item, item.owner, item.channel, item.x, item.y, 0, 0]
+					item.item, item.owner, item.channel, item.x, item.y, 0, 0, inventory._action_cell(int(item.id))]
 	var sent := []
 	inventory.request.connect(func(message): sent.append(message))
 	var receipt := int(trade.inventory.loot.receipt)

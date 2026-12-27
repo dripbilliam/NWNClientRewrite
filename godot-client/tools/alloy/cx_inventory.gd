@@ -247,7 +247,8 @@ func _item(id: int, source: Dictionary, cell: Dictionary, possessor: int, gender
 	if not item.has_all(["baseItem", "identified", "canUse", "properties"]) or not item.properties is Array:
 		return "Incomplete received inventory data for %d" % id
 	var identity := [source.get("nativeLifetime"), source.get("clientKnownLifetime"), source.get("inventoryAdmission")]
-	var key := [identity, item, possessor, cell.get("channel"), cell.get("x"), cell.get("y"), gender, ui.text.revision]
+	var key := [identity, item, possessor, cell.get("channel"), cell.get("x"), cell.get("y"), gender, ui.text.revision,
+			inventory._action_cell(id)]
 	var previous: Array = _published.get(id, [])
 	if previous == key: return ""
 	var error := ""
@@ -520,7 +521,7 @@ func _target(point: Vector2) -> String:
 	var slot := -1
 	if skin.alloy_pick.is_valid() and skin.layout_ready:
 		var hit: int = skin.alloy_pick.call(point)
-		if hit >= 0: slot = hit
+		if hit >= 0 and not ui.desktop.quickbar_covered(point): slot = hit
 	var tag := 0
 	var store = inventory.store_skin
 	if not _associate and is_instance_valid(store) and store.is_visible_in_tree():
@@ -607,6 +608,17 @@ func _receive_view(sync_request: bool) -> String:
 	if _associate and not opened: return retire()
 	return ""
 
+# Match the exact publication CX used, including equipment slots and bag receipts.
+func _released_cell(id: int) -> Dictionary:
+	if not _published.has(id): return {}
+	var shown: Array = _published[id]
+	var source: Dictionary = inventory.objects.get(id, {})
+	var cell: Dictionary = inventory._action_cell(id)
+	if source.get("inventoryLocationStatus") != "current" or source.get("replicationRemoved", false) \
+			or cell.get("inventoryAdmission") == null or cell != shown[8] \
+			or shown[0] != [source.get("nativeLifetime"), source.get("clientKnownLifetime"), cell.inventoryAdmission]: return {}
+	return cell
+
 func _action(event: Array) -> String:
 	if event.size() != 18: return "Incomplete CX inventory event"
 	var kind: String = event[0]
@@ -689,7 +701,8 @@ func _action(event: Array) -> String:
 				request.y = y
 			inventory.send_command(request)
 		"quickbar":
-			ui.desktop.assign(x, {"type":1, "itemId":id, "intParam":0xff00ff})
+			var cell := _released_cell(id)
+			if not cell.is_empty(): ui.desktop.assign(x, {"type":1, "itemId":id, "intParam":0xff00ff}, cell)
 		"offer":
 			if not ui.barter.active() or ui.barter.state.serial != event[16] or ui.barter.state.partnerId != other \
 					or ui.barter.state.ownLocked or ui.barter.pending.has("lock") or ui.barter.pending.has("close"):
@@ -697,15 +710,9 @@ func _action(event: Array) -> String:
 			if id == INVALID:
 				inventory.send_command({"kind":"inventory-gold", "actorId":player, "amount":event[17], "targetId":other,
 						"placement":true, "x":x, "y":y, "barterSerial":event[16]})
-			elif _published.has(id):
-				var shown: Array = _published[id]
-				var source: Dictionary = inventory.objects.get(id, {})
-				var cell: Dictionary = inventory._action_cell(id)
-				if source.get("inventoryLocationStatus") != "current" or source.get("replicationRemoved", false) \
-						or shown[0] != [source.get("nativeLifetime"), source.get("clientKnownLifetime"), cell.get("inventoryAdmission")] \
-						or shown[3] != "R" or shown[4] != cell.get("x") or shown[5] != cell.get("y") \
-						or cell.get("stack") != int(shown[1].get("stackSize", shown[1].get("field454", 1))): return ""
-				ui.barter.item_command("add", id, x, y, cell)
+			else:
+				var cell := _released_cell(id)
+				if cell.get("channel") == "R": ui.barter.item_command("add", id, x, y, cell)
 		"drop":
 			inventory.send_command({"kind":"item-action", "operation":"drop", "itemId":id,
 					"position":event.slice(11, 14), "worldDrop":world_drop})

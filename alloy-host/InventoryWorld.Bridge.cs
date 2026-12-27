@@ -9,7 +9,7 @@ namespace CX.Services.Inventory
         internal Action<string, uint, int, WorldHit> WorldCommand = null!;
 
         // Only the matching dispatched pointer edge may borrow this CX pick.
-        private readonly record struct Pick(int X, int Y, WorldHit Hit, int Associate, uint Master, bool Container, int GuiTag);
+        private readonly record struct Pick(int X, int Y, WorldHit Hit, int Associate, uint Master, bool Container, int GuiTag, int Slot);
         private (int X, int Y)? _pixel;
         private Pick? _nextPick, _pick;
 
@@ -29,18 +29,18 @@ namespace CX.Services.Inventory
             ClearWorld();
         }
 
-        internal void WorldFacts(WorldHit hit, int associate, uint master, bool container, int guiTag = 0)
+        internal void WorldFacts(WorldHit hit, int associate, uint master, bool container, int guiTag = 0, int slot = -1)
         {
             _nextPick = null;
             var pixel = _pixel;
             _pixel = null;
-            if (pixel == null || Modal || hit.Kind == WorldKind.None && guiTag == 0) return;
-            if (guiTag != 0 && hit.Kind != WorldKind.None)
+            if (pixel == null || Modal || hit.Kind == WorldKind.None && guiTag == 0 && slot < 0) return;
+            if ((guiTag != 0 || slot >= 0) && hit.Kind != WorldKind.None)
                 throw new InvalidDataException("Stock inventory surface also claimed a world pick.");
             if (hit.Kind == WorldKind.Object && (hit.Oid == InventoryModel.Invalid || hit.Type <= 2) ||
                 hit.Kind == WorldKind.Ground && (hit.Oid != InventoryModel.Invalid || hit.Type != 0))
                 throw new InvalidDataException("Invalid inventory world hit.");
-            _nextPick = new Pick(pixel.Value.X, pixel.Value.Y, hit, associate, master, container, guiTag);
+            _nextPick = new Pick(pixel.Value.X, pixel.Value.Y, hit, associate, master, container, guiTag, slot);
         }
 
         internal void BeginWorldDispatch(int button, int x, int y, bool gui = false)
@@ -50,7 +50,7 @@ namespace CX.Services.Inventory
             // Stock GUI coverage invalidates a world pick but must preserve
             // the actual surface tag for this same press or release.
             if (button == 1 && !Modal && HasPlayerRepository && hit is { } picked &&
-                picked.X == x && picked.Y == y && (!gui || picked.GuiTag != 0))
+                picked.X == x && picked.Y == y && (!gui || picked.GuiTag != 0 || picked.Slot >= 0))
                 _pick = picked;
         }
 
@@ -67,6 +67,9 @@ namespace CX.Services.Inventory
             _pixel = null;
             _nextPick = _pick = null;
         }
+
+        internal int QuickSlotAt(int x, int y) =>
+            _pick is { } pick && pick.X == x && pick.Y == y ? pick.Slot : -1;
 
         internal int GuiTagAt(int x, int y) =>
             _pick is { } pick && pick.X == x && pick.Y == y ? pick.GuiTag : 0;

@@ -144,7 +144,7 @@ internal sealed partial class InventoryConnection
     internal void RemoveItem(uint item)
     {
         if (Menu is { InventoryItem: true } menu && menu.Target == item) RadialService.CloseStandalone();
-        Events.RetireOffer(item);
+        Events.RetireItemDrop(item);
         Window.WithdrawStandaloneItem(item);
 #if NWNANALOG_STANDALONE
         Input.Withdraw(item);
@@ -459,7 +459,7 @@ public static unsafe partial class LiveClient
             if (inv.Input.Items.TryGetValue(item, out var old) &&
                 (old.RepoX != repoX || old.RepoY != repoY || old.Possessor != possessor ||
                  old.StackSize != stack || old.InContainer != record.InContainer || old.Ghost != record.Ghost))
-                inv.Events.RetireOffer(item);
+                inv.Events.RetireItemDrop(item);
             inv.Input.Items[item] = record;
             return 0;
         }
@@ -656,7 +656,7 @@ public static unsafe partial class LiveClient
 #if NWNANALOG_STANDALONE
             if (kind != 0 && (slot >= 0 || guiTag != 0))
                 throw new InvalidDataException("Covered inventory world hit.");
-            inv.Input.WorldFacts(hit, associateType, master, isContainer, guiTag);
+            inv.Input.WorldFacts(hit, associateType, master, isContainer, guiTag, slot);
 #else
             inv.Slot = slot;
             inv.GuiTag = guiTag;
