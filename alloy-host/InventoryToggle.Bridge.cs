@@ -18,6 +18,14 @@ namespace CX.Services.Inventory
 
         internal void ResetControl() => _control = null;
 
+        internal void CloseForPossession()
+        {
+            if (!HasPlayerRepository || !ReferenceEquals(InventoryService.PanelInput, this))
+                throw new InvalidOperationException("Retired possession inventory.");
+            var call = RustHost.InventoryPossess(Repository, PlayerId);
+            InventoryService.SetStandaloneVisible(call.Show != 0, call.Notify != 0);
+        }
+
         internal bool Toggle(bool keyDown, out RustHost.InventoryVisibility call)
         {
             if (!HasPlayerRepository || _control is not { } facts)
@@ -51,6 +59,17 @@ namespace CX.Framework
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         private static extern int cxrs_inv_repository_toggle(InventoryRepository view, uint owner, uint player,
             int associate, int allInteract, byte keyDown, out InventoryVisibility call);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int cxrs_inv_repository_possess(InventoryRepository view, uint player,
+            out InventoryVisibility call);
+
+        internal static InventoryVisibility InventoryPossess(InventoryRepository view, uint player)
+        {
+            if (cxrs_inv_repository_possess(view, player, out var call) != 0 || call.Called == 0)
+                throw new InvalidOperationException("CX rejected the possession inventory.");
+            return call;
+        }
 
         internal static bool InventoryToggle(InventoryRepository view, uint player, int associate, int allInteract,
             bool keyDown, out InventoryVisibility call) =>

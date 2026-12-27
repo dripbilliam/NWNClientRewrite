@@ -450,6 +450,7 @@ struct Client {
  int (*cx_menu_event)(int, uint32_t, int64_t, int64_t, int*);
  int (*cx_menu_close)(int, uint32_t, int64_t, int64_t);
  int (*cx_menu_hit)(int, uint32_t, int64_t, int64_t, int, int, int*);
+ int (*cx_inv_possess)(int, uint32_t, int64_t);
  int (*cx_inv_show)(int, uint32_t, int64_t, int, int);
  int (*cx_inv_stats)(int, uint32_t, int64_t, int, int, const char*, const char*);
  int (*cx_inv_icon)(int, uint32_t, int64_t, uint32_t, int, int, int, int, const char**, int, const int32_t*, int);
@@ -1079,6 +1080,7 @@ void bind_client() {
  bind("CxMenuEvent", api.cx_menu_event);
  bind("CxMenuClose", api.cx_menu_close);
  bind("CxMenuHit", api.cx_menu_hit);
+ bind("CxInvPossess", api.cx_inv_possess);
  bind("CxInvShow", api.cx_inv_show);
  bind("CxInvStats", api.cx_inv_stats);
  bind("CxInvIcon", api.cx_inv_icon);
@@ -2951,7 +2953,7 @@ enum class Op {
                 CxPlatesFrame, CxPlateWord, CxPlateObject, CxPlateLine, CxCombatText, CxPlateNote, CxPlateWithdraw, CxPlateSpeakers,
                 CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxOptionsPointer, CxOptionsPressLost, CxChatHit, CxChatBounds, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
-                CxInvBegin, CxInvEnd, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
+                CxInvBegin, CxInvEnd, CxInvPossess, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
                 CxBarFlags, CxTooltipDelay, CxBarOpen, CxBarCheckLayout,
                 CxBarSlot,
                 CxBarShortcut,
@@ -3327,6 +3329,7 @@ Method methods[] = {
  {Op::CxMenuEvent, "cx_menu_event", "iulo", {"generation", "owner", "view", "commands"}},
  {Op::CxMenuClose, "cx_menu_close", "iulo", {"generation", "owner", "view", "commands"}},
  {Op::CxMenuHit, "cx_menu_hit", "iuloii", {"generation", "owner", "view", "commands", "x", "y"}},
+ {Op::CxInvPossess, "cx_inv_possess", "iul", {"generation", "owner", "view"}},
  {Op::CxInvShow, "cx_inv_show", "iulii", {"generation", "owner", "view", "show", "notify"}},
  {Op::CxInvStats, "cx_inv_stats", "iuliiss", {"generation", "owner", "view", "gold", "weight_tenths", "armor_class", "max_weight"}},
  {Op::CxInvIcon, "cx_inv_icon", "iuluiiiiaI", {"generation", "owner", "view", "item", "kind", "width", "height", "rotate", "textures", "rows"}},
@@ -5293,6 +5296,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.cx_inv_end(integers[0], object_ids[1], signed64);
    break;
   }
+  case Op::CxInvPossess:
+   rc = client.cx_inv_possess(integers[0], object_ids[1], signed64);
+   break;
   case Op::CxInvShow: {
    rc = client.cx_inv_show(integers[0], object_ids[1], signed64, integers[3], integers[4]);
    break;

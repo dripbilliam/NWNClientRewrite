@@ -66,7 +66,7 @@ func run(root: String) -> bool:
 # The extension uses its ordinary event writer. Run those commands through
 # the player inventory and capture the request before any network send.
 func inventory_actions(events: Array) -> int:
-	if events.size() != 6 * 18: return 1
+	if events.size() != 9 * 18: return 1
 	var inventory := preload("res://systems/native_inventory.gd").new()
 	var panel := preload("res://tools/alloy/cx_inventory.gd").new()
 	inventory.add_child(panel)
@@ -74,16 +74,19 @@ func inventory_actions(events: Array) -> int:
 	inventory.controlled_id = player_id
 	panel.inventory = inventory
 	panel.player = player_id
+	panel._player_lifetime = [null, int(trade.inventory.actorLifetime)]
 	for item in trade.inventory.items:
 		inventory.objects[int(item.id)] = item
 	var sent := []
 	inventory.request.connect(func(message): sent.append(message))
-	for i in 6:
+	for i in 9:
 		var event := events.slice(i * 18, (i + 1) * 18)
-		if event[0] != "Unequip" or event[14] != player_id or not panel._action(event).is_empty() or sent.size() != i + 1:
+		var close := i % 3 == 0
+		var valid: bool = (event[0] == "Status" and event[3] == 0) if close else (event[0] == "Unequip" and event[14] == player_id)
+		if not valid or not panel._action(event).is_empty() or sent.size() != i + 1:
 			inventory.free()
 			return 1
-		print("CX inventory command=", JSON.stringify(sent[i]))
+		print("CX inventory possession status=" if close else "CX inventory command=", JSON.stringify(sent[i]))
 	inventory.free()
 	return 0
 

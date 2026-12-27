@@ -781,7 +781,18 @@ func activate(binding: Dictionary,source_index: int=-1) -> void:
 						if int(queued.get("type",-1))==31 and not groups.has(int(queued.group)):
 							groups[int(queued.group)]=true; command({"kind":"native-cancel-action","actionId":31,"groupId":int(queued.group)})
 		42: cancel_target(); command({"kind":"native-quickchat","quickChat":int(binding.intParam)&65535})
-		38: cancel_target(); command({"kind":"native-possess"})
+		38:
+			var epoch := generation
+			var player := actor_id
+			var area := area_id
+			var lifetime: Variant = actor().get("clientKnownLifetime")
+			cancel_target()
+			if closed or lifetime == null or actor().get("clientKnownLifetime") != lifetime: return
+			if not is_instance_valid(owner_ui) or not is_instance_valid(owner_ui.inventory): return
+			var panel = owner_ui.inventory.alloy_inventory
+			if not is_instance_valid(panel) or not panel.before_possession(epoch, player, area): return
+			if generation != epoch or actor_id != player or area_id != area or actor().get("clientKnownLifetime") != lifetime: return
+			command({"kind":"native-possess", "actorLifetime":lifetime})
 		43: cancel_target(); command({"kind":"native-quickbar-activate","index":shortcut_index})
 		39:
 			cancel_target()

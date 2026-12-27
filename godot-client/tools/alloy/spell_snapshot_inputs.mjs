@@ -91,7 +91,7 @@ async function verifyUnequip(world) {
       const {itemId,destinationId,x,y,sourceCell} = command;
       assert.equal(command.kind,'item-action');
       assert.equal(command.operation,'unequip');
-      assert.equal(command.requestId,i+1);
+      assert.equal(command.requestId,i+2+Math.floor(i/2));
       assert.deepEqual({itemId,destinationId,x,y},expected[i]);
       const item = world.registry.get(itemId);
       assert.equal(destinationId,world.localObjectId);
@@ -108,20 +108,41 @@ async function verifyUnequip(world) {
       assert.equal(packets.length,i+1);
       assert.equal(item.equipmentOwnerId,world.localObjectId);
     }
-    // The current desktop sends type 38 straight to the session without
-    // asking the admitted CX inventory to close. Check both packet paths.
+    const {NativeCommandPump} = await import('../native-command-pump.mjs');
+    const {inventoryWindowRequest} = await import('../../../src/network_player_requests.js');
     const ownerId = world.localObjectId;
-    await client.inventoryWindow({...scope,ownerId,open:true});
-    const start = packets.length;
-    await client.possessFamiliar({...scope,actorId:ownerId});
+    const actorLifetime = world.entityDisclosures.token(world.registry.get(ownerId));
+    const statuses = values('CX inventory possession status=');
+    assert.equal(statuses.length,3);
+    const request = {kind:'native-possess',actorId:ownerId,actorLifetime};
+    const errors = [];
+    const pump = new NativeCommandPump(message => message.kind === 'inventory-close'
+      ? client.inventoryWindow({...scope,...message,open:false})
+      : client.possessFamiliar({...scope,...message}),error => errors.push(error));
+    for (const [i,status] of statuses.entries()) {
+      assert.deepEqual(status,{kind:'inventory-close',ownerId,actorLifetime,requestId:1+i*3});
+      await client.inventoryWindow({...scope,ownerId,open:true});
+      const at = packets.length;
+      await Promise.all([pump.push(status),pump.push(request)]);
+      assert.deepEqual(errors,[]);
+      assert.equal(client.primaryInventoryOpen,false);
+      assert.deepEqual(packets.slice(at),[[...inventoryWindowRequest({ownerId,open:false})],[112,6,19]]);
+      // Already closed, CX issued no second status.
+      await pump.push(request);
+      assert.deepEqual(packets.slice(at+2),[[112,6,19]]);
+    }
+    pump.close();
+    const end = packets.length;
+    await assert.rejects(client.possessFamiliar({...scope,...request,actorId:ownerId-1}),/retired/);
+    await assert.rejects(client.possessFamiliar({...scope,...request,actorLifetime:actorLifetime+1}),/retired/);
+    await assert.rejects(client.inventoryWindow({...scope,ownerId,open:false,actorLifetime:actorLifetime+1}),/retired/);
     const previous = world.quickbar[0];
     try {
       world.quickbar[0] = {type:38};
-      await client.activateQuickbar({...scope,index:0});
+      await assert.rejects(client.activateQuickbar({...scope,index:0}),/changed to possession/);
     } finally { world.quickbar[0] = previous; }
-    assert.equal(client.primaryInventoryOpen,true);
-    assert.deepEqual(packets.slice(start),[[112,6,19],[112,6,19]]);
-    console.log('CX inventory possession direct=sent changed-slot=sent status=absent inventory=open');
+    assert.equal(packets.length,end);
+    console.log('CX possession close-first=3 closed=3 stale=blocked changed-slot=blocked');
   } finally { await client.disconnect(); }
   console.log('CX unequip packets=6 selection-rejections=18 equipment=authoritative');
 }
@@ -163,6 +184,7 @@ async function inventoryRecords(session) {
   const slots = world.registry.get(player).clientEquipmentSlots;
   if (process.argv[4] === '--verify-unequip') return verifyUnequip(world);
   return {player,items:inputs,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
+    actorLifetime:world.entityDisclosures.token(world.registry.get(player)),
     associateType:actor.associateType ?? 0,
     allInteract:rulesetInt(session.characterRules,'ALL_ASSOCIATES_CAN_INTERACT',0),
     boxes:world.inventories.get('I').entries.flatMap(({slot,id}) => [slot,id|0]),

@@ -1327,6 +1327,12 @@ Self-approved after verifying origin/main 5bd0544a5fe0d7cd6061e2c8a3b4baff8f5450
 
 Permit only extraction of the existing close arguments and level-up sequence in inventory.rs on the separate branch. Keep the original hooks, order, suppression and release. Bind synchronous visibility and next callbacks on a live repository in inventory_bridge.rs and the project InventoryLevelUp.Bridge.cs. The main client supplies its actual level request lifetime and downstream spellbook close. No new possession, warm-up, spellbook policy, server or original-game behavior.
 
+### 164. Expose the CX inventory close before familiar possession
+
+Self-approved after verifying origin/main fe6cc2e58d0a84b7fd023d042fec218a0f051c87 and matching standalone bundle 5fd3ce8a251b18cad2da084fb3c7f408f0b72540. With the installed player inventory open both the direct sender and a changed quickbar slot sent possession without status. The original SendPossessFamiliar hook closes inventory before the game send. It requires the original message pointer and trampoline. The standalone visibility input requires the client to choose show and notify itself. The toggle can open the window, and the level-up call adds suppression that possession does not have.
+
+Permit only a new repository export in inventory_bridge.rs on the separate branch and its managed binding. Use the existing close_for_from and borrowed Visibility output. Keep inventory.rs and the original hooks unchanged. NWNAnalog supplies the current inventory owner, delivers the status through the regular server queue before the possession request and checks for stale control or slot changes. No changes to familiar eligibility, unpossession or server authority.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -3730,7 +3730,7 @@ async function finish(reason){
 	if(actionSpecialAttackCheck&&['native-feat','native-cancel-action'].includes(message.kind)){report.specialAttackRequests??=[];report.specialAttackRequests.push({kind:message.kind,featId:message.featId,targetId:message.targetId,auxiliary:message.auxiliary,actionId:message.actionId,groupId:message.groupId});}
     if(actionFeatCheck&&['native-feat','native-quickbar-assign','native-mode','walk'].includes(message.kind)){report.featFamilyRequests??=[];if(report.featFamilyRequests.length<16)report.featFamilyRequests.push(structuredClone(message));}
    const input={...message,...scope,actorId:session.world.localObjectId};let result;
-   if(['native-map','native-party','native-chat-party','native-players','native-player-attitude','native-disengage','native-cancel-polymorph','native-cancel-action','native-rest','native-pause-toggle','native-quick-save'].includes(message.kind))input.actorId=message.actorId;
+   if(['native-map','native-party','native-chat-party','native-players','native-player-attitude','native-disengage','native-cancel-polymorph','native-cancel-action','native-rest','native-pause-toggle','native-quick-save','native-possess'].includes(message.kind))input.actorId=message.actorId;
    if(message.kind==='native-script-target'&&message.cancel===true)input.actorId=message.actorId;
    if(message.kind==='native-panel'&&['journal','quick-chat-menu','chat-focus','effect'].includes(message.panel))input.actorId=message.actorId;
    // Correlate transport receipts without substituting them for replicated action outcomes.
@@ -3957,7 +3957,7 @@ async function finish(reason){
    }else{
     const open=message.kind==='inventory-open';
     if(open&&message.windowOnly!==true)throw Error('Expected a CX inventory visibility request');
-    await session.inventoryWindow({...view,open});
+    await session.inventoryWindow({...view,open,actorLifetime:message.actorLifetime});
    }
   }
   else if(message.kind==='inventory-container')await session.containerInput({...scope,actorId:session.world.localObjectId,targetId:message.targetId,operation:message.operation,containerReceipt:message.containerReceipt});

@@ -171,7 +171,7 @@ public static unsafe partial class LiveClient
         InventoryService.InstallStandalone(log, CX.Alloy.AlloyRenderer.PoseHooks, new InventoryInput
         {
             Word = id => CurrentInventory().Words[id],
-            Status = open => CurrentInventory().Emit("Status", x: open ? 1 : 0),
+            Status = open => CurrentInventory().Events.Status(open),
             SelectPanel = page => CurrentInventory().Emit("SelectPanel", x: page),
             Radial = (oid, x, y, flags) => CurrentInventory().Events.Radial(oid, x, y, flags),
             Unequip = (oid, x, y, target) => CurrentInventory().Events.Unequip(oid, x, y, target)
@@ -335,6 +335,22 @@ public static unsafe partial class LiveClient
         {
             ActivePlayerInventory(generation, owner, view);
             *value = InventoryService.ToggleStandalone(InputBit(down)) ? 1 : 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxInvPossess(int generation, uint owner, long view)
+    {
+        try
+        {
+            var inv = ActivePlayerInventory(generation, owner, view);
+#if NWNANALOG_STANDALONE
+            inv.Input.CloseForPossession();
+#else
+            InventoryService.SetStandaloneVisible(false, true);
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }

@@ -511,9 +511,12 @@ export class NetworkGameSession extends EventEmitter {
    (!widget||e.widgetSerial===widgetSerial)))return{sent:false,stale:true};
   await this.peer.sendGameMessage(packet);return{sent:true};
  }
- async inventoryWindow({areaId,areaGeneration,open,ownerId=this.world.localObjectId,inventoryRole='primary',windowSerial,inventoryReceipt}){
+ async inventoryWindow({areaId,areaGeneration,open,ownerId=this.world.localObjectId,inventoryRole='primary',windowSerial,inventoryReceipt,actorLifetime}){
   const actor=this.controlledActor(areaId,areaGeneration);
   if(typeof open!=='boolean')throw new Error('Native inventory owner is unavailable');
+  if(actorLifetime!==undefined&&(!Number.isSafeInteger(actorLifetime)||actorLifetime<=0||
+     this.world.entityDisclosures.existingToken(actor)!==actorLifetime))
+   throw Error('Inventory window belongs to a retired controlled creature');
   let token=null,rejected=null;
   if(inventoryRole==='alternate')token=this.world.inventoryWindows.requireAlternate(this.world,actor,ownerId,windowSerial,inventoryReceipt);
   else if(inventoryRole==='rejected'){
@@ -1119,7 +1122,13 @@ export class NetworkGameSession extends EventEmitter {
  async changeMode({areaId,areaGeneration,modeId,targetId=OBJECT_INVALID}){
   const actor=this.controlledActor(areaId,areaGeneration);if(modeId===5)this.validateCastTarget(areaId,actor,targetId);await this.peer.sendGameMessage(modeChangeRequest({modeId,targetId}));return{sent:true};
  }
- async possessFamiliar({areaId,areaGeneration}){this.controlledActor(areaId,areaGeneration);await this.peer.sendGameMessage(possessFamiliarRequest());return{sent:true};}
+ async possessFamiliar({areaId,areaGeneration,actorId,actorLifetime}){
+  const actor=this.controlledActor(areaId,areaGeneration);
+  if(this.world.cxInventory&&(actorId!==actor.id||!Number.isSafeInteger(actorLifetime)||actorLifetime<=0||
+     this.world.entityDisclosures.existingToken(actor)!==actorLifetime))
+   throw Error('Possession belongs to a retired controlled creature');
+  await this.peer.sendGameMessage(possessFamiliarRequest());return{sent:true};
+ }
  async associateCommand({areaId,areaGeneration,actorId,targetId,command}){
   const actor=this.controlledActor(areaId,areaGeneration),target=this.world.registry.get(targetId);
   if(actorId!==actor.id)throw new Error('Associate command belongs to an old controlled creature');
@@ -1133,7 +1142,12 @@ export class NetworkGameSession extends EventEmitter {
  async activateQuickbar({areaId,areaGeneration,index}){
   const actor=this.controlledActor(areaId,areaGeneration);if(!Number.isInteger(index)||index<0||index>=36)throw new Error('Invalid native quickbar index');const b=this.world.quickbar[index];
   if(b.type===43){await this.peer.sendGameMessage(cancelPolymorphRequest({actorId:actor.id}));return{sent:true};}
-  if(b.type===38){await this.peer.sendGameMessage(possessFamiliarRequest());return{sent:true};}
+  if(b.type===38){
+   // A live CX type 38 already went through the possession command. A
+   // generic activation reaching this binding has changed under the click.
+   if(this.world.cxInventory)throw Error('Quickbar changed to possession');
+   return this.possessFamiliar({areaId,areaGeneration});
+  }
   if(b.type===42){await this.peer.sendGameMessage(quickChatRequest({quickChat:b.intParam&65535}));return{sent:true};}
   if(b.type===39){const request=networkAssociateShortcut(b,actor);if(request)await this.peer.sendGameMessage(associateCommandRequest(request));return{sent:Boolean(request)};}
   // Original item widget85bec0 opens containers first; only equipable items

@@ -442,6 +442,16 @@ func key_input(key: int, shift: bool, ctrl: bool, alt: bool, text: String) -> bo
 	_failure = receive()
 	return bool(result & 1) or keyboard or not _failure.is_empty()
 
+# CX closes the player inventory before SendPossessFamiliar. Dispatch its
+# status on this same input, without reentering the radial or associate menu.
+func before_possession(epoch: int, actor: int, area: int) -> bool:
+	if _associate or not _failure.is_empty() or not _current() or not _can_retain(epoch, actor, area): return false
+	var admitted := view
+	_failure = ClassDB.class_call_static(BACKEND, &"cx_inv_possess", generation, player, view)
+	if not _failure.is_empty(): return false
+	_failure = _receive_view(false)
+	return _failure.is_empty() and view == admitted and _current() and _can_retain(epoch, actor, area)
+
 func toggle() -> bool:
 	if not _current(): return false
 	_failure = _state(get_viewport().get_mouse_position())
@@ -595,7 +605,10 @@ func _action(event: Array) -> String:
 	match kind:
 		"Status":
 			if x != 0: inventory.send_command({"kind":"inventory-open", "windowOnly":true})
-			else: inventory.send_command({"kind":"inventory-close"})
+			else:
+				var status := {"kind":"inventory-close", "ownerId":player}
+				if not _associate: status.actorLifetime = _player_lifetime[1]
+				inventory.send_command(status)
 		"SelectPanel":
 			inventory.page = x
 			inventory.send_command({"kind":"inventory-page", "page":x, "retainBackpackRows":true})

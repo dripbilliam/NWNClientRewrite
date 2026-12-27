@@ -735,6 +735,21 @@ namespace NWNAnalog.Upgrade
                     if (!view.Open) throw new InvalidDataException("Key policy blocked the server show.");
                     input.ControlFacts(associate, allInteract);
                     CheckLevel(input, view, events, associate, allInteract);
+                    var status = input.Status;
+                    input.Status = menus.Status;
+                    try
+                    {
+                        input.ControlFacts(3, 0);
+                        input.CloseForPossession();
+                        input.CloseForPossession();
+                        if (view.Open || menus.Count != 1 || menus.Peek().Kind != "Status" || menus.Peek().X != 0)
+                            throw new InvalidDataException("Possession did not close the player inventory exactly once.");
+                        publish(menus);
+                    }
+                    finally { input.Status = status; input.ControlFacts(associate, allInteract); }
+                    if (!InventoryService.ToggleStandalone(true) || !view.Open)
+                        throw new InvalidDataException("Possession kept a level-up guard.");
+                    Console.WriteLine("CX inventory possess open=closed repeat=quiet reopen=allowed");
                     view.Layout(Metrics.Scale * InventoryKnobs.Size.V, InventoryKnobs.Mode.V == InventoryKnobs.ModeScrolled,
                         InventoryKnobs.Search.V, 1280, 800);
                     InventoryNative.Fill(view.Model);
@@ -804,6 +819,8 @@ namespace NWNAnalog.Upgrade
                         throw new InvalidDataException("Retired panel kept the HUD covered.");
                     uint retired = input.PlayerId;
                     input.EndBackpack();
+                    try { input.CloseForPossession(); throw new InvalidDataException("Possession reached a retired view."); }
+                    catch (InvalidOperationException e) when (e.Message.Contains("Retired possession")) { }
                     var level = new InventoryLevelUp();
                     int spellOnly = 0;
                     try { level.Begin(retired, 1, input, () => ++spellOnly); throw new InvalidDataException("Accepted retired level owner."); }

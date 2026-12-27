@@ -7,6 +7,9 @@ namespace NWNAnalog.AlloyHost;
 // menu flags, placement and destination before these callbacks.
 internal sealed class InventoryEvents : Queue<(string Kind, uint Oid, uint Mask, int X, int Y, uint Other, string Text, string Sound, WorldHit World, uint Destination, int RadialFlags, long TradeSerial, int Amount)>
 {
+    internal void Status(bool open) =>
+        Enqueue(("Status", 0, 0, open ? 1 : 0, 0, 0, "", "", default, 0, 0, -1, 0));
+
     internal void Radial(uint oid, int x, int y, int flags) =>
         Enqueue(("Radial", oid, 0, x, y, 0, "", "", default, 0, flags, -1, 0));
 

@@ -105,7 +105,7 @@ func configure(viewport: Window) -> String:
 			&"party_scroll", &"party_scroll_span",
 			&"cx_bar_flags", &"cx_tooltip_delay", &"cx_bar_open", &"cx_bar_state", &"cx_bar_slot", &"cx_bar_item", &"cx_bar_spell_tables", &"cx_bar_shortcut",
 			&"cx_bar_bounds", &"cx_bar_pick", &"cx_bar_close", &"cx_bar_key", &"cx_bar_bind", &"cx_bar_event",
-			&"cx_inv_begin", &"cx_inv_end", &"cx_inv_show", &"cx_inv_stats",
+			&"cx_inv_begin", &"cx_inv_end", &"cx_inv_possess", &"cx_inv_show", &"cx_inv_stats",
 			&"cx_inv_icon", &"cx_inv_item", &"cx_inv_remove", &"cx_inv_equipment",
 			&"cx_inv_add", &"cx_inv_barter", &"cx_inv_loot", &"cx_inv_key",
 			&"cx_inv_hit", &"cx_inv_flags", &"cx_inv_state", &"cx_inv_target",
