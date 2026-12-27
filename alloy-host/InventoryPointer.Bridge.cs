@@ -63,7 +63,8 @@ namespace CX.Services.Inventory
 
         internal static bool SuspendedForInput(Window window) =>
             window == _associate?.Surface ? !AssociatePresented :
-            (window == _window || window == _carry.Win || window == _goldState.Win) && InventorySuspended;
+            window == _goldState.Win ? InventorySuspended || Native.ModalPanelUp() :
+            (window == _window || window == _carry.Win) && InventorySuspended;
 
         internal static bool AssociatePresented => _associate != null && GameGate.InGame;
 

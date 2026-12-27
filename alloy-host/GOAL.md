@@ -1399,6 +1399,12 @@ Self-approved after verifying origin/main 23eefe659843553cdcce7764d7e82235074e21
 
 Only in InventoryService.Gold.cs on the isolated branch select the active player pointer in place of the SDL read and use TextRig.DrawIconTid for the same icon name, rectangle and alpha with the session texture ID. Keep the durable pointer separate from the single-use world hit and release the prompt texture reference with the player registration in project bridges. CX continues to own the prompt, cursor skin, amount text, coordinates, draws, residency and release. No extra render pass, skin override, global texture change, fake original handle, trade change or pristine edit.
 
+### 176. Publish the stock modal state to the existing CX gold input gate
+
+Self-approved after verifying origin/main 540332cb1a395a24d846e37f91689650beb55b13 and matching v0.18.6 bundle c61372f799cd239c75ed6bbf6507585a0c99fdc6. On all three installed admissions a stock modal arrived during a one-gold carry. The client already supplied modal, focus loss and GUI coverage. The registered gold popup still suppressed shortcuts and captured the GUI press, losing the carry. Its native DropUnderGui changes the band but capture precedes ordinary GUI dispatch. Existing drag and search cancellation does not retire a prompt or carry.
+
+Use only InventoryPointer.Bridge.cs to supply the same modal fact to the gold surface through the existing SuspendedForInput connection. Let UiHost and Rust exclude this surface and resume it when the modal leaves. No synthetic Escape, host drop policy, new input path or CX source changes. Other windows, drawing and game authority stay unchanged.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

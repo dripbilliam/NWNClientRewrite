@@ -914,11 +914,23 @@ namespace NWNAnalog.Upgrade
             bool captured = Pointer(player, 1, true, x, y, gui: true);
             Pointer(player, 1, false, x, y, gui: true);
             Console.WriteLine($"CX inventory gold modal suppression={suppression} captured={captured} carry={InventoryService.CheckGoldCarry}");
-            if (commands.Count != 0 || UiHost.HasPointerGrab || InventoryService.StandaloneKeyboard)
-                throw new InvalidDataException("Modal issued a gold action or retained input.");
+            if (suppression || captured || InventoryService.CheckGoldCarry != 1 || commands.Count != 0 ||
+                UiHost.HasPointerGrab || InventoryService.StandaloneKeyboard || Key(0))
+                throw new InvalidDataException("Gold captured input through the stock modal.");
             player.Modal = false;
-            if (InventoryService.CheckGoldCarry > 0 && !Key(0))
+            if (!UiHost.AnySuppressChords || !Key(0) || InventoryService.CheckGoldCarry != 0 || UiHost.AnySuppressChords)
                 throw new InvalidDataException("Unreleased gold cursor after modal.");
+            OpenGold(player, own, primary);
+            Press(13, 1);
+            player.Modal = true;
+            if (!prompt.Open || UiHost.AnySuppressChords || Key(8) ||
+                Pointer(player, 1, true, cx, cy, gui: true) || UiHost.HasPointerGrab)
+                throw new InvalidDataException("Modal click reached a covered gold field.");
+            Pointer(player, 1, false, cx, cy, gui: true);
+            player.Modal = false;
+            Amount(1);
+            if (!Key(0) || prompt.Open || !own.Open)
+                throw new InvalidDataException("Modal lost the underlying gold prompt.");
             const string route = "inventory.gold.route";
             string previous = ServerPolicy.Str(route, "");
             try
@@ -1722,6 +1734,7 @@ namespace CX.Services.Inventory
         internal static QuantityPrompt CheckGoldPrompt => _gold;
         internal static int CheckGoldVertices => _goldState.Batch?.VertexCount ?? 0;
         internal static int CheckGoldCarry => _goldState.Carry;
+        internal static void CheckGoldFaceChange(string face) => _goldFaces.Ensure(face);
         internal static CX.Alloy.Db.TexId CheckGoldIcon => _goldIcon;
         internal static bool CheckGoldDetached => _goldIcon.IsNull && _goldCatalog == null && _goldState.Batch == null;
         internal static ReadOnlySpan<float> GoldBatch => _goldState.Batch!.AsSpan();
@@ -1747,6 +1760,9 @@ namespace CX.Ui
             {
                 QueueInventoryFaces(face, 15, 12, owner);
                 var old = _inventoryBakes[owner];
+                // Hold the worker behind the same real bake lock across release.
+                InventoryService.CheckGoldFaceChange(face == FontRegistry.EmbeddedName
+                    ? FontRegistry.DefaultName : FontRegistry.EmbeddedName);
                 release();
                 if (InventoryHasFaces()) throw new InvalidDataException("Retained inventory font ticket.");
                 QueueInventoryFaces(face, 15, 12, owner);
@@ -1757,6 +1773,12 @@ namespace CX.Ui
                 CancelInventoryBake(owner);
                 BakeInventoryFaces(next);
                 if (InventoryHasFaces()) throw new InvalidDataException("Retired bake reclaimed a font.");
+            }
+            bool late = SpinWait.SpinUntil(InventoryHasFaces, 2000);
+            lock (_bakeLock)
+            {
+                Console.WriteLine($"CX inventory gold face after release late={late} queued={_early.Count(f => f.Owner == "inventory.gold")}");
+                if (late) ReleaseInventoryFaces("inventory.gold");
             }
             Console.WriteLine("CX inventory queued font release=clean replacement=preserved late=ignored");
         }
