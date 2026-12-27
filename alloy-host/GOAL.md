@@ -1637,6 +1637,12 @@ Verified origin/main f24cdc53cf32e77a61386aab0fc4ec91129362bd with matching bund
 
 Use the approved standalone feedback input and lifetime exception on the isolated branch. The existing window binding owns a synchronous queue and actor reader. Deliver intact packets and the admitted six IDs to the native latch. Keep the original rules for lengths, offsets, cancellation, pending count, attacking and mode gating, counters, pulse and drawing. Only connect readiness and sample inputs in the original service. Keep the separate reader, registration and lifetime in named bridge files. Clear feedback on retirement and reject stale reads. No pointer capture, camera mode overrides, logging of packet bodies or changes to the wire.
 
+### 216. Keep v0.18.6 MouseLook request delivery attached while the HUD is hidden
+
+Verified origin/main e18654e58e050669b54100fd0be629bf9d77d8d9 with matching bundle 60c979a373724a8fbae9dc508c02d52fa892bfc5. The original on_send_player_msg receives orders independently of HUD visibility. The standalone client already checks connection, area, generation, controlled actor and lifetime in cx_interact.gd and cx_interact_data.gd. It keeps that admission during HUD suspension. In MouseQueueCheck a real attack packet accepted in the world failed on that same owner after PublishSession hid the HUD. Requiring InGame for delivery would drop accepted requests. Suppressing the error, delaying the packet or claiming that the HUD is visible would bypass CX or give it false inputs.
+
+Limit the correction to the request check in the isolated mouse_look/feedback_bridge.rs. Use the actual attached module, matching owner and presentation thread for incoming player requests. Retain the existing stricter conditions for reading queue facts, targeting, rendering and all input grabs. No new original source edits, data fields, settings or protocol changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using CX.Framework;
 using CX.Services.Camera;
+using NWNAnalog.AlloyHost;
 
 namespace NWNAnalog.Upgrade;
 
@@ -109,6 +110,37 @@ internal static unsafe class MouseQueueCheck
                     throw new InvalidDataException($"CX feedback for {packet.Name} gave {now.FbSent} sends, kind {now.FbKind}, target {now.FbTarget}.");
             }
             if (sent == 0) throw new InvalidDataException("No real player feedback requests.");
+
+            // Interact keeps the same controlled player when the HUD is
+            // hidden. Requests already sent by that player still arrive.
+            if (packets.TryGetProperty("attack", out var attack))
+            {
+                var order = attack.GetBytesFromBase64();
+                var cancel = packets.GetProperty("cancel").GetBytesFromBase64();
+                try
+                {
+                    WindowInputs.PublishSession(true, hudHidden: true);
+                    if (!GameGate.InModule || !GameGate.InWorld || GameGate.InGame || RustHost.TargetFireReady ||
+                        Submit(generation - 1, order, order.Length))
+                        throw new InvalidDataException("Unexpected hidden HUD admission.");
+                    if (!Submit(generation, order, order.Length))
+                        throw new InvalidDataException("CX rejected the admitted player's attack while the HUD was hidden.");
+                    var hidden = RustHost.MouseLookReport();
+                    if (hidden.FbSent != sent + 1 || hidden.FbTarget != door || hidden.FbKind != order[2])
+                        throw new InvalidDataException("Hidden HUD lost the native attack latch.");
+                    WindowInputs.PublishSession(true, modal: true, optionsShown: true);
+                    if (!GameGate.InModule || GameGate.InWorld || !GameGate.OptionsOpen || GameGate.InGame ||
+                        !Submit(generation, cancel, cancel.Length))
+                        throw new InvalidDataException("CX rejected a queued cancellation with options open.");
+                }
+                finally { WindowInputs.PublishSession(true); }
+                var resumed = RustHost.MouseLookReport();
+                if (!GameGate.InGame || resumed.FeedbackReady != 1 || resumed.FbTarget != 0 ||
+                    resumed.FbKind != 0 || resumed.FbSent != sent + 1 || resumed.FbAgeMs != -1 ||
+                    !Submit(generation, order, order.Length) || RustHost.MouseLookReport().FbSent != sent + 2)
+                    throw new InvalidDataException("CX lost the player or cancellation on HUD return.");
+                Console.WriteLine("CX mouse HUD hidden=attack options=cancel resumed=attack stale=refused");
+            }
         }
         finally
         {
