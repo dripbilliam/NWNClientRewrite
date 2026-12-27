@@ -746,7 +746,7 @@ internal static unsafe class WorldSessionCheck
                 PoseSessionCheck.WithPlayer(log, hooks, registry, scene, player =>
                 {
                     subject = SceneDb.ObjModel[player.Index];
-                    LiveArea.CheckCameraMode(camera, scene, player, placed, PresentDialogFrame, reentry);
+                    LiveArea.CheckCameraMode(camera, scene, player, placed, PresentDialogFrame, reentry, log, hooks);
                 });
                 // Presenting the panel admits the subject's draw recipes. Exercise
                 // native eviction of just that idle model before the next area.

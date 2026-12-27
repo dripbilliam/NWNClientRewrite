@@ -167,6 +167,10 @@ public static unsafe partial class LiveClient
             reply[4] = s.Entries; reply[5] = s.LeashHits;
             reply[11] = _flightTest && s.Armed != 0 && CommandRegistry.Global.Knows(FlightCommand) &&
                 (!ChatService.IsTyping || ChatService.Edit.Text == FlightCommand) ? 1 : 0;
+#if NWNANALOG_STANDALONE
+            if (PhotoPanel.WindowTyping) reply[11] |= 2;
+            if (RustHost.PhotoPanelShown || s.Active != 0 && CX.Ui.UiHost.HasPointerGrab) reply[11] |= 4;
+#endif
             state[0] = s.PosX; state[1] = s.PosY; state[2] = s.PosZ;
             state[3] = s.Yaw; state[4] = s.Pitch; state[5] = s.Roll;
             state[6] = s.Fov; state[7] = s.LeashR;

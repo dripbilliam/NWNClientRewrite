@@ -15,6 +15,7 @@ public sealed unsafe partial class ChatService
     {
         internal readonly ChatConnection Input = input;
         internal readonly EditorKeys Keys = keys;
+        internal readonly CX.Services.Camera.PhotoPanel.Editor Photo = keys.Photo(input);
         internal readonly Action<string>? PriorNotice = Notice.Sink;
         internal readonly bool PriorFocus = UiInputService.AppFocused;
         internal readonly SlashChord Slash = new();

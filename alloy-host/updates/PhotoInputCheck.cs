@@ -6,6 +6,7 @@ using CX.Alloy.Db;
 using CX.Framework;
 using CX.Services.Camera;
 using CX.Ui;
+using CX.Services.Chat;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -20,7 +21,7 @@ internal sealed partial class LiveArea
         return 0;
     }
 
-    private static unsafe void CheckPhotoInput(DbId camera, Action<CameraService.Gate> tick, Action present, bool reentry)
+    private static unsafe void CheckPhotoInput(DbId camera, Action<CameraService.Gate> tick, Action present, bool reentry, ExtenderLog log, HookService hooks)
     {
         static void Require(bool ok, string detail)
         {
@@ -83,6 +84,72 @@ internal sealed partial class LiveArea
             Require(RustHost.cxrs_photo_anim_view(&v) == 1, "missing timeline.");
             return v;
         }
+        void CheckEditor(Window panel)
+        {
+            // Field of view on the installed 640 by 360 panel.
+            int x = (int)(panel.X + panel.W - 80), y = (int)panel.Y + 143;
+            bool Route(int button, bool press) => HudPointer.Route(null, button, press, x, y, 0, false, false);
+            using var completion = new NWNAnalog.Upgrade.ChatCompletionCheck();
+            var input = completion.Input;
+            // Chat's window is suspended while the OS window is foreground.
+            input.Focused = false;
+            var editKeys = source.GetProperty("keys").Deserialize<int[]>()!;
+            bool Key(int index, bool ctrl = false, string typed = "") => Field(editKeys[index], ctrl, typed);
+            bool Field(int code, bool ctrl, string typed)
+            {
+                fixed (byte* p = System.Text.Encoding.UTF8.GetBytes(typed + "\0"))
+                    return LiveClient.ChatKeyboard(input, (uint)code, false, ctrl, false, true, p,
+                        new UiInputService.EscUnder(false, false, 0));
+            }
+            void Click()
+            {
+                Route(0, false);
+                Require(Route(1, true), "field press.");
+                present();
+                bool released = Route(1, false);
+                Require(PhotoPanel.WindowTyping && panel.WantsKeyboard && released &&
+                    UiHost.AnyKeyboardOwner && !UiHost.HasPointerGrab, $"field keyboard at {x},{y}.");
+            }
+            WindowInputs.SetCodepage(source.GetProperty("single").Deserialize<int[]>()!);
+            try
+            {
+                ChatService.InstallStandalone(log, hooks, input, editKeys);
+                ChatService.BeginStandaloneArea();
+                ChatService.SetStandaloneForeground(true);
+                Click();
+                Require(!Send(1, editKeys[2]) && RustHost.FreeCamActive && Key(2) &&
+                    !panel.WantsKeyboard && RustHost.FreeCamActive, "Escape leaked to the camera.");
+                Click();
+                Require(Key(5, true), "field select all.");
+                input.Paste = "61";
+                try { Require(Key(7, true), "field paste."); }
+                finally { input.Paste = ""; }
+                Require(Key(0) && !panel.WantsKeyboard && RustHost.FreeCamStats().Fov == 61,
+                    $"Enter after paste, fov={RustHost.FreeCamStats().Fov}.");
+                Click();
+                Require(Key(15) && Key(1) && !panel.WantsKeyboard && RustHost.FreeCamStats().Fov == 62,
+                    $"up and keypad Enter, fov={RustHost.FreeCamStats().Fov}.");
+                Click();
+                Require(Key(5, true) && Key(3) && Field('5', false, "5") && Field('7', false, "7") &&
+                    Key(11) && panel.WantsKeyboard,
+                    "text or Tab.");
+                present();
+                Require(RustHost.FreeCamStats().Fov == 57 && panel.WantsKeyboard, $"Tab field={RustHost.FreeCamStats().Fov}.");
+                ChatService.SetStandaloneForeground(false);
+                UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
+                Require(!panel.WantsKeyboard && !UiHost.AnyKeyboardOwner && !UiHost.HasPointerGrab &&
+                    !ChatService.WantsKey && !input.Focused && RustHost.FreeCamActive,
+                    $"focus loss panel={panel.WantsKeyboard} owner={UiHost.AnyKeyboardOwner} grab={UiHost.HasPointerGrab} chat={ChatService.WantsKey} camera={RustHost.FreeCamActive}.");
+                ChatService.SetStandaloneForeground(true);
+            }
+            finally
+            {
+                ChatService.ReleaseStandalone();
+                WindowInputs.ReleaseLanguage();
+            }
+            Require(!ChatService.StandaloneActive && !UiHost.AnyKeyboardOwner, "panel retained keyboard on disconnect.");
+            Console.WriteLine("CX photo editor pointer=owned escape=field paste=61 nudge=62 tab=57 focus=released chat=inactive");
+        }
         void CheckPanel()
         {
             var panel = UiHost.Windows.Single(w => w.DrawContent?.Method.DeclaringType == typeof(PhotoPanel));
@@ -103,6 +170,7 @@ internal sealed partial class LiveArea
                 present();
                 Require(Drawn(), "show panel.");
                 Console.WriteLine("CX photo panel shown=drawn hide=unpicked restored=drawn");
+                if (!reentry) CheckEditor(panel);
                 // CX keeps edits across visits and stops playback on leave.
                 // Clear only our private test track, via the panel's own Clear command.
                 if (reentry)

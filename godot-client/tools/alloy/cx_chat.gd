@@ -827,6 +827,41 @@ func _stock_gui_hit(point: Vector2, wheel: bool) -> bool:
 		if control.call(&"_has_point", control.get_global_transform_with_canvas().affine_inverse() * point): return true
 	return false
 
+func _window_key(event: InputEventKey, key: int, entered: String, paste: String, editing: bool) -> Variant:
+	var modal: bool = ui.playing_options_active or ui.modal_order.has_live_top()
+	var targeting: bool = is_instance_valid(ui.desktop) and not ui.desktop.target.is_empty()
+	return ClassDB.class_call_static(BACKEND, &"cx_chat_key", generation, view, key,
+		int(event.shift_pressed), int(event.ctrl_pressed), int(event.alt_pressed), int(modal),
+		int(get_tree().camera_cutscene), int(keyboard or editing), int(targeting), entered, paste)
+
+func _window_pointer(button: int, down: bool, at: Vector2i, wheel: int, event: InputEventMouse, stock: bool) -> Variant:
+	return ClassDB.class_call_static(BACKEND, &"cx_chat_pointer", generation, view,
+		button, int(down), at.x, at.y, wheel, int(event.shift_pressed), int(stock))
+
+# Photo Mode stays in-world with the HUD suspended. The camera handler
+# gets the event first, then the existing window route before keyboard drive.
+func photo_input(event: InputEvent, field: bool, button: int, wheel: int, pixel: Vector2i) -> bool:
+	if not _attached() or not ui.gui_suspended or not _failure.is_empty() or not get_window().has_focus(): return false
+	if ui.playing_options_active or ui.modal_order.has_live_top() or ui.conversation.opened or ui.inventory_revealed():
+		return false
+	var dispatched: Variant
+	if event is InputEventKey and event.pressed and field:
+		var key := Bindings.physical(event)
+		var paste := DisplayServer.clipboard_get() if event.ctrl_pressed and key == KEY_V else ""
+		var entered := String.chr(event.unicode) if event.unicode >= 32 and event.unicode != 127 else ""
+		dispatched = _window_key(event, key, entered, paste, false)
+	elif event is InputEventMouse:
+		var down: bool = event is InputEventMouseButton and event.pressed
+		dispatched = _window_pointer(button, down, pixel, wheel, event, false)
+	else:
+		return false
+	if not dispatched is int:
+		_failure = str(dispatched)
+		return true
+	if event is InputEventKey:
+		_failure = _receive()
+	return bool(dispatched & 1)
+
 func _input(event: InputEvent) -> void:
 	# Key-up must reach CX even during an area load or after a modal opened.
 	if event is InputEventKey and not event.pressed:
@@ -964,11 +999,7 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if inventory_only: return
-		var modal: bool = ui.playing_options_active or ui.modal_order.has_live_top()
-		var targeting: bool = is_instance_valid(ui.desktop) and not ui.desktop.target.is_empty()
-		dispatched = ClassDB.class_call_static(BACKEND, &"cx_chat_key", generation, view, key,
-			int(event.shift_pressed), int(event.ctrl_pressed), int(event.alt_pressed), int(modal),
-			int(get_tree().camera_cutscene), int(keyboard or editing), int(targeting), entered, paste)
+		dispatched = _window_key(event, key, entered, paste, editing)
 	elif event is InputEventMouseMotion or event is InputEventMouseButton:
 		if event is InputEventMouseButton and event.pressed:
 			if ui.presentation_enabled and ui.conversation.is_visible_in_tree() and ui.conversation.custom_panel_active() \
@@ -994,8 +1025,7 @@ func _input(event: InputEvent) -> void:
 		if is_instance_valid(spells):
 			_failure = spells.pointer_state(event, stock)
 			if not _failure.is_empty(): return
-		dispatched = ClassDB.class_call_static(BACKEND, &"cx_chat_pointer", generation, view,
-			button, int(down), at.x, at.y, wheel, int(event.shift_pressed), int(stock))
+		dispatched = _window_pointer(button, down, at, wheel, event, stock)
 		# UiHost gets first refusal. For a drag from our trade, CX picks
 		# the destination from the window position on the actual release.
 		if not voice_only and not dialog_only and dispatched is int and button == 1 and not down and get_viewport().gui_is_dragging() \

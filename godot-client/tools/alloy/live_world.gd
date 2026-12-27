@@ -1491,7 +1491,7 @@ func _free_window(kind: int, event: InputEvent = null, code := 0, wheel := 0) ->
 		if is_instance_valid(session.controller): session.controller.cancel_manual_input()
 		if is_instance_valid(ui) and ui.alloy_interact != null: ui.alloy_interact.release_mouse()
 	_free_camera = {"controlled":id, "armed":bool(out[1]), "active":bool(out[2]), "leashed":bool(out[3]), "entries":out[4],
-			"leashHits":out[5], "looking":bool(out[7]), "localEntry":bool(out[11]), "position":out.slice(12,15),
+			"leashHits":out[5], "looking":bool(out[7]), "localEntry":bool(int(out[11]) & 1), "position":out.slice(12,15),
 			"yaw":out[15], "pitch":out[16], "roll":out[17], "fov":out[18], "leash":out[19],
 			"speed":out[20], "limit":out[21]}
 	if out[6] >= 0 and is_instance_valid(ui) and not ui.closed:
@@ -1507,6 +1507,9 @@ func _free_window(kind: int, event: InputEvent = null, code := 0, wheel := 0) ->
 		_release_free_pointer()
 	if out[8] and _root.has_focus() and kind != FREE_LOST:
 		_root.warp_mouse(transform.affine_inverse() * Vector2(out[9], out[10]))
+	if area_clock_version == 18 and event != null and not out[0] and (int(out[11]) & 6) \
+			and is_instance_valid(ui) and not ui.closed and ui.gui_suspended:
+		return ui.chat.photo_input(event, bool(int(out[11]) & 2), code, wheel, Vector2i(fields[3], fields[4]))
 	return bool(out[0])
 
 const DriveMotion = preload("res://systems/network_motion.gd")

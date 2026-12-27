@@ -2,6 +2,7 @@
 using System.Text;
 using CX.Framework;
 using CX.Services.Chat;
+using CX.Services.Camera;
 using CX.Ui;
 using NWNAnalog.AlloyHost;
 
@@ -14,6 +15,11 @@ namespace CX.Services.Chat
             uint Delete, uint A, uint C, uint V, uint X, uint Y, uint Z, uint Tab,
             uint Right, uint Left, uint Down, uint Up, uint Home, uint End)
         {
+            internal PhotoPanel.Editor Photo(ChatConnection input) =>
+                new(Return, Keypad, Esc, Tab, Up, Down,
+                    new WindowFieldKeys([Backspace, Delete, Left, Right, Home, End, A, C, X, V],
+                        text => { input.Clipboard = text; return true; }, () => input.Clipboard));
+
             internal static EditorKeys Read(ReadOnlySpan<int> keys)
             {
                 var k = WindowInputs.CheckedEditorKeys(keys);
@@ -38,6 +44,8 @@ namespace CX.Services.Chat
         {
             if (_session is not { Area: true } session || session.Input != input)
                 throw new InvalidOperationException("Retired chat keyboard.");
+            if (PhotoPanel.WindowTyping)
+                return PhotoPanel.WindowKey(session.Photo, key, mods, text, under);
             if (!input.Focused || !GameGate.InGame || !UiInputService.AppFocused) return false;
 
             bool used = false;

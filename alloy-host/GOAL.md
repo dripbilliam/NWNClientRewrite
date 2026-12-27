@@ -1717,6 +1717,12 @@ Verified published main 4414c4de0ef9895755cef0f81d57d9bcc516c18e and matching st
 
 Authorize only the projector source at that private read on the isolated branch. Use PhotoWindow.Bridge.cs, camera/photo_bridge.rs and free_cam/flight_bridge.rs to borrow the actual camera pose, view angle, dimensions, near and presentation size from the owning DB camera at request time. Scope the reader to the existing camera, player and thread lease. Use the original CX Projector::from_camera, screen operation, path sampling, guide drawing and key selection. Keep the original module path intact. No replacement math, synthesized game handles, persistent pose copy, shader change or other camera policy.
 
+### 229. Use the standalone window's field inputs in the v0.18.6 PhotoPanel for #53
+
+Before approval, verified published main 7e50339240d2797f10ae6a7612712adeb9de8038 against matching standalone bundle 74c67060d8bd709c67a966dc6297ff77a1698999 and the pristine release. With only a project test change, the real UiHost route pressed and released the field of view on the presented panel at 548,181. The panel requested the keyboard. Passing the actual Escape, Enter and keypad Enter values 4194305, 4194309 and 4194310 to UiHost.DispatchKey returned consumed three times, leaving that field active every time. PhotoPanel.Controls.cs OnKey compares private SDL constants and calls TextInput.Key with the original game's keyboard and clipboard. A partial alone cannot change those reads. Rewriting incoming keys or committing a value in the client would bypass the native field and its rules.
+
+Authorize only the input reads in that one OnKey method on the separate branch. Bind its Enter, keypad Enter, Escape, Tab, up and down values and its existing TextInput field overload through PhotoEditor.Bridge.cs using the window's installed editor table and per-event clipboard. Keep the original SDL path, focus, text, nudge, commit, cancel and selection decisions in CX. Use the existing UiHost dispatch for pointer and text. Do not introduce a second panel, key translation, independent clipboard poll, or synthetic game event.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

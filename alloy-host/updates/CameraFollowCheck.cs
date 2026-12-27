@@ -71,7 +71,7 @@ internal sealed partial class LiveArea
         Console.WriteLine("CX camera follow owners=2 reader=matched solves=2 clamp=held sameScene=required release=clean");
     }
 
-    internal static unsafe void CheckCameraMode(DbId camera, DbId scene, DbId player, DbId placement, Action present, bool reentry)
+    internal static unsafe void CheckCameraMode(DbId camera, DbId scene, DbId player, DbId placement, Action present, bool reentry, ExtenderLog log, HookService hooks)
     {
         var callbacks = FrameRegistry.Global.Names(FramePhase.PostPresent).ToList();
         if (callbacks.Count(n => n == "CameraService") != 1 || callbacks.IndexOf("CameraService") >= callbacks.IndexOf("AimAssist") ||
@@ -164,7 +164,7 @@ internal sealed partial class LiveArea
                 b.PitchClamp = 0;
                 Tick(CameraService.Gate.Active);
                 CheckWindowPhoto(camera, Tick);
-                CheckPhotoInput(camera, Tick, present, reentry);
+                CheckPhotoInput(camera, Tick, present, reentry, log, hooks);
                 CheckWindowDrive(camera, Tick);
                 stale = input;
             }
