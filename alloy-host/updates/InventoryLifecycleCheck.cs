@@ -628,6 +628,14 @@ namespace NWNAnalog.Upgrade
                         InventoryNative.PlayerId() != input.PlayerId || !TextRig.InventoryHasFaces())
                         throw new InvalidDataException("Inventory registration or fresh player state is incomplete.");
                     events.Clear();
+                    // The service owns an actual CX window here. A standalone session
+                    // has no second stock panel with an original game address.
+                    var panel = InventoryNative.MyPanel();
+                    if (!InventoryKnobs.Enabled.V || panel != 0 || InventoryNative.IsMyPanel(panel) ||
+                        InventoryService.Ours(panel, 1, input.PlayerId) ||
+                        InventoryService.Ours(panel, 1, InventoryModel.Invalid) || InventoryNative.CanWarmup(panel))
+                        throw new InvalidDataException("Unexpected original inventory panel in a standalone session.");
+                    Console.WriteLine("CX inventory original panel=absent enabled=true toggle=unreachable warmup=unreachable");
                     InventoryService.SetStandaloneVisible(true, true);
                     if (!view.Open || !events.SequenceEqual(new[] { "open", "page1", "page0" }) ||
                         view.Model.Awaiting != 0 || !InventoryService.SnapRectOut(out _))
