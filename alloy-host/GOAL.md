@@ -1267,6 +1267,12 @@ The user approved cancellation only for the item whose membership ended. Reverif
 
 Use the existing InventoryWindow partial declaration from NWNAnalog only. In InventoryWithdrawal.Bridge.cs compare the exact ID with the active press or drag and call CX CancelGrab, including its Rust grab cancellation and sticky window notification. Keep unrelated input, other owners and pending release routing intact. No other cancellation, state override, upstream file change, new icon lifetime or alternate drag rule.
 
+### 154. End the remembered inventory click when that item leaves the view
+
+Self-approved only after verifying origin/main e8db0b90e601f11b767787f25214783d1e08279c and matching bundle 285220d78947c29ab5ae97a235dd54fbbf57848b. On three installed consumable tests the exact CX cancellation cleared the sticky carry, yet the next press with count two after a withdrawal and same-ID admission invoked Aim on the replacement in every CX log. InventoryWindow.MouseButton compares the number with _lastClickOid. CancelGrab and CancelGestures do not clear it. The only built-in clears execute the double click. The client cannot suppress a count without tracking a second click history and replacing CX decisions. Hiding the panel or sending a synthetic click is inappropriate.
+
+Permit only clearing that exact retired click reference in the existing project-side InventoryWithdrawal.Bridge.cs partial with CX’s own invalid object value. Leave other items, actual double-click timing and actions, every standalone CX source file and all pristine sources untouched.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -9,6 +9,7 @@ internal sealed partial class InventoryWindow
     // another item with the same numeric ID arrives in the same update.
     internal void WithdrawStandaloneItem(uint oid)
     {
+        if (oid == _lastClickOid) _lastClickOid = InventoryModel.Invalid;
         if (oid == _dragOid && (_grab.Phase == RustHost.InvGrabPressed || Dragging))
             CancelGrab();
     }

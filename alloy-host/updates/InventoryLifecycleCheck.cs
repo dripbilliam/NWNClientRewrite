@@ -135,7 +135,27 @@ namespace NWNAnalog.Upgrade
             bool carried = view.DragIcon(out var next) && next.Oid == bag;
             view.CancelGestures();
             view.MouseButton(false, 1, cell.X, cell.Y, 0);
-            Console.WriteLine($"CX inventory second press new={carried}");
+            if (!carried) throw new InvalidDataException("Replacement inherited the previous click.");
+            // Without click-to-carry, CX must still recognize a genuine double
+            // click on this item when a different membership ends in between.
+            bool clickGrab = InventoryKnobs.ClickGrab.V;
+            try
+            {
+                InventoryKnobs.ClickGrab.SetTransient(false);
+                view.Layout(Metrics.Scale * InventoryKnobs.Size.V, InventoryKnobs.Mode.V == InventoryKnobs.ModeScrolled,
+                    InventoryKnobs.Search.V, 1280, 800);
+                Press(bag);
+                Release(bag);
+                if (view.StickyDragging) throw new InvalidDataException("Click grab stayed enabled.");
+                Withdraw(view, input, items[4]);
+                if (!view.MouseButton(true, 1, cell.X, cell.Y, 0, clicks: 2))
+                    throw new InvalidDataException("CX missed the ordinary double click.");
+                view.MouseMove(cell.X + 21, cell.Y + 15);
+                if (view.Dragging) throw new InvalidDataException("Unrelated item withdrawal broke double click.");
+                view.MouseButton(false, 1, cell.X, cell.Y, 0);
+            }
+            finally { InventoryKnobs.ClickGrab.SetTransient(clickGrab); }
+            Console.WriteLine("CX inventory second press replacement=fresh ordinary=matched");
             Console.WriteLine("CX inventory withdrawal held=clear unrelated=kept reuse=clean sticky=clear release=clean");
         }
 
