@@ -69,4 +69,51 @@ public sealed unsafe partial class RadialService
             throw new InvalidDataException("Incomplete merchant test or an unexpected side effect.");
         Console.WriteLine("CX trade checks roots=9 worn=2 detachedHead=clean pending=2 sameSlot=refused withdrawal=clean");
     }
+
+    // The composed root must go through OpenCascade and ItemsFor. Verify the
+    // actual first action after the item's header, with the option on and off.
+    internal static void CheckTradeOrder(PlayerItemIcons icons, JsonElement art, Action present)
+    {
+        var source = NWNAnalog.Upgrade.MenuActionCheck.Source!;
+        var read = NWNAnalog.Upgrade.MenuActionCheck.Store!;
+        string[] promoted = ["buy", "sell", "examine", "examine", "examine", "examine", "buy", "examine", "sell"];
+        if (art.GetArrayLength() != promoted.Length) throw new InvalidDataException("Missing trade artwork.");
+        bool before = RadialKnobs.PromoteTrade.V;
+        try
+        {
+            foreach (bool enabled in new[] { true, false })
+            {
+                RadialKnobs.PromoteTrade.SetTransient(enabled);
+                int i = 0;
+                foreach (var item in art.EnumerateArray())
+                {
+                    uint id = item.GetProperty("id").GetUInt32();
+                    string title = item.GetProperty("title").GetString()!;
+                    icons.Set(id, (IconKind)item.GetProperty("kind").GetInt32(),
+                        item.GetProperty("width").GetInt32(), item.GetProperty("height").GetInt32(),
+                        item.GetProperty("rotate").GetInt32() != 0, item.GetProperty("names").Deserialize<string[]>()!,
+                        item.GetProperty("rows").Deserialize<int[]>()!);
+                    var input = read();
+                    var entries = source.Slots(0);
+                    try
+                    {
+                        OpenStandaloneItem(id, title, PlayerIdentity.Sep, 64, 64, entries, input);
+                        var actual = _menu.Level(0).Items;
+                        string expected = enabled ? promoted[i] : "examine";
+                        if (!StandaloneOpen || actual.Length != entries.Length + 1 || actual[0].Label != title ||
+                            actual[0].IconHandle != (nint)id || actual[1].Disabled || actual[1].Tag is not int index ||
+                            entries.Single(e => e.Index == index).Handler != expected || source.Selection != 0)
+                            throw new InvalidDataException($"CX merchant order item={id} step={i} expected={expected}.");
+                        if (enabled) present();
+                    }
+                    finally { CloseStandalone(); icons.Remove(id); }
+                    if (StandaloneOpen || ItemArtwork.FindStandaloneItem(id) != null || source.Selection != 0)
+                        throw new InvalidDataException("Trade root survived dismissal or fired during inspection.");
+                    ++i;
+                }
+            }
+        }
+        finally { RadialKnobs.PromoteTrade.SetTransient(before); }
+        Console.WriteLine("CX trade window promoted=4 ordinary=5 disabled=9 headers=18 released=clean");
+    }
 }

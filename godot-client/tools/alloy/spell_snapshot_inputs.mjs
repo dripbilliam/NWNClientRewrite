@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {openLocalModule} from '../../../scripts/local-module.mjs';
 import {ModuleSession} from '../../../src/module_session.js';
 import {NetworkWorld} from '../../../src/network_world.js';
+import {getItemPartColor} from '../../../src/item_part_colors.js';
 import {EXTERNAL_OBJECT} from '../../../src/game_object_array.js';
 import {creatureRoot} from '../../../src/creature_rules.js';
 import {bonusFeats} from '../../../src/bonus_feat_effect.js';
@@ -100,6 +101,10 @@ async function menuTrade(session) {
     const slots = world.registry.get(player).clientEquipmentSlots;
     const head = world.registry.get(slots[1]);
     return {id:entry.id,baseItem:entry.item.baseItem,channel:entry.inventoryLocation.channel,
+      parts:session.items.baseInfo(o).modelType === 3 ? o.armorParts : o.modelParts,
+      partColors:session.items.baseInfo(o).modelType === 3 ? o.armorParts.map((_,part) =>
+        Array.from({length:6},(_,channel) => getItemPartColor(o,channel,part))) : undefined,
+      colors:o.colors,name:o.authored.LocalizedName,
       worn:{...slots},headSlot:head?.inventoryEquipmentSlot,
       slots:session.items.baseInfo(o).equipableSlots,store:world.store.open,owned:entry.inventoryLocation.ownerId === player};
   };

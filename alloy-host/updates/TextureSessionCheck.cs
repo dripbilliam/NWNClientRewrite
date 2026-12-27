@@ -83,6 +83,7 @@ public static unsafe partial class LiveClient
         try
         {
             Upgrade.MenuActionCheck.Source = new MenuActionSource(menuOwner, slots);
+            Upgrade.MenuActionCheck.Store = () => new CX.Services.Radial.MenuTradeInput(menuOwner, store);
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
             if (Environment.GetEnvironmentVariable("NWNANALOG_MENU_CHECK") == "1")
             {
@@ -106,7 +107,7 @@ public static unsafe partial class LiveClient
             Console.Error.WriteLine(_fileError);
             return 1;
         }
-        finally { Upgrade.MenuActionCheck.Source = null; ClearLightInputs(); _testFiles = _nextFiles = null; InstalledWeatherModels = null; InstalledThunder = null; InstalledUiAudio = null; }
+        finally { Upgrade.MenuActionCheck.Source = null; Upgrade.MenuActionCheck.Store = null; ClearLightInputs(); _testFiles = _nextFiles = null; InstalledWeatherModels = null; InstalledThunder = null; InstalledUiAudio = null; }
     }
 
     [UnmanagedCallersOnly]

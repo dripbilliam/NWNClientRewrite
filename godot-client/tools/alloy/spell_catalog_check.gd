@@ -44,11 +44,19 @@ func _read(install: String, path: String) -> bool:
 		var prop: Dictionary = item.PropertiesList[0]
 		samples.append({"base":item.BaseItem, "property":prop.PropertyName, "sub":prop.Subtype, "queries":sample[3]})
 	bar.samples = samples
-	text.publish_table("baseitems", parser.parse(catalog.read_resource("baseitems", 2017).get_string_from_ascii()))
-	if not parser.failure.is_empty(): return false
+	# Load the isolated update extension before asking for item art. CX
+	# expects the full armor candidate list, including nonresident layers.
+	var extension := "res://tools/alloy/alloy.gdextension"
+	if not GDExtensionManager.is_extension_loaded(extension):
+		if GDExtensionManager.load_extension(extension) != GDExtensionManager.LOAD_STATUS_OK: return false
+	if not ClassDB.class_has_integer_constant(&"NwnAlloy", &"CX_ARMOR_CANDIDATES"): return false
+	for name in ["baseitems", "cloakmodel", "capart", "parts_robe"]:
+		text.publish_table(name, parser.parse(catalog.read_resource(name, 2017).get_string_from_ascii()))
+		if not parser.failure.is_empty(): return false
 	var players: Variant = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("NWNANALOG_SPELL_PLAYERS")))
 	if not players is Array: return false
 	var artwork := []
+	var trade_art := []
 	for player in players:
 		if not player.has("itemButtons"): continue
 		for item in player.items:
@@ -58,7 +66,17 @@ func _read(install: String, path: String) -> bool:
 				return false
 			icon.id = int(item.id)
 			artwork.append(icon)
-	if artwork.size() != 4: return false
+		for item in player.trade.items:
+			var icon: Variant = Bar.item_icon({"text":text, "catalog":catalog}, item, int(player.gender))
+			if icon is String:
+				push_error(icon)
+				return false
+			icon.id = int(item.id)
+			icon.title = text.raw(item.name)
+			if icon.title.is_empty(): return false
+			trade_art.append(icon)
+	if artwork.size() != 4 or trade_art.size() != 9: return false
+	bar.tradeArt = trade_art
 	bar.itemArt = artwork
 	var labels := []
 	var fields := PackedInt32Array()

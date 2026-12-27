@@ -49,6 +49,11 @@ internal static class StartupCheck
         {
             using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
             MenuActionCheck.Original(log, owner.Hooks);
+            bool header = CX.Services.Radial.RadialIcons.Init(log);
+            bool named;
+            unsafe { named = CX.Ui.TextRig._aurGet != null && AurTex.Ready; }
+            Console.WriteLine($"CX original menu art header={header} named={named}");
+            if (header || named) throw new InvalidDataException("Unexpected original-game icon owner.");
             if (!new Checker(log).ExpectFlushed() || AlloyDevice.VulkanMade != null)
                 throw new InvalidDataException("CX menu checks need a flushed log and no device.");
             var lines = Directory.GetFiles(logs, "cx*.log").SelectMany(File.ReadLines).ToArray();

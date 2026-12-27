@@ -12,6 +12,7 @@ var spell_menu := preload("res://systems/native_data/spell_radial.gd").new()
 var spell_rows := []
 var spell_receipts := []
 var openings := 0
+const Trade := preload("res://tools/alloy/menu_trade_check.gd")
 var trade := {}
 var policy := Policy.new()
 
@@ -42,6 +43,14 @@ func run(root: String) -> bool:
 	for record in players:
 		if record.has("withdrawn"): _read_spells(record.facts)
 	if spell_rows.size() != 2: return false
+	# The window reads facts before requesting a root. Test the same nine
+	# admissions twice, including the boundary between option settings.
+	var actions := preload("res://tools/alloy/menu_action_check.gd").new()
+	if not actions.install(catalog, root): return false
+	for pass_index in 2:
+		for record in trade.items:
+			if actions.menu_store_input() != Trade.facts(record): return false
+			if actions.get_slots(0) != Trade.slots(policy, record): return false
 	var extension := "res://tools/alloy/alloy.gdextension"
 	if not GDExtensionManager.is_extension_loaded(extension):
 		if GDExtensionManager.load_extension(extension) != GDExtensionManager.LOAD_STATUS_OK: return false
@@ -76,22 +85,14 @@ func _read_spells(actor: Dictionary) -> void:
 
 func menu_store_input() -> PackedInt32Array:
 	if openings < 3 or openings - 3 >= trade.items.size(): return PackedInt32Array()
-	var record: Dictionary = trade.items[openings - 3]
-	var objects := {}
-	if record.has("headSlot"):
-		objects[int(record.worn["1"])] = {"inventoryEquipmentSlot":record.headSlot}
-	return Policy.store_input(record.store, {"clientEquipmentSlots":record.worn}, objects)
+	return Trade.facts(trade.items[openings - 3])
 
 func get_slots(parent: int) -> Array:
 	if parent != 0: return []
 	openings += 1
 	var rows := []
 	if openings > 2:
-		var item: Dictionary = trade.items[openings - 3]
-		for entry in policy.root(item, item):
-			entry.submenu = entry.action == "spells"
-			rows.append(Policy.menu_slot(entry, rows.size() + 1, true, false))
-		return rows
+		return Trade.slots(policy, trade.items[openings - 3])
 	for entry in creature.commands() if openings == 1 else spell_rows:
 		rows.append(Policy.menu_slot(entry, rows.size() + 1, false, false))
 	return rows

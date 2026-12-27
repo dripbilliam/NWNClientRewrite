@@ -9,7 +9,7 @@ namespace NWNAnalog.Upgrade;
 
 internal static class QuickbarItemCheck
 {
-    internal static void Run(JsonElement items, JsonElement buttons, Dictionary<int, string> spells,
+    internal static void Run(JsonElement items, JsonElement tradeArt, JsonElement buttons, Dictionary<int, string> spells,
                              bool reentry, Action present)
     {
         var view = QuickbarService.StandaloneInput ?? throw new InvalidDataException("No quickbar owner.");
@@ -138,6 +138,7 @@ internal static class QuickbarItemCheck
                 if (Resident(id) == 0 || Quads(4, Resident(id), restored.CanRotate) != 1)
                     throw new InvalidDataException("Missing restored weapon after texture replacement.");
             Console.WriteLine($"CX item restore reminted={reminted} first=3 next=3");
+            RadialService.CheckTradeOrder(icons, tradeArt, present);
             icons.Dispose();
             if (RadialIconsPlt.HeldCount != 0 || ItemArtwork.Standalone)
                 throw new InvalidDataException("Armor survived the last item owner.");

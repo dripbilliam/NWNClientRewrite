@@ -8,6 +8,7 @@ namespace NWNAnalog.Upgrade;
 internal static class MenuActionCheck
 {
     internal static MenuActionSource? Source;
+    internal static Func<MenuTradeInput>? Store;
 
     internal static void Original(ExtenderLog log, HookService hooks)
     {

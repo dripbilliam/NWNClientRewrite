@@ -59,6 +59,7 @@ $queue = [Collections.Generic.Queue[string]]::new()
 $visited = [Collections.Generic.HashSet[string]]::new()
 $queue.Enqueue('tools/alloy/texture_locations_check.gd')
 $queue.Enqueue('tools/alloy/menu_pin_check.gd')
+$queue.Enqueue('tools/alloy/spell_catalog_check.gd')
 while ($queue.Count) {
     $script = $queue.Dequeue()
     if (!$visited.Add($script)) { continue }
@@ -93,12 +94,13 @@ try {
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX pin rejection=clean withdrawn=clean rebound=fresh' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -Pattern '^CX pin spell=\d+ self=True receipt=True$' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -Pattern '^CX pin spell=\d+ self=False receipt=False$' -Quiet) -or
+        !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX original menu art header=False named=False' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX trade checks roots=9 worn=2 detachedHead=clean pending=2 sameSlot=refused withdrawal=clean' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -Pattern '^CX commands player=[1-9]\d* probes=17 receipts=5$' -Quiet)) {
         Get-Content -LiteralPath $pinLog -Tail 24
         throw 'Missing installed menu pin input checks.'
     }
-    Get-Content -LiteralPath $pinLog | Select-String '^CX pin |^CX commands |^CX trade '
+    Get-Content -LiteralPath $pinLog | Select-String '^CX pin |^CX commands |^CX trade |^CX original menu art '
 } finally {
     $env:CX_SELFCHECK = $beforeChecks
     $env:NWNANALOG_MENU_CHECK = $beforeMenu
@@ -126,7 +128,7 @@ $env:NWNANALOG_WEATHER_INPUTS = Join-Path $fixture 'daynight-area-check.json'
 if ($LASTEXITCODE) { throw 'Installed Chapter 1 lighting inputs unavailable.' }
 $spellLog = Join-Path $fixture 'spell-inputs.txt'
 $env:NWNANALOG_SPELL_INPUTS = Join-Path $fixture 'spell-inputs.json'
-& $godot --headless --path $source --no-header --quit-after 12000 --script res://tools/alloy/spell_catalog_check.gd -- $game $env:NWNANALOG_SPELL_INPUTS 2>&1 |
+& $godot --headless --path $project --no-header --quit-after 12000 --script res://tools/alloy/spell_catalog_check.gd -- $game $env:NWNANALOG_SPELL_INPUTS 2>&1 |
     Out-File -LiteralPath $spellLog -Encoding utf8
 if ($LASTEXITCODE -or (Select-String -LiteralPath $spellLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
     !(Select-String -LiteralPath $spellLog -SimpleMatch 'Installed CX spell rows ' -Quiet)) {
@@ -399,6 +401,7 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX radial original windows=0 callbacks=0$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX radial lifecycle windows=1 duplicate=refused restart=fresh callbacks=1 released=True').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX item source is_protcircl children=is_circevil,is_circgood activated=0$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX trade window promoted=4 ordinary=5 disabled=9 headers=18 released=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX radial cascade empty=refused escape=clean outside=clean stale=refused calls=1 leaf=1 receipt=[1-9]\d*$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX radial tree root=3 child=0,1 retained=True duplicate=refused retired=clean').Count -ne 2) {
         throw 'Missing item menu source or original startup control.'

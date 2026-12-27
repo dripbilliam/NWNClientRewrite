@@ -8,6 +8,10 @@ var policy := Policy.new()
 var item := {}
 var commands := {}
 var serial := 0
+const Trade := preload("res://tools/alloy/menu_trade_check.gd")
+var trade_rows := []
+var trade_index := 0
+var trade_record := {}
 
 func install(catalog, root: String) -> bool:
 	var text := preload("res://systems/native_data/talk_text.gd").new()
@@ -24,9 +28,24 @@ func install(catalog, root: String) -> bool:
 	var prop: Dictionary = raw.PropertiesList[0]
 	item = {"baseItem":raw.BaseItem, "properties":[{"type":prop.PropertyName, "subtype":prop.Subtype,
 			"costValue":prop.CostValue}]}
-	return true
+	var players: Array = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("NWNANALOG_SPELL_PLAYERS")))
+	for player in players:
+		if player.has("trade"): trade_rows = player.trade.items
+	return trade_rows.size() == 9
+
+# Each order check borrows the facts and actions of one installed item.
+func menu_store_input() -> PackedInt32Array:
+	if not trade_record.is_empty(): return PackedInt32Array()
+	trade_record = trade_rows[trade_index]
+	trade_index = (trade_index + 1) % trade_rows.size()
+	return Trade.facts(trade_record)
 
 func get_slots(parent: int) -> Array:
+	if not trade_record.is_empty():
+		if parent != 0: return []
+		var rows := Trade.slots(policy, trade_record)
+		trade_record = {}
+		return rows
 	var values: Array
 	if parent == 0:
 		commands.clear()
