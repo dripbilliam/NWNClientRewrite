@@ -1261,6 +1261,12 @@ Self-approved after verifying origin/main ee5e188c49fe7d7f16bbc964f428edf80e4872
 
 Allow just the existing Invoke path to use the actual item membership, resolved creature slots and inventory menu callback. Share the original Rust flag expression between activate_radial and inventory/inventory_bridge.rs. Connect InventoryNative.Radial at the original game call and retain the existing OpenAt lifetime. Keep the view and callback binding in NWNAnalog. Preserve OnAction, overrides, policy, original game activation, shaders and server authority. No additional item commands, item presentation or picking changes.
 
+### 153. Release the exact withdrawn inventory gesture on v0.18.6
+
+The user approved cancellation only for the item whose membership ended. Reverified origin/main c416f7cefd297b2c4087404ac173029345e570e1 and the matching bundle 285220d78947c29ab5ae97a235dd54fbbf57848b before carrying that access forward. With the installed cleric, all three attempts using only repository withdrawal, InventoryNative.Fill and InventoryWindow.Tick removed the item from every slot but left DragIcon pointing at it. Tick checks a missing sticky item, not an ordinary held drag or a pending press. The public CancelGestures used to clean up the experiment also discards unrelated gestures and search focus. CancelStickyGrab cannot address a press or hold. Neither entry identifies which item the server withdrew.
+
+Use the existing InventoryWindow partial declaration from NWNAnalog only. In InventoryWithdrawal.Bridge.cs compare the exact ID with the active press or drag and call CX CancelGrab, including its Rust grab cancellation and sticky window notification. Keep unrelated input, other owners and pending release routing intact. No other cancellation, state override, upstream file change, new icon lifetime or alternate drag rule.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

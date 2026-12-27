@@ -47,6 +47,98 @@ namespace NWNAnalog.Upgrade
                 throw new InvalidDataException($"Service did not finish the click at {pos}.");
         }
 
+        private static void Withdraw(InventoryWindow view, InventoryInput input, uint id)
+        {
+            view.WithdrawStandaloneItem(id);
+            input.Withdraw(id);
+        }
+
+        private static void CheckWithdrawal(InventoryWindow view, InventoryInput input,
+            Dictionary<uint, (int X, int Y)> targets, uint[] items, InventoryEvents menus)
+        {
+            void Press(uint id)
+            {
+                var pos = targets[id];
+                if (!UiHost.DispatchMouseButton(true, 1, pos.X, pos.Y) || !UiHost.HasPointerGrab)
+                    throw new InvalidDataException("CX missed the held equipment.");
+            }
+            void Release(uint id)
+            {
+                var pos = targets[id];
+                UiHost.DispatchMouseButton(false, 1, pos.X, pos.Y);
+                if (UiHost.HasPointerGrab) throw new InvalidDataException("CX kept the released button.");
+            }
+            // Hold during an unrelated withdrawal and then during withdrawal
+            // of the held item itself. Check before the icon can be drawn again.
+            uint equipped = items[0];
+            var held = targets[equipped];
+            Press(equipped);
+            UiHost.DispatchMouseMotion(held.X + 21, held.Y + 15);
+            if (!view.DragIcon(out var drag) || drag.Oid != equipped)
+                throw new InvalidDataException("CX did not carry the equipped item.");
+            Withdraw(view, input, items[1]);
+            if (!view.DragIcon(out drag) || drag.Oid != equipped)
+                throw new InvalidDataException("Unrelated withdrawal interrupted a CX drag.");
+            Withdraw(view, input, equipped);
+            if (view.Dragging || view.DragIcon(out _) || !UiHost.HasPointerGrab)
+                throw new InvalidDataException("Retired drag reached the next draw or lost its release.");
+            InventoryNative.Fill(view.Model);
+            view.Tick();
+            if (view.Model.SlotOf(equipped) >= 0 || view.Model.Find(equipped) >= 0 || view.DragIcon(out _))
+                throw new InvalidDataException("Withdrawn item survived a CX update.");
+            Release(equipped);
+
+            // A replacement may arrive before the old press moves. Re-admit
+            // the recorded slot with the same numeric ID and then cross slop.
+            uint pending = items[2];
+            var saved = input.Items[pending];
+            var creature = new uint[InventoryInput.WornColumns];
+            input.Worn.CopyTo(creature, 2);
+            Press(pending);
+            Withdraw(view, input, pending);
+            input.Items.Add(pending, saved);
+            fixed (uint* row = creature)
+                InventoryConnection.ReceiveEquipment(input, null, 0, (int*)row, creature.Length);
+            input.EquipmentChanged();
+            InventoryNative.Fill(view.Model);
+            var pos = targets[pending];
+            UiHost.DispatchMouseMotion(pos.X + 21, pos.Y + 15);
+            if (view.Model.SlotOf(pending) < 0 || view.Dragging || view.DragIcon(out _))
+                throw new InvalidDataException("Reused item ID inherited a CX press.");
+            Release(pending);
+            Right(pos);
+            ExpectMenu(menus, pending, pos.X, pos.Y, InventoryNative.RadialEquipped);
+
+            uint sticky = items[3];
+            Press(sticky);
+            Release(sticky);
+            if (!view.StickyDragging || !UiHost.AnySuppressChords)
+                throw new InvalidDataException("CX did not enter one-click carry.");
+            Withdraw(view, input, sticky);
+            if (view.DragIcon(out _) || view.StickyDragging || UiHost.AnySuppressChords || menus.Count != 0)
+                throw new InvalidDataException("Withdrawal retained a sticky carry or sent a menu.");
+            // A second press can arrive in the OS double-click interval even
+            // though server membership changed in between.
+            uint bag = input.Items.Single(p => p.Value.RepoX >= 0).Key;
+            var original = input.Items[bag];
+            Press(bag);
+            Release(bag);
+            if (!view.StickyDragging) throw new InvalidDataException("CX did not pick up the consumable.");
+            Withdraw(view, input, bag);
+            input.Items.Add(bag, original);
+            input.BagAdd(bag, original.RepoY);
+            InventoryNative.Fill(view.Model);
+            var cell = targets[bag];
+            if (!view.MouseButton(true, 1, cell.X, cell.Y, 0, clicks: 2))
+                throw new InvalidDataException("CX did not receive the second press.");
+            view.MouseMove(cell.X + 21, cell.Y + 15);
+            bool carried = view.DragIcon(out var next) && next.Oid == bag;
+            view.CancelGestures();
+            view.MouseButton(false, 1, cell.X, cell.Y, 0);
+            Console.WriteLine($"CX inventory second press new={carried}");
+            Console.WriteLine("CX inventory withdrawal held=clear unrelated=kept reuse=clean sticky=clear release=clean");
+        }
+
         private static void Search(InventoryWindow view)
         {
             for (int y = (int)view.Y; y < view.Y + view.H; y += 3)
@@ -167,27 +259,13 @@ namespace NWNAnalog.Upgrade
 
                     // A receipt can remove a real item before Draw refreshes the cells.
                     uint stale = slots.First(p => p.Value == "R").Key;
-                    input.Withdraw(stale);
+                    Withdraw(view, input, stale);
                     Right(targets[stale]);
                     if (menus.Count != 0 || RadialService.OpenAt != null)
                         throw new InvalidDataException("Stale cell produced a menu or retained its anchor.");
                     Right(worn);
                     ExpectMenu(menus, equipped, worn.X, worn.Y, InventoryNative.RadialEquipped);
-                    var held = targets[equipped];
-                    if (!UiHost.DispatchMouseButton(true, 1, held.X, held.Y) || !UiHost.HasPointerGrab)
-                        throw new InvalidDataException("CX missed the held equipment.");
-                    UiHost.DispatchMouseMotion(held.X + 21, held.Y + 15);
-                    if (!view.DragIcon(out var drag) || drag.Oid != equipped)
-                        throw new InvalidDataException("CX did not carry the equipped item.");
-                    input.Withdraw(equipped);
-                    InventoryNative.Fill(view.Model);
-                    view.Tick();
-                    if (view.Model.SlotOf(equipped) >= 0 || view.Model.Find(equipped) >= 0 ||
-                        !view.DragIcon(out var after) || after.Oid != equipped)
-                        throw new InvalidDataException("Original CX withdrawal control changed.");
-                    Console.WriteLine("CX inventory withdrawal absent=1 held=1");
-                    view.CancelGestures();
-                    UiHost.DispatchMouseButton(false, 1, held.X + 21, held.Y + 15);
+                    CheckWithdrawal(view, input, targets, slots.Where(p => p.Value == "I").Select(p => p.Key).ToArray(), menus);
                     InventoryNative.Radial(equipped, 25, 26);
                     if (RadialService.OpenAt != null || menus.Count != 0)
                         throw new InvalidDataException("Withdrawn menu request retained an anchor or sent an action.");
