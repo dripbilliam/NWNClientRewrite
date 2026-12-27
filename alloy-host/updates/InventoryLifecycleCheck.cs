@@ -495,7 +495,7 @@ namespace NWNAnalog.Upgrade
             }
         }
 
-        private static void CheckAssociateControl(InventoryInput player, Window primary, JsonElement data)
+        private static void CheckAssociateControl(InventoryInput player, Window primary, JsonElement data, int[] keys)
         {
             uint owner = data.GetProperty("ownerId").GetUInt32();
             if (owner == player.PlayerId || data.GetProperty("serial").GetInt32() <= 0 ||
@@ -503,11 +503,17 @@ namespace NWNAnalog.Upgrade
                 throw new InvalidDataException("Missing alternate inventory disclosure.");
             var other = new InventoryInput { PlayerId = player.PlayerId, Word = player.Word };
             var actions = new List<InvAction>();
-            var view = new InventoryWindow { Word = other.Word, Act = actions.Add };
+            try
+            {
+                player.NewAssociateView(keys, actions.Add);
+                throw new InvalidDataException("Treated player as an associate.");
+            }
+            catch (InvalidOperationException e) when (e.Message.Contains("different admitted owner")) { }
+            other.BeginBackpack(owner);
+            var view = other.NewAssociateView(keys, actions.Add);
             var previous = UiHost.Windows.ToArray();
             var surface = InventoryService.NewWindow(view);
             var playerSequence = player.Sequences;
-            other.BeginBackpack(owner);
             try
             {
                 var ids = InventoryBackpackCheck.Populate(other, data, out var equipped);
@@ -521,17 +527,59 @@ namespace NWNAnalog.Upgrade
                     throw new InvalidDataException("Second CX repository lost installed items.");
                 if (UiHost.Windows.Count != previous.Length + 1)
                     throw new InvalidDataException("The second inventory must register exactly once.");
-                var pos = InventoryWindowCheck.Targets(view, other, surface)[ids[0]];
-                if (!Pointer(player, 3, true, pos.X, pos.Y) || !Pointer(player, 3, false, pos.X, pos.Y) ||
-                    actions.Count != 1 || actions[0].Kind != InvActKind.Radial || actions[0].Oid != ids[0])
-                    throw new InvalidDataException("Expected the original second window to allow an item menu.");
+                if (!view.ReadOnly || view.TakeAllOn || InventoryService.StandaloneWindow.ReadOnly)
+                    throw new InvalidDataException("Inspection policy leaked across owners.");
+                var targets = InventoryWindowCheck.Targets(view, other, surface);
+                foreach (var (id, pos) in targets)
+                {
+                    Right(player, pos);
+                    void Left(int clicks = 1, bool ctrl = false)
+                    {
+                        if (!Pointer(player, 1, true, pos.X, pos.Y, clicks, ctrl: ctrl))
+                            throw new InvalidDataException($"Unhandled associate press at {pos}.");
+                        Pointer(player, 0, false, pos.X + 22, pos.Y + 15);
+                        if (view.Dragging) throw new InvalidDataException("Associate started a drag.");
+                        Pointer(player, 1, false, pos.X, pos.Y, clicks, ctrl: ctrl);
+                    }
+                    Left();
+                    Left(2);
+                    Left(ctrl: true);
+                    view.Targeting = static () => true;
+                    Left();
+                    Right(player, pos);
+                    view.Targeting = static () => false;
+                    if (UiHost.HasPointerGrab || actions.Count != 0 || view.Info(id).Ghost ||
+                        view.NameOf!(id) != other.Items[id].Name)
+                        throw new InvalidDataException($"Associate action or stale name for {id}.");
+                }
+                (int X, int Y) Find(InvHitKind kind)
+                {
+                    for (int y = (int)view.Y; y < view.Y + view.H; y += 3)
+                        for (int x = (int)view.X; x < view.X + view.W; x += 3)
+                            if (view.HitTest(x, y).Kind == kind && UiHost.HitTest(x, y) == surface)
+                                return (x, y);
+                    throw new InvalidDataException($"Missing associate control {kind}.");
+                }
+                var gold = Find(InvHitKind.Gold);
+                Pointer(player, 1, true, gold.X, gold.Y);
+                Pointer(player, 1, false, gold.X, gold.Y);
+                int playerPage = InventoryService.StandaloneWindow.Page;
+                bool Key(int slot, bool ctrl = false) => view.Key((uint)keys[slot],
+                    WindowFieldKeys.Modifiers(false, ctrl, false));
+                if (actions.Count != 0 || !Key(4) || view.Page != 1 || !Key(3) || view.Page != 0 ||
+                    InventoryService.StandaloneWindow.Page != playerPage || !Key(5, true) || !view.SearchFocused)
+                    throw new InvalidDataException("Associate gold, page or search isolation failed.");
+                Right(player, targets[ids[0]]);
+                if (view.SearchFocused || actions.Count != 0 || !Key(0) ||
+                    actions.Count != 1 || actions[0].Kind != InvActKind.Close)
+                    throw new InvalidDataException("Inspection bypassed CX focus or closing.");
                 var selected = new InventoryModel();
                 InventoryNative.Fill(selected);
-                if (selected.Find(ids[0]) >= 0 || selected.Count == 0 || view.ReadOnly ||
+                if (selected.Find(ids[0]) >= 0 || selected.Count == 0 ||
                     surface.DrawContent != primary.DrawContent || surface.DrawOver != primary.DrawOver ||
                     !ReferenceEquals(InventoryService.PanelInput, player))
                     throw new InvalidDataException("Unexpected original CX panel binding.");
-                Console.WriteLine("CX inventory alternate model=independent service=player draw=shared radial=allowed");
+                Console.WriteLine($"CX inventory alternate inspected={targets.Count} actions=blocked page=independent close=allowed service=player draw=shared");
             }
             finally
             {
@@ -1211,7 +1259,7 @@ namespace NWNAnalog.Upgrade
                     InventoryNative.Radial(equipped, 25, 26, InventoryNative.RadialPossessed);
                     ExpectMenu(menus, equipped, 25, 26, InventoryNative.RadialPossessed);
 
-                    CheckAssociateControl(input, player, data.GetProperty("associate"));
+                    CheckAssociateControl(input, player, data.GetProperty("associate"), keys);
                     CheckStoreDrop(view, input, trade.GetProperty("items")[0], equipped, targets[equipped], menus, publish);
                     CheckWorldDrop(view, input, data, targets, menus, publish);
                     CheckPointer(view, input, targets, menus, visit, publish);

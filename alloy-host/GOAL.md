@@ -1357,6 +1357,12 @@ Self-approved after verifying origin/main db36cc094b77369e562495dcc882eb8f43a5e6
 
 Permit only the InventoryNative.cs selectors for PickWorld, DropVerb, GoldTarget, DropOn and SendGold on the separate branch. Share the Rust drop_verb input read in inventory.rs so its existing ownership and verb rules accept player, associate, master and base item facts. Keep the new Rust calls in inventory_bridge.rs and use gold_target_with_player unchanged. Bind the current CX hit and the authorized send outputs in a project bridge with pointer and owner lifetime. Preserve original-game startup, core rules, policy, coordinates, server authority and the existing window. No new GUI target rules, gold prompt, quickbar, portrait or trading-panel changes in this exception.
 
+### 169. Respect the disclosed associate inventory's inspection permission
+
+Self-approved after verifying origin/main 66a71852e1aed11449be8ba579139a9fd9d2a863 and matching v0.18.6 bundle ca717715d706a06cf543f4826e6a7932808db13c. The user approved a second read-only window for the disclosed henchman. Three installed Chapter 1 checks admitted real equipment and bag items into a separate model with the original controlled player. All three dispatched Radial through the existing CX window. Global inventory.readonly would also lock the player and still allows the item menu. Layout overwrites ReadOnly and uses it immediately for take-all and gesture cancellation. Intercepting the pointer outside CX would bypass its own hit test and focus changes. Filtering the resulting action is too late to prevent a gesture.
+
+Permit just two standalone selectors in InventoryWindow.cs on the separate branch. Include the disclosed inspection restriction when CX sets the layout permissions, and consume occupied-item presses after the native item hit and before targeting, retaining CX button release ownership. Bind the role to the actual owner and player IDs in InventoryAssociate.Bridge.cs. Keep player policy, original-game input, search, hover, tabs, refresh and closing unchanged. This does not authorize other service changes, player drop routing, drawing or new outbound commands.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
