@@ -616,8 +616,9 @@ async function snapshot(bic) {
     assert.equal(items.size,4);
     out.items = [...items.values()];
     out.trade = await menuTrade(session);
-    const {chatAreaInputs, chatClockInputs} = await import('./chat_area_inputs.mjs');
+    const {chatAreaInputs, chatClockInputs, chatSpeechInputs} = await import('./chat_area_inputs.mjs');
     out.chatAreas = await chatAreaInputs(session);
+    out.chatSpeech = await chatSpeechInputs(session, out.chatAreas[1]);
     out.chatClock = chatClockInputs(session);
   }
   if (bic === 'wizard.bic') {

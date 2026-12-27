@@ -1547,6 +1547,12 @@ Verified project 8511eb47c1a4df12a0f1da71b52179e0845d678d on origin/main and mat
 
 Self-approved under the chat clock input only. Bind hour and MinutesPerHour to the real chat session in ChatClock.Bridge.cs. Use the same PollGameClock when the input arrives before pending messages and during the existing frame poll. On the isolated branch change only the CNWCModule read in ChatService.Config.cs for the standalone build. Preserve the original hour checks, rate defaults, monotonic anchor, interpolation, formatting and reset. Keep the clock across a same-module area move and retire it with the connection. No alteration to game startup, animation clocks, server messages, time policy or Rust.
 
+### 201. Deliver a counted incoming chat line to the existing v0.18.6 Rust dispatch
+
+Verified project 2a920e4e02ba66c0eef54b506cbe63389311d8a7 on origin/main with bundle 4c1fbd1779dbf44b49bccc784be415d241e6e042. With the original chat.rs, ChatInitTap returned false on two installed visits. ChatServerMinor remained -1. InboundChannel.Filed alone produced 0x400 and 0x402 and added zero messages. The two original game hooks alone call the private dispatch_ingest. The public init installs executable hooks and stores process-wide callbacks. Calling the managed callback from our host would skip CX portrait handling, filing and the original log-before-UI ordering.
+
+Self-approved for incoming line delivery only. In the isolated Rust branch use a separate chat/ingest_bridge.rs for a borrowed message, original flags, real minor, player ID, portrait bytes and callback. Allow only dispatch_ingest to receive that call's minor and UI sink as an optional input and keep original hook calls on their normal sources. No global callback writes, no invented application or player pointers. Call the existing OnRustIngest from this dispatcher via a project bridge. Reject foreign or retired sessions, invalid inputs and failed callbacks. The client must not replay an accepted prefix after an ambiguous failure. No changes to managed upstream, channel decisions, logs, notifications, sending, textures or original game startup.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

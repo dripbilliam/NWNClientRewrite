@@ -37,6 +37,7 @@ internal static unsafe class ChatWindowCheck
         void RefuseRetired()
         {
             ChatClockCheck.RefuseRetired(input);
+            ChatIngestCheck.RefuseRetired(input);
             try { Key(0); }
             catch (InvalidOperationException e) when (e.Message == "Retired chat keyboard.") { return; }
             throw new InvalidDataException("A retired area retained the keyboard.");
@@ -72,16 +73,8 @@ internal static unsafe class ChatWindowCheck
             ChatService.SetStandaloneForeground(true);
             // The first draw can publish its own CX skin notice through the live sink.
             present();
-            int beforeTap = ChatService.LineCount;
-            bool installed = RustHost.ChatInitTap(hooks);
-            uint channel = InboundChannel.Filed(InboundChannel.Shout, InboundChannel.DmChannel);
-            uint tell = InboundChannel.Filed(InboundChannel.Dm, InboundChannel.TellFromDm);
-            int minor = RustHost.ChatServerMinor();
-            Console.WriteLine($"CX chat original tap={installed} minor={minor} dm={channel:X} tell={tell:X} appended={ChatService.LineCount - beforeTap}");
-            if (installed || minor != InboundChannel.NoMinor || channel != InboundChannel.Dm ||
-                tell != (InboundChannel.Dm | InboundChannel.Tell) || ChatService.LineCount != beforeTap)
-                throw new InvalidDataException("Unexpected original chat tap or channel filing.");
             ChatClockCheck.Run(input, present);
+            ChatIngestCheck.Run(input, present);
             int existing = ChatService.LineCount;
             ChatService.EchoLocal("Chat input");
             int retained = ChatService.LineCount;

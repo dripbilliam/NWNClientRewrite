@@ -29,6 +29,34 @@ export function chatClockInputs(session) {
   });
 }
 
+// Capture decoded local packets in the last visited Chapter 1 room. No
+// remote player, original game hook or outgoing client request is involved.
+export async function chatSpeechInputs(session, visit) {
+  const speaker = visit.rows.find(r => r.visible && r.name === 'Merchant');
+  const actor = session.registry.get(speaker.id);
+  assert.equal(actor.areaId, session.player.areaId);
+  const messages = [];
+  const receive = session.onCombatMessage;
+  try {
+    session.onCombatMessage = event => {
+      if (event.type === 'chat-strref' && event.recipientId === session.player.id &&
+          event.actorId === actor.id) {
+        messages.push({kind:'server-speech', channel:event.channel, objectId:event.wireActorId,
+          text:{strRef:event.strRef}});
+      }
+    };
+    for (const volume of [0, 1]) {
+      await session.commands.SpeakStringByStrRef([11, volume], {self:actor.id});
+    }
+  } finally {
+    session.onCombatMessage = receive;
+  }
+  assert.deepEqual(messages.map(m => m.channel), [8, 10]);
+  assert.ok(messages.every(m => m.objectId === messages[0].objectId && m.text.strRef === 11));
+  return {messages, actor:{objectType:actor.objectType, replicated:{name:{text:speaker.name},
+    portrait:actor.authored.PortraitId, portraitRef:actor.authored.Portrait ?? ''}}};
+}
+
 export async function chatAreaInputs(session) {
   const me = session.player;
   async function nameOf(o) {

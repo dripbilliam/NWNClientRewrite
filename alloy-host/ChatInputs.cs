@@ -245,7 +245,12 @@ public static unsafe partial class LiveClient
         {
             var chat = Chat(generation, view);
             if (length < 0 || (length != 0 && line == null)) throw new InvalidDataException("Invalid chat line.");
+#if NWNANALOG_STANDALONE
+            ChatService.AppendStandalone(chat, new ReadOnlySpan<byte>(line, length), mask, minor, player,
+                MemoryMarshal.CreateReadOnlySpanFromNullTerminated(portrait));
+#else
             ChatService.AppendStandalone(Encoding.Latin1.GetString(new ReadOnlySpan<byte>(line, length)), mask, minor, player, Text(portrait));
+#endif
             ++chat.Delivered;
             return 0;
         }

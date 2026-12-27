@@ -131,11 +131,17 @@ func sync(epoch: int) -> String:
 	if not error.is_empty(): return error
 	error = _publish_roster()
 	if not error.is_empty(): return error
-	for line in _pending:
+	for i in _pending.size():
+		var line := _pending[i]
 		if line.notice_epoch >= 0 and line.notice_epoch != generation: continue
 		error = ClassDB.class_call_static(BACKEND, &"cx_chat_line", generation, view,
 				line.mask, line.minor, line.player, line.portrait, line.raw)
-		if not error.is_empty(): return error
+		if not error.is_empty():
+			# A callback can fail after appending. Report the failure and never
+			# resubmit the accepted prefix or the uncertain line.
+			_pending = _pending.slice(i + 1)
+			_failure = error
+			return error
 	_pending.clear()
 	return _receive()
 
