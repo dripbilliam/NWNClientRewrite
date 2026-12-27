@@ -1,0 +1,101 @@
+// Consume only the asserted offline editor events from ChatSendCheck. No
+// socket is opened. The original request handlers write to this local peer.
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import fs from 'node:fs/promises';
+import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
+import {NativeMessageReader} from '../../../src/native_message.js';
+import {encodeGffText} from '../../../src/gff_text.js';
+import {nativeChatReceipt} from '../chat-input.mjs';
+
+export async function verifyChat(world, output) {
+  const commands = JSON.parse(await fs.readFile(output + '.commands', 'utf8'));
+  assert.equal(commands.length, 41);
+  const scope = {areaId:world.areaId, areaGeneration:1};
+  const peer = new EventEmitter(), sent = [];
+  peer.sendGameMessage = async bytes => sent.push(bytes);
+  peer.disconnect = async () => {};
+  const session = new NetworkGameSession({peer, identity:{dispose(){}}, build:{dispose(){}}, resources:{}});
+  Object.assign(session, {world, phase:'playing', areaReadySent:true, areaGeneration:scope.areaGeneration});
+  const tell = commands.find(row => row.playerId === 23);
+  const focus = commands[0];
+  assert.equal(tell.playerAccount, 'First');
+  assert.equal(focus.panel, 'chat-focus');
+  function body(packet, major, minor) {
+    assert.deepEqual([...packet.subarray(0, 3)], [112, major, minor]);
+    const r = new NativeMessageReader(1);
+    assert.equal(r.setReadMessage(packet.subarray(3), packet.length - 3, 0xffffffff, 1), 1);
+    return r;
+  }
+  function readText(r, value) {
+    const raw = r.readCExoString().bytes;
+    assert.deepEqual([...(raw ?? [])], [...encodeGffText(value)]);
+  }
+  try {
+    world.players.set(23, {name:'Replacement'});
+    assert.equal((await nativeChatReceipt(session, scope, tell)).accepted, false);
+    world.players.delete(23);
+    assert.equal((await nativeChatReceipt(session, scope, tell)).accepted, false);
+    assert.equal(sent.length, 0);
+    world.players.set(23, {name:'First'});
+    world.players.set(24, {name:'Second€'});
+    const retiredActor = {...tell, actorId:world.localObjectId - 1};
+    assert.equal((await nativeChatReceipt(session, scope, retiredActor)).accepted, false);
+    assert.equal(sent.length, 0);
+    for (const revision of [34, 35]) {
+      session.serverBuild = {number:8193, revision, postfix:0};
+      let open = false, messages = 0, edges = 0, empty = 0, ids = 0, names = 0;
+      for (const row of commands) {
+        assert.equal(row.actorId, world.localObjectId);
+        assert.equal(row.areaId, scope.areaId);
+        assert.equal(row.generation, scope.areaGeneration);
+        const before = sent.length;
+        let r;
+        if (row.kind === 'native-panel') {
+          assert.equal(row.panel, 'chat-focus');
+          assert.equal(row.open, !open);
+          open = row.open;
+          await session.hudPanel({...scope, ...row});
+          r = body(sent.at(-1), 53, 1);
+          assert.equal(r.readWord(), open ? 1 : 2);
+          assert.equal(r.readWord(), row.mode);
+          assert.equal(r.readObjectIdClient(), 0x7f000000);
+          if (revision >= 35) for (let i = 0; i < 3; ++i) assert.equal(r.readFloat(), 0);
+          ++edges;
+        } else {
+          assert.equal(row.kind, 'chat');
+          assert.equal(open, true);
+          assert.equal(await nativeChatReceipt(session, scope, row), null);
+          r = body(sent.at(-1), 9, row.channel);
+          if (row.channel === 4) {
+            if (row.playerId !== undefined) {
+              assert.equal(r.readBool(), 0);
+              assert.equal(r.readDword(), row.playerId);
+              assert.equal(row.recipient, undefined);
+              ++ids;
+            } else {
+              assert.equal(r.readBool(), 1);
+              assert.equal(typeof row.recipient, 'string');
+              if (row.recipient === '') ++empty;
+              readText(r, row.recipient);
+              ++names;
+            }
+          }
+          readText(r, row.text);
+          ++messages;
+        }
+        assert.equal(r.messageReadOverflow(), 0);
+        assert.equal(r.messageReadUnderflow(), 0);
+        assert.equal(sent.length, before + 1);
+      }
+      assert.deepEqual([open, messages, edges, ids, names, empty], [false, 11, 30, 3, 2, 1]);
+    }
+    ++session.areaGeneration;
+    assert.equal((await nativeChatReceipt(session, scope, tell)).accepted, false);
+    await assert.rejects(session.hudPanel({...scope, ...focus}));
+    assert.equal(sent.length, 82);
+    console.log('CX editor packets=82 builds=2 sends=22 focus=60 stale=5');
+  } finally {
+    await session.disconnect();
+  }
+}

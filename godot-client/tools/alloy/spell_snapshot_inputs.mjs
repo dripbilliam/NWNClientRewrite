@@ -252,6 +252,10 @@ async function inventoryRecords(session) {
   world.localObjectId = player;
   world.areaId = external(actor.areaId);
   world.registry.addObjectAtPos(player,{id:player,objectType:5,areaId:world.areaId,replicated:{}});
+  if (process.argv[4] === '--verify-chat') {
+    const {verifyChat} = await import('./chat_packet_check.mjs');
+    return verifyChat(world, output);
+  }
   const records = [];
   const inputs = [];
   const inventoryItem = async (o,base) => ({baseItem:o.baseItem,field454:o.stackSize,identified:o.identified,
@@ -550,6 +554,7 @@ async function snapshot(bic) {
   await session.enterArea('map_m1q3p001',[5,0,-5]);
   const actor = session.player, source = creatureRoot(actor), rules = session.characterRules;
   assert.equal(session.registry.get(actor.id),actor);
+  if (process.argv[4] === '--verify-chat') return inventoryRecords(session);
   if (process.argv[4] === '--verify-preparation') return verifyPreparation(session);
   if (process.argv[4] === '--verify-unequip') return menuTrade(session);
   const providers = session.spellBook.providers(actor);
@@ -638,7 +643,7 @@ async function snapshot(bic) {
 
 if (process.argv[4] === '--verify-preparation') {
   await snapshot('wizard.bic');
-} else if (process.argv[4] === '--verify-unequip') {
+} else if (process.argv[4] === '--verify-unequip' || process.argv[4] === '--verify-chat') {
   await snapshot('cleric.bic');
 } else {
   const players = [];

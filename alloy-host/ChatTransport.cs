@@ -16,6 +16,14 @@ internal sealed unsafe partial class ChatConnection
             Channel.Tell => 4, Channel.Party => 6, Channel.DM => 14,
             _ => throw new InvalidOperationException("Unsupported chat channel.")
         };
+        if (playerId is uint target)
+        {
+            // Keep the account seen at submission. The numeric ID may have a
+            // different owner when the desktop or server processes this event.
+            if (!_players.TryGetValue(target, out var row) || row.Account.Length == 0)
+                throw new InvalidOperationException("Missing chat recipient identity.");
+            tellName = CX.Framework.Native.EngineText(row.Account);
+        }
         ++Sent;
         Events.Enqueue(("send", wire, playerId is uint id ? id : -1L, tellName ?? "", text));
     }

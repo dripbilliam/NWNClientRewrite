@@ -134,6 +134,7 @@ namespace NWNAnalog.Upgrade
                 Visit = 1;
                 check(11, "Merchant");
                 Reads(6, 1);
+                ChatSendCheck.Edge(Input, true);
                 ChatService.ReleaseStandaloneArea();
                 refuseRetired();
                 Reads(6, 1);
@@ -148,6 +149,8 @@ namespace NWNAnalog.Upgrade
                 Reads(8, 1);
                 Replace("");
                 check(2, "");
+                ChatSendCheck.Edge(Input, true);
+                ChatSendCheck.Edge(Input, false);
                 Console.WriteLine("CX chat completion reads=8 loss=1 order=reversed cycle=stable duplicates=collapsed hidden=excluded self=excluded tell=closed travel=clean");
             }
             finally

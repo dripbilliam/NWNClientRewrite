@@ -398,6 +398,9 @@ public static unsafe partial class LiveClient
         try
         {
             var chat = Chat(generation, view);
+#if NWNANALOG_STANDALONE
+            ChatService.OpenWindowTell(chat, Text(name), InputBit(account));
+#else
             var target = ChatConnection.ByteText(Text(name));
             if (InputBit(account))
             {
@@ -410,6 +413,7 @@ public static unsafe partial class LiveClient
                 target = character;
             }
             ChatService.StartTell(target);
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }

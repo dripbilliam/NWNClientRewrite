@@ -100,7 +100,7 @@ func invoke(tag: String) -> void:
 	var row:=selected_row(); var invited:=invitation()>=0
 	if not row.is_empty() and not rows().has(row): return
 	if tag=="tellbutton":
-		send("native-players",{"operation":"tell","playerId":int(row.playerId),"targetId":int(row.objectId)}); desktop.owner_ui.chat.prime_tell(row.label); return
+		send("native-players",{"operation":"tell","playerId":int(row.playerId),"targetId":int(row.objectId)}); desktop.owner_ui.chat.prime_player(row.account); return
 	var operation: String={"invitebutton":"accept","leavebutton":"reject","transferbutton":"ignore"}.get(tag,"") if invited else {"invitebutton":"kick" if row.get("member",false) else "invite","leavebutton":"leave","transferbutton":"transfer"}.get(tag,"")
 	if operation.is_empty(): return
 	var message: Dictionary={"operation":operation}

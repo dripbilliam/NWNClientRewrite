@@ -38,6 +38,8 @@ internal static unsafe class ChatWindowCheck
         {
             ChatClockCheck.RefuseRetired(input);
             ChatIngestCheck.RefuseRetired(input);
+            try { ChatService.OpenWindowTell(input, "Missing", true); throw new InvalidDataException("Retired chat opened."); }
+            catch (InvalidOperationException e) when (e.Message == "Retired chat sender.") { }
             try { Key(0); }
             catch (InvalidOperationException e) when (e.Message == "Retired chat keyboard.") { return; }
             throw new InvalidDataException("A retired area retained the keyboard.");
@@ -75,16 +77,7 @@ internal static unsafe class ChatWindowCheck
             present();
             ChatClockCheck.Run(input, present);
             ChatIngestCheck.Run(input, present);
-            // Exercise CX's ordinary editor with no original-game connection.
-            if (ClientApi.Message() != IntPtr.Zero || CX.Engine.EngineFn.NotifyServerGuiEvent != null)
-                throw new InvalidOperationException("An offline trial cannot have an original-game sender.");
-            Check(0, "");
-            if (!TypingSignal.Focused) throw new InvalidDataException("Missing CX focus latch.");
-            Check(8, "Local check", "Local check");
-            Check(0, "");
-            Console.WriteLine($"CX chat original wire focus={input.FocusEvents} sent={input.Sent} pending={input.Events.Count} released={!TypingSignal.Focused}");
-            if (input.FocusEvents != 0 || input.Sent != 0 || input.Events.Count != 0 || TypingSignal.Focused || ChatService.WantsKey)
-                throw new InvalidDataException("Unexpected sender result without an original game.");
+            ChatSendCheck.Run(input, Check);
             int existing = ChatService.LineCount;
             ChatService.EchoLocal("Chat input");
             int retained = ChatService.LineCount;
@@ -100,6 +93,7 @@ internal static unsafe class ChatWindowCheck
                 throw new InvalidDataException("CX did not present the active typing strip.");
             if (CX.Engine.EngineFn.SdlSetClipboardText != null || CX.Engine.EngineFn.SdlGetClipboardText != null)
                 throw new InvalidDataException("A private editor test must not reach the desktop clipboard.");
+            ChatSendCheck.Edge(input, true);
             Check(9, "x?", "😀");
             Check(3, "x");
             Check(3, "");
@@ -125,12 +119,15 @@ internal static unsafe class ChatWindowCheck
             Check(2, "");
             if (ChatService.WantsKey || UiHost.AnyKeyboardOwner)
                 throw new InvalidDataException("Physical Escape did not release chat.");
+            ChatSendCheck.Edge(input, false);
             completion.Verify(Check, RefuseRetired, present);
             Check(18, "/", "/");
             Check(18, "//", "/");
             Check(5, "//", ctrl: true);
             Check(3, "");
             Check(0, "");
+            ChatSendCheck.Edge(input, true);
+            ChatSendCheck.Edge(input, false);
             if (ChatService.WantsKey || input.Events.Count != 0)
                 throw new InvalidDataException("Empty submit sent text or retained focus.");
             if (Environment.GetEnvironmentVariable("NWNANALOG_DIALOG_PAGES") is { Length: > 0 } path)
@@ -170,6 +167,8 @@ internal static unsafe class ChatWindowCheck
                             throw new InvalidDataException("Escape crossed from the typing line to a conversation.");
                         if (!Key(2) || DialogService.StandaloneOpen || UiHost.WindowEscape != null)
                             throw new InvalidDataException("The next Escape missed the conversation.");
+                        ChatSendCheck.Edge(input, true);
+                        ChatSendCheck.Edge(input, false);
                         LiveClient.CheckKeyOutput(area, serial, owner, id, uint.MaxValue, true);
                         present();
                         Console.WriteLine($"CX chat overlap stock={stock} first=typing second=abort");
@@ -190,10 +189,16 @@ internal static unsafe class ChatWindowCheck
             UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
             if (ChatService.WantsKey || UiHost.AnyKeyboardOwner || ChatService.Edit.Length != 0)
                 throw new InvalidDataException("Lost focus retained keyboard ownership.");
+            ChatSendCheck.Edge(input, true);
+            ChatSendCheck.Edge(input, false);
             ChatService.SetStandaloneForeground(true);
             ChatService.Open();
             if (!ChatService.WantsKey) throw new InvalidDataException("CX did not reopen chat.");
+            ChatSendCheck.Edge(input, true);
+            int beforeTravel = input.FocusEvents;
             ChatService.ReleaseStandaloneArea();
+            if (input.FocusEvents != beforeTravel + 1 || input.Events.Count != 0 || TypingSignal.Focused)
+                throw new InvalidDataException("An area left a typing request for its replacement.");
             RefuseRetired();
             if (ChatService.WantsKey || ChatService.StandaloneAreaActive || ChatService.LineCount != retained)
                 throw new InvalidDataException("Chat travel did not keep only the backlog.");
@@ -203,6 +208,11 @@ internal static unsafe class ChatWindowCheck
             if (!ChatService.WantsKey || ChatService.LineCount != retained)
                 throw new InvalidDataException("CX lost the active connection on area return.");
             ChatClockCheck.Returned(present);
+            ChatSendCheck.Edge(input, true);
+            int beforeDisconnect = input.FocusEvents;
+            ChatService.ReleaseStandalone();
+            if (input.FocusEvents != beforeDisconnect || input.Events.Count != 0 || TypingSignal.Focused)
+                throw new InvalidDataException("Chat emitted a focus event after disconnect.");
         }
         finally
         {

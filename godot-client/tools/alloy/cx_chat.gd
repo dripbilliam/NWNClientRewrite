@@ -696,6 +696,30 @@ func _tell(name: String, by_account: bool) -> void:
 	_failure = ClassDB.class_call_static(BACKEND, &"cx_chat_tell", generation, view, name, int(by_account))
 	if _failure.is_empty(): _failure = _receive()
 
+func _outgoing(event: Array) -> String:
+	if event[0] == "typing":
+		if event[1] not in [1, 2]: return "Unexpected CX chat focus event"
+		keyboard = event[1] == 1
+		ui.desktop.command({"kind":"native-panel", "panel":"chat-focus", "open":keyboard, "mode":event[2]})
+		return ""
+	# The network API carries engine bytes in a lossless CP1252 string.
+	var body := Codec.encode(event[4], 0, true)
+	if not body.ready: return body.reason
+	var message := {"kind":"chat", "channel":event[1], "text":Binary.new(body.bytes).text(0,body.bytes.size())}
+	if event[1] == 4:
+		var recipient := Codec.encode(event[3], 0, true)
+		if not recipient.ready: return recipient.reason
+		var name := Binary.new(recipient.bytes).text(0,recipient.bytes.size())
+		if event[2] >= 0:
+			# Keep the account from submission for the session's live ID check.
+			message.playerId = event[2]
+			message.playerAccount = name
+		else:
+			# CX can explicitly request by-name delivery with an empty target.
+			message.recipient = name
+	ui.desktop.command(message)
+	return ""
+
 func _receive() -> String:
 	while _attached():
 		var event: Variant = ClassDB.class_call_static(BACKEND, &"cx_chat_event", generation, view)
@@ -710,25 +734,9 @@ func _receive() -> String:
 				append_message({"text":event[4], "system":true})
 			"copy":
 				DisplayServer.clipboard_set(event[4])
-			"typing":
-				if event[1] not in [1, 2]: return "Unexpected CX chat focus event"
-				keyboard = event[1] == 1
-				ui.desktop.command({"kind":"native-panel", "panel":"chat-focus", "open":keyboard, "mode":event[2]})
-			"send":
-				# The network API carries engine bytes in a lossless CP1252 string.
-				var body := Codec.encode(event[4], 0, true)
-				if not body.ready: return body.reason
-				var message := {"kind":"chat", "channel":event[1], "text":Binary.new(body.bytes).text(0,body.bytes.size())}
-				if event[2] >= 0:
-					var player := Reply.player(ui.desktop.state.get("players", []), event[2])
-					if player.is_empty(): return "Chat recipient retired before submission"
-					message.playerId = event[2]
-					message.playerAccount = player.name
-				elif not event[3].is_empty():
-					var recipient := Codec.encode(event[3], 0, true)
-					if not recipient.ready: return recipient.reason
-					message.recipient = Binary.new(recipient.bytes).text(0,recipient.bytes.size())
-				ui.desktop.command(message)
+			"typing", "send":
+				var error := _outgoing(event)
+				if not error.is_empty(): return error
 			_:
 				return "Unexpected CX chat event"
 	return ""

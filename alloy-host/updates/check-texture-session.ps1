@@ -63,6 +63,7 @@ $queue.Enqueue('tools/alloy/texture_locations_check.gd')
 $queue.Enqueue('tools/alloy/menu_pin_check.gd')
 $queue.Enqueue('tools/alloy/spell_catalog_check.gd')
 $queue.Enqueue('tools/alloy/chat_clock_check.gd')
+$queue.Enqueue('tools/alloy/chat_send_check.gd')
 if ($DialogModule) { $queue.Enqueue('tools/alloy/dialog_inputs_check.gd') }
 while ($queue.Count) {
     $script = $queue.Dequeue()
@@ -431,6 +432,17 @@ if ($rc -or
     throw 'CX storm model session failed.'
 }
 
+$chatLog = Join-Path $fixture 'chat-send.txt'
+& $godot --headless --audio-driver Dummy --path $project --no-header --quit-after 150 --script res://tools/alloy/chat_send_check.gd -- $env:NWNANALOG_SPELL_PLAYERS 2>&1 |
+    Out-File -LiteralPath $chatLog -Encoding utf8
+if ($LASTEXITCODE -or (Select-String -LiteralPath $chatLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+    !(Select-String -LiteralPath $chatLog -SimpleMatch 'CX chat desktop requests=41' -Quiet)) {
+    Get-Content -LiteralPath $chatLog -Tail 14
+    throw 'Outgoing CX desktop requests failed.'
+}
+& node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-chat
+if ($LASTEXITCODE) { throw 'CX outgoing chat packets failed.' }
+
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-preparation
 if ($LASTEXITCODE) { throw 'CX spell preparation failed in the installed Chapter 1 server session.' }
 if ($DialogModule) {
@@ -532,6 +544,7 @@ foreach ($sessionLog in $log,$modelLog) {
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX chat overlap stock=(True|False) first=typing second=abort$').Count -ne 4) -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat module hours=3 early=3 drawn=3 midnight=retained stale=refused invalid=2 history=stable').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat incoming installed=2 dm=2 bytes=1 clipped=1 rejected=5 stale=refused borrowed=released').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat outgoing sends=11 focus=30 channels=6 tells=5 suppressed=4 echo=bytes identity=retained prefill=3').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat completion reads=8 loss=1 order=reversed cycle=stable duplicates=collapsed hidden=excluded self=excluded tell=closed travel=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat keys enter=2 scalar=1 erase=2 copy=1 cut=1 paste=1 slash=2 cancel=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat surfaces=2 text=owned focus=released travel=retained disconnect=clean').Count -ne 2 -or

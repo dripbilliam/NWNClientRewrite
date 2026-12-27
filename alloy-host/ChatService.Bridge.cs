@@ -98,6 +98,9 @@ public sealed unsafe partial class ChatService
     {
         if (_session is not { Area: true } session) return;
         StandaloneFocusLost();
+        // The normal window close drains first. Once detached, anything left
+        // belongs to the old area and cannot be delivered on the next one.
+        session.Input.Events.Clear();
         session.Area = false;
         ReleaseAreaFrames();
     }
@@ -112,6 +115,7 @@ public sealed unsafe partial class ChatService
         }
         finally
         {
+            session.Input.Events.Clear();
             UiHost.RemoveChordConsumer(session.Slash);
             if (_uiWindow != null) UiHost.Unregister(_uiWindow);
             if (session.Above != null) UiHost.Unregister(session.Above);

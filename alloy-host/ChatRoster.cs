@@ -28,8 +28,9 @@ internal sealed unsafe partial class ChatConnection : IPlayerResolver
     public uint? Resolve(string name)
     {
         if (name.Length == 0) return null;
-        foreach (var p in _players) if (string.Equals(p.Value.Character, name, StringComparison.OrdinalIgnoreCase)) return p.Key;
 #if NWNANALOG_STANDALONE
+        foreach (var p in _players)
+            if (p.Key != uint.MaxValue && CX.Framework.Native.EngineText(p.Value.Character) == name) return p.Key;
         return null;
     }
 
@@ -40,8 +41,14 @@ internal sealed unsafe partial class ChatConnection : IPlayerResolver
     public uint? ResolvePlayer(string name)
     {
         if (name.Length == 0) return null;
-#endif
+        // Pinned tabs use the original byte string. Typed /tp names come from the editor.
+        foreach (var p in _players)
+            if (p.Key != uint.MaxValue && (p.Value.Account == name || CX.Framework.Native.EngineText(p.Value.Account) == name))
+                return p.Key;
+#else
+        foreach (var p in _players) if (string.Equals(p.Value.Character, name, StringComparison.OrdinalIgnoreCase)) return p.Key;
         foreach (var p in _players) if (string.Equals(p.Value.Account, name, StringComparison.OrdinalIgnoreCase)) return p.Key;
+#endif
         return null;
     }
 }
