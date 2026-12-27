@@ -34,7 +34,7 @@ internal static unsafe class InventoryFrameCheck
     private static JsonDocument Read(string variable) =>
         JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable(variable)!));
 
-    internal static void Run(bool reentry, Action present, SeamRegistry registry)
+    internal static void Run(bool reentry, Action present, SeamRegistry registry, Action<Window> checkDialog)
     {
         using var players = Read("NWNANALOG_SPELL_PLAYERS");
         using var doc = Read("NWNANALOG_SPELL_INPUTS");
@@ -305,6 +305,7 @@ internal static unsafe class InventoryFrameCheck
             if (first.LootShown || contained.Any(id => first.Loot.Find(id) >= 0) || first.Dragging || UiHost.HasPointerGrab)
                 throw new InvalidDataException("Owned bag survived closure.");
             Console.WriteLine($"CX inventory owned bag reentry={reentry} child={child:x} closed=clean");
+            checkDialog(primary);
         }
         finally
         {

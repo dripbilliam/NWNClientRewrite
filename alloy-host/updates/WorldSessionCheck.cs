@@ -720,7 +720,9 @@ internal static unsafe class WorldSessionCheck
                 spells.Verify();
                 SpellChoiceCheck.Run(log, hooks, registry, reentry, PresentSpellFrame, PresentAndRead);
                 QuickbarSpellCheck.Run(reentry, PresentSpellFrame);
-                InventoryFrameCheck.Run(reentry, PresentSpellFrame, registry);
+                InventoryFrameCheck.Run(reentry, PresentSpellFrame, registry, inventory =>
+                    LiveClient.CheckDialogPanel(registry, area => CX.Services.Dialog.DialogService.CheckEscapeOrder(
+                        log, hooks, inventory, PresentDialogFrame, area)));
                 LiveClient.CheckDialogPanel(registry, area =>
                     CX.Services.Dialog.DialogService.CheckWindow(log, hooks, reentry, PresentDialogFrame, area));
                 SpellCatalogCheck.Run(reentry);
