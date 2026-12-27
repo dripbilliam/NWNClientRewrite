@@ -22,10 +22,22 @@ namespace NWNAnalog.AlloyHost
         internal static bool Route(InventoryInput? input, int button, bool down, int x, int y, int wheel, bool nui, bool gui)
         {
             // A menu can receive the next press before a new inventory publication.
-            if (nui || CX.Services.NuiItems.ItemMenuService.IsOpen) input?.ClearWorld();
-            else input?.BeginWorldDispatch(button, x, y, gui);
+            if (nui || CX.Services.NuiItems.ItemMenuService.IsOpen)
+            {
+                input?.ReleaseOffer();
+                input?.ClearWorld();
+            }
+            else
+            {
+                if (input?.CursorPixel != (x, y)) input?.ReleaseOffer();
+                input?.BeginWorldDispatch(button, x, y, gui);
+            }
             try { return Dispatch(input, button, down, x, y, wheel, nui, gui); }
-            finally { input?.ClearWorld(); }
+            finally
+            {
+                input?.ClearWorld();
+                if (button == 1 && !down) input?.ReleaseOffer();
+            }
         }
 
         private static bool Dispatch(InventoryInput? input, int button, bool down, int x, int y, int wheel, bool nui, bool gui)

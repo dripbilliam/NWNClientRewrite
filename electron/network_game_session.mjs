@@ -1264,6 +1264,14 @@ export class NetworkGameSession extends EventEmitter {
    if(['add','remove','move'].includes(operation)){
     const item=this.world.registry.get(itemId),channel=operation==='add'?'R':'B';
     if(state.ownLocked||item?.inventoryLocation?.ownerId!==actor.id||item.inventoryLocation.channel!==channel||item.replicationRemoved||!this.world.inventories.get(channel)?.entries.some(e=>e.id===itemId))throw Error('Native barter item selection is stale or locked');
+    if(this.world.cxInventory&&channel==='B'){
+     const where=item.inventoryLocation;
+     if(sourceCell?.channel!=='B'||sourceCell.ownerId!==actor.id||item.inventoryLocationStatus!=='current'||
+        !Number.isSafeInteger(sourceCell.inventoryAdmission)||sourceCell.inventoryAdmission<=0||sourceCell.inventoryAdmission!==item.inventoryAdmission||
+        !Number.isSafeInteger(sourceCell.addSerial)||sourceCell.addSerial!==where.addSerial||
+        sourceCell.x!==where.x||sourceCell.y!==where.y||sourceCell.stack!==(item.item?.stackSize??item.item?.field454??1))
+      throw Error('Native barter offer changed');
+    }
    }else if(operation==='accept'){
     if(!state.ownLocked||!state.otherLocked)throw Error('Both native barter offers must be locked');
     if(value&&offerLockRevision!==undefined&&offerLockRevision!==state.offerLockRevision)throw Error('The locked barter offer changed before acceptance');

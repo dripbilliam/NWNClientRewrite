@@ -109,7 +109,8 @@ func command(operation: String,extra: Dictionary={}) -> void:
 	signature=""; emit_command(operation,extra); refresh()
 func payload(id: int) -> Dictionary:
 	if not active() or bool(state.ownLocked) or pending.has("close") or not own_rows.has(id) or pending.has("item:"+str(id)): return {}
-	return {"kind":"native-barter-item","dragOwner":get_instance_id(),"generation":epoch,"actorId":actor,"serial":int(state.serial),"itemId":id,"signature":own_rows[id].signature}
+	return {"kind":"native-barter-item","dragOwner":get_instance_id(),"generation":epoch,"actorId":actor,"serial":int(state.serial),"itemId":id,
+			"partnerId":int(state.partnerId),"receipt":own_rows[id].receipt.duplicate(),"signature":own_rows[id].signature}
 func _owns_item_drag(data: Variant,serial: int) -> bool:
 	return (data is Dictionary and data.get("kind")=="native-barter-item"
 		and int(data.get("dragOwner",-1))==get_instance_id()
@@ -124,12 +125,23 @@ func _cancel_owned_drag(serial: int) -> void:
 func can_remove(data: Variant) -> bool:
 	if not active() or bool(state.ownLocked) or pending.has("close") or pending.has("lock") or not _owns_item_drag(data,int(state.serial)): return false
 	var id:=int(data.get("itemId",-1))
-	return own_rows.has(id) and str(data.get("signature",""))==str(own_rows[id].signature) and not pending.has("item:"+str(id))
+	if not own_rows.has(id) or pending.has("item:"+str(id)) or data.get("partnerId")!=state.partnerId: return false
+	var source: Dictionary=objects.get(id,{})
+	var cell: Variant=source.get("inventoryLocation")
+	if not cell is Dictionary or cell.get("channel")!="B" or cell.get("ownerId")!=actor or source.get("replicationRemoved",false) \
+			or source.get("inventoryLocationStatus")!="current": return false
+	var receipt:=[source.get("nativeLifetime"),source.get("clientKnownLifetime"),source.get("inventoryAdmission"),cell.get("addSerial")]
+	return data.get("receipt")==receipt and own_rows[id].receipt==receipt and data.get("signature")==own_rows[id].signature
 func item_command(operation: String,id: int,x: int=255,y: int=255) -> void:
 	var object: Dictionary=objects.get(id,{})
 	if object.is_empty() or pending.has("item:"+str(id)): return
 	var command := {"itemId":id,"x":x,"y":y}
 	if operation=="add": command.sourceCell=owner_ui.inventory._action_cell(id)
+	elif operation in ["remove","move"]:
+		if not own_rows.has(id): return
+		var row: Dictionary=own_rows[id]
+		command.sourceCell={"channel":"B","ownerId":actor,"x":row.x,"y":row.y,"stack":row.stack,
+				"inventoryAdmission":row.receipt[2],"addSerial":row.receipt[3]}
 	pending["item:"+str(id)]={"signature":Cache.digest(var_to_bytes([object.get("item"),object.get("inventoryLocation")]))}
 	signature=""
 	emit_command(operation,command)

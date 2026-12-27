@@ -8,6 +8,142 @@ namespace NWNAnalog.Upgrade;
 
 internal static unsafe partial class InventoryLifecycleCheck
 {
+    private static void CheckReclaim(InventoryInput player, InventoryWindow bag, InventoryEvents commands,
+                                     uint partner, JsonElement trade)
+    {
+        var held = trade.GetProperty("held");
+        var offers = trade.GetProperty("offers");
+        uint item = held.GetProperty("item").GetUInt32();
+        var own = offers.GetProperty("items").EnumerateArray().Single(v =>
+            v.GetProperty("own").GetBoolean() && v.GetProperty("item").GetUInt32() == item);
+        long serial = trade.GetProperty("serial").GetInt64();
+        int view = offers.GetProperty("view").GetInt32();
+        int w = own.GetProperty("width").GetInt32(), h = own.GetProperty("height").GetInt32();
+        var returned = trade.GetProperty("returned");
+        int x = returned.GetProperty("x").GetInt32(), y = returned.GetProperty("y").GetInt32();
+        if (returned.GetProperty("ownerId").GetUInt32() != player.PlayerId || returned.GetProperty("channel").GetString() != "R" ||
+            w != 2 || h != 2 || held.GetProperty("recipe").GetInt32() < 0 || commands.Count != 0)
+            throw new InvalidDataException("Expected the held two-cell player offer and accepted backpack return.");
+        player.ReclaimItem = commands.Reclaim;
+        player.SetBarter(serial, partner, false);
+        player.BarterAdd(item);
+        const string policy = "inventory.reclaim.route";
+        string before = ServerPolicy.Str(policy, "");
+        var sender = ServerPolicy.Send;
+        var sent = new List<string>();
+        (int X, int Y) Position(int page)
+        {
+            bag.SetPage(page);
+            bag.Model.Arrived(page);
+            for (int py = (int)bag.Y; py < bag.Y + bag.H; py += 7)
+                for (int px = (int)bag.X; px < bag.X + bag.W; px += 7)
+                {
+                    var hit = bag.HitTest(px, py);
+                    if (hit.Kind == InvHitKind.Cell && hit.X == x + 1 && hit.Y == InventoryModel.Flip(y, h) + 1 + page * InventoryModel.Rows &&
+                        InventoryService.PlayerBagHit(px, py)) return (px, py);
+                }
+            throw new InvalidDataException("Missing backpack destination.");
+        }
+        void Capture((int X, int Y) at)
+        {
+            player.PointerState(false, false, false, 1, false);
+            player.WorldPixel(at.X, at.Y);
+            player.InteractionFacts(false, true, default);
+            player.CaptureOffer(view, item, w, h);
+            if (bag.BoxDrag(out var kind) != (item, w, h) || kind != InvActKind.Reclaim)
+                throw new InvalidDataException("CX did not recognize the held offer.");
+        }
+        void Release((int X, int Y) at, bool nui = false)
+        {
+            if (HudPointer.Route(player, 1, false, at.X, at.Y, 0, nui, false) || bag.BarterDrag().W != 0)
+                throw new InvalidDataException("Trade retained the borrowed release.");
+        }
+        void Expect(int col, int row)
+        {
+            Receipt a = default;
+            if (commands.Count != 1 || commands.WriteNext((nint)(&a), &Receive) != 0 || commands.Count != 0 ||
+                !a.Reclaim || a.Serial != serial || a.Partner != partner || a.Destination != view || a.Item != item ||
+                a.X != col || a.Y != row)
+                throw new InvalidDataException("Incorrect native trade return request.");
+        }
+        try
+        {
+            var cell = Position(0);
+            ServerPolicy.Send = (_, body) => sent.Add(body);
+            if (!ServerPolicy.Set(policy, "server")) throw new InvalidDataException("No CX reclaim policy.");
+            Capture(cell);
+            Release(cell);
+            if (commands.Count != 0 || sent.Count != 1 || sent[0] != $"inventory.reclaim;{item:x};0;{x};{y};0")
+                throw new InvalidDataException("Unexpected reclaim policy output.");
+            if (!ServerPolicy.Set(policy, "deny")) throw new InvalidDataException("Cannot deny reclaim.");
+            Capture(cell);
+            Release(cell);
+            if (!ServerPolicy.Set(policy, before)) throw new InvalidDataException("Cannot restore reclaim.");
+            Capture(cell);
+            InventoryService.StandalonePointerLost();
+            Release(cell);
+            Capture(cell);
+            player.SetBarter(serial, partner, true);
+            Release(cell);
+            player.SetBarter(serial, partner, false);
+            Capture(cell);
+            player.Withdraw(item);
+            player.BarterAdd(item);
+            Release(cell);
+            Capture(cell);
+            Release(cell, nui: true);
+            Capture(cell);
+            Release((cell.X + 1, cell.Y));
+            Capture(cell);
+            var cover = new Window(cell.X - 3, cell.Y - 3, 9, 9) { Layer = UiLayer.Popup };
+            try
+            {
+                if (UiHost.HitTest(cell.X, cell.Y) != cover || bag.BarterDrag().W != 0)
+                    throw new InvalidDataException("Covered offer still reached the backpack.");
+                Release(cell);
+            }
+            finally { UiHost.Unregister(cover); }
+            Capture(cell);
+            player.BagAdd(item, y);
+            player.BarterAdd(item);
+            Release(cell);
+            Capture(cell);
+            player.Modal = true;
+            try { Release(cell); }
+            finally { player.Modal = false; }
+            Capture(cell);
+            player.SetBarter(-1, InventoryModel.Invalid, false);
+            Release(cell);
+            player.SetBarter(serial, partner, false);
+            if (commands.Count != 0 || sent.Count != 1) throw new InvalidDataException("Stale offer sent.");
+            Capture(cell);
+            Release(cell);
+            Expect(x, y);
+            Release(cell);
+            if (commands.Count != 0) throw new InvalidDataException("Replayed previous capture.");
+            var later = Position(1);
+            Capture(later);
+            Release(later);
+            Expect(x, y + InventoryModel.Rows);
+            bag.SetPage(0);
+            var title = ((int)bag.X + 12, (int)bag.Y + 9);
+            Capture(title);
+            Release(title);
+            Expect(InventoryWindow.AutoCell, InventoryWindow.AutoCell);
+            if (bag.Model.Find(item) >= 0 || sent.Count != 1)
+                throw new InvalidDataException("Client predicted trade membership or emitted twice.");
+        }
+        finally
+        {
+            ServerPolicy.Send = sender;
+            if (!ServerPolicy.Set(policy, before)) throw new InvalidDataException("Restore reclaim policy.");
+            player.SetBarter(-1, InventoryModel.Invalid, false);
+            player.InteractionFacts(false, false, default);
+            player.Withdraw(item);
+        }
+        Console.WriteLine("CX inventory reclaim held=2x2 callback=matched page=matched auto=matched policy=matched covered=clean retired=clean");
+    }
+
     // Opt-in input from a verified local two-player visit. Only the pointer
     // position and panel geometry are controlled here. No network or login.
     private static void CheckBarterGold(ExtenderLog log, HookService hooks, InventoryInput input,
@@ -173,6 +309,7 @@ internal static unsafe partial class InventoryLifecycleCheck
                 if (InventoryService.CheckGoldCarry != 1 || !InventoryService.StandaloneKeyboard)
                     throw new InvalidDataException("Closing a trade discarded the regular purse carry.");
                 Key(0);
+                CheckReclaim(input, view, commands, partner, trades[0]);
                 InventoryService.SetStandaloneVisible(false, false);
                 Quiet();
             }

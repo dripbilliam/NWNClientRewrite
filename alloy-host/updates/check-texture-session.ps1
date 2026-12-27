@@ -133,7 +133,8 @@ try {
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory gold purse=matched labels=matched keys=matched popup=first carry=cancelled feet=once balance=unchanged empty=closed denied=closed').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory gold modal suppression=False captured=False carry=1').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory gold font live=both stale=ignored replacement=preserved cancel=clean').Count -ne 3 -or
-        ($BarterReceipt -and !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory barter receipts=2 bag=closed offers=2 callback=matched regular=kept balance=unchanged lock=clean close=clean policy=clean stale=clean' -Quiet)) -or
+        ($BarterReceipt -and !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory reclaim held=2x2 callback=matched page=matched auto=matched policy=matched covered=clean retired=clean' -Quiet)) -or
+    ($BarterReceipt -and !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory barter receipts=2 bag=closed offers=2 callback=matched regular=kept balance=unchanged lock=clean close=clean policy=clean stale=clean' -Quiet)) -or
     !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory lifecycle owners=3 windows=3 callbacks=1 status=matched pages=1,0 repository=9 search=clean grab=clean released=clean' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory original bag=2 admitted=0 seq=unchanged' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory window items=9 words=13 right=matched hidden=clear reopen=clean grab=released' -Quiet) -or

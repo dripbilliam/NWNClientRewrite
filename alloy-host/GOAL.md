@@ -1417,6 +1417,12 @@ Self-approved in the existing user-approved barter gold scope after verifying or
 
 Carry forward only the existing f8a1ad94 trade receipt, player inventory prompt entry, cancellation, actual grid and gold offer callback in a separate standalone CX InventoryService.Barter.Bridge.cs. Select this input at the two points in InventoryService.Gold.cs that have no extension point: clearing the trade origin when prompt and carry end, and reading the tagged trade destination after UiHost coverage and before a world pick. Keep CX Layout, OpenGold, GoldEscape, DropCell, Routed, current input ordering and the normal world route. Supply the native GUI hit for the same dispatch only and the real panel hit and offer queue in NWNAnalog. Preserve the original-game path, pristine sources and authority. No fake trade objects, automatic placement, host cell calculation, item transfer, Rust change or unrelated UI change.
 
+### 179. Connect the standalone CX Reclaim action to the inventory sender
+
+Self-approved under the inventory handoff after verifying origin/main 061ae34a51f0ebe7c3ccd8f1d33778b6a9777f74 and matching standalone v0.18.6 bundle 05309ec43d16ab4f0fa795cf3700cb596391477a. With only project-side inputs, InventoryInteraction.Bridge.cs bound the existing InventoryWindow.BarterDrag delegate. The installed menu check with a previously verified two-player 2x2 trade receipt and controlled pointer produced the original inventory.reclaim server-policy event for the recorded backpack cell (2,4). Returning to the default policy reached the original Reclaim action, logged no connection to the server and yielded exactly zero outbound callbacks. Rust send_barter_remove requires the original game message pointer and send function. There is no standalone sender registration on that call. Replacing Act or forcing a server policy would bypass the native route.
+
+Limit the separate branch change to the standalone output selector on InventoryNative.Reclaim next to Buy. Forward the actual item and CX wire coordinates to the admitted player input. Keep all external input and lifetime code in the NWNAnalog project, including InventoryInteraction.Bridge.cs. Preserve native BoxDrag, StoreRelease, StoreCell, policy, coordinate conversion, MarkPending, Rust and the original game path. No host placement or prediction of the server result in the upgrade.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

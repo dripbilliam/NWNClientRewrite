@@ -60,6 +60,8 @@ namespace CX.Services.Inventory
             _viewAttached && window != null && (window == _window || window == _goldState.Win);
 
         internal static bool StandaloneHit(int x, int y) => OwnsStandaloneWindow(UiHost.HitTest(x, y));
+        internal static bool PlayerBagHit(int x, int y) =>
+            PlayerPresented && _inv.Open && !_goldState.Win!.SuppressChords && UiHost.HitTest(x, y) == _window;
 
         internal static bool SuspendedForInput(Window window) =>
             window == _associate?.Surface ? !AssociatePresented :

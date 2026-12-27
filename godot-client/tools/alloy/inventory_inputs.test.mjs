@@ -13,6 +13,7 @@ import {NativeMessageWriter} from '../../../src/native_message.js';
 import {decodeServerGameMessage} from '../../../src/network_game_messages.js';
 import {NetworkWorld} from '../../../src/network_world.js';
 import {storeRequest} from '../../../src/network_store.js';
+import {barterRequest} from '../../../src/network_barter.js';
 import {NativeCommandPump} from '../native-command-pump.mjs';
 import {RawCombatEvents} from '../raw-combat-events.cjs';
 
@@ -921,6 +922,55 @@ test('CX world drops keep the player, target and source item admissions through 
  await assert.rejects(drop(ground),/world target changed/);
  assert.equal(life.existingToken(actor),null);
  assert.equal(sent.length,4);
+});
+
+test('CX trade return follows the held offer through native dispatch without predicting the backpack',async t=>{
+ const {s,sent,deliver}=harness(),itemId=0x80000010,partner=0xfffffffe;
+ t.after(()=>s.disconnect());
+ const w=s.world;
+ w.cxInventory=true;
+ w.registry.addObjectAtPos(partner,{id:partner,objectType:5,areaId:AREA});
+ w.apply({kind:'barter-start',firstId:PC,secondId:partner});
+ const add={action:'inventory',channel:'B',operation:'A',id:itemId,x:0,y:8,item:{baseItem:1,field454:1}};
+ const remove={action:'inventory',channel:'B',operation:'D',id:itemId};
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ const raw=new RawCombatEvents(),replies=[],dispatch=nativeActions(s,replies,{},true);
+ const cell=()=>{
+  const item=w.registry.get(itemId),row=w.entityDisclosures.transportRow(item,raw.object(item));
+  assert.equal(row.inventoryLocationStatus,'current');
+  return {...row.inventoryLocation,inventoryAdmission:row.inventoryAdmission,stack:row.item.stackSize??row.item.field454??1};
+ };
+ const scope={areaId:AREA,areaGeneration:2,actorId:PC,targetId:partner,itemId,serial:w.barter.serial};
+ const reclaim=(sourceCell,x=2,y=4)=>s.barterInput({...scope,operation:'remove',sourceCell,x,y});
+ await update(add);
+ const old=cell();
+ assert.equal(old.channel,'B');
+ assert.ok(old.inventoryAdmission>0&&old.addSerial>0);
+ await update(remove,add);
+ const current=cell();
+ assert.notEqual(old.inventoryAdmission,current.inventoryAdmission);
+ for(const bad of [undefined,old,{...current,stack:2},{...current,ownerId:partner},{...current,x:1},
+                   {...current,addSerial:old.addSerial},{...current,inventoryAdmission:old.inventoryAdmission}]){
+  await assert.rejects(reclaim(bad),/offer changed/);
+ }
+ await assert.rejects(s.barterInput({...scope,operation:'move',sourceCell:old,x:1,y:1}),/offer changed/);
+ assert.equal(sent.length,0);
+ const request={kind:'native-barter',operation:'remove',generation:2,areaId:AREA,actorId:PC,targetId:partner,
+  connection:1,serial:w.barter.serial,itemId};
+ await dispatch({...request,sourceCell:old,x:2,y:4});
+ assert.equal(replies.shift().accepted,false);
+ assert.equal(sent.length,0);
+ for(const [x,y] of [[2,4],[2,10],[255,255]]){
+  await dispatch({...request,sourceCell:current,x,y});
+  assert.equal(replies.shift().accepted,true);
+  assert.deepEqual(sent.at(-1),[...barterRequest({operation:'remove',targetId:partner,itemId,x,y})]);
+  assert.deepEqual(cell(),current);
+ }
+ w.apply({kind:'barter-lock',initiator:true,value:true});
+ await assert.rejects(reclaim(current),/locked/);
+ w.apply({kind:'barter-close',completed:false});
+ await assert.rejects(reclaim(current),/stale/);
+ assert.equal(sent.length,3);
 });
 
 test('a withdrawn drag cannot act on the same item re-admitted in the same cell',async t=>{

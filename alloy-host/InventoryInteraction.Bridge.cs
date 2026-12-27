@@ -1,16 +1,18 @@
 #if NWNANALOG_STANDALONE
 namespace CX.Services.Inventory;
 
-// The window consumes these three native delegates. Its own MouseMove and
+// The window consumes these native delegates. Its own MouseMove and
 // MouseButton receive the actual delivered coordinates through HudPointer.
 internal sealed partial class InventoryInput
 {
     internal Action<uint, int, int, int> Purchase = null!;
     internal Action<uint> TargetItem = null!;
+    internal Action<long, uint, int, uint, int, int> ReclaimItem = null!;
     private sealed class Interaction
     {
         internal bool Targeting, Dragging;
         internal (uint Oid, int W, int H, int View) Stock;
+        internal (long Serial, uint Partner, int View, uint Oid, int W, int H) Offer;
         internal (uint Oid, int W, int H) ReadStock() => (Stock.Oid, Stock.W, Stock.H);
     }
     private Interaction? _interaction;
@@ -19,6 +21,7 @@ internal sealed partial class InventoryInput
     {
         var state = _interaction = new Interaction();
         window.StoreDrag = state.ReadStock;
+        window.BarterDrag = () => _interaction == state ? ReadOffer() : default;
         window.EngineDragging = () => state.Dragging;
         window.Targeting = () => state.Targeting;
     }
@@ -29,12 +32,44 @@ internal sealed partial class InventoryInput
     {
         var state = _interaction ?? throw new InvalidOperationException("Detached inventory input.");
         state.Stock = default;
+        state.Offer = default;
         state.Targeting = targeting;
         state.Dragging = dragging;
         if (stock == default) return;
         if (!dragging || stock.Oid == InventoryModel.Invalid || stock.W <= 0 || stock.H <= 0 || stock.View <= 0)
             throw new InvalidDataException("Invalid merchant capture.");
         state.Stock = stock;
+    }
+
+    // Published with the current pointer state, independently of the last
+    // drawn drag icon. BoxDrag reads the same dimensions again in OnAction.
+    internal void CaptureOffer(int view, uint oid, int width, int height)
+    {
+        if (_interaction is not { Dragging: true } state || !CanBarter || Modal) return;
+        if (view <= 0 || oid == InventoryModel.Invalid || width <= 0 || height <= 0)
+            throw new InvalidDataException("Invalid trade capture.");
+        state.Offer = (BarterSerial, BarterPartner, view, oid, width, height);
+    }
+
+    internal void ReleaseOffer(uint? withdrawn = null)
+    {
+        if (_interaction is { } state && (withdrawn == null || state.Offer.Oid == withdrawn))
+            state.Offer = default;
+    }
+
+    private (uint Oid, int W, int H) ReadOffer()
+    {
+        if (_interaction is not { Dragging: true } state || state.Offer.View <= 0 || !CanBarter || Modal ||
+            CursorPixel is not { } at || !InventoryService.PlayerBagHit(at.X, at.Y)) return default;
+        var source = state.Offer;
+        return source.Serial == BarterSerial && source.Partner == BarterPartner
+            ? (source.Oid, source.W, source.H) : default;
+    }
+
+    internal void Reclaim(uint oid, int x, int y)
+    {
+        if (_interaction is not { } state || ReadOffer() is not { W: > 0 } offer || offer.Oid != oid) return;
+        ReclaimItem(BarterSerial, BarterPartner, state.Offer.View, oid, x, y);
     }
 
     internal void ReleaseStock()

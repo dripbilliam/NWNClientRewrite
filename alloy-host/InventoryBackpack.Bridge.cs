@@ -44,6 +44,7 @@ namespace CX.Services.Inventory
 
         internal void Withdraw(uint oid)
         {
+            ReleaseOffer(oid);
             Repository.Withdraw(oid);
             Items.Remove(oid);
             // These are owner input references. A replacement with the same numeric
@@ -52,10 +53,15 @@ namespace CX.Services.Inventory
             Worn.AsSpan().Replace(oid, InventoryModel.Invalid);
         }
 
-        internal void BagAdd(uint oid, int y) => Repository.Add(oid, y);
+        internal void BagAdd(uint oid, int y)
+        {
+            ReleaseOffer(oid);
+            Repository.Add(oid, y);
+        }
         internal void BarterAdd(uint oid)
         {
             if (Repository.Owner != PlayerId) throw new InvalidOperationException("Trade requires a player inventory.");
+            ReleaseOffer(oid);
             Repository.Barter(oid);
         }
 

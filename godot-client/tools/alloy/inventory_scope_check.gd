@@ -239,6 +239,47 @@ func _associate(raw: Dictionary) -> void:
 	windows.close()
 	_check(inventory.objects.has(ITEM), "associate shutdown erased shared primary objects")
 
+func _trade() -> void:
+	var trade = preload("res://systems/native_barter.gd").new()
+	trade.actor = ACTOR
+	trade.epoch = 3
+	trade.area = 7
+	trade.state = {"open":true,"actorId":ACTOR,"partnerId":ASSOCIATE,"areaId":7,"serial":12,"ownLocked":false}
+	var offer := _item(ITEM, "B", ACTOR)
+	offer.inventoryLocation.addSerial = 4
+	trade.objects[ITEM] = offer
+	trade.own_rows[ITEM] = {"signature":"same","receipt":[3,5,12,4],"x":2,"y":1,"stack":4}
+	var held: Dictionary = trade.payload(ITEM)
+	_check(trade.can_remove(held), "missing disclosed trade item")
+	trade.pending.lock = {}
+	_check(not trade.can_remove(held), "pending lock allowed a return")
+	trade.pending.clear()
+	offer.inventoryAdmission += 1
+	_check(not trade.can_remove(held), "disclosed item replaced before trade publication")
+	trade.own_rows[ITEM].receipt[2] = offer.inventoryAdmission
+	_check(not trade.can_remove(held) and trade.can_remove(trade.payload(ITEM)), "old press followed a reused trade id")
+	var desktop = preload("res://systems/native_game_desktop.gd").new()
+	desktop.actor_id = ACTOR
+	desktop.generation = 3
+	desktop.area_id = 7
+	desktop.objects[ACTOR] = {"id":ACTOR}
+	desktop.request.connect(_capture)
+	trade.owner_ui = {"tables_ready":false,"desktop":desktop}
+	var count := sent.size()
+	trade.remove_to(held, 2, 4)
+	_check(sent.size() == count, "stale offer reached the command sender")
+	var fresh: Dictionary = trade.payload(ITEM)
+	trade.remove_to(fresh, 2, 4)
+	trade.remove_to(fresh, 2, 4)
+	_check(sent.size() == count + 1 and sent.back() == {"actorId":ACTOR,"areaId":7,"generation":3,
+			"kind":"native-barter","operation":"remove","serial":12,"targetId":ASSOCIATE,"itemId":ITEM,
+			"x":2,"y":4,"sourceCell":{"channel":"B","ownerId":ACTOR,"x":2,"y":1,"stack":4,
+			"inventoryAdmission":13,"addSerial":4}}, "lost offer identity or sent more than once")
+	_check(offer.inventoryLocation.channel == "B", "trade return predicted server membership")
+	sent.resize(count)
+	desktop.free()
+	trade.free()
+
 func _run() -> void:
 	_bind()
 	var actor := {"id":ACTOR,"objectType":5,"nativeLifetime":7,"clientKnownLifetime":8}
@@ -248,6 +289,7 @@ func _run() -> void:
 	_items(raw, item)
 	_container(raw)
 	_merchant(raw, item)
+	_trade()
 	_associate(raw)
 	inventory.close()
 	_check(not inventory.ui.wanted and inventory.ui.blocked_store_generation == -1 and inventory.pending.is_empty(), "inventory shutdown retained state")
