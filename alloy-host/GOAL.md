@@ -1195,6 +1195,12 @@ Self-approved under the existing quickbar, standalone icon access and lifetime s
 
 Allow only the standalone cell, rotation and item artwork inputs at those three sites on the separate CX branch. Share the existing DrawGuiIcon cell drawing body with the held layer IDs and CX IconFrames.Of result. Bind those source fields, including palette rows and texture lifetime, in NWNAnalog ItemArtwork.Bridge.cs. Do not change the original game inputs, button decisions, layout, pairing, frame detection, rotation, layer drawing, shaders or Rust rules. Unverified armor selection, other windows and lifetimes remain separate checks.
 
+### 142. Supply the #39 armor candidates to the native v0.18.6 radial layer walk
+
+Self-approved under the user checkpoint rule after verifying published project 9e39369a76066d519422e026cadb490761b73637 and matching bundle 2e2b97bcf1c400b58a5ad951ff6a19acb1d2bc2e. On the installed nw_aarcl001 item the eager standalone registry rejected the entire icon on the genuinely absent ipm_belt000. With early acquisition and filtering removed, the same five candidate names and palette blocks reached the live item record, yet the separate bridge alone left zero held pairs and zero of four armor layers drawn after four Vulkan presentations. IconFrames can measure the frame and NuiItemIcons can composite a window image. Neither returns a live layer set. The radial walk takes original CGuiIcon and CArmorIcon pointers, then invokes the original texture finder. The existing Rust predicate does not perform the walk. Replicating the loop, manufacturing pointers or preselecting valid layers in our host would defeat the handoff.
+
+Allow only the existing standalone item record as an armor source inside RadialIcons on the separate update branch. Bind the received names and schemes to the original walk and omit the original-engine texture lookup for that source. Keep CX CxPlt, Pair, the compacted row index, loading and default rules, drawing, Rust and original-game reads intact. The project bridge releases the existing cache on last owner departure. No new cache, replacement artwork, pristine source or retained renderer changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

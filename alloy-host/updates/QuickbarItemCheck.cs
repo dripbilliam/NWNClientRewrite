@@ -170,21 +170,28 @@ internal static class QuickbarItemCheck
                 throw new InvalidDataException("Lost the received armor source.");
             shared.Set(item, source.Kind, source.Width, source.Height, source.CanRotate, names, rows);
             icons.Remove(item);
+            if (state == "tinted" && (rows[16] != 1280 + 42 || rows[26] != 1280 + 33 || rows[36] != 1280 + 17 || rows[46] != 1280 + 29))
+                throw new InvalidDataException("Lost the individual torso, belt or shoulder dyes.");
+            int pending = 0;
             string fallback = System.Text.Encoding.ASCII.GetString(RadialIcons.DefaultArmorResRef[..^1]);
             for (int i = 0; i < 4; ++i)
             {
                 present();
-                if (state != "missing" && RadialIconsPlt.HeldTexture(fallback) != 0)
-                    throw new InvalidDataException("Default armor appeared while real layers were available.");
+                bool loading = names.Any(n => RadialIconsPlt.HeldState(n) == TexState.Loading);
+                if (loading) ++pending;
+                if ((state != "missing" || loading) && RadialIconsPlt.HeldState(fallback) != TexState.Free)
+                    throw new InvalidDataException("Premature default armor request.");
             }
             string[] expected = state == "missing" ? [fallback] : [names[0], names[1], names[3], names[4]];
             int drawn = 0;
             for (int i = 0; i < expected.Length; i++)
             {
                 uint tex = RadialIconsPlt.HeldTexture(expected[i]);
-                if (tex != 0) drawn += Quads(4, tex, false, rows[(i * 10)..(i * 10 + 10)]);
+                if (tex != 0 && Quads(4, tex, false, rows[(i * 10)..(i * 10 + 10)]) == 1) ++drawn;
             }
-            Console.WriteLine($"CX armor {state} candidates={names.Length} held={RadialIconsPlt.HeldCount} quads={drawn}/{expected.Length}");
+            Console.WriteLine($"CX armor {state} candidates={names.Length} held={RadialIconsPlt.HeldCount} quads={drawn}/{expected.Length} pending={pending}");
+            if (names.Any(n => !expected.Contains(n) && RadialIconsPlt.HeldState(n) != TexState.Failed))
+                throw new InvalidDataException("A missing armor layer was not resolved by CX.");
             if (drawn != expected.Length) throw new InvalidDataException($"Missing {state} armor layers.");
             shared.Dispose();
             present();

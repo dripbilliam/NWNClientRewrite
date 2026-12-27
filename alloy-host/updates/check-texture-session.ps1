@@ -367,6 +367,12 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar artwork replacement, sharing, invalid index, malformed name and release passed').Count -ne 2) {
         throw 'Missing CX quickbar artwork lifetime checks.'
     }
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX armor installed candidates=5 held=5 quads=4/4 pending=\d+$').Count -ne 2 -or
+        !(Select-String -LiteralPath $sessionLog -Pattern '^CX armor installed .* pending=[1-9]\d*$' -Quiet) -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX armor tinted candidates=5 held=5 quads=4/4 pending=\d+$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX armor missing candidates=5 held=11 quads=1/1 pending=\d+$').Count -ne 2) {
+        throw 'Missing CX armor loading, compacted dyes or terminal default checks.'
+    }
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar pair drag layers=4 release=outside assignments=0').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar item shared=held withdrawn=gone palette=changed composite=restored').Count -ne 2) {
         throw 'Missing item drag, withdrawal or palette replacement.'
