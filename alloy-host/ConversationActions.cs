@@ -1,3 +1,5 @@
+using CX.Services.Dialog;
+
 namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
@@ -7,6 +9,42 @@ public static unsafe partial class LiveClient
     private readonly record struct DialogAction(int Serial, uint Owner, uint Page, uint Reply, byte Abort, bool Local);
     private static DialogAction? _dialogAction;
     private static int _dialogSerial;
+
+    private static void DropDialogInput()
+    {
+        _dialogAction = null;
+        _dialogSerial = 0;
+#if NWNANALOG_STANDALONE
+        _dialogPage = null;
+#endif
+    }
+
+#if NWNANALOG_STANDALONE
+    // A refusal carries only the receipt and page. Retain the delivered bytes and
+    // own a copy of the borrowed IDs so CX can process the same reply message.
+    private sealed record DialogPage(int Serial, uint Page, byte[][] Lines, uint[] Ids, int Old, int More);
+    private static DialogPage? _dialogPage;
+
+    internal static void DeliverDialogPage(LiveArea area, int serial, uint page, byte[][] lines,
+        ReadOnlySpan<uint> ids, int old, int more)
+    {
+        _dialogPage = null;
+        DialogService.RepliesStandalone(lines, ids, old, page, more);
+        if (DialogService.StandaloneStock) area.SetConversationReplies(DialogService.StockReplyRows.Current);
+        _dialogPage = new(serial, page, lines, ids.ToArray(), old, more);
+        _dialogSerial = serial;
+    }
+
+    private static void RejectDialogPage(int serial, uint page)
+    {
+        if (_dialogPage is not { } current || serial != current.Serial || current.Page != page ||
+            _dialogAction.HasValue)
+            throw new InvalidOperationException("No matching delivered dialog reply.");
+        if (DialogService.StandaloneOpen || !(DialogService.StandaloneVisible || DialogService.StandaloneStock))
+            return;
+        DialogService.RepliesStandalone(current.Lines, current.Ids, current.Old, page, current.More);
+    }
+#endif
 
     internal static void PublishDialogReply(uint owner, uint reply, byte abort, uint page)
         => PublishDialogAction(owner, page, reply, abort, false);

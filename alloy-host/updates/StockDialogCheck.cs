@@ -9,24 +9,40 @@ public static unsafe partial class LiveClient
 {
     internal static void CheckDialogChoice(int version, uint owner, uint page, uint reply, string source, Action choose)
     {
-        if (_dialogAction != null || _dialogSerial != 0 || version <= 0)
+        if (_dialogAction != null || _dialogSerial != version || version <= 0)
             throw new InvalidDataException("Unexpected dialog receipt before selection.");
-        _dialogSerial = version;
-        try
+
+        static void ExpectRefusal(int serial, uint page)
+        {
+            try { RejectDialogPage(serial, page); }
+            catch (InvalidOperationException e) when (e.Message == "No matching delivered dialog reply.") { return; }
+            throw new InvalidDataException("Restored replies without a matching delivery.");
+        }
+
+        Span<long> fields = stackalloc long[6];
+        for (int attempt = 0; attempt < 2; attempt++)
         {
             choose();
             var action = _dialogAction ?? throw new InvalidDataException("CX did not submit the selected reply.");
-            Span<long> fields = stackalloc long[6];
+            ExpectRefusal(version, page); // Still in the queue.
+            _dialogAction = null;
             WriteDialogEvent(fields, in action);
             if (!fields.SequenceEqual([version, owner, page, reply, 0L, 0L]))
                 throw new InvalidDataException("CX replied with a stale or different server offer.");
-            Console.WriteLine($"CX dialog output {source} {string.Join(' ', fields.ToArray())}");
+            if (attempt == 1) break;
+
+            ExpectRefusal(version - 1, page);
+            ExpectRefusal(version, page ^ 1u);
+            if (DialogService.StandaloneOpen) throw new InvalidDataException("Reopened on a stale refusal.");
+            RejectDialogPage(version, page);
+            RejectDialogPage(version, page); // Already restored.
+            if (!DialogService.StandaloneOpen || _dialogAction != null || _dialogSerial != version)
+                throw new InvalidDataException("Reply refusal did not restore the same offer.");
         }
-        finally
-        {
-            _dialogAction = null;
-            _dialogSerial = 0;
-        }
+        Console.WriteLine($"CX dialog output {source} {string.Join(' ', fields.ToArray())}");
+        DropDialogInput();
+        ExpectRefusal(version, page);
+        Console.WriteLine($"CX dialog retry {source} page={page} receipt={version} stale=refused cleared=True");
     }
 
     // WorldSessionCheck has already built the same live CX object slots.
@@ -49,7 +65,6 @@ internal sealed partial class LiveArea
     internal void CheckStockPage(Action present)
     {
         var rows = DialogService.StockReplyRows.Current;
-        SetConversationReplies(rows);
         // The first presentation can upload a new atlas. The second must sample it.
         for (int frame = 0; frame < 2; ++frame)
         {

@@ -512,6 +512,8 @@ foreach ($sessionLog in $log,$modelLog) {
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX stock panel page=1 rows=1 draws=[1-9]\d* vertices=[1-9]\d*(,[1-9]\d*){3} picks=matched$').Count -ne 2) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX stock handoff page=0 rows=2 current=True overlay=False$').Count -ne 2) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX stock handoff page=1 rows=1 current=True overlay=False$').Count -ne 2) -or
+        ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog retry stock page=[01] receipt=\d+ stale=refused cleared=True$').Count -ne 4) -or
+        ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog retry overlay page=0 receipt=\d+ stale=refused cleared=True$').Count -ne 2) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX stock restart empty=True stale=refused$').Count -ne 2) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog resident disconnect hardClose=(False|True) released=clean$').Count -ne 2) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog pages rows=2,1 ordinal=0 hidden=drawn portrait=matched missing=empty released=clean$').Count -ne 2) -or

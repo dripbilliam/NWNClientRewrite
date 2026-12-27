@@ -32,7 +32,7 @@ public static unsafe partial class LiveClient
             try { _area?.CloseConversation(); }
             finally { if (DialogService.StandaloneActive) DialogService.ReleaseStandalone(); }
         }
-        finally { _dialogAction = null; _dialogSerial = 0; _observeConversation = false; }
+        finally { DropDialogInput(); _observeConversation = false; }
     }
 
     private static object? ConversationStats()
@@ -74,7 +74,7 @@ public static unsafe partial class LiveClient
             Chat(generation, view);
             if (!DialogService.StandaloneActive || serial <= _dialogSerial)
                 throw new InvalidOperationException("Stale conversation entry.");
-            _dialogAction = null;
+            DropDialogInput();
             // CX decides whether its own window or the installed stock panel takes the entry.
 #if NWNANALOG_STANDALONE
             var body = WindowInputs.EncodeChat(Text(text));
@@ -109,14 +109,14 @@ public static unsafe partial class LiveClient
 #if NWNANALOG_STANDALONE
             var texts = new byte[count][];
             for (int i = 0; i < count; ++i) texts[i] = WindowInputs.EncodeChat(Text(lines[i]));
-            DialogService.RepliesStandalone(texts, new ReadOnlySpan<uint>(indices, count), old, page, more);
+            DeliverDialogPage(_area!, serial, page, texts, new ReadOnlySpan<uint>(indices, count), old, more);
 #else
             var texts = new string[count];
             for (int i = 0; i < count; ++i) texts[i] = ChatConnection.ByteText(Text(lines[i]));
             DialogService.RepliesStandalone(texts, new ReadOnlySpan<uint>(indices, count).ToArray(), old, page, more);
-#endif
             if (DialogService.StandaloneStock) _area!.SetConversationReplies(DialogService.StockReplyRows.Current);
             _dialogSerial = serial;
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -128,8 +128,12 @@ public static unsafe partial class LiveClient
         try
         {
             RequireDialog(generation, view, serial);
+#if NWNANALOG_STANDALONE
+            RejectDialogPage(serial, page);
+#else
             if ((DialogService.StandaloneVisible || DialogService.StandaloneStock) && !DialogService.StandaloneOpen)
                 DialogService.RejectedStandalone(page);
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -143,8 +147,7 @@ public static unsafe partial class LiveClient
             Chat(generation, view);
             _area!.CloseConversation();
             DialogService.CloseStandalone();
-            _dialogAction = null;
-            _dialogSerial = 0;
+            DropDialogInput();
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -183,7 +186,7 @@ public static unsafe partial class LiveClient
                     _area!.CloseConversation();
                     DialogService.CloseStandalone();
                 }
-                _dialogSerial = 0;
+                DropDialogInput();
             }
             return 0;
         }

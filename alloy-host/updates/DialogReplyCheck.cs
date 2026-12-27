@@ -192,7 +192,9 @@ public sealed unsafe partial class DialogService
                 var stock = StockEntry;
                 area.OpenConversation(stock.Body, stock.Name, stock.Portrait);
                 DialogKnobs.Enabled.SetTransient(true);
-                RepliesStandalone(lines, ids, 0, page, 0);
+                uint[] borrowed = ids.ToArray();
+                LiveClient.DeliverDialogPage(area, node.GetProperty("version").GetInt32(), page, lines, borrowed, 0, 0);
+                Array.Fill(borrowed, uint.MaxValue);
                 Relayout();
                 area.CheckStockPage(present);
                 var offered = StockReplyRows.Current;
@@ -213,6 +215,8 @@ public sealed unsafe partial class DialogService
                 if (hit != 0) throw new InvalidDataException("No first reply.");
                 LiveClient.CheckDialogChoice(node.GetProperty("version").GetInt32(), owner, page, ids[hit], "stock", () =>
                 {
+                    if (area.ConversationHit(point.X, point.Y) != hit)
+                        throw new InvalidDataException("Stock hit changed across rejection.");
                     StockPick(hit);
                     if (_open || !StandaloneStock) throw new InvalidDataException("Stock choice did not enter the wait state.");
                     StockPick(hit);
@@ -240,8 +244,8 @@ public sealed unsafe partial class DialogService
                 throw new InvalidDataException("Dialog did not resume after the stock page.");
             var initialIds = source.GetProperty("ids").Deserialize<uint[]>()!;
             uint initialPage = source.GetProperty("page").GetUInt32();
-            RepliesStandalone(source.GetProperty("lines").Deserialize<string[]>()!.Select(WindowInputs.EncodeChat).ToArray(),
-                initialIds, 0, initialPage, 0);
+            LiveClient.DeliverDialogPage(area, source.GetProperty("version").GetInt32(), initialPage,
+                source.GetProperty("lines").Deserialize<string[]>()!.Select(WindowInputs.EncodeChat).ToArray(), initialIds, 0, 0);
             present();
             present();
             if (StandaloneStock || StockReplyRows.Current.Length != 0 || !_visible || !window.SuppressChords)
@@ -254,6 +258,8 @@ public sealed unsafe partial class DialogService
                 throw new InvalidDataException("CX missed its second reply.");
             LiveClient.CheckDialogChoice(source.GetProperty("version").GetInt32(), author, initialPage, initialIds[1], "overlay", () =>
             {
+                if (_frame == null || HitTestContent(_frame, px, py) != 1)
+                    throw new InvalidDataException("Overlay hit changed across rejection.");
                 if (!UiHost.DispatchMouseButton(true, 1, px, py) || !UiHost.DispatchMouseButton(false, 1, px, py) || _open)
                     throw new InvalidDataException("CX did not take the real reply button pair.");
             });
