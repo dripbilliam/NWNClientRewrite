@@ -7,14 +7,25 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
-    internal static bool CheckEndOutput(int serial, uint owner, uint page, bool offered)
+    internal static void CheckEndOutput(LiveArea area, int serial, uint owner, uint page, bool offered)
     {
-        var result = _dialogAction;
-        if (offered && result != new DialogAction(serial, owner, page, uint.MaxValue, 0, false) ||
-            !offered && result.HasValue)
-            throw new InvalidDataException("Unexpected original ending result.");
-        DropDialogInput();
-        return result.HasValue;
+        var result = _dialogAction ?? throw new InvalidDataException("No end result for the current client.");
+        Span<long> fields = stackalloc long[6];
+        DeliverDialogEvent(area, fields, in result);
+        if (!fields.SequenceEqual([serial, owner, page, offered ? uint.MaxValue : 0L, 0L, offered ? 0L : 1L]) ||
+            _dialogAction.HasValue || (_dialogPage != null) != offered || _dialogSerial != (offered ? serial : 0))
+            throw new InvalidDataException("Local and server end actions crossed.");
+        if (offered) CloseCurrentDialog(area); // The server has acknowledged the explicit offer.
+        if (_dialogAction != null || _dialogPage != null || _dialogSerial != 0)
+            throw new InvalidDataException("Close retained an old input.");
+    }
+
+    internal static void CheckServerDismissal(LiveArea area)
+    {
+        CloseCurrentDialog(area);
+        CloseCurrentDialog(area);
+        if (_dialogAction.HasValue || _dialogPage != null || _dialogSerial != 0)
+            throw new InvalidDataException("Server close published a local action.");
     }
 
     internal static void CheckDialogChoice(int version, uint owner, uint page, uint reply, string source, Action choose)

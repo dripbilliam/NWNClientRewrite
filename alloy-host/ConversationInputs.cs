@@ -145,9 +145,7 @@ public static unsafe partial class LiveClient
         try
         {
             Chat(generation, view);
-            _area!.CloseConversation();
-            DialogService.CloseStandalone();
-            DropDialogInput();
+            CloseCurrentDialog(_area!);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -176,18 +174,8 @@ public static unsafe partial class LiveClient
             if (fields == null) throw new ArgumentNullException(nameof(fields));
             fields[0] = 0;
             if (_dialogAction is not { } next) return 0;
-            _dialogAction = null;
             RequireDialog(generation, view, next.Serial);
-            WriteDialogEvent(new Span<long>(fields, 6), in next);
-            if (next.Local)
-            {
-                if (DialogService.StandaloneStock)
-                {
-                    _area!.CloseConversation();
-                    DialogService.CloseStandalone();
-                }
-                DropDialogInput();
-            }
+            DeliverDialogEvent(_area!, new Span<long>(fields, 6), in next);
             return 0;
         }
         catch (Exception error) { return Fail(error); }

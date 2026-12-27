@@ -15,6 +15,17 @@ public sealed unsafe partial class DialogService
     internal static bool StandaloneOpen => StandaloneActive && _open;
     internal static bool StandaloneVisible => StandaloneActive && _visible;
 
+    // Only CX knows whether this is a local control or a real server offer.
+    internal static (uint Owner, uint Page)? OpenLocalEnd =>
+        StandaloneOpen && _node == NodeKind.EndDialog ? (_dialogId, _pageId) : null;
+
+    internal static void CloseStandalone()
+    {
+        if (!StandaloneActive) throw new InvalidOperationException("No active dialog window.");
+        if (StandaloneStock) Close();
+        else SoftClose();
+    }
+
     private static DialogPortrait? _portraits;
 
     private static void DrawWithPortrait()

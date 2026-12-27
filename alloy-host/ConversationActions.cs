@@ -35,6 +35,30 @@ public static unsafe partial class LiveClient
         _dialogSerial = serial;
     }
 
+    // Only an accepted input to this exact CX node can complete a local End.
+    // The service clears its node kind synchronously when it closes.
+    private static DialogAction? OpenDialogEnd()
+    {
+        if (_dialogPage is { } receipt && DialogService.OpenLocalEnd is { } node && node.Page == receipt.Page)
+            return new(receipt.Serial, node.Owner, node.Page, 0, 0, true);
+        return null;
+    }
+
+    private static void FinishDialogEnd(DialogAction? pending)
+    {
+        if (pending is { } end && _dialogSerial == end.Serial && !DialogService.StandaloneOpen)
+            PublishDialogAction(end.Owner, end.Page, 0, 0, true);
+    }
+
+    internal static bool RouteHudPointer(CX.Services.Inventory.InventoryInput? input,
+        int button, bool down, int x, int y, int wheel, bool nui, bool gui)
+    {
+        var end = OpenDialogEnd();
+        bool taken = HudPointer.Route(input, button, down, x, y, wheel, nui, gui);
+        if (taken) FinishDialogEnd(end);
+        return taken;
+    }
+
     private static void RejectDialogPage(int serial, uint page)
     {
         if (_dialogPage is not { } current || serial != current.Serial || current.Page != page ||
@@ -45,6 +69,36 @@ public static unsafe partial class LiveClient
         DialogService.RepliesStandalone(current.Lines, current.Ids, current.Old, page, current.More);
     }
 #endif
+
+    internal static void PickStockReply(int row)
+    {
+#if NWNANALOG_STANDALONE
+        var end = OpenDialogEnd();
+#endif
+        DialogService.StockPick(row);
+#if NWNANALOG_STANDALONE
+        FinishDialogEnd(end);
+#endif
+    }
+
+    private static void CloseCurrentDialog(LiveArea area)
+    {
+        try
+        {
+            area.CloseConversation();
+            DialogService.CloseStandalone();
+        }
+        finally { DropDialogInput(); }
+    }
+
+    private static void DeliverDialogEvent(LiveArea area, Span<long> fields, in DialogAction next)
+    {
+        _dialogAction = null;
+        WriteDialogEvent(fields, in next);
+        if (!next.Local) return;
+        if (DialogService.StandaloneStock) CloseCurrentDialog(area);
+        else DropDialogInput(); // CX has already initiated the fade.
+    }
 
     internal static void PublishDialogReply(uint owner, uint reply, byte abort, uint page)
         => PublishDialogAction(owner, page, reply, abort, false);

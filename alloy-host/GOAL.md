@@ -1481,6 +1481,12 @@ Verified 0ba3ae81d291c9e73c6f69aa6855cecf30e1e0db on origin/main with matching b
 
 Carry forward only the approved reply output. In the separate DialogService.SendReply expose its exact owner, server reply ID, abort byte and page to a required callback on an active standalone window. Use the existing NWNAnalog receipt and release that callback with the window. Keep the original Rust message path for the game. Leave selection, authority, keys, rejection, clipboard and local termination alone. Test actual picks and server decisions separately from live transport.
 
+### 190. Bind server close and CX's local End Dialog result on v0.18.6
+
+Self-approved the project bridge access only after verifying project 6b4f3f3c533eebb063b2fda9d8c7c93fada80619 on origin/main with standalone bundle ea0e58f11348ab0bd0d10c5581836a526b301b07. Both catalogs including reentry confirmed that the public Close dropped every overlay frame immediately. The Rust close hook has no standalone dispatch export. CX delivered the eight explicitly offered terminal IDs, but local End closed silently in all eight cases. The local and offered rows had identical IDs and text. The host must not classify rows from these fields or infer the result from an empty queue.
+
+For the approved close input and local result only, expose the owner and page of CX's open EndDialog node read-only in DialogService.Bridge.cs and connect CX's SoftClose for server dismissal. Keep Close for the installed panel's records and teardown. Observe only a close during the same input dispatch for the same receipt. Leave the stock latch, node classifier, Select, animation and action handling in CX. No edits to either CX checkout or changes to network packets.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

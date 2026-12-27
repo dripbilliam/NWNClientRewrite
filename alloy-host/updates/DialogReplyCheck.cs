@@ -162,7 +162,9 @@ public sealed unsafe partial class DialogService
             for (int i = 0; i < missing.CmdN; ++i)
                 if (missing.Cmds[i].Kind == UiDrawKind.Portrait)
                     throw new InvalidDataException("Missing speaker image reused a prior portrait.");
-            SoftClose();
+            LiveClient.CheckServerDismissal(area);
+            if (_frame == null || _visible || _open || window.SuppressChords)
+                throw new InvalidDataException("Server close lost the overlay fade or retained input.");
             present();
             if (_frame != null || !art.Held(absent).IsNull || TextRig.RecordingPortrait != null)
                 throw new InvalidDataException("A closed dialog kept its image.");
@@ -312,8 +314,8 @@ public sealed unsafe partial class DialogService
                     var pos = area.ConversationPoint(0);
                     int hit = area.ConversationHit(pos.X, pos.Y);
                     if (hit != 0) throw new InvalidDataException("End row missed.");
-                    StockPick(hit);
-                    StockPick(hit);
+                    LiveClient.PickStockReply(hit);
+                    LiveClient.PickStockReply(hit);
                 }
                 else
                 {
@@ -324,17 +326,20 @@ public sealed unsafe partial class DialogService
                     int x = (int)(row.X + row.W * .5f);
                     int y = (int)(frame.PanelY + frame.TitleH + row.Y + row.H * .5f - _scroll);
                     if (UiHost.HitTest(x, y) != window || HitTestContent(frame, x, y) != 0 ||
-                        !UiHost.DispatchMouseButton(true, 1, x, y) || !UiHost.DispatchMouseButton(false, 1, x, y))
+                        !LiveClient.RouteHudPointer(null, 1, true, x, y, 0, false, false) ||
+                        !LiveClient.RouteHudPointer(null, 1, false, x, y, 0, false, false))
                         throw new InvalidDataException("End window missed.");
                 }
                 if (_open || (!offered && (_visible || window.SuppressChords)))
                     throw new InvalidDataException("CX did not relinquish the end row.");
-                bool queued = LiveClient.CheckEndOutput(serial, owner, page, offered);
-                bool drawn = _frame != null;
-                Close();
-                if (stock) area.CheckStockRetirement();
-                Console.WriteLine($"CX ending control stock={stock} offered={offered} queued={queued} beforeClose={drawn} afterClose={_frame != null}");
+                LiveClient.CheckEndOutput(area, serial, owner, page, offered);
+                if (_open || _visible || window.SuppressChords || StandaloneStock || (_frame != null) == stock ||
+                    area.ConversationDraws != 0 || area.ConversationCaptured || area.ConversationHit(0, 0) != -2)
+                    throw new InvalidDataException("Ending kept input or skipped the normal CX fade.");
                 present();
+                if (_frame != null || !_portraits!.Held(portrait).IsNull)
+                    throw new InvalidDataException("End frame or portrait survived its final draw.");
+                Console.WriteLine($"CX ending stock={stock} offered={offered} local={!offered} retired=True");
             }
         }
         DialogKnobs.Enabled.SetTransient(true);
