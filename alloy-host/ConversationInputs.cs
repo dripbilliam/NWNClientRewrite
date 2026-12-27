@@ -96,10 +96,6 @@ public static unsafe partial class LiveClient
                 _area!.CloseConversation();
             else
             {
-#if NWNANALOG_STANDALONE
-                if (!DialogService.StandaloneStock || DialogService.StandaloneVisible)
-                    throw new InvalidOperationException("CX did not release the overlay for this stock dialog.");
-#endif
                 var entry = DialogService.StockEntry;
                 _area!.OpenConversation(entry.Body, entry.Name, entry.Portrait);
             }

@@ -47,7 +47,7 @@ public sealed unsafe partial class DialogService
                 throw new InvalidDataException("HUD visibility replaced dialog ownership.");
             if (Environment.GetEnvironmentVariable("NWNANALOG_DIALOG_PAGES") is { Length: > 0 } input)
             {
-                atDisconnect = CheckMessages(window, images, present, input);
+                atDisconnect = CheckMessages(ref window, ref images, present, input, log, hooks);
                 heldName = TexRegistry.ResrefOf(atDisconnect);
                 if (reentry) Close(); // ChatService's hard close, without another frame before teardown.
             }
@@ -74,7 +74,8 @@ public sealed unsafe partial class DialogService
         Console.WriteLine($"CX dialog window reentry={reentry} duplicate=refused hidden=admitted released=clean");
     }
 
-    private static TexId CheckMessages(Window window, DialogPortrait art, Action present, string input)
+    private static TexId CheckMessages(ref Window window, ref DialogPortrait art, Action present, string input,
+        ExtenderLog log, HookService hooks)
     {
         using var doc = JsonDocument.Parse(File.ReadAllBytes(input));
         using var notes = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
@@ -176,6 +177,7 @@ public sealed unsafe partial class DialogService
             present();
             // Hand a new page to stock before the previous overlay has faded.
             // The setting can change again between entry and reply dispatch.
+            int stockPage = 0;
             foreach (var node in doc.RootElement.EnumerateArray())
             {
                 uint owner = node.GetProperty("owner").GetUInt32(), speaker = node.GetProperty("speaker").GetUInt32();
@@ -185,21 +187,47 @@ public sealed unsafe partial class DialogService
                 uint[] ids = node.GetProperty("ids").Deserialize<uint[]>()!;
                 byte[][] lines = node.GetProperty("lines").Deserialize<string[]>()!.Select(WindowInputs.EncodeChat).ToArray();
                 DialogKnobs.Enabled.SetTransient(false);
-                bool custom = EntryStandalone(owner, speaker, text, name, portraits[0]);
+                string portrait = portraits[stockPage++];
+                bool custom = EntryStandalone(owner, speaker, text, name, portrait);
                 var stock = StockEntry;
                 DialogKnobs.Enabled.SetTransient(true);
                 RepliesStandalone(lines, ids, 0, page, 0);
                 Relayout();
                 present();
                 var offered = StockReplyRows.Current;
-                Console.WriteLine($"CX stock handoff page={page} before={stock.Page} custom={custom} current={stock.Body == Encoding.Latin1.GetString(text)} rows={offered.Length} visible={_visible} layout={_frame != null} chords={window.SuppressChords}");
+                if (custom || !StandaloneStock || !StandaloneOpen || _visible || _frame != null ||
+                    window.SuppressChords || !art.Held(portrait).IsNull || _incomingSpeaker != null ||
+                    stock.Owner != owner || stock.Page != 0 || stock.Name != name || stock.Portrait != portrait ||
+                    stock.Body != Encoding.Latin1.GetString(text) || StockEntry.Page != page || offered.Length != ids.Length)
+                    throw new InvalidDataException("CX did not retain exclusive stock ownership through relayout.");
+                for (int i = 0; i < ids.Length; i++)
+                    if (offered.ServerIndex(i) != ids[i] || offered.Text(i) != Encoding.Latin1.GetString(lines[i]) ||
+                        !offered.Selectable(i))
+                        throw new InvalidDataException("Stock reply differed from the current server row.");
+                Console.WriteLine($"CX stock handoff page={page} rows={offered.Length} current=True overlay=False");
             }
 
+            // Disconnect on stock with the same owner and page available on reentry.
+            ReleaseStandalone();
+            if (StandaloneStock || _open || _frame != null || _replies.Length != 0 || UiHost.Windows.Contains(window))
+                throw new InvalidDataException("Stock dialog content survived disconnect.");
+            AttachWindow(log, hooks);
+            window = StandaloneWindow ?? throw new InvalidDataException("Missing reattached window.");
+            art = _portraits ?? throw new InvalidDataException("Missing reattached portrait owner.");
+            if (StandaloneStock || StockReplyRows.Current.Length != 0 || StandaloneOpen || StandaloneVisible)
+                throw new InvalidDataException("A new session inherited the old stock owner.");
+            try { _ = StockEntry; throw new InvalidDataException("Read a stale stock entry."); }
+            catch (InvalidOperationException e) when (e.Message == "No stock dialog entry.") { }
+            try { RepliesStandalone([], [], 0, 0, 0); throw new InvalidDataException("Accepted replies before a new entry."); }
+            catch (InvalidOperationException e) when (e.Message == "No current dialog entry.") { }
+            Console.WriteLine("CX stock restart empty=True stale=refused");
             DialogKnobs.Enabled.SetTransient(true);
             if (!EntryStandalone(author, actor, entryText, title, portraits[0]))
                 throw new InvalidDataException("Dialog did not resume after the stock page.");
             present();
             present();
+            if (StandaloneStock || StockReplyRows.Current.Length != 0 || !_visible || !window.SuppressChords)
+                throw new InvalidDataException("Stock rows survived the return to CX.");
             var live = art.Held(portraits[0]);
             if (!TexRegistry.Resident(live)) throw new InvalidDataException("Missing portrait before disconnect.");
             return live;

@@ -1463,6 +1463,12 @@ Verified 458bdfa5d3a6906f0d4549d9c7387fa08a99afa9 on origin/main with standalone
 
 Carry forward only the approved standalone stock node input. First use a project bridge to deliver the original borrowed entry and replies to the same CX message callbacks only when Rust returns ownership to our panel. Retire stale CX overlay content with its existing Close. Expose the delivered speaker, body, page and rows to the installed panel, bound to a real current entry. No additional reply data, selection policy, fake GUI object, Rust ownership writes, second window or alternate rendering. Check relayout, entry ownership across a settings change, repeated visits and release. No CX source edit under this bridge scope.
 
+### 187. Separate v0.18.6 stock node publication from opening the CX overlay
+
+Verified 6a2e3615ab65e6c62b7bd1184c9582765b31b9af on origin/main with matching bundle 74f84a84f99e8d2c782ec38389bed26ecbe12a51. Section 4.186 restored current text and reply rows, but OnRustShowEntry always continued into overlay visibility, keyboard suppression and activation. All eight stock deliveries also built an overlay, including after explicitly requesting relayout. All four first pages inherited page 1 from the preceding entry before replies arrived. The CX Close call cleared the previous content but did not clear that page number. Hiding the window after publication would still run its sound, focus and layout work. Duplicating the two message handlers or replacing the Rust choice would break CX ownership.
+
+Self-approved only the two guarded points in the separate DialogService.cs. After accepting an entry clear the previous standalone reply page until its server page arrives, and stop before overlay activation for a stock node. Keep the same node out of RebuildLocked on replies and later settings changes. Leave the decision, reply decoding and classification, original executable, Rust and drawing code intact. Keep the data lifetime and checks in project bridge files. No key or action exception here.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

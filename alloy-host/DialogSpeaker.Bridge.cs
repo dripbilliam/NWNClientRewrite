@@ -35,7 +35,13 @@ public sealed unsafe partial class DialogService
         _incomingSpeaker = (owner, speaker, name, portrait);
         try { DialogMessages.Entry(owner, speaker, body); }
         finally { _incomingSpeaker = null; }
-        if (_engineOwns) return false;
+        if (_engineOwns)
+        {
+            if (!StandaloneStock || !_open || _visible || _frame != null || _dialogId != owner || _pageId != 0 ||
+                _replies.Length != 0 || _window!.SuppressChords)
+                throw new InvalidOperationException("CX did not publish the stock entry exclusively.");
+            return false;
+        }
         if (!_open || !_visible || _dialogId != owner || _contentGen == previous)
             throw new InvalidOperationException("CX did not publish the incoming dialog entry.");
         return true;
@@ -44,10 +50,11 @@ public sealed unsafe partial class DialogService
     internal static void RepliesStandalone(byte[][] lines, ReadOnlySpan<uint> ids, int old, uint page, int more)
     {
         RequireDialogWindow();
-        if (!_engineOwns && !_visible) throw new InvalidOperationException("No current dialog entry.");
+        if (!StandaloneStock && !_visible) throw new InvalidOperationException("No current dialog entry.");
         var previous = _replies;
         DialogMessages.Replies(lines, ids, old, page, more);
-        if (!_engineOwns && (ReferenceEquals(previous, _replies) || !_open || _pageId != page))
+        if (ReferenceEquals(previous, _replies) || !_open || _pageId != page ||
+            (_engineOwns && (_visible || _frame != null || _window!.SuppressChords)))
             throw new InvalidOperationException("CX did not publish the incoming reply page.");
     }
 }
