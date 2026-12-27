@@ -1535,6 +1535,12 @@ Verified project bb79cb0e066b5d5a5c4bc11c3f60bd0390677f8e on origin/main with ma
 
 Self-approved only for these chat key, text and clipboard inputs. Use native bindings from our existing window key set and existing code page, pass committed text independently of key consumption, and supply clipboard data and the copy sink through ChatKeys.Bridge.cs. In the isolated ChatService.Edit.cs let the original comparisons read the active keys, retain all original cases with runtime labels where constants cannot be used, and supply the standalone bytes and clipboard at the existing reads. Keep slash with the original chord consumer. Preserve original defaults and logic, including history, expansion, undo, selection, settings, draft, submit and cancel. No changes to the editor, Rust policy, sending, skins or original startup.
 
+### 199. Connect current area facts to the v0.18.6 chat name walk
+
+Verified project 9beb4b5f3d6c929d48cf3f5133993bd70b2a4955 on origin/main with matching standalone bundle f64686457b991505ad7f39526bbb33a674c02b59. The project moved its existing native input callback to ChatCompletion.cs and exercised sixteen real Chapter 1 creatures, including the visible merchant. With the original ChatService.Complete.cs, two physical Tab presses in separate live editor admissions made zero area reads and kept Mer. The private CompletionNamesFn goes straight to original application, module and creature pointers. HandleTab accepts prepared names only. A project callback there would have to redo CX visibility and nearest selection. OnlineNames is for the player roster and cannot supply positions or creature visibility.
+
+Self-approved under the existing chat completion scope only. Read the admitted area from ChatService.Bridge.cs and ChatCompletion.cs at the original object walk in isolated ChatService.Complete.cs. Let CX use the controlled ID, position, creature IDs, visibility, byte names and positions in place of executable pointers. Retain the original distance calculation, sorting, roster, cleaning, token and cycle logic. No extra editor or candidate provider, no invented game pointers, no changes to Rust, original-game startup, send actions or UI settings.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

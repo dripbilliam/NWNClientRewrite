@@ -2,7 +2,6 @@ using System.Text;
 using System.Text.Json;
 using CX.Framework;
 using CX.Services.Chat;
-using CX.Services.Chat.Core;
 using CX.Services.Dialog;
 using CX.Ui;
 using NWNAnalog.AlloyHost;
@@ -111,24 +110,7 @@ internal static unsafe class ChatWindowCheck
             Check(2, "");
             if (ChatService.WantsKey || UiHost.AnyKeyboardOwner)
                 throw new InvalidDataException("Physical Escape did not release chat.");
-            int previousTab = ChatKnobs.Tab.V;
-            try
-            {
-                ChatKnobs.Tab.SetTransient(ChatKnobs.TabComplete);
-                var sample = input.CompletionArea();
-                if (sample.AreaCreatures.Count < 2 || !sample.AreaCreatures.Any(c => c.Id == sample.ControlledId) ||
-                    !sample.AreaCreatures.Any(c => c.Name == "Merchant" && c.Visible))
-                    throw new InvalidDataException("Missing installed chat area.");
-                Check(0, "");
-                Check(8, "Mer", "Mer");
-                int beforeTab = input.CompletionReads;
-                Check(11, "Mer");
-                Console.WriteLine($"CX chat Tab source={sample.AreaCreatures.Count} visits={input.CompletionReads - beforeTab} retained={ChatService.Edit.Length}");
-                Check(5, "Mer", ctrl: true);
-                Check(3, "");
-                Check(2, "");
-            }
-            finally { ChatKnobs.Tab.SetTransient(previousTab); }
+            completion.Verify(Check, RefuseRetired, present);
             Check(18, "/", "/");
             Check(18, "//", "/");
             Check(5, "//", ctrl: true);

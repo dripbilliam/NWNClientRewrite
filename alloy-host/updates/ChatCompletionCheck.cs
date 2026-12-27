@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using CX.Services.Chat;
+using CX.Services.Chat.Core;
 using NWNAnalog.AlloyHost;
 
 namespace NWNAnalog.AlloyHost
@@ -31,8 +33,8 @@ namespace NWNAnalog.Upgrade
         private GCHandle _lease;
         private readonly JsonElement _areas;
         internal readonly ChatConnection Input;
-        internal int Visit;
-        internal int Calls;
+        private int Visit;
+        private int Calls;
 
         internal ChatCompletionCheck()
         {
@@ -65,6 +67,94 @@ namespace NWNAnalog.Upgrade
                 return rows.GetArrayLength();
             }
             catch { return -1; }
+        }
+
+        internal delegate void CheckKey(int index, string expected, string text = "", bool ctrl = false, bool shift = false);
+
+        internal void Verify(CheckKey check, Action refuseRetired, Action present)
+        {
+            int previousTab = ChatKnobs.Tab.V;
+            bool drafts = ChatKnobs.Drafts.V;
+            void Replace(string text)
+            {
+                check(5, ChatService.Edit.Text, ctrl: true);
+                check(3, "");
+                if (text.Length != 0) check(8, text, text);
+            }
+            void Reads(int expected, int failed = 0)
+            {
+                if (Input.CompletionReads != expected || Calls != expected + failed)
+                    throw new InvalidDataException($"Unexpected area access. Calls={Calls} reads={Input.CompletionReads} expected={expected} failed={failed}.");
+            }
+            try
+            {
+                ChatKnobs.Drafts.SetTransient(false);
+                check(0, "");
+                check(8, "Mer", "Mer");
+                ChatKnobs.Tab.SetTransient(ChatKnobs.TabOff);
+                check(11, "Mer");
+                ChatKnobs.Tab.SetTransient(ChatKnobs.TabChannel);
+                check(11, "Mer");
+                check(11, "Mer", shift: true);
+                ChatKnobs.Tab.SetTransient(ChatKnobs.TabComplete);
+                check(11, "Mer", ctrl: true);
+                Reads(0);
+
+                check(11, "Mercenary");
+                Reads(1);
+                // The next press still belongs to the current cycle even after moving.
+                Visit = 1;
+                check(11, "Merchant");
+                check(11, "Mercenary");
+                check(11, "Merchant", shift: true);
+                Reads(1);
+                Replace("Mer");
+                check(11, "Merchant");
+                check(11, "Mercenary");
+                Reads(2);
+
+                // The roster is empty. Neither the hidden actor nor self is an area match.
+                Replace("Grim");
+                check(11, "Grim");
+                Replace("Eay");
+                check(11, "Eay");
+                Replace("/t \"Bod");
+                check(11, "/t \"Boddyknock Glinckle\" ");
+                Reads(5);
+                Replace("Mer");
+                Visit = -1;
+                try
+                {
+                    check(11, "Mer");
+                    throw new InvalidDataException("A lost chat area was silently accepted.");
+                }
+                catch (InvalidOperationException error) when (error.Message == "Lost the active chat completion area.") { }
+                if (ChatService.Edit.Text != "Mer") throw new InvalidDataException("A retired match leaked into the line.");
+                Reads(5, 1);
+                Visit = 1;
+                check(11, "Merchant");
+                Reads(6, 1);
+                ChatService.ReleaseStandaloneArea();
+                refuseRetired();
+                Reads(6, 1);
+                Visit = 2;
+                ChatService.BeginStandaloneArea();
+                present();
+                check(1, "");
+                check(8, "Mer", "Mer");
+                check(11, "Mer");
+                Replace("Mil");
+                check(11, "Militia Soldier");
+                Reads(8, 1);
+                Replace("");
+                check(2, "");
+                Console.WriteLine("CX chat completion reads=8 loss=1 order=reversed cycle=stable duplicates=collapsed hidden=excluded self=excluded tell=closed travel=clean");
+            }
+            finally
+            {
+                ChatKnobs.Drafts.SetTransient(drafts);
+                ChatKnobs.Tab.SetTransient(previousTab);
+            }
         }
 
         public void Dispose()
