@@ -24,6 +24,23 @@ internal static unsafe class InventoryEquipmentCheck
         Console.WriteLine("CX inventory original windows=0 player=missing equipment=empty");
     }
 
+    internal static void OriginalBag(JsonElement data)
+    {
+        int seq = InventoryNative.BagSeq;
+        int count = 0;
+        foreach (var row in data.GetProperty("items").EnumerateArray())
+        {
+            if (row.GetProperty("channel").GetString() != "R") continue;
+            InventoryNative.TrackBagAdd(row.GetProperty("id").GetUInt32());
+            ++count;
+        }
+        var original = new InventoryModel();
+        InventoryNative.Fill(original);
+        if (count == 0 || InventoryNative.BagSeq != seq || original.Count != 0)
+            throw new InvalidDataException("Inventory receipt control changed.");
+        Console.WriteLine($"CX inventory original bag={count} admitted=0 seq=unchanged");
+    }
+
     internal static void CheckHead(JsonElement record, MenuTradeInput input)
     {
         uint oid = record.GetProperty("id").GetUInt32();

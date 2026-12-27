@@ -17,6 +17,7 @@ public sealed unsafe partial class RadialService
         string[] actions = ["buy", "sell", "sell", "buy", "sell", "", "buy", "sell", "sell"];
         try { _ = new MenuTradeInput(source.Source, store); throw new InvalidDataException("Read before admission."); }
         catch (InvalidDataException e) when (e.Message.StartsWith("Invalid or withdrawn")) { }
+        NWNAnalog.Upgrade.InventoryEquipmentCheck.OriginalBag(trade.GetProperty("inventory"));
         int i = 0;
         foreach (var item in trade.GetProperty("items").EnumerateArray())
         {

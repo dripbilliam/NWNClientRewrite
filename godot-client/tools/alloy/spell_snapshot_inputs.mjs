@@ -8,7 +8,8 @@ import {openLocalModule} from '../../../scripts/local-module.mjs';
 import {ModuleSession} from '../../../src/module_session.js';
 import {NetworkWorld} from '../../../src/network_world.js';
 import {getItemPartColor} from '../../../src/item_part_colors.js';
-import {EXTERNAL_OBJECT} from '../../../src/game_object_array.js';
+import {EXTERNAL_OBJECT, OBJECT_INVALID} from '../../../src/game_object_array.js';
+import {canUseItem} from '../../../src/item_use.js';
 import {creatureRoot} from '../../../src/creature_rules.js';
 import {bonusFeats} from '../../../src/bonus_feat_effect.js';
 import {intEntry} from '../../../src/combat_stats.js';
@@ -67,6 +68,47 @@ async function verifyPreparation(session) {
 
 // These inputs come from an installed store and the same actor's real bag
 // and equipment. Exercise the normal network owner without sending a purchase.
+// The original owner's actual repository and all nonempty equipment slots.
+// These are independent of the merchant and the later test unequip.
+async function inventoryRecords(session) {
+  const actor = session.player;
+  const external = id => (id | EXTERNAL_OBJECT) >>> 0;
+  const player = external(actor.id);
+  const world = new NetworkWorld();
+  world.cxInventory = true;
+  world.localObjectId = player;
+  world.areaId = external(actor.areaId);
+  world.registry.addObjectAtPos(player,{id:player,objectType:5,areaId:world.areaId,replicated:{}});
+  const records = [];
+  const inputs = [];
+  const add = async (id,channel) => {
+    const o = session.registry.get(id);
+    const base = session.items.baseInfo(o);
+    assert.equal(o.possessorId,actor.id);
+    const item = {baseItem:o.baseItem,field454:o.stackSize,identified:o.identified,
+      canUse:await canUseItem(actor,o,0,session.itemUseProviders()),
+      properties:o.activeProperties.map(p => ({type:p.type}))};
+    records.push({action:'inventory',operation:'A',id:external(id),channel,item,
+      ...(channel === 'I' ? {slot:actor.nativeEquipment.slot(o)} : {x:o.repositoryX,y:o.repositoryY})});
+    inputs.push({id:external(id),width:base.width,height:base.height,mask:base.equipableSlots>>>0,
+      stacking:base.stacking,container:base.container !== 0});
+  };
+  for (const id of actor.nativeRepository.ids()) await add(id,'R');
+  for (const id of actor.nativeEquipment.ids) if (id !== OBJECT_INVALID) await add(id,'I');
+  world.apply({kind:'object-updates',complete:true,records});
+  for (const row of inputs) {
+    const obj = world.registry.get(row.id), where = obj.inventoryLocation;
+    assert.equal(where.ownerId,player);
+    assert.ok(obj.inventoryAdmission > 0);
+    Object.assign(row,{owner:where.ownerId,channel:where.channel,x:where.x,y:where.y,
+      item:obj.item});
+  }
+  const slots = world.registry.get(player).clientEquipmentSlots;
+  return {player,items:inputs,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
+    boxes:world.inventories.get('I').entries.flatMap(({slot,id}) => [slot,id|0]),
+    worn:Array.from({length:18},(_,i) => slots[1<<i] ?? OBJECT_INVALID)};
+}
+
 async function menuTrade(session) {
   const actor = session.player;
   const merchant = Array.from(session.areas.values()).flatMap(area => area.objects)
@@ -137,7 +179,7 @@ async function menuTrade(session) {
   world.apply({kind:'store-close'});
   await session.lifecycle.destroy(shop);
   assert.ok(goods.every(id => !session.registry.get(id)));
-  return {items};
+  return {items,inventory:await inventoryRecords(session)};
 }
 
 async function snapshot(bic) {
