@@ -375,7 +375,18 @@ namespace NWNAnalog.Upgrade
                 input.PointerState(false, false, false, 1, true);
                 bool Button(bool down) => HudPointer.Revealed(input, 3, down, pos.X, pos.Y, 0);
                 if (!GameGate.InGame || Button(true)) throw new InvalidDataException("Second dispatcher in ordinary HUD.");
+                // Suspend while dragging. The first release may be routed by
+                // another still-visible window even with the HUD switched off.
+                if (!Pointer(input, 1, true, pos.X, pos.Y))
+                    throw new InvalidDataException("Missing pre-suspension drag.");
+                Pointer(input, 0, false, pos.X + 21, pos.Y + 15);
+                if (!view.Dragging || !UiHost.HasPointerGrab)
+                    throw new InvalidDataException("Missing held item at HUD suspension.");
                 WindowInputs.PublishSession(true, hudHidden: true);
+                if (UiHost.HasPointerGrab || view.Dragging || view.DragIcon(out _))
+                    throw new InvalidDataException("HUD suspension left a drag.");
+                Pointer(input, 1, false, pos.X, pos.Y);
+                input.PointerState(false, false, false, 1, true);
                 input.Modal = true;
                 if (Button(true)) throw new InvalidDataException("Modal admitted a revealed click.");
                 input.Modal = false;
@@ -384,8 +395,40 @@ namespace NWNAnalog.Upgrade
                 bool rawHit = UiHost.HitTest(pos.X, pos.Y)?.StandsFor == GuiPanel.Inventory;
                 bool rawPress = Pointer(input, 3, true, pos.X, pos.Y);
                 Pointer(input, 3, false, pos.X, pos.Y);
-                Console.WriteLine($"CX inventory hidden shared hit={rawHit} click={rawPress} menu={menus.Count}");
-                if (rawPress) ExpectMenu(menus, worn, pos.X, pos.Y, InventoryNative.RadialEquipped);
+                if (rawHit || rawPress || UiHost.HasPointerGrab || menus.Count != 0 ||
+                    Pointer(input, 0, true, bag.X, bag.Y, wheel: -1))
+                    throw new InvalidDataException("Shared HUD input reached a hidden inventory.");
+
+                bool received = false;
+                var other = new Window(pos.X, pos.Y, 2, 2)
+                {
+                    OnMouseButton = (down, button, x, y) =>
+                    {
+                        if (button != 3) return false;
+                        if (!down) received = true;
+                        return true;
+                    }
+                };
+                try
+                {
+                    UiHost.SendToBack(other);
+                    if (UiHost.HitTest(pos.X, pos.Y) != other ||
+                        !Pointer(input, 3, true, pos.X, pos.Y) || !Pointer(input, 3, false, pos.X, pos.Y) ||
+                        !received || menus.Count != 0 || UiHost.HasPointerGrab)
+                        throw new InvalidDataException("Hidden inventory blocked a visible CX window.");
+                }
+                finally { UiHost.Unregister(other); }
+
+                input.PointerState(false, false, false, 1, true);
+                if (!HudPointer.Revealed(input, 1, true, pos.X, pos.Y, 0) || !UiHost.HasPointerGrab)
+                    throw new InvalidDataException("Revealed press missing before withdrawal.");
+                input.PointerState(false, false, false, 1, false);
+                if (UiHost.HasPointerGrab || view.Dragging || view.StickyDragging)
+                    throw new InvalidDataException("Reveal withdrawal left a held item.");
+                Pointer(input, 1, false, pos.X, pos.Y);
+                if (menus.Count != 0 || view.StickyDragging || !view.Open)
+                    throw new InvalidDataException("Hidden release after reveal issued an action.");
+                Console.WriteLine("CX inventory shared hidden=blocked behind=once hud-grab=clear reveal-grab=clear");
                 input.PointerState(false, false, false, 1, true);
                 if (!GameGate.InWorld || GameGate.InGame || !Button(true) || !UiHost.HasPointerGrab ||
                     !Button(false) || UiHost.HasPointerGrab)

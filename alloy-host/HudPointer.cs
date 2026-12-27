@@ -48,7 +48,10 @@ namespace CX.Services.Inventory
             if (clicks is < 1 or > 2) throw new InvalidDataException("Invalid inventory click count.");
             Clicks = clicks;
             Modifiers = NWNAnalog.AlloyHost.WindowFieldKeys.Modifiers(shift, ctrl, alt);
+            bool withdrawing = Revealed && !revealed;
             Revealed = revealed;
+            if (withdrawing && ReferenceEquals(this, InventoryService.PanelInput) && !InventoryService.PlayerPresented)
+                InventoryService.StandalonePointerLost();
         }
     }
 }

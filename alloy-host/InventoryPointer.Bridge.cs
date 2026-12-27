@@ -48,7 +48,12 @@ namespace CX.Services.Inventory
         internal static bool OwnsStandaloneWindow(Window? window) =>
             _viewAttached && window != null && (window == _window || window == _goldState.Win);
 
-        internal static bool StandaloneHit(int x, int y) => !InventorySuspended && OwnsStandaloneWindow(UiHost.HitTest(x, y));
+        internal static bool StandaloneHit(int x, int y) => OwnsStandaloneWindow(UiHost.HitTest(x, y));
+
+        internal static bool SuspendedForInput(Window window) =>
+            (window == _window || window == _carry.Win || window == _goldState.Win) && InventorySuspended;
+
+        internal static bool PlayerPresented => _viewAttached && InventoryVisible;
     }
 }
 

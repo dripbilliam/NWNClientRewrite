@@ -1309,6 +1309,12 @@ Self-approved after verifying origin/main 6f5d146059d575527ccc452d357def2e2e7ec2
 
 Permit the separate branch's InventoryService.Visibility.Bridge.cs and only the panel visibility reads for the player inventory, its prompt, hover and tooltip. Supply the actual reveal flag while in world, keep an unrevealed suspended panel dormant, and preserve the existing close on world departure. Use the same attached input for the inventory hit and keyboard queries. No global gate writes, synthetic session or changed render, layout, item, warm-up or command rules. Leave original-game visibility, pristine trees and other HUD windows unchanged.
 
+### 161. Expose the suspended inventory windows to CX's own input planner
+
+Self-approved after verifying origin/main 3445832a5d78eb68998b8aab74fe6fe5073e3054 and matching standalone bundle 65a8453d8bb356ff48430f76ac87d090a535e997. The dedicated inventory query and reveal route declined hidden input. All three shared HUD routes still hit invisible equipment and issued one right-click menu each. UiHost.Fill builds rows from the registered windows and exposes no input eligibility delegate. Rust registry.eligible uses the row's Faded field for both the hit plan and ordinary dispatch. Changing Window.HitTestOverride alone would leave PLAN_ROUTE live. PanelBlocked belongs to server restrictions. Re-registering the windows every time the HUD toggles would mutate the active registry, change stacking order and skip the server panel checks that still apply while hidden. Blocking the whole HUD would swallow unrelated input.
+
+Permit a single standalone read in UiHost.Fill of the existing inventory visibility for the attached player, its carry window and its gold window only. Use the existing per-window interruption when HUD or reveal loss cuts an active gesture before the next release. Remove the redundant standalone hit guard and rely on UiHost. Keep Rust's selection, layer order, capture, keyboard, drawing and original game unchanged.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -1,6 +1,7 @@
 #if NWNANALOG_STANDALONE
 using System.Runtime.InteropServices;
 using CX.Ui;
+using CX.Services.Inventory;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -23,9 +24,12 @@ internal static partial class WindowInputs
         if (!_frameBound) throw new InvalidOperationException("Session input requires the live CX window.");
         if (modulePresent && mainMenu || optionsShown && (!modulePresent || !modal))
             throw new ArgumentException("Invalid session or panel lifetime.");
+        bool inventoryVisible = InventoryService.PlayerPresented;
         if (cxrs_ui_host_session_inputs(modulePresent, modal, hudHidden, mainMenu, optionsShown) != 1)
             throw new InvalidOperationException("CX rejected the standalone session inputs.");
         UiHostService.RefreshGateForDbFrame();
+        // Existing grabs bypass the new event's hit plan.
+        if (inventoryVisible && !InventoryService.PlayerPresented) InventoryService.StandalonePointerLost();
     }
 
     internal static void ReleaseSession()
