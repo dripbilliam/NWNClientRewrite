@@ -1475,6 +1475,12 @@ Verified dd53cd8c1d73236170fc14897b2de07342f2ece2 on origin/main with standalone
 
 Use the approved project-side partial DialogStock.Bridge.cs to give Select only the row hit on a currently open stock page. Keep all CX choice rules. Exercise the real sender with one selection per installed page before considering any change to that boundary. No source edits, new outbound sender, key handling or alternate panel under this exception.
 
+### 189. Deliver the selected CX v0.18.6 reply to the current standalone session
+
+Verified 0ba3ae81d291c9e73c6f69aa6855cecf30e1e0db on origin/main with matching bundle 161d0de2a4a794fa7a22213d654ee5cfbfbbb619. All eight stock picks reached Select and entered the waiting state. Each produced exactly one unresolved sender refusal. Rust's send_reply requires the original SendDialogReply symbol and a CNWCMessage. Its dialog callback table provides only incoming events. The public selection call returns no chosen IDs. Reading the displayed row again in the host would duplicate CX's choice and could send the wrong ID.
+
+Carry forward only the approved reply output. In the separate DialogService.SendReply expose its exact owner, server reply ID, abort byte and page to a required callback on an active standalone window. Use the existing NWNAnalog receipt and release that callback with the window. Keep the original Rust message path for the game. Leave selection, authority, keys, rejection, clipboard and local termination alone. Test actual picks and server decisions separately from live transport.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

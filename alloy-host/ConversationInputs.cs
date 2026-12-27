@@ -6,11 +6,6 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
-    // DialogService owns all display and selection state. The input receipt
-    // prevents a callback from acting on a later page with reused wire IDs.
-    private readonly record struct DialogAction(int Serial, uint Owner, uint Page, uint Reply, byte Abort, bool Local);
-    private static DialogAction? _dialogAction;
-    private static int _dialogSerial;
     private static bool _observeConversation;
 
     private static void StartDialog(ChatConnection chat, uint escape, uint copy)
@@ -18,22 +13,16 @@ public static unsafe partial class LiveClient
         if (DialogService.StandaloneActive) return;
         _observeConversation = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_CONVERSATION_CHECK") == "1";
 #if NWNANALOG_STANDALONE
-        DialogService.AttachWindow(_log!, CX.Alloy.AlloyRenderer.PoseHooks);
-#endif
+        DialogService.AttachWindow(_log!, CX.Alloy.AlloyRenderer.PoseHooks, PublishDialogReply);
+#else
         DialogService.InstallStandalone(_log!, escape, copy,
-            (owner, reply, abort, page) => Publish(owner, page, reply, abort, false),
+            PublishDialogReply,
             // In stock mode Copy has the original message bytes instead
             // of the UiHost text selection. CX parses its own color grammar.
             text => chat.Clipboard = DialogService.StandaloneStock
                 ? string.Concat(CX.Services.Chat.Core.ColorRunParser.Parse(text).Select(run => run.Text)) : text,
-            (owner, page) => Publish(owner, page, 0, 0, true));
-
-        static void Publish(uint owner, uint page, uint reply, byte abort, bool local)
-        {
-            if (_dialogAction.HasValue || _dialogSerial <= 0)
-                throw new InvalidOperationException("No current conversation input receipt.");
-            _dialogAction = new(_dialogSerial, owner, page, reply, abort, local);
-        }
+            (owner, page) => PublishDialogAction(owner, page, 0, 0, true));
+#endif
     }
 
     private static void ReleaseDialog()
@@ -186,12 +175,7 @@ public static unsafe partial class LiveClient
             if (_dialogAction is not { } next) return 0;
             _dialogAction = null;
             RequireDialog(generation, view, next.Serial);
-            fields[0] = next.Serial;
-            fields[1] = next.Owner;
-            fields[2] = next.Page;
-            fields[3] = next.Reply;
-            fields[4] = next.Abort;
-            fields[5] = next.Local ? 1 : 0;
+            WriteDialogEvent(new Span<long>(fields, 6), in next);
             if (next.Local)
             {
                 if (DialogService.StandaloneStock)

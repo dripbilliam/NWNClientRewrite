@@ -422,6 +422,11 @@ if ($rc -or
 
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-preparation
 if ($LASTEXITCODE) { throw 'CX spell preparation failed in the installed Chapter 1 server session.' }
+if ($DialogModule) {
+    & node "$source/tools/alloy/dialog_session_inputs.mjs" $game $DialogModule $env:NWNANALOG_DIALOG_PAGES $log $modelLog
+    if ($LASTEXITCODE) { throw 'CX reply receipts failed local module verification.' }
+}
+
 $moveLog = Join-Path $fixture 'quickbar-moves.txt'
 & $godot --headless --path $source --no-header --quit-after 600 --script res://tools/alloy/quickbar_move_check.gd -- $log $modelLog 2>&1 |
     Out-File -LiteralPath $moveLog -Encoding utf8

@@ -7,6 +7,28 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
+    internal static void CheckDialogChoice(int version, uint owner, uint page, uint reply, string source, Action choose)
+    {
+        if (_dialogAction != null || _dialogSerial != 0 || version <= 0)
+            throw new InvalidDataException("Unexpected dialog receipt before selection.");
+        _dialogSerial = version;
+        try
+        {
+            choose();
+            var action = _dialogAction ?? throw new InvalidDataException("CX did not submit the selected reply.");
+            Span<long> fields = stackalloc long[6];
+            WriteDialogEvent(fields, in action);
+            if (!fields.SequenceEqual([version, owner, page, reply, 0L, 0L]))
+                throw new InvalidDataException("CX replied with a stale or different server offer.");
+            Console.WriteLine($"CX dialog output {source} {string.Join(' ', fields.ToArray())}");
+        }
+        finally
+        {
+            _dialogAction = null;
+            _dialogSerial = 0;
+        }
+    }
+
     // WorldSessionCheck has already built the same live CX object slots.
     internal static void CheckDialogPanel(SeamRegistry registry, Action<LiveArea> exercise)
     {

@@ -31,14 +31,24 @@ public sealed unsafe partial class DialogService
         }
     }
 
-    internal static void AttachWindow(ExtenderLog log, HookService hooks)
+    private static Action<uint, uint, byte, uint>? _reply;
+
+    private static void SendStandalone(uint owner, uint reply, byte abort, uint page)
+    {
+        var send = _reply ?? throw new InvalidOperationException("No active dialog sender.");
+        send(owner, reply, abort, page);
+    }
+
+    internal static void AttachWindow(ExtenderLog log, HookService hooks, Action<uint, uint, byte, uint> send)
     {
         ArgumentNullException.ThrowIfNull(log);
         ArgumentNullException.ThrowIfNull(hooks);
+        ArgumentNullException.ThrowIfNull(send);
         if (StandaloneActive || _window != null || _log != null || WindowSnap.HasSource(WindowSnap.Order.Dialog))
             throw new InvalidOperationException("Dialog registration is occupied.");
         if (!GuiPass.HasWindowInput || !GuiPass.Capturing || !GameGate.InModule || TexRegistry.TextureFiles == null)
             throw new InvalidOperationException("Missing dialog area or GUI.");
+        _reply = send;
         StandaloneActive = true;
         try
         {
@@ -69,6 +79,7 @@ public sealed unsafe partial class DialogService
             _window = null;
             _log = null;
             StandaloneActive = false;
+            _reply = null;
             _portraits?.SetImage(null);
             _portraits = null;
             _skin.Raw.ReleaseStandalone();

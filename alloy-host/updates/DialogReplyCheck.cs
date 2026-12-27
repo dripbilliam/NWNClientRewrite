@@ -16,7 +16,7 @@ public sealed unsafe partial class DialogService
             throw new InvalidDataException("Missing attached module or occupied dialog window.");
         void RejectDuplicate()
         {
-            try { AttachWindow(log, hooks); }
+            try { AttachWindow(log, hooks, LiveClient.PublishDialogReply); }
             catch (InvalidOperationException e) when (e.Message == "Dialog registration is occupied.") { return; }
             throw new InvalidDataException("Accepted a duplicate dialog owner.");
         }
@@ -30,7 +30,7 @@ public sealed unsafe partial class DialogService
                 throw new InvalidDataException("Dialog removed a foreign snap owner.");
         }
         finally { WindowSnap.Unregister(WindowSnap.Order.Dialog); }
-        AttachWindow(log, hooks);
+        AttachWindow(log, hooks, LiveClient.PublishDialogReply);
         var window = StandaloneWindow ?? throw new InvalidDataException("No CX dialog.");
         var images = _portraits ?? throw new InvalidDataException("Missing dialog resource owner.");
         TexId atDisconnect = default;
@@ -67,7 +67,7 @@ public sealed unsafe partial class DialogService
             Console.WriteLine($"CX dialog resident disconnect hardClose={reentry} released=clean");
         }
         if (_open || _visible || _frame != null || _window != null || StandaloneActive || window.SuppressChords ||
-            _portraits != null || TextRig.RecordingPortrait != null ||
+            _portraits != null || _reply != null || TextRig.RecordingPortrait != null ||
             _replies.Length != 0 || _npcText.Length != 0 || WindowSnap.HasSource(WindowSnap.Order.Dialog) ||
             !before.SequenceEqual(UiHost.Windows))
             throw new InvalidDataException("Dialog registration or content survived release.");
@@ -211,18 +211,21 @@ public sealed unsafe partial class DialogService
                 var point = area.ConversationPoint(0);
                 int hit = area.ConversationHit(point.X, point.Y);
                 if (hit != 0) throw new InvalidDataException("No first reply.");
-                StockPick(hit);
-                if (_open || !StandaloneStock) throw new InvalidDataException("Stock choice did not enter the wait state.");
-                StockPick(hit);
+                LiveClient.CheckDialogChoice(node.GetProperty("version").GetInt32(), owner, page, ids[hit], "stock", () =>
+                {
+                    StockPick(hit);
+                    if (_open || !StandaloneStock) throw new InvalidDataException("Stock choice did not enter the wait state.");
+                    StockPick(hit);
+                });
                 Console.WriteLine($"CX stock selected owner={owner} page={page} row={hit} waiting=True");
             }
 
             // Disconnect on stock with the same owner and page available on reentry.
             area.CheckStockRetirement();
             ReleaseStandalone();
-            if (StandaloneStock || _open || _frame != null || _replies.Length != 0 || UiHost.Windows.Contains(window))
+            if (StandaloneStock || _open || _frame != null || _reply != null || _replies.Length != 0 || UiHost.Windows.Contains(window))
                 throw new InvalidDataException("Stock dialog content survived disconnect.");
-            AttachWindow(log, hooks);
+            AttachWindow(log, hooks, LiveClient.PublishDialogReply);
             window = StandaloneWindow ?? throw new InvalidDataException("Missing reattached window.");
             art = _portraits ?? throw new InvalidDataException("Missing reattached portrait owner.");
             if (StandaloneStock || StockReplyRows.Current.Length != 0 || StandaloneOpen || StandaloneVisible)
@@ -235,10 +238,25 @@ public sealed unsafe partial class DialogService
             DialogKnobs.Enabled.SetTransient(true);
             if (!EntryStandalone(author, actor, entryText, title, portraits[0]))
                 throw new InvalidDataException("Dialog did not resume after the stock page.");
+            var initialIds = source.GetProperty("ids").Deserialize<uint[]>()!;
+            uint initialPage = source.GetProperty("page").GetUInt32();
+            RepliesStandalone(source.GetProperty("lines").Deserialize<string[]>()!.Select(WindowInputs.EncodeChat).ToArray(),
+                initialIds, 0, initialPage, 0);
             present();
             present();
             if (StandaloneStock || StockReplyRows.Current.Length != 0 || !_visible || !window.SuppressChords)
                 throw new InvalidDataException("Stock rows survived the return to CX.");
+            var f = _frame ?? throw new InvalidDataException("No CX overlay to pick.");
+            var second = f.Hits.First(r => r.Index == 1);
+            int px = (int)(second.X + second.W * .5f);
+            int py = (int)(f.PanelY + f.TitleH + second.Y + second.H * .5f - _scroll);
+            if (UiHost.HitTest(px, py) != window || HitTestContent(f, px, py) != 1)
+                throw new InvalidDataException("CX missed its second reply.");
+            LiveClient.CheckDialogChoice(source.GetProperty("version").GetInt32(), author, initialPage, initialIds[1], "overlay", () =>
+            {
+                if (!UiHost.DispatchMouseButton(true, 1, px, py) || !UiHost.DispatchMouseButton(false, 1, px, py) || _open)
+                    throw new InvalidDataException("CX did not take the real reply button pair.");
+            });
             var live = art.Held(portraits[0]);
             if (!TexRegistry.Resident(live)) throw new InvalidDataException("Missing portrait before disconnect.");
             return live;
