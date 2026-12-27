@@ -371,7 +371,8 @@ foreach ($sessionLog in $log,$modelLog) {
         throw 'Missing CX quickbar artwork lifetime checks.'
     }
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX radial original windows=0 callbacks=0$').Count -ne 1 -or
-        @(Select-String -LiteralPath $sessionLog -Pattern '^CX item source is_protcircl children=is_circevil,is_circgood activated=0$').Count -ne 2) {
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX item source is_protcircl children=is_circevil,is_circgood activated=0$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX radial tree root=3 child=0,1 retained=True duplicate=refused retired=clean').Count -ne 2) {
         throw 'Missing item menu source or original startup control.'
     }
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX armor installed candidates=5 held=5 quads=4/4 pending=\d+$').Count -ne 2 -or

@@ -1201,6 +1201,12 @@ Self-approved under the user checkpoint rule after verifying published project 9
 
 Allow only the existing standalone item record as an armor source inside RadialIcons on the separate update branch. Bind the received names and schemes to the original walk and omit the original-engine texture lookup for that source. Keep CX CxPlt, Pair, the compacted row index, loading and default rules, drawing, Rust and original-game reads intact. The project bridge releases the existing cache on last owner departure. No new cache, replacement artwork, pristine source or retained renderer changes.
 
+### 143. Let the #39 radial row builder read its standalone menu source on v0.18.6
+
+Self-approved under the existing item action and child menu input scope after verifying project d1547337b53e6a99e0dc5c5fea2f73dcd48a6c54 with bundle 756d17abcb29e65784a6e71000a678a4ca7f9606. The real installed item creator and both children reached the gameplay callback on four visits. Original startup refused the missing ActivateInternal export. With the project bridge and typed action lifetimes in place, compiling the two actual RadialTree.BuildItems calls still failed with CS1503 for the root and child because it only accepts an original CRadialMenu address. Passing an invented pointer or building our own CascadeItem array would bypass CX.
+
+Allow only the standalone parameter type on RadialTree.BuildItems in the separate update branch. RadialTree.Bridge.cs in NWNAnalog exposes each original slot and its real action and child callbacks, retaining child identity until withdrawal. Keep the original reader available for genuine engine calls via its actual pointer. Preserve the entire CX row-building body, slot order, labels, counts, original startup and pinned tree. This does not authorize altering navigation, layout, drawing, pin policy or activation rules.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
