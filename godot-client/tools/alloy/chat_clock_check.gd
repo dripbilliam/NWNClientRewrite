@@ -5,6 +5,34 @@ const Ingest = preload("res://tools/alloy/chat_ingest_check.gd")
 const Gameplay = preload("res://systems/native_gameplay_ui.gd")
 const Chat = preload("res://tools/alloy/cx_chat.gd")
 
+func _target_fields(player: Dictionary, path: String) -> bool:
+	var packet: Dictionary = player.targetNames
+	var ctx := {"connection":1, "generation":1, "areaId":player.trade.inventory.areaId, "actorNameHistoryComplete":true}
+	var row := {"id":player.trade.inventory.player, "objectType":5, "areaId":ctx.areaId,
+			"nativeLifetime":1, "clientKnownLifetime":1, "nativeActorNameState":packet.records[0]}
+	var names := Gameplay.ActorNames.new()
+	var reader := Gameplay.TextOwner.new()
+	names.observe_world([row], reader, ctx)
+	if not names.plate_fields(row, ctx).is_empty(): return false
+	row.nativeActorNameState = packet.records[1]
+	names.observe_world([row], reader, ctx)
+	var supplied := names.plate_fields(row, ctx)
+	if supplied != {"first":packet.first, "last":packet.last, "overrideName":""}: return false
+	# Deliberate control. Neither a whitespace override nor a new identity can erase the old slots.
+	row.nativeActorNameState = packet.records[1].duplicate(true)
+	row.nativeActorNameState.revision += 1
+	row.nativeActorNameState.override.text = "  "
+	names.observe_world([row], reader, ctx)
+	var control := names.plate_fields(row, ctx)
+	if control != {"first":packet.first, "last":packet.last, "overrideName":"  "}: return false
+	row.clientKnownLifetime += 1
+	if not names.plate_fields(row, ctx).is_empty(): return false
+	var output := FileAccess.open(path + ".target", FileAccess.WRITE)
+	output.store_string(JSON.stringify([supplied, control]))
+	output.close()
+	print("CX target fields constructor=withheld publication=kept whitespace=raw stale=refused")
+	return true
+
 func _initialize() -> void:
 	var path := OS.get_cmdline_user_args()[0]
 	var inputs: Array = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -12,7 +40,7 @@ func _initialize() -> void:
 	var received := false
 	for player in inputs:
 		if player.has("chatSpeech"):
-			received = Ingest.write(OS.get_cmdline_user_args()[1], path, player.chatSpeech) and Roster.write(path, player.chatRoster)
+			received = _target_fields(player, path) and Ingest.write(OS.get_cmdline_user_args()[1], path, player.chatSpeech) and Roster.write(path, player.chatRoster)
 		for snapshot in player.get("chatClock", []):
 			var clock := Chat.module_clock(Gameplay.desktop_world_header(snapshot))
 			if clock.x != int(snapshot.time.hour) or clock.y != int(snapshot.module.minutesPerHour):

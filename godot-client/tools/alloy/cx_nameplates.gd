@@ -134,7 +134,7 @@ func _publish(id: int, eye: Vector3, submitted: Dictionary) -> String:
 	var portrait: String = _ui.desktop.rules.portrait(_ui.text.objects[id], 3)
 	# The target frame caches its first complete metadata for this identity.
 	# Nameplate positions and combat feedback remain live during a table load.
-	var named: bool = facts.type != 5 or facts.has("name")
+	var named: bool = facts.type != 5 or facts.has("first")
 	var portrait_ready: bool = not portrait.is_empty() or not facts.has("portrait") \
 			or facts.portrait < 0 or _ui.text.tables.has("portraits")
 	var error: String = ClassDB.class_call_static(BACKEND, &"cx_plate_object", _scope[1], id,

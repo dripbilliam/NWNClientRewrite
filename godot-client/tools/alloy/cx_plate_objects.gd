@@ -69,12 +69,7 @@ static func object_facts(ui, world, id: int) -> Dictionary:
 	var state: Dictionary = source.get("replicated", {})
 	var item: Dictionary = source.get("item", state.get("item", {}))
 	if kind == 5:
-		var stored: Dictionary = ui.actor_names.name(source, ui.actor_name_context())
-		if stored.ready:
-			facts.name = stored.name
-			if stored.first.known: facts.first = stored.first.text
-			if stored.last.known: facts.last = stored.last.text
-			if stored.override.known: facts.overrideName = stored.override.text
+		facts.merge(ui.actor_names.plate_fields(source, ui.actor_name_context()))
 		if state.has("reaction"): facts.attitude = int(state.reaction)
 		if state.has("damageLevel"): facts.damage = int(state.damageLevel)
 	else:
@@ -96,6 +91,12 @@ static func object_facts(ui, world, id: int) -> Dictionary:
 		if misc.has("field270"): facts.overrideMode = int(misc.field270)
 		if misc.has("field278"): facts.overrideText = misc.field278
 	return facts
+
+# Input diagnostics only. CX decides what the name actually says.
+static func has_name_input(facts: Dictionary) -> bool:
+	if facts.get("type") != 5: return not str(facts.get("name", "")).is_empty()
+	return not str(facts.get("first", "")).is_empty() or not str(facts.get("last", "")).is_empty() \
+			or not str(facts.get("overrideName", "")).is_empty()
 
 # Supply the physical point of the game's popup. Camera projection and
 # clipping belong to CX. The gameplay lift helper takes Y-up coordinates.

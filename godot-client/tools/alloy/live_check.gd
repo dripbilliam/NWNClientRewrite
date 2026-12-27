@@ -523,7 +523,7 @@ static func _plate_sources(session_ui, world, registry, visit: Dictionary) -> St
 	var received: Dictionary = session_ui.text.objects.get(id, {})
 	if actor.is_empty() or not actor.visible or actor.type != 5 or actor.area != visit.area_id or actor.connection != visit.connection \
 			or actor.nativeLifetime != received.get("nativeLifetime") or actor.knownLifetime != received.get("clientKnownLifetime") \
-			or actor.position != world.motion.objects[id].render or str(actor.get("name", "")).is_empty():
+			or actor.position != world.motion.objects[id].render or not Source.has_name_input(actor):
 		return "Missing controlled nameplate data " + str(report)
 	var bands: Array = session_ui.text.tables.get("damagelevels", {}).get("orderedRows", [])
 	report.damageRows = bands.size()
@@ -554,7 +554,7 @@ static func _plate_sources(session_ui, world, registry, visit: Dictionary) -> St
 		var kind := str(facts.type)
 		report.targetTypes[kind] = int(report.targetTypes.get(kind, 0)) + 1
 		report.visible += 1
-		if not str(facts.get("name", "")).is_empty(): report.named += 1
+		if Source.has_name_input(facts): report.named += 1
 		if target != id:
 			error = _check_plate_hook(world, facts, report)
 			if not error.is_empty(): return error

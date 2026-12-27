@@ -202,12 +202,24 @@ func data_changed(text,current: Dictionary)->void:
 		var id:=int(raw_id);var row: Dictionary=text.objects.get(id,{}) if is_instance_valid(text) else {}
 		if not records.has(id) or witness(row,admitted)!=records[id].witness or records[id].scope!=scope_tuple(admitted):pending.erase(id);continue
 		resolve_record(id,text,admitted)
-func name(row: Dictionary,current: Dictionary)->Dictionary:
+func _current_record(row: Dictionary,current: Dictionary)->Dictionary:
 	var admitted:=context(current);var identity:=witness(row,admitted)
 	if closed or identity.is_empty() or not records.has(int(identity[0])):return unavailable("Native actor stored-name owner is unavailable.")
 	var record: Dictionary=records[int(identity[0])]
 	if connection!=int(admitted.connection) or generation!=int(admitted.generation) or record.scope!=scope_tuple(admitted) or record.witness!=identity or not record.active or record.blocked:return unavailable("Native actor-name binding/publication is retired or unavailable.")
-	return stored_result(record)
+	return record
+func name(row: Dictionary,current: Dictionary)->Dictionary:
+	var record:=_current_record(row,current)
+	return stored_result(record) if record.has("meta") else record
+
+# CX reads the independent stats fields. A constructor's default empty
+# slots are not an appearance publication for the target frame's cache.
+func plate_fields(row: Dictionary,current: Dictionary)->Dictionary:
+	var record:=_current_record(row,current)
+	if not record.has("meta") or not record.meta.override.known or record.meta.publication==null \
+			or not complete_slots(record.slots):return {}
+	return {"first":record.slots.first.text,"last":record.slots.last.text,"overrideName":record.meta.override.text}
+
 static func stored_result(record: Dictionary)->Dictionary:
 	var override: Dictionary=record.meta.override
 	if not override.known:return unavailable("Native actor stored override is unknown.")

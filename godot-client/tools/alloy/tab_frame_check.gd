@@ -116,8 +116,9 @@ static func _drag(check, world, visit: Dictionary, owner, before: Dictionary, pr
 static func run(check, world, visit: Dictionary, owner, target: int) -> String:
 	var before := _locked(check, world, visit, owner, target)
 	if before.is_empty() or before.tab.frame.moving or visit.has("tabFrame"): return "Missing current CX target frame"
-	var facts := preload("res://tools/alloy/cx_plate_objects.gd").object_facts(owner.ui, world, target)
-	if facts.get("type") != 5 or facts.get("name", "").is_empty(): return "Missing disclosed creature name"
+	const Source = preload("res://tools/alloy/cx_plate_objects.gd")
+	var facts := Source.object_facts(owner.ui, world, target)
+	if facts.get("type") != 5 or not Source.has_name_input(facts): return "Missing disclosed creature name"
 	for tick in 90:
 		if before.tab.frame.portrait and before.tab.frame.portraitDrawn: break
 		await check.session.process_frame

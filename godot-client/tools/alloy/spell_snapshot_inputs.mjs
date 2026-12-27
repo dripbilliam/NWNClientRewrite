@@ -621,6 +621,19 @@ async function snapshot(bic) {
     assert.equal(items.size,4);
     out.items = [...items.values()];
     out.trade = await menuTrade(session);
+    // Keep the installed creature's two localized fields separate through the target check.
+    const field = async loc => loc?.entries?.[0]?.text ??
+      (!loc || loc.strRef === 0xffffffff ? '' : await session.talkTable.getString(loc.strRef));
+    out.targetNames = {first:await field(source.FirstName),last:await field(source.LastName)};
+    assert.ok(out.targetNames.first || out.targetNames.last);
+    const {stageNativeActorName} = await import('../../../src/network_actor_name_state.js');
+    const actorRecord = {id:out.trade.inventory.player,objectType:5};
+    const created = stageNativeActorName(null,{...actorRecord,action:'create'},
+      {sequence:1,typedOwner:'absent',historyComplete:true});
+    const name = {firstName:{text:out.targetNames.first}, lastName:{text:out.targetNames.last}};
+    const published = stageNativeActorName(created,{...actorRecord,action:'appearance',mask:0x400,state:{name}},
+      {sequence:2,typedOwner:'present',historyComplete:true});
+    out.targetNames.records = [created,published];
     const {chatAreaInputs, chatClockInputs, chatSpeechInputs} = await import('./chat_area_inputs.mjs');
     const {chatRosterInputs} = await import('./chat_roster_inputs.mjs');
     const roster = await chatRosterInputs(session.player.areaId);

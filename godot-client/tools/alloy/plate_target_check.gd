@@ -30,7 +30,7 @@ static func _subject(session, world, only := -1) -> Dictionary:
 		var actor: Node3D = world.instances.get(id)
 		if not is_instance_valid(actor) or session.registry.native_owners.get(id) != actor: continue
 		var facts := Source.object_facts(session.gameplay_ui, world, id)
-		if not facts.get("visible", false) or facts.get("name", "").is_empty(): continue
+		if not facts.get("visible", false) or not Source.has_name_input(facts): continue
 		for height in [1.1, 0.6, 0.3]:
 			var point := Project.world_point(camera, actor.global_position + Vector3.UP * float(height), true)
 			if not point.is_finite() or not rect.has_point(point) or session.world_input._pointer_surface_blocked(point): continue
@@ -173,7 +173,7 @@ func _exercise(check, world, visit: Dictionary, input, subject: Dictionary, cove
 		return "Tab feedback did not carry the live area sweep including %s" % target
 	var facts := Source.object_facts(session.gameplay_ui, world, target)
 	if facts.get("nativeLifetime") != subject.native or facts.get("knownLifetime") != subject.known \
-			or not facts.get("visible", false) or facts.get("name", "").is_empty():
+			or not facts.get("visible", false) or not Source.has_name_input(facts):
 		return "Tab speech identity no longer matches hovered creature"
 	proof.tabCount = _targets.size()
 	proof.sweeps = _sweeps
