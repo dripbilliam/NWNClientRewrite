@@ -108,6 +108,7 @@ try {
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory original windows=0 player=missing equipment=empty' -Quiet) -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory action hits=9 radial=9 flags=matched override=clean withdrawn=clean slots=private output=wire').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory withdrawal held=clear unrelated=kept reuse=clean sticky=clear release=clean').Count -ne 3 -or
+        !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory detached clientKeys=22 unbound=6' -Quiet) -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory second press replacement=fresh ordinary=matched').Count -ne 3 -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory lifecycle owners=3 windows=3 callbacks=1 status=matched pages=1,0 repository=9 search=clean grab=clean released=clean' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory original bag=2 admitted=0 seq=unchanged' -Quiet) -or

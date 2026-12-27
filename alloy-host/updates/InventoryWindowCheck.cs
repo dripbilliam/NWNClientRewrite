@@ -39,6 +39,16 @@ internal static class InventoryWindowCheck
             view.Layout(Metrics.Scale * InventoryKnobs.Size.V, InventoryKnobs.Mode.V == InventoryKnobs.ModeScrolled,
                 InventoryKnobs.Search.V, 1280, 800);
             input.Fill(view.Model);
+            // A detached CX view has no window bindings. Exercise the actual
+            // client codes here before checking the admitted player's view.
+            var codes = file.RootElement.GetProperty("inventoryKeys").Deserialize<int[]>()!;
+            if (codes.Length != 22 || codes.Any(k => k <= 0) || codes.Distinct().Count() != codes.Length)
+                throw new InvalidDataException("Incomplete inventory window codes.");
+            for (int i = 0; i < 6; ++i)
+                if (UiHost.DispatchKey((uint)codes[i], NWNAnalog.AlloyHost.WindowFieldKeys.Modifiers(false, i == 5, false)) ||
+                    view.SearchFocused || view.Page != 0 || !view.Open || requests.Count != 0)
+                    throw new InvalidDataException($"Unexpected unbound inventory key {codes[i]}.");
+            Console.WriteLine("CX inventory detached clientKeys=22 unbound=6");
             var targets = Targets(view, input, window);
             foreach (var (id, pos) in targets)
             {

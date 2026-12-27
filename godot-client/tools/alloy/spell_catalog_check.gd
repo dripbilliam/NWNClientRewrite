@@ -100,7 +100,8 @@ func _read(install: String, path: String) -> bool:
 		inventory_words[str(ref)] = str(word.text)
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null: return false
-	file.store_string(JSON.stringify({"labels": labels, "fields": fields, "bar": bar, "featIcons": feat_icons, "inventoryWords": inventory_words}))
+	file.store_string(JSON.stringify({"labels": labels, "fields": fields, "bar": bar, "featIcons": feat_icons, "inventoryWords": inventory_words,
+		"inventoryKeys": preload("res://tools/alloy/cx_inventory.gd").KEYS}))
 	file.close()
 	print("Installed CX spell rows ", count, " retained=15 current=16")
 	return true
