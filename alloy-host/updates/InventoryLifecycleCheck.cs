@@ -495,7 +495,7 @@ namespace NWNAnalog.Upgrade
             }
         }
 
-        private static void CheckAssociateControl(InventoryInput player, Window primary, JsonElement data, int[] keys, List<string> playerEvents)
+        private static void CheckAssociateControl(InventoryInput player, Window primary, JsonElement data, int[] keys, List<string> playerEvents, InventoryEvents commands)
         {
             uint owner = data.GetProperty("ownerId").GetUInt32();
             if (owner == player.PlayerId || data.GetProperty("serial").GetInt32() <= 0 ||
@@ -707,6 +707,58 @@ namespace NWNAnalog.Upgrade
                 Pages();
                 if (view.Open || !InventoryService.StandaloneWindow.Open)
                     throw new InvalidDataException("Associate server withdrawal affected player.");
+                // Open on a real carry. Pressing an exposed slot with both
+                // windows open would raise the player and hide the failure.
+                view.X = own.X;
+                view.Y = own.Y;
+                view.Layout(Metrics.Scale * InventoryKnobs.Size.V, false, true, 1280, 800);
+                var worn = player.Items.Keys.Where(id => own.Model.SlotOf(id) >= 0).ToArray();
+                var slots = InventoryWindowCheck.Targets(own, player, primary);
+                void Covered(bool sticky, uint id)
+                {
+                    var pos = slots[id];
+                    if (view.Open || !Pointer(player, 1, true, pos.X, pos.Y) || !UiHost.HasPointerGrab)
+                        throw new InvalidDataException("Missing source grab before inspection.");
+                    if (sticky)
+                    {
+                        if (!Pointer(player, 1, false, pos.X, pos.Y) || !own.StickyDragging || !UiHost.AnySuppressChords)
+                            throw new InvalidDataException("No click-to-carry before inspection.");
+                    }
+                    else Pointer(player, 0, false, pos.X + 21, pos.Y + 15);
+                    if (!own.DragIcon(out var icon) || icon.Oid != id)
+                        throw new InvalidDataException("Lost carried equipment before inspection.");
+                    InventoryService.SetAssociateVisible(true, false);
+                    Pages(1, 0);
+                    other.Fill(view.Model);
+                    for (int y = (int)own.Y; y < own.Y + own.H; y += 7)
+                        for (int x = (int)own.X; x < own.X + own.W; x += 7)
+                        {
+                            var hit = own.HitTest(x, y);
+                            if (hit.Kind != InvHitKind.Cell || view.HitTest(x, y).Kind != InvHitKind.Cell ||
+                                own.Drop(hit, true, describe: false) is not { Kind: InvActKind.Unequip } preview ||
+                                preview.X <= 0 || preview.X == InventoryWindow.AutoCell) continue;
+                            Pointer(player, 0, false, x, y);
+                            if (!InventoryService.AssociateHit(x, y) || UiHost.HitTest(x, y) != surface ||
+                                !own.DragIcon(out icon) || icon.Oid != id)
+                                throw new InvalidDataException("Inspection does not cover the CX preview.");
+                            if ((sticky && !Pointer(player, 1, true, x, y)) || !Pointer(player, 1, false, x, y))
+                                throw new InvalidDataException("CX missed a covered release.");
+                            own.ApplyPending();
+                            Console.WriteLine($"CX inventory covered sticky={sticky} preview={preview.Kind} commands={string.Join(',', commands.Select(m => m.Kind))} ghost={own.Info(id).Ghost}");
+                            if (UiHost.HasPointerGrab || UiHost.AnySuppressChords || own.Dragging || own.StickyDragging ||
+                                own.DragIcon(out _) || !own.Open || !view.Open || actions.Count != 0 ||
+                                !player.Worn.Contains(id) || own.Model.SlotOf(id) < 0)
+                                throw new InvalidDataException("Covered drop left a gesture or changed ownership.");
+                            InventoryService.SetAssociateVisible(false, false);
+                            Pages();
+                            return;
+                        }
+                    throw new InvalidDataException("No covered free cell.");
+                }
+                Covered(false, worn[^2]);
+                Covered(true, worn[^1]);
+                if (commands.Count != 0 || own.Model.Equipped.Any(it => it.Ghost))
+                    throw new InvalidDataException("A covered release reached the player repository.");
                 var selected = new InventoryModel();
                 InventoryNative.Fill(selected);
                 if (selected.Find(ids[0]) >= 0 || selected.Count == 0 ||
@@ -1410,7 +1462,7 @@ namespace NWNAnalog.Upgrade
                     {
                         WindowInputs.BindFrame();
                         WindowInputs.PublishSession(true);
-                        CheckAssociateControl(input, player, data.GetProperty("associate"), keys, events);
+                        CheckAssociateControl(input, player, data.GetProperty("associate"), keys, events, menus);
                     }
                     finally { WindowInputs.DetachWindow(); }
                     CheckStoreDrop(view, input, trade.GetProperty("items")[0], equipped, targets[equipped], menus, publish);
