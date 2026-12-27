@@ -164,8 +164,100 @@ namespace NWNAnalog.Upgrade
             Console.WriteLine("CX inventory withdrawal held=clear unrelated=kept reuse=clean sticky=clear release=clean");
         }
 
+        private static void CheckUnequip(InventoryWindow view, InventoryInput input, InventoryEvents events,
+            uint id, (int X, int Y) pos, int page, Action<InventoryEvents> publish)
+        {
+            int slot = view.Model.SlotOf(id);
+            var item = view.Model.Equipped[slot];
+            view.SetPage(page);
+            if (!view.Model.FirstFree(item.W, item.H, view.Page, view.PageLimit, out int x, out int y))
+                throw new InvalidDataException("No space for installed equipment.");
+            int row = InventoryModel.Flip(y, item.H);
+
+            void Press()
+            {
+                if (!Pointer(input, 1, true, pos.X, pos.Y, ctrl: true) ||
+                    InventoryNative.Mods() != CX.Engine.SdlKeymod.Ctrl)
+                    throw new InvalidDataException("CX missed the equipped Ctrl press.");
+                Pointer(input, 0, false, pos.X + 21, pos.Y + 15);
+                Pointer(input, 1, false, pos.X, pos.Y);
+                view.ApplyPending();
+                if (InventoryNative.Mods() != 0 || view.Dragging || UiHost.HasPointerGrab ||
+                    !input.Items.ContainsKey(id) || !input.Worn.Contains(id))
+                    throw new InvalidDataException("A local request changed ownership or kept the pointer.");
+            }
+
+            const string key = "inventory.unequip.route";
+            string previous = ServerPolicy.Str(key, "");
+            var previousSender = ServerPolicy.Send;
+            var routed = new List<string>();
+            try
+            {
+                ServerPolicy.Send = (_, body) => routed.Add(body);
+                if (!ServerPolicy.Set(key, "deny")) throw new InvalidDataException("Unable to deny unequip.");
+                Press();
+                if (events.Count != 0 || routed.Count != 0 || view.Model.Equipped[slot].Ghost)
+                    throw new InvalidDataException("Denied inventory action was issued.");
+                if (!ServerPolicy.Set(key, "server")) throw new InvalidDataException("Unable to route unequip.");
+                Press();
+                if (events.Count != 0 || routed.Count != 1 ||
+                    routed[0] != $"inventory.unequip;{id:x};0;{x};{row};0" || view.Model.Equipped[slot].Ghost)
+                    throw new InvalidDataException($"Server route mismatch: {string.Join(',', routed)}.");
+            }
+            finally
+            {
+                ServerPolicy.Send = previousSender;
+                if (!ServerPolicy.Set(key, previous)) throw new InvalidDataException("Unable to restore unequip policy.");
+            }
+            Press();
+            if (!view.Model.Equipped[slot].Ghost || view.Model.Equipped.Count(it => it.Ghost) != 1 ||
+                events.Count != 1 || !events.TryPeek(out var action) || action.Kind != "Unequip" ||
+                action.Oid != id || action.X != x || action.Y != row || action.Destination != input.PlayerId)
+                throw new InvalidDataException($"Wrong inventory command for {id} at {x},{row} to {input.PlayerId}.");
+            PublishUnequip(events, publish);
+            view.SetPage(0);
+        }
+
+        private static void CheckPlacedUnequip(InventoryWindow view, InventoryInput input, InventoryEvents events,
+            uint id, (int X, int Y) origin, Action<InventoryEvents> publish)
+        {
+            if (!Pointer(input, 1, true, origin.X, origin.Y) || !UiHost.HasPointerGrab)
+                throw new InvalidDataException("Missing equipped drag press.");
+            Pointer(input, 0, false, origin.X + 21, origin.Y + 15);
+            if (!view.DragIcon(out var icon) || icon.Oid != id)
+                throw new InvalidDataException("Missing equipped drag icon.");
+            // The first free cell for the installed gear can be (0,0). Use
+            // CX's actual preview to require nonzero coordinates as well.
+            for (int y = (int)view.Y; y < view.Y + view.H; y += 7)
+                for (int x = (int)view.X; x < view.X + view.W; x += 7)
+                {
+                    var hit = view.HitTest(x, y);
+                    if (hit.Kind != InvHitKind.Cell ||
+                        view.Drop(hit, true, describe: false) is not { Kind: InvActKind.Unequip } preview ||
+                        preview.X <= 0 || preview.X == InventoryWindow.AutoCell) continue;
+                    int row = InventoryModel.Flip(preview.Y, view.Model.Equipped[view.Model.SlotOf(id)].H);
+                    if (row <= 0) continue;
+                    if (!Pointer(input, 0, false, x, y) || !Pointer(input, 1, false, x, y) || UiHost.HasPointerGrab ||
+                        view.Dragging || events.Count != 1 || !events.TryPeek(out var action) ||
+                        action.Kind != "Unequip" || action.Oid != id || action.X != preview.X ||
+                        action.Y != row || action.Destination != input.PlayerId || !input.Worn.Contains(id))
+                        throw new InvalidDataException("Positioned unequip did not follow the CX preview.");
+                    PublishUnequip(events, publish);
+                    return;
+                }
+            throw new InvalidDataException("No nonzero CX unequip cell.");
+        }
+
+        private static void PublishUnequip(InventoryEvents events, Action<InventoryEvents> publish)
+        {
+            var action = events.Peek();
+            publish(events);
+            Console.WriteLine("CX inventory unequip request=" + JsonSerializer.Serialize(new
+                { itemId = action.Oid, x = action.X, y = action.Y, destinationId = action.Destination }));
+        }
+
         private static void CheckPointer(InventoryWindow view, InventoryInput input,
-            Dictionary<uint, (int X, int Y)> targets, InventoryEvents menus)
+            Dictionary<uint, (int X, int Y)> targets, InventoryEvents menus, int page, Action<InventoryEvents> publish)
         {
             var bag = targets[input.Items.First(p => p.Value.RepoX >= 0).Key];
             uint worn = input.Items.Keys.Last(id => view.Model.SlotOf(id) >= 0);
@@ -197,18 +289,10 @@ namespace NWNAnalog.Upgrade
             input.PointerState(true, false, true, 1, false);
             if (InventoryNative.Mods() != (CX.Engine.SdlKeymod.Shift | CX.Engine.SdlKeymod.LAlt))
                 throw new InvalidDataException("Missing inventory Shift and Alt.");
-            if (!Pointer(input, 1, true, pos.X, pos.Y, ctrl: true) ||
-                InventoryNative.Mods() != CX.Engine.SdlKeymod.Ctrl)
-                throw new InvalidDataException("CX missed the equipped Ctrl press.");
-            Pointer(input, 0, false, pos.X + 21, pos.Y + 15);
-            Pointer(input, 1, false, pos.X, pos.Y);
-            view.ApplyPending();
-            int slot = view.Model.SlotOf(worn);
-            if (InventoryNative.Mods() != 0 || view.Dragging || UiHost.HasPointerGrab || slot < 0 ||
-                !view.Model.Equipped[slot].Ghost || view.Model.Equipped.Count(item => item.Ghost) != 1 ||
-                !input.Items.ContainsKey(worn) || menus.Count != 0)
-                throw new InvalidDataException($"Unexpected CX Ctrl action slot={slot} held={view.Dragging} events={menus.Count}.");
-            Console.WriteLine("CX inventory routed wheel=1,0 focus=clear modifiers=matched ctrl=unequip pending=1 outbound=0");
+            CheckUnequip(view, input, menus, worn, pos, page, publish);
+            uint second = input.Items.Keys.Last(id => id != worn && view.Model.SlotOf(id) >= 0);
+            CheckPlacedUnequip(view, input, menus, second, targets[second], publish);
+            Console.WriteLine("CX inventory routed wheel=1,0 focus=clear modifiers=matched ctrl=unequip deny=clean server=once placed=matched outbound=2");
             InventoryNative.Fill(view.Model);
 
             WindowInputs.Attach();
@@ -309,7 +393,7 @@ namespace NWNAnalog.Upgrade
             throw new InvalidDataException("No CX inventory search hit.");
         }
 
-        internal static void Run(ExtenderLog log, HookService hooks)
+        internal static void Run(ExtenderLog log, HookService hooks, Action<InventoryEvents> publish)
         {
             using var players = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
             var data = players.RootElement.EnumerateArray().Single(p => p.TryGetProperty("trade", out _))
@@ -326,7 +410,8 @@ namespace NWNAnalog.Upgrade
                 Word = id => words[id],
                 Status = visible => events.Add(visible ? "open" : "close"),
                 SelectPanel = page => events.Add($"page{page}"),
-                Radial = menus.Radial
+                Radial = menus.Radial,
+                Unequip = menus.Unequip
             };
             string prefix = InventoryKnobs.G.Name + ".";
             bool before = InventoryKnobs.Enabled.V;
@@ -408,7 +493,7 @@ namespace NWNAnalog.Upgrade
                     InventoryNative.Radial(equipped, 25, 26, InventoryNative.RadialPossessed);
                     ExpectMenu(menus, equipped, 25, 26, InventoryNative.RadialPossessed);
 
-                    CheckPointer(view, input, targets, menus);
+                    CheckPointer(view, input, targets, menus, visit, publish);
 
                     // No paper-doll update. The creature still discloses the equipped item.
                     var creature = new uint[InventoryInput.WornColumns];
@@ -439,7 +524,9 @@ namespace NWNAnalog.Upgrade
                     if (visit == 0) InventoryService.ResetStandalone();
                     else InventoryService.ReleaseStandalone();
                     input.EndBackpack();
-                    if (input.Modifiers != 0 || input.Clicks != 1 || input.Revealed || InventoryNative.Mods() != 0)
+                    try { input.SendUnequip(equipped, 0, 0, input.PlayerId); throw new InvalidDataException("Retired owner accepted a command."); }
+                    catch (InvalidOperationException e) when (e.Message.Contains("Retired inventory command")) { }
+                    if (menus.Count != 0 || input.Modifiers != 0 || input.Clicks != 1 || input.Revealed || InventoryNative.Mods() != 0)
                         throw new InvalidDataException("Retired pointer input survived the view.");
                     old = view;
                     frames.Run(FramePhase.Start);

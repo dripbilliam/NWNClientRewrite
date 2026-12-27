@@ -118,6 +118,7 @@ using NuiEffect = int (*)(int64_t, int, uint16_t, uint8_t, int, char*, char*, ch
 using NuiArmor = int (*)(int64_t, const uint32_t*, int, const uint16_t*, const uint8_t*, const uint8_t*, int, const uint16_t*, void**);
 using NuiCreaturePiece = int (*)(int64_t, const uint32_t*, const void*, int, char*, char*, float*, int*, char*, int*, char*,
                                  int*, int*, char*, int, int32_t*, int*, int*, int*, int*, int*);
+using InventorySink = void (*)(void*, const char*, uint32_t, uint32_t, int, int, uint32_t, const char*, const char*, int, uint32_t, int, double, double, double, uint32_t, int, int64_t, int);
 using SelfAction = int (*)(int64_t, uint32_t, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlots = int (*)(int64_t, int, void*, ItemSlot);
@@ -234,7 +235,7 @@ struct Client {
  int (*open_area)(int, int, int, double, int, ReadFn, KindFn, LocateFn, TextureFileFn);
  int (*reload_models)(int, const char* const*, int);
 #ifdef NWNANALOG_TEXTURE_CHECK
- int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, int64_t, ItemSlots, MenuStore, SelfAction);
+ int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, int64_t, ItemSlots, MenuStore, SelfAction, void*, InventorySink);
 #else
  int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn);
 #endif
@@ -466,7 +467,7 @@ struct Client {
  int (*cx_inv_pointer)(int, uint32_t, int64_t, int, int, int, int, int, int*);
  int (*cx_inv_toggle)(int, uint32_t, int64_t, int, int*);
  int (*cx_inv_target)(int, uint32_t, int64_t, int, int, int, uint32_t, int, double, double, double, int, uint32_t, int);
- int (*cx_inv_event)(int, uint32_t, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, uint32_t, const char*, const char*, int, uint32_t, int, double, double, double, uint32_t, int, int64_t, int));
+ int (*cx_inv_event)(int, uint32_t, int64_t, void*, InventorySink);
  int (*cx_bar_flags)(int, int64_t, int*);
  int (*cx_tooltip_delay)(int*);
  int (*cx_bar_open)(int, int64_t, int64_t, double, double);
@@ -1442,6 +1443,29 @@ struct Variant {
   return result;
  }
 };
+void append_inventory_event(void* out, const char* action, uint32_t oid, uint32_t mask, int x, int y, uint32_t other,
+   const char* text, const char* sound, int kind, uint32_t target, int type, double wx, double wy, double wz, uint32_t destination, int radial_flags, int64_t trade_serial, int amount) noexcept {
+ auto& values = *static_cast<Variant*>(out);
+ values.append(Variant(action));
+ values.append(Variant(static_cast<int64_t>(oid)));
+ values.append(Variant(static_cast<int64_t>(mask)));
+ values.append(Variant(static_cast<int64_t>(x)));
+ values.append(Variant(static_cast<int64_t>(y)));
+ values.append(Variant(static_cast<int64_t>(other)));
+ values.append(Variant(text));
+ values.append(Variant(sound));
+ values.append(Variant(static_cast<int64_t>(kind)));
+ values.append(Variant(static_cast<int64_t>(target)));
+ values.append(Variant(static_cast<int64_t>(type)));
+ values.append(Variant(wx));
+ values.append(Variant(wy));
+ values.append(Variant(wz));
+ values.append(Variant(static_cast<int64_t>(destination)));
+ values.append(Variant(static_cast<int64_t>(radial_flags)));
+ values.append(Variant(trade_serial));
+ values.append(Variant(static_cast<int64_t>(amount)));
+}
+
 // One catalog binding at a time. Retiring a world must never detach pregame.
 struct CatalogBinding : Variant {
  using Variant::Variant;
@@ -4127,10 +4151,19 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    invocation.bind(args[0]);
 #ifdef NWNANALOG_TEXTURE_CHECK
    if (menu_owner || !object_from_id(object_id(args[1]))) return "Invalid item command source";
-   menu_owner.emplace(args[1]);
-   rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file,
-       static_cast<int64_t>(object_id(args[1])), item_slots, menu_store_input, self_action);
-   menu_owner.reset();
+   {
+    Variant events(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    menu_owner.emplace(args[1]);
+    rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file,
+        static_cast<int64_t>(object_id(args[1])), item_slots, menu_store_input, self_action,
+        &events, append_inventory_event);
+    menu_owner.reset();
+    if (!rc && Variant(events, "size", nullptr, 0).integer() > 0) {
+     Variant receiver(args[1]);
+     GDExtensionConstVariantPtr inputs[] = {events.data};
+     if (Variant(receiver, "inventory_actions", inputs, 1).integer()) return "Inventory action handoff failed";
+    }
+   }
 #else
    rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file);
 #endif
@@ -5365,29 +5398,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::CxInvEvent: {
    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
-   rc = client.cx_inv_event(integers[0], object_ids[1], signed64, &*result,
-       [](void* out, const char* action, uint32_t oid, uint32_t mask, int x, int y, uint32_t other,
-          const char* text, const char* sound, int kind, uint32_t target, int type, double wx, double wy, double wz, uint32_t destination, int radial_flags, int64_t trade_serial, int amount) noexcept {
-        auto& values = *static_cast<Variant*>(out);
-        values.append(Variant(action));
-        values.append(Variant(static_cast<int64_t>(oid)));
-        values.append(Variant(static_cast<int64_t>(mask)));
-        values.append(Variant(static_cast<int64_t>(x)));
-        values.append(Variant(static_cast<int64_t>(y)));
-        values.append(Variant(static_cast<int64_t>(other)));
-        values.append(Variant(text));
-        values.append(Variant(sound));
-        values.append(Variant(static_cast<int64_t>(kind)));
-        values.append(Variant(static_cast<int64_t>(target)));
-        values.append(Variant(static_cast<int64_t>(type)));
-        values.append(Variant(wx));
-        values.append(Variant(wy));
-        values.append(Variant(wz));
-        values.append(Variant(static_cast<int64_t>(destination)));
-        values.append(Variant(static_cast<int64_t>(radial_flags)));
-        values.append(Variant(trade_serial));
-        values.append(Variant(static_cast<int64_t>(amount)));
-       });
+   rc = client.cx_inv_event(integers[0], object_ids[1], signed64, &*result, append_inventory_event);
    break;
   }
   case Op::CxBarFlags: {

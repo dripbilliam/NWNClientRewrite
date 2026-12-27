@@ -69,8 +69,8 @@ internal static class StartupCheck
             var lines = Directory.GetFiles(logs, "cx*.log").SelectMany(File.ReadLines).ToArray();
             if (inventory != null && lines.Count(l => l.Contains("[inv] act Aim ")) != 3)
                 throw new InvalidDataException("Expected one ordinary double-click Aim per player admission.");
-            if (inventory != null && lines.Count(l => l.Contains("[inv] act Unequip ")) != 3)
-                throw new InvalidDataException("Expected one CX Ctrl-click Unequip per player admission.");
+            if (inventory != null && lines.Count(l => l.Contains("[inv] act Unequip ")) != 12)
+                throw new InvalidDataException("Expected three Ctrl-click policy cases and one placed unequip per admission.");
             foreach (string line in lines.Where(l => l.Contains("SelfCheck") || l.Contains("FAIL")))
                 Console.WriteLine(line);
             foreach (string suite in new[] { "RadialTree", "RadialIcons", "RadialService", "SelfActions", "RadialPins",

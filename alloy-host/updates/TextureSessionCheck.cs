@@ -78,7 +78,8 @@ public static unsafe partial class LiveClient
         long menuOwner, delegate* unmanaged<long, int, nint,
             delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> slots,
         delegate* unmanaged<long, int*, int, int> store,
-        delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> self)
+        delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> self,
+        nint events, delegate* unmanaged<nint, byte*, uint, uint, int, int, uint, byte*, byte*, int, uint, int, double, double, double, uint, int, long, int, void> emit)
     {
         try
         {
@@ -101,7 +102,14 @@ public static unsafe partial class LiveClient
                 {
                     using var files = new SessionCatalog(read, kind, locate, file);
                     TexRegistry.SessionSource = files;
-                    try { Upgrade.InventoryLifecycleCheck.Run(log, hooks); }
+                    try
+                    {
+                        Upgrade.InventoryLifecycleCheck.Run(log, hooks, queue =>
+                        {
+                            if (queue.WriteNext(events, emit) != 0 || queue.Count != 0)
+                                throw new InvalidDataException("Inventory command did not reach the extension.");
+                        });
+                    }
                     finally { TexRegistry.SessionSource = null; }
                 });
                 return 0;

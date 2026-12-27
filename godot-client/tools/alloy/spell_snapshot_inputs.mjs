@@ -66,10 +66,53 @@ async function verifyPreparation(session) {
   console.log('CX spell preparation server visits=4 clear=8 prepare=8 pending-rest=8 stale-area=8 other-slots=unchanged');
 }
 
-// These inputs come from an installed store and the same actor's real bag
-// and equipment. Exercise the normal network owner without sending a purchase.
-// The original owner's actual repository and all nonempty equipment slots.
-// These are independent of the merchant and the later test unequip.
+// Use the actual extension and player-window receipts with the installed
+// NetworkWorld. Only the transport is isolated. No socket or account is used.
+async function verifyUnequip(world) {
+  const {EventEmitter} = await import('node:events');
+  const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
+  const {unequipItemRequest} = await import('../../../src/network_player_requests.js');
+  const lines = (await fs.readFile(path.join(path.dirname(output),'menu-pins.txt'),'utf8')).split(/\r?\n/);
+  const values = prefix => lines.filter(line => line.startsWith(prefix)).map(line => JSON.parse(line.slice(prefix.length)));
+  const expected = values('CX inventory unequip request=');
+  const commands = values('CX inventory command=');
+  assert.equal(expected.length,6);
+  assert.equal(expected.filter(row => row.x > 0 && row.y > 0).length >= 3,true);
+  assert.equal(commands.length,expected.length);
+  const packets = [];
+  const peer = new EventEmitter();
+  peer.sendGameMessage = async bytes => packets.push([...bytes]);
+  peer.disconnect = async () => {};
+  const client = new NetworkGameSession({peer,identity:{dispose(){}},build:{dispose(){}},resources:{}});
+  const scope = {areaId:world.areaId,areaGeneration:1};
+  Object.assign(client,{world,phase:'playing',areaReadySent:true,areaGeneration:scope.areaGeneration});
+  try {
+    for (const [i,command] of commands.entries()) {
+      const {itemId,destinationId,x,y,sourceCell} = command;
+      assert.equal(command.kind,'item-action');
+      assert.equal(command.operation,'unequip');
+      assert.equal(command.requestId,i+1);
+      assert.deepEqual({itemId,destinationId,x,y},expected[i]);
+      const item = world.registry.get(itemId);
+      assert.equal(destinationId,world.localObjectId);
+      assert.equal(sourceCell.channel,'I');
+      assert.equal(sourceCell.ownerId,world.localObjectId);
+      assert.equal(sourceCell.slot,item.inventoryLocation.slot);
+      assert.equal(sourceCell.inventoryAdmission,item.inventoryAdmission);
+      const send = cell => client.itemAction({...command,...scope,sourceCell:cell});
+      for (const key of ['ownerId','slot','inventoryAdmission'])
+        await assert.rejects(send({...sourceCell,[key]:sourceCell[key]+1}),/Inventory selection changed/);
+      assert.equal(packets.length,i);
+      assert.deepEqual(await send(sourceCell),{sent:true});
+      assert.deepEqual(packets[i],[...unequipItemRequest(expected[i])]);
+      assert.equal(packets.length,i+1);
+      assert.equal(item.equipmentOwnerId,world.localObjectId);
+    }
+  } finally { await client.disconnect(); }
+  console.log('CX unequip packets=6 selection-rejections=18 equipment=authoritative');
+}
+
+// The original player's bag and equipment, independent of the merchant.
 async function inventoryRecords(session) {
   const actor = session.player;
   const external = id => (id | EXTERNAL_OBJECT) >>> 0;
@@ -101,9 +144,10 @@ async function inventoryRecords(session) {
     assert.equal(where.ownerId,player);
     assert.ok(obj.inventoryAdmission > 0);
     Object.assign(row,{owner:where.ownerId,channel:where.channel,x:where.x,y:where.y,
-      item:obj.item});
+      item:obj.item,inventoryLocation:where,inventoryAdmission:obj.inventoryAdmission});
   }
   const slots = world.registry.get(player).clientEquipmentSlots;
+  if (process.argv[4] === '--verify-unequip') return verifyUnequip(world);
   return {player,items:inputs,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
     boxes:world.inventories.get('I').entries.flatMap(({slot,id}) => [slot,id|0]),
     worn:Array.from({length:18},(_,i) => slots[1<<i] ?? OBJECT_INVALID)};
@@ -191,6 +235,7 @@ async function snapshot(bic) {
   const actor = session.player, source = creatureRoot(actor), rules = session.characterRules;
   assert.equal(session.registry.get(actor.id),actor);
   if (process.argv[4] === '--verify-preparation') return verifyPreparation(session);
+  if (process.argv[4] === '--verify-unequip') return inventoryRecords(session);
   const providers = session.spellBook.providers(actor);
   const classes = [];
   for (const [index,cls] of source.ClassList.entries()) {
@@ -271,6 +316,8 @@ async function snapshot(bic) {
 
 if (process.argv[4] === '--verify-preparation') {
   await snapshot('wizard.bic');
+} else if (process.argv[4] === '--verify-unequip') {
+  await snapshot('cleric.bic');
 } else {
   const players = [];
   for (const bic of ['wizard.bic','cleric.bic','sorcerer.bic','palemaster.bic']) players.push(await snapshot(bic));

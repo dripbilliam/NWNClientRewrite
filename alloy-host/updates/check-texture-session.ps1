@@ -110,7 +110,7 @@ try {
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory withdrawal held=clear unrelated=kept reuse=clean sticky=clear release=clean').Count -ne 3 -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory detached clientKeys=22 unbound=6' -Quiet) -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory keys=6 pages=1,0 search=utf8 modal=blocked foreign=blocked close=once').Count -ne 3 -or
-        @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory routed wheel=1,0 focus=clear modifiers=matched ctrl=unequip pending=1 outbound=0').Count -ne 3 -or
+        @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory routed wheel=1,0 focus=clear modifiers=matched ctrl=unequip deny=clean server=once placed=matched outbound=2').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory revealed hud=exclusive hidden=blocked modal=blocked shown=once retired=clear').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory second press replacement=fresh ordinary=matched').Count -ne 3 -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory lifecycle owners=3 windows=3 callbacks=1 status=matched pages=1,0 repository=9 search=clean grab=clean released=clean' -Quiet) -or
@@ -131,6 +131,8 @@ try {
     $env:CX_SELFCHECK = $beforeChecks
     $env:NWNANALOG_MENU_CHECK = $beforeMenu
 }
+& node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-unequip
+if ($LASTEXITCODE) { throw 'CX inventory command or packet did not match the installed equipment.' }
 if ($MenuOnly) { return }
 # Only the gameplay producer runs here. Its admitted physical records are
 # consumed below by the isolated v0.18.6 player window on both catalogs.

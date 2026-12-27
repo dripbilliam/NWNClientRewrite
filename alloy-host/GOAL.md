@@ -1285,6 +1285,12 @@ Self-approved after verifying origin/main 154d24f1d8b168c68c35490e521fec627f141d
 
 Permit only the conditional InventoryNative.Mods input in the separate standalone checkout when a player repository is attached. HudPointer.cs supplies the window modifier facts from the client. Preserve the original Rust read on its existing path, input order, CX gesture and action rules, server decisions, other services and pristine checkouts. This covers no changes to inventory command outputs.
 
+### 157. Deliver the inventory Unequip request after CX policy and placement
+
+Self-approved after verifying origin/main d760ae83a6da36cd85efe4f512561049ad7749c7 and matching standalone bundle 86d0f2432d3b1b6737916e037ebbdf986d5cd350. Three installed Ctrl presses reached InventoryService.OnAction and each produced one pending slot. The NWNAnalog event queue received zero commands. InventoryNative.Unequip calls RustHost.InvSendUnequip and the Rust sender requires both the original game's message pointer and SendInvUnequip function. Its callbacks expose no output for this operation. Forcing ServerPolicy.Route to Server would override the server policy, skip pending state and change the destination. Replacing OnAction with a host delegate would duplicate placement, wire row calculation, policy and lifetime rules.
+
+Permit only a standalone output at InventoryNative.Unequip on the separate branch. Forward its four resolved arguments through the player inventory's existing NWNAnalog event writer. Keep action selection, repository placement, coordinates, policy, pending state and the original game path in CX. Keep all other action outputs, server authority and pristine trees unchanged.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

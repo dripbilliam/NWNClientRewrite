@@ -3,12 +3,15 @@ using CX.Services.Inventory;
 
 namespace NWNAnalog.AlloyHost;
 
-// One outbound queue per admitted inventory view. CX has already resolved
-// policy, click position and menu flags before calling Radial.
+// One outbound queue per admitted inventory view. CX resolves policy,
+// menu flags, placement and destination before these callbacks.
 internal sealed class InventoryEvents : Queue<(string Kind, uint Oid, uint Mask, int X, int Y, uint Other, string Text, string Sound, WorldHit World, uint Destination, int RadialFlags, long TradeSerial, int Amount)>
 {
     internal void Radial(uint oid, int x, int y, int flags) =>
         Enqueue(("Radial", oid, 0, x, y, 0, "", "", default, 0, flags, -1, 0));
+
+    internal void Unequip(uint oid, int x, int y, uint target) =>
+        Enqueue(("Unequip", oid, 0, x, y, 0, "", "", default, target, 0, -1, 0));
 
     internal unsafe int WriteNext(nint result, delegate* unmanaged<nint, byte*, uint, uint, int, int, uint, byte*, byte*, int, uint, int, double, double, double, uint, int, long, int, void> emit)
     {

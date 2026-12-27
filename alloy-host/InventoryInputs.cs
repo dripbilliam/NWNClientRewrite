@@ -173,7 +173,8 @@ public static unsafe partial class LiveClient
             Word = id => CurrentInventory().Words[id],
             Status = open => CurrentInventory().Emit("Status", x: open ? 1 : 0),
             SelectPanel = page => CurrentInventory().Emit("SelectPanel", x: page),
-            Radial = (oid, x, y, flags) => CurrentInventory().Events.Radial(oid, x, y, flags)
+            Radial = (oid, x, y, flags) => CurrentInventory().Events.Radial(oid, x, y, flags),
+            Unequip = (oid, x, y, target) => CurrentInventory().Events.Unequip(oid, x, y, target)
         });
 #else
         InventoryService.InstallStandalone(log, new InventoryInput

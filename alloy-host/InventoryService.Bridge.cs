@@ -12,7 +12,14 @@ namespace CX.Services.Inventory
         internal Action<bool> Status = null!;
         internal Action<int> SelectPanel = null!;
         internal Action<uint, int, int, int> Radial = null!;
+        internal Action<uint, int, int, uint> Unequip = null!;
         internal bool HasPlayerRepository => PlayerId != InventoryModel.Invalid && _repository?.Owner == PlayerId;
+
+        internal void SendUnequip(uint oid, int x, int y, uint target)
+        {
+            if (!HasPlayerRepository) throw new InvalidOperationException("Retired inventory command owner.");
+            if (Items.ContainsKey(oid)) Unequip(oid, x, y, target);
+        }
     }
 
     public sealed unsafe partial class InventoryService
@@ -34,7 +41,8 @@ namespace CX.Services.Inventory
         {
             ArgumentNullException.ThrowIfNull(input);
             if (_device != null || input.PlayerId != InventoryModel.Invalid ||
-                input.Word == null || input.SelectPanel == null || input.Status == null || input.Radial == null)
+                input.Word == null || input.SelectPanel == null || input.Status == null || input.Radial == null ||
+                input.Unequip == null)
                 throw new InvalidOperationException("Duplicate or incomplete inventory owner.");
             _device = (log, hooks);
             StandaloneInput = input;
