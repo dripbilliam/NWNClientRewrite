@@ -97,6 +97,7 @@ internal sealed partial class LiveArea
             CameraWindow.Inputs stale = default;
             try
             {
+                DriveWindow.StartStandalone(camera);
                 ref var input = ref CameraWindow.StandaloneInputs(camera);
                 input.Controlled = input.Attached = player.Value;
                 input.CreatureType = CameraService.CreatureType;
@@ -134,14 +135,18 @@ internal sealed partial class LiveArea
                     DbCamera.PosOf(camera) == start || RustHost.CameraReport().OffsetOn == 0 || input.CameraFlags == 0)
                     throw new InvalidDataException($"CX camera profile not applied, yaw={b.Yaw}, fov={DbCamera.ViewAngleOf(camera)}, offset={RustHost.CameraReport().OffsetOn}, flags={input.CameraFlags}.");
                 Exception? failure = null;
+                byte detached = 1;
                 var other = new System.Threading.Thread(() =>
                 {
+                    int flags = 0;
+                    detached = CameraWindow.cxrs_camera_window_unbind(address, camera.Value, ref flags);
                     try { CameraWindow.ReleaseFollow(camera); }
                     catch (Exception e) { failure = e; }
                 });
                 other.Start();
                 other.Join();
-                if (failure is not InvalidOperationException || WindowFollow.StandaloneFollow(camera).Ptr != address ||
+                if (detached != 0 || failure is not InvalidOperationException ||
+                    WindowFollow.StandaloneFollow(camera).Ptr != address ||
                     DbAnimCamera.FeelBefore == null || DbAnimCamera.FeelAfter == null || CameraService.Mode != 1)
                     throw new InvalidDataException("Wrong-thread release lost the active CX camera.", failure);
                 input.Dialog = 1;
@@ -158,6 +163,7 @@ internal sealed partial class LiveArea
                 Tick(CameraService.Gate.Locked);
                 b.PitchClamp = 0;
                 Tick(CameraService.Gate.Active);
+                CheckWindowDrive(camera, Tick);
                 stale = input;
             }
             finally
@@ -167,6 +173,7 @@ internal sealed partial class LiveArea
             }
             if (CameraWindow.cxrs_camera_window_edge(address, ref stale, .016f, 1) != 0 ||
                 CameraService.Mode != -1 || RustHost.CameraReport().Live != 0 ||
+                RustHost.CameraDriveStats().Live != 0 || RustHost.CameraDriveStats().Held != 0 ||
                 DbAnimCamera.FeelBefore != null || DbAnimCamera.FeelAfter != null)
                 throw new InvalidDataException("Camera state survived release.");
         }

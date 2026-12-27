@@ -475,6 +475,15 @@ if ($DialogModule) {
     if ($LASTEXITCODE) { throw 'CX reply receipts failed local module verification.' }
 }
 
+$driveLog = Join-Path $fixture 'drive-receipts.txt'
+& $godot --headless --audio-driver Dummy --path $source --no-header --quit-after 100 --script res://tools/alloy/drive_receipt_check.gd 2>&1 |
+    Out-File -LiteralPath $driveLog -Encoding utf8
+if ($LASTEXITCODE -or (Select-String -LiteralPath $driveLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+    !(Select-String -LiteralPath $driveLog -SimpleMatch 'CX drive receipts waypoint=false heading=true preview=false moved=true requests=2' -Quiet)) {
+    Get-Content -LiteralPath $driveLog -Tail 16
+    throw 'Camera drive receipt disagreed with the outgoing commands.'
+}
+Get-Content -LiteralPath $driveLog | Select-String '^CX drive receipts' | ForEach-Object { $_.Line }
 $moveLog = Join-Path $fixture 'quickbar-moves.txt'
 & $godot --headless --path $source --no-header --quit-after 600 --script res://tools/alloy/quickbar_move_check.gd -- $log $modelLog 2>&1 |
     Out-File -LiteralPath $moveLog -Encoding utf8
@@ -589,6 +598,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse window streams=2 events=32 idle=forward cursor=matched invalid=refused stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse hudCursor frames=10 beforeDraw=matched hidden=held focus=release options=release dialog=release cutscene=release visible=release stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX camera service active=1 gates=dialog,cutscene,clear,attached,lock mode=1 fov=53 release=clean thread=refused stale=refused$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX camera drive keys=6 walk=1 turn=scene abort=held gated=dialog preview=unsent interrupted=cleared pending=retired thread=refused invalid=unchanged off=stock$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX camera follow owners=2 reader=matched solves=2 clamp=held sameScene=required release=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX window visibility hides=10 restores=10 released=true$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse window concurrent reports=64 admissions=64 releases=64$').Count -ne 2 -or

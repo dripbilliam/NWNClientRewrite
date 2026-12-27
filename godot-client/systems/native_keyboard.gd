@@ -394,14 +394,14 @@ func _schedule_input(current: Dictionary,now_ms: float,step: Dictionary) -> bool
 			waypoint=_stock_ready_waypoint(current,flags,int(round(now*1000.0)),forward)
 			if not _input_scope_continues(current,stop_generation): return false
 		if waypoint is Vector3:
-			sent=request(current,{"operation":"ready-waypoint","position":[waypoint.x,waypoint.y,waypoint.z],"sequence":sequence})
-			if not sent: return false
-			if not _input_scope_continues(current,stop_generation): return sent
+			if not request(current,{"operation":"ready-waypoint","position":[waypoint.x,waypoint.y,waypoint.z],"sequence":sequence}): return false
+			if not _input_scope_continues(current,stop_generation): return false
 			state.driveSequence=sequence
 			moving=true
 			stats.ready_waypoints+=1
 			last_flags=flags; input_pending=false; preview_at=now
-			return sent
+			# Only a packet carrying the heading can advance CX's sent-heading latch.
+			return false
 		if send_due or sequence < 0:
 			var command := {"operation":"drive","position":[position.x,position.y],"heading":heading,"flags":flags,"transmit":send_due}
 			if sequence >= 0: command.sequence = sequence

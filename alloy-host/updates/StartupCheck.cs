@@ -50,6 +50,21 @@ internal static class StartupCheck
                 args.Length == 3 ? args[1] : "First", args.Length == 3 ? args[2] : "Second");
             return;
         }
+        if (args is ["--drive-original"])
+        {
+            using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
+            CX.Services.Camera.CameraKnobs.Declare();
+            CX.Services.Camera.CameraDriveService.SelfCheck(log);
+            bool started = RustHost.CameraDriveInit(owner.Hooks);
+            var stats = RustHost.CameraDriveStats();
+            Console.WriteLine($"CX drive original started={started} live={stats.Live} probe={stats.ProbeOk} sends={stats.Sends}");
+            if (started || stats.Live != 0 || stats.ProbeOk != 0 || stats.Sends != 0)
+                throw new InvalidDataException("Original-game drive hook active without the game.");
+            if (!new Checker(log).ExpectFlushed()) throw new InvalidDataException("Drive checks failed.");
+            foreach (var line in Directory.GetFiles(logs, "cx*.log").SelectMany(File.ReadLines))
+                if (line.Contains("CameraDrive")) Console.WriteLine(line);
+            return;
+        }
         if (args is ["--weather-only"])
         {
             WeatherSessionCheck.Receiver();

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using CX.Services.Camera;
 #if !NWNANALOG_STANDALONE
 using CameraWindow = CX.Services.Camera.CameraService;
+using DriveWindow = CX.Services.Camera.CameraDriveService;
 #endif
 
 namespace NWNAnalog.AlloyHost;
@@ -18,14 +19,14 @@ public static unsafe partial class LiveClient
             area.RequireDrivePlayer(player);
             if (fields == null || count != 13 || reply == null || facing == null)
                 throw new InvalidDataException("Missing camera drive input.");
-            var step = new CameraDriveService.WindowDrive
+            var step = new DriveWindow.WindowDrive
             {
                 Forward = fields[0], Back = fields[1], TurnLeft = fields[2], TurnRight = fields[3],
                 StrafeLeft = fields[4], StrafeRight = fields[5], Walk = fields[6],
                 CreatureType = fields[7], AiFlags = fields[8], DriveEnabled = fields[9],
                 Changed = fields[10], ChaseSuppressed = fields[11], ChaseWasIdle = fields[12]
             };
-            CameraDriveService.BeforeStandalone(area.Camera, ref step);
+            DriveWindow.BeforeStandalone(area.Camera, ref step);
             reply[0] = step.Forward; reply[1] = step.Back;
             reply[2] = step.TurnLeft; reply[3] = step.TurnRight;
             reply[4] = step.StrafeLeft; reply[5] = step.StrafeRight; reply[6] = step.Walk;
@@ -45,7 +46,7 @@ public static unsafe partial class LiveClient
         {
             CurrentArea(generation, 0).RequireDrivePlayer(player);
             if (reply == null) throw new InvalidDataException("Missing drive result buffer.");
-            var stats = CameraDriveService.AfterStandalone(ticket, sent);
+            var stats = DriveWindow.AfterStandalone(ticket, sent);
             reply[0] = stats.Live; reply[1] = stats.Why; reply[2] = stats.Held;
             reply[3] = stats.TurnAxis; reply[4] = stats.Tenths; reply[5] = stats.Sends;
             reply[6] = stats.Latches; reply[7] = stats.Aborts; reply[8] = CameraService.Mode;

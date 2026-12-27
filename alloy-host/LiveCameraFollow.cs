@@ -7,6 +7,7 @@ using CX.Framework;
 using CX.Services.Camera;
 #if !NWNANALOG_STANDALONE
 using CameraWindow = CX.Services.Camera.CameraService;
+using DriveWindow = CX.Services.Camera.CameraDriveService;
 #endif
 #if NWNANALOG_STANDALONE
 using FollowOwner = CX.Alloy.Db.WindowFollow;
@@ -52,8 +53,12 @@ internal sealed partial class LiveArea
         try { LiveClient.ReleaseFlight(); }
         finally
         {
-            try { CameraDriveService.StopStandalone(); }
+#if NWNANALOG_STANDALONE
+            RetireFollow();
+#else
+            try { DriveWindow.StopStandalone(); }
             finally { RetireFollow(); }
+#endif
         }
     }
 
@@ -121,7 +126,7 @@ internal sealed partial class LiveArea
             }
             _followTarget = target;
             _followPlayer = (uint)controlled;
-            try { CameraDriveService.StartStandalone(Camera); }
+            try { DriveWindow.StartStandalone(Camera); }
             catch
             {
                 RetireFollow();
