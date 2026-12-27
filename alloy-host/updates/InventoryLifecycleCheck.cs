@@ -579,7 +579,22 @@ namespace NWNAnalog.Upgrade
                     surface.DrawContent != primary.DrawContent || surface.DrawOver != primary.DrawOver ||
                     !ReferenceEquals(InventoryService.PanelInput, player))
                     throw new InvalidDataException("Unexpected original CX panel binding.");
-                Console.WriteLine($"CX inventory alternate inspected={targets.Count} actions=blocked page=independent close=allowed service=player draw=shared");
+                var saved = player.SelectPanel;
+                var selfPages = new List<int>();
+                var otherPages = new List<int>();
+                try
+                {
+                    player.SelectPanel = selfPages.Add;
+                    other.SelectPanel = otherPages.Add;
+                    int before = other.Sequences.Bag;
+                    other.BagAdd(ids[0], other.Items[ids[0]].RepoY);
+                    InventoryNative.SelectPanel(view.Page);
+                    if (!selfPages.SequenceEqual([view.Page]) || otherPages.Count != 0 ||
+                        InventoryNative.BagSeq != player.Sequences.Bag || other.Sequences.Bag <= before)
+                        throw new InvalidDataException("Unexpected associate selection route.");
+                    Console.WriteLine($"CX inventory alternate inspected={targets.Count} actions=blocked page=independent close=allowed service=player draw=shared select=player");
+                }
+                finally { player.SelectPanel = saved; }
             }
             finally
             {
