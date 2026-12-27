@@ -196,8 +196,11 @@ internal static unsafe class ChatWindowCheck
             ChatService.Open();
             if (!ChatService.WantsKey) throw new InvalidDataException("CX did not reopen chat.");
             ChatSendCheck.Edge(input, true);
+            var released = ChatService.CheckPortraitLifetime(input, present);
+            retained = ChatService.LineCount;
             int beforeTravel = input.FocusEvents;
             ChatService.ReleaseStandaloneArea();
+            released();
             if (input.FocusEvents != beforeTravel + 1 || input.Events.Count != 0 || TypingSignal.Focused)
                 throw new InvalidDataException("An area left a typing request for its replacement.");
             RefuseRetired();
@@ -210,8 +213,10 @@ internal static unsafe class ChatWindowCheck
                 throw new InvalidDataException("CX lost the active connection on area return.");
             ChatClockCheck.Returned(present);
             ChatSendCheck.Edge(input, true);
+            released = ChatService.CheckPortraitLifetime(input, present);
             int beforeDisconnect = input.FocusEvents;
             ChatService.ReleaseStandalone();
+            released();
             if (input.FocusEvents != beforeDisconnect || input.Events.Count != 0 || TypingSignal.Focused)
                 throw new InvalidDataException("Chat emitted a focus event after disconnect.");
         }

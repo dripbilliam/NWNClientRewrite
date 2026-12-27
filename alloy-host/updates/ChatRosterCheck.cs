@@ -73,15 +73,10 @@ internal static unsafe class ChatRosterCheck
         present();
         Deliver(input, rows[1]);
         Expect(local, other);
+        ChatService.SettlePortrait(present);
         var win = ChatService.MainWindow!;
         var hit = win.PortraitHits.Single(h => h.PlayerId == 7 && h.Speaker == "Peer" && !h.TipOnly);
-        int pics = 0;
-        foreach (var layer in UiHost.Windows.Where(ChatService.OwnsStandaloneWindow).Select(w => w.DrawBand).Distinct())
-        {
-            var list = UiHostService.Windows(layer);
-            for (int i = 0; i < list.CmdN; ++i)
-                if (list.Cmds[i].Kind == UiDrawKind.Portrait) ++pics;
-        }
+        ChatService.CheckPortraitDraw(hit, image);
         int hitX = (int)(hit.X + hit.W / 2), hitY = (int)(hit.Y + hit.H / 2);
         int prior = ChatKnobs.TellOpen.V;
         try
@@ -90,7 +85,7 @@ internal static unsafe class ChatRosterCheck
             if (!LiveClient.RouteHudPointer(null, 1, true, hitX, hitY, 0, false, false))
                 throw new InvalidDataException("CX did not take the portrait press.");
             LiveClient.RouteHudPointer(null, 1, false, hitX, hitY, 0, false, false);
-            Console.WriteLine($"CX original chat portrait image={image} draws={pics} held={!ChatService.ActivePortraits().Held(image).IsNull} hit=True original={TextRig._aurGet != null} editor={ChatService.WantsKey} events={string.Join(",", input.Events.Select(e => e.Kind))}");
+            Console.WriteLine($"CX chat portrait click editor={ChatService.WantsKey} events={string.Join(",", input.Events.Select(e => e.Kind))}");
             ChatSendCheck.Edge(input, true);
             check(5, "/tp \"Peer\" ", ctrl: true);
             check(3, "");

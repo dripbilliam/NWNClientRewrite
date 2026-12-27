@@ -1571,6 +1571,12 @@ Verified project bfe0b68eb2bc5dc793aa4163c31bd11d60c811f7 on origin/main and mat
 
 Self-approved for one standalone output in ChatService.Send.cs TellNobody on the isolated branch only. Send the existing numeric FeedbackTellNobody through ChatSend.Bridge.cs to the admitted area. Use the existing NWNAnalog feedback descriptor, active talk table and overrides, and CX's regular input and history. No name or message body on the event, no additional packet, no changes to recipient resolution, channel selection, timing, original game or Rust.
 
+### 205. Let the v0.18.6 chat portrait pass see its attached catalog
+
+Verified project 3cb902e15e641ab89af95e13af5c11264c32185f on origin/main with matching standalone bundle d9e1b7d360c0a1e3b76eff7e1c90f09486aaf892. The installed peer hit opened the correct Tell editor but no portrait was drawn in two visits. After binding ChatPortraits.Bridge.cs for both layers to the same TextRig catalog as dialog, two more visits again recorded zero portrait commands. The private ChatRenderer.DrawPortraits returns when _aurGet or AurTex.Ready is missing before it can call TextRig.ResolvePortraitTid. No caller can supply these original-game functions or force that pass through the existing catalog API.
+
+Carry the approved chat artwork lifetime forward. Self-approved for the isolated readiness check only. Allow DrawPortraits to proceed when its project catalog is attached in standalone mode. Preserve the original checks otherwise and keep the size selection, missing images, quad generation, clipping and drawing in CX. No original-game pointer simulation, no changes to dialog behavior, command routing, Rust or shaders. The portrait reply event is separate.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
