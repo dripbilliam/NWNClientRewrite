@@ -14,9 +14,9 @@ export async function loadNetworkObjectRules(resolver){
   skillCount:skills.orderedRows.length&255,
   baseItemModelType:id=>{const result=intEntry(baseitems,id,'ModelType');return result.found?result.value&255:null;},
   // These lookups belong to this module and its overrides. A session that
-  // never assigns an inventory item does not need the two extra tables.
-  itemShortcutTables:()=>itemTables??=Promise.all([table('iprp_spells'),table('appearance')])
-   .then(([iprp_spells,appearance])=>({baseitems,spells,iprp_spells,appearance}))
+  // never assigns an inventory item does not need the extra tables.
+  itemShortcutTables:()=>itemTables??=Promise.all(['iprp_spells','appearance','inventorysnds','parts_chest'].map(table))
+   .then(([iprp_spells,appearance,inventorysnds,parts_chest])=>({baseitems,spells,iprp_spells,appearance,inventorysnds,parts_chest}))
    .catch(error=>{itemTables=undefined;throw error;}),
   quickbarItemInfo:id=>baseitems.orderedRows[id]?{container:intEntry(baseitems,id,'Container').value,equipableSlots:intEntry(baseitems,id,'EquipableSlots').value>>>0}:null,
   spellInputInfo:id=>Number.isInteger(id)&&id>=0&&spells.orderedRows[id]?{targetType:intEntry(spells,id,'TargetType').value&65535}:null,

@@ -3734,7 +3734,7 @@ async function finish(reason){
    if(message.kind==='native-script-target'&&message.cancel===true)input.actorId=message.actorId;
    if(message.kind==='native-panel'&&['journal','quick-chat-menu','chat-focus','effect'].includes(message.panel))input.actorId=message.actorId;
    // Correlate transport receipts without substituting them for replicated action outcomes.
-   const preparationReply=message.kind==='native-chat-party'?{generation:message.generation,areaId:message.areaId,actorId:input.actorId}:['native-prepare','native-cast','native-map','native-party','native-players','native-player-attitude','native-cancel-action'].includes(message.kind)&&Number.isSafeInteger(message.requestId)?{requestId:message.requestId,generation:message.generation,areaId:message.areaId,actorId:input.actorId}:{};
+   const preparationReply=message.kind==='native-chat-party'?{generation:message.generation,areaId:message.areaId,actorId:input.actorId}:['native-prepare','native-cast','native-map','native-party','native-players','native-player-attitude','native-cancel-action','native-quickbar-assign'].includes(message.kind)&&Number.isSafeInteger(message.requestId)?{requestId:message.requestId,generation:message.generation,areaId:message.areaId,actorId:input.actorId}:{};
    const storeReply=alloyRenderer&&message.kind==='native-store'&&Number.isSafeInteger(message.requestId)?
     {requestId:message.requestId,itemId:message.itemId}:{};
    const barterReply=message.kind==='native-barter'&&Number.isSafeInteger(message.requestId)?
@@ -3845,7 +3845,7 @@ async function finish(reason){
     }
     if(partyTrace){partyTrace.accepted=true;partyTrace.sent=result?.sent===true;}
     send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,...storeReply,...barterReply,journalSend,...(message.kind==='native-item-ability'?{itemId:input.itemId}:{}),accepted:true,result}});
-   }catch(error){if(partyTrace){partyTrace.accepted=false;partyTrace.error=error.message;}send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,...storeReply,...barterReply,accepted:false,text:error.message}});}
+   }catch(error){if(partyTrace){partyTrace.accepted=false;partyTrace.error=error.message;}send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,...storeReply,...barterReply,...(message.kind==='native-quickbar-assign'&&error.itemDrop?{itemDrop:error.itemDrop}:{}),accepted:false,text:error.message}});}
   }
   else if(message.kind==='walk'){
    await session.walkTo({...scope,position:message.position,run:message.run===true,

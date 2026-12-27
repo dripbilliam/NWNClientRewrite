@@ -803,6 +803,7 @@ export class NetworkGameSession extends EventEmitter {
   // A CX inventory release names one disclosed source. Existing bar buttons
   // are independent of that view and may be rearranged after it closes.
   const fromInventory=this.world.cxInventory&&sourceCell!==undefined;
+  const receipt={sent:true,button:normalized};
   const previous=fromInventory?structuredClone(displayed):null;
   // The existing hand can be replaced without changing a single button field.
   // A restored shortcut may have its own disclosure before the first inventory.
@@ -839,8 +840,8 @@ export class NetworkGameSession extends EventEmitter {
    const tables=await this.objectRules.itemShortcutTables();
    if(this.controlledActor(areaId,areaGeneration)!==actor)throw Error('Native quickbar assignment retired');
    requireShortcutSource();
-   const binding=bindNetworkItem(this.world,tables,previous,b);
-   if(!binding)throw Error('Item shortcut unavailable');
+   const {button:binding,itemDrop}=bindNetworkItem(this.world,tables,previous,b);
+   if(itemDrop)receipt.itemDrop=itemDrop;
    Object.assign(normalized,binding);
    if(binding.secondaryItemId!==OBJECT_INVALID)requireShortcutSource();
   }else if(b.type===1)for(const id of [b.itemId,normalized.secondaryItemId]){
@@ -853,11 +854,11 @@ export class NetworkGameSession extends EventEmitter {
   const packet=quickbarAssignmentRequest({index,button:normalized});
   await this.peer.sendGameMessage(packet);
   if(this.controlledActor(areaId,areaGeneration)!==actor)throw Error('Native quickbar assignment retired');
-  if(fromInventory&&requireShortcutSource(true))return{sent:true,button:normalized};
+  if(fromInventory&&requireShortcutSource(true))return receipt;
   // Native8602a0 sends after the local widget changes and suppresses sends
   // during server refresh. This is a client-owned shortcut layout, not a
   // fabricated server packet or a local gameplay action/result.
-  this.world.applyQuickbar({entries:[{index,button:normalized,items:[]}]});return{sent:true,button:normalized};
+  this.world.applyQuickbar({entries:[{index,button:normalized,items:[]}]});return receipt;
  }
  async prepareSpell({areaId,areaGeneration,actorId,clear=false,...request}){
   const actor=this.controlledActor(areaId,areaGeneration);if(actorId!==actor.id||typeof clear!=='boolean')throw new Error('Native preparation belongs to an old controlled creature');

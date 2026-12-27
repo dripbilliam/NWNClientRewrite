@@ -2,6 +2,7 @@ import {intEntry} from './combat_stats.js';
 import {configureItemQuickbar,itemQuickbarBinding,clientItemWield,updateItemQuickbarCount} from './item_quickbar.js';
 import {castingSpell,talentSpell,spellStringEntry} from './spell_metadata.js';
 import {itemIconDescriptor} from './item_icon.js';
+import {itemDropSound} from './item_model.js';
 
 // Native client-only item-widget adapter. CanUse/identified/property-use flags
 // come from replication; item use and equipment changes remain server actions.
@@ -22,10 +23,17 @@ function itemBindingProviders(world,tables,feedback){
 // CX supplies the unmodified SetButtonItem arguments and owns presentation.
 // Only the engine's actual button fields go to the native sender.
 export function bindNetworkItem(world,tables,previous,binding){
+ let refusal;
  const p=itemBindingProviders(world,tables,code=>{
-  throw Error(code===97?'This item is unidentified':'This item cannot be assigned');
+  refusal=code===97?'This item is unidentified':'This item cannot be assigned';
  });
- return itemQuickbarBinding(previous,binding.itemId,binding.intParam,0,p);
+ const button=itemQuickbarBinding(previous,binding.itemId,binding.intParam,0,p);
+ // CX assign_quick_button plays the dragged item's cue after SetButtonItem,
+ // even on a gameplay refusal. Pairing can change the primary button ID.
+ const source=world.registry.get(binding.itemId)?.item;
+ const itemDrop=source?itemDropSound(source,tables):'';
+ if(!button)throw Object.assign(Error(refusal??'Item shortcut unavailable'),itemDrop?{itemDrop}:{});
+ return {button,itemDrop};
 }
 
 export function networkItemQuickbarProviders(world,tables,presentation,{notify=()=>{},feedback=()=>{},report=()=>{}}={}){

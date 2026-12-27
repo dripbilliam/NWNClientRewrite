@@ -86,6 +86,7 @@ var radial_position:=Vector3.ZERO
 var radial_serial:=0
 var quick_bindings: Array=[]
 var pending_shortcuts: Dictionary={}
+var _item_drops := {}
 var shortcut_context: Dictionary={}
 var shortcut_rules:=QuickbarRadial.new()
 var creature_radial:=CreatureRadial.new()
@@ -214,6 +215,7 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 		clear_self_action()
 		if is_instance_valid(quick_chat): quick_chat.dismiss()
 		retire_shortcut_context()
+		_item_drops.clear()
 		sheet_context.clear();_self_sheet.clear()
 		for view in [party,quickbar,sheet,journal,area_map,players,buffs,level_up,action_queue]:
 			if is_instance_valid(view): view.reset()
@@ -749,6 +751,10 @@ func assign(index: int,binding: Dictionary,source_cell: Dictionary = {}) -> void
 		var accepted: Array = state.get("quickbar", [])
 		if index >= mini(accepted.size(), quick_bindings.size()) or accepted[index] != quick_bindings[index]: return
 		var shown: Dictionary = quick_bindings[index]
+		if closed or not objects.has(actor_id): return
+		serial += 1
+		request_data.requestId = serial
+		_item_drops[serial] = [world_member_lifetime(actor_id), int(binding.itemId), source_cell.inventoryAdmission]
 		request_data.sourceCell = source_cell
 		request_data.displayed = shown.duplicate(true)
 		if int(shown.get("type", 0)) == 1:
@@ -1841,8 +1847,26 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	else:
 		var panels:={KEY_C:"character",KEY_M:"map",KEY_J:"journal",KEY_O:"options",KEY_R:"rest"}
 		if panels.has(event.keycode): panel(str(panels[event.keycode])); get_viewport().set_input_as_handled()
+# A paired button may now name the other hand. Match the original
+# release once, including refusals that reached the item setter.
+func _item_drop_result(message: Dictionary) -> void:
+	var id := int(message.requestId)
+	var source: Array = _item_drops.get(id, [])
+	if source.is_empty(): return
+	_item_drops.erase(id)
+	if closed or message.get("generation") != generation or message.get("areaId") != area_id \
+			or message.get("actorId") != actor_id or source[0] == null or source[0] != world_member_lifetime(actor_id): return
+	var item: Dictionary = objects.get(source[1], {})
+	if item.get("replicationRemoved", false) or item.get("inventoryLocationStatus") != "current" \
+			or item.get("inventoryAdmission") != source[2]: return
+	var receipt: Dictionary = message.result if message.accepted else message
+	var sound: String = receipt.get("itemDrop", "")
+	if not sound.is_empty(): owner_ui.gui_sound_requested.emit(sound)
+
 func receive(message: Dictionary) -> void:
 	if message.kind!="native-action-result": return
+	if message.action == "native-quickbar-assign" and message.has("requestId"):
+		_item_drop_result(message)
 	if message.action == "native-dm-chooser-areas":
 		if is_instance_valid(dm_chooser): dm_chooser.receive(message)
 		return
@@ -1887,6 +1911,7 @@ func close() -> void:
 	if level_owner!=null:level_owner.close()
 	if is_instance_valid(alloy_menu): cancel()
 	if is_instance_valid(alloy_spells): alloy_spells.close()
+	_item_drops.clear()
 	closed=true; cancel_target(false); _set_preparing(false); objects.clear(); state.clear(); world_context.clear(); sheet_context.clear(); _self_sheet.clear()
 	rules.party_indicators.reset()
 	party_details.reset()

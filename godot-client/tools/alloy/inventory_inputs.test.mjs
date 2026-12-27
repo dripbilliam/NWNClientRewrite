@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {compileFunction} from 'node:vm';
 import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
+import {groundItemModelPlan,itemDropSound} from '../../../src/item_model.js';
 import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPreparationClearRequest} from '../../../src/network_spell_input.js';
 import {quickbarAssignmentRequest} from '../../../src/network_quickbar.js';
 import {cancelActionRequest,dropItemRequest,examineRequest,inventoryPanelRequest,moveItemRequest,pickupItemRequest,splitItemRequest,walkToWaypointRequest} from '../../../src/network_player_requests.js';
@@ -171,8 +172,8 @@ async function inventoryDesktop(t){
   assert.equal(code,0,errors);
   assert.doesNotMatch(errors,/SCRIPT ERROR|ERROR:/);
  });
- return async(event,buttons)=>{
-  child.stdin.write(JSON.stringify({event,buttons})+'\n');
+ return async input=>{
+  child.stdin.write(JSON.stringify(input)+'\n');
   for(;;){
    const {value,done}=await lines.next();
    if(done)throw Error('Inventory desktop stopped before submitting the release. '+errors);
@@ -182,7 +183,16 @@ async function inventoryDesktop(t){
 }
 
 if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar releases carry enchanted items and both equipped hands through the native sender',async t=>{
- const release=await inventoryDesktop(t);
+ const desktop=await inventoryDesktop(t);
+ const sounds=new Map([[9,'it_metalbluntmed'],[14,'it_woodsmall'],[44,'it_woodsmall'],[46,'it_woodsmall'],[79,'it_genericsmall']]);
+ let cues=0;
+ const acknowledge=async(reply,source,replaced=false)=>{
+  const resource=sounds.get(source.item.baseItem);
+  assert.ok(resource);
+  assert.equal((reply.accepted?reply.result:reply).itemDrop,resource);
+  assert.deepEqual(await desktop({reply,item:source.id,replaced}),{played:replaced?[]:[resource],error:''});
+  if(!replaced)cues++;
+ };
  const cleric=JSON.parse(readFileSync(process.env.NWNANALOG_SPELL_PLAYERS,'utf8')).find(p=>p.trade);
  const {items,player,areaId,owned}=cleric.trade.inventory;
  const {openLocalModule}=await import('../../../scripts/local-module.mjs');
@@ -190,6 +200,8 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
  const {join}=await import('node:path');
  const root=process.env.NWNANALOG_CATALOG_TEST_INSTALL;
  const rules=await loadNetworkObjectRules(await openLocalModule(root,join(root,'data/nwm/Chapter1.nwm')));
+ const armor=items.find(row=>row.item.baseItem===16).item;
+ assert.equal(itemDropSound(armor,await rules.itemShortcutTables()),'it_armorchain');
  const [bag,child,circle]=owned.items;
  assert.equal(owned.unidentified.identified,0);
  assert.equal(circle.item.identified,1);
@@ -244,7 +256,8 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
       received({...circle,item:owned.unidentified})]});
     }
     const start=18*(12*visit+index);
-    const message=await release(events.slice(start,start+18),world.quickbar);
+    const release=()=>desktop({event:events.slice(start,start+18),buttons:world.quickbar});
+    let message=await release();
     assert.deepEqual(message.displayed,world.quickbar[message.index]);
     const hit=hits[visit*4+bar];
     let source,expected;
@@ -293,21 +306,29 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
      const result=replies.shift();
      assert.equal(result.accepted,false);
      assert.match(result.text,/unidentified/i);
+     await acknowledge(result,source);
+     message=await release();
      assert.equal(sent.length,0);
      assert.deepEqual(world.quickbar,before);
      refused++;
      world.apply({kind:'object-updates',complete:true,records:[received(circle)]});
      assert.equal(world.registry.get(circle.id).inventoryAdmission,circle.inventoryAdmission);
     }
-    await command({...message,displayed:{...message.displayed,type:4}});
-    assert.equal(replies.shift().accepted,false);
-    await command({...message,sourceCell:{...message.sourceCell,inventoryAdmission:source.inventoryAdmission+1}});
-    assert.equal(replies.shift().accepted,false);
+    for(const change of [{displayed:{...message.displayed,type:4}},
+     {sourceCell:{...message.sourceCell,inventoryAdmission:source.inventoryAdmission+1}}]){
+     await command({...message,...change,itemDrop:'it_softplate'});
+     const rejected=replies.shift();
+     assert.equal(rejected.accepted,false);
+     assert.equal(rejected.itemDrop,undefined);
+     assert.deepEqual(await desktop({reply:rejected,item:source.id}),{played:[],error:''});
+     message=await release();
+    }
     assert.equal(sent.length,0);
     assert.deepEqual(world.quickbar,before);
     await command(message);
     const result=replies.shift();
     assert.equal(result.accepted,true,result.text);
+    await acknowledge(result,source,index===0);
     assert.equal(sent.length,1);
     const packet=Uint8Array.from(sent.shift());
     assert.deepEqual([...packet.slice(0,3)],[112,30,2]);
@@ -336,7 +357,8 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
  assert.equal(variants,8);
  assert.equal(refused,4);
  assert.equal(pairs,8);
- console.log('CX inventory shortcut packets=48 stale=48 enchanted=3 owned=16 saved=matched equipped=16 pairs=8 child=8 unidentified=4');
+ assert.equal(cues,48); // 44 sends and four refusals. Four more sources retired before receipt.
+ console.log('CX inventory shortcut packets=48 stale=48 enchanted=3 owned=16 saved=matched equipped=16 pairs=8 child=8 unidentified=4 cues=48 retired=4');
 });
 
 if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar moves reach the two native assignments once',async t=>{
@@ -1041,12 +1063,37 @@ function destination(w,index){
  return {displayed,displayedAdmission:other?.inventoryAdmission??null};
 }
 
+test('armor drop sounds follow the rounded chest model and other items use the active sound row',()=>{
+ const table=(columns,orderedRows)=>({columns,orderedRows,defaultValue:'****'});
+ const parts=Array(19).fill(0),item={baseItem:16,parts,colors:[0,0,0,0,0,0]};
+ const baseitems=table(['ModelType','ItemClass','DefaultModel','InvSoundType'],[]);
+ baseitems.orderedRows[16]={ModelType:'3',InvSoundType:'0'};
+ const inventorysnds=table(['InventorySound'],[{InventorySound:'****'},{InventorySound:'Local_Item_012345678'}]);
+ for(const [ac,name,sound] of [
+  ['1.49','gi_armor01','it_materialcloth'],['1.5','gi_armor04','it_armorleather'],
+  ['3.49','gi_armor04','it_armorleather'],['3.5','gi_armor03','it_armorchain'],
+  ['5.49','gi_armor03','it_armorchain'],['5.5','gi_armor02','it_armorplate']]){
+  const parts_chest=table(['ACBonus'],[{ACBonus:'8'},{ACBonus:ac}]);
+  parts[7]=1;
+  assert.equal(groundItemModelPlan(item,{baseitems,parts_chest}).models[0].primary,name);
+  assert.equal(itemDropSound(item,{baseitems,parts_chest,inventorysnds}),sound);
+ }
+ assert.equal(itemDropSound({baseItem:16},{baseitems,inventorysnds}),'');
+ baseitems.orderedRows[17]={InvSoundType:'257'};
+ assert.equal(itemDropSound({baseItem:17},{baseitems,inventorysnds}),'local_item_01234');
+ baseitems.orderedRows[17].InvSoundType='0';
+ assert.equal(itemDropSound({baseItem:17},{baseitems,inventorysnds}),'');
+ assert.equal(itemDropSound({baseItem:18},{baseitems,inventorysnds}),'');
+});
+
 function shortcutRules(){
  const baseitems={orderedRows:[]};
  baseitems.orderedRows[75]={EquipableSlots:'16',WeaponType:'1',WeaponSize:'3',WeaponWield:'0',QBBehaviour:'0'};
  baseitems.orderedRows[76]={...baseitems.orderedRows[75],EquipableSlots:'32'};
  baseitems.orderedRows[77]={EquipableSlots:'0',QBBehaviour:'1'};
- return {baseitems,appearance:{orderedRows:[{SIZECATEGORY:'3'}]},iprp_spells:{orderedRows:[{SpellIndex:'0'}]},
+ for(const [i,row] of baseitems.orderedRows.entries())if(row)row.InvSoundType=String(i-75);
+ const inventorysnds={columns:['InventorySound'],orderedRows:['Main_Hand','Off_Hand','ItemMagic'].map(InventorySound=>({InventorySound}))};
+ return {baseitems,inventorysnds,appearance:{orderedRows:[{SIZECATEGORY:'3'}]},iprp_spells:{orderedRows:[{SpellIndex:'0'}]},
   spells:{columns:['SubRadSpell1','SubRadSpell2'],orderedRows:[{SubRadSpell1:'1',SubRadSpell2:'2'},{},{}]}};
 }
 
@@ -1062,13 +1109,14 @@ test('CX inventory shortcuts use the item setter for variants, restrictions and 
  await deliver({kind:'object-updates',complete:true,records:[
   add(main,75),add(off,76),add(spell,77,{properties:[{type:2},{type:15,subtype:0}]}),
   add(unknown,75,{identified:0}),add(unusable,75,{canUse:0})]});
- const assign=async(itemId,index,accepted=true)=>{
+ const assign=async(itemId,index,accepted=true,sound=true)=>{
   const item=w.registry.get(itemId),before=sent.length;
   await dispatch({kind:'native-quickbar-assign',generation:2,areaId:AREA,actorId:PC,index,...destination(w,index),
    button:{type:1,itemId,intParam:0xff00ff},
    sourceCell:{...item.inventoryLocation,inventoryAdmission:item.inventoryAdmission,stack:1}});
   const reply=replies.shift();
   assert.equal(reply.accepted,accepted,reply.text);
+  assert.equal((accepted?reply.result:reply).itemDrop,sound?['main_hand','off_hand','itemmagic'][item.item.baseItem-75]:undefined);
   assert.equal(sent.length,before+Number(accepted));
  };
  await assign(spell,1);
@@ -1090,7 +1138,7 @@ test('CX inventory shortcuts use the item setter for variants, restrictions and 
   w.applyQuickbar({entries:[{index:4,button:{type:1,itemId:main,secondaryItemId:0x7f000000,intParam:0xff00ff},items:[]}]});
   return shortcutRules();
  };
- await assign(off,4,false);
+ await assign(off,4,false,false);
  assert.equal(w.quickbar[4].itemId,main);
  assert.equal(w.quickbar[4].secondaryItemId,0x7f000000);
 });
@@ -1159,7 +1207,9 @@ test('CX inventory shortcuts retire a pending pair when the other hand leaves it
    await original(packet);
    w.applyQuickbar({entries:[{index:1,button,items:[]}]});
   };
-  assert.equal((await send()).accepted,accepted);
+  const reply=await send();
+  assert.equal(reply.accepted,accepted);
+  assert.equal(accepted?reply.result.itemDrop:reply.itemDrop,accepted?'off_hand':undefined);
   for(const key in button)assert.equal(w.quickbar[1][key],button[key]);
  }
 });

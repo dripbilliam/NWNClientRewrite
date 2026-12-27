@@ -13,6 +13,29 @@ export function nativeItemResourceRef({modelType,itemClass,genderSpecific=false}
  return`${prefix}${suffix}_${model}`.slice(0,16);
 }
 
+// CreateItem 76a228..76a2e6 writes both the ground model and the
+// PlayDropSound material byte from the same rounded chest-part value.
+function armorPresentation(parts,parts_chest){
+ const ac=nativeFloatEntry(parts_chest,parts[7],'ACBonus').value,floor=Math.floor(ac),rounded=ac-floor>=.5?Math.ceil(ac):floor;
+ if(!(rounded>=2))return {name:'gi_armor01',dropSound:'it_materialcloth'};
+ if(!(rounded>=4))return {name:'gi_armor04',dropSound:'it_armorleather'};
+ if(!(rounded>=6))return {name:'gi_armor03',dropSound:'it_armorchain'};
+ return {name:'gi_armor02',dropSound:'it_armorplate'};
+}
+
+// CNWCItem::PlayDropSound 83ea00. Only the armor base item reads
+// the material byte. All other items use the active module's sound table.
+export function itemDropSound(item,{baseitems,inventorysnds,parts_chest}){
+ if(item.baseItem===16){
+  if(!Number.isInteger(item.parts?.[7]))return '';
+  return armorPresentation(item.parts,parts_chest).dropSound;
+ }
+ const type=intEntry(baseitems,item.baseItem,'InvSoundType');
+ if(!type.found)return '';
+ const ref=nativeStringEntry(inventorysnds,type.value&255,'InventorySound');
+ return ref.found?ref.value.split('\0')[0].slice(0,16).toLowerCase():'';
+}
+
 // CreateItem769130 selects world models separately from its icon builders.
 // IDs and model types below are intrinsic native branches, not module rules.
 export function groundItemModelPlan(item,{baseitems,parts_chest}){
@@ -22,8 +45,7 @@ export function groundItemModelPlan(item,{baseitems,parts_chest}){
  const type=modelType.value&255,parts=item.parts;if(!Array.isArray(parts)||parts.length<(type===3?19:type===2?3:1))throw new Error('Native item model parts are unavailable');
  let palette=null;if(type===1||type===3){if(!Array.isArray(item.colors)||item.colors.length!==6)throw new Error('Native item material colors are unavailable');const c=item.colors;palette=[0,0,c[4],c[5],c[2],c[3],c[0],c[1],0,0];}
  if(type===3){
-  const ac=nativeFloatEntry(parts_chest,parts[7],'ACBonus').value,floor=Math.floor(ac),rounded=ac-floor>=.5?Math.ceil(ac):floor;
-  const name=!(rounded>=2)?'gi_armor01':!(rounded>=4)?'gi_armor04':!(rounded>=6)?'gi_armor03':'gi_armor02';
+  const {name}=armorPresentation(parts,parts_chest);
   return{modelType:type,palette,defaultAnimation:false,models:[{primary:name,fallback:null,probe:false,selector:255}]};
  }
  if(![0,1,2].includes(type))throw new Error(`Native item model type ${type} is unavailable`);
