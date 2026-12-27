@@ -15,6 +15,12 @@ const method=(value,key)=>{
  }
  return null;
 };
+// A control assignment supersedes the player list's original object for speech.
+const speakerObject=(world,id,player)=>{
+ const controls=own(world,'controls');
+ const current=controls instanceof Map?Map.prototype.get.call(controls,id):undefined;
+ return current??own(player,'objectId');
+};
 const uint32=value=>Number.isInteger(value)&&value>=0&&value<=0xffffffff;
 const safe=value=>Number.isSafeInteger(value)&&value>=0;
 const positive=value=>Number.isSafeInteger(value)&&value>=1;
@@ -127,7 +133,7 @@ class NativeTextEventScope {
    const players=own(world,'players');
    if(players instanceof Map){
     for(const [id,player] of players){
-     if(uint32(id)&&own(player,'objectId')===selected.id){
+     if(uint32(id)&&speakerObject(world,id,player)===selected.id){
       event.speakerPeer={id,account:own(player,'name')??''};
       break;
      }
@@ -146,7 +152,7 @@ class NativeTextEventScope {
     if(!uint32(id))continue;
     const account=own(player,'name'),name=byteProjection(account);
     event.nativePlayers[id]={known:true,present:true,...(name!==null?{name}:{})};
-    if(speech&&event.speakerPeer===undefined&&uint32(selected.id)&&selected.id!==0x7f000000&&own(player,'objectId')===selected.id){
+    if(speech&&event.speakerPeer===undefined&&uint32(selected.id)&&selected.id!==0x7f000000&&speakerObject(world,id,player)===selected.id){
      event.speakerPeer={id,account:typeof account==='string'?account:''};
     }
    }

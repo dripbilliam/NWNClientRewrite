@@ -428,7 +428,7 @@ struct Client {
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, const int32_t*, const int32_t*, int);
- int (*cx_chat_line)(int, int64_t, uint32_t, int, uint32_t, const char*, const uint8_t*, int);
+ int (*cx_chat_speaker_line)(int, int64_t, uint32_t, int, uint32_t, const char*, const uint8_t*, int, const char*);
  int (*cx_chat_key)(int, int64_t, int, int, int, int, int, int, int, int, const char*, const char*, int*);
  int (*cx_chat_pointer)(int, int64_t, int, int, int, int, int, int, int, int*);
  int (*cx_options_press_lost)(int);
@@ -1066,7 +1066,7 @@ void bind_client() {
  bind("CxChatState", api.cx_chat_state);
  bind("CxVoicePage", api.cx_voice_page);
  bind("CxChatRosterActors", api.cx_chat_roster);
- bind("CxChatLine", api.cx_chat_line);
+ bind("CxChatSpeakerLine", api.cx_chat_speaker_line);
  bind("CxChatWindowKey", api.cx_chat_key);
  bind("CxChatPointer", api.cx_chat_pointer);
  bind("CxOptionsPressLost", api.cx_options_press_lost);
@@ -2954,7 +2954,7 @@ enum class Op {
                 CxMouseRequest, CxMouseActivate, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractEnd, CxInteractClose,
                 CxDialogEntry, CxDialogReplies, CxDialogReject, CxDialogHit, CxDialogEvent, CxDialogClose,
                 CxPlatesFrame, CxPlateWord, CxPlateObject, CxPlateLine, CxCombatText, CxPlateNote, CxPlateWithdraw, CxPlateSpeakers,
-                CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatLine, CxChatKey, CxChatPointer, CxOptionsPointer, CxOptionsPressLost, CxChatHit, CxChatBounds, CxChatTell, CxChatEvent, CxChatClose,
+                CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatSpeakerLine, CxChatKey, CxChatPointer, CxOptionsPointer, CxOptionsPressLost, CxChatHit, CxChatBounds, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvPossess, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
                 CxBarFlags, CxTooltipDelay, CxBarOpen, CxBarCheckLayout,
@@ -3316,7 +3316,7 @@ Method methods[] = {
  {Op::CxChatState, "cx_chat_state", "iliiiii", {"generation", "view", "focused", "hour", "minutes_per_hour", "foreground", "modal" }},
  {Op::CxVoicePage, "cx_voice_page", "illIa", {"generation", "view", "revision", "hotkeys", "labels" }},
  {Op::CxChatRoster, "cx_chat_roster", "iluIaaII", {"generation", "view", "local_player", "players", "characters", "accounts", "creatures", "party_objects" }},
- {Op::CxChatLine, "cx_chat_line", "iluiusB", {"generation", "view", "mask", "minor", "player", "portrait", "line" }},
+ {Op::CxChatSpeakerLine, "cx_chat_speaker_line", "iluiusBs", {"generation", "view", "mask", "minor", "player", "portrait", "line", "account" }},
  {Op::CxChatKey, "cx_chat_key", "iliiiiiiiiss", {"generation", "view", "key", "shift", "ctrl", "alt", "modal", "cutscene", "typing", "targeting", "entered", "paste" }},
  {Op::CxChatPointer, "cx_chat_pointer", "iliiiiiii", {"generation", "view", "button", "down", "x", "y", "wheel", "shift", "stock_gui" }},
  {Op::CxOptionsPressLost, "cx_options_press_lost", "i", {"generation"}},
@@ -5176,13 +5176,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                               creatures.indices(), party.indices(), players.count);
    break;
   }
-  case Op::CxChatLine: {
+  case Op::CxChatSpeakerLine: {
    Variant line(args[6]);
    const auto length = Variant(line, "size", nullptr, 0).integer();
    if (length < 0 || length > INT32_MAX) return "Invalid chat byte count";
    PackedBytes storage(line);
-   rc = client.cx_chat_line(integers[0], signed64, object_ids[2], integers[3], object_ids[4], text[0].c_str(),
-                            length ? byte_at(storage.data, 0) : nullptr, static_cast<int>(length));
+   rc = client.cx_chat_speaker_line(integers[0], signed64, object_ids[2], integers[3], object_ids[4], text[0].c_str(),
+                                    length ? byte_at(storage.data, 0) : nullptr, static_cast<int>(length), text[1].c_str());
    break;
   }
   case Op::CxChatKey: {

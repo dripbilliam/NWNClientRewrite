@@ -637,6 +637,14 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 	queue.append(queued)
 func capture_speech_text(message: Dictionary) -> Dictionary:
 	var receipt:=SpeechText.capture(message,text,overhead_context())
+	var id:=int(message.get("objectId",-1))
+	if message.has("nativeTextEvent"):
+		var current:=overhead_context()
+		var event:=SpeechScope.event(message,SpeechScope.context(current.connection,current.generation,current.areaId))
+		var matches: bool=event.get("ready",false) and (not event.anchor or event.source.id==id)
+		receipt.reply=ChatReply.received_peer(message.nativeTextEvent.get("speakerPeer") if matches else null)
+	else:
+		receipt.reply=ChatReply.roster_identity(id,desktop.state.get("players",[]) if is_instance_valid(desktop) else [])
 	receipt.header=SpeechHeader.capture(message,text,overhead_context())
 	if SpeechHeader.native_actor_mode(receipt.header)=="native":
 		# Copies a ready stored value, or seals the exact event's pending P
@@ -828,7 +836,7 @@ func speech(message: Dictionary,receipt: Dictionary={},include_diagnostic: bool=
 	if source_bytes is PackedByteArray:
 		result.cx_header=header
 		result.cx_body=source_bytes
-	if not system: result.reply=ChatReply.presentation(int(message.get("objectId",-1)),text.objects,desktop.state.get("players",[]) if is_instance_valid(desktop) else [],text)
+	if not system: result.reply=ChatReply.presentation(int(message.get("objectId",-1)),text.objects,desktop.state.get("players",[]) if is_instance_valid(desktop) else [],text,receipt.get("reply",{}))
 	if include_diagnostic:result.speechDiagnostic=diagnostic
 	return result
 
@@ -929,8 +937,7 @@ func publish_quick_chat(caption: Dictionary) -> bool:
 	# Quick Chat 22/0 uses the Talk mask and only gives the controlled
 	# speaker a reply link. The caption and explicit SSF WAV are independent.
 	if not caption.hideLog and (not is_self or has_peer):
-		var players: Array=[[int(peer.id),{"objectId":id,"name":str(peer.account)}]] if is_self and has_peer else []
-		var reply:=ChatReply.presentation(id,text.objects,players,text)
+		var reply:=ChatReply.presentation(id,text.objects,[],text,ChatReply.received_peer(peer if is_self else null))
 		var row:={"kind":"chat","channel":1,"objectId":id,"cx_raw":line,"reply":reply}
 		if caption.has("bodyBytes"):
 			row.cx_header=prefix+name+": "+quick_chat_talk_color

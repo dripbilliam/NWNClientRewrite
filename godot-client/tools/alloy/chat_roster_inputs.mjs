@@ -5,6 +5,8 @@ import {EventEmitter} from 'node:events';
 import {NativeMessageWriter} from '../../../src/native_message.js';
 import {playerRosterHeader} from '../../../src/network_player_roster.js';
 import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
+import {RawCombatEvents} from '../raw-combat-events.cjs';
+import {NativeTextEventScope} from '../native-text-event-scope.cjs';
 import {RawWorldDeltas} from '../raw-world-deltas.cjs';
 
 function packet(major, minor, payload) {
@@ -39,7 +41,7 @@ function players(minor, entries) {
   });
 }
 
-export async function chatRosterInputs() {
+export async function chatRosterInputs(areaId) {
   const peer = new EventEmitter(), build = {number:8193, revision:37, postfix:17};
   peer.connect = async () => ({build});
   peer.sendGameMessage = async () => {};
@@ -68,12 +70,22 @@ export async function chatRosterInputs() {
     await receive(control(14, 14, 7, 0x80000014));
     assert.equal(s.world.localObjectId, 0x80000003);
     assert.equal(s.world.players.get(7).objectId, 0x80000013);
+    s.world.areaId = areaId;
+    const scope = new NativeTextEventScope(new RawCombatEvents());
+    const speech = objectId => scope.capture(s.world, {kind:'server-speech', objectId, channel:1}, 1, 1);
+    const peerSpeech = speech(0x80000014);
+    assert.deepEqual(peerSpeech.speakerPeer, {id:7, account:'Peer'});
+    assert.equal(speech(0x80000013).speakerPeer, undefined);
     await receive(control(5, 2, 0, 0x80000004));
     await receive(players(2, [[8, 0x80000023, 'Guest']]));
     await receive(players(2, [[7, 0x80000014, 'Peer', 0x80000012, 'Other']]));
     await receive(packet(10, 3, w => { w.writeBool(0); w.writeDword(7); }));
+    await receive(players(1, [[7, 0x80000034, 'Replacement', 0x80000032],
+                              [57, 0x80000044, 'Peer', 0x80000042]]));
     await receive(players(1, []));
-    return snapshots;
+    assert.deepEqual(peerSpeech.speakerPeer, {id:7, account:'Peer'});
+    return {snapshots, line:{kind:'server-speech',objectId:0x80000014,channel:1,
+      text:{text:'Delayed'}, nativeTextEvent:peerSpeech}};
   } finally {
     await s.disconnect();
   }

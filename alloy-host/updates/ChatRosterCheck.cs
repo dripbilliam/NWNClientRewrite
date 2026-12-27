@@ -44,7 +44,7 @@ internal static unsafe class ChatRosterCheck
         string path = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".roster";
         using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
         var rows = doc.RootElement;
-        if (rows.GetArrayLength() != 7) throw new InvalidDataException("Missing control changes.");
+        if (rows.GetArrayLength() != 8) throw new InvalidDataException("Missing control changes.");
         IPlayerResolver resolver = input;
         const string same = "Selected Character";
         const uint local = 0x80000003, peer = 0x80000013, other = 0x80000014;
@@ -66,17 +66,37 @@ internal static unsafe class ChatRosterCheck
         }
         catch (InvalidDataException e) when (e.Message == "Duplicate chat player.") { }
         Expect(local, peer);
-        using var speech = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".lines"));
-        string image = speech.RootElement[0].GetProperty("portrait").GetString()!;
-        ChatService.AppendStandalone(input, "Peer: check"u8, 1, 8, 7, System.Text.Encoding.ASCII.GetBytes(image));
+        using var speech = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".speaker"));
+        var row = speech.RootElement;
+        var raw = row.GetProperty("raw").GetBytesFromBase64();
+        string image = row.GetProperty("portrait").GetString()!;
+        var portraitBytes = System.Text.Encoding.ASCII.GetBytes(image);
+        string account = row.GetProperty("account").GetString()!;
+        uint player = row.GetProperty("player").GetUInt32(), mask = row.GetProperty("mask").GetUInt32();
+        int minor = row.GetProperty("minor").GetInt32();
+        Deliver(input, rows[6]);
+        if (player != 7 || account != "Peer" || resolver.PlayerNameOf(7) != "Replacement" ||
+            resolver.ResolvePlayer("Peer") != 57 || resolver.CreatureOf(57) != 0x80000044)
+            throw new InvalidDataException("Expected a reused player ID and a returning speaker.");
+        bool rejected = false;
+        try { input.ReceiveSpeech(raw, mask, 256, player, portraitBytes, account); }
+        catch (InvalidDataException) { rejected = true; }
+        if (!rejected || resolver.PlayerNameOf(7) != "Replacement")
+            throw new InvalidDataException("Failed chat ingestion retained the speaker.");
+        input.ReceiveSpeech(raw, mask, minor, player, portraitBytes, account);
+        Array.Clear(raw);
+        Array.Clear(portraitBytes);
         present();
         present();
-        Deliver(input, rows[1]);
-        Expect(local, other);
         ChatService.SettlePortrait(present);
         var win = ChatService.MainWindow!;
         var hit = win.PortraitHits.Single(h => h.PlayerId == 7 && h.Speaker == "Peer" && !h.TipOnly);
         ChatService.CheckPortraitDraw(hit, image);
+        if (resolver.PlayerNameOf(7) != "Replacement" || TellTarget.OfLine(hit.Speaker, hit.PlayerId, resolver).PlayerId != 57)
+            throw new InvalidDataException("A delayed portrait now belongs to a replacement player.");
+        Console.WriteLine("CX delayed speaker old=7 live=57 replacement=isolated rejected=clean");
+        Deliver(input, rows[1]);
+        Expect(local, other);
         var clicks = new List<object[]>();
         void ClickPeer(bool online)
         {
@@ -173,13 +193,13 @@ internal static unsafe class ChatRosterCheck
         if (resolver.CreatureOf(7) != null || resolver.PlayerOfCreature(other) != null ||
             TellTarget.OfLine("Peer", 7, resolver).PlayerId != null)
             throw new InvalidDataException("Deleted player remained addressable.");
-        Deliver(input, rows[6]);
+        Deliver(input, rows[7]);
         if (resolver.LocalIngestId() != null || resolver.OnlineNames().Count != 0 ||
             resolver.PartyObjectOf(same) != null || input.Events.Count != 0)
             throw new InvalidDataException("Roster clear left an identity or a message.");
         string output = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".party";
         File.WriteAllBytes(output, JsonSerializer.SerializeToUtf8Bytes(requests));
         Console.WriteLine("CX chat party invite=2 accept=1 suppressed=4 cancel=clean feedback=3");
-        Console.WriteLine("CX chat roster snapshots=7 player0=valid control=2 plate=peer guest=unselected duplicate=atomic delete=clean");
+        Console.WriteLine("CX chat roster snapshots=8 player0=valid control=2 plate=peer guest=unselected duplicate=atomic delete=clean");
     }
 }

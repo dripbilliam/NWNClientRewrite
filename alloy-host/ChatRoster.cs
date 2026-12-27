@@ -68,8 +68,26 @@ internal sealed unsafe partial class ChatConnection : IPlayerResolver
     public uint? PartyObjectOf(string characterName) =>
         Resolve(characterName) is uint id ? _players[id].Party : null;
 
+    // CX copies the account into its history during synchronous ingestion.
+    // Only that read belongs to the speech receipt. A later click uses the live roster.
+    private (uint Player, string Account)? _speaker;
+
+    internal void ReceiveSpeech(ReadOnlySpan<byte> raw, uint mask, int minor, uint player,
+        ReadOnlySpan<byte> portrait, string account)
+    {
+        if (_speaker.HasValue) throw new InvalidOperationException("Nested chat delivery.");
+        if (account.Length != 0)
+        {
+            if (player >= 0xfffffffe) throw new InvalidDataException("Speaker has no player ID.");
+            _speaker = (player, ByteText(account));
+        }
+        try { CX.Services.Chat.ChatService.AppendStandalone(this, raw, mask, minor, player, portrait); }
+        finally { _speaker = null; }
+    }
+
     // CX resolves character names and account names through distinct lookups.
     public string? PlayerNameOf(uint id) =>
+        _speaker is { } speaker && speaker.Player == id ? speaker.Account :
         _players.TryGetValue(id, out var row) && row.Account.Length > 0 ? row.Account : null;
 
     public uint? ResolvePlayer(string name)

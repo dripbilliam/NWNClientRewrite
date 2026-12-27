@@ -20,8 +20,35 @@ static func write(install: String, path: String, speech: Dictionary) -> bool:
 		var out := FileAccess.open(path + ".lines", FileAccess.WRITE)
 		out.store_string(JSON.stringify(lines))
 		out.close()
+		ui.chat._pending.clear()
+		ok = _delayed(ui, path, speech)
 	ui.free()
 	return ok
+
+static func _delayed(ui, path: String, speech: Dictionary) -> bool:
+	var message: Dictionary = speech.delayed
+	var id := int(message.objectId)
+	var event: Dictionary = message.nativeTextEvent
+	ui.generation = int(event.generation)
+	ui.area_id = int(event.areaId)
+	ui.native_connection_query = func(): return int(event.connection)
+	ui.desktop = Gameplay.Desktop.new()
+	ui.add_child(ui.desktop)
+	ui.text.objects[id] = speech.actor
+	var receipt: Dictionary = ui.capture_speech_text(message)
+	ui.desktop.state.players = [[7, {"objectId":id, "name":"Replacement"}]]
+	var row: Dictionary = ui.collect_speech_row(message, receipt)
+	if row.get("reply",{}).get("player_account") != "Peer": return false
+	ui.publish_speech_row(row)
+	var pending: Dictionary = ui.chat._pending[0].duplicate()
+	if pending.player != 7 or pending.account != "Peer" or pending.portrait.is_empty(): return false
+	pending.raw = Marshalls.raw_to_base64(pending.raw)
+	var out := FileAccess.open(path + ".speaker", FileAccess.WRITE)
+	out.store_string(JSON.stringify(pending))
+	out.close()
+	ui.generation += 1
+	if ui.capture_speech_text(message).reply.player_id != Chat.Reply.NO_PLAYER: return false
+	return true
 
 static func _receive(ui, install: String, speech: Dictionary) -> bool:
 	var catalog := Catalog.new()

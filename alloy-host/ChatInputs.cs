@@ -234,15 +234,15 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxChatLine(int generation, long view, uint mask, int minor, uint player, byte* portrait, byte* line, int length)
+    public static int CxChatSpeakerLine(int generation, long view, uint mask, int minor, uint player, byte* portrait, byte* line, int length, byte* account)
     {
         try
         {
             var chat = Chat(generation, view);
             if (length < 0 || (length != 0 && line == null)) throw new InvalidDataException("Invalid chat line.");
 #if NWNANALOG_STANDALONE
-            ChatService.AppendStandalone(chat, new ReadOnlySpan<byte>(line, length), mask, minor, player,
-                MemoryMarshal.CreateReadOnlySpanFromNullTerminated(portrait));
+            chat.ReceiveSpeech(new ReadOnlySpan<byte>(line, length), mask, minor, player,
+                MemoryMarshal.CreateReadOnlySpanFromNullTerminated(portrait), Text(account));
 #else
             ChatService.AppendStandalone(Encoding.Latin1.GetString(new ReadOnlySpan<byte>(line, length)), mask, minor, player, Text(portrait));
 #endif

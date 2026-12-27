@@ -66,6 +66,7 @@ func _queue_line(row: Dictionary, notice_epoch := -1) -> void:
 	var speaker: Dictionary = row.get("reply", {})
 	_pending.append({"mask":Categories.bits(row), "minor":int(row.get("channel", -1)),
 		"player":int(speaker.get("player_id", Reply.NO_PLAYER)), "portrait":str(speaker.get("portrait", "")),
+		"account":Codec.display_transport_text(str(speaker.get("player_account",""))),
 		"raw":raw, "notice_epoch":notice_epoch})
 
 # The server updates the module hour independently of the world animation timer.
@@ -146,8 +147,8 @@ func sync(epoch: int) -> String:
 	for i in _pending.size():
 		var line := _pending[i]
 		if line.notice_epoch >= 0 and line.notice_epoch != generation: continue
-		error = ClassDB.class_call_static(BACKEND, &"cx_chat_line", generation, view,
-				line.mask, line.minor, line.player, line.portrait, line.raw)
+		error = ClassDB.class_call_static(BACKEND, &"cx_chat_speaker_line", generation, view,
+				line.mask, line.minor, line.player, line.portrait, line.raw, line.account)
 		if not error.is_empty():
 			# A callback can fail after appending. Report the failure and never
 			# resubmit the accepted prefix or the uncertain line.

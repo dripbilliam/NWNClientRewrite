@@ -623,9 +623,11 @@ async function snapshot(bic) {
     out.trade = await menuTrade(session);
     const {chatAreaInputs, chatClockInputs, chatSpeechInputs} = await import('./chat_area_inputs.mjs');
     const {chatRosterInputs} = await import('./chat_roster_inputs.mjs');
-    out.chatRoster = await chatRosterInputs();
+    const roster = await chatRosterInputs(session.player.areaId);
+    out.chatRoster = roster.snapshots;
     out.chatAreas = await chatAreaInputs(session);
     out.chatSpeech = await chatSpeechInputs(session, out.chatAreas[1]);
+    out.chatSpeech.delayed = roster.line;
     out.chatClock = chatClockInputs(session);
   }
   if (bic === 'wizard.bic') {
