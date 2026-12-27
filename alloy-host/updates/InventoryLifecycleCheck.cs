@@ -360,9 +360,18 @@ namespace NWNAnalog.Upgrade
                 Pointer(input, 1, false, pos.X, pos.Y);
                 bool accepted = Pointer(input, 3, true, pos.X, pos.Y);
                 Pointer(input, 3, false, pos.X, pos.Y);
-                Console.WriteLine($"CX inventory modal supplied={input.Modal} native={modalRead} held={stillHeld} grabbed={stillGrabbed} hit={hit} accepted={accepted} events={menus.Count}");
+                int pageBefore = view.Page;
+                Pointer(input, 0, false, bag.X, bag.Y);
+                bool scrolled = Pointer(input, 0, true, bag.X, bag.Y, wheel: -1);
+                if (!modalRead || hit || accepted || scrolled || view.Page != pageBefore || menus.Count != 0 ||
+                    UiHost.HasPointerGrab || !view.Open || !GameGate.InGame)
+                    throw new InvalidDataException($"Modal read={modalRead} hit={hit} click={accepted} wheel={scrolled} actions={menus.Count}.");
                 input.Modal = false;
-                if (accepted) ExpectMenu(menus, worn, pos.X, pos.Y, InventoryNative.RadialEquipped);
+                if (Native.ModalPanelUp() || !InventoryService.StandaloneHit(pos.X, pos.Y))
+                    throw new InvalidDataException("Modal leaked past dismissal.");
+                Right(input, pos);
+                ExpectMenu(menus, worn, pos.X, pos.Y, InventoryNative.RadialEquipped);
+                Console.WriteLine("CX inventory modal native=matched hit=blocked click=blocked wheel=blocked reopened=once");
                 input.PointerState(false, false, false, 1, true);
                 bool Button(bool down) => HudPointer.Revealed(input, 3, down, pos.X, pos.Y, 0);
                 if (!GameGate.InGame || Button(true)) throw new InvalidDataException("Second dispatcher in ordinary HUD.");
@@ -593,10 +602,25 @@ namespace NWNAnalog.Upgrade
                         Pointer(input, 1, false, 0, 0);
                         if (view.SearchFocused || view.Search != "cleric" || menus.Count != 0)
                             throw new InvalidDataException("Search inherited a stale release.");
+                        WindowInputs.Attach();
+                        try
+                        {
+                            WindowInputs.BindFrame();
+                            WindowInputs.PublishSession(true, hudHidden: true);
+                            input.PointerState(false, false, false, 1, true);
+                            if (!GameGate.InWorld || GameGate.InGame || !view.Open || player.DrawContent == null)
+                                throw new InvalidDataException("Invalid revealed inventory before draw.");
+                            player.DrawContent();
+                            Console.WriteLine($"CX inventory reveal draw world={GameGate.InWorld} hud={GameGate.InGame} revealed={input.Revealed} open={view.Open}");
+                        }
+                        finally { WindowInputs.DetachWindow(); }
                     }
                     int count = events.Count;
+                    if (visit == 1) input.Modal = true;
                     if (visit == 0) InventoryService.ResetStandalone();
                     else InventoryService.ReleaseStandalone();
+                    if (StandaloneStockPanels.Modal != null || Native.ModalPanelUp() || input.Modal)
+                        throw new InvalidDataException("Retired panel kept the HUD covered.");
                     input.EndBackpack();
                     try { input.SendUnequip(equipped, 0, 0, input.PlayerId); throw new InvalidDataException("Retired owner accepted a command."); }
                     catch (InvalidOperationException e) when (e.Message.Contains("Retired inventory command")) { }

@@ -1,6 +1,16 @@
 #if NWNANALOG_STANDALONE
 using CX.Ui;
 
+namespace CX.Framework
+{
+    // The primary HUD publishes its current stock panel state even with
+    // the backpack closed. Read it from the attached player only.
+    internal static class StandaloneStockPanels
+    {
+        internal static bool? Modal => CX.Services.Inventory.InventoryService.PanelInput?.Modal;
+    }
+}
+
 namespace CX.Services.Inventory
 {
     internal sealed partial class InventoryInput
@@ -21,6 +31,8 @@ namespace CX.Services.Inventory
 
     public sealed unsafe partial class InventoryService
     {
+        internal static InventoryInput? PanelInput => _viewAttached ? StandaloneInput : null;
+
         // A covering panel can take the release without an OS focus change.
         // The sticky capture window and the main window share one model.
         internal static void StandalonePointerLost()

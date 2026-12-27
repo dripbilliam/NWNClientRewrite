@@ -1297,6 +1297,12 @@ Self-approved after verifying origin/main ba7cfdc601597b79461c53112fae5be774bf27
 
 Permit only a project-owned InventoryPointer.Bridge.cs binding for the attached player inventory to UiHost's existing per-window grab release and the registered inventory and gold focus-loss callbacks. The sticky window shares the same inventory gestures. Read the native top window for player coverage. Keep OS focus loss with UiInputService and leave other windows, grab arbitration, menu actions, visibility and all CX source files unchanged. This access alone does not solve the missing modal read.
 
+### 159. Supply the real stock modal fact at CX's existing modal reader
+
+Self-approved after verifying origin/main 74f71af756cf66447fa521de54dbd12d4a9c078b and matching standalone bundle b0bb80ba054670b50aa58f35d965f06c4691ae51. After section 4.158 the three installed gestures ended, yet every subsequent covered hit and right-click still succeeded. Native.ModalPanelUp reported false with Modal true. That method resolves the original CGuiMan global and its modal-count offset. Neither is a client input here. The native reader has no callback and Native is not partial. A client veto would also block other windows and would miss CX's hit test, draw ordering, tooltip and model refresh. Changing just the inventory hit override would leave UiHost's ordinary dispatch walk active. Faking a game pointer or changing GameGate would corrupt ownership.
+
+Permit a single guarded input at Native.ModalPanelUp on the isolated standalone branch. The project bridge exposes the active gameplay panel state already published through the primary inventory. No stored second flag, no original game pointers and no state from a retired player. All callers of the shared reader see the same stock modal state while attached. Preserve CX's own response to that input and the original game implementation. This does not authorize changes to visibility, other services or drawing.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
