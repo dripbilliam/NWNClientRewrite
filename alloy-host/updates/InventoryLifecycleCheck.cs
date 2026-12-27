@@ -786,6 +786,11 @@ namespace NWNAnalog.Upgrade
                 finally { own.Act -= drops.Add; }
                 if (commands.Count != 0 || own.Model.Equipped.Any(it => it.Ghost))
                     throw new InvalidDataException("A covered release reached the player repository.");
+                CheckGold(player, own, primary, keys, commands);
+                if (!own.Open || view.Open || InventoryService.StandaloneKeyboard || UiHost.HasPointerGrab ||
+                    UiHost.AnySuppressChords || commands.Count != 0)
+                    throw new InvalidDataException("Gold prompt interfered with the equipment checks.");
+                Pages();
                 var selected = new InventoryModel();
                 InventoryNative.Fill(selected);
                 if (selected.Find(ids[0]) >= 0 || selected.Count == 0 ||
@@ -805,6 +810,51 @@ namespace NWNAnalog.Upgrade
             if (!previous.SequenceEqual(UiHost.Windows) || UiHost.HasPointerGrab || player.Sequences != playerSequence ||
                 InventoryService.AssociateWindow != null || other.SelectPanel != null || other.Status != null)
                 throw new InvalidDataException("Secondary window disturbed the primary.");
+        }
+
+        private static void CheckGold(InventoryInput player, InventoryWindow own, Window primary,
+            int[] keys, InventoryEvents commands)
+        {
+            if (player.Gold <= 1 || own.Model.Gold != player.Gold || commands.Count != 0)
+                throw new InvalidDataException("Missing installed player purse.");
+            var pos = GoldButton(own, primary);
+            if (!Pointer(player, 1, true, pos.X, pos.Y) || !UiHost.HasPointerGrab)
+                throw new InvalidDataException("Missing routed gold press.");
+            // Plain button-up is allowed to pass on after the grab ends.
+            Pointer(player, 1, false, pos.X, pos.Y);
+            if (UiHost.HasPointerGrab) throw new InvalidDataException("Gold press retained a grab.");
+            var prompt = InventoryService.CheckGoldPrompt;
+            int read = InventoryNative.Gold();
+            Console.WriteLine($"CX inventory gold disclosed={player.Gold} repository={own.Model.Gold} native={read} open={prompt.Open} max={prompt.Max}");
+
+            // Isolate the stock field input independently of service admission.
+            var field = new QuantityPrompt();
+            field.ShowGold(player.Gold, Metrics.Scale, 640, 400, 1280, 800);
+            field.Key((uint)keys[13], 0);
+            int one = field.Qty;
+            field.Key((uint)keys[0], 0);
+            bool escaped = !field.Open;
+            field.ShowGold(player.Gold, Metrics.Scale, 640, 400, 1280, 800);
+            field.Key((uint)keys[6], 0);
+            Console.WriteLine($"CX inventory gold field keypadOne={one} escape={escaped} keypadEnter={!field.Open}");
+            string Label(string name) => (string)typeof(QuantityPrompt).GetField(name,
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(field)!;
+            Console.WriteLine($"CX inventory gold words={Label("_cancelWord")}/{Label("_dropWord")} installed={player.Word(67)}/{player.Word(553)}");
+            field.Hide();
+            if (!prompt.Open || read != player.Gold || prompt.Max != read || prompt.Qty != read ||
+                !InventoryService.StandaloneKeyboard || !UiHost.AnySuppressChords)
+                throw new InvalidDataException("CX failed to open the installed player purse.");
+            if (!InventoryService.StandaloneKey((uint)keys[0], false, false, false, null) || prompt.Open)
+                throw new InvalidDataException("The gold prompt missed the window Escape key.");
+        }
+
+        internal static (int X, int Y) GoldButton(InventoryWindow view, Window surface)
+        {
+            for (int y = (int)view.Y; y < view.Y + view.H; y += 3)
+                for (int x = (int)view.X; x < view.X + view.W; x += 3)
+                    if (view.HitTest(x, y).Kind == InvHitKind.Gold && UiHost.HitTest(x, y) == surface)
+                        return (x, y);
+            throw new InvalidDataException("Missing exposed CX gold button.");
         }
 
         private static void CheckWorldDrop(InventoryWindow view, InventoryInput input, JsonElement data,
@@ -1584,6 +1634,14 @@ namespace NWNAnalog.Upgrade
                 InventoryKnobs.Enabled.SetTransient(before);
             }
         }
+    }
+}
+
+namespace CX.Services.Inventory
+{
+    public sealed unsafe partial class InventoryService
+    {
+        internal static QuantityPrompt CheckGoldPrompt => _gold;
     }
 }
 
