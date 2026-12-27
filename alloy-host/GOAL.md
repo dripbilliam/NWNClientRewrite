@@ -1451,6 +1451,12 @@ Carry the approved incoming conversation input forward after verifying 787b44ae1
 
 On the separate branch allow only a conditional around those two reads in OnRustShowEntry. In DialogSpeaker.Bridge.cs lend the actual display name and portrait resource for that owner and speaker only during the synchronous dispatch. Keep original lookup outside active standalone delivery. The existing body and reply callbacks, selection, rendering and original executable remain intact. No global actor map, private field writes or duplicate encoding of names. Portrait texture resolution, stock node handoff and action handling are separate checks.
 
+### 185. Give the v0.18.6 dialog its active catalog during CX portrait lookup
+
+Verified b1ee8a16db1dc672327933e7c96b157b3c31a98c on origin/main with standalone bundle 8d518b9e82282e18a29bb128a9d6d47711ccc5b4. Both mounted catalogs accepted the installed speaker name, medium portrait and CX layout on both pages across entry and reentry. All eight pages recorded zero portrait commands. DrawPortrait requires the original AurTextureGet function and CAurTexture layout. ResolvePortraitTid uses that getter directly for each name selected by CX. Supplying a valid resource name or owning the image separately cannot reach these reads. Feeding registry texture IDs to Own would treat them as original-game GL names.
+
+Carry only the approved dialog portrait lookup and lifetime forward. Permit the standalone TextRig readiness check and the two resource reads in ResolvePortraitTid to accept the active dialog catalog on the separate branch. Scope it in DialogPortrait.Bridge.cs to the existing window callback. Hold CX registry references for the current portrait and release them on replacement, retirement or teardown. Preserve CX's own name preparation, medium preference, misses, geometry, clipping and recording. Keep other windows, the original game and pristine checkout unchanged. Stock panel delivery and actions remain separate.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

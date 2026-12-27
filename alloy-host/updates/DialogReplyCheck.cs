@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using NWNAnalog.AlloyHost;
+using CX.Alloy.Db;
 using CX.Framework;
 using CX.Ui;
 
@@ -31,6 +32,9 @@ public sealed unsafe partial class DialogService
         finally { WindowSnap.Unregister(WindowSnap.Order.Dialog); }
         AttachWindow(log, hooks);
         var window = StandaloneWindow ?? throw new InvalidDataException("No CX dialog.");
+        var images = _portraits ?? throw new InvalidDataException("Missing dialog resource owner.");
+        TexId atDisconnect = default;
+        string heldName = string.Empty;
         try
         {
             RejectDuplicate();
@@ -42,7 +46,11 @@ public sealed unsafe partial class DialogService
             if (GameGate.InGame || !GameGate.InWorld || RustHost.DialogPaintBlocked(0, true) != 0)
                 throw new InvalidDataException("HUD visibility replaced dialog ownership.");
             if (Environment.GetEnvironmentVariable("NWNANALOG_DIALOG_PAGES") is { Length: > 0 } input)
-                CheckMessages(window, present, input);
+            {
+                atDisconnect = CheckMessages(window, images, present, input);
+                heldName = TexRegistry.ResrefOf(atDisconnect);
+                if (reentry) Close(); // ChatService's hard close, without another frame before teardown.
+            }
             else present();
         }
         finally
@@ -51,19 +59,28 @@ public sealed unsafe partial class DialogService
             ReleaseStandalone();
             ReleaseStandalone();
         }
+        if (!atDisconnect.IsNull)
+        {
+            if (!images.Held(heldName).IsNull ||
+                TexRegistry.StateOf(atDisconnect) is not (TexState.Idle or TexState.Free))
+                throw new InvalidDataException("A disconnected dialog retained its resident image.");
+            Console.WriteLine($"CX dialog resident disconnect hardClose={reentry} released=clean");
+        }
         if (_open || _visible || _frame != null || _window != null || StandaloneActive || window.SuppressChords ||
+            _portraits != null || TextRig.RecordingPortrait != null ||
             _replies.Length != 0 || _npcText.Length != 0 || WindowSnap.HasSource(WindowSnap.Order.Dialog) ||
             !before.SequenceEqual(UiHost.Windows))
             throw new InvalidDataException("Dialog registration or content survived release.");
         Console.WriteLine($"CX dialog window reentry={reentry} duplicate=refused hidden=admitted released=clean");
     }
 
-    private static void CheckMessages(Window window, Action present, string input)
+    private static TexId CheckMessages(Window window, DialogPortrait art, Action present, string input)
     {
         using var doc = JsonDocument.Parse(File.ReadAllBytes(input));
         using var notes = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
         var portraits = JsonSerializer.Deserialize<string[]>(File.ReadAllBytes(input + ".portraits"))!;
         if (portraits.Length != doc.RootElement.GetArrayLength()) throw new InvalidDataException("Missing speaker resources.");
+        TexId previous = default;
         int entry = 0;
         bool enabled = DialogKnobs.Enabled.V, anim = DialogKnobs.Anim.V;
         WindowInputs.SetCodepage(notes.RootElement.GetProperty("single").Deserialize<int[]>()!);
@@ -100,19 +117,67 @@ public sealed unsafe partial class DialogService
                     throw new InvalidDataException($"Missing hidden-HUD dialog draw: inGame={GameGate.InGame} inWorld={GameGate.InWorld} alpha={_windowAlpha} width={window.W}.");
                 if (_frame.PortraitResref != portrait || _frame.Pw <= 0 || _frame.TitleCount == 0)
                     throw new InvalidDataException("Missing CX portrait or speaker layout.");
+                var held = art.Held(portrait);
+                if (held.IsNull || TextRig.RecordingPortrait != null || TexRegistry.ResrefOf(held) != portrait)
+                    throw new InvalidDataException("The CX dialog did not hold its requested portrait.");
+                if (!previous.IsNull && held.Value != previous.Value)
+                    throw new InvalidDataException("The same speaker acquired a different image across pages.");
+                previous = held;
+                // The first draw can enqueue a decode. Pump the actual CX frame and catalog.
+                present();
+                int texture = TextRig.ResolveSized(held, out int width, out int height);
+                if (texture == 0 || width <= 0 || height <= 0 || _frame == null || art.Held(portrait).Value != held.Value)
+                    throw new InvalidDataException("The catalog did not make the held portrait resident.");
                 var list = UiHostService.Windows(window.DrawBand);
                 int pics = 0;
                 for (int i = 0; i < list.CmdN; i++)
-                    if (list.Cmds[i].Kind == UiDrawKind.Portrait && list.Cmds[i].Tex != 0) pics++;
+                {
+                    var cmd = list.Cmds[i];
+                    if (cmd.Kind != UiDrawKind.Portrait || cmd.Tex != unchecked((uint)texture)) continue;
+                    int v = cmd.First * VertexBatch.Floats;
+                    if (cmd.Count != 6 || !cmd.Clip || cmd.Cw <= 0 || cmd.Ch <= 0 ||
+                        list.Verts[v] + cmd.OffX != _frame.Pcx ||
+                        list.Verts[v + 1] + cmd.OffY != _frame.Pcy + (_frame.PanelY + _frame.TitleH - _scroll))
+                        throw new InvalidDataException("The held portrait missed the dialog body.");
+                    ++pics;
+                }
+                if (pics != 1) throw new InvalidDataException($"Expected one CX dialog portrait, got {pics}.");
                 Console.WriteLine($"CX dialog page={page} rows={ids.Length} name=matched portrait={portrait} commands={pics}");
             }
-            Console.WriteLine("CX dialog pages rows=2,1 ordinal=0 hidden=drawn");
-            DialogKnobs.Enabled.SetTransient(false);
+
             var source = doc.RootElement[0];
+            uint author = source.GetProperty("owner").GetUInt32(), actor = source.GetProperty("speaker").GetUInt32();
+            string title = source.GetProperty("name").GetString()!;
             byte[] entryText = WindowInputs.EncodeChat(source.GetProperty("body").GetString()!);
-            bool custom = EntryStandalone(source.GetProperty("owner").GetUInt32(), source.GetProperty("speaker").GetUInt32(),
-                entryText, source.GetProperty("name").GetString()!, portraits[0]);
+            const string absent = "zz_no_dlg_74";
+            if (!EntryStandalone(author, actor, entryText, title, absent))
+                throw new InvalidDataException("Missing art lost the conversation.");
+            present();
+            present();
+            if (!art.Held(portraits[0]).IsNull || !TexRegistry.Final(art.Held(absent)) ||
+                TexRegistry.StateOf(previous) is not (TexState.Idle or TexState.Free))
+                throw new InvalidDataException($"Previous dialog texture still held or missing image resolved: {TexRegistry.StateOf(previous)}.");
+            var missing = UiHostService.Windows(window.DrawBand);
+            for (int i = 0; i < missing.CmdN; ++i)
+                if (missing.Cmds[i].Kind == UiDrawKind.Portrait)
+                    throw new InvalidDataException("Missing speaker image reused a prior portrait.");
+            SoftClose();
+            present();
+            if (_frame != null || !art.Held(absent).IsNull || TextRig.RecordingPortrait != null)
+                throw new InvalidDataException("A closed dialog kept its image.");
+            Console.WriteLine("CX dialog pages rows=2,1 ordinal=0 hidden=drawn portrait=matched missing=empty released=clean");
+            DialogKnobs.Enabled.SetTransient(false);
+            bool custom = EntryStandalone(author, actor, entryText, title, portraits[0]);
             Console.WriteLine($"CX dialog disabled custom={custom} current={_npcText == Encoding.Latin1.GetString(entryText)} visible={_visible}");
+
+            DialogKnobs.Enabled.SetTransient(true);
+            if (!EntryStandalone(author, actor, entryText, title, portraits[0]))
+                throw new InvalidDataException("Dialog did not resume after the stock page.");
+            present();
+            present();
+            var live = art.Held(portraits[0]);
+            if (!TexRegistry.Resident(live)) throw new InvalidDataException("Missing portrait before disconnect.");
+            return live;
         }
         finally
         {
