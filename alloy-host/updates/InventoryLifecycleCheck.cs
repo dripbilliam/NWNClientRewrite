@@ -168,7 +168,7 @@ namespace NWNAnalog.Upgrade
             Dictionary<uint, (int X, int Y)> targets, InventoryEvents menus)
         {
             var bag = targets[input.Items.First(p => p.Value.RepoX >= 0).Key];
-            uint worn = input.Items.Keys.First(id => view.Model.SlotOf(id) >= 0);
+            uint worn = input.Items.Keys.Last(id => view.Model.SlotOf(id) >= 0);
             var pos = targets[worn];
             view.Layout(Metrics.Scale * InventoryKnobs.Size.V, false, true, 1280, 800);
             try { input.PointerState(false, true, false, 0, false); throw new InvalidOperationException("Zero clicks accepted."); }
@@ -194,17 +194,22 @@ namespace NWNAnalog.Upgrade
             Pointer(input, 1, false, pos.X, pos.Y);
             if (view.StickyDragging || menus.Count != 0) throw new InvalidDataException("Late release after focus loss.");
 
-            // cx_inventory.gd records modifiers before the common HUD route.
-            // Check whether the original SDL read can observe this Ctrl press.
-            if (!Pointer(input, 1, true, pos.X, pos.Y, ctrl: true) || input.Modifiers == 0)
-                throw new InvalidDataException("Missing client Ctrl press.");
-            int read = InventoryNative.Mods();
+            input.PointerState(true, false, true, 1, false);
+            if (InventoryNative.Mods() != (CX.Engine.SdlKeymod.Shift | CX.Engine.SdlKeymod.LAlt))
+                throw new InvalidDataException("Missing inventory Shift and Alt.");
+            if (!Pointer(input, 1, true, pos.X, pos.Y, ctrl: true) ||
+                InventoryNative.Mods() != CX.Engine.SdlKeymod.Ctrl)
+                throw new InvalidDataException("CX missed the equipped Ctrl press.");
             Pointer(input, 0, false, pos.X + 21, pos.Y + 15);
-            bool held = view.Dragging;
-            UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
-            if (read != 0 || !held)
-                throw new InvalidDataException($"Unexpected original CX modifier read {read} drag={held}.");
-            Console.WriteLine("CX inventory routed wheel=1,0 focus=clear ctrl=supplied native=0 drag=True");
+            Pointer(input, 1, false, pos.X, pos.Y);
+            view.ApplyPending();
+            int slot = view.Model.SlotOf(worn);
+            if (InventoryNative.Mods() != 0 || view.Dragging || UiHost.HasPointerGrab || slot < 0 ||
+                !view.Model.Equipped[slot].Ghost || view.Model.Equipped.Count(item => item.Ghost) != 1 ||
+                !input.Items.ContainsKey(worn) || menus.Count != 0)
+                throw new InvalidDataException($"Unexpected CX Ctrl action slot={slot} held={view.Dragging} events={menus.Count}.");
+            Console.WriteLine("CX inventory routed wheel=1,0 focus=clear modifiers=matched ctrl=unequip pending=1 outbound=0");
+            InventoryNative.Fill(view.Model);
 
             WindowInputs.Attach();
             try
@@ -434,6 +439,8 @@ namespace NWNAnalog.Upgrade
                     if (visit == 0) InventoryService.ResetStandalone();
                     else InventoryService.ReleaseStandalone();
                     input.EndBackpack();
+                    if (input.Modifiers != 0 || input.Clicks != 1 || input.Revealed || InventoryNative.Mods() != 0)
+                        throw new InvalidDataException("Retired pointer input survived the view.");
                     old = view;
                     frames.Run(FramePhase.Start);
                     if (InventoryService.StandaloneKey((uint)keys[5], false, true, false, null) ||

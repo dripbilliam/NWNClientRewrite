@@ -1279,6 +1279,12 @@ Self-approved after verifying origin/main ee380637f3c60167a0d98c85d47a58d7faa22e
 
 Permit a standalone-only local binding of these six values at the start of InventoryWindow.Key in the separate update checkout. Keep validation, per-window values and the real modifier and UTF-8 inputs in the NWNAnalog InventoryKeys.Bridge.cs file. Use CX's own keyboard owner and modal suppression state, DispatchKey, DispatchText and original inventory handlers. Require actual settings at every player admission. Preserve the detached self-check defaults, original game, pristine trees and quantity prompt. This does not authorize edits to pointer routing or the gold prompt.
 
+### 156. Supply actual inventory pointer modifiers at the SDL read
+
+Self-approved after verifying origin/main 154d24f1d8b168c68c35490e521fec627f141df7 and its matching standalone bundle 685e23aed63ca566177e03ed89b5b119ae564c0d. In three installed admissions the NWNAnalog pointer input held Ctrl during a left press on equipped gear. UiInputService.RoutePress reached CX, but InventoryNative.Mods returned zero and subsequent pointer motion dragged the item. Both normal and sticky inventory window callbacks use this getter. The Rust read polls the original SDL_GetModState or returns zero. There is no modifier parameter on RoutePress or the registered button delegate. Replacing the handler with a direct call to MouseButton would bypass CX routing, capture and keyboard synchronization. Fabricating an SDL function would impersonate the original game.
+
+Permit only the conditional InventoryNative.Mods input in the separate standalone checkout when a player repository is attached. HudPointer.cs supplies the window modifier facts from the client. Preserve the original Rust read on its existing path, input order, CX gesture and action rules, server decisions, other services and pristine checkouts. This covers no changes to inventory command outputs.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
