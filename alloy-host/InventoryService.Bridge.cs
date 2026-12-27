@@ -135,19 +135,14 @@ namespace CX.Services.Inventory
             ServerPolicy.ForbidKnobs(PolicyPrefix);
             _warmup.Reset();
             _skin.Raw.ReleaseStandalone();
-            TextRig.ReleaseInventoryFaces();
+            TextRig.ReleaseInventoryFaces(_scale.Owner, "inventory.gold");
             _inv = new();
             _gold = new();
             _goldFaces = new("inventory.gold");
             _goldState.Batch = _under = _over = _gridUnder = _gridOver = _lootUnder = _lootOver = null;
-            _text = _small = null;
-            _textPx = _smallPx = 0;
-            _atlasEpoch = -1;
-            _scale.AppliedScale = float.NaN;
-            _scale.ModalWas = _scale.PositionDirty = _scale.OpenedByServer = false;
-            _vw = _vh = _bagSeqAt = 0;
-            _wasMoving = _masterOff = _stuckSaid = _facesMissing = false;
-            _layoutDirty = true;
+            _scale = new();
+            _bagSeqAt = 0;
+            _wasMoving = _stuckSaid = false;
             _log = null;
             _ownsRegistration = false;
         }
@@ -165,14 +160,42 @@ namespace CX.Ui
 {
     public static unsafe partial class TextRig
     {
-        // FacePair keeps its selected sizes private. Release just the pairs
-        // actually requested by CX, including requests queued before the atlas.
-        internal static void ReleaseInventoryFaces()
+        // A queued request may outlive the surface, even when a new window
+        // has the same face and dimensions. Only its own ticket can bake.
+        private sealed record InventoryBake(string Face, float Large, float Small, string Owner);
+        private static readonly Dictionary<string, InventoryBake> _inventoryBakes = new();
+
+        internal static void CancelInventoryBake(string owner)
+        {
+            lock (_bakeLock) _inventoryBakes.Remove(owner);
+        }
+
+        internal static void QueueInventoryFaces(string face, float large, float small, string owner)
+        {
+            var request = new InventoryBake(face, large, small, owner);
+            lock (_bakeLock) _inventoryBakes[owner] = request;
+            System.Threading.ThreadPool.QueueUserWorkItem(BakeInventoryFaces, request, preferLocal: false);
+        }
+
+        private static void BakeInventoryFaces(InventoryBake request)
         {
             lock (_bakeLock)
             {
-                foreach (string owner in new[] { "inventory", "inventory.gold" })
+                if (!ReferenceEquals(_inventoryBakes.GetValueOrDefault(request.Owner), request)) return;
+                _inventoryBakes.Remove(request.Owner);
+                Faces(request.Face, request.Large, request.Small, request.Owner);
+            }
+        }
+
+        // FacePair keeps its selected sizes private. Release just the pairs
+        // actually requested by CX, including requests queued before the atlas.
+        internal static void ReleaseInventoryFaces(params string[] owners)
+        {
+            lock (_bakeLock)
+            {
+                foreach (string owner in owners)
                 {
+                    _inventoryBakes.Remove(owner);
                     var faces = _early.Where(f => f.Owner == owner).Select(f => (f.Typeface, f.Px))
                         .Union(_holders.Where(h => h.Value.Contains(owner)).Select(h => h.Key)).ToArray();
                     foreach (var (face, px) in faces) ReleaseFace(face, px, owner);

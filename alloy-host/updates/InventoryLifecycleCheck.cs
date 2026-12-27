@@ -631,10 +631,11 @@ namespace NWNAnalog.Upgrade
                 var selected = new InventoryModel();
                 InventoryNative.Fill(selected);
                 if (selected.Find(ids[0]) >= 0 || selected.Count == 0 ||
-                    surface.DrawContent != primary.DrawContent || surface.DrawOver != primary.DrawOver ||
+                    surface.DrawContent == null || surface.DrawOver == null ||
+                    surface.DrawContent == primary.DrawContent || surface.DrawOver == primary.DrawOver ||
                     !ReferenceEquals(InventoryService.PanelInput, player))
                     throw new InvalidDataException("Unexpected original CX panel binding.");
-                Console.WriteLine($"CX inventory alternate inspected={targets.Count} actions=blocked page=isolated refresh=own late=ignored close=once reopen=own draw=shared");
+                Console.WriteLine($"CX inventory alternate inspected={targets.Count} actions=blocked page=isolated refresh=own late=ignored close=once reopen=own draw=own");
             }
             finally
             {
@@ -1364,8 +1365,8 @@ namespace NWNAnalog.Upgrade
                         stock.GetProperty("width").GetInt32(), stock.GetProperty("height").GetInt32(),
                         stock.GetProperty("storeGeneration").GetInt32()));
                     if (visit == 1) input.Modal = true;
-                    if (visit == 0) InventoryService.ResetStandalone();
-                    else InventoryService.ReleaseStandalone();
+                    TextRig.CheckQueuedInventoryRelease(visit == 0 ?
+                        InventoryService.ResetStandalone : InventoryService.ReleaseStandalone);
                     if (view.StoreDrag().W != 0 || view.EngineDragging() || view.Targeting())
                         throw new InvalidDataException("Retired inventory retained a capture.");
                     if (StandaloneStockPanels.Modal != null || Native.ModalPanelUp() || input.Modal)
@@ -1416,11 +1417,36 @@ namespace CX.Ui
 {
     public static unsafe partial class TextRig
     {
+        internal static void CheckQueuedInventoryRelease(Action release)
+        {
+            // Hold the actual bake lock until the old and replacement jobs are
+            // queued. Exercise their native callbacks in the worst-case order.
+            const string owner = "inventory";
+            string face = InventoryKnobs.Text.Typeface.V;
+            lock (_bakeLock)
+            {
+                QueueInventoryFaces(face, 15, 12, owner);
+                var old = _inventoryBakes[owner];
+                release();
+                if (InventoryHasFaces()) throw new InvalidDataException("Retained inventory font ticket.");
+                QueueInventoryFaces(face, 15, 12, owner);
+                var next = _inventoryBakes[owner];
+                BakeInventoryFaces(old);
+                if (!ReferenceEquals(_inventoryBakes.GetValueOrDefault(owner), next))
+                    throw new InvalidDataException("Stale font job displaced the replacement.");
+                CancelInventoryBake(owner);
+                BakeInventoryFaces(next);
+                if (InventoryHasFaces()) throw new InvalidDataException("Retired bake reclaimed a font.");
+            }
+            Console.WriteLine("CX inventory queued font release=clean replacement=preserved late=ignored");
+        }
+
         internal static bool InventoryHasFaces()
         {
             lock (_bakeLock)
-                return _early.Any(f => f.Owner is "inventory" or "inventory.gold") ||
-                    _holders.Values.Any(v => v.Contains("inventory") || v.Contains("inventory.gold"));
+                return _inventoryBakes.Count != 0 ||
+                    _early.Any(f => f.Owner is "inventory" or "inventory.gold" or "inventory.associate") ||
+                    _holders.Values.Any(v => v.Contains("inventory") || v.Contains("inventory.gold") || v.Contains("inventory.associate"));
         }
     }
 }

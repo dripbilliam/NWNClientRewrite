@@ -124,6 +124,7 @@ try {
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory modal native=matched hit=blocked click=blocked wheel=blocked reopened=once').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory revealed hud=exclusive hidden=blocked modal=blocked shown=once retired=clear').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory second press replacement=fresh ordinary=matched').Count -ne 3 -or
+        @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory queued font release=clean replacement=preserved late=ignored').Count -ne 3 -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory lifecycle owners=3 windows=3 callbacks=1 status=matched pages=1,0 repository=9 search=clean grab=clean released=clean' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory original bag=2 admitted=0 seq=unchanged' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory window items=9 words=13 right=matched hidden=clear reopen=clean grab=released' -Quiet) -or
@@ -466,6 +467,9 @@ foreach ($sessionLog in $log,$modelLog) {
         throw 'Missing stock or custom quickbar snapping, grid or withdrawal.'
     }
     foreach ($visit in 'False','True') {
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX inventory release reentry=$visit ownerHits=matched close=independent windows=clean faces=clean$").Count -ne 1) {
+            throw 'Missing owner-specific inventory submissions or release.'
+        }
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX quickbar keys reentry=$visit slot=[0-9]+ visible=1 hidden=1 blocked=clean escape=released stale=refused$").Count -ne 1) {
             throw 'Missing CX quickbar keyboard activation, refusal or release.'
         }

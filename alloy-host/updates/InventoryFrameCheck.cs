@@ -71,19 +71,50 @@ internal static class InventoryFrameCheck
             InventoryService.SetAssociateVisible(true, false);
             foreach (uint id in ownBag) player.BagAdd(id, player.Items[id].RepoY);
             foreach (uint id in otherBag) other.BagAdd(id, other.Items[id].RepoY);
-            for (int i = 0; i < 5; ++i) present();
             var catalog = TexRegistry.SessionSource as SessionCatalog ?? throw new InvalidDataException("No catalog.");
-            catalog.VerifyInventoryFrames(player.Items.Keys.Select(id => art[id])
+            var sheets = player.Items.Keys.Concat(other.Items.Keys).Select(id => art[id])
                 .Where(row => (IconKind)row.GetProperty("kind").GetInt32() is IconKind.Plain or IconKind.Composite)
-                .SelectMany(row => row.GetProperty("names").Deserialize<string[]>()!));
+                .SelectMany(row => row.GetProperty("names").Deserialize<string[]>()!)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            // CX limits new sheets per frame, including PLTs. Let both owners
+            // request their own sheets before checking the exact names.
+            for (int i = 0; i < 16 && catalog.FrameReads.Count < sheets.Length; ++i) present();
+            present();
             uint[] left = Textures(ownBag), right = Textures(otherBag);
             if (left.Intersect(right).Any()) throw new InvalidDataException("Ambiguous item layers.");
             int p = Quads(primary, left), a = Quads(surface, right);
             bool same = surface.DrawContent == primary.DrawContent && surface.DrawOver == primary.DrawOver;
             Console.WriteLine($"CX inventory frame reentry={reentry} shared={same} player={first.Model.Count}/{first.H}/{p} associate={second.Model.Count}/{second.H}/{a} layers={left.Length}/{right.Length}");
-            if (!first.Open || !second.Open || !same || first.Model.Count != ownBag.Count ||
-                first.H <= 0 || p != left.Length * 2 || second.Model.Count != 0 || second.H > 0 || a != 0)
+            catalog.VerifyInventoryFrames(sheets);
+            if (!first.Open || !second.Open || same || first.Model.Count != ownBag.Count ||
+                first.H <= 0 || p != left.Length || second.Model.Count != otherBag.Count || second.H <= 0 ||
+                a != right.Length || !second.ReadOnly || first.ReadOnly || second.Model.Awaiting >= 0 ||
+                first.Model.Awaiting >= 0 || first.Model.Find(otherBag[0]) >= 0 || second.Model.Find(ownBag[0]) >= 0)
                 throw new InvalidDataException("Unexpected inventory dispatch.");
+            VerifyHits(primary, first, ownBag);
+            VerifyHits(surface, second, otherBag);
+            try
+            {
+                WindowInputs.PublishSession(true, hudHidden: true);
+                player.PointerState(false, false, false, 1, true);
+                present();
+                if (GameGate.InGame || !second.Open || Quads(primary, left) != left.Length || Quads(surface, right) != 0)
+                    throw new InvalidDataException("The player-only reveal reached a different inventory.");
+            }
+            finally
+            {
+                player.PointerState(false, false, false, 1, false);
+                WindowInputs.PublishSession(true);
+            }
+            InventoryService.SetStandaloneVisible(false, false);
+            present();
+            if (!second.Open || Quads(surface, left) != 0 || Quads(surface, right) != right.Length)
+                throw new InvalidDataException("Closing the player affected the associate.");
+            InventoryService.SetStandaloneVisible(true, false);
+            foreach (uint id in ownBag) player.BagAdd(id, player.Items[id].RepoY);
+            present();
+            VerifyHits(primary, first, ownBag);
+            VerifyHits(surface, second, otherBag);
             InventoryService.SetAssociateVisible(false, false);
             InventoryService.ReleaseAssociate();
             other.EndBackpack();
@@ -102,8 +133,9 @@ internal static class InventoryFrameCheck
             ownIcons.Dispose();
             InventoryKnobs.Enabled.SetTransient(enabled);
         }
-        if (ItemArtwork.Standalone || owners.Count != 0 || !previous.SequenceEqual(UiHost.Windows))
+        if (ItemArtwork.Standalone || owners.Count != 0 || TextRig.InventoryHasFaces() || !previous.SequenceEqual(UiHost.Windows))
             throw new InvalidDataException("Inventory session survived release.");
+        Console.WriteLine($"CX inventory release reentry={reentry} ownerHits=matched close=independent windows=clean faces=clean");
 
         List<uint> Populate(InventoryInput input, JsonElement source, PlayerItemIcons icons)
         {
@@ -135,6 +167,32 @@ internal static class InventoryFrameCheck
         }
         if (refs.Count == 0) throw new InvalidDataException("No installed bag textures.");
         return refs.ToArray();
+    }
+
+    private static void VerifyHits(Window surface, InventoryWindow view, List<uint> bag)
+    {
+        var layer = UiHostService.Windows(surface.DrawBand);
+        foreach (uint item in bag)
+        {
+            foreach (uint texture in Textures([item]))
+            {
+                int seen = 0;
+                foreach (var cmd in layer.Cmds.AsSpan(0, layer.CmdN))
+                {
+                    if (cmd.Kind != UiDrawKind.Icon || cmd.Tex != texture) continue;
+                    for (int v = cmd.First; v + 5 < cmd.First + cmd.Count; v += 6)
+                    {
+                        int a = v * VertexBatch.Floats, c = a + 2 * VertexBatch.Floats;
+                        float x = (layer.Verts[a] + layer.Verts[c]) / 2 + cmd.OffX;
+                        float y = (layer.Verts[a + 1] + layer.Verts[c + 1]) / 2 + cmd.OffY;
+                        if (!view.TryGetHoveredItem(x, y, out uint hit, out _, out _, out _, out _) || hit != item)
+                            throw new InvalidDataException($"Inventory quad {item} hit {hit} at {x}/{y}.");
+                        ++seen;
+                    }
+                }
+                if (seen != 1) throw new InvalidDataException($"Expected one layer for {item}, got {seen}.");
+            }
+        }
     }
 
     private static int Quads(Window surface, uint[] textures)

@@ -39,7 +39,7 @@ public sealed unsafe partial class InventoryService
         internal readonly InventoryInput Source;
         internal readonly InventoryWindow View;
         internal readonly Window Surface;
-        internal readonly ScaleState Scale = new();
+        internal readonly ScaleState Scale = new("inventory.associate");
         private readonly Func<int> _sequence;
         private readonly Func<int, int, bool> _arrived;
         private readonly Action<int, int> _prune;
@@ -59,9 +59,20 @@ public sealed unsafe partial class InventoryService
             _ask = Ask;
             uint owner = source.RepositoryOwner;
             Surface = NewWindow(View);
+            // The hidden-HUD reveal belongs only to the controlled player.
+            Surface.DrawContent = () => { if (GameGate.InGame) Draw(View, Surface, Scale); };
+            Surface.DrawOver = () => { if (GameGate.InGame) DrawTip(View, Scale); };
             Surface.PanelTarget = () => owner;
             Surface.ServerOpened = () => Scale.OpenedByServer;
             Surface.OnPanelDisabled = () => { if (View.Open) Close(View, Surface, notify: true); };
+        }
+
+        internal int Fill()
+        {
+            Source.Fill(View.Model);
+            View.Model.ArmorClass = Source.ArmorClass;
+            View.Model.MaxWeight = Source.MaxWeight;
+            return Source.Sequences.Equip;
         }
 
         internal void Ask(int page, long now)
@@ -125,6 +136,8 @@ public sealed unsafe partial class InventoryService
         other.View.Hide();
         SyncKeyboard(other.View, other.Surface);
         UiHost.Unregister(other.Surface);
+        other.Surface.DrawContent = other.Surface.DrawOver = null;
+        TextRig.ReleaseInventoryFaces(other.Scale.Owner);
         other.View.Act = null;
         other.View.NameOf = null;
         other.Source.Status = null!;
