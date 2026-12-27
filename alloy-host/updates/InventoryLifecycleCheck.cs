@@ -598,8 +598,8 @@ namespace NWNAnalog.Upgrade
                 Pointer(player, 1, true, gold.X, gold.Y);
                 Pointer(player, 1, false, gold.X, gold.Y);
                 int playerPage = InventoryService.StandaloneWindow.Page;
-                bool Key(int slot, bool ctrl = false) => view.Key((uint)keys[slot],
-                    WindowFieldKeys.Modifiers(false, ctrl, false));
+                bool Key(int slot, bool ctrl = false) =>
+                    InventoryService.StandaloneKey((uint)keys[slot], false, ctrl, false, null);
                 if (actions.Count != 0 || !Key(4) || view.Page != 1)
                     throw new InvalidDataException("Associate gold or page isolation failed.");
                 Stream(System.Diagnostics.Stopwatch.GetTimestamp());
@@ -612,6 +612,26 @@ namespace NWNAnalog.Upgrade
                 if (view.Model.Awaiting != -1 || !Key(3) || view.Page != 0 ||
                     InventoryService.StandaloneWindow.Page != playerPage || !Key(5, true) || !view.SearchFocused)
                     throw new InvalidDataException("Associate page expiry or search isolation failed.");
+                bool EnterText()
+                {
+                    fixed (byte* text = "é\0"u8)
+                        return InventoryService.StandaloneKey(0, false, false, false, text);
+                }
+                void Probe(string kind)
+                {
+                    bool typed = EnterText();
+                    Console.WriteLine($"CX inventory associate search {kind} focus={view.SearchFocused} owner={surface.WantsKeyboard} host={UiHost.AnyKeyboardOwner} editing={InventoryService.StandaloneSearchFocused} text={typed}");
+                    if (!GameGate.InGame || !view.SearchFocused || surface.WantsKeyboard || UiHost.AnyKeyboardOwner ||
+                        InventoryService.StandaloneKeyboard || typed || view.Search != "" || primary.WantsKeyboard)
+                        throw new InvalidDataException("Unexpected associate search route.");
+                }
+                Probe("shortcut");
+                if (!Key(0) || !view.Open || view.SearchFocused) throw new InvalidDataException("Escape missed search.");
+                var search = Find(InvHitKind.Search);
+                if (!Pointer(player, 1, true, search.X, search.Y) || !UiHost.HasPointerGrab)
+                    throw new InvalidDataException("Missing associate search press.");
+                Pointer(player, 1, false, search.X, search.Y);
+                Probe("click");
                 Right(player, targets[ids[0]]);
                 var refresh = Find(InvHitKind.Refresh);
                 Pointer(player, 1, true, refresh.X, refresh.Y);
@@ -1317,7 +1337,23 @@ namespace NWNAnalog.Upgrade
                     InventoryNative.Radial(equipped, 25, 26, InventoryNative.RadialPossessed);
                     ExpectMenu(menus, equipped, 25, 26, InventoryNative.RadialPossessed);
 
-                    CheckAssociateControl(input, player, data.GetProperty("associate"), keys, events);
+                    var inventoryArt = strings.RootElement.GetProperty("bar").GetProperty("inventoryArt")
+                        .EnumerateArray().ToDictionary(i => i.GetProperty("id").GetUInt32(), i => i.GetProperty("title").GetString()!);
+                    foreach (uint id in input.Items.Keys.ToArray())
+                        input.Items[id] = input.Items[id] with { Name = inventoryArt[id] };
+                    int available = input.Items.Count(row => row.Value.Name.Length != 0);
+                    int names = input.Items.Count(row => row.Value.Name.Length != 0 && view.NameOf!(row.Key) == row.Value.Name);
+                    Console.WriteLine($"CX inventory search labels={names}/{available}");
+                    if (names != 0 || available != input.Items.Count)
+                        throw new InvalidDataException("Unexpected original inventory name lookup.");
+                    WindowInputs.Attach();
+                    try
+                    {
+                        WindowInputs.BindFrame();
+                        WindowInputs.PublishSession(true);
+                        CheckAssociateControl(input, player, data.GetProperty("associate"), keys, events);
+                    }
+                    finally { WindowInputs.DetachWindow(); }
                     CheckStoreDrop(view, input, trade.GetProperty("items")[0], equipped, targets[equipped], menus, publish);
                     CheckWorldDrop(view, input, data, targets, menus, publish);
                     CheckPointer(view, input, targets, menus, visit, publish);
