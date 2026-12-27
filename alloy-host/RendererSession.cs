@@ -38,6 +38,7 @@ internal sealed class RendererSession : IDisposable
         if (RustHost.CasterSnapshot().Armed != 1)
             throw new InvalidOperationException("CX's native shadow service did not start.");
         WindowInputs.BindGuiWindow(_log, Hooks);
+        CX.Services.Camera.MouseLookService.RegisterWindowAim();
     }
 
     internal static void RequireShadowFrame()
@@ -47,6 +48,8 @@ internal sealed class RendererSession : IDisposable
             throw new InvalidOperationException("CX requires exactly one native shadow frame callback.");
         if (frames.Names(FramePhase.PrePresent).Count(name => name == "GuiPass.flush") != 1)
             throw new InvalidOperationException("CX requires exactly one GUI frame callback.");
+        if (frames.Names(FramePhase.PostPresent).Count(name => name == "AimAssist") != 1)
+            throw new InvalidOperationException("CX requires exactly one native aim callback.");
     }
 
     // CX registers both the Vulkan device and its consumers in the same walk.

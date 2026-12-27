@@ -4,10 +4,37 @@ using CX.Alloy.Db;
 using CX.Services.Camera;
 
 #if NWNANALOG_STANDALONE
+using CX.Framework;
+
+namespace CX.Framework
+{
+    public static unsafe partial class RustHost
+    {
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern byte cxrs_mouse_aim_register(nint frames);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern byte cxrs_mouse_aim_bind(nint frames, int generation, long view, uint player,
+            delegate* unmanaged[Cdecl]<MouseLookService.WindowAim*, byte> read);
+    }
+}
+
 namespace CX.Services.Camera
 {
     public sealed unsafe partial class MouseLookService
     {
+        internal static void RegisterWindowAim()
+        {
+            if (RustHost.cxrs_mouse_aim_register(FrameRegistry.Global.RustHandle) != 1)
+                throw new InvalidOperationException("CX refused native aim registration.");
+        }
+
+        internal static void BindWindowAim(int generation, long view, uint player,
+            delegate* unmanaged[Cdecl]<WindowAim*, byte> read)
+        {
+            if (RustHost.cxrs_mouse_aim_bind(FrameRegistry.Global.RustHandle, generation, view, player, read) != 1)
+                throw new InvalidOperationException("CX refused the active aim reader.");
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         internal struct WindowObject
         {
