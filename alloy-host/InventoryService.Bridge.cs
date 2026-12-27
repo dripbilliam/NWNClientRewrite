@@ -104,7 +104,11 @@ namespace CX.Services.Inventory
         {
             if (!_ownsRegistration) return;
             _viewAttached = _ready = false;
-            if (StandaloneInput != null) StandaloneInput.Modal = false;
+            if (StandaloneInput != null)
+            {
+                StandaloneInput.Modal = false;
+                StandaloneInput.ResetControl();
+            }
             RustHost.InvSetArmed(false);
             _inv.HoverItem = null;
             _inv.Hide();

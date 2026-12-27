@@ -636,7 +636,27 @@ namespace NWNAnalog.Upgrade
                         InventoryService.Ours(panel, 1, InventoryModel.Invalid) || InventoryNative.CanWarmup(panel))
                         throw new InvalidDataException("Unexpected original inventory panel in a standalone session.");
                     Console.WriteLine("CX inventory original panel=absent enabled=true toggle=unreachable warmup=unreachable");
-                    InventoryService.SetStandaloneVisible(true, true);
+                    int associate = data.GetProperty("associateType").GetInt32();
+                    int allInteract = data.GetProperty("allInteract").GetInt32();
+                    try { InventoryService.ToggleStandalone(true); throw new InvalidDataException("Inherited stale control facts."); }
+                    catch (InvalidOperationException e) when (e.Message.Contains("control facts")) { }
+                    input.ControlFacts(associate, allInteract);
+                    try { input.ControlFacts(65536, allInteract); throw new InvalidOperationException("Accepted invalid associate."); }
+                    catch (InvalidDataException e) when (e.Message.Contains("control facts")) { }
+                    try { InventoryService.ToggleStandalone(true); throw new InvalidDataException("Reused invalid control facts."); }
+                    catch (InvalidOperationException e) when (e.Message.Contains("control facts")) { }
+                    input.ControlFacts(associate, allInteract);
+                    InventoryKnobs.Enabled.SetTransient(false);
+                    try { InventoryService.ToggleStandalone(true); throw new InvalidDataException("Disabled inventory accepted toggle."); }
+                    catch (InvalidOperationException e) when (e.Message.Contains("disabled")) { }
+                    finally { InventoryKnobs.Enabled.SetTransient(true); }
+                    input.ControlFacts(3, 0);
+                    if (InventoryService.ToggleStandalone(true) || InventoryService.ToggleStandalone(false) ||
+                        view.Open || events.Count != 0)
+                        throw new InvalidDataException("Refused familiar changed CX visibility.");
+                    input.ControlFacts(associate, allInteract);
+                    if (!InventoryService.ToggleStandalone(true))
+                        throw new InvalidDataException("CX refused the installed player.");
                     if (!view.Open || !events.SequenceEqual(new[] { "open", "page1", "page0" }) ||
                         view.Model.Awaiting != 0 || !InventoryService.SnapRectOut(out _))
                         throw new InvalidDataException($"Unexpected inventory open: {string.Join(',', events)}.");
@@ -647,10 +667,16 @@ namespace NWNAnalog.Upgrade
                         !InventoryNative.BagArrived(0, seq) || InventoryNative.EquipSeq != 1)
                         throw new InvalidDataException("Service did not read the admitted CX repository.");
                     InventoryService.SetStandaloneVisible(true, false);
-                    InventoryService.SetStandaloneVisible(true, true);
-                    if (view.Open || events.Count != 4 || events[^1] != "close")
-                        throw new InvalidDataException("Server show or player toggle did not use CX visibility.");
+                    input.ControlFacts(1, 0);
+                    if (!InventoryService.ToggleStandalone(false) || !view.Open || events.Count != 3)
+                        throw new InvalidDataException("Non-key show unexpectedly toggled the window.");
+                    input.ControlFacts(3, -1);
+                    if (!InventoryService.ToggleStandalone(true) || view.Open || events.Count != 4 || events[^1] != "close")
+                        throw new InvalidDataException("Permitted familiar key did not close the window.");
+                    input.ControlFacts(3, 0);
                     InventoryService.SetStandaloneVisible(true, false);
+                    if (!view.Open) throw new InvalidDataException("Key policy blocked the server show.");
+                    input.ControlFacts(associate, allInteract);
                     view.Layout(Metrics.Scale * InventoryKnobs.Size.V, InventoryKnobs.Mode.V == InventoryKnobs.ModeScrolled,
                         InventoryKnobs.Search.V, 1280, 800);
                     InventoryNative.Fill(view.Model);
@@ -719,6 +745,9 @@ namespace NWNAnalog.Upgrade
                     if (StandaloneStockPanels.Modal != null || Native.ModalPanelUp() || input.Modal)
                         throw new InvalidDataException("Retired panel kept the HUD covered.");
                     input.EndBackpack();
+                    try { InventoryService.ToggleStandalone(true); throw new InvalidDataException("Toggled retired owner."); }
+                    catch (InvalidOperationException e) when (e.Message.Contains("retired")) { }
+                    Console.WriteLine("CX inventory toggle player=open familiar=refused,permitted show=kept key=close disabled=blocked retired=blocked");
                     try { input.SendUnequip(equipped, 0, 0, input.PlayerId); throw new InvalidDataException("Retired owner accepted a command."); }
                     catch (InvalidOperationException e) when (e.Message.Contains("Retired inventory command")) { }
                     if (menus.Count != 0 || input.Modifiers != 0 || input.Clicks != 1 || input.Revealed || InventoryNative.Mods() != 0)

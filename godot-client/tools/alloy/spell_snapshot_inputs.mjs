@@ -12,7 +12,7 @@ import {EXTERNAL_OBJECT, OBJECT_INVALID} from '../../../src/game_object_array.js
 import {canUseItem} from '../../../src/item_use.js';
 import {creatureRoot} from '../../../src/creature_rules.js';
 import {bonusFeats} from '../../../src/bonus_feat_effect.js';
-import {intEntry} from '../../../src/combat_stats.js';
+import {intEntry, rulesetInt} from '../../../src/combat_stats.js';
 import {spellClassInfo, spellLevelByClass, spellMinAbilityMet, spellGainWithBonus,
   memorizedSlotDetails, metamagicLevelCost} from '../../../src/spell_book.js';
 
@@ -149,6 +149,8 @@ async function inventoryRecords(session) {
   const slots = world.registry.get(player).clientEquipmentSlots;
   if (process.argv[4] === '--verify-unequip') return verifyUnequip(world);
   return {player,items:inputs,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
+    associateType:actor.associateType ?? 0,
+    allInteract:rulesetInt(session.characterRules,'ALL_ASSOCIATES_CAN_INTERACT',0),
     boxes:world.inventories.get('I').entries.flatMap(({slot,id}) => [slot,id|0]),
     worn:Array.from({length:18},(_,i) => slots[1<<i] ?? OBJECT_INVALID)};
 }

@@ -385,9 +385,9 @@ func _state(point: Vector2, event: InputEventMouse = null) -> String:
 	var modal: bool = not ui.presentation_admitted or ui.playing_options_active or ui.modal_order.has_live_top()
 	var clicks := 2 if event is InputEventMouseButton and event.double_click else 1
 	var actor: Dictionary = inventory.objects.get(player, {})
-	var familiar := int(actor.get("replicated", {}).get("field908", 0)) == 3
+	var associate_type := int(actor.get("replicated", {}).get("field908", 0))
 	var warm: bool = not inventory.ui.wanted and ui.presentation_enabled
-	var can_interact := Character.cfg(ui.text.tables, "ALL_ASSOCIATES_CAN_INTERACT", 0) != 0
+	var can_interact := Character.cfg(ui.text.tables, "ALL_ASSOCIATES_CAN_INTERACT", 0)
 	# StoreDrag is live pointer state. It can end on focus loss, withdrawal
 	# or a GUI cancellation without a second left button event.
 	var store = inventory.store_skin
@@ -402,7 +402,7 @@ func _state(point: Vector2, event: InputEventMouse = null) -> String:
 			int(event.ctrl_pressed if event != null else Input.is_key_pressed(KEY_CTRL)),
 			int(event.alt_pressed if event != null else Input.is_key_pressed(KEY_ALT)),
 			at.x, at.y, int(not ui.desktop.target.is_empty()), int(get_viewport().gui_is_dragging()), clicks,
-			int(warm), int(familiar), int(can_interact), int(revealed()),
+			int(warm), associate_type, can_interact, int(revealed()),
 			int(stock.get("itemId", 0)), int(stock.get("width", 0)), int(stock.get("height", 0)))
 
 # A modal can take the release and close again between two frames. Publish

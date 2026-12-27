@@ -1315,6 +1315,12 @@ Self-approved after verifying origin/main 3445832a5d78eb68998b8aab74fe6fe5073e30
 
 Permit a single standalone read in UiHost.Fill of the existing inventory visibility for the attached player, its carry window and its gold window only. Use the existing per-window interruption when HUD or reveal loss cuts an active gesture before the next release. Remove the redundant standalone hit guard and rely on UiHost. Keep Rust's selection, layer order, capture, keyboard, drawing and original game unchanged.
 
+### 162. Feed the admitted player into CX's Rust inventory toggle
+
+Self-approved after verifying origin/main ea6b6f424a78b3b8b03f6bdecbaeaa098f78dac2 and matching standalone bundle 1054ba9e755ef699cd6557388708c424bcd01a63. Three installed player windows were enabled and registered. MyPanel was null, IsMyPanel and Ours both rejected the owner, and no standalone ToggleDisplay export exists. Direct SetStandaloneVisible opens the inventory without the private Rust familiar refusal or level-up guard. The existing Rust repository module can borrow the real owner but cannot call the hook with an inventory address. The hook reads an original CGuiPanel, creature, rules and trampoline. Inventing their addresses or treating the open CX window as the original stock panel would invalidate this path. A C# or GDScript check would duplicate the Rust decisions.
+
+Permit only shared ownership, familiar and toggle input points extracted from the current Rust inventory.rs on the separate branch. Keep the same armed, enabled, key, level-up and refusal logic and original hooks. Use the existing inventory_bridge.rs for a synchronous repository call and the original visibility arguments. InventoryToggle.Bridge.cs binds that call to the attached player and CX OnSetVisible. Supply raw associate type and ruleset integer from the client, isolating the retained version's previous boolean contract. No changes to warm-up, level-up entry or gameplay authorization in this exception.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

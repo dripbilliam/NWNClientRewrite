@@ -544,7 +544,7 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly]
     public static int CxInvState(int generation, uint owner, long view, int modal, int shift,
         int ctrl, int alt, int x, int y, int targeting,
-        int dragging, int clicks, int canWarmup, int isFamiliar, int allAssociatesCanInteract, int revealed,
+        int dragging, int clicks, int canWarmup, int associateType, int allAssociatesCanInteract, int revealed,
         uint storeItem, int storeW, int storeH)
     {
         try
@@ -566,8 +566,13 @@ public static unsafe partial class LiveClient
             input.Dragging = InputBit(dragging);
             input.StoreDrag = (storeItem, storeW, storeH);
             input.CanWarmup = InputBit(canWarmup);
-            input.IsFamiliar = InputBit(isFamiliar);
-            input.AllAssociatesCanInteract = InputBit(allAssociatesCanInteract);
+#if NWNANALOG_STANDALONE
+            input.ControlFacts(associateType, allAssociatesCanInteract);
+#else
+            // The retained v0.16.5 service takes boolean inputs.
+            input.IsFamiliar = associateType == 3;
+            input.AllAssociatesCanInteract = allAssociatesCanInteract != 0;
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }

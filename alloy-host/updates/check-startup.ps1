@@ -116,6 +116,8 @@ try {
         if ($LASTEXITCODE) { throw "CX window chord gate failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::hud::quickbar::viewport_bridge::tests
         if ($LASTEXITCODE) { throw "CX quickbar viewport inputs failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::hud::inventory::
+        if ($LASTEXITCODE) { throw "CX inventory repository failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib services::quickbar::tests
         if ($LASTEXITCODE) { throw "CX quickbar tests failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib ui::sound::

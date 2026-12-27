@@ -3339,7 +3339,7 @@ Method methods[] = {
  {Op::CxInvKey, "cx_inv_key", "iuliiiis", {"generation", "owner", "view", "key", "shift", "ctrl", "alt", "text"}},
  {Op::CxInvHit, "cx_inv_hit", "iulii", {"generation", "owner", "view", "x", "y"}},
  {Op::CxInvFlags, "cx_inv_flags", "iul", {"generation", "owner", "view"}},
- {Op::CxInvState, "cx_inv_state", "iuliiiiiiiiiiiiiuii", {"generation", "owner", "view", "modal", "shift", "ctrl", "alt", "x", "y", "targeting", "dragging", "clicks", "can_warmup", "is_familiar", "all_associates_can_interact", "revealed", "store_item", "store_w", "store_h"}},
+ {Op::CxInvState, "cx_inv_state", "iuliiiiiiiiiiiiiuii", {"generation", "owner", "view", "modal", "shift", "ctrl", "alt", "x", "y", "targeting", "dragging", "clicks", "can_warmup", "associate_type", "all_associates_can_interact", "revealed", "store_item", "store_w", "store_h"}},
  {Op::CxInvPointer, "cx_inv_pointer", "iuliiiii", {"generation", "owner", "view", "button", "down", "x", "y", "wheel"}},
  {Op::CxInvToggle, "cx_inv_toggle", "iuli", {"generation", "owner", "view", "down"}},
  {Op::CxInvTarget, "cx_inv_target", "iuliiiuifffiui", {"generation", "owner", "view", "slot", "gui_tag", "kind", "target", "type", "x", "y", "z", "associate_type", "master", "container"}},
