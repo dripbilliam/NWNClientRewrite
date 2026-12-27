@@ -39,7 +39,7 @@ func install(catalog, root: String) -> bool:
 # During the two Vulkan visits the managed check writes the actual CX
 # releases into the same extension array used by cx_inv_event.
 func inventory_actions(events: Array) -> int:
-	if events.size() != 8 * 18: return 1
+	if events.size() != 12 * 18: return 1
 	var desktop = preload("res://systems/native_game_desktop.gd").new()
 	var inventory = preload("res://systems/native_inventory.gd").new()
 	var panel = preload("res://tools/alloy/cx_inventory.gd").new()
@@ -54,8 +54,10 @@ func inventory_actions(events: Array) -> int:
 	desktop.area_id = int(player_inventory.areaId)
 	desktop.objects[actor] = {"id":actor}
 	desktop.rules.text = policy.rules.text
-	for row in player_inventory.items:
-		if row.channel != "R": continue
+	inventory.containers["C"] = int(player_inventory.owned.items[0].id)
+	inventory.inventories["C"] = {"receipt":int(player_inventory.owned.receipt)}
+	for row in player_inventory.items + player_inventory.owned.items:
+		if row.channel not in ["R", "C"]: continue
 		var id := int(row.id)
 		inventory.objects[id] = row
 		desktop.objects[id] = row
@@ -69,7 +71,7 @@ func inventory_actions(events: Array) -> int:
 	panel.ui = null
 	inventory.free()
 	desktop.free()
-	if requests.size() != 8: return 1
+	if requests.size() != 12: return 1
 	print("CX inventory shortcut requests=", JSON.stringify(requests))
 	return 0
 

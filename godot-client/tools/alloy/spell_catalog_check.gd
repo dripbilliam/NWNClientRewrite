@@ -68,7 +68,7 @@ func _read(install: String, path: String) -> bool:
 			icon.id = int(item.id)
 			artwork.append(icon)
 		var inventory: Dictionary = player.trade.inventory
-		for repo in [inventory, inventory.associate]:
+		for repo in [inventory, inventory.associate, inventory.owned]:
 			var gender := int(repo.get("gender", player.gender))
 			for row in repo.items:
 				var icon: Variant = Bar.item_icon({"text":text, "catalog":catalog}, row.item, gender)

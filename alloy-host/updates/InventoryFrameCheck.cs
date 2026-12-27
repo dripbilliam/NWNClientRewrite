@@ -246,6 +246,53 @@ internal static unsafe class InventoryFrameCheck
             if (!first.Open || UiHost.Windows.Contains(surface) || Quads(primary, left) != left.Length ||
                 Quads(primary, right) != 0 || otherBag.Any(id => ItemArtwork.FindStandaloneItem(id) != null))
                 throw new InvalidDataException("Unexpected inventory after withdrawal.");
+
+            // The original repository has no container. The isolated player
+            // acquired a bag and copied an enchanted item into it afterwards.
+            var owned = data.GetProperty("owned");
+            var rows = owned.GetProperty("items");
+            uint parent = rows[0].GetProperty("id").GetUInt32(), child = rows[1].GetProperty("id").GetUInt32();
+            foreach (var row in rows.EnumerateArray())
+            {
+                uint id = row.GetProperty("id").GetUInt32();
+                player.Items.Add(id, InventoryBackpackCheck.ReadItem(row));
+                SetIcon(player, ownIcons, id);
+            }
+            var packed = player.Items[child];
+            if (!player.Items[parent].Container || player.Items[parent].Possessor != player.PlayerId ||
+                packed.Possessor != parent || !packed.InContainer)
+                throw new InvalidDataException("Foreign shortcut bag.");
+            player.BagAdd(parent, player.Items[parent].RepoY);
+            var grid = (uint[])empty.Clone();
+            grid[packed.RepoY * LootModel.Cols + packed.RepoX] = child;
+            player.ReceiveContainer(parent, owned.GetProperty("receipt").GetInt32(), true,
+                owned.GetProperty("pageCount").GetInt32(), player.Items[parent].Name,
+                owned.GetProperty("panel").GetInt32(), grid, owned.GetProperty("arrival").GetInt32());
+            present();
+            present();
+            // The original item already supplied the copy's layers. Account
+            // for only the newly disclosed sheets before testing noise reads.
+            var added = new[] { parent, child }.Select(id => art[id])
+                .Where(row => (IconKind)row.GetProperty("kind").GetInt32() is IconKind.Plain or IconKind.Composite)
+                .SelectMany(row => row.GetProperty("names").Deserialize<string[]>()!)
+                .Except(sheets, StringComparer.OrdinalIgnoreCase).ToArray();
+            for (int i = 0; i < 16 && catalog.FrameReads.Count < added.Length; ++i) present();
+            present();
+            catalog.VerifyInventoryFrames(added);
+            if (Quads(primary, Textures([parent])) == 0 || Quads(primary, left) <= left.Length)
+                throw new InvalidDataException("Missing owned bag or duplicate item layer.");
+            if (!first.LootShown || !first.Loot.IsItem || first.Loot.Oid != parent ||
+                first.Loot.Find(child) < 0 || first.Model.Find(parent) < 0 || first.Model.Find(child) >= 0)
+                throw new InvalidDataException("CX did not display the owned bag.");
+            if (reentry) CheckCustomDrop(player, first, primary, child, true, present);
+            else LiveArea.CheckSpellDrop(registry, new SpellDropCheck(), false,
+                (bar, _) => CheckItemDrop(player, first, primary, child, bar.X, bar.Y, bar.Slot, bar.Pick, false));
+            player.ReceiveContainer(InventoryModel.Invalid, -1, false, 0, "", 0, empty, -1);
+            player.Withdraw(child);
+            present();
+            if (first.LootShown || first.Loot.Find(child) >= 0 || first.Dragging || UiHost.HasPointerGrab)
+                throw new InvalidDataException("Owned bag survived closure.");
+            Console.WriteLine($"CX inventory owned bag reentry={reentry} child={child:x} closed=clean");
         }
         finally
         {
@@ -266,15 +313,17 @@ internal static unsafe class InventoryFrameCheck
         List<uint> Populate(InventoryInput input, JsonElement source, PlayerItemIcons icons)
         {
             var ids = InventoryBackpackCheck.Populate(input, source, out _);
-            foreach (uint id in input.Items.Keys.ToArray())
-            {
-                var icon = art[id];
-                input.Items[id] = input.Items[id] with { Name = icon.GetProperty("title").GetString()! };
-                icons.Set(id, (IconKind)icon.GetProperty("kind").GetInt32(), icon.GetProperty("width").GetInt32(),
-                    icon.GetProperty("height").GetInt32(), icon.GetProperty("rotate").GetInt32() != 0,
-                    icon.GetProperty("names").Deserialize<string[]>()!, icon.GetProperty("rows").Deserialize<int[]>()!);
-            }
+            foreach (uint id in input.Items.Keys.ToArray()) SetIcon(input, icons, id);
             return ids;
+        }
+
+        void SetIcon(InventoryInput input, PlayerItemIcons icons, uint id)
+        {
+            var icon = art[id];
+            input.Items[id] = input.Items[id] with { Name = icon.GetProperty("title").GetString()! };
+            icons.Set(id, (IconKind)icon.GetProperty("kind").GetInt32(), icon.GetProperty("width").GetInt32(),
+                icon.GetProperty("height").GetInt32(), icon.GetProperty("rotate").GetInt32() != 0,
+                icon.GetProperty("names").Deserialize<string[]>()!, icon.GetProperty("rows").Deserialize<int[]>()!);
         }
     }
 
@@ -335,9 +384,10 @@ internal static unsafe class InventoryFrameCheck
     {
         if (slot < 0 || pick(x, y) != slot || !custom && UiHost.HitTest(x, y) != null)
             throw new InvalidDataException("No installed quickbar button.");
-        var source = (from py in Enumerable.Range((int)bag.Y, (int)bag.H)
+        var rect = bag.LootShown ? bag.LootRect() : (bag.X, bag.Y, bag.W, bag.H);
+        var source = (from py in Enumerable.Range((int)rect.Y, (int)rect.H)
                       where py % 4 == 0
-                      from px in Enumerable.Range((int)bag.X, (int)bag.W)
+                      from px in Enumerable.Range((int)rect.X, (int)rect.W)
                       where px % 4 == 0 && UiHost.HitTest(px, py) == surface &&
                             bag.TryGetHoveredItem(px, py, out uint id, out _, out _, out _, out _) && id == selected
                       select (X: px, Y: py)).First();

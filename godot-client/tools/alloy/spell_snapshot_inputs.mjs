@@ -268,6 +268,7 @@ async function inventoryRecords(session) {
       stacking:base.stacking,container:base.container !== 0});
   };
   for (const id of actor.nativeRepository.ids()) await add(id,'R');
+  const backpackRecords = records.slice();
   for (const id of actor.nativeEquipment.ids) if (id !== OBJECT_INVALID) await add(id,'I');
   const items = inputs.length;
   const container = Array.from(session.areas.values()).flatMap(area => area.objects)
@@ -332,7 +333,7 @@ async function inventoryRecords(session) {
   world.apply({kind:'inventory-window-status',ownerId,open:false});
   assert.equal(world.inventoryWindows.alternate.open,false);
   assert.ok(inputs.slice(0,items).every(row=>world.registry.get(row.id).inventoryAdmission===row.inventoryAdmission));
-  return {player,areaId:world.areaId,associate,...(world.barter?.open ? {barter:world.barter} : {}),items:inputs.slice(0,items),container:targetId,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
+  const snapshot = {player,areaId:world.areaId,associate,...(world.barter?.open ? {barter:world.barter} : {}),items:inputs.slice(0,items),container:targetId,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
     position:[...actor.position],type:actor.objectType,
     loot:{receipt,panel,pageSerial,pageCount,title,items:inputs.slice(items,start)},
     actorLifetime:world.entityDisclosures.token(world.registry.get(player)),
@@ -340,6 +341,68 @@ async function inventoryRecords(session) {
     allInteract:rulesetInt(session.characterRules,'ALL_ASSOCIATES_CAN_INTERACT',0),
     boxes:world.inventories.get('I').entries.flatMap(({slot,id}) => [slot,id|0]),
     worn:Array.from({length:18},(_,i) => slots[1<<i] ?? OBJECT_INVALID)};
+  // Keep the original two-item backpack snapshot intact. Open a real owned
+  // container in the isolated session after recording the original player.
+  const source = session.registry.get(actor.nativeQuickbar4e0[5].itemId);
+  assert.equal(source.possessorId,actor.id);
+  let template;
+  for (const resource of session.resolver.key.resources.values()) {
+    if (resource.resourceType !== 2025) continue;
+    const row = await session.instance('item',{InventoryRes:resource.resref});
+    if (session.items.baseInfo({baseItem:row.BaseItem})?.container && !row.ItemList?.length) {
+      template = resource.resref;
+      break;
+    }
+  }
+  assert.ok(template,'Missing installed container template');
+  const bagId = await session.commands.CreateItemOnObject([template,actor.id,1,'shortcut_fixture']);
+  const bag = session.registry.get(bagId);
+  assert.ok(bag.nativeRepository && [...actor.nativeRepository.ids()].includes(bagId));
+  const copyId = await session.commands.CopyItem([source.id,bag.id,0]);
+  const child = session.registry.get(copyId);
+  assert.ok([...bag.nativeRepository.ids()].includes(copyId));
+  assert.deepEqual(child.activeProperties,source.activeProperties);
+  const gui = session.combat.broadcastProviders().client(actor.id).inventoryGUI;
+  await session.lifecycle.openItemInventory(bag,actor.id);
+  try {
+    assert.equal(gui.openInventory.id,bagId);
+    assert.equal(bag.nativeInventoryObservers364,1);
+    const first = inputs.length;
+    records.length = 0;
+    await add(bagId,'R');
+    await add(copyId,'C',bag);
+    const owned = new NetworkWorld();
+    owned.cxInventory = true;
+    owned.areaId = world.areaId;
+    owned.localObjectId = player;
+    owned.registry.addObjectAtPos(player,{id:player,objectType:5,areaId:owned.areaId,replicated:{}});
+    owned.apply({kind:'object-updates',complete:true,records:[...backpackRecords,records[0]]});
+    owned.apply({kind:'container-status',primary:1,targetId:external(gui.openInventory.id)});
+    const grid = bag.nativeRepository;
+    owned.apply({kind:'object-updates',complete:true,records:[
+      {action:'inventory',channel:'C',operation:'P',pageCount:grid.width*grid.height/grid.boundary},records[1]]});
+    const view = owned.inventories.get('C');
+    const rows = inputs.slice(first);
+    for (const row of rows) {
+      const obj = owned.registry.get(row.id), where = obj.inventoryLocation;
+      Object.assign(row,{owner:where.ownerId,channel:where.channel,x:where.x,y:where.y,
+        item:obj.item,inventoryLocation:where,inventoryAdmission:obj.inventoryAdmission,
+        inventoryLocationStatus:obj.inventoryLocationStatus,clientKnownLifetime:owned.entityDisclosures.token(obj)});
+    }
+    assert.equal(view.ownerAdmission,rows[0].inventoryAdmission);
+    assert.equal(rows[1].owner,rows[0].id);
+    const {loadNetworkObjectRules} = await import('../../../src/network_object_rules.js');
+    const rules = await loadNetworkObjectRules(session.resolver);
+    const bagRule = rules.quickbarItemInfo(bag.baseItem);
+    assert.ok(bagRule.container);
+    snapshot.owned = {items:rows,bagRule,original:external(source.id),receipt:view.receipt,
+      panel:view.panel,pageCount:view.pageCount,arrival:view.arrivalPanel};
+  } finally {
+    await session.lifecycle.closeItemInventory(bag,actor.id,1);
+  }
+  assert.equal(bag.nativeInventoryObservers364,0);
+  assert.equal(gui.openInventory.id,OBJECT_INVALID);
+  return snapshot;
 }
 
 async function verifyStoreOutput(world,stockId) {
