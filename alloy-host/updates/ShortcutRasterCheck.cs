@@ -9,12 +9,17 @@ internal sealed unsafe partial class SessionCatalog
 
     partial void ObserveRaster(string name) => FrameReads.Add(name);
 
-    internal void VerifyShortcutFrames(IEnumerable<string> expected)
+    internal void VerifyShortcutFrames(IEnumerable<string> expected) => VerifyFrames("shortcut", expected);
+
+    internal void VerifyInventoryFrames(IEnumerable<string> expected) =>
+        VerifyFrames("inventory", expected);
+
+    private void VerifyFrames(string source, IEnumerable<string> expected)
     {
         var names = new HashSet<string>(expected, StringComparer.OrdinalIgnoreCase);
-        Console.WriteLine($"CX shortcut frame reads={string.Join(',', FrameReads)}");
+        Console.WriteLine($"CX {source} frame reads={string.Join(',', FrameReads)}");
         if (names.Contains("solid_noise") || names.Count != FrameReads.Count || !names.SetEquals(FrameReads))
-            throw new InvalidDataException("Unexpected resource read while framing quickbar items.");
+            throw new InvalidDataException($"Unexpected {source} item sheet reads. Expected {string.Join(',', names)}.");
         VerifiedFrameReads += FrameReads.Count;
         FrameReads.Clear();
     }

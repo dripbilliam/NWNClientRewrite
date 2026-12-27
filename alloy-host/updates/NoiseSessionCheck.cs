@@ -68,7 +68,7 @@ internal static class NoiseSessionCheck
             TexRegistry.SessionSource = null;
             TexRegistry.ModuleEdge();
         }
-        // Only exact installed item names verified during the bar draw may
+        // Only exact item sheets verified during the bar and inventory draws may
         // precede this check. Neither catalog may read a raster for noise.
         if (source.RasterReads != source.VerifiedFrameReads || next.RasterReads != 0)
             throw new InvalidDataException("Noise was read by the host.");

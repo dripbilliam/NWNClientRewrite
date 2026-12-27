@@ -57,6 +57,7 @@ func _read(install: String, path: String) -> bool:
 	if not players is Array: return false
 	var artwork := []
 	var trade_art := []
+	var inventory_art := []
 	for player in players:
 		if not player.has("itemButtons"): continue
 		for item in player.items:
@@ -66,6 +67,17 @@ func _read(install: String, path: String) -> bool:
 				return false
 			icon.id = int(item.id)
 			artwork.append(icon)
+		var inventory: Dictionary = player.trade.inventory
+		for repo in [inventory, inventory.associate]:
+			var gender := int(repo.get("gender", player.gender))
+			for row in repo.items:
+				var icon: Variant = Bar.item_icon({"text":text, "catalog":catalog}, row.item, gender)
+				if icon is String:
+					push_error("Inventory %d: %s" % [int(row.id), icon])
+					return false
+				icon.id = int(row.id)
+				icon.title = text.raw(row.item.name)
+				inventory_art.append(icon)
 		for item in player.trade.items:
 			var icon: Variant = Bar.item_icon({"text":text, "catalog":catalog}, item, int(player.gender))
 			if icon is String:
@@ -77,6 +89,7 @@ func _read(install: String, path: String) -> bool:
 			trade_art.append(icon)
 	if artwork.size() != 4 or trade_art.size() != 9: return false
 	bar.tradeArt = trade_art
+	bar.inventoryArt = inventory_art
 	bar.itemArt = artwork
 	var labels := []
 	var fields := PackedInt32Array()

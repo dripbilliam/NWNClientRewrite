@@ -212,6 +212,15 @@ async function verifyUnequip(world,position) {
 }
 
 // The original player's bag and equipment, independent of the merchant.
+function inventoryAppearance(o,base) {
+  return {
+    parts:base.modelType === 3 ? o.armorParts : o.modelParts,
+    partColors:base.modelType === 3 ? o.armorParts.map((_,part) =>
+      Array.from({length:6},(_,channel) => getItemPartColor(o,channel,part))) : undefined,
+    colors:o.colors,name:o.authored.LocalizedName,
+  };
+}
+
 async function inventoryRecords(session) {
   const actor = session.player;
   const external = id => (id | EXTERNAL_OBJECT) >>> 0;
@@ -228,6 +237,7 @@ async function inventoryRecords(session) {
     const base = session.items.baseInfo(o);
     assert.equal(o.possessorId,owner.id);
     const item = {baseItem:o.baseItem,field454:o.stackSize,identified:o.identified,
+      ...inventoryAppearance(o,base),
       canUse:await canUseItem(actor,o,0,session.itemUseProviders()),
       properties:o.activeProperties.map(p => ({type:p.type}))};
     records.push({action:'inventory',operation:'A',id:external(id),channel,item,
@@ -283,7 +293,8 @@ async function inventoryRecords(session) {
     Object.assign(row,{owner:ownerId,channel:where.channel,x:where.x,y:where.y,item:obj.item,
       inventoryLocation:where,inventoryAdmission:obj.inventoryAdmission});
   }
-  const associate = {ownerId,serial:opening.serial,receipt:opening.receiptSerial,items:alternate,
+  assert.ok(Number.isInteger(second.authored.Gender));
+  const associate = {ownerId,gender:second.authored.Gender,serial:opening.serial,receipt:opening.receiptSerial,items:alternate,
     boxes:world.inventories.get('i').entries.flatMap(({slot,id}) => [slot,id|0]),
     worn:second.nativeEquipment.ids.slice(0,18).map(id=>id===OBJECT_INVALID?id:external(id)),
     gold:second.nativeGold898,weight:second.nativeTotalWeight978};
@@ -387,10 +398,7 @@ async function menuTrade(session) {
     const base = session.items.baseInfo(o);
     return {id:entry.id,baseItem:entry.item.baseItem,channel:entry.inventoryLocation.channel,
       width:base.width,height:base.height,storeGeneration:world.store.generation,
-      parts:session.items.baseInfo(o).modelType === 3 ? o.armorParts : o.modelParts,
-      partColors:session.items.baseInfo(o).modelType === 3 ? o.armorParts.map((_,part) =>
-        Array.from({length:6},(_,channel) => getItemPartColor(o,channel,part))) : undefined,
-      colors:o.colors,name:o.authored.LocalizedName,
+      ...inventoryAppearance(o,base),
       boxes:(world.inventories.get('I')?.entries ?? []).flatMap(({slot,id}) => [slot,id|0]),
       worn:{...slots},headSlot:head?.inventoryEquipmentSlot,
       slots:session.items.baseInfo(o).equipableSlots,store:world.store.open,owned:entry.inventoryLocation.ownerId === player};
