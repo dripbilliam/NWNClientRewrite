@@ -1026,7 +1026,7 @@ export class NetworkGameSession extends EventEmitter {
   }
   await this.peer.sendGameMessage(packet);return{sent:true,serverAcknowledged:false};
  }
- async hudPanel({areaId,areaGeneration,actorId,panel,open,page=0,effectId,effectSerial,clientKnownLifetime,mode,playerId,targetId,skillId,featId,journalLifetime,guiPanelId,accessRevision,attemptSerial,sourceKind,position,recordActorLifetime,recordTargetLifetime,operation,selection,quickChat}){
+ async hudPanel({areaId,areaGeneration,actorId,panel,open,page=0,effectId,effectSerial,clientKnownLifetime,mode,playerId,playerAccount,targetId,skillId,featId,journalLifetime,guiPanelId,accessRevision,attemptSerial,sourceKind,position,recordActorLifetime,recordTargetLifetime,operation,selection,quickChat}){
   const actor=this.controlledActor(areaId,areaGeneration);if(actorId!==actor.id||typeof open!=='boolean')throw new Error('Native panel request is stale');
   if(panel==='quick-chat-menu'){
    if(open!==(operation!=='dismiss')||(quickChat!==undefined&&(operation!=='select'||!Number.isInteger(quickChat)||quickChat<0||quickChat>65535)))throw Error('Invalid native Quick Chat menu request');
@@ -1093,7 +1093,10 @@ export class NetworkGameSession extends EventEmitter {
    }
    packet=effectIconGuiRequest({effectId,includePosition:satisfiesNativeBuild(this.serverBuild??this.build.build,{number:8193,revision:35,postfix:0})});
   }else if(panel==='chat-reply'){
-   const player=this.world.players.get(playerId);if(!open||!Number.isInteger(playerId)||!player||targetId!==(currentPlayerObject(this.world,playerId)??OBJECT_INVALID))throw Error('That native chat reply player is no longer available');
+   const player=this.world.players.get(playerId);
+   if(!open||!Number.isInteger(playerId)||!player||targetId!==(currentPlayerObject(this.world,playerId)??OBJECT_INVALID)||
+      (playerAccount!==undefined&&(!playerAccount||playerAccount!==player.name)))
+    throw Error('That native chat reply player is no longer available');
    packet=chatReplyGuiRequest({targetId,includePosition:satisfiesNativeBuild(this.serverBuild??this.build.build,{number:8193,revision:35,postfix:0})});
   }else if(panel==='chat-focus')packet=chatFocusGuiRequest({mode,focused:open,includePosition:satisfiesNativeBuild(this.serverBuild??this.build.build,{number:8193,revision:35,postfix:0})});
   else if(panel==='character'){const displayed=recordTarget();if(recordScope.foreign&&open&&(!Number.isInteger(page)||page<0||page>2))throw Error('Native character-record page is unavailable');packet=characterSheetRequest({targetId:displayed.id,page:open?page:-1});}

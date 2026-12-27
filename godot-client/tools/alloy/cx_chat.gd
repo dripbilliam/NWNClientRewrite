@@ -721,6 +721,13 @@ func _outgoing(event: Array) -> String:
 		keyboard = event[1] == 1
 		ui.desktop.command({"kind":"native-panel", "panel":"chat-focus", "open":keyboard, "mode":event[2]})
 		return ""
+	if event[0] == "reply":
+		var account := Codec.encode(event[3], 0, true)
+		if not account.ready: return account.reason
+		ui.desktop.command({"kind":"native-panel", "panel":"chat-reply", "open":true,
+				"playerId":int(event[1]) & 0xffffffff, "targetId":event[2],
+				"playerAccount":Binary.new(account.bytes).text(0, account.bytes.size())})
+		return ""
 	if event[0] in ["invite", "accept"]:
 		var request := {"kind":"native-chat-party", "operation":event[0], "targetId":event[2]}
 		if event[0] == "invite":
@@ -762,7 +769,7 @@ func _receive() -> String:
 				append_message({"text":event[4], "system":true})
 			"copy":
 				DisplayServer.clipboard_set(event[4])
-			"typing", "send", "invite", "accept", "feedback":
+			"typing", "send", "invite", "accept", "feedback", "reply":
 				var error := _outgoing(event)
 				if not error.is_empty(): return error
 			_:

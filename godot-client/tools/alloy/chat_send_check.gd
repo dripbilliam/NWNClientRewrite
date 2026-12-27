@@ -72,6 +72,22 @@ func _initialize() -> void:
 	out = FileAccess.open(path + ".party-commands", FileAccess.WRITE)
 	out.store_string(JSON.stringify(commands))
 	out.close()
+	var party_count := commands.size()
+	commands.clear()
+	var clicks: Array = JSON.parse_string(FileAccess.get_file_as_string(path + ".roster.clicks"))
+	for row in clicks:
+		row[1] = int(row[1])
+		row[2] = int(row[2])
+		if not ui.chat._outgoing(row).is_empty():
+			quit(1)
+			return
+	if commands.size() != 5 or ui.chat.keyboard or commands[0].panel != "chat-reply":
+		push_error("Unexpected CX portrait request order or stuck keyboard")
+		quit(1)
+		return
+	out = FileAccess.open(path + ".click-commands", FileAccess.WRITE)
+	out.store_string(JSON.stringify(commands))
+	out.close()
 	var lines := []
 	for index in [0, 3]:
 		var line: Dictionary = ui.chat._pending[index].duplicate()
@@ -84,7 +100,7 @@ func _initialize() -> void:
 		quit(1)
 		return
 	ui.chat.retire()
-	if ui.chat._outgoing(miss).is_empty() or ui.chat._pending.size() != 6 or commands.size() != 19:
+	if ui.chat._outgoing(miss).is_empty() or ui.chat._pending.size() != 6 or commands.size() != 5:
 		push_error("A retired local message reached chat or the session")
 		quit(1)
 		return
@@ -92,7 +108,7 @@ func _initialize() -> void:
 	out.store_string(JSON.stringify(lines))
 	out.close()
 	ui.free()
-	print("CX chat desktop requests=", count, " party=", commands.size(), " feedback=6 stale=refused")
+	print("CX chat desktop requests=", count, " party=", party_count, " feedback=6 stale=refused reply=1 focus=4")
 	quit(0)
 
 func _feedback(ui, start: int, text: String) -> bool:

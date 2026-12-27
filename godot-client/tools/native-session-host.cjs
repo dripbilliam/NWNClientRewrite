@@ -3732,7 +3732,7 @@ async function finish(reason){
    const input={...message,...scope,actorId:session.world.localObjectId};let result;
    if(['native-map','native-party','native-chat-party','native-players','native-player-attitude','native-disengage','native-cancel-polymorph','native-cancel-action','native-rest','native-pause-toggle','native-quick-save','native-possess'].includes(message.kind))input.actorId=message.actorId;
    if(message.kind==='native-script-target'&&message.cancel===true)input.actorId=message.actorId;
-   if(message.kind==='native-panel'&&['journal','quick-chat-menu','chat-focus','effect'].includes(message.panel))input.actorId=message.actorId;
+   if(message.kind==='native-panel'&&['journal','quick-chat-menu','chat-focus','chat-reply','effect'].includes(message.panel))input.actorId=message.actorId;
    // Correlate transport receipts without substituting them for replicated action outcomes.
    const preparationReply=message.kind==='native-chat-party'?{generation:message.generation,areaId:message.areaId,actorId:input.actorId}:['native-prepare','native-cast','native-map','native-party','native-players','native-player-attitude','native-cancel-action','native-quickbar-assign'].includes(message.kind)&&Number.isSafeInteger(message.requestId)?{requestId:message.requestId,generation:message.generation,areaId:message.areaId,actorId:input.actorId}:{};
    const storeReply=alloyRenderer&&message.kind==='native-store'&&Number.isSafeInteger(message.requestId)?
@@ -3754,6 +3754,8 @@ async function finish(reason){
     // Do not reassign an already-issued action to a different controlled creature.
     if(['native-cast','native-spell-like','native-prepare','native-quickbar-assign'].includes(message.kind)&&message.actorId!==input.actorId)
      throw Error('Spell or quickbar action belongs to an old controlled creature');
+    if(message.kind==='native-panel'&&message.panel==='chat-reply'&&(typeof input.playerAccount!=='string'||!input.playerAccount))
+     throw Error('Missing native portrait account');
     if(message.kind==='native-panel'&&message.panel==='effect'&&alloyRenderer&&message.effectSerial===undefined)
      throw Error('Missing native effect icon serial');
     if(levelClassTrial&&message.kind==='native-level-up'){

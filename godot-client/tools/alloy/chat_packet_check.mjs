@@ -90,30 +90,50 @@ export async function verifyChat(world, output) {
       }
       assert.deepEqual([open, messages, edges, ids, names, empty], [false, 11, 30, 3, 2, 1]);
     }
-    // A control-only change must retire the portrait's old object without
-    // changing the player-list record or retargeting the selected character.
-    const player = {name:'First', objectId:0x80000013, character:{id:0x80000012}};
-    world.players.set(23, player);
-    const reply = {...scope, actorId:world.localObjectId, panel:'chat-reply', open:true,
-      playerId:23, targetId:player.objectId};
-    world.apply({kind:'object-control', major:14, minor:14, playerId:23, objectId:0x80000014});
+    // Replay only the commands emitted by actual presses on the rendered CX hit.
+    // The second press saw the same chat history after the speaker left.
+    const clicks = JSON.parse(await fs.readFile(output + '.click-commands', 'utf8'));
+    const roster = JSON.parse(await fs.readFile(output, 'utf8')).find(p => p.chatRoster).chatRoster;
+    const player = roster[0].ui.players.find(([id]) => id === 7)[1];
+    world.players.set(7, player);
+    assert.deepEqual(clicks.map(row => row.panel), ['chat-reply', ...Array(4).fill('chat-focus')]);
+    const reply = {...scope, ...clicks[0]};
+    assert.deepEqual([reply.playerId, reply.playerAccount, reply.targetId], [7, 'Peer', 0x80000014]);
+    await assert.rejects(session.hudPanel(reply)); // The earlier roster still controls its first creature.
+    world.apply({kind:'object-control', major:14, minor:14, playerId:7, objectId:reply.targetId});
+    for (const bad of [{actorId:reply.actorId - 1}, {areaGeneration:0}, {targetId:player.objectId},
+      {targetId:player.character.id}, {playerAccount:'peer'}]) await assert.rejects(session.hudPanel({...reply,...bad}));
+    world.players.set(7, {...player, name:'Reused'});
     await assert.rejects(session.hudPanel(reply));
-    await assert.rejects(session.hudPanel({...reply, targetId:player.character.id}));
+    world.players.set(7, player);
     assert.equal(sent.length, 82);
-    await session.hudPanel({...reply, targetId:0x80000014});
-    const answer = body(sent.pop(), 53, 1);
-    assert.equal(answer.readWord(), 27);
-    assert.equal(answer.readWord(), 0);
-    assert.equal(answer.readObjectIdClient(), 0x80000014);
+    for (const revision of [34, 35]) {
+      session.serverBuild = {number:8193, revision, postfix:0};
+      for (const [i, row] of clicks.entries()) {
+        assert.equal(row.actorId, world.localObjectId);
+        assert.equal(row.areaId, scope.areaId);
+        assert.equal(row.generation, scope.areaGeneration);
+        assert.equal(row.kind, 'native-panel');
+        await session.hudPanel({...scope, ...row});
+        const answer = body(sent.pop(), 53, 1);
+        assert.equal(answer.readWord(), i === 0 ? 27 : i % 2 ? 1 : 2);
+        assert.equal(answer.readWord(), i === 0 ? 0 : row.mode);
+        assert.equal(answer.readObjectIdClient(), i === 0 ? 0x80000014 : 0x7f000000);
+        if (revision >= 35) for (let j = 0; j < 3; ++j) assert.equal(answer.readFloat(), 0);
+        assert.equal(answer.messageReadOverflow(), 0);
+        assert.equal(answer.messageReadUnderflow(), 0);
+        assert.equal(sent.length, 82);
+      }
+    }
     assert.equal(player.objectId, 0x80000013);
     assert.equal(player.character.id, 0x80000012);
-    world.apply({kind:'player-list-delete', playerId:23});
-    await assert.rejects(session.hudPanel({...reply, targetId:0x80000014}));
+    world.apply({kind:'object-control', major:14, minor:14, playerId:7, objectId:0x80000015});
+    await assert.rejects(session.hudPanel(reply));
+    world.apply({kind:'player-list-delete', playerId:7});
+    await assert.rejects(session.hudPanel(reply));
     assert.equal(sent.length, 82);
-    world.players.set(23, player);
-    console.log('CX chat reply control=updated prior=refused selected=refused deleted=refused');
+    console.log('CX portrait clicks=2 builds=2 replies=2 focus=8 stale=9 messages=0');
     const party = JSON.parse(await fs.readFile(output + '.party-commands', 'utf8'));
-    const roster = JSON.parse(await fs.readFile(output, 'utf8')).find(p => p.chatRoster).chatRoster;
     for (const [id, record] of roster[4].ui.players) world.players.set(id, record);
     // The peer gained another controlled creature after CX picked the selected PC.
     world.apply({kind:'object-control', major:14, minor:14, playerId:7, objectId:0x80000015});

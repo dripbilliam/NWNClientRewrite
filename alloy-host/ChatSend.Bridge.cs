@@ -13,6 +13,12 @@ public sealed unsafe partial class ChatService
         StartTellTo(name, account ? input.AccountId(name) : input.Resolve(displayName), nameIsPlayer: account);
     }
 
+    private static void SendWindowReply(uint player, string account, uint creature)
+    {
+        var input = WindowSender ?? throw new InvalidOperationException("Missing chat connection.");
+        input.Events.Enqueue(("reply", unchecked((int)player), creature, CX.Framework.Native.EngineText(account), ""));
+    }
+
     private static void SendWindowFeedback(int type)
     {
         var input = WindowSender ?? throw new InvalidOperationException("Missing chat connection.");

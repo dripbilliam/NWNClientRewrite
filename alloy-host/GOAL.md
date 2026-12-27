@@ -1577,6 +1577,12 @@ Verified project 3cb902e15e641ab89af95e13af5c11264c32185f on origin/main with ma
 
 Carry the approved chat artwork lifetime forward. Self-approved for the isolated readiness check only. Allow DrawPortraits to proceed when its project catalog is attached in standalone mode. Preserve the original checks otherwise and keep the size selection, missing images, quad generation, clipping and drawing in CX. No original-game pointer simulation, no changes to dialog behavior, command routing, Rust or shaders. The portrait reply event is separate.
 
+### 206. Send CX's portrait reply event through the admitted chat connection
+
+Verified project 18f359e942bc35a8328f06f09e97c3d80e590832 on origin/main with matching CX bundle b54f1ef5d471486d9c8a5716a844d40b430e076b. On all four installed visits RouteHudPointer pressed the live CX portrait after a remote control change. The Tell editor opened for the correct account and the only queued event was typing. TryPortraitClick resolves both player and current creature, but NotifyGuiEvent returns without the original EngineFn.NotifyServerGuiEvent. No callback receives the chosen identity. Checking pointer hits in NWNAnalog would duplicate CX selection. Reconstructing the player from the creature later could address a different account.
+
+Self-approved solely for a standalone output at the existing TryPortraitClick notification in the isolated branch. Give ChatSend.Bridge.cs the live player ID, account and current creature already selected by CX. Keep CX's event ordering, eligibility, Tell prefill and original sender. Preserve the actor and area through desktop dispatch and validate the recipient again before writing the existing GUI request. No chat transmission on click and no changes to layout, player resolution, original startup or Rust.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -77,20 +77,42 @@ internal static unsafe class ChatRosterCheck
         var win = ChatService.MainWindow!;
         var hit = win.PortraitHits.Single(h => h.PlayerId == 7 && h.Speaker == "Peer" && !h.TipOnly);
         ChatService.CheckPortraitDraw(hit, image);
-        int hitX = (int)(hit.X + hit.W / 2), hitY = (int)(hit.Y + hit.H / 2);
+        var clicks = new List<object[]>();
+        void ClickPeer(bool online)
+        {
+            var portrait = win.PortraitHits.Single(h => h.PlayerId == 7 && h.Speaker == "Peer" && !h.TipOnly);
+            int x = (int)(portrait.X + portrait.W / 2), y = (int)(portrait.Y + portrait.H / 2);
+            int sentBefore = input.Sent;
+            if (!LiveClient.RouteHudPointer(null, 1, true, x, y, 0, false, false) || !UiHost.HasPointerGrab)
+                throw new InvalidDataException("CX did not take the portrait press.");
+            // The portrait acts on press. Chat's release reports whether a drag ended.
+            LiveClient.RouteHudPointer(null, 1, false, x, y, 0, false, false);
+            if (UiHost.HasPointerGrab) throw new InvalidDataException("CX retained the portrait grab.");
+            // A queued reply must keep the identity CX chose before the player left.
+            if (online) Deliver(input, rows[5]);
+            var events = input.Events.ToArray();
+            if (online && (!input.Events.TryDequeue(out var reply) || reply != ("reply", 7, (long)other, "Peer", "")))
+                throw new InvalidDataException("Missing current portrait event before focus.");
+            ChatSendCheck.Edge(input, true);
+            if (input.Events.Count != 0) throw new InvalidDataException("A portrait duplicated the reply.");
+            check(5, "/tp \"Peer\" ", ctrl: true);
+            check(3, "");
+            check(2, "");
+            foreach (var row in events.Concat(input.Events)) clicks.Add([row.Kind, row.Code, row.Id, row.Name, row.Body]);
+            ChatSendCheck.Edge(input, false);
+            if (input.Events.Count != 0 || input.Sent != sentBefore)
+                throw new InvalidDataException("Opening a Tell sent a message.");
+        }
         int prior = ChatKnobs.TellOpen.V;
         try
         {
             ChatKnobs.TellOpen.SetTransient((int)TellAutoOpen.Off);
-            if (!LiveClient.RouteHudPointer(null, 1, true, hitX, hitY, 0, false, false))
-                throw new InvalidDataException("CX did not take the portrait press.");
-            LiveClient.RouteHudPointer(null, 1, false, hitX, hitY, 0, false, false);
-            Console.WriteLine($"CX chat portrait click editor={ChatService.WantsKey} events={string.Join(",", input.Events.Select(e => e.Kind))}");
-            ChatSendCheck.Edge(input, true);
-            check(5, "/tp \"Peer\" ", ctrl: true);
-            check(3, "");
-            check(2, "");
-            ChatSendCheck.Edge(input, false);
+            ClickPeer(true);
+            present();
+            ClickPeer(false);
+            Deliver(input, rows[1]);
+            File.WriteAllBytes(path + ".clicks", JsonSerializer.SerializeToUtf8Bytes(clicks));
+            Console.WriteLine("CX chat portrait click current=1 offline=0 prefill=2 messages=0");
         }
         finally { ChatKnobs.TellOpen.SetTransient(prior); }
         if (resolver.PlayerOfCreature(peer) != null) throw new InvalidDataException("Remote control did not retire.");
