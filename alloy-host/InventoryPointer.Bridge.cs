@@ -1,0 +1,50 @@
+#if NWNANALOG_STANDALONE
+using CX.Ui;
+
+namespace CX.Services.Inventory
+{
+    internal sealed partial class InventoryInput
+    {
+        private bool _modal;
+        internal bool Modal
+        {
+            get => _modal;
+            set
+            {
+                if (_modal == value) return;
+                _modal = value;
+                if (value && ReferenceEquals(InventoryService.StandaloneInput, this))
+                    InventoryService.StandalonePointerLost();
+            }
+        }
+    }
+
+    public sealed unsafe partial class InventoryService
+    {
+        // A covering panel can take the release without an OS focus change.
+        // The sticky capture window and the main window share one model.
+        internal static void StandalonePointerLost()
+        {
+            if (!_viewAttached) return;
+            UiHost.ReleaseInventoryGrab(_window!);
+            UiHost.ReleaseInventoryGrab(_carry.Win!);
+            UiHost.ReleaseInventoryGrab(_goldState.Win!);
+            _window!.OnFocusLost?.Invoke();
+            _goldState.Win!.OnFocusLost?.Invoke();
+        }
+
+        internal static bool OwnsStandaloneWindow(Window? window) =>
+            _viewAttached && window != null && (window == _window || window == _goldState.Win);
+
+        internal static bool StandaloneHit(int x, int y) => OwnsStandaloneWindow(UiHost.HitTest(x, y));
+    }
+}
+
+namespace CX.Ui
+{
+    public static partial class UiHost
+    {
+        internal static void ReleaseInventoryGrab(Window window) => _grab.ClearWindow(window);
+    }
+}
+#endif

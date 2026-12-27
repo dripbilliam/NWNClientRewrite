@@ -256,6 +256,52 @@ namespace NWNAnalog.Upgrade
                 { itemId = action.Oid, x = action.X, y = action.Y, destinationId = action.Destination }));
         }
 
+        private static void Interrupt(InventoryWindow view, InventoryInput input, InventoryEvents menus, (int X, int Y) pos)
+        {
+            bool motion = false, release = false;
+            var other = new Window(0, 0, 1, 1)
+            {
+                CapturesPointer = true,
+                OnMouseButton = (down, button, _, _) =>
+                {
+                    if (button != 2) return false;
+                    if (!down) release = true;
+                    return true;
+                },
+                OnMouseMotion = (x, y) => motion = true,
+                OnFocusLost = () => throw new InvalidDataException("Inventory canceled another window.")
+            };
+            try
+            {
+                if (!InventoryService.StandaloneHit(pos.X, pos.Y) ||
+                    !Pointer(input, 1, true, pos.X, pos.Y) || !Pointer(input, 2, true, 0, 0))
+                    throw new InvalidDataException("Missing simultaneous presses.");
+                var windows = UiHost.Windows.Select(w => (w, w.Z)).ToArray();
+                input.Modal = true;
+                input.Modal = true;
+                if (view.Dragging || !UiHost.HasPointerGrab || !windows.SequenceEqual(UiHost.Windows.Select(w => (w, w.Z))))
+                    throw new InvalidDataException("Interruption changed an unrelated grab or stacking order.");
+                if (!Pointer(input, 0, false, pos.X, pos.Y, gui: true) || !motion ||
+                    !Pointer(input, 2, false, pos.X, pos.Y, nui: true) || !release || UiHost.HasPointerGrab)
+                    throw new InvalidDataException("Lost the other window's release.");
+                input.Modal = false;
+                Pointer(input, 0, false, pos.X + 21, pos.Y + 15);
+                Pointer(input, 1, false, pos.X, pos.Y);
+                if (view.Dragging || view.StickyDragging || menus.Count != 0 || !view.Open)
+                    throw new InvalidDataException("Canceled press survived a modal.");
+            }
+            finally { UiHost.Unregister(other); }
+
+            if (!Pointer(input, 1, true, pos.X, pos.Y) || !Pointer(input, 1, false, pos.X, pos.Y) ||
+                !view.StickyDragging || !UiHost.AnySuppressChords)
+                throw new InvalidDataException("Missing sticky gesture before a modal.");
+            input.Modal = true;
+            if (view.DragIcon(out _) || view.StickyDragging || UiHost.AnySuppressChords || menus.Count != 0)
+                throw new InvalidDataException("Sticky gesture survived a modal.");
+            input.Modal = false;
+            Console.WriteLine("CX inventory interrupt mixed=kept order=kept late=clear sticky=clear");
+        }
+
         private static void CheckPointer(InventoryWindow view, InventoryInput input,
             Dictionary<uint, (int X, int Y)> targets, InventoryEvents menus, int page, Action<InventoryEvents> publish)
         {
@@ -300,6 +346,7 @@ namespace NWNAnalog.Upgrade
             {
                 WindowInputs.BindFrame();
                 WindowInputs.PublishSession(true);
+                Interrupt(view, input, menus, pos);
                 if (!Pointer(input, 1, true, pos.X, pos.Y)) throw new InvalidDataException("Missing modal drag press.");
                 Pointer(input, 0, false, pos.X + 21, pos.Y + 15);
                 if (!view.DragIcon(out var held) || held.Oid != worn || !UiHost.HasPointerGrab)
@@ -307,7 +354,9 @@ namespace NWNAnalog.Upgrade
                 input.Modal = true;
                 bool modalRead = Native.ModalPanelUp();
                 bool stillHeld = view.Dragging, stillGrabbed = UiHost.HasPointerGrab;
-                bool hit = UiHost.HitTest(pos.X, pos.Y)?.StandsFor == GuiPanel.Inventory;
+                if (stillHeld || stillGrabbed || view.DragIcon(out _) || UiHost.AnySuppressChords)
+                    throw new InvalidDataException("CX kept a covered drag.");
+                bool hit = InventoryService.StandaloneHit(pos.X, pos.Y);
                 Pointer(input, 1, false, pos.X, pos.Y);
                 bool accepted = Pointer(input, 3, true, pos.X, pos.Y);
                 Pointer(input, 3, false, pos.X, pos.Y);
@@ -534,6 +583,17 @@ namespace NWNAnalog.Upgrade
                     Console.WriteLine($"CX inventory action hits={targets.Count} radial={clicks} flags=matched override=clean withdrawn=clean slots=private output=wire");
                     CheckKeys(view, input, keys, events);
                     Search(view, input);
+                    if (visit == 0)
+                    {
+                        input.Modal = true;
+                        if (view.SearchFocused || UiHost.AnyKeyboardOwner || UiHost.HasPointerGrab ||
+                            view.Search != "cleric" || !view.Open)
+                            throw new InvalidDataException("Modal lost search text or retained its press.");
+                        input.Modal = false;
+                        Pointer(input, 1, false, 0, 0);
+                        if (view.SearchFocused || view.Search != "cleric" || menus.Count != 0)
+                            throw new InvalidDataException("Search inherited a stale release.");
+                    }
                     int count = events.Count;
                     if (visit == 0) InventoryService.ResetStandalone();
                     else InventoryService.ReleaseStandalone();
@@ -548,7 +608,10 @@ namespace NWNAnalog.Upgrade
                         view.Open || events.Count != count || view.Act != null || UiHost.HasPointerGrab || UiHost.AnyKeyboardOwner ||
                         !previous.SequenceEqual(UiHost.Windows) || WindowSnap.HasSource(WindowSnap.Order.Inventory) ||
                         RustHost.PolicyIsHoldable(prefix) || TargetFire.CurrentCover != null || TextRig.InventoryHasFaces())
-                        throw new InvalidDataException("Inventory retained resources or sent on release.");
+                        throw new InvalidDataException($"Inventory release open={view.Open} events={events.Count}/{count} action={view.Act != null} " +
+                            $"grab={UiHost.HasPointerGrab} keyboard={UiHost.AnyKeyboardOwner} windows={UiHost.Windows.Count}/{previous.Length} " +
+                            $"snap={WindowSnap.HasSource(WindowSnap.Order.Inventory)} hold={RustHost.PolicyIsHoldable(prefix)} " +
+                            $"cover={TargetFire.CurrentCover != null} faces={TextRig.InventoryHasFaces()}.");
                     try { InventoryService.SetStandaloneVisible(true, true); throw new InvalidDataException("Retired inventory opened."); }
                     catch (InvalidOperationException e) when (e.Message.Contains("retired")) { }
                 }

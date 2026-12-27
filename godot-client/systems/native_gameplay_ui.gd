@@ -299,6 +299,7 @@ func restore_inventory_parent() -> void:
 func project_inventory_visibility() -> void:
 	var revealed:=inventory_revealed()
 	var interactive:=presentation_enabled or revealed
+	if is_instance_valid(inventory.alloy_inventory): inventory.alloy_inventory.refresh_coverage()
 	if not interactive and inventory.item_context.active(): inventory.item_context.cancel()
 	var dialog=inventory.stack_dialog
 	if is_instance_valid(dialog.modal_surface):

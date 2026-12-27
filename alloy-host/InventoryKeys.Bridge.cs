@@ -4,11 +4,6 @@ using NWNAnalog.AlloyHost;
 
 namespace CX.Services.Inventory;
 
-internal sealed partial class InventoryInput
-{
-    internal bool Modal;
-}
-
 internal sealed partial class InventoryWindow
 {
     // Unattached CX self-check windows use their original keys. Player

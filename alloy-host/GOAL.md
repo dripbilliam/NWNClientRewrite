@@ -1291,6 +1291,12 @@ Self-approved after verifying origin/main d760ae83a6da36cd85efe4f512561049ad7749
 
 Permit only a standalone output at InventoryNative.Unequip on the separate branch. Forward its four resolved arguments through the player inventory's existing NWNAnalog event writer. Keep action selection, repository placement, coordinates, policy, pending state and the original game path in CX. Keep all other action outputs, server authority and pristine trees unchanged.
 
+### 158. Deliver inventory-only pointer interruption to the registered CX windows
+
+Self-approved after verifying origin/main ba7cfdc601597b79461c53112fae5be774bf27ef and matching standalone bundle b0bb80ba054670b50aa58f35d965f06c4691ae51. With the installed cleric, all three modal interruptions kept a dragged item and the Rust pointer grab. UiInputService.OnWindowEvent cleared both on real focus loss but also clears every other window, the NUI and engine button masks and haptics. UiHost.TakePointerGrab removes an unknown owner before it can be identified. Unregister would remove the panel from the live registry and re-registering would change its stacking order. Waiting for a release cannot work when a newly opened panel consumes it.
+
+Permit only a project-owned InventoryPointer.Bridge.cs binding for the attached player inventory to UiHost's existing per-window grab release and the registered inventory and gold focus-loss callbacks. The sticky window shares the same inventory gestures. Read the native top window for player coverage. Keep OS focus loss with UiInputService and leave other windows, grab arbitration, menu actions, visibility and all CX source files unchanged. This access alone does not solve the missing modal read.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

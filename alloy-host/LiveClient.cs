@@ -448,7 +448,9 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException("No game window for the current area.");
             if (_window?.Visible == true)
             {
+#if !NWNANALOG_STANDALONE
                 CX.Services.Inventory.InventoryService.StandalonePointerLost();
+#endif
                 CX.Ui.UiInputService.OnWindowEvent(CX.Ui.UiInputService.SdlWindowHidden);
             }
             _area.CameraPresented = false;

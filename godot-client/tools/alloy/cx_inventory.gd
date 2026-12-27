@@ -91,6 +91,8 @@ func _begin(epoch: int, id: int, lifetime: Array) -> String:
 	player = id
 	_window_serial = inventory.window_serial if _associate else 0
 	_player_lifetime = lifetime
+	if not _associate:
+		ui.modal_order.changed.connect(refresh_coverage)
 	_dirty = true
 	return ""
 
@@ -100,6 +102,9 @@ func retire() -> String:
 		var release: String = other.retire()
 		if not release.is_empty(): return release
 	if generation < 0: return ""
+	if not _associate and is_instance_valid(ui) and is_instance_valid(ui.modal_order) \
+			and ui.modal_order.changed.is_connected(refresh_coverage):
+		ui.modal_order.changed.disconnect(refresh_coverage)
 	var menu_error := ""
 	if not _associate and is_instance_valid(ui) and is_instance_valid(ui.desktop) and is_instance_valid(ui.desktop.alloy_menu):
 		if ui.desktop.alloy_menu.active: ui.desktop.cancel()
@@ -400,6 +405,19 @@ func _state(point: Vector2, event: InputEventMouse = null) -> String:
 			int(warm), int(familiar), int(can_interact), int(revealed()),
 			int(stock.get("itemId", 0)), int(stock.get("width", 0)), int(stock.get("height", 0)))
 
+# A modal can take the release and close again between two frames. Publish
+# both edges without draining commands from inside a window activation.
+func refresh_coverage() -> void:
+	if _associate or not _failure.is_empty() or not _current(): return
+	_failure = _state(get_viewport().get_mouse_position())
+	if not _failure.is_empty(): return
+	var flags: Variant = ClassDB.class_call_static(BACKEND, &"cx_inv_flags", generation, player, view)
+	if not flags is int:
+		_failure = str(flags)
+		return
+	keyboard = bool(flags & 2)
+	dragging = bool(flags & 4)
+
 # Ask UiHost at the key edge, including the first event after opening a menu.
 func suppress_chords() -> bool:
 	if generation < 0 or not _current(): return false
@@ -412,6 +430,9 @@ func key_input(key: int, shift: bool, ctrl: bool, alt: bool, text: String) -> bo
 	var other = _other()
 	if not _current() or (not opened and not (is_instance_valid(other) and other.opened) \
 			and not keyboard and not inventory.item_context.active() and not ui.desktop.radial_active()): return false
+	if not _failure.is_empty(): return true
+	_failure = _state(get_viewport().get_mouse_position())
+	if not _failure.is_empty(): return true
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_inv_key", generation, player, view,
 			key, int(shift), int(ctrl), int(alt), text)
 	if not result is int:
