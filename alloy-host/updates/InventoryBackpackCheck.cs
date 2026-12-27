@@ -6,6 +6,21 @@ namespace NWNAnalog.Upgrade;
 
 internal static unsafe class InventoryBackpackCheck
 {
+    internal static InventoryItem ReadItem(JsonElement row)
+    {
+        var item = row.GetProperty("item");
+        bool inBag = row.GetProperty("channel").GetString() == "R";
+        bool contained = row.GetProperty("channel").GetString() == "C";
+        return new InventoryItem(row.GetProperty("owner").GetUInt32(),
+            inBag || contained ? row.GetProperty("x").GetInt32() : -1, inBag || contained ? row.GetProperty("y").GetInt32() : -1,
+            item.GetProperty("baseItem").GetInt32(), item.GetProperty("stackSize").GetInt32(),
+            false, item.GetProperty("canUse").GetInt32() != 0, item.GetProperty("identified").GetInt32() != 0,
+            contained, row.GetProperty("width").GetInt32(), row.GetProperty("height").GetInt32(),
+            row.GetProperty("mask").GetUInt32(), row.GetProperty("stacking").GetInt32(),
+            row.GetProperty("container").GetBoolean(),
+            item.GetProperty("properties").EnumerateArray().Select(p => p.GetProperty("type").GetUInt16()).ToArray(), "");
+    }
+
     internal static List<uint> Populate(InventoryInput first, JsonElement data, out int[] equipped)
     {
         equipped = data.GetProperty("boxes").Deserialize<int[]>()!;
@@ -21,16 +36,8 @@ internal static unsafe class InventoryBackpackCheck
         foreach (var row in data.GetProperty("items").EnumerateArray())
         {
             var id = row.GetProperty("id").GetUInt32();
-            var item = row.GetProperty("item");
             bool inBag = row.GetProperty("channel").GetString() == "R";
-            var facts = new InventoryItem(row.GetProperty("owner").GetUInt32(),
-                inBag ? row.GetProperty("x").GetInt32() : -1, inBag ? row.GetProperty("y").GetInt32() : -1,
-                item.GetProperty("baseItem").GetInt32(), item.GetProperty("stackSize").GetInt32(),
-                false, item.GetProperty("canUse").GetInt32() != 0, item.GetProperty("identified").GetInt32() != 0,
-                false, row.GetProperty("width").GetInt32(), row.GetProperty("height").GetInt32(),
-                row.GetProperty("mask").GetUInt32(), row.GetProperty("stacking").GetInt32(),
-                row.GetProperty("container").GetBoolean(),
-                item.GetProperty("properties").EnumerateArray().Select(p => p.GetProperty("type").GetUInt16()).ToArray(), "");
+            var facts = ReadItem(row);
             first.Items.Add(id, facts);
             if (inBag)
             {

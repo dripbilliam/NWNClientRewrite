@@ -819,6 +819,17 @@ namespace NWNAnalog.Upgrade
                     if (view.Model.Count != 2 || view.Model.Equipped.Count(x => x.Oid != InventoryModel.Invalid) != 7 ||
                         !InventoryNative.BagArrived(0, seq) || InventoryNative.EquipSeq != equip + 1)
                         throw new InvalidDataException("Service did not read the admitted CX repository.");
+                    var loot = data.GetProperty("loot");
+                    input.ContainerId = data.GetProperty("container").GetUInt32();
+                    foreach (var row in loot.GetProperty("items").EnumerateArray())
+                        input.Items.Add(row.GetProperty("id").GetUInt32(), InventoryBackpackCheck.ReadItem(row));
+                    InventoryNative.FillLoot(view.Loot, panel, System.Diagnostics.Stopwatch.GetTimestamp(), 0);
+                    if (!InventoryNative.ContainerMode(panel) || input.Items.Values.Count(x => x.InContainer) != 2 ||
+                        view.Loot.Open || view.Loot.Count != 0)
+                        throw new InvalidDataException("Unexpected standalone container read without an original panel.");
+                    Console.WriteLine("CX inventory original container=present disclosed=2 read=closed items=0");
+                    foreach (var row in loot.GetProperty("items").EnumerateArray()) input.Withdraw(row.GetProperty("id").GetUInt32());
+                    input.ContainerId = InventoryModel.Invalid;
                     InventoryService.SetStandaloneVisible(true, false);
                     input.ControlFacts(1, 0);
                     if (!InventoryService.ToggleStandalone(false) || !view.Open || events.Count != 3)

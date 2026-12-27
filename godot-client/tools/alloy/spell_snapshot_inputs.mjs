@@ -182,10 +182,10 @@ async function inventoryRecords(session) {
   world.registry.addObjectAtPos(player,{id:player,objectType:5,areaId:world.areaId,replicated:{}});
   const records = [];
   const inputs = [];
-  const add = async (id,channel) => {
+  const add = async (id,channel,owner=actor) => {
     const o = session.registry.get(id);
     const base = session.items.baseInfo(o);
-    assert.equal(o.possessorId,actor.id);
+    assert.equal(o.possessorId,owner.id);
     const item = {baseItem:o.baseItem,field454:o.stackSize,identified:o.identified,
       canUse:await canUseItem(actor,o,0,session.itemUseProviders()),
       properties:o.activeProperties.map(p => ({type:p.type}))};
@@ -196,20 +196,31 @@ async function inventoryRecords(session) {
   };
   for (const id of actor.nativeRepository.ids()) await add(id,'R');
   for (const id of actor.nativeEquipment.ids) if (id !== OBJECT_INVALID) await add(id,'I');
+  const items = inputs.length;
+  const container = Array.from(session.areas.values()).flatMap(area => area.objects)
+    .map(id => session.registry.get(id)).find(o => o?.objectType === 9 && o.nativeHasInventory4f8 === 1 &&
+      o.nativeRepository?.length === 2 && o.nativeRepository.height === 5 && o.authored?.LocName?.strRef > 0);
+  assert.ok(container,'Missing installed two-item placeable');
+  const repo = container.nativeRepository;
+  const targetId = external(container.id);
+  const title = await session.talkTable.getString(container.authored.LocName.strRef);
+  assert.ok(title.length);
+  world.apply({kind:'container-status',primary:1,targetId});
+  records.push({action:'inventory',channel:'C',operation:'P',pageCount:repo.width*repo.height/repo.boundary});
+  for (const id of repo.ids()) await add(id,'C',container);
   world.apply({kind:'object-updates',complete:true,records});
+  const {receipt,panel,pageSerial,pageCount} = world.inventories.get('C');
   for (const row of inputs) {
     const obj = world.registry.get(row.id), where = obj.inventoryLocation;
-    assert.equal(where.ownerId,player);
+    assert.equal(where.ownerId,where.channel === 'C' ? targetId : player);
     assert.ok(obj.inventoryAdmission > 0);
     Object.assign(row,{owner:where.ownerId,channel:where.channel,x:where.x,y:where.y,
       item:obj.item,inventoryLocation:where,inventoryAdmission:obj.inventoryAdmission});
   }
   const slots = world.registry.get(player).clientEquipmentSlots;
   if (process.argv[4] === '--verify-unequip') return verifyUnequip(world);
-  const container = Array.from(session.areas.values()).flatMap(area => area.objects)
-    .map(id => session.registry.get(id)).find(o => o?.objectType === 9 && o.nativeHasInventory4f8 === 1);
-  assert.ok(container,'Installed module has no inventory placeable');
-  return {player,items:inputs,container:external(container.id),gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
+  return {player,items:inputs.slice(0,items),container:targetId,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
+    loot:{receipt,panel,pageSerial,pageCount,title,items:inputs.slice(items)},
     actorLifetime:world.entityDisclosures.token(world.registry.get(player)),
     associateType:actor.associateType ?? 0,
     allInteract:rulesetInt(session.characterRules,'ALL_ASSOCIATES_CAN_INTERACT',0),
