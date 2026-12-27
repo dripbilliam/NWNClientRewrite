@@ -22,9 +22,11 @@ assert.ok(await session.talk(owner, session.player));
 function page() {
   const state = session.conversation.state;
   assert.equal(state.error, null);
+  const speaker = session.registry.get(state.speakerId);
   return {
     owner: state.ownerId, speaker: state.speakerId, page: state.entryIndex,
-    name: session.registry.get(state.speakerId).name,
+    name: speaker.name,
+    appearance: {portrait: speaker.authored.PortraitId, portraitRef: speaker.authored.Portrait ?? ''},
     body: state.history.at(-1).text.entries[0].text,
     ids: state.replies.map(r => r.ordinal),
     lines: state.replies.map(r => r.node.Text.entries[0].text)

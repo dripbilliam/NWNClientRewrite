@@ -1445,6 +1445,12 @@ Self-approved under the conversation startup and session input scope after check
 
 Permit only this standalone GUI lifetime. Supply GuiPass attachment alongside the existing module fact in the two standalone session bridge files. In the separate branch let cxrs_dialog_init register CX's existing callbacks for this active standalone module before original hook discovery. Let the null GUI arm of dialog::paint_blocked_reason use these facts in the existing paint_block_reason. Leave the game path, ownership latch, settings and dialog rules intact. Keep registration, skin lifetime and teardown in project DialogService.Bridge.cs. No alternate windows, fabricated pointers, managed CX source changes or additional message handling under this exception.
 
+### 184. Supply the disclosed speaker for the current v0.18.6 conversation entry
+
+Carry the approved incoming conversation input forward after verifying 787b44ae17789ad6432ae0b4d456f8777e96ec45 on origin/main with bundle d6fc277321725328ee87769ec124247c96298bb2. In all eight delivered pages, CX received the server owner, speaker ID and dialog body through Rust and presented the replies, but the 14-character speaker name came back empty. OnRustShowEntry resolves the two speaker fields unconditionally through Native.ObjectName and DialogResolvePortrait. These require original-game objects, a name getter and a portrait virtual call. Neither the native byte inputs nor registering callbacks can supply those original objects. A different handler would replace the service's own entry processing.
+
+On the separate branch allow only a conditional around those two reads in OnRustShowEntry. In DialogSpeaker.Bridge.cs lend the actual display name and portrait resource for that owner and speaker only during the synchronous dispatch. Keep original lookup outside active standalone delivery. The existing body and reply callbacks, selection, rendering and original executable remain intact. No global actor map, private field writes or duplicate encoding of names. Portrait texture resolution, stock node handoff and action handling are separate checks.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -62,6 +62,9 @@ public sealed unsafe partial class DialogService
     {
         using var doc = JsonDocument.Parse(File.ReadAllBytes(input));
         using var notes = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
+        var portraits = JsonSerializer.Deserialize<string[]>(File.ReadAllBytes(input + ".portraits"))!;
+        if (portraits.Length != doc.RootElement.GetArrayLength()) throw new InvalidDataException("Missing speaker resources.");
+        int entry = 0;
         bool enabled = DialogKnobs.Enabled.V, anim = DialogKnobs.Anim.V;
         WindowInputs.SetCodepage(notes.RootElement.GetProperty("single").Deserialize<int[]>()!);
         try
@@ -75,11 +78,16 @@ public sealed unsafe partial class DialogService
                 byte[] text = WindowInputs.EncodeChat(node.GetProperty("body").GetString()!);
                 uint[] ids = node.GetProperty("ids").Deserialize<uint[]>()!;
                 byte[][] lines = node.GetProperty("lines").Deserialize<string[]>()!.Select(WindowInputs.EncodeChat).ToArray();
-                DialogMessages.Entry(owner, speaker, text);
+                string name = node.GetProperty("name").GetString()!, portrait = portraits[entry++];
+                try { EntryStandalone(owner, speaker, text, name, "bad\0portrait"); throw new InvalidDataException("Bad portrait accepted."); }
+                catch (ArgumentException) { }
+                if (!EntryStandalone(owner, speaker, text, name, portrait) || _incomingSpeaker != null ||
+                    name.Length == 0 || name != _speakerName || portrait != _portraitResref)
+                    throw new InvalidDataException("CX did not read the current speaker.");
                 if (StandaloneStock || !_open || !_visible || _dialogId != owner || _replies.Length != 0 ||
                     _npcText != Encoding.Latin1.GetString(text) || !window.SuppressChords)
                     throw new InvalidDataException($"CX dialog entry failed stock={StandaloneStock} open={_open} owner={_dialogId}.");
-                DialogMessages.Replies(lines, ids, 0, page, 0);
+                RepliesStandalone(lines, ids, 0, page, 0);
                 if (_pageId != page || _replies.Length != ids.Length || _frame?.Hits.Length != ids.Length)
                     throw new InvalidDataException("CX did not publish the current reply page.");
                 for (int i = 0; i < ids.Length; ++i)
@@ -90,9 +98,21 @@ public sealed unsafe partial class DialogService
                 if (GameGate.InGame || !GameGate.InWorld || _frame == null || _windowAlpha <= 0 || window.W <= 0 ||
                     window.H <= 0 || _frame.ContentCount == 0 || UiHostService.Windows(window.DrawBand).VertN == 0)
                     throw new InvalidDataException($"Missing hidden-HUD dialog draw: inGame={GameGate.InGame} inWorld={GameGate.InWorld} alpha={_windowAlpha} width={window.W}.");
-                Console.WriteLine($"CX dialog page={page} owner={owner} rows={ids.Length} actualName={_speakerName.Length} expectedName={node.GetProperty("name").GetString()!.Length}");
+                if (_frame.PortraitResref != portrait || _frame.Pw <= 0 || _frame.TitleCount == 0)
+                    throw new InvalidDataException("Missing CX portrait or speaker layout.");
+                var list = UiHostService.Windows(window.DrawBand);
+                int pics = 0;
+                for (int i = 0; i < list.CmdN; i++)
+                    if (list.Cmds[i].Kind == UiDrawKind.Portrait && list.Cmds[i].Tex != 0) pics++;
+                Console.WriteLine($"CX dialog page={page} rows={ids.Length} name=matched portrait={portrait} commands={pics}");
             }
             Console.WriteLine("CX dialog pages rows=2,1 ordinal=0 hidden=drawn");
+            DialogKnobs.Enabled.SetTransient(false);
+            var source = doc.RootElement[0];
+            byte[] entryText = WindowInputs.EncodeChat(source.GetProperty("body").GetString()!);
+            bool custom = EntryStandalone(source.GetProperty("owner").GetUInt32(), source.GetProperty("speaker").GetUInt32(),
+                entryText, source.GetProperty("name").GetString()!, portraits[0]);
+            Console.WriteLine($"CX dialog disabled custom={custom} current={_npcText == Encoding.Latin1.GetString(entryText)} visible={_visible}");
         }
         finally
         {

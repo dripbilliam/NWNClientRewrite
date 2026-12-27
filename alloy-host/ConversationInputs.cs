@@ -86,9 +86,13 @@ public static unsafe partial class LiveClient
             if (!DialogService.StandaloneActive || serial <= _dialogSerial)
                 throw new InvalidOperationException("Stale conversation entry.");
             _dialogAction = null;
-            // TakeEntry owns this choice, including cutscenes. The game's
-            // installed controls are a DbGui scene in the very same pass.
-            if (DialogService.EntryStandalone(owner, speaker, ChatConnection.ByteText(Text(text)), Text(name), Text(portrait)))
+            // CX decides whether its own window or the installed stock panel takes the entry.
+#if NWNANALOG_STANDALONE
+            var body = WindowInputs.EncodeChat(Text(text));
+#else
+            var body = ChatConnection.ByteText(Text(text));
+#endif
+            if (DialogService.EntryStandalone(owner, speaker, body, Text(name), Text(portrait)))
                 _area!.CloseConversation();
             else
             {
@@ -112,10 +116,16 @@ public static unsafe partial class LiveClient
             if (!DialogService.StandaloneActive || _dialogSerial <= 0 || serial <= _dialogSerial ||
                 old < 0 || count < old || more is not (0 or 1) || count != 0 && (indices == null || lines == null))
                 throw new InvalidOperationException("Invalid conversation replies.");
+            _dialogAction = null;
+#if NWNANALOG_STANDALONE
+            var texts = new byte[count][];
+            for (int i = 0; i < count; ++i) texts[i] = WindowInputs.EncodeChat(Text(lines[i]));
+            DialogService.RepliesStandalone(texts, new ReadOnlySpan<uint>(indices, count), old, page, more);
+#else
             var texts = new string[count];
             for (int i = 0; i < count; ++i) texts[i] = ChatConnection.ByteText(Text(lines[i]));
-            _dialogAction = null;
             DialogService.RepliesStandalone(texts, new ReadOnlySpan<uint>(indices, count).ToArray(), old, page, more);
+#endif
             if (DialogService.StandaloneStock) _area!.SetConversationReplies(DialogService.StockReplyRows.Current);
             _dialogSerial = serial;
             return 0;

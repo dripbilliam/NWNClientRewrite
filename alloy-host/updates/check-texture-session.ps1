@@ -62,6 +62,7 @@ $visited = [Collections.Generic.HashSet[string]]::new()
 $queue.Enqueue('tools/alloy/texture_locations_check.gd')
 $queue.Enqueue('tools/alloy/menu_pin_check.gd')
 $queue.Enqueue('tools/alloy/spell_catalog_check.gd')
+if ($DialogModule) { $queue.Enqueue('tools/alloy/dialog_inputs_check.gd') }
 while ($queue.Count) {
     $script = $queue.Dequeue()
     if (!$visited.Add($script)) { continue }
@@ -192,6 +193,14 @@ if ($DialogModule) {
     $env:NWNANALOG_DIALOG_PAGES = Join-Path $fixture 'dialog-pages.json'
     & node "$source/tools/alloy/dialog_session_inputs.mjs" $game $DialogModule $env:NWNANALOG_DIALOG_PAGES
     if ($LASTEXITCODE) { throw 'Local conversation did not produce the expected pages.' }
+    $dialogLog = Join-Path $fixture 'dialog-inputs.txt'
+    & $godot --headless --audio-driver Dummy --path $project --no-header --quit-after 12000 --script res://tools/alloy/dialog_inputs_check.gd -- $game $env:NWNANALOG_DIALOG_PAGES 2>&1 |
+        Out-File -LiteralPath $dialogLog -Encoding utf8
+    if ($LASTEXITCODE -or (Select-String -LiteralPath $dialogLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+        !(Select-String -LiteralPath $dialogLog -SimpleMatch 'Installed dialog portrait ' -Quiet)) {
+        Get-Content -LiteralPath $dialogLog -Tail 16
+        throw 'Local conversation portrait unavailable.'
+    }
 }
 $log = Join-Path $fixture 'session.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
