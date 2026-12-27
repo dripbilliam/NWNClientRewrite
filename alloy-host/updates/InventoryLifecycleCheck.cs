@@ -495,6 +495,67 @@ namespace NWNAnalog.Upgrade
             }
         }
 
+        private static void CheckStoreDrop(InventoryWindow view, InventoryInput input, JsonElement stock,
+            (int X, int Y) held, InventoryEvents commands)
+        {
+            uint id = stock.GetProperty("id").GetUInt32();
+            int width = stock.GetProperty("width").GetInt32(), height = stock.GetProperty("height").GetInt32();
+            if (stock.GetProperty("channel").GetString() != "M" || input.Items.ContainsKey(id) ||
+                width <= 0 || height <= 0 || view.StoreDrag().W != 0 || view.Targeting())
+                throw new InvalidDataException("Invalid merchant drag admission.");
+            var store = view.StoreDrag;
+            var dragging = view.EngineDragging;
+            var targeting = view.Targeting;
+            const string key = "inventory.buy.route";
+            string previous = ServerPolicy.Str(key, "");
+            var previousSender = ServerPolicy.Send;
+            var routed = new List<string>();
+            try
+            {
+                view.StoreDrag = () => (id, width, height);
+                view.EngineDragging = () => true;
+                ServerPolicy.Send = (_, body) => routed.Add(body);
+                if (!ServerPolicy.Set(key, "server")) throw new InvalidDataException("Unable to route buy.");
+                (int X, int Y)? placed = null;
+                for (int y = (int)view.Y; y < view.Y + view.H && placed == null; y += 19)
+                    for (int x = (int)view.X; x < view.X + view.W; x += 19)
+                    {
+                        if (view.HitTest(x, y).Kind != InvHitKind.Cell) continue;
+                        int before = routed.Count;
+                        Pointer(input, 0, false, x, y);
+                        Pointer(input, 1, false, x, y);
+                        if (routed.Count != before + 1 || !routed[^1].StartsWith($"inventory.buy;{id:x};0;"))
+                            throw new InvalidDataException($"No routed purchase for stock {id} at {x},{y}.");
+                        if (routed[^1].Split(';')[3] == "255") continue;
+                        placed = (x, y);
+                        break;
+                    }
+                if (placed is not { } cell || commands.Count != 0) throw new InvalidDataException("No placed merchant cell.");
+                string expected = routed[^1];
+                if (!ServerPolicy.Set(key, "deny")) throw new InvalidDataException("Unable to deny buy.");
+                Pointer(input, 1, false, cell.X, cell.Y);
+                if (commands.Count != 0 || routed[^1] != expected) throw new InvalidDataException("Denied purchase escaped.");
+                if (!ServerPolicy.Set(key, previous)) throw new InvalidDataException("Unable to restore purchase route.");
+                Pointer(input, 1, false, cell.X, cell.Y);
+                if (commands.Count != 0) throw new InvalidDataException("Unexpected stock merchant output.");
+                view.StoreDrag = store;
+                view.EngineDragging = dragging;
+                view.Targeting = () => true;
+                if (!Pointer(input, 1, true, held.X, held.Y)) throw new InvalidDataException("CX missed an active target.");
+                Pointer(input, 1, false, held.X, held.Y);
+                if (commands.Count != 0 || view.Dragging) throw new InvalidDataException("Unexpected stock target output.");
+                Console.WriteLine("CX inventory merchant public=placed policy=server stock=absent target=absent");
+            }
+            finally
+            {
+                view.StoreDrag = store;
+                view.EngineDragging = dragging;
+                view.Targeting = targeting;
+                ServerPolicy.Send = previousSender;
+                if (!ServerPolicy.Set(key, previous)) throw new InvalidDataException("Unable to restore merchant policy.");
+            }
+        }
+
         private static void CheckLoot(InventoryWindow view, InventoryInput input, JsonElement data,
             InventoryEvents commands, Action<InventoryEvents> publish)
         {
@@ -837,8 +898,8 @@ namespace NWNAnalog.Upgrade
         internal static void Run(ExtenderLog log, HookService hooks, Action<InventoryEvents> publish)
         {
             using var players = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
-            var data = players.RootElement.EnumerateArray().Single(p => p.TryGetProperty("trade", out _))
-                .GetProperty("trade").GetProperty("inventory");
+            var trade = players.RootElement.EnumerateArray().Single(p => p.TryGetProperty("trade", out _)).GetProperty("trade");
+            var data = trade.GetProperty("inventory");
             using var strings = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")!));
             var keys = strings.RootElement.GetProperty("inventoryKeys").Deserialize<int[]>()!;
             var words = strings.RootElement.GetProperty("inventoryWords").Deserialize<Dictionary<uint, string>>()!;
@@ -988,6 +1049,7 @@ namespace NWNAnalog.Upgrade
                     InventoryNative.Radial(equipped, 25, 26, InventoryNative.RadialPossessed);
                     ExpectMenu(menus, equipped, 25, 26, InventoryNative.RadialPossessed);
 
+                    CheckStoreDrop(view, input, trade.GetProperty("items")[0], targets[equipped], menus);
                     CheckPointer(view, input, targets, menus, visit, publish);
 
                     // No paper-doll update. The creature still discloses the equipped item.

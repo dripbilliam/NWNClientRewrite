@@ -282,7 +282,9 @@ async function menuTrade(session) {
     assert.ok(entry.inventoryAdmission > 0);
     const slots = world.registry.get(player).clientEquipmentSlots;
     const head = world.registry.get(slots[1]);
+    const base = session.items.baseInfo(o);
     return {id:entry.id,baseItem:entry.item.baseItem,channel:entry.inventoryLocation.channel,
+      width:base.width,height:base.height,
       parts:session.items.baseInfo(o).modelType === 3 ? o.armorParts : o.modelParts,
       partColors:session.items.baseInfo(o).modelType === 3 ? o.armorParts.map((_,part) =>
         Array.from({length:6},(_,channel) => getItemPartColor(o,channel,part))) : undefined,
