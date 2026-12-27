@@ -15,7 +15,11 @@ public static unsafe partial class LiveClient
         internal delegate* unmanaged<long, uint, nint, float*, int> TabArea;
         internal TabTargetService.WindowObject[] TabObjects = [];
         internal bool ReadingTab, TabStarted;
-        internal bool FrameMetadataReady;
+        internal PlateIdentity? FrameMetadata;
+#if NWNANALOG_STANDALONE
+        internal uint[] TabParty = [];
+        internal int TabPartyCount;
+#endif
         internal int TabReads, TabRows, TabPresses, TabDefaultActions, TabColours;
         internal uint Hilite;
         internal long NativeLifetime, KnownLifetime;
@@ -33,8 +37,8 @@ public static unsafe partial class LiveClient
         internal PlateObject? TargetFrameSource(uint id)
         {
             if (_interact?.Active != this || !TabStarted || _area?.Generation != Generation ||
-                !FrameMetadataReady || Hilite != id) return null;
-            return TargetDisclosure.Borrow(_plates, id, NativeLifetime, KnownLifetime);
+                Hilite != id) return null;
+            return TargetDisclosure.Borrow(_plates, id, NativeLifetime, KnownLifetime, FrameMetadata);
         }
 
         // Observe CX's recorded portrait command without resolving or
@@ -85,11 +89,22 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    private static TabTargetService.WindowObject* BorrowTargetObjects(int count)
+    private static TabTargetService.WindowObject* BorrowTargetObjects(int count
+#if NWNANALOG_STANDALONE
+        , int partyCount, uint** party
+#endif
+    )
     {
         try
         {
             if (count <= 0 || _interact?.Active is not { ReadingTab: true } input) return null;
+#if NWNANALOG_STANDALONE
+            if (partyCount < 0 || party == null) return null;
+            if (input.TabParty.Length < partyCount)
+                input.TabParty = GC.AllocateArray<uint>(partyCount, pinned: true);
+            fixed (uint* ids = input.TabParty) *party = partyCount != 0 ? ids : null;
+            input.TabPartyCount = partyCount;
+#endif
             if (input.TabObjects.Length < count)
                 input.TabObjects = GC.AllocateArray<TabTargetService.WindowObject>(count, pinned: true);
             fixed (TabTargetService.WindowObject* data = input.TabObjects) return data;
@@ -118,23 +133,23 @@ public static unsafe partial class LiveClient
             int count;
             try
             {
-                count = input.TabArea(input.View, id,
-                    (nint)(delegate* unmanaged<int, TabTargetService.WindowObject*>)&BorrowTargetObjects, result->Colours);
+#if NWNANALOG_STANDALONE
+                input.TabPartyCount = 0;
+                delegate* unmanaged<int, int, uint**, TabTargetService.WindowObject*> borrow = &BorrowTargetObjects;
+#else
+                delegate* unmanaged<int, TabTargetService.WindowObject*> borrow = &BorrowTargetObjects;
+#endif
+                count = input.TabArea(input.View, id, (nint)borrow, result->Colours);
             }
             finally { input.ReadingTab = false; }
             if ((uint)count > (uint)input.TabObjects.Length || input != _interact?.Active)
                 throw new InvalidDataException("Invalid live target input.");
-            var camera = _area.Camera;
-            if (!SceneDb.Cameras.Valid(camera)) throw new InvalidOperationException("Missing CX target camera.");
-            int i = camera.Index;
-            result->Eye = DbCamera.PosOf(camera);
-            result->Rot = DbCamera.RotOf(camera);
-            result->Fov = DbCamera.ViewAngleOf(camera);
-            result->Width = SceneDb.CamViewW[i];
-            result->Height = SceneDb.CamViewH[i];
-            result->Near = SceneDb.CamNear[i];
-            result->Player = input.Player;
-            result->Area = _area.Scene.Value;
+            TargetAreaInput.SetView(ref *result, _area.Camera, _area.Scene, input.Player);
+#if NWNANALOG_STANDALONE
+            result->PartyCount = input.TabPartyCount;
+            fixed (uint* party = input.TabParty)
+                result->PartyIds = result->PartyCount == 0 ? null : party;
+#endif
             result->Count = count;
             fixed (TabTargetService.WindowObject* objects = input.TabObjects)
                 result->Objects = count != 0 ? objects : null;
@@ -163,6 +178,7 @@ public static unsafe partial class LiveClient
             {
                 if (input.Hilite == id && input.NativeLifetime == native && input.KnownLifetime == known)
                 {
+                    input.FrameMetadata = null;
                     input.Hilite = 0;
                     input.NativeLifetime = input.KnownLifetime = 0;
                     input.Colour = default;
@@ -170,8 +186,10 @@ public static unsafe partial class LiveClient
             }
             else
             {
-                if (!float.IsFinite(rgb[0] + rgb[1] + rgb[2]) || native < 0 || known < 0)
+                if (!float.IsFinite(rgb[0] + rgb[1] + rgb[2]) || native <= 0 || known <= 0)
                     throw new InvalidDataException("Invalid CX target highlight.");
+                if (input.Hilite != id || input.NativeLifetime != native || input.KnownLifetime != known)
+                    input.FrameMetadata = null;
                 input.Hilite = id;
                 input.NativeLifetime = native;
                 input.KnownLifetime = known;

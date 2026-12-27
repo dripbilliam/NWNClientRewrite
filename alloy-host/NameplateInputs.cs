@@ -115,7 +115,8 @@ public static unsafe partial class LiveClient
             };
             input.Objects.Add(id, obj);
             if (_interact?.Active is { TabStarted: true } current && current.Generation == generation && current.Hilite == id)
-                current.FrameMetadataReady = InputBit(metadataReady);
+                current.FrameMetadata = InputBit(metadataReady) && obj.Identity.Matches(id, current.NativeLifetime, current.KnownLifetime)
+                    ? obj.Identity : null;
             return 0;
         }
         catch (Exception error) { return Fail(error); }

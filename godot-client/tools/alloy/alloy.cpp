@@ -53,7 +53,12 @@ struct TabObject {
  int64_t native_lifetime, known_lifetime;
 };
 static_assert(sizeof(TabObject) == 72);
-using TabArea = int (*)(int64_t, uint32_t, TabObject* (*)(int), float*);
+#ifdef NWNANALOG_STANDALONE
+using TabBorrow = TabObject* (*)(int, int, uint32_t**);
+#else
+using TabBorrow = TabObject* (*)(int);
+#endif
+using TabArea = int (*)(int64_t, uint32_t, TabBorrow, float*);
 using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
@@ -2250,12 +2255,20 @@ int mouse_area(int64_t view, MouseObject* (*borrow)(int)) noexcept {
  } catch (...) { return -1; }
 }
 
-int tab_area(int64_t view, uint32_t id, TabObject* (*borrow)(int), float* colors) noexcept {
+int tab_area(int64_t view, uint32_t id, TabBorrow borrow, float* colors) noexcept {
  try {
   if (!current_window_owner(interact_owner, view) || !borrow || !colors) return -1;
   Variant oid(static_cast<int64_t>(id));
+#ifdef NWNANALOG_STANDALONE
+  Variant with_party(true);
+  GDExtensionConstVariantPtr args[] = {oid.data, with_party.data};
+  Variant area(*interact_owner, "tab_area", args, 2);
+  constexpr int fields = 3;
+#else
   GDExtensionConstVariantPtr args[] = {oid.data};
   Variant area(*interact_owner, "tab_area", args, 1);
+  constexpr int fields = 2;
+#endif
   auto size = [](Variant& array) -> int64_t {
    if (type_of(array.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
    return Variant(array, "size", nullptr, 0).integer();
@@ -2266,7 +2279,7 @@ int tab_area(int64_t view, uint32_t id, TabObject* (*borrow)(int), float* colors
    as_vector3(xyz, value.data);
    return std::isfinite(xyz[0]) && std::isfinite(xyz[1]) && std::isfinite(xyz[2]);
   };
-  if (size(area) != 2) return -1;
+  if (size(area) != fields) return -1;
   Variant palette(area, 0), rows(area, 1);
   if (size(palette) != 5) return -1;
   for (int i = 0; i < 5; ++i)
@@ -2274,8 +2287,22 @@ int tab_area(int64_t view, uint32_t id, TabObject* (*borrow)(int), float* colors
   const auto count = size(rows);
   if (count < 0 || count > INT_MAX || (id && count > 2)) return -1;
   if (!count) return 0;
+#ifdef NWNANALOG_STANDALONE
+  Variant members(area, 2);
+  const auto n = size(members);
+  if (n < 0 || n > INT_MAX) return -1;
+  uint32_t* party = nullptr;
+  TabObject* objects = borrow(static_cast<int>(count), static_cast<int>(n), &party);
+  if (!objects || (n && !party)) return -1;
+  for (int i = 0; i < n; ++i) {
+   const auto member = Variant(members, i).integer();
+   if (member < 0 || member > UINT32_MAX) return -1;
+   party[i] = static_cast<uint32_t>(member);
+  }
+#else
   TabObject* objects = borrow(static_cast<int>(count));
   if (!objects) return -1;
+#endif
   for (int i = 0; i < count; ++i) {
    Variant row(rows, i);
    if (size(row) != 11) return -1;

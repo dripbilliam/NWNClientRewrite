@@ -1,11 +1,17 @@
 extends SceneTree
 
+const TargetSource = preload("res://tools/alloy/cx_interact_data.gd")
 const Roster = preload("res://tools/alloy/chat_roster_check.gd")
 const Ingest = preload("res://tools/alloy/chat_ingest_check.gd")
 const Gameplay = preload("res://systems/native_gameplay_ui.gd")
 const Chat = preload("res://tools/alloy/cx_chat.gd")
 
 func _target_fields(player: Dictionary, path: String) -> bool:
+	var members := []
+	for state: Dictionary in player.targetParty:
+		members.append(TargetSource.target_party_ids(state))
+	if members != [[0x80000013], [0x80000013, 0x80000034], [0x80000034], []]: return false
+	print("CX target party full=1 add=2 remove=1 empty=0 hud=absent")
 	var packet: Dictionary = player.targetNames
 	var ctx := {"connection":1, "generation":1, "areaId":player.trade.inventory.areaId, "actorNameHistoryComplete":true}
 	var row := {"id":player.trade.inventory.player, "objectType":5, "areaId":ctx.areaId,

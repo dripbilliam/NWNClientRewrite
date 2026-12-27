@@ -73,9 +73,17 @@ func mouse_area() -> Array:
 		else: rows.append([id, facts.type, facts.visible, facts.highlightable, facts.position])
 	return rows
 
+# This is the replicated list, which remains authoritative while the HUD
+# is hidden or the party bar is between two presentations.
+static func target_party_ids(state: Dictionary) -> Array[int]:
+	var ids: Array[int] = []
+	for member: Dictionary in state.get("party", []):
+		ids.append(int(member.id))
+	return ids
+
 # Cycle reads disclosure order. A lock or camera query needs only the
 # requested object and the controlled creature from that same live owner.
-func tab_area(requested: int) -> Array:
+func tab_area(requested: int, with_party := false) -> Array:
 	if not is_instance_valid(session) or not is_instance_valid(session.registry): return []
 	var palette: Dictionary = session.registry.hilite_palette
 	var colors: Array[Vector3] = []
@@ -84,7 +92,7 @@ func tab_area(requested: int) -> Array:
 		var color: Color = palette[role]
 		colors.append(Vector3(color.r, color.g, color.b))
 	var rows: Array = []
-	if _interaction_scope().is_empty(): return [colors, rows]
+	if _interaction_scope().is_empty(): return [colors, rows, []] if with_party else [colors, rows]
 	var ids := PackedInt64Array()
 	if requested == 0:
 		ids = target_area_ids()
@@ -97,7 +105,7 @@ func tab_area(requested: int) -> Array:
 		rows.append([id, facts.type, facts.visible, facts.highlightable, facts.position,
 				facts.get("aiFlags", 0), facts.get("attitude", 0), int(facts.get("combatState", false)),
 				facts.get("hiliteColour", Vector3(-1, -1, -1)), facts.lifetime[0][2], facts.lifetime[1][2]])
-	return [colors, rows]
+	return [colors, rows, target_party_ids(ui.desktop.state)] if with_party else [colors, rows]
 
 func mouse_actor() -> Array:
 	if _interaction_scope().is_empty(): return []

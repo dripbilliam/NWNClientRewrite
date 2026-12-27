@@ -210,6 +210,7 @@ internal static class StartupCheck
                 MenuActionCheck.Original(log, session.Hooks);
                 MenuActionCheck.Install(log, session.Hooks);
                 InventoryFrameCheck.Install(log, session.Hooks);
+                TargetFrameCheck.Original(log, session.Hooks);
             }
             var frames = FrameRegistry.Global;
             if (client)

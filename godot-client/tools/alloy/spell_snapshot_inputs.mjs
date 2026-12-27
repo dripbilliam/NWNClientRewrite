@@ -638,6 +638,7 @@ async function snapshot(bic) {
     const {chatRosterInputs} = await import('./chat_roster_inputs.mjs');
     const roster = await chatRosterInputs(session.player.areaId);
     out.chatRoster = roster.snapshots;
+    out.targetParty = roster.targetParty;
     out.chatAreas = await chatAreaInputs(session);
     out.chatSpeech = await chatSpeechInputs(session, out.chatAreas[1]);
     out.chatSpeech.delayed = roster.line;

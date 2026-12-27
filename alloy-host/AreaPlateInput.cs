@@ -6,10 +6,11 @@ namespace CX.Services.Nameplate;
 // The numeric ID may have been disclosed again since the lock-channel write.
 internal static class TargetDisclosure
 {
-    internal static PlateObject? Borrow(PlateInput? input, uint id, long native, long known)
+    internal static PlateObject? Borrow(PlateInput? input, uint id, long native, long known, PlateIdentity? metadata)
     {
-        if (input == null || !input.Objects.TryGetValue(id, out var obj) || obj.Retired ||
-            obj.Area != input.Area || !obj.Identity.Matches(id, native, known)) return null;
+        if (input == null || native <= 0 || known <= 0 || metadata is not { } ready ||
+            !ready.Matches(id, native, known) || ready.Area != input.Area ||
+            ready.Resolve(input) is not { Retired: false } obj) return null;
         return obj;
     }
 }

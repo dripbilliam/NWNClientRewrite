@@ -1,5 +1,7 @@
 using System.Text.Json;
 using CX.Framework;
+using CX.Alloy.Db;
+using CX.Alloy;
 using CX.Services.Camera;
 using CX.Services.Nameplate;
 using CX.Ui;
@@ -9,6 +11,72 @@ namespace NWNAnalog.Upgrade;
 
 internal static class TargetFrameCheck
 {
+    internal static void Original(ExtenderLog log, HookService hooks)
+    {
+        var before = UiHost.Windows.ToArray();
+        bool mouse = RustHost.MouseLookInit(hooks);
+        new TabTargetService().Initialize(log, hooks);
+        var tab = RustHost.TabTargetStats();
+        var look = RustHost.MouseLookReport();
+        if (mouse || look.AssistReady != 0 || tab.Ready != 0 || tab.Lock != 0 ||
+            !UiHost.Windows.SequenceEqual(before) || FrameRegistry.Global.Names(FramePhase.PostPresent).Contains("TabTarget"))
+            throw new InvalidDataException("Recheck CX target startup without the original game.");
+        Console.WriteLine("CX target stock mouse=refused assist=off tab=refused lock=0 callbacks=0");
+    }
+
+    internal static unsafe void CheckArea(DbId camera, DbId scene)
+    {
+        if (!GameGate.InGame || sizeof(TabTargetService.WindowObject) != 72 ||
+            sizeof(TabTargetService.WindowArea) != 152 || sizeof(TabTargetService.WindowKey) != 36)
+            throw new InvalidDataException("Invalid CX targeting input layout or session.");
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
+        var source = doc.RootElement.EnumerateArray().Single(p => p.TryGetProperty("chatAreas", out _)).GetProperty("chatAreas");
+        var app = CameraService.App();
+        int visible = 0, hidden = 0;
+        foreach (var visit in source.EnumerateArray())
+        {
+            uint player = visit.GetProperty("self").GetUInt32();
+            TabTargetService.WindowArea area = default;
+            TargetAreaInput.SetView(ref area, camera, scene, player);
+            // A world camera has no private viewport. Projector.from_camera
+            // uses the active window in this case, so preserve both zeros.
+            if (player == 0 || area.Player != player || area.Area != scene.Value ||
+                area.Eye != DbCamera.PosOf(camera) || area.Rot != DbCamera.RotOf(camera) ||
+                area.Fov != DbCamera.ViewAngleOf(camera) || !(area.Fov > 0) || area.Near != SceneDb.CamNear[camera.Index] ||
+                area.Width != 0 || area.Height != 0 || area.WindowWidth <= 0 || area.WindowHeight <= 0 ||
+                area.WindowWidth != PresentTarget.Width || area.WindowHeight != PresentTarget.Height)
+                throw new InvalidDataException("CX target area lost its active camera or controlled actor.");
+            foreach (var row in visit.GetProperty("rows").EnumerateArray())
+            {
+                uint id = row.GetProperty("id").GetUInt32();
+                if (!TabTargetService.ResolveTarget(app, id, out _).IsNull)
+                    throw new InvalidDataException("A standalone actor unexpectedly resolved through a game pointer.");
+                if (row.GetProperty("visible").GetBoolean()) ++visible;
+                else ++hidden;
+            }
+        }
+        if (app != 0 || visible == 0 || hidden == 0 || TabTargetService.Lock != 0 || RustHost.TabTargetStats().Ready != 0)
+            throw new InvalidDataException("Missing target acquisition controls.");
+        try
+        {
+            TabTargetService.WindowArea stale = default;
+            TargetAreaInput.SetView(ref stale, camera, default, source[0].GetProperty("self").GetUInt32());
+            throw new InvalidDataException("A detached area borrowed the active target camera.");
+        }
+        catch (InvalidOperationException e) when (e.Message == "Missing or stale CX target camera.") { }
+        using var notes = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
+        var data = notes.RootElement;
+        var keys = data.GetProperty("settings_keys").Deserialize<uint[]>()!;
+        var codes = data.GetProperty("settings_codes").Deserialize<Dictionary<string, int>>()!;
+        var names = data.GetProperty("settings_names").Deserialize<Dictionary<int, string>>()!;
+        var window = new KeyNames.WindowKeys(keys[15], keys[16], keys[17], keys[18],
+            name => codes.GetValueOrDefault(name), key => names.GetValueOrDefault(key, ""));
+        string[] bindings = [TabTarget.CycleKey.Default, TabTarget.ClearKey.Default, TabTarget.LockKey.Default];
+        if (bindings.Any(name => window.Code(name) <= 0 || window.Code(name) == KeyNames.Code(name)))
+            throw new InvalidDataException("Recheck the window and original CX target key codes.");
+        Console.WriteLine($"CX target inputs camera=matched stale=refused keys=3 original=unavailable visible={visible} hidden={hidden}");
+    }
+
     private static void CheckNames()
     {
         using var doc = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
@@ -44,15 +112,30 @@ internal static class TargetFrameCheck
         var app = CameraService.App();
         if (app != IntPtr.Zero || !TabTargetService.ResolveTarget(app, creature.Id, out _).IsNull)
             throw new InvalidDataException("The installed actor unexpectedly has an original camera target.");
-        PlateObject? Borrow() => TargetDisclosure.Borrow(area, creature.Id, 1, 1);
+        var ready = creature.Identity;
+        PlateObject? Borrow() => TargetDisclosure.Borrow(area, creature.Id, 1, 1, ready);
+        if (TargetDisclosure.Borrow(area, creature.Id, 1, 1, null) != null)
+            throw new InvalidDataException("Missing frame metadata was accepted.");
+        foreach (var (native, known) in new[] { (0, 1), (1, 0) })
+        {
+            creature.NativeLifetime = native;
+            creature.KnownLifetime = known;
+            if (TargetDisclosure.Borrow(area, creature.Id, native, known, creature.Identity) != null)
+                throw new InvalidDataException("A zero object lifetime reached the target frame.");
+        }
+        creature.NativeLifetime = creature.KnownLifetime = 1;
         if (Borrow() != creature) throw new InvalidDataException("The current actor was unavailable.");
         var replacement = new PlateObject { Type = creature.Type, Id = creature.Id, Area = area.Area,
             NativeLifetime = 2, KnownLifetime = 1 };
         area.Objects[creature.Id] = replacement;
         if (Borrow() != null) throw new InvalidDataException("An old lock saw a replacement actor.");
+        if (TargetDisclosure.Borrow(area, creature.Id, 2, 1, ready) != null)
+            throw new InvalidDataException("Previous target metadata authorized a replacement actor.");
         replacement.NativeLifetime = 1;
         replacement.KnownLifetime = 2;
         if (Borrow() != null) throw new InvalidDataException("An old lock saw a new disclosure.");
+        if (TargetDisclosure.Borrow(area, creature.Id, 1, 2, ready) != null)
+            throw new InvalidDataException("Previous target metadata authorized a new disclosure.");
         replacement.KnownLifetime = 1;
         replacement.Area++;
         if (Borrow() != null) throw new InvalidDataException("An old lock crossed areas.");
@@ -61,7 +144,7 @@ internal static class TargetFrameCheck
         if (Borrow() != null) throw new InvalidDataException("An old lock saw a retired actor.");
         area.Objects.Clear();
         if (Borrow() != null) throw new InvalidDataException("An old lock saw a withdrawn actor.");
-        Console.WriteLine("CX target source current=matched stale=5 original=absent");
+        Console.WriteLine("CX target source current=matched stale=5 metadata=3 zero=2 original=absent");
         string expected = ChatConnection.ByteText(player.GetProperty("name").GetString()!);
         if (RustHost.NameplateCreatureName(creature) != expected || RustHost.NameplatePlaceableName(prop) != prop.Name)
             throw new InvalidDataException("CX lost an installed name.");

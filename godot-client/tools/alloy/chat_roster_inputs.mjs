@@ -84,7 +84,18 @@ export async function chatRosterInputs(areaId) {
                               [57, 0x80000044, 'Peer', 0x80000042]]));
     await receive(players(1, []));
     assert.deepEqual(peerSpeech.speakerPeer, {id:7, account:'Peer'});
-    return {snapshots, line:{kind:'server-speech',objectId:0x80000014,channel:1,
+    // Decode the live party-list messages independently of party panel visibility.
+    const targetParty = [];
+    for (const [minor, ids] of [[1, [0x80000013]], [3, [0x80000034]], [4, [0x80000013]], [1, []]]) {
+      await s.receive(packet(14, minor, w => {
+        w.writeInt(ids.length);
+        for (const id of ids) w.writeObjectIdClient(id);
+      }));
+      targetParty.push({party:structuredClone(s.world.party)});
+    }
+    assert.deepEqual(targetParty.map(v => v.party.map(m => m.id)),
+      [[0x80000013], [0x80000013, 0x80000034], [0x80000034], []]);
+    return {snapshots, targetParty, line:{kind:'server-speech',objectId:0x80000014,channel:1,
       text:{text:'Delayed'}, nativeTextEvent:peerSpeech}};
   } finally {
     await s.disconnect();
