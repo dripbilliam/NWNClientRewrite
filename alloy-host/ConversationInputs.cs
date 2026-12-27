@@ -17,6 +17,9 @@ public static unsafe partial class LiveClient
     {
         if (DialogService.StandaloneActive) return;
         _observeConversation = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_CONVERSATION_CHECK") == "1";
+#if NWNANALOG_STANDALONE
+        DialogService.AttachWindow(_log!, CX.Alloy.AlloyRenderer.PoseHooks);
+#endif
         DialogService.InstallStandalone(_log!, escape, copy,
             (owner, reply, abort, page) => Publish(owner, page, reply, abort, false),
             // In stock mode Copy has the original message bytes instead

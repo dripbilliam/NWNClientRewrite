@@ -9,7 +9,7 @@ public sealed unsafe partial class DialogService
         private StockReplyRows(ReadOnlySpan<Reply> rows) => _rows = rows;
 
 #if NWNANALOG_STANDALONE
-        internal static StockReplyRows Current => _engineOwns ? new(_replies) : default;
+        internal static StockReplyRows Current => StandaloneStock ? new(_replies) : default;
 #else
         internal static StockReplyRows Current => new(StockReplies);
 #endif

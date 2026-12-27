@@ -719,6 +719,7 @@ internal static unsafe class WorldSessionCheck
                 SpellChoiceCheck.Run(log, hooks, registry, reentry, PresentSpellFrame, PresentAndRead);
                 QuickbarSpellCheck.Run(reentry, PresentSpellFrame);
                 InventoryFrameCheck.Run(reentry, PresentSpellFrame, registry);
+                CX.Services.Dialog.DialogService.CheckWindow(log, hooks, reentry, PresentSpellFrame);
                 SpellCatalogCheck.Run(reentry);
             }
             if (drive == "strafe")

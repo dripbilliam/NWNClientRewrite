@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string]$Key,
     [Parameter(Mandatory)][string]$RustLibrary,
     [string]$BarterReceipt,
+    [string]$DialogModule,
     [switch]$MenuOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -185,6 +186,12 @@ if ($LASTEXITCODE -or (Select-String -LiteralPath $noteLog -Pattern 'SCRIPT ERRO
     !(Select-String -LiteralPath $noteLog -SimpleMatch 'Map shortcut lifetime PASS' -Quiet)) {
     Get-Content -LiteralPath $noteLog -Tail 12
     throw "Failed installed editor inputs. See $noteLog"
+}
+$env:NWNANALOG_DIALOG_PAGES = $null
+if ($DialogModule) {
+    $env:NWNANALOG_DIALOG_PAGES = Join-Path $fixture 'dialog-pages.json'
+    & node "$source/tools/alloy/dialog_session_inputs.mjs" $game $DialogModule $env:NWNANALOG_DIALOG_PAGES
+    if ($LASTEXITCODE) { throw 'Local conversation did not produce the expected pages.' }
 }
 $log = Join-Path $fixture 'session.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
@@ -486,6 +493,8 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory quickbar custom=False item=[0-9a-f]+ button=[0-9]+ policy=matched blocked=clean held=1 sticky=1$').Count -ne 4 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory quickbar custom=True item=[0-9a-f]+ button=[0-9]+ policy=matched blocked=clean held=1 sticky=1$').Count -ne 4 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX stock items reentry=(False|True) pair=2 spells=2 children=2 parent=1 cleared=True$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog window reentry=(False|True) duplicate=refused hidden=admitted released=clean$').Count -ne 2 -or
+        ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog pages rows=2,1 ordinal=0 hidden=drawn$').Count -ne 2) -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory circle reentry=(False|True) child=is_circevil next=is_circgood parent=is_protcircl$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory owned bag reentry=(False|True) child=[0-9a-f]+ closed=clean$').Count -ne 2) {
         throw 'Missing stock or custom quickbar snapping, grid or withdrawal.'

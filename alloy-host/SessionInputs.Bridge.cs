@@ -10,7 +10,8 @@ namespace NWNAnalog.AlloyHost;
 internal static partial class WindowInputs
 {
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_ui_host_session_inputs(
+    private static extern byte cxrs_ui_host_window_inputs(
+        [MarshalAs(UnmanagedType.U1)] bool guiAttached,
         [MarshalAs(UnmanagedType.U1)] bool modulePresent, [MarshalAs(UnmanagedType.U1)] bool modal,
         [MarshalAs(UnmanagedType.U1)] bool hudHidden, [MarshalAs(UnmanagedType.U1)] bool mainMenu,
         [MarshalAs(UnmanagedType.U1)] bool optionsShown);
@@ -26,7 +27,8 @@ internal static partial class WindowInputs
             throw new ArgumentException("Invalid session or panel lifetime.");
         bool inventoryVisible = InventoryService.PlayerPresented;
         bool associateVisible = InventoryService.AssociatePresented;
-        if (cxrs_ui_host_session_inputs(modulePresent, modal, hudHidden, mainMenu, optionsShown) != 1)
+        if (cxrs_ui_host_window_inputs(_guiBound && CX.Alloy.GuiPass.Capturing,
+            modulePresent, modal, hudHidden, mainMenu, optionsShown) != 1)
             throw new InvalidOperationException("CX rejected the standalone session inputs.");
         UiHostService.RefreshGateForDbFrame();
         // Existing grabs bypass the new event's hit plan.
