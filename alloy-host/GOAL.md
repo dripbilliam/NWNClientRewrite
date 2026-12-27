@@ -1601,6 +1601,12 @@ Verified project e5c909f2ec28168b2bf4f29ff3d6f3c8d939eb8b on origin/main with ma
 
 Use the existing #49 approval for the locked target data only. On the isolated branch let TabTargetFrame read the current disclosure instead of original game pointers when that input is attached. Connect the actual type, reaction, condition, CX name field readers and catalog portrait. Keep the original selection, refresh rules, labels, placement, drag implementation, close and drawing. Keep the lifetime, withdrawal and window handlers in TargetFrame.Bridge.cs. Do not create target state, set a synthetic lock or change Rust acquisition. The lock and damage label providers remain separate dependencies.
 
+### 210. Isolate the v0.18.6 chat outputs at compile time
+
+Verified project fe28181dcd9167230e22a65d88b34a51b778f549 on origin/main with matching CX bundle 799df8839d04a0dcc0f8deb073a91040c26549e2. Building the isolated CX tree with VulkanCheck.csproj and the original game configuration failed with six CS0103 diagnostics in ChatService.Send.cs. The earlier output connections in NotifyChatBar, PartyAction, TellNobody and Send refer to WindowSender, StandaloneActive, SendWindowParty and SendWindowFeedback. These exist only in the standalone project bindings. Changing the NWNAnalog producer cannot make those references compile without dragging the host into the original game or adding dummy callbacks.
+
+Limit the isolated branch change to conditional compilation of the existing standalone output sites in ChatService.Send.cs. Preserve the release text in the original configuration and the previous standalone text when selected. Keep the actual bindings in ChatSend.Bridge.cs. Check both versions against their prior source, build the original configuration and repeat the installed chat and lifetime checks. No change to dispatch, recipient selection, wire data, memory ownership, or the pristine release.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
