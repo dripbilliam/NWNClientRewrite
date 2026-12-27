@@ -93,9 +93,14 @@ func _read(install: String, path: String) -> bool:
 	for i in count:
 		for j in 15:
 			if old[i * 15 + j] != fields[i * 16 + j]: return false
+	var inventory_words := {}
+	for ref in preload("res://tools/alloy/cx_inventory.gd").WORDS:
+		var word: Dictionary = text.fetch_reference(ref)
+		if not word.get("found", false): return false
+		inventory_words[str(ref)] = str(word.text)
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null: return false
-	file.store_string(JSON.stringify({"labels": labels, "fields": fields, "bar": bar, "featIcons": feat_icons}))
+	file.store_string(JSON.stringify({"labels": labels, "fields": fields, "bar": bar, "featIcons": feat_icons, "inventoryWords": inventory_words}))
 	file.close()
 	print("Installed CX spell rows ", count, " retained=15 current=16")
 	return true

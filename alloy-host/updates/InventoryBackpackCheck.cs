@@ -74,6 +74,7 @@ internal static unsafe class InventoryBackpackCheck
                     item.Ghost || item.Unusable || item.Unidentified || item.Container || item.Stackable)
                     throw new InvalidDataException($"Wrong item or active property facts for {id}.");
             }
+            InventoryWindowCheck.Run(first);
             int epoch = model.Epoch;
             first.Fill(model);
             if (model.Epoch != epoch || epoch == 0) throw new InvalidDataException("Unstable CX bag epoch.");
