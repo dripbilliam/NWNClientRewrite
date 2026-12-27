@@ -40,7 +40,11 @@ public static unsafe partial class LiveClient
             TipText = index => CurrentBar().Tip(index)
         });
         InstallInventory(log);
+#if NWNANALOG_STANDALONE
+        RadialService.InstallStandalone(log, CX.Alloy.AlloyRenderer.PoseHooks);
+#else
         RadialService.InstallStandalone(log);
+#endif
         // CX registers its noninteractive readout synchronously. Retain the
         // actual window so this UI host can remove it when the device closes.
         int before = UiHost.Windows.Count;

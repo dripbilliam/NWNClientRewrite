@@ -1207,6 +1207,12 @@ Self-approved under the existing item action and child menu input scope after ve
 
 Allow only the standalone parameter type on RadialTree.BuildItems in the separate update branch. RadialTree.Bridge.cs in NWNAnalog exposes each original slot and its real action and child callbacks, retaining child identity until withdrawal. Keep the original reader available for genuine engine calls via its actual pointer. Preserve the entire CX row-building body, slot order, labels, counts, original startup and pinned tree. This does not authorize altering navigation, layout, drawing, pin policy or activation rules.
 
+### 144. Admit the #39 radial service to the standalone host lifetime on v0.18.6
+
+Self-approved under the original menu lifecycle scope after verifying project bf49da3e3be89ca50239ac252a899fcd38f0513c and matching bundle 37bc46e4386689f4633c93c7dd991b07e7e4c154. In both real Vulkan sessions RadialService.Initialize stopped on missing CRadialMenu.ActivateInternal. The real item actions and BuildItems now work but the unchanged startup still leaves zero menu windows and zero service callbacks. NewWindow alone only constructs a window. Duplicating its assignment and post-present registration in a partial would bypass the rest of Initialize, including the shared theme provider, initialization checks and service ordering.
+
+Allow only standalone registration lifetime access at RadialService.Initialize on the separate update branch. For a bound standalone host, omit original symbol, layout, original tree/thread hooks and allow the existing post-present registration to survive a window detach and reattach. Use the same NewWindow and FrameRegistry registration as the original. Supply and release the session owner, window and retained resources in the project RadialService.Bridge.cs. Do not change the pristine tree, the original game path, frame ordering, menu policy or navigation. Opening, drawing and activating a supplied tree remain separate work.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

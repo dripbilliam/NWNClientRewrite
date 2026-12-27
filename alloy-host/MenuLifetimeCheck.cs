@@ -117,7 +117,15 @@ internal sealed partial class LiveArea
                     !ItemArtwork.StandaloneItemCells(id, out _, out _))
                     throw new InvalidOperationException("CX retained a menu grab/window, fired a leaf or lost the inventory icon.");
             }
-            finally { inv.CloseMenu(); RadialService.InstallStandalone(log); }
+            finally
+            {
+                inv.CloseMenu();
+#if NWNANALOG_STANDALONE
+                RadialService.InstallStandalone(log, CX.Alloy.AlloyRenderer.PoseHooks);
+#else
+                RadialService.InstallStandalone(log);
+#endif
+            }
             if (UiHost.Windows.Count != windows || FrameRegistry.Global.Names(FramePhase.PostPresent).Count(n => n == "Radial.service") != 1)
                 throw new InvalidOperationException("CX did not restore exactly one item menu owner.");
             log.Info("CX helm menu verified duplicate rejection, exact withdrawal, same-ID stale press, fresh activation and session release.");

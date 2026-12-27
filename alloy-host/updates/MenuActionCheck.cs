@@ -18,6 +18,40 @@ internal static class MenuActionCheck
         Console.WriteLine("CX radial original windows=0 callbacks=0");
     }
 
+    private static Window? _window;
+
+    internal static void Install(ExtenderLog log, HookService hooks)
+    {
+        var before = UiHost.Windows.ToArray();
+        RadialService.InstallStandalone(log, hooks);
+        _window = UiHost.Windows.Single(RadialService.OwnsStandaloneWindow);
+        if (_window.Layer != UiLayer.Popup || !_window.CapturesPointer || _window.Focusable ||
+            _window.OnMouseButton == null || _window.OnKey == null || _window.DrawContent == null ||
+            _window.SuppressChords || _window.Hit(100, 100) || before.Contains(_window))
+            throw new InvalidDataException("Incorrect idle radial window.");
+        try { RadialService.InstallStandalone(log, hooks); throw new InvalidDataException("Second menu owner accepted."); }
+        catch (InvalidOperationException e) when (e.Message.Contains("Duplicate")) { }
+        if (UiHost.Windows.Count != before.Length + 1 || !RadialService.OwnsStandaloneWindow(_window))
+            throw new InvalidDataException("Duplicate menu replaced the window.");
+    }
+
+    internal static void Release(ExtenderLog log, HookService hooks)
+    {
+        var first = _window ?? throw new InvalidDataException("Missing menu window.");
+        RadialService.ReleaseStandalone();
+        if (!FrameRegistry.Global.Sealed || UiHost.Windows.Contains(first) || RadialService.OwnsStandaloneWindow(first))
+            throw new InvalidDataException("Retained prior menu window.");
+        Install(log, hooks);
+        if (_window == first || FrameRegistry.Global.Names(FramePhase.PostPresent).Count(n => n == "Radial.service") != 1)
+            throw new InvalidDataException("Menu restart duplicated the service or reused the first window.");
+        RadialService.ReleaseStandalone();
+        RadialService.ReleaseStandalone();
+        if (UiHost.Windows.Contains(_window!) || RadialService.OwnsStandaloneWindow(_window))
+            throw new InvalidDataException("Menu release left a window.");
+        _window = null;
+        Console.WriteLine("CX radial lifecycle windows=1 duplicate=refused restart=fresh callbacks=1 released=True");
+    }
+
     internal static void ReadInstalled()
     {
         var source = Source ?? throw new InvalidDataException("No live item menu source.");

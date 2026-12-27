@@ -163,6 +163,7 @@ internal static class StartupCheck
                 SettingsKeyCheck.Install(log, session.Hooks);
                 QuickbarServiceCheck.Install(log, session.Hooks);
                 MenuActionCheck.Original(log, session.Hooks);
+                MenuActionCheck.Install(log, session.Hooks);
             }
             var frames = FrameRegistry.Global;
             if (client)
@@ -185,6 +186,7 @@ internal static class StartupCheck
                 try
                 {
                     NWNAnalog.AlloyHost.LiveClient.ExerciseTextureSession(log, session.Hooks);
+                    MenuActionCheck.Release(log, session.Hooks);
                     QuickbarServiceCheck.Release(log, session.Hooks);
                 }
                 finally
@@ -244,7 +246,11 @@ internal static class StartupCheck
         {
             try
             {
-                if (args is ["--session-textures"]) CX.Services.Quickbar.QuickbarService.ReleaseStandalone();
+                if (args is ["--session-textures"])
+                {
+                    CX.Services.Radial.RadialService.ReleaseStandalone();
+                    CX.Services.Quickbar.QuickbarService.ReleaseStandalone();
+                }
             }
             finally
             {
