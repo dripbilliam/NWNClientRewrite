@@ -1339,6 +1339,12 @@ Self-approved after verifying origin/main cb3ee9b72a75e2bdd0539262dbca25670fe5dd
 
 Permit two standalone input selectors in InventoryNative.cs and shared can_warmup inputs in inventory.rs on the separate branch. Bind only the attached player repository, current control facts, actual status callback and disclosed container in inventory_bridge.rs and the project InventoryWarmup.Bridge.cs. Keep original-game behavior, InventoryService.Draw, WarmupTick, WornWarmup, the Rust state machine, timeout and server policy unchanged. No standalone clock, additional refresh, forced status or fabricated game panel.
 
+### 166. Supply the active container to the CX loot reader and its panel callbacks
+
+Self-approved after verifying origin/main b506dd7b6381879cab44807bc58ce1166270fa8a and the matching v0.18.6 bundle 6449949c95935be26ec3636a80b972993a7ce9b7. On three admissions the installed two-item placeable reached ContainerMode and the current repository, but InventoryNative.FillLoot returned closed and no items. The nonpartial facade accepts only an original panel. Rust reads that panel and the global game object table and obtains arrivals only through its private panel hook. Both page arrows and close use the same missing game panel. No usable external source or callback is accepted there. A project bridge alone cannot supply these reads, and a pretend panel or separate loot implementation is forbidden.
+
+Allow only the managed FillLoot, LootStep and CloseContainer source selectors in InventoryNative.cs and the corresponding shared input sites for fill_loot, actual page receipt, opening identity, panel commands and close in inventory.rs on the separate branch. Use inventory_bridge.rs and the project InventoryLoot.Bridge.cs for the active repository, existing item/property loans, title, grid, page count, page arrival, receipt lifetime, withdrawal and callbacks. A new opening must retire the former container even if the server reuses its ID between draws. Preserve the original game entry points and their reads. Leave LootStream, page choice, grace and retry, membership, row math, item decoding, model updates, layout, drawing and server authority in their existing owners.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

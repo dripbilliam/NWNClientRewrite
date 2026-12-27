@@ -33,7 +33,7 @@ namespace CX.Services.Inventory
         {
             _repository?.Dispose();
             _repository = null;
-            ContainerId = null;
+            ResetContainer();
             Items.Clear();
             ResetEquipment();
             PointerState(false, false, false, 1, false);
@@ -76,7 +76,7 @@ namespace CX.Framework
     {
         // The native allocation contains the real CX InvState and its counters.
         // No game panel address or process-wide active inventory is required.
-        internal sealed class InventoryRepository : SafeHandle
+        internal sealed partial class InventoryRepository : SafeHandle
         {
             [StructLayout(LayoutKind.Sequential, Size = 56)]
             private struct Row

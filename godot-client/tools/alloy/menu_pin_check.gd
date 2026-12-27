@@ -66,7 +66,7 @@ func run(root: String) -> bool:
 # The extension uses its ordinary event writer. Run those commands through
 # the player inventory and capture the request before any network send.
 func inventory_actions(events: Array) -> int:
-	if events.size() != 15 * 18: return 1
+	if events.size() != 24 * 18: return 1
 	var inventory := preload("res://systems/native_inventory.gd").new()
 	var panel := preload("res://tools/alloy/cx_inventory.gd").new()
 	inventory.add_child(panel)
@@ -79,14 +79,29 @@ func inventory_actions(events: Array) -> int:
 		inventory.objects[int(item.id)] = item
 	var sent := []
 	inventory.request.connect(func(message): sent.append(message))
-	for i in 15:
+	var receipt := int(trade.inventory.loot.receipt)
+	inventory.containers["C"] = int(trade.inventory.container)
+	inventory.inventories["C"] = {"receipt":receipt}
+	for i in 24:
 		var event := events.slice(i * 18, (i + 1) * 18)
-		var column := i % 5
-		var valid: bool = (event[0] == "Status" and event[3] == int(column == 0)) if column < 3 else (event[0] == "Unequip" and event[14] == player_id)
+		var column := i % 8
+		var valid: bool
+		if column in [2, 3, 4]:
+			valid = event[0] == ("CloseContainer" if column == 4 else "LootStep")
+			inventory.inventories.C.receipt = receipt + 1
+			if not panel._action(event).is_empty() or sent.size() != i:
+				inventory.free()
+				return 1
+			inventory.inventories.C.receipt = receipt
+		elif column in [0, 1, 5]:
+			valid = event[0] == "Status" and event[3] == int(column == 0)
+		else:
+			valid = event[0] == "Unequip" and event[14] == player_id
 		if not valid or not panel._action(event).is_empty() or sent.size() != i + 1:
 			inventory.free()
 			return 1
-		var label := "CX inventory possession status=" if column == 2 else "CX inventory command="
+		var label := "CX inventory possession status=" if column == 5 else "CX inventory command="
+		if column in [2, 3, 4]: label = "CX inventory container request="
 		print("CX inventory warmup status=" if column < 2 else label, JSON.stringify(sent[i]))
 	inventory.free()
 	return 0

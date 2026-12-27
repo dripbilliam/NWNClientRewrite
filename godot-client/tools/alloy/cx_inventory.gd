@@ -366,7 +366,8 @@ func _container(id: int, grid: PackedInt32Array) -> String:
 	if next == _loot: return ""
 	var arrived: bool = id != INVALID and serial > 0 and (_loot.is_empty() or _loot[0] != id or _loot[1] != next[1] or _loot[2] != serial)
 	var error: String = ClassDB.class_call_static(BACKEND, &"cx_inv_loot", generation, player, view,
-			id, int(source.get("objectType") == 6), pages, name_text, page, grid, int(arrived), int(record.get("receipt", -1)) if id != INVALID else -1)
+			id, int(source.get("objectType") == 6), pages, name_text, page, grid,
+			int(record.arrivalPanel) if arrived else -1, int(record.get("receipt", -1)) if id != INVALID else -1)
 	if error.is_empty(): _loot = next
 	return error
 
@@ -619,11 +620,13 @@ func _action(event: Array) -> String:
 		"CloseLoot", "CloseContainer", "LootStep":
 			var container_id := int(inventory.containers.get("C", INVALID))
 			if container_id == INVALID or (kind == "CloseLoot" and container_id != other): return ""
+			var receipt := int(inventory.inventories.get("C", {}).get("receipt", -1))
+			if kind != "CloseLoot" and (id != container_id or y != receipt): return ""
 			var op := "use" if kind == "CloseLoot" else "close"
 			if kind == "LootStep":
 				op = "next" if x else "previous"
 			inventory.send_command({"kind":"inventory-container", "operation":op, "targetId":container_id,
-					"containerReceipt":int(inventory.inventories.get("C", {}).get("receipt", -1))})
+					"containerReceipt":receipt})
 		"MoveWindow":
 			# CX already persisted the player window position in its own knobs.
 			pass

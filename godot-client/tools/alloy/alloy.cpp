@@ -3338,7 +3338,7 @@ Method methods[] = {
  {Op::CxInvEquipment, "cx_inv_equipment", "iulII", {"generation", "owner", "view", "slots", "worn"}},
  {Op::CxInvAdd, "cx_inv_add", "iului", {"generation", "owner", "view", "item", "repo_y"}},
  {Op::CxInvBarter, "cx_inv_barter", "iulu", {"generation", "owner", "view", "item"}},
- {Op::CxInvLoot, "cx_inv_loot", "iuluiisiIii", {"generation", "owner", "view", "container", "is_item", "pages", "title", "page", "grid", "arrived", "receipt"}},
+ {Op::CxInvLoot, "cx_inv_loot", "iuluiisiIii", {"generation", "owner", "view", "container", "is_item", "pages", "title", "page", "grid", "arrived_page", "receipt"}},
  {Op::CxInvKey, "cx_inv_key", "iuliiiis", {"generation", "owner", "view", "key", "shift", "ctrl", "alt", "text"}},
  {Op::CxInvHit, "cx_inv_hit", "iulii", {"generation", "owner", "view", "x", "y"}},
  {Op::CxInvFlags, "cx_inv_flags", "iul", {"generation", "owner", "view"}},

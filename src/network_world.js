@@ -816,6 +816,9 @@ export class NetworkWorld {
        // page, but does not revoke the other pages of this opening.
        view.pageSerial=(view.pageSerial??0)+1;
        if(view.panel>=record.pageCount)view.panel=0;
+       // P identifies the panel at receipt. A later request can advance
+       // the selected panel before the next inventory publication.
+       view.arrivalPanel=view.panel;
        view.entries=view.entries.filter(({id,y})=>{
         const page=Math.floor(y/5);
         if(page!==view.panel&&page<record.pageCount)return true;

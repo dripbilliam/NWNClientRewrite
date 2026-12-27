@@ -1006,8 +1006,10 @@ test('CX loot keeps disclosed pages only for the current opening and replaces th
  await step('previous');
  assert.equal(view().panel,2);
  assert.equal(view().pageSerial,1,'a request is not a reply');
+ assert.equal(view().arrivalPanel,0,'the reply belongs to the panel before the turn');
  await update(count,add(b,10),add(c,11));
  assert.equal(view().pageSerial,2);
+ assert.equal(view().arrivalPanel,2);
  assert.deepEqual(view().entries.map(e=>e.id),[a,b,c]);
  await take();
  assert.deepEqual(sent,[[112,25,3],[...moveItemRequest({itemId:a})]],'off-page take needs no page command');

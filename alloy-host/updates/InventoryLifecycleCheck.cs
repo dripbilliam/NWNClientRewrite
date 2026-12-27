@@ -495,6 +495,123 @@ namespace NWNAnalog.Upgrade
             }
         }
 
+        private static void CheckLoot(InventoryWindow view, InventoryInput input, JsonElement data,
+            InventoryEvents commands, Action<InventoryEvents> publish)
+        {
+            uint oid = data.GetProperty("container").GetUInt32();
+            var source = data.GetProperty("loot");
+            var rows = source.GetProperty("items").EnumerateArray().ToArray();
+            string title = source.GetProperty("title").GetString()!;
+            int receipt = source.GetProperty("receipt").GetInt32();
+            int page = source.GetProperty("panel").GetInt32();
+            int pages = source.GetProperty("pageCount").GetInt32();
+            if (rows.Length != 2 || pages != 1 || page != 0 || source.GetProperty("pageSerial").GetInt32() != 1)
+                throw new InvalidDataException("Missing installed container disclosure.");
+
+            var model = view.Loot;
+            var panel = InventoryNative.MyPanel();
+            var grid = new uint[LootModel.Cols * LootModel.Rows];
+            var empty = new uint[grid.Length];
+            Array.Fill(grid, InventoryModel.Invalid);
+            Array.Fill(empty, InventoryModel.Invalid);
+            foreach (var row in rows)
+            {
+                var item = InventoryBackpackCheck.ReadItem(row);
+                if (item.Possessor != oid || !item.InContainer) throw new InvalidDataException("Foreign loot item.");
+                uint id = row.GetProperty("id").GetUInt32();
+                input.Items.Add(id, item);
+                grid[item.RepoY * LootModel.Cols + item.RepoX] = id;
+            }
+            void Fill() => InventoryNative.FillLoot(model, panel, System.Diagnostics.Stopwatch.GetTimestamp(),
+                System.Diagnostics.Stopwatch.Frequency);
+            void Send(string kind, int step)
+            {
+                if (commands.Count != 1 || !commands.TryPeek(out var ev) ||
+                    ev.Kind != kind || ev.Oid != oid || ev.Y != receipt || ev.X != step)
+                    throw new InvalidDataException("Container command lost its opening.");
+                publish(commands);
+            }
+            input.ReceiveContainer(oid, receipt, false, pages, title, page, grid, page);
+            Fill();
+            if (!InventoryNative.ContainerMode(panel) || !view.LootShown || model.Oid != oid || model.Count != 2 ||
+                model.Title != title || model.IsItem || !model.Fresh[0] || model.Awaiting != -1)
+                throw new InvalidDataException($"Closed or incorrect CX container: {model.Title} count={model.Count}.");
+            foreach (var row in rows)
+            {
+                uint id = row.GetProperty("id").GetUInt32();
+                var item = input.Items[id];
+                int i = model.Find(id);
+                if (i < 0 || model.Items[i].BaseId != item.BaseItem || model.Items[i].Stack != item.StackSize ||
+                    model.Items[i].W != item.InvSlotWidth || model.Items[i].H != item.InvSlotHeight ||
+                    model.Items[i].X != item.RepoX || model.Items[i].Y != ItemGrid.Flip(item.RepoY, item.InvSlotHeight, LootModel.Rows))
+                    throw new InvalidDataException("CX did not read the installed container row.");
+            }
+            view.Layout(Metrics.Scale * InventoryKnobs.Size.V, InventoryKnobs.Mode.V == InventoryKnobs.ModeScrolled,
+                InventoryKnobs.Search.V, 1280, 800);
+            var rect = view.LootRect();
+            if (rect.W <= 0 || rect.H <= 0) throw new InvalidDataException("No loot pane.");
+            int epoch = model.Epoch;
+            Fill();
+            if (model.Epoch != epoch) throw new InvalidDataException("Repeated page arrival on idle frame.");
+            try
+            {
+                input.ReceiveContainer(oid, receipt + 1, false, pages, title, page, grid.AsSpan(1), page);
+                throw new InvalidOperationException("Accepted a short container grid.");
+            }
+            catch (InvalidDataException) { }
+            Fill();
+            if (model.Epoch != epoch || input.ContainerReceipt != receipt) throw new InvalidDataException("Failed input changed loot.");
+
+            // Controlled multi-page disclosures use the installed items. A panel
+            // turn alone must not stand in for a P record, even on an empty page.
+            input.ReceiveContainer(oid, receipt, false, 2, title, 0, grid, -1);
+            Fill();
+            InventoryNative.LootStep(panel, true);
+            Send("LootStep", 1);
+            model.Ask(1, System.Diagnostics.Stopwatch.GetTimestamp());
+            input.ReceiveContainer(oid, receipt, false, 2, title, 1, empty, -1);
+            Fill();
+            if (model.Fresh[1] || model.Awaiting != 1 || model.Count != 2)
+                throw new InvalidDataException("An unanswered turn lost retained items or became fresh.");
+            input.ReceiveContainer(oid, receipt, false, 2, title, 0, grid, 1);
+            Fill();
+            if (!model.Fresh[1] || model.Awaiting != -1 || model.Count != 2 || model.EnginePage != 0)
+                throw new InvalidDataException("Late empty receipt applied to the wrong page.");
+            InventoryNative.LootStep(panel, false);
+            Send("LootStep", 0);
+            InventoryNative.CloseContainer(panel);
+            Send("CloseContainer", 0);
+
+            // Do not draw between openings. Even the numeric ID stays the same.
+            input.ReceiveContainer(oid, receipt, false, 2, title, 0, grid, 0);
+            input.ReceiveContainer(oid, ++receipt, false, 2, title, 0, empty, -1);
+            Fill();
+            if (model.Count != 0 || model.Fresh[0] || model.Fresh[1] || model.Awaiting != 0)
+                throw new InvalidDataException("Replacement container inherited a pending page.");
+            input.ReceiveContainer(oid, receipt, false, 2, title, 0, grid, 0);
+            Fill();
+            if (model.Count != 2 || !model.Fresh[0] || model.Awaiting != -1)
+                throw new InvalidDataException("Reopened inventory did not recover.");
+            uint removed = rows[0].GetProperty("id").GetUInt32();
+            var original = input.Items[removed];
+            input.Withdraw(removed);
+            input.Items.Add(removed, original);
+            input.ReceiveContainer(oid, receipt, false, 2, title, 1, empty, 1);
+            Fill();
+            if (model.Find(removed) >= 0 || model.Count != 1) throw new InvalidDataException("Withdrawn loot ID was reused off page.");
+            input.ReceiveContainer(oid, receipt, false, 2, title, 0, empty, 0);
+            Fill();
+            if (model.Count != 0) throw new InvalidDataException("Empty resend did not retire old cells.");
+
+            input.ReceiveContainer(InventoryModel.Invalid, -1, false, 0, "", 0, empty, -1);
+            Fill();
+            InventoryNative.CloseContainer(panel);
+            if (view.LootShown || model.Count != 0 || InventoryNative.ContainerMode(panel) || commands.Count != 0)
+                throw new InvalidDataException("Retired container remained interactive.");
+            foreach (var row in rows) input.Withdraw(row.GetProperty("id").GetUInt32());
+            Console.WriteLine("CX inventory loot installed=2 cells=matched steps=2 close=1 pending=quiet empty=fresh reuse=clean withdrawal=clean");
+        }
+
         private static void CheckWarmup(InventoryInput input, InventoryWindow view, JsonElement data, int visit,
             List<string> events, InventoryEvents outbound, Action<InventoryEvents> publish)
         {
@@ -734,6 +851,8 @@ namespace NWNAnalog.Upgrade
                 Word = id => words[id],
                 Status = visible => events.Add(visible ? "open" : "close"),
                 SelectPanel = page => events.Add($"page{page}"),
+                LootStep = menus.LootStep,
+                HideContainer = menus.CloseContainer,
                 Radial = menus.Radial,
                 Unequip = menus.Unequip
             };
@@ -819,17 +938,7 @@ namespace NWNAnalog.Upgrade
                     if (view.Model.Count != 2 || view.Model.Equipped.Count(x => x.Oid != InventoryModel.Invalid) != 7 ||
                         !InventoryNative.BagArrived(0, seq) || InventoryNative.EquipSeq != equip + 1)
                         throw new InvalidDataException("Service did not read the admitted CX repository.");
-                    var loot = data.GetProperty("loot");
-                    input.ContainerId = data.GetProperty("container").GetUInt32();
-                    foreach (var row in loot.GetProperty("items").EnumerateArray())
-                        input.Items.Add(row.GetProperty("id").GetUInt32(), InventoryBackpackCheck.ReadItem(row));
-                    InventoryNative.FillLoot(view.Loot, panel, System.Diagnostics.Stopwatch.GetTimestamp(), 0);
-                    if (!InventoryNative.ContainerMode(panel) || input.Items.Values.Count(x => x.InContainer) != 2 ||
-                        view.Loot.Open || view.Loot.Count != 0)
-                        throw new InvalidDataException("Unexpected standalone container read without an original panel.");
-                    Console.WriteLine("CX inventory original container=present disclosed=2 read=closed items=0");
-                    foreach (var row in loot.GetProperty("items").EnumerateArray()) input.Withdraw(row.GetProperty("id").GetUInt32());
-                    input.ContainerId = InventoryModel.Invalid;
+                    CheckLoot(view, input, data, menus, publish);
                     InventoryService.SetStandaloneVisible(true, false);
                     input.ControlFacts(1, 0);
                     if (!InventoryService.ToggleStandalone(false) || !view.Open || events.Count != 3)

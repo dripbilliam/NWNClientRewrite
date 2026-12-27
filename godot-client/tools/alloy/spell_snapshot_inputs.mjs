@@ -91,7 +91,7 @@ async function verifyUnequip(world) {
       const {itemId,destinationId,x,y,sourceCell} = command;
       assert.equal(command.kind,'item-action');
       assert.equal(command.operation,'unequip');
-      assert.equal(command.requestId,i+4+3*Math.floor(i/2));
+      assert.equal(command.requestId,i+7+6*Math.floor(i/2));
       assert.deepEqual({itemId,destinationId,x,y},expected[i]);
       const item = world.registry.get(itemId);
       assert.equal(destinationId,world.localObjectId);
@@ -117,7 +117,7 @@ async function verifyUnequip(world) {
     const start = packets.length;
     for (const [i,status] of warmup.entries()) {
       const open = i%2===0;
-      const requestId = 1+Math.floor(i/2)*5+i%2;
+      const requestId = 1+Math.floor(i/2)*8+i%2;
       assert.deepEqual(status,open
         ? {kind:'inventory-open',ownerId,actorLifetime,requestId,windowOnly:true}
         : {kind:'inventory-close',ownerId,actorLifetime,requestId});
@@ -127,6 +127,27 @@ async function verifyUnequip(world) {
       assert.equal(client.primaryInventoryOpen,open);
       assert.deepEqual(packets.slice(start+i),[[...inventoryWindowRequest({ownerId,open})]]);
     }
+    const {containerRequest} = await import('../../../src/network_container.js');
+    const turns = values('CX inventory container request=');
+    const targetId = world.containers.get('C');
+    const containerReceipt = world.inventories.get('C').receipt;
+    assert.equal(turns.length,9);
+    const before = packets.length;
+    for (const [i,command] of turns.entries()) {
+      const operation = ['next','previous','close'][i%3];
+      assert.deepEqual(command,{kind:'inventory-container',operation,targetId,containerReceipt,
+        requestId:3+Math.floor(i/3)*8+i%3});
+      const send = () => client.containerInput({...scope,actorId:ownerId,...command});
+      if (i < 3) {
+        await send();
+        assert.deepEqual(packets.slice(before+i),[[...containerRequest({operation})]]);
+        if (operation === 'close') world.apply({kind:'container-status',primary:1,targetId});
+      } else {
+        await assert.rejects(send(),/Loot container changed/);
+      }
+    }
+    assert.equal(packets.length,before+3);
+    console.log('CX container packets=3 stale=6');
     const statuses = values('CX inventory possession status=');
     assert.equal(statuses.length,3);
     const request = {kind:'native-possess',actorId:ownerId,actorLifetime};
@@ -135,7 +156,7 @@ async function verifyUnequip(world) {
       ? client.inventoryWindow({...scope,...message,open:false})
       : client.possessFamiliar({...scope,...message}),error => errors.push(error));
     for (const [i,status] of statuses.entries()) {
-      assert.deepEqual(status,{kind:'inventory-close',ownerId,actorLifetime,requestId:3+i*5});
+      assert.deepEqual(status,{kind:'inventory-close',ownerId,actorLifetime,requestId:6+i*8});
       await client.inventoryWindow({...scope,ownerId,open:true});
       const at = packets.length;
       await Promise.all([pump.push(status),pump.push(request)]);

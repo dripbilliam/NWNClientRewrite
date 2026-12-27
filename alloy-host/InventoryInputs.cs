@@ -172,6 +172,8 @@ public static unsafe partial class LiveClient
         {
             Word = id => CurrentInventory().Words[id],
             Status = open => CurrentInventory().Events.Status(open),
+            LootStep = (id, receipt, forward) => CurrentInventory().Events.LootStep(id, receipt, forward),
+            HideContainer = (id, receipt) => CurrentInventory().Events.CloseContainer(id, receipt),
             SelectPanel = page => CurrentInventory().Emit("SelectPanel", x: page),
             Radial = (oid, x, y, flags) => CurrentInventory().Events.Radial(oid, x, y, flags),
             Unequip = (oid, x, y, target) => CurrentInventory().Events.Unequip(oid, x, y, target)
@@ -184,8 +186,16 @@ public static unsafe partial class LiveClient
                 (a.Kind.ToString(), a.Oid, a.Mask, a.X, wireY, a.Other, a.Text, a.Sound, default, a.Destination, a.RadialFlags, -1, 0)),
             Status = open => CurrentInventory().Emit("Status", x: open ? 1 : 0),
             SelectPanel = page => CurrentInventory().Emit("SelectPanel", x: page),
-            LootStep = forward => CurrentInventory().Emit("LootStep", x: forward ? 1 : 0),
-            CloseContainer = () => CurrentInventory().Emit("CloseContainer"),
+            LootStep = forward =>
+            {
+                var inv = CurrentInventory();
+                inv.Events.LootStep(inv.Input.ContainerId, checked((int)inv.Input.ContainerReceipt), forward);
+            },
+            CloseContainer = () =>
+            {
+                var inv = CurrentInventory();
+                inv.Events.CloseContainer(inv.Input.ContainerId, checked((int)inv.Input.ContainerReceipt));
+            },
             HoverItem = item => CurrentInventory().Emit("HoverItem", item),
             QuickSlot = (_, _) => CurrentInventory().Slot,
             GuiTag = (_, _) => CurrentInventory().GuiTag,
@@ -479,7 +489,7 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly]
     public static int CxInvLoot(int generation, uint owner, long view, uint container, int isItem,
-        int pages, byte* title, int page, int* grid, int gridCount, int arrived, int receipt)
+        int pages, byte* title, int page, int* grid, int gridCount, int arrivedPage, int receipt)
     {
         try
         {
@@ -487,6 +497,10 @@ public static unsafe partial class LiveClient
             if (gridCount != input.ContainerGrid.Length || grid == null ||
                 (container != InventoryModel.Invalid && (pages is < 1 or > LootModel.MaxPages || (uint)page >= (uint)pages)))
                 throw new InvalidDataException("Invalid CX container disclosure.");
+#if NWNANALOG_STANDALONE
+            input.ReceiveContainer(container, receipt, InputBit(isItem), pages, Text(title), page,
+                new ReadOnlySpan<uint>(grid, gridCount), arrivedPage);
+#else
             input.ContainerId = container;
             input.ContainerReceipt = receipt;
             input.ContainerIsItem = InputBit(isItem);
@@ -494,7 +508,8 @@ public static unsafe partial class LiveClient
             input.ContainerTitle = Text(title);
             input.ContainerPage = page;
             new ReadOnlySpan<uint>(grid, gridCount).CopyTo(input.ContainerGrid);
-            if (InputBit(arrived)) input.ContainerArrived(container, page);
+            if (arrivedPage >= 0) input.ContainerArrived(container, arrivedPage);
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }
