@@ -38,6 +38,7 @@ namespace CX.Services.Inventory
         internal static void StandalonePointerLost()
         {
             if (!_viewAttached) return;
+            StandaloneInput?.InteractionFacts(false, false, default);
             UiHost.ReleaseInventoryGrab(_window!);
             UiHost.ReleaseInventoryGrab(_carry.Win!);
             UiHost.ReleaseInventoryGrab(_goldState.Win!);

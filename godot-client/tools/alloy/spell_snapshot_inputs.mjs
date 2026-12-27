@@ -249,6 +249,51 @@ async function inventoryRecords(session) {
     worn:Array.from({length:18},(_,i) => slots[1<<i] ?? OBJECT_INVALID)};
 }
 
+async function verifyStoreOutput(world,stockId) {
+  const {EventEmitter} = await import('node:events');
+  const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
+  const {storeRequest} = await import('../../../src/network_store.js');
+  const lines = (await fs.readFile(path.join(path.dirname(output),'menu-pins.txt'),'utf8')).split(/\r?\n/);
+  const prefix = 'CX inventory merchant output=';
+  const rows = lines.filter(line => line.startsWith(prefix)).map(line => JSON.parse(line.slice(prefix.length)));
+  assert.equal(rows.length,9);
+  const packets = [];
+  const peer = new EventEmitter();
+  peer.sendGameMessage = async bytes => packets.push([...bytes]);
+  peer.disconnect = async () => {};
+  const client = new NetworkGameSession({peer,identity:{dispose(){}},build:{dispose(){}},resources:{}});
+  Object.assign(client,{world,phase:'playing',areaReadySent:true,areaGeneration:1});
+  const item = world.registry.get(stockId);
+  const sourceCell = {channel:'M',x:item.inventoryLocation.x,y:item.inventoryLocation.y,
+    inventoryAdmission:item.inventoryAdmission,cost:item.item.cost,stack:item.item.stackSize ?? item.item.field454 ?? 1};
+  try {
+    for (const [i,row] of rows.entries()) {
+      if (i % 3 === 2) {
+        assert.equal(row.kind,'Target');
+        continue;
+      }
+      assert.equal(row.kind,'Buy');
+      assert.equal(row.itemId,stockId);
+      assert.equal(row.view,world.store.generation);
+      assert.equal(row.x === 255,i % 3 === 1);
+      const buy = {operation:'buy',itemId:stockId,...(row.x === 255 ? {} : {x:row.x,y:row.y})};
+      const send = cell => client.storeInput({...buy,areaId:world.areaId,areaGeneration:1,
+        actorId:world.localObjectId,storeGeneration:world.store.generation,sourceCell:cell});
+      const before = packets.length;
+      await assert.rejects(send({...sourceCell,inventoryAdmission:sourceCell.inventoryAdmission+1}),/Merchant stock selection changed/);
+      assert.equal(packets.length,before);
+      await send(sourceCell);
+      assert.equal(packets.length,before+1);
+      assert.deepEqual(packets[before],[...storeRequest(buy)]);
+    }
+    assert.equal(packets.length,6);
+    assert.equal(item.inventoryLocation.channel,'M');
+    console.log('CX merchant placed=3 automatic=3 stale=6 packets=matched');
+  } finally {
+    await client.disconnect();
+  }
+}
+
 async function menuTrade(session) {
   const actor = session.player;
   const merchant = Array.from(session.areas.values()).flatMap(area => area.objects)
@@ -272,11 +317,17 @@ async function menuTrade(session) {
   const open = () => world.apply({kind:'store-open',panel,sellRate:shop.nativeStoreFields[0x384],
     buyRate:shop.nativeStoreFields[0x380],gold:shop.nativeStoreFields[0x38c]});
   const add = (channel,item) => ({action:'inventory',channel,operation:'A',id:external(item.id),
-    ...(channel === 'I' ? {slot:actor.nativeEquipment.slot(item)} : {x:0,y:0}),
-    item:{baseItem:item.baseItem,field454:item.authored.StackSize ?? 1}});
+    ...(channel === 'I' ? {slot:actor.nativeEquipment.slot(item)} : channel === 'M' ?
+      {x:item.repositoryX,y:item.repositoryY} : {x:0,y:0}),
+    item:{baseItem:item.baseItem,field454:item.authored.StackSize ?? 1,cost:item.authored.Cost}});
   const receive = (...records) => world.apply({kind:'object-updates',complete:true,records});
   open();
   receive(add('M',stock),add('R',bag),add('I',worn));
+  if (process.argv[4] === '--verify-unequip') {
+    await verifyStoreOutput(world,external(stock.id));
+    await session.lifecycle.destroy(shop);
+    return inventoryRecords(session);
+  }
   const read = o => {
     const entry = world.registry.get(external(o.id));
     assert.ok(entry.inventoryAdmission > 0);
@@ -284,7 +335,7 @@ async function menuTrade(session) {
     const head = world.registry.get(slots[1]);
     const base = session.items.baseInfo(o);
     return {id:entry.id,baseItem:entry.item.baseItem,channel:entry.inventoryLocation.channel,
-      width:base.width,height:base.height,
+      width:base.width,height:base.height,storeGeneration:world.store.generation,
       parts:session.items.baseInfo(o).modelType === 3 ? o.armorParts : o.modelParts,
       partColors:session.items.baseInfo(o).modelType === 3 ? o.armorParts.map((_,part) =>
         Array.from({length:6},(_,channel) => getItemPartColor(o,channel,part))) : undefined,
@@ -333,7 +384,7 @@ async function snapshot(bic) {
   const actor = session.player, source = creatureRoot(actor), rules = session.characterRules;
   assert.equal(session.registry.get(actor.id),actor);
   if (process.argv[4] === '--verify-preparation') return verifyPreparation(session);
-  if (process.argv[4] === '--verify-unequip') return inventoryRecords(session);
+  if (process.argv[4] === '--verify-unequip') return menuTrade(session);
   const providers = session.spellBook.providers(actor);
   const classes = [];
   for (const [index,cls] of source.ClassList.entries()) {

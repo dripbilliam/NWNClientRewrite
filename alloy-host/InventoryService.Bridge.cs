@@ -42,7 +42,8 @@ namespace CX.Services.Inventory
             ArgumentNullException.ThrowIfNull(input);
             if (_device != null || input.PlayerId != InventoryModel.Invalid ||
                 input.Word == null || input.SelectPanel == null || input.Status == null || input.Radial == null ||
-                input.Unequip == null)
+                input.Unequip == null || input.Purchase == null || input.TargetItem == null ||
+                input.LootStep == null || input.HideContainer == null)
                 throw new InvalidOperationException("Duplicate or incomplete inventory owner.");
             _device = (log, hooks);
             StandaloneInput = input;
@@ -86,6 +87,7 @@ namespace CX.Services.Inventory
                 _skin.Raw.BindCatalog(files);
                 _inv.BindWindowKeys(keys);
                 _inv.Word = input.Word;
+                input.BindInteraction(_inv);
                 UiHost.Register(_window!);
                 UiHost.Register(_carry.Win!);
                 UiHost.Register(_goldState.Win!);
@@ -108,6 +110,7 @@ namespace CX.Services.Inventory
             {
                 StandaloneInput.Modal = false;
                 StandaloneInput.ResetControl();
+                StandaloneInput.ResetInteraction();
             }
             RustHost.InvSetArmed(false);
             _inv.HoverItem = null;

@@ -233,6 +233,16 @@ internal sealed partial class LiveArea
         }
     }
 
+#if NWNANALOG_STANDALONE
+    internal (uint Oid, int W, int H, int View) InventoryStock(uint owner, uint item)
+    {
+        if (!_storePlaced || _storeConfirmPlaced || _storeOwner != owner) return default;
+        foreach (var stock in _storeItems)
+            if (stock.Item == item) return (item, stock.Width, stock.Height, _storeView);
+        return default;
+    }
+#endif
+
     internal void AdmitStoreMenuIcon(InventoryConnection inventory, uint item)
     {
         if (!_storePlaced || _storeConfirmPlaced || _storeOwner != inventory.Owner ||
@@ -520,6 +530,9 @@ internal sealed partial class LiveArea
 
     private void ReleaseStoreItems()
     {
+#if NWNANALOG_STANDALONE
+        Inventory?.Input.ReleaseStock();
+#endif
         ReleaseStoreDrag();
         _storeRail.Release();
         foreach (var stock in _storeItems)

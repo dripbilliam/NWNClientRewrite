@@ -1345,6 +1345,12 @@ Self-approved after verifying origin/main b506dd7b6381879cab44807bc58ce1166270fa
 
 Allow only the managed FillLoot, LootStep and CloseContainer source selectors in InventoryNative.cs and the corresponding shared input sites for fill_loot, actual page receipt, opening identity, panel commands and close in inventory.rs on the separate branch. Use inventory_bridge.rs and the project InventoryLoot.Bridge.cs for the active repository, existing item/property loans, title, grid, page count, page arrival, receipt lifetime, withdrawal and callbacks. A new opening must retire the former container even if the server reuses its ID between draws. Preserve the original game entry points and their reads. Leave LootStream, page choice, grace and retry, membership, row math, item decoding, model updates, layout, drawing and server authority in their existing owners.
 
+### 167. Connect the inventory merchant release and item target outputs
+
+Self-approved after verifying origin/main 66fab656933cb5781257a0179f7623ab09f78cf4 with matching standalone bundle 4223ab241423e8e3468464db5fa5cd1d2ebd0fd4. InventoryWindow has public StoreDrag, EngineDragging and Targeting inputs. Those supplied an installed merchant item to the original release handler on three admissions. The CX server policy sent the actual placed coordinates. Normal Buy still emitted nothing and CX consumed the item target click without submitting it. InventoryNative.Buy requires the original game message object. FireTarget requires a native targeting mode and object pointers. No output delegate exists for these two calls. Intercepting the window action would bypass CX policy, placement, target and pending rules.
+
+Permit only the Buy and FireTarget output selectors on the separate branch in InventoryNative.cs. Bind the existing window inputs, merchant view lifetime and outbound requests in the project inventory bridge. Keep the stock C# window, CX event routing and policy, Rust, original game hooks and server validation intact. No emulated game objects, new click handling, layout or drag rules.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

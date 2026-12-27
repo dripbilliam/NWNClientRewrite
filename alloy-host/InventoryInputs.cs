@@ -172,6 +172,8 @@ public static unsafe partial class LiveClient
         {
             Word = id => CurrentInventory().Words[id],
             Status = open => CurrentInventory().Events.Status(open),
+            Purchase = (id, x, y, view) => CurrentInventory().Events.Purchase(id, x, y, view),
+            TargetItem = id => CurrentInventory().Events.TargetItem(id),
             LootStep = (id, receipt, forward) => CurrentInventory().Events.LootStep(id, receipt, forward),
             HideContainer = (id, receipt) => CurrentInventory().Events.CloseContainer(id, receipt),
             SelectPanel = page => CurrentInventory().Emit("SelectPanel", x: page),
@@ -584,21 +586,20 @@ public static unsafe partial class LiveClient
             input.Modal = InputBit(modal);
 #if NWNANALOG_STANDALONE
             input.PointerState(InputBit(shift), InputBit(ctrl), InputBit(alt), clicks, InputBit(revealed));
+            input.ControlFacts(associateType, allAssociatesCanInteract);
+            input.InteractionFacts(InputBit(targeting), InputBit(dragging), storeW == 0 && storeH == 0
+                ? default : _area!.InventoryStock(owner, storeItem));
 #else
             input.Shift = InputBit(shift);
             input.Ctrl = InputBit(ctrl);
             input.Alt = InputBit(alt);
             input.Clicks = clicks;
             input.Revealed = InputBit(revealed);
-#endif
             input.MouseX = x;
             input.MouseY = y;
             input.Targeting = InputBit(targeting);
             input.Dragging = InputBit(dragging);
             input.StoreDrag = (storeItem, storeW, storeH);
-#if NWNANALOG_STANDALONE
-            input.ControlFacts(associateType, allAssociatesCanInteract);
-#else
             // The retained v0.16.5 service takes boolean inputs.
             input.CanWarmup = !InputBit(inventoryWanted) && InputBit(presentationEnabled);
             input.IsFamiliar = associateType == 3;

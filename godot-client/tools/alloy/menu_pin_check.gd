@@ -66,7 +66,7 @@ func run(root: String) -> bool:
 # The extension uses its ordinary event writer. Run those commands through
 # the player inventory and capture the request before any network send.
 func inventory_actions(events: Array) -> int:
-	if events.size() != 24 * 18: return 1
+	if events.size() != 33 * 18: return 1
 	var inventory := preload("res://systems/native_inventory.gd").new()
 	var panel := preload("res://tools/alloy/cx_inventory.gd").new()
 	inventory.add_child(panel)
@@ -82,8 +82,21 @@ func inventory_actions(events: Array) -> int:
 	var receipt := int(trade.inventory.loot.receipt)
 	inventory.containers["C"] = int(trade.inventory.container)
 	inventory.inventories["C"] = {"receipt":receipt}
-	for i in 24:
-		var event := events.slice(i * 18, (i + 1) * 18)
+	var i := 0
+	for raw in 33:
+		var event := events.slice(raw * 18, (raw + 1) * 18)
+		var role := raw % 11
+		if role in [6, 7, 8]:
+			if role == 8:
+				if event[0] != "Target" or not inventory.objects.has(event[1]) or inventory.objects[event[1]].channel != "I":
+					inventory.free()
+					return 1
+			elif event[0] != "Buy" or not panel._action(event).is_empty() or sent.size() != i:
+				inventory.free()
+				return 1
+			print("CX inventory merchant output=", JSON.stringify({"kind":event[0], "itemId":event[1],
+					"x":event[3], "y":event[4], "view":event[5]}))
+			continue
 		var column := i % 8
 		var valid: bool
 		if column in [2, 3, 4]:
@@ -103,6 +116,7 @@ func inventory_actions(events: Array) -> int:
 		var label := "CX inventory possession status=" if column == 5 else "CX inventory command="
 		if column in [2, 3, 4]: label = "CX inventory container request="
 		print("CX inventory warmup status=" if column < 2 else label, JSON.stringify(sent[i]))
+		i += 1
 	inventory.free()
 	return 0
 

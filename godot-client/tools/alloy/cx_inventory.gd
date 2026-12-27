@@ -635,6 +635,7 @@ func _action(event: Array) -> String:
 		"Refused":
 			if not event[6].is_empty(): ui.chat.append_message({"text":event[6], "system":true})
 		"Target":
+			if ui.desktop.target.is_empty(): return ""
 			if int(ui.desktop.target.get("type", 0)) in [2, 44] and not ui.desktop.target_cursor(id).get("valid", false): return ""
 			ui.desktop.cast_target(id, Vector3.ZERO)
 		"Aim":
@@ -659,6 +660,7 @@ func _action(event: Array) -> String:
 			inventory.send_command(command)
 		"Buy", "sell":
 			if not inventory.store.get("open", false): return ""
+			if kind == "Buy" and other != 0 and other != inventory.store_skin.view: return ""
 			if _associate or not inventory.store_skin.accepts_drop(kind, id): return ""
 			var request := {"kind":"native-store", "operation":"buy" if kind == "Buy" else "sell",
 					"itemId":id, "storeGeneration":int(inventory.store.generation)}

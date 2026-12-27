@@ -7,6 +7,12 @@ namespace NWNAnalog.AlloyHost;
 // menu flags, placement and destination before these callbacks.
 internal sealed class InventoryEvents : Queue<(string Kind, uint Oid, uint Mask, int X, int Y, uint Other, string Text, string Sound, WorldHit World, uint Destination, int RadialFlags, long TradeSerial, int Amount)>
 {
+    internal void Purchase(uint oid, int x, int y, int view) =>
+        Enqueue(("Buy", oid, 0, x, y, checked((uint)view), "", "", default, 0, 0, -1, 0));
+
+    internal void TargetItem(uint oid) =>
+        Enqueue(("Target", oid, 0, 0, 0, 0, "", "", default, 0, 0, -1, 0));
+
     internal void LootStep(uint oid, int receipt, bool forward) =>
         Enqueue(("LootStep", oid, 0, forward ? 1 : 0, receipt, 0, "", "", default, 0, 0, -1, 0));
 
