@@ -44,6 +44,12 @@ internal static class StartupCheck
             MaterialInputCheck.Run(key, log);
             return;
         }
+        if (args is ["--dialog-rows"] or ["--dialog-rows", _, _])
+        {
+            CX.Services.Dialog.DialogService.StockReplyRows.Check(
+                args.Length == 3 ? args[1] : "First", args.Length == 3 ? args[2] : "Second");
+            return;
+        }
         if (args is ["--weather-only"])
         {
             WeatherSessionCheck.Receiver();

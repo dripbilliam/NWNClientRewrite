@@ -103,12 +103,12 @@ internal sealed partial class LiveArea
             TextSlots.SetColorDefault(entry.Text, 1, 1, 1, 1);
             SetConversationText(entry.Text, Encoding.Latin1.GetBytes(body));
             _conversationReply.Control = PartyControl("ctl_dialog_reply", _conversationScene, _conversationPanel, "repliestext");
-            SetConversationReplies([]);
+            SetConversationReplies(default);
         }
         catch { CloseConversation(); throw; }
     }
 
-    internal void SetConversationReplies(ReadOnlySpan<CX.Services.Dialog.DialogService.Reply> replies)
+    internal void SetConversationReplies(CX.Services.Dialog.DialogService.StockReplyRows replies)
     {
         if (!SceneDb.Objects.Valid(_conversationPanel))
             throw new InvalidOperationException("Missing or inconsistent conversation page.");
@@ -132,14 +132,14 @@ internal sealed partial class LiveArea
             for (int row = 0; row < replies.Length; row++)
             {
                 int first = reply.Document.LineCount;
-                TextSlots.AddLine(reply.Text, Encoding.Latin1.GetBytes(replies[row].Text));
+                TextSlots.AddLine(reply.Text, Encoding.Latin1.GetBytes(replies.Text(row)));
                 if (reply.Document.LineCount <= first)
                     throw new InvalidDataException($"Missing conversation reply {row}.");
                 TextSlots.AddLine(reply.Numbers, Encoding.ASCII.GetBytes(FormattableString.Invariant($"{row + 1}.")));
                 for (int line = first; line < reply.Document.LineCount; line++)
                 {
                     if (line > first) TextSlots.AddLine(reply.Numbers, " "u8);
-                    if (!replies[row].Selectable) TextSlots.SetLineColor(reply.Text, line, 2);
+                    if (!replies.Selectable(row)) TextSlots.SetLineColor(reply.Text, line, 2);
                     _conversationLines.Add(row);
                 }
             }

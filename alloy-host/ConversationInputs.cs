@@ -49,12 +49,12 @@ public static unsafe partial class LiveClient
         if (!DialogService.StandaloneStock) return DialogService.StandaloneStats(_dialogSerial);
         var area = _area!;
         var entry = DialogService.StockEntry;
-        var replies = DialogService.StockReplies;
+        var replies = DialogService.StockReplyRows.Current;
         var rows = new object[replies.Length];
         for (int i = 0; i < rows.Length; ++i)
         {
             var (x, y) = area.ConversationDraws > 0 ? area.ConversationPoint(i) : (-1, -1);
-            rows[i] = new { id = replies[i].ServerIndex, selectable = replies[i].Selectable, x, y,
+            rows[i] = new { id = replies.ServerIndex(i), selectable = replies.Selectable(i), x, y,
                 hit = x >= 0 && y >= 0 && area.ConversationHit(x, y) == i };
         }
         return new
@@ -113,7 +113,7 @@ public static unsafe partial class LiveClient
             for (int i = 0; i < count; ++i) texts[i] = ChatConnection.ByteText(Text(lines[i]));
             _dialogAction = null;
             DialogService.RepliesStandalone(texts, new ReadOnlySpan<uint>(indices, count).ToArray(), old, page, more);
-            if (DialogService.StandaloneStock) _area!.SetConversationReplies(DialogService.StockReplies);
+            if (DialogService.StandaloneStock) _area!.SetConversationReplies(DialogService.StockReplyRows.Current);
             _dialogSerial = serial;
             return 0;
         }

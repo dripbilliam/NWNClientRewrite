@@ -1435,6 +1435,10 @@ Self-approved under the inventory and quickbar authorization after verifying pro
 
 Limit the separate branch change to selecting the real standalone slot and item callback at these two calls in InventoryService.Gold.cs. Expose the existing Rust QUICK_ITEM_PROP through inventory_bridge.rs for a live repository. Keep all other access in the project inventory bridge. Use CX stock or custom slot hits from the matching release, CX ResolveDropSlot, AssignsQuickbar, Routed and QuickAdd. NWNAnalog supplies the published source, normal item binding and sender. No dummy buttons, extra hit testing, spell dependency, original-game changes or new shortcut policy. Check cancellation, policy, stale sources, both bar modes and release. The engine-specific item drop sound needs separate evidence.
 
+### 182. Borrow the existing conversation rows for the stock panel in v0.18.6
+
+Carry forward only the approved #39 stock conversation row access after verifying project 1c5899e6a8c4d4b4aff6eed800846bdc3fe7580d on origin/main and matching v0.18.6 bundle 43bc73118c8112febae8bb5131978bc5b9cadfd4. The full host build against the unmodified declaration failed at ConversationPanel.cs line 111 with CS0122. DialogService.Reply is private, and Rust's count alone cannot supply the rows CX created, including its local End row. The older standalone source widened that declaration. Keep it private. Allow only a read-only span in the project DialogReplies.Bridge.cs partial to expose length, text, server index and selectability for CX's own rows. The panel and diagnostic receipt consume those fields during their current call. No copied reply list, private state writes, ownership decisions, hook or CX file edits. Startup, dispatch and action access are separate dependencies.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
