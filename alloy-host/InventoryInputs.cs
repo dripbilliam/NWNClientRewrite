@@ -30,16 +30,35 @@ internal sealed partial class LiveArea
         catch { input.PlayerId = InventoryModel.Invalid; throw; }
     }
 
-    internal InventoryConnection BeginAssociateInventory(uint player, uint owner, long view, int serial, int receipt)
+    internal InventoryConnection BeginAssociateInventory(uint player, uint owner, long view, int serial, int receipt,
+        ReadOnlySpan<int> keys = default)
     {
         if (!InventoryOwner(player) || Inventory?.Input.PlayerId != player || owner == player ||
             owner == InventoryModel.Invalid || view <= 0 || serial <= 0 || receipt <= 0 || AssociateInventory != null)
             throw new InvalidOperationException("Invalid CX associate inventory admission.");
+#if NWNANALOG_STANDALONE
+        var input = new InventoryInput { PlayerId = player, Word = Inventory.Input.Word };
+        var connection = new InventoryConnection(this, owner, view, input, serial, receipt);
+        try
+        {
+            input.Status = connection.Events.Status;
+            input.SelectPanel = connection.Events.SelectPanel;
+            InventoryService.AttachAssociate(input, keys);
+            return AssociateInventory = connection;
+        }
+        catch
+        {
+            input.EndBackpack();
+            connection.Icons.Dispose();
+            throw;
+        }
+#else
         var input = InventoryService.BeginAssociate(owner,
             open => AssociateInventory!.Emit("Status", x: open ? 1 : 0),
             page => AssociateInventory!.Emit("SelectPanel", x: page));
         try { return AssociateInventory = new InventoryConnection(this, owner, view, input, serial, receipt); }
         catch { InventoryService.ReleaseAssociate(); throw; }
+#endif
     }
 
     internal void EndAssociateInventory()
@@ -266,7 +285,7 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException("Inventory outside the live session.");
             if (owner != controlled)
             {
-                area.BeginAssociateInventory(controlled, owner, view, serial, receipt);
+                area.BeginAssociateInventory(controlled, owner, view, serial, receipt, new ReadOnlySpan<int>(keys, keysCount));
                 return 0;
             }
             if (serial != 0 || receipt != 0 || keys == null || words == null || wordsCount != 13) throw new InvalidDataException("Incomplete CX inventory controls.");

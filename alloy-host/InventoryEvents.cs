@@ -22,6 +22,9 @@ internal sealed class InventoryEvents : Queue<(string Kind, uint Oid, uint Mask,
     internal void CloseContainer(uint oid, int receipt) =>
         Enqueue(("CloseContainer", oid, 0, 0, receipt, 0, "", "", default, 0, 0, -1, 0));
 
+    internal void SelectPanel(int page) =>
+        Enqueue(("SelectPanel", 0, 0, page, 0, 0, "", "", default, 0, 0, -1, 0));
+
     internal void Status(bool open) =>
         Enqueue(("Status", 0, 0, open ? 1 : 0, 0, 0, "", "", default, 0, 0, -1, 0));
 

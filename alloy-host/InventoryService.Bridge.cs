@@ -105,6 +105,7 @@ namespace CX.Services.Inventory
         internal static void ResetStandalone()
         {
             if (!_ownsRegistration) return;
+            ReleaseAssociate();
             _viewAttached = _ready = false;
             if (StandaloneInput != null)
             {

@@ -495,24 +495,44 @@ namespace NWNAnalog.Upgrade
             }
         }
 
-        private static void CheckAssociateControl(InventoryInput player, Window primary, JsonElement data, int[] keys)
+        private static void CheckAssociateControl(InventoryInput player, Window primary, JsonElement data, int[] keys, List<string> playerEvents)
         {
             uint owner = data.GetProperty("ownerId").GetUInt32();
             if (owner == player.PlayerId || data.GetProperty("serial").GetInt32() <= 0 ||
                 data.GetProperty("receipt").GetInt32() <= 0)
                 throw new InvalidDataException("Missing alternate inventory disclosure.");
             var other = new InventoryInput { PlayerId = player.PlayerId, Word = player.Word };
-            var actions = new List<InvAction>();
+            var actions = new InventoryEvents();
+            other.Status = actions.Status;
+            other.SelectPanel = actions.SelectPanel;
+            int originalEvents = playerEvents.Count;
             try
             {
-                player.NewAssociateView(keys, actions.Add);
+                player.NewAssociateView(keys, _ => { });
                 throw new InvalidDataException("Treated player as an associate.");
             }
             catch (InvalidOperationException e) when (e.Message.Contains("different admitted owner")) { }
             other.BeginBackpack(owner);
-            var view = other.NewAssociateView(keys, actions.Add);
             var previous = UiHost.Windows.ToArray();
-            var surface = InventoryService.NewWindow(view);
+            try
+            {
+                InventoryService.AttachAssociate(other, default);
+                throw new InvalidDataException("Accepted an unbound associate.");
+            }
+            catch (InvalidDataException e) when (e.Message.Contains("Missing inventory bindings")) { }
+            if (!previous.SequenceEqual(UiHost.Windows) || InventoryService.AssociateWindow != null)
+                throw new InvalidDataException("Failed admission registered a window.");
+            InventoryService.AttachAssociate(other, keys);
+            var view = InventoryService.AssociateWindow!;
+            var surface = UiHost.Windows.Single(w => !previous.Contains(w));
+            void Pages(params int[] expected)
+            {
+                if (!actions.Select(e => (e.Kind, e.X)).SequenceEqual(expected.Select(p => ("SelectPanel", p))) ||
+                    playerEvents.Count != originalEvents)
+                    throw new InvalidDataException($"Mixed panel senders: {string.Join(",", actions.Select(e => e.Kind + e.X))}");
+                actions.Clear();
+            }
+            void Stream(long now) => InventoryService.StreamAssociate(view, now);
             var playerSequence = player.Sequences;
             try
             {
@@ -520,7 +540,13 @@ namespace NWNAnalog.Upgrade
                 if (ids.Count == 0 || equipped.Length == 0 || other.Items.Any(p =>
                     player.Items.ContainsKey(p.Key) || p.Value.Possessor != owner))
                     throw new InvalidDataException("Mixed installed owners.");
-                view.Show();
+                try { InventoryService.AttachAssociate(other, keys); throw new InvalidDataException("Accepted second opening."); }
+                catch (InvalidOperationException e) when (e.Message.Contains("duplicate")) { }
+                if (surface.PanelTarget?.Invoke() != owner || surface.ServerOpened?.Invoke() != false)
+                    throw new InvalidDataException("Wrong GUI panel identity.");
+                InventoryService.SetAssociateVisible(true, false);
+                InventoryService.SetAssociateVisible(true, false);
+                Pages(1, 0);
                 view.Layout(Metrics.Scale * InventoryKnobs.Size.V, false, true, 1280, 800);
                 other.Fill(view.Model);
                 if (view.Model.Find(ids[0]) < 0 || view.Model.SlotOf(unchecked((uint)equipped[1])) < 0)
@@ -529,7 +555,15 @@ namespace NWNAnalog.Upgrade
                     throw new InvalidDataException("The second inventory must register exactly once.");
                 if (!view.ReadOnly || view.TakeAllOn || InventoryService.StandaloneWindow.ReadOnly)
                     throw new InvalidDataException("Inspection policy leaked across owners.");
+                Stream(view.Model.AskedAt);
+                if (view.Model.Awaiting != 0) throw new InvalidDataException("Old receipt completed a new ask.");
+                foreach (var id in ids) other.BagAdd(id, other.Items[id].RepoY);
+                Stream(view.Model.AskedAt);
+                if (view.Model.Awaiting != -1) throw new InvalidDataException("Associate page never arrived.");
+                Pages();
                 var targets = InventoryWindowCheck.Targets(view, other, surface);
+                if (!InventoryService.AssociateHit(targets[ids[0]].X, targets[ids[0]].Y))
+                    throw new InvalidDataException("Missing CX associate hit.");
                 foreach (var (id, pos) in targets)
                 {
                     Right(player, pos);
@@ -566,43 +600,51 @@ namespace NWNAnalog.Upgrade
                 int playerPage = InventoryService.StandaloneWindow.Page;
                 bool Key(int slot, bool ctrl = false) => view.Key((uint)keys[slot],
                     WindowFieldKeys.Modifiers(false, ctrl, false));
-                if (actions.Count != 0 || !Key(4) || view.Page != 1 || !Key(3) || view.Page != 0 ||
+                if (actions.Count != 0 || !Key(4) || view.Page != 1)
+                    throw new InvalidDataException("Associate gold or page isolation failed.");
+                Stream(System.Diagnostics.Stopwatch.GetTimestamp());
+                Pages(1);
+                if (view.Model.Awaiting != 1) throw new InvalidDataException("Wrong requested page.");
+                foreach (var id in ids) other.BagAdd(id, other.Items[id].RepoY);
+                Stream(view.Model.AskedAt);
+                if (view.Model.Awaiting != 1) throw new InvalidDataException("Wrong page accepted.");
+                Stream(view.Model.AskedAt + System.Diagnostics.Stopwatch.Frequency);
+                if (view.Model.Awaiting != -1 || !Key(3) || view.Page != 0 ||
                     InventoryService.StandaloneWindow.Page != playerPage || !Key(5, true) || !view.SearchFocused)
-                    throw new InvalidDataException("Associate gold, page or search isolation failed.");
+                    throw new InvalidDataException("Associate page expiry or search isolation failed.");
                 Right(player, targets[ids[0]]);
-                if (view.SearchFocused || actions.Count != 0 || !Key(0) ||
-                    actions.Count != 1 || actions[0].Kind != InvActKind.Close)
+                var refresh = Find(InvHitKind.Refresh);
+                Pointer(player, 1, true, refresh.X, refresh.Y);
+                Pointer(player, 1, false, refresh.X, refresh.Y);
+                Pages();
+                Stream(System.Diagnostics.Stopwatch.GetTimestamp());
+                Pages(1, 0);
+                if (view.SearchFocused || !Key(0) || view.Open ||
+                    actions.Count != 1 || actions.Peek().Kind != "Status" || actions.Dequeue().X != 0)
                     throw new InvalidDataException("Inspection bypassed CX focus or closing.");
+                InventoryService.SetAssociateVisible(true, false);
+                Pages(1, 0);
+                InventoryService.SetAssociateVisible(false, false);
+                Pages();
+                if (view.Open || !InventoryService.StandaloneWindow.Open)
+                    throw new InvalidDataException("Associate server withdrawal affected player.");
                 var selected = new InventoryModel();
                 InventoryNative.Fill(selected);
                 if (selected.Find(ids[0]) >= 0 || selected.Count == 0 ||
                     surface.DrawContent != primary.DrawContent || surface.DrawOver != primary.DrawOver ||
                     !ReferenceEquals(InventoryService.PanelInput, player))
                     throw new InvalidDataException("Unexpected original CX panel binding.");
-                var saved = player.SelectPanel;
-                var selfPages = new List<int>();
-                var otherPages = new List<int>();
-                try
-                {
-                    player.SelectPanel = selfPages.Add;
-                    other.SelectPanel = otherPages.Add;
-                    int before = other.Sequences.Bag;
-                    other.BagAdd(ids[0], other.Items[ids[0]].RepoY);
-                    InventoryNative.SelectPanel(view.Page);
-                    if (!selfPages.SequenceEqual([view.Page]) || otherPages.Count != 0 ||
-                        InventoryNative.BagSeq != player.Sequences.Bag || other.Sequences.Bag <= before)
-                        throw new InvalidDataException("Unexpected associate selection route.");
-                    Console.WriteLine($"CX inventory alternate inspected={targets.Count} actions=blocked page=independent close=allowed service=player draw=shared select=player");
-                }
-                finally { player.SelectPanel = saved; }
+                Console.WriteLine($"CX inventory alternate inspected={targets.Count} actions=blocked page=isolated refresh=own late=ignored close=once reopen=own draw=shared");
             }
             finally
             {
-                UiHost.Unregister(surface);
-                view.Hide();
+                InventoryService.ReleaseAssociate();
                 other.EndBackpack();
             }
-            if (!previous.SequenceEqual(UiHost.Windows) || UiHost.HasPointerGrab || player.Sequences != playerSequence)
+            try { Stream(0); throw new InvalidDataException("Streamed the retired window."); }
+            catch (InvalidOperationException e) when (e.Message.Contains("Retired associate")) { }
+            if (!previous.SequenceEqual(UiHost.Windows) || UiHost.HasPointerGrab || player.Sequences != playerSequence ||
+                InventoryService.AssociateWindow != null || other.SelectPanel != null || other.Status != null)
                 throw new InvalidDataException("Secondary window disturbed the primary.");
         }
 
@@ -1274,7 +1316,7 @@ namespace NWNAnalog.Upgrade
                     InventoryNative.Radial(equipped, 25, 26, InventoryNative.RadialPossessed);
                     ExpectMenu(menus, equipped, 25, 26, InventoryNative.RadialPossessed);
 
-                    CheckAssociateControl(input, player, data.GetProperty("associate"), keys);
+                    CheckAssociateControl(input, player, data.GetProperty("associate"), keys, events);
                     CheckStoreDrop(view, input, trade.GetProperty("items")[0], equipped, targets[equipped], menus, publish);
                     CheckWorldDrop(view, input, data, targets, menus, publish);
                     CheckPointer(view, input, targets, menus, visit, publish);

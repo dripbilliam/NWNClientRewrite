@@ -1363,6 +1363,12 @@ Self-approved after verifying origin/main 66a71852e1aed11449be8ba579139a9fd9d2a8
 
 Permit just two standalone selectors in InventoryWindow.cs on the separate branch. Include the disclosed inspection restriction when CX sets the layout permissions, and consume occupied-item presses after the native item hit and before targeting, retaining CX button release ownership. Bind the role to the actual owner and player IDs in InventoryAssociate.Bridge.cs. Keep player policy, original-game input, search, hover, tabs, refresh and closing unchanged. This does not authorize other service changes, player drop routing, drawing or new outbound commands.
 
+### 170. Give the second CX inventory owner its own window lifetime and page receipts
+
+Self-approved after verifying origin/main 716b8ed24b4b36c71fafbe5a8cbb78bf8131f880 and matching v0.18.6 bundle f2cfa7484b62ca5f86d737a6c31cb9a626817200. The approved second window accepted the installed creature's gear and changed its page. In all three checks the unchanged native panel request still called the player sender. The bag counter also belonged to the player. The original service can register a second window but OnSetVisible, Open, Close, Refresh, AskBag and BagStream use one static player model and one request counter. Handing the player repository to the associate, swapping globals or recreating page policy outside CX would violate ownership.
+
+Permit only sharing these existing service routines with explicit window, page source and callback arguments in InventoryService.cs on the separate branch. Give the second window its actual repository, counter, status and page outputs, keyboard release and server panel identity. Keep player-only adoption, equipment warm-up, container, layout persistence and status-on-open with the player. A disclosed associate can request pages and close its own window. No server-open echo or player refresh on its behalf. Bind the admitted owner, keys, registration and release in InventoryAssociate.Bridge.cs and InventoryInputs.cs. Keep stock selection, delay, arrival, pruning, page ordering, original-game calls and server authorization. This exception does not change the draw loop, drag routing, Rust, protocol or shaders.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
