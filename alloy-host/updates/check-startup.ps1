@@ -104,6 +104,12 @@ try {
         if ($LASTEXITCODE) { throw "CX day/night rules failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::world::day_night::standalone_bridge::tests
         if ($LASTEXITCODE) { throw "CX raw lighting clock tests failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::camera::free_cam:: -- --test-threads=1
+        if ($LASTEXITCODE) { throw "Photo service failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib camera::photo_bridge:: -- --test-threads=1
+        if ($LASTEXITCODE) { throw "Photo window interface failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib camera::film:: -- --test-threads=1
+        if ($LASTEXITCODE) { throw "Flight motion failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib alloy::sky::world::tests
         if ($LASTEXITCODE) { throw "CX sky and fog terms failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib ui::knob_panel::
@@ -176,7 +182,7 @@ try {
     if($LASTEXITCODE){throw 'Unbound runtime control failed'}
     Copy-Item -LiteralPath $built -Destination "$run/bin/cxrs.dll" -Force
     if((Get-FileHash "$run/bin/cxrs.dll").Hash -ne (Get-FileHash $built).Hash){throw 'Mismatched startup runtime'}
-    foreach ($case in '--clock-only', '--weather-only', '--dialog-rows', '--radial-only', '--gate-only', '--gate-no-draw', '--gate-stats') {
+    foreach ($case in '--clock-only', '--weather-only', '--dialog-rows', '--radial-only', '--gate-only', '--gate-no-draw', '--gate-stats', '--photo-startup') {
         & $dotnet "$run/bin/StartupCheck.dll" $case
         if ($LASTEXITCODE) { throw "Startup input check failed for $case" }
     }

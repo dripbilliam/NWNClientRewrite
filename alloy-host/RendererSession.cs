@@ -39,6 +39,7 @@ internal sealed class RendererSession : IDisposable
             throw new InvalidOperationException("CX's native shadow service did not start.");
         WindowInputs.BindGuiWindow(_log, Hooks);
         CameraWindow.Register();
+        new CX.Services.Camera.PhotoModeService().Initialize(_log, Hooks);
         CX.Services.Camera.MouseLookService.RegisterWindowAim();
         if (RustHost.cxrs_mouse_hud_register(FrameRegistry.Global.RustHandle) != 1)
             throw new InvalidOperationException("CX refused native HUD cursor registration.");
@@ -53,6 +54,9 @@ internal sealed class RendererSession : IDisposable
             throw new InvalidOperationException("CX requires exactly one GUI frame callback.");
         if (frames.Names(FramePhase.PostPresent).Count(name => name == "CameraService") != 1)
             throw new InvalidOperationException("CX requires exactly one camera callback.");
+        if (frames.Names(FramePhase.PostPresent).Count(name => name == "PhotoMode") != 1 ||
+            frames.Names(FramePhase.Start).Count(name => name == "PhotoPanel.tick") != 1)
+            throw new InvalidOperationException("CX requires the Photo Mode camera and panel callbacks.");
         if (frames.Names(FramePhase.PostPresent).Count(name => name == "AimAssist") != 1)
             throw new InvalidOperationException("CX requires exactly one native aim callback.");
         if (frames.Names(FramePhase.PostPresent).Count(name => name == "MouseLook.hudCursor") != 1)

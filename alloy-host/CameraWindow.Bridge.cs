@@ -106,6 +106,7 @@ internal static unsafe class CameraWindow
 
     internal static int StopStandalone(DbId camera)
     {
+        PhotoWindow.StopStandalone(camera);
         DriveWindow.StopStandalone(camera);
         if (_record == 0 || _inputs.Camera != camera.Value ||
             cxrs_camera_window_unbind(_record, camera.Value, ref _inputs.CameraFlags) != 1)

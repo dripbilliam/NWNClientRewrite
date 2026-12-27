@@ -50,6 +50,34 @@ internal static class StartupCheck
                 args.Length == 3 ? args[1] : "First", args.Length == 3 ? args[2] : "Second");
             return;
         }
+        if (args is ["--photo-startup"])
+        {
+            using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
+            bool started = RustHost.FreeCamInit(owner.Hooks, 0, 0);
+            new CX.Services.Camera.PhotoModeService().Initialize(log, owner.Hooks);
+            var stats = RustHost.FreeCamStats();
+            var result = RustHost.FreeCamToggle();
+            bool registered = FrameRegistry.Global.Names(FramePhase.PostPresent).Contains("PhotoMode");
+            bool panel = FrameRegistry.Global.Names(FramePhase.Start).Contains("PhotoPanel.tick");
+            var commands = CommandRegistry.Global;
+            bool closed = !commands.Knows("/photomode") && !commands.Knows("/pm");
+            bool known;
+            if (!General.Commands.Enforce("1")) throw new InvalidDataException("Missing command setting.");
+            try
+            {
+                known = commands.Knows("/photomode") && commands.Knows("/pm") &&
+                    commands.TryDispatch("/pm example words", out var answer) &&
+                    answer?.Contains("nothing was sent") == true && !RustHost.FreeCamActive;
+            }
+            finally { General.Commands.Release(); }
+            Console.WriteLine($"CX photo startup closed={closed} commands={known} armed={stats.Armed} outcome={result.Outcome} refusal={result.RefusalKind} present={registered} panel={panel} startup={started}");
+            if (!closed || !known || stats.Armed != 0 || result.Outcome != 2 || result.RefusalKind != 0 || !registered || !panel || started)
+                throw new InvalidDataException("Unexpected standalone Photo Mode admission.");
+            if (!new Checker(log).ExpectFlushed()) throw new InvalidDataException("Photo mode checks failed.");
+            foreach (var line in Directory.GetFiles(logs, "cx*.log").SelectMany(File.ReadLines))
+                if (line.Contains("PhotoMode") || line.Contains("PhotoPanel")) Console.WriteLine(line);
+            return;
+        }
         if (args is ["--drive-original"])
         {
             using var owner = new NWNAnalog.AlloyHost.RendererSession(log);

@@ -163,6 +163,7 @@ internal sealed partial class LiveArea
                 Tick(CameraService.Gate.Locked);
                 b.PitchClamp = 0;
                 Tick(CameraService.Gate.Active);
+                CheckWindowPhoto(camera, Tick);
                 CheckWindowDrive(camera, Tick);
                 stale = input;
             }
