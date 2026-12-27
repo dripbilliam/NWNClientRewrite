@@ -57,6 +57,14 @@ internal static unsafe class ChatWindowCheck
             int length = ChatService.Edit.Length;
             bool consumed = UiHost.DispatchWindowKey((uint)keys[3], 0, (uint)keys[2], default);
             Console.WriteLine($"CX chat input backspace={keys[3]} consumed={consumed} before={length} after={ChatService.Edit.Length}");
+            if (CX.Engine.EngineFn.SdlSetClipboardText != null || CX.Engine.EngineFn.SdlGetClipboardText != null)
+                throw new InvalidDataException("A private editor test must not reach the desktop clipboard.");
+            int priorLength = ChatService.Edit.Length;
+            fixed (byte* p = "😀\0"u8)
+                if (!UiHost.DispatchText((nint)p)) throw new InvalidDataException("CX refused a committed scalar.");
+            UiHost.DispatchWindowKey((uint)keys[5], CX.Engine.SdlKeymod.Ctrl, (uint)keys[2], default);
+            UiHost.DispatchWindowKey((uint)keys[6], CX.Engine.SdlKeymod.Ctrl, (uint)keys[2], default);
+            Console.WriteLine($"CX chat probe scalar={ChatService.Edit.Length - priorLength} selection={ChatService.Edit.HasSelection} copy={input.Events.Count} engineBytes={WindowInputs.EncodeChat("😀").Length}");
             ChatService.SetStandaloneForeground(false);
             UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
             if (ChatService.WantsKey || UiHost.AnyKeyboardOwner || ChatService.Edit.Length != 0)
