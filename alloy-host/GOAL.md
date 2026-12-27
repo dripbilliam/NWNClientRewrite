@@ -1565,6 +1565,12 @@ Verified project a29ba5738c119b147e8dca0b4508b52989365fe7 on origin/main with ma
 
 Self-approved for the final party request output only. Add one standalone call in PartyAction on the isolated CX branch. Put the connection and delivery in the project bridge. Keep the action and object chosen by CX, bind the disclosed account and player to the invite only, and validate them at the existing server request boundary. Do not change CX parsing, resolver decisions, missing-name feedback, the original game sender, Rust or party membership.
 
+### 204. Deliver CX's missing-recipient feedback to the active chat area
+
+Verified project bfe0b68eb2bc5dc793aa4163c31bd11d60c811f7 on origin/main and matching standalone bundle 1b375f2b390990b19083c9430366497ced268e7d. Across two catalog runs, four editor visits logged 24 calls to the unchanged TellNobody. The admitted outputs contained only typing, chat and party requests. Its private output needs PlayerIdentity.App and EngineFn.AddFeedbackMessage. The original application is absent and a project partial has no callback. A roster miss cannot distinguish a silent bare invite from the spaced command and must not decide feedback. EchoLocal would put it in Talk.
+
+Self-approved for one standalone output in ChatService.Send.cs TellNobody on the isolated branch only. Send the existing numeric FeedbackTellNobody through ChatSend.Bridge.cs to the admitted area. Use the existing NWNAnalog feedback descriptor, active talk table and overrides, and CX's regular input and history. No name or message body on the event, no additional packet, no changes to recipient resolution, channel selection, timing, original game or Rust.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

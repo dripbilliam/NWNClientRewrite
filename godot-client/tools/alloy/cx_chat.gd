@@ -709,6 +709,13 @@ func _tell(name: String, by_account: bool) -> void:
 	if _failure.is_empty(): _failure = _receive()
 
 func _outgoing(event: Array) -> String:
+	# Local command feedback stays on this area and never enters the desktop request stream.
+	if event[0] == "feedback":
+		if generation < 0 or generation != ui.generation or generation != ui.desktop.generation:
+			return "Stale CX chat feedback"
+		for row in ui.feedback.format({"kind":"combat-feedback", "type":event[1]}):
+			_queue_line(row, generation)
+		return _failure
 	if event[0] == "typing":
 		if event[1] not in [1, 2]: return "Unexpected CX chat focus event"
 		keyboard = event[1] == 1
@@ -755,7 +762,7 @@ func _receive() -> String:
 				append_message({"text":event[4], "system":true})
 			"copy":
 				DisplayServer.clipboard_set(event[4])
-			"typing", "send", "invite", "accept":
+			"typing", "send", "invite", "accept", "feedback":
 				var error := _outgoing(event)
 				if not error.is_empty(): return error
 			_:

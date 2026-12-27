@@ -111,10 +111,10 @@ internal static unsafe class ChatRosterCheck
         Submit("/invite Other Character", "invite", 7, 0x80000012, "Peer");
         Submit("/ACCEPT", "accept", 0, 0x7f000000);
         Submit("/invite");
-        Submit("/invite Peer");
-        Submit("/invite Guest");
+        Submit("/invite Peer", "feedback", 106, -1);
+        Submit("/invite Guest", "feedback", 106, -1);
         Deliver(input, rows[5]);
-        Submit("/invite Other Character");
+        Submit("/invite Other Character", "feedback", 106, -1);
         bool drafts = ChatKnobs.Drafts.V;
         try
         {
@@ -131,7 +131,7 @@ internal static unsafe class ChatRosterCheck
             throw new InvalidDataException("Roster clear left an identity or a message.");
         string output = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".party";
         File.WriteAllBytes(output, JsonSerializer.SerializeToUtf8Bytes(requests));
-        Console.WriteLine("CX chat party invite=2 accept=1 suppressed=4 cancel=clean");
+        Console.WriteLine("CX chat party invite=2 accept=1 suppressed=4 cancel=clean feedback=3");
         Console.WriteLine("CX chat roster snapshots=7 player0=valid control=2 plate=peer guest=unselected duplicate=atomic delete=clean");
     }
 }

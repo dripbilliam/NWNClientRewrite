@@ -74,6 +74,23 @@ internal static class ChatIngestCheck
         Reject(8, new byte[17]);
         Reject(8, [65, 0, 66]);
         Reject(8, [0xff]);
+        // The second catalog receives the actual local results of the first
+        // catalog's editor commands, formatted with its active talk table.
+        if (Environment.GetEnvironmentVariable("NWNANALOG_CHAT_FEEDBACK") is { Length: > 0 } feedback)
+        {
+            using var local = JsonDocument.Parse(File.ReadAllBytes(feedback));
+            if (local.RootElement.GetArrayLength() != 2) throw new InvalidDataException("Missing local chat feedback.");
+            foreach (var packet in local.RootElement.EnumerateArray())
+            {
+                byte[] content = packet.GetProperty("raw").GetBytesFromBase64();
+                if (packet.GetProperty("mask").GetUInt32() != 0x80 || packet.GetProperty("minor").GetInt32() != -1 ||
+                    packet.GetProperty("player").GetUInt32() != npc || packet.GetProperty("portrait").GetString() != "" ||
+                    content.Length == 0)
+                    throw new InvalidDataException("Local feedback received a speaker or the wrong channel.");
+                Check(content, 0x80, -1, npc, "", 0x80, Encoding.Latin1.GetString(content));
+            }
+            Console.WriteLine("CX feedback ring installed=1 override=1 category=128 borrowed=released");
+        }
         Console.WriteLine("CX chat incoming installed=2 dm=2 bytes=1 clipped=1 rejected=5 stale=refused borrowed=released");
     }
 }

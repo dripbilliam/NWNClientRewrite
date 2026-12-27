@@ -22,7 +22,7 @@ internal static class ChatSendCheck
             throw new InvalidOperationException("An offline trial cannot have an original-game sender.");
         var rows = new List<object[]>();
         int sent = input.Sent, focus = input.FocusEvents, submitted = 0;
-        void Submit(string typed, int channel, string body = "", long id = -1, string name = "")
+        void Submit(string typed, int channel, string body = "", long id = -1, string name = "", bool missing = false)
         {
             int mode = TypingSignal.ModeOf(ChatService.MainWindow!.SendChannel);
             check(0, "");
@@ -31,14 +31,19 @@ internal static class ChatSendCheck
             check(8, typed, typed);
             check(0, "");
             ++submitted;
-            if (TypingSignal.Focused || ChatService.WantsKey || input.Events.Count != (channel == 0 ? 2 : 3))
+            if (TypingSignal.Focused || ChatService.WantsKey || input.Events.Count != (channel == 0 && !missing ? 2 : 3))
                 throw new InvalidDataException($"Unexpected chat events for submission {submitted}, count={input.Events.Count}.");
             if (id >= 0) input.SetRoster(1, new() { [(uint)id] = new("Reused", "Other") });
             var events = input.Events.ToArray();
             if (events[0].Id != mode || events[^1].Id != TypingSignal.ModeOf(ChatService.MainWindow!.SendChannel))
                 throw new InvalidDataException("A focus event did not carry the CX typing mode.");
             Edge(input, true);
-            if (channel != 0)
+            if (missing)
+            {
+                if (input.Events.Dequeue() != ("feedback", 106, -1L, "", ""))
+                    throw new InvalidDataException("CX did not issue an anonymous missing-recipient message.");
+            }
+            else if (channel != 0)
             {
                 var message = input.Events.Dequeue();
                 if (message != ("send", channel, id, name, body))
@@ -75,9 +80,9 @@ internal static class ChatSendCheck
         Submit("/o \"Twin Name\" by-name", 4, "by-name", -1, "Twin Name");
         Submit("/o", 4, "/o");
         Submit("/t Twin", 0);
-        Submit("/t Missing text", 0);
-        Submit("/tp first text", 0);
-        Submit("/t Invalid text", 0);
+        Submit("/t Missing text", 0, missing: true);
+        Submit("/tp first text", 0, missing: true);
+        Submit("/t Invalid text", 0, missing: true);
         if (input.FocusEvents - focus != 2 * submitted || input.Sent - sent != 11 || input.Events.Count != 0)
             throw new InvalidDataException("Unexpected outgoing chat totals.");
         // The Players window supplies an account. Never re-resolve it through
@@ -105,6 +110,6 @@ internal static class ChatSendCheck
         string path = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".sends";
         File.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(rows));
         input.SetRoster(uint.MaxValue, []);
-        Console.WriteLine("CX chat outgoing sends=11 focus=30 channels=6 tells=5 suppressed=4 echo=bytes identity=retained prefill=3");
+        Console.WriteLine("CX chat outgoing sends=11 focus=30 channels=6 tells=5 suppressed=4 echo=bytes identity=retained prefill=3 feedback=3");
     }
 }

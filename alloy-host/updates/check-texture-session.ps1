@@ -77,6 +77,7 @@ while ($queue.Count) {
 }
 # The on-demand item labels use the same byte decoder as the live TLK.
 [void][IO.Directory]::CreateDirectory("$project/data")
+Copy-Item -LiteralPath "$source/systems/native_data/feedback_descriptors.json" -Destination "$project/systems/native_data" -Force
 Copy-Item -LiteralPath "$source/data/native_text_codepages.json" -Destination "$project/data" -Force
 Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$project/tools/alloy" -Force
 [IO.File]::WriteAllText("$project/project.godot", "config_version=5`n[application]`nconfig/name=`"NWNAnalogTextureCheck`"`n")
@@ -212,6 +213,7 @@ if ($DialogModule) {
         throw 'Local conversation portrait unavailable.'
     }
 }
+$env:NWNANALOG_CHAT_FEEDBACK = $null
 $log = Join-Path $fixture 'session.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
 $rc = $LASTEXITCODE
@@ -377,11 +379,31 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     throw 'CX texture session failed.'
 }
 
+function Test-AlloyChatOutput {
+    $chatLog = Join-Path $fixture 'chat-send.txt'
+    & $godot --headless --audio-driver Dummy --path $project --no-header --quit-after 150 --script res://tools/alloy/chat_send_check.gd -- $env:NWNANALOG_SPELL_PLAYERS $game 2>&1 |
+        Out-File -LiteralPath $chatLog -Encoding utf8
+    if ($LASTEXITCODE -or (Select-String -LiteralPath $chatLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+        !(Select-String -LiteralPath $chatLog -SimpleMatch 'CX chat desktop requests=41 party=19 feedback=6 stale=refused' -Quiet)) {
+        Get-Content -LiteralPath $chatLog -Tail 14
+        throw 'Outgoing CX desktop requests failed.'
+    }
+    & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-chat
+    if ($LASTEXITCODE) { throw 'CX outgoing chat packets failed.' }
+}
+
+Test-AlloyChatOutput
+$env:NWNANALOG_CHAT_FEEDBACK = "$env:NWNANALOG_SPELL_PLAYERS.feedback"
+
 # A second isolated catalog keeps the panel neutral and supplies a different
 # physical ModelLightning cell. Only CX can choose the installed model's tint.
 $modelLog = Join-Path $fixture 'storm-model.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session-model 2>&1 | Out-File -FilePath $modelLog -Encoding utf8
 $rc = $LASTEXITCODE
+$env:NWNANALOG_CHAT_FEEDBACK = $null
+if (@(Select-String -LiteralPath $modelLog -SimpleMatch 'CX feedback ring installed=1 override=1 category=128 borrowed=released').Count -ne 2) {
+    throw 'CX did not receive formatted feedback on both visits.'
+}
 Get-Content $modelLog | Select-String '^CX storm resolved|^CX world check failed|^ERROR' | ForEach-Object { $_.Line }
 if ($rc -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX storm panel released before catalog retirement').Count -ne 1 -or
@@ -432,16 +454,7 @@ if ($rc -or
     throw 'CX storm model session failed.'
 }
 
-$chatLog = Join-Path $fixture 'chat-send.txt'
-& $godot --headless --audio-driver Dummy --path $project --no-header --quit-after 150 --script res://tools/alloy/chat_send_check.gd -- $env:NWNANALOG_SPELL_PLAYERS 2>&1 |
-    Out-File -LiteralPath $chatLog -Encoding utf8
-if ($LASTEXITCODE -or (Select-String -LiteralPath $chatLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
-    !(Select-String -LiteralPath $chatLog -SimpleMatch 'CX chat desktop requests=41 party=19' -Quiet)) {
-    Get-Content -LiteralPath $chatLog -Tail 14
-    throw 'Outgoing CX desktop requests failed.'
-}
-& node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-chat
-if ($LASTEXITCODE) { throw 'CX outgoing chat packets failed.' }
+Test-AlloyChatOutput
 
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-preparation
 if ($LASTEXITCODE) { throw 'CX spell preparation failed in the installed Chapter 1 server session.' }
@@ -544,8 +557,8 @@ foreach ($sessionLog in $log,$modelLog) {
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX chat overlap stock=(True|False) first=typing second=abort$').Count -ne 4) -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat module hours=3 early=3 drawn=3 midnight=retained stale=refused invalid=2 history=stable').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat incoming installed=2 dm=2 bytes=1 clipped=1 rejected=5 stale=refused borrowed=released').Count -ne 2 -or
-        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat outgoing sends=11 focus=30 channels=6 tells=5 suppressed=4 echo=bytes identity=retained prefill=3').Count -ne 2 -or
-        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat party invite=2 accept=1 suppressed=4 cancel=clean').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat outgoing sends=11 focus=30 channels=6 tells=5 suppressed=4 echo=bytes identity=retained prefill=3 feedback=3').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat party invite=2 accept=1 suppressed=4 cancel=clean feedback=3').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat roster snapshots=7 player0=valid control=2 plate=peer guest=unselected duplicate=atomic delete=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat completion reads=8 loss=1 order=reversed cycle=stable duplicates=collapsed hidden=excluded self=excluded tell=closed travel=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat keys enter=2 scalar=1 erase=2 copy=1 cut=1 paste=1 slash=2 cancel=clean').Count -ne 2 -or
