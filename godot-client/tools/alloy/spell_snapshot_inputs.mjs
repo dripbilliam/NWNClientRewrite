@@ -108,6 +108,20 @@ async function verifyUnequip(world) {
       assert.equal(packets.length,i+1);
       assert.equal(item.equipmentOwnerId,world.localObjectId);
     }
+    // The current desktop sends type 38 straight to the session without
+    // asking the admitted CX inventory to close. Check both packet paths.
+    const ownerId = world.localObjectId;
+    await client.inventoryWindow({...scope,ownerId,open:true});
+    const start = packets.length;
+    await client.possessFamiliar({...scope,actorId:ownerId});
+    const previous = world.quickbar[0];
+    try {
+      world.quickbar[0] = {type:38};
+      await client.activateQuickbar({...scope,index:0});
+    } finally { world.quickbar[0] = previous; }
+    assert.equal(client.primaryInventoryOpen,true);
+    assert.deepEqual(packets.slice(start),[[112,6,19],[112,6,19]]);
+    console.log('CX inventory possession direct=sent changed-slot=sent status=absent inventory=open');
   } finally { await client.disconnect(); }
   console.log('CX unequip packets=6 selection-rejections=18 equipment=authoritative');
 }
