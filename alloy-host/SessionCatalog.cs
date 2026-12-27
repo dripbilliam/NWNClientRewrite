@@ -42,6 +42,8 @@ internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposab
         destination[length] = 0;
     }
 
+    partial void ObserveRaster(string name);
+
     public byte[]? Read(string name, ushort type)
     {
         Span<byte> key = stackalloc byte[256];
@@ -67,7 +69,7 @@ internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposab
         Interlocked.Add(ref _bytes, length);
         switch (type)
         {
-            case 3 or 2033: ++_rasters; break;
+            case 3 or 2033: ++_rasters; ObserveRaster(name); break;
             case 6: ++_plts; break;
             case MtrFeed.MtrResType: ++_materials; break;
             case 2022: ++_txis; break;

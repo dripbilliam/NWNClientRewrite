@@ -1189,6 +1189,12 @@ Self-approved in the previous quickbar input and rearrangement scope after verif
 
 On the separate branch allow QuickbarNative to read active slots and callback availability and use the existing Rust-backed Movable checks before sending a single swap to the server-owned buttons. Share the existing hit body between its native callback and the managed query. Allow DrawSlotDrag to use the same pointer input as DrawBar. QuickbarInput.Bridge.cs and QuickbarService.Bridge.cs retain the input lifetime. No changes to TrackSlotDrag, button policy, icon drawing, the original panel transaction or the server protocol.
 
+### 141. Connect item-cell and icon source reads for the custom quickbar in #39
+
+Self-approved under the existing quickbar, standalone icon access and lifetime scope after verifying project 51c0445ca2c7b590542dd68966eb2209b6e7eb08 and matching bundle 3a60b7ff1762f8ad144c6bae9ae354db25b6302b. Before any change to CX, the installed cleric supplied a real paired button and two enchanted shortcuts on both visits in both Vulkan sessions. PlayerItemIcons and ItemArtwork held all ten resident textures. The original button loop drew both spell backgrounds but zero item layers, returned none of the four cell dimensions and saw none of the three rotation flags. QuickbarNative.ItemCells asks the original application and rules table. RadialIcons.CanRotate and the cell-aware Draw require the original object manager and a CGuiIcon. A separate file cannot reach these reads. DrawGuiIcon also requires that pointer and the private layer and palette scratch. A replacement drawer, fabricated pointers or forcing the ready flag would bypass CX.
+
+Allow only the standalone cell, rotation and item artwork inputs at those three sites on the separate CX branch. Share the existing DrawGuiIcon cell drawing body with the held layer IDs and CX IconFrames.Of result. Bind those source fields, including palette rows and texture lifetime, in NWNAnalog ItemArtwork.Bridge.cs. Do not change the original game inputs, button decisions, layout, pairing, frame detection, rotation, layer drawing, shaders or Rust rules. Unverified armor selection, other windows and lifetimes remain separate checks.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

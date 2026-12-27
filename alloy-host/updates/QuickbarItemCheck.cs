@@ -42,9 +42,13 @@ internal static class QuickbarItemCheck
                     false, QuickbarNative.OutlineNone, bg, "");
             }
             view.Focused = view.HasCreature = view.AiActive = true;
+            var catalog = TexRegistry.SessionSource as SessionCatalog ?? throw new InvalidDataException("Missing session files.");
+            if (catalog.FrameReads.Count != 0) throw new InvalidDataException("Raster read before the item test.");
             view.Active = true;
-            present();
-            present();
+            // CX limits first-use frame scans per draw. Leave it enough
+            // presentations to read all ten installed item layers.
+            for (int i = 0; i < 4; ++i) present();
+            catalog.VerifyShortcutFrames(items.EnumerateArray().SelectMany(item => item.GetProperty("names").Deserialize<string[]>()!));
             int cells = 0, rotations = 0, expected = 0, actual = 0, background = 0;
             foreach (var button in buttons.EnumerateArray())
             {
@@ -69,8 +73,69 @@ internal static class QuickbarItemCheck
                 }
             }
             Console.WriteLine($"CX quickbar foreground loose={reentry} cells={cells} rotate={rotations} layers={actual}/{expected} backgrounds={background}");
-            if (expected != 10 || background != 2 || cells != 0 || rotations != 0 || actual != 0)
-                throw new InvalidDataException("Reassess original CX quickbar item reads.");
+            if (expected != 10 || background != 2 || cells != 4 || rotations != 3 || actual != expected)
+                throw new InvalidDataException("Missing restored CX item dimensions, rotations or layers.");
+
+            var pair = view.Slots[4];
+            var sword = ItemArtwork.FindStandaloneItem(pair.Item)!;
+            var shield = ItemArtwork.FindStandaloneItem(pair.Item2)!;
+            QuickbarServiceCheck.CheckPairDrag(view, 4, 3, present, () =>
+            {
+                foreach (var piece in new[] { sword, shield })
+                    foreach (var id in piece.Layers)
+                        if (Resident(id) == 0 || Quads(3, Resident(id), piece.CanRotate, popup: true) != 1)
+                            throw new InvalidDataException("Missing pair at the CX drag pointer.");
+            });
+            // Preserve another owner's reference when the shortcut lets go.
+            using var shared = new PlayerItemIcons(owners);
+            shared.Set(pair.Item2, shield.Kind, shield.Width, shield.Height, shield.CanRotate, shield.Names, shield.Rows);
+            icons.Remove(pair.Item2);
+            present();
+            if (!TexRegistry.TryResident(shield.Layers[0], out uint shieldTex, out _) || Quads(4, shieldTex, false) != 1)
+                throw new InvalidDataException("Withdrawing one owner lost a shared icon.");
+            shared.Dispose();
+            present();
+            if (ItemArtwork.FindStandaloneItem(pair.Item2) != null || Quads(4, shieldTex, false) != 0)
+                throw new InvalidDataException("Withdrawn shield remained on the paired button.");
+            int[] rowsA = [0,256,770,771,1028,1029,1286,1287,1536,1536];
+            int[] rowsB = [0,256,788,795,1042,1063,1290,1302,1536,1536];
+            foreach (var palette in new[] { rowsA, rowsB })
+            {
+                icons.Set(pair.Item, IconKind.Layered, 2, 2, true, ["ihelm_001"], palette);
+                present();
+                var helm = ItemArtwork.FindStandaloneItem(pair.Item)!;
+                if (!TexRegistry.TryResident(helm.Layers[0], out uint texture, out _) ||
+                    Quads(4, texture, true, palette) != 1 || Quads(4, shieldTex, false) != 0)
+                    throw new InvalidDataException("Missing dyed helm or stale shield.");
+            }
+            icons.Set(pair.Item, sword.Kind, sword.Width, sword.Height, sword.CanRotate, sword.Names, sword.Rows);
+            var restored = ItemArtwork.FindStandaloneItem(pair.Item)!;
+            // A reactivated idle texture may be replaced during presentation.
+            // Match the live IDs immediately before and after the draw, then
+            // require the final texture at every layer on the following frame.
+            static uint Resident(TexId id) =>
+                TexRegistry.TryResident(id, out uint texture, out _) ? texture : 0;
+            uint[] before = restored.Layers.Select(Resident).ToArray();
+            present();
+            int reminted = 0;
+            for (int i = 0; i < restored.Layers.Length; ++i)
+            {
+                uint current = Resident(restored.Layers[i]);
+                int count = current == 0 ? 0 : Quads(4, current, restored.CanRotate);
+                if (before[i] != 0 && current != before[i])
+                {
+                    count += Quads(4, before[i], restored.CanRotate);
+                    ++reminted;
+                }
+                if (count != 1)
+                    throw new InvalidDataException($"Restored layer {i}: before={before[i]} current={current} quads={count}.");
+            }
+            present();
+            foreach (var id in restored.Layers)
+                if (Resident(id) == 0 || Quads(4, Resident(id), restored.CanRotate) != 1)
+                    throw new InvalidDataException("Missing restored weapon after texture replacement.");
+            Console.WriteLine($"CX item restore reminted={reminted} first=3 next=3");
+            Console.WriteLine("CX quickbar item shared=held withdrawn=gone palette=changed composite=restored");
         }
         finally
         {
@@ -84,12 +149,12 @@ internal static class QuickbarItemCheck
         }
     }
 
-    private static int Quads(int slot, uint texture, bool rotated)
+    private static int Quads(int slot, uint texture, bool rotated, int[]? palette = null, bool popup = false)
     {
         var layout = QuickbarService.StandaloneButtonLayout(slot, out int held);
         int cell = Enumerable.Range(0, layout.Count).Single(i => layout.ButtonOf(i, held) == slot);
         layout.SlotRect(cell, out float left, out float top, out float right, out float bottom);
-        var layer = UiHostService.Windows(UiHost.Windows.Single(QuickbarService.IsBar).DrawBand);
+        var layer = UiHostService.Windows(popup ? UiLayer.Popup : UiHost.Windows.Single(QuickbarService.IsBar).DrawBand);
         int n = 0;
         foreach (var cmd in layer.Cmds.AsSpan(0, layer.CmdN))
         {
@@ -100,6 +165,10 @@ internal static class QuickbarItemCheck
                 float x = (layer.Verts[a] + layer.Verts[c]) / 2 + cmd.OffX;
                 float y = (layer.Verts[a + 1] + layer.Verts[c + 1]) / 2 + cmd.OffY;
                 if (x <= left || x >= right || y <= top || y >= bottom) continue;
+                if (palette == null ? cmd.Kind != UiDrawKind.Icon :
+                    cmd.Kind != UiDrawKind.IconPlt || cmd.Pal == 0 || cmd.Pal != RadialIconsPlt.Palette ||
+                    !layer.Rows.AsSpan(cmd.RowsAt, palette.Length).SequenceEqual(palette))
+                    throw new InvalidDataException($"Wrong texture or palette rows on button {slot}.");
                 bool vertical = layer.Verts[a + 2] == layer.Verts[b + 2] && layer.Verts[a + 3] < layer.Verts[b + 3];
                 if (vertical != rotated) throw new InvalidDataException($"Incorrect icon rotation on button {slot}.");
                 ++n;

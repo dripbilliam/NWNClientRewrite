@@ -52,7 +52,7 @@ func _read(install: String, path: String) -> bool:
 	for player in players:
 		if not player.has("itemButtons"): continue
 		for item in player.items:
-			var icon: Variant = Bar.item_icon({"text":text, "catalog":catalog}, item, int(player.gender), false)
+			var icon: Variant = Bar.item_icon({"text":text, "catalog":catalog}, item, int(player.gender))
 			if icon is String:
 				push_error(icon)
 				return false

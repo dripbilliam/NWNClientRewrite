@@ -427,7 +427,7 @@ func _nui_item_read(item: Dictionary, life: Array, gender: int, icon_gender: int
 	if icon_gender >= 0:
 		if icon_gender != gender: return []
 		if not is_instance_valid(ui.catalog): return null
-		var icon: Variant = Icons.item_icon(ui, item, icon_gender, true)
+		var icon: Variant = Icons.item_icon(ui, item, icon_gender)
 		if icon is String: return null
 		return [icon.kind, icon.width, icon.height, icon.names, icon.rows, icon.rotate]
 	return [owner_native, owner_known, life[0][2], life[1][2], owner_id, slot,

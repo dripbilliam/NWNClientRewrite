@@ -393,6 +393,44 @@ internal static class QuickbarServiceCheck
         }
     }
 
+    internal static void CheckPairDrag(QuickbarInput view, int from, int to, Action present, Action check)
+    {
+        bool locked = QuickbarKnobs.LockSlots.V;
+        void Point(int button)
+        {
+            var layout = QuickbarService.StandaloneButtonLayout(button, out int held);
+            int cell = Enumerable.Range(0, layout.Count).Single(i => layout.ButtonOf(i, held) == button);
+            layout.SlotRect(cell, out float x0, out float y0, out float x1, out float y1);
+            view.MouseX = (int)((x0 + x1) / 2);
+            view.MouseY = (int)((y0 + y1) / 2);
+        }
+        try
+        {
+            QuickbarKnobs.LockSlots.SetTransient(false);
+            _tipSlot = from;
+            Point(from);
+            view.Left = true;
+            present();
+            Point(to);
+            present();
+            if (!QuickbarService.SlotDragging) throw new InvalidDataException("No paired item drag.");
+            check();
+            view.Left = false;
+            view.MouseX = view.MouseY = -1;
+            present();
+            if (QuickbarService.SlotDragging || Swaps.Count != 0 || Pressed.Count != 0)
+                throw new InvalidDataException("Dropping outside retained or activated a paired button.");
+            Console.WriteLine("CX quickbar pair drag layers=4 release=outside assignments=0");
+        }
+        finally
+        {
+            _tipSlot = -1;
+            view.Left = false;
+            view.MouseX = view.MouseY = -1;
+            QuickbarKnobs.LockSlots.SetTransient(locked);
+        }
+    }
+
     private static int DragIcons(int texture, int x, int y)
     {
         var popup = UiHostService.Windows(UiLayer.Popup);

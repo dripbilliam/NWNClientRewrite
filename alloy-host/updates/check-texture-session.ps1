@@ -367,6 +367,10 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar artwork replacement, sharing, invalid index, malformed name and release passed').Count -ne 2) {
         throw 'Missing CX quickbar artwork lifetime checks.'
     }
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar pair drag layers=4 release=outside assignments=0').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar item shared=held withdrawn=gone palette=changed composite=restored').Count -ne 2) {
+        throw 'Missing item drag, withdrawal or palette replacement.'
+    }
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar cursor icon=\S+ at=\d+,\d+ visible=\d+ changed=\d+ onTop=[1-9]\d* restored=True$').Count -ne 2) {
         throw 'Missing independent sheet overlay over an installed quickbar.'
     }
@@ -392,6 +396,9 @@ foreach ($sessionLog in $log,$modelLog) {
         }
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX custom quickbar reentry=$visit slot=[0-9]+ icon=\S+ loose=$visit grip=cancelled quads=1 covered=refused hidden=keys released=clean$").Count -ne 1) {
             throw 'Missing CX window, spell icon, slot or keyboard release.'
+        }
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX quickbar foreground loose=$visit cells=4 rotate=3 layers=10/10 backgrounds=2$").Count -ne 1) {
+            throw 'Missing paired, rotated or enchanted shortcut layers.'
         }
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX quickbar items reentry=$visit server=4 pair=empty icons=is_resurrec,is_flmstrike blueprint-checks=9 rebound=clean released=True$").Count -ne 1) {
             throw 'Missing CX quickbar item inputs or release.'

@@ -104,6 +104,26 @@ internal static class ItemArtwork
 
     internal static ItemIconSource? FindStandaloneItem(uint item) => Items.GetValueOrDefault(item);
 
+    // CX passes the item's object ID as its icon handle. Missing or withdrawn
+    // records have no texture. The original game's icon pointer is never used.
+    internal static ItemIconSource? ForHandle(nint handle) =>
+        Standalone && (nuint)handle <= uint.MaxValue ? FindStandaloneItem((uint)handle) : null;
+
+    // Supply the same held plain or PLT textures and compacted palette rows
+    // the player published. CX consumes this scratch in the same draw call.
+    internal static int ReadLayers(ItemIconSource source, Span<int> textures, Span<bool> plt, Span<int> rows)
+    {
+        plt.Clear();
+        source.Rows.AsSpan().CopyTo(rows);
+        for (int i = 0; i < source.Layers.Length; ++i)
+        {
+            var layer = source.Layers[i];
+            plt[i] = TexRegistry.KindOf(layer) == TexKind.Plt;
+            textures[i] = TexRegistry.TryResident(layer, out uint name, out _) ? (int)name : 0;
+        }
+        return source.Layers.Length;
+    }
+
     internal static bool StandaloneItemCells(uint item, out int cellsW, out int cellsH)
     {
         if (Items.TryGetValue(item, out var source))

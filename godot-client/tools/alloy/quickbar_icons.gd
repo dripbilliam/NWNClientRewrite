@@ -98,7 +98,7 @@ static func look_icon(ui, item: Dictionary, gender_byte: int) -> Variant:
 
 # Read the received item's icon without entering any CX publication callback.
 # The inventory and NUI use base item cells, the quickbar uses the plan size.
-static func item_icon(ui, item: Dictionary, gender: int, base_cells: bool) -> Variant:
+static func item_icon(ui, item: Dictionary, gender: int) -> Variant:
 	var decoder := ItemIcon.new()
 	var plan := decoder.plan(item, ui.text.tables, gender)
 	if plan.is_empty(): return decoder.failure
@@ -113,14 +113,15 @@ static func item_icon(ui, item: Dictionary, gender: int, base_cells: bool) -> Va
 	var kind := ItemIcon.number(base.get("ModelType"), -1)
 	var size := ItemIcon.small_presentation_for_plan(plan, item, ui.text.tables)
 	if size.is_empty(): return "Unsupported CX item icon"
-	var width := (ItemIcon.number(base.get("InvSlotWidth")) & 255) if base_cells else int(plan.width)
-	var height := (ItemIcon.number(base.get("InvSlotHeight")) & 255) if base_cells else int(plan.height)
+	# CX asks for the base-item cell dimensions, even for armor models.
+	var width := ItemIcon.number(base.get("InvSlotWidth")) & 255
+	var height := ItemIcon.number(base.get("InvSlotHeight")) & 255
 	return {"kind":kind, "width":width, "height":height, "rotate":int(size == "small_r"), "names":names, "rows":rows}
 
 # Both CX windows attach the same catalog-backed item to RadialIcons.
 static func publish_item(ui, generation: int, owner: int, view: int, item_id: int,
 		item: Dictionary, gender: int, inventory: bool) -> String:
-	var icon: Variant = item_icon(ui, item, gender, inventory)
+	var icon: Variant = item_icon(ui, item, gender)
 	if icon is String: return icon
 	if inventory:
 		return ClassDB.class_call_static(BACKEND, &"cx_inv_icon", generation, owner, view, item_id,
