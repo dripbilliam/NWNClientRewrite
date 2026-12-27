@@ -24,7 +24,7 @@ internal static class TargetFrameCheck
         Console.WriteLine("CX target stock mouse=refused assist=off tab=refused lock=0 callbacks=0");
     }
 
-    internal static unsafe void CheckArea(DbId camera, DbId scene)
+    internal static unsafe void CheckArea(DbId camera, DbId scene, ExtenderLog log, Action present)
     {
         if (!GameGate.InGame || sizeof(TabTargetService.WindowObject) != 72 ||
             sizeof(TabTargetService.WindowArea) != 152 || sizeof(TabTargetService.WindowKey) != 36)
@@ -84,6 +84,7 @@ internal static class TargetFrameCheck
         var window = new KeyNames.WindowKeys(keys[15], keys[16], keys[17], keys[18],
             name => codes.GetValueOrDefault(name), key => names.GetValueOrDefault(key, ""));
         CheckKeys(window);
+        MouseServiceCheck.Run(log, window, present);
         string[] bindings = [TabTarget.CycleKey.Default, TabTarget.ClearKey.Default, TabTarget.LockKey.Default];
         if (bindings.Any(name => window.Code(name) <= 0 || window.Code(name) == KeyNames.Code(name)))
             throw new InvalidDataException("Recheck the window and original CX target key codes.");

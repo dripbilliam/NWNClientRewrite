@@ -8,12 +8,12 @@ public static unsafe partial class LiveClient
 {
     // The key lookup and the camera belong to the same controlled-player
     // admission as Interact. Never carry a capture across a player change.
-    private static void StartMouseLook(InteractArea input, int alt)
+    private static void StartMouseLook(InteractArea input)
     {
 #if NWNANALOG_STANDALONE
-        MouseLookService.StartStandalone(_log!, input.Keys, alt);
+        MouseLookService.StartStandalone(_log!, input.Keys);
 #else
-        MouseLookService.StartStandalone(_log!, input.Keys, alt, &ReadMouseAim, &FireMouseTarget,
+        MouseLookService.StartStandalone(_log!, input.Keys, checked((int)input.Keys.Alt), &ReadMouseAim, &FireMouseTarget,
             _feedbackMinors ?? throw new InvalidOperationException("Missing player request protocol for CX MouseLook."),
             &ReadMouseFeedback);
 #endif

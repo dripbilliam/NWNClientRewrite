@@ -1643,6 +1643,12 @@ Verified origin/main e18654e58e050669b54100fd0be629bf9d77d8d9 with matching bund
 
 Limit the correction to the request check in the isolated mouse_look/feedback_bridge.rs. Use the actual attached module, matching owner and presentation thread for incoming player requests. Retain the existing stricter conditions for reading queue facts, targeting, rendering and all input grabs. No new original source edits, data fields, settings or protocol changes.
 
+### 217. Give the v0.18.6 MouseLook controls the current window and its actual key codes
+
+Verified origin/main 49cbf1a2777222c8d38a6e7255c486fd4c7383e3 with matching bundle 38b98ecb44c295378de58227dda7b05aa758ae5f. TargetFrameCheck.Original found that RustHost.MouseLookInit requires the original window, SDL and camera hooks. Calling Initialize would leave a permanent anonymous toggle and crosshair even when those hooks fail. Existing action and cursor knob callbacks call ParseKey and CursorKeysChanged on every bind. Testing the unchanged entry in an installed world with the window key table produced an F binding of 102 while the window delivered 70. The Alt pair is also hardcoded to SDL values. Passing the window to Interact or supplying a new binding only at startup cannot fix those subsequent lookups. Replacing the knob callbacks or converting the window events would bypass CX.
+
+Carry forward the approved MouseLook startup, release and key input scope. Keep ownership in alloy-host/MouseLookService.Bridge.cs. Attach the original Crosshair window and ActionToggle to UiHost, remove the exact registrations on withdrawal or failure, and reuse that same CX window on reentry. Only the two key lookups in the isolated managed/Services/Camera/MouseLookService.cs need conditional access to the current WindowKeys and its Alt input. No changes to the upstream checkout, original-game path, key parser, toggle behavior, draw code, modes, event pump or pointer capture. The native active camera remains a separate dependency.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

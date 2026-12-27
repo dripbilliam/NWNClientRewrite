@@ -60,7 +60,7 @@ public static unsafe partial class LiveClient
             world.Active = input;
             try
             {
-                StartMouseLook(input, keys[2]);
+                StartMouseLook(input);
 #if NWNANALOG_STANDALONE
                 TabTargetService.BindWindowKeys(input.Keys);
                 input.TargetKeysBound = true;
@@ -200,7 +200,14 @@ public static unsafe partial class LiveClient
                         ReleaseFlight();
 #endif
                     }
-                    finally { MouseLookService.StopStandalone(); }
+                    finally
+                    {
+#if NWNANALOG_STANDALONE
+                        MouseLookService.StopStandalone(input.Keys);
+#else
+                        MouseLookService.StopStandalone();
+#endif
+                    }
                     if (RustHost.TargetFireReady || RustHost.AimAssistReady || RustHost.MouseLookReport().FeedbackReady != 0)
                         throw new InvalidOperationException("CX retained a retired mouse target owner.");
                 }
