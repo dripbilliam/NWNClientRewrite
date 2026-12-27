@@ -755,8 +755,35 @@ namespace NWNAnalog.Upgrade
                         }
                     throw new InvalidDataException("No covered free cell.");
                 }
-                Covered(false, worn[^2]);
-                Covered(true, worn[^1]);
+                // Observe the native actions after the actual service (including
+                // its covered-window check), without substituting a receiver.
+                var drops = new List<InvAction>();
+                own.Act += drops.Add;
+                try
+                {
+                    Covered(false, worn[^2]);
+                    Covered(true, worn[^1]);
+
+                    // A covered second click over the very same slot must
+                    // reach DropInWorld, not the Rust same-item shortcut.
+                    var pos = slots[worn[0]];
+                    if (!Pointer(player, 1, true, pos.X, pos.Y) || !Pointer(player, 1, false, pos.X, pos.Y) ||
+                        !own.StickyDragging || !UiHost.AnySuppressChords)
+                        throw new InvalidDataException("Missing carry before the covered double click.");
+                    InventoryService.SetAssociateVisible(true, false);
+                    Pages(1, 0);
+                    other.Fill(view.Model);
+                    if (!InventoryService.AssociateHit(pos.X, pos.Y) ||
+                        !Pointer(player, 1, true, pos.X, pos.Y, 2) || !Pointer(player, 1, false, pos.X, pos.Y, 2) ||
+                        UiHost.HasPointerGrab || own.Dragging || UiHost.AnySuppressChords || actions.Count != 0 ||
+                        !drops.Select(d => d.Oid).SequenceEqual(new[] { worn[^2], worn[^1], worn[0] }) ||
+                        drops.Any(d => d.Kind != InvActKind.Drop || !InventoryService.AssociateHit(d.X, d.Y)))
+                        throw new InvalidDataException($"Missed covered CX drop: {string.Join(',', drops.Select(d => d.Kind))}.");
+                    InventoryService.SetAssociateVisible(false, false);
+                    Pages();
+                    Console.WriteLine("CX inventory covered drag=blocked sticky=blocked double=blocked native=3");
+                }
+                finally { own.Act -= drops.Add; }
                 if (commands.Count != 0 || own.Model.Equipped.Any(it => it.Ghost))
                     throw new InvalidDataException("A covered release reached the player repository.");
                 var selected = new InventoryModel();

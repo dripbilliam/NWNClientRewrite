@@ -8,6 +8,14 @@ internal sealed partial class InventoryWindow
 {
     // Only the server-disclosed second owner has inspection-only access.
     internal bool AssociateView { get; init; }
+
+    // The carry popup owns the press and the source owns a captured
+    // release. Neither identifies which inventory is on top at the drop.
+    private InvHit StandaloneDropHit(float x, float y, out bool inside)
+    {
+        inside = Contains(x, y) && !InventoryService.AssociateHit((int)x, (int)y);
+        return inside ? HitTest(x, y) : default;
+    }
 }
 
 internal sealed partial class InventoryInput

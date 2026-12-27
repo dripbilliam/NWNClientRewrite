@@ -1381,6 +1381,12 @@ Self-approved after verifying origin/main f70111bc1fb59de7f8cd6c3b960d8835fc0d9a
 
 Use only NWNAnalog bridge files to connect each registered inventory to CX's existing SyncKeyboard, real control and focus-loss callbacks and actual per-owner item names. Read the registered keyboard owner through UiHost's own plan, including when the player inventory is closed. Bind the associate's own HUD lifetime to the existing suspended-window input and release facilities, including loss of an active grab. Keep the existing controlled player endpoint, original callbacks, native event order, editing, search, highlighting, server authority and permitted status and page actions. No change to CX source, original game, Rust, gold prompt or drag decisions.
 
+### 173. Supply the existing CX top-window hit to the two player carry paths
+
+Self-approved within the previously authorized inventory overlap scope after verifying origin/main 58aecdbee7fcdf96977a336c9af1724f927e7190 and matching v0.18.6 bundle 8ff25ae0fffd122ac59d3ca4ee1cef4a4bef3209. Reproduced with both actual registered windows, the normal client input route and installed gear. Opening the disclosed read-only inventory after pickup put it on top according to UiHost.HitTest. Both the captured release and click-to-carry still sent Unequip for a covered cell and ghosted the worn items. The surface hit is already correct. The captured release goes to its owner and the popup carry takes the next press. Neither asks the surface to pick a destination. InventoryWindow reads its own non-virtual HitTest and Contains internally. Filtering OnAction would be too late for Rust's same-item double click and would bypass CX's drop handling. Changing global Contains would recurse through UiHost.HitTest.
+
+On the isolated update branch expose only the two destination reads in InventoryWindow.MouseButton and Release for standalone. Supply one coherent local hit and containment result from the project InventoryAssociate.Bridge.cs using the existing native top associate hit at the real pointer position. The sticky path needs that same result before ItemUnder and when calling Drop. CX retains the grab state, double click, item handling, Drop, DropInWorld, blocked-window check, pending marks and policy. No changes to original-game behavior, Rust, window order, drag rules, gold, server authority, pristine sources or the retained client.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
