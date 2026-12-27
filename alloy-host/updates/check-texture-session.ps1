@@ -4,7 +4,8 @@
 param(
     [Parameter(Mandatory)][string]$BuildRoot,
     [Parameter(Mandatory)][string]$Key,
-    [Parameter(Mandatory)][string]$RustLibrary
+    [Parameter(Mandatory)][string]$RustLibrary,
+    [switch]$MenuOnly
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -57,6 +58,7 @@ try {
 $queue = [Collections.Generic.Queue[string]]::new()
 $visited = [Collections.Generic.HashSet[string]]::new()
 $queue.Enqueue('tools/alloy/texture_locations_check.gd')
+$queue.Enqueue('tools/alloy/menu_pin_check.gd')
 while ($queue.Count) {
     $script = $queue.Dequeue()
     if (!$visited.Add($script)) { continue }
@@ -75,6 +77,28 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 [void][IO.Directory]::CreateDirectory("$project/.godot")
 # This isolated project includes only explicit script loads and has no global classes.
 [IO.File]::WriteAllText("$project/.godot/global_script_class_cache.cfg", "list=[]`n")
+$env:NWNANALOG_SPELL_PLAYERS = Join-Path $fixture 'spell-players.json'
+& node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS
+if ($LASTEXITCODE) { throw 'Installed Chapter 1 spell pools unavailable.' }
+$pinLog = Join-Path $fixture 'menu-pins.txt'
+$beforeChecks = $env:CX_SELFCHECK
+$beforeMenu = $env:NWNANALOG_MENU_CHECK
+try {
+    $env:CX_SELFCHECK = '1'
+    $env:NWNANALOG_MENU_CHECK = '1'
+    & $godot --headless --audio-driver Dummy --path $project --no-header --quit-after 150 --script res://tools/alloy/menu_pin_check.gd -- $game 2>&1 |
+        Out-File -LiteralPath $pinLog -Encoding utf8
+    if ($LASTEXITCODE -or (Select-String -LiteralPath $pinLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+        @(Select-String -LiteralPath $pinLog -Pattern '^CX pin control .*ready=False token=0 self=none$').Count -ne 5) {
+        Get-Content -LiteralPath $pinLog -Tail 24
+        throw 'Missing installed menu pin input checks.'
+    }
+    Get-Content -LiteralPath $pinLog | Select-String '^CX pin |^CX commands '
+} finally {
+    $env:CX_SELFCHECK = $beforeChecks
+    $env:NWNANALOG_MENU_CHECK = $beforeMenu
+}
+if ($MenuOnly) { return }
 # Only the gameplay producer runs here. Its admitted physical records are
 # consumed below by the isolated v0.18.6 player window on both catalogs.
 $sourceLog = Join-Path $fixture 'physical.txt'
@@ -95,9 +119,6 @@ $env:NWNANALOG_CHECK_SOURCES = Join-Path $fixture 'preview-sources.json'
 $env:NWNANALOG_WEATHER_INPUTS = Join-Path $fixture 'daynight-area-check.json'
 & node "$source/tools/alloy/weather_inputs.mjs" --install $game --output $env:NWNANALOG_WEATHER_INPUTS --lightning
 if ($LASTEXITCODE) { throw 'Installed Chapter 1 lighting inputs unavailable.' }
-$env:NWNANALOG_SPELL_PLAYERS = Join-Path $fixture 'spell-players.json'
-& node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS
-if ($LASTEXITCODE) { throw 'Installed Chapter 1 spell pools unavailable.' }
 $spellLog = Join-Path $fixture 'spell-inputs.txt'
 $env:NWNANALOG_SPELL_INPUTS = Join-Path $fixture 'spell-inputs.json'
 & $godot --headless --path $source --no-header --quit-after 12000 --script res://tools/alloy/spell_catalog_check.gd -- $game $env:NWNANALOG_SPELL_INPUTS 2>&1 |

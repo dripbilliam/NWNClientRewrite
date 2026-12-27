@@ -231,7 +231,7 @@ struct Client {
  int (*open_area)(int, int, int, double, int, ReadFn, KindFn, LocateFn, TextureFileFn);
  int (*reload_models)(int, const char* const*, int);
 #ifdef NWNANALOG_TEXTURE_CHECK
- int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, int64_t, ItemSlots);
+ int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, int64_t, ItemSlots, SelfAction);
 #else
  int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn);
 #endif
@@ -4108,7 +4108,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (menu_owner || !object_from_id(object_id(args[1]))) return "Invalid item command source";
    menu_owner.emplace(args[1]);
    rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file,
-       static_cast<int64_t>(object_id(args[1])), item_slots);
+       static_cast<int64_t>(object_id(args[1])), item_slots, self_action);
    menu_owner.reset();
 #else
    rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file);

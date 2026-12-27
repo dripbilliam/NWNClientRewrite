@@ -76,12 +76,19 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate,
         delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> file,
         long menuOwner, delegate* unmanaged<long, int, nint,
-            delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> slots)
+            delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> slots,
+        delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> self)
     {
         try
         {
             Upgrade.MenuActionCheck.Source = new MenuActionSource(menuOwner, slots);
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
+            if (Environment.GetEnvironmentVariable("NWNANALOG_MENU_CHECK") == "1")
+            {
+                Upgrade.StartupCheck.Main(["--radial-only"]);
+                Upgrade.MenuPinCheck.Run(Upgrade.MenuActionCheck.Source, self);
+                return 0;
+            }
             using var source = new SessionCatalog(read, kind, locate, file);
             using var next = new SessionCatalog(read, kind, locate, file);
             _testFiles = source;

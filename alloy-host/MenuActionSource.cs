@@ -23,6 +23,51 @@ internal unsafe class MenuActionSource
         _slots = slots;
     }
 
+#if NWNANALOG_STANDALONE
+    private MenuSelfInput? _player;
+#endif
+    private delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> _self;
+
+    internal void BindSelf(uint actor, delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> callback)
+    {
+        if (callback == null) throw new ArgumentNullException(nameof(callback));
+#if NWNANALOG_STANDALONE
+        _player = new MenuSelfInput(actor, SelfAction);
+#else
+        SelfActions.BindStandalone(actor, SelfAction);
+#endif
+        _self = callback;
+    }
+
+    internal void UnbindSelf()
+    {
+        if (_self == null) return;
+        _self = null;
+#if NWNANALOG_STANDALONE
+        _player?.Dispose();
+        _player = null;
+#else
+        SelfActions.UnbindStandalone();
+#endif
+    }
+
+    private bool SelfAction(uint actor, string key, long param, bool activate)
+    {
+        if (_self == null) throw new ObjectDisposedException(nameof(MenuActionSource));
+        ushort spell = 0;
+        byte cls = 0, domain = 0, meta = 0;
+        bool spontaneous = false;
+        if (key is "cast" or "sla")
+            RustHost.SpellUnpackId(param, out spell, out cls, out domain, out meta, out spontaneous);
+        fixed (byte* name = System.Text.Encoding.UTF8.GetBytes(key + "\0"))
+        {
+            int accepted = _self(Source, actor, name, param, spell, cls, domain, meta, spontaneous ? 1 : 0, activate ? 1 : 0);
+            if ((uint)accepted > 1) throw new InvalidOperationException("Lost the live self-action source.");
+            if (activate && accepted == 1) Selection = -2; // Dispatch after CX releases the held menu.
+            return accepted == 1;
+        }
+    }
+
     // Borrow each list only during CX's request. The gameplay owner retains
     // the actual actions until dismissal, including children used by pins.
     private sealed class Read(MenuActionSource menu)

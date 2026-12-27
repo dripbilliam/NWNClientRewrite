@@ -10,37 +10,7 @@ internal sealed unsafe class ItemMenuConnection : MenuActionSource
 {
     internal readonly uint Target;
     internal readonly bool InventoryItem;
-    private delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> _self;
 
-    internal void BindSelf(uint actor, delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> callback)
-    {
-        if (callback == null) throw new ArgumentNullException(nameof(callback));
-        SelfActions.BindStandalone(actor, SelfAction);
-        _self = callback;
-    }
-
-    internal void UnbindSelf()
-    {
-        if (_self == null) return;
-        _self = null;
-        SelfActions.UnbindStandalone();
-    }
-
-    private bool SelfAction(uint actor, string key, long param, bool activate)
-    {
-        ushort spell = 0;
-        byte cls = 0, domain = 0, meta = 0;
-        bool spontaneous = false;
-        if (key is "cast" or "sla")
-            RustHost.SpellUnpackId(param, out spell, out cls, out domain, out meta, out spontaneous);
-        fixed (byte* name = System.Text.Encoding.UTF8.GetBytes(key + "\0"))
-        {
-            int accepted = _self(Source, actor, name, param, spell, cls, domain, meta, spontaneous ? 1 : 0, activate ? 1 : 0);
-            if ((uint)accepted > 1) throw new InvalidOperationException("Lost the live self-action source.");
-            if (activate && accepted == 1) Selection = -2; // Dispatch after CX releases the held menu.
-            return accepted == 1;
-        }
-    }
     internal ItemMenuConnection(uint target, bool inventoryItem, long source, delegate* unmanaged<long, int, nint,
         delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> slots) : base(source, slots)
     {
