@@ -752,6 +752,13 @@ static func _point_shadows_at_budget(state: Dictionary, requested: int) -> bool:
 		and int(point.departing) >= 0 and int(point.departing) <= int(point.fadeReserve) \
 		and int(point.boundMaps) == requested + int(point.departing) and int(state.shadowLights) == int(point.boundMaps)
 
+func _mouse_target_denial(generation: int, view: int, serial: int, kind: int) -> Variant:
+	if session._alloy_renderer.area_clock_version == 18:
+		return ClassDB.class_call_static(&"NwnAlloy", &"cx_mouse_activate",
+				generation, view, serial, 0x7f000000, 0, -1, PackedInt32Array([kind, 17]))
+	return ClassDB.class_call_static(&"NwnAlloy", &"cx_mouse_activate",
+			generation, view, serial, 0x7f000000, PackedInt32Array([kind]))
+
 func _mouse_target_owners(current: Dictionary) -> String:
 	var cx = session.gameplay_ui.alloy_interact
 	var first: Dictionary = result.visits[0].interact
@@ -764,13 +771,11 @@ func _mouse_target_owners(current: Dictionary) -> String:
 			return "CX target service was absent on a world admission"
 	for snapshot in [first, travel]:
 		if int(snapshot.view) == cx.view: return "Retired target owner reused across worlds"
-		var denied: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_mouse_activate",
-				int(snapshot.generation), int(snapshot.view), 1, 0x7f000000, PackedInt32Array([5]))
+		var denied: Variant = _mouse_target_denial(int(snapshot.generation), int(snapshot.view), 1, 5)
 		if not denied is String or denied.is_empty(): return "Retired mouse target owner accepted an action"
 	for bad in [[cx.generation, int(live.targetSerial), 5], [cx.generation, int(live.targetSerial) + 1, -1],
 			[cx.generation - 1, int(live.targetSerial) + 1, 5]]:
-		var denied: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_mouse_activate",
-				bad[0], cx.view, bad[1], 0x7f000000, PackedInt32Array([bad[2]]))
+		var denied: Variant = _mouse_target_denial(bad[0], cx.view, bad[1], bad[2])
 		if not denied is String or denied.is_empty(): return "Invalid mouse target admission accepted"
 	current.mouseTargetRefusals = 5
 	return ""

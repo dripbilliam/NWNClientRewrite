@@ -407,7 +407,11 @@ struct Client {
  int (*cx_tab_state)(int, int64_t, int64_t*, int, float*);
  int (*cx_interact_key)(int, int64_t, int, int, int, int, int*);
  int (*cx_mouse_request)(int, int64_t, const uint8_t*, int);
+#ifdef NWNANALOG_STANDALONE
+ int (*cx_mouse_activate)(int, int64_t, int, uint32_t, int, int, const int*, int, int64_t*);
+#else
  int (*cx_mouse_activate)(int, int64_t, int, uint32_t, const int*, int, int64_t*);
+#endif
  int (*cx_mouse_window)(int, int64_t, const int*, int, int*, float*);
  int (*cx_mouse_walk)(int, int64_t, int*);
  int (*cx_mouse_hide)(int, int64_t, uint32_t, int*);
@@ -3304,7 +3308,11 @@ Method methods[] = {
  {Op::NoteScroll, "note_scroll", "iiiffss", {"generation", "view", "serial", "time", "offset", "up", "down"}},
  {Op::NoteClose, "note_close", "iii", {"generation", "view", "serial"}},
  {Op::CxSpellBegin, "cx_spell_begin", "ilousI", {"generation", "view", "owner", "player", "character", "keys"}},
+#ifdef NWNANALOG_STANDALONE
+ {Op::CxSpellTable, "cx_spell_catalog", "ilaIII", {"generation", "view", "labels", "fields", "costs", "domains"}},
+#else
  {Op::CxSpellTable, "cx_spell_table", "ilaIII", {"generation", "view", "labels", "fields", "costs", "domains"}},
+#endif
  {Op::CxSpellPlayer, "cx_spell_player", "ilIIi", {"generation", "view", "feats", "bonus_feats", "class_count"}},
  {Op::CxSpellClass, "cx_spell_class", "ilisIIIII", {"generation", "view", "index", "name", "fields", "spell_levels", "levels", "known", "slots"}},
  {Op::CxSpellState, "cx_spell_state", "iluvI", {"generation", "view", "hovered", "player_position", "input"}},
@@ -3318,7 +3326,11 @@ Method methods[] = {
  {Op::CxTabState, "cx_tab_state", "il", {"generation", "view"}},
  {Op::CxInteractKey, "cx_interact_key", "iliiii", {"generation", "view", "code", "down", "repeat", "free"}},
  {Op::CxMouseRequest, "cx_mouse_request", "ilB", {"generation", "view", "bytes"}},
+#ifdef NWNANALOG_STANDALONE
+ {Op::CxMouseActivate, "cx_mouse_activate", "iliuiiI", {"generation", "view", "serial", "hovered", "hoveredKind", "spell", "pairs"}},
+#else
  {Op::CxMouseActivate, "cx_mouse_activate", "iliuI", {"generation", "view", "serial", "hovered", "types"}},
+#endif
  {Op::CxMouseWindow, "cx_mouse_window", "ilI", {"generation", "view", "input"}},
  {Op::CxMouseHide, "cx_mouse_hide", "ilu", {"generation", "view", "hit"}},
  {Op::CxMouseWalk, "cx_mouse_walk", "il", {"generation", "view"}},
@@ -4868,7 +4880,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    Variant spell_text(args[2]);
    auto size = Variant(spell_text, "size", nullptr, 0).integer();
    PackedInput data(args[3], as_indices), costs(args[4], as_indices), domains(args[5], as_indices);
-   if (size <= 0 || size > INT32_MAX || size * 3 != data.count) return "Incomplete spell table";
+#ifdef NWNANALOG_STANDALONE
+   constexpr int width = 16;
+#else
+   constexpr int width = 15;
+#endif
+   if (size <= 0 || size > INT32_MAX || size % 5 != 0 || size / 5 * width != data.count) return "Incomplete spell table";
    std::vector<std::string> storage(static_cast<size_t>(size));
    std::vector<const char*> labels(storage.size());
    for (int i = 0; i < size; i++) {
@@ -4991,9 +5008,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::CxMouseActivate: {
    if (!current_window_owner(interact_owner, signed64)) return "Stale mouse target owner";
-   PackedInput types(args[4], as_indices);
    int64_t fire = -1;
+#ifdef NWNANALOG_STANDALONE
+   PackedInput pairs(args[6], as_indices);
+   rc = client.cx_mouse_activate(integers[0], signed64, integers[2], object_ids[3], integers[4], integers[5],
+                                 pairs.indices(), pairs.count, &fire);
+#else
+   PackedInput types(args[4], as_indices);
    rc = client.cx_mouse_activate(integers[0], signed64, integers[2], object_ids[3], types.indices(), types.count, &fire);
+#endif
    if (!rc) result.emplace(fire);
    break;
   }

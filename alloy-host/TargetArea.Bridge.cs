@@ -50,11 +50,16 @@ namespace NWNAnalog.AlloyHost
 {
     internal static class TargetAreaInput
     {
-        internal static void SetView(ref TabTargetService.WindowArea area, DbId camera, DbId scene, uint player)
+        internal static int CameraIndex(DbId camera, DbId scene)
         {
             if (!SceneDb.Cameras.Valid(camera) || !SceneDb.Scenes.Valid(scene) || SceneDb.CamScene[camera.Index] != scene)
                 throw new InvalidOperationException("Missing or stale CX target camera.");
-            int i = camera.Index;
+            return camera.Index;
+        }
+
+        internal static void SetView(ref TabTargetService.WindowArea area, DbId camera, DbId scene, uint player)
+        {
+            int i = CameraIndex(camera, scene);
             area.Eye = DbCamera.PosOf(camera);
             area.Rot = DbCamera.RotOf(camera);
             area.Fov = DbCamera.ViewAngleOf(camera);

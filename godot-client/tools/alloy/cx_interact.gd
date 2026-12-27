@@ -112,8 +112,18 @@ func _activate_target(owner: int, serial: int, binding: Dictionary) -> void:
 	if hovered <= 0 or pointer.last_hit.get("id") != hovered or object.is_empty() \
 			or not _source._interaction_visible(object, hovered, int(object.objectType), Lifetime.token(object)):
 		hovered = Source.INTERACT_INVALID
-	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_mouse_activate",
-			generation, owner, serial, hovered, ui.desktop.target_allowed_types())
+	var result: Variant
+	match session._alloy_renderer.area_clock_version:
+		18:
+			var kind := 0 if hovered == Source.INTERACT_INVALID else int(object.objectType)
+			result = ClassDB.class_call_static(BACKEND, &"cx_mouse_activate",
+					generation, owner, serial, hovered, kind, ui.desktop.target_spell_id(), ui.desktop.target_allowed_pairs())
+		16:
+			result = ClassDB.class_call_static(BACKEND, &"cx_mouse_activate",
+					generation, owner, serial, hovered, ui.desktop.target_allowed_types())
+		_:
+			_failure = "Unrecognized CX targeting interface"
+			return
 	if not result is int:
 		_failure = str(result)
 		return

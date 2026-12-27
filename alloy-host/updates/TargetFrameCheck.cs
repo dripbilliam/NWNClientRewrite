@@ -46,6 +46,12 @@ internal static class TargetFrameCheck
                 area.Width != 0 || area.Height != 0 || area.WindowWidth <= 0 || area.WindowHeight <= 0 ||
                 area.WindowWidth != PresentTarget.Width || area.WindowHeight != PresentTarget.Height)
                 throw new InvalidDataException("CX target area lost its active camera or controlled actor.");
+            var aim = MouseAimInput.Read(camera, scene, player, null, 0);
+            if (sizeof(MouseLookService.WindowObject) != 28 || sizeof(MouseLookService.WindowAim) != 72 ||
+                aim.Eye != area.Eye || aim.Rot != area.Rot || aim.Width != area.Width || aim.Height != area.Height ||
+                aim.WindowWidth != area.WindowWidth || aim.WindowHeight != area.WindowHeight ||
+                aim.Near != area.Near || aim.Fov != area.Fov || aim.Player != player || aim.Count != 0 || aim.Objects != null)
+                throw new InvalidDataException("Mouse and target camera owners disagree.");
             foreach (var row in visit.GetProperty("rows").EnumerateArray())
             {
                 uint id = row.GetProperty("id").GetUInt32();
@@ -62,6 +68,12 @@ internal static class TargetFrameCheck
             TabTargetService.WindowArea stale = default;
             TargetAreaInput.SetView(ref stale, camera, default, source[0].GetProperty("self").GetUInt32());
             throw new InvalidDataException("A detached area borrowed the active target camera.");
+        }
+        catch (InvalidOperationException e) when (e.Message == "Missing or stale CX target camera.") { }
+        try
+        {
+            MouseAimInput.Read(camera, default, source[0].GetProperty("self").GetUInt32(), null, 0);
+            throw new InvalidDataException("A detached area borrowed the CX aim camera.");
         }
         catch (InvalidOperationException e) when (e.Message == "Missing or stale CX target camera.") { }
         using var notes = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));

@@ -8,6 +8,36 @@ const BarCheck = preload("res://tools/alloy/quickbar_spell_check.gd")
 const Bar = preload("res://tools/alloy/quickbar_icons.gd")
 const Data = preload("res://tools/alloy/cx_spell_data.gd")
 
+func _target_actions(desktop, labels: Array, count: int) -> Array:
+	if not ClassDB.class_has_method(&"NwnAlloy", &"cx_spell_catalog") or ClassDB.class_has_method(&"NwnAlloy", &"cx_spell_table"):
+		return []
+	var result := []
+	desktop.target = {"type":40}
+	if desktop.target_spell_id() != -1 or desktop.target_allowed_pairs() != PackedInt32Array([5,17,6,17,7,17,9,17,10,17]): return []
+	desktop.target = {"type":45, "objectMask":513, "cursor":103, "badCursor":105}
+	if desktop.target_spell_id() != -1 or desktop.target_allowed_pairs() != PackedInt32Array([5,103,2,103]): return []
+	desktop.target = {"type":7}
+	if desktop.target_allowed_pairs() != PackedInt32Array([5,7,9,7,10,7]): return []
+	# Identical recipient kinds still carry different physical cursors.
+	desktop.objects[1] = {"item":{"properties":[{"type":80},{"type":70}]}}
+	desktop.target = {"type":1, "itemId":1, "intParam":0}
+	if desktop.target_spell_id() != -1 or desktop.target_allowed_pairs() != PackedInt32Array([2,55,5,55,10,55,9,55]): return []
+	desktop.target.intParam = 1
+	if desktop.target_spell_id() != -1 or desktop.target_allowed_pairs() != PackedInt32Array([2,33,5,33,10,33,9,33]): return []
+	desktop.objects.clear()
+	for i in count:
+		if str(labels[i * 5]).strip_edges().is_empty(): continue
+		desktop.target = {"type":2, "intParam":i}
+		var spell: int = desktop.target_spell_id()
+		if spell < 0 or spell >= count: continue
+		var pairs: PackedInt32Array = desktop.target_allowed_pairs()
+		if pairs.is_empty(): continue
+		result.append([spell, pairs])
+	desktop.target = {}
+	if desktop.target_spell_id() != -1 or not desktop.target_allowed_pairs().is_empty(): return []
+	print("CX mouse prompts examine=5 script=2 attack=3 withdrawn=0 spells=", result.size())
+	return result
+
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() != 2 or not _read(args[0], args[1]):
@@ -119,6 +149,11 @@ func _read(install: String, path: String) -> bool:
 	for i in count:
 		for j in 15:
 			if old[i * 15 + j] != fields[i * 16 + j]: return false
+	var desktop := preload("res://systems/native_game_desktop.gd").new()
+	desktop.rules = rules
+	var actions := _target_actions(desktop, labels, count)
+	desktop.free()
+	if actions.is_empty(): return false
 	var inventory_words := {}
 	for ref in preload("res://tools/alloy/cx_inventory.gd").WORDS:
 		var word: Dictionary = text.fetch_reference(ref)
@@ -126,7 +161,7 @@ func _read(install: String, path: String) -> bool:
 		inventory_words[str(ref)] = str(word.text)
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null: return false
-	file.store_string(JSON.stringify({"labels": labels, "fields": fields, "bar": bar, "featIcons": feat_icons, "inventoryWords": inventory_words,
+	file.store_string(JSON.stringify({"labels": labels, "fields": fields, "mouseActions": actions, "bar": bar, "featIcons": feat_icons, "inventoryWords": inventory_words,
 		"inventoryKeys": preload("res://tools/alloy/cx_inventory.gd").KEYS}))
 	file.close()
 	print("Installed CX spell rows ", count, " retained=15 current=16")

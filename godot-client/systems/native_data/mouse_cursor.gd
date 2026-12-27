@@ -64,24 +64,28 @@ static func target_types(binding: Dictionary,mask: int=0,property_type: int=-1) 
 		4:
 			if int(binding.get("spellId",-1))<0: return PackedInt32Array([5])
 	return _masked_types(SPELL_KINDS,mask)
+# CActionTarget stores the allowed cursor per entry, before recipient vetoes.
+static func target_cursors(binding: Dictionary,property_type: int=-1) -> Vector2i:
+	var type:=int(binding.get("type",0))
+	if type==45:return Vector2i(int(binding.get("cursor",29)),int(binding.get("badCursor",31)))
+	if type in [6,7,10,40,41]:
+		var good:=int({6:11,7:7,10:29,40:17,41:37}[type])
+		return Vector2i(good,good+2)
+	if type==3:return Vector2i(37,39)
+	if type==1 and property_type in [55,70,80]:
+		var good:=int({55:41,70:33,80:55}[property_type])
+		return Vector2i(good,good+2)
+	if type==4:return Vector2i(37 if int(binding.get("spellId",-1))<0 else 29,39)
+	return Vector2i(29,31)
+
 static func target(binding: Dictionary,kind: int,is_self: bool,mask: int=0,property_type: int=-1) -> Dictionary:
-	var type:=int(binding.get("type",0)); var good:=29; var bad:=31
+	var type:=int(binding.get("type",0))
+	var cursors:=target_cursors(binding,property_type)
 	var valid:=target_types(binding,mask,property_type).has(kind)
-	if type==45:
-		good=int(binding.get("cursor",29)); bad=int(binding.get("badCursor",31))
-	elif type in [6,7,10,40,41]:
-		good={6:11,7:7,10:29,40:17,41:37}[type]; bad=good+2
-		if type!=40 and is_self: valid=false
-	elif type==3:
-		good=37; bad=39
-	elif type==1 and property_type in [55,70,80]:
-		good={55:41,70:33,80:55}[property_type]; bad=good+2
-	elif type==4:
-		if int(binding.get("spellId",-1))<0: good=37
-		bad=39
-	elif kind==5:
+	if type in [6,7,10,41] and is_self: valid=false
+	if kind==5 and type not in [45,6,7,10,40,41,3,4] and not (type==1 and property_type in [55,70,80]):
 		valid=valid and (mask & (1 if is_self else 2))!=0
-	var result:=selection(good if valid else bad); result.valid=valid; return result
+	var result:=selection(cursors.x if valid else cursors.y); result.valid=valid; return result
 static func world(hit: Dictionary,objects: Dictionary,actor_id: int,cursors: Dictionary,players: Array=[]) -> Dictionary:
 	if hit.is_empty(): return selection(5,true)
 	var id:=int(hit.get("id",-1)); var object: Dictionary=objects.get(id,{})

@@ -81,6 +81,9 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly]
     public static int CxMouseActivate(int generation, long view, int serial, uint hovered,
+#if NWNANALOG_STANDALONE
+        int hoveredKind, int spell,
+#endif
         int* types, int count, long* result)
     {
         try
@@ -89,20 +92,34 @@ public static unsafe partial class LiveClient
             if (!input.MouseActive || result == null || serial <= input.TargetSerial || input.ActivatingTarget ||
                 count < 0 || (types == null && count != 0))
                 throw new InvalidOperationException("Invalid or stale CX mouse target admission.");
+#if NWNANALOG_STANDALONE
+            var action = MouseLookService.WindowAction.Borrow(serial, input.Player, hovered, hoveredKind,
+                spell, types, count, _spells?.Generation == generation ? _spells.Input : null);
+#endif
             input.ActivatingTarget = true;
             int previous = input.TargetSerial;
             input.TargetSerial = serial;
             try
             {
+#if NWNANALOG_STANDALONE
+                if (!MouseLookService.ActivateStandalone(ref action))
+#else
                 if (!MouseLookService.ActivateStandalone(serial, hovered, types, count))
-                {
-                    input.TargetSerial = previous;
+#endif
                     throw new InvalidOperationException("CX refused mouse target admission.", input.AimError);
-                }
                 ++input.TargetAdmissions;
+#if NWNANALOG_STANDALONE
+                input.TargetKinds = action.PairCount;
+#else
                 input.TargetKinds = count;
+#endif
                 input.TargetHover = hovered;
                 *result = input.TargetFire;
+            }
+            catch
+            {
+                input.TargetSerial = previous;
+                throw;
             }
             finally
             {
@@ -149,19 +166,8 @@ public static unsafe partial class LiveClient
             finally { input.ReadingAim = false; }
             if ((uint)count > (uint)input.AimObjects.Length || input != _interact?.Active)
                 throw new InvalidDataException("Invalid CX aim object list.");
-            var camera = _area.Camera;
-            if (!SceneDb.Cameras.Valid(camera)) throw new InvalidOperationException("Missing CX aim camera.");
-            int i = camera.Index;
             fixed (MouseLookService.WindowObject* objects = input.AimObjects)
-            {
-                *result = new MouseLookService.WindowAim
-                {
-                    Eye = DbCamera.PosOf(camera), Rot = DbCamera.RotOf(camera),
-                    Fov = DbCamera.ViewAngleOf(camera), Width = SceneDb.CamViewW[i],
-                    Height = SceneDb.CamViewH[i], Near = SceneDb.CamNear[i],
-                    Player = input.Player, Count = count, Objects = count != 0 ? objects : null
-                };
-            }
+                *result = MouseAimInput.Read(_area.Camera, _area.Scene, input.Player, objects, count);
             ++input.AimReads;
             input.AimCount = count;
             return 1;

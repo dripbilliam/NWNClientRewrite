@@ -866,14 +866,16 @@ func cast_target_spell_id(binding: Dictionary) -> int:
 	return int(children[slot]) if slot<children.size() else -1
 func cast_target_spell(binding: Dictionary) -> Dictionary:
 	return rules.row("spells",cast_target_spell_id(binding))
+func target_spell_id() -> int:
+	var type:=int(target.get("type",0))
+	if type not in [1,2,4,44] or type==1 and _target_property_type()!=15:return -1
+	return cast_target_spell_id(target)
 func target_preview_descriptor() -> Dictionary:
 	var type:=int(target.get("type",0))
 	if type==45:
 		var data: Variant=state.get("scriptTargetingData")
 		return data if data is Dictionary and _target_input_current() else {}
-	if type not in [1,2,4,44] or type==1 and int(item_target_property(target).get("type",-1))!=15:
-		return {}
-	var spell_id:=cast_target_spell_id(target)
+	var spell_id:=target_spell_id()
 	if spell_id<0: return {}
 	var overrides: Variant=state.get("spellTargetingOverrides")
 	var override: Variant=overrides.get(str(spell_id),overrides.get(spell_id)) if overrides is Dictionary else null
@@ -1020,11 +1022,19 @@ func target_allowed_types() -> PackedInt32Array:
 	if target.is_empty():return PackedInt32Array()
 	if int(target.get("type",0))==DM_CREATOR_TARGET:return _dm_hit_types(int(target.objectType))
 	return Cursor.target_types(target,_target_spell_mask(),_target_property_type())
+const DM_PLACEMENT_CURSOR:=47
+func target_allowed_pairs() -> PackedInt32Array:
+	var pairs:=PackedInt32Array()
+	var cursor:=DM_PLACEMENT_CURSOR if int(target.get("type",0))==DM_CREATOR_TARGET else Cursor.target_cursors(target,_target_property_type()).x
+	for kind in target_allowed_types():
+		pairs.append(kind)
+		pairs.append(cursor)
+	return pairs
 func target_cursor(id: int,has_ground: bool=false) -> Dictionary:
 	if int(target.get("type",0))==DM_CREATOR_TARGET:
 		var family:=int(target.objectType)
 		var valid: bool=has_ground and dm_placement_current(int(target.requestId)) and dm_creator_hit_allowed(id,family)
-		return {"valid":valid,"id":47 if valid else 27,"centered":false,"allow_pressed":true}
+		return {"valid":valid,"id":DM_PLACEMENT_CURSOR if valid else 27,"centered":false,"allow_pressed":true}
 	if target.is_empty(): return {}
 	var object: Dictionary=objects.get(id,{})
 	var kind:=int(object.get("objectType",2 if has_ground else 0))

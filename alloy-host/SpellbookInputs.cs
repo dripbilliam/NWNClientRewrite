@@ -72,6 +72,22 @@ public static unsafe partial class LiveClient
         try
         {
             var session = Spellbook(generation, view);
+#if NWNANALOG_STANDALONE
+            if (text == null || labels <= 0 || fields == null || count < 16 || count % 16 != 0 ||
+                labels != count / 16 * 5 || costs == null || costCount != 6 || domainCount < 0 ||
+                domainCount % 10 != 0 || domainCount > 2560 || domainCount > 0 && domains == null)
+                throw new InvalidDataException("Incomplete CX spell catalog.");
+            var names = new string[labels];
+            for (int i = 0; i < labels; i++) names[i] = Text(text[i]);
+            var meta = new byte[7];
+            for (int i = 0; i < costCount; ++i) meta[i + 1] = checked((byte)costs[i]);
+            var rows = new Dictionary<byte, uint[]>();
+            for (int i = 0; i < domainCount; i += 10)
+                rows.Add((byte)(i / 10), new ReadOnlySpan<uint>(domains + i, 10).ToArray());
+            StandaloneSpellCatalog.PublishSession(session.Input, names, new ReadOnlySpan<int>(fields, count));
+            session.Input.MetaCosts = meta;
+            session.Input.Domains = rows;
+#else
             if (text == null || fields == null || count < 15 || count % 15 != 0 || labels != count / 3 ||
                 costs == null || costCount != 6 || domainCount < 0 || domainCount % 10 != 0 ||
                 domainCount > 2560 || domainCount > 0 && domains == null)
@@ -97,6 +113,7 @@ public static unsafe partial class LiveClient
             data.Domains.Clear();
             for (int i = 0; i < domainCount; i += 10)
                 data.Domains.Add((byte)(i / 10), new ReadOnlySpan<uint>(domains + i, 10).ToArray());
+#endif
             session.ClassesReceived = -1;
             return 0;
         }
@@ -445,12 +462,25 @@ internal sealed unsafe class SpellbookConnection : IDisposable
 
     public void Dispose()
     {
-        if (Installed)
+        try
         {
-            try { KnobPanelService.StandaloneKeys(null); }
-            finally { SpellbookService.ReleaseStandalone(); }
+            if (Installed)
+            {
+                try { KnobPanelService.StandaloneKeys(null); }
+#if NWNANALOG_STANDALONE
+                finally { SpellbookService.ReleaseStandalone(Input); }
+#else
+                finally { SpellbookService.ReleaseStandalone(); }
+#endif
+            }
         }
-        Installed = false;
-        Events.Clear();
+        finally
+        {
+            Installed = false;
+            Events.Clear();
+#if NWNANALOG_STANDALONE
+            if (StandaloneSpellCatalog.Owner == Input) StandaloneSpellCatalog.Release(Input);
+#endif
+        }
     }
 }

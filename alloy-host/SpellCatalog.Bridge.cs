@@ -44,6 +44,14 @@ internal static class StandaloneSpellCatalog
         SpellbookNative.ClearCaches();
     }
 
+    // Gameplay prompts can precede the first spell window. The controlled
+    // player owns the table from its first complete publication until release.
+    internal static void PublishSession(SpellbookInput input, ReadOnlySpan<string> text, ReadOnlySpan<int> fields)
+    {
+        Publish(input, text, fields);
+        if (_owner == null) Bind(input);
+    }
+
     internal static void Publish(SpellbookInput input, ReadOnlySpan<string> text, ReadOnlySpan<int> fields)
     {
         const int width = 16;
