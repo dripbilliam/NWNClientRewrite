@@ -46,6 +46,7 @@ public sealed unsafe partial class HotkeyServerLinkService
         if (_receiver != null || ServerPolicy.Send != null)
             throw new InvalidOperationException("CX server link is already bound.");
         var current = new Receiver();
+        ServerPolicy.OnClear(HotkeyConsent.Reset);
         if (!PolicyCommand.Value) throw new InvalidOperationException("CX could not register /policy.");
         if (cxrs_server_link_open(&OnPresentToken, &OnArmSet, &OnPolicyApply) != 1)
             throw new InvalidOperationException("CX rejected the device receiver.");
@@ -68,6 +69,15 @@ public sealed unsafe partial class HotkeyServerLinkService
         if (_receiver is not { } current || current.Thread != Environment.CurrentManagedThreadId || current.Busy)
             throw new InvalidOperationException("CX device access outside the connection owner.");
         return current;
+    }
+
+    internal static void Announce(Action accept)
+    {
+        var current = RequireReceiver();
+        if (current.Failed) throw new InvalidOperationException("CX device receiver failed.");
+        current.Busy = true;
+        try { accept(); }
+        finally { current.Busy = false; }
     }
 
     internal static bool ReceiveStandalone(ReadOnlySpan<byte> bytes)
@@ -98,8 +108,7 @@ public sealed unsafe partial class HotkeyServerLinkService
         try
         {
             cxrs_server_link_close();
-            try { HotkeyConsent.Reset(); }
-            finally { HotkeyStore.BeginSession(); }
+            HotkeyStore.BeginSession();
         }
         finally
         {

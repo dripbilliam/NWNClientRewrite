@@ -1,0 +1,8 @@
+<Project>
+  <!-- These targets use the pinned v0.18.6 sources. Product.Version reads
+       this assembly attribute, including when the host renames the DLL. -->
+  <PropertyGroup>
+    <InformationalVersion>v0.18.6</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>

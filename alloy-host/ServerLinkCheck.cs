@@ -1,6 +1,9 @@
 using CX.Framework;
 using CX.Services.Camera;
 using CX.Services.Hotkeys;
+#if NWNANALOG_STANDALONE
+using FreeCam = CX.Services.Camera.PhotoMode;
+#endif
 
 namespace NWNAnalog.AlloyHost;
 
@@ -11,7 +14,14 @@ internal static class ServerLinkCheck
     internal static string Run()
     {
         var log = new ExtenderLog();
+#if NWNANALOG_STANDALONE
+        RustHost.Attach(log);
+        KnobGroup.Log = log;
+        using var owner = new RendererSession(log);
+        new PhotoModeService().Initialize(log, owner.Hooks);
+#else
         FreeCameraService.RegisterStandalone(log);
+#endif
         var master = FreeCam.Enabled;
         bool initial = master.V;
         var events = new List<(byte Minor, string Body)>();
@@ -47,6 +57,9 @@ internal static class ServerLinkCheck
         Require(initial && !master.Enforced && ServerPolicy.Count == 0 && ServerPolicy.Send == null, "clean startup");
         // Fail after the refresh sender has been registered. Rust must return
         // through the callback, and no subsequent change can reuse the sender.
+#if NWNANALOG_STANDALONE
+        HotkeyServerLinkService.StartStandalone(log, (minor, body) => events.Add((minor, body)));
+#endif
         bool rejected = false;
         try
         {
@@ -57,6 +70,9 @@ internal static class ServerLinkCheck
         {
             rejected = !error.ToString().Contains("test callback detail", StringComparison.Ordinal);
         }
+#if NWNANALOG_STANDALONE
+        finally { HotkeyServerLinkService.StopStandalone(); }
+#endif
         Require(rejected && announced.Count >= 2, "announcement callback failure");
         announced.Clear();
         Capabilities.Refresh();

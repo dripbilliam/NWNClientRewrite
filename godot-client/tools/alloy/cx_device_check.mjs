@@ -172,6 +172,26 @@ test('CX announcements precede module-ready, with exact device properties, optio
  await session.disconnect();
 });
 
+test('CX sky reports keep their four signed integer fields in order on the admitted connection',async()=>{
+ const {session,submit,receive,command,sent}=linkFixture();
+ await submit();
+ const opened=once(session,'message'),delivery=receive(confirmation);
+ await opened;
+ const properties=[['cx_sky_state',2],['cx_sky_refused',0],['cx_sky_held',0x7fffffff],['cx_sky_report',7]];
+ await assert.rejects(command({...version,name:properties[0][0]}));
+ await command(enabled);await command({...version,value:18006});await command(complete);await delivery;
+ for(const [name,value] of properties){
+  const field={kind:'cx-property',name,value};
+  await command(field);
+  checkProperty(sent.at(-1),field);
+ }
+ for(const name of ['cx_sky','cx_sky_report2','cx_sky_state\n','cx_sky_active','cx_sky_report\0'])
+  await assert.rejects(command({...version,name}));
+ await assert.rejects(command({...version,name:'cx_sky_report',value:-1}));
+ await session.disconnect();
+ assert.equal(await command({...version,name:'cx_sky_report'}),false);
+});
+
 test('Only a confirmed character with an actual peer endpoint opens a CX device',async()=>{
  for(const missing of [{host:''},{port:undefined}]){
   const {session,submit,receive,privateFrames}=linkFixture();

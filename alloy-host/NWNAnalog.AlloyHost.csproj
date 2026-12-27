@@ -18,6 +18,9 @@
     <CxRs>$(MSBuildThisFileDirectory)../.cache/alloy-host/native/cxrs.dll</CxRs>
   </PropertyGroup>
 
+  <Import Project="updates/CxVersion.props"
+          Condition="$([System.String]::Copy(';$(DefineConstants);').Contains(';NWNANALOG_STANDALONE;'))" />
+
   <!-- Same assembly as the upstream internals. Do not initialize the NWN extender. -->
   <ItemGroup>
     <Compile Include="*.cs" />

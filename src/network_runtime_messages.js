@@ -36,11 +36,13 @@ export function chatSwearFilterDeviceProperty(enabled){
  if(typeof enabled!=='boolean')throw new Error('Invalid native chat swear-filter property');
  return integerDeviceProperty(chatSwearFilterProperty,Number(enabled));
 }
+// SkyEngine answers server requests through the same CX property sender.
+const skyReportProperties=new Set(['cx_sky_state','cx_sky_refused','cx_sky_held','cx_sky_report']);
 // CX supplies the complete login set and any subsequent capability refresh.
 // A version of zero is valid, including withdrawal of a previously live item.
 export function cxDeviceProperty(name,value){
  if(typeof name!=='string'||!Number.isInteger(value)||value<0||value>0x7fffffff||
-    !(name==='CX_ENABLED'?value===1:name==='cx_version'||/^cx_cap_[a-z][a-z0-9_]{0,55}$/.test(name)))
+    !(name==='CX_ENABLED'?value===1:name==='cx_version'||skyReportProperties.has(name)||/^cx_cap_[a-z][a-z0-9_]{0,55}$/.test(name)))
   throw new Error('Invalid CX device property');
  return integerDeviceProperty(encodeGffText(name),value);
 }

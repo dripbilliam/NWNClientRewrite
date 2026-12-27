@@ -23,6 +23,11 @@ internal static class StartupCheck
         if (EngineLink.InClient() != client || SelfCheckGuard.Enabled == client)
             throw new InvalidOperationException("Unexpected client or self-check profile");
         Console.WriteLine($"CX boot logs in {logs}");
+        if (args is ["--check-server-link"])
+        {
+            Console.WriteLine(NWNAnalog.AlloyHost.ServerLinkCheck.Run());
+            return;
+        }
         RustHost.Attach(log);
         KnobGroup.Log = log;
         ShaderResource.Attach();
@@ -48,6 +53,26 @@ internal static class StartupCheck
         {
             CX.Services.Dialog.DialogService.StockReplyRows.Check(
                 args.Length == 3 ? args[1] : "First", args.Length == 3 ? args[2] : "Second");
+            return;
+        }
+        if (args is ["--login-original"])
+        {
+            using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
+            if (RustHost.HotkeyHandshakeInit(owner.Hooks, 0, CX.Services.Hotkeys.HotkeyProtocol.AbuseContact))
+                throw new InvalidDataException("The game login hook started without the game.");
+            new CX.Services.Hotkeys.HotkeyHandshakeService().Initialize(log, owner.Hooks);
+            if (!new Checker(log).ExpectFlushed()) throw new InvalidDataException("CX capabilities self-check failed.");
+            Console.WriteLine($"CX original login hook=unavailable version={Capabilities.PackVersion(Product.Version)} live={Capabilities.Collect(Product.Version).Count}");
+            foreach (var line in Directory.GetFiles(logs, "cx*.log").SelectMany(File.ReadLines))
+                if (line.Contains("HandshakeService") || line.Contains("Capabilities.SelfCheck")) Console.WriteLine(line);
+            return;
+        }
+        if (args is ["--login-standalone"])
+        {
+            using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
+            new CX.Services.Camera.PhotoModeService().Initialize(log, owner.Hooks);
+            LoginCheck.Run(log, installed: false);
+            if (!new Checker(log).ExpectFlushed()) throw new InvalidDataException("CX login self-check failed.");
             return;
         }
         if (args is ["--server-receiver"])

@@ -1735,6 +1735,12 @@ Self-approved after verifying origin/main 6a2e62b419e92df77be9c5451ec5067f1dcebf
 
 Allow only the connection ownership input at that one Clear call on the isolated branch. HotkeyServerLink.Bridge.cs supplies the active receiver and consumes a single pending departure if disconnect already released the holds while the area was still open. Preserve the original gate, native panel sync, renderer and caster retirement. Keep stock clearing for modules without a device owner, normal startup and all policy and consent decisions. Test area first, disconnect first and an unconnected module.
 
+### 232. Supply v0.18.6 accepted login and connection outputs for #55
+
+Verified published main f852390c742ae7f79dc01f3a5947cc0cf439ecf3 and matching standalone bundle 4ba6c0d187a3f012a8f13ef920435bd01c180e64 against the pristine release. LiveServerLink cannot find AcceptStandalone or StopStandalone. The unchanged HotkeyHandshakeInit refused startup with real hook and frame owners. Project assembly metadata alone corrected the native packed version from zero to 18006 but the hook still declined. The original requires HandleServerToPlayerLogin and nine other game symbols. Calling private on_login would install an original-game message pointer and send output through engine memory. Calling Advertise alone would miss Rust's login and the unified managed reset. Capabilities retains private LoggedIn and Send for Refresh and Tell with no disconnect entry.
+
+Carry forward only the approved login, existing device properties and contact callbacks and withdrawal. Share the accepted branch of isolated handshake.rs between the original hook and a named login_bridge.rs declared in services.rs. Share the private managed accepted body and add partial declarations on HotkeyHandshakeService and Capabilities so project HotkeyHandshake.Bridge.cs can bind the real outputs and detach them. Preserve CX's own collection, version packing, withdrawal values, login ordering, contact selection and session reset. With a managed callback only ServerPolicy.Clear clears policy. Use the existing OnClear consent callback. Keep the original game path and no-callback behavior. No fake message handle, advertised key list, replacement policy decisions or stored credentials.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
