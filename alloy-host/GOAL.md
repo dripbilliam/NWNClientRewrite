@@ -1613,6 +1613,12 @@ Verified project 86b8262f0410ac3a8e1d6ae42f4bb85cbeaea1cd on origin/main with ma
 
 Use the approved #49 window input exception only for that local key lookup in the isolated TabTargetService.cs. Select the attached KeyNames.WindowKeys reader for standalone builds, unbound while detached. Keep the owner, admission, rollback and release in NWNAnalog's TargetKeys.Bridge.cs. Preserve the existing five settings, CX parsing, ordering, callbacks, native setter and the original game path. Do not claim the key events, acquisition, actions or the mouse service from this lookup.
 
+### 212. Admit the real v0.18.6 action target in CX MouseLook
+
+Verified origin/main ca0bf3c890b5fc10ba11512e6b3d5a33e21c7a8e with matching bundle f418a9fc73b3047d0cf4f7af0bab7d4853ef2cfe. Under #50 the client now supplies the current action, cursor pairs, hovered kind and installed spell fields. The installed checks passed 751 prompts on each visit. The unchanged Rust service still refused startup and CxMouseActivate still failed to compile at ActivateStandalone. The only public TargetFire operation requires an original action address and a game object address. CoverPick is read during grading only. The ordered pair predicates, hover rules and activation handler are private to mouse_look.rs. Calling the core verdict from our client would bypass those predicates, TabTarget and the action-camera gates.
+
+Apply the approved #50 target input and callback access only on the isolated branch. Share the existing activation handler and hover test between game pointers and a synchronous borrowed window action. Keep the original trampoline, spell consumption, TabTarget first refusal, gates and core verdicts. Limit the changes in existing Rust files to exposing the new modules and sharing the original input, decision and dispatch sites. Keep standalone ownership, data access and bindings in separate target bridge files. Never pass a serial as a pointer. Require a current owner and real aim and TabTarget connections before dispatch. Do not set readiness to run tests. The read-only check may report the native classification of installed inputs without sending actions. This exception does not cover TabTarget implementation, pointer capture, aim startup or feedback.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

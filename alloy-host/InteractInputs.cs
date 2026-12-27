@@ -187,7 +187,19 @@ public static unsafe partial class LiveClient
             {
                 if (input?.MouseActive == true)
                 {
-                    try { ReleaseFlight(); }
+                    try
+                    {
+#if NWNANALOG_STANDALONE
+                        try
+                        {
+                            if (input.MouseTargetBound)
+                                MouseLookService.ReleaseWindowTarget(input.Generation, input.View, input.Player);
+                        }
+                        finally { ReleaseFlight(); }
+#else
+                        ReleaseFlight();
+#endif
+                    }
                     finally { MouseLookService.StopStandalone(); }
                     if (RustHost.TargetFireReady || RustHost.AimAssistReady || RustHost.MouseLookReport().FeedbackReady != 0)
                         throw new InvalidOperationException("CX retained a retired mouse target owner.");
@@ -225,7 +237,7 @@ public static unsafe partial class LiveClient
         internal readonly uint Player = player;
         internal KeyNames.WindowKeys Keys = null!;
 #if NWNANALOG_STANDALONE
-        internal bool TargetKeysBound;
+        internal bool TargetKeysBound, MouseTargetBound;
 #endif
         internal delegate* unmanaged<long, byte*, int> WindowKey;
         internal delegate* unmanaged<long, int, byte*, int, int> WindowName, GameAction;

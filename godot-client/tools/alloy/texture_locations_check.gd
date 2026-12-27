@@ -335,7 +335,10 @@ func run(root: String, scratch: String) -> bool:
 		if ClassDB.class_has_method(&"NwnAlloy", &"check_catalog_menu"):
 			var actions = preload("res://tools/alloy/menu_action_check.gd").new()
 			if not check(actions.install(catalog, root), "Missing installed item actions"): return false
+			var target_source := preload("res://tools/alloy/cx_interact.gd").Source.new()
+			OS.set_environment("NWNANALOG_TARGET_VIEW", str(target_source.get_instance_id()))
 			result = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog_menu", catalog, actions)
+			OS.unset_environment("NWNANALOG_TARGET_VIEW")
 		else:
 			result = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
 		if not physical.is_empty():

@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Runtime.InteropServices;
+using CX.Framework;
 using CX.Services.Camera;
 using CX.Services.Spellbook;
 
@@ -6,12 +8,61 @@ namespace NWNAnalog.Upgrade;
 
 internal static unsafe class MouseTargetCheck
 {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Facts
+    {
+        internal byte TakesObject, Ground, Spell, Kit, ValidHover, Decision;
+    }
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_mouse_target_read(ref MouseLookService.WindowAction action, out Facts facts);
+
+    private static Facts Read(ref MouseLookService.WindowAction action)
+    {
+        if (cxrs_mouse_target_read(ref action, out var facts) != 1)
+            throw new InvalidDataException($"CX refused the installed prompt {action.Serial}, in game {GameGate.InGame}.");
+        return facts;
+    }
+
+    private static int _unexpected;
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static byte RejectUnexpected(int serial, uint id)
+    {
+        ++_unexpected;
+        return 0;
+    }
+
+    private static void CheckOwner(ref MouseLookService.WindowAction action)
+    {
+        long view = long.Parse(Environment.GetEnvironmentVariable("NWNANALOG_TARGET_VIEW")!);
+        const int generation = 1;
+        for (int i = 0; i < 2; ++i)
+        {
+            MouseLookService.BindWindowTarget(generation, view, action.Player, &RejectUnexpected);
+            try
+            {
+                if (RustHost.cxrs_mouse_target_bind(generation, view, action.Player, &RejectUnexpected) != 0 ||
+                    RustHost.cxrs_mouse_target_bind(generation + 1, view, action.Player, null) != 0 ||
+                    MouseLookService.ActivateStandalone(generation, view, ref action) || _unexpected != 0)
+                    throw new InvalidDataException("A duplicate, stale or unready mouse target owner was admitted.");
+            }
+            finally { MouseLookService.ReleaseWindowTarget(generation, view, action.Player); }
+            if (RustHost.cxrs_mouse_target_bind(generation, view, action.Player, null) != 0 ||
+                MouseLookService.ActivateStandalone(generation, view, ref action) || _unexpected != 0)
+                throw new InvalidDataException("A detached mouse owner remained callable.");
+        }
+    }
+
     internal static void Run(SpellbookInput player, uint door, int[] fields)
     {
         if (sizeof(MouseLookService.WindowAction) != 40 || player.Lookup?.Invoke(door) is not { } hover)
             throw new InvalidDataException("Missing installed mouse target or action layout.");
         using var file = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")!));
         int serial = 0, dual = 0, hostile = 0, ground = 0;
+        int cursor = 0, self = 0, manual = 0, rejectedSelf = 0;
+        var before = RustHost.MouseLookReport();
+        if (sizeof(Facts) != 6 || !GameGate.InGame || RustHost.TargetFireReady || RustHost.AimAssistReady)
+            throw new InvalidDataException("Recheck native mouse service availability.");
         foreach (var prompt in file.RootElement.GetProperty("mouseActions").EnumerateArray())
         {
             int spell = prompt[0].GetInt32();
@@ -42,6 +93,35 @@ internal static unsafe class MouseTargetCheck
                         if (kinds[i] == 2) ++ground;
                     }
                 if (j != values.Length) throw new InvalidDataException("Extra spell cursor pair.");
+                var atDoor = Read(ref action);
+                if (atDoor.Spell != 1 || atDoor.Kit != 0 || (atDoor.Ground != 0) != ((action.TargetType & 4) != 0) ||
+                    (atDoor.ValidHover != 0) != ((action.TargetType & 16) != 0))
+                    throw new InvalidDataException("Native CX lost door, ground or spell inputs.");
+                if (atDoor.ValidHover != 0)
+                {
+                    if (atDoor.Decision != 1) throw new InvalidDataException("CX ignored the hovered door.");
+                    ++cursor;
+                }
+
+                var empty = MouseLookService.WindowAction.Borrow(serial, player.PlayerOid, TargetSnapshot.Invalid,
+                    0, spell, pairs, values.Length, player);
+                var noHover = Read(ref empty);
+                if (noHover.ValidHover != 0 || noHover.Decision is not (0 or 2))
+                    throw new InvalidDataException("An absent hover became a cursor click.");
+                if (noHover.Decision == 2)
+                {
+                    if (noHover.Ground != 0 || action.Hostile != 0 || (action.TargetType & 1) == 0)
+                        throw new InvalidDataException("Invalid native self-cast decision.");
+                    ++self;
+                }
+                else ++manual;
+                if ((action.TargetType & 3) == 1)
+                {
+                    var creature = MouseLookService.WindowAction.Borrow(serial, player.PlayerOid, player.PlayerOid,
+                        5, spell, pairs, values.Length, player);
+                    if (Read(ref creature).ValidHover != 0) throw new InvalidDataException("CX missed the creature mask.");
+                    ++rejectedSelf;
+                }
             }
         }
         if (dual == 0 || hostile == 0 || ground == 0) throw new InvalidDataException("Incomplete spell target coverage.");
@@ -50,6 +130,26 @@ internal static unsafe class MouseTargetCheck
         var item = MouseLookService.WindowAction.Borrow(1, player.PlayerOid, TargetSnapshot.Invalid, 0, -1, kit, 8, null);
         if (item.PairCount != 4 || item.Pairs != kit || item.TargetType != 0 || item.Hostile != 0 || item.SpellId != -1)
             throw new InvalidDataException("Nonspell prompt inherited stale spell flags.");
+        var kitFacts = Read(ref item);
+        var single = MouseLookService.WindowAction.Borrow(2, player.PlayerOid, TargetSnapshot.Invalid, 0,
+            -1, kit + 2, 2, null);
+        var dm = Read(ref single);
+        var emptyPairs = MouseLookService.WindowAction.Borrow(3, player.PlayerOid, door, hover.Type,
+            -1, null, 0, null);
+        var none = Read(ref emptyPairs);
+        if (kitFacts.Kit != 1 || kitFacts.Decision != 2 || dm.Kit != 0 || dm.Decision != 0 ||
+            none.TakesObject != 0 || none.Decision != 0 || cursor == 0 || self == 0 || manual == 0 || rejectedSelf == 0)
+            throw new InvalidDataException("Incomplete native action or kit checks.");
+        emptyPairs.PairCount = 1;
+        if (cxrs_mouse_target_read(ref emptyPairs, out _) != 0)
+            throw new InvalidDataException("Native CX accepted a withdrawn pair list.");
+
+        CheckOwner(ref item);
+        if (RustHost.MouseLookReport().Fires != before.Fires || RustHost.TargetFireReady ||
+            RustHost.AimAssistReady || TabTargetService.Lock != 0)
+            throw new InvalidDataException("Reading CX target rules mutated live target state.");
+        Console.WriteLine($"CX mouse rules door={cursor} self={self} manual={manual} mask={rejectedSelf} kit=distinct unready=refused fires=0");
+
         int rejected = 0;
         void Refuse(int kind, int spell, int[] values, SpellbookInput? source)
         {

@@ -10,10 +10,17 @@ public static unsafe partial class LiveClient
     // admission as Interact. Never carry a capture across a player change.
     private static void StartMouseLook(InteractArea input, int alt)
     {
-        MouseLookService.StartStandalone(_log!, input.Keys, alt, &ReadMouseAim, &FireMouseTarget,
+        MouseLookService.StartStandalone(_log!, input.Keys, alt, &ReadMouseAim,
+#if !NWNANALOG_STANDALONE
+            &FireMouseTarget,
+#endif
             _feedbackMinors ?? throw new InvalidOperationException("Missing player request protocol for CX MouseLook."),
             &ReadMouseFeedback);
         input.MouseActive = true;
+#if NWNANALOG_STANDALONE
+        MouseLookService.BindWindowTarget(input.Generation, input.View, input.Player, &FireMouseTarget);
+        input.MouseTargetBound = true;
+#endif
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
@@ -102,7 +109,7 @@ public static unsafe partial class LiveClient
             try
             {
 #if NWNANALOG_STANDALONE
-                if (!MouseLookService.ActivateStandalone(ref action))
+                if (!MouseLookService.ActivateStandalone(generation, view, ref action))
 #else
                 if (!MouseLookService.ActivateStandalone(serial, hovered, types, count))
 #endif
