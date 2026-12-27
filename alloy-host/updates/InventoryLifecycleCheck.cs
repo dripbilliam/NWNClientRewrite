@@ -300,6 +300,20 @@ namespace NWNAnalog.Upgrade
             {
                 WindowInputs.BindFrame();
                 WindowInputs.PublishSession(true);
+                if (!Pointer(input, 1, true, pos.X, pos.Y)) throw new InvalidDataException("Missing modal drag press.");
+                Pointer(input, 0, false, pos.X + 21, pos.Y + 15);
+                if (!view.DragIcon(out var held) || held.Oid != worn || !UiHost.HasPointerGrab)
+                    throw new InvalidDataException("Missing modal drag state.");
+                input.Modal = true;
+                bool modalRead = Native.ModalPanelUp();
+                bool stillHeld = view.Dragging, stillGrabbed = UiHost.HasPointerGrab;
+                bool hit = UiHost.HitTest(pos.X, pos.Y)?.StandsFor == GuiPanel.Inventory;
+                Pointer(input, 1, false, pos.X, pos.Y);
+                bool accepted = Pointer(input, 3, true, pos.X, pos.Y);
+                Pointer(input, 3, false, pos.X, pos.Y);
+                Console.WriteLine($"CX inventory modal supplied={input.Modal} native={modalRead} held={stillHeld} grabbed={stillGrabbed} hit={hit} accepted={accepted} events={menus.Count}");
+                input.Modal = false;
+                if (accepted) ExpectMenu(menus, worn, pos.X, pos.Y, InventoryNative.RadialEquipped);
                 input.PointerState(false, false, false, 1, true);
                 bool Button(bool down) => HudPointer.Revealed(input, 3, down, pos.X, pos.Y, 0);
                 if (!GameGate.InGame || Button(true)) throw new InvalidDataException("Second dispatcher in ordinary HUD.");
