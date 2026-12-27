@@ -1,4 +1,5 @@
 #if NWNANALOG_STANDALONE
+using CX.Framework;
 using CX.Ui;
 
 namespace CX.Framework
@@ -45,6 +46,14 @@ namespace CX.Services.Inventory
             UiHost.ReleaseInventoryGrab(_goldState.Win!);
             _window!.OnFocusLost?.Invoke();
             _goldState.Win!.OnFocusLost?.Invoke();
+            AssociatePointerLost();
+        }
+
+        internal static void AssociatePointerLost()
+        {
+            if (_associate is not { } other) return;
+            UiHost.ReleaseInventoryGrab(other.Surface);
+            other.Surface.OnFocusLost?.Invoke();
         }
 
         internal static bool OwnsStandaloneWindow(Window? window) =>
@@ -53,7 +62,10 @@ namespace CX.Services.Inventory
         internal static bool StandaloneHit(int x, int y) => OwnsStandaloneWindow(UiHost.HitTest(x, y));
 
         internal static bool SuspendedForInput(Window window) =>
+            window == _associate?.Surface ? !AssociatePresented :
             (window == _window || window == _carry.Win || window == _goldState.Win) && InventorySuspended;
+
+        internal static bool AssociatePresented => _associate != null && GameGate.InGame;
 
         internal static bool PlayerPresented => _viewAttached && InventoryVisible;
     }
@@ -64,6 +76,16 @@ namespace CX.Ui
     public static partial class UiHost
     {
         internal static void ReleaseInventoryGrab(Window window) => _grab.ClearWindow(window);
+
+        // Read the actual owner using the same native plan as DispatchText.
+        internal static Window? InventoryKeyboardOwner()
+        {
+            int count = _windows.Count;
+            if (count == 0) return null;
+            Span<RustUiWindowRow> rows = count <= StackRows ? stackalloc RustUiWindowRow[count] : new RustUiWindowRow[count];
+            Fill(rows, Read.Walk);
+            return Top(rows, RustHost.UiPlanKeyboardOwner);
+        }
     }
 }
 #endif

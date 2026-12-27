@@ -15,6 +15,8 @@ namespace CX.Services.Inventory
         internal Action<uint, int, int, uint> Unequip = null!;
         internal bool HasPlayerRepository => PlayerId != InventoryModel.Invalid && _repository?.Owner == PlayerId;
 
+        internal string ItemName(uint oid) => Items.TryGetValue(oid, out var row) ? row.Name : "";
+
         internal void SendUnequip(uint oid, int x, int y, uint target)
         {
             if (!HasPlayerRepository) throw new InvalidOperationException("Retired inventory command owner.");
@@ -87,6 +89,8 @@ namespace CX.Services.Inventory
                 _skin.Raw.BindCatalog(files);
                 _inv.BindWindowKeys(keys);
                 _inv.Word = input.Word;
+                _inv.NameOf = input.ItemName;
+                BindSearchFocus(_inv, _window!);
                 input.BindInteraction(_inv);
                 UiHost.Register(_window!);
                 UiHost.Register(_carry.Win!);
@@ -120,6 +124,7 @@ namespace CX.Services.Inventory
             SyncKeyboard();
             _inv.StickyChanged = null;
             _inv.Act = null;
+            _inv.NameOf = null;
             _gold.Hide();
             EndCarry();
             _goldState.EatDropUp = false;

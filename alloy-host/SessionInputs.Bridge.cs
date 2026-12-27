@@ -25,11 +25,13 @@ internal static partial class WindowInputs
         if (modulePresent && mainMenu || optionsShown && (!modulePresent || !modal))
             throw new ArgumentException("Invalid session or panel lifetime.");
         bool inventoryVisible = InventoryService.PlayerPresented;
+        bool associateVisible = InventoryService.AssociatePresented;
         if (cxrs_ui_host_session_inputs(modulePresent, modal, hudHidden, mainMenu, optionsShown) != 1)
             throw new InvalidOperationException("CX rejected the standalone session inputs.");
         UiHostService.RefreshGateForDbFrame();
         // Existing grabs bypass the new event's hit plan.
         if (inventoryVisible && !InventoryService.PlayerPresented) InventoryService.StandalonePointerLost();
+        else if (associateVisible && !InventoryService.AssociatePresented) InventoryService.AssociatePointerLost();
     }
 
     internal static void ReleaseSession()

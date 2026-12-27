@@ -1375,6 +1375,12 @@ Self-approved after verifying origin/main 92f36d03e14d725f635cf0f0e5fb073c770a11
 
 Permit only sharing the existing InventoryService.cs draw and layout routines on the separate standalone branch with the actual view, surface and per-window scale state. Bind the existing associate repository, page stream, labels and callbacks in the project bridges. Keep player-only warmup, adoption, container, server panel events and placement settings with the player. A container can change its fit independently. Scope the pending standalone face requests, atlas state, layout and holder release to their actual window so late work cannot recreate a retired holder. Keep native font baking, existing skin, emission, clipping, item drawing, frame scheduling, original-game behavior and shaders. No change to input policy, command routing, Rust or the network.
 
+### 172. Bind the second search owner and disclosed inventory names in the project bridges
+
+Self-approved after verifying origin/main f70111bc1fb59de7f8cd6c3b960d8835fc0d9a52 and matching v0.18.6 bundle 8ff25ae0fffd122ac59d3ca4ee1cef4a4bef3209. Both views received actual settings and registered through NewWindow. Three installed admissions and six routed presses or shortcuts focused the second search without a single keyboard claim or accepted text. The existing service callbacks sync only the player, both inventory windows are non-focusable, and the player NameOf still requires CNWCItem pointers. The lookup matched zero of nine disclosed names in each admission. The player-only HUD reveal can also outlive the ordinary HUD and its second editor.
+
+Use only NWNAnalog bridge files to connect each registered inventory to CX's existing SyncKeyboard, real control and focus-loss callbacks and actual per-owner item names. Read the registered keyboard owner through UiHost's own plan, including when the player inventory is closed. Bind the associate's own HUD lifetime to the existing suspended-window input and release facilities, including loss of an active grab. Keep the existing controlled player endpoint, original callbacks, native event order, editing, search, highlighting, server authority and permitted status and page actions. No change to CX source, original game, Rust, gold prompt or drag decisions.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

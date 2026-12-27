@@ -10,7 +10,7 @@ namespace NWNAnalog.Upgrade;
 
 // Observe the normal UiHost walk and the icon submissions it leaves in the
 // draw band. Do not lay out, fill or emit either inventory from the check.
-internal static class InventoryFrameCheck
+internal static unsafe class InventoryFrameCheck
 {
     internal static void Install(ExtenderLog log, HookService hooks)
     {
@@ -93,6 +93,36 @@ internal static class InventoryFrameCheck
                 throw new InvalidDataException("Unexpected inventory dispatch.");
             VerifyHits(primary, first, ownBag);
             VerifyHits(surface, second, otherBag);
+            void Key(int slot, bool ctrl = false)
+            {
+                if (!InventoryService.StandaloneKey((uint)keys[slot], false, ctrl, false, null))
+                    throw new InvalidDataException($"Inventory key {slot} was missed.");
+            }
+            void Search(InventoryWindow target, string query)
+            {
+                if (query.Length is 0 or > 32) throw new InvalidDataException("Missing installed search term.");
+                Key(5, true);
+                if (!target.SearchFocused || !InventoryService.StandaloneKeyboard)
+                    throw new InvalidDataException("Search did not focus the top inventory.");
+                fixed (byte* payload = System.Text.Encoding.UTF8.GetBytes(query + "\0"))
+                    if (!InventoryService.StandaloneKey(0, false, false, false, payload) || target.Search != query)
+                        throw new InvalidDataException("Search missed installed text.");
+                present();
+            }
+            void Clear(InventoryWindow target)
+            {
+                int length = target.Search.Length;
+                for (int i = 0; i < length; ++i) Key(2);
+                Key(1);
+                if (target.Search.Length != 0 || InventoryService.StandaloneKeyboard || UiHost.AnyKeyboardOwner)
+                    throw new InvalidDataException("Inventory search did not release its keyboard.");
+                present();
+            }
+            Search(second, player.Items[ownBag[0]].Name);
+            VerifyHits(primary, first, ownBag);
+            VerifyHits(surface, second, otherBag, InventoryModel.Invalid);
+            Clear(second);
+            VerifyHits(surface, second, otherBag);
             try
             {
                 WindowInputs.PublishSession(true, hudHidden: true);
@@ -110,11 +140,20 @@ internal static class InventoryFrameCheck
             present();
             if (!second.Open || Quads(surface, left) != 0 || Quads(surface, right) != right.Length)
                 throw new InvalidDataException("Closing the player affected the associate.");
+            Search(second, other.Items[otherBag[0]].Name);
+            VerifyHits(surface, second, otherBag, otherBag[0]);
+            Clear(second);
             InventoryService.SetStandaloneVisible(true, false);
             foreach (uint id in ownBag) player.BagAdd(id, player.Items[id].RepoY);
             present();
             VerifyHits(primary, first, ownBag);
             VerifyHits(surface, second, otherBag);
+            var selected = ownBag[reentry ? 1 : 0];
+            Search(first, player.Items[selected].Name);
+            VerifyHits(primary, first, ownBag, selected);
+            VerifyHits(surface, second, otherBag);
+            Clear(first);
+            VerifyHits(primary, first, ownBag);
             InventoryService.SetAssociateVisible(false, false);
             InventoryService.ReleaseAssociate();
             other.EndBackpack();
@@ -135,6 +174,7 @@ internal static class InventoryFrameCheck
         }
         if (ItemArtwork.Standalone || owners.Count != 0 || TextRig.InventoryHasFaces() || !previous.SequenceEqual(UiHost.Windows))
             throw new InvalidDataException("Inventory session survived release.");
+        Console.WriteLine($"CX inventory search reentry={reentry} player=filtered associate=filtered other=unchanged solo=matched restored=all");
         Console.WriteLine($"CX inventory release reentry={reentry} ownerHits=matched close=independent windows=clean faces=clean");
 
         List<uint> Populate(InventoryInput input, JsonElement source, PlayerItemIcons icons)
@@ -169,7 +209,7 @@ internal static class InventoryFrameCheck
         return refs.ToArray();
     }
 
-    private static void VerifyHits(Window surface, InventoryWindow view, List<uint> bag)
+    private static void VerifyHits(Window surface, InventoryWindow view, List<uint> bag, uint? match = null)
     {
         var layer = UiHostService.Windows(surface.DrawBand);
         foreach (uint item in bag)
@@ -187,6 +227,13 @@ internal static class InventoryFrameCheck
                         float y = (layer.Verts[a + 1] + layer.Verts[c + 1]) / 2 + cmd.OffY;
                         if (!view.TryGetHoveredItem(x, y, out uint hit, out _, out _, out _, out _) || hit != item)
                             throw new InvalidDataException($"Inventory quad {item} hit {hit} at {x}/{y}.");
+                        for (int vertex = 0; vertex < 6; ++vertex)
+                        {
+                            float alpha = layer.Verts[a + vertex * VertexBatch.Floats + 7];
+                            float expected = match == null || item == match ? 1f : 0.22f;
+                            if (Math.Abs(alpha - expected) > 0.001f)
+                                throw new InvalidDataException($"Search alpha for {item} was {alpha}, expected {expected}.");
+                        }
                         ++seen;
                     }
                 }

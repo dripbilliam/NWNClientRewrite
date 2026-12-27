@@ -22,7 +22,7 @@ internal sealed partial class InventoryInput
         {
             AssociateView = true,
             Word = Word,
-            NameOf = oid => Items.TryGetValue(oid, out var item) ? item.Name : "",
+            NameOf = ItemName,
             Act = action
         };
         view.BindWindowKeys(keys);
@@ -62,6 +62,7 @@ public sealed unsafe partial class InventoryService
             // The hidden-HUD reveal belongs only to the controlled player.
             Surface.DrawContent = () => { if (GameGate.InGame) Draw(View, Surface, Scale); };
             Surface.DrawOver = () => { if (GameGate.InGame) DrawTip(View, Scale); };
+            BindSearchFocus(View, Surface);
             Surface.PanelTarget = () => owner;
             Surface.ServerOpened = () => Scale.OpenedByServer;
             Surface.OnPanelDisabled = () => { if (View.Open) Close(View, Surface, notify: true); };

@@ -547,6 +547,9 @@ namespace NWNAnalog.Upgrade
                 InventoryService.SetAssociateVisible(true, false);
                 InventoryService.SetAssociateVisible(true, false);
                 Pages(1, 0);
+                var own = InventoryService.StandaloneWindow;
+                // Put the two controls side by side in the detached input check.
+                view.X = own.X + own.W + 8;
                 view.Layout(Metrics.Scale * InventoryKnobs.Size.V, false, true, 1280, 800);
                 other.Fill(view.Model);
                 if (view.Model.Find(ids[0]) < 0 || view.Model.SlotOf(unchecked((uint)equipped[1])) < 0)
@@ -617,21 +620,75 @@ namespace NWNAnalog.Upgrade
                     fixed (byte* text = "é\0"u8)
                         return InventoryService.StandaloneKey(0, false, false, false, text);
                 }
-                void Probe(string kind)
+                void Owner(Window? expected)
                 {
-                    bool typed = EnterText();
-                    Console.WriteLine($"CX inventory associate search {kind} focus={view.SearchFocused} owner={surface.WantsKeyboard} host={UiHost.AnyKeyboardOwner} editing={InventoryService.StandaloneSearchFocused} text={typed}");
-                    if (!GameGate.InGame || !view.SearchFocused || surface.WantsKeyboard || UiHost.AnyKeyboardOwner ||
-                        InventoryService.StandaloneKeyboard || typed || view.Search != "" || primary.WantsKeyboard)
-                        throw new InvalidDataException("Unexpected associate search route.");
+                    bool typing = expected != null;
+                    if (!GameGate.InGame || UiHost.InventoryKeyboardOwner() != expected ||
+                        UiHost.AnyKeyboardOwner != typing || InventoryService.StandaloneSearchFocused != typing ||
+                        InventoryService.StandaloneKeyboard != typing || primary.WantsKeyboard != (expected == primary) ||
+                        surface.WantsKeyboard != (expected == surface) || own.SearchFocused != (expected == primary) ||
+                        view.SearchFocused != (expected == surface))
+                        throw new InvalidDataException($"Search keyboard mismatch player={own.SearchFocused}/{primary.WantsKeyboard} associate={view.SearchFocused}/{surface.WantsKeyboard}.");
                 }
-                Probe("shortcut");
-                if (!Key(0) || !view.Open || view.SearchFocused) throw new InvalidDataException("Escape missed search.");
-                var search = Find(InvHitKind.Search);
-                if (!Pointer(player, 1, true, search.X, search.Y) || !UiHost.HasPointerGrab)
-                    throw new InvalidDataException("Missing associate search press.");
-                Pointer(player, 1, false, search.X, search.Y);
-                Probe("click");
+                void Click(InventoryWindow target, Window frame, bool hold = false)
+                {
+                    for (int y = (int)target.Y; y < target.Y + target.H; y += 3)
+                        for (int x = (int)target.X; x < target.X + target.W; x += 3)
+                        {
+                            if (target.HitTest(x, y).Kind != InvHitKind.Search || UiHost.HitTest(x, y) != frame) continue;
+                            if (!Pointer(player, 1, true, x, y) || !UiHost.HasPointerGrab)
+                                throw new InvalidDataException("Missing search press.");
+                            Owner(frame);
+                            if (!hold) Pointer(player, 1, false, x, y);
+                            return;
+                        }
+                    throw new InvalidDataException("No exposed search field.");
+                }
+                Owner(surface);
+                if (!EnterText() || view.Search != "é" || !Key(0) || !view.Open) throw new InvalidDataException("Search shortcut or Escape failed.");
+                Owner(null);
+                Click(view, surface);
+                if (!EnterText() || view.Search != "éé" || !Key(2) || view.Search != "é")
+                    throw new InvalidDataException("Associate search lost edit.");
+                Click(own, primary);
+                if (!EnterText() || own.Search != "é" || view.Search != "é" || !Key(2) || own.Search != "")
+                    throw new InvalidDataException("Search leaked into the other window.");
+                Click(view, surface);
+                var foreign = new Window(0, 0, 1, 1)
+                {
+                    OnKey = (_, _) => throw new InvalidDataException("Forwarded to a foreign editor."),
+                    OnText = _ => throw new InvalidDataException("Forwarded text to a foreign editor.")
+                };
+                try
+                {
+                    UiHost.RequestKeyboard(foreign, true);
+                    if (InventoryService.StandaloneKeyboard || Key(2) || EnterText() || view.Search != "é")
+                        throw new InvalidDataException("An inventory masked another keyboard owner.");
+                }
+                finally { UiHost.RequestKeyboard(foreign, false); UiHost.Unregister(foreign); }
+                Owner(surface);
+                if (!Key(1) || !view.Open) throw new InvalidDataException("Enter missed search.");
+                Owner(null);
+                Click(view, surface, true);
+                player.Modal = true;
+                Owner(null);
+                if (UiHost.HasPointerGrab || EnterText()) throw new InvalidDataException("Modal retained an inventory grab.");
+                player.Modal = false;
+                Click(view, surface, true);
+                player.PointerState(false, false, false, 1, true);
+                WindowInputs.PublishSession(true, hudHidden: true);
+                if (UiHost.HasPointerGrab || UiHost.AnyKeyboardOwner || view.SearchFocused || EnterText() ||
+                    InventoryService.AssociateHit(targets[ids[0]].X, targets[ids[0]].Y))
+                    throw new InvalidDataException("Player-only reveal retained an associate input.");
+                WindowInputs.PublishSession(true);
+                player.PointerState(false, false, false, 1, false);
+                Owner(null);
+                Click(view, surface);
+                UiHost.NotifyFocusLost();
+                Owner(null);
+                if (view.Search != "é" || own.Search != "" || !Key(5, true) || !Key(2) || view.Search != "")
+                    throw new InvalidDataException("Inventory focus loss changed search content.");
+                Console.WriteLine("CX inventory associate search shortcut=own click=own utf8=kept swap=both modal=clean reveal=clean foreign=blocked focus=clean");
                 Right(player, targets[ids[0]]);
                 var refresh = Find(InvHitKind.Refresh);
                 Pointer(player, 1, true, refresh.X, refresh.Y);
@@ -644,7 +701,9 @@ namespace NWNAnalog.Upgrade
                     throw new InvalidDataException("Inspection bypassed CX focus or closing.");
                 InventoryService.SetAssociateVisible(true, false);
                 Pages(1, 0);
+                Click(view, surface);
                 InventoryService.SetAssociateVisible(false, false);
+                Owner(null);
                 Pages();
                 if (view.Open || !InventoryService.StandaloneWindow.Open)
                     throw new InvalidDataException("Associate server withdrawal affected player.");
@@ -1344,8 +1403,8 @@ namespace NWNAnalog.Upgrade
                     int available = input.Items.Count(row => row.Value.Name.Length != 0);
                     int names = input.Items.Count(row => row.Value.Name.Length != 0 && view.NameOf!(row.Key) == row.Value.Name);
                     Console.WriteLine($"CX inventory search labels={names}/{available}");
-                    if (names != 0 || available != input.Items.Count)
-                        throw new InvalidDataException("Unexpected original inventory name lookup.");
+                    if (names != available || available != input.Items.Count)
+                        throw new InvalidDataException("CX search lost an installed inventory name.");
                     WindowInputs.Attach();
                     try
                     {
