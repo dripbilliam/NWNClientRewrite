@@ -74,10 +74,13 @@ public static unsafe partial class LiveClient
     public static int CheckTextureSession(delegate* unmanaged<byte*, int, byte**, int> read,
         delegate* unmanaged<byte*, int, int> kind,
         delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate,
-        delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> file)
+        delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> file,
+        long menuOwner, delegate* unmanaged<long, int, nint,
+            delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> slots)
     {
         try
         {
+            Upgrade.MenuActionCheck.Source = new MenuActionSource(menuOwner, slots);
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
             using var source = new SessionCatalog(read, kind, locate, file);
             using var next = new SessionCatalog(read, kind, locate, file);
@@ -95,7 +98,7 @@ public static unsafe partial class LiveClient
             Console.Error.WriteLine(_fileError);
             return 1;
         }
-        finally { ClearLightInputs(); _testFiles = _nextFiles = null; InstalledWeatherModels = null; InstalledThunder = null; InstalledUiAudio = null; }
+        finally { Upgrade.MenuActionCheck.Source = null; ClearLightInputs(); _testFiles = _nextFiles = null; InstalledWeatherModels = null; InstalledThunder = null; InstalledUiAudio = null; }
     }
 
     [UnmanagedCallersOnly]

@@ -1557,17 +1557,8 @@ func get_slots(parent_id: int) -> Array:
 		slots.append(menu_slot(item,radial_serial))
 	return slots
 
-# Only the gameplay owner knows which menu member a leaf invokes. CX owns
-# the persisted key, the packed spell id and the decision to offer a pin.
 func menu_slot(item: Dictionary,callback_id: int,from_item: bool=false) -> Array:
-	var binding: Dictionary=item.get("binding",{})
-	var count: Variant=item.get("uses")
-	var handler:=str(item.action if pending_shortcuts.has("index") else item.get("handler",item.action))
-	var param:=int(item.get("payload" if from_item else "command",binding.get("intParam",0)))
-	var child:=bool(item.get("submenu",false)) or item.has("menu") or item.has("children")
-	return [int(item.slot),str(item.label),str(item.icon),"" if count==null else str(count),
-		int(item.get("disabled",false)),handler,param,int(child),callback_id,int(binding.get("classIndex",0)),
-		int(binding.get("domainLevel",0)),int(binding.get("metamagic",0)),int(binding.get("spontaneous",0))]
+	return ItemRadial.menu_slot(item,callback_id,from_item,pending_shortcuts.has("index"))
 
 # The subject of a pinned self action is independent of the held menu.
 # Retain the player admission, never the held target or a callback into it.

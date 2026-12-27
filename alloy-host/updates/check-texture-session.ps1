@@ -67,6 +67,9 @@ while ($queue.Count) {
         $queue.Enqueue($match.Groups[1].Value)
     }
 }
+# The on-demand item labels use the same byte decoder as the live TLK.
+[void][IO.Directory]::CreateDirectory("$project/data")
+Copy-Item -LiteralPath "$source/data/native_text_codepages.json" -Destination "$project/data" -Force
 Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$project/tools/alloy" -Force
 [IO.File]::WriteAllText("$project/project.godot", "config_version=5`n[application]`nconfig/name=`"NWNAnalogTextureCheck`"`n")
 [void][IO.Directory]::CreateDirectory("$project/.godot")
@@ -366,6 +369,10 @@ foreach ($sessionLog in $log,$modelLog) {
     }
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar artwork replacement, sharing, invalid index, malformed name and release passed').Count -ne 2) {
         throw 'Missing CX quickbar artwork lifetime checks.'
+    }
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX radial original windows=0 callbacks=0$').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX item source is_protcircl children=is_circevil,is_circgood activated=0$').Count -ne 2) {
+        throw 'Missing item menu source or original startup control.'
     }
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX armor installed candidates=5 held=5 quads=4/4 pending=\d+$').Count -ne 2 -or
         !(Select-String -LiteralPath $sessionLog -Pattern '^CX armor installed .* pending=[1-9]\d*$' -Quiet) -or

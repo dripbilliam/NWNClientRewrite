@@ -3,16 +3,13 @@ using CX.Framework;
 using CX.Services.Inventory;
 using CX.Services.Radial;
 using CX.Ui;
-using Slot = CX.Services.Radial.RadialService.StandaloneItemSlot;
 
 namespace NWNAnalog.AlloyHost;
 
-internal sealed unsafe class ItemMenuConnection
+internal sealed unsafe class ItemMenuConnection : MenuActionSource
 {
-    internal readonly long Source;
     internal readonly uint Target;
     internal readonly bool InventoryItem;
-    internal int Selection;
     private delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> _self;
 
     internal void BindSelf(uint actor, delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> callback)
@@ -44,59 +41,11 @@ internal sealed unsafe class ItemMenuConnection
             return accepted == 1;
         }
     }
-    private readonly delegate* unmanaged<long, int, nint,
-        delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> _slots;
-
     internal ItemMenuConnection(uint target, bool inventoryItem, long source, delegate* unmanaged<long, int, nint,
-        delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> slots)
+        delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> slots) : base(source, slots)
     {
-        Source = source;
         Target = target;
         InventoryItem = inventoryItem;
-        _slots = slots;
-    }
-
-    // Borrow each list only during CX's request. The gameplay owner retains
-    // the actual actions until dismissal, including children used by pins.
-    private sealed class Read(ItemMenuConnection menu)
-    {
-        internal readonly ItemMenuConnection Menu = menu;
-        internal readonly List<Slot> Rows = new();
-    }
-
-    internal Slot[] Slots(int parent)
-    {
-        var read = new Read(this);
-        var handle = GCHandle.Alloc(read);
-        try
-        {
-            int count = _slots(Source, parent, GCHandle.ToIntPtr(handle), &Add);
-            if (count < 0 || count != read.Rows.Count)
-                throw new InvalidDataException($"Invalid CX action slot source for {Target}, parent {parent}.");
-            return read.Rows.ToArray();
-        }
-        finally { handle.Free(); }
-    }
-
-    [UnmanagedCallersOnly]
-    private static int Add(nint state, int slot, byte* label, byte* icon, byte* count, int disabled,
-                           byte* handler, long param, int child, int action, int cls, int domain, int meta, int spontaneous)
-    {
-        try
-        {
-            var read = (Read)GCHandle.FromIntPtr(state).Target!;
-            if ((uint)slot >= RadialTree.SlotCount || action <= 0 || read.Rows.Any(s => s.Index == slot)) return -1;
-            var menu = read.Menu;
-            string method = Marshal.PtrToStringUTF8((nint)handler)!;
-            if (method is "spell:cast" or "spell:sla")
-                param = RustHost.SpellPackId(checked((ushort)param), checked((byte)cls), checked((byte)domain), checked((byte)meta), spontaneous != 0);
-            read.Rows.Add(new Slot(slot, Marshal.PtrToStringUTF8((nint)label)!, Marshal.PtrToStringUTF8((nint)icon)!,
-                Marshal.PtrToStringUTF8((nint)count)!, disabled != 0, method, param,
-                child != 0 ? null : () => menu.Selection = action,
-                child != 0 ? () => menu.Slots(action) : null));
-            return 0;
-        }
-        catch { return -1; } // No managed exception crosses the native callback.
     }
 }
 

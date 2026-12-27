@@ -331,7 +331,13 @@ func run(root: String, scratch: String) -> bool:
 			if physical.size() != 8 or physical.any(func(ref: WeakRef) -> bool: return ref.get_ref() == null): return false
 			curves = send_light_inputs()
 			if curves.size() != 6 or curves.any(func(ref: WeakRef) -> bool: return ref.get_ref() == null): return false
-		var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
+		var result: Variant
+		if ClassDB.class_has_method(&"NwnAlloy", &"check_catalog_menu"):
+			var actions = preload("res://tools/alloy/menu_action_check.gd").new()
+			if not check(actions.install(catalog, root), "Missing installed item actions"): return false
+			result = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog_menu", catalog, actions)
+		else:
+			result = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
 		if not physical.is_empty():
 			if not check(physical.all(func(ref: WeakRef) -> bool: return ref.get_ref() == null), "Retained mirror curves"): return false
 			print("CX mirror curve owners released=", physical.size())

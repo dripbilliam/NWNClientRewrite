@@ -4,6 +4,18 @@ extends RefCounted
 const Rules=preload("res://systems/native_data/game_ui_rules.gd")
 var rules
 var warnings: Array=[]
+# Only the gameplay owner knows which menu member a leaf invokes. CX owns
+# the persisted key, the packed spell id and the decision to offer a pin.
+static func menu_slot(item: Dictionary,callback_id: int,from_item: bool,assigning: bool) -> Array:
+	var binding: Dictionary=item.get("binding",{})
+	var count: Variant=item.get("uses")
+	var handler:=str(item.action if assigning else item.get("handler",item.action))
+	var param:=int(item.get("payload" if from_item else "command",binding.get("intParam",0)))
+	var child:=bool(item.get("submenu",false)) or item.has("menu") or item.has("children")
+	return [int(item.slot),str(item.label),str(item.icon),"" if count==null else str(count),
+		int(item.get("disabled",false)),handler,param,int(child),callback_id,int(binding.get("classIndex",0)),
+		int(binding.get("domainLevel",0)),int(binding.get("metamagic",0)),int(binding.get("spontaneous",0))]
+
 func text(ref: int) -> String: return rules.text.raw({"strRef":ref})
 func row(slot: int,icon: String,ref: int,action: String,payload: int=0) -> Dictionary:
 	return {"slot":slot,"icon":icon.to_lower(),"label":text(ref),"action":action,"payload":payload,"disabled":false}

@@ -230,7 +230,11 @@ struct Client {
  decltype(pre_main_close) pre_browser_close;
  int (*open_area)(int, int, int, double, int, ReadFn, KindFn, LocateFn, TextureFileFn);
  int (*reload_models)(int, const char* const*, int);
+#ifdef NWNANALOG_TEXTURE_CHECK
+ int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, int64_t, ItemSlots);
+#else
  int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn);
+#endif
  int (*grass_options)(int, int, double, double, double, double, int);
  int (*grass_material)(int, int, const char*, double, double, double, double, double,
                        double, double, double, double, double, double, double);
@@ -3073,7 +3077,11 @@ Method methods[] = {
  {Op::PreBrowserClose, "pre_browser_close", "i", {"view"}},
  {Op::BeginArea, "begin_area", "iiifio", {"generation", "width", "height", "transition", "profile", "catalog"}},
  {Op::ReloadModels, "reload_models", "ia", {"generation", "keys"}},
+#ifdef NWNANALOG_TEXTURE_CHECK
+ {Op::CheckCatalog, "check_catalog_menu", "oo", {"catalog", "menu"}},
+#else
  {Op::CheckCatalog, "check_catalog", "o", {"catalog"}},
+#endif
  {Op::GrassOptions, "grass_options", "iiffffi", {"generation", "mode", "far_squared", "near_squared", "density_scale", "wind_scale", "parting"}},
  {Op::GrassMaterial, "grass_material", "iisffffffffffff", {"generation", "index", "texture", "density", "height",
      "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "q0", "q1", "q2", "q3"}},
@@ -4096,7 +4104,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::CheckCatalog:
    invocation.bind(args[0]);
+#ifdef NWNANALOG_TEXTURE_CHECK
+   if (menu_owner || !object_from_id(object_id(args[1]))) return "Invalid item command source";
+   menu_owner.emplace(args[1]);
+   rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file,
+       static_cast<int64_t>(object_id(args[1])), item_slots);
+   menu_owner.reset();
+#else
    rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file);
+#endif
    break;
   case Op::GrassOptions:
    rc = client.grass_options(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5], integers[6]); break;

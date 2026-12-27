@@ -5,6 +5,11 @@ using CX.Graphics.Rhi;
 using CX.Services.Inventory;
 using CX.Services.Radial;
 using CX.Ui;
+#if NWNANALOG_STANDALONE
+using MenuSlot = CX.Services.Radial.RadialAction;
+#else
+using MenuSlot = CX.Services.Radial.RadialService.StandaloneItemSlot;
+#endif
 
 namespace NWNAnalog.AlloyHost;
 
@@ -42,7 +47,7 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException($"CX retained Examine artwork after {stage}.");
         }
         // The offscreen area has no logged-in character. No unkeyed pins can be adopted.
-        void Open(RadialService.StandaloneItemSlot[] rows) =>
+        void Open(MenuSlot[] rows) =>
             RadialService.OpenStandaloneItem(id, helm.Name, PlayerIdentity.Sep, hit.X, hit.Y, rows);
         (int X, int Y) Show(ItemMenuConnection owner)
         {
@@ -84,7 +89,7 @@ internal sealed partial class LiveArea
             Closed("item withdrawal");
             inv.CloseMenu();
             Frame();
-            if (RadialIcons.StandaloneItemCells(id, out _, out _) || inv.Window.Model.Equipped[slot].Oid == id)
+            if (ItemArtwork.StandaloneItemCells(id, out _, out _) || inv.Window.Model.Equipped[slot].Oid == id)
                 throw new InvalidOperationException("CX retained the withdrawn helm.");
 
             inv.Icons.Set(id, IconKind.Layered, 2, 2, true, ["ihelm_001"], [0,256,770,771,1028,1029,1286,1287,1536,1536]);
@@ -109,7 +114,7 @@ internal sealed partial class LiveArea
             {
                 Closed("active session release");
                 if (UiHost.HasPointerGrab || UiHost.Windows.Count != windows - 1 || last.Selection != 0 ||
-                    !RadialIcons.StandaloneItemCells(id, out _, out _))
+                    !ItemArtwork.StandaloneItemCells(id, out _, out _))
                     throw new InvalidOperationException("CX retained a menu grab/window, fired a leaf or lost the inventory icon.");
             }
             finally { inv.CloseMenu(); RadialService.InstallStandalone(log); }

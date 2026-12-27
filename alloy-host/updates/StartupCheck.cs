@@ -162,6 +162,7 @@ internal static class StartupCheck
                 EditSelect.Install(log, session.Hooks);
                 SettingsKeyCheck.Install(log, session.Hooks);
                 QuickbarServiceCheck.Install(log, session.Hooks);
+                MenuActionCheck.Original(log, session.Hooks);
             }
             var frames = FrameRegistry.Global;
             if (client)
