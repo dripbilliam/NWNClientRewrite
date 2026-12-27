@@ -13,8 +13,11 @@ public static unsafe partial class LiveClient
         MouseLookService.StartStandalone(_log!, input.Keys, alt,
 #if !NWNANALOG_STANDALONE
             &ReadMouseAim, &FireMouseTarget,
+            _feedbackMinors
+#else
+            MouseLookService.WindowFeedbackIds
 #endif
-            _feedbackMinors ?? throw new InvalidOperationException("Missing player request protocol for CX MouseLook."),
+            ?? throw new InvalidOperationException("Missing player request protocol for CX MouseLook."),
             &ReadMouseFeedback);
         input.MouseActive = true;
 #if NWNANALOG_STANDALONE

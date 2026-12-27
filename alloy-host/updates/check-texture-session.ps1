@@ -572,6 +572,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target stock mouse=refused assist=off tab=refused lock=0 callbacks=0').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target inputs camera=matched stale=refused keys=3 original=unavailable').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse actions rows=[1-9]\d* duplicate=[1-9]\d* hostile=[1-9]\d* ground=[1-9]\d* rejected=7$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse feedback sessions=2 labels=13 malformed=refused unchanged=1$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse aim scan=door hidden=excluded highlight=required withdrawn=excluded self=excluded idle=quiet release=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse rules door=[1-9]\d* self=[1-9]\d* manual=[1-9]\d* mask=[1-9]\d* kit=distinct unready=refused fires=0$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target keys policy=5 duplicate=refused rollback=clean stale=refused retired=0 writes=0').Count -ne 2 -or

@@ -1625,6 +1625,12 @@ Verified origin/main 181f045ad1685fb5971b8d1ab7b9b16e6f7d697a and matching stand
 
 Use the approved #50 standalone aim input and lifetime exception on the isolated branch. Register the native tick once with the existing CX frame host before seal. Borrow the real window, camera, player and disclosed rows synchronously from their current owner. Retire the reader and clear any selected point with the same owner. Keep the native action and mode gates, projection, ranking and publication in CX. Limit existing source changes to the module declarations, the input and readiness sites and sharing the original scan. Put access and validation in named bridge files. A read-only diagnostic may run that scan without publishing or changing the action camera. Do not set flags to simulate capture or a camera mode. This does not cover pointer capture, feedback, TabTarget or the camera solver.
 
+### 214. Pass the six standalone protocol IDs to v0.18.6 action feedback
+
+Verified origin/main 2e7373ee428dc2b2f653739de7b6c0f13a7288e8 with matching bundle f029fac3ef8d6dd867be37360db9950a41218a24. Rechecked the original Rust core with eleven current writer packets using installed Chapter 1 IDs. Cancel 6/20 was ignored and both item packets 6/9 matched the original cancel number. Talk, use, both spell packets and target selection returned offset -1. Drive 6/28 and split 6/23 incorrectly reported target and cast. Attack remained correct. The six numbers are already delivered at device admission. Neither the unchanged core nor its private latch takes them. Rewriting the samples to fit the original numbers would corrupt their identities. The managed report separately calls ActionFeedback.Name with that same wire byte.
+
+Carry forward only the approved #50 six inputs for cancel, dialog, item, use, cast and selected, including the early cancel comparison and diagnostic labels. Use a separate protocol bridge. Keep the original caller defaults and contract. Share the existing classifier without translating packets, remapping opcodes, changing offsets or adding host decisions. The standalone lifetime follows actual login and disconnect. Test current writers and unchanged defaults including unrelated controls. The separate player feedback connection, queue and AI access, readiness and pulse are outside this exception.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

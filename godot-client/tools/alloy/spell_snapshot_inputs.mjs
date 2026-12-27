@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {openLocalModule} from '../../../scripts/local-module.mjs';
+import {feedbackInputs,castFeedbackInputs} from './mouse_feedback_inputs.mjs';
 import {ModuleSession} from '../../../src/module_session.js';
 import {NetworkWorld} from '../../../src/network_world.js';
 import {getItemPartColor} from '../../../src/item_part_colors.js';
@@ -620,6 +621,7 @@ async function snapshot(bic) {
     });
     assert.equal(items.size,4);
     out.items = [...items.values()];
+    out.mouseFeedback = feedbackInputs(actor,door.id,[dx,-dz,dy],out.items[0].id);
     out.trade = await menuTrade(session);
     // Keep the installed creature's two localized fields separate through the target check.
     const field = async loc => loc?.entries?.[0]?.text ??
@@ -648,6 +650,9 @@ async function snapshot(bic) {
     // Withdraw only one of the installed wizard's two Light slots.
     const light = 100, lv = 0, slot = 1;
     assert.equal(classes[0].memorized[lv][slot].spellId,light);
+    const targets = intEntry(rules.spells,light,'TargetType');
+    assert.ok(targets.found);
+    out.mouseFeedback = castFeedbackInputs(light,targets.value,door.id,[dx,-dz,dy]);
     out.before = session.spellBook.uses(actor,light,0);
     session.spellBook.clear(actor,0,lv,slot);
     out.after = session.spellBook.uses(actor,light,0);

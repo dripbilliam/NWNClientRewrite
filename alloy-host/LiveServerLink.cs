@@ -13,7 +13,9 @@ namespace NWNAnalog.AlloyHost;
 public static unsafe partial class LiveClient
 {
     private static long _deviceConnection = -1;
+#if !NWNANALOG_STANDALONE
     private static MouseLookService.FeedbackMinors? _feedbackMinors;
+#endif
     private static int _announced, _received;
 
     private static object? DeviceReceipt() => !LiveArea.IsPrivateMenuTrial() ? null : new
@@ -51,11 +53,7 @@ public static unsafe partial class LiveClient
             RequireOwner();
             if (_ui == 0 || connection < 0 || _deviceConnection >= 0 || _config != null)
                 throw new InvalidOperationException("Invalid CX server link admission.");
-            if (minors == null || count != sizeof(MouseLookService.FeedbackMinors))
-                throw new InvalidDataException("Incomplete CX player request IDs.");
-            for (int i = 0; i < count; i++)
-                if (minors[i] == 0 || new ReadOnlySpan<byte>(minors, i).Contains(minors[i]))
-                    throw new InvalidDataException("Invalid or repeated CX player request ID.");
+            var protocol = MouseProtocolInput.Read(minors, count);
             HotkeyServerLinkService.StartStandalone(_log!, (minor, text) =>
             {
                 RequireDevice(connection);
@@ -63,7 +61,11 @@ public static unsafe partial class LiveClient
                     throw new InvalidOperationException("Invalid CX UI event.");
                 DeviceEvents.Enqueue(("cx-ui-event", minor, text));
             });
-            _feedbackMinors = *(MouseLookService.FeedbackMinors*)minors;
+#if NWNANALOG_STANDALONE
+            MouseLookService.WindowFeedbackIds = protocol;
+#else
+            _feedbackMinors = protocol;
+#endif
             _deviceConnection = connection;
             try
             {
@@ -152,7 +154,11 @@ public static unsafe partial class LiveClient
         }
         finally
         {
+#if NWNANALOG_STANDALONE
+            MouseLookService.WindowFeedbackIds = null;
+#else
             _feedbackMinors = null;
+#endif
             _deviceConnection = -1;
             _received = _announced = 0;
             DeviceEvents.Clear();

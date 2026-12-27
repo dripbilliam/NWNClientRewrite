@@ -4,7 +4,7 @@ import {ITEM_USE_MINOR} from '../../../src/network_item_input.js';
 import {SPELL_CAST_MINOR} from '../../../src/network_spell_input.js';
 import {SCRIPT_TARGET_SELECTION_MINOR} from '../../../src/network_script_targeting.js';
 
-const feedbackMinors=Object.freeze([CANCEL_ACTION_MINOR,TALK_TO_MINOR,ITEM_USE_MINOR,USE_OBJECT_MINOR,
+export const feedbackMinors=Object.freeze([CANCEL_ACTION_MINOR,TALK_TO_MINOR,ITEM_USE_MINOR,USE_OBJECT_MINOR,
  SPELL_CAST_MINOR,SCRIPT_TARGET_SELECTION_MINOR]);
 
 export const isCxCommand=kind=>kind==='cx-property'||kind==='cx-contact'||kind==='cx-login-complete'||kind==='cx-ui-event';
