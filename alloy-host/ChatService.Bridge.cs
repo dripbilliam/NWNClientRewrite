@@ -11,9 +11,10 @@ namespace CX.Services.Chat;
 
 public sealed unsafe partial class ChatService
 {
-    private sealed class Session(ChatConnection input)
+    private sealed class Session(ChatConnection input, EditorKeys keys)
     {
         internal readonly ChatConnection Input = input;
+        internal readonly EditorKeys Keys = keys;
         internal readonly Action<string>? PriorNotice = Notice.Sink;
         internal readonly bool PriorFocus = UiInputService.AppFocused;
         internal readonly SlashChord Slash = new();
@@ -44,7 +45,7 @@ public sealed unsafe partial class ChatService
         UiHost.AddChordConsumer(session.Slash);
     }
 
-    internal static void InstallStandalone(ExtenderLog log, HookService hooks, ChatConnection input)
+    internal static void InstallStandalone(ExtenderLog log, HookService hooks, ChatConnection input, ReadOnlySpan<int> keys)
     {
         ArgumentNullException.ThrowIfNull(log);
         ArgumentNullException.ThrowIfNull(hooks);
@@ -54,7 +55,9 @@ public sealed unsafe partial class ChatService
             throw new InvalidOperationException("Chat registration is occupied.");
         if (!GuiPass.HasWindowInput || !GuiPass.Capturing || !GameGate.InModule || TexRegistry.TextureFiles == null)
             throw new InvalidOperationException("Missing chat area or GUI.");
-        var session = _session = new(input);
+        var session = new Session(input, EditorKeys.Read(keys));
+        if (!session.Slash.WantsKey(keys[18])) throw new InvalidDataException("Missing chat chord.");
+        _session = session;
         try
         {
             new ChatService().Initialize(log, hooks);

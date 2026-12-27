@@ -125,11 +125,11 @@ public static unsafe partial class LiveClient
                 try
                 {
 #if NWNANALOG_STANDALONE
-                    ChatService.InstallStandalone(_log!, CX.Alloy.AlloyRenderer.PoseHooks, _chat);
+                    ChatService.InstallStandalone(_log!, CX.Alloy.AlloyRenderer.PoseHooks, _chat, new ReadOnlySpan<int>(keys, count));
 #else
                     ChatService.InstallStandalone(_log!, _chat);
-#endif
                     ChatService.SetStandaloneKeys(new ReadOnlySpan<int>(keys, count));
+#endif
                 }
                 catch { ReleaseChat(); throw; }
             }
@@ -262,24 +262,20 @@ public static unsafe partial class LiveClient
                 // A conversation opened with the HUD hidden has the real
                 // foreground window, while the chat keyboard stays suspended.
 #if NWNANALOG_STANDALONE
-                bool handled = false;
-                if (key > 0 && (DialogService.StandaloneVisible || DialogService.StandaloneStock))
-                {
-                    var session = Nui(_deviceConnection);
-                    var under = new UiInputService.EscUnder(InputBit(modal), InputBit(cutscene),
-                        session.EscapeContext, session.Editing, InputBit(typing), InputBit(targeting));
-                    handled = DialogKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt),
-                        chat.Foreground == true, ChatService.WantsKey, under);
-                }
+                var session = Nui(_deviceConnection);
+                var under = new UiInputService.EscUnder(InputBit(modal), InputBit(cutscene),
+                    session.EscapeContext, session.Editing, InputBit(typing), InputBit(targeting));
+                bool handled = ChatKeyboard(chat, checked((uint)key), InputBit(shift), InputBit(ctrl), InputBit(alt),
+                    chat.Foreground == true, entered, under);
 #else
                 bool dialog = DialogService.StandaloneStock ? chat.Foreground == true :
                     chat.Focused && DialogService.StandaloneVisible;
                 bool handled = key > 0 && dialog && !ChatService.WantsKey &&
                     DialogService.StandaloneKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt));
-#endif
                 if (!handled && key > 0)
                     handled = ChatService.StandaloneKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt));
                 if (!handled && *entered != 0) handled = ChatService.StandaloneText(Text(entered));
+#endif
                 *result = (handled ? 1 : 0) | (ChatService.WantsKey ? 2 : 0);
             }
             finally { chat.Paste = ""; }
@@ -445,7 +441,6 @@ internal sealed unsafe partial class ChatConnection
     private readonly delegate* unmanaged<long, uint, NuiWorldItemInput*, byte*, int, int*, int*, int> _worldItem;
     internal int Delivered, Sent, FocusEvents;
     internal int StockPresses, StockWheels, StockConsumed;
-    public bool Focused { get; internal set; }
     internal bool? Foreground { get; set; }
 
     internal ChatConnection(long view, delegate* unmanaged<long, uint, byte*, int, int> nuiLabel,

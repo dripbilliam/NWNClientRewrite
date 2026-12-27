@@ -4,6 +4,7 @@ internal sealed unsafe partial class ChatConnection
 {
     internal readonly Queue<(string Kind, int Code, long Id, string Name, string Body)> Events = new();
     internal string Paste = "";
+    public bool Focused { get; internal set; }
 
     public string Clipboard
     {
