@@ -241,6 +241,7 @@ async function inventoryRecords(session) {
   const slots = world.registry.get(player).clientEquipmentSlots;
   if (process.argv[4] === '--verify-unequip') return verifyUnequip(world);
   return {player,items:inputs.slice(0,items),container:targetId,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
+    position:[...actor.position],type:actor.objectType,
     loot:{receipt,panel,pageSerial,pageCount,title,items:inputs.slice(items)},
     actorLifetime:world.entityDisclosures.token(world.registry.get(player)),
     associateType:actor.associateType ?? 0,

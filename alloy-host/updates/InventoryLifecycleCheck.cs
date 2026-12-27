@@ -495,6 +495,26 @@ namespace NWNAnalog.Upgrade
             }
         }
 
+        private static void CheckWorldDrop(InventoryInput input, JsonElement data, InventoryEvents commands)
+        {
+            var point = data.GetProperty("position").Deserialize<float[]>()!;
+            var self = new WorldHit(WorldKind.Object, input.PlayerId, data.GetProperty("type").GetInt32(),
+                new System.Numerics.Vector3(point[0], point[1], point[2]));
+            var ground = new WorldHit(WorldKind.Ground, InventoryModel.Invalid, 0, self.Point);
+            var bag = input.Items.First(p => p.Value.RepoX >= 0 && p.Value.Possessor == input.PlayerId);
+            var picked = InventoryNative.PickWorld(1, 1);
+            string? onSelf = InventoryNative.DropVerb(bag.Key, false, self);
+            string? atFeet = InventoryNative.DropVerb(bag.Key, false, ground);
+            if (self.Type != InventoryNative.HitCreature || picked.Kind != WorldKind.None ||
+                onSelf != "barter" || atFeet != "drop" ||
+                !InventoryNative.GoldTarget(self, out uint recipient) || recipient != input.PlayerId)
+                throw new InvalidDataException($"Unexpected game-only world drop {picked} self={onSelf} ground={atFeet}.");
+            InventoryNative.DropOn(atFeet, bag.Key, ground);
+            InventoryNative.SendGold(InventoryModel.Invalid, 1, ground);
+            if (commands.Count != 0) throw new InvalidDataException("Unexpected game-only world command.");
+            Console.WriteLine("CX inventory world original self=barter gold=self ground=drop outputs=absent");
+        }
+
         private static void CheckStoreDrop(InventoryWindow view, InventoryInput input, JsonElement stock,
             uint heldId, (int X, int Y) held, InventoryEvents commands, Action<InventoryEvents> publish)
         {
@@ -1071,6 +1091,7 @@ namespace NWNAnalog.Upgrade
                     InventoryNative.Radial(equipped, 25, 26, InventoryNative.RadialPossessed);
                     ExpectMenu(menus, equipped, 25, 26, InventoryNative.RadialPossessed);
 
+                    CheckWorldDrop(input, data, menus);
                     CheckStoreDrop(view, input, trade.GetProperty("items")[0], equipped, targets[equipped], menus, publish);
                     CheckPointer(view, input, targets, menus, visit, publish);
 
