@@ -12,6 +12,12 @@ namespace NWNAnalog.AlloyHost;
 public static unsafe partial class LiveClient
 {
     private static string _fileError = "";
+
+    private static int Fail(Exception error)
+    {
+        _fileError = error.ToString();
+        return 1;
+    }
     internal static string[]? InstalledWeatherModels;
     internal static Action<int>? InstalledThunder;
 

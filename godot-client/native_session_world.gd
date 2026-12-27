@@ -2262,11 +2262,13 @@ func configure_pregame_pointer(_text,source,cache_path: String) -> void:
 	pregame_pointer=preload("res://systems/native_mouse_cursor.gd").new()
 	host.add_child(pregame_pointer)
 	pregame_pointer.set_publishing(not is_instance_valid(gameplay_ui))
+	pregame_pointer.cursor_window=_alloy_renderer.cursor_window
 	pregame_pointer.set_hardware_enabled(render_settings.hardware_mouse_pointer)
 	pregame_pointer.set_scale_override(render_settings.mouse_scale_enabled,render_settings.mouse_scale)
 	pregame_pointer.configure(null,source,cache_path,true)
 func configure_gameplay_pointer(pointer) -> void:
 	if is_instance_valid(pregame_pointer): pregame_pointer.set_publishing(false)
+	super.configure_gameplay_pointer(pointer)
 	pointer.set_hardware_enabled(render_settings.hardware_mouse_pointer)
 	pointer.set_scale_override(render_settings.mouse_scale_enabled,render_settings.mouse_scale)
 func set_hardware_mouse_pointer(enabled: bool) -> void:

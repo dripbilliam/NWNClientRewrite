@@ -336,9 +336,21 @@ func run(root: String, scratch: String) -> bool:
 			var actions = preload("res://tools/alloy/menu_action_check.gd").new()
 			if not check(actions.install(catalog, root), "Missing installed item actions"): return false
 			var target_source := preload("res://tools/alloy/cx_interact.gd").Source.new()
+			var cursor := preload("res://tools/alloy/cursor_window.gd").new()
+			var transitions: Array[bool] = []
+			cursor.hardware_publisher = func(image: Image, shape: Input.CursorShape, _hotspot: Vector2) -> void:
+				if shape == Input.CURSOR_ARROW: transitions.append(image != null and image.get_size() == Vector2i.ONE)
+			if not check(cursor.open().is_empty(), "Cannot attach the CX cursor window"): return false
 			OS.set_environment("NWNANALOG_TARGET_VIEW", str(target_source.get_instance_id()))
 			result = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog_menu", catalog, actions)
 			OS.unset_environment("NWNANALOG_TARGET_VIEW")
+			var closed := cursor.close()
+			if not check(closed.is_empty(), "CX cursor release " + closed): return false
+			if result is String and result.is_empty():
+				if not check(transitions.size() == 20, "Unexpected CX window visibility " + str(transitions)): return false
+				for index in transitions.size():
+					if not check(transitions[index] == (index % 2 == 0), "Unpaired cursor visibility"): return false
+				print("CX window visibility hides=10 restores=10 released=true")
 		else:
 			result = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
 		if not physical.is_empty():

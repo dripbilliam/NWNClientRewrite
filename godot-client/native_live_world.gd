@@ -1844,8 +1844,8 @@ func pointer_click_excluded_actor(ctrl_pressed: bool) -> int:
 	# Stock PerformLButtonDownAction (0x1406f02c0) admits the controlled
 	# actor when either the preference or the Ctrl modal is set.
 	return world.controlled_id if is_instance_valid(world) and not ctrl_pressed and not native_can_click_self() else -1
-func configure_gameplay_pointer(_pointer) -> void:
-	pass
+func configure_gameplay_pointer(pointer) -> void:
+	if is_instance_valid(_alloy_renderer): pointer.cursor_window=_alloy_renderer.cursor_window
 func native_combat_feedback_preferences() -> Dictionary:
 	return {"floatingFeedback": true, "damageTotalsOnly": false}
 func native_script_floating_object_delta(id: int,witness: Array,scope: Array) -> Variant:

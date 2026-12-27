@@ -73,6 +73,8 @@ var _view_lights: Dictionary[int, bool] = {}
 var _vision_effect := 0
 var _focus_color: Array[Vector3] = [Vector3.ZERO]
 
+const CursorWindow := preload("res://tools/alloy/cursor_window.gd")
+var cursor_window: CursorWindow
 var area_clock_version := 0
 
 func configure(viewport: Window) -> String:
@@ -151,6 +153,13 @@ func configure(viewport: Window) -> String:
 		if not ClassDB.class_has_method(BACKEND, method): return "Alloy is missing " + str(method)
 	for method in legacy_inputs if version == 18 else live_inputs:
 		if ClassDB.class_has_method(BACKEND, method): return "Conflicting Alloy lighting input " + str(method)
+	if version == 18:
+		for method in [&"cursor_open", &"cursor_software", &"cursor_close"]:
+			if not ClassDB.class_has_method(BACKEND, method): return "Alloy is missing " + str(method)
+		cursor_window = CursorWindow.new()
+		var cursor_error := cursor_window.open()
+		if not cursor_error.is_empty(): return cursor_error
+		cursor_window.failed.connect(_accept)
 	_profile = OS.get_cmdline_user_args().has("--alloy-live-check") and not functional_check
 	_root = viewport
 	_root.disable_3d = true
@@ -2348,6 +2357,12 @@ func retire(owner: Node = null) -> void:
 		_retired_observation.transparent_bg = _root.transparent_bg
 
 func _exit_tree() -> void:
+	_shutdown_renderer()
+	if cursor_window != null:
+		_accept(cursor_window.close())
+		cursor_window = null
+
+func _shutdown_renderer() -> void:
 	if not _started: return
 	close_device(_device_connection)
 	_close_main()

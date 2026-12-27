@@ -60,6 +60,7 @@ try {
 $queue = [Collections.Generic.Queue[string]]::new()
 $visited = [Collections.Generic.HashSet[string]]::new()
 $queue.Enqueue('tools/alloy/texture_locations_check.gd')
+$queue.Enqueue('tools/alloy/cursor_inputs_check.gd')
 $queue.Enqueue('tools/alloy/menu_pin_check.gd')
 $queue.Enqueue('tools/alloy/spell_catalog_check.gd')
 $queue.Enqueue('tools/alloy/chat_clock_check.gd')
@@ -179,6 +180,14 @@ $sourceLog = Join-Path $fixture 'physical.txt'
 $catalogBefore = $env:NWNANALOG_CATALOG_TEST_INSTALL
 try {
     $env:NWNANALOG_CATALOG_TEST_INSTALL = $game
+    $cursorLog = Join-Path $fixture 'cursor-inputs.txt'
+    & $godot --headless --audio-driver Dummy --path $project --no-header --quit-after 12000 --script res://tools/alloy/cursor_inputs_check.gd 2>&1 |
+        Out-File -LiteralPath $cursorLog -Encoding utf8
+    if ($LASTEXITCODE -or (Select-String -LiteralPath $cursorLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+        !(Select-String -LiteralPath $cursorLog -Pattern '^CX cursor window hardware=48 software=pickup hidden=held deferred=restored reentry=clean stale=refused$' -Quiet) -or
+        !(Select-String -LiteralPath $cursorLog -Pattern '^CX installed cursor inputs and release verified$' -Quiet)) {
+        throw "Failed installed CX cursor input. See $cursorLog"
+    }
     & $godot --headless --path $source --no-header --quit-after 12000 --script res://tools/alloy/preview_sources_check.gd 2>&1 |
         Out-File -LiteralPath $sourceLog -Encoding utf8
     if ($LASTEXITCODE -or (Select-String -LiteralPath $sourceLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
@@ -579,6 +588,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse capture windows=2 idle=clean retired=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse window streams=2 events=32 idle=forward cursor=matched invalid=refused stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse hudCursor frames=10 beforeDraw=matched hidden=held focus=release options=release dialog=release cutscene=release visible=release stale=refused$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX window visibility hides=10 restores=10 released=true$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse window concurrent reports=64 admissions=64 releases=64$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse requests packets=13 cancellation=cleared stale=refused thread=checked retired=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse feedback sessions=2 labels=13 malformed=refused unchanged=1$').Count -ne 2 -or

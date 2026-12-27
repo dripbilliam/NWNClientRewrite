@@ -14,6 +14,8 @@ var cx_decoded := 0
 var _unpublished_cursors := {}
 # Isolated test seam. Production leaves this empty and uses Input directly.
 var hardware_publisher: Callable
+const CursorWindow=preload("res://tools/alloy/cursor_window.gd")
+var cursor_window: CursorWindow
 var hardware_enabled := true
 var scale_override_enabled := false
 var scale_override := 1.0
@@ -200,7 +202,11 @@ func publish(value: Dictionary,down: bool,scale: float,item_drag: bool=false) ->
 			push_warning("Cannot publish CX cursor %d. No matching artwork is available."%id)
 		return
 	if not hardware_enabled:
-		if not installed: blank_system_pointer()
+		if not installed:
+			if cursor_window!=null:
+				if not cursor_window.software(true): return
+			else:
+				blank_system_pointer()
 		cx_resource=icon
 		cx_centered=center
 		installed=true
@@ -242,7 +248,8 @@ func publish_hardware(image: Image,hotspot: Vector2,item_drag: bool=false) -> vo
 	drag_shapes_installed=item_drag
 	if not hardware_publisher.is_valid() and DisplayServer.get_name()!="headless":Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 func set_hardware_shape(image: Image,shape: Input.CursorShape,hotspot: Vector2) -> void:
-	if hardware_publisher.is_valid():hardware_publisher.call(image,shape,hotspot)
+	if cursor_window!=null: cursor_window.set_shape(image,shape,hotspot)
+	elif hardware_publisher.is_valid():hardware_publisher.call(image,shape,hotspot)
 	elif DisplayServer.get_name()!="headless":Input.set_custom_mouse_cursor(image,shape,hotspot)
 func release() -> void:
 	clear_target_preview_hover()
@@ -253,6 +260,7 @@ func _withdraw_pointer() -> void:
 	cx_resource=""
 	if installed:
 		if hardware_enabled: publish_hardware(null,Vector2.ZERO)
+		elif cursor_window!=null: cursor_window.software(false)
 		else: publish_system_shapes(null)
 	installed=false; stamp=""
 func snapshot() -> Dictionary:
@@ -263,4 +271,5 @@ func close() -> void:
 	if is_instance_valid(assets): assets.close()
 	jobs.clear(); images.clear(); cursor_images.clear(); texture_order.clear(); ui=null; hardware_publisher=Callable()
 	cx_cursor=Callable()
+	cursor_window=null
 func _exit_tree() -> void: close()

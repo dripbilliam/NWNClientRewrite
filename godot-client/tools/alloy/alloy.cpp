@@ -182,6 +182,10 @@ struct Client {
  int (*start_offscreen_check)(int);
  int (*primary_model)(const char*, const uint8_t*, int, char*, int);
  int (*cursor_pixels)(const uint8_t*, int, uint8_t*, int, int*, int*);
+#ifdef NWNANALOG_STANDALONE
+ int (*cursor_window)(int64_t, int (*)(int64_t, int));
+ int (*cursor_software)(int64_t, int);
+#endif
  int (*check_tile_pixels)();
  int (*check_party_panel)(int, int, int, int, int, int, int, int, const char*, const char*, double);
  int (*check_tile_motion)();
@@ -730,7 +734,7 @@ template<class T> T symbol(HMODULE module, const char* name) {
 }
 
 void bind_client() {
- if (client.start_window) return;
+ if (client.cursor_pixels) return;
  wchar_t path[32768];
  const DWORD count = GetModuleFileNameW(reinterpret_cast<HMODULE>(&__ImageBase), path, 32768);
  if (!count || count >= 32768) throw std::runtime_error("Cannot locate Alloy extension");
@@ -772,10 +776,13 @@ void bind_client() {
  };
  Client api{};
  bind("AreaLightTurn", api.area_light_turn);
+ bind("CursorPixels", api.cursor_pixels);
 #ifdef NWNANALOG_STANDALONE
  bind("WeatherModels", api.weather_models);
  bind("StormAudio", api.storm_audio);
  bind("UiAudio", api.ui_audio);
+ bind("CursorWindow", api.cursor_window);
+ bind("CursorSoftware", api.cursor_software);
 #endif
 #ifdef NWNANALOG_TEXTURE_CHECK
  bind("CheckLightInput", api.effect_curves);
@@ -813,7 +820,6 @@ void bind_client() {
  bind("CheckServerNui", api.check_server_nui);
  bind("StartOffscreenCheck", api.start_offscreen_check);
  bind("PrimaryModel", api.primary_model);
- bind("CursorPixels", api.cursor_pixels);
  bind("CheckTilePixels", api.check_tile_pixels);
  bind("CheckPartyPanel", api.check_party_panel);
  bind("CheckTileMotion", api.check_tile_motion);
@@ -1490,6 +1496,9 @@ std::optional<CatalogBinding> catalog;
 std::optional<Variant> hud_key_source;
 std::optional<Variant> spell_owner;
 std::optional<Variant> interact_owner;
+#ifdef NWNANALOG_STANDALONE
+std::optional<Variant> cursor_owner;
+#endif
 std::optional<Variant> chat_owner;
 std::optional<Variant> menu_owner;
 
@@ -2775,6 +2784,7 @@ struct Invocation {
  Invocation* outer = active;
  const char* name;
  bool drop_catalog = false;
+ bool cursor_failed = false;
  bool reading = false;
  bool calling_rig = false;
  int64_t rig_id = -1;
@@ -2801,6 +2811,24 @@ struct Invocation {
   catalog.emplace(source);
  }
 };
+
+#ifdef NWNANALOG_STANDALONE
+int cursor_visibility(int64_t view, int toggle) noexcept {
+ try {
+  if (current_window_owner(cursor_owner, view)) {
+   Variant request(static_cast<int64_t>(toggle));
+   GDExtensionConstVariantPtr args[] = {request.data};
+   Variant answer(*cursor_owner, "window_cursor_visibility", args, 1);
+   if (type_of(answer.data) == GDEXTENSION_VARIANT_TYPE_INT) {
+    const auto visible = answer.integer();
+    if (visible == 0 || visible == 1) return static_cast<int>(visible);
+   }
+  }
+ } catch (...) {}
+ if (active) active->cursor_failed = true;
+ return -1;
+}
+#endif
 
 int actor_event(int64_t generation, int64_t id, int64_t serial, int model, const char* name) noexcept {
  if (GetCurrentThreadId() != owner_thread || !active || active->reading || active->calling_rig) return 0;
@@ -2975,6 +3003,9 @@ enum class Op {
 #else
  AreaPalette, AreaLights, AreaFog,
 #endif
+#ifdef NWNANALOG_STANDALONE
+ CursorOpen, CursorSoftware, CursorClose,
+#endif
  PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiDebug, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
                 DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey,
                 ConfigOpen, ConfigSync, ConfigEvent, ConfigClose, ConfigPointer, ConfigKey, ConfigFlags, ConfigBounds,
@@ -3072,6 +3103,11 @@ Method methods[] = {
  {Op::StartOffscreenCheck, "start_offscreen_check", "i", {"shadow_lights"}},
  {Op::PrimaryModel, "primary_model", "os", {"catalog", "resref"}},
  {Op::CursorPixels, "cursor_pixels", "B", {"tga"}},
+#ifdef NWNANALOG_STANDALONE
+ {Op::CursorOpen, "cursor_open", "lo", {"view", "window"}},
+ {Op::CursorSoftware, "cursor_software", "li", {"view", "active"}},
+ {Op::CursorClose, "cursor_close", "l", {"view"}},
+#endif
  {Op::CheckTilePixels, "check_tile_pixels", "", {}},
  {Op::CheckPartyPanel, "check_party_panel", "iiiiiiiissf", {"generation", "screen_w", "screen_h", "x", "y", "width", "height", "step", "portrait", "clip", "sample"}},
  {Op::CheckTileMotion, "check_tile_motion", "", {}},
@@ -3670,6 +3706,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
 #ifdef NWNANALOG_TEXTURE_CHECK
  if (method.op != Op::CheckCatalog && method.op != Op::EffectCurves && method.op != Op::AreaClockVersion &&
      method.op != Op::AreaLightTurn && method.op != Op::WeatherModels && method.op != Op::StormAudio &&
+     method.op != Op::CursorPixels &&
+#ifdef NWNANALOG_STANDALONE
+     method.op != Op::CursorOpen && method.op != Op::CursorSoftware && method.op != Op::CursorClose &&
+#endif
      method.op != Op::UiAudio) return "Isolated texture check only";
 #endif
  if (method.op != Op::AreaClockVersion) bind_client();
@@ -3814,6 +3854,26 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.start_offscreen_check(integers[0]);
    if (!rc) started = true;
    break;
+#ifdef NWNANALOG_STANDALONE
+  case Op::CursorOpen: {
+   auto window = object_from_id(object_id(args[1]));
+   if (cursor_owner || !window || static_cast<int64_t>(object_id(args[1])) != signed64 ||
+       !cast_object(window, class_tag(Name("RefCounted").data))) return "Invalid CX cursor window";
+   cursor_owner.emplace(args[1]);
+   rc = client.cursor_window(signed64, cursor_visibility);
+   if (rc) cursor_owner.reset();
+   break;
+  }
+  case Op::CursorSoftware:
+   if (!current_window_owner(cursor_owner, signed64)) return "Stale CX cursor window";
+   rc = client.cursor_software(signed64, integers[1]);
+   break;
+  case Op::CursorClose:
+   if (!current_window_owner(cursor_owner, signed64)) return "Stale CX cursor window";
+   rc = client.cursor_window(signed64, nullptr);
+   if (!rc) cursor_owner.reset();
+   break;
+#endif
   case Op::CursorPixels: {
    // A pregame pointer can precede the renderer. Keep both packed arrays
    // local to this call and let CX alone interpret the installed TGA.
@@ -6252,6 +6312,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   if (!invocation.failure.empty()) detail += " " + invocation.failure;
   return "applied_with_error " + detail;
  }
+ if (invocation.cursor_failed) return "CX cursor window callback failed";
  if (!invocation.failure.empty()) return "Alloy catalog read failed for " + invocation.failure;
  if (!rc) return {};
  if (method.op == Op::ReloadModels && rc == 3) return "area_pending";
@@ -6419,6 +6480,11 @@ void deinitialize(void*, GDExtensionInitializationLevel level) {
  if (level != GDEXTENSION_INITIALIZATION_SCENE) return;
  if (!reap_reads(true)) return;
  if (started && GetCurrentThreadId() == owner_thread) client.shutdown();
+#ifdef NWNANALOG_STANDALONE
+ if (cursor_owner && GetCurrentThreadId() == owner_thread)
+  client.cursor_window(static_cast<int64_t>(object_id(cursor_owner->data)), nullptr);
+ cursor_owner.reset();
+#endif
  actor_events.clear();
  menu_owner.reset();
  chat_owner.reset();
