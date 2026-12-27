@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Text;
 using CX.Framework;
 using CX.Services.Inventory;
 using CX.Services.Radial;
@@ -88,7 +87,7 @@ internal sealed partial class InventoryConnection
         ? InventoryService.AssociateWindow ?? throw new InvalidOperationException("Retired associate inventory.")
         : InventoryService.StandaloneWindow;
     internal readonly Dictionary<uint, string> Words = new();
-    internal readonly Queue<(string Kind, uint Oid, uint Mask, int X, int Y, uint Other, string Text, string Sound, WorldHit World, uint Destination, int RadialFlags, long TradeSerial, int Amount)> Events = new();
+    internal readonly InventoryEvents Events = new();
     internal int Slot = -1, GuiTag;
     internal WorldHit Target;
 
@@ -174,8 +173,7 @@ public static unsafe partial class LiveClient
             Word = id => CurrentInventory().Words[id],
             Status = open => CurrentInventory().Emit("Status", x: open ? 1 : 0),
             SelectPanel = page => CurrentInventory().Emit("SelectPanel", x: page),
-            Radial = (oid, x, y, flags) => CurrentInventory().Events.Enqueue(
-                ("Radial", oid, 0, x, y, 0, "", "", default, 0, flags, -1, 0))
+            Radial = (oid, x, y, flags) => CurrentInventory().Events.Radial(oid, x, y, flags)
         });
 #else
         InventoryService.InstallStandalone(log, new InventoryInput
@@ -586,15 +584,7 @@ public static unsafe partial class LiveClient
         try
         {
             var inv = ActiveInventory(generation, owner, view);
-            if (result == 0 || emit == null) throw new ArgumentNullException(nameof(emit));
-            if (!inv.Events.TryDequeue(out var action)) return 0;
-            var hit = action.World;
-            fixed (byte* kind = Encoding.UTF8.GetBytes(action.Kind + "\0"))
-            fixed (byte* text = Encoding.UTF8.GetBytes(action.Text + "\0"))
-            fixed (byte* sound = Encoding.UTF8.GetBytes(action.Sound + "\0"))
-                emit(result, kind, action.Oid, action.Mask, action.X, action.Y, action.Other, text, sound,
-                    (int)hit.Kind, hit.Oid, hit.Type, hit.Point.X, hit.Point.Y, hit.Point.Z, action.Destination, action.RadialFlags, action.TradeSerial, action.Amount);
-            return 0;
+            return inv.Events.WriteNext(result, emit);
         }
         catch (Exception error) { return Fail(error); }
     }

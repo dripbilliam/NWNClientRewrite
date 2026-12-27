@@ -1255,6 +1255,12 @@ Self-approved after verifying origin/main 69092c58a915ab8cf64295d81ee12ca1d4c96c
 
 Allow this service lifetime and backpack connection only. On the separate branch, let the real Initialize accept the standalone service owner instead of requiring the hook set. Keep the one process frame registration across restarts. Allow the standalone inventory and gold prompt instances to be replaced on withdrawal because Hide retains the model, search text and host window. Give InventoryNative access to the admitted owner, the already connected CX repository, and status and page callbacks. Keep registration, visibility, AskBag, layout, input, page choices, action policy, draw and the original game path in CX. Keep the separable binding, view admission and release in NWNAnalog bridge files. No invented panels, alternate renderer, original checkout or shader changes. This does not approve a new item action, container, targeting or tooltip implementation.
 
+### 152. Connect #39 inventory right clicks to the native item menu in v0.18.6
+
+Self-approved after verifying origin/main ee5e188c49fe7d7f16bbc964f428edf80e487279 and its matching standalone bundle d2534b498b1f6a3036edd108bb3f182a1fb3218f. With only NWNAnalog supplying the item callback, the installed service accepted nine right clicks on each of three admissions. None reached that callback. InventoryService.OnAction already performs the policy check, supplies any loot override and marks the action pending. InventoryNative.Radial can only call InvActivateRadial. Its Rust target activate_radial returns at item_ptr without the original application, before selecting flags. The exposed player_wears_from helper alone cannot choose those flags. Intercepting the press or replacing the action would bypass CX, and deciding ground, equipped or possessed in our backend would duplicate its rule.
+
+Allow just the existing Invoke path to use the actual item membership, resolved creature slots and inventory menu callback. Share the original Rust flag expression between activate_radial and inventory/inventory_bridge.rs. Connect InventoryNative.Radial at the original game call and retain the existing OpenAt lifetime. Keep the view and callback binding in NWNAnalog. Preserve OnAction, overrides, policy, original game activation, shaders and server authority. No additional item commands, item presentation or picking changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

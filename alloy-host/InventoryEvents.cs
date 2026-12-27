@@ -1,0 +1,25 @@
+using System.Text;
+using CX.Services.Inventory;
+
+namespace NWNAnalog.AlloyHost;
+
+// One outbound queue per admitted inventory view. CX has already resolved
+// policy, click position and menu flags before calling Radial.
+internal sealed class InventoryEvents : Queue<(string Kind, uint Oid, uint Mask, int X, int Y, uint Other, string Text, string Sound, WorldHit World, uint Destination, int RadialFlags, long TradeSerial, int Amount)>
+{
+    internal void Radial(uint oid, int x, int y, int flags) =>
+        Enqueue(("Radial", oid, 0, x, y, 0, "", "", default, 0, flags, -1, 0));
+
+    internal unsafe int WriteNext(nint result, delegate* unmanaged<nint, byte*, uint, uint, int, int, uint, byte*, byte*, int, uint, int, double, double, double, uint, int, long, int, void> emit)
+    {
+        if (result == 0 || emit == null) throw new ArgumentNullException(nameof(emit));
+        if (!TryDequeue(out var action)) return 0;
+        var hit = action.World;
+        fixed (byte* kind = Encoding.UTF8.GetBytes(action.Kind + "\0"))
+        fixed (byte* text = Encoding.UTF8.GetBytes(action.Text + "\0"))
+        fixed (byte* sound = Encoding.UTF8.GetBytes(action.Sound + "\0"))
+            emit(result, kind, action.Oid, action.Mask, action.X, action.Y, action.Other, text, sound,
+                (int)hit.Kind, hit.Oid, hit.Type, hit.Point.X, hit.Point.Y, hit.Point.Z, action.Destination, action.RadialFlags, action.TradeSerial, action.Amount);
+        return 0;
+    }
+}

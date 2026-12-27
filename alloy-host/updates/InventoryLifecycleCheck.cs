@@ -1,6 +1,9 @@
 using CX.Framework;
+using NWNAnalog.AlloyHost;
+using System.Runtime.InteropServices;
 using CX.Services.Camera;
 using CX.Services.Inventory;
+using CX.Services.Radial;
 using CX.Ui;
 using System.Text.Json;
 
@@ -8,6 +11,42 @@ namespace NWNAnalog.Upgrade
 {
     internal static unsafe class InventoryLifecycleCheck
     {
+        private struct Receipt
+        {
+            public uint Item;
+            public int X, Y, Flags;
+            public bool Radial;
+        }
+
+        [UnmanagedCallersOnly]
+        private static void Receive(nint ptr, byte* kind, uint id, uint mask, int x, int y, uint other, byte* text,
+            byte* sound, int hitKind, uint target, int type, double a, double b, double c, uint destination, int flags,
+            long trade, int amount)
+        {
+            var result = (Receipt*)ptr;
+            result->Item = id;
+            result->X = x;
+            result->Y = y;
+            result->Flags = flags;
+            result->Radial = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(kind).SequenceEqual("Radial"u8);
+        }
+
+        private static void ExpectMenu(InventoryEvents events, uint id, int x, int y, int flags)
+        {
+            Receipt receipt = default;
+            if (events.Count != 1 || events.WriteNext((nint)(&receipt), &Receive) != 0 || events.Count != 0 ||
+                !receipt.Radial || receipt.Item != id || receipt.X != x || receipt.Y != y ||
+                receipt.Flags != flags || RadialService.OpenAt != null)
+                throw new InvalidDataException($"Inventory menu {id} at {x},{y} expected {flags}, got {receipt.Item}/{receipt.Flags}.");
+        }
+
+        private static void Right((int X, int Y) pos)
+        {
+            if (!UiHost.DispatchMouseButton(true, 3, pos.X, pos.Y) || !UiHost.HasPointerGrab ||
+                !UiHost.DispatchMouseButton(false, 3, pos.X, pos.Y) || UiHost.HasPointerGrab)
+                throw new InvalidDataException($"Service did not finish the click at {pos}.");
+        }
+
         private static void Search(InventoryWindow view)
         {
             for (int y = (int)view.Y; y < view.Y + view.H; y += 3)
@@ -36,13 +75,13 @@ namespace NWNAnalog.Upgrade
             var previous = UiHost.Windows.ToArray();
             var frames = FrameRegistry.Global;
             var events = new List<string>();
-            var menus = new List<(uint Id, int X, int Y, int Flags)>();
+            var menus = new InventoryEvents();
             var input = new InventoryInput
             {
                 Word = id => words[id],
                 Status = visible => events.Add(visible ? "open" : "close"),
                 SelectPanel = page => events.Add($"page{page}"),
-                Radial = (id, x, y, flags) => menus.Add((id, x, y, flags))
+                Radial = menus.Radial
             };
             string prefix = InventoryKnobs.G.Name + ".";
             bool before = InventoryKnobs.Enabled.V;
@@ -100,15 +139,59 @@ namespace NWNAnalog.Upgrade
                     var player = UiHost.Windows.Single(w => !previous.Contains(w) && w.StandsFor == GuiPanel.Inventory);
                     var targets = InventoryWindowCheck.Targets(view, input, player);
                     if (view.Act?.Method.Name != "OnAction") throw new InvalidDataException("Missing service policy route.");
-                    menus.Clear();
+                    var slots = data.GetProperty("items").EnumerateArray().ToDictionary(
+                        row => row.GetProperty("id").GetUInt32(), row => row.GetProperty("channel").GetString());
+                    int clicks = 0;
                     foreach (var (id, pos) in targets)
                     {
-                        if (!UiHost.DispatchMouseButton(true, 3, pos.X, pos.Y) || !UiHost.HasPointerGrab ||
-                            !UiHost.DispatchMouseButton(false, 3, pos.X, pos.Y) || UiHost.HasPointerGrab)
-                            throw new InvalidDataException($"Service did not receive the click on {id}.");
+                        Right(pos);
+                        ExpectMenu(menus, id, pos.X, pos.Y, slots[id] == "I"
+                            ? InventoryNative.RadialEquipped : InventoryNative.RadialPossessed);
+                        ++clicks;
                     }
-                    if (menus.Count != 0) throw new InvalidDataException("Unexpected original game item callbacks.");
-                    Console.WriteLine($"CX inventory action hits={targets.Count} radial={menus.Count}");
+                    uint equipped = slots.First(p => p.Value == "I").Key;
+                    InventoryNative.Radial(equipped, 23, 24, InventoryNative.RadialGround);
+                    ExpectMenu(menus, equipped, 23, 24, InventoryNative.RadialGround);
+                    InventoryNative.Radial(equipped, 25, 26, InventoryNative.RadialPossessed);
+                    ExpectMenu(menus, equipped, 25, 26, InventoryNative.RadialPossessed);
+
+                    // No paper-doll update. The creature still discloses the equipped item.
+                    var creature = new uint[InventoryInput.WornColumns];
+                    data.GetProperty("worn").Deserialize<uint[]>()!.CopyTo(creature, 2);
+                    fixed (uint* row = creature)
+                        InventoryConnection.ReceiveEquipment(input, null, 0, (int*)row, creature.Length);
+                    if (input.Equipped.Contains(equipped)) throw new InvalidDataException("Unexpected panel item.");
+                    var worn = targets[equipped];
+                    Right(worn);
+                    ExpectMenu(menus, equipped, worn.X, worn.Y, InventoryNative.RadialEquipped);
+
+                    // A receipt can remove a real item before Draw refreshes the cells.
+                    uint stale = slots.First(p => p.Value == "R").Key;
+                    input.Withdraw(stale);
+                    Right(targets[stale]);
+                    if (menus.Count != 0 || RadialService.OpenAt != null)
+                        throw new InvalidDataException("Stale cell produced a menu or retained its anchor.");
+                    Right(worn);
+                    ExpectMenu(menus, equipped, worn.X, worn.Y, InventoryNative.RadialEquipped);
+                    var held = targets[equipped];
+                    if (!UiHost.DispatchMouseButton(true, 1, held.X, held.Y) || !UiHost.HasPointerGrab)
+                        throw new InvalidDataException("CX missed the held equipment.");
+                    UiHost.DispatchMouseMotion(held.X + 21, held.Y + 15);
+                    if (!view.DragIcon(out var drag) || drag.Oid != equipped)
+                        throw new InvalidDataException("CX did not carry the equipped item.");
+                    input.Withdraw(equipped);
+                    InventoryNative.Fill(view.Model);
+                    view.Tick();
+                    if (view.Model.SlotOf(equipped) >= 0 || view.Model.Find(equipped) >= 0 ||
+                        !view.DragIcon(out var after) || after.Oid != equipped)
+                        throw new InvalidDataException("Original CX withdrawal control changed.");
+                    Console.WriteLine("CX inventory withdrawal absent=1 held=1");
+                    view.CancelGestures();
+                    UiHost.DispatchMouseButton(false, 1, held.X + 21, held.Y + 15);
+                    InventoryNative.Radial(equipped, 25, 26);
+                    if (RadialService.OpenAt != null || menus.Count != 0)
+                        throw new InvalidDataException("Withdrawn menu request retained an anchor or sent an action.");
+                    Console.WriteLine($"CX inventory action hits={targets.Count} radial={clicks} flags=matched override=clean withdrawn=clean slots=private output=wire");
                     Search(view);
                     int count = events.Count;
                     if (visit == 0) InventoryService.ResetStandalone();
