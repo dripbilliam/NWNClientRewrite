@@ -495,6 +495,101 @@ namespace NWNAnalog.Upgrade
             }
         }
 
+        private static void CheckWarmup(InventoryInput input, InventoryWindow view, JsonElement data, int visit,
+            List<string> events, InventoryEvents outbound, Action<InventoryEvents> publish)
+        {
+            var status = input.Status;
+            var panel = InventoryNative.MyPanel();
+            int associate = data.GetProperty("associateType").GetInt32();
+            int allInteract = data.GetProperty("allInteract").GetInt32();
+            void Frame(string? expected = null)
+            {
+                UiHost.DrawFrame();
+                if (view.Open || view.WornSent || outbound.Count != 0 ||
+                    (expected == null ? events.Count != 0 : events.Count != 1 || events[0] != expected))
+                    throw new InvalidDataException($"Cold inventory expected {expected ?? "quiet"}, got {string.Join(',', events)}.");
+                events.Clear();
+            }
+            void Dispatch(bool open)
+            {
+                UiHost.DrawFrame();
+                if (view.Open || view.WornSent == open || events.Count != 0 || outbound.Count != 1 ||
+                    !outbound.TryPeek(out var request) || request.Kind != "Status" || request.X != (open ? 1 : 0))
+                    throw new InvalidDataException($"Expected a single warm-up status {open}, got {outbound.Count}.");
+                publish(outbound);
+            }
+            WindowInputs.Attach();
+            try
+            {
+                WindowInputs.BindFrame();
+                WindowInputs.PublishSession(true);
+                if (!GameGate.InGame || input.ContainerId.HasValue || InventoryNative.CanWarmup(panel) ||
+                    RustHost.InvCanWarmup(panel)) throw new InvalidDataException("Stale warm-up inputs on admission.");
+                Frame();
+                input.ContainerId = InventoryModel.Invalid;
+                input.Status = null!;
+                Frame();
+                input.Status = status;
+                input.ControlFacts(3, 0);
+                Frame();
+                input.ControlFacts(associate, allInteract);
+                if (!InventoryNative.CanWarmup(panel)) throw new InvalidDataException("Warm-up unavailable for installed player.");
+                Frame("open");
+                input.ContainerId = data.GetProperty("container").GetUInt32();
+                if (!InventoryNative.ContainerMode(panel) || InventoryNative.CanWarmup(panel))
+                    throw new InvalidDataException("Visible container did not take over the inventory.");
+                Frame();
+                Frame();
+                input.ContainerId = InventoryModel.Invalid;
+                Frame("open");
+                input.ControlFacts(3, 0);
+                Frame("close");
+                input.ControlFacts(associate, allInteract);
+                Frame("open");
+                WindowInputs.PublishSession(true, hudHidden: true);
+                Frame();
+                WindowInputs.PublishSession(true);
+                Frame("open");
+                WindowInputs.PublishSession(false);
+                Frame();
+                WindowInputs.PublishSession(true);
+
+                input.Status = outbound.Status;
+                Dispatch(true);
+                string completion;
+                if (visit == 0)
+                {
+                    var creature = new uint[InventoryInput.WornColumns];
+                    data.GetProperty("worn").Deserialize<uint[]>()!.CopyTo(creature, 2);
+                    fixed (uint* slots = creature)
+                        InventoryConnection.ReceiveEquipment(input, null, 0, (int*)slots, creature.Length);
+                    input.EquipmentChanged();
+                    completion = "equipment";
+                }
+                else if (visit == 1)
+                {
+                    var row = data.GetProperty("items").EnumerateArray().First(r => r.GetProperty("channel").GetString() == "R");
+                    input.BagAdd(row.GetProperty("id").GetUInt32(), row.GetProperty("y").GetInt32());
+                    completion = "bag";
+                }
+                else
+                {
+                    System.Threading.Thread.Sleep(1100);
+                    completion = "timeout";
+                }
+                Dispatch(false);
+                UiHost.DrawFrame();
+                if (!view.WornSent || view.Open || events.Count != 0 || outbound.Count != 0)
+                    throw new InvalidDataException("Warm-up repeated or affected the player window.");
+                Console.WriteLine($"CX inventory warmup {completion} status=pair pages=0 container=quiet familiar=closed hud=retry module=retry");
+            }
+            finally
+            {
+                input.Status = status;
+                WindowInputs.DetachWindow();
+            }
+        }
+
         private static void CheckLevel(InventoryInput input, InventoryWindow view, List<string> events,
                                        int associate, int allInteract)
         {
@@ -712,28 +807,17 @@ namespace NWNAnalog.Upgrade
                         view.Open || events.Count != 0)
                         throw new InvalidDataException("Refused familiar changed CX visibility.");
                     input.ControlFacts(associate, allInteract);
-                    WindowInputs.Attach();
-                    try
-                    {
-                        WindowInputs.BindFrame();
-                        WindowInputs.PublishSession(true);
-                        UiHost.DrawFrame();
-                        if (!GameGate.InGame || !InventoryKnobs.Enabled.V || !input.HasPlayerRepository ||
-                            InventoryNative.CanWarmup(panel) || view.Open || view.WornSent || events.Count != 0)
-                            throw new InvalidDataException("Unexpected inventory warm-up before native panel input.");
-                        Console.WriteLine("CX inventory cold in-game=1 enabled=1 owner=present warmup=blocked status=absent");
-                    }
-                    finally { WindowInputs.DetachWindow(); }
+                    CheckWarmup(input, view, data, visit, events, menus, publish);
                     if (!InventoryService.ToggleStandalone(true))
                         throw new InvalidDataException("CX refused the installed player.");
                     if (!view.Open || !events.SequenceEqual(new[] { "open", "page1", "page0" }) ||
                         view.Model.Awaiting != 0 || !InventoryService.SnapRectOut(out _))
                         throw new InvalidDataException($"Unexpected inventory open: {string.Join(',', events)}.");
-                    int seq = InventoryNative.BagSeq;
+                    int seq = InventoryNative.BagSeq, equip = InventoryNative.EquipSeq;
                     InventoryBackpackCheck.Populate(input, data, out _);
                     InventoryNative.Fill(view.Model);
                     if (view.Model.Count != 2 || view.Model.Equipped.Count(x => x.Oid != InventoryModel.Invalid) != 7 ||
-                        !InventoryNative.BagArrived(0, seq) || InventoryNative.EquipSeq != 1)
+                        !InventoryNative.BagArrived(0, seq) || InventoryNative.EquipSeq != equip + 1)
                         throw new InvalidDataException("Service did not read the admitted CX repository.");
                     InventoryService.SetStandaloneVisible(true, false);
                     input.ControlFacts(1, 0);

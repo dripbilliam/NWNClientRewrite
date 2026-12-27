@@ -524,7 +524,9 @@ export class NetworkGameSession extends EventEmitter {
    if(open||!rejected||rejected.ownerId!==ownerId||rejected.receiptSerial!==inventoryReceipt||rejected.actorId!==actor.id||rejected.areaId!==this.world.areaId)throw Error('Native inventory rejection reply is retired');
   }else if(inventoryRole!=='primary'||ownerId!==actor.id)throw new Error('Native inventory owner is unavailable');
   await this.peer.sendGameMessage(inventoryWindowRequest({ownerId,open}));
-  const current=this.controlledActor(areaId,areaGeneration);if(current.id!==actor.id)throw Error('Native inventory controlled actor changed');
+  const current=this.controlledActor(areaId,areaGeneration);
+  if(current.id!==actor.id||(actorLifetime!==undefined&&this.world.entityDisclosures.existingToken(current)!==actorLifetime))
+   throw Error('Native inventory controlled actor changed');
   if(token){this.world.inventoryWindows.requireAlternate(this.world,current,ownerId,token.serial,token.receiptSerial);if(!open)this.world.inventoryWindows.closeAlternate(this.world,current,token);}
   if(rejected){if(this.world.inventoryWindows.rejected!==rejected)throw Error('Native inventory rejection reply changed');this.world.inventoryWindows.rejected=null;}
   if(inventoryRole==='primary')this.primaryInventoryOpen=open;

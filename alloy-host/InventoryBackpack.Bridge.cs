@@ -33,6 +33,7 @@ namespace CX.Services.Inventory
         {
             _repository?.Dispose();
             _repository = null;
+            ContainerId = null;
             Items.Clear();
             ResetEquipment();
             PointerState(false, false, false, 1, false);

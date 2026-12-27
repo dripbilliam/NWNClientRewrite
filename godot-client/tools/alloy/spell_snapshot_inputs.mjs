@@ -91,7 +91,7 @@ async function verifyUnequip(world) {
       const {itemId,destinationId,x,y,sourceCell} = command;
       assert.equal(command.kind,'item-action');
       assert.equal(command.operation,'unequip');
-      assert.equal(command.requestId,i+2+Math.floor(i/2));
+      assert.equal(command.requestId,i+4+3*Math.floor(i/2));
       assert.deepEqual({itemId,destinationId,x,y},expected[i]);
       const item = world.registry.get(itemId);
       assert.equal(destinationId,world.localObjectId);
@@ -112,6 +112,21 @@ async function verifyUnequip(world) {
     const {inventoryWindowRequest} = await import('../../../src/network_player_requests.js');
     const ownerId = world.localObjectId;
     const actorLifetime = world.entityDisclosures.token(world.registry.get(ownerId));
+    const warmup = values('CX inventory warmup status=');
+    assert.equal(warmup.length,6);
+    const start = packets.length;
+    for (const [i,status] of warmup.entries()) {
+      const open = i%2===0;
+      const requestId = 1+Math.floor(i/2)*5+i%2;
+      assert.deepEqual(status,open
+        ? {kind:'inventory-open',ownerId,actorLifetime,requestId,windowOnly:true}
+        : {kind:'inventory-close',ownerId,actorLifetime,requestId});
+      await assert.rejects(client.inventoryWindow({...scope,...status,open,actorLifetime:actorLifetime+1}),/retired/);
+      assert.equal(packets.length,start+i);
+      await client.inventoryWindow({...scope,...status,open});
+      assert.equal(client.primaryInventoryOpen,open);
+      assert.deepEqual(packets.slice(start+i),[[...inventoryWindowRequest({ownerId,open})]]);
+    }
     const statuses = values('CX inventory possession status=');
     assert.equal(statuses.length,3);
     const request = {kind:'native-possess',actorId:ownerId,actorLifetime};
@@ -120,7 +135,7 @@ async function verifyUnequip(world) {
       ? client.inventoryWindow({...scope,...message,open:false})
       : client.possessFamiliar({...scope,...message}),error => errors.push(error));
     for (const [i,status] of statuses.entries()) {
-      assert.deepEqual(status,{kind:'inventory-close',ownerId,actorLifetime,requestId:1+i*3});
+      assert.deepEqual(status,{kind:'inventory-close',ownerId,actorLifetime,requestId:3+i*5});
       await client.inventoryWindow({...scope,ownerId,open:true});
       const at = packets.length;
       await Promise.all([pump.push(status),pump.push(request)]);
@@ -143,6 +158,14 @@ async function verifyUnequip(world) {
     } finally { world.quickbar[0] = previous; }
     assert.equal(packets.length,end);
     console.log('CX possession close-first=3 closed=3 stale=blocked changed-slot=blocked');
+    // The same proxy and numeric ID can appear again before the write completes.
+    const writing = client.inventoryWindow({...scope,...warmup[0],open:true});
+    world.entityDisclosures.observeAccepted([{action:'delete',id:ownerId}],world.registry);
+    assert.notEqual(world.entityDisclosures.token(world.registry.get(ownerId)),actorLifetime);
+    await assert.rejects(writing,/controlled actor changed/);
+    assert.equal(client.primaryInventoryOpen,false);
+    assert.deepEqual(packets.slice(end),[[...inventoryWindowRequest({ownerId,open:true})]]);
+    console.log('CX warmup status=6 pages=0 stale=6 reused-owner=blocked');
   } finally { await client.disconnect(); }
   console.log('CX unequip packets=6 selection-rejections=18 equipment=authoritative');
 }
@@ -183,7 +206,10 @@ async function inventoryRecords(session) {
   }
   const slots = world.registry.get(player).clientEquipmentSlots;
   if (process.argv[4] === '--verify-unequip') return verifyUnequip(world);
-  return {player,items:inputs,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
+  const container = Array.from(session.areas.values()).flatMap(area => area.objects)
+    .map(id => session.registry.get(id)).find(o => o?.objectType === 9 && o.nativeHasInventory4f8 === 1);
+  assert.ok(container,'Installed module has no inventory placeable');
+  return {player,items:inputs,container:external(container.id),gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
     actorLifetime:world.entityDisclosures.token(world.registry.get(player)),
     associateType:actor.associateType ?? 0,
     allInteract:rulesetInt(session.characterRules,'ALL_ASSOCIATES_CAN_INTERACT',0),

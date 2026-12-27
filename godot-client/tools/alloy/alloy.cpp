@@ -464,7 +464,7 @@ struct Client {
  int (*cx_inv_key)(int, uint32_t, int64_t, int, int, int, int, const char*, int*);
  int (*cx_inv_hit)(int, uint32_t, int64_t, int, int, int*);
  int (*cx_inv_flags)(int, uint32_t, int64_t, int*);
- int (*cx_inv_state)(int, uint32_t, int64_t, int, int, int, int, int, int, int, int, int, int, int, int, int, uint32_t, int, int);
+ int (*cx_inv_state)(int, uint32_t, int64_t, int, int, int, int, int, int, int, int, int, int, int, int, int, int, uint32_t, int, int);
  int (*cx_inv_pointer)(int, uint32_t, int64_t, int, int, int, int, int, int*);
  int (*cx_inv_toggle)(int, uint32_t, int64_t, int, int*);
  int (*cx_inv_target)(int, uint32_t, int64_t, int, int, int, uint32_t, int, double, double, double, int, uint32_t, int);
@@ -3342,7 +3342,7 @@ Method methods[] = {
  {Op::CxInvKey, "cx_inv_key", "iuliiiis", {"generation", "owner", "view", "key", "shift", "ctrl", "alt", "text"}},
  {Op::CxInvHit, "cx_inv_hit", "iulii", {"generation", "owner", "view", "x", "y"}},
  {Op::CxInvFlags, "cx_inv_flags", "iul", {"generation", "owner", "view"}},
- {Op::CxInvState, "cx_inv_state", "iuliiiiiiiiiiiiiuii", {"generation", "owner", "view", "modal", "shift", "ctrl", "alt", "x", "y", "targeting", "dragging", "clicks", "can_warmup", "associate_type", "all_associates_can_interact", "revealed", "store_item", "store_w", "store_h"}},
+ {Op::CxInvState, "cx_inv_state", "iuliiiiiiiiiiiiiiuii", {"generation", "owner", "view", "modal", "shift", "ctrl", "alt", "x", "y", "targeting", "dragging", "clicks", "inventory_wanted", "presentation_enabled", "associate_type", "all_associates_can_interact", "revealed", "store_item", "store_w", "store_h"}},
  {Op::CxInvPointer, "cx_inv_pointer", "iuliiiii", {"generation", "owner", "view", "button", "down", "x", "y", "wheel"}},
  {Op::CxInvToggle, "cx_inv_toggle", "iuli", {"generation", "owner", "view", "down"}},
  {Op::CxInvTarget, "cx_inv_target", "iuliiiuifffiui", {"generation", "owner", "view", "slot", "gui_tag", "kind", "target", "type", "x", "y", "z", "associate_type", "master", "container"}},
@@ -5380,7 +5380,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CxInvState: {
    rc = client.cx_inv_state(integers[0], object_ids[1], signed64, integers[3], integers[4], integers[5],
        integers[6], integers[7], integers[8], integers[9], integers[10], integers[11],
-       integers[12], integers[13], integers[14], integers[15], object_ids[16], integers[17], integers[18]);
+       integers[12], integers[13], integers[14], integers[15], integers[16], object_ids[17], integers[18], integers[19]);
    break;
   }
   case Op::CxInvPointer: {

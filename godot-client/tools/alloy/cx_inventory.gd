@@ -386,7 +386,6 @@ func _state(point: Vector2, event: InputEventMouse = null) -> String:
 	var clicks := 2 if event is InputEventMouseButton and event.double_click else 1
 	var actor: Dictionary = inventory.objects.get(player, {})
 	var associate_type := int(actor.get("replicated", {}).get("field908", 0))
-	var warm: bool = not inventory.ui.wanted and ui.presentation_enabled
 	var can_interact := Character.cfg(ui.text.tables, "ALL_ASSOCIATES_CAN_INTERACT", 0)
 	# StoreDrag is live pointer state. It can end on focus loss, withdrawal
 	# or a GUI cancellation without a second left button event.
@@ -402,7 +401,7 @@ func _state(point: Vector2, event: InputEventMouse = null) -> String:
 			int(event.ctrl_pressed if event != null else Input.is_key_pressed(KEY_CTRL)),
 			int(event.alt_pressed if event != null else Input.is_key_pressed(KEY_ALT)),
 			at.x, at.y, int(not ui.desktop.target.is_empty()), int(get_viewport().gui_is_dragging()), clicks,
-			int(warm), associate_type, can_interact, int(revealed()),
+			int(inventory.ui.wanted), int(ui.presentation_enabled), associate_type, can_interact, int(revealed()),
 			int(stock.get("itemId", 0)), int(stock.get("width", 0)), int(stock.get("height", 0)))
 
 # A modal can take the release and close again between two frames. Publish
@@ -554,6 +553,12 @@ func _target(point: Vector2) -> String:
 	return ClassDB.class_call_static(BACKEND, &"cx_inv_target", generation, player, view, slot, tag,
 			kind, id, object_type, position.x, position.y, position.z, associate_type, master, int(container))
 
+# DrawFrame can emit a status while the window is closed. Dispatch it
+# against this presentation's owner before the next disclosure arrives.
+func presented(epoch: int, owner: int, area: int) -> String:
+	if _associate or not _current() or not _can_retain(epoch, owner, area): return ""
+	return _receive_view(false)
+
 func receive() -> String:
 	if is_inside_tree() and get_window().mode == Window.MODE_MINIMIZED: return ""
 	var error := _receive_view(false)
@@ -604,11 +609,10 @@ func _action(event: Array) -> String:
 	if not event[7].is_empty(): ui.gui_sound_requested.emit(event[7])
 	match kind:
 		"Status":
-			if x != 0: inventory.send_command({"kind":"inventory-open", "windowOnly":true})
-			else:
-				var status := {"kind":"inventory-close", "ownerId":player}
-				if not _associate: status.actorLifetime = _player_lifetime[1]
-				inventory.send_command(status)
+			var status := {"kind":"inventory-open" if x != 0 else "inventory-close", "ownerId":player}
+			if x != 0: status.windowOnly = true
+			if not _associate: status.actorLifetime = _player_lifetime[1]
+			inventory.send_command(status)
 		"SelectPanel":
 			inventory.page = x
 			inventory.send_command({"kind":"inventory-page", "page":x, "retainBackpackRows":true})

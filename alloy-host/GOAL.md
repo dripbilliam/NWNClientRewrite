@@ -1333,6 +1333,12 @@ Self-approved after verifying origin/main fe6cc2e58d0a84b7fd023d042fec218a0f051c
 
 Permit only a new repository export in inventory_bridge.rs on the separate branch and its managed binding. Use the existing close_for_from and borrowed Visibility output. Keep inventory.rs and the original hooks unchanged. NWNAnalog supplies the current inventory owner, delivers the status through the regular server queue before the possession request and checks for stale control or slot changes. No changes to familiar eligibility, unpossession or server authority.
 
+### 165. Supply the player and container facts for CX worn-slot warm-up
+
+Self-approved after verifying origin/main cb3ee9b72a75e2bdd0539262dbca25670fe5ddef with matching standalone bundle 20b955a2a0fadca8e42be6ab5f1ff6ad885ed2ac. UiHost drew the closed inventory for the installed player three times with an active game gate and service. No request was emitted. Both InventoryNative.CanWarmup and ContainerMode go straight to a Rust function requiring the original CPanelInventory. The former rejects a null panel, then needs the original creature and message pointers. The existing standalone repository is not that game panel. A bridge alone cannot intercept the nonpartial facade or call its pointer-dependent eligibility rule. Feeding only a readiness bit would make the stock Rust state machine send a close over a newly opened chest.
+
+Permit two standalone input selectors in InventoryNative.cs and shared can_warmup inputs in inventory.rs on the separate branch. Bind only the attached player repository, current control facts, actual status callback and disclosed container in inventory_bridge.rs and the project InventoryWarmup.Bridge.cs. Keep original-game behavior, InventoryService.Draw, WarmupTick, WornWarmup, the Rust state machine, timeout and server policy unchanged. No standalone clock, additional refresh, forced status or fabricated game panel.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

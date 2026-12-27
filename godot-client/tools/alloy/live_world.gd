@@ -2676,6 +2676,9 @@ func _area_frame(session, world, settings, delta: float) -> void:
 		if _loading_owner and not _loading_pixels_current(): _loading_lost()
 		return
 	if not _sample_presented_focus(world, submitted_generation, submitted_id): return
+	var presented_ui = session.gameplay_ui
+	if is_instance_valid(presented_ui) and is_instance_valid(presented_ui.inventory) and presented_ui.inventory.alloy_inventory != null:
+		if not _accept(presented_ui.inventory.alloy_inventory.presented(submitted_generation, submitted_id, presented_ui.area_id)): return
 	if _loading_owner:
 		var ready: Variant = ClassDB.class_call_static(BACKEND, &"loading_art_ready", _loading_owner, _loading_epoch)
 		if not ready is int:
