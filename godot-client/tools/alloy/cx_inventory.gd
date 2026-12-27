@@ -702,7 +702,7 @@ func _action(event: Array) -> String:
 			inventory.send_command(request)
 		"quickbar":
 			var cell := _released_cell(id)
-			if not cell.is_empty(): ui.desktop.assign(x, {"type":1, "itemId":id, "intParam":0xff00ff}, cell)
+			if not cell.is_empty(): ui.desktop.assign(x, {"type":1, "itemId":id, "intParam":y}, cell)
 		"offer":
 			if not ui.barter.active() or ui.barter.state.serial != event[16] or ui.barter.state.partnerId != other \
 					or ui.barter.state.ownLocked or ui.barter.pending.has("lock") or ui.barter.pending.has("close"):

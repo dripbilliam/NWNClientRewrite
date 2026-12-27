@@ -324,7 +324,7 @@ func _trade() -> void:
 	ui.desktop = desktop
 	desktop.rules.text = ui.text
 	desktop.objects[ITEM] = bag
-	var shortcut := ["quickbar",ITEM,0,25,0,0,"","",0,0,0,0,0,0,0,0,-1,0]
+	var shortcut := ["quickbar",ITEM,0,25,0xff00ff,0,"","",0,0,0,0,0,0,0,0,-1,0]
 	before = sent.size()
 	bag.inventoryAdmission += 1
 	_check(panel._action(shortcut).is_empty() and sent.size() == before, "shortcut followed a reused item id")

@@ -1429,6 +1429,12 @@ Self-approved within the user's existing trade grid, callback and inventory auth
 
 Limit the separate CX branch change to the trade hit and offer call in DropInWorld and sharing the existing placement block in inventory.rs. Keep the original game lookup, send and bookkeeping. Put native access in the inventory bridges, using the current owner repository, disclosed item, actual CX hit and grid rectangles with the existing Rust fits_grid predicate. Keep CX OffersOn, Routed, placement, occupied-cell handling and MarkPending. NWNAnalog supplies the inputs and sends the chosen cell. Only a server receipt changes trade membership. No new extension binding, imitation game objects, client-side placement or changes to unrelated drops.
 
+### 181. Connect CX inventory releases to quickbar slots and item assignment
+
+Self-approved under the inventory and quickbar authorization after verifying project 62d449b9bcae0c5dde892cce3d98aeed94d75438 on origin/main with matching v0.18.6 bundle 8c39b9f04fec5bd37ca1663ce9f90b3a75142295. Both installed catalog sessions picked stock buttons 1 and 25 and carried an installed item over each. Despite delivering the slot with the exact pointer edge in InventoryWorld.Bridge.cs, all four drops missed inventory.quickbar policy and produced no assignment. DropInWorld requires a nonzero original GUI button. Rust quick_button_at requires the original GUI manager, application and button address, and assign_quick_button requires the original item and setter. SpellbookService's window cannot provide those pointers. No existing item callback can replace these calls from outside the private method.
+
+Limit the separate branch change to selecting the real standalone slot and item callback at these two calls in InventoryService.Gold.cs. Expose the existing Rust QUICK_ITEM_PROP through inventory_bridge.rs for a live repository. Keep all other access in the project inventory bridge. Use CX stock or custom slot hits from the matching release, CX ResolveDropSlot, AssignsQuickbar, Routed and QuickAdd. NWNAnalog supplies the published source, normal item binding and sender. No dummy buttons, extra hit testing, spell dependency, original-game changes or new shortcut policy. Check cancellation, policy, stale sources, both bar modes and release. The engine-specific item drop sound needs separate evidence.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

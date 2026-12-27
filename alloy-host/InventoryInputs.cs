@@ -200,6 +200,7 @@ public static unsafe partial class LiveClient
             Purchase = (id, x, y, view) => CurrentInventory().Events.Purchase(id, x, y, view),
             TargetItem = id => CurrentInventory().Events.TargetItem(id),
             WorldCommand = (kind, oid, amount, hit) => CurrentInventory().Events.WorldCommand(kind, oid, amount, hit),
+            QuickItem = (oid, slot, property) => CurrentInventory().Events.QuickItem(oid, slot, property),
             LootStep = (id, receipt, forward) => CurrentInventory().Events.LootStep(id, receipt, forward),
             HideContainer = (id, receipt) => CurrentInventory().Events.CloseContainer(id, receipt),
             SelectPanel = page => CurrentInventory().Emit("SelectPanel", x: page),
@@ -231,7 +232,12 @@ public static unsafe partial class LiveClient
                 ? area.BarterHit(x, y) : null,
             BarterOffer = (serial, partner, item, amount, x, y) => CurrentInventory().Events.Offer(serial, partner, item, amount, x, y),
             PickWorld = (_, _) => CurrentInventory().Target,
-            Drop = (verb, oid, amount, world) => CurrentInventory().Emit(verb, oid, amount, world: world),
+            Drop = (verb, oid, amount, world) =>
+            {
+                // The retained v0.16.5 callback predates the property argument.
+                if (verb == "quickbar") CurrentInventory().Events.QuickItem(oid, amount, 0xff00ff);
+                else CurrentInventory().Emit(verb, oid, amount, world: world);
+            },
             Move = (x, y) => CurrentInventory().Emit("MoveWindow", x: (int)x, y: (int)y)
         });
 #endif

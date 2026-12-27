@@ -2,6 +2,7 @@ using System.Text.Json;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
 using CX.Services.Spellbook;
+using CX.Services.Quickbar;
 using CX.Framework;
 using CX.Services.Inventory;
 using CX.Services.Radial;
@@ -157,7 +158,8 @@ internal static unsafe class InventoryFrameCheck
             Clear(first);
             VerifyHits(primary, first, ownBag);
             LiveArea.CheckSpellDrop(registry, new SpellDropCheck(), reentry,
-                (bar, _) => CheckItemDrop(player, first, primary, ownBag, bar));
+                (bar, _) => CheckItemDrop(player, first, primary, ownBag, bar.X, bar.Y, bar.Slot, bar.Pick, false));
+            CheckCustomDrop(player, first, primary, ownBag, reentry, present);
             var gold = InventoryLifecycleCheck.OpenGold(player, first, primary);
             int balance = player.Gold;
             if (!gold.Open || balance != gold.Max || gold.Qty != balance || !second.Open)
@@ -275,12 +277,62 @@ internal static unsafe class InventoryFrameCheck
     }
 
     // Borrow the same installed panel and press path as normal inventory input.
-    private static void CheckItemDrop(InventoryInput player, InventoryWindow bag, Window surface,
-        List<uint> ids, SpellDropCheck bar)
+    private static void CheckCustomDrop(InventoryInput player, InventoryWindow bag, Window surface,
+        List<uint> ids, bool reentry, Action present)
     {
-        int x = bar.X, y = bar.Y, slot = bar.Pick(x, y);
-        if (slot < 0 || slot != bar.Slot || UiHost.HitTest(x, y) != null)
-            throw new InvalidDataException("No installed stock button.");
+        var view = QuickbarService.StandaloneInput ?? throw new InvalidDataException("Missing quickbar input.");
+        var windows = UiHost.Windows.ToArray();
+        if (view.Active || !KnobFile.Holding) throw new InvalidDataException("Custom bar already active.");
+        var flags = (view.Focused, view.HasCreature, view.AiActive);
+        bool enabled = QuickbarKnobs.Enabled.V, replace = QuickbarKnobs.Replace.V, hidden = QuickbarKnobs.Hidden.V;
+        int rows = QuickbarKnobs.Rows.V;
+        string arrangement = QuickbarKnobs.Arrange.V;
+        try
+        {
+            QuickbarKnobs.Enabled.SetTransient(true);
+            QuickbarKnobs.Replace.SetTransient(true);
+            QuickbarKnobs.Hidden.SetTransient(false);
+            QuickbarKnobs.Rows.SetTransient(3);
+            QuickbarKnobs.Arrange.SetTransient(reentry ? QuickbarKnobs.Loose : QuickbarKnobs.Stacked);
+            view.Focused = view.HasCreature = view.AiActive = true;
+            view.Active = true;
+            present();
+            present();
+            var bar = UiHost.Windows.Single(QuickbarService.IsBar);
+            for (int slot = 0; slot < QuickbarNative.Buttons; ++slot)
+            {
+                var layout = QuickbarService.StandaloneButtonLayout(slot, out int held);
+                for (int cell = 0; cell < layout.Count; ++cell)
+                {
+                    if (layout.ButtonOf(cell, held) != slot) continue;
+                    layout.SlotRect(cell, out float left, out float top, out float right, out float bottom);
+                    int x = (int)((left + right) / 2), y = (int)((top + bottom) / 2);
+                    if (UiHost.HitTest(x, y) != bar || QuickbarNative.SlotHit(x, y) != slot) continue;
+                    CheckItemDrop(player, bag, surface, ids, x, y, slot, QuickbarNative.SlotHit, true);
+                    return;
+                }
+            }
+            throw new InvalidDataException("No uncovered custom button.");
+        }
+        finally
+        {
+            view.Active = false;
+            (view.Focused, view.HasCreature, view.AiActive) = flags;
+            QuickbarKnobs.Arrange.SetTransient(arrangement);
+            QuickbarKnobs.Rows.SetTransient(rows);
+            QuickbarKnobs.Hidden.SetTransient(hidden);
+            QuickbarKnobs.Replace.SetTransient(replace);
+            QuickbarKnobs.Enabled.SetTransient(enabled);
+            present();
+            if (!UiHost.Windows.SequenceEqual(windows)) throw new InvalidDataException("Custom bar survived release.");
+        }
+    }
+
+    private static void CheckItemDrop(InventoryInput player, InventoryWindow bag, Window surface,
+        List<uint> ids, int x, int y, int slot, Func<int, int, int> pick, bool custom)
+    {
+        if (slot < 0 || pick(x, y) != slot || !custom && UiHost.HitTest(x, y) != null)
+            throw new InvalidDataException("No installed quickbar button.");
         var source = (from py in Enumerable.Range((int)bag.Y, (int)bag.H)
                       where py % 4 == 0
                       from px in Enumerable.Range((int)bag.X, (int)bag.W)
@@ -288,32 +340,58 @@ internal static unsafe class InventoryFrameCheck
                             bag.TryGetHoveredItem(px, py, out uint id, out _, out _, out _, out _) && ids.Contains(id)
                       select (X: px, Y: py)).First();
         var queue = new InventoryEvents();
-        var original = player.WorldCommand;
+        var original = player.QuickItem;
         const string key = "inventory.quickbar.route";
         string before = ServerPolicy.Str(key, "");
         var sender = ServerPolicy.Send;
         var routed = new List<string>();
-        try
+        uint Release(bool sticky = false, bool nui = false, bool lost = false)
         {
-            player.WorldCommand = queue.WorldCommand;
-            ServerPolicy.Send = (_, body) => routed.Add(body);
-            if (!ServerPolicy.Set(key, "server")) throw new InvalidDataException("Missing inventory shortcut policy.");
             player.PointerState(false, false, false, 1, false);
             if (!HudPointer.Route(player, 1, true, source.X, source.Y, 0, false, false))
                 throw new InvalidDataException("CX missed the backpack press.");
-            HudPointer.Route(player, 0, false, x, y, 0, false, true);
-            if (!bag.DragIcon(out var icon) || !ids.Contains(icon.Oid))
+            if (sticky) HudPointer.Route(player, 1, false, source.X, source.Y, 0, false, false);
+            HudPointer.Route(player, 0, false, x, y, 0, false, !custom);
+            if (!bag.DragIcon(out var icon) || !ids.Contains(icon.Oid) || bag.StickyDragging != sticky)
                 throw new InvalidDataException("CX lost the carried item.");
+            int hit = pick(x, y);
+            if (hit != slot) throw new InvalidDataException($"CX button changed from {slot} to {hit}.");
             player.WorldPixel(x, y);
-            player.WorldFacts(default, 0, InventoryModel.Invalid, false, slot: slot);
-            HudPointer.Route(player, 1, false, x, y, 0, false, true);
+            player.WorldFacts(default, 0, InventoryModel.Invalid, false, slot: hit);
+            if (lost) InventoryService.StandalonePointerLost();
+            HudPointer.Route(player, 1, sticky, x, y, 0, nui, !custom);
+            if (sticky) HudPointer.Route(player, 1, false, x, y, 0, nui, !custom);
             if (UiHost.HasPointerGrab || bag.Dragging || player.QuickSlotAt(x, y) >= 0)
                 throw new InvalidDataException("Quickbar retained the inventory release.");
-            Console.WriteLine($"CX inventory quickbar probe item={icon.Oid:x} button={slot} policy={routed.Count} commands={queue.Count}");
+            return icon.Oid;
+        }
+        try
+        {
+            player.QuickItem = queue.QuickItem;
+            ServerPolicy.Send = (_, body) => routed.Add(body);
+            if (!ServerPolicy.Set(key, "server")) throw new InvalidDataException("Missing inventory shortcut policy.");
+            uint item = Release();
+            if (routed.Count != 1 || !routed.Single().StartsWith($"inventory.quickbar;{item:x};0;{slot};0;") || queue.Count != 0)
+                throw new InvalidDataException($"Unexpected quickbar policy custom={custom} {string.Join(",", routed)}.");
+            if (!ServerPolicy.Set(key, "deny")) throw new InvalidDataException("Cannot deny shortcuts.");
+            Release();
+            if (!ServerPolicy.Set(key, before)) throw new InvalidDataException("Cannot restore shortcuts.");
+            Release(nui: true);
+            Release(lost: true);
+            if (queue.Count != 0 || routed.Count != 1) throw new InvalidDataException("Blocked shortcut escaped.");
+            foreach (bool sticky in new[] { false, true })
+            {
+                if (Release(sticky) != item || queue.Count != 1 || routed.Count != 1)
+                    throw new InvalidDataException($"Shortcut missing or duplicated custom={custom} sticky={sticky} commands={queue.Count}.");
+                var command = queue.Dequeue();
+                if (command.Kind != "quickbar" || command.Oid != item || command.X != slot || command.Y != 0xff00ff)
+                    throw new InvalidDataException("Wrong assigned CX shortcut.");
+            }
+            Console.WriteLine($"CX inventory quickbar custom={custom} item={item:x} button={slot} policy=matched blocked=clean held=1 sticky=1");
         }
         finally
         {
-            player.WorldCommand = original;
+            player.QuickItem = original;
             ServerPolicy.Send = sender;
             if (!ServerPolicy.Set(key, before)) throw new InvalidDataException("Cannot restore shortcut policy.");
         }

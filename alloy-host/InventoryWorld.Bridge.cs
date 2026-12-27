@@ -7,6 +7,7 @@ namespace CX.Services.Inventory
     internal sealed partial class InventoryInput
     {
         internal Action<string, uint, int, WorldHit> WorldCommand = null!;
+        internal Action<uint, int, int>? QuickItem;
 
         // Only the matching dispatched pointer edge may borrow this CX pick.
         private readonly record struct Pick(int X, int Y, WorldHit Hit, int Associate, uint Master, bool Container, int GuiTag, int Slot);
@@ -71,6 +72,24 @@ namespace CX.Services.Inventory
         internal int QuickSlotAt(int x, int y) =>
             _pick is { } pick && pick.X == x && pick.Y == y ? pick.Slot : -1;
 
+        internal int ResolveQuickSlot(int x, int y, CX.Ui.Window? over)
+        {
+            // HudPointer clears the entire pick on NUI coverage. Both bar modes
+            // supply the CX hit from the same dispatch, never a cached button.
+            int slot = QuickSlotAt(x, y);
+            bool custom = Quickbar.QuickbarService.CxShowing;
+            return Quickbar.QuickbarNative.ResolveDropSlot(Modal, over, custom,
+                custom ? slot : -1, false, custom ? -1 : slot);
+        }
+
+        internal void AssignQuickItem(uint oid, int slot)
+        {
+            if (!HasPlayerRepository || _pick is not { } hit || hit.Slot != slot || !Items.ContainsKey(oid))
+                throw new InvalidDataException("Inventory quickbar release expired.");
+            int property = RustHost.InventoryQuickItemProp(Repository);
+            (QuickItem ?? throw new InvalidOperationException("Missing quickbar item sender."))(oid, slot, property);
+        }
+
         internal int GuiTagAt(int x, int y) =>
             _pick is { } pick && pick.X == x && pick.Y == y ? pick.GuiTag : 0;
 
@@ -107,6 +126,15 @@ namespace CX.Framework
 {
     public static unsafe partial class RustHost
     {
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int cxrs_inv_repository_quick_item_prop(InventoryRepository view, uint owner);
+
+        internal static int InventoryQuickItemProp(InventoryRepository view)
+        {
+            int property = cxrs_inv_repository_quick_item_prop(view, view.Owner);
+            return property >= 0 ? property : throw new InvalidDataException("Expired CX shortcut owner.");
+        }
+
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         private static extern int cxrs_inv_repository_offer(InventoryRepository view, uint owner, uint oid, int w, int h,
             float hitX, float hitY, float originX, float originY, int cols, int rows, RustInvRect* items, nuint count);

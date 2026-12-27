@@ -56,7 +56,7 @@ internal static unsafe partial class InventoryLifecycleCheck
             commands.Offer(serial, partner, item, 0, 0, 0);
             commands.Offer(serial, partner, InventoryModel.Invalid, 1, 0, 0);
             commands.Status(true);
-            commands.WorldCommand("quickbar", item, 0, default);
+            commands.QuickItem(item, 0, 0xff00ff);
             commands.RetireItemDrop(item);
             if (commands.Count != 2 || commands.Dequeue().Amount != 1 || commands.Dequeue().Kind != "Status")
                 throw new InvalidDataException("Retiring an item drop disturbed the dispatch queue.");
