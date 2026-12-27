@@ -154,6 +154,45 @@ internal static unsafe class InventoryFrameCheck
             VerifyHits(surface, second, otherBag);
             Clear(first);
             VerifyHits(primary, first, ownBag);
+            var gold = InventoryLifecycleCheck.OpenGold(player, first, primary);
+            int balance = player.Gold;
+            if (!gold.Open || balance != gold.Max || gold.Qty != balance || !second.Open)
+                throw new InvalidDataException("Gold did not open over the two inventories.");
+            present();
+            var layer = UiHostService.Windows(UiLayer.Popup);
+            int PopVertices(UiDrawKind kind)
+            {
+                int count = 0;
+                foreach (var cmd in layer.Cmds.AsSpan(0, layer.CmdN))
+                    if (cmd.Kind == kind) count += cmd.Count;
+                return count;
+            }
+            int promptVertices = InventoryService.CheckGoldVertices;
+            int icons = PopVertices(UiDrawKind.Icon);
+            if (promptVertices <= 0 || PopVertices(UiDrawKind.Text) < promptVertices ||
+                UiHost.HitTest(gold.X + gold.W / 2, gold.Y + gold.H / 2)?.Layer != UiLayer.Popup)
+                throw new InvalidDataException($"Missing drawn CX gold popup vertices={promptVertices} text={PopVertices(UiDrawKind.Text)}.");
+            // A new balance can arrive while the user is still editing.
+            player.Gold = balance / 2;
+            present();
+            if (gold.Max != player.Gold || gold.Qty != player.Gold)
+                throw new InvalidDataException("Gold did not follow the new balance.");
+            player.Gold = balance;
+            present();
+            if (gold.Max != balance || gold.Qty != balance / 2)
+                throw new InvalidDataException("Gold changed the selected amount on a purse increase.");
+            Key(13);
+            Key(6);
+            player.WorldPixel(100, 80);
+            present();
+            if (gold.Open || InventoryService.CheckGoldCarry != 1 || !UiHost.AnySuppressChords)
+                throw new InvalidDataException("Gold did not transfer to the cursor.");
+            int carryVertices = InventoryService.CheckGoldVertices;
+            Key(0);
+            present();
+            if (InventoryService.CheckGoldCarry != 0 || !first.Open || !second.Open || InventoryService.StandaloneKeyboard)
+                throw new InvalidDataException("Inventory lost its native modal or retained a carry.");
+            Console.WriteLine($"CX inventory gold frame reentry={reentry} text={promptVertices} clamped=matched icons={icons} carry={carryVertices} cancel=clean");
             InventoryService.SetAssociateVisible(false, false);
             InventoryService.ReleaseAssociate();
             other.EndBackpack();

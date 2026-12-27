@@ -88,6 +88,7 @@ namespace CX.Services.Inventory
                 if (!_ready) StartPlayerWindows();
                 _skin.Raw.BindCatalog(files);
                 _inv.BindWindowKeys(keys);
+                BindGold(_goldState.Win!, keys, input.Word);
                 _inv.Word = input.Word;
                 _inv.NameOf = input.ItemName;
                 BindSearchFocus(_inv, _window!);
