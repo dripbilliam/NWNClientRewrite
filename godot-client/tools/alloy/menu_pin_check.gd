@@ -65,8 +65,35 @@ func run(root: String) -> bool:
 
 # The extension uses its ordinary event writer. Run those commands through
 # the player inventory and capture the request before any network send.
+func _offer(panel, event: Array) -> bool:
+	var state: Dictionary = trade.inventory.barter
+	var actor := int(state.actorId)
+	var desktop = preload("res://systems/native_game_desktop.gd").new()
+	var barter = preload("res://systems/native_barter.gd").new()
+	var sent := []
+	desktop.actor_id = actor
+	desktop.area_id = int(state.areaId)
+	desktop.generation = 1
+	desktop.objects[actor] = {"id":actor}
+	desktop.request.connect(func(message): sent.append(message))
+	barter.owner_ui = {"tables_ready":false, "desktop":desktop}
+	barter.actor = actor
+	barter.epoch = desktop.generation
+	barter.area = desktop.area_id
+	barter.state = state
+	barter.objects = panel.inventory.objects
+	panel.ui = {"barter":barter}
+	var err: String = panel._action(event)
+	panel.ui = null
+	barter.free()
+	desktop.free()
+	if not err.is_empty() or sent.size() != 1: return false
+	print("CX inventory offer request=", JSON.stringify(sent[0]))
+	return true
+
 func inventory_actions(events: Array) -> int:
-	if events.size() != 36 * 18: return 1
+	var offers := 6 if trade.inventory.has("barter") else 0
+	if events.size() != (36 + offers) * 18: return 1
 	var inventory := preload("res://systems/native_inventory.gd").new()
 	var panel := preload("res://tools/alloy/cx_inventory.gd").new()
 	inventory.add_child(panel)
@@ -77,15 +104,25 @@ func inventory_actions(events: Array) -> int:
 	panel._player_lifetime = [null, int(trade.inventory.actorLifetime)]
 	for item in trade.inventory.items:
 		inventory.objects[int(item.id)] = item
+		if item.channel == "R" and offers > 0:
+			panel._published[int(item.id)] = [[item.get("nativeLifetime"), item.clientKnownLifetime, item.inventoryAdmission],
+					item.item, item.owner, item.channel, item.x, item.y, 0, 0]
 	var sent := []
 	inventory.request.connect(func(message): sent.append(message))
 	var receipt := int(trade.inventory.loot.receipt)
 	inventory.containers["C"] = int(trade.inventory.container)
 	inventory.inventories["C"] = {"receipt":receipt}
 	var i := 0
-	for raw in 36:
+	var normal := 0
+	for raw in 36 + offers:
 		var event := events.slice(raw * 18, (raw + 1) * 18)
-		var role := raw % 12
+		if event[0] == "offer":
+			if not trade.inventory.has("barter") or not _offer(panel, event):
+				inventory.free()
+				return 1
+			continue
+		var role := normal % 12
+		normal += 1
 		if role == 9:
 			if event[0] != "drop" or event[8] != 1 or not inventory.objects.has(event[1]) or inventory.objects[event[1]].channel != "R":
 				inventory.free()
@@ -128,7 +165,7 @@ func inventory_actions(events: Array) -> int:
 		print("CX inventory warmup status=" if column < 2 else label, JSON.stringify(sent[i]))
 		i += 1
 	inventory.free()
-	return 0
+	return 0 if normal == 36 else 1
 
 # Use a prepared spell that can target its caster and one that cannot.
 func _read_spells(actor: Dictionary) -> void:

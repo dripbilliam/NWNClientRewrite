@@ -1423,6 +1423,12 @@ Self-approved under the inventory handoff after verifying origin/main 061ae34a51
 
 Limit the separate branch change to the standalone output selector on InventoryNative.Reclaim next to Buy. Forward the actual item and CX wire coordinates to the admitted player input. Keep all external input and lifetime code in the NWNAnalog project, including InventoryInteraction.Bridge.cs. Preserve native BoxDrag, StoreRelease, StoreCell, policy, coordinate conversion, MarkPending, Rust and the original game path. No host placement or prediction of the server result in the upgrade.
 
+### 180. Connect CX item offers to the admitted backpack and trade grid
+
+Self-approved within the user's existing trade grid, callback and inventory authorization after verifying project 990c6932c8c37727e7b488421d4c11ef2cae04c0 on origin/main and matching v0.18.6 bundle 31100ed3929cc897f25acaf168c5002dadf5c5bc. With only the project inputs, three admissions of the installed cleric produced CX Drop for a held 1x3 item over a controlled trade panel and zero inventory.offer events under server policy. The actual callback, GUI tag, cell hit and trade identity were available. InventoryService.Gold.cs reads the original GUI manager and passes its box to Rust. The stock Rust offer requires real game item and model pointers, a multi-box cell-free function and message sender. The standalone client has none. Exposed DropCell and FitsGrid alone would require a second implementation of the occupied-cell decision.
+
+Limit the separate CX branch change to the trade hit and offer call in DropInWorld and sharing the existing placement block in inventory.rs. Keep the original game lookup, send and bookkeeping. Put native access in the inventory bridges, using the current owner repository, disclosed item, actual CX hit and grid rectangles with the existing Rust fits_grid predicate. Keep CX OffersOn, Routed, placement, occupied-cell handling and MarkPending. NWNAnalog supplies the inputs and sends the chosen cell. Only a server receipt changes trade membership. No new extension binding, imitation game objects, client-side placement or changes to unrelated drops.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

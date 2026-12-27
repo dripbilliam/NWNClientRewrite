@@ -1641,7 +1641,7 @@ namespace NWNAnalog.Upgrade
                     }
                     finally { WindowInputs.DetachWindow(); }
                     CheckStoreDrop(view, input, trade.GetProperty("items")[0], equipped, targets[equipped], menus, publish);
-                    CheckOffer(view, input, targets, menus);
+                    CheckOffer(view, input, targets, menus, publish);
                     CheckWorldDrop(view, input, data, targets, menus, publish);
                     CheckPointer(view, input, targets, menus, visit, publish);
 

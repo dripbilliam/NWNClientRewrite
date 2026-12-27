@@ -278,6 +278,16 @@ internal sealed partial class LiveArea
     internal BarterGridHit? BarterHit(int x, int y)
     {
         if (!HitOwnOffer(x, SeamFrame.ScreenH - y, out var point, out var origin)) return null;
+#if NWNANALOG_STANDALONE
+        var items = new RustInvRect[_barterItems.Count(row => row.Own)];
+        int next = 0;
+        foreach (var (stock, own) in _barterItems)
+            if (own) items[next++] = new RustInvRect
+            {
+                Oid = (uint)stock.Item, X = stock.X, Y = stock.Y, W = stock.Width, H = stock.Height
+            };
+        return new BarterGridHit(point.X, point.Y, origin.X, origin.Y, 3, 10, items);
+#else
         var cells = new uint[3 * 10];
         Array.Fill(cells, InventoryModel.Invalid);
         foreach (var (stock, own) in _barterItems)
@@ -287,6 +297,7 @@ internal sealed partial class LiveArea
                 Array.Fill(cells, (uint)stock.Item, row * 3 + stock.X, stock.Width);
         }
         return new BarterGridHit(point.X, point.Y, origin.X, origin.Y, 3, 10, cells);
+#endif
     }
 
     internal int BarterCell(int x, int y, int width, int height)

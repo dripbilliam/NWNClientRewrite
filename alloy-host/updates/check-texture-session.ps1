@@ -79,6 +79,7 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 [void][IO.Directory]::CreateDirectory("$project/.godot")
 # This isolated project includes only explicit script loads and has no global classes.
 [IO.File]::WriteAllText("$project/.godot/global_script_class_cache.cfg", "list=[]`n")
+$env:NWNANALOG_BARTER_RECEIPT = if ($BarterReceipt) { (Resolve-Path -LiteralPath $BarterReceipt).Path } else { $null }
 $env:NWNANALOG_SPELL_PLAYERS = Join-Path $fixture 'spell-players.json'
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS
 if ($LASTEXITCODE) { throw 'Installed Chapter 1 spell pools unavailable.' }
@@ -91,7 +92,6 @@ if ($LASTEXITCODE -or (Select-String -LiteralPath $spellLog -Pattern 'SCRIPT ERR
     Get-Content -LiteralPath $spellLog -Tail 12
     throw "Failed installed spell inputs. See $spellLog"
 }
-$env:NWNANALOG_BARTER_RECEIPT = if ($BarterReceipt) { (Resolve-Path -LiteralPath $BarterReceipt).Path } else { $null }
 $pinLog = Join-Path $fixture 'menu-pins.txt'
 $beforeChecks = $env:CX_SELFCHECK
 $beforeMenu = $env:NWNANALOG_MENU_CHECK
@@ -133,6 +133,7 @@ try {
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory gold purse=matched labels=matched keys=matched popup=first carry=cancelled feet=once balance=unchanged empty=closed denied=closed').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory gold modal suppression=False captured=False carry=1').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory gold font live=both stale=ignored replacement=preserved cancel=clean').Count -ne 3 -or
+        ($BarterReceipt -and @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory offer source=1x3 placed=2x7 occupied=auto pending=matched returned=clean policy=matched').Count -ne 3) -or
         ($BarterReceipt -and !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory reclaim held=2x2 response=once page=matched auto=matched policy=matched covered=clean unlock=retired' -Quiet)) -or
     ($BarterReceipt -and !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory barter receipts=2 bag=closed offers=2 callback=matched regular=kept balance=unchanged lock=clean close=clean policy=clean stale=clean' -Quiet)) -or
     !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory lifecycle owners=3 windows=3 callbacks=1 status=matched pages=1,0 repository=9 search=clean grab=clean released=clean' -Quiet) -or

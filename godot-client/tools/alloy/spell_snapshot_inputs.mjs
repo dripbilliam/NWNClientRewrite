@@ -132,6 +132,28 @@ async function verifyUnequip(world,position) {
       assert.equal(world.registry.get(itemId).inventoryLocation.channel,'R');
     }
     console.log('CX world drop packets=3 stale=6 item=authoritative');
+    const offers = values('CX inventory offer request=');
+    assert.equal(offers.length,process.env.NWNANALOG_BARTER_RECEIPT ? 6 : 0);
+    if (offers.length) {
+      const {barterRequest} = await import('../../../src/network_barter.js');
+      for (const [i,command] of offers.entries()) {
+        const {itemId,sourceCell} = command;
+        assert.equal(command.kind,'native-barter');
+        assert.equal(command.operation,'add');
+        assert.equal(command.actorId,ownerId);
+        assert.equal(command.targetId,world.barter.partnerId);
+        assert.equal(command.serial,world.barter.serial);
+        const [x,y] = i%2 ? [255,255] : [2,7];
+        assert.deepEqual([command.x,command.y],[x,y]);
+        const at = packets.length;
+        const send = cell => client.barterInput({...command,...scope,sourceCell:cell});
+        await assert.rejects(send({...sourceCell,inventoryAdmission:sourceCell.inventoryAdmission+1}),/selection changed/);
+        await send(sourceCell);
+        assert.deepEqual(packets.slice(at),[[...barterRequest({operation:'add',targetId:world.barter.partnerId,itemId,x,y})]]);
+        assert.equal(world.registry.get(itemId).inventoryLocation.channel,'R');
+      }
+      console.log('CX trade offer packets=6 placed=3 auto=3 stale=6 membership=unchanged');
+    }
     const warmup = values('CX inventory warmup status=');
     assert.equal(warmup.length,6);
     const start = packets.length;
@@ -266,9 +288,18 @@ async function inventoryRecords(session) {
     assert.equal(where.ownerId,where.channel === 'C' ? targetId : player);
     assert.ok(obj.inventoryAdmission > 0);
     Object.assign(row,{owner:where.ownerId,channel:where.channel,x:where.x,y:where.y,
-      item:obj.item,inventoryLocation:where,inventoryAdmission:obj.inventoryAdmission});
+      item:obj.item,inventoryLocation:where,inventoryAdmission:obj.inventoryAdmission,
+      inventoryLocationStatus:obj.inventoryLocationStatus,clientKnownLifetime:world.entityDisclosures.token(obj)});
   }
   const slots = world.registry.get(player).clientEquipmentSlots;
+  // Only the disclosed partner and initial trade serial are used from the local receipt.
+  if (process.env.NWNANALOG_BARTER_RECEIPT) {
+    const report = JSON.parse(await fs.readFile(process.env.NWNANALOG_BARTER_RECEIPT,'utf8'));
+    assert.equal(report.barterVerified,true);
+    const {partner,trades} = report.alloyPlayersCheck.barter;
+    world.apply({kind:'barter-start',firstId:player,secondId:partner});
+    assert.equal(world.barter.serial,trades[0].serial);
+  }
   if (process.argv[4] === '--verify-unequip') return verifyUnequip(world,[...actor.position]);
   // An installed second creature supplies independent inventory contents.
   // Controlled 13/1 and lowercase receipts exercise the disclosure path here.
@@ -301,7 +332,7 @@ async function inventoryRecords(session) {
   world.apply({kind:'inventory-window-status',ownerId,open:false});
   assert.equal(world.inventoryWindows.alternate.open,false);
   assert.ok(inputs.slice(0,items).every(row=>world.registry.get(row.id).inventoryAdmission===row.inventoryAdmission));
-  return {player,associate,items:inputs.slice(0,items),container:targetId,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
+  return {player,associate,...(world.barter?.open ? {barter:world.barter} : {}),items:inputs.slice(0,items),container:targetId,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
     position:[...actor.position],type:actor.objectType,
     loot:{receipt,panel,pageSerial,pageCount,title,items:inputs.slice(items,start)},
     actorLifetime:world.entityDisclosures.token(world.registry.get(player)),

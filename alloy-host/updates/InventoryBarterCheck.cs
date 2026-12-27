@@ -11,7 +11,7 @@ internal static unsafe partial class InventoryLifecycleCheck
     // An installed backpack with a real trade serial and controlled panel hit.
     // Only server receipts may change membership. CX owns routing and placement.
     private static void CheckOffer(InventoryWindow bag, InventoryInput player,
-        Dictionary<uint, (int X, int Y)> targets, InventoryEvents commands)
+        Dictionary<uint, (int X, int Y)> targets, InventoryEvents commands, Action<InventoryEvents> publish)
     {
         if (Environment.GetEnvironmentVariable("NWNANALOG_BARTER_RECEIPT") is not { Length: > 0 } path) return;
         using var doc = JsonDocument.Parse(File.ReadAllBytes(path), new JsonDocumentOptions { MaxDepth = 128 });
@@ -31,9 +31,8 @@ internal static unsafe partial class InventoryLifecycleCheck
         string before = ServerPolicy.Str(policy, "");
         var send = ServerPolicy.Send;
         var routed = new List<string>();
-        var cells = Enumerable.Repeat(InventoryModel.Invalid, 30).ToArray();
-        var grid = new BarterGridHit(.96f, 3.25f, 0, 0, 3, 10, cells);
-        void Release()
+        var grid = new BarterGridHit(.96f, 3.25f, 0, 0, 3, 10, []);
+        void Release(bool nui = false, bool losePointer = false)
         {
             if (!Pointer(player, 1, true, source.X, source.Y) || !UiHost.HasPointerGrab)
                 throw new InvalidDataException("Offer source missed.");
@@ -43,7 +42,8 @@ internal static unsafe partial class InventoryLifecycleCheck
             player.PointerState(false, false, false, 1, false);
             player.WorldPixel(x, y);
             player.WorldFacts(default, 0, InventoryModel.Invalid, false, InventoryWindow.BarterBoxTag);
-            HudPointer.Route(player, 1, false, x, y, 0, false, true);
+            if (losePointer) InventoryService.StandalonePointerLost();
+            HudPointer.Route(player, 1, false, x, y, 0, nui, true);
             if (UiHost.HasPointerGrab || bag.Dragging || player.GuiTagAt(x, y) != 0)
                 throw new InvalidDataException("Offer retained a hit or grab.");
         }
@@ -61,7 +61,56 @@ internal static unsafe partial class InventoryLifecycleCheck
                 throw new InvalidDataException("Retiring an offer disturbed the dispatch queue.");
             if (!ServerPolicy.Set(policy, "server")) throw new InvalidDataException("Missing inventory.offer policy.");
             Release();
-            Console.WriteLine($"CX inventory offer probe source={entry.Value.InvSlotWidth}x{entry.Value.InvSlotHeight} policy={routed.Count} callbacks={commands.Count}");
+            if (routed.Count != 1 || !routed[0].StartsWith($"inventory.offer;{item:x};0;0;0;") || commands.Count != 0)
+                throw new InvalidDataException($"Unexpected offer policy events {string.Join(",", routed)}.");
+            player.SetBarter(serial, partner, true);
+            Release();
+            player.SetBarter(serial, partner, false);
+            Release(nui: true);
+            Release(losePointer: true);
+            if (!ServerPolicy.Set(policy, "deny")) throw new InvalidDataException("Cannot deny offers.");
+            Release();
+            if (!ServerPolicy.Set(policy, before)) throw new InvalidDataException("Cannot restore offer policy.");
+            player.BarterHit = (_, _) => null;
+            Release();
+            player.BarterHit = (_, _) => { player.SetBarter(-1, InventoryModel.Invalid, false); return grid; };
+            Release();
+            if (commands.Count != 0 || routed.Count != 1 || player.CanBarter)
+                throw new InvalidDataException("Offer escaped cancellation, policy or trade retirement.");
+            bag.ApplyPending();
+            if (bag.Info(item).Ghost) throw new InvalidDataException("Unsent offer ghosted the item.");
+            player.SetBarter(serial, partner, false);
+            player.BarterHit = (px, py) => px == x && py == y ? grid : null;
+            void Expect(int col, int row)
+            {
+                Release();
+                var offer = commands.Single();
+                if (offer.Kind != "offer" || offer.TradeSerial != serial || offer.Other != partner ||
+                    offer.Amount != 0 || offer.Oid != item || offer.X != col || offer.Y != row || routed.Count != 1)
+                    throw new InvalidDataException($"Expected offer {col},{row}, received {offer}.");
+                publish(commands);
+                InventoryNative.Fill(bag.Model);
+                bag.ApplyPending();
+                if (bag.Model.Find(item) < 0 || !bag.Info(item).Ghost)
+                    throw new InvalidDataException("Offer missing its pending backpack item.");
+                player.BarterAdd(item);
+                InventoryNative.Fill(bag.Model);
+                bag.ApplyPending();
+                if (bag.Model.Find(item) >= 0) throw new InvalidDataException("Server offer receipt was ignored.");
+                player.BagAdd(item, entry.Value.RepoY);
+                InventoryNative.Fill(bag.Model);
+                bag.ApplyPending();
+                if (bag.Model.Find(item) < 0 || bag.Info(item).Ghost)
+                    throw new InvalidDataException("Server return receipt left a ghost.");
+            }
+            if (entry.Value.InvSlotWidth != 1 || entry.Value.InvSlotHeight != 3)
+                throw new InvalidDataException("Expected the installed 1x3 item.");
+            Expect(2, 7);
+            // The destination remains clear at the anchor. Only the last cell is occupied.
+            var other = player.Items.First(p => p.Key != item && p.Value.RepoX >= 0);
+            grid = grid with { Items = [new RustInvRect { Oid = other.Key, X = 2, Y = 9, W = 1, H = 1 }] };
+            Expect(255, 255);
+            Console.WriteLine("CX inventory offer source=1x3 placed=2x7 occupied=auto pending=matched returned=clean policy=matched");
         }
         finally
         {
@@ -335,8 +384,7 @@ internal static unsafe partial class InventoryLifecycleCheck
                     Carry();
                     input.SetBarter(serial, partner, true);
                     Quiet();
-                    var grid = new BarterGridHit(.495f, .825f, 0, 0, 3, 10,
-                        Enumerable.Repeat(InventoryModel.Invalid, 30).ToArray());
+                    var grid = new BarterGridHit(.495f, .825f, 0, 0, 3, 10, []);
                     input.BarterHit = (_, _) => throw new InvalidDataException("Reused a different pixel.");
                     Carry();
                     Drop(x + 1);

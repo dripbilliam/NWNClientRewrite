@@ -105,6 +105,18 @@ namespace CX.Framework
     public static unsafe partial class RustHost
     {
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int cxrs_inv_repository_offer(InventoryRepository view, uint owner, uint oid, int w, int h,
+            float hitX, float hitY, float originX, float originY, int cols, int rows, RustInvRect* items, nuint count);
+
+        internal static int InventoryOfferCell(InventoryRepository view, uint oid, int w, int h,
+            CX.Services.Inventory.BarterGridHit hit)
+        {
+            fixed (RustInvRect* items = hit.Items)
+                return cxrs_inv_repository_offer(view, view.Owner, oid, w, h, hit.X, hit.Y,
+                    hit.OriginX, hit.OriginY, hit.Cols, hit.Rows, items, (nuint)hit.Items.Length);
+        }
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         private static extern int cxrs_inv_repository_drop_verb(InventoryRepository view, uint owner,
             byte notBackpack, RustInvWorldHit* hit, int associate, uint master, int baseItem);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
