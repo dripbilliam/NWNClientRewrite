@@ -1705,6 +1705,12 @@ Use the approved standalone #53 lifecycle, camera, player, held movement, HUD an
 
 Within the same camera lease, a worker-thread stop was refused but a direct worker FreeCamToggle bypassed that stop. The installed scene returned outcome 0 and active false without access to the owning camera or HUD. The window cannot restore either once CX has already cleared active. Check the native lease owner in toggle and leave before consuming the existing state. Off-owner standalone calls have no armed camera. Discard an unpolled HUD instruction only on the next successful admission.
 
+### 227. Supply v0.18.6 Photo Mode with its real window events for #53
+
+Verified published main 73a2cfd8ebfd062300c8259465a0c2ee77288a12 and matching standalone bundle f6bb5326d3e5f3e898cb1b8a6111e16d9d7ab56f. On the installed camera, all four runs reported that Tab, the stock toolset key, was unavailable. Our actual window resolves Tab to 4194306 and C to 67. Off-device KeyNames.Code resolves those names to 0 and 99. Public Rust exports only set keys. They cannot route a press, focus loss, motion or wheel. The private WinMessageHandler expects an SDL event and the game keyboard list. Binding an individual key outside CX would bypass its settings updates, and translating a press to a toggle would skip its keyboard owner, repeats, text, drive conflicts, undo, pointer capture and panel rules.
+
+Use PhotoModeService's original key callbacks with the active Interact key reader. Defer binding until the reader exists. On the separate branch, give the original free_cam.rs event handler direct access to window fields through free_cam/photo_input_bridge.rs and the photo_bridge.rs export. Supply the actual modifiers, key identities, seven raw movement bindings, physical keys, pointer, window dimensions and stock GUI hit. Expose just the existing keyboard descriptor lookup from platform/sdl.rs to both callers so CX still owns modifier rejection. Use the existing pointer_capture lifetime and return only the release belonging to the photo gesture. Keep all key handling, timeline actions, gesture rules, speed and look calculations in CX. No synthetic SDL event, separate window hook or client-side binding decisions. Keep original-game event forwarding intact. Path projection and the actual panel presentation are separate checks.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

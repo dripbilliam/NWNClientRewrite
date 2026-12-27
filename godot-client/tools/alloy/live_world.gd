@@ -1345,6 +1345,7 @@ static func publish_actor_motion(generation: int, id: int, movement: Dictionary,
 		desired.x, desired.y, movement.correction)
 
 const FreeBindings = preload("res://systems/native_key_bindings.gd")
+const PhotoFields = preload("res://tools/alloy/photo_fields.gd")
 enum { FREE_SYNC, FREE_DOWN, FREE_UP, FREE_PRESS, FREE_RELEASE, FREE_MOTION, FREE_LOST,
 		FREE_WHEEL, FREE_CLOSE, FREE_POLL }
 
@@ -1446,6 +1447,8 @@ func _free_window(kind: int, event: InputEvent = null, code := 0, wheel := 0) ->
 	var ui = session.get("gameplay_ui")
 	var transform := _root.get_final_transform()
 	var id: int = _follow_receipt.get("controlled", 0)
+	if kind in [FREE_POLL, FREE_CLOSE, FREE_LOST]:
+		id = _free_camera.get("controlled", id)
 	var fields := PackedInt32Array([kind])
 	var position := Vector3.ZERO
 	var maximum := 0.0
@@ -1473,7 +1476,11 @@ func _free_window(kind: int, event: InputEvent = null, code := 0, wheel := 0) ->
 				pixel.x, pixel.y, roundi(relative.x), roundi(relative.y), _root.size.x, _root.size.y,
 				int(_root.has_focus()), int(hit), wheel, live.combat, int(not live.hudOff)]))
 		fields.append_array(live.keys)
-		fields.append_array(PackedInt32Array([KEY_ESCAPE, KEY_SPACE, KEY_C, KEY_Z, KEY_X, KEY_SHIFT]))
+		if area_clock_version == 18:
+			PhotoFields.append(fields, event, live.walk, ui.key_bindings, _root.gui_get_focus_owner(),
+					event is InputEventKey and (ui.playing_options_active or ui.modal_order.has_live_top()))
+		else:
+			fields.append_array(PackedInt32Array([KEY_ESCAPE, KEY_SPACE, KEY_C, KEY_Z, KEY_X, KEY_SHIFT]))
 	var out: Variant = ClassDB.class_call_static(BACKEND, &"cx_free_window", _generation, id, fields, position, maximum)
 	if not out is Array or out.size() != 22:
 		_release_free_pointer()
@@ -1483,7 +1490,7 @@ func _free_window(kind: int, event: InputEvent = null, code := 0, wheel := 0) ->
 		# Release the previous window input owners before accepting CX flight.
 		if is_instance_valid(session.controller): session.controller.cancel_manual_input()
 		if is_instance_valid(ui) and ui.alloy_interact != null: ui.alloy_interact.release_mouse()
-	_free_camera = {"armed":bool(out[1]), "active":bool(out[2]), "leashed":bool(out[3]), "entries":out[4],
+	_free_camera = {"controlled":id, "armed":bool(out[1]), "active":bool(out[2]), "leashed":bool(out[3]), "entries":out[4],
 			"leashHits":out[5], "looking":bool(out[7]), "localEntry":bool(out[11]), "position":out.slice(12,15),
 			"yaw":out[15], "pitch":out[16], "roll":out[17], "fov":out[18], "leash":out[19],
 			"speed":out[20], "limit":out[21]}

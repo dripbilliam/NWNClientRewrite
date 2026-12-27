@@ -62,6 +62,7 @@ public static unsafe partial class LiveClient
             {
                 StartMouseLook(input);
 #if NWNANALOG_STANDALONE
+                PhotoKeys.Bind(input.Keys);
                 TabTargetService.BindWindowKeys(input.Keys);
                 input.TargetKeysBound = true;
 #endif
@@ -190,12 +191,13 @@ public static unsafe partial class LiveClient
                     try
                     {
 #if NWNANALOG_STANDALONE
-                        try
+                        try { ReleaseFlight(); }
+                        finally
                         {
+                            PhotoKeys.Release(input.Keys);
                             if (input.MouseTargetBound)
                                 MouseLookService.ReleaseWindowTarget(input.Generation, input.View, input.Player);
                         }
-                        finally { ReleaseFlight(); }
 #else
                         ReleaseFlight();
 #endif

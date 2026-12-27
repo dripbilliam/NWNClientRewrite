@@ -24,7 +24,7 @@ static func _camera_inputs(session, world, visit: Dictionary, initial: Dictionar
 	if camera.get("position") != world.motion.objects[actor].position \
 			or camera.combat != session.gameplay_ui.desktop.actor().replicated.field700 \
 			or camera.serverMax != session.controller.follow_state.state.rawLimits.maxDist \
-			or camera.hudOff != session.gameplay_ui.gui_suspended or Array(camera.keys) != proof.keys:
+			or camera.hudOff != session.gameplay_ui.gui_suspended or Array(camera.keys) != proof.keys or camera.walk != proof.walk:
 		return "Missing free camera source data " + str(camera)
 	for owner in [[connection-1,epoch,actor,lifetime], [connection,epoch-1,actor,lifetime],
 			[connection,epoch,actor-1,lifetime], [connection,epoch,actor,lifetime-1]]:

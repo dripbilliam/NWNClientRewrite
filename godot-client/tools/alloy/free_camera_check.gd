@@ -6,7 +6,9 @@ const Scope = preload("res://tools/alloy/party_member_check.gd")
 const Chat = preload("res://tools/alloy/chat_check.gd")
 const Inputs = preload("res://tools/alloy/drive_input_check.gd")
 const Bindings = preload("res://systems/native_key_bindings.gd")
-const COMMAND := "/free enter"
+static func command(renderer) -> String:
+	return "/photomode" if renderer.area_clock_version == 18 else "/free enter"
+
 const FREE := 10 # CX DriveWhy.Free
 const FOV := 63.0 # The isolated profile's free.fov
 
@@ -40,9 +42,10 @@ static func _enter(check, world, visit: Dictionary, initial: Dictionary, proof: 
 	proof.chatView = chat.view
 	Chat._key(window, KEY_ENTER)
 	if not ui.chat.keyboard: return "CX did not take keyboard focus"
-	for i in COMMAND.length():
-		Chat._key(window, COMMAND.to_upper().unicode_at(i) as Key, COMMAND.unicode_at(i))
-	var draft := await Chat._sample(check, world, visit, true, COMMAND.length(), chat.view)
+	var enter := command(renderer)
+	for i in enter.length():
+		Chat._key(window, enter.to_upper().unicode_at(i) as Key, enter.unicode_at(i))
+	var draft := await Chat._sample(check, world, visit, true, enter.length(), chat.view)
 	if not _current(check, world, visit, initial, attacking): return "Free camera owner changed before command"
 	# localEntry reads CommandRegistry.Knows and compares the live Edit.Text
 	# while typing. Do not submit unknown commands or a different draft.
@@ -152,7 +155,10 @@ static func _native_look(session, renderer, proof: Dictionary, center: Vector2) 
 	var event := PackedInt32Array([renderer.FREE_PRESS, 3, 0, pixel.x, pixel.y, 0, 0,
 			window.size.x, window.size.y, 1, 0, 0, facts.combat, int(not facts.hudOff)])
 	event.append_array(facts.keys)
-	event.append_array(PackedInt32Array([KEY_ESCAPE,KEY_SPACE,KEY_C,KEY_Z,KEY_X,KEY_SHIFT]))
+	if renderer.area_clock_version == 18:
+		preload("res://tools/alloy/photo_fields.gd").append(event, null, facts.walk, session.gameplay_ui.key_bindings)
+	else:
+		event.append_array(PackedInt32Array([KEY_ESCAPE,KEY_SPACE,KEY_C,KEY_Z,KEY_X,KEY_SHIFT]))
 	var held: Variant = ClassDB.class_call_static(renderer.BACKEND, &"cx_free_window",
 			renderer._generation, proof.player, event, facts.position, facts.serverMax)
 	if not held is Array or not held[0] or not held[7]: return "CX did not capture free look " + str(held)

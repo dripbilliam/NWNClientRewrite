@@ -45,7 +45,7 @@ func _mouse_fields(event: InputEvent, kind := Look.SYNC) -> PackedInt32Array:
 
 # Optional input file for the offline host probe. Keep installed font data
 # local to the test, outside both checkouts.
-func _write_inputs(catalog, editor) -> void:
+func _write_inputs(catalog, editor, bindings) -> void:
 	var path := ""
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--note-inputs="): path = arg.trim_prefix("--note-inputs=")
@@ -66,6 +66,7 @@ func _write_inputs(catalog, editor) -> void:
 	var codes := {}
 	var names := {}
 	for key in preload("res://tools/alloy/pre_main_keys.gd").KEYS + [KEY_F, KEY_SLASH, KEY_SPACE, KEY_TAB,
+			KEY_Z, KEY_Y, KEY_P, KEY_K, KEY_R, KEY_Q, KEY_E, KEY_S, KEY_W, KEY_D,
 			KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F11]:
 		var label := source.window_key_name(key)
 		var code := source.window_key(label)
@@ -112,7 +113,22 @@ func _write_inputs(catalog, editor) -> void:
 		press.physical_keycode = digit
 		press.pressed = true
 		digits.append(Bindings.physical(press))
-	var inputs := {"dialog_digits":digits, "peek_observed":observed, "mouse_window":mouse, "settings_codes":codes, "settings_names":names, "settings_find":find, "settings_slash":slash, "font":font, "txi":metrics.get_string_from_ascii(), "single":PackedInt32Array(table.single),
+	var photo_key := InputEventKey.new()
+	photo_key.physical_keycode = KEY_F12
+	photo_key.keycode = KEY_F12
+	photo_key.pressed = true
+	var photo := PackedInt32Array()
+	preload("res://tools/alloy/photo_fields.gd").append(photo, photo_key, 0, bindings)
+	_check(photo.size() == 117 and photo[1] == KEY_F12 and photo[4] == 0 and photo[12 + 10] == KEY_ESCAPE, "Photo Mode physical key inputs")
+	photo_key.physical_keycode = KEY_Y
+	photo_key.keycode = KEY_Z
+	var layout := PackedInt32Array()
+	var ticket: int = bindings.begin()
+	_check(bindings.start_capture("hotbar", 0, ticket), "No shortcut capture")
+	preload("res://tools/alloy/photo_fields.gd").append(layout, photo_key, 0, bindings)
+	bindings.retire()
+	_check(layout[4] == 1 and not bindings.blocked(), "Photo Mode missed binding capture")
+	var inputs := {"photo_key":photo, "photo_layout":[Bindings.physical(photo_key),layout[1],layout[4]], "dialog_digits":digits, "peek_observed":observed, "mouse_window":mouse, "settings_codes":codes, "settings_names":names, "settings_find":find, "settings_slash":slash, "font":font, "txi":metrics.get_string_from_ascii(), "single":PackedInt32Array(table.single),
 			"settings_keys":preload("res://tools/alloy/pre_main_keys.gd").KEYS,
 			"spell_keys":preload("res://tools/alloy/cx_spellbook.gd").KEYS,
 			"debug_keys":preload("res://tools/alloy/cx_debug_selector.gd").INPUT_KEYS,
@@ -141,7 +157,7 @@ func _note(catalog, ui, desktop, panel) -> void:
 	_check(editor.layout_ready, "Map note controls unavailable " + editor.failure)
 	if editor.layout_ready:
 		_check(preload("res://tools/alloy/map_note_check.gd").inputs_only(skin), "Retained Godot map or note controls")
-		_write_inputs(catalog, editor)
+		_write_inputs(catalog, editor, ui.key_bindings)
 		desktop.generation = 7
 		desktop.actor_id = 23
 		desktop.area_id = 41
@@ -230,6 +246,12 @@ func _journal(ui, desktop) -> void:
 	notes.body.show()
 	notes.body.grab_focus()
 	_check(notes.body.has_focus() and notes._admitted(), "No journal keyboard owner")
+	var typed := InputEventKey.new()
+	typed.keycode = KEY_Y
+	typed.pressed = true
+	var fields := PackedInt32Array()
+	preload("res://tools/alloy/photo_fields.gd").append(fields, typed, 0, ui.key_bindings, root.gui_get_focus_owner())
+	_check(fields[4] == 1 and not ui.key_bindings.blocked(), "Journal keyboard ownership was lost")
 	var renderer := preload("res://tools/alloy/live_world.gd").new()
 	header._pixel = renderer._hud_pixel
 	var key := InputEventKey.new()

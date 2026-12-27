@@ -41,10 +41,13 @@ namespace NWNAnalog.AlloyHost
         [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
         internal static extern byte cxrs_photo_window_sync(in Inputs input, delegate* unmanaged[Cdecl]<int, void> hud);
         [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
-        internal static extern byte cxrs_photo_window_stop(uint camera);
+        internal static extern byte cxrs_photo_window_stop(uint camera, int* warp = null);
 
         private static DbId _camera;
+        private static uint _controlled;
+        internal static bool Matches(DbId camera, uint player) => !_camera.IsNull && camera == _camera && player == _controlled;
         private static int _hud = -1;
+        internal static DbId Camera => _camera;
 
         [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
         internal static void SetHud(int visible) => _hud = visible;
@@ -67,14 +70,21 @@ namespace NWNAnalog.AlloyHost
             // successful admission. Never deliver it to the next window.
             if (_camera.IsNull) _hud = -1;
             _camera = camera;
+            _controlled = input.Controlled;
         }
 
-        internal static void StopStandalone(DbId camera)
+        internal static PhotoInput.Event Close(DbId camera, uint player)
+            => Matches(camera, player) ? StopStandalone(camera) : default;
+
+        internal static PhotoInput.Event StopStandalone(DbId camera)
         {
-            if (_camera.IsNull) return;
-            if (_camera != camera || cxrs_photo_window_stop(camera.Value) != 1)
+            if (_camera.IsNull) return default;
+            int* warp = stackalloc int[3];
+            if (_camera != camera || cxrs_photo_window_stop(camera.Value, warp) != 1)
                 throw new InvalidOperationException("CX refused Photo Mode release.");
             _camera = default;
+            _controlled = 0;
+            return new() { Warp = warp[0], WarpX = warp[1], WarpY = warp[2] };
         }
     }
 }

@@ -2435,7 +2435,7 @@ func alloy_free_camera_inputs(connection: int, generation: int, actor_id: int, l
 	var maximum: float = controller.follow_state.state.rawLimits.maxDist
 	if not ReentryWire.uint(combat, 1) or not is_finite(maximum): return {}
 	return {"position":motion.position, "combat":int(combat), "serverMax":maximum,
-			"keys":keyboard.drive_keys(), "hudOff":gameplay_ui.gui_suspended}
+			"keys":keyboard.drive_keys(), "walk":keyboard.drive_walk(), "hudOff":gameplay_ui.gui_suspended}
 
 func enhancement_world_input_allowed() -> bool:
 	if not is_instance_valid(gameplay_ui) or not gameplay_presentation_allowed() or not world.ready_for_control():

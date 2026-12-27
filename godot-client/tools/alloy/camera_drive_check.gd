@@ -175,11 +175,12 @@ static func _enter_flight(check, world, visit: Dictionary, keyboard, initial: Di
 	var stops := int(keyboard.stats.stop)
 	Chat._key(window, KEY_ENTER)
 	if not ui.chat.keyboard: return "No chat editor while driving"
-	for i in Flight.COMMAND.length():
-		Chat._key(window, Flight.COMMAND.to_upper().unicode_at(i) as Key, Flight.COMMAND.unicode_at(i))
+	var enter := Flight.command(renderer)
+	for i in enter.length():
+		Chat._key(window, enter.to_upper().unicode_at(i) as Key, enter.unicode_at(i))
 	renderer._free_window(renderer.FREE_POLL)
 	var draft: Dictionary = renderer.stats().chat
-	if draft.view != chat.view or not draft.editing or not draft.keyboard or draft.length != Flight.COMMAND.length() \
+	if draft.view != chat.view or not draft.editing or not draft.keyboard or draft.length != enter.length() \
 			or draft.sent != chat.sent or not renderer._free_camera.localEntry or not window.has_focus() \
 			or not keyboard.moving or keyboard.stats.stop != stops or not keyboard.cx_drive_stats.held:
 		if ui.chat.keyboard: Chat._key(window, KEY_ESCAPE)
