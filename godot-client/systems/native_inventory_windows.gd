@@ -68,6 +68,16 @@ func drain() -> void:
 		var record: Dictionary=metadata.get(role,{})
 		if record.is_empty():continue
 		var value=view(role);value.window_serial=int(record.get("serial",0));value.window_receipt=int(record.get("receiptSerial",0))
+		# An owner can disappear without another 13/1. Discard the old
+		# receipt even when the object update arrived before its first frame.
+		if role=="alternate" and record.get("source")=="owner-retired":
+			handled[role]=value.window_receipt
+			if value.display_owner_id>=0 or value.ui.wanted:
+				states[role]=initial_state()
+				value.ui.present_received(false)
+				value.set_displayed_owner(-1,value.window_serial,value.window_receipt)
+				revision+=1
+			continue
 		if int(record.get("receiptSerial",0))<=int(handled[role]):continue
 		if int(record.get("actorId",-1))!=owner_ui.controlled_id or int(record.get("areaId",-1))!=owner_ui.area_id:
 			handled[role]=int(record.receiptSerial);continue

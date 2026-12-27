@@ -231,7 +231,7 @@ async function inventoryRecords(session) {
       canUse:await canUseItem(actor,o,0,session.itemUseProviders()),
       properties:o.activeProperties.map(p => ({type:p.type}))};
     records.push({action:'inventory',operation:'A',id:external(id),channel,item,
-      ...(channel === 'I' ? {slot:actor.nativeEquipment.slot(o)} : {x:o.repositoryX,y:o.repositoryY})});
+      ...(channel === 'I' || channel === 'i' ? {slot:owner.nativeEquipment.slot(o)} : {x:o.repositoryX,y:o.repositoryY})});
     inputs.push({id:external(id),width:base.width,height:base.height,mask:base.equipableSlots>>>0,
       stacking:base.stacking,container:base.container !== 0});
   };
@@ -260,9 +260,39 @@ async function inventoryRecords(session) {
   }
   const slots = world.registry.get(player).clientEquipmentSlots;
   if (process.argv[4] === '--verify-unequip') return verifyUnequip(world,[...actor.position]);
-  return {player,items:inputs.slice(0,items),container:targetId,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
+  // An installed second creature supplies independent inventory contents.
+  // Controlled 13/1 and lowercase receipts exercise the disclosure path here.
+  const second = session.currentArea.objects.map(id=>session.registry.get(id)).find(o=>
+    o?.objectType===5 && o.id!==actor.id && o.nativeRepository?.length>0 &&
+    o.nativeEquipment?.ids.some(id=>id!==OBJECT_INVALID));
+  assert.ok(second,'Missing second installed inventory owner');
+  const ownerId = external(second.id),start = inputs.length;
+  world.registry.addObjectAtPos(ownerId,{id:ownerId,objectType:second.objectType,areaId:world.areaId,replicated:{}});
+  world.apply({kind:'inventory-window-status',ownerId,open:true});
+  const opening = world.inventoryWindows.alternate;
+  assert.ok(opening.open && opening.ownerId===ownerId && opening.serial>0 && opening.receiptSerial>0);
+  records.length = 0;
+  for (const id of second.nativeRepository.ids()) await add(id,'r',second);
+  for (const id of second.nativeEquipment.ids) if (id !== OBJECT_INVALID) await add(id,'i',second);
+  world.apply({kind:'object-updates',complete:true,records});
+  const alternate = inputs.slice(start);
+  for (const row of alternate) {
+    const obj = world.registry.get(row.id), where = obj.inventoryLocation;
+    assert.equal(where.ownerId,ownerId);
+    assert.ok(obj.inventoryAdmission>0 && ['r','i'].includes(where.channel));
+    Object.assign(row,{owner:ownerId,channel:where.channel,x:where.x,y:where.y,item:obj.item,
+      inventoryLocation:where,inventoryAdmission:obj.inventoryAdmission});
+  }
+  const associate = {ownerId,serial:opening.serial,receipt:opening.receiptSerial,items:alternate,
+    boxes:world.inventories.get('i').entries.flatMap(({slot,id}) => [slot,id|0]),
+    worn:second.nativeEquipment.ids.slice(0,18).map(id=>id===OBJECT_INVALID?id:external(id)),
+    gold:second.nativeGold898,weight:second.nativeTotalWeight978};
+  world.apply({kind:'inventory-window-status',ownerId,open:false});
+  assert.equal(world.inventoryWindows.alternate.open,false);
+  assert.ok(inputs.slice(0,items).every(row=>world.registry.get(row.id).inventoryAdmission===row.inventoryAdmission));
+  return {player,associate,items:inputs.slice(0,items),container:targetId,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
     position:[...actor.position],type:actor.objectType,
-    loot:{receipt,panel,pageSerial,pageCount,title,items:inputs.slice(items)},
+    loot:{receipt,panel,pageSerial,pageCount,title,items:inputs.slice(items,start)},
     actorLifetime:world.entityDisclosures.token(world.registry.get(player)),
     associateType:actor.associateType ?? 0,
     allInteract:rulesetInt(session.characterRules,'ALL_ASSOCIATES_CAN_INTERACT',0),

@@ -336,6 +336,7 @@ export class NetworkWorld {
      this.#retireInvitation();
      this.scriptTargeting=null;
      this.inventories.delete('R');
+     if(this.cxInventory){this.inventoryWindows.retireAlternate(this);this.#scanRawObjects();}
      if(this.inventories.has('A')||this.inventories.has('B'))this.#scanRawObjects();
      retireNetworkBarter(this);
      this.apply({kind:'store-close'});
@@ -408,7 +409,7 @@ export class NetworkWorld {
     if(record.objectType===GAME_OBJECT_TYPE.placeable&&old?.replicated)delete old.replicated.lightOn;
     if(old)Object.assign(old,record);else this.registry.addObjectAtPos(record.id,record);
    }
-   if(this.cxInventory){this.#releaseContainerItems();this.clearStoreView();}
+   if(this.cxInventory){this.#releaseContainerItems();this.clearStoreView();this.inventoryWindows.retireAlternate(this);}
    this.#withdrawPickups();
    this.#retireInvitation();
    this.#primaryContainerReceipt=null;
@@ -735,6 +736,8 @@ export class NetworkWorld {
   const hasRetainedPositionArms=this.#retainedPositionArms.size>0;
   const staged=new Map(),actorNames=new Map(),events=[],inventories=structuredClone(this.inventories);let localObjectId=this.localObjectId;
   let pickupReceipts=null;
+  const alternate=this.cxInventory?this.inventoryWindows.alternate:null;
+  let alternateWithdrawn=false;
   let inventorySerial=this.#inventorySerial;
   let creatureLoopEvents;
   let creatureAdmissionRecords=null;
@@ -916,6 +919,9 @@ export class NetworkWorld {
     }
     stageActorName(record,hadProxy);
     if(record.action==='delete'){
+     // A delete followed by a create can leave the same numeric ID live
+     // at commit. Retire the old window only once the packet is accepted.
+     if(alternate&&(o.id===alternate.ownerId||o.id===alternate.actorId))alternateWithdrawn=true;
      // Preserve native deletion flag verbatim pending client-side cleanup
      // ownership. Renderers can remove the visual on this explicit event.
      // Explicit null survives Object.assign into the retained proxy at commit;
@@ -1098,6 +1104,10 @@ export class NetworkWorld {
     this.scriptTargeting=null;retireNetworkBarter(this);this.apply({kind:'store-close'});
    }
    if(this.localObjectId!==localObjectId)this.#retireInvitation();
+   if(alternate&&(alternateWithdrawn||this.localObjectId!==localObjectId)){
+    this.inventoryWindows.retireAlternate(this);
+    this.#scanRawObjects();
+   }
    this.localObjectId=localObjectId;
    if(staged.has(localObjectId))this.#observeInvitation();
    for(const event of events)if(event.action==='inventory-owner-unavailable')this.onDiagnostic({code:'network.inventory-owner-unavailable',reason:'Native inventory GUI owner binding is unavailable',channel:event.channel});this.#publishObjectDisclosures(records,staged);

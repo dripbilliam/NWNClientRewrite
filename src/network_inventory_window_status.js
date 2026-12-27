@@ -24,11 +24,28 @@ export class NetworkInventoryWindows{
   if(role==='alternate'&&message.open)this.bindAlternate(world,previous.ownerId!==ownerId&&previous.ownerId!==INVALID);
   return true;
  }
+ // Retire access to the old owner without destroying the items or
+ // disturbing their separate attachment and equipment records.
+ clearAlternateRows(world){
+  for(const channel of ['r','i']){
+   const view=world.inventories.get(channel);
+   for(const entry of view?.entries??[]){
+    const item=world.registry.get(entry.id);
+    if(item?.inventoryLocation?.channel===channel)item.inventoryLocationStatus='last-disclosed';
+   }
+   world.inventories.delete(channel);
+  }
+ }
+ retireAlternate(world){
+  this.clearAlternateRows(world);
+  if(this.alternate.ownerId!==INVALID)
+   this.alternate={...this.alternate,ownerId:INVALID,open:false,serial:++this.serial,source:'owner-retired'};
+ }
  bindAlternate(world,replace){
   const owner=this.alternate.ownerId,creature=world.registry.get(owner);if(creature?.objectType!==5||creature.replicationRemoved)return;
+  if(replace)this.clearAlternateRows(world);
   for(const channel of ['r','i']){
    let view=world.inventories.get(channel);if(!view){view={entries:[],ownerId:owner};world.inventories.set(channel,view);}
-   if(replace){for(const entry of view.entries??[]){const item=world.registry.get(entry.id);if(item?.inventoryLocation?.channel===channel)item.inventoryLocationStatus='last-disclosed';}view.entries=[];delete view.stats;}
    view.ownerId=owner;
    for(const entry of view.entries??[]){const item=world.registry.get(entry.id);if(item?.objectType===6&&item.inventoryLocation?.channel===channel)item.inventoryLocation.ownerId=owner;}
    if(view.stats)Object.assign(creature.inventoryStats??={},view.stats);

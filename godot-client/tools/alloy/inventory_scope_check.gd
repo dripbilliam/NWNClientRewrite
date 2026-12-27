@@ -211,6 +211,31 @@ func _associate(raw: Dictionary) -> void:
 	windows.observe(raw.windows)
 	_check(not other.ui.wanted and not other.alloy_inventory._disclosed(ASSOCIATE) and inventory.ui.wanted and
 		inventory.objects.has(ITEM) and sent.size() == 2, "associate withdrawal closed or modified player inventory")
+	# A delete and a new admission of the same ID can both precede the
+	# next update. Withdrawal does not invent a new 13/1 receipt.
+	record.receivedOpen = true
+	record.open = true
+	record.serial = 6
+	record.receiptSerial = 14
+	windows.observe(raw.windows)
+	_check(other.ui.wanted and other.alloy_inventory._disclosed(ASSOCIATE), "associate failed to reopen")
+	record.open = false
+	record.ownerId = windows.INVALID
+	record.source = "owner-retired"
+	record.serial = 7
+	windows.observe(raw.windows)
+	_check(not other.ui.wanted and not other.alloy_inventory._disclosed(ASSOCIATE) and
+		inventory.ui.wanted and sent.size() == 2, "withdrawn owner kept the alternate window open")
+	windows.synchronize(4, 7, ACTOR, raw)
+	_check(not other.ui.wanted and windows.handled.alternate == 14, "retired receipt reopened after reentry")
+	record.open = true
+	record.ownerId = ASSOCIATE
+	record.source = "server13/1"
+	record.serial = 8
+	record.receiptSerial = 15
+	windows.observe(raw.windows)
+	_check(other.ui.wanted and other.alloy_inventory._disclosed(ASSOCIATE) and
+		other.window_serial == 8 and sent.size() == 2, "fresh disclosure failed after retirement")
 	windows.close()
 	_check(inventory.objects.has(ITEM), "associate shutdown erased shared primary objects")
 

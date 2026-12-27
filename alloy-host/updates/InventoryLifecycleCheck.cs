@@ -495,6 +495,54 @@ namespace NWNAnalog.Upgrade
             }
         }
 
+        private static void CheckAssociateControl(InventoryInput player, Window primary, JsonElement data)
+        {
+            uint owner = data.GetProperty("ownerId").GetUInt32();
+            if (owner == player.PlayerId || data.GetProperty("serial").GetInt32() <= 0 ||
+                data.GetProperty("receipt").GetInt32() <= 0)
+                throw new InvalidDataException("Missing alternate inventory disclosure.");
+            var other = new InventoryInput { PlayerId = player.PlayerId, Word = player.Word };
+            var actions = new List<InvAction>();
+            var view = new InventoryWindow { Word = other.Word, Act = actions.Add };
+            var previous = UiHost.Windows.ToArray();
+            var surface = InventoryService.NewWindow(view);
+            var playerSequence = player.Sequences;
+            other.BeginBackpack(owner);
+            try
+            {
+                var ids = InventoryBackpackCheck.Populate(other, data, out var equipped);
+                if (ids.Count == 0 || equipped.Length == 0 || other.Items.Any(p =>
+                    player.Items.ContainsKey(p.Key) || p.Value.Possessor != owner))
+                    throw new InvalidDataException("Mixed installed owners.");
+                view.Show();
+                view.Layout(Metrics.Scale * InventoryKnobs.Size.V, false, true, 1280, 800);
+                other.Fill(view.Model);
+                if (view.Model.Find(ids[0]) < 0 || view.Model.SlotOf(unchecked((uint)equipped[1])) < 0)
+                    throw new InvalidDataException("Second CX repository lost installed items.");
+                if (UiHost.Windows.Count != previous.Length + 1)
+                    throw new InvalidDataException("The second inventory must register exactly once.");
+                var pos = InventoryWindowCheck.Targets(view, other, surface)[ids[0]];
+                if (!Pointer(player, 3, true, pos.X, pos.Y) || !Pointer(player, 3, false, pos.X, pos.Y) ||
+                    actions.Count != 1 || actions[0].Kind != InvActKind.Radial || actions[0].Oid != ids[0])
+                    throw new InvalidDataException("Expected the original second window to allow an item menu.");
+                var selected = new InventoryModel();
+                InventoryNative.Fill(selected);
+                if (selected.Find(ids[0]) >= 0 || selected.Count == 0 || view.ReadOnly ||
+                    surface.DrawContent != primary.DrawContent || surface.DrawOver != primary.DrawOver ||
+                    !ReferenceEquals(InventoryService.PanelInput, player))
+                    throw new InvalidDataException("Unexpected original CX panel binding.");
+                Console.WriteLine("CX inventory alternate model=independent service=player draw=shared radial=allowed");
+            }
+            finally
+            {
+                UiHost.Unregister(surface);
+                view.Hide();
+                other.EndBackpack();
+            }
+            if (!previous.SequenceEqual(UiHost.Windows) || UiHost.HasPointerGrab || player.Sequences != playerSequence)
+                throw new InvalidDataException("Secondary window disturbed the primary.");
+        }
+
         private static void CheckWorldDrop(InventoryWindow view, InventoryInput input, JsonElement data,
             Dictionary<uint, (int X, int Y)> targets, InventoryEvents commands, Action<InventoryEvents> publish)
         {
@@ -1163,6 +1211,7 @@ namespace NWNAnalog.Upgrade
                     InventoryNative.Radial(equipped, 25, 26, InventoryNative.RadialPossessed);
                     ExpectMenu(menus, equipped, 25, 26, InventoryNative.RadialPossessed);
 
+                    CheckAssociateControl(input, player, data.GetProperty("associate"));
                     CheckStoreDrop(view, input, trade.GetProperty("items")[0], equipped, targets[equipped], menus, publish);
                     CheckWorldDrop(view, input, data, targets, menus, publish);
                     CheckPointer(view, input, targets, menus, visit, publish);

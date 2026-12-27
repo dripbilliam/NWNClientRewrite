@@ -9,7 +9,7 @@ internal static unsafe class InventoryBackpackCheck
     internal static InventoryItem ReadItem(JsonElement row)
     {
         var item = row.GetProperty("item");
-        bool inBag = row.GetProperty("channel").GetString() == "R";
+        bool inBag = row.GetProperty("channel").GetString() is "R" or "r";
         bool contained = row.GetProperty("channel").GetString() == "C";
         return new InventoryItem(row.GetProperty("owner").GetUInt32(),
             inBag || contained ? row.GetProperty("x").GetInt32() : -1, inBag || contained ? row.GetProperty("y").GetInt32() : -1,
@@ -36,7 +36,7 @@ internal static unsafe class InventoryBackpackCheck
         foreach (var row in data.GetProperty("items").EnumerateArray())
         {
             var id = row.GetProperty("id").GetUInt32();
-            bool inBag = row.GetProperty("channel").GetString() == "R";
+            bool inBag = row.GetProperty("channel").GetString() is "R" or "r";
             var facts = ReadItem(row);
             first.Items.Add(id, facts);
             if (inBag)

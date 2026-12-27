@@ -979,6 +979,89 @@ test('a withdrawn drag cannot act on the same item re-admitted in the same cell'
  assert.notEqual(item().inventoryAdmission,worn);
 });
 
+test('CX alternate inventory cannot cross deletion and re-admission of either owner',async t=>{
+ const {s,sent}=harness(),w=s.world,NPC=0x80000020,item=0x80000021,armor=item+1,primary=item+2;
+ t.after(()=>s.disconnect());
+ w.cxInventory=true;
+ w.registry.addObjectAtPos(NPC,{id:NPC,objectType:5,areaId:AREA,replicated:{}});
+ const status=()=>w.apply({kind:'inventory-window-status',ownerId:NPC,open:true});
+ const request=()=>{
+  const {ownerId,serial,receiptSerial}=w.inventoryWindows.alternate;
+  return {areaId:AREA,areaGeneration:2,inventoryRole:'alternate',ownerId,windowSerial:serial,inventoryReceipt:receiptSerial};
+ };
+ const bag={action:'inventory',operation:'A',channel:'r',id:item,x:0,y:0,item:{baseItem:1}};
+ const worn={action:'inventory',operation:'A',channel:'i',id:armor,slot:2,item:{baseItem:16}};
+ const remove=id=>({action:'delete',id,objectType:5,remove:1});
+ const restore=id=>({action:'create',id,objectType:5,state:{position:[2,3,4]}});
+ status();
+ w.applyObjectUpdates([{...bag,channel:'R',id:primary},bag,worn]);
+ const first=request(),previous=w.registry.get(item).inventoryAdmission;
+ const playerAdmission=w.registry.get(primary).inventoryAdmission;
+ // A rejected transaction cannot revoke the server window.
+ assert.throws(()=>w.applyObjectUpdates([remove(NPC),{...bag,id:PC}]),/Conflicting replicated object type/);
+ assert.deepEqual(request(),first);
+ assert.equal(w.registry.get(item).inventoryLocationStatus,'current');
+ w.applyObjectUpdates([remove(NPC),restore(NPC)]);
+ assert.equal(w.inventoryWindows.alternate.open,false);
+ await assert.rejects(s.inventoryPanel({...first,panel:1}),/retired/);
+ for(const id of [item,armor])assert.equal(w.registry.get(id).inventoryLocationStatus,'last-disclosed');
+ assert.equal(w.registry.get(primary).inventoryAdmission,playerAdmission);
+ assert.deepEqual(w.inventories.get('R').entries,[{id:primary,x:0,y:0}]);
+ status();
+ const second=request();
+ assert.notEqual(first.windowSerial,second.windowSerial);
+ assert.deepEqual(w.inventories.get('r').entries,[]);
+ assert.deepEqual(w.inventories.get('i').entries,[]);
+ w.applyObjectUpdates([bag,worn]);
+ assert.notEqual(w.registry.get(item).inventoryAdmission,previous);
+ status();
+ const duplicate=request();
+ assert.equal(duplicate.windowSerial,second.windowSerial);
+ assert.notEqual(duplicate.inventoryReceipt,second.inventoryReceipt);
+ await assert.rejects(s.inventoryPanel({...second,panel:1}),/retired/);
+ assert.deepEqual(w.inventories.get('r').entries,[{id:item,x:0,y:0}]);
+ w.applyObjectUpdates([remove(PC),restore(PC)]);
+ assert.equal(w.inventoryWindows.alternate.open,false);
+ await assert.rejects(s.inventoryPanel({...duplicate,panel:1}),/retired/);
+ assert.deepEqual(sent,[]);
+});
+
+test('CX alternate inventory retires across control changes and same-area reentry',async t=>{
+ const {s}=harness(),w=s.world,owner=0x80000030,item=owner+1,other=owner+2;
+ t.after(()=>s.disconnect());
+ w.cxInventory=true;
+ for(const id of [owner,other])w.registry.addObjectAtPos(id,{id,objectType:5,areaId:AREA,replicated:{}});
+ const open=()=>w.apply({kind:'inventory-window-status',ownerId:owner,open:true});
+ const control=objectId=>w.apply({kind:'object-control',major:5,minor:2,playerId:1,objectId});
+ const area={id:AREA,mapPins:[],sounds:[],placeableLights:[],staticPlaceables:[],time:{}};
+ const enter=area=>w.apply({kind:'client-area',area,position:[1,2,3],facing:0});
+ const add={action:'inventory',channel:'r',operation:'A',id:item,x:0,y:0,item:{baseItem:1}};
+ // Pre-opening rows are valid disclosures even before 13/1 binds them.
+ w.applyObjectUpdates([add]);
+ open();
+ const first=w.inventoryWindows.alternate;
+ assert.equal(w.registry.get(item).inventoryLocation.ownerId,owner);
+ control(PC);
+ assert.equal(w.inventoryWindows.alternate,first);
+ control(other);
+ control(PC);
+ assert.equal(w.inventoryWindows.alternate.open,false);
+ assert.equal(w.registry.get(item).inventoryLocationStatus,'last-disclosed');
+ open();
+ assert.deepEqual(w.inventories.get('r').entries,[]);
+ w.applyObjectUpdates([add]);
+ const second=w.inventoryWindows.alternate;
+ assert.throws(()=>enter({...area,id:owner}),/Conflicting server object types/);
+ assert.equal(w.inventoryWindows.alternate,second);
+ assert.equal(w.registry.get(item).inventoryLocationStatus,'current');
+ enter(area);
+ assert.equal(w.inventoryWindows.alternate.open,false);
+ assert.equal(w.registry.get(item).inventoryLocationStatus,'last-disclosed');
+ open();
+ assert.notEqual(w.inventoryWindows.alternate.serial,second.serial);
+ assert.deepEqual(w.inventories.get('r').entries,[]);
+});
+
 test('CX alternate panel keeps lowercase receipts only under the active server window',async t=>{
  const {s,sent,deliver}=harness(),owner=0x80000119,other=owner+1,item=owner+2,armor=owner+3;
  t.after(()=>s.disconnect());
