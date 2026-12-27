@@ -329,39 +329,6 @@ internal sealed partial class LiveArea
         }
     }
 
-    private static unsafe DbId PartyControl(string name, DbId scene, DbId parent = default, string? hook = null)
-    {
-        nint shell;
-        byte[] key = System.Text.Encoding.UTF8.GetBytes(name + "\0");
-        fixed (byte* model = key) shell = LiveClient.NewAurObject((nint)model, 0, 0);
-        if (shell == 0) throw new InvalidDataException($"CX refused party control {name}.");
-        var obj = Facade.ObjectId(shell);
-        if (!SceneDb.Objects.Valid(obj)) throw new InvalidDataException($"Invalid CX control {name}.");
-        try
-        {
-            if (SceneDb.ObjModel[obj.Index] == null || SceneDb.ObjPartCount[obj.Index] == 0)
-                throw new InvalidDataException($"Missing party model or parts for {name}.");
-            SceneDb.ObjFlags[obj.Index] |= ObjFlag.Gui;
-            if (parent.IsNull)
-                ObjectSlots.JoinScene(obj, shell, scene, SceneDb.SceneFacade[scene.Index]);
-            else
-            {
-                int part = DbAnim.PartByName(parent, hook!);
-                if (part < 0) throw new InvalidDataException($"Missing party anchor {hook}.");
-                ObjectSlots.AttachAt(obj, shell, parent, part, ObjectSlots.Mode(0));
-            }
-            if (SceneDb.ObjScene[obj.Index] != scene)
-                throw new InvalidDataException($"Party control {name} joined the wrong scene.");
-            DbAnim.ComposeFor(obj);
-            return obj;
-        }
-        catch
-        {
-            DestroyModelObject(obj);
-            throw;
-        }
-    }
-
     private void SetPartyStatus(string portrait, string clip, float sample)
     {
         // The game's portrait selection admits DDS and TGA only. Auto also accepts PLT.

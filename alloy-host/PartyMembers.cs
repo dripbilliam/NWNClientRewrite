@@ -93,13 +93,6 @@ internal sealed partial class LiveArea
     private DbId _memberScene, _memberCamera, _firstMember, _leaderIcon;
     private int _leaderEntry = -1;
 
-    private static Vector3 PanelHook(DbId model, string name)
-    {
-        int part = DbAnim.PartByName(model, name);
-        if (part < 0) throw new InvalidDataException($"Missing native party hook {name}.");
-        return SceneDb.PartWorld[part].Translation;
-    }
-
     private DbId MemberRoot()
     {
         if (!_firstMember.IsNull) return _firstMember;

@@ -171,27 +171,10 @@ internal sealed partial class LiveArea
 
     private Vector4 DetailMetrics() => DocumentMetrics(DetailDocument, DetailLinePixels, _detailHeight);
 
-    private static Vector4 DocumentMetrics(TextDoc doc, int step, int viewport)
-    {
-        float top = doc.SubLineScroll;
-        for (int i = 0; i < doc.TopLine && i < doc.LineCount; ++i) top += doc.Lines[i].Height;
-        const float unit = TextObjects.UnitPerPixel;
-        return new(doc.TotalHeight / unit, top / unit, step, viewport);
-    }
-
     internal Vector4 ScrollSheetDetails(int page, int requestedTop)
     {
         RequireDetails(page, false);
         return ScrollDocument(_detailText, DetailDocument, requestedTop, DetailLinePixels, _detailHeight);
-    }
-
-    private static Vector4 ScrollDocument(DbId label, TextDoc doc, int requestedTop, int step, int viewport)
-    {
-        if (requestedTop < 0) throw new ArgumentOutOfRangeException(nameof(requestedTop));
-        int end = Math.Max(0, (int)MathF.Round(doc.TotalHeight / TextObjects.UnitPerPixel) - viewport);
-        TextSlots.ScrollToPixel(label, viewport == 0 ? 0 : Math.Min(requestedTop, end));
-        TextObjects.ShowAsManyLines(doc);
-        return DocumentMetrics(doc, step, viewport);
     }
 
     internal Vector4 DetailBounds(int index)

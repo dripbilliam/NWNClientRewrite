@@ -188,20 +188,6 @@ internal sealed partial class LiveArea
         return rect;
     }
 
-    // Gob::SetPartPosition takes a world position. CX moves the authored hook
-    // and composes the control, including any children attached to the hook.
-    private static unsafe void SetSheetHookY(DbId obj, string hook, float y)
-    {
-        Vector3 at = PanelHook(obj, hook);
-        at.Y = y;
-        nint shell = Facade.ObjectShell(obj);
-        var set = (delegate* unmanaged<nint, nint, EVec, EQuat, int>)GobSlot(shell, 39);
-        fixed (byte* name = System.Text.Encoding.UTF8.GetBytes(hook + "\0"))
-            if (set(shell, (nint)name, EVec.From(at), EQuat.Identity) == 0)
-                throw new InvalidOperationException($"CX refused character sheet hook {hook}.");
-        DbAnim.ComposeFor(obj);
-    }
-
     internal void PlaceSheet(int x, int y, int height, int page, int pressed)
     {
         if (_detailList.IsNull || page == 0 && (_sheetCharacter.IsNull || _sheetFields.Count != SheetFieldNames.Count))

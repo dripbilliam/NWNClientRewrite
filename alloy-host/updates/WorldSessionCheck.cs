@@ -698,11 +698,13 @@ internal static unsafe class WorldSessionCheck
                 (finishLoading ?? throw new InvalidDataException("No loading control owner."))();
                 if (LoadScreen.PanelUp) throw new InvalidDataException("The loading control remained attached.");
                 void PresentSpellFrame() => PresentAndRead(null);
-                void PresentAndRead(Action? read)
+                void PresentAndRead(Action? read) => PresentGui(read, testLayers: true);
+                void PresentDialogFrame() => PresentGui(null, testLayers: false);
+                void PresentGui(Action? read, bool testLayers)
                 {
                     long presented = vk.Presents;
                     WaitForCatalog();
-                    FrameInputCheck.QueueGui();
+                    if (testLayers) FrameInputCheck.QueueGui();
                     frames.Run(FramePhase.PrePresent);
                     read?.Invoke();
                     if (!ScreenOwner.Present(window.Handle)) throw new InvalidDataException("Spell window presentation failed.");
@@ -719,7 +721,8 @@ internal static unsafe class WorldSessionCheck
                 SpellChoiceCheck.Run(log, hooks, registry, reentry, PresentSpellFrame, PresentAndRead);
                 QuickbarSpellCheck.Run(reentry, PresentSpellFrame);
                 InventoryFrameCheck.Run(reentry, PresentSpellFrame, registry);
-                CX.Services.Dialog.DialogService.CheckWindow(log, hooks, reentry, PresentSpellFrame);
+                LiveClient.CheckDialogPanel(registry, area =>
+                    CX.Services.Dialog.DialogService.CheckWindow(log, hooks, reentry, PresentDialogFrame, area));
                 SpellCatalogCheck.Run(reentry);
             }
             if (drive == "strafe")

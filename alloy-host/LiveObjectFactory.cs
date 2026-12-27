@@ -9,6 +9,13 @@ public static unsafe partial class LiveClient
 {
     internal static delegate* unmanaged<nint, nint, nint, nint> NewAurObject { get; private set; }
 
+    private static void BindObjectFactory(SeamRegistry registry)
+    {
+        NewAurObject = (delegate* unmanaged<nint, nint, nint, nint>)registry.Replacements
+            .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
+        if (NewAurObject == null) throw new InvalidOperationException("Missing CX object factory.");
+    }
+
     // CX's object factory registers the complete chunk lifetime, including its
     // private SpawnChunk callback. The standalone client has no engine hooks.
     internal static void RegisterObjectFactory(FrameRegistry frames, ExtenderLog log)
@@ -29,9 +36,7 @@ public static unsafe partial class LiveClient
         if (Facade.Build(registry, log) < 0)
             throw new InvalidOperationException("CX could not build its object tables.");
         foreach (var afterBuild in registry.AfterBuild) afterBuild();
-        NewAurObject = (delegate* unmanaged<nint, nint, nint, nint>)registry.Replacements
-            .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
-        if (NewAurObject == null) throw new InvalidOperationException("Missing CX object factory.");
+        BindObjectFactory(registry);
         if (!frames.Register(FramePhase.PostPresent, 40, SeamService.Frame, "seam.quarantine", log))
             throw new InvalidOperationException("CX refused the object retirement queue.");
         log.Info($"CX object factory: Gob={SeamLayout.GobSize}, CallBack={EngineLayout.SeamCallBackSizeof}, Part.GetWorld={EngineLayout.PartGetWorldSlot}.");

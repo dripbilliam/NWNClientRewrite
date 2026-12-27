@@ -503,6 +503,8 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory quickbar custom=True item=[0-9a-f]+ button=[0-9]+ policy=matched blocked=clean held=1 sticky=1$').Count -ne 4 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX stock items reentry=(False|True) pair=2 spells=2 children=2 parent=1 cleared=True$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog window reentry=(False|True) duplicate=refused hidden=admitted released=clean$').Count -ne 2 -or
+        ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX stock panel page=0 rows=2 draws=[1-9]\d* vertices=[1-9]\d*(,[1-9]\d*){3} picks=matched$').Count -ne 2) -or
+        ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX stock panel page=1 rows=1 draws=[1-9]\d* vertices=[1-9]\d*(,[1-9]\d*){3} picks=matched$').Count -ne 2) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX stock handoff page=0 rows=2 current=True overlay=False$').Count -ne 2) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX stock handoff page=1 rows=1 current=True overlay=False$').Count -ne 2) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX stock restart empty=True stale=refused$').Count -ne 2) -or

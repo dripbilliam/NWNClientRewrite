@@ -1,0 +1,74 @@
+using CX.Alloy;
+using CX.Alloy.Db;
+using CX.Alloy.Seam;
+using CX.Services.Dialog;
+
+namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    // WorldSessionCheck has already built the same live CX object slots.
+    internal static void CheckDialogPanel(SeamRegistry registry, Action<LiveArea> exercise)
+    {
+        if (NewAurObject != null) throw new InvalidDataException("Unexpected object factory owner.");
+        var area = new LiveArea();
+        BindObjectFactory(registry);
+        try { exercise(area); }
+        finally
+        {
+            try { area.CloseConversation(); }
+            finally { NewAurObject = null; }
+        }
+    }
+}
+
+internal sealed partial class LiveArea
+{
+    internal void CheckStockPage(Action present)
+    {
+        var rows = DialogService.StockReplyRows.Current;
+        SetConversationReplies(rows);
+        // The first presentation can upload a new atlas. The second must sample it.
+        for (int frame = 0; frame < 2; ++frame)
+        {
+            RequestConversationView();
+            present();
+            ConversationPresented();
+        }
+
+        static int Drawn(DbId id)
+        {
+            var text = TextObjects.Of(id);
+            if (text?.Font is not { Atlas: > 0 } font || TextAtlas.VkImage((int)font.Atlas).IsNull ||
+                text.QuadVerts <= 0)
+                throw new InvalidDataException($"CX dialog text missing atlas or vertices for {text?.Font?.Name}.");
+            return text.QuadVerts;
+        }
+        if (ConversationDraws <= 0 || rows.Length == 0 || _conversationLines.Count < rows.Length)
+            throw new InvalidDataException("Incomplete CX stock dialog view.");
+        int title = Drawn(_conversationName), entry = Drawn(_conversationEntry.Text);
+        int replies = Drawn(_conversationReply.Text), numbers = Drawn(_conversationReply.Numbers);
+        for (int i = 0; i < rows.Length; ++i)
+        {
+            var (x, y) = ConversationPoint(i);
+            if (x < 0 || y < 0 || ConversationHit(x, y) != i)
+                throw new InvalidDataException($"Installed conversation row {i} missed its native pick.");
+        }
+        Console.WriteLine($"CX stock panel page={DialogService.StockEntry.Page} rows={rows.Length} draws={ConversationDraws} vertices={title},{entry},{replies},{numbers} picks=matched");
+    }
+
+    internal void CheckStockRetirement()
+    {
+        var panel = _conversationPanel;
+        var title = _conversationName;
+        var reply = _conversationReply.Text;
+        var scene = _conversationScene;
+        var camera = _conversationCamera;
+        var point = ConversationPoint(0);
+        CloseConversation();
+        if (SceneDb.Objects.Valid(panel) || SceneDb.Objects.Valid(title) || SceneDb.Objects.Valid(reply) ||
+            SceneDb.Scenes.Valid(scene) || SceneDb.Cameras.Valid(camera) || ConversationDraws != 0 ||
+            ConversationCaptured || ConversationHit(point.X, point.Y) != -2)
+            throw new InvalidDataException("Retired stock dialog still owns a model, view or hit.");
+    }
+}

@@ -9,7 +9,7 @@ namespace CX.Services.Dialog;
 
 public sealed unsafe partial class DialogService
 {
-    internal static void CheckWindow(ExtenderLog log, HookService hooks, bool reentry, Action present)
+    internal static void CheckWindow(ExtenderLog log, HookService hooks, bool reentry, Action present, LiveArea area)
     {
         var before = UiHost.Windows.ToArray();
         if (!TextRig.Ready || !GameGate.InModule || WindowSnap.HasSource(WindowSnap.Order.Dialog))
@@ -47,7 +47,7 @@ public sealed unsafe partial class DialogService
                 throw new InvalidDataException("HUD visibility replaced dialog ownership.");
             if (Environment.GetEnvironmentVariable("NWNANALOG_DIALOG_PAGES") is { Length: > 0 } input)
             {
-                atDisconnect = CheckMessages(ref window, ref images, present, input, log, hooks);
+                atDisconnect = CheckMessages(ref window, ref images, present, input, log, hooks, area);
                 heldName = TexRegistry.ResrefOf(atDisconnect);
                 if (reentry) Close(); // ChatService's hard close, without another frame before teardown.
             }
@@ -75,7 +75,7 @@ public sealed unsafe partial class DialogService
     }
 
     private static TexId CheckMessages(ref Window window, ref DialogPortrait art, Action present, string input,
-        ExtenderLog log, HookService hooks)
+        ExtenderLog log, HookService hooks, LiveArea area)
     {
         using var doc = JsonDocument.Parse(File.ReadAllBytes(input));
         using var notes = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
@@ -190,10 +190,11 @@ public sealed unsafe partial class DialogService
                 string portrait = portraits[stockPage++];
                 bool custom = EntryStandalone(owner, speaker, text, name, portrait);
                 var stock = StockEntry;
+                area.OpenConversation(stock.Body, stock.Name, stock.Portrait);
                 DialogKnobs.Enabled.SetTransient(true);
                 RepliesStandalone(lines, ids, 0, page, 0);
                 Relayout();
-                present();
+                area.CheckStockPage(present);
                 var offered = StockReplyRows.Current;
                 if (custom || !StandaloneStock || !StandaloneOpen || _visible || _frame != null ||
                     window.SuppressChords || !art.Held(portrait).IsNull || _incomingSpeaker != null ||
@@ -208,6 +209,7 @@ public sealed unsafe partial class DialogService
             }
 
             // Disconnect on stock with the same owner and page available on reentry.
+            area.CheckStockRetirement();
             ReleaseStandalone();
             if (StandaloneStock || _open || _frame != null || _replies.Length != 0 || UiHost.Windows.Contains(window))
                 throw new InvalidDataException("Stock dialog content survived disconnect.");

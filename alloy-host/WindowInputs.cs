@@ -17,22 +17,6 @@ internal static unsafe partial class WindowInputs
         return (checked((int)MathF.Round(w / _guiScale)), checked((int)MathF.Round(h / _guiScale)));
     }
 
-    // NWNAnalog positions its panels in logical window pixels. The same
-    // camera rectangle and local origin drive CX's model matrix and hit ray.
-    internal static DbCamera.ViewUpscale PanelRect(DbId camera, float scale)
-    {
-        if (DbCamera.ViewAngleOf(camera) != 0) return default;
-        int i = camera.Index;
-        if (SceneDb.CamViewW[i] <= 0 || SceneDb.CamViewH[i] <= 0) return default;
-        var anchor = DbCamera.PosOf(camera) * ((1 - 1 / scale) / TextObjects.UnitPerPixel);
-        return new DbCamera.ViewUpscale {
-            Valid = true, Mode = 1, Scale = scale,
-            X = SceneDb.CamViewX[i] * scale, Y = SceneDb.CamViewY[i] * scale,
-            W = SceneDb.CamViewW[i] * scale, H = SceneDb.CamViewH[i] * scale,
-            OffX = anchor.X, OffY = anchor.Y
-        };
-    }
-
     internal static void BindGui(CX.Framework.ExtenderLog log)
     {
         int[] rect = _rect ?? throw new InvalidOperationException("Missing GUI window inputs.");

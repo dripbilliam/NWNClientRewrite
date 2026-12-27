@@ -38,17 +38,6 @@ internal sealed partial class LiveArea
     private readonly Dictionary<string, DbId> _sheetFields = new(StringComparer.Ordinal);
     private string _sheetPortrait = "";
 
-    private static int SheetPart(DbId obj, string name)
-    {
-        int part = DbAnim.PartByName(obj, name);
-        if (part < 0 || SceneDb.PartObj[part] != obj)
-            throw new InvalidDataException($"Missing character sheet part {name}.");
-        return part;
-    }
-
-    private static string SheetImage(int part) => SceneDb.PartTexId[part * 4] == 0
-        ? "" : TexRegistry.ResrefOf(SceneDb.PartTex(part, 0));
-
     private object? SheetStatistics()
     {
         if (_sheetCharacter.IsNull) return null;

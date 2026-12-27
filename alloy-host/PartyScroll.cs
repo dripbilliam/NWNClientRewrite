@@ -13,14 +13,6 @@ internal sealed partial class LiveArea
 
     private int ScrollPart(string name) => ScrollPart(_scrollBar, name);
 
-    private static int ScrollPart(DbId scroll, string name)
-    {
-        int p = DbAnim.PartByName(scroll, name);
-        if (p < 0 || SceneDb.PartObj[p] != scroll)
-            throw new InvalidDataException($"Missing scrollbar_simple part {name}.");
-        return p;
-    }
-
     private Vector3 ScrollHook(string name) => PanelHook(_scrollBar, name);
 
     // The range owner needs the animated track length before it can supply thumbsize.
@@ -47,27 +39,6 @@ internal sealed partial class LiveArea
         catch { ReleasePartyScroll(); throw; }
     }
 
-    private static void SetScrollClip(DbId obj, string clip, float? sample = null)
-    {
-        bool playing = DbAnim.GetAnimation(obj, clip, out float current, out float length) != 0;
-        float time = sample ?? length;
-        if (!float.IsFinite(time) || !float.IsFinite(length) || time < 0 || time > length)
-            throw new InvalidDataException($"Invalid party scrollbar clip or sample {clip}/{time}.");
-        if (playing && time == current) return;
-        int flags = RunFlags.NoReuse | RunFlags.NoFadeIn;
-        if (clip == "thumbsize")
-        {
-            // Only the thumb layers over the rail. Retire its old sample before
-            // replacing it, or each page change would keep another add-in run.
-            if (playing && DbAnim.PlayAnimation(obj, clip, 0, RunFlags.EndOnly, 0) == 0)
-                throw new InvalidOperationException("CX did not release the previous thumb pose.");
-            flags |= RunFlags.AddIn;
-        }
-        if (DbAnim.PlayAnimation(obj, clip, 0, flags, time) == 0)
-            throw new InvalidDataException($"CX refused scrollbar animation {clip}.");
-        DbAnim.AnimateObject(obj, 0);
-    }
-
     internal unsafe void UpdatePartyScroll(float thumbTime, float offsetPixels, string upClip, string downClip)
     {
         if (!SceneDb.Objects.Valid(_scrollBar) || !SceneDb.Objects.Valid(_scrollUp) ||
@@ -80,30 +51,6 @@ internal sealed partial class LiveArea
         SetScrollClip(_scrollUp, upClip);
         SetScrollClip(_scrollDown, downClip);
         SetScrollOffset(_scrollBar, offsetPixels);
-    }
-
-    private static unsafe void SetScrollOffset(DbId scroll, float offsetPixels)
-    {
-        Vector3 at = PanelHook(scroll, "min") - Vector3.UnitY * (offsetPixels * TextObjects.UnitPerPixel);
-        if (Vector3.DistanceSquared(PanelHook(scroll, "thumb"), at) < 1e-12f) return;
-        nint shell = Facade.ObjectShell(scroll);
-        var position = (delegate* unmanaged<nint, nint, EVec, EQuat, int>)GobSlot(shell, 39);
-        fixed (byte* thumb = "thumb\0"u8)
-            if (position(shell, (nint)thumb, EVec.From(at), EQuat.Identity) == 0)
-                throw new InvalidOperationException("CX refused the scrollbar thumb position.");
-        DbAnim.ComposeFor(scroll);
-    }
-
-    private static (Vector3 Lo, Vector3 Hi) ThumbBounds(DbId scroll)
-    {
-        // Animmesh broad-phase boxes cover the entire clip. The two rigid
-        // end caps delimit the current thumb, even before a GPU upload.
-        int top = ScrollPart(scroll, "thumbTop"), bottom = ScrollPart(scroll, "thumbBot");
-        TileBuild.Bounds(SceneDb.HitPartBMin[top], SceneDb.HitPartBMax[top],
-            SceneDb.PartWorld[top], out var a, out var b);
-        TileBuild.Bounds(SceneDb.HitPartBMin[bottom], SceneDb.HitPartBMax[bottom],
-            SceneDb.PartWorld[bottom], out var c, out var d);
-        return (Vector3.Min(a, c), Vector3.Max(b, d));
     }
 
     internal Vector4 PartyScrollBounds(string model)
