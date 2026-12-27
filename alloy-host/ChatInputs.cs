@@ -170,11 +170,8 @@ public static unsafe partial class LiveClient
             if (InputBit(modal) || !front)
             {
                 if (DialogService.StandaloneStock) _area!.CancelConversationPointer();
-                if (CX.Services.Camera.TabTargetFrame.Dragging)
-                {
-                    // A modal may consume the release of this left-button grab.
-                    CX.Services.Camera.TabTargetFrame.CancelStandaloneDrag();
-                }
+                // A modal may consume a release even on a stationary close press.
+                CX.Services.Camera.TabTargetFrame.CancelStandaloneDrag();
             }
             bool prior = chat.Focused;
             chat.Focused = InputBit(focused);

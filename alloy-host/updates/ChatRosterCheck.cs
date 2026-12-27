@@ -105,6 +105,9 @@ internal static unsafe class ChatRosterCheck
             int sentBefore = input.Sent;
             if (!LiveClient.RouteHudPointer(null, 1, true, x, y, 0, false, false) || !UiHost.HasPointerGrab)
                 throw new InvalidDataException("CX did not take the portrait press.");
+            // A target-frame cancellation must leave this chat grab alone.
+            CX.Services.Camera.TabTargetFrame.CancelStandaloneDrag();
+            if (!UiHost.HasPointerGrab) throw new InvalidDataException("Target frame released the chat portrait.");
             // The portrait acts on press. Chat's release reports whether a drag ended.
             LiveClient.RouteHudPointer(null, 1, false, x, y, 0, false, false);
             if (UiHost.HasPointerGrab) throw new InvalidDataException("CX retained the portrait grab.");

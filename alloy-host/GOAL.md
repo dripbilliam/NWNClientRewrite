@@ -1583,6 +1583,12 @@ Verified project 18f359e942bc35a8328f06f09e97c3d80e590832 on origin/main with ma
 
 Self-approved solely for a standalone output at the existing TryPortraitClick notification in the isolated branch. Give ChatSend.Bridge.cs the live player ID, account and current creature already selected by CX. Keep CX's event ordering, eligibility, Tell prefill and original sender. Preserve the actor and area through desktop dispatch and validate the recipient again before writing the existing GUI request. No chat transmission on click and no changes to layout, player resolution, original startup or Rust.
 
+### 207. Attach and release the v0.18.6 target frame with the current HUD
+
+Verified project b450a9338a96f870ab2da83e3c740c1ea5680b97 on origin/main with matching CX bundle 6837bf2f990465f81d2b8003c204516795c30532. The installed check called RustHost.TabTargetInit and TabTargetFrame.Init directly. The former declined the session without the original game. The latter registered a WindowFrame, but UiHost.Unregister left its private S.Window occupied and the next Init registered nothing. The stock class is non-partial. Its close hover reads only EngineFn.SdlGetMouseState, which is absent here. Public window events alone cannot retire the private frame or supply that mouse read.
+
+Apply the approved #49 frame lifetime and mouse access only. On the isolated branch allow a partial declaration and a conditional source for the actual pointer at that SDL read. Keep registration, catalog binding, per-window release, observation and area ownership in NWNAnalog's TargetFrame.Bridge.cs. Reuse v0.18.6 Init, WindowFrame, CancelDrag, UiHost and the existing portrait recorder. Do not port the old mover or change selection, anchoring, lock logic, frame geometry or original-game behavior. Target metadata at Draw and native Rust startup remain separate dependencies.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

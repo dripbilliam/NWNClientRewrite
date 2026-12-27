@@ -78,7 +78,8 @@ namespace CX.Ui
 {
     public static partial class UiHost
     {
-        internal static void ReleaseInventoryGrab(Window window) => _grab.ClearWindow(window);
+        internal static void ReleaseWindowGrab(Window window) => _grab.ClearWindow(window);
+        internal static void ReleaseInventoryGrab(Window window) => ReleaseWindowGrab(window);
 
         // Read the actual owner using the same native plan as DispatchText.
         internal static Window? InventoryKeyboardOwner()
