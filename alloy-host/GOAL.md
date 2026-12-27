@@ -1631,6 +1631,12 @@ Verified origin/main 2e7373ee428dc2b2f653739de7b6c0f13a7288e8 with matching bund
 
 Carry forward only the approved #50 six inputs for cancel, dialog, item, use, cast and selected, including the early cancel comparison and diagnostic labels. Use a separate protocol bridge. Keep the original caller defaults and contract. Share the existing classifier without translating packets, remapping opcodes, changing offsets or adding host decisions. The standalone lifetime follows actual login and disconnect. Test current writers and unchanged defaults including unrelated controls. The separate player feedback connection, queue and AI access, readiness and pulse are outside this exception.
 
+### 215. Admit real standalone action feedback in the v0.18.6 MouseLook service
+
+Verified origin/main f24cdc53cf32e77a61386aab0fc4ec91129362bd with matching bundle 816d9bd562878501e495f769cb9302851aea3c89. The thirteen current writer labels passed on four visits with FeedbackReady still zero. CxMouseRequest still fails to compile at RequestStandalone. The two available feedback exports only report a label or sample. Only the original game send hook sets the service ready and enters the private latch. The only queue and actor readers in the service expect original-game pointers. Supplying the six IDs did not make those functions available. Reproducing the latch in the host or fabricating a panel address would bypass CX.
+
+Use the approved standalone feedback input and lifetime exception on the isolated branch. The existing window binding owns a synchronous queue and actor reader. Deliver intact packets and the admitted six IDs to the native latch. Keep the original rules for lengths, offsets, cancellation, pending count, attacking and mode gating, counters, pulse and drawing. Only connect readiness and sample inputs in the original service. Keep the separate reader, registration and lifetime in named bridge files. Clear feedback on retirement and reject stale reads. No pointer capture, camera mode overrides, logging of packet bodies or changes to the wire.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

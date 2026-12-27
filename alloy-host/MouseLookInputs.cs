@@ -10,20 +10,19 @@ public static unsafe partial class LiveClient
     // admission as Interact. Never carry a capture across a player change.
     private static void StartMouseLook(InteractArea input, int alt)
     {
-        MouseLookService.StartStandalone(_log!, input.Keys, alt,
-#if !NWNANALOG_STANDALONE
-            &ReadMouseAim, &FireMouseTarget,
-            _feedbackMinors
+#if NWNANALOG_STANDALONE
+        MouseLookService.StartStandalone(_log!, input.Keys, alt);
 #else
-            MouseLookService.WindowFeedbackIds
-#endif
-            ?? throw new InvalidOperationException("Missing player request protocol for CX MouseLook."),
+        MouseLookService.StartStandalone(_log!, input.Keys, alt, &ReadMouseAim, &FireMouseTarget,
+            _feedbackMinors ?? throw new InvalidOperationException("Missing player request protocol for CX MouseLook."),
             &ReadMouseFeedback);
+#endif
         input.MouseActive = true;
 #if NWNANALOG_STANDALONE
         MouseLookService.BindWindowTarget(input.Generation, input.View, input.Player, &FireMouseTarget);
         input.MouseTargetBound = true;
         MouseLookService.BindWindowAim(input.Generation, input.View, input.Player, &ReadMouseAim);
+        MouseLookService.BindWindowFeedback(input.Generation, input.View, input.Player, &ReadMouseFeedback);
 #endif
     }
 
@@ -60,7 +59,11 @@ public static unsafe partial class LiveClient
         {
             var input = CurrentInteract(generation, view).Active!;
             if (!input.MouseActive || bytes == null || count < 3 || bytes[0] != 112 ||
+#if NWNANALOG_STANDALONE
+                !MouseLookService.RequestStandalone(generation, view, input.Player, bytes, count))
+#else
                 !MouseLookService.RequestStandalone(bytes, count))
+#endif
                 throw new InvalidOperationException("CX refused the player input.");
             ++input.RequestCount;
             return 0;

@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {openLocalModule} from '../../../scripts/local-module.mjs';
-import {feedbackInputs,castFeedbackInputs} from './mouse_feedback_inputs.mjs';
+import {feedbackInputs,castFeedbackInputs,feedbackQueue} from './mouse_feedback_inputs.mjs';
 import {ModuleSession} from '../../../src/module_session.js';
 import {NetworkWorld} from '../../../src/network_world.js';
 import {getItemPartColor} from '../../../src/item_part_colors.js';
@@ -659,6 +659,7 @@ async function snapshot(bic) {
     assert.equal(memorizedSlotDetails(spellClassInfo(actor,0),lv,slot),null);
     assert.deepEqual([out.before,out.after],[2,1]);
     out.withdrawn = {lv,slot,spell:light};
+    out.mouseFeedback.queue = await feedbackQueue(session);
   }
   console.log('Installed CX player',bic,classes.map(c => [c.name,c.memorized.flat().length,c.known.flat().length]));
   return out;

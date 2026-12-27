@@ -38,6 +38,7 @@ internal static unsafe class MouseFeedbackCheck
             try
             {
                 ++sessions;
+                MouseQueueCheck.Check(player, data, sessions);
                 foreach (var packet in data.GetProperty("packets").EnumerateObject())
                 {
                     var bytes = packet.Value.GetBytesFromBase64();
@@ -58,6 +59,7 @@ internal static unsafe class MouseFeedbackCheck
         var after = RustHost.MouseLookReport();
         if (sessions != 2 || count != 13 || after.FbSent != before.FbSent || after.FeedbackReady != 0)
             throw new InvalidDataException("Unexpected action feedback activity during protocol checks.");
+        Console.WriteLine("CX mouse requests packets=13 cancellation=cleared stale=refused thread=checked retired=clean");
         Console.WriteLine($"CX mouse feedback sessions={sessions} labels={count} malformed=refused unchanged=1");
     }
 }

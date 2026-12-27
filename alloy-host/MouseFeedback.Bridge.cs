@@ -10,6 +10,14 @@ namespace CX.Framework
     {
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern byte* cxrs_mouse_feedback_name(in MouseLookService.FeedbackMinors ids, byte minor, out nuint count);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern byte cxrs_mouse_feedback_bind(int generation, long view, uint player,
+            delegate* unmanaged[Cdecl]<MouseLookService.WindowFeedback*, byte> read);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern byte cxrs_mouse_feedback_request(int generation, long view, uint player,
+            in MouseLookService.FeedbackMinors ids, byte* bytes, int count);
     }
 }
 
@@ -19,6 +27,18 @@ namespace CX.Services.Camera
     {
         // Device lifetime. Area replacement alone does not change the protocol.
         internal static FeedbackMinors? WindowFeedbackIds { get; set; }
+
+        internal static void BindWindowFeedback(int generation, long view, uint player,
+            delegate* unmanaged[Cdecl]<WindowFeedback*, byte> read)
+        {
+            if (!WindowFeedbackIds.HasValue ||
+                RustHost.cxrs_mouse_feedback_bind(generation, view, player, read) != 1)
+                throw new InvalidOperationException("CX refused the mouse feedback reader.");
+        }
+
+        internal static bool RequestStandalone(int generation, long view, uint player, byte* bytes, int count) =>
+            WindowFeedbackIds is { } ids &&
+            RustHost.cxrs_mouse_feedback_request(generation, view, player, in ids, bytes, count) == 1;
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct FeedbackMinors
