@@ -188,7 +188,7 @@ internal static unsafe class WorldSessionCheck
                 Console.WriteLine($"CX shadow departure before slot={casting.FrameSeq} " +
                     $"views={CasterPass.LastViews} sun={CasterPass.CascadeCount} cubes={CasterPass.CubeCount}");
                 int seq = AlloyRenderer.FrameSeq;
-                ServerReceiverCheck.ObserveDeparture(log, () =>
+                ServerReceiverCheck.CheckDeparture(log, reentry, () =>
                 {
                     if (!TextureRetirement.LeaveModule() || AlloyRenderer.RetireStandaloneModule() ||
                         GameGate.InModule || seq != AlloyRenderer.FrameSeq)

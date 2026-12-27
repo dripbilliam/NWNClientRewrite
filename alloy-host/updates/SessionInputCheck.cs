@@ -44,7 +44,10 @@ internal static class SessionInputCheck
         WindowInputs.PublishSession(true);
         Check(true, true, true, false, false);
 
+        int previous = ServerPolicy.Session;
         WindowInputs.ReleaseSession();
+        if (ServerPolicy.Session != previous + 1)
+            throw new InvalidDataException("An unconnected module lost its CX policy release.");
         Check(false, false, false, false, false);
         FrameRegistry.Global.Run(FramePhase.Start);
         if (AlloyGate.Stand != AlloyStand.Idle || DbScene.World() != scene)

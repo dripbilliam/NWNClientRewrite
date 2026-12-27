@@ -56,19 +56,43 @@ internal static class ServerReceiverCheck
         Console.WriteLine("CX device camera active=exited legacy=refused rebind=held release=entered current=exited event=once disconnect=clean");
     }
 
-    internal static void ObserveDeparture(ExtenderLog log, Action retire)
+    internal static void CheckDeparture(ExtenderLog log, bool closeFirst, Action retire)
     {
         int serial = ServerPolicy.Session;
+        int clears = 0;
+        void Cleared() => ++clears;
+        if (!GameGate.InModule || ServerPolicy.Count != 0)
+            throw new InvalidDataException("CX departure requires a live area without existing holds.");
         HotkeyServerLinkService.StartStandalone(log, (_, _) => throw new InvalidDataException("Unexpected UI event."));
+        ServerPolicy.OnClear(Cleared);
         try
         {
             if (!HotkeyServerLinkService.ReceiveStandalone("P6Gfree.enabled=0"u8) || !PhotoMode.Enabled.Enforced)
                 throw new InvalidDataException("CX missing restriction before area retirement.");
+            if (closeFirst)
+            {
+                HotkeyServerLinkService.StopStandalone();
+                if (clears != 1 || PhotoMode.Enabled.Enforced || ServerPolicy.Send != null)
+                    throw new InvalidDataException("CX delayed disconnect cleanup.");
+            }
             retire();
-            Console.WriteLine($"CX device area departure sessionDelta={ServerPolicy.Session - serial} held={PhotoMode.Enabled.Enforced} sender={ServerPolicy.Send != null}");
+            if (GameGate.InModule || clears != (closeFirst ? 1 : 0) || ServerPolicy.Session != serial + clears ||
+                PhotoMode.Enabled.Enforced == closeFirst || (ServerPolicy.Send != null) == closeFirst)
+                throw new InvalidDataException($"CX policy lifetime at area exit closeFirst={closeFirst} clears={clears}.");
+            if (!closeFirst && (!HotkeyServerLinkService.ReceiveStandalone("P6Gfree.enabled="u8) ||
+                PhotoMode.Enabled.Enforced || !HotkeyServerLinkService.ReceiveStandalone("P6Gphoto.enabled=0"u8) ||
+                !PhotoMode.Enabled.Enforced))
+                throw new InvalidDataException("CX receiver was lost between areas.");
         }
-        finally { HotkeyServerLinkService.StopStandalone(); }
-        if (PhotoMode.Enabled.Enforced || ServerPolicy.Send != null) throw new InvalidDataException("Disconnect did not release CX.");
+        finally
+        {
+            try { HotkeyServerLinkService.StopStandalone(); }
+            finally { ServerPolicy.RemoveOnClear(Cleared); }
+        }
+        if (PhotoMode.Enabled.Enforced || ServerPolicy.Send != null || ServerPolicy.Count != 0 ||
+            ServerPolicy.Session != serial + 1 || clears != 1)
+            throw new InvalidDataException("CX policy was not retired exactly once.");
+        Console.WriteLine($"CX device departure first={(closeFirst ? "disconnect" : "area")} clears=1 sessionDelta=1 camera=released sender=released");
     }
 
     internal static void Run(ExtenderLog log, HookService hooks)

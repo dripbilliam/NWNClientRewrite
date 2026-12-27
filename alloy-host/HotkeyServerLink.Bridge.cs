@@ -28,6 +28,16 @@ public sealed unsafe partial class HotkeyServerLinkService
 
     private static readonly Lazy<bool> PolicyCommand = new(RegisterPolicy);
     private static Receiver? _receiver;
+    private static bool _closedBeforeDeparture;
+
+    // A connection can span several areas. If it closed first, its own
+    // release already cleared policy for the module that is now retiring.
+    internal static bool OwnsPolicyAtDeparture()
+    {
+        bool owned = _receiver != null || _closedBeforeDeparture;
+        _closedBeforeDeparture = false;
+        return owned;
+    }
 
     internal static void StartStandalone(ExtenderLog log, Action<byte, string> send)
     {
@@ -83,6 +93,7 @@ public sealed unsafe partial class HotkeyServerLinkService
         if (_receiver == null) return;
         var current = RequireReceiver();
         current.Busy = true;
+        _closedBeforeDeparture = GameGate.InModule;
         ServerPolicy.Send = null;
         try
         {

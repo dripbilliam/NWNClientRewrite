@@ -1729,6 +1729,12 @@ Before carrying forward the approved receiver access, verified published main c9
 
 Use only the approved connection lifetime, raw frames and CX UI event output. Expose the exact shared packet dispatch in isolated server_link.rs and declare the separate server_link_bridge.rs module in services.rs. Allow a partial declaration, share the existing /policy registration and contain standalone callback failures for the two unguarded unmanaged callbacks in HotkeyServerLinkService.cs. Keep lifecycle, binding and error reporting in project HotkeyServerLink.Bridge.cs. Preserve the original game hook, observer fallthrough, packet limits, policy containment and consent decisions. No new key capture, grant, fake message object, duplicate parser or per-area policy reset.
 
+### 231. Keep v0.18.6 server policy on the accepted connection during area retirement for #54
+
+Self-approved after verifying origin/main 6a2e62b419e92df77be9c5451ec5067f1dcebf42 and matching isolated bundle e08da2ac74b56d56c377336f0046ab382fcef39c against the pristine release. With the connection bridge alone, CX retained free.enabled through camera rebind but dropped it on all four installed departures (sessionDelta=1, held=False, sender=True). ReleaseSession must publish the real area departure. AlloyRenderer and CasterPass both reject retirement while GameGate.InModule is true. UiHostService.RefreshGate immediately calls ServerPolicy.Clear on that same edge. It is private and the class is nonpartial. Reading the edge ahead of CX would consume it and replaying held values would duplicate policy and lose the session.
+
+Allow only the connection ownership input at that one Clear call on the isolated branch. HotkeyServerLink.Bridge.cs supplies the active receiver and consumes a single pending departure if disconnect already released the holds while the area was still open. Preserve the original gate, native panel sync, renderer and caster retirement. Keep stock clearing for modules without a device owner, normal startup and all policy and consent decisions. Test area first, disconnect first and an unconnected module.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
