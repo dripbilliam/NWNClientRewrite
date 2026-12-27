@@ -3,6 +3,22 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {recordLocalDisconnect, checkAreaVisits, checkBackpackVisits, checkCreatureExamine, checkPlaceableExamine, beginExit, observeExit} = require('./session_link.cjs');
 
+test('the multiplayer session loads item assignment without the icon renderer', async () => {
+  const guard = require('node:module').registerHooks({
+    resolve(specifier, context, next) {
+      const entry = next(specifier, context);
+      assert.doesNotMatch(entry.url, /\/(?:network_quickbar_items|item_icon|native_ui_assets|inventory_layout)\.js$/);
+      return entry;
+    }
+  });
+  try {
+    const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
+    assert.equal(typeof NetworkGameSession, 'function');
+  } finally {
+    guard.deregister();
+  }
+});
+
 test('a travel timeout or orderly close alone does not imply link loss', () => {
   const host = {success:false, failure:'Timed out', nativeSocketEvents:[{kind:'end'}, {kind:'close'}]};
   const before = structuredClone(host);

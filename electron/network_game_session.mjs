@@ -21,7 +21,7 @@ import {networkDoorClickState} from '../src/network_door.js';
 import {chatSwearFilterDeviceProperty,deviceEchoResponse,loginWaypointResponse,uiScaleDeviceProperty} from '../src/network_runtime_messages.js';
 import {chatRequest} from '../src/network_chat_input.js';
 import {quickbarAssignmentRequest} from '../src/network_quickbar.js';
-import {bindNetworkItem} from '../src/network_quickbar_items.js';
+import {bindNetworkItem} from '../src/network_item_binding.js';
 import {isDeepStrictEqual} from 'node:util';
 import {emptyQuickbarButton} from '../src/quickbar.js';
 import {OBJECT_INVALID} from '../src/game_object_array.js';
