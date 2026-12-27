@@ -33,7 +33,7 @@ internal static class ChatSendCheck
             ++submitted;
             if (TypingSignal.Focused || ChatService.WantsKey || input.Events.Count != (channel == 0 ? 2 : 3))
                 throw new InvalidDataException($"Unexpected chat events for submission {submitted}, count={input.Events.Count}.");
-            if (id >= 0) input.SetRoster(1, new() { [(uint)id] = ("Reused", "Other") });
+            if (id >= 0) input.SetRoster(1, new() { [(uint)id] = new("Reused", "Other") });
             var events = input.Events.ToArray();
             if (events[0].Id != mode || events[^1].Id != TypingSignal.ModeOf(ChatService.MainWindow!.SendChannel))
                 throw new InvalidDataException("A focus event did not carry the CX typing mode.");
@@ -50,11 +50,11 @@ internal static class ChatSendCheck
 
         void Roster() => input.SetRoster(1, new()
         {
-            [1] = ("Local", "Self"),
-            [23] = ("Twin", "First"),
-            [24] = ("Twin", ChatConnection.ByteText("Second€")),
-            [25] = ("First", "Else"),
-            [uint.MaxValue] = ("Invalid", "Excluded")
+            [1] = new("Local", "Self"),
+            [23] = new("Twin", "First"),
+            [24] = new("Twin", ChatConnection.ByteText("Second€")),
+            [25] = new("First", "Else"),
+            [uint.MaxValue] = new("Invalid", "Excluded")
         });
         Roster();
         Submit("Local check", 1, "Local check");

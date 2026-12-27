@@ -10,6 +10,7 @@ import {serverCharacterPreviewSummary} from '../src/network_character_preview.js
 import {loadNetworkObjectRules} from '../src/network_object_rules.js';
 import {CreatureBodyPartCountAssertion} from '../src/network_object_updates.js';
 import {NetworkWorld} from '../src/network_world.js';
+import {currentPlayerObject} from '../src/network_player_roster.js';
 import {barterRequest} from '../src/network_barter.js';
 import {parseGff} from '../src/gff.js';
 import {isNetworkBytes} from '../src/network_bytes.js';
@@ -1092,7 +1093,7 @@ export class NetworkGameSession extends EventEmitter {
    }
    packet=effectIconGuiRequest({effectId,includePosition:satisfiesNativeBuild(this.serverBuild??this.build.build,{number:8193,revision:35,postfix:0})});
   }else if(panel==='chat-reply'){
-   const player=this.world.players.get(playerId);if(!open||!Number.isInteger(playerId)||!player||targetId!==(player.objectId??OBJECT_INVALID))throw Error('That native chat reply player is no longer available');
+   const player=this.world.players.get(playerId);if(!open||!Number.isInteger(playerId)||!player||targetId!==(currentPlayerObject(this.world,playerId)??OBJECT_INVALID))throw Error('That native chat reply player is no longer available');
    packet=chatReplyGuiRequest({targetId,includePosition:satisfiesNativeBuild(this.serverBuild??this.build.build,{number:8193,revision:35,postfix:0})});
   }else if(panel==='chat-focus')packet=chatFocusGuiRequest({mode,focused:open,includePosition:satisfiesNativeBuild(this.serverBuild??this.build.build,{number:8193,revision:35,postfix:0})});
   else if(panel==='character'){const displayed=recordTarget();if(recordScope.foreign&&open&&(!Number.isInteger(page)||page<0||page>2))throw Error('Native character-record page is unavailable');packet=characterSheetRequest({targetId:displayed.id,page:open?page:-1});}

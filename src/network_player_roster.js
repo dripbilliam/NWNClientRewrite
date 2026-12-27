@@ -15,6 +15,16 @@ export function stagePlayerRoster(message){
  const complete=message.kind==='player-list-all'&&rows.length<=255&&bool(message.server140)&&rows.every(playerRosterEntryComplete)&&new Set(rows.map(row=>row.playerId)).size===rows.length;
  return{rows,complete};
 }
-// Private host serialization view: same existing O(players) array conversion,
-// no extra deep copy or second store. JSON framing detaches it before delivery.
-export function playerRosterHeader(world){return{gameMasterPermission:world.gameMasterPermission,players:[...world.players],playerRosterKnown:world.playerRosterKnown};}
+export function currentPlayerObject(world, playerId) {
+ return world.controls.get(playerId) ?? world.players.get(playerId)?.objectId;
+}
+
+// Keep both received roster IDs intact. Possession can change the current
+// creature between player-list messages. Publish only disclosed players.
+export function playerRosterHeader(world){
+ const players=Array.from(world.players,([id,player])=>{
+  const controlledId=currentPlayerObject(world,id);
+  return [id,controlledId===player.objectId?player:{...player,controlledId}];
+ });
+ return{gameMasterPermission:world.gameMasterPermission,players,playerRosterKnown:world.playerRosterKnown};
+}

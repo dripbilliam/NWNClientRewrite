@@ -31,11 +31,13 @@ static func character_id(players: Array,name: String,text=null) -> int:
 	for pair in players:
 		if pair is Array and pair.size()==2 and character_name(pair[1],text)==name: return int(pair[0])
 	return -1
+# The first roster object (+34) may have been superseded by 5/2 or 14/14.
+# The selected party character (+38) stays with the player.
+static func creature(player: Dictionary) -> int:
+	return int(player.get("controlledId",player.get("objectId",INVALID)))
 static func for_speaker(players: Array,id: int) -> int:
-	# Client player-list7a8c60 stores the first wire OBJECT_ID at+34:
-	# player.objectId (current controlled object). The character ID is+38.
 	for pair in players:
-		if pair is Array and pair.size()==2 and int(pair[1].get("objectId",INVALID))==id: return int(pair[0])
+		if pair is Array and pair.size()==2 and creature(pair[1])==id: return int(pair[0])
 	return NO_PLAYER
 static func presentation(id: int,objects: Dictionary,players: Array,text) -> Dictionary:
 	var rules:=Rules.new(); rules.text=text; var owner:=for_speaker(players,id)

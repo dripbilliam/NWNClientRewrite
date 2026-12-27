@@ -1,0 +1,100 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using CX.Services.Chat;
+using CX.Services.Chat.Core;
+using NWNAnalog.AlloyHost;
+
+namespace NWNAnalog.Upgrade;
+
+internal static unsafe class ChatRosterCheck
+{
+    private static void Deliver(ChatConnection input, JsonElement packet, bool duplicate = false)
+    {
+        var ids = packet.GetProperty("players").Deserialize<int[]>()!;
+        var actors = packet.GetProperty("creatures").Deserialize<int[]>()!;
+        var party = packet.GetProperty("party").Deserialize<int[]>()!;
+        var characters = packet.GetProperty("characters").Deserialize<string[]>()!;
+        var accounts = packet.GetProperty("accounts").Deserialize<string[]>()!;
+        if (new[] { actors.Length, party.Length, characters.Length, accounts.Length }.Any(n => n != ids.Length))
+            throw new InvalidDataException("Mismatched roster columns.");
+        if (duplicate) ids[1] = ids[0];
+        nint[] names = new nint[ids.Length], players = new nint[ids.Length];
+        try
+        {
+            for (int i = 0; i < ids.Length; ++i)
+            {
+                names[i] = Marshal.StringToCoTaskMemUTF8(characters[i]);
+                players[i] = Marshal.StringToCoTaskMemUTF8(accounts[i]);
+            }
+            fixed (int* id = ids, creature = actors, owner = party)
+            fixed (nint* name = names, account = players)
+                input.ReadRoster(packet.GetProperty("local").GetUInt32(), (uint*)id, (byte**)name,
+                    (byte**)account, (uint*)creature, (uint*)owner, ids.Length);
+        }
+        finally
+        {
+            foreach (var name in names) Marshal.FreeCoTaskMem(name);
+            foreach (var account in players) Marshal.FreeCoTaskMem(account);
+        }
+    }
+
+    internal static void Run(ChatConnection input, ChatCompletionCheck.CheckKey check)
+    {
+        string path = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".roster";
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+        var rows = doc.RootElement;
+        if (rows.GetArrayLength() != 6) throw new InvalidDataException("Missing control changes.");
+        IPlayerResolver resolver = input;
+        const string same = "Selected Character";
+        const uint local = 0x80000003, peer = 0x80000013, other = 0x80000014;
+        void Expect(uint own, uint remote)
+        {
+            if (resolver.LocalIngestId() != 0 || resolver.PlayerOfCreature(own) != 0 ||
+                resolver.CreatureOf(0) != own || resolver.PlayerOfCreature(remote) != 7 ||
+                resolver.CreatureOf(7) != remote || resolver.ResolvePlayer("Peer") != 7 ||
+                resolver.PartyObjectOf(same) != 0x80000002 || resolver.PartyObjectOf("Peer") != null ||
+                TellTarget.OfPlate(same, remote, resolver) != 7 || resolver.Resolve(same) != 0)
+                throw new InvalidDataException("Player, controlled creature and selected character were confused.");
+        }
+        Deliver(input, rows[0]);
+        Expect(local, peer);
+        try
+        {
+            Deliver(input, rows[1], duplicate: true);
+            throw new InvalidDataException("Duplicate player accepted.");
+        }
+        catch (InvalidDataException e) when (e.Message == "Duplicate chat player.") { }
+        Expect(local, peer);
+        Deliver(input, rows[1]);
+        Expect(local, other);
+        if (resolver.PlayerOfCreature(peer) != null) throw new InvalidDataException("Remote control did not retire.");
+        Deliver(input, rows[2]);
+        Expect(0x80000004, other);
+        if (resolver.PlayerOfCreature(local) != null) throw new InvalidDataException("Local control did not retire.");
+        int mode = ChatKnobs.TellOpen.V;
+        try
+        {
+            ChatKnobs.TellOpen.SetTransient((int)TellAutoOpen.Off);
+            ChatService.StartTell(same, other);
+            ChatSendCheck.Edge(input, true);
+            check(5, "/tp \"Peer\" ", ctrl: true);
+            check(3, "");
+            check(2, "");
+            ChatSendCheck.Edge(input, false);
+        }
+        finally { ChatKnobs.TellOpen.SetTransient(mode); }
+        Deliver(input, rows[3]);
+        if (resolver.CreatureOf(8) != 0x80000023 || resolver.NameOf(8) != null ||
+            resolver.ResolvePlayer("Guest") != 8 || resolver.PartyObjectOf("Guest") != null)
+            throw new InvalidDataException("Guest acquired a selected PC.");
+        Deliver(input, rows[4]);
+        if (resolver.CreatureOf(7) != null || resolver.PlayerOfCreature(other) != null ||
+            TellTarget.OfLine("Peer", 7, resolver).PlayerId != null)
+            throw new InvalidDataException("Deleted player remained addressable.");
+        Deliver(input, rows[5]);
+        if (resolver.LocalIngestId() != null || resolver.OnlineNames().Count != 0 ||
+            resolver.PartyObjectOf(same) != null || input.Events.Count != 0)
+            throw new InvalidDataException("Roster clear left an identity or a message.");
+        Console.WriteLine("CX chat roster snapshots=6 player0=valid control=2 plate=peer guest=unselected duplicate=atomic delete=clean");
+    }
+}

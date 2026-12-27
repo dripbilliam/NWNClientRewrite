@@ -101,6 +101,7 @@ public sealed unsafe partial class ChatService
         // The normal window close drains first. Once detached, anything left
         // belongs to the old area and cannot be delivered on the next one.
         session.Input.Events.Clear();
+        session.Input.SetRoster(uint.MaxValue, []);
         session.Area = false;
         ReleaseAreaFrames();
     }
@@ -116,6 +117,7 @@ public sealed unsafe partial class ChatService
         finally
         {
             session.Input.Events.Clear();
+            session.Input.SetRoster(uint.MaxValue, []);
             UiHost.RemoveChordConsumer(session.Slash);
             if (_uiWindow != null) UiHost.Unregister(_uiWindow);
             if (session.Above != null) UiHost.Unregister(session.Above);

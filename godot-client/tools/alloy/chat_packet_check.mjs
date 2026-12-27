@@ -90,6 +90,28 @@ export async function verifyChat(world, output) {
       }
       assert.deepEqual([open, messages, edges, ids, names, empty], [false, 11, 30, 3, 2, 1]);
     }
+    // A control-only change must retire the portrait's old object without
+    // changing the player-list record or retargeting the selected character.
+    const player = {name:'First', objectId:0x80000013, character:{id:0x80000012}};
+    world.players.set(23, player);
+    const reply = {...scope, actorId:world.localObjectId, panel:'chat-reply', open:true,
+      playerId:23, targetId:player.objectId};
+    world.apply({kind:'object-control', major:14, minor:14, playerId:23, objectId:0x80000014});
+    await assert.rejects(session.hudPanel(reply));
+    await assert.rejects(session.hudPanel({...reply, targetId:player.character.id}));
+    assert.equal(sent.length, 82);
+    await session.hudPanel({...reply, targetId:0x80000014});
+    const answer = body(sent.pop(), 53, 1);
+    assert.equal(answer.readWord(), 27);
+    assert.equal(answer.readWord(), 0);
+    assert.equal(answer.readObjectIdClient(), 0x80000014);
+    assert.equal(player.objectId, 0x80000013);
+    assert.equal(player.character.id, 0x80000012);
+    world.apply({kind:'player-list-delete', playerId:23});
+    await assert.rejects(session.hudPanel({...reply, targetId:0x80000014}));
+    assert.equal(sent.length, 82);
+    world.players.set(23, player);
+    console.log('CX chat reply control=updated prior=refused selected=refused deleted=refused');
     ++session.areaGeneration;
     assert.equal((await nativeChatReceipt(session, scope, tell)).accepted, false);
     await assert.rejects(session.hudPanel({...scope, ...focus}));

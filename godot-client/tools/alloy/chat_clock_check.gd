@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Roster = preload("res://tools/alloy/chat_roster_check.gd")
 const Ingest = preload("res://tools/alloy/chat_ingest_check.gd")
 const Gameplay = preload("res://systems/native_gameplay_ui.gd")
 const Chat = preload("res://tools/alloy/cx_chat.gd")
@@ -11,7 +12,7 @@ func _initialize() -> void:
 	var received := false
 	for player in inputs:
 		if player.has("chatSpeech"):
-			received = Ingest.write(OS.get_cmdline_user_args()[1], path, player.chatSpeech)
+			received = Ingest.write(OS.get_cmdline_user_args()[1], path, player.chatSpeech) and Roster.write(path, player.chatRoster)
 		for snapshot in player.get("chatClock", []):
 			var clock := Chat.module_clock(Gameplay.desktop_world_header(snapshot))
 			if clock.x != int(snapshot.time.hour) or clock.y != int(snapshot.module.minutesPerHour):

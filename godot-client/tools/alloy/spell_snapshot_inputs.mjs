@@ -622,6 +622,8 @@ async function snapshot(bic) {
     out.items = [...items.values()];
     out.trade = await menuTrade(session);
     const {chatAreaInputs, chatClockInputs, chatSpeechInputs} = await import('./chat_area_inputs.mjs');
+    const {chatRosterInputs} = await import('./chat_roster_inputs.mjs');
+    out.chatRoster = await chatRosterInputs();
     out.chatAreas = await chatAreaInputs(session);
     out.chatSpeech = await chatSpeechInputs(session, out.chatAreas[1]);
     out.chatClock = chatClockInputs(session);

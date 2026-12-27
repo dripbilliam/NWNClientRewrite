@@ -1,14 +1,35 @@
+using System.Runtime.InteropServices;
 using CX.Services.Chat.Core;
 
 namespace NWNAnalog.AlloyHost;
 
 internal sealed unsafe partial class ChatConnection : IPlayerResolver
 {
-    private Dictionary<uint,(string Character,string Account)> _players = new();
+    internal readonly record struct RosterPlayer(string Character, string Account,
+        uint Creature = 0x7f000000, uint Party = 0x7f000000);
+    private Dictionary<uint,RosterPlayer> _players = new();
     private string[] _online = [];
     private uint? _local;
 
-    internal void SetRoster(uint local, Dictionary<uint,(string Character,string Account)> entries)
+    internal void ReadRoster(uint local, uint* players, byte** characters, byte** accounts,
+        uint* creatures, uint* party, int count)
+    {
+        if (count < 0 || count > 0 && (players == null || characters == null || accounts == null ||
+            creatures == null || party == null)) throw new InvalidDataException("Invalid chat roster.");
+        var entries = new Dictionary<uint,RosterPlayer>(count);
+        for (int i = 0; i < count; ++i)
+        {
+            if (characters[i] == null || accounts[i] == null || players[i] >= 0xfffffffe)
+                throw new InvalidDataException("Invalid chat player.");
+            var character = ByteText(Marshal.PtrToStringUTF8((nint)characters[i])!);
+            var account = ByteText(Marshal.PtrToStringUTF8((nint)accounts[i])!);
+            if (!entries.TryAdd(players[i], new(character, account, creatures[i], party[i])))
+                throw new InvalidDataException("Duplicate chat player.");
+        }
+        SetRoster(local, entries);
+    }
+
+    internal void SetRoster(uint local, Dictionary<uint,RosterPlayer> entries)
     {
         _players = entries;
         _local = entries.ContainsKey(local) ? local : null;
@@ -33,6 +54,19 @@ internal sealed unsafe partial class ChatConnection : IPlayerResolver
             if (p.Key != uint.MaxValue && CX.Framework.Native.EngineText(p.Value.Character) == name) return p.Key;
         return null;
     }
+
+    public uint? PlayerOfCreature(uint creatureId)
+    {
+        if (creatureId == 0 || creatureId == 0x7f000000) return null;
+        foreach (var p in _players) if (p.Value.Creature == creatureId) return p.Key;
+        return null;
+    }
+
+    public uint? CreatureOf(uint playerId) =>
+        _players.TryGetValue(playerId, out var row) ? row.Creature : null;
+
+    public uint? PartyObjectOf(string characterName) =>
+        Resolve(characterName) is uint id ? _players[id].Party : null;
 
     // CX resolves character names and account names through distinct lookups.
     public string? PlayerNameOf(uint id) =>

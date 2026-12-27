@@ -98,21 +98,33 @@ func suspend_input() -> void:
 		if _failure.is_empty(): _failure = _receive()
 		keyboard = false
 
-func _publish_roster() -> String:
-	var players: Array = ui.desktop.state.get("players", [])
-	var local := Reply.for_speaker(players, ui.desktop.actor_id)
+static func _signed_id(id: int) -> int:
+	return id - 0x100000000 if id > 0x7fffffff else id
+
+func roster_inputs(players: Array) -> Array:
 	var ids := PackedInt32Array()
+	var creatures := PackedInt32Array()
+	var party := PackedInt32Array()
 	var names: Array[String] = []
 	var accounts: Array[String] = []
 	for pair in players:
-		if not pair is Array or pair.size() != 2 or not pair[1] is Dictionary: return "Invalid player roster for chat"
-		var id := int(pair[0])
-		ids.append(id - 0x100000000 if id > 0x7fffffff else id)
+		if not pair is Array or pair.size() != 2 or not pair[1] is Dictionary: return []
+		var character: Dictionary = pair[1].get("character", {})
+		ids.append(_signed_id(int(pair[0])))
+		creatures.append(_signed_id(Reply.creature(pair[1])))
+		party.append(_signed_id(int(character.get("id", Reply.INVALID))))
 		names.append(Reply.character_name(pair[1], ui.text, true))
 		accounts.append(Codec.display_transport_text(str(pair[1].get("name", ""))))
-	var next := [ids, names, accounts]
+	return [ids, names, accounts, creatures, party]
+
+func _publish_roster() -> String:
+	var players: Array = ui.desktop.state.get("players", [])
+	var next := roster_inputs(players)
+	if next.is_empty(): return "Invalid player roster for chat"
+	var local := Reply.for_speaker(players, ui.desktop.actor_id)
 	if next == _roster and local == _local: return ""
-	var error: String = ClassDB.class_call_static(BACKEND, &"cx_chat_roster", generation, view, local, ids, names, accounts)
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_chat_roster", generation, view, local,
+			next[0], next[1], next[2], next[3], next[4])
 	if error.is_empty():
 		_roster = next
 		_local = local

@@ -222,17 +222,12 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxChatRoster(int generation, long view, uint local, uint* players, byte** characters, byte** accounts, int count)
+    public static int CxChatRosterActors(int generation, long view, uint local, uint* players, byte** characters,
+        byte** accounts, uint* creatures, uint* party, int count)
     {
         try
         {
-            var chat = Chat(generation, view);
-            if (count < 0 || count > 0 && (players == null || characters == null || accounts == null))
-                throw new InvalidDataException("Invalid chat roster.");
-            var entries = new Dictionary<uint,(string Character,string Account)>();
-            for (int i = 0; i < count; i++)
-                entries.Add(players[i], (ChatConnection.ByteText(Text(characters[i])), ChatConnection.ByteText(Text(accounts[i]))));
-            chat.SetRoster(local, entries);
+            Chat(generation, view).ReadRoster(local, players, characters, accounts, creatures, party, count);
             return 0;
         }
         catch (Exception error) { return Fail(error); }

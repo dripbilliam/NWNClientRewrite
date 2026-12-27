@@ -427,7 +427,7 @@ struct Client {
  int (*cx_chat_begin)(int, int64_t, const int32_t*, int, ChatLabel, ChatArea, ChatLabel, NuiLookRow, NuiLookIcon, NuiLookWorld, NuiAppearance, NuiAppearanceResource, NuiCreatureCount, ChatLabel, NuiCreaturePiece, NuiHand, NuiWorldItem, NuiArmor, void (*)(void*), NuiMaterialParams, NuiEffectRows, NuiEffect, NuiEffectSources, NuiEffectCurves, NuiCurveSample, NuiCurveRelease, NuiEffectAudio, NuiAudioMove, NuiAudioRelease, NuiPulseAdvance, NuiPulsePublished, NuiModelPhase, NuiModelStep);
  int (*cx_chat_state)(int, int64_t, int, int, int, int, int);
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
- int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
+ int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, const int32_t*, const int32_t*, int);
  int (*cx_chat_line)(int, int64_t, uint32_t, int, uint32_t, const char*, const uint8_t*, int);
  int (*cx_chat_key)(int, int64_t, int, int, int, int, int, int, int, int, const char*, const char*, int*);
  int (*cx_chat_pointer)(int, int64_t, int, int, int, int, int, int, int, int*);
@@ -1065,7 +1065,7 @@ void bind_client() {
  bind("CxChatBegin", api.cx_chat_begin);
  bind("CxChatState", api.cx_chat_state);
  bind("CxVoicePage", api.cx_voice_page);
- bind("CxChatRoster", api.cx_chat_roster);
+ bind("CxChatRosterActors", api.cx_chat_roster);
  bind("CxChatLine", api.cx_chat_line);
  bind("CxChatWindowKey", api.cx_chat_key);
  bind("CxChatPointer", api.cx_chat_pointer);
@@ -3315,7 +3315,7 @@ Method methods[] = {
  {Op::CxChatBegin, "cx_chat_begin", "iloI", {"generation", "view", "owner", "keys" }},
  {Op::CxChatState, "cx_chat_state", "iliiiii", {"generation", "view", "focused", "hour", "minutes_per_hour", "foreground", "modal" }},
  {Op::CxVoicePage, "cx_voice_page", "illIa", {"generation", "view", "revision", "hotkeys", "labels" }},
- {Op::CxChatRoster, "cx_chat_roster", "iluIaa", {"generation", "view", "local_player", "players", "characters", "accounts" }},
+ {Op::CxChatRoster, "cx_chat_roster", "iluIaaII", {"generation", "view", "local_player", "players", "characters", "accounts", "creatures", "party_objects" }},
  {Op::CxChatLine, "cx_chat_line", "iluiusB", {"generation", "view", "mask", "minor", "player", "portrait", "line" }},
  {Op::CxChatKey, "cx_chat_key", "iliiiiiiiiss", {"generation", "view", "key", "shift", "ctrl", "alt", "modal", "cutscene", "typing", "targeting", "entered", "paste" }},
  {Op::CxChatPointer, "cx_chat_pointer", "iliiiiiii", {"generation", "view", "button", "down", "x", "y", "wheel", "shift", "stock_gui" }},
@@ -5156,9 +5156,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::CxChatRoster: {
-   PackedInput players(args[3], as_indices);
+   PackedInput players(args[3], as_indices), creatures(args[6], as_indices), party(args[7], as_indices);
    Variant chars(args[4]), accounts(args[5]);
-   if (Variant(chars, "size", nullptr, 0).integer() != players.count ||
+   if (creatures.count != players.count || party.count != players.count ||
+       Variant(chars, "size", nullptr, 0).integer() != players.count ||
        Variant(accounts, "size", nullptr, 0).integer() != players.count) return "Inconsistent player roster";
    std::vector<std::string> names(players.count), logins(players.count);
    std::vector<const char*> a(players.count), b(players.count);
@@ -5171,7 +5172,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     a[i] = names[i].c_str();
     b[i] = logins[i].c_str();
    }
-   rc = client.cx_chat_roster(integers[0], signed64, object_ids[2], players.indices(), a.data(), b.data(), players.count);
+   rc = client.cx_chat_roster(integers[0], signed64, object_ids[2], players.indices(), a.data(), b.data(),
+                              creatures.indices(), party.indices(), players.count);
    break;
   }
   case Op::CxChatLine: {
