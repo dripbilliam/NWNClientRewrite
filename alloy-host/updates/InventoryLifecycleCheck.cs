@@ -40,10 +40,17 @@ namespace NWNAnalog.Upgrade
                 throw new InvalidDataException($"Inventory menu {id} at {x},{y} expected {flags}, got {receipt.Item}/{receipt.Flags}.");
         }
 
-        private static void Right((int X, int Y) pos)
+        private static bool Pointer(InventoryInput input, int button, bool down, int x, int y,
+            int clicks = 1, int wheel = 0, bool nui = false, bool gui = false, bool ctrl = false)
         {
-            if (!UiHost.DispatchMouseButton(true, 3, pos.X, pos.Y) || !UiHost.HasPointerGrab ||
-                !UiHost.DispatchMouseButton(false, 3, pos.X, pos.Y) || UiHost.HasPointerGrab)
+            input.PointerState(false, ctrl, false, clicks, false);
+            return HudPointer.Route(input, button, down, x, y, wheel, nui, gui);
+        }
+
+        private static void Right(InventoryInput input, (int X, int Y) pos)
+        {
+            if (!Pointer(input, 3, true, pos.X, pos.Y) || !UiHost.HasPointerGrab ||
+                !Pointer(input, 3, false, pos.X, pos.Y, nui: true, gui: true) || UiHost.HasPointerGrab)
                 throw new InvalidDataException($"Service did not finish the click at {pos}.");
         }
 
@@ -56,16 +63,16 @@ namespace NWNAnalog.Upgrade
         private static void CheckWithdrawal(InventoryWindow view, InventoryInput input,
             Dictionary<uint, (int X, int Y)> targets, uint[] items, InventoryEvents menus)
         {
-            void Press(uint id)
+            void Press(uint id, int clicks = 1)
             {
                 var pos = targets[id];
-                if (!UiHost.DispatchMouseButton(true, 1, pos.X, pos.Y) || !UiHost.HasPointerGrab)
+                if (!Pointer(input, 1, true, pos.X, pos.Y, clicks) || !UiHost.HasPointerGrab)
                     throw new InvalidDataException("CX missed the held equipment.");
             }
             void Release(uint id)
             {
                 var pos = targets[id];
-                UiHost.DispatchMouseButton(false, 1, pos.X, pos.Y);
+                Pointer(input, 1, false, pos.X, pos.Y, gui: true);
                 if (UiHost.HasPointerGrab) throw new InvalidDataException("CX kept the released button.");
             }
             // Hold during an unrelated withdrawal and then during withdrawal
@@ -73,7 +80,7 @@ namespace NWNAnalog.Upgrade
             uint equipped = items[0];
             var held = targets[equipped];
             Press(equipped);
-            UiHost.DispatchMouseMotion(held.X + 21, held.Y + 15);
+            Pointer(input, 0, false, held.X + 21, held.Y + 15);
             if (!view.DragIcon(out var drag) || drag.Oid != equipped)
                 throw new InvalidDataException("CX did not carry the equipped item.");
             Withdraw(view, input, items[1]);
@@ -102,11 +109,11 @@ namespace NWNAnalog.Upgrade
             input.EquipmentChanged();
             InventoryNative.Fill(view.Model);
             var pos = targets[pending];
-            UiHost.DispatchMouseMotion(pos.X + 21, pos.Y + 15);
+            Pointer(input, 0, false, pos.X + 21, pos.Y + 15);
             if (view.Model.SlotOf(pending) < 0 || view.Dragging || view.DragIcon(out _))
                 throw new InvalidDataException("Reused item ID inherited a CX press.");
             Release(pending);
-            Right(pos);
+            Right(input, pos);
             ExpectMenu(menus, pending, pos.X, pos.Y, InventoryNative.RadialEquipped);
 
             uint sticky = items[3];
@@ -129,12 +136,11 @@ namespace NWNAnalog.Upgrade
             input.BagAdd(bag, original.RepoY);
             InventoryNative.Fill(view.Model);
             var cell = targets[bag];
-            if (!view.MouseButton(true, 1, cell.X, cell.Y, 0, clicks: 2))
-                throw new InvalidDataException("CX did not receive the second press.");
-            view.MouseMove(cell.X + 21, cell.Y + 15);
+            Press(bag, clicks: 2);
+            Pointer(input, 0, false, cell.X + 21, cell.Y + 15, nui: true);
             bool carried = view.DragIcon(out var next) && next.Oid == bag;
             view.CancelGestures();
-            view.MouseButton(false, 1, cell.X, cell.Y, 0);
+            Release(bag);
             if (!carried) throw new InvalidDataException("Replacement inherited the previous click.");
             // Without click-to-carry, CX must still recognize a genuine double
             // click on this item when a different membership ends in between.
@@ -148,15 +154,84 @@ namespace NWNAnalog.Upgrade
                 Release(bag);
                 if (view.StickyDragging) throw new InvalidDataException("Click grab stayed enabled.");
                 Withdraw(view, input, items[4]);
-                if (!view.MouseButton(true, 1, cell.X, cell.Y, 0, clicks: 2))
-                    throw new InvalidDataException("CX missed the ordinary double click.");
-                view.MouseMove(cell.X + 21, cell.Y + 15);
+                Press(bag, clicks: 2);
+                Pointer(input, 0, false, cell.X + 21, cell.Y + 15, nui: true);
                 if (view.Dragging) throw new InvalidDataException("Unrelated item withdrawal broke double click.");
-                view.MouseButton(false, 1, cell.X, cell.Y, 0);
+                Release(bag);
             }
             finally { InventoryKnobs.ClickGrab.SetTransient(clickGrab); }
             Console.WriteLine("CX inventory second press replacement=fresh ordinary=matched");
             Console.WriteLine("CX inventory withdrawal held=clear unrelated=kept reuse=clean sticky=clear release=clean");
+        }
+
+        private static void CheckPointer(InventoryWindow view, InventoryInput input,
+            Dictionary<uint, (int X, int Y)> targets, InventoryEvents menus)
+        {
+            var bag = targets[input.Items.First(p => p.Value.RepoX >= 0).Key];
+            uint worn = input.Items.Keys.First(id => view.Model.SlotOf(id) >= 0);
+            var pos = targets[worn];
+            view.Layout(Metrics.Scale * InventoryKnobs.Size.V, false, true, 1280, 800);
+            try { input.PointerState(false, true, false, 0, false); throw new InvalidOperationException("Zero clicks accepted."); }
+            catch (InvalidDataException) { }
+            try { input.PointerState(false, true, false, 3, false); throw new InvalidOperationException("Triple click accepted."); }
+            catch (InvalidDataException) { }
+            if (input.Modifiers != 0 || input.Clicks != 1)
+                throw new InvalidDataException("Invalid pointer state changed the next press.");
+            Pointer(input, 0, false, bag.X, bag.Y);
+            if (!Pointer(input, 0, true, bag.X, bag.Y, wheel: -1) || view.Page != 1 ||
+                !Pointer(input, 0, true, bag.X, bag.Y, wheel: 1) || view.Page != 0)
+                throw new InvalidDataException("CX missed a wheel after motion.");
+
+            // Follow the registered CX grab even across another window.
+            if (!Pointer(input, 1, true, pos.X, pos.Y) || !UiHost.HasPointerGrab)
+                throw new InvalidDataException("Missing focused inventory grab.");
+            Pointer(input, 0, false, pos.X + 21, pos.Y + 15, gui: true);
+            if (!view.DragIcon(out var dragged) || dragged.Oid != worn)
+                throw new InvalidDataException("CX lost the grab on GUI coverage.");
+            UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
+            if (UiHost.HasPointerGrab || view.Dragging || view.DragIcon(out _))
+                throw new InvalidDataException("CX did not release on focus loss.");
+            Pointer(input, 1, false, pos.X, pos.Y);
+            if (view.StickyDragging || menus.Count != 0) throw new InvalidDataException("Late release after focus loss.");
+
+            // cx_inventory.gd records modifiers before the common HUD route.
+            // Check whether the original SDL read can observe this Ctrl press.
+            if (!Pointer(input, 1, true, pos.X, pos.Y, ctrl: true) || input.Modifiers == 0)
+                throw new InvalidDataException("Missing client Ctrl press.");
+            int read = InventoryNative.Mods();
+            Pointer(input, 0, false, pos.X + 21, pos.Y + 15);
+            bool held = view.Dragging;
+            UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
+            if (read != 0 || !held)
+                throw new InvalidDataException($"Unexpected original CX modifier read {read} drag={held}.");
+            Console.WriteLine("CX inventory routed wheel=1,0 focus=clear ctrl=supplied native=0 drag=True");
+
+            WindowInputs.Attach();
+            try
+            {
+                WindowInputs.BindFrame();
+                WindowInputs.PublishSession(true);
+                input.PointerState(false, false, false, 1, true);
+                bool Button(bool down) => HudPointer.Revealed(input, 3, down, pos.X, pos.Y, 0);
+                if (!GameGate.InGame || Button(true)) throw new InvalidDataException("Second dispatcher in ordinary HUD.");
+                WindowInputs.PublishSession(true, hudHidden: true);
+                input.Modal = true;
+                if (Button(true)) throw new InvalidDataException("Modal admitted a revealed click.");
+                input.Modal = false;
+                input.PointerState(false, false, false, 1, false);
+                if (Button(true)) throw new InvalidDataException("Hidden inventory received a click.");
+                input.PointerState(false, false, false, 1, true);
+                if (!GameGate.InWorld || GameGate.InGame || !Button(true) || !UiHost.HasPointerGrab ||
+                    !Button(false) || UiHost.HasPointerGrab)
+                    throw new InvalidDataException("Missing CX revealed inventory press or release.");
+                ExpectMenu(menus, worn, pos.X, pos.Y, InventoryNative.RadialEquipped);
+                WindowInputs.PublishSession(true, modal: true, hudHidden: true);
+                if (Button(true) || menus.Count != 0) throw new InvalidDataException("Paused world accepted a click.");
+            }
+            finally { WindowInputs.DetachWindow(); }
+            if (HudPointer.Revealed(input, 3, true, pos.X, pos.Y, 0) || menus.Count != 0)
+                throw new InvalidDataException("Retired session received a revealed click.");
+            Console.WriteLine("CX inventory revealed hud=exclusive hidden=blocked modal=blocked shown=once retired=clear");
         }
 
         private static void CheckKeys(InventoryWindow view, InventoryInput input, int[] keys, List<string> events)
@@ -211,13 +286,13 @@ namespace NWNAnalog.Upgrade
             Console.WriteLine("CX inventory keys=6 pages=1,0 search=utf8 modal=blocked foreign=blocked close=once");
         }
 
-        private static void Search(InventoryWindow view)
+        private static void Search(InventoryWindow view, InventoryInput input)
         {
             for (int y = (int)view.Y; y < view.Y + view.H; y += 3)
                 for (int x = (int)view.X; x < view.X + view.W; x += 3)
                 {
                     if (view.HitTest(x, y).Kind != InvHitKind.Search) continue;
-                    if (!UiHost.DispatchMouseButton(true, 1, x, y) ||
+                    if (!Pointer(input, 1, true, x, y) ||
                         !InventoryService.StandaloneSearchFocused || !InventoryService.StandaloneKeyboard ||
                         !UiHost.AnyKeyboardOwner || !UiHost.HasPointerGrab)
                         throw new InvalidDataException("Search did not acquire the keyboard and pointer.");
@@ -317,7 +392,7 @@ namespace NWNAnalog.Upgrade
                     int clicks = 0;
                     foreach (var (id, pos) in targets)
                     {
-                        Right(pos);
+                        Right(input, pos);
                         ExpectMenu(menus, id, pos.X, pos.Y, slots[id] == "I"
                             ? InventoryNative.RadialEquipped : InventoryNative.RadialPossessed);
                         ++clicks;
@@ -328,6 +403,8 @@ namespace NWNAnalog.Upgrade
                     InventoryNative.Radial(equipped, 25, 26, InventoryNative.RadialPossessed);
                     ExpectMenu(menus, equipped, 25, 26, InventoryNative.RadialPossessed);
 
+                    CheckPointer(view, input, targets, menus);
+
                     // No paper-doll update. The creature still discloses the equipped item.
                     var creature = new uint[InventoryInput.WornColumns];
                     data.GetProperty("worn").Deserialize<uint[]>()!.CopyTo(creature, 2);
@@ -335,16 +412,16 @@ namespace NWNAnalog.Upgrade
                         InventoryConnection.ReceiveEquipment(input, null, 0, (int*)row, creature.Length);
                     if (input.Equipped.Contains(equipped)) throw new InvalidDataException("Unexpected panel item.");
                     var worn = targets[equipped];
-                    Right(worn);
+                    Right(input, worn);
                     ExpectMenu(menus, equipped, worn.X, worn.Y, InventoryNative.RadialEquipped);
 
                     // A receipt can remove a real item before Draw refreshes the cells.
                     uint stale = slots.First(p => p.Value == "R").Key;
                     Withdraw(view, input, stale);
-                    Right(targets[stale]);
+                    Right(input, targets[stale]);
                     if (menus.Count != 0 || RadialService.OpenAt != null)
                         throw new InvalidDataException("Stale cell produced a menu or retained its anchor.");
-                    Right(worn);
+                    Right(input, worn);
                     ExpectMenu(menus, equipped, worn.X, worn.Y, InventoryNative.RadialEquipped);
                     CheckWithdrawal(view, input, targets, slots.Where(p => p.Value == "I").Select(p => p.Key).ToArray(), menus);
                     InventoryNative.Radial(equipped, 25, 26);
@@ -352,7 +429,7 @@ namespace NWNAnalog.Upgrade
                         throw new InvalidDataException("Withdrawn menu request retained an anchor or sent an action.");
                     Console.WriteLine($"CX inventory action hits={targets.Count} radial={clicks} flags=matched override=clean withdrawn=clean slots=private output=wire");
                     CheckKeys(view, input, keys, events);
-                    Search(view);
+                    Search(view, input);
                     int count = events.Count;
                     if (visit == 0) InventoryService.ResetStandalone();
                     else InventoryService.ReleaseStandalone();

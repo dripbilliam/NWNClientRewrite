@@ -35,6 +35,7 @@ namespace CX.Services.Inventory
             _repository = null;
             Items.Clear();
             ResetEquipment();
+            PointerState(false, false, false, 1, false);
             PlayerId = InventoryModel.Invalid;
             Gold = WeightTenths = 0;
             ArmorClass = MaxWeight = "";

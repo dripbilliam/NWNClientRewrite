@@ -294,8 +294,13 @@ public static unsafe partial class LiveClient
     {
         try
         {
+#if NWNANALOG_STANDALONE
+            var input = ActivePlayerInventory(generation, owner, view).Input;
+            bool handled = HudPointer.Revealed(input, button, InputBit(down), x, y, wheel);
+#else
             ActivePlayerInventory(generation, owner, view);
             bool handled = InventoryService.StandalonePointer(button, InputBit(down), x, y, wheel);
+#endif
             *value = (handled ? 1 : 0) | (InventoryService.StandaloneKeyboard ? 2 : 0);
             return 0;
         }
@@ -545,16 +550,20 @@ public static unsafe partial class LiveClient
         {
             var input = ActivePlayerInventory(generation, owner, view).Input;
             input.Modal = InputBit(modal);
+#if NWNANALOG_STANDALONE
+            input.PointerState(InputBit(shift), InputBit(ctrl), InputBit(alt), clicks, InputBit(revealed));
+#else
             input.Shift = InputBit(shift);
             input.Ctrl = InputBit(ctrl);
             input.Alt = InputBit(alt);
+            input.Clicks = clicks;
+            input.Revealed = InputBit(revealed);
+#endif
             input.MouseX = x;
             input.MouseY = y;
             input.Targeting = InputBit(targeting);
             input.Dragging = InputBit(dragging);
             input.StoreDrag = (storeItem, storeW, storeH);
-            input.Clicks = clicks;
-            input.Revealed = InputBit(revealed);
             input.CanWarmup = InputBit(canWarmup);
             input.IsFamiliar = InputBit(isFamiliar);
             input.AllAssociatesCanInteract = InputBit(allAssociatesCanInteract);

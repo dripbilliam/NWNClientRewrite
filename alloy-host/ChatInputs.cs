@@ -287,6 +287,11 @@ public static unsafe partial class LiveClient
             {
                 if (ItemMenuService.IsOpen) ItemMenuService.OnPointer(x, y);
                 // CX's popup pass precedes focus changes and covered controls.
+#if NWNANALOG_STANDALONE
+                bool taken = HudPointer.Route(_area?.Inventory?.Input, button, press, x, y, wheel,
+                    chat.NuiCovers(x, y), InputBit(stockGui));
+                *result = (taken ? 1 : 0) | (ChatService.WantsKey ? 2 : 0);
+#else
                 var under = new UiInputService.PointerUnder(chat.NuiCovers(x, y), InputBit(stockGui),
                     UiInputService.MenuWindowAt(x, y));
                 var outcome = wheel != 0 ? UiInputService.RouteWheel(wheel, x, y, under)
@@ -294,11 +299,16 @@ public static unsafe partial class LiveClient
                     : press ? UiInputService.RoutePress(checked((byte)button), x, y, under)
                     : UiInputService.RouteRelease(checked((byte)button), x, y, under);
                 *result = (outcome == UiInputService.PointerOutcome.Taken ? 1 : 0) | (ChatService.WantsKey ? 2 : 0);
+#endif
                 return 0;
             }
             int row = hasPanel ? _area!.ConversationHit(x, y) : -2;
             bool stock = InputBit(stockGui) || row != -2 && press;
+#if NWNANALOG_STANDALONE
+            bool handled = HudPointer.Route(_area?.Inventory?.Input, button, press, x, y, wheel, chat.NuiCovers(x, y), stock);
+#else
             bool handled = ChatService.StandalonePointer(button, press, x, y, wheel, InputBit(shift), stock);
+#endif
             if (stock)
             {
                 if (wheel != 0) ++chat.StockWheels;
