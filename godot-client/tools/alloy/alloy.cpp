@@ -429,7 +429,7 @@ struct Client {
  int (*cx_voice_page)(int, int64_t, int64_t, int, const int32_t*, const char**);
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, int);
  int (*cx_chat_line)(int, int64_t, uint32_t, int, uint32_t, const char*, const uint8_t*, int);
- int (*cx_chat_key)(int, int64_t, int, int, int, int, const char*, const char*, int*);
+ int (*cx_chat_key)(int, int64_t, int, int, int, int, int, int, int, int, const char*, const char*, int*);
  int (*cx_chat_pointer)(int, int64_t, int, int, int, int, int, int, int, int*);
  int (*cx_options_press_lost)(int);
  int (*cx_options_pointer)(int, int, int, int, int, int, int, int, int*);
@@ -1067,7 +1067,7 @@ void bind_client() {
  bind("CxVoicePage", api.cx_voice_page);
  bind("CxChatRoster", api.cx_chat_roster);
  bind("CxChatLine", api.cx_chat_line);
- bind("CxChatKey", api.cx_chat_key);
+ bind("CxChatWindowKey", api.cx_chat_key);
  bind("CxChatPointer", api.cx_chat_pointer);
  bind("CxOptionsPressLost", api.cx_options_press_lost);
  bind("CxOptionsPointer", api.cx_options_pointer);
@@ -3317,7 +3317,7 @@ Method methods[] = {
  {Op::CxVoicePage, "cx_voice_page", "illIa", {"generation", "view", "revision", "hotkeys", "labels" }},
  {Op::CxChatRoster, "cx_chat_roster", "iluIaa", {"generation", "view", "local_player", "players", "characters", "accounts" }},
  {Op::CxChatLine, "cx_chat_line", "iluiusB", {"generation", "view", "mask", "minor", "player", "portrait", "line" }},
- {Op::CxChatKey, "cx_chat_key", "iliiiiss", {"generation", "view", "key", "shift", "ctrl", "alt", "entered", "paste" }},
+ {Op::CxChatKey, "cx_chat_key", "iliiiiiiiiss", {"generation", "view", "key", "shift", "ctrl", "alt", "modal", "cutscene", "typing", "targeting", "entered", "paste" }},
  {Op::CxChatPointer, "cx_chat_pointer", "iliiiiiii", {"generation", "view", "button", "down", "x", "y", "wheel", "shift", "stock_gui" }},
  {Op::CxOptionsPressLost, "cx_options_press_lost", "i", {"generation"}},
  {Op::CxOptionsPointer, "cx_options_pointer", "iiiiiiii", {"generation", "x", "y", "button", "pressed", "clicks", "wheel", "gui"}},
@@ -5186,6 +5186,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CxChatKey: {
    int handled{};
    rc = client.cx_chat_key(integers[0], signed64, integers[2], integers[3], integers[4], integers[5],
+                           integers[6], integers[7], integers[8], integers[9],
                            text[0].c_str(), text[1].c_str(), &handled);
    if (!rc) result.emplace(static_cast<int64_t>(handled));
    break;

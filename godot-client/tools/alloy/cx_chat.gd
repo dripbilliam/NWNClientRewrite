@@ -890,8 +890,9 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		var focus := get_viewport().gui_get_focus_owner()
-		if not keyboard and (focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) \
-				and focus.get_meta(&"alloy_edit", false))): return
+		var editing: bool = focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) \
+				and focus.get_meta(&"alloy_edit", false))
+		if not keyboard and editing: return
 		if not keyboard and not dialog_only and not inventory_only and is_instance_valid(ui.nui) and ui.nui.key_input(event):
 			get_viewport().set_input_as_handled()
 			return
@@ -912,8 +913,11 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if inventory_only: return
+		var modal: bool = ui.playing_options_active or ui.modal_order.has_live_top()
+		var targeting: bool = is_instance_valid(ui.desktop) and not ui.desktop.target.is_empty()
 		dispatched = ClassDB.class_call_static(BACKEND, &"cx_chat_key", generation, view, key,
-			int(event.shift_pressed), int(event.ctrl_pressed), int(event.alt_pressed), entered, paste)
+			int(event.shift_pressed), int(event.ctrl_pressed), int(event.alt_pressed), int(modal),
+			int(get_tree().camera_cutscene), int(keyboard or editing), int(targeting), entered, paste)
 	elif event is InputEventMouseMotion or event is InputEventMouseButton:
 		if event is InputEventMouseButton and event.pressed:
 			if ui.presentation_enabled and ui.conversation.is_visible_in_tree() and ui.conversation.custom_panel_active() \

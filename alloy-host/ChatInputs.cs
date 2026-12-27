@@ -242,7 +242,8 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxChatKey(int generation, long view, int key, int shift, int ctrl, int alt, byte* entered, byte* paste, int* result)
+    public static int CxChatWindowKey(int generation, long view, int key, int shift, int ctrl, int alt,
+        int modal, int cutscene, int typing, int targeting, byte* entered, byte* paste, int* result)
     {
         try
         {
@@ -253,8 +254,15 @@ public static unsafe partial class LiveClient
                 // A conversation opened with the HUD hidden has the real
                 // foreground window, while the chat keyboard stays suspended.
 #if NWNANALOG_STANDALONE
-                bool handled = key > 0 && DialogKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt),
-                    chat.Foreground == true, ChatService.WantsKey);
+                bool handled = false;
+                if (key > 0 && (DialogService.StandaloneVisible || DialogService.StandaloneStock))
+                {
+                    var session = Nui(_deviceConnection);
+                    var under = new UiInputService.EscUnder(InputBit(modal), InputBit(cutscene),
+                        session.EscapeContext, session.Editing, InputBit(typing), InputBit(targeting));
+                    handled = DialogKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt),
+                        chat.Foreground == true, ChatService.WantsKey, under);
+                }
 #else
                 bool dialog = DialogService.StandaloneStock ? chat.Foreground == true :
                     chat.Focused && DialogService.StandaloneVisible;

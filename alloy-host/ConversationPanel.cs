@@ -293,6 +293,16 @@ internal sealed partial class LiveArea
         return (int)height - y;
     }
 
+#if NWNANALOG_STANDALONE
+    internal (float X, float Y, float W, float H)? ConversationArea()
+    {
+        if (ConversationDraws == 0 || _conversationScene.IsNull) return null;
+        var rect = WindowInputs.PanelRect(_conversationCamera, SeamFrame.GuiScale);
+        if (!rect.Valid) return null;
+        return (rect.X, ConversationY((int)(rect.Y + rect.H)), rect.W, rect.H);
+    }
+#endif
+
     private static bool InConversationView(DbId camera, int x, int py)
     {
         var rect = WindowInputs.PanelRect(camera, SeamFrame.GuiScale);

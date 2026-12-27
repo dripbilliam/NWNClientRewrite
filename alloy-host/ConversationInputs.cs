@@ -14,7 +14,7 @@ public static unsafe partial class LiveClient
         _observeConversation = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_CONVERSATION_CHECK") == "1";
 #if NWNANALOG_STANDALONE
         DialogService.AttachWindow(_log!, CX.Alloy.AlloyRenderer.PoseHooks, escape, copy, PublishDialogReply,
-            chat.CopyDialogText, _observeConversation);
+            chat.CopyDialogText, static () => _area?.ConversationArea(), _observeConversation);
 #else
         DialogService.InstallStandalone(_log!, escape, copy,
             PublishDialogReply,

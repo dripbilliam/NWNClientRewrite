@@ -10,6 +10,51 @@ namespace CX.Services.Dialog;
 
 public sealed unsafe partial class DialogService
 {
+    private static void CheckServerEscape(uint escape, bool stock, LiveArea area)
+    {
+        var panel = stock ? area.ConversationArea() : _window!.EscArea?.Invoke();
+        if (!UiHost.TopEscArea(out var top, out _) || top is not { } box || box != panel ||
+            box.W <= 0 || box.H <= 0 || UiHost.AnyKeyboardOwner)
+            throw new InvalidDataException($"Missing active Escape area stock={stock} panel={panel} top={top}.");
+        NuklearContext.CheckLocalInput((ctx, clear) =>
+        {
+            const string name = "JsonWindow::quest";
+            NuiWindowLayout.Attach(ctx);
+            try
+            {
+                Nuklear.nk_input_begin(ctx);
+                Nuklear.nk_input_end(ctx);
+                var bounds = new Nuklear.Bounds { X = box.X + 1, Y = box.Y + 1, W = 200, H = 100 };
+                int shown = Nuklear.nk_begin_titled(ctx, name, "Quest", bounds, Nuklear.Title | Nuklear.Closable);
+                try
+                {
+                    if (shown == 0) throw new InvalidDataException("Missing overlapping quest window.");
+                    Nuklear.nk_layout_row_dynamic(ctx, 24, 1);
+                    Nuklear.nk_label(ctx, "Quest", Nuklear.TextLeft);
+                }
+                finally { Nuklear.nk_end(ctx); }
+
+                var under = new UiInputService.EscUnder(false, false, ctx);
+                bool Press(UiInputService.EscUnder facts)
+                {
+                    bool taken = LiveClient.DialogKey(escape, false, false, false, true, false, facts);
+                    if (!_open || UiHost.WindowEscape.HasValue || Nuklear.nk_window_find(ctx, name) == 0)
+                        throw new InvalidDataException("Escape leaked to a covered dialog or retained an input.");
+                    return taken;
+                }
+                foreach (var blocked in new[] { under with { StockModal = true }, under with { Cutscene = true },
+                    under with { NuiEdit = true }, under with { EngineKeyboard = true }, under with { Targeting = true } })
+                    if (Press(blocked) || Nuklear.nk_window_is_closed(ctx, name) != 0)
+                        throw new InvalidDataException($"Escape ignored a keyboard gate {blocked}.");
+                if (!Press(under) || Nuklear.nk_window_is_closed(ctx, name) == 0)
+                    throw new InvalidDataException("CX did not close the overlapping server panel.");
+            }
+            finally { NuiWindowLayout.Detach(ctx); }
+            clear(true);
+        });
+        Console.WriteLine($"CX dialog server stock={stock} gates=5 closed=1 dialog=open binding=released");
+    }
+
     // The normal player and installed artwork are still admitted. Give CX the
     // real conversation and real popup without replacing any window handler.
     internal static void CheckEscapeOrder(ExtenderLog log, HookService hooks, Window inventory,
@@ -34,7 +79,7 @@ public sealed unsafe partial class DialogService
         var chat = new ChatConnection();
         if (!GameGate.InGame || !bag.Open || bag.LootShown || UiHost.AnyKeyboardOwner || UiHost.HasPointerGrab)
             throw new InvalidDataException("Escape check requires the active player inventory.");
-        AttachWindow(log, hooks, escape, keys[6], LiveClient.PublishDialogReply, chat.CopyDialogText, observe: false);
+        AttachWindow(log, hooks, escape, keys[6], LiveClient.PublishDialogReply, chat.CopyDialogText, area.ConversationArea, observe: false);
         try
         {
             WindowInputs.SetCodepage(notes.RootElement.GetProperty("single").Deserialize<int[]>()!);
@@ -65,12 +110,12 @@ public sealed unsafe partial class DialogService
                         throw new InvalidDataException("Quickbar popup did not draw.");
                 }
                 if (!bag.Open || !_open || inventory.SuppressChords || inventory.Band != (top ? UiLayer.BelowNui : UiLayer.AboveNui) ||
-                    _window!.Band != (top ? UiLayer.AboveNui : UiLayer.BelowNui))
+                    _window!.Band != (stock ? UiLayer.UnderGui : top ? UiLayer.AboveNui : UiLayer.BelowNui))
                     throw new InvalidDataException("Missing inventory and dialogue overlap.");
                 void Press()
                 {
                     if (!LiveClient.DialogKey(escape, false, false, false, true, false) ||
-                        menu.Selection != selection || chat.Events.Count != 0)
+                        UiHost.WindowEscape.HasValue || menu.Selection != selection || chat.Events.Count != 0)
                         throw new InvalidDataException("Unexpected Escape result.");
                 }
 

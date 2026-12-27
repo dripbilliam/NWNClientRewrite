@@ -2,6 +2,31 @@
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
+using CX.Ui;
+
+namespace CX.Ui
+{
+    public static partial class UiHost
+    {
+        // The CX key pump and its eventual window handler share one physical key.
+        // Other events (including the original SDL entry) keep their own binding.
+        [field: ThreadStatic]
+        internal static uint? WindowEscape { get; private set; }
+
+        internal static bool DispatchWindowKey(uint key, int mods, uint escape, in UiInputService.EscUnder under)
+        {
+            if (escape == 0 || WindowEscape.HasValue)
+                throw new InvalidOperationException("Missing or nested CX key binding.");
+            WindowEscape = escape;
+            try
+            {
+                return UiInputService.PumpKeyDown(key, mods, under) ||
+                    UiInputService.RouteKeyDown(key, mods, under.NuiEdit, under);
+            }
+            finally { WindowEscape = null; }
+        }
+    }
+}
 
 namespace CX.Framework
 {
@@ -19,6 +44,9 @@ namespace CX.Services.Dialog
     {
         private static uint _windowEscape, _windowCopy;
         private static Action<string, bool>? _windowClipboard;
+
+        internal static bool DispatchWindowKey(uint key, int mods, in UiInputService.EscUnder under)
+            => UiHost.DispatchWindowKey(key, mods, _windowEscape, under);
 
         private static void CopyToWindow(string text, bool engineBytes)
         {

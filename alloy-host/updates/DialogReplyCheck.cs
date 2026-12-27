@@ -16,7 +16,7 @@ public sealed unsafe partial class DialogService
         var chat = new ChatConnection();
         try
         {
-            AttachWindow(log, hooks, bindings[2], bindings[2], LiveClient.PublishDialogReply, chat.CopyDialogText, observe: false);
+            AttachWindow(log, hooks, bindings[2], bindings[2], LiveClient.PublishDialogReply, chat.CopyDialogText, area.ConversationArea, observe: false);
             throw new InvalidDataException("Accepted repeated key bindings.");
         }
         catch (ArgumentException e) when (e.Message == "Invalid dialog bindings.") { }
@@ -25,7 +25,7 @@ public sealed unsafe partial class DialogService
             throw new InvalidDataException("Missing attached module or occupied dialog window.");
         void RejectDuplicate()
         {
-            try { AttachWindow(log, hooks, bindings[2], bindings[6], LiveClient.PublishDialogReply, chat.CopyDialogText, observe: false); }
+            try { AttachWindow(log, hooks, bindings[2], bindings[6], LiveClient.PublishDialogReply, chat.CopyDialogText, area.ConversationArea, observe: false); }
             catch (InvalidOperationException e) when (e.Message == "Dialog registration is occupied.") { return; }
             throw new InvalidDataException("Accepted a duplicate dialog owner.");
         }
@@ -39,7 +39,7 @@ public sealed unsafe partial class DialogService
                 throw new InvalidDataException("Dialog removed a foreign snap owner.");
         }
         finally { WindowSnap.Unregister(WindowSnap.Order.Dialog); }
-        AttachWindow(log, hooks, bindings[2], bindings[6], LiveClient.PublishDialogReply, chat.CopyDialogText, observe: !reentry);
+        AttachWindow(log, hooks, bindings[2], bindings[6], LiveClient.PublishDialogReply, chat.CopyDialogText, area.ConversationArea, observe: !reentry);
         var window = StandaloneWindow ?? throw new InvalidDataException("No CX dialog.");
         var images = _portraits ?? throw new InvalidDataException("Missing dialog resource owner.");
         TexId atDisconnect = default;
@@ -250,7 +250,7 @@ public sealed unsafe partial class DialogService
             if (_windowClipboard != null || chat.Events.Count != 0) throw new InvalidDataException("Stale dialog clipboard.");
             var nextChat = new ChatConnection();
             var activeKeys = notes.RootElement.GetProperty("keys").Deserialize<uint[]>()!;
-            AttachWindow(log, hooks, activeKeys[2], activeKeys[6], LiveClient.PublishDialogReply, nextChat.CopyDialogText, observe: true);
+            AttachWindow(log, hooks, activeKeys[2], activeKeys[6], LiveClient.PublishDialogReply, nextChat.CopyDialogText, area.ConversationArea, observe: true);
             window = StandaloneWindow ?? throw new InvalidDataException("Missing reattached window.");
             art = _portraits ?? throw new InvalidDataException("Missing reattached portrait owner.");
             if (StandaloneStock || StockReplyRows.Current.Length != 0 || StandaloneOpen || StandaloneVisible)
@@ -408,6 +408,7 @@ public sealed unsafe partial class DialogService
                 if (!Key(digits[0]) || !_open)
                     throw new InvalidDataException("An out-of-range number changed the current page.");
                 bool abort = action == "abort";
+                if (abort) CheckServerEscape(escape, stock, area);
                 int row = action == "two" ? 1 : 0;
                 if (!Key(abort || more ? escape : digits[row + 1]) || _open)
                     throw new InvalidDataException($"CX missed {action} on stock={stock}.");

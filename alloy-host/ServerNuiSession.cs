@@ -110,6 +110,20 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         .OrderBy(doc => doc.Token).Select(doc => new { token = doc.Token, id = doc.Id, serial = doc.Serial }).ToArray();
     internal int Pending => _incoming.Count;
     internal bool Editing => !_lent && _windows.Values.Any(body => body.Editing);
+#if NWNANALOG_STANDALONE
+    internal nint EscapeContext
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (_lent || !_visible || _windows.Count == 0) return 0;
+            nint context = _owner.Live.Context;
+            if (!CX.Alloy.NuiFlush.OwnsStandalone(context))
+                throw new InvalidOperationException("Server windows lost their CX context.");
+            return context;
+        }
+    }
+#endif
     internal int Submitted { get; private set; }
     internal ServerNuiProbe? Probe { get; init; }
     internal int Resources { get; private set; }
