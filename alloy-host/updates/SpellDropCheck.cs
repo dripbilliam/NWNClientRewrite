@@ -126,7 +126,8 @@ namespace NWNAnalog.AlloyHost
 
         // Build the stock strip from its installed models. Query the same CX scene and
         // use the exact same picker and bottom-origin pixel convention as QuickbarPick.
-        internal static unsafe void CheckSpellDrop(SeamRegistry registry, SpellDropCheck bar, bool reentry, Action<SpellDropCheck, bool> drop)
+        internal static unsafe void CheckSpellDrop(SeamRegistry registry, SpellDropCheck bar, bool reentry, Action<SpellDropCheck, bool> drop,
+            Action<DbId, DbId, DbId[]>? inspect = null)
         {
             if (!GuiPass.Screen(out int width, out int height)) throw new InvalidDataException("No GUI viewport.");
             var (scene, camera) = MapScene("pnl_quick_bar");
@@ -174,6 +175,7 @@ namespace NWNAnalog.AlloyHost
                         if (!QuickbarService.SnapRectOut(out var stock) || stock != r)
                             throw new InvalidDataException($"Stock quickbar snap {stock} disagrees with {r}.");
                         drop(bar, reentry);
+                        inspect?.Invoke(scene, camera, slots.Select(s => s.Button).ToArray());
                     }
                     finally { view.Active = false; }
                     if (QuickbarService.SnapRectOut(out _) || QuickbarService.ExtraFrames.Length != 0)

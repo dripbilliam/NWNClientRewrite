@@ -494,6 +494,8 @@ struct Client {
  int (*quickbar_pick)(int, int64_t, int64_t, int, int, int*);
  int (*quickbar_close)(int, int64_t, int64_t);
  int (*quickbar_icon)(int, int64_t, int64_t, int, int, const char*, const char**, int, const int32_t*, int);
+ int (*quickbar_item)(int, int64_t, int64_t, int, uint32_t, uint32_t, int, int, const int32_t*, const int32_t*, int,
+                      const char*, const char**, int, const int32_t*, int);
  int (*action_queue_art)(int, int64_t, const char**, int);
  int (*action_queue_open)(int, int64_t, int64_t, int, int, int);
  int (*action_queue_button)(int, int64_t, int64_t, int, int64_t, const char*, const char*, int);
@@ -1121,6 +1123,7 @@ void bind_client() {
  bind("QuickbarPick", api.quickbar_pick);
  bind("QuickbarClose", api.quickbar_close);
  bind("QuickbarIcon", api.quickbar_icon);
+ bind("QuickbarItem", api.quickbar_item);
  bind("ActionQueueArt", api.action_queue_art);
  bind("ActionQueueOpen", api.action_queue_open);
  bind("ActionQueueButton", api.action_queue_button);
@@ -2966,7 +2969,7 @@ enum class Op {
                 CxBarEvent,
                 CxBarItem, CxBarSpellTables, CheckCxBarSpell,
                 QuickbarOpen, QuickbarOrigin, QuickbarButton, QuickbarBounds, QuickbarPick, QuickbarClose,
-                QuickbarIcon,
+                QuickbarIcon, QuickbarItem,
                 ActionQueueArt, ActionQueueOpen, ActionQueueButton, ActionQueueBounds, ActionQueuePick, ActionQueueClose,
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
                 PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
@@ -3369,6 +3372,7 @@ Method methods[] = {
  {Op::QuickbarBounds, "quickbar_bounds", "iuli", {"generation", "owner", "view", "index"}},
  {Op::QuickbarPick, "quickbar_pick", "iulii", {"generation", "owner", "view", "x", "y"}},
  {Op::QuickbarClose, "quickbar_close", "iul", {"generation", "owner", "view"}},
+ {Op::QuickbarItem, "quickbar_item", "iuliusaIuiiII", {"generation", "owner", "view", "index", "item", "model", "textures", "rows", "other", "param", "base_item", "property_types", "property_subtypes"}},
  {Op::QuickbarIcon, "quickbar_icon", "iuliisaI", {"generation", "owner", "view", "index", "secondary", "model", "textures", "rows"}},
  {Op::ActionQueueArt, "action_queue_art", "iua", {"generation", "owner", "icons"}},
  {Op::ActionQueueOpen, "action_queue_open", "iuliii", {"generation", "owner", "view", "width", "height", "count"}},
@@ -5997,6 +6001,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::BarterItem:
   case Op::StoreItem:
   case Op::ExamineImage:
+  case Op::QuickbarItem:
   case Op::QuickbarIcon: {
    Variant refs(args[method.op == Op::ActionQueueArt ? 2 : method.op == Op::ExamineImage ? 3 : (method.op == Op::StoreItem || method.op == Op::BarterItem) ? 10 : 6]);
    const auto n = Variant(refs, "size", nullptr, 0).integer();
@@ -6037,6 +6042,14 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     break;
    }
    PackedInput rows(args[7], as_indices);
+   if (method.op == Op::QuickbarItem) {
+    PackedInput props(args[11], as_indices), subs(args[12], as_indices);
+    if (props.count != subs.count) return "Mismatched stock quickbar property columns";
+    rc = client.quickbar_item(integers[0], object_ids[1], signed64, integers[3], object_ids[4], object_ids[8],
+                              integers[9], integers[10], props.indices(), subs.indices(), props.count,
+                              text[0].c_str(), pointers.data(), static_cast<int>(n), rows.indices(), rows.count);
+    break;
+   }
    rc = client.quickbar_icon(integers[0], id, signed64, integers[3], integers[4], text[0].c_str(),
                              pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n),
                              rows.count ? index_at(rows.data, 0) : nullptr, rows.count);

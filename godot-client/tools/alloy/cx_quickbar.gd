@@ -77,7 +77,7 @@ func _slot(index: int, binding: Dictionary, row: Dictionary) -> String:
 	var param := int(binding.get("intParam", 0))
 	if param > 0x7fffffff: param -= 0x100000000
 	if type == 1:
-		var tables := Icons.custom_spell_tables(desktop, generation, owner, view)
+		var tables := Icons.spell_tables(desktop, generation, owner, view)
 		if not tables.is_empty(): return tables
 		var equipment: Array = desktop.actor().get("clientEquipmentSlots", {}).values()
 		for field in ["itemId", "secondaryItemId"]:

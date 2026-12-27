@@ -7,14 +7,8 @@ namespace NWNAnalog.Upgrade;
 
 internal static class QuickbarSpellCheck
 {
-    internal static void Run(bool reentry, Action present)
+    internal static (int[] Indices, QuickbarSpell[] Rows) ReadRows(JsonElement columns)
     {
-        using var catalog = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")!));
-        using var players = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
-        var cleric = players.RootElement.EnumerateArray().Single(x => x.TryGetProperty("itemButtons", out _));
-        QuickbarServiceCheck.WithoutPanel();
-        var bar = new CustomQuickbar();
-        var columns = catalog.RootElement.GetProperty("bar");
         int[] indices = columns.GetProperty("indices").Deserialize<int[]>()!;
         string[] icons = columns.GetProperty("icons").Deserialize<string[]>()!;
         int[] offsets = columns.GetProperty("offsets").Deserialize<int[]>()!;
@@ -25,6 +19,18 @@ internal static class QuickbarSpellCheck
             throw new InvalidDataException("Missing installed quickbar rules.");
         for (int i = 0; i < rows.Length; i++)
             rows[i] = new QuickbarSpell(Encoding.UTF8.GetBytes(icons[i]), children[offsets[i]..offsets[i + 1]]);
+        return (indices, rows);
+    }
+
+    internal static void Run(bool reentry, Action present)
+    {
+        using var catalog = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")!));
+        using var players = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
+        var cleric = players.RootElement.EnumerateArray().Single(x => x.TryGetProperty("itemButtons", out _));
+        QuickbarServiceCheck.WithoutPanel();
+        var bar = new QuickbarSpellRows();
+        var columns = catalog.RootElement.GetProperty("bar");
+        var (indices, rows) = ReadRows(columns);
         bar.SetSpellRows(indices, rows);
         foreach (var item in cleric.GetProperty("items").EnumerateArray())
             bar.SetProperties(item.GetProperty("id").GetUInt32(), item.GetProperty("baseItem").GetInt32(),

@@ -2,13 +2,17 @@ using CX.Services.Quickbar;
 
 namespace NWNAnalog.AlloyHost;
 
-internal sealed partial class CustomQuickbar : IQuickbarSpellSource
+internal sealed class QuickbarSpellRows : IQuickbarSpellSource
 {
     // These are the session's indexed rule rows and the active property list in
     // server order. Only CX resolves a quick button's property and sub-spell.
     private int[] _indices = [];
     private QuickbarSpell[] _spells = [];
     private readonly Dictionary<uint, QuickbarItem> _items = new();
+
+    internal int SpellCount => _spells.Length;
+    internal int ItemCount => _items.Count;
+    internal void RemoveItem(uint item) => _items.Remove(item);
 
     internal void SetSpellRows(ReadOnlySpan<int> indices, QuickbarSpell[] rows)
     {

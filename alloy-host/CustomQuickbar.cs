@@ -262,7 +262,7 @@ public static unsafe partial class LiveClient
             var bar = ActiveBar(generation, owner, view);
             if (propertyCount < 0 || propertyCount > 0 && (types == null || subTypes == null))
                 throw new InvalidDataException("Invalid property columns.");
-            bar.SetProperties(checked((uint)item), baseItem, new(types, propertyCount), new(subTypes, propertyCount));
+            bar.Spells.SetProperties(checked((uint)item), baseItem, new(types, propertyCount), new(subTypes, propertyCount));
             SetIcon(bar.Icons, checked((uint)item), kind, width, height, rotate, textures, count, rows, rowCount);
             return 0;
         }
@@ -424,6 +424,7 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class CustomQuickbar : IDisposable
 {
+    internal readonly QuickbarSpellRows Spells = new();
     internal readonly long Owner, View;
     internal readonly QuickbarInput Input;
     internal readonly string[] Tips = new string[QuickbarNative.Buttons];
@@ -490,7 +491,7 @@ internal sealed partial class CustomQuickbar : IDisposable
     {
         if ((uint)index >= QuickbarNative.Buttons) throw new ArgumentOutOfRangeException(nameof(index));
         if (slot.Type == QuickbarNative.TypeItem)
-            slot = slot with { Icon = QuickbarNative.ItemSpellIcon(slot.Item, slot.Item2, slot.Param, index, this) };
+            slot = slot with { Icon = QuickbarNative.ItemSpellIcon(slot.Item, slot.Item2, slot.Param, index, Spells) };
         var old = Input.Slots[index];
         if (old.Icon != slot.Icon)
         {
@@ -642,7 +643,7 @@ internal sealed partial class CustomQuickbar : IDisposable
                 Input.Slots.Select((s, i) => (slot: s, index: i))
                     .Where(p => p.slot.Type == 2 && p.slot.Icon.Length > 0)
                     .Select(p => new { p.index, spell = p.slot.Param, count = p.slot.Count, recorded = RecordedAt(p.index, p.slot.Icon) }).ToArray(),
-            spellRows = _spells.Length, itemRows = _items.Count,
+            spellRows = Spells.SpellCount, itemRows = Spells.ItemCount,
             itemSpells = Input.Slots.Where(s => s.Type == QuickbarNative.TypeItem && s.Icon.Length > 0).Select(s => s.Icon).ToArray()
         };
     }
@@ -662,7 +663,7 @@ internal sealed partial class CustomQuickbar : IDisposable
         Array.Clear(Input.Slots);
         Input.Dragging = Input.Left = false;
         Events.Clear();
-        ReleaseSpellRows();
+        Spells.ReleaseSpellRows();
         Icons.Dispose();
     }
 }

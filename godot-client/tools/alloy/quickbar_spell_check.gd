@@ -25,7 +25,7 @@ static func read_item(raw: Variant, sample: Array) -> Variant:
 	return item
 
 static func run(desktop, generation: int, owner: int, view: int, proof: Dictionary) -> String:
-	var error := Icons.custom_spell_tables(desktop, generation, owner, view)
+	var error := Icons.spell_tables(desktop, generation, owner, view)
 	if not error.is_empty(): return error
 	var checks := []
 	for sample in CASES:

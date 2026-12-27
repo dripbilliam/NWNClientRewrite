@@ -29,13 +29,13 @@ static func _palette(palette: Variant, rows: PackedInt32Array) -> String:
 		rows.append(256 * ICON_BANKS[channel] + value)
 	return ""
 
-static func custom_spell_tables(desktop, generation: int, owner: int, view: int) -> String:
+static func spell_tables(desktop, generation: int, owner: int, view: int) -> String:
 	var bar = desktop.quickbar
 	if generation != desktop.generation or view != bar.quickbar_id or owner != desktop.actor_id:
 		return "Stale CX quickbar spell source"
 	if not bar.has_meta(RECEIPTS): bar.set_meta(RECEIPTS, {})
 	var sent: Dictionary = bar.get_meta(RECEIPTS)
-	var key := [generation, owner, view]
+	var key := [generation, owner, view, desktop.owner_ui.text.revision]
 	if sent.get("spells") == key: return ""
 	var rows := spell_columns(desktop.owner_ui.text.tables)
 	if rows.is_empty(): return "Missing CX quickbar spell tables"
@@ -141,50 +141,83 @@ static func publish_item(ui, generation: int, owner: int, view: int, item_id: in
 	if inventory:
 		return ClassDB.class_call_static(BACKEND, &"cx_inv_icon", generation, owner, view, item_id,
 				icon.kind, icon.width, icon.height, icon.rotate, icon.names, icon.rows)
+	var props := property_columns(item)
+	return ClassDB.class_call_static(BACKEND, &"cx_bar_item", generation, owner, view, item_id,
+			icon.kind, icon.width, icon.height, icon.rotate, icon.names, icon.rows,
+			int(item.baseItem), props.types, props.subtypes)
+
+static func property_columns(item: Dictionary) -> Dictionary:
 	var types := PackedInt32Array()
 	var subtypes := PackedInt32Array()
 	# The assignment addresses the full received property array, including nonspells.
 	for property in item.get("properties", []):
 		types.append(int(property.type))
 		subtypes.append(int(property.subtype))
-	return ClassDB.class_call_static(BACKEND, &"cx_bar_item", generation, owner, view, item_id,
-			icon.kind, icon.width, icon.height, icon.rotate, icon.names, icon.rows,
-			int(item.baseItem), types, subtypes)
+	return {"types":types, "subtypes":subtypes}
+
+static func stock_item_icon(ui, item: Dictionary, gender: int) -> Variant:
+	var decoder := ItemIcon.new()
+	var plan := decoder.plan(item, ui.text.tables, gender)
+	if plan.is_empty(): return decoder.failure
+	var selected := decoder.select(plan, ui.catalog)
+	if selected.is_empty(): return decoder.failure
+	var size := ItemIcon.small_presentation_for_plan(plan, item, ui.text.tables)
+	var model := ItemIcon.presentation_model(selected, size)
+	if model.is_empty(): return "Missing small quickbar icon model"
+	var names: Array[String] = []
+	var rows := PackedInt32Array()
+	var error := _layers(selected, names, rows)
+	if not error.is_empty(): return error
+	return {"model":model, "names":names, "rows":rows}
 
 static func sync(desktop, generation: int, owner: int, view: int, index: int, row: Dictionary) -> String:
 	var bar = desktop.quickbar
 	var ui = desktop.owner_ui
-	if view != bar.quickbar_id or owner != desktop.actor_id or index < 0 or index >= bar.rows.size():
+	if generation != desktop.generation or view != bar.quickbar_id or owner != desktop.actor_id or index < 0 or index >= bar.rows.size():
 		return "Stale quickbar icon source"
 	if not bar.has_meta(RECEIPTS): bar.set_meta(RECEIPTS, {})
 	var sent: Dictionary = bar.get_meta(RECEIPTS)
 	var gender := int(desktop.actor().get("appearance", {}).get("gender", 0))
-	# The desktop advances the view on either hand's item change. Spell counts
-	# and availability may change while retaining the same shortcut view.
+	# The same slot can receive another child or a changed property without
+	# changing its label. The panel discards these receipts at each page change.
 	var key := [generation, owner, view, row.enabled, row.empty, row.itemIcon, row.icon, gender]
+	var primary: Dictionary = {}
+	var offhand: Dictionary = {}
+	var binding: Dictionary = {}
+	if row.itemIcon:
+		if index >= desktop.quick_bindings.size(): return "Missing quickbar item binding"
+		binding = desktop.quick_bindings[index]
+		primary = desktop.quickbar_item(index)
+		offhand = desktop.quickbar_item(index, true)
+		key.append_array([ui.text.revision, binding, primary, offhand])
 	if sent.get(index) == key: return ""
-	for secondary in [false, true]:
-		var model := ""
-		var names: Array[String] = []
-		var rows := PackedInt32Array()
-		if row.itemIcon:
-			var item: Dictionary = desktop.quickbar_item(index, secondary)
-			if not item.is_empty():
-				var decoder := ItemIcon.new()
-				var plan := decoder.plan(item, ui.text.tables, gender)
-				if plan.is_empty(): return decoder.failure
-				var selected := decoder.select(plan, ui.catalog)
-				if selected.is_empty(): return decoder.failure
-				var size := ItemIcon.small_presentation_for_plan(plan, item, ui.text.tables)
-				model = ItemIcon.presentation_model(selected, size)
-				if model.is_empty(): return "Missing small quickbar icon model"
-				var layer_error := _layers(selected, names, rows)
-				if not layer_error.is_empty(): return layer_error
-		elif not secondary and not row.empty and row.icon not in ["", "****"]:
-			model = "gui_icon_0x0l"
-			names.append(row.icon)
-		var error: String = ClassDB.class_call_static(BACKEND, &"quickbar_icon",
-				generation, owner, view, index, int(secondary), model, names, rows)
+	var error := ""
+	if not primary.is_empty():
+		error = spell_tables(desktop, generation, owner, view)
 		if not error.is_empty(): return error
-	sent[index] = key
-	return ""
+		var icon: Variant = stock_item_icon(ui, primary, gender)
+		if icon is String: return icon
+		var second: Variant = stock_item_icon(ui, offhand, gender) if not offhand.is_empty() else null
+		if second is String: return second
+		var props := property_columns(primary)
+		var param := int(binding.get("intParam", 0))
+		if param > 0x7fffffff: param -= 0x100000000
+		var other := int(binding.get("secondaryItemId", desktop.INVALID))
+		error = ClassDB.class_call_static(BACKEND, &"quickbar_item", generation, owner, view, index,
+				int(binding.itemId), icon.model, icon.names, icon.rows, other & 0xffffffff, param,
+				int(primary.baseItem), props.types, props.subtypes)
+		# A single item may occupy both attachments. Only a real other hand
+		# has a second publication, never an empty update over the item.
+		if error.is_empty() and second != null:
+			error = ClassDB.class_call_static(BACKEND, &"quickbar_icon", generation, owner, view,
+					index, 1, second.model, second.names, second.rows)
+	else:
+		var names: Array[String] = []
+		if not row.itemIcon and not row.empty and row.icon not in ["", "****"]: names.append(row.icon)
+		error = ClassDB.class_call_static(BACKEND, &"quickbar_icon", generation, owner, view,
+				index, 0, "" if names.is_empty() else "gui_icon_0x0l", names, PackedInt32Array())
+		if error.is_empty():
+			error = ClassDB.class_call_static(BACKEND, &"quickbar_icon", generation, owner, view,
+					index, 1, "", [], PackedInt32Array())
+	if error.is_empty(): sent[index] = key.duplicate(true)
+	return error

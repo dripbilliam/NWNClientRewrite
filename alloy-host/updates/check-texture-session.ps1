@@ -485,6 +485,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar stock slot=[0-9]+ snap=matched released=True$').Count -ne 7 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory quickbar custom=False item=[0-9a-f]+ button=[0-9]+ policy=matched blocked=clean held=1 sticky=1$').Count -ne 4 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory quickbar custom=True item=[0-9a-f]+ button=[0-9]+ policy=matched blocked=clean held=1 sticky=1$').Count -ne 4 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX stock items reentry=(False|True) pair=2 spells=2 children=2 parent=1 cleared=True$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory circle reentry=(False|True) child=is_circevil next=is_circgood parent=is_protcircl$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory owned bag reentry=(False|True) child=[0-9a-f]+ closed=clean$').Count -ne 2) {
         throw 'Missing stock or custom quickbar snapping, grid or withdrawal.'

@@ -1,4 +1,3 @@
-using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
@@ -17,9 +16,32 @@ public static unsafe partial class LiveClient
             if ((uint)secondary > 1 || (uint)count > 6 || (count > 0 && textures == null) ||
                 (rowCount != 0 && (rows == null || rowCount != count * PltColors.Layers)))
                 throw new InvalidDataException("Invalid quickbar texture or palette input.");
-            string[] names = new string[count];
-            for (int i = 0; i < count; ++i) names[i] = Text(textures[i]);
-            area.SetQuickbarIcon(index, secondary != 0, Text(model), names, new ReadOnlySpan<int>(rows, rowCount));
+            area.SetQuickbarIcon(index, secondary != 0, Text(model), QuickTextures(textures, count), new ReadOnlySpan<int>(rows, rowCount));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    private static string[] QuickTextures(byte** textures, int count)
+    {
+        var names = new string[count];
+        for (int i = 0; i < count; ++i) names[i] = Text(textures[i]);
+        return names;
+    }
+
+    [UnmanagedCallersOnly]
+    public static int QuickbarItem(int generation, long owner, long view, int index, uint item, uint other, int param,
+        int baseItem, int* types, int* subtypes, int propertyCount,
+        byte* model, byte** textures, int count, int* rows, int rowCount)
+    {
+        try
+        {
+            var area = QuickbarArea(generation, owner, view);
+            if (propertyCount < 0 || propertyCount > 0 && (types == null || subtypes == null) ||
+                count is < 1 or > 6 || textures == null || rowCount != 0 && (rows == null || rowCount != count * PltColors.Layers))
+                throw new InvalidDataException("Invalid stock quickbar item inputs.");
+            area.SetQuickbarItem(index, item, other, param, baseItem, new(types, propertyCount), new(subtypes, propertyCount),
+                Text(model), QuickTextures(textures, count), new(rows, rowCount));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -30,57 +52,18 @@ internal sealed partial class LiveArea
 {
     // Primary and secondary models belong to the same slot. The CX object
     // owns every texture handle, including per-part rows on layered armour.
-    private readonly DbId[] _quickIcons = new DbId[36 * 2];
+    internal readonly StockQuickbarIcons StockIcons = new(PartyControl);
+    private DbId[] _quickIcons => StockIcons.Handles;
     internal int QuickbarIconCount => Array.FindAll(_quickIcons, static id => !id.IsNull).Length;
 
     internal void SetQuickbarIcon(int index, bool secondary, string model,
         ReadOnlySpan<string> names, ReadOnlySpan<int> rows)
-    {
-        if ((uint)index >= 36 || names.Length > 6 || model.Length > 16 || (model.Length == 0) != names.IsEmpty ||
-            (!rows.IsEmpty && rows.Length != names.Length * PltColors.Layers))
-            throw new InvalidDataException("Invalid quickbar icon model or layer count.");
-        foreach (string name in names)
-            if (string.IsNullOrWhiteSpace(name) || name.Length > 16)
-                throw new InvalidDataException("Invalid quickbar texture name.");
-        foreach (int row in rows)
-            if ((uint)row >= PltPalettes.Height) throw new InvalidDataException("Invalid quickbar PLT row.");
-        DbId button = QuickbarButton(index);
-        if (!SceneDb.Objects.Valid(button) || _quickScene.IsNull || SceneDb.ObjScene[button.Index] != _quickScene)
-            throw new InvalidOperationException($"No quickbar button for icon {index}.");
+        => StockIcons.Set(_quickScene, QuickbarButton(index), QuickbarIconAlpha(index), index, secondary, model, names, rows);
 
-        ref DbId current = ref _quickIcons[2 * index + (secondary ? 1 : 0)];
-        if (model.Length == 0)
-        {
-            if (!current.IsNull) DestroyModelObject(current);
-            current = default;
-            return;
-        }
-        DbId icon = PartyControl(model, _quickScene, button, "icon");
-        try
-        {
-            nint shell = Facade.ObjectShell(icon);
-            if (secondary)
-            {
-                // The additional hand is centred eight pixels below and to
-                // the right of the primary hook. CX maintains the attachment.
-                ObjectSlots.AttachAt(icon, shell, button, SceneDb.ObjAttachPart[icon.Index], SceneDb.AttachTranslate);
-                if (TextSlots.SetPositionOffset(icon, new Vector3(8, -8, 0) * TextObjects.UnitPerPixel) == 0)
-                    throw new InvalidOperationException("CX refused the secondary hand attachment.");
-                DbAnim.ComposeFor(icon);
-            }
-            ObjectSlots.Shift(icon, shell, shell, Vector3.One, QuickbarIconAlpha(index), false, false, 0);
-            for (int i = 0; i < names.Length; ++i)
-            {
-                var palette = rows.IsEmpty ? default : rows.Slice(i * PltColors.Layers, PltColors.Layers);
-                if (ObjectTex.Replace(icon, $"gui_replace{i + 1:00}", names[i], rows: palette,
-                        kind: rows.IsEmpty ? TexKind.Plain : TexKind.Plt) <= 0)
-                    throw new InvalidDataException($"Missing quickbar layer {i + 1} on {model} for {names[i]}.");
-            }
-            if (!current.IsNull) DestroyModelObject(current);
-            current = icon;
-        }
-        catch { DestroyModelObject(icon); throw; }
-    }
+    internal void SetQuickbarItem(int index, uint item, uint other, int param, int baseItem,
+        ReadOnlySpan<int> types, ReadOnlySpan<int> subtypes, string model, string[] names, ReadOnlySpan<int> rows)
+        => StockIcons.SetItem(_quickScene, QuickbarButton(index), QuickbarIconAlpha(index), index, item, other, param,
+            baseItem, types, subtypes, model, names, rows);
 
     internal void CheckQuickbarIcons()
     {
@@ -125,12 +108,5 @@ internal sealed partial class LiveArea
         return new { count = QuickbarIconCount, layers, palettes, secondary };
     }
 
-    internal void ClearQuickbarIcons()
-    {
-        for (int i = 0; i < _quickIcons.Length; ++i)
-        {
-            if (!_quickIcons[i].IsNull) DestroyModelObject(_quickIcons[i]);
-            _quickIcons[i] = default;
-        }
-    }
+    internal void ClearQuickbarIcons() => StockIcons.Clear();
 }

@@ -165,7 +165,9 @@ internal static unsafe class InventoryFrameCheck
             Clear(first);
             VerifyHits(primary, first, ownBag);
             LiveArea.CheckSpellDrop(registry, new SpellDropCheck(), reentry,
-                (bar, _) => CheckButton(player, first, primary, [selected], bar.X, bar.Y, bar.Slot, bar.Pick, false, hands, reentry));
+                (bar, _) => CheckButton(player, first, primary, [selected], bar.X, bar.Y, bar.Slot, bar.Pick, false, hands, reentry),
+                (scene, camera, buttons) => LiveArea.CheckStockItems(registry, scene, camera, buttons, actor,
+                    doc.RootElement.GetProperty("bar"), reentry, present));
             CheckCustomDrop(player, first, primary, [selected], reentry, present, hands);
             var gold = InventoryLifecycleCheck.OpenGold(player, first, primary);
             int balance = player.Gold;

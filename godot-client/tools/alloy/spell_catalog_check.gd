@@ -56,6 +56,8 @@ func _read(install: String, path: String) -> bool:
 	var players: Variant = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("NWNANALOG_SPELL_PLAYERS")))
 	if not players is Array: return false
 	var artwork := []
+	var stock := []
+	var ui := {"text":text, "catalog":catalog}
 	var trade_art := []
 	var inventory_art := []
 	for player in players:
@@ -68,6 +70,16 @@ func _read(install: String, path: String) -> bool:
 			icon.id = int(item.id)
 			artwork.append(icon)
 		var inventory: Dictionary = player.trade.inventory
+		var circle: Dictionary = inventory.owned.items[2]
+		for item in player.items + [circle.item.merged({"id":circle.id})]:
+			var icon: Variant = Bar.stock_item_icon(ui, item, int(player.gender))
+			if icon is String:
+				push_error(icon)
+				return false
+			icon.id = int(item.id)
+			icon.base = int(item.baseItem)
+			icon.merge(Bar.property_columns(item))
+			stock.append(icon)
 		for repo in [inventory, inventory.associate, inventory.owned]:
 			var gender := int(repo.get("gender", player.gender))
 			for row in repo.items:
@@ -91,6 +103,7 @@ func _read(install: String, path: String) -> bool:
 	bar.tradeArt = trade_art
 	bar.inventoryArt = inventory_art
 	bar.itemArt = artwork
+	bar.stockArt = stock
 	var labels := []
 	var fields := PackedInt32Array()
 	var error := Data.spell_rows(text, labels, fields, true)

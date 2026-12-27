@@ -15,7 +15,7 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            var bar = ActiveBar(generation, owner, view);
+            var bar = ActiveBar(generation, owner, view).Spells;
             if (bar.SpellAt(0) == null) throw new InvalidOperationException("Missing active spell rows.");
             var item = new QuickbarItem(baseItem, [new QuickbarProperty(checked((ushort)property), checked((ushort)subType))]);
             var actual = QuickbarNative.TryReadCastSpellProp(default, param, out ushort type, out byte child, item)
@@ -34,7 +34,10 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            var bar = ActiveBar(generation, owner, view);
+            var area = QuickbarOwner(generation, owner);
+            var bar = area.CustomBar == null
+                ? QuickbarArea(generation, owner, view).StockIcons.Spells
+                : ActiveBar(generation, owner, view).Spells;
             if (indexCount <= 0 || indices == null || icons == null || count <= 0 || offsets == null ||
                 childCount < 0 || childCount != 0 && children == null || count != offsetCount - 1 ||
                 offsets[0] != 0 || offsets[count] != childCount)
