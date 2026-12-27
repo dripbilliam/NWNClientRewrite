@@ -712,6 +712,18 @@ namespace NWNAnalog.Upgrade
                         view.Open || events.Count != 0)
                         throw new InvalidDataException("Refused familiar changed CX visibility.");
                     input.ControlFacts(associate, allInteract);
+                    WindowInputs.Attach();
+                    try
+                    {
+                        WindowInputs.BindFrame();
+                        WindowInputs.PublishSession(true);
+                        UiHost.DrawFrame();
+                        if (!GameGate.InGame || !InventoryKnobs.Enabled.V || !input.HasPlayerRepository ||
+                            InventoryNative.CanWarmup(panel) || view.Open || view.WornSent || events.Count != 0)
+                            throw new InvalidDataException("Unexpected inventory warm-up before native panel input.");
+                        Console.WriteLine("CX inventory cold in-game=1 enabled=1 owner=present warmup=blocked status=absent");
+                    }
+                    finally { WindowInputs.DetachWindow(); }
                     if (!InventoryService.ToggleStandalone(true))
                         throw new InvalidDataException("CX refused the installed player.");
                     if (!view.Open || !events.SequenceEqual(new[] { "open", "page1", "page0" }) ||
