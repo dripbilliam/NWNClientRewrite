@@ -1219,6 +1219,12 @@ Self-approved under the item and general menu input and lifetime scope after ver
 
 Allow only typed menu access in RadialService, RadialRowTag and RadialIcons.HeaderItem on the separate update branch. Supply actual root identity, kind, target, item name, screen point and viewport, retain the same source to leaf invocation and release it with the root. Keep the owner, key inputs, skin and cleanup in the project bridge. Preserve original pointer semantics and CX layout, promotion, pin rules, input, Rust invoke bracket, drawing and action decisions. Artwork resolution, trade data and self actions are separate checks.
 
+### 146. Preserve #39 menu handler identity for CX pins and self actions on v0.18.6
+
+Under the approved menu and SelfActions scope, verified project 88ce7cd54b1fb283d94cb8c6e910b3788641f550 and matching bundle 174e04d3e8a5e711665d6a0a9a9855ca9bc0650f. The project-only test passed the installed Chapter 1 player, all five actual creature commands and their activation callback to the standalone input. On every row CX had an empty FnToken, no KeyOf result and Ready false. The upstream slot cannot carry an action name. RadialPins only recognizes function addresses, and SelfActions requires original-game menu constructors, an actor pointer and callback addresses. The bridge cannot fabricate those, and supplying saved pins alone would bypass CX validation.
+
+Self-approve only the RadialSlot and SelfActions partial declarations and standalone input reads in RadialPins and SelfActions on the separate branch. Keep handler names and player lifetime in the project bridges. Let CX use its existing Table, pin matching, Rust parameter check, serialization, Resolve and Fire with those inputs. Only activation entries have an entry name. Keep original-game symbol handling, allowed handlers, server authority and menu policy intact. Artwork lifetime and gameplay delivery still need independent verification.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

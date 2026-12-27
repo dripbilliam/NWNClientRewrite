@@ -89,7 +89,11 @@ try {
     & $godot --headless --audio-driver Dummy --path $project --no-header --quit-after 150 --script res://tools/alloy/menu_pin_check.gd -- $game 2>&1 |
         Out-File -LiteralPath $pinLog -Encoding utf8
     if ($LASTEXITCODE -or (Select-String -LiteralPath $pinLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
-        @(Select-String -LiteralPath $pinLog -Pattern '^CX pin control .*ready=False token=0 self=none$').Count -ne 5) {
+        @(Select-String -LiteralPath $pinLog -Pattern '^CX pin slot=\d token=creature:chat self=self:chat stored=True validated=True$').Count -ne 5 -or
+        !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX pin rejection=clean withdrawn=clean rebound=fresh' -Quiet) -or
+        !(Select-String -LiteralPath $pinLog -Pattern '^CX pin spell=\d+ self=True receipt=True$' -Quiet) -or
+        !(Select-String -LiteralPath $pinLog -Pattern '^CX pin spell=\d+ self=False receipt=False$' -Quiet) -or
+        !(Select-String -LiteralPath $pinLog -Pattern '^CX commands player=[1-9]\d* probes=17 receipts=5$' -Quiet)) {
         Get-Content -LiteralPath $pinLog -Tail 24
         throw 'Missing installed menu pin input checks.'
     }

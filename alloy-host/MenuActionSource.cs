@@ -31,6 +31,7 @@ internal unsafe class MenuActionSource
     internal void BindSelf(uint actor, delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> callback)
     {
         if (callback == null) throw new ArgumentNullException(nameof(callback));
+        if (_self != null) throw new InvalidOperationException("Duplicate self action binding.");
 #if NWNANALOG_STANDALONE
         _player = new MenuSelfInput(actor, SelfAction);
 #else

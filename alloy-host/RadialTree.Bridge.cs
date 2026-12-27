@@ -63,8 +63,12 @@ internal sealed class RadialMenuSource : IDisposable
 
 internal static unsafe partial class RadialTree
 {
-    internal static RadialSlot ReadSlot(RadialMenuRef menu, int i) =>
-        menu.Source is { } source ? source.Entry(i)?.Row ?? default : ReadSlot(menu.Engine, i);
+    internal static RadialSlot ReadSlot(RadialMenuRef menu, int i)
+    {
+        if (menu.Source == null) return ReadSlot(menu.Engine, i);
+        if (menu.Source.Entry(i) is not { } entry) return default;
+        return entry.Row with { EntryName = entry.Activate == null ? "" : entry.Handler };
+    }
 
     internal static RadialMenuRef Materialize(RadialMenuRef menu, int i) =>
         menu.Source is { } source ? source.Child(i) : Materialize(menu.Engine, i);

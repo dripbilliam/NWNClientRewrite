@@ -3,6 +3,30 @@ using CX.Services.Inventory;
 
 namespace CX.Services.Radial;
 
+public readonly partial record struct RadialSlot
+{
+    // Null is an original-game member function, empty is a creator without an entry.
+    internal string? EntryName { get; init; }
+}
+
+internal static unsafe partial class RadialPins
+{
+    private static bool HasEntry(in RadialSlot s) =>
+        s.EntryName == null ? s.Fn != 0 : s.EntryName.Length != 0;
+}
+
+internal static unsafe partial class SelfActions
+{
+    private static string? StandaloneKey(string name)
+    {
+        if (MenuSelfInput.Current == null) return null;
+        foreach (Handler handler in Table)
+            if (name == (handler.Spell ? "spell:" : "creature:") + handler.Key)
+                return Prefix + handler.Key;
+        return null;
+    }
+}
+
 // A single live menu borrows the controlled actor. The menu target can
 // be a different object. Only its owning connection may withdraw the input.
 internal sealed class MenuSelfInput : IDisposable

@@ -34,7 +34,7 @@ public sealed unsafe partial class RadialService
     }
 
     private sealed record StandaloneRoot(RootKind Kind, uint Target, string? Title, string Identity,
-                                         int X, int Y, RadialMenuSource Tree);
+                                         int X, int Y, RadialMenuSource Tree, MenuSelfInput? Player);
     private static StandaloneRoot? _root;
     private static Func<string, int>? _windowKey;
 
@@ -71,7 +71,7 @@ public sealed unsafe partial class RadialService
         if (keys.Enter == 0 || keys.KeypadEnter == 0 || keys.Escape == 0 ||
             keys.Enter == keys.KeypadEnter || keys.Enter == keys.Escape || keys.KeypadEnter == keys.Escape)
             throw new InvalidOperationException("Invalid CX menu keys.");
-        var root = new StandaloneRoot(kind, target, title, identity, x, y, new RadialMenuSource(slots));
+        var root = new StandaloneRoot(kind, target, title, identity, x, y, new RadialMenuSource(slots), MenuSelfInput.Current);
         _root = root;
         try
         {
@@ -86,6 +86,7 @@ public sealed unsafe partial class RadialService
     private static void ReleaseRoot()
     {
         if (_root == null) return;
+        _root.Player?.Dispose();
         _root.Tree.Dispose();
         _root = null;
         _menu.WindowKeys = _ctx.WindowKeys = null;
