@@ -35,7 +35,7 @@ internal static unsafe class MouseTargetCheck
 
     private static void CheckPointer(int generation, long view, uint player, uint door)
     {
-        if (player == door || MouseLookService.ActionHeld ||
+        if (player == door || MouseLookService.ActionHeld || RustHost.PointerCaptureStats().Active != 0 ||
             !MouseLookService.WalkAllowed(generation, view, player) ||
             MouseLookService.HideStandalone(generation, view, player, player) ||
             MouseLookService.HideStandalone(generation, view, player, door) ||
@@ -57,6 +57,9 @@ internal static unsafe class MouseTargetCheck
         const int generation = 1;
         uint player = action.Player;
         var before = RustHost.MouseLookReport();
+        var capture = RustHost.PointerCaptureStats();
+        if (capture.Active != 0 || capture.OwnTrack != 0)
+            throw new InvalidDataException("Expected the idle Windows capture service.");
         Refused(generation, view, player);
         for (int i = 0; i < 2; ++i)
         {
@@ -82,6 +85,10 @@ internal static unsafe class MouseTargetCheck
                     throw new InvalidDataException("A duplicate, stale or unready mouse target owner was admitted.");
             }
             finally { MouseLookService.ReleaseWindowTarget(generation, view, action.Player); }
+            var released = RustHost.PointerCaptureStats();
+            if (released.Active != 0 || released.Held != capture.Held || released.Warps != capture.Warps ||
+                released.RawActive != capture.RawActive)
+                throw new InvalidDataException("Idle Windows capture leaked across a player change.");
             Refused(generation, view, player);
             try
             {
@@ -103,6 +110,7 @@ internal static unsafe class MouseTargetCheck
         if (after.SelfHidden != before.SelfHidden || after.WalksRefused != before.WalksRefused)
             throw new InvalidDataException("CX counted a refusal while idle.");
         Console.WriteLine("CX mouse pointer walk=allowed self=visible door=visible hidden=live owner=checked stale=refused released=2");
+        Console.WriteLine("CX mouse capture windows=2 idle=clean retired=clean");
     }
 
     internal static void Run(SpellbookInput player, uint door, int[] fields)

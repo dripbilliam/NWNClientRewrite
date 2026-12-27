@@ -576,6 +576,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse HUD hidden=attack options=cancel resumed=attack stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse service owners=2 crosshair=reused toggle=F,Mouse4,F5 cursors=3 rollback=clean stale=refused writes=0$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse pointer walk=allowed self=visible door=visible hidden=live owner=checked stale=refused released=2$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse capture windows=2 idle=clean retired=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse requests packets=13 cancellation=cleared stale=refused thread=checked retired=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse feedback sessions=2 labels=13 malformed=refused unchanged=1$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse aim scan=door hidden=excluded highlight=required withdrawn=excluded self=excluded idle=quiet release=clean$').Count -ne 2 -or

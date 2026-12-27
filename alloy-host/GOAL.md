@@ -1655,6 +1655,12 @@ Verified origin/main 776ec1f9ae26310d65533fc8448dea9dfdd6ac29 with matching bund
 
 Carry forward only the approved walk and pick access from the pinned standalone MouseLook service. Keep the shared original checks and counters in the isolated camera/mouse_look.rs, with lazy original player lookup and unchanged explicit target overrides. The existing target_bridge.rs and mouse_target_bridge.rs supply the actual controlled actor and hit IDs and validate the window, generation, player, module and presentation thread. Use the same owner during HUD suspension. MouseActivation.Bridge.cs returns the CX results to the two existing entry points. Keep stale ownership distinct from a valid negative verdict. No fabricated game objects, state forcing, changes to Interact's intentional walk-past route, server authorization, pointer capture or camera modes.
 
+### 219. Deliver CX Windows capture and restore requests to the v0.18.6 standalone pointer owner
+
+Verified origin/main 042c99f875286620b94ceae6d9f20f3fbac17729 with matching bundle f601b3f744ea1eb2638113c3381852609501fb8e. TargetFrameCheck.Original still returns false at MouseLook startup with no original-game context. The existing pointer exports only initialize hooks, release, read an SDL event and inspect counters. The Windows begin and end paths in pointer_capture.rs address the keyboard-focused SDL window and directly set relative mode and warp it. The client owns a different window. Reading stats alone cannot recover the restore position after release or prevent touching an unrelated SDL window. Recalculating the restore from the incoming event would duplicate the CX capture plan.
+
+Carry forward the approved standalone pointer ownership and output access on the isolated branch. Attach and detach with the exact target owner in target_bridge.rs. Keep the Windows relative mode and one-shot restore destination in ui/pointer_capture/window_bridge.rs. Only intercept the SDL window lookup and relative mode and warp sinks in pointer_capture.rs. Preserve CX active state, plan_capture_end, release order, cursor holds, motion handling, Linux capture and the original-game path. No host-initiated OS capture for the private checks. The actual window event dispatch and HUD visibility service still need their own inputs.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
