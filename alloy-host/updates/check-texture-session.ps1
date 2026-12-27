@@ -81,6 +81,15 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 $env:NWNANALOG_SPELL_PLAYERS = Join-Path $fixture 'spell-players.json'
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS
 if ($LASTEXITCODE) { throw 'Installed Chapter 1 spell pools unavailable.' }
+$spellLog = Join-Path $fixture 'spell-inputs.txt'
+$env:NWNANALOG_SPELL_INPUTS = Join-Path $fixture 'spell-inputs.json'
+& $godot --headless --audio-driver Dummy --path $project --no-header --quit-after 12000 --script res://tools/alloy/spell_catalog_check.gd -- $game $env:NWNANALOG_SPELL_INPUTS 2>&1 |
+    Out-File -LiteralPath $spellLog -Encoding utf8
+if ($LASTEXITCODE -or (Select-String -LiteralPath $spellLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+    !(Select-String -LiteralPath $spellLog -SimpleMatch 'Installed CX spell rows ' -Quiet)) {
+    Get-Content -LiteralPath $spellLog -Tail 12
+    throw "Failed installed spell inputs. See $spellLog"
+}
 $pinLog = Join-Path $fixture 'menu-pins.txt'
 $beforeChecks = $env:CX_SELFCHECK
 $beforeMenu = $env:NWNANALOG_MENU_CHECK
@@ -95,6 +104,7 @@ try {
         !(Select-String -LiteralPath $pinLog -Pattern '^CX pin spell=\d+ self=True receipt=True$' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -Pattern '^CX pin spell=\d+ self=False receipt=False$' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX original menu art header=False named=False' -Quiet) -or
+        @(Select-String -LiteralPath $pinLog -Pattern '^CX trade frames owner=[12] headers=9 actions=[1-9]\d* missing=refused cache=clean$').Count -ne 2 -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX trade checks roots=9 worn=2 detachedHead=clean pending=2 sameSlot=refused withdrawal=clean' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -Pattern '^CX commands player=[1-9]\d* probes=17 receipts=5$' -Quiet)) {
         Get-Content -LiteralPath $pinLog -Tail 24
@@ -126,15 +136,6 @@ $env:NWNANALOG_CHECK_SOURCES = Join-Path $fixture 'preview-sources.json'
 $env:NWNANALOG_WEATHER_INPUTS = Join-Path $fixture 'daynight-area-check.json'
 & node "$source/tools/alloy/weather_inputs.mjs" --install $game --output $env:NWNANALOG_WEATHER_INPUTS --lightning
 if ($LASTEXITCODE) { throw 'Installed Chapter 1 lighting inputs unavailable.' }
-$spellLog = Join-Path $fixture 'spell-inputs.txt'
-$env:NWNANALOG_SPELL_INPUTS = Join-Path $fixture 'spell-inputs.json'
-& $godot --headless --path $project --no-header --quit-after 12000 --script res://tools/alloy/spell_catalog_check.gd -- $game $env:NWNANALOG_SPELL_INPUTS 2>&1 |
-    Out-File -LiteralPath $spellLog -Encoding utf8
-if ($LASTEXITCODE -or (Select-String -LiteralPath $spellLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
-    !(Select-String -LiteralPath $spellLog -SimpleMatch 'Installed CX spell rows ' -Quiet)) {
-    Get-Content -LiteralPath $spellLog -Tail 12
-    throw "Failed installed spell inputs. See $spellLog"
-}
 $noteLog = Join-Path $fixture 'note-inputs.txt'
 $env:NWNANALOG_NOTE_INPUTS = Join-Path $fixture 'note-inputs.json'
 & $godot --headless --path $source --no-header --quit-after 12000 --script res://tools/alloy/map_shortcut_check.gd -- "--install=$game" "--note-inputs=$env:NWNANALOG_NOTE_INPUTS" 2>&1 |

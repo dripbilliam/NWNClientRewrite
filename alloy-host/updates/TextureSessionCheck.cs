@@ -88,7 +88,14 @@ public static unsafe partial class LiveClient
             if (Environment.GetEnvironmentVariable("NWNANALOG_MENU_CHECK") == "1")
             {
                 Upgrade.StartupCheck.Main(["--radial-only"]);
-                Upgrade.MenuPinCheck.Run(Upgrade.MenuActionCheck.Source, self, store);
+                var names = Upgrade.MenuPinCheck.Run(Upgrade.MenuActionCheck.Source, self, store);
+                for (int owner = 1; owner <= 2; ++owner)
+                {
+                    using var files = new SessionCatalog(read, kind, locate, file);
+                    CX.Services.Radial.RadialService.CheckTradeFrames(files, names, owner);
+                }
+                if (TexRegistry.SessionSource != null || AlloyDevice.VulkanMade != null)
+                    throw new InvalidDataException("Menu-only checks retained a catalog or started Vulkan.");
                 return 0;
             }
             using var source = new SessionCatalog(read, kind, locate, file);

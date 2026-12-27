@@ -48,7 +48,8 @@ internal static class QuickbarItemCheck
             // CX limits first-use frame scans per draw. Leave it enough
             // presentations to read all ten installed item layers.
             for (int i = 0; i < 4; ++i) present();
-            catalog.VerifyShortcutFrames(items.EnumerateArray().SelectMany(item => item.GetProperty("names").Deserialize<string[]>()!));
+            var shortcutSheets = items.EnumerateArray().SelectMany(item => item.GetProperty("names").Deserialize<string[]>()!).ToArray();
+            catalog.VerifyShortcutFrames(shortcutSheets);
             int cells = 0, rotations = 0, expected = 0, actual = 0, background = 0;
             foreach (var button in buttons.EnumerateArray())
             {
@@ -139,6 +140,11 @@ internal static class QuickbarItemCheck
                     throw new InvalidDataException("Missing restored weapon after texture replacement.");
             Console.WriteLine($"CX item restore reminted={reminted} first=3 next=3");
             RadialService.CheckTradeOrder(icons, tradeArt, present);
+            // A sheet already framed for a shortcut must not be scanned again for its item menu.
+            catalog.VerifyShortcutFrames(tradeArt.EnumerateArray().Where(item =>
+                    (IconKind)item.GetProperty("kind").GetInt32() is IconKind.Plain or IconKind.Composite)
+                .SelectMany(item => item.GetProperty("names").Deserialize<string[]>()!)
+                .Except(shortcutSheets, StringComparer.OrdinalIgnoreCase));
             icons.Dispose();
             if (RadialIconsPlt.HeldCount != 0 || ItemArtwork.Standalone)
                 throw new InvalidDataException("Armor survived the last item owner.");

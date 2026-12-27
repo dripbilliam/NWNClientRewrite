@@ -117,6 +117,7 @@ internal static class ItemArtwork
     // the player published. CX consumes this scratch in the same draw call.
     internal static int ReadLayers(ItemIconSource source, Span<int> textures, Span<bool> plt, Span<int> rows)
     {
+        if (source.Kind == IconKind.Armor) return RadialIcons.Layers(IntPtr.Zero, textures, source);
         plt.Clear();
         source.Rows.AsSpan().CopyTo(rows);
         for (int i = 0; i < source.Layers.Length; ++i)

@@ -1231,6 +1231,12 @@ Self-approved under the checkpoint rule after verifying published project 9d3bec
 
 Allow only the three input sites in standalone RadialService, the Rust store module declaration and shared store, worn-item and handler queries needed to accept those native facts. Use separate MenuTradeInput.Bridge.cs and menu_bridge.rs files. Preserve the original game queries. Keep the real equipment masks and the item's reported equipment slot separate so CX decides the hidden helmet case. No stored pointers, global menu flags, inferred action from a slot or label, changes to promotion, pin priority, trade execution or server authority.
 
+### 148. Supply the v0.18.6 non-cell menu title and named row icon inputs for #41 with #39
+
+Self-approved after verifying project d416c0b81a076fc9a5444678a297cfd9a3260e57 and standalone CX 6ceabe07614f6e4f56932235f844c2a604f1ba32. MenuOnly on the installed merchant and player gear reported header=False and named=False. The real icon records include the cloak, wand, armor and helm. Registering them cannot satisfy the original RadialIcons.Init hook or TextRig.DrawIcon's game texture gate. The installed quickbar control also demonstrated the missing original-game lookup with resident images. LevelPainter is private, takes no texture resolver and directly calls those routines. The connected Draw with cell dimensions applies SnapToCells and a different crop and cannot be used for the title. A bridge alone cannot connect either lookup.
+
+Allow only the separate branch LevelPainter named texture input to TextRig.DrawIconTid and the non-cell RadialIcons.Draw layer, frame and diagnostic kind reads, sharing the existing standalone cell layer input via ItemArtwork.Bridge.cs. MenuArtwork.Bridge.cs on the project holds the actual requested names for the root lifetime. Keep disclosed inventory ownership of the title. Preserve CX icon framing, layer composition, palettes, geometry, skin, pins, menu actions, shaders and original-game operation. No global TextRig changes or fabricated pointers. No claim of graphics verification from the headless control.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

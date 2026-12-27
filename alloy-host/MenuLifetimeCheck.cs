@@ -7,8 +7,10 @@ using CX.Services.Radial;
 using CX.Ui;
 #if NWNANALOG_STANDALONE
 using MenuSlot = CX.Services.Radial.RadialAction;
+using MenuIcons = CX.Services.Radial.RadialService;
 #else
 using MenuSlot = CX.Services.Radial.RadialService.StandaloneItemSlot;
+using MenuIcons = CX.Services.Radial.RadialIcons;
 #endif
 
 namespace NWNAnalog.AlloyHost;
@@ -42,7 +44,7 @@ internal sealed partial class LiveArea
         {
             if (RadialService.StandaloneOpen || RadialService.StandaloneItemId != 0 || RadialService.StandaloneDepth != 0)
                 throw new InvalidOperationException($"CX retained the item menu after {stage}.");
-            try { _ = RadialIcons.StandaloneTid("ir_examine"); }
+            try { _ = MenuIcons.StandaloneTid("ir_examine"); }
             catch (InvalidOperationException e) when (e.Message == "Icon ir_examine not held.") { return; }
             throw new InvalidOperationException($"CX retained Examine artwork after {stage}.");
         }
@@ -59,7 +61,7 @@ internal sealed partial class LiveArea
             Open(owner.Slots(0));
             Frame();
             if (!RadialService.StandaloneOpen || RadialService.StandaloneItemId != id ||
-                RadialService.StandaloneDepth != 1 || RadialIcons.StandaloneTid("ir_examine") == 0)
+                RadialService.StandaloneDepth != 1 || MenuIcons.StandaloneTid("ir_examine") == 0)
                 throw new InvalidOperationException("No CX helm cascade or resident Examine action.");
             var menu = RadialService.StandaloneMenu;
             var level = menu.Level(0);
