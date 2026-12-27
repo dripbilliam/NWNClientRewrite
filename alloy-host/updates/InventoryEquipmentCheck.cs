@@ -38,5 +38,49 @@ internal static unsafe class InventoryEquipmentCheck
             input.HeadSlot != (admitted ? 1u : uint.MaxValue) || resolved[head] != oid)
             throw new InvalidDataException("Unexpected original CX worn source.");
         Console.WriteLine($"CX inventory head box={admitted} itemSlot={input.HeadSlot} creature=True raw=True");
+
+        var owner = new InventoryInput();
+        var other = new InventoryInput();
+        var raw = input.Creature;
+        var before = raw.ToArray();
+        fixed (int* p = pairs)
+        fixed (uint* row = raw)
+        {
+            InventoryConnection.ReceiveEquipment(owner, p, pairs.Length, (int*)row, raw.Length);
+            InventoryNative.WornIds(owner.Equipped, owner.Worn, resolved);
+            if (resolved[head] != (admitted ? oid : InventoryModel.Invalid) ||
+                !raw.SequenceEqual(before) || !owner.Equipped.SequenceEqual(boxes) ||
+                !owner.Worn.AsSpan(1).SequenceEqual(input.Worn[1..]))
+                throw new InvalidDataException("Incorrect CX inventory slot ownership.");
+            try
+            {
+                InventoryConnection.ReceiveEquipment(owner, null, 0, (int*)row, raw.Length - 1);
+                throw new InvalidOperationException("Accepted short equipment.");
+            }
+            catch (InvalidDataException) { }
+            var invalid = before.ToArray();
+            invalid[0] = 2;
+            try
+            {
+                fixed (uint* bad = invalid)
+                    InventoryConnection.ReceiveEquipment(owner, null, 0, (int*)bad, invalid.Length);
+                throw new InvalidOperationException("Accepted malformed item disclosure.");
+            }
+            catch (InvalidDataException) { }
+            if (owner.Worn[0] != resolved[head] || !owner.Equipped.SequenceEqual(boxes))
+                throw new InvalidDataException("Malformed input changed an active inventory.");
+            // An undisclosed helmet slot is different from an acknowledged removal.
+            var unknown = before.ToArray();
+            unknown[0] = 0;
+            fixed (uint* absent = unknown)
+                InventoryConnection.ReceiveEquipment(other, null, 0, (int*)absent, unknown.Length);
+        }
+        if (other.Worn[0] != oid || other.Equipped.Any(x => x != InventoryModel.Invalid))
+            throw new InvalidDataException("Undisclosed helmet was treated as removed.");
+        owner.ResetEquipment();
+        if (owner.Worn.Concat(owner.Equipped).Any(x => x != InventoryModel.Invalid) || other.Worn[0] != oid)
+            throw new InvalidDataException("Inventory equipment crossed owners.");
+        other.ResetEquipment();
+        Console.WriteLine($"CX inventory receipt box={admitted} resolved={resolved[head] == oid} unknown=kept rejected=clean release=clean");
     }
 }

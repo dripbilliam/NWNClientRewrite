@@ -8,22 +8,21 @@ namespace CX.Services.Radial
     // same admission as the actions. Only CX resolves the worn helmet.
     internal sealed unsafe class MenuTradeInput
     {
-        internal const int SlotCount = 18;
-        internal readonly byte Open, HeadKnown;
-        internal readonly uint HeadSlot;
-        internal readonly uint[] Worn;
+        internal readonly byte Open;
+        internal readonly uint[] Creature;
+        internal byte HeadKnown => (byte)Creature[0];
+        internal uint HeadSlot => Creature[1];
+        internal ReadOnlySpan<uint> Worn => Creature.AsSpan(2);
 
         internal MenuTradeInput(long source, delegate* unmanaged<long, int*, int, int> read)
         {
-            const int count = SlotCount + 3;
+            const int count = Inventory.InventoryInput.WornColumns + 1;
             int* input = stackalloc int[count];
             if (read == null || read(source, input, count) != count ||
                 (uint)input[0] > 1 || (uint)input[1] > 1)
                 throw new InvalidDataException("Invalid or withdrawn store menu input.");
             Open = (byte)input[0];
-            HeadKnown = (byte)input[1];
-            HeadSlot = unchecked((uint)input[2]);
-            Worn = new ReadOnlySpan<uint>(input + 3, SlotCount).ToArray();
+            Creature = new ReadOnlySpan<uint>(input + 1, count - 1).ToArray();
         }
     }
 }

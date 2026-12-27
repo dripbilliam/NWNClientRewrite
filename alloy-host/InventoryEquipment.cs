@@ -5,12 +5,23 @@ namespace NWNAnalog.AlloyHost;
 
 internal sealed partial class InventoryConnection
 {
-    internal static unsafe void SetEquipment(uint[] destination, int* source, int count, bool worn)
+#if NWNANALOG_STANDALONE
+    internal static unsafe void ReceiveEquipment(InventoryInput input, int* slots, int slotCount, int* worn, int wornCount)
+    {
+        if (worn == null || wornCount != InventoryInput.WornColumns)
+            throw new InvalidDataException("Missing creature equipment.");
+        Span<uint> boxes = stackalloc uint[InventoryModel.Slots.Length];
+        SetEquipment(boxes, slots, slotCount, false);
+        input.ReceiveEquipment(boxes, new ReadOnlySpan<uint>(worn, wornCount));
+    }
+#endif
+
+    internal static unsafe void SetEquipment(Span<uint> destination, int* source, int count, bool worn)
     {
         if (count < 0 || count % 2 != 0 || count != 0 && source == null)
             throw new InvalidDataException("Invalid inventory slot and object columns.");
         var pairs = new ReadOnlySpan<int>(source, count);
-        Array.Fill(destination, InventoryModel.Invalid);
+        destination.Fill(InventoryModel.Invalid);
         for (int i = 0; i < count; i += 2)
         {
             uint mask = checked((uint)pairs[i]);

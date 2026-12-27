@@ -392,8 +392,12 @@ public static unsafe partial class LiveClient
         try
         {
             var input = ActiveInventory(generation, owner, view).Input;
+#if NWNANALOG_STANDALONE
+            InventoryConnection.ReceiveEquipment(input, slots, slotsCount, worn, wornCount);
+#else
             InventoryConnection.SetEquipment(input.Equipped, slots, slotsCount, false);
             InventoryConnection.SetEquipment(input.Worn, worn, wornCount, true);
+#endif
             input.EquipmentChanged();
             return 0;
         }

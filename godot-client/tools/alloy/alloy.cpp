@@ -6227,6 +6227,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
  register_class(library, owner.data, base.data, &info);
 #ifdef NWNANALOG_STANDALONE
  register_constant(library, owner.data, empty.data, Name("CX_ARMOR_CANDIDATES").data, 1, false);
+ register_constant(library, owner.data, empty.data, Name("CX_INVENTORY_WORN").data, 18, false);
 #endif
  for (auto& method : methods) {
   Name name(method.name);

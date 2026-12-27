@@ -5,16 +5,11 @@ const Rules=preload("res://systems/native_data/game_ui_rules.gd")
 var rules
 var warnings: Array=[]
 
-# One menu admission. These are the creature's 18 private slots, including
-# non-panel slots. The item's GI slot independently records a removed helmet.
+const WornSlots = preload("res://systems/native_data/worn_slots.gd")
+
 static func store_input(open: bool,actor: Dictionary,objects: Dictionary) -> PackedInt32Array:
-	var worn: Dictionary=actor.get("clientEquipmentSlots",{})
-	var head:=int(worn.get(1,worn.get("1",2130706432)))
-	var item: Dictionary=objects.get(head,{})
-	var result:=PackedInt32Array([int(open),int(item.has("inventoryEquipmentSlot")),int(item.get("inventoryEquipmentSlot",0))])
-	for i in 18:
-		var mask:=1<<i
-		result.append(int(worn.get(mask,worn.get(str(mask),2130706432))))
+	var result := WornSlots.read(actor, objects)
+	result.insert(0, int(open))
 	return result
 
 # Only the gameplay owner knows which menu member a leaf invokes. CX owns

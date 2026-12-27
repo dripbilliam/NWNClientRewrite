@@ -14,7 +14,7 @@
 
 **The upstream update is the active prerequisite. Suspend Phase 2 at #39 until the updated client satisfies the native integration requirements below.** Preserve the existing three phases, the entire inventory, the absolute and final directives, all twenty sections and the user’s later instructions. Earlier results describe the versions actually exercised.
 
-- Keep the working project on `perf/alloy-renderer`. Preserve project `8958ca73`, original CX v0.16.5 (`f95ec922`) and standalone `f8a1ad94` as the known working baseline. Use isolated source and build trees during migration. Keep upstream sources pristine and standalone changes separate.
+- Keep the working project on `main` and verify new project checkpoints on `origin/main`. Preserve project `8958ca73`, original CX v0.16.5 (`f95ec922`) and standalone `f8a1ad94` as the known working baseline. Use isolated source and build trees during migration. Keep upstream sources pristine and standalone changes separate.
 - Start with v0.16.6 (`3fd19032`) to exercise the walking and streaming changes in isolation. Continue to the reviewed stable v0.18.6 (`d5083fdb8aa0116b9e72f11ae6988de428d88d2f`), including the native Rust backend and render passes. The intermediate release is not the destination. Assess the four reviewed changes through `c235efae` separately for applicability and record the result. Keep unreleased code out of the stable pin.
 - Follow the existing inventory and execution loop. Resolve one dependency or affected function at a time with subagents on that topic. Read the new original implementation and its callers. Retain only necessary, previously approved standalone access within its scope, retire superseded changes, and change NWNAnalog to provide native inputs. Apply section 4 to every new exception, including the verified pre-change project push and matching bundle. No translation layer, fabricated engine state, parallel implementation or renderer fallback.
 - Carry new or moved CX responsibilities into the corresponding existing entries. Reconnect all applicable functionality, including new capabilities, remove duplicate ownership and verify with real data, failure cases and teardown. Record version-specific evidence and gaps by ID. Preserve server authority, gameplay, UI, enhancements and diagnostics. Previous passes, a clean merge, compilation or registration alone cannot establish updated ownership.
@@ -89,7 +89,7 @@ The authoritative inventory is:
 
 The working branch is:
 
-`perf/alloy-renderer`
+`main`
 
 Work through the existing inventory ONE FUNCTION AT A TIME, in the order provided, until every required integration has been accounted for and completed.
 
@@ -1236,6 +1236,12 @@ Allow only the three input sites in standalone RadialService, the Rust store mod
 Self-approved after verifying project d416c0b81a076fc9a5444678a297cfd9a3260e57 and standalone CX 6ceabe07614f6e4f56932235f844c2a604f1ba32. MenuOnly on the installed merchant and player gear reported header=False and named=False. The real icon records include the cloak, wand, armor and helm. Registering them cannot satisfy the original RadialIcons.Init hook or TextRig.DrawIcon's game texture gate. The installed quickbar control also demonstrated the missing original-game lookup with resident images. LevelPainter is private, takes no texture resolver and directly calls those routines. The connected Draw with cell dimensions applies SnapToCells and a different crop and cannot be used for the title. A bridge alone cannot connect either lookup.
 
 Allow only the separate branch LevelPainter named texture input to TextRig.DrawIconTid and the non-cell RadialIcons.Draw layer, frame and diagnostic kind reads, sharing the existing standalone cell layer input via ItemArtwork.Bridge.cs. MenuArtwork.Bridge.cs on the project holds the actual requested names for the root lifetime. Keep disclosed inventory ownership of the title. Preserve CX icon framing, layer composition, palettes, geometry, skin, pins, menu actions, shaders and original-game operation. No global TextRig changes or fabricated pointers. No claim of graphics verification from the headless control.
+
+### 149. Expose the existing Rust worn-slot input to the #39 inventory on v0.18.6
+
+Self-approved only after verifying project a1d6aca189201217e7d0fbe4f5bf1fe33828565b and matching standalone bundle d400330947fa4e53e4c1e4045873a86a3a1e16cf. The installed Chapter 1 control supplied the original equipment boxes and all eighteen private creature slots to InventoryNative.WornIds. It returned the same helmet before and after NetworkWorld applied the unequip receipt. The original Rust inventory calls settle_worn_head before resolve_worn_ids but its exported managed entry accepts no item slot. The original fill requires a game application, player and item pointer. The standalone store export returns one membership bit, not the settled slots. Converting that bit back to a slot change would move the decision into the client.
+
+Extend only the separate standalone store/menu_bridge.rs file to expose that same settled creature array to inventory, with checked count and disclosure. Borrow a private copy of the actual slots. Keep both CX rules, raw equipment boxes and server authority intact. NWNAnalog supplies the item slot only when disclosed. No edits to an upstream file, inventory window, classifier, original startup or shader.
 
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 

@@ -103,6 +103,8 @@ try {
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX pin rejection=clean withdrawn=clean rebound=fresh' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -Pattern '^CX pin spell=\d+ self=True receipt=True$' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -Pattern '^CX pin spell=\d+ self=False receipt=False$' -Quiet) -or
+        !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory receipt box=True resolved=True unknown=kept rejected=clean release=clean' -Quiet) -or
+        !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory receipt box=False resolved=False unknown=kept rejected=clean release=clean' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory original windows=0 player=missing equipment=empty' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory head box=True itemSlot=1 creature=True raw=True' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory head box=False itemSlot=4294967295 creature=True raw=True' -Quiet) -or

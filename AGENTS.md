@@ -1,4 +1,4 @@
-# Working on perf/alloy-renderer
+# Working on main
 
 This guidance applies only to the Alloy integration on this branch. The user wants the actual NWNCX:EE Alloy renderer, including its own passes and shaders. Read alloy-host/README.md for the build, source pin and measured results.
 

@@ -6,6 +6,7 @@ const BACKEND := &"NwnAlloy"
 const INVALID := 0x7f000000
 const Icons := preload("res://tools/alloy/quickbar_icons.gd")
 const Items := preload("res://systems/native_data/item_icon.gd")
+const WornSlots := preload("res://systems/native_data/worn_slots.gd")
 const Character := preload("res://systems/native_data/character_record_values.gd")
 const WORDS := [3731, 7260, 6685, 6759, 6758, 6757, 1518, 123, 335, 1520, 2220, 67, 553]
 const KEYS := [KEY_ESCAPE, KEY_ENTER, KEY_BACKSPACE, KEY_PAGEUP, KEY_PAGEDOWN, KEY_F,
@@ -278,7 +279,8 @@ func _publish(actor: Dictionary) -> String:
 	if not error.is_empty(): return error
 	var items := {}
 	var boxes := PackedInt32Array()
-	var worn := PackedInt32Array()
+	var full_slots := ClassDB.class_has_integer_constant(BACKEND, &"CX_INVENTORY_WORN")
+	var worn := WornSlots.read(actor, inventory.objects) if full_slots else PackedInt32Array()
 	var grid := PackedInt32Array()
 	grid.resize(7 * 5)
 	grid.fill(INVALID)
@@ -324,8 +326,9 @@ func _publish(actor: Dictionary) -> String:
 	# owns precedence, including the equipped appearance before the first GI.
 	for mask in actor.get("clientEquipmentSlots", {}):
 		var id := int(actor.clientEquipmentSlots[mask])
-		worn.append(int(mask))
-		worn.append(_packed(id))
+		if not full_slots:
+			worn.append(int(mask))
+			worn.append(_packed(id))
 		if id == INVALID or items.has(id): continue
 		var source: Dictionary = inventory.objects.get(id, {})
 		if source.get("replicationRemoved", false) or not source.has("item") \
