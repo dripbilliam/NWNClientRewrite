@@ -1243,6 +1243,12 @@ Self-approved only after verifying project a1d6aca189201217e7d0fbe4f5bf1fe338285
 
 Extend only the separate standalone store/menu_bridge.rs file to expose that same settled creature array to inventory, with checked count and disclosure. Borrow a private copy of the actual slots. Keep both CX rules, raw equipment boxes and server authority intact. NWNAnalog supplies the item slot only when disclosed. No edits to an upstream file, inventory window, classifier, original startup or shader.
 
+### 150. Supply the #39 inventory repository to the v0.18.6 backpack reader
+
+Self-approved only after the main push of 308104c098b45e58b0d71b27a31247e01b3023fa with matching bundle fd3514138e8769a0690f878748833bea7bf15367 was verified. The installed player had two repository items and seven equipped. Calling InventoryNative.TrackBagAdd for each real bag ID left BagSeq unchanged and Fill returned no items. That entry only clears barter tracking. The only recorder is inside on_add_item, which requires a game panel and box. The exported fill accepts only output buffers and exits before its item loop without the original application and creature. The managed InventoryNative is non-partial with private FromRust and scratch buffers. A project bridge alone cannot lend the original reader any of these inputs. Rebuilding a grid from the exported individual helpers or porting the old managed repository would duplicate the Rust owner.
+
+Allow just this backpack data connection on the separate branch. Share the existing add, equip counter, barter membership, page arrival and prune operations, item facts and backpack fill in inventory.rs with inventory/inventory_bridge.rs. Supply one real CX repository per disclosed owner, release it with the view, and remove withdrawn membership before numeric ID reuse. The bridge borrows the live rows, property types, equipment, gold and weight for the call. Add a reader overload to InventoryNative.Fill so original and standalone calls share the one managed result consumer. Keep CX decisions, stock hooks and defaults, original-game startup and shaders intact. Missing character label inputs stay absent. No panel or UI startup change is covered here.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

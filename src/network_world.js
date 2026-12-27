@@ -925,6 +925,27 @@ export class NetworkWorld {
      // Doors and hard-deleted items get a fresh +11c=1 constructor if they
      // recur. Keep the latch on objects whose native receiver may survive D.
      if(o.objectType===GAME_OBJECT_TYPE.door||o.objectType===GAME_OBJECT_TYPE.item&&record.remove===1)o.replicated.nativeHighlightAdmission=true;
+     if(this.cxInventory&&o.objectType===GAME_OBJECT_TYPE.item&&record.remove===1){
+      // A hard object deletion ends this ID's ownership, including a private slot
+      // left after a GI row was removed. A GUI removal or an unequip ACK alone
+      // does not retire the object. Stage everything with the same transaction.
+      const owners=new Set([o.equipmentOwnerId,localObjectId,this.inventoryWindows.alternateOwner(this)]);
+      for(const id of owners){
+       if(id==null||id===OBJECT_INVALID)continue;
+       const actor=staged.get(id)??this.registry.get(id);
+       if(actor?.objectType!==GAME_OBJECT_TYPE.creature)continue;
+       for(const [slot,held] of Object.entries(actor.clientEquipmentSlots??{})){
+        if(held===o.id)setClientEquipmentSlot(object(id,GAME_OBJECT_TYPE.creature),Number(slot),null,()=>o);
+       }
+      }
+      o.equipmentOwnerId=null;
+      o.inventoryEquipmentSlot=undefined;
+      // A partial first record of the replacement cannot borrow active
+      // properties or base-item fields from the destroyed object.
+      o.item=undefined;
+      revokeInventoryLocation(o);
+      for(const view of inventories.values())view.entries=view.entries.filter(entry=>entry.id!==o.id);
+     }
      o.clientSkillAdmission=null;o.replicationRemoved=true;o.deletionFlag=record.remove;delete o.replicated.trapPresentation;events.push(structuredClone(record));continue;
     }
     if(record.action==='create'){

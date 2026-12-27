@@ -491,6 +491,43 @@ test('CX Examine keeps the clicked inventory cell across dispatch, server reply 
  assert.equal(sent.length,3);
 });
 
+test('CX hard item withdrawal retires the equipped identity before a new bag item reuses its ID',()=>{
+ const w=new NetworkWorld(),id=0x80000151,other=id+1;
+ w.cxInventory=true;
+ w.localObjectId=PC;
+ w.areaId=AREA;
+ w.registry.addObjectAtPos(PC,{id:PC,objectType:5,areaId:AREA,replicated:{}});
+ const actor=()=>w.registry.get(PC),item=()=>w.registry.get(id);
+ const update=(...records)=>w.apply({kind:'object-updates',complete:true,records});
+ const equip={action:'inventory',operation:'A',channel:'I',slot:2,id,item:{baseItem:16,properties:[{type:15}]}};
+ const drop={action:'delete',objectType:6,id,remove:1};
+ const bag={action:'inventory',operation:'A',channel:'R',id,x:1,y:4,item:{baseItem:46}};
+ update(equip,{...equip,slot:8,id:other});
+ const previous=item().inventoryAdmission;
+ assert.equal(actor().clientEquipmentSlots[2],id);
+ assert.throws(()=>update(drop,{...bag,id:5}),/identity/);
+ assert.equal(actor().clientEquipmentSlots[2],id);
+ assert.equal(item().inventoryAdmission,previous);
+ update(drop,bag);
+ assert.notEqual(item().inventoryAdmission,previous);
+ assert.equal(item().inventoryLocation.channel,'R');
+ assert.equal(actor().clientEquipmentSlots[2],0x7f000000);
+ assert.equal(actor().clientEquipmentSlots[8],other);
+ assert.equal(item().inventoryEquipmentSlot,undefined);
+ assert.equal(item().item.properties,undefined);
+ assert.equal(w.inventories.get('I').entries.some(entry=>entry.id===id),false);
+ update(equip);
+ assert.equal(actor().clientEquipmentSlots[2],id);
+ assert.equal(item().inventoryEquipmentSlot,2);
+ update({action:'inventory',operation:'D',channel:'I',slot:2,id});
+ assert.equal(actor().clientEquipmentSlots[2],id);
+ update(drop);
+ assert.equal(actor().clientEquipmentSlots[2],0x7f000000);
+ update(equip,{...drop,remove:0});
+ assert.equal(actor().clientEquipmentSlots[2],id);
+ assert.deepEqual(item().item.properties,[{type:15}]);
+});
+
 test('CX Examine checks worn slots and container openings while ordinary Godot keeps its packet',async t=>{
  const {s,sent,deliver}=harness(),id=0x80000142,bag=id+1;
  t.after(()=>s.disconnect());

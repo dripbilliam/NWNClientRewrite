@@ -106,6 +106,8 @@ try {
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory receipt box=True resolved=True unknown=kept rejected=clean release=clean' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory receipt box=False resolved=False unknown=kept rejected=clean release=clean' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory original windows=0 player=missing equipment=empty' -Quiet) -or
+        !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory original bag=2 admitted=0 seq=unchanged' -Quiet) -or
+        !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory repository bag=2 worn=7 properties=checked barter=returned prune=clean reuse=fresh restart=clean' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory head box=True itemSlot=1 creature=True raw=True' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory head box=False itemSlot=4294967295 creature=True raw=True' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX original menu art header=False named=False' -Quiet) -or

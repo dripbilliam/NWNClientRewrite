@@ -272,6 +272,8 @@ func _remove(id: int) -> String:
 	if error.is_empty():
 		_published.erase(id)
 		_adds.erase(id)
+		# A fresh object can occupy the same slot with the same numeric ID.
+		_equipment.clear()
 	return error
 
 func _publish(actor: Dictionary) -> String:

@@ -27,8 +27,8 @@ internal sealed partial class LiveArea
             InventoryService.StandaloneInput is not { PlayerId: InventoryModel.Invalid } input)
             throw new InvalidOperationException("Invalid CX inventory admission.");
         input.PlayerId = owner;
-        Inventory = new InventoryConnection(this, owner, view, input);
-        return Inventory;
+        try { return Inventory = new InventoryConnection(this, owner, view, input); }
+        catch { input.PlayerId = InventoryModel.Invalid; throw; }
     }
 
     internal InventoryConnection BeginAssociateInventory(uint player, uint owner, long view, int serial, int receipt)
@@ -49,6 +49,9 @@ internal sealed partial class LiveArea
         try { InventoryService.ReleaseAssociate(); }
         finally
         {
+#if NWNANALOG_STANDALONE
+            AssociateInventory.Input.EndBackpack();
+#endif
             AssociateInventory.Appearances.Clear();
             AssociateInventory.Icons.Dispose();
             AssociateInventory = null;
@@ -62,6 +65,9 @@ internal sealed partial class LiveArea
         try { Inventory.CloseMenu(); InventoryService.ResetStandalone(); }
         finally
         {
+#if NWNANALOG_STANDALONE
+            Inventory.Input.EndBackpack();
+#endif
             Inventory.Appearances.Clear();
             Inventory.Icons.Dispose();
             Inventory = null;
@@ -94,6 +100,10 @@ internal sealed partial class InventoryConnection
         View = view;
         Icons = new PlayerItemIcons(area);
         Input = input;
+#if NWNANALOG_STANDALONE
+        try { input.BeginBackpack(owner); }
+        catch { Icons.Dispose(); throw; }
+#endif
     }
 
     internal ItemMenuConnection? Menu;
@@ -115,7 +125,11 @@ internal sealed partial class InventoryConnection
     {
         if (Menu is { InventoryItem: true } menu && menu.Target == item) RadialService.CloseStandalone();
         Window.WithdrawStandaloneItem(item);
+#if NWNANALOG_STANDALONE
+        Input.Withdraw(item);
+#else
         Input.Items.Remove(item);
+#endif
         Appearances.Remove(item);
         Icons.Remove(item);
     }
