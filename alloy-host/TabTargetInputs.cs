@@ -33,9 +33,8 @@ public static unsafe partial class LiveClient
         internal PlateObject? TargetFrameSource(uint id)
         {
             if (_interact?.Active != this || !TabStarted || _area?.Generation != Generation ||
-                !FrameMetadataReady || Hilite != id || _plates == null || !_plates.Objects.TryGetValue(id, out var obj) ||
-                !obj.Identity.Matches(id, NativeLifetime, KnownLifetime) || obj.Retired) return null;
-            return obj;
+                !FrameMetadataReady || Hilite != id) return null;
+            return TargetDisclosure.Borrow(_plates, id, NativeLifetime, KnownLifetime);
         }
 
         // Observe CX's recorded portrait command without resolving or

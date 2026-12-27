@@ -567,6 +567,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat roster snapshots=8 player0=valid control=2 plate=peer guest=unselected duplicate=atomic delete=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat completion reads=8 loss=1 order=reversed cycle=stable duplicates=collapsed hidden=excluded self=excluded tell=closed travel=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat keys enter=2 scalar=1 erase=2 copy=1 cut=1 paste=1 slash=2 cancel=clean').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target source current=matched stale=5 original=absent').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target names original=unavailable creature=matched placeable=matched override=bounded').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target frame admissions=2 duplicate=refused unlocked=hidden chat-grabs=preserved release=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat surfaces=2 text=owned focus=released travel=retained disconnect=clean').Count -ne 2 -or

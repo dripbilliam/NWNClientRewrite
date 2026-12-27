@@ -36,6 +36,32 @@ internal static class TargetFrameCheck
             NameplateNative.CreatureName(actor, creature.Type).Length != 0 ||
             NameplateNative.PlaceableName(placeable).Length != 0)
             throw new InvalidDataException("Unexpected original game name source.");
+        var area = new PlateInput { Area = inventory.GetProperty("areaId").GetUInt32() };
+        creature.Area = area.Area;
+        creature.NativeLifetime = 1;
+        creature.KnownLifetime = 1;
+        area.Objects.Add(creature.Id, creature);
+        var app = CameraService.App();
+        if (app != IntPtr.Zero || !TabTargetService.ResolveTarget(app, creature.Id, out _).IsNull)
+            throw new InvalidDataException("The installed actor unexpectedly has an original camera target.");
+        PlateObject? Borrow() => TargetDisclosure.Borrow(area, creature.Id, 1, 1);
+        if (Borrow() != creature) throw new InvalidDataException("The current actor was unavailable.");
+        var replacement = new PlateObject { Type = creature.Type, Id = creature.Id, Area = area.Area,
+            NativeLifetime = 2, KnownLifetime = 1 };
+        area.Objects[creature.Id] = replacement;
+        if (Borrow() != null) throw new InvalidDataException("An old lock saw a replacement actor.");
+        replacement.NativeLifetime = 1;
+        replacement.KnownLifetime = 2;
+        if (Borrow() != null) throw new InvalidDataException("An old lock saw a new disclosure.");
+        replacement.KnownLifetime = 1;
+        replacement.Area++;
+        if (Borrow() != null) throw new InvalidDataException("An old lock crossed areas.");
+        replacement.Area = area.Area;
+        replacement.Retired = true;
+        if (Borrow() != null) throw new InvalidDataException("An old lock saw a retired actor.");
+        area.Objects.Clear();
+        if (Borrow() != null) throw new InvalidDataException("An old lock saw a withdrawn actor.");
+        Console.WriteLine("CX target source current=matched stale=5 original=absent");
         string expected = ChatConnection.ByteText(player.GetProperty("name").GetString()!);
         if (RustHost.NameplateCreatureName(creature) != expected || RustHost.NameplatePlaceableName(prop) != prop.Name)
             throw new InvalidDataException("CX lost an installed name.");
@@ -56,7 +82,12 @@ internal static class TargetFrameCheck
         CheckNames();
         var before = UiHost.Windows.ToArray();
         var targets = new PlateInput();
-        PlateObject? Read(uint id) => targets.Objects.GetValueOrDefault(id);
+        int reads = 0;
+        PlateObject? Read(uint id)
+        {
+            ++reads;
+            return targets.Objects.GetValueOrDefault(id);
+        }
         Window? previous = null;
         for (int visit = 0; visit < 2; ++visit)
         {
@@ -76,7 +107,7 @@ internal static class TargetFrameCheck
                 catch (InvalidOperationException e) when (e.Message == "Target frame already registered.") { }
                 if (visit == 0) exercise();
                 present();
-                if (TabTargetService.Lock != 0 || frame.W != 0 || frame.H != 0 ||
+                if (reads != 0 || TabTargetService.Lock != 0 || frame.W != 0 || frame.H != 0 ||
                     TabTargetFrame.StandaloneVertices != 0 || TabTargetFrame.StandaloneIdentity != default ||
                     TabTargetFrame.Dragging || UiHost.HasPointerGrab || UiHost.AnyKeyboardOwner ||
                     !UiHost.Windows.Contains(frame) || UiHost.Windows.Count != before.Length + 1)
@@ -87,7 +118,8 @@ internal static class TargetFrameCheck
                 TabTargetFrame.ReleaseStandalone();
                 TabTargetFrame.ReleaseStandalone();
             }
-            if (!UiHost.Windows.SequenceEqual(before) || TabTargetFrame.StandaloneWindow != null ||
+            if (previous?.DrawContent != null || previous?.OnMouseButton != null || previous?.OnMouseMotion != null ||
+                !UiHost.Windows.SequenceEqual(before) || TabTargetFrame.StandaloneWindow != null ||
                 TabTargetFrame.Dragging || UiHost.HasPointerGrab || TextRig.RecordingPortrait != null)
                 throw new InvalidDataException("Target frame survived its area.");
         }

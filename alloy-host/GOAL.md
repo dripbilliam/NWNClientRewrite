@@ -1595,6 +1595,12 @@ Verified project 022c3c0dc02e8c91f4646326bab90e25508ae383 on origin/main with ma
 
 Apply the approved #49 name input on the isolated branch. Share only the existing field-consuming portions of creature_name_bytes and placeable_name_bytes with nameplate/name_bridge.rs. Leave original object checks and lazy access intact. Keep the same bounded_latin1, trimming, override, first and last, separator and copy behavior. Allow only the standalone field ABI and tests in that module plus a project-owned managed caller. Keep the target draw, lock, original game interfaces, selection and other nameplate behavior separate.
 
+### 209. Supply the selected target directly to the v0.18.6 frame
+
+Verified project e5c909f2ec28168b2bf4f29ff3d6f3c8d939eb8b on origin/main with matching CX bundle 6fb5d67923844e4d1cdfa0fd791fe07f3d72bdc8. The unmodified target lookup requires CameraService.App and Rust resolve_target_ptr returns zero for that missing pointer. Direct Init, area inputs, window release and the new name readers were tried independently. The two inventory IDs had no original object, while the native CX name readers supplied with actual fields succeeded. Even after a lock the original Draw exits before layout at obj.IsNull. A partial file cannot supply CNWCObject without impersonating the game. The older gear39tab49-d evidence also demonstrates this under an actual lock on the baseline.
+
+Use the existing #49 approval for the locked target data only. On the isolated branch let TabTargetFrame read the current disclosure instead of original game pointers when that input is attached. Connect the actual type, reaction, condition, CX name field readers and catalog portrait. Keep the original selection, refresh rules, labels, placement, drag implementation, close and drawing. Keep the lifetime, withdrawal and window handlers in TargetFrame.Bridge.cs. Do not create target state, set a synthetic lock or change Rust acquisition. The lock and damage label providers remain separate dependencies.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -1,8 +1,20 @@
-#if NWNANALOG_STANDALONE
 using System.Numerics;
 using CX.Alloy.Db;
 
 namespace CX.Services.Nameplate;
+
+// The numeric ID may have been disclosed again since the lock-channel write.
+internal static class TargetDisclosure
+{
+    internal static PlateObject? Borrow(PlateInput? input, uint id, long native, long known)
+    {
+        if (input == null || !input.Objects.TryGetValue(id, out var obj) || obj.Retired ||
+            obj.Area != input.Area || !obj.Identity.Matches(id, native, known)) return null;
+        return obj;
+    }
+}
+
+#if NWNANALOG_STANDALONE
 
 // Borrowed for one area. The game retains the disclosed objects and updates
 // their positions, feedback flags and anchors before the UnderGui draw.
