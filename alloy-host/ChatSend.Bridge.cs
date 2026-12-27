@@ -13,6 +13,17 @@ public sealed unsafe partial class ChatService
         StartTellTo(name, account ? input.AccountId(name) : input.Resolve(displayName), nameIsPlayer: account);
     }
 
+    private static void SendWindowParty(uint objectId, int action)
+    {
+        var input = WindowSender ?? throw new InvalidOperationException("Missing chat connection.");
+        switch (action)
+        {
+            case PartyActionInvite: input.Invite(objectId); break;
+            case PartyActionAccept: input.Events.Enqueue(("accept", 0, objectId, "", "")); break;
+            default: throw new InvalidDataException("Unknown CX party operation.");
+        }
+    }
+
     // Only the current admitted connection can receive CX's final outputs.
     private static ChatConnection? WindowSender => _session switch
     {

@@ -1559,6 +1559,12 @@ Verified project 176ee8fd7ad55acd42f48f2ddcf379a0d603fbbb on origin/main with ma
 
 Self-approved for those chat outputs only. Keep connection access and transport in separate project files. In the isolated branch let NotifyChatBar deliver its existing event and mode to that connection. Give Send the same output, the actual wire bytes for tell echoes and conditional access to the original message, string allocations and sender symbols. Preserve CX channel and target decisions, the original by-name and by-ID branches, empty-text suppression for ID tells, missing-player behavior, reconciliation and sent ledger. Do not install artificial message pointers, replace engine function addresses or change the original game, Rust, portrait, party-action, console or feedback handlers. Server validation stays authoritative.
 
+### 203. Deliver CX's chosen party chat operation to the window session
+
+Verified project a29ba5738c119b147e8dca0b4508b52989365fe7 on origin/main with matching CX bundle 638ccdd37770257d1185dcae4a0da5c660bfb4f5. In two installed offline visits the editor resolved the selected party object, then the unmodified private PartyAction logged dropped actions 4 and 6. It requires ClientApi.Message and EngineFn.SendPartyAction. The existing resolver only answers a lookup, and accepting an invitation never queries it. A command handler or key interception would reimplement CX's parsing, selection and cancellation. No party callback exists for a project partial to attach.
+
+Self-approved for the final party request output only. Add one standalone call in PartyAction on the isolated CX branch. Put the connection and delivery in the project bridge. Keep the action and object chosen by CX, bind the disclosed account and player to the invite only, and validate them at the existing server request boundary. Do not change CX parsing, resolver decisions, missing-name feedback, the original game sender, Rust or party membership.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

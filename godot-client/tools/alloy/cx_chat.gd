@@ -714,6 +714,15 @@ func _outgoing(event: Array) -> String:
 		keyboard = event[1] == 1
 		ui.desktop.command({"kind":"native-panel", "panel":"chat-focus", "open":keyboard, "mode":event[2]})
 		return ""
+	if event[0] in ["invite", "accept"]:
+		var request := {"kind":"native-chat-party", "operation":event[0], "targetId":event[2]}
+		if event[0] == "invite":
+			var account := Codec.encode(event[3], 0, true)
+			if not account.ready: return account.reason
+			request.playerId = int(event[1]) & 0xffffffff
+			request.playerAccount = Binary.new(account.bytes).text(0, account.bytes.size())
+		ui.desktop.command(request)
+		return ""
 	# The network API carries engine bytes in a lossless CP1252 string.
 	var body := Codec.encode(event[4], 0, true)
 	if not body.ready: return body.reason
@@ -746,7 +755,7 @@ func _receive() -> String:
 				append_message({"text":event[4], "system":true})
 			"copy":
 				DisplayServer.clipboard_set(event[4])
-			"typing", "send":
+			"typing", "send", "invite", "accept":
 				var error := _outgoing(event)
 				if not error.is_empty(): return error
 			_:

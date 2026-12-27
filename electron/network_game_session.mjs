@@ -1119,7 +1119,10 @@ export class NetworkGameSession extends EventEmitter {
   const actor=this.controlledActor(areaId,areaGeneration);if(actorId!==actor.id)throw Error('Native chat party owner is stale');
   if(operation==='accept'){if(targetId!==OBJECT_INVALID||playerId!==undefined||playerAccount!==undefined)throw Error('Invalid native chat acceptance');}
   else if(operation==='invite'){
-   const player=this.world.players.get(playerId);if(!Number.isInteger(playerId)||!player||typeof playerAccount!=='string'||player.name!==playerAccount||targetId!==(player.character?.id??OBJECT_INVALID))throw Error('Native chat invitation target changed');
+   const player=this.world.players.get(playerId);
+   if(!Number.isInteger(playerId)||playerId<0||playerId>=0xfffffffe||!player?.character||
+      typeof playerAccount!=='string'||!playerAccount||player.name!==playerAccount||
+      targetId===OBJECT_INVALID||targetId!==player.character.id)throw Error('Native chat invitation target changed');
   }else throw Error('Unsupported native chat party operation');
   await this.peer.sendGameMessage(partyRequest({operation,targetId}));return{sent:true,serverAcknowledged:false};
  }

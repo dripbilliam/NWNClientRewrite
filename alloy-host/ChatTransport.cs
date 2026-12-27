@@ -28,6 +28,25 @@ internal sealed unsafe partial class ChatConnection
         Events.Enqueue(("send", wire, playerId is uint id ? id : -1L, tellName ?? "", text));
     }
 
+#if NWNANALOG_STANDALONE
+    internal void Invite(uint partyObject)
+    {
+        // CX has already selected the party object. Attach only the identity
+        // the session needs to verify it, before a roster update can arrive.
+        uint? owner = null;
+        foreach (var (id, player) in _players)
+        {
+            if (player.Party != partyObject) continue;
+            if (owner != null || partyObject == 0x7f000000 || player.Account.Length == 0)
+                throw new InvalidDataException("Unconfirmed party invitation owner.");
+            owner = id;
+        }
+        if (owner is not uint target) throw new InvalidDataException("Retired party invitation target.");
+        Events.Enqueue(("invite", unchecked((int)target), partyObject,
+            CX.Framework.Native.EngineText(_players[target].Account), ""));
+    }
+#endif
+
     public void Typing(int eventType, int mode)
     {
         ++FocusEvents;

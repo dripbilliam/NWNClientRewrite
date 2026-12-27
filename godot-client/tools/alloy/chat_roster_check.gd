@@ -18,7 +18,7 @@ static func write(path: String, updates: Array) -> bool:
 				"players":Array(fields[0]), "characters":fields[1], "accounts":fields[2],
 				"creatures":Array(fields[3]), "party":Array(fields[4])})
 	ui.free()
-	if records.size() != 6 or records[0].creatures == records[1].creatures or records[1].creatures == records[2].creatures:
+	if records.size() != 7 or records[0].creatures == records[1].creatures or records[1].creatures == records[2].creatures:
 		return false
 	var out := FileAccess.open(path + ".roster", FileAccess.WRITE)
 	out.store_string(JSON.stringify(records))

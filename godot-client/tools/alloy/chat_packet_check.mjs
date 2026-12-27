@@ -112,6 +112,56 @@ export async function verifyChat(world, output) {
     assert.equal(sent.length, 82);
     world.players.set(23, player);
     console.log('CX chat reply control=updated prior=refused selected=refused deleted=refused');
+    const party = JSON.parse(await fs.readFile(output + '.party-commands', 'utf8'));
+    const roster = JSON.parse(await fs.readFile(output, 'utf8')).find(p => p.chatRoster).chatRoster;
+    for (const [id, record] of roster[4].ui.players) world.players.set(id, record);
+    // The peer gained another controlled creature after CX picked the selected PC.
+    world.apply({kind:'object-control', major:14, minor:14, playerId:7, objectId:0x80000015});
+    const actions = party.filter(row => row.kind === 'native-chat-party');
+    assert.deepEqual(actions.map(r => [r.operation, r.playerId, r.playerAccount, r.targetId]), [
+      ['invite', 0, 'Owned account', 0x80000002], ['invite', 7, 'Peer', 0x80000012],
+      ['accept', undefined, undefined, 0x7f000000]
+    ]);
+    assert.equal(party.length, 19);
+    let editing = false;
+    for (const row of party) {
+      assert.equal(row.actorId, world.localObjectId);
+      assert.equal(row.areaId, scope.areaId);
+      assert.equal(row.generation, scope.areaGeneration);
+      if (row.kind === 'native-panel') {
+        assert.equal(row.panel, 'chat-focus');
+        assert.equal(row.open, !editing);
+        editing = row.open;
+        await session.hudPanel({...scope, ...row});
+        assert.equal(body(sent.pop(), 53, 1).readWord(), editing ? 1 : 2);
+      } else {
+        assert.equal(row.kind, 'native-chat-party');
+        assert.equal(editing, true);
+        assert.deepEqual(await session.partyChatInput({...scope, ...row}), {sent:true, serverAcknowledged:false});
+        const request = body(sent.pop(), 14, row.operation === 'invite' ? 9 : 11);
+        assert.equal(request.readObjectIdClient(), row.targetId);
+        assert.equal(request.messageReadOverflow(), 0);
+        assert.equal(request.messageReadUnderflow(), 0);
+      }
+      assert.equal(sent.length, 82);
+    }
+    assert.equal(editing, false);
+    const invite = {...scope, ...actions[1]}, accept = {...scope, ...actions[2]};
+    const member = world.players.get(7);
+    for (const bad of [
+      {...invite, actorId:invite.actorId - 1}, {...invite, areaGeneration:0},
+      {...invite, targetId:0x80000015}, {...invite, targetId:0x7f000000},
+      {...accept, playerId:7}, {...accept, targetId:invite.targetId},
+      {...invite, playerId:8, playerAccount:'Guest', targetId:0x7f000000}
+    ]) await assert.rejects(session.partyChatInput(bad));
+    for (const change of [{name:'Reused'}, {character:{id:0x80000016}}, {character:undefined}]) {
+      world.players.set(7, {...member, ...change});
+      await assert.rejects(session.partyChatInput(invite));
+    }
+    world.apply({kind:'player-list-delete', playerId:7});
+    await assert.rejects(session.partyChatInput(invite));
+    assert.equal(sent.length, 82);
+    console.log('CX party packets=3 focus=16 rejected=11 control=independent');
     ++session.areaGeneration;
     assert.equal((await nativeChatReceipt(session, scope, tell)).accepted, false);
     await assert.rejects(session.hudPanel({...scope, ...focus}));

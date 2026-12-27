@@ -436,7 +436,7 @@ $chatLog = Join-Path $fixture 'chat-send.txt'
 & $godot --headless --audio-driver Dummy --path $project --no-header --quit-after 150 --script res://tools/alloy/chat_send_check.gd -- $env:NWNANALOG_SPELL_PLAYERS 2>&1 |
     Out-File -LiteralPath $chatLog -Encoding utf8
 if ($LASTEXITCODE -or (Select-String -LiteralPath $chatLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
-    !(Select-String -LiteralPath $chatLog -SimpleMatch 'CX chat desktop requests=41' -Quiet)) {
+    !(Select-String -LiteralPath $chatLog -SimpleMatch 'CX chat desktop requests=41 party=19' -Quiet)) {
     Get-Content -LiteralPath $chatLog -Tail 14
     throw 'Outgoing CX desktop requests failed.'
 }
@@ -545,7 +545,8 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat module hours=3 early=3 drawn=3 midnight=retained stale=refused invalid=2 history=stable').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat incoming installed=2 dm=2 bytes=1 clipped=1 rejected=5 stale=refused borrowed=released').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat outgoing sends=11 focus=30 channels=6 tells=5 suppressed=4 echo=bytes identity=retained prefill=3').Count -ne 2 -or
-        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat roster snapshots=6 player0=valid control=2 plate=peer guest=unselected duplicate=atomic delete=clean').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat party invite=2 accept=1 suppressed=4 cancel=clean').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat roster snapshots=7 player0=valid control=2 plate=peer guest=unselected duplicate=atomic delete=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat completion reads=8 loss=1 order=reversed cycle=stable duplicates=collapsed hidden=excluded self=excluded tell=closed travel=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat keys enter=2 scalar=1 erase=2 copy=1 cut=1 paste=1 slash=2 cancel=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat surfaces=2 text=owned focus=released travel=retained disconnect=clean').Count -ne 2 -or

@@ -20,7 +20,7 @@ function players(minor, entries) {
     const name = s => w.writeStringBytes(Buffer.from(s, 'ascii'));
     w.writeBool(0);
     if (minor === 1) w.writeByte(entries.length);
-    for (const [id, creature, account, selected] of entries) {
+    for (const [id, creature, account, selected, first = 'Selected'] of entries) {
       w.writeDword(id);
       w.writeObjectIdServer(creature);
       w.writeBool(0);
@@ -30,7 +30,7 @@ function players(minor, entries) {
       name('');
       if (selected === undefined) continue;
       w.writeObjectIdServer(selected);
-      for (const word of ['Selected', 'Character']) {
+      for (const word of [first, 'Character']) {
         w.writeBool(0);
         name(word);
       }
@@ -70,6 +70,7 @@ export async function chatRosterInputs() {
     assert.equal(s.world.players.get(7).objectId, 0x80000013);
     await receive(control(5, 2, 0, 0x80000004));
     await receive(players(2, [[8, 0x80000023, 'Guest']]));
+    await receive(players(2, [[7, 0x80000014, 'Peer', 0x80000012, 'Other']]));
     await receive(packet(10, 3, w => { w.writeBool(0); w.writeDword(7); }));
     await receive(players(1, []));
     return snapshots;

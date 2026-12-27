@@ -43,7 +43,7 @@ internal static unsafe class ChatRosterCheck
         string path = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".roster";
         using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
         var rows = doc.RootElement;
-        if (rows.GetArrayLength() != 6) throw new InvalidDataException("Missing control changes.");
+        if (rows.GetArrayLength() != 7) throw new InvalidDataException("Missing control changes.");
         IPlayerResolver resolver = input;
         const string same = "Selected Character";
         const uint local = 0x80000003, peer = 0x80000013, other = 0x80000014;
@@ -72,18 +72,24 @@ internal static unsafe class ChatRosterCheck
         Expect(0x80000004, other);
         if (CX.Framework.ClientApi.Message() != IntPtr.Zero || CX.Engine.EngineFn.SendPartyAction != null)
             throw new InvalidOperationException("Offline chat test has an original party sender.");
-        int focus = input.FocusEvents, sent = input.Sent;
-        foreach (string command in new[] { "/invite Selected Character", "/ACCEPT" })
+        var requests = new List<object[]>();
+        int sent = input.Sent;
+        void Submit(string command, string? operation = null, int id = 0, long target = 0,
+            string account = "", bool cancel = false)
         {
             check(0, "");
             check(8, command, command);
-            check(0, "");
+            check(cancel ? 2 : 0, "");
+            var events = input.Events.ToArray();
+            if (events.Length != (operation == null ? 2 : 3) || ChatService.WantsKey || input.Sent != sent)
+                throw new InvalidDataException($"Wrong output for {command}, count={events.Length}.");
             ChatSendCheck.Edge(input, true);
+            if (operation != null && input.Events.Dequeue() != (operation, id, target, account, ""))
+                throw new InvalidDataException($"Wrong party owner or selected character for {command}.");
             ChatSendCheck.Edge(input, false);
-            if (input.Events.Count != 0 || input.Sent != sent)
-                throw new InvalidDataException("Unexpected original party output.");
+            foreach (var row in events) requests.Add([row.Kind, row.Code, row.Id, row.Name, row.Body]);
         }
-        Console.WriteLine($"CX chat original party target={resolver.PartyObjectOf(same):x} focus={input.FocusEvents - focus} actions=0");
+        Submit("/invite Selected Character", "invite", 0, 0x80000002, "Owned account");
         if (resolver.PlayerOfCreature(local) != null) throw new InvalidDataException("Local control did not retire.");
         int mode = ChatKnobs.TellOpen.V;
         try
@@ -102,13 +108,30 @@ internal static unsafe class ChatRosterCheck
             resolver.ResolvePlayer("Guest") != 8 || resolver.PartyObjectOf("Guest") != null)
             throw new InvalidDataException("Guest acquired a selected PC.");
         Deliver(input, rows[4]);
+        Submit("/invite Other Character", "invite", 7, 0x80000012, "Peer");
+        Submit("/ACCEPT", "accept", 0, 0x7f000000);
+        Submit("/invite");
+        Submit("/invite Peer");
+        Submit("/invite Guest");
+        Deliver(input, rows[5]);
+        Submit("/invite Other Character");
+        bool drafts = ChatKnobs.Drafts.V;
+        try
+        {
+            ChatKnobs.Drafts.SetTransient(false);
+            Submit("/accept", cancel: true);
+        }
+        finally { ChatKnobs.Drafts.SetTransient(drafts); }
         if (resolver.CreatureOf(7) != null || resolver.PlayerOfCreature(other) != null ||
             TellTarget.OfLine("Peer", 7, resolver).PlayerId != null)
             throw new InvalidDataException("Deleted player remained addressable.");
-        Deliver(input, rows[5]);
+        Deliver(input, rows[6]);
         if (resolver.LocalIngestId() != null || resolver.OnlineNames().Count != 0 ||
             resolver.PartyObjectOf(same) != null || input.Events.Count != 0)
             throw new InvalidDataException("Roster clear left an identity or a message.");
-        Console.WriteLine("CX chat roster snapshots=6 player0=valid control=2 plate=peer guest=unselected duplicate=atomic delete=clean");
+        string output = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".party";
+        File.WriteAllBytes(output, JsonSerializer.SerializeToUtf8Bytes(requests));
+        Console.WriteLine("CX chat party invite=2 accept=1 suppressed=4 cancel=clean");
+        Console.WriteLine("CX chat roster snapshots=7 player0=valid control=2 plate=peer guest=unselected duplicate=atomic delete=clean");
     }
 }
