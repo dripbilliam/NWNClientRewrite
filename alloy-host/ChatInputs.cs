@@ -445,7 +445,7 @@ internal sealed unsafe partial class ChatConnection
     private int _labels;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _nuiLabel;
     private readonly delegate* unmanaged<long, uint, NuiWorldItemInput*, byte*, int, int*, int*, int> _worldItem;
-    internal int Delivered, Sent, FocusEvents;
+    internal int Delivered;
     internal int StockPresses, StockWheels, StockConsumed;
     internal bool? Foreground { get; set; }
 
@@ -548,26 +548,6 @@ internal sealed unsafe partial class ChatConnection
     }
 
     public bool NuiCovers(float x, float y) => LiveClient.NuiCovers(x, y);
-
-    public byte[] EngineBytes(string text) => WindowInputs.EncodeChat(text);
-
-    public void Send(Channel channel, uint? playerId, string? tellName, string text)
-    {
-        int wire = channel switch
-        {
-            Channel.Talk => 1, Channel.Shout => 2, Channel.Whisper => 3,
-            Channel.Tell => 4, Channel.Party => 6, Channel.DM => 14,
-            _ => throw new InvalidOperationException("Unsupported chat channel.")
-        };
-        ++Sent;
-        Events.Enqueue(("send", wire, playerId is uint id ? id : -1L, tellName ?? "", text));
-    }
-
-    public void Typing(int eventType, int mode)
-    {
-        ++FocusEvents;
-        Events.Enqueue(("typing", eventType, mode, "", ""));
-    }
 
     internal Window? VoiceWindow { get; private set; }
     private long _voiceRevision;

@@ -75,6 +75,16 @@ internal static unsafe class ChatWindowCheck
             present();
             ChatClockCheck.Run(input, present);
             ChatIngestCheck.Run(input, present);
+            // Exercise CX's ordinary editor with no original-game connection.
+            if (ClientApi.Message() != IntPtr.Zero || CX.Engine.EngineFn.NotifyServerGuiEvent != null)
+                throw new InvalidOperationException("An offline trial cannot have an original-game sender.");
+            Check(0, "");
+            if (!TypingSignal.Focused) throw new InvalidDataException("Missing CX focus latch.");
+            Check(8, "Local check", "Local check");
+            Check(0, "");
+            Console.WriteLine($"CX chat original wire focus={input.FocusEvents} sent={input.Sent} pending={input.Events.Count} released={!TypingSignal.Focused}");
+            if (input.FocusEvents != 0 || input.Sent != 0 || input.Events.Count != 0 || TypingSignal.Focused || ChatService.WantsKey)
+                throw new InvalidDataException("Unexpected sender result without an original game.");
             int existing = ChatService.LineCount;
             ChatService.EchoLocal("Chat input");
             int retained = ChatService.LineCount;
