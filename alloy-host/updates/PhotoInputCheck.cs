@@ -5,6 +5,7 @@ using System.Text.Json;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Services.Camera;
+using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -19,7 +20,7 @@ internal sealed partial class LiveArea
         return 0;
     }
 
-    private static unsafe void CheckPhotoInput(DbId camera, Action<CameraService.Gate> tick)
+    private static unsafe void CheckPhotoInput(DbId camera, Action<CameraService.Gate> tick, Action present, bool reentry)
     {
         static void Require(bool ok, string detail)
         {
@@ -49,7 +50,7 @@ internal sealed partial class LiveArea
             motion[0] == 5 && motion[6] != 0, "missing real keymap or pointer.");
 
         PhotoInput.Event reply = default;
-        bool Send(int kind, int code = 0, bool repeat = false, int ctrl = 0, int symbol = 0, int gui = 0, int editing = 0)
+        bool Send(int kind, int code = 0, bool repeat = false, int ctrl = 0, int symbol = 0, int gui = 0, int editing = 0, int back = 0, int strafe = 0)
         {
             int[] fields = new int[kind switch { 1 => 137, 2 => 25, 6 or 9 => 1, _ => 21 }];
             fields[0] = kind;
@@ -64,6 +65,8 @@ internal sealed partial class LiveArea
                 if (kind == 7) fields[11] = code;
                 fields[12] = world.Combat;
                 fields[13] = RustHost.FreeCamActive ? 0 : 1;
+                fields[15] = back;
+                fields[19] = strafe;
                 if (kind == 1) down.CopyTo(fields, 20);
                 if (kind is 1 or 2)
                 {
@@ -73,6 +76,119 @@ internal sealed partial class LiveArea
                 }
             }
             return PhotoInput.Deliver(camera, player, owner, fields, world.Position, -1, out reply);
+        }
+        static RustHost.PhotoAnimView Timeline()
+        {
+            RustHost.PhotoAnimView v;
+            Require(RustHost.cxrs_photo_anim_view(&v) == 1, "missing timeline.");
+            return v;
+        }
+        void CheckPanel()
+        {
+            var panel = UiHost.Windows.Single(w => w.DrawContent?.Method.DeclaringType == typeof(PhotoPanel));
+            bool Hit() => UiHost.HitTest(panel.X + panel.W * .5f, panel.Y + panel.H * .5f) == panel;
+            bool Drawn() => panel.Layer == UiLayer.BelowNui && panel.W > 0 && panel.H > 0 &&
+                UiHostService.Windows(panel.DrawBand).VertN > 0 && Hit();
+            bool Tap(string key) => Send(1, owner.Code(key)) && Send(2, owner.Code(key));
+            Require(Send(1, down[1]) && RustHost.FreeCamActive && PhotoWindow.TakeHud() == 0, "toolset entry.");
+            try
+            {
+                WindowInputs.PublishSession(true, hudHidden: true);
+                present();
+                Require(!GameGate.InGame && GameGate.InWorld && Drawn(),
+                    $"missing panel {panel.W}x{panel.H}, hit={Hit()}, vertices={UiHostService.Windows(panel.DrawBand).VertN}.");
+                Require(Tap("Tab"), "hide panel.");
+                present();
+                Require(!Hit() && !RustHost.PhotoPanelShown && Tap("Tab"), "hidden panel picked.");
+                present();
+                Require(Drawn(), "show panel.");
+                Console.WriteLine("CX photo panel shown=drawn hide=unpicked restored=drawn");
+                // CX keeps edits across visits and stops playback on leave.
+                // Clear only our private test track, via the panel's own Clear command.
+                if (reentry)
+                {
+                    var retained = Timeline();
+                    Require(retained.CamKeys == 2 && retained.State == 0 && retained.Lane == 1,
+                        $"reentry keys={retained.CamKeys} state={retained.State} lane={retained.Lane}.");
+                    const uint clear = 16;
+                    Require(RustHost.cxrs_photo_anim_do(clear, 0, 0) == 1 && Timeline().CamKeys == 0, "clear prior track.");
+                    Console.WriteLine("CX photo reentry retained=2 playing=false clear=accepted");
+                }
+                Require(Timeline().CamKeys == 0 && Tap("K") && Timeline().CamKeys == 1, "first camera key.");
+                Send(0, strafe: 1);
+                for (int i = 0; i < 5; ++i) tick(CameraService.Gate.Active);
+                Require(Tap("K") && Timeline().CamKeys == 2, "second camera key.");
+                Require(Send(1, owner.Code("F4"), ctrl: 1, symbol: layout[1]) && Timeline().CamKeys == 1 &&
+                    Send(1, owner.Code("Y"), ctrl: 1) && Timeline().CamKeys == 2, "undo/redo camera key.");
+                uint saved = Timeline().Stored;
+                Require(Tap("R") && Timeline().Stored == saved + 1 && Timeline().CamKeys == 2, "replace camera point.");
+                Send(0, back: 1);
+                for (int i = 0; i < 42; ++i) tick(CameraService.Gate.Active);
+                Send(0);
+                present();
+                Vector2* points = stackalloc Vector2[2];
+                Vector2* path = stackalloc Vector2[16];
+                uint count = RustHost.cxrs_photo_path_keys(points, 2);
+                byte projected = RustHost.cxrs_photo_path_screen(path, 16);
+                var v = Timeline();
+                Console.WriteLine($"CX photo timeline keys={v.CamKeys} metres={v.CamMetres} lane={v.Lane} markers={count} path={projected}");
+                Console.WriteLine($"CX photo points {points[0]}, {points[1]} samples={path[0]}..{path[15]}");
+                Require(count == 2 && projected == 1 && float.IsFinite(Vector2.Distance(points[0], points[1])) &&
+                    Vector2.Distance(points[0], points[1]) > .01f, "missing camera path.");
+                for (int i = 0; i < 16; ++i)
+                    Require(path[i].X >= 0 && path[i].X < CX.Alloy.PresentTarget.Width &&
+                        path[i].Y >= 0 && path[i].Y < CX.Alloy.PresentTarget.Height, "path outside the live view.");
+                Require(Vector2.Distance(points[0], path[0]) < .1f && Vector2.Distance(points[1], path[15]) < .1f,
+                    "path endpoints do not match markers.");
+                int other = -1;
+                var worker = new System.Threading.Thread(() =>
+                {
+                    Vector2* marker = stackalloc Vector2[2];
+                    other = (int)RustHost.cxrs_photo_path_keys(marker, 2);
+                });
+                worker.Start();
+                worker.Join();
+                Require(other == 0 && RustHost.cxrs_photo_path_keys(points, 2) == 2, "wrong-thread view.");
+                void Drive(int expected)
+                {
+                    var input = new DriveWindow.WindowDrive { Forward = 1, CreatureType = world.CreatureType,
+                        DriveEnabled = 1, AiFlags = 2 };
+                    DriveWindow.BeforeStandalone(camera, ref input);
+                    var stats = DriveWindow.AfterStandalone(input.Ticket, 0);
+                    Require(input.Why == expected && input.Active == (expected == 0 ? 1 : 0) && stats.Sends == 0,
+                        $"playback movement expected={expected} actual={input.Why} active={input.Active}.");
+                }
+                var drive = CameraModes.TopDown.Drive;
+                try
+                {
+                    Require(!PhotoMode.Walk.Enforced && !drive.Enforced && drive.Enforce("1") &&
+                        PhotoMode.Walk.Enforce("0"), "playback settings.");
+                    Require(Tap("P") && Timeline().State == 1, "playback key.");
+                    Drive(10);
+                    Require(PhotoMode.Walk.Enforce("1"), "walk setting.");
+                    Drive(0);
+                    tick(CameraService.Gate.Active);
+                    Require(Tap("P") && Timeline().State != 1, "pause key.");
+                    Drive(10);
+                }
+                finally
+                {
+                    PhotoMode.Walk.Release();
+                    drive.Release();
+                    DriveWindow.StopStandalone(camera);
+                    DriveWindow.StartStandalone(camera);
+                }
+            }
+            finally
+            {
+                if (RustHost.FreeCamActive) Send(1, owner.Code("Escape"));
+                WindowInputs.PublishSession(true);
+                present();
+            }
+            Vector2* retired = stackalloc Vector2[2];
+            Require(PhotoWindow.TakeHud() == 1 && !Hit() && RustHost.cxrs_photo_path_keys(retired, 2) == 0 &&
+                RustHost.cxrs_photo_path_screen(retired, 2) == 0, "panel or path after exit.");
+            Console.WriteLine("CX photo path panel=drawn points=2 samples=16 edit=replace,undo,redo walk=blocked,allowed,paused stale=refused");
         }
         var toggle = PhotoMode.ToggleKey;
         var up = PhotoMode.UpKey;
@@ -106,7 +222,6 @@ internal sealed partial class LiveArea
                 int tab = owner.Code("Tab");
                 Require(Send(1, tab) && !RustHost.PhotoPanelShown && Send(1, tab, true) && !RustHost.PhotoPanelShown &&
                     Send(2, tab) && Send(1, tab) && RustHost.PhotoPanelShown, "Tab panel key.");
-                Require(Send(1, owner.Code("Z"), ctrl: 1) && Send(1, owner.Code("Y"), ctrl: 1), "undo and redo.");
                 float z = RustHost.FreeCamStats().PosZ;
                 Require(Send(1, owner.Code("Space")), "Space press.");
                 tick(CameraService.Gate.Active);
@@ -126,8 +241,7 @@ internal sealed partial class LiveArea
                 tick(CameraService.Gate.Active);
                 var after = RustHost.FreeCamStats();
                 Require(after.PosZ > before.PosZ && after.Roll == before.Roll &&
-                    Send(2, layout[0], symbol: layout[1], editing: 1) &&
-                    Send(1, owner.Code("F4"), ctrl: 1, symbol: layout[1]), "binding, key release or logical undo.");
+                    Send(2, layout[0], symbol: layout[1], editing: 1), "binding or key release.");
                 Require(!Send(1, owner.Code("Escape"), editing: 1) && RustHost.FreeCamActive, "editor lost Escape.");
                 float speed = PhotoMode.Speed.V;
                 Require(Send(7, 1) && PhotoMode.Speed.V > speed && Send(7, -1) &&
@@ -153,6 +267,8 @@ internal sealed partial class LiveArea
                 Require(closed.Warp == 1 && closed.WarpX == press[4] && closed.WarpY == press[5] &&
                     !RustHost.FreeCamActive && PhotoWindow.TakeHud() == 1 && RustHost.PointerCaptureStats().Active == 0 &&
                     PhotoWindow.Close(camera, player).Warp == 0, "drag close did not restore once.");
+                tick(CameraService.Gate.Active);
+                CheckPanel();
                 tick(CameraService.Gate.Active);
             }
             finally

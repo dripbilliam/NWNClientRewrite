@@ -606,7 +606,17 @@ internal static unsafe class WorldSessionCheck
                 if (AlloyRenderer.FrameSeq != seq + 1 || vk.HostFrameHeld || vk.Faults != 0 || !window.Poll())
                     throw new InvalidDataException($"Invalid world frame or window. {vk.LastFault}");
                 if (frame != 0 && (census.named == 0 || census.resolved != census.named || census.standIn != 0))
+                {
+                    for (int r = 0; r < DrawRecipe.High; ++r)
+                    {
+                        if (DrawRecipe.Mesh(r) == null || string.IsNullOrEmpty(DrawRecipe.TexName(r, 0)) ||
+                            DrawRecipe.TexHandle(r, 0) != 0) continue;
+                        var owner = DrawRecipe.Model(r);
+                        Console.WriteLine($"CX unresolved recipe={r} diffuse={DrawRecipe.TexName(r, 0)} " +
+                            $"held={DrawRecipe.Held(r)} model={owner?.Name} refs={(owner == null ? -1 : ModelCache.RefsOf(owner))}");
+                    }
                     throw new InvalidDataException("Installed diffuse textures unresolved. " + TexRegistry.Note());
+                }
                 faces += submitted;
                 if (departingStrike) break;
                 var delivered = LightmapBake.ObserveDelivery();
@@ -732,8 +742,21 @@ internal static unsafe class WorldSessionCheck
                 SpellCatalogCheck.Run(reentry);
                 // These are full scene ticks. Run after the wind and frame-count checks.
                 LiveArea.CheckWorldFollow(camera, scene, placed);
-                PoseSessionCheck.WithPlayer(log, hooks, registry, scene,
-                    player => LiveArea.CheckCameraMode(camera, scene, player, placed));
+                ModelDef? subject = null;
+                PoseSessionCheck.WithPlayer(log, hooks, registry, scene, player =>
+                {
+                    subject = SceneDb.ObjModel[player.Index];
+                    LiveArea.CheckCameraMode(camera, scene, player, placed, PresentDialogFrame, reentry);
+                });
+                // Presenting the panel admits the subject's draw recipes. Exercise
+                // native eviction of just that idle model before the next area.
+                if (subject == null || !ModelCache.Idle(subject) || !ModelCache.Invalidate(subject.Name) ||
+                    ModelCache.Holds(subject))
+                    throw new InvalidDataException("Photo subject did not retire after its last camera.");
+                for (int r = 0; r < DrawRecipe.High; ++r)
+                    if (ReferenceEquals(subject, DrawRecipe.Model(r)))
+                        throw new InvalidDataException("Photo subject retained a recipe after eviction.");
+                Console.WriteLine("CX photo subject idle=true evicted=true recipes=retired");
             }
             if (drive == "strafe")
             {

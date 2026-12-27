@@ -44,15 +44,16 @@ internal sealed partial class LiveArea
             other.Start();
             other.Join();
             Check(result == 0 && PhotoWindow.cxrs_photo_window_stop(0) == 0 && RustHost.FreeCamActive, "wrong owner.");
+            Check(PhotoWindow.cxrs_photo_window_sync(in input, &PhotoWindow.SetHud, null) == 0, "missing view reader.");
             var invalid = input;
             invalid.Controlled ^= 1;
-            Check(PhotoWindow.cxrs_photo_window_sync(in invalid, &PhotoWindow.SetHud) == 0, "replaced the player.");
+            Check(PhotoWindow.cxrs_photo_window_sync(in invalid, &PhotoWindow.SetHud, &PhotoWindow.ReadView) == 0, "replaced the player.");
             invalid = input;
             invalid.ServerMax = float.NaN;
-            Check(PhotoWindow.cxrs_photo_window_sync(in invalid, &PhotoWindow.SetHud) == 0, "nonfinite server limit.");
+            Check(PhotoWindow.cxrs_photo_window_sync(in invalid, &PhotoWindow.SetHud, &PhotoWindow.ReadView) == 0, "nonfinite server limit.");
             invalid = input;
             invalid.Walk = 2;
-            Check(PhotoWindow.cxrs_photo_window_sync(in invalid, &PhotoWindow.SetHud) == 0, "invalid held key.");
+            Check(PhotoWindow.cxrs_photo_window_sync(in invalid, &PhotoWindow.SetHud, &PhotoWindow.ReadView) == 0, "invalid held key.");
 
             input.HudVisible = 0;
             input.Forward = input.TurnRight = 1;

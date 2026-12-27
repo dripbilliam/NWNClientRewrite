@@ -38,8 +38,37 @@ namespace NWNAnalog.AlloyHost
             internal int Forward, Back, TurnLeft, TurnRight, StrafeLeft, StrafeRight, Walk;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct View
+        {
+            internal Vector3 Eye;
+            internal Quaternion Rot;
+            internal float Fov, Width, Height, Near;
+            internal int WindowWidth, WindowHeight;
+        }
+
+        // The camera can move between input delivery and PhotoPanel.DrawGuides.
+        // Borrow from the same published camera at the time CX asks to project.
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+        internal static byte ReadView(uint camera, uint player, View* view)
+        {
+            DbId db = new(camera);
+            if (view == null || !Matches(db, player) || !SceneDb.Cameras.Valid(db) ||
+                WorldShaderInputs.CameraOwner is not { } owner || owner.Id != db) return 0;
+            int i = db.Index;
+            if (!SceneDb.Scenes.Valid(SceneDb.CamScene[i])) return 0;
+            *view = new()
+            {
+                Eye = DbCamera.PosOf(db), Rot = DbCamera.RotOf(db), Fov = DbCamera.ViewAngleOf(db),
+                Width = SceneDb.CamViewW[i], Height = SceneDb.CamViewH[i], Near = SceneDb.CamNear[i],
+                WindowWidth = CX.Alloy.PresentTarget.Width, WindowHeight = CX.Alloy.PresentTarget.Height
+            };
+            return 1;
+        }
+
         [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
-        internal static extern byte cxrs_photo_window_sync(in Inputs input, delegate* unmanaged[Cdecl]<int, void> hud);
+        internal static extern byte cxrs_photo_window_sync(in Inputs input, delegate* unmanaged[Cdecl]<int, void> hud,
+            delegate* unmanaged[Cdecl]<uint, uint, View*, byte> view);
         [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
         internal static extern byte cxrs_photo_window_stop(uint camera, int* warp = null);
 
@@ -62,9 +91,9 @@ namespace NWNAnalog.AlloyHost
         internal static void Sync(DbId camera, in Inputs input)
         {
             ref var world = ref CameraWindow.StandaloneInputs(camera);
-            if (sizeof(Inputs) != 64 || world.WorldCamera != camera.Value || input.Camera != world.WorldCamera ||
+            if (sizeof(Inputs) != 64 || sizeof(View) != 52 || world.WorldCamera != camera.Value || input.Camera != world.WorldCamera ||
                 input.Controlled != world.Controlled || input.CreatureType != world.CreatureType ||
-                CameraWindow.StandaloneSolves == 0 || cxrs_photo_window_sync(in input, &SetHud) != 1)
+                CameraWindow.StandaloneSolves == 0 || cxrs_photo_window_sync(in input, &SetHud, &ReadView) != 1)
                 throw new InvalidOperationException("CX refused the active Photo Mode camera inputs.");
             // The prior HUD can consume its final release until the next
             // successful admission. Never deliver it to the next window.
