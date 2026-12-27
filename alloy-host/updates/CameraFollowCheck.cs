@@ -164,6 +164,7 @@ internal sealed partial class LiveArea
                 b.PitchClamp = 0;
                 Tick(CameraService.Gate.Active);
                 CheckWindowPhoto(camera, Tick);
+                NWNAnalog.Upgrade.ServerReceiverCheck.Camera(camera, Tick, log);
                 CheckPhotoInput(camera, Tick, present, reentry, log, hooks);
                 CheckWindowDrive(camera, Tick);
                 stale = input;

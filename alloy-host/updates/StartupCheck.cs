@@ -50,6 +50,14 @@ internal static class StartupCheck
                 args.Length == 3 ? args[1] : "First", args.Length == 3 ? args[2] : "Second");
             return;
         }
+        if (args is ["--server-receiver"])
+        {
+            using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
+            new CX.Services.Camera.PhotoModeService().Initialize(log, owner.Hooks);
+            ServerReceiverCheck.Run(log, owner.Hooks);
+            if (!new Checker(log).ExpectFlushed()) throw new InvalidDataException("CX server receiver checks failed.");
+            return;
+        }
         if (args is ["--photo-startup"])
         {
             using var owner = new NWNAnalog.AlloyHost.RendererSession(log);

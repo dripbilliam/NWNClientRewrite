@@ -5,6 +5,11 @@ using CX.Services.Hotkeys;
 using CX.Services.Camera;
 using CX.Services.Perf;
 using CX.Ui;
+#if NWNANALOG_STANDALONE
+using CameraPolicy = CX.Services.Camera.PhotoMode;
+#else
+using CameraPolicy = CX.Services.Camera.FreeCam;
+#endif
 
 namespace NWNAnalog.AlloyHost;
 
@@ -25,8 +30,8 @@ public static unsafe partial class LiveClient
         readout = _checkReadout ? new { drawn = ReadoutDrawn(), bound = ServerPing.StandaloneBound,
             worker = ServerPing.StandaloneRunning, reply = ServerPing.LastMs >= 0 } : null,
         pingRetired = !ServerPing.StandaloneBound && !ServerPing.StandaloneRunning && ServerPing.LastMs < 0,
-        enforced = CX.Services.Camera.FreeCam.Enabled.Enforced,
-        enabled = CX.Services.Camera.FreeCam.Enabled.V,
+        enforced = CameraPolicy.Enabled.Enforced,
+        enabled = CameraPolicy.Enabled.V,
         session = ServerPolicy.Session
     };
     private static readonly Queue<(string Kind, int Number, string Text)> DeviceEvents = [];

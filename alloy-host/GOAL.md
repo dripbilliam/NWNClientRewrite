@@ -1723,6 +1723,12 @@ Before approval, verified published main 7e50339240d2797f10ae6a7612712adeb9de803
 
 Authorize only the input reads in that one OnKey method on the separate branch. Bind its Enter, keypad Enter, Escape, Tab, up and down values and its existing TextInput field overload through PhotoEditor.Bridge.cs using the window's installed editor table and per-event clipboard. Keep the original SDL path, focus, text, nudge, commit, cancel and selection decisions in CX. Use the existing UiHost dispatch for pointer and text. Do not introduce a second panel, key translation, independent clipboard poll, or synthetic game event.
 
+### 230. Bind v0.18.6 HotkeyServerLinkService to the accepted connection for #54
+
+Before carrying forward the approved receiver access, verified published main c9ce709d918785bfd1c80d2678d1efba6b43be7c and matching standalone bundle 6b467ac0647ce3f2448ceca8b702058e32e7d128 against the pristine release. Compiling LiveServerLink with unmodified v0.18.6 found StartStandalone, ReceiveStandalone and StopStandalone missing. Initialize requires original game symbols. Its only Rust entry sets callbacks and then installs HandleServerToPlayerMessage. Calling on_inbound directly would set the live game message pointer, pass unrelated traffic to original-game observers and return success even for an unhandled envelope without a trampoline. The three private callbacks on the nonpartial managed type and the dispatcher inside that private Rust hook cannot be reached by an external binding alone.
+
+Use only the approved connection lifetime, raw frames and CX UI event output. Expose the exact shared packet dispatch in isolated server_link.rs and declare the separate server_link_bridge.rs module in services.rs. Allow a partial declaration, share the existing /policy registration and contain standalone callback failures for the two unguarded unmanaged callbacks in HotkeyServerLinkService.cs. Keep lifecycle, binding and error reporting in project HotkeyServerLink.Bridge.cs. Preserve the original game hook, observer fallthrough, packet limits, policy containment and consent decisions. No new key capture, grant, fake message object, duplicate parser or per-area policy reset.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

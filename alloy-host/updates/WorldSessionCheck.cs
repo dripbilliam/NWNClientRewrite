@@ -188,9 +188,12 @@ internal static unsafe class WorldSessionCheck
                 Console.WriteLine($"CX shadow departure before slot={casting.FrameSeq} " +
                     $"views={CasterPass.LastViews} sun={CasterPass.CascadeCount} cubes={CasterPass.CubeCount}");
                 int seq = AlloyRenderer.FrameSeq;
-                if (!TextureRetirement.LeaveModule() || AlloyRenderer.RetireStandaloneModule() ||
-                    GameGate.InModule || seq != AlloyRenderer.FrameSeq)
-                    throw new InvalidDataException("CX must retire one module without advancing the frame.");
+                ServerReceiverCheck.ObserveDeparture(log, () =>
+                {
+                    if (!TextureRetirement.LeaveModule() || AlloyRenderer.RetireStandaloneModule() ||
+                        GameGate.InModule || seq != AlloyRenderer.FrameSeq)
+                        throw new InvalidDataException("CX must retire one module without advancing the frame.");
+                });
                 DbFeed.FoldFrame();
                 BeamSessionCheck.Retired();
                 LightmapBake.ReleaseIdle();
