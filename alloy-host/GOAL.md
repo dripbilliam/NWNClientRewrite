@@ -1393,6 +1393,12 @@ Self-approved after verifying origin/main 7bd7239dd889eadf6f2bd4a374cd74e649ccc5
 
 On the separate update branch allow the standalone InventoryNative.Gold getter to read the admitted player purse. Make QuantityPrompt partial and let its two ShowGold label reads and Key comparisons take the attached window inputs. Use guarded comparisons for the existing switch labels so they can use instance keys. Preserve all original key values for the original game and unbound CX checks, all case bodies, Rust digit handling, mode rules and callbacks. Keep per-instance binding, actual keypad codes, label source, release and the connection to the popup's existing Escape callback in NWNAnalog InventoryGold.Bridge.cs. No host editor, SDL translation, new window, ordering rule, gold debit, original startup change or pristine edit. Cursor drawing, face jobs and trade-specific actions are outside this exception.
 
+### 175. Give DrawGold the actual pointer and the catalog texture for its named icon
+
+Self-approved after verifying origin/main 23eefe659843553cdcce7764d7e82235074e2172 and matching v0.18.6 bundle 3d9b619959da1703c4bafcf1e6f3a3a85b4160a9. The two installed Vulkan catalogs on entry and reentry emitted the 594-vertex popup and confirmed a real carry. Even with the player pointer supplied, every visit produced zero prompt icon vertices and zero carry vertices. DrawGold checks EngineFn.SdlGetMouseState directly. The prompt calls TextRig.DrawIcon with a method-local rectangle, which returns before drawing without the original texture manager. Existing player, skin, catalog and pointer registration cannot satisfy those checks. A separate host draw would repeat CX placement and rendering.
+
+Only in InventoryService.Gold.cs on the isolated branch select the active player pointer in place of the SDL read and use TextRig.DrawIconTid for the same icon name, rectangle and alpha with the session texture ID. Keep the durable pointer separate from the single-use world hit and release the prompt texture reference with the player registration in project bridges. CX continues to own the prompt, cursor skin, amount text, coordinates, draws, residency and release. No extra render pass, skin override, global texture change, fake original handle, trade change or pristine edit.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

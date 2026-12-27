@@ -13,10 +13,20 @@ namespace CX.Services.Inventory
         private (int X, int Y)? _pixel;
         private Pick? _nextPick, _pick;
 
+        // The cursor follows the last window position. The world pick still
+        // expires at the end of its one matching pointer event.
+        internal (int X, int Y)? CursorPixel { get; private set; }
+
         internal void WorldPixel(int x, int y)
         {
             ClearWorld();
-            _pixel = (x, y);
+            CursorPixel = _pixel = (x, y);
+        }
+
+        internal void LosePointer()
+        {
+            CursorPixel = null;
+            ClearWorld();
         }
 
         internal void WorldFacts(WorldHit hit, int associate, uint master, bool container)

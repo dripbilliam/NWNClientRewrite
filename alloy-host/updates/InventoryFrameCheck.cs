@@ -168,7 +168,26 @@ internal static unsafe class InventoryFrameCheck
                 return count;
             }
             int promptVertices = InventoryService.CheckGoldVertices;
-            int icons = PopVertices(UiDrawKind.Icon);
+            var icon = InventoryService.CheckGoldIcon;
+            if (icon.IsNull || !TexRegistry.Valid(icon) || TexRegistry.ResrefOf(icon) != "ir_buy")
+                throw new InvalidDataException("Gold prompt did not acquire the installed icon.");
+            for (int i = 0; i < 12 && !TexRegistry.Resident(icon); ++i) present();
+            present();
+            if (!TexRegistry.TryResident(icon, out uint tid, out _) || tid == 0)
+                throw new InvalidDataException("CX did not upload the gold prompt icon.");
+            int icons = 0;
+            foreach (var cmd in layer.Cmds.AsSpan(0, layer.CmdN))
+                if (cmd.Kind == UiDrawKind.Icon && cmd.Tex == tid)
+                {
+                    icons += cmd.Count;
+                    for (int v = cmd.First; v < cmd.First + cmd.Count; ++v)
+                    {
+                        int offset = v * VertexBatch.Floats;
+                        if (!gold.Contains(layer.Verts[offset] + cmd.OffX, layer.Verts[offset + 1] + cmd.OffY))
+                            throw new InvalidDataException("Gold icon outside the prompt.");
+                    }
+                }
+            if (icons != 6) throw new InvalidDataException($"Unexpected number of gold icon vertices: {icons}.");
             if (promptVertices <= 0 || PopVertices(UiDrawKind.Text) < promptVertices ||
                 UiHost.HitTest(gold.X + gold.W / 2, gold.Y + gold.H / 2)?.Layer != UiLayer.Popup)
                 throw new InvalidDataException($"Missing drawn CX gold popup vertices={promptVertices} text={PopVertices(UiDrawKind.Text)}.");
@@ -188,11 +207,29 @@ internal static unsafe class InventoryFrameCheck
             if (gold.Open || InventoryService.CheckGoldCarry != 1 || !UiHost.AnySuppressChords)
                 throw new InvalidDataException("Gold did not transfer to the cursor.");
             int carryVertices = InventoryService.CheckGoldVertices;
+            (float X, float Y) AmountOrigin()
+            {
+                var batch = InventoryService.GoldBatch;
+                if (carryVertices <= 0 || batch.Length != carryVertices * VertexBatch.Floats)
+                    throw new InvalidDataException("Empty CX carried amount.");
+                foreach (var cmd in layer.Cmds.AsSpan(0, layer.CmdN))
+                    if (cmd.Kind == UiDrawKind.Text && cmd.Count == carryVertices &&
+                        layer.Verts.AsSpan(cmd.First * VertexBatch.Floats, batch.Length).SequenceEqual(batch))
+                        return (batch[0] + cmd.OffX, batch[1] + cmd.OffY);
+                throw new InvalidDataException("Carried amount missing from popup submissions.");
+            }
+            var start = AmountOrigin();
+            player.WorldPixel(161, 105);
+            HudPointer.Route(player, 0, false, 161, 105, 0, false, false);
+            present();
+            var moved = AmountOrigin();
+            if (Math.Abs(moved.X - start.X - 61) > 0.01 || Math.Abs(moved.Y - start.Y - 25) > 0.01)
+                throw new InvalidDataException($"Gold caption stayed at {start} or moved to {moved}.");
             Key(0);
             present();
             if (InventoryService.CheckGoldCarry != 0 || !first.Open || !second.Open || InventoryService.StandaloneKeyboard)
                 throw new InvalidDataException("Inventory lost its native modal or retained a carry.");
-            Console.WriteLine($"CX inventory gold frame reentry={reentry} text={promptVertices} clamped=matched icons={icons} carry={carryVertices} cancel=clean");
+            Console.WriteLine($"CX inventory gold frame reentry={reentry} text={promptVertices} clamped=matched icons={icons} carry={carryVertices} move=matched cancel=clean");
             InventoryService.SetAssociateVisible(false, false);
             InventoryService.ReleaseAssociate();
             other.EndBackpack();
@@ -211,6 +248,8 @@ internal static unsafe class InventoryFrameCheck
             ownIcons.Dispose();
             InventoryKnobs.Enabled.SetTransient(enabled);
         }
+        if (player.CursorPixel != null || !InventoryService.CheckGoldDetached || InventoryNative.Gold() != 0)
+            throw new InvalidDataException("Gold state survived inventory retirement.");
         if (ItemArtwork.Standalone || owners.Count != 0 || TextRig.InventoryHasFaces() || !previous.SequenceEqual(UiHost.Windows))
             throw new InvalidDataException("Inventory session survived release.");
         Console.WriteLine($"CX inventory search reentry={reentry} player=filtered associate=filtered other=unchanged solo=matched restored=all");

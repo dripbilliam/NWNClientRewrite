@@ -1,5 +1,7 @@
 #if NWNANALOG_STANDALONE
+using CX.Alloy.Db;
 using CX.Framework;
+using CX.Services.Radial;
 using CX.Ui;
 
 namespace CX.Services.Inventory
@@ -9,8 +11,48 @@ namespace CX.Services.Inventory
         // The second window has its own balance and cannot spend it.
         internal static int PlayerPurse => PanelInput is { HasPlayerRepository: true } player ? player.Gold : 0;
 
-        private static void BindGold(Window popup, ReadOnlySpan<int> keys, Func<uint, string> word)
+        private static TexRegistry.ITextureFiles? _goldCatalog;
+        private static TexId _goldIcon;
+
+        private static int GoldTexture(string name)
         {
+            if (PanelInput is not { HasPlayerRepository: true } || _goldCatalog == null ||
+                !ReferenceEquals(_goldCatalog, TexRegistry.TextureFiles))
+                throw new InvalidOperationException("Detached inventory gold catalog.");
+            if (_goldIcon.IsNull)
+            {
+                var id = ItemArtwork.AcquireIcon(name, TexKind.Plain);
+                try { TexRegistry.CheckCatalogAccess(); }
+                catch { TexRegistry.Release(id); throw; }
+                _goldIcon = id;
+            }
+            return TextRig.ResolveSized(_goldIcon, out _, out _);
+        }
+
+        private static bool GoldPointer(out int x, out int y)
+        {
+            if (PanelInput is { HasPlayerRepository: true, CursorPixel: { } pixel })
+            {
+                (x, y) = pixel;
+                return true;
+            }
+            x = y = 0;
+            return false;
+        }
+
+        private static void ReleaseGold()
+        {
+            if (!_goldIcon.IsNull) TexRegistry.Release(_goldIcon);
+            _goldIcon = default;
+            _goldCatalog = null;
+        }
+
+        private static void BindGold(Window popup, ReadOnlySpan<int> keys, Func<uint, string> word,
+                                     TexRegistry.ITextureFiles files)
+        {
+            if (_goldCatalog != null || !_goldIcon.IsNull)
+                throw new InvalidOperationException("Previous inventory gold catalog is active.");
+            _goldCatalog = files;
             _gold.BindField(keys, word);
             // UiHost recognizes SDL Escape. Bind this window's actual Escape
             // to the same CX callback for both the dialog and cursor carry.

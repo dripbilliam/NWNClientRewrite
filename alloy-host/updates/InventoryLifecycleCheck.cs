@@ -905,6 +905,20 @@ namespace NWNAnalog.Upgrade
                     throw new InvalidDataException("Opened an empty purse.");
             }
             finally { player.Gold = balance; }
+            OpenGold(player, own, primary);
+            Press(13, 1);
+            if (!Key(1) || InventoryService.CheckGoldCarry != 1)
+                throw new InvalidDataException("Missing gold carry before modal.");
+            player.Modal = true;
+            bool suppression = UiHost.AnySuppressChords;
+            bool captured = Pointer(player, 1, true, x, y, gui: true);
+            Pointer(player, 1, false, x, y, gui: true);
+            Console.WriteLine($"CX inventory gold modal suppression={suppression} captured={captured} carry={InventoryService.CheckGoldCarry}");
+            if (commands.Count != 0 || UiHost.HasPointerGrab || InventoryService.StandaloneKeyboard)
+                throw new InvalidDataException("Modal issued a gold action or retained input.");
+            player.Modal = false;
+            if (InventoryService.CheckGoldCarry > 0 && !Key(0))
+                throw new InvalidDataException("Unreleased gold cursor after modal.");
             const string route = "inventory.gold.route";
             string previous = ServerPolicy.Str(route, "");
             try
@@ -1708,6 +1722,9 @@ namespace CX.Services.Inventory
         internal static QuantityPrompt CheckGoldPrompt => _gold;
         internal static int CheckGoldVertices => _goldState.Batch?.VertexCount ?? 0;
         internal static int CheckGoldCarry => _goldState.Carry;
+        internal static CX.Alloy.Db.TexId CheckGoldIcon => _goldIcon;
+        internal static bool CheckGoldDetached => _goldIcon.IsNull && _goldCatalog == null && _goldState.Batch == null;
+        internal static ReadOnlySpan<float> GoldBatch => _goldState.Batch!.AsSpan();
     }
 }
 

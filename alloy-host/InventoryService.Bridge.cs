@@ -88,7 +88,7 @@ namespace CX.Services.Inventory
                 if (!_ready) StartPlayerWindows();
                 _skin.Raw.BindCatalog(files);
                 _inv.BindWindowKeys(keys);
-                BindGold(_goldState.Win!, keys, input.Word);
+                BindGold(_goldState.Win!, keys, input.Word, files);
                 _inv.Word = input.Word;
                 _inv.NameOf = input.ItemName;
                 BindSearchFocus(_inv, _window!);
@@ -117,7 +117,7 @@ namespace CX.Services.Inventory
                 StandaloneInput.Modal = false;
                 StandaloneInput.ResetControl();
                 StandaloneInput.ResetInteraction();
-                StandaloneInput.ClearWorld();
+                StandaloneInput.LosePointer();
             }
             RustHost.InvSetArmed(false);
             _inv.HoverItem = null;
@@ -140,6 +140,7 @@ namespace CX.Services.Inventory
             WindowSnap.Unregister(WindowSnap.Order.Inventory);
             ServerPolicy.ForbidKnobs(PolicyPrefix);
             _warmup.Reset();
+            ReleaseGold();
             _skin.Raw.ReleaseStandalone();
             TextRig.ReleaseInventoryFaces(_scale.Owner, "inventory.gold");
             _inv = new();

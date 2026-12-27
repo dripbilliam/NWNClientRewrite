@@ -471,6 +471,9 @@ foreach ($sessionLog in $log,$modelLog) {
         throw 'Missing stock or custom quickbar snapping, grid or withdrawal.'
     }
     foreach ($visit in 'False','True') {
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX inventory gold frame reentry=$visit text=[1-9]\d* clamped=matched icons=6 carry=[1-9]\d* move=matched cancel=clean$").Count -ne 1) {
+            throw "Missing drawn gold controls or cursor on reentry=$visit"
+        }
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX inventory release reentry=$visit ownerHits=matched close=independent windows=clean faces=clean$").Count -ne 1) {
             throw 'Missing owner-specific inventory submissions or release.'
         }
