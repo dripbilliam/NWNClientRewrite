@@ -1469,6 +1469,12 @@ Verified 6a2e3615ab65e6c62b7bd1184c9582765b31b9af on origin/main with matching b
 
 Self-approved only the two guarded points in the separate DialogService.cs. After accepting an entry clear the previous standalone reply page until its server page arrives, and stop before overlay activation for a stock node. Keep the same node out of RebuildLocked on replies and later settings changes. Leave the decision, reply decoding and classification, original executable, Rust and drawing code intact. Keep the data lifetime and checks in project bridge files. No key or action exception here.
 
+### 188. Give CX the row picked on the installed v0.18.6 dialog
+
+Verified dd53cd8c1d73236170fc14897b2de07342f2ece2 on origin/main with standalone bundle 161d0de2a4a794fa7a22213d654ee5cfbfbbb619. All 12 picks resolved to the offered row through the installed panel. ChatInputs.CxChatPointer still reports CS0117 for the missing StockPick. The panel has no independent action table. CX's Select is private and consumes a display row. Sending the row as a reply index or calling the protocol directly would bypass its availability, local End and pending rules.
+
+Use the approved project-side partial DialogStock.Bridge.cs to give Select only the row hit on a currently open stock page. Keep all CX choice rules. Exercise the real sender with one selection per installed page before considering any change to that boundary. No source edits, new outbound sender, key handling or alternate panel under this exception.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

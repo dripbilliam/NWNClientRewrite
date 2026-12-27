@@ -206,6 +206,15 @@ public sealed unsafe partial class DialogService
                         !offered.Selectable(i))
                         throw new InvalidDataException("Stock reply differed from the current server row.");
                 Console.WriteLine($"CX stock handoff page={page} rows={offered.Length} current=True overlay=False");
+                StockPick(offered.Length);
+                if (!_open) throw new InvalidDataException("An invalid display row consumed the offer.");
+                var point = area.ConversationPoint(0);
+                int hit = area.ConversationHit(point.X, point.Y);
+                if (hit != 0) throw new InvalidDataException("No first reply.");
+                StockPick(hit);
+                if (_open || !StandaloneStock) throw new InvalidDataException("Stock choice did not enter the wait state.");
+                StockPick(hit);
+                Console.WriteLine($"CX stock selected owner={owner} page={page} row={hit} waiting=True");
             }
 
             // Disconnect on stock with the same owner and page available on reentry.

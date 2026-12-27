@@ -9,6 +9,11 @@ public sealed unsafe partial class DialogService
         => StandaloneStock ? (_dialogId, _pageId, _speakerName, _npcText, _portraitResref)
             : throw new InvalidOperationException("No stock dialog entry.");
 
+    internal static void StockPick(int row)
+    {
+        if (StandaloneStock && _open) Select(row);
+    }
+
     // The original game would receive these records through its GUI hooks.
     // Rust has already chosen the owner and notified Interact. Lend the
     // returned records to the same message handlers while they remain pinned.
