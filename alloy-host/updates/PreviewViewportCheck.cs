@@ -145,9 +145,10 @@ internal static unsafe class PreviewViewportCheck
             return Inventory[clientId];
         }
 
+        internal readonly WindowLookCheck Icons = new();
         public NuiItemIcons.IconSource? Make(int baseItem, byte gender, byte effect, ReadOnlySpan<ushort> models,
             ReadOnlySpan<byte> colors, ReadOnlySpan<byte> partColors) =>
-            throw new InvalidOperationException("A 3D item requested an icon.");
+            Icons.Make(baseItem, gender, effect, models, colors, partColors);
     }
 
     private static void CheckMirrorRules(NuiSourceEffect[] sample)
@@ -391,7 +392,7 @@ internal static unsafe class PreviewViewportCheck
             StandinWindowCheck.Run(log, document!.Context, PresentArt);
             ReleaseOwner();
             OpenOwner(3);
-            byte[] plain = artwork.Run(document!.Context, PresentArt);
+            byte[] plain = artwork.Run(document!.Context, PresentArt, inputs.Icons, ItemInputs.Helmet);
             WindowNamedImageCheck.Run(document.Context, PresentRegion, plain);
             slot = LoadWidget();
             primed = NuiFlush.StandaloneFrames;
@@ -1651,6 +1652,7 @@ internal static unsafe class PreviewViewportCheck
             if (caps.Count(p => p == ("cx_cap_nuirender", 1)) != 1 || caps.Count(p => p == ("cx_cap_policy", 1)) != 1)
                 throw new InvalidDataException("Missing or repeated CX window capabilities.");
             Console.WriteLine($"CX NUI capabilities owner={serial} record=1 policy=1 item={caps.Count(p => p.Name == "cx_cap_itemicon")} look={caps.Count(p => p.Name == "cx_cap_lookicon")} models={caps.Count(p => p.Name == "cx_cap_modelview")}");
+            WindowLookCheck.Gates(ctx, ItemInputs.Helmet, serial == 3);
             if (serial == 1) ServerWindowPolicyCheck.Run(ctx);
             document = new ServerNuiWindow(ctx, serial, serial + 100, "modelview", ModelDocument, OnEvent);
             Update("target", "model:plc_x0_jar");
@@ -1703,7 +1705,7 @@ internal static unsafe class PreviewViewportCheck
             owner = null;
             if (!NuiItemIcons.InputsReleased) throw new InvalidDataException("Leaked window image inputs or scratch.");
             RequireRejection(() => NuiFlush.UnbindStandalone(ctx));
-            if (Capabilities.Collect(Product.Version).Any(p => p.Name is "cx_cap_nuirender" or "cx_cap_policy") ||
+            if (Capabilities.Collect(Product.Version).Any(p => p.Name is "cx_cap_nuirender" or "cx_cap_policy" or "cx_cap_itemicon" or "cx_cap_lookicon") ||
                 RustHost.NuiCxArmed || NuiFlush.OwnsStandalone(ctx) || NuiFlush.StandaloneLive || VkTextures.Has(atlas) ||
                 NuiFlush.StandaloneCommands != 0 || NuiFlush.StandaloneFrames != 0 || NuiFlush.StandaloneLayers != 0)
                 throw new InvalidDataException("CX retained window state or its font atlas.");

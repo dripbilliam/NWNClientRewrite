@@ -55,6 +55,26 @@ internal static class StartupCheck
                 args.Length == 3 ? args[1] : "First", args.Length == 3 ? args[2] : "Second");
             return;
         }
+        if (args is ["--nui-icons-original"])
+        {
+            using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
+            CX.Services.Nui.NuiItemIcons.Init(log, owner.Hooks);
+            List<(string, int)> images = [];
+            try
+            {
+                Capabilities.Advertise((name, value) =>
+                {
+                    if (name is "cx_cap_itemicon" or "cx_cap_lookicon") images.Add((name, value));
+                });
+                if (images.Count != 0) throw new InvalidDataException("Original NUI icons armed without game hooks.");
+                Capabilities.Refresh();
+                if (!images.SequenceEqual([("cx_cap_itemicon", 0), ("cx_cap_lookicon", 0)]))
+                    throw new InvalidDataException("Unexpected NUI registration.");
+            }
+            finally { Capabilities.DisconnectStandalone(); }
+            Console.WriteLine("CX original NUI icons registered=2 available=0");
+            return;
+        }
         if (args is ["--login-original"])
         {
             using var owner = new NWNAnalog.AlloyHost.RendererSession(log);

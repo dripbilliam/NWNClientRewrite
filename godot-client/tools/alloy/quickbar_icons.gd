@@ -110,7 +110,14 @@ static func look_icon(ui, item: Dictionary, gender_byte: int) -> Variant:
 	if plan.is_empty(): return []
 	var names: Array[String] = []
 	var rows := PackedInt32Array()
-	if not _item_layers(decoder, plan, ui.catalog, names, rows).is_empty(): return null
+	# For an appearance the CX image service owns DefaultIcon. Missing
+	# primary art means no constructed icon. Armor supplies all candidates.
+	if plan.kind != "armor" and ClassDB.class_exists(BACKEND) and ClassDB.class_has_integer_constant(BACKEND, &"CX_ARMOR_CANDIDATES"):
+		for layer in plan.layers:
+			if not ui.catalog.has_resource(layer.primary, int(layer.type)): return []
+			names.append(layer.primary)
+			if int(layer.type) == 6 and not _palette(layer.palette, rows).is_empty(): return null
+	elif not _item_layers(decoder, plan, ui.catalog, names, rows).is_empty(): return null
 	return [kind, ItemIcon.number(base.get("InvSlotWidth")), ItemIcon.number(base.get("InvSlotHeight")), names, rows]
 
 # Read the received item's icon without entering any CX publication callback.

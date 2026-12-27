@@ -207,6 +207,26 @@ func send_hand_inputs(catalog) -> bool:
 		tables[name] = parser.parse(catalog.get_resource(name, 2017).get_string_from_ascii())
 		if not check(parser.failure.is_empty(), "Missing armor table " + name): return false
 	var ui := {"text":{"tables":tables}, "catalog":catalog}
+	# Send CX the same source fields the live look callback returns.
+	var helm_words := PackedInt32Array()
+	helm_words.resize(19)
+	helm_words[0] = 1
+	var icon_helm := {"baseItem":17, "parts":Array(helm_words), "colors":[1,2,3,4,5,6]}
+	var primary: Variant = Bar.look_icon(ui, icon_helm, 0)
+	if not check(primary is Array and primary.size() == 5 and primary[3] == ["ihelm_001"], "Missing installed look helmet"): return false
+	hands["look_helm"] = {"kind":primary[0], "width":primary[1], "height":primary[2], "names":primary[3], "rows":Array(primary[4])}
+	icon_helm.parts[0] = 999
+	if not check(Bar.look_icon(ui, icon_helm, 0) == [], "Missing look should go to CX"): return false
+	for base_id in tables.baseitems.orderedRows.size():
+		var base_row: Dictionary = tables.baseitems.orderedRows[base_id]
+		var default_name := str(base_row.get("DefaultIcon", "")).to_lower()
+		if default_name in ["", "****"] or not catalog.has_resource(default_name, 3): continue
+		if int(str(base_row.get("ModelType", "-1"))) != 0 or not str(base_row.get("EquipableSlots", "")).begins_with("0x"): continue
+		icon_helm.baseItem = base_id
+		if Bar.look_icon(ui, icon_helm, 0) == []:
+			hands["look_default"] = {"base":base_id, "name":default_name}
+			break
+	if not check(hands.has("look_default"), "No installed default icon row"): return false
 	var item := {"baseItem":record.root.BaseItem, "parts":Array(words), "colors":Array(colors)}
 	for state in ["installed", "tinted", "missing"]:
 		if state == "tinted":

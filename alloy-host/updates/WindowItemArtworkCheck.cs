@@ -13,7 +13,7 @@ internal sealed class WindowItemArtworkCheck
 
     internal bool Disclosed(uint id) => id != 0 && id == _disclosed;
 
-    internal unsafe byte[] Run(nint context, Func<uint, byte[]> present)
+    internal unsafe byte[] Run(nint context, Func<uint, byte[]> present, WindowLookCheck looks, string helmet)
     {
         using var window = new ServerNuiWindow(context, 205, 205, "itemart",
             """{"root":{"type":"image","value":"@item:2a?1"}}""",
@@ -65,6 +65,7 @@ internal sealed class WindowItemArtworkCheck
             }
             catch (ArgumentException) { }
             Retained(helm);
+            looks.Run(context, helmet, present, player, item, key);
             string originalName = held!.Name;
             player.Set(item, IconKind.Layered, 2, 2, true, ["ihelm_001"],
                 [36,284,784,789,1038,1042,1296,1303,1543,1544]);

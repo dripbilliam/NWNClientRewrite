@@ -50,12 +50,28 @@ namespace NWNAnalog.Upgrade
             bool Admitted(uint id) => id == client && _disclosed;
             Publish();
 
+            // Registering providers cannot advertise support before the
+            // recorder and native policy session accept this exact owner.
+            using (var waiting = NuklearContext.FromEmbeddedFont(log))
+            {
+                NuiItemIcons.StartStandalone(waiting.Live.Context, log, Admitted, () => this);
+                try { ExpectUnbound(); }
+                finally { NuiItemIcons.StopStandalone(waiting.Live.Context); }
+            }
+
+            static void ExpectUnbound()
+            {
+                if (Capabilities.Collect(Product.Version).Any(k => k.Name is "cx_cap_itemicon" or "cx_cap_lookicon"))
+                    throw new InvalidDataException("The item input alone advertised image support.");
+            }
+
             // First take the only context, then fail a server bind after its
             // item inputs attach. A later owner must be able to start.
             using (var foreign = NuklearContext.FromEmbeddedFont(log))
             {
                 foreign.Bind();
                 Rejected(() => { using var blocked = NuklearContext.FromServer(log, Admitted, () => this); });
+                ExpectUnbound();
                 if (!NuiFlush.OwnsStandalone(foreign.Live.Context) || !NuiItemIcons.InputsReleased)
                     throw new InvalidDataException("Failed bind displaced the original context or leaked item inputs.");
             }
@@ -107,9 +123,11 @@ namespace NWNAnalog.Upgrade
                 if (objectLookup || prepare || raster || ready || !PltPalettes.Loaded || pw != 64 || ph != 64 ||
                     !frame.Known || frame.Tw != pw || frame.Th != ph)
                     throw new InvalidDataException("Review item access control.");
-                if (Capabilities.Collect("0.18.6").Any(k => k.Name is "cx_cap_itemicon" or "cx_cap_lookicon"))
-                    throw new InvalidDataException("The item input alone advertised image support.");
+                var active = Capabilities.Collect(Product.Version);
+                if (active.Count(p => p == ("cx_cap_itemicon", 1)) != 1 || active.Count(p => p == ("cx_cap_lookicon", 1)) != 1)
+                    throw new InvalidDataException("Missing or repeated active image capability.");
             }
+            ExpectUnbound();
             if (NuiItemIcons.Known(context, client) != null || !NuiItemIcons.InputsReleased)
                 throw new InvalidDataException("Detached inventory reached the session.");
             Console.WriteLine("CX window item=nw_wswls001 blocked=clean denied=unread retained=identity withdrawn=hidden same-id=fresh callbacks=released");

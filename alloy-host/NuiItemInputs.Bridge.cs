@@ -15,6 +15,9 @@ internal static unsafe partial class NuiItemIcons
         return _looks().Item(clientId);
     }
 
+    private static bool _imagesRegistered;
+    private static bool ItemsBound() => _disclosed != null && NuiFlush.OwnsStandalone(_owner) && NuiFlush.StandaloneLive;
+
     private static nint _owner;
     private static Func<uint, bool>? _disclosed;
     private static Func<ILookInput>? _looks;
@@ -26,18 +29,27 @@ internal static unsafe partial class NuiItemIcons
         ArgumentNullException.ThrowIfNull(log);
         if (context == 0 || _owner != 0 || _ready || _ref != null)
             throw new InvalidOperationException("NUI item image owner already active or invalid.");
+        _enabled = NuiKnobs.Enabled;
+        _on = NuiKnobs.ItemIcons;
+        if (!_imagesRegistered)
+        {
+            RegisterCapabilities(ItemsBound, static () => _looks != null);
+            _imagesRegistered = true;
+        }
+        // The recorder owns the shared Enabled notification and announces
+        // only after this context has also bound its policy service.
+        _on.Changed += Capabilities.Refresh;
         _log = log;
         _disclosed = disclosed;
         _looks = looks;
         _owner = context;
-        // No itemicon or lookicon announcement until the corresponding
-        // native image path is installed and can serve that request.
     }
 
     internal static void StopStandalone(nint context)
     {
         if (_owner == 0 || _owner != context || _ref != null || _windowImages != 0 || NuiFlush.OwnsStandalone(context))
             throw new InvalidOperationException("Stale or busy NUI item image owner.");
+        _on!.Changed -= Capabilities.Refresh;
         _owner = 0;
         _disclosed = null;
         _looks = null;

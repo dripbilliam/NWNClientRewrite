@@ -16,6 +16,8 @@ internal static unsafe partial class NuiItemIcons
     internal sealed class StandaloneImage : IDisposable
     {
         private readonly nint _context = _owner;
+        private readonly TexRegistry.ITextureFiles? _catalog = TexRegistry.TextureFiles;
+        private readonly string? _look;
         private readonly long _palette = PltPalettes.Loads;
         private readonly TexId _plain;
         private bool _released;
@@ -24,8 +26,9 @@ internal static unsafe partial class NuiItemIcons
         internal readonly uint Texture;
         internal bool Known => Source != null;
 
-        internal StandaloneImage(IconSource? source, ushort type)
+        internal StandaloneImage(IconSource? source, ushort type, string? look = null)
         {
+            _look = look;
             Source = source;
             Name = Marshal.PtrToStringAnsi((nint)_ref) ?? throw new InvalidOperationException("Missing CX item name.");
             if (type == ResAny)
@@ -38,12 +41,14 @@ internal static unsafe partial class NuiItemIcons
             _windowImages++;
         }
 
-        internal bool Matches(IconSource? source) => !_released && _context == _owner &&
+        private bool Current => !_released && _context == _owner && ReferenceEquals(_catalog, TexRegistry.TextureFiles);
+        internal bool Matches(IconSource? source) => Current && _look == null &&
             ReferenceEquals(source, Source) && (source?.Rows.Length is not > 0 || _palette == PltPalettes.Loads);
+        internal bool MatchesLook(string key) => Current && _look == key && _palette == PltPalettes.Loads;
 
         internal int Resolve(out int w, out int h)
         {
-            if (_released || _context != _owner || !NuiFlush.OwnsStandalone(_context))
+            if (!Current || !NuiFlush.OwnsStandalone(_context))
                 throw new ObjectDisposedException(nameof(StandaloneImage));
             return _plain.IsNull
                 ? CX.Ui.TextRig.ResolveSized(Texture, out w, out h)
@@ -67,8 +72,8 @@ internal static unsafe partial class NuiItemIcons
     {
         if (_owner == 0 || context != _owner || !NuiFlush.OwnsStandalone(context) || _ref != null)
             throw new InvalidOperationException("Stale or busy window item owner.");
-        if (!NuiFlush.StandaloneLive || !NuiKnobs.Enabled.V || !NuiKnobs.ItemIcons.V ||
-            !ImageNames.TryItem(key, out uint oid)) return null;
+        if (!ItemsBound() || !IconsEnabled) return null;
+        if (!ImageNames.TryItem(key, out uint oid)) return LoadLook(key, held);
         uint client = oid | ImageNames.ServerIdBit;
         // The disclosure callback can supply or retire a world item. Only
         // after it returns is the current area's artwork identity meaningful.
