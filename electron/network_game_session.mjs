@@ -1253,7 +1253,13 @@ export class NetworkGameSession extends EventEmitter {
   const actor=this.controlledActor(areaId,areaGeneration),state=this.world.barter;
   if(worldDrop!==undefined)this.requireInventoryWorldDrop(worldDrop,actor,targetId);
   if(actor.id!==actorId)throw Error('Native barter belongs to an old controlled creature');
-  if(this.world.cxInventory&&sourceCell!==undefined&&(operation==='add'||operation==='start'))
+  if(this.world.cxInventory&&operation==='add'){
+   if(sourceCell?.channel!=='R'||!Number.isSafeInteger(sourceCell.inventoryAdmission)||
+      !Number.isSafeInteger(sourceCell.stack)||sourceCell.stack<=0||
+      this.world.registry.get(itemId)?.inventoryLocationStatus!=='current')throw Error('Inventory selection changed');
+   this.requireInventoryCell(itemId,sourceCell,actor.id);
+  }
+  if(this.world.cxInventory&&operation==='start'&&sourceCell!==undefined)
    this.requireInventoryCell(itemId,sourceCell,actor.id);
   if(operation==='start'){
    const target=this.world.registry.get(targetId),item=this.world.registry.get(itemId);

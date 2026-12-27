@@ -144,6 +144,7 @@ internal sealed partial class InventoryConnection
     internal void RemoveItem(uint item)
     {
         if (Menu is { InventoryItem: true } menu && menu.Target == item) RadialService.CloseStandalone();
+        Events.RetireOffer(item);
         Window.WithdrawStandaloneItem(item);
 #if NWNANALOG_STANDALONE
         Input.Withdraw(item);
@@ -455,6 +456,10 @@ public static unsafe partial class LiveClient
                 InputBit(ghost), InputBit(usable), InputBit(identified), InputBit(inContainer),
                 width, height, slotMask, stacking, InputBit(container), active, Text(name));
             inv.SetAppearance(item, baseItem, gender, new ReadOnlySpan<int>(models, modelCount), new ReadOnlySpan<int>(colors, colorCount));
+            if (inv.Input.Items.TryGetValue(item, out var old) &&
+                (old.RepoX != repoX || old.RepoY != repoY || old.Possessor != possessor ||
+                 old.StackSize != stack || old.InContainer != record.InContainer || old.Ghost != record.Ghost))
+                inv.Events.RetireOffer(item);
             inv.Input.Items[item] = record;
             return 0;
         }

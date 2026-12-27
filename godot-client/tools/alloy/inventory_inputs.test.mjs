@@ -924,6 +924,47 @@ test('CX world drops keep the player, target and source item admissions through 
  assert.equal(sent.length,4);
 });
 
+test('CX trade offers require the admitted backpack stack and preserve CX placement until the server replies',async t=>{
+ const {s,sent,deliver}=harness(),itemId=0x80000010,partner=0xfffffffe;
+ t.after(()=>s.disconnect());
+ const w=s.world;
+ w.cxInventory=true;
+ w.registry.addObjectAtPos(partner,{id:partner,objectType:5,areaId:AREA});
+ w.apply({kind:'barter-start',firstId:PC,secondId:partner});
+ const add={action:'inventory',channel:'R',operation:'A',id:itemId,x:2,y:4,item:{baseItem:1,field454:2}};
+ const remove={action:'inventory',channel:'R',operation:'D',id:itemId};
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ const raw=new RawCombatEvents(),replies=[],dispatch=nativeActions(s,replies,{},true);
+ const cell=()=>{
+  const item=w.registry.get(itemId),row=w.entityDisclosures.transportRow(item,raw.object(item));
+  assert.equal(row.inventoryLocationStatus,'current');
+  return {...row.inventoryLocation,inventoryAdmission:row.inventoryAdmission,stack:row.item.stackSize??row.item.field454??1};
+ };
+ await update(add);
+ const stale=cell();
+ await update(remove,add);
+ const current=cell();
+ assert.notEqual(stale.inventoryAdmission,current.inventoryAdmission);
+ const request={kind:'native-barter',operation:'add',generation:2,areaId:AREA,actorId:PC,targetId:partner,
+  connection:1,serial:w.barter.serial,itemId};
+ let requestId=0;
+ for(const sourceCell of [undefined,stale,{...current,inventoryAdmission:undefined},{...current,stack:undefined},
+                          {...current,stack:1},{...current,ownerId:partner},{...current,y:1}]){
+  await dispatch({...request,requestId:++requestId,sourceCell,x:0,y:8});
+  const reply=replies.shift();
+  assert.equal(reply.accepted,false);
+  assert.equal(reply.requestId,requestId);
+ }
+ assert.equal(sent.length,0);
+ for(const [x,y] of [[0,8],[255,255]]){
+  await dispatch({...request,requestId:++requestId,sourceCell:current,x,y});
+  assert.equal(replies.shift().accepted,true);
+  assert.deepEqual(sent.at(-1),[...barterRequest({operation:'add',targetId:partner,itemId,x,y})]);
+  assert.deepEqual(cell(),current);
+ }
+ assert.equal(sent.length,2);
+});
+
 test('CX trade return follows the held offer through native dispatch without predicting the backpack',async t=>{
  const {s,sent,deliver}=harness(),itemId=0x80000010,partner=0xfffffffe;
  t.after(()=>s.disconnect());

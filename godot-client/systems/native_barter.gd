@@ -144,11 +144,13 @@ func can_remove(data: Variant) -> bool:
 			or source.get("inventoryLocationStatus")!="current": return false
 	var receipt:=[source.get("nativeLifetime"),source.get("clientKnownLifetime"),source.get("inventoryAdmission"),cell.get("addSerial")]
 	return data.get("receipt")==receipt and own_rows[id].receipt==receipt and data.get("signature")==own_rows[id].signature
-func item_command(operation: String,id: int,x: int=255,y: int=255) -> void:
+func item_command(operation: String,id: int,x: int=255,y: int=255,source_cell: Dictionary={}) -> void:
 	var object: Dictionary=objects.get(id,{})
 	if object.is_empty() or pending.has("item:"+str(id)): return
 	var command := {"itemId":id,"x":x,"y":y}
-	if operation=="add": command.sourceCell=owner_ui.inventory._action_cell(id)
+	if operation=="add":
+		if source_cell.get("channel")!="R" or source_cell.get("ownerId")!=actor or source_cell.get("inventoryAdmission")==null: return
+		command.sourceCell=source_cell
 	elif operation in ["remove","move"]:
 		if not own_rows.has(id): return
 		var row: Dictionary=own_rows[id]

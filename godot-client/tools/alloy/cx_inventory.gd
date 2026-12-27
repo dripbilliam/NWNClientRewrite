@@ -697,8 +697,15 @@ func _action(event: Array) -> String:
 			if id == INVALID:
 				inventory.send_command({"kind":"inventory-gold", "actorId":player, "amount":event[17], "targetId":other,
 						"placement":true, "x":x, "y":y, "barterSerial":event[16]})
-			elif _published.has(id) and inventory._action_cell(id).get("channel") == "R":
-				ui.barter.item_command("add", id, x, y)
+			elif _published.has(id):
+				var shown: Array = _published[id]
+				var source: Dictionary = inventory.objects.get(id, {})
+				var cell: Dictionary = inventory._action_cell(id)
+				if source.get("inventoryLocationStatus") != "current" or source.get("replicationRemoved", false) \
+						or shown[0] != [source.get("nativeLifetime"), source.get("clientKnownLifetime"), cell.get("inventoryAdmission")] \
+						or shown[3] != "R" or shown[4] != cell.get("x") or shown[5] != cell.get("y") \
+						or cell.get("stack") != int(shown[1].get("stackSize", shown[1].get("field454", 1))): return ""
+				ui.barter.item_command("add", id, x, y, cell)
 		"drop":
 			inventory.send_command({"kind":"item-action", "operation":"drop", "itemId":id,
 					"position":event.slice(11, 14), "worldDrop":world_drop})

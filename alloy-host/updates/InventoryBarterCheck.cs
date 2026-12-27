@@ -8,6 +8,71 @@ namespace NWNAnalog.Upgrade;
 
 internal static unsafe partial class InventoryLifecycleCheck
 {
+    // An installed backpack with a real trade serial and controlled panel hit.
+    // Only server receipts may change membership. CX owns routing and placement.
+    private static void CheckOffer(InventoryWindow bag, InventoryInput player,
+        Dictionary<uint, (int X, int Y)> targets, InventoryEvents commands)
+    {
+        if (Environment.GetEnvironmentVariable("NWNANALOG_BARTER_RECEIPT") is not { Length: > 0 } path) return;
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(path), new JsonDocumentOptions { MaxDepth = 128 });
+        var trade = doc.RootElement.GetProperty("alloyPlayersCheck").GetProperty("barter");
+        uint partner = trade.GetProperty("partner").GetUInt32();
+        long serial = trade.GetProperty("trades")[0].GetProperty("serial").GetInt64();
+        var entry = player.Items.Where(p => p.Value.Possessor == player.PlayerId && p.Value.RepoX >= 0 &&
+            p.Value.InvSlotWidth <= 3 && !p.Value.InContainer).MaxBy(p => p.Value.InvSlotWidth * p.Value.InvSlotHeight);
+        uint item = entry.Key;
+        var source = targets[item];
+        int x = 1, y = 1;
+        while (x < 1280 && UiHost.HitTest(x, y) != null) x += 23;
+        if (!doc.RootElement.GetProperty("barterVerified").GetBoolean() || x >= 1280 ||
+            player.PlayerId == partner || commands.Count != 0 || bag.Model.Find(item) < 0)
+            throw new InvalidDataException($"Offer preconditions failed at {x} owner={player.PlayerId} partner={partner} events={commands.Count} index={bag.Model.Find(item)}.");
+        const string policy = "inventory.offer.route";
+        string before = ServerPolicy.Str(policy, "");
+        var send = ServerPolicy.Send;
+        var routed = new List<string>();
+        var cells = Enumerable.Repeat(InventoryModel.Invalid, 30).ToArray();
+        var grid = new BarterGridHit(.96f, 3.25f, 0, 0, 3, 10, cells);
+        void Release()
+        {
+            if (!Pointer(player, 1, true, source.X, source.Y) || !UiHost.HasPointerGrab)
+                throw new InvalidDataException("Offer source missed.");
+            Pointer(player, 0, false, x, y);
+            if (!bag.DragIcon(out var icon) || icon.Oid != item)
+                throw new InvalidDataException("Offer source not held.");
+            player.PointerState(false, false, false, 1, false);
+            player.WorldPixel(x, y);
+            player.WorldFacts(default, 0, InventoryModel.Invalid, false, InventoryWindow.BarterBoxTag);
+            HudPointer.Route(player, 1, false, x, y, 0, false, true);
+            if (UiHost.HasPointerGrab || bag.Dragging || player.GuiTagAt(x, y) != 0)
+                throw new InvalidDataException("Offer retained a hit or grab.");
+        }
+        try
+        {
+            player.SetBarter(serial, partner, false);
+            player.BarterHit = (px, py) => px == x && py == y ? grid : null;
+            player.BarterOffer = commands.Offer;
+            ServerPolicy.Send = (_, body) => routed.Add(body);
+            commands.Offer(serial, partner, item, 0, 0, 0);
+            commands.Offer(serial, partner, InventoryModel.Invalid, 1, 0, 0);
+            commands.Status(true);
+            commands.RetireOffer(item);
+            if (commands.Count != 2 || commands.Dequeue().Amount != 1 || commands.Dequeue().Kind != "Status")
+                throw new InvalidDataException("Retiring an offer disturbed the dispatch queue.");
+            if (!ServerPolicy.Set(policy, "server")) throw new InvalidDataException("Missing inventory.offer policy.");
+            Release();
+            Console.WriteLine($"CX inventory offer probe source={entry.Value.InvSlotWidth}x{entry.Value.InvSlotHeight} policy={routed.Count} callbacks={commands.Count}");
+        }
+        finally
+        {
+            player.SetBarter(-1, InventoryModel.Invalid, false);
+            player.BarterHit = null;
+            player.BarterOffer = null;
+            ServerPolicy.Send = send;
+            if (!ServerPolicy.Set(policy, before)) throw new InvalidDataException("Restore offer policy.");
+        }
+    }
+
     private static void CheckReclaim(InventoryInput player, InventoryWindow bag, InventoryEvents commands,
                                      uint partner, JsonElement trade)
     {

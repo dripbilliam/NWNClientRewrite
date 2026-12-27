@@ -300,6 +300,29 @@ func _trade() -> void:
 	trade.remove_to(fresh, 2, 4)
 	trade.receive(rejection)
 	_check(trade.pending.has(key) and notices.lines.size() == 2, "late rejection released a newer return")
+	# A queued CX offer must not adopt a replacement in the same backpack cell.
+	trade.pending.clear()
+	var bag := _item(ITEM, "R", ACTOR)
+	var prior: Dictionary = inventory.objects
+	inventory.objects = {ITEM:bag}
+	trade.objects = inventory.objects
+	ui.barter = trade
+	var panel = inventory.alloy_inventory
+	panel._published[ITEM] = [[3,5,12],bag.item.duplicate(true),ACTOR,"R",2,1,0,0]
+	var action := ["offer",ITEM,0,2,7,ASSOCIATE,"","",0,0,0,0,0,0,0,0,12,0]
+	var before := sent.size()
+	bag.inventoryAdmission += 1
+	_check(panel._action(action).is_empty() and sent.size() == before, "offer followed a reused bag id")
+	panel._published[ITEM][0][2] = bag.inventoryAdmission
+	bag.item.stackSize += 1
+	_check(panel._action(action).is_empty() and sent.size() == before, "offer followed a changed stack")
+	bag.item.stackSize -= 1
+	_check(panel._action(action).is_empty() and sent.size() == before + 1 and sent.back().operation == "add"
+			and sent.back().sourceCell == inventory._action_cell(ITEM) and sent.back().x == 2 and sent.back().y == 7,
+			"CX offer lost its admitted stack or cell")
+	panel._published.erase(ITEM)
+	inventory.objects = prior
+	ui.barter = null
 	sent.resize(count)
 	desktop.free()
 	trade.free()

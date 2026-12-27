@@ -16,6 +16,17 @@ internal sealed class InventoryEvents : Queue<(string Kind, uint Oid, uint Mask,
     internal void Offer(long serial, uint partner, uint item, int amount, int x, int y) =>
         Enqueue(("offer", item, 0, x, y, partner, "", "", default, 0, 0, serial, amount));
 
+    // A new publication may reuse the numeric ID before the client drains
+    // the previous release. Leave other items and the gold offer in order.
+    internal void RetireOffer(uint item)
+    {
+        for (int left = Count; left > 0; --left)
+        {
+            var action = Dequeue();
+            if (action.Kind != "offer" || action.Oid != item || action.Amount != 0) Enqueue(action);
+        }
+    }
+
     internal void TargetItem(uint oid) =>
         Enqueue(("Target", oid, 0, 0, 0, 0, "", "", default, 0, 0, -1, 0));
 
