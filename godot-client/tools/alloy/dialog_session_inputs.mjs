@@ -6,6 +6,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {openLocalModule} from '../../../scripts/local-module.mjs';
 import {ModuleSession} from '../../../src/module_session.js';
+import {parseErf, ResourceResolver} from '../../../src/resource_archive.js';
+import {conversationEnd} from './conversation_fixture.mjs';
 
 const [install, modulePath, output, ...logs] = process.argv.slice(2);
 const hash = createHash('sha256').update(await fs.readFile(modulePath)).digest('hex');
@@ -14,9 +16,9 @@ const resolver = await openLocalModule(install, modulePath);
 const talk = new File([await fs.readFile(path.join(install, 'lang/en/data/dialog.tlk'))], 'dialog.tlk');
 const character = await fs.readFile(path.join(install, 'data/lcv/cleric.bic'));
 
-async function start() {
+async function start(resources = resolver) {
   const acknowledgements = [];
-  const session = await new ModuleSession(resolver, {
+  const session = await new ModuleSession(resources, {
     runStartupScripts: false, runNativeAI: false, serverPvpSetting: 0, talkFiles: [talk],
     onMessage({type, text}) {
       if (type === 'pc' && /^GODOT_(PICK|END|ABORT)_ACK$/.test(text)) acknowledgements.push(text);
@@ -81,6 +83,25 @@ if (!logs.length) {
   assert.ok(await session.conversation.choose(next.ids[0], next.version));
   assert.equal(session.conversation.state, null);
   await fs.writeFile(output, JSON.stringify([first, next]));
+
+  // The authored end has no reply links. The original server may instead
+  // offer a real 0xffffffff Continue row. Keep the two inputs separate.
+  const variant = conversationEnd(await fs.readFile(modulePath));
+  assert.equal(createHash('sha256').update(variant).digest('hex'),
+    '765e05c9957aefe60a9a0a4048284e6a6dca7c234dcbd1505912412f9c045aab');
+  const local = new ResourceResolver(parseErf(new Uint8Array(variant)), resolver.key, resolver.files, resolver.haks, resolver.missingHaks);
+  const {session: terminal, acknowledgements} = await start(local);
+  const dialog = terminal.conversation;
+  assert.deepEqual(page(terminal), first);
+  assert.ok(await dialog.choose(first.ids[0], first.version));
+  const end = page(terminal);
+  assert.equal(dialog.state.complete, true);
+  assert.deepEqual(end, {...next, ids: [], lines: []});
+  assert.equal(await dialog.choose(0xffffffff, end.version), false);
+  assert.deepEqual(acknowledgements, ['GODOT_PICK_ACK']);
+  await dialog.finish(false);
+  assert.deepEqual(acknowledgements, ['GODOT_PICK_ACK', 'GODOT_END_ACK']);
+  await fs.writeFile(output + '.end', JSON.stringify(end));
 } else {
   const pages = JSON.parse(await fs.readFile(output, 'utf8'));
   assert.equal(logs.length, 2);

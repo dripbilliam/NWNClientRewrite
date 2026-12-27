@@ -7,6 +7,16 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
+    internal static bool CheckEndOutput(int serial, uint owner, uint page, bool offered)
+    {
+        var result = _dialogAction;
+        if (offered && result != new DialogAction(serial, owner, page, uint.MaxValue, 0, false) ||
+            !offered && result.HasValue)
+            throw new InvalidDataException("Unexpected original ending result.");
+        DropDialogInput();
+        return result.HasValue;
+    }
+
     internal static void CheckDialogChoice(int version, uint owner, uint page, uint reply, string source, Action choose)
     {
         if (_dialogAction != null || _dialogSerial != version || version <= 0)
@@ -62,7 +72,7 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
-    internal void CheckStockPage(Action present)
+    internal void CheckStockPage(Action present, bool ending = false)
     {
         var rows = DialogService.StockReplyRows.Current;
         // The first presentation can upload a new atlas. The second must sample it.
@@ -91,6 +101,7 @@ internal sealed partial class LiveArea
             if (x < 0 || y < 0 || ConversationHit(x, y) != i)
                 throw new InvalidDataException($"Installed conversation row {i} missed its native pick.");
         }
+        if (ending) return;
         Console.WriteLine($"CX stock panel page={DialogService.StockEntry.Page} rows={rows.Length} draws={ConversationDraws} vertices={title},{entry},{replies},{numbers} picks=matched");
     }
 

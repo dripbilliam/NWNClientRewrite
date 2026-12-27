@@ -167,6 +167,7 @@ public sealed unsafe partial class DialogService
             if (_frame != null || !art.Held(absent).IsNull || TextRig.RecordingPortrait != null)
                 throw new InvalidDataException("A closed dialog kept its image.");
             Console.WriteLine("CX dialog pages rows=2,1 ordinal=0 hidden=drawn portrait=matched missing=empty released=clean");
+            CheckTermination(input, portraits[^1], window, area, present);
             var last = doc.RootElement[doc.RootElement.GetArrayLength() - 1];
             if (!EntryStandalone(last.GetProperty("owner").GetUInt32(), last.GetProperty("speaker").GetUInt32(),
                 WindowInputs.EncodeChat(last.GetProperty("body").GetString()!), last.GetProperty("name").GetString()!, portraits[^1]))
@@ -273,6 +274,70 @@ public sealed unsafe partial class DialogService
             DialogKnobs.Enabled.SetTransient(enabled);
             WindowInputs.ReleaseLanguage();
         }
+    }
+
+    private static void CheckTermination(string input, string portrait, Window window, LiveArea area, Action present)
+    {
+        using var endDoc = JsonDocument.Parse(File.ReadAllBytes(input + ".end"));
+        var entry = endDoc.RootElement;
+        uint owner = entry.GetProperty("owner").GetUInt32(), speaker = entry.GetProperty("speaker").GetUInt32();
+        uint page = entry.GetProperty("page").GetUInt32();
+        int serial = entry.GetProperty("version").GetInt32();
+        var body = WindowInputs.EncodeChat(entry.GetProperty("body").GetString()!);
+        string name = entry.GetProperty("name").GetString()!;
+        if (entry.GetProperty("ids").GetArrayLength() != 0 || entry.GetProperty("lines").GetArrayLength() != 0)
+            throw new InvalidDataException("Expected an authored page without reply links.");
+        foreach (bool stock in new[] { false, true })
+        {
+            string label = "";
+            foreach (bool offered in new[] { false, true })
+            {
+                DialogKnobs.Enabled.SetTransient(!stock);
+                if (EntryStandalone(owner, speaker, body, name, portrait) == stock)
+                    throw new InvalidDataException("Wrong owner for the ending.");
+                if (stock) area.OpenConversation(StockEntry.Body, StockEntry.Name, StockEntry.Portrait);
+                // First use the authored empty page, then the explicit server
+                // offer from the end trial with the very same display text and ID.
+                LiveClient.DeliverDialogPage(area, serial, page, offered ? [WindowInputs.EncodeChat(label)] : [],
+                    offered ? [uint.MaxValue] : [], 0, offered ? 1 : 0);
+                if (_node != (offered ? NodeKind.Continue : NodeKind.EndDialog) ||
+                    _replies.Length != 1 || _replies[0].ServerIndex != uint.MaxValue || !_replies[0].Selectable)
+                    throw new InvalidDataException("Unexpected CX ending classification.");
+                if (!offered) label = _replies[0].Text;
+                if (label.Length == 0 || _replies[0].Text != label)
+                    throw new InvalidDataException("Ending label changed.");
+                if (stock)
+                {
+                    area.CheckStockPage(present, ending: true);
+                    var pos = area.ConversationPoint(0);
+                    int hit = area.ConversationHit(pos.X, pos.Y);
+                    if (hit != 0) throw new InvalidDataException("End row missed.");
+                    StockPick(hit);
+                    StockPick(hit);
+                }
+                else
+                {
+                    present();
+                    present();
+                    var frame = _frame ?? throw new InvalidDataException("Missing end window.");
+                    var row = frame.Hits.Single(r => r.Index == 0);
+                    int x = (int)(row.X + row.W * .5f);
+                    int y = (int)(frame.PanelY + frame.TitleH + row.Y + row.H * .5f - _scroll);
+                    if (UiHost.HitTest(x, y) != window || HitTestContent(frame, x, y) != 0 ||
+                        !UiHost.DispatchMouseButton(true, 1, x, y) || !UiHost.DispatchMouseButton(false, 1, x, y))
+                        throw new InvalidDataException("End window missed.");
+                }
+                if (_open || (!offered && (_visible || window.SuppressChords)))
+                    throw new InvalidDataException("CX did not relinquish the end row.");
+                bool queued = LiveClient.CheckEndOutput(serial, owner, page, offered);
+                bool drawn = _frame != null;
+                Close();
+                if (stock) area.CheckStockRetirement();
+                Console.WriteLine($"CX ending control stock={stock} offered={offered} queued={queued} beforeClose={drawn} afterClose={_frame != null}");
+                present();
+            }
+        }
+        DialogKnobs.Enabled.SetTransient(true);
     }
 
     internal readonly ref partial struct StockReplyRows
