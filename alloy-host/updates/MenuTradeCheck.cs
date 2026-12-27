@@ -8,9 +8,11 @@ namespace CX.Services.Radial;
 // dispatch or edits to service state are needed to query the classifier.
 public sealed unsafe partial class RadialService
 {
-    internal static void CheckTrade(MenuActionSource source, JsonElement trade)
+    internal static void CheckTrade(MenuActionSource source, delegate* unmanaged<long, int*, int, int> store, JsonElement trade)
     {
-        string[] actions = ["buy", "sell", "sell", "buy", "sell", "", "buy"];
+        string[] actions = ["buy", "sell", "sell", "buy", "sell", "", "buy", "sell", "sell"];
+        try { _ = new MenuTradeInput(source.Source, store); throw new InvalidDataException("Read before admission."); }
+        catch (InvalidDataException e) when (e.Message.StartsWith("Invalid or withdrawn")) { }
         int i = 0;
         foreach (var item in trade.GetProperty("items").EnumerateArray())
         {
@@ -19,7 +21,8 @@ public sealed unsafe partial class RadialService
             bool pending = item.TryGetProperty("pending", out var p) && p.GetBoolean();
             string action = actions[i++];
             var entries = source.Slots(0);
-            using var tree = new RadialMenuSource(entries);
+            var input = new MenuTradeInput(source.Source, store);
+            using var tree = new RadialMenuSource(entries, input);
             var vanilla = RadialTree.BuildItems(tree.Menu);
             if (entries.Length < 2 || vanilla.Length != entries.Length || source.Selection != 0 ||
                 entries.Any(x => x.Row.Label.Length == 0 || x.Row.Icon.Length == 0))
@@ -31,12 +34,39 @@ public sealed unsafe partial class RadialService
             if (entry != null && (slot.EntryName != action || slot.Fn != 0 || slot.Kind != SlotKind.Entry))
                 throw new InvalidDataException("Missing trade action name.");
             int tradeSlot = FindTradeSlot(tree.Menu);
-            bool storeOpen = RustHost.StoreIsOpen();
-            bool equipped = RustHost.StoreIsEquipped(target);
+            bool storeOpen = RustHost.StoreIsOpen(tree.Menu);
+            bool equipped = RustHost.StoreIsEquipped(target, tree.Menu);
             Console.WriteLine($"CX trade item={target} action={action} pending={pending} open={open}/{storeOpen} worn={equipped} slot={tradeSlot}");
-            if (tradeSlot != -1 || storeOpen || equipped)
-                throw new InvalidDataException("Original game trade lookup unexpectedly resolved standalone input.");
+            if (tradeSlot != (entry == null || pending ? -1 : entry.Index) || storeOpen != open ||
+                equipped != (item.GetProperty("channel").GetString() == "I") ||
+                (entry != null && RustHost.StoreTradeRadialFnKind(slot) != (action == "buy" ? 1 : 2)))
+                throw new InvalidDataException("Incorrect CX merchant, handler or equipment input.");
+            if (entry != null)
+            {
+                if (RustHost.StoreTradeRadialFnKind(slot with { EntryName = "open" }) != 0 ||
+                    RustHost.StoreTradeRadialFnKind(slot with { EntryName = "sell-more" }) != 0)
+                    throw new InvalidDataException("Matched a label, icon or partial name.");
+                var sameSlot = entry with { Handler = "open" };
+                using var other = new RadialMenuSource([sameSlot], input);
+                if (FindTradeSlot(other.Menu) != -1) throw new InvalidDataException("Matched by slot.");
+            }
+            if (i is 8 or 9 && (input.Worn[0] != target || input.HeadKnown != 1 ||
+                input.HeadSlot != (i == 8 ? 1u : uint.MaxValue)))
+                throw new InvalidDataException("Helmet attachment and confirmed GI slot were conflated.");
+            if (i is 1 or 2 or 7 or 9)
+            {
+                var pinned = new RadialPin { Root = RootKind.Item, Path = [tradeSlot] };
+                if (HasUserRuleForSlot([], null, tradeSlot) || !HasUserRuleForSlot([pinned], null, tradeSlot) ||
+                    !HasUserRuleForSlot([], [pinned], tradeSlot) ||
+                    PromoteTradeRow(vanilla, tradeSlot)[0].Tag is not int top || top != tradeSlot)
+                    throw new InvalidDataException("CX trade row or user preference check failed.");
+            }
+            tree.Dispose();
+            try { _ = RustHost.StoreIsOpen(tree.Menu); throw new InvalidDataException("Retained store facts."); }
+            catch (ObjectDisposedException) { }
         }
-        if (i != actions.Length) throw new InvalidDataException("Incomplete merchant test.");
+        if (i != actions.Length || RustHost.StoreIsOpen() || source.Selection != 0)
+            throw new InvalidDataException("Incomplete merchant test or an unexpected side effect.");
+        Console.WriteLine("CX trade checks roots=9 worn=2 detachedHead=clean pending=2 sameSlot=refused withdrawal=clean");
     }
 }

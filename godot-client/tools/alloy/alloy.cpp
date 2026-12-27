@@ -121,6 +121,9 @@ using NuiCreaturePiece = int (*)(int64_t, const uint32_t*, const void*, int, cha
 using SelfAction = int (*)(int64_t, uint32_t, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlot = int (*)(void*, int, const char*, const char*, const char*, int, const char*, int64_t, int, int, int, int, int, int);
 using ItemSlots = int (*)(int64_t, int, void*, ItemSlot);
+#ifdef NWNANALOG_STANDALONE
+using MenuStore = int (*)(int64_t, int32_t*, int);
+#endif
 using KindFn = int (*)(const char*, int);
 struct TextureFile {
  int kind;
@@ -231,7 +234,7 @@ struct Client {
  int (*open_area)(int, int, int, double, int, ReadFn, KindFn, LocateFn, TextureFileFn);
  int (*reload_models)(int, const char* const*, int);
 #ifdef NWNANALOG_TEXTURE_CHECK
- int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, int64_t, ItemSlots, SelfAction);
+ int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, int64_t, ItemSlots, MenuStore, SelfAction);
 #else
  int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn);
 #endif
@@ -438,7 +441,11 @@ struct Client {
  int (*cx_chat_close)(int64_t);
  int (*cx_inv_begin)(int, uint32_t, int64_t, const int32_t*, int, const char**, int, uint32_t, int, int);
  int (*cx_inv_end)(int, uint32_t, int64_t);
- int (*cx_menu_open)(int, uint32_t, int64_t, uint32_t, int64_t, int, int, const char*, const char*, int, int, int, ItemSlots, SelfAction);
+ int (*cx_menu_open)(int, uint32_t, int64_t, uint32_t, int64_t, int, int, const char*, const char*, int, int, int, ItemSlots,
+#ifdef NWNANALOG_STANDALONE
+                     MenuStore,
+#endif
+                     SelfAction);
  int (*cx_menu_event)(int, uint32_t, int64_t, int64_t, int*);
  int (*cx_menu_close)(int, uint32_t, int64_t, int64_t);
  int (*cx_menu_hit)(int, uint32_t, int64_t, int64_t, int, int, int*);
@@ -1942,6 +1949,20 @@ struct PackedInput {
  ~PackedInput() { destructor(kind)(data); }
  PackedInput(const PackedInput&) = delete;
 };
+
+#ifdef NWNANALOG_STANDALONE
+int menu_store_input(int64_t source, int32_t* destination, int capacity) noexcept {
+ try {
+  if (!destination || capacity <= 0 || !current_window_owner(menu_owner, source)) return -1;
+  Variant facts(*menu_owner, "menu_store_input", nullptr, 0);
+  if (type_of(facts.data) != GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY) return -1;
+  PackedInput input(facts.data, as_indices);
+  if (input.count != capacity) return -1;
+  std::memcpy(destination, input.indices(), sizeof(int32_t) * input.count);
+  return input.count;
+ } catch (...) { return -1; }
+}
+#endif
 
 int nui_world_item(int64_t view, uint32_t item, NuiWorldItemInput* out,
                    char* name, int capacity, int* length, int* stack) noexcept {
@@ -4108,7 +4129,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (menu_owner || !object_from_id(object_id(args[1]))) return "Invalid item command source";
    menu_owner.emplace(args[1]);
    rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file,
-       static_cast<int64_t>(object_id(args[1])), item_slots, self_action);
+       static_cast<int64_t>(object_id(args[1])), item_slots, menu_store_input, self_action);
    menu_owner.reset();
 #else
    rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file);
@@ -5211,7 +5232,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (menu_owner || !object_from_id(object_id(args[4]))) return "Invalid CX menu source";
    menu_owner.emplace(args[4]);
    rc = client.cx_menu_open(integers[0], object_ids[1], signed64, object_ids[3],
-       static_cast<int64_t>(object_id(args[4])), integers[5], integers[6], text[0].c_str(), text[1].c_str(), integers[9], integers[10], integers[11], item_slots, self_action);
+       static_cast<int64_t>(object_id(args[4])), integers[5], integers[6], text[0].c_str(), text[1].c_str(), integers[9], integers[10], integers[11], item_slots,
+#ifdef NWNANALOG_STANDALONE
+       menu_store_input,
+#endif
+       self_action);
    if (rc) menu_owner.reset();
    break;
   }

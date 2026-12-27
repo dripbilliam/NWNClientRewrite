@@ -47,18 +47,18 @@ public sealed unsafe partial class RadialService
     internal static CascadeMenu StandaloneMenu => _menu;
     internal static CascadeMenu StandaloneContext => _ctx;
 
-    internal static void OpenStandaloneItem(uint id, string title, string identity, int x, int y, RadialAction[] slots)
+    internal static void OpenStandaloneItem(uint id, string title, string identity, int x, int y, RadialAction[] slots, MenuTradeInput? trade)
     {
         ArgumentNullException.ThrowIfNull(title);
         if (!ItemArtwork.StandaloneItemCells(id, out _, out _))
             throw new InvalidOperationException("An inventory menu requires a disclosed item.");
-        OpenRoot(RootKind.Item, id, title, identity, x, y, slots);
+        OpenRoot(RootKind.Item, id, title, identity, x, y, slots, trade);
     }
 
-    internal static void OpenStandaloneMenu(RootKind kind, uint target, string identity, int x, int y, RadialAction[] slots)
-        => OpenRoot(kind, target, null, identity, x, y, slots);
+    internal static void OpenStandaloneMenu(RootKind kind, uint target, string identity, int x, int y, RadialAction[] slots, MenuTradeInput? trade = null)
+        => OpenRoot(kind, target, null, identity, x, y, slots, trade);
 
-    private static void OpenRoot(RootKind kind, uint target, string? title, string identity, int x, int y, RadialAction[] slots)
+    private static void OpenRoot(RootKind kind, uint target, string? title, string identity, int x, int y, RadialAction[] slots, MenuTradeInput? trade = null)
     {
         if (!_standaloneHost || _window == null || _windowKey == null || _root != null ||
             !GameGate.InModule || !RadialKnobs.Enabled.V || !ItemArtwork.Standalone)
@@ -71,7 +71,7 @@ public sealed unsafe partial class RadialService
         if (keys.Enter == 0 || keys.KeypadEnter == 0 || keys.Escape == 0 ||
             keys.Enter == keys.KeypadEnter || keys.Enter == keys.Escape || keys.KeypadEnter == keys.Escape)
             throw new InvalidOperationException("Invalid CX menu keys.");
-        var root = new StandaloneRoot(kind, target, title, identity, x, y, new RadialMenuSource(slots), MenuSelfInput.Current);
+        var root = new StandaloneRoot(kind, target, title, identity, x, y, new RadialMenuSource(slots, trade), MenuSelfInput.Current);
         _root = root;
         try
         {

@@ -6,7 +6,7 @@ namespace NWNAnalog.Upgrade;
 internal static unsafe class MenuPinCheck
 {
     internal static void Run(MenuActionSource menu,
-        delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> callback)
+        delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> callback, delegate* unmanaged<long, int*, int, int> store)
     {
         using var players = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(
             Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
@@ -106,7 +106,7 @@ internal static unsafe class MenuPinCheck
         }
         finally { menu.UnbindSelf(); }
         Console.WriteLine("CX pin rejection=clean withdrawn=clean rebound=fresh");
-        RadialService.CheckTrade(menu, players.RootElement.EnumerateArray().Single(record =>
+        RadialService.CheckTrade(menu, store, players.RootElement.EnumerateArray().Single(record =>
             record.TryGetProperty("trade", out _)).GetProperty("trade"));
     }
 }

@@ -15,9 +15,16 @@ internal sealed class RadialMenuSource : IDisposable
     private readonly RadialMenuSource?[] _children = new RadialMenuSource?[RadialTree.SlotCount];
     private bool _closed;
 
-    internal RadialMenuSource(RadialAction[] entries)
+    private MenuTradeInput? _trade;
+    internal MenuTradeInput? Trade
+    {
+        get { ObjectDisposedException.ThrowIf(_closed, this); return _trade; }
+    }
+
+    internal RadialMenuSource(RadialAction[] entries, MenuTradeInput? trade = null)
     {
         ArgumentNullException.ThrowIfNull(entries);
+        _trade = trade;
         foreach (var entry in entries)
         {
             if (entry == null || (uint)entry.Index >= RadialTree.SlotCount || _entries[entry.Index] != null ||
@@ -55,6 +62,7 @@ internal sealed class RadialMenuSource : IDisposable
     {
         if (_closed) return;
         _closed = true;
+        _trade = null;
         foreach (var child in _children) child?.Dispose();
         Array.Clear(_children);
         Array.Clear(_entries);

@@ -1543,6 +1543,11 @@ func _open_root(menu: Dictionary,point: Vector2,kind: int,keyboard: bool=false) 
 	alloy_menu.open_target(point,target_id,kind,str(menu.title),keyboard)
 	_menu_root=[]
 
+func menu_store_input() -> PackedInt32Array:
+	if not is_current(): return PackedInt32Array()
+	var inventory=owner_ui.inventory
+	return ItemRadial.store_input(inventory.store.get("open",false),inventory.objects[inventory.controlled_id],inventory.objects)
+
 func get_slots(parent_id: int) -> Array:
 	if not is_current(): return []
 	var actions: Array=_menu_root

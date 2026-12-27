@@ -33,6 +33,9 @@ public static unsafe partial class LiveClient
     public static int CxMenuOpen(int generation, uint owner, long view, uint target, long source,
         int x, int y, byte* title, byte* server, int rootKind, int inventoryItem, int merchantView, delegate* unmanaged<long, int, nint,
         delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> slots,
+#if NWNANALOG_STANDALONE
+        delegate* unmanaged<long, int*, int, int> store,
+#endif
         delegate* unmanaged<long, uint, byte*, long, int, int, int, int, int, int, int> self)
     {
         try
@@ -58,10 +61,18 @@ public static unsafe partial class LiveClient
                 // Acquire the stock header inside the same rollback scope as
                 // the CX menu. CloseMenu retires it on rejection and on close.
                 if (merchantView >= 0) StoreArea(generation, merchantView).AdmitStoreMenuIcon(inv, target);
+#if NWNANALOG_STANDALONE
+                var trade = kind == RootKind.Item ? new MenuTradeInput(source, store) : null;
+                if (hasItem)
+                    RadialService.OpenStandaloneItem(target, Text(title), identity, x, y, root, trade);
+                else
+                    RadialService.OpenStandaloneMenu(kind, target, identity, x, y, root, trade);
+#else
                 if (hasItem)
                     RadialService.OpenStandaloneItem(target, Text(title), identity, x, y, root);
                 else
                     RadialService.OpenStandaloneMenu(kind, target, identity, x, y, root);
+#endif
                 if (!RadialService.StandaloneOpen) throw new InvalidOperationException("CX did not open the menu.");
             }
             catch { inv.CloseMenu(); throw; }

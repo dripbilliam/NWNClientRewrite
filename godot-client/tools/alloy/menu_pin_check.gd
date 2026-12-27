@@ -74,6 +74,14 @@ func _read_spells(actor: Dictionary) -> void:
 				break
 			if found: break
 
+func menu_store_input() -> PackedInt32Array:
+	if openings < 3 or openings - 3 >= trade.items.size(): return PackedInt32Array()
+	var record: Dictionary = trade.items[openings - 3]
+	var objects := {}
+	if record.has("headSlot"):
+		objects[int(record.worn["1"])] = {"inventoryEquipmentSlot":record.headSlot}
+	return Policy.store_input(record.store, {"clientEquipmentSlots":record.worn}, objects)
+
 func get_slots(parent: int) -> Array:
 	if parent != 0: return []
 	openings += 1

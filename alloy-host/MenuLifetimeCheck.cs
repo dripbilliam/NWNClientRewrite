@@ -48,7 +48,11 @@ internal sealed partial class LiveArea
         }
         // The offscreen area has no logged-in character. No unkeyed pins can be adopted.
         void Open(MenuSlot[] rows) =>
+#if NWNANALOG_STANDALONE
+            RadialService.OpenStandaloneItem(id, helm.Name, PlayerIdentity.Sep, hit.X, hit.Y, rows, null);
+#else
             RadialService.OpenStandaloneItem(id, helm.Name, PlayerIdentity.Sep, hit.X, hit.Y, rows);
+#endif
         (int X, int Y) Show(ItemMenuConnection owner)
         {
             inv.Menu = owner;

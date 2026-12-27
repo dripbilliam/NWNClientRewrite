@@ -1225,6 +1225,12 @@ Under the approved menu and SelfActions scope, verified project 88ce7cd54b1fb283
 
 Self-approve only the RadialSlot and SelfActions partial declarations and standalone input reads in RadialPins and SelfActions on the separate branch. Keep handler names and player lifetime in the project bridges. Let CX use its existing Table, pin matching, Rust parameter check, serialization, Resolve and Fire with those inputs. Only activation entries have an entry name. Keep original-game symbol handling, allowed handlers, server authority and menu policy intact. Artwork lifetime and gameplay delivery still need independent verification.
 
+### 147. Supply the store facts and handler identity for item menu promotion on v0.18.6
+
+Self-approved under the checkpoint rule after verifying published project 9d3bec1f476cdf653c6b6ed05e2b95e805a41133 with matching CX bundle 5750f975cf22641b84a3fe17c7e98fa2e19094a6. The project-only MenuOnly run supplied real buy and sell entries from the installed shop, backpack and equipment. Even after a fresh merchant admission, FindTradeSlot returned -1, StoreIsOpen returned false and the equipped item was missed. No input in these original Rust exports accepts an open store record, creature slots or named callback. A managed bridge alone would need to invent a function address, decide which items count as worn or move the row outside CX.
+
+Allow only the three input sites in standalone RadialService, the Rust store module declaration and shared store, worn-item and handler queries needed to accept those native facts. Use separate MenuTradeInput.Bridge.cs and menu_bridge.rs files. Preserve the original game queries. Keep the real equipment masks and the item's reported equipment slot separate so CX decides the hidden helmet case. No stored pointers, global menu flags, inferred action from a slot or label, changes to promotion, pin priority, trade execution or server authority.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

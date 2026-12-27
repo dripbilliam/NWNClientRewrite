@@ -97,7 +97,10 @@ async function menuTrade(session) {
   const read = o => {
     const entry = world.registry.get(external(o.id));
     assert.ok(entry.inventoryAdmission > 0);
+    const slots = world.registry.get(player).clientEquipmentSlots;
+    const head = world.registry.get(slots[1]);
     return {id:entry.id,baseItem:entry.item.baseItem,channel:entry.inventoryLocation.channel,
+      worn:{...slots},headSlot:head?.inventoryEquipmentSlot,
       slots:session.items.baseInfo(o).equipableSlots,store:world.store.open,owned:entry.inventoryLocation.ownerId === player};
   };
   const items = [read(stock),read(bag),read(worn)];
@@ -112,10 +115,21 @@ async function menuTrade(session) {
   receive(add('M',stock));
   assert.notEqual(world.merchantAdmission(external(stock.id)),before);
   items.push({...read(stock),pending:true},{...read(bag),pending:true},closed,read(stock));
+  // An unequip acknowledgement for a hidden helmet clears its item slot
+  // even when no new creature appearance arrives. Ask CX about both states.
+  const helm = goods.map(id => session.registry.get(id)).find(o => session.items.baseInfo(o).equipableSlots === 1);
+  const helmet = external(helm.id);
+  receive({...add('I',helm),slot:1});
+  items.push(read(helm));
+  world.apply({kind:'inventory-result',operation:'unequip',success:true,itemId:helmet});
+  assert.equal(world.registry.get(helmet).inventoryEquipmentSlot,-1);
+  receive({...add('R',helm),x:3});
+  assert.equal(world.registry.get(player).clientEquipmentSlots[1],helmet);
+  items.push(read(helm));
   world.apply({kind:'store-close'});
   await session.lifecycle.destroy(shop);
   assert.ok(goods.every(id => !session.registry.get(id)));
-  return {slots,items};
+  return {items};
 }
 
 async function snapshot(bic) {

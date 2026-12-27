@@ -93,6 +93,7 @@ try {
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX pin rejection=clean withdrawn=clean rebound=fresh' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -Pattern '^CX pin spell=\d+ self=True receipt=True$' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -Pattern '^CX pin spell=\d+ self=False receipt=False$' -Quiet) -or
+        !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX trade checks roots=9 worn=2 detachedHead=clean pending=2 sameSlot=refused withdrawal=clean' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -Pattern '^CX commands player=[1-9]\d* probes=17 receipts=5$' -Quiet)) {
         Get-Content -LiteralPath $pinLog -Tail 24
         throw 'Missing installed menu pin input checks.'

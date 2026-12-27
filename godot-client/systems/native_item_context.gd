@@ -220,6 +220,10 @@ func _child(value: Dictionary) -> Dictionary:
 
 # CX requests a single set of physical slots at a time. Only the backend
 # callbacks live here. CX owns the tree, current selection and navigation.
+func menu_store_input() -> PackedInt32Array:
+	if not is_current(): return PackedInt32Array()
+	return Policy.store_input(inventory.store.get("open",false),inventory.objects[inventory.controlled_id],inventory.objects)
+
 func get_slots(parent_id: int) -> Array:
 	if not is_current(): return []
 	var page: Dictionary={"kind":"powers" if _powers_only else "root"}
