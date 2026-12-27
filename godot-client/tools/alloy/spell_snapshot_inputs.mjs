@@ -261,7 +261,7 @@ async function inventoryRecords(session) {
     const item = {baseItem:o.baseItem,field454:o.stackSize,identified:o.identified,
       ...inventoryAppearance(o,base),
       canUse:await canUseItem(actor,o,0,session.itemUseProviders()),
-      properties:o.activeProperties.map(p => ({type:p.type}))};
+      properties:o.activeProperties.map(({type,subtype}) => ({type,subtype}))};
     records.push({action:'inventory',operation:'A',id:external(id),channel,item,
       ...(channel === 'I' || channel === 'i' ? {slot:owner.nativeEquipment.slot(o)} : {x:o.repositoryX,y:o.repositoryY})});
     inputs.push({id:external(id),width:base.width,height:base.height,mask:base.equipableSlots>>>0,
@@ -332,7 +332,7 @@ async function inventoryRecords(session) {
   world.apply({kind:'inventory-window-status',ownerId,open:false});
   assert.equal(world.inventoryWindows.alternate.open,false);
   assert.ok(inputs.slice(0,items).every(row=>world.registry.get(row.id).inventoryAdmission===row.inventoryAdmission));
-  return {player,associate,...(world.barter?.open ? {barter:world.barter} : {}),items:inputs.slice(0,items),container:targetId,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
+  return {player,areaId:world.areaId,associate,...(world.barter?.open ? {barter:world.barter} : {}),items:inputs.slice(0,items),container:targetId,gold:actor.nativeGold898,weight:actor.nativeTotalWeight978,
     position:[...actor.position],type:actor.objectType,
     loot:{receipt,panel,pageSerial,pageCount,title,items:inputs.slice(items,start)},
     actorLifetime:world.entityDisclosures.token(world.registry.get(player)),

@@ -118,7 +118,13 @@ public static unsafe partial class LiveClient
             using var next = new SessionCatalog(read, kind, locate, file);
             _testFiles = source;
             _nextFiles = next;
-            Upgrade.StartupCheck.Main(["--session-textures"]);
+            Upgrade.InventoryFrameCheck.Publish = queue =>
+            {
+                if (queue.WriteNext(events, emit) != 0 || queue.Count != 0)
+                    throw new InvalidDataException("Shortcut did not reach the extension.");
+            };
+            try { Upgrade.StartupCheck.Main(["--session-textures"]); }
+            finally { Upgrade.InventoryFrameCheck.Publish = null; }
             source.Dispose();
             try { source.FileLocation("locfile", 2033); }
             catch (ObjectDisposedException) { return 0; }

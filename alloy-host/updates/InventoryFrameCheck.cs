@@ -15,6 +15,8 @@ namespace NWNAnalog.Upgrade;
 // draw band. Do not lay out, fill or emit either inventory from the check.
 internal static unsafe class InventoryFrameCheck
 {
+    internal static Action<InventoryEvents>? Publish;
+
     internal static void Install(ExtenderLog log, HookService hooks)
     {
         using var doc = Read("NWNANALOG_SPELL_INPUTS");
@@ -158,8 +160,8 @@ internal static unsafe class InventoryFrameCheck
             Clear(first);
             VerifyHits(primary, first, ownBag);
             LiveArea.CheckSpellDrop(registry, new SpellDropCheck(), reentry,
-                (bar, _) => CheckItemDrop(player, first, primary, ownBag, bar.X, bar.Y, bar.Slot, bar.Pick, false));
-            CheckCustomDrop(player, first, primary, ownBag, reentry, present);
+                (bar, _) => CheckItemDrop(player, first, primary, selected, bar.X, bar.Y, bar.Slot, bar.Pick, false));
+            CheckCustomDrop(player, first, primary, selected, reentry, present);
             var gold = InventoryLifecycleCheck.OpenGold(player, first, primary);
             int balance = player.Gold;
             if (!gold.Open || balance != gold.Max || gold.Qty != balance || !second.Open)
@@ -278,7 +280,7 @@ internal static unsafe class InventoryFrameCheck
 
     // Borrow the same installed panel and press path as normal inventory input.
     private static void CheckCustomDrop(InventoryInput player, InventoryWindow bag, Window surface,
-        List<uint> ids, bool reentry, Action present)
+        uint selected, bool reentry, Action present)
     {
         var view = QuickbarService.StandaloneInput ?? throw new InvalidDataException("Missing quickbar input.");
         var windows = UiHost.Windows.ToArray();
@@ -308,7 +310,7 @@ internal static unsafe class InventoryFrameCheck
                     layout.SlotRect(cell, out float left, out float top, out float right, out float bottom);
                     int x = (int)((left + right) / 2), y = (int)((top + bottom) / 2);
                     if (UiHost.HitTest(x, y) != bar || QuickbarNative.SlotHit(x, y) != slot) continue;
-                    CheckItemDrop(player, bag, surface, ids, x, y, slot, QuickbarNative.SlotHit, true);
+                    CheckItemDrop(player, bag, surface, selected, x, y, slot, QuickbarNative.SlotHit, true);
                     return;
                 }
             }
@@ -329,7 +331,7 @@ internal static unsafe class InventoryFrameCheck
     }
 
     private static void CheckItemDrop(InventoryInput player, InventoryWindow bag, Window surface,
-        List<uint> ids, int x, int y, int slot, Func<int, int, int> pick, bool custom)
+        uint selected, int x, int y, int slot, Func<int, int, int> pick, bool custom)
     {
         if (slot < 0 || pick(x, y) != slot || !custom && UiHost.HitTest(x, y) != null)
             throw new InvalidDataException("No installed quickbar button.");
@@ -337,7 +339,7 @@ internal static unsafe class InventoryFrameCheck
                       where py % 4 == 0
                       from px in Enumerable.Range((int)bag.X, (int)bag.W)
                       where px % 4 == 0 && UiHost.HitTest(px, py) == surface &&
-                            bag.TryGetHoveredItem(px, py, out uint id, out _, out _, out _, out _) && ids.Contains(id)
+                            bag.TryGetHoveredItem(px, py, out uint id, out _, out _, out _, out _) && id == selected
                       select (X: px, Y: py)).First();
         var queue = new InventoryEvents();
         var original = player.QuickItem;
@@ -352,7 +354,7 @@ internal static unsafe class InventoryFrameCheck
                 throw new InvalidDataException("CX missed the backpack press.");
             if (sticky) HudPointer.Route(player, 1, false, source.X, source.Y, 0, false, false);
             HudPointer.Route(player, 0, false, x, y, 0, false, !custom);
-            if (!bag.DragIcon(out var icon) || !ids.Contains(icon.Oid) || bag.StickyDragging != sticky)
+            if (!bag.DragIcon(out var icon) || icon.Oid != selected || !bag.Info(selected).CastSpell || bag.StickyDragging != sticky)
                 throw new InvalidDataException("CX lost the carried item.");
             int hit = pick(x, y);
             if (hit != slot) throw new InvalidDataException($"CX button changed from {slot} to {hit}.");
@@ -383,9 +385,10 @@ internal static unsafe class InventoryFrameCheck
             {
                 if (Release(sticky) != item || queue.Count != 1 || routed.Count != 1)
                     throw new InvalidDataException($"Shortcut missing or duplicated custom={custom} sticky={sticky} commands={queue.Count}.");
-                var command = queue.Dequeue();
+                var command = queue.Peek();
                 if (command.Kind != "quickbar" || command.Oid != item || command.X != slot || command.Y != 0xff00ff)
                     throw new InvalidDataException("Wrong assigned CX shortcut.");
+                (Publish ?? throw new InvalidDataException("Missing inventory event sink."))(queue);
             }
             Console.WriteLine($"CX inventory quickbar custom={custom} item={item:x} button={slot} policy=matched blocked=clean held=1 sticky=1");
         }

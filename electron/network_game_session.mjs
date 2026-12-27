@@ -801,7 +801,7 @@ export class NetworkGameSession extends EventEmitter {
   // A CX inventory release names one disclosed source. Existing bar buttons
   // are independent of that view and may be rearranged after it closes.
   const fromInventory=this.world.cxInventory&&sourceCell!==undefined;
-  if(fromInventory){
+  const requireShortcutSource=()=>{
    const item=this.world.registry.get(b.itemId);
    if(b.type!==1||normalized.secondaryItemId!==OBJECT_INVALID||item?.inventoryLocationStatus!=='current'||
       !Number.isSafeInteger(sourceCell?.inventoryAdmission)||!Number.isSafeInteger(sourceCell.stack)||sourceCell.stack<=0)
@@ -810,10 +810,14 @@ export class NetworkGameSession extends EventEmitter {
    if(sourceCell.channel==='C'){
     const bag=this.world.registry.get(sourceCell.ownerId),location=bag?.inventoryLocation;
     if(bag?.objectType!==6||bag.replicationRemoved||bag.inventoryLocationStatus!=='current'||
-       location?.ownerId!==actor.id||!['R','I'].includes(location.channel))
+       location?.ownerId!==actor.id||!['R','I'].includes(location.channel)||
+       !Number.isSafeInteger(bag.inventoryAdmission)||bag.inventoryAdmission!==this.world.inventories.get('C')?.ownerAdmission||
+       !this.objectRules.quickbarItemInfo?.(bag.item?.baseItem)?.container)
      throw Error('Inventory shortcut bag is unavailable');
    }
-  }else if(b.type===1)for(const id of [b.itemId,normalized.secondaryItemId]){
+  };
+  if(fromInventory)requireShortcutSource();
+  else if(b.type===1)for(const id of [b.itemId,normalized.secondaryItemId]){
    if(id===OBJECT_INVALID)continue;
    const item=this.world.registry.get(id),location=item?.inventoryLocation,
     existing=this.world.quickbar.some(q=>q.type===1&&(q.itemId===id||q.secondaryItemId===id));
@@ -822,9 +826,8 @@ export class NetworkGameSession extends EventEmitter {
   }
   const packet=quickbarAssignmentRequest({index,button:normalized});
   await this.peer.sendGameMessage(packet);
-  if(this.controlledActor(areaId,areaGeneration)!==actor||fromInventory&&
-     this.world.registry.get(b.itemId)?.inventoryAdmission!==sourceCell.inventoryAdmission)
-   throw Error('Native quickbar assignment retired');
+  if(this.controlledActor(areaId,areaGeneration)!==actor)throw Error('Native quickbar assignment retired');
+  if(fromInventory)requireShortcutSource();
   // Native8602a0 sends after the local widget changes and suppresses sends
   // during server refresh. This is a client-owned shortcut layout, not a
   // fabricated server packet or a local gameplay action/result.

@@ -274,6 +274,10 @@ export class NetworkWorld {
    if(message.primary){
     if(this.cxInventory){
      this.#releaseContainerItems();
+     // Bind this opening to one uninterrupted disclosure of the owning bag.
+     // A placeable has no backpack membership.
+     const owner=this.registry.get(message.targetId);
+     if(owner?.inventoryAdmission!=null)view.ownerAdmission=owner.inventoryAdmission;
      view.panel=0;
     }
     this.#primaryContainerReceipt=message.targetId===OBJECT_INVALID?null:Symbol();
@@ -881,6 +885,12 @@ export class NetworkWorld {
       if(this.cxInventory&&['R','I','C','M','A','B','r','i'].includes(channel)){
        view.addSerial=(view.addSerial??0)+1;
        item.inventoryLocation.addSerial=view.addSerial;
+      }
+      // The bag can first be disclosed after its opening message. Never
+      // transfer an existing opening to a replacement with the same ID.
+      if(this.cxInventory&&(channel==='R'||channel==='I')){
+       const open=inventories.get('C');
+       if(open?.ownerId===record.id&&this.#primaryContainerReceipt)open.ownerAdmission??=item.inventoryAdmission;
       }
       if(backpackRow)Object.assign(backpackRow,position);
       else view.entries.push({id:record.id,...position});

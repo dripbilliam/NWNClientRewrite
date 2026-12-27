@@ -418,12 +418,13 @@ Get-Content -LiteralPath $moveLog | Select-String '^CX quickbar commands' | ForE
 $priorMoves = $env:NWNANALOG_CHECK_QUICKBAR_MOVES
 try {
     $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $moveLog
-    $packets = & node --test --test-name-pattern="CX installed quickbar moves" "$source/tools/alloy/inventory_inputs.test.mjs"
-    if ($LASTEXITCODE -or !($packets -match 'CX move packets verified across four visits')) {
+    $packets = & node --test --test-name-pattern="CX installed quickbar (moves|releases)" "$source/tools/alloy/inventory_inputs.test.mjs"
+    if ($LASTEXITCODE -or !($packets -match 'CX move packets verified across four visits') -or
+        !($packets -match 'CX inventory shortcut packets=16 stale=16 enchanted=2 saved=matched')) {
         $packets | Write-Output
         throw 'CX quickbar assignment packet check failed.'
     }
-    $packets | Select-String 'CX move packets verified' | ForEach-Object { $_.Line }
+    $packets | Select-String 'CX move packets verified|CX inventory shortcut packets=' | ForEach-Object { $_.Line }
 } finally { $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $priorMoves }
 foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX area clock raw=seconds boundaries=14 steady=night held=45 terminal=owned ended=clean').Count -ne 4) {

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {readFileSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
 import {compileFunction} from 'node:vm';
 import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
 import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPreparationClearRequest} from '../../../src/network_spell_input.js';
@@ -9,7 +10,7 @@ import {quickbarAssignmentRequest} from '../../../src/network_quickbar.js';
 import {cancelActionRequest,dropItemRequest,examineRequest,inventoryPanelRequest,moveItemRequest,pickupItemRequest,splitItemRequest,walkToWaypointRequest} from '../../../src/network_player_requests.js';
 import {applyPlayerState} from '../../../src/network_player_state_store.js';
 import {characterSheetRequest,effectIconGuiRequest} from '../../../src/network_hud_input.js';
-import {NativeMessageWriter} from '../../../src/native_message.js';
+import {NativeMessageReader,NativeMessageWriter} from '../../../src/native_message.js';
 import {decodeServerGameMessage} from '../../../src/network_game_messages.js';
 import {NetworkWorld} from '../../../src/network_world.js';
 import {storeRequest} from '../../../src/network_store.js';
@@ -148,6 +149,72 @@ test('CX character record sends scoped pages and rejects old clicks after the sa
  assert.equal(sent.length,2);
  assert.deepEqual(sent[1],[...characterSheetRequest({targetId:PC,page:2})]);
  assert.deepEqual(report.alloySheetSends.map(r=>[r.actorLifetime,r.subjectLifetime,r.page]),[[prior,prior,0],[current,current,2]]);
+});
+
+if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar releases carry both enchanted items through the native sender',async t=>{
+ const cleric=JSON.parse(readFileSync(process.env.NWNANALOG_SPELL_PLAYERS,'utf8')).find(p=>p.trade);
+ const {items,player,areaId}=cleric.trade.inventory;
+ const backpack=items.filter(i=>i.channel==='R');
+ assert.equal(backpack.length,2);
+ const prefix='CX inventory shortcut requests=';
+ const slots=/^CX inventory quickbar custom=(True|False) item=([0-9a-f]+) button=(\d+) policy=matched blocked=clean held=1 sticky=1$/;
+ for(const name of ['session.txt','storm-model.txt']){
+  const lines=readFileSync(new URL(name,pathToFileURL(process.env.NWNANALOG_SPELL_PLAYERS)),'utf8').split(/\r?\n/);
+  const requests=lines.filter(l=>l.startsWith(prefix));
+  assert.equal(requests.length,1);
+  const hits=lines.map(l=>l.match(slots)).filter(Boolean);
+  assert.deepEqual(hits.map(h=>h[1]),['False','True','False','True']);
+  const messages=JSON.parse(requests[0].slice(prefix.length));
+  assert.equal(messages.length,8);
+  for(const [visit,source] of backpack.entries()){
+   const {s,sent}=harness(),replies=[];
+   t.after(()=>s.disconnect());
+   s.world=new NetworkWorld();
+   const world=s.world;
+   world.localObjectId=player;world.areaId=areaId;world.cxInventory=true;
+   s.areaGeneration=1;
+   world.registry.addObjectAtPos(player,{id:player,objectType:5,areaId,replicated:{}});
+   world.apply({kind:'object-updates',complete:true,records:backpack.map(({id,x,y,item})=>
+    ({action:'inventory',operation:'A',channel:'R',id,x,y,item}))});
+   const command=nativeActions(s,replies,{},true);
+   const saved=cleric.itemButtons.find(b=>((b.itemId|0x80000000)>>>0)===source.id);
+   assert.ok(saved && !saved.secondaryItemId);
+   const property=source.item.properties[saved.intParam&255];
+   assert.equal(property.type,15);
+   assert.ok(Number.isInteger(property.subtype));
+   for(const [index,message] of messages.slice(4*visit,4*visit+4).entries()){
+    const hit=hits[visit*2+Math.floor(index/2)];
+    assert.equal(parseInt(hit[2],16),source.id);
+    assert.equal(message.index,Number(hit[3]));
+    assert.equal(message.kind,'native-quickbar-assign');
+    assert.equal(message.button.itemId,source.id);
+    assert.equal(message.sourceCell.inventoryAdmission,source.inventoryAdmission);
+    const before=structuredClone(world.quickbar);
+    await command({...message,sourceCell:{...message.sourceCell,inventoryAdmission:source.inventoryAdmission+1}});
+    assert.equal(replies.shift().accepted,false);
+    assert.equal(sent.length,0);
+    assert.deepEqual(world.quickbar,before);
+    await command(message);
+    const result=replies.shift();
+    assert.equal(result.accepted,true,result.text);
+    assert.equal(sent.length,1);
+    const packet=Uint8Array.from(sent.shift());
+    assert.deepEqual([...packet.slice(0,3)],[112,30,2]);
+    const reader=new NativeMessageReader(1);
+    assert.equal(reader.setReadMessage(packet.subarray(3),packet.length-3,0xffffffff,1),1);
+    assert.equal(reader.readByte(),message.index);
+    assert.equal(reader.readByte(),1);
+    assert.equal(reader.readObjectIdClient(),source.id);
+    assert.equal(reader.readInt(),saved.intParam);
+    assert.equal(reader.readBool(),0);
+    assert.equal(reader.messageReadOverflow(),0);
+    assert.equal(reader.messageReadUnderflow(),0);
+    assert.equal(world.quickbar[message.index].intParam,saved.intParam);
+    assert.equal(world.registry.get(source.id).inventoryAdmission,source.inventoryAdmission);
+   }
+  }
+ }
+ console.log('CX inventory shortcut packets=16 stale=16 enchanted=2 saved=matched');
 });
 
 if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar moves reach the two native assignments once',async t=>{
@@ -886,14 +953,39 @@ test('CX inventory shortcuts follow the original item and current owned bag thro
  await open();
  await update({...remove,channel:'I',slot:16},contained);
  await send(cell(),false);
- await update({action:'inventory',channel:'R',operation:'A',id:bag,x:0,y:0,item:{baseItem:24}});
+ const parent={action:'inventory',channel:'R',operation:'A',id:bag,x:0,y:0,item:{baseItem:24}};
+ const erase={...parent,operation:'D'};
+ s.objectRules.quickbarItemInfo=id=>({container:Number(id===parent.item.baseItem)});
+ await update(parent);
  const first=cell();
+ await send(first,true,4);
  await open();
  await update(contained);
  const current=cell();
  assert.notEqual(first.receipt,current.receipt);
  await send({...current,receipt:first.receipt},false);
  await send(current,true,4);
+ // Keep the child and its opening unchanged while the bag ID is recycled.
+ await update(erase,parent);
+ assert.deepEqual(cell(),current);
+ await send(current,false);
+ await open();
+ await update(contained);
+ await send(cell(),true,4);
+ await update(erase,{...parent,item:{baseItem:75}});
+ await open();
+ await update(contained);
+ await send(cell(),false);
+ await update(erase,parent);
+ await open();
+ await update(contained);
+ const oldBar=structuredClone(w.quickbar);
+ const sendGameMessage=peer.sendGameMessage;
+ peer.sendGameMessage=async()=>{await update(erase,parent);};
+ await dispatch({...msg,index:7,sourceCell:cell()});
+ assert.equal(replies.shift().accepted,false);
+ assert.deepEqual(w.quickbar,oldBar);
+ peer.sendGameMessage=sendGameMessage;
  await update({...remove,channel:'C'},add);
  w.registry.addObjectAtPos(partner,{id:partner,objectType:5,areaId:AREA});
  const before=structuredClone(w.quickbar[6]);
