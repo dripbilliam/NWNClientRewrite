@@ -6,6 +6,7 @@ param(
     [switch]$Show,
     [switch]$WindowWorld,
     [switch]$StagedDensePerf,
+    [switch]$DirectorCapture,
     [switch]$Stream,
     [switch]$Present,
     [switch]$TilePixels,
@@ -18,7 +19,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $root '.cache/alloy-host'
 if ($StagedDensePerf -and -not $WindowWorld) { throw '-StagedDensePerf requires -WindowWorld.' }
-if ($StagedDensePerf) {
+if ($StagedDensePerf -or $DirectorCapture) {
     $candidate = Join-Path $out 'denseperf/modules/DensePerf.mod'
     $candidateHash = (Get-FileHash -LiteralPath $candidate).Hash.ToLowerInvariant()
     Push-Location $root
@@ -142,6 +143,43 @@ if (($files -match '[\\/]cx-resources[\\/]') -or (Compare-Object $expected $actu
     throw 'Alloy must compile the complete pinned CX source tree directly.'
 }
 Write-Host "Verified $($actual.Count) direct managed CX source inputs."
+
+# Exercise the same inspector, extension and accepted presentation observer
+# used by the client. A new directory prevents a stale take from passing.
+if ($DirectorCapture -or $StagedDensePerf) {
+    $project = Join-Path $root 'godot-client'
+    & "$project/tools/alloy/ensure-alloy.ps1"
+    Invoke-AlloyHostCheck '--check-local-windows'
+    $visit = Join-Path $out ('director/' + [Guid]::NewGuid().ToString('N'))
+    $takes = Join-Path $visit 'takes'
+    [void][IO.Directory]::CreateDirectory($takes)
+    $previous = @{}
+    try {
+        $checkEnv = @{
+            NWNANALOG_DIRECTOR_OUTPUT = $takes
+            NWNANALOG_DIRECTOR_REPLAY = $null
+            NWNANALOG_ALLOY_OFFSCREEN_CHECK = '1'
+            NWNANALOG_CATALOG_TEST_INSTALL = Split-Path -Parent (Split-Path -Parent $keyPath)
+            APPDATA = Join-Path $visit 'app'
+            LOCALAPPDATA = Join-Path $visit 'local'
+        }
+        foreach ($name in $checkEnv.Keys) {
+            $previous[$name] = [Environment]::GetEnvironmentVariable($name)
+            [Environment]::SetEnvironmentVariable($name, $checkEnv[$name])
+        }
+        Invoke-AlloyClientCheck 'director_capture_check' 'Director DensePerf capture passed'
+        $manifests = @(Get-ChildItem -Path "$takes/*/manifest.json" -File | ForEach-Object {
+            Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json
+        })
+        $take = @($manifests | Where-Object mode -eq 'take')
+        if ($manifests.Count -ne 2 -or $take.Count -ne 1) { throw "Expected one snapshot and one take in $takes." }
+        & node "$project/tools/alloy/check-director-capture.mjs" $takes $take[0].take_id
+        if ($LASTEXITCODE) { throw "Invalid Director capture in $takes." }
+    } finally {
+        foreach ($name in $previous.Keys) { [Environment]::SetEnvironmentVariable($name, $previous[$name]) }
+    }
+    if ($DirectorCapture -and !$WindowWorld) { return }
+}
 
 # Each check owns a fresh process. Alloy keeps global scene and device state.
 Invoke-AlloyHostCheck '--check-scene'

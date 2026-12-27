@@ -5,6 +5,9 @@ signal failed(reason: String)
 signal pregame_retired(view: int)
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
+const DirectorCapture := preload("res://tools/alloy/director_capture.gd")
+var _record_replay := OS.get_environment("NWNANALOG_DIRECTOR_REPLAY") == "1" and "--offline-replay=true" in OS.get_cmdline_user_args()
+var _replay_requested := false
 const SecondStory := preload("res://systems/native_data/stock_second_story_preferences.gd")
 const AnimatedModel := preload("res://systems/native_render/actor_instance.gd")
 const Lifetime := preload("res://systems/native_data/entity_presentation_lifetime.gd")
@@ -1006,6 +1009,7 @@ func _begin(world, settings) -> bool:
 	_follow_ready = false
 	_drive_ticket = 0
 	_generation = world.generation
+	_replay_requested = false
 	_area_acknowledged = false
 	_owner_id = world.get_instance_id()
 	_frames = 0
@@ -2697,11 +2701,17 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	_world_requested = true
 	var submitted_id := int(world.controlled_id)
 	var submitted_generation := _generation
+	if _record_replay and not _replay_requested and not _loading_owner:
+		_replay_requested = true
+		var failure := DirectorCapture.control(_generation, "replay")
+		if not failure.is_empty(): push_warning(failure)
 	if not present_world(delta, submitted_id, timing.now_ms, wind, session.get("keyboard")):
 		if _loading_owner and not _loading_pixels_current(): _loading_lost()
 		return
 	if not _sample_presented_focus(world, submitted_generation, submitted_id): return
 	var presented_ui = session.gameplay_ui
+	var capture_error := DirectorCapture.presented(world, submitted_generation, presented_ui)
+	if not capture_error.is_empty(): push_warning(capture_error)
 	if is_instance_valid(presented_ui) and is_instance_valid(presented_ui.inventory) and presented_ui.inventory.alloy_inventory != null:
 		if not _accept(presented_ui.inventory.alloy_inventory.presented(submitted_generation, submitted_id, presented_ui.area_id)): return
 	if _loading_owner:

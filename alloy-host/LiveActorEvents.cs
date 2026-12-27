@@ -152,6 +152,16 @@ internal sealed partial class LiveArea
             if (send(Generation, listener.Id, listener.Serial, listener.Model, text) != 1)
                 throw new InvalidOperationException($"Actor {listener.Id}/{listener.Model} rejected CX event '{key}'.");
         ++ActorEventDeliveries;
+        if (Director is { First: false } capture && Disclosed(body))
+        {
+            try
+            {
+                if (key.Length <= 64 && key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or ' '))
+                    capture.Event("animation.event", capture.Id("piece", obj), new { name = key });
+                else capture.Missing("unclassified_animation_events");
+            }
+            catch { capture.Abort(); }
+        }
     }
 
     private void CheckActorEvents()

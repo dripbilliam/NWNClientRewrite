@@ -305,7 +305,7 @@ internal sealed unsafe partial class ConfigWindow
         int creatures = data.CreaturesOnly ? 1 : 0;
         if (nk_checkbox_label(ctx, "Creatures only", &creatures) != 0) Send("@creatures", creatures != 0);
 
-        nk_layout_row_template_begin(ctx, Math.Max(60, content.H - 111));
+        nk_layout_row_template_begin(ctx, Math.Max(60, content.H - 145));
         nk_layout_row_template_push_static(ctx, MathF.Round(content.W * .36f));
         nk_layout_row_template_push_dynamic(ctx);
         nk_layout_row_template_end(ctx);
@@ -352,6 +352,13 @@ internal sealed unsafe partial class ConfigWindow
         if (Button(ctx, "@scenery", "Inspect scenery")) Send("@scenery");
         if (Button(ctx, "@export", "Export", data.CanExport)) Send("@export", data.Revision);
         if (Button(ctx, "@cancel", "Close")) Send("@cancel");
+        nk_layout_row_dynamic(ctx, 28, 3);
+        nk_label(ctx, LiveClient.DirectorStatus, TextLeft);
+        if (Button(ctx, "@snapshot", "Snapshot area", LiveClient.CanCapture))
+            LiveClient.ControlDirector("snapshot");
+        bool taking = LiveClient.DirectorActive;
+        if (Button(ctx, "@take", taking ? "Stop" : "Record take", taking || LiveClient.CanCapture))
+            LiveClient.ControlDirector(taking ? "stop" : "take");
     }
 
     internal void Draw(nint ctx, int width, int height)

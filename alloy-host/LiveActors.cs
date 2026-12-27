@@ -246,6 +246,7 @@ internal sealed partial class LiveArea
         // CX acquires the new source first. A failed load leaves the old one in place.
         if (DbAnim.LoadAddInAnimations(obj, resref) == 0)
             throw new InvalidDataException($"Alloy rejected animation model '{resref}' for {id} piece {index}.");
+        if (_actors.TryGetValue(id, out var body)) body.AddIns[obj] = resref;
     }
 
     internal bool PlayAnimation(uint id, int index, string clip, float speed, int flags, float start, bool initialRun = false)

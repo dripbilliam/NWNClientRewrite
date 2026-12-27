@@ -568,6 +568,7 @@ public static unsafe partial class LiveClient
             bool aligned = _window.TryPlaceBelow(ref width, ref height, true);
             area.CameraPresented = aligned;
             area.WorldShown = aligned && _loading == null;
+            if (area.WorldShown && area.Director != null) area.DirectorBoundary(width, height, delta, nowMs);
             _loadingShown = aligned && _loading != null;
             _loginShown = aligned && _loading == null && _loginPanel != null;
             _levelShown = aligned && LevelActive && !LevelCovered;
@@ -620,6 +621,7 @@ public static unsafe partial class LiveClient
 
     private static void ReleaseArea()
     {
+        _area?.EndDirector("area_end");
         _window?.Hide();
         if (_area == null && _resources == null) return;
         try
@@ -822,7 +824,11 @@ public static unsafe partial class LiveClient
                 if (_preMain != null || _preBrowser != null || _preLoadingView > 0) ReleasePreMain();
                 else ReleaseArea();
             }
-            finally { CloseRenderer(); }
+            finally
+            {
+                CloseRenderer();
+                _lastDirector?.Completion.Wait(TimeSpan.FromSeconds(15));
+            }
             return 0;
         }
         catch (Exception error) { return Fail(error); }

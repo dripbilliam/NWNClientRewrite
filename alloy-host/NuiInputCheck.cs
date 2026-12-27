@@ -828,6 +828,16 @@ internal static class NuiInputCheck
         Draw();
         if (window.BoundsFor(field).W != 0 || window.BoundsFor("@save").W != 0)
             throw new InvalidOperationException("Inspector inherited a preference control.");
+        // Both capture controls must remain reachable without selecting an entity.
+        Point("@snapshot");
+        Point("@take");
+        var inspectorBounds = window.BoundsFor("");
+        foreach (string control in new[] { "@snapshot", "@take" })
+        {
+            var b = window.BoundsFor(control);
+            if (b.Y + b.H > inspectorBounds.Y + inspectorBounds.H || b.X + b.W > inspectorBounds.X + inspectorBounds.W)
+                throw new InvalidOperationException($"Inspector clipped {control} at {width}x{height}.");
+        }
         Click("@export");
         if (window.Next() != null) throw new InvalidOperationException("Export without a selection.");
 

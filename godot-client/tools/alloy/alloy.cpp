@@ -167,6 +167,8 @@ struct Client {
  int (*nui_key)(int64_t, int, int, int, int, int*);
  int (*config_open)(int, int, int64_t, const char*);
  int (*debug_sync)(int, const char*);
+ int (*director_input)(int, const char*);
+ int (*director_trial)(int, int64_t, double, double, double, double);
  int (*debug_event)(int, void*, void (*)(void*, const char*));
  int (*debug_close)(int);
  int (*debug_pointer)(int, int, int, int, int, int, int*);
@@ -806,6 +808,8 @@ void bind_client() {
  bind("NuiKey", api.nui_key);
  bind("ConfigOpen", api.config_open);
  bind("DebugSync", api.debug_sync);
+ bind("DirectorInput", api.director_input);
+ bind("DirectorTrial", api.director_trial);
  bind("DebugEvent", api.debug_event);
  bind("DebugClose", api.debug_close);
  bind("DebugPointer", api.debug_pointer);
@@ -3007,7 +3011,7 @@ enum class Op {
  CursorOpen, CursorSoftware, CursorClose,
 #endif
  PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiDebug, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
-                DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey,
+                DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey, DirectorInput, DirectorTrial,
                 ConfigOpen, ConfigSync, ConfigEvent, ConfigClose, ConfigPointer, ConfigKey, ConfigFlags, ConfigBounds,
                 CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, ParticleOptions, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, FocusLighting, CheckBlindLights, ActionMarker, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
@@ -3088,6 +3092,8 @@ Method methods[] = {
  {Op::NuiKey, "nui_key", "liiii", {"connection", "key", "down", "unicode", "modifiers"}},
  {Op::ConfigOpen, "config_open", "iils", {"view", "pre", "connection", "settings"}},
  {Op::DebugSync, "debug_sync", "is", {"view", "facts"}},
+ {Op::DirectorInput, "director_input", "is", {"generation", "facts"}},
+ {Op::DirectorTrial, "director_trial", "iuffff", {"generation", "controlled", "delta", "x", "y", "z"}},
  {Op::DebugEvent, "debug_event", "i", {"view"}},
  {Op::DebugClose, "debug_close", "i", {"view"}},
  {Op::DebugPointer, "debug_pointer", "iiiiii", {"view", "x", "y", "button", "down", "scroll"}},
@@ -3759,6 +3765,16 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.config_open(integers[0], integers[1], signed64, text[0].c_str());
    break;
   case Op::DebugSync: rc = client.debug_sync(integers[0], text[0].c_str()); break;
+  case Op::DirectorInput:
+   switch (client.director_input(integers[0], text[0].c_str())) {
+    case 0: return {};
+    case 1: return "active";
+    case 2: return "saving";
+    case 3: return "incomplete";
+    default: return "Director capture unavailable";
+   }
+  case Op::DirectorTrial:
+   rc = client.director_trial(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5]); break;
   case Op::DebugClose: rc = client.debug_close(integers[0]); break;
   case Op::DebugKey: {
    int consumed{};

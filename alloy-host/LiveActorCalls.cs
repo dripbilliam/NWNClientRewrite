@@ -112,6 +112,7 @@ public static unsafe partial class LiveClient
         {
             var owner = CurrentArea(generation, id).AnimationOwner((uint)id, index);
             DbAnim.RemoveAddInAnimations(owner);
+            _area!.ForgetDirectorAddIn((uint)id, owner);
             return 0;
         }
         catch (Exception error) { return Fail(error); }

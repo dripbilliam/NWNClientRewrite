@@ -59,5 +59,6 @@ internal sealed partial class LiveArea
         int tile = TileBuild.At(Scene, index % _width, index / _width);
         if (tile < 0) throw new InvalidDataException($"Tile lights target unplaced cell {index}.");
         TileBuild.SetTileLights(Scene, SceneDb.TilePos[tile], first, second);
+        _directorTiles[index] = _directorTiles[index] with { First = first, Second = second };
     }
 }

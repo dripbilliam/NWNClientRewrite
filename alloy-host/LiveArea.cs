@@ -38,6 +38,8 @@ internal sealed partial class LiveArea : IDisposable
         _resources = resources;
         _width = width;
         _cells = width * height;
+        _directorTiles = new DirectorTile[_cells];
+        _directorStep = step;
         nint shell = CreateScene($"sceneWorldNWNAnalog{generation}");
         Scene = Facade.SceneId(shell);
         try
@@ -104,6 +106,7 @@ internal sealed partial class LiveArea : IDisposable
                 GrassField.HostSeal(Scene);
                 Ready = true;
             }
+            _directorTiles[index] = new(orientation, elevation, first, second, replacement, loop1, loop2, loop3);
             ++Count;
         }
         catch

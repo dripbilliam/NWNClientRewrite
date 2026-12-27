@@ -11,6 +11,7 @@ namespace NWNAnalog.AlloyHost;
 internal sealed class AreaLightInputs : IDisposable
 {
     private DbId _sun;
+    internal DbId Sun => _sun;
     private bool _hasClearColour;
 
 #if NWNANALOG_STANDALONE
