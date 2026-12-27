@@ -1,0 +1,193 @@
+using CX.Framework;
+using CX.Services.Inventory;
+using CX.Ui;
+using NWNAnalog.AlloyHost;
+using System.Text.Json;
+
+namespace NWNAnalog.Upgrade;
+
+internal static unsafe partial class InventoryLifecycleCheck
+{
+    // Opt-in input from a verified local two-player visit. Only the pointer
+    // position and panel geometry are controlled here. No network or login.
+    private static void CheckBarterGold(ExtenderLog log, HookService hooks, InventoryInput input,
+                                        InventoryEvents commands, int[] keys)
+    {
+        if (Environment.GetEnvironmentVariable("NWNANALOG_BARTER_RECEIPT") is not { Length: > 0 } path) return;
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(path), new JsonDocumentOptions { MaxDepth = 128 });
+        var root = doc.RootElement;
+        var b = root.GetProperty("alloyPlayersCheck").GetProperty("barter");
+        var trades = b.GetProperty("trades");
+        var proof = root.GetProperty("barterProof");
+        uint owner = b.GetProperty("owner").GetUInt32(), partner = b.GetProperty("partner").GetUInt32();
+        int balance = b.GetProperty("before").GetInt32();
+        if (!root.GetProperty("barterVerified").GetBoolean() || !b.GetProperty("exchanged").GetBoolean() ||
+            !b.GetProperty("cancelled").GetBoolean() || !b.GetProperty("refunded").GetBoolean() ||
+            trades.GetArrayLength() != 2 || commands.Count != 0)
+            throw new InvalidDataException("Expected verified exchange and cancellation receipts.");
+        InventoryService.InstallStandalone(log, hooks, input);
+        try
+        {
+            input.PlayerId = owner;
+            input.BeginBackpack(owner);
+            input.BarterOffer = commands.Offer;
+            InventoryService.AttachStandalone(input, keys);
+            WindowInputs.Attach();
+            try
+            {
+                WindowInputs.BindFrame();
+                WindowInputs.PublishSession(true);
+                var prompt = InventoryService.CheckGoldPrompt;
+                const int x = 27, y = 37;
+                if (UiHost.HitTest(x, y) != null || InventoryService.OpenStandaloneBarterGold())
+                    throw new InvalidDataException("Trade active before first server receipt.");
+                void Quiet()
+                {
+                    if (InventoryService.StandaloneWindow.Open || prompt.Open || InventoryService.CheckGoldCarry != 0 ||
+                        UiHost.AnySuppressChords || UiHost.HasPointerGrab || commands.Count != 0 || input.GuiTagAt(x, y) != 0)
+                        throw new InvalidDataException("Trade retained a popup, grab, pick, carry or action.");
+                }
+                void Key(int slot)
+                {
+                    if (!InventoryService.StandaloneKey((uint)keys[slot], false, false, false, null))
+                        throw new InvalidDataException($"Trade missed key {slot}.");
+                }
+                void Drop(int pixel = x)
+                {
+                    input.PointerState(false, false, false, 1, false);
+                    input.WorldPixel(pixel, y);
+                    input.WorldFacts(default, 0, InventoryModel.Invalid, false, InventoryWindow.BarterBoxTag);
+                    if (!HudPointer.Route(input, 1, true, x, y, 0, false, true) ||
+                        !Pointer(input, 1, false, x, y, gui: true))
+                        throw new InvalidDataException("Trade gold did not consume the full pointer click.");
+                }
+                try { input.SetBarter(1, owner, false); throw new InvalidDataException("Self trade accepted."); }
+                catch (InvalidOperationException e) when (e.Message.Contains("trade receipt")) { }
+                int index = 0;
+                foreach (var trade in trades.EnumerateArray())
+                {
+                    long serial = trade.GetProperty("serial").GetInt64();
+                    JsonElement Receipt(string list) => proof.GetProperty(list).EnumerateArray()
+                        .Single(r => r.GetProperty("serial").GetInt64() == serial);
+                    int reserved = Receipt("reservations").GetProperty("gold").GetInt32();
+                    int amount = balance - reserved;
+                    var result = Receipt("results");
+                    var start = trade.GetProperty("start");
+                    bool Locked(JsonElement state) => (state.GetProperty("flags").GetInt32() & 4) != 0;
+                    if (amount <= 0 || reserved != trade.GetProperty("reserved").GetInt32() ||
+                        start.GetProperty("owner").GetUInt32() != owner || Locked(start) ||
+                        !Locked(trade.GetProperty("locked")) || !trade.GetProperty("deniedGold").GetBoolean() ||
+                        result.GetProperty("completed").GetBoolean() != (index++ == 0) ||
+                        start.GetProperty("grids")[0].GetProperty("model").GetString() != "inv_box_3x10")
+                        throw new InvalidDataException("Wrong trade owner, grid, reservation, lock or result.");
+                    input.Gold = balance;
+                    void Publish() => input.SetBarter(serial, partner, Locked(start));
+                    void Close() => input.SetBarter(-1, InventoryModel.Invalid, false);
+                    void Open()
+                    {
+                        Publish();
+                        if (!InventoryService.OpenStandaloneBarterGold() || InventoryService.OpenStandaloneBarterGold() ||
+                            !prompt.Open || prompt.Max != balance || !InventoryService.StandaloneKeyboard || !UiHost.AnySuppressChords ||
+                            InventoryService.StandaloneWindow.Open)
+                            throw new InvalidDataException("Gold requires a closed bag and one live trade popup.");
+                        Publish();
+                    }
+                    void Carry()
+                    {
+                        Open();
+                        Key(7);
+                        foreach (char digit in amount.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                            Key(12 + digit - '0');
+                        Key(1);
+                        Publish();
+                        if (prompt.Open || InventoryService.CheckGoldCarry != amount || !InventoryService.StandaloneKeyboard || !UiHost.AnySuppressChords ||
+                            InventoryService.OpenStandaloneBarterGold())
+                            throw new InvalidDataException("Lost or duplicated a trade carry on refresh.");
+                    }
+                    Open();
+                    input.SetBarter(serial, partner, Locked(trade.GetProperty("locked")));
+                    if (input.CanBarter || InventoryService.OpenStandaloneBarterGold())
+                        throw new InvalidDataException("Locked offer opened a prompt.");
+                    Quiet();
+                    Carry();
+                    Close();
+                    Quiet();
+                    Carry();
+                    input.SetBarter(serial, partner, true);
+                    Quiet();
+                    var grid = new BarterGridHit(.495f, .825f, 0, 0, 3, 10,
+                        Enumerable.Repeat(InventoryModel.Invalid, 30).ToArray());
+                    input.BarterHit = (_, _) => throw new InvalidDataException("Reused a different pixel.");
+                    Carry();
+                    Drop(x + 1);
+                    Quiet();
+                    input.BarterHit = (_, _) => null;
+                    Carry();
+                    Drop();
+                    Quiet();
+                    input.BarterHit = (_, _) => { Close(); return grid; };
+                    Carry();
+                    Drop();
+                    Quiet();
+                    input.BarterHit = (px, py) => px == x && py == y ? grid : null;
+                    Carry();
+                    input.Gold = amount - 1;
+                    Drop();
+                    Quiet();
+                    input.Gold = balance;
+                    Carry();
+                    const string route = "inventory.gold.route";
+                    string previous = ServerPolicy.Str(route, "");
+                    try
+                    {
+                        if (!ServerPolicy.Set(route, "deny")) throw new InvalidDataException("Deny gold.");
+                        Drop();
+                        Quiet();
+                    }
+                    finally { if (!ServerPolicy.Set(route, previous)) throw new InvalidDataException("Restore gold."); }
+                    Carry();
+                    Drop();
+                    Receipt action = default;
+                    if (commands.Count != 1 || commands.WriteNext((nint)(&action), &Receive) != 0 || !action.Offer ||
+                        action.Item != InventoryModel.Invalid || action.Serial != serial || action.Partner != partner ||
+                        action.Amount != amount || action.X != 1 || action.Y != 2 || input.Gold != balance)
+                        throw new InvalidDataException($"Unexpected trade gold output {action.Offer} {action.Amount} ({action.X},{action.Y}).");
+                    Quiet();
+                    Close();
+                    balance = result.GetProperty("gold").GetInt32();
+                }
+
+                // A normal purse carry must survive a trade opening and closing.
+                input.Gold = balance;
+                input.ControlFacts(0, 0);
+                InventoryService.SetStandaloneVisible(true, false);
+                var view = InventoryService.StandaloneWindow;
+                view.Layout(Metrics.Scale * InventoryKnobs.Size.V, false, true, 1280, 800);
+                InventoryNative.Fill(view.Model);
+                var player = UiHost.Windows.Single(w => w.StandsFor == GuiPanel.Inventory);
+                if (!OpenGold(input, view, player).Open) throw new InvalidDataException("No player purse.");
+                Key(13);
+                Key(1);
+                input.SetBarter(trades[1].GetProperty("serial").GetInt64(), partner, false);
+                input.SetBarter(-1, InventoryModel.Invalid, false);
+                if (InventoryService.CheckGoldCarry != 1 || !InventoryService.StandaloneKeyboard)
+                    throw new InvalidDataException("Closing a trade discarded the regular purse carry.");
+                Key(0);
+                InventoryService.SetStandaloneVisible(false, false);
+                Quiet();
+            }
+            finally { WindowInputs.DetachWindow(); }
+        }
+        finally
+        {
+            InventoryService.ReleaseStandalone();
+            input.EndBackpack();
+            input.BarterHit = null;
+            input.BarterOffer = null;
+        }
+        if (input.CanBarter || input.BarterSerial != -1 || input.BarterPartner != InventoryModel.Invalid ||
+            InventoryService.OpenStandaloneBarterGold())
+            throw new InvalidDataException("Retired inventory accepted a trade.");
+        Console.WriteLine("CX inventory barter receipts=2 bag=closed offers=2 callback=matched regular=kept balance=unchanged lock=clean close=clean policy=clean stale=clean");
+    }
+}

@@ -193,6 +193,9 @@ public static unsafe partial class LiveClient
         {
             Word = id => CurrentInventory().Words[id],
             Status = open => CurrentInventory().Events.Status(open),
+            BarterHit = (x, y) => _area is { CameraPresented: true } area && _window?.Aligned == true
+                ? area.BarterHit(x, y) : null,
+            BarterOffer = (serial, partner, item, amount, x, y) => CurrentInventory().Events.Offer(serial, partner, item, amount, x, y),
             Purchase = (id, x, y, view) => CurrentInventory().Events.Purchase(id, x, y, view),
             TargetItem = id => CurrentInventory().Events.TargetItem(id),
             WorldCommand = (kind, oid, amount, hit) => CurrentInventory().Events.WorldCommand(kind, oid, amount, hit),
@@ -225,8 +228,7 @@ public static unsafe partial class LiveClient
             GuiTag = (_, _) => CurrentInventory().GuiTag,
             BarterHit = (x, y) => _area is { CameraPresented: true } area && _window?.Aligned == true
                 ? area.BarterHit(x, y) : null,
-            BarterOffer = (serial, partner, item, amount, x, y) => CurrentInventory().Events.Enqueue(
-                ("offer", item, 0, x, y, partner, "", "", default, 0, 0, serial, amount)),
+            BarterOffer = (serial, partner, item, amount, x, y) => CurrentInventory().Events.Offer(serial, partner, item, amount, x, y),
             PickWorld = (_, _) => CurrentInventory().Target,
             Drop = (verb, oid, amount, world) => CurrentInventory().Emit(verb, oid, amount, world: world),
             Move = (x, y) => CurrentInventory().Emit("MoveWindow", x: (int)x, y: (int)y)
@@ -649,7 +651,7 @@ public static unsafe partial class LiveClient
 #if NWNANALOG_STANDALONE
             if (kind != 0 && (slot >= 0 || guiTag != 0))
                 throw new InvalidDataException("Covered inventory world hit.");
-            inv.Input.WorldFacts(hit, associateType, master, isContainer);
+            inv.Input.WorldFacts(hit, associateType, master, isContainer, guiTag);
 #else
             inv.Slot = slot;
             inv.GuiTag = guiTag;

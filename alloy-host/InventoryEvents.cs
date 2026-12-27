@@ -13,6 +13,9 @@ internal sealed class InventoryEvents : Queue<(string Kind, uint Oid, uint Mask,
     internal void Purchase(uint oid, int x, int y, int view) =>
         Enqueue(("Buy", oid, 0, x, y, checked((uint)view), "", "", default, 0, 0, -1, 0));
 
+    internal void Offer(long serial, uint partner, uint item, int amount, int x, int y) =>
+        Enqueue(("offer", item, 0, x, y, partner, "", "", default, 0, 0, serial, amount));
+
     internal void TargetItem(uint oid) =>
         Enqueue(("Target", oid, 0, 0, 0, 0, "", "", default, 0, 0, -1, 0));
 

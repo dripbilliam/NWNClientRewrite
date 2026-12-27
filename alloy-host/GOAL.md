@@ -1411,6 +1411,12 @@ Self-approved after verifying origin/main 8a97c98a222e130f4168b8c95a0f4fefa613d3
 
 On the isolated update branch make only the nested FacePair declaration partial and allow the standalone queue call to accept a per-instance submission callback. Set that callback only on the player gold pair in InventoryGold.Bridge.cs. Use the existing TextRig.QueueInventoryFaces and release tickets from section 4.171, passing CX's actual typeface, both sizes and owner without changes. Leave original game jobs, unrelated prompts, face selection, scale, atlas, font generation, draw and pristine sources unchanged.
 
+### 178. Carry forward the standalone inventory gold connection to the current trade
+
+Self-approved in the existing user-approved barter gold scope after verifying origin/main 5d80257ad16779bd6fd1a8c14d0c533533728e4b and matching v0.18.6 bundle 60191dd3d74465ffab99572e14decd4599cedb17. The existing NWNAnalog barter window already submits server serial, partner, lock, a CX grid hit and the gold button. Focused compilation found the missing BarterGridHit input in BarterPanel and missing SetBarter, CanBarter and OpenStandaloneBarterGold in BarterInputs. The native v0.18.6 gold release only checks UiHost and then picks a world object. A GUI hit cannot become such an object. InvOffer in Rust requires a game item and an original multi-inventory box. Calling the sender outside CX would bypass policy, and the normal engine cannot tell a trade-origin carry from a separate player carry after the dialog closes.
+
+Carry forward only the existing f8a1ad94 trade receipt, player inventory prompt entry, cancellation, actual grid and gold offer callback in a separate standalone CX InventoryService.Barter.Bridge.cs. Select this input at the two points in InventoryService.Gold.cs that have no extension point: clearing the trade origin when prompt and carry end, and reading the tagged trade destination after UiHost coverage and before a world pick. Keep CX Layout, OpenGold, GoldEscape, DropCell, Routed, current input ordering and the normal world route. Supply the native GUI hit for the same dispatch only and the real panel hit and offer queue in NWNAnalog. Preserve the original-game path, pristine sources and authority. No fake trade objects, automatic placement, host cell calculation, item transfer, Rust change or unrelated UI change.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -9,13 +9,16 @@ using System.Text.Json;
 
 namespace NWNAnalog.Upgrade
 {
-    internal static unsafe class InventoryLifecycleCheck
+    internal static unsafe partial class InventoryLifecycleCheck
     {
         private struct Receipt
         {
             public uint Item;
             public int X, Y, Flags;
-            public bool Radial;
+            public bool Radial, Offer;
+            public uint Partner;
+            public long Serial;
+            public int Amount;
         }
 
         [UnmanagedCallersOnly]
@@ -28,7 +31,12 @@ namespace NWNAnalog.Upgrade
             result->X = x;
             result->Y = y;
             result->Flags = flags;
-            result->Radial = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(kind).SequenceEqual("Radial"u8);
+            var operation = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(kind);
+            result->Radial = operation.SequenceEqual("Radial"u8);
+            result->Offer = operation.SequenceEqual("offer"u8);
+            result->Partner = other;
+            result->Serial = trade;
+            result->Amount = amount;
         }
 
         private static void ExpectMenu(InventoryEvents events, uint id, int x, int y, int flags)
@@ -1715,6 +1723,7 @@ namespace NWNAnalog.Upgrade
                     try { InventoryService.SetStandaloneVisible(true, true); throw new InvalidDataException("Retired inventory opened."); }
                     catch (InvalidOperationException e) when (e.Message.Contains("retired")) { }
                 }
+                CheckBarterGold(log, hooks, input, menus, keys);
                 Console.WriteLine("CX inventory lifecycle owners=3 windows=3 callbacks=1 status=matched pages=1,0 repository=9 search=clean grab=clean released=clean");
             }
             finally

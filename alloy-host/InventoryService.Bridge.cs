@@ -115,6 +115,7 @@ namespace CX.Services.Inventory
             if (StandaloneInput != null)
             {
                 StandaloneInput.Modal = false;
+                StandaloneInput.ResetBarter();
                 StandaloneInput.ResetControl();
                 StandaloneInput.ResetInteraction();
                 StandaloneInput.LosePointer();
