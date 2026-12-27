@@ -16,6 +16,10 @@ namespace CX.Framework
         private static extern byte cxrs_mouse_target_ready();
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         private static extern byte cxrs_mouse_aim_ready();
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int cxrs_mouse_pointer_walk(int generation, long view, uint player);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int cxrs_mouse_hide_pick(int generation, long view, uint player, uint hit);
 
         internal static bool TargetFireReady => cxrs_mouse_target_ready() != 0;
         internal static bool AimAssistReady => cxrs_mouse_aim_ready() != 0;
@@ -37,6 +41,19 @@ namespace CX.Services.Camera
             if (RustHost.cxrs_mouse_target_bind(generation, view, player, null) != 1)
                 throw new InvalidOperationException("Stale CX mouse target release.");
         }
+
+        private static bool PointerResult(int result) => result switch
+        {
+            0 => false,
+            1 => true,
+            _ => throw new InvalidOperationException("Stale CX pointer owner.")
+        };
+
+        internal static bool WalkAllowed(int generation, long view, uint player) =>
+            PointerResult(RustHost.cxrs_mouse_pointer_walk(generation, view, player));
+
+        internal static bool HideStandalone(int generation, long view, uint player, uint hit) =>
+            PointerResult(RustHost.cxrs_mouse_hide_pick(generation, view, player, hit));
 
         internal static bool ActivateStandalone(int generation, long view, ref WindowAction action) =>
             RustHost.cxrs_mouse_target_activate(generation, view, ref action) == 1;

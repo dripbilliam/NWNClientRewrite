@@ -1649,6 +1649,12 @@ Verified origin/main 49cbf1a2777222c8d38a6e7255c486fd4c7383e3 with matching bund
 
 Carry forward the approved MouseLook startup, release and key input scope. Keep ownership in alloy-host/MouseLookService.Bridge.cs. Attach the original Crosshair window and ActionToggle to UiHost, remove the exact registrations on withdrawal or failure, and reuse that same CX window on reentry. Only the two key lookups in the isolated managed/Services/Camera/MouseLookService.cs need conditional access to the current WindowKeys and its Alt input. No changes to the upstream checkout, original-game path, key parser, toggle behavior, draw code, modes, event pump or pointer capture. The native active camera remains a separate dependency.
 
+### 218. Expose the original v0.18.6 MouseLook walk and self-pick results to its current window
+
+Verified origin/main 776ec1f9ae26310d65533fc8448dea9dfdd6ac29 with matching bundle fb089e5cbef7adacfc665b013056b47d734e5c8c. Host compilation rejects WalkAllowed and HideStandalone. The DLL has no production walk verdict or self-pick reader. Its walk-past function deliberately bypasses the check. The walk hook returns zero both for a refusal and when an original-game trampoline is absent. The private hide_player hook reads an original creature pointer. Calling the test hook or treating a disclosed ID as an address cannot provide the missing result. Reading ActionHeld and reproducing the decision in NWNAnalog would also skip CX counters.
+
+Carry forward only the approved walk and pick access from the pinned standalone MouseLook service. Keep the shared original checks and counters in the isolated camera/mouse_look.rs, with lazy original player lookup and unchanged explicit target overrides. The existing target_bridge.rs and mouse_target_bridge.rs supply the actual controlled actor and hit IDs and validate the window, generation, player, module and presentation thread. Use the same owner during HUD suspension. MouseActivation.Bridge.cs returns the CX results to the two existing entry points. Keep stale ownership distinct from a valid negative verdict. No fabricated game objects, state forcing, changes to Interact's intentional walk-past route, server authorization, pointer capture or camera modes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

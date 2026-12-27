@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Services.Camera;
 using CX.Services.Spellbook;
+using NWNAnalog.AlloyHost;
 
 namespace NWNAnalog.Upgrade;
 
@@ -32,25 +33,76 @@ internal static unsafe class MouseTargetCheck
         return 0;
     }
 
-    private static void CheckOwner(ref MouseLookService.WindowAction action)
+    private static void CheckPointer(int generation, long view, uint player, uint door)
+    {
+        if (player == door || MouseLookService.ActionHeld ||
+            !MouseLookService.WalkAllowed(generation, view, player) ||
+            MouseLookService.HideStandalone(generation, view, player, player) ||
+            MouseLookService.HideStandalone(generation, view, player, door) ||
+            MouseLookService.HideStandalone(generation, view, player, 0) ||
+            MouseLookService.HideStandalone(generation, view, player, TargetSnapshot.Invalid))
+            throw new InvalidDataException("Idle CX MouseLook suppressed a walk or a player pick.");
+    }
+
+    private static void Refused(int generation, long view, uint player)
+    {
+        if (RustHost.cxrs_mouse_pointer_walk(generation, view, player) != -1 ||
+            RustHost.cxrs_mouse_hide_pick(generation, view, player, player) != -1)
+            throw new InvalidDataException("CX returned a pointer decision for the wrong window.");
+    }
+
+    private static void CheckOwner(ref MouseLookService.WindowAction action, uint door)
     {
         long view = long.Parse(Environment.GetEnvironmentVariable("NWNANALOG_TARGET_VIEW")!);
         const int generation = 1;
+        uint player = action.Player;
+        var before = RustHost.MouseLookReport();
+        Refused(generation, view, player);
         for (int i = 0; i < 2; ++i)
         {
             MouseLookService.BindWindowTarget(generation, view, action.Player, &RejectUnexpected);
             try
             {
+                CheckPointer(generation, view, player, door);
+                Refused(generation + 1, view, player);
+                Refused(generation, view + 1, player);
+                Refused(generation, view, door);
+                Task.Run(() => Refused(generation, view, player)).GetAwaiter().GetResult();
+                try
+                {
+                    WindowInputs.PublishSession(true, hudHidden: true);
+                    if (GameGate.InGame || !GameGate.InWorld)
+                        throw new InvalidDataException("Missing hidden HUD world.");
+                    CheckPointer(generation, view, player, door);
+                }
+                finally { WindowInputs.PublishSession(true); }
                 if (RustHost.cxrs_mouse_target_bind(generation, view, action.Player, &RejectUnexpected) != 0 ||
                     RustHost.cxrs_mouse_target_bind(generation + 1, view, action.Player, null) != 0 ||
                     MouseLookService.ActivateStandalone(generation, view, ref action) || _unexpected != 0)
                     throw new InvalidDataException("A duplicate, stale or unready mouse target owner was admitted.");
             }
             finally { MouseLookService.ReleaseWindowTarget(generation, view, action.Player); }
+            Refused(generation, view, player);
+            try
+            {
+                MouseLookService.WalkAllowed(generation, view, player);
+                throw new InvalidDataException("Retired walk produced a verdict.");
+            }
+            catch (InvalidOperationException e) when (e.Message == "Stale CX pointer owner.") { }
+            try
+            {
+                MouseLookService.HideStandalone(generation, view, player, player);
+                throw new InvalidDataException("Retired pick produced a verdict.");
+            }
+            catch (InvalidOperationException e) when (e.Message == "Stale CX pointer owner.") { }
             if (RustHost.cxrs_mouse_target_bind(generation, view, action.Player, null) != 0 ||
                 MouseLookService.ActivateStandalone(generation, view, ref action) || _unexpected != 0)
                 throw new InvalidDataException("A detached mouse owner remained callable.");
         }
+        var after = RustHost.MouseLookReport();
+        if (after.SelfHidden != before.SelfHidden || after.WalksRefused != before.WalksRefused)
+            throw new InvalidDataException("CX counted a refusal while idle.");
+        Console.WriteLine("CX mouse pointer walk=allowed self=visible door=visible hidden=live owner=checked stale=refused released=2");
     }
 
     internal static void Run(SpellbookInput player, uint door, int[] fields)
@@ -144,7 +196,7 @@ internal static unsafe class MouseTargetCheck
         if (cxrs_mouse_target_read(ref emptyPairs, out _) != 0)
             throw new InvalidDataException("Native CX accepted a withdrawn pair list.");
 
-        CheckOwner(ref item);
+        CheckOwner(ref item, door);
         if (RustHost.MouseLookReport().Fires != before.Fires || RustHost.TargetFireReady ||
             RustHost.AimAssistReady || TabTargetService.Lock != 0)
             throw new InvalidDataException("Reading CX target rules mutated live target state.");

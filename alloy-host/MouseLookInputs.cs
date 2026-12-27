@@ -201,7 +201,11 @@ public static unsafe partial class LiveClient
             var input = CurrentInteract(generation, view).Active!;
             if (!input.MouseActive || hidden == null)
                 throw new InvalidOperationException("No CX mouse owner for pick.");
+#if NWNANALOG_STANDALONE
+            *hidden = MouseLookService.HideStandalone(generation, view, input.Player, hit) ? 1 : 0;
+#else
             *hidden = MouseLookService.HideStandalone(hit, input.Player) ? 1 : 0;
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -256,9 +260,14 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            if (allowed == null || !CurrentInteract(generation, view).Active!.MouseActive)
+            var input = CurrentInteract(generation, view).Active!;
+            if (allowed == null || !input.MouseActive)
                 throw new InvalidOperationException("No CX pointer owner for walk.");
+#if NWNANALOG_STANDALONE
+            *allowed = MouseLookService.WalkAllowed(generation, view, input.Player) ? 1 : 0;
+#else
             *allowed = MouseLookService.WalkAllowed() ? 1 : 0;
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }
