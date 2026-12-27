@@ -424,13 +424,11 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
     private int _areaReads, _areaCount, _namedVisible, _labels;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _nuiLabel;
     private readonly delegate* unmanaged<long, uint, NuiWorldItemInput*, byte*, int, int*, int*, int> _worldItem;
-    internal readonly Queue<(string Kind, int Code, long Id, string Name, string Body)> Events = new();
     private Dictionary<uint,(string Character,string Account)> _players = new();
     private string[] _online = [];
     private uint? _local;
     internal int Delivered, Sent, FocusEvents;
     internal int StockPresses, StockWheels, StockConsumed;
-    internal string Paste = "";
     public bool Focused { get; internal set; }
     internal bool? Foreground { get; set; }
 
@@ -565,12 +563,6 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
     }
 
     public bool NuiCovers(float x, float y) => LiveClient.NuiCovers(x, y);
-
-    public string Clipboard
-    {
-        get => Paste;
-        set => Events.Enqueue(("copy", 0, -1, "", value));
-    }
 
     public byte[] EngineBytes(string text) => WindowInputs.EncodeChat(text);
     internal static string ByteText(string text) => Encoding.Latin1.GetString(WindowInputs.EncodeChat(text));

@@ -13,14 +13,12 @@ public static unsafe partial class LiveClient
         if (DialogService.StandaloneActive) return;
         _observeConversation = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_CONVERSATION_CHECK") == "1";
 #if NWNANALOG_STANDALONE
-        DialogService.AttachWindow(_log!, CX.Alloy.AlloyRenderer.PoseHooks, escape, copy, PublishDialogReply, _observeConversation);
+        DialogService.AttachWindow(_log!, CX.Alloy.AlloyRenderer.PoseHooks, escape, copy, PublishDialogReply,
+            chat.CopyDialogText, _observeConversation);
 #else
         DialogService.InstallStandalone(_log!, escape, copy,
             PublishDialogReply,
-            // In stock mode Copy has the original message bytes instead
-            // of the UiHost text selection. CX parses its own color grammar.
-            text => chat.Clipboard = DialogService.StandaloneStock
-                ? string.Concat(CX.Services.Chat.Core.ColorRunParser.Parse(text).Select(run => run.Text)) : text,
+            text => chat.CopyDialogText(text, DialogService.StandaloneStock),
             (owner, page) => PublishDialogAction(owner, page, 0, 0, true));
 #endif
     }

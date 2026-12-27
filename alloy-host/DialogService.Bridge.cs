@@ -55,11 +55,12 @@ public sealed unsafe partial class DialogService
     }
 
     internal static void AttachWindow(ExtenderLog log, HookService hooks, uint escape, uint copy,
-        Action<uint, uint, byte, uint> send, bool observe)
+        Action<uint, uint, byte, uint> send, Action<string, bool> clipboard, bool observe)
     {
         ArgumentNullException.ThrowIfNull(log);
         ArgumentNullException.ThrowIfNull(hooks);
         ArgumentNullException.ThrowIfNull(send);
+        ArgumentNullException.ThrowIfNull(clipboard);
         if (escape == 0 || copy == 0 || escape == copy || escape is >= '0' and <= '9' || copy is >= '0' and <= '9')
             throw new ArgumentException("Invalid dialog bindings.");
         if (StandaloneActive || _window != null || _log != null || WindowSnap.HasSource(WindowSnap.Order.Dialog))
@@ -68,6 +69,7 @@ public sealed unsafe partial class DialogService
             throw new InvalidOperationException("Missing dialog area or GUI.");
         _windowEscape = escape;
         _windowCopy = copy;
+        _windowClipboard = clipboard;
         _reply = send;
         StandaloneActive = true;
         try
@@ -102,6 +104,7 @@ public sealed unsafe partial class DialogService
             StandaloneActive = false;
             _reply = null;
             _windowEscape = _windowCopy = 0;
+            _windowClipboard = null;
             _observation = null;
             _portraits?.SetImage(null);
             _portraits = null;

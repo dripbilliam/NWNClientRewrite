@@ -1499,6 +1499,12 @@ Verified project 89d763b71a8f518caeadcd710ec165656434aa9f on origin/main with ma
 
 Self-approved under the existing conversation key input scope. Keep the same Rust classifier body and original SDL entry. Parameterize its two key values only and add a separate standalone FFI bridge module with one registration line. On the isolated branch let the existing managed HandleKey classification call accept this input from DialogKeys.Bridge.cs for the active client window, including CX's actual stock or overlay presentation. Keep the action switch, digits, escape and choice rules, UI order, clipboard, visibility state and original game path intact. Check the original Rust defaults and the physical window path. Clipboard delivery and higher-window Escape precedence require separate checks.
 
+### 193. Deliver the CX v0.18.6 dialogue selection through the standalone clipboard
+
+Verified project 2621014bb7b12b8368aa378109e97f60ebc9b28a on origin/main with matching bundle f94015beb83dfa9c931cbf2d35413411f636bb64. On both catalogs and both owners CX took Ctrl+C. The direct SelectableText.Copy control returned false with nonempty dialog content and no SDL symbol. The only output of the original private DialogService.Copy calls this static SDL writer. Neither the public key result nor a project partial can receive the local selection. Reading the selection again in the client would duplicate CX's decision. Redirecting a global engine symbol would affect unrelated controls.
+
+Self-approved under the existing conversation clipboard scope. On the isolated branch add one standalone output at the end of DialogService.Copy. Deliver its finished text and whether it came from raw message bytes through DialogKeys.Bridge.cs. Bind and release the callback with that window. Use the existing client clipboard queue and CX color parser on raw messages only. Keep the original game path, SelectableText, keyboard classifier, selection and all other clipboard users unchanged. Verify the queued text before OS delivery without accessing the user's clipboard.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

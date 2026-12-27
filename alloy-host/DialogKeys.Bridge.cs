@@ -18,6 +18,13 @@ namespace CX.Services.Dialog
     public sealed unsafe partial class DialogService
     {
         private static uint _windowEscape, _windowCopy;
+        private static Action<string, bool>? _windowClipboard;
+
+        private static void CopyToWindow(string text, bool engineBytes)
+        {
+            var copy = _windowClipboard ?? throw new InvalidOperationException("No active dialog clipboard.");
+            copy(text, engineBytes);
+        }
 
         private static RustDialogKeyAction WindowKeyAction(uint key, int mods)
             => RustHost.cxrs_dialog_window_key((byte)(_visible || StandaloneStock ? 1 : 0),
