@@ -25,7 +25,6 @@ internal static unsafe class PreviewViewportCheck
         if (NuiFlush.Stats() != "nui: engine (not armed)")
             throw new InvalidDataException("Unexpected original NUI flush.");
         // The parser can read the server's request even without a live window.
-        CxWindows.Init(log, hooks);
         const string document = """{"root":{"type":"image","value":"@model:jar","cx":{"model":{"target":"model:plc_x0_jar","size":"64x64"}}}}""";
         var plan = CxTranslate.Translate("modelview", document);
         if (plan.Headless || plan.Refused.Count != 0 || plan.Sets.Count != 2 ||
@@ -304,6 +303,7 @@ internal static unsafe class PreviewViewportCheck
         DbId scene = default, camera = default, model = default;
         try
         {
+            RecorderCapabilityCheck.Run(log);
             var installedSword = new ItemSourceCheck().Run(log);
             OpenOwner(1);
             if (Show() != 0 || Show() != 0) throw new InvalidDataException("Unrendered texture was exposed.");
@@ -1647,6 +1647,10 @@ internal static unsafe class PreviewViewportCheck
             owner = serial == 3 ? NuklearContext.FromServer(log, id => artwork.Disclosed(id) || inputs.Visible(id), () => inputs)
                 : NuklearContext.FromServer(log, artwork.Disclosed, null);
             nint ctx = owner.Live.Context;
+            var caps = Capabilities.Collect(Product.Version);
+            if (caps.Count(p => p == ("cx_cap_nuirender", 1)) != 1 || caps.Count(p => p == ("cx_cap_policy", 1)) != 1)
+                throw new InvalidDataException("Missing or repeated CX window capabilities.");
+            Console.WriteLine($"CX NUI capabilities owner={serial} record=1 policy=1 item={caps.Count(p => p.Name == "cx_cap_itemicon")} look={caps.Count(p => p.Name == "cx_cap_lookicon")} models={caps.Count(p => p.Name == "cx_cap_modelview")}");
             if (serial == 1) ServerWindowPolicyCheck.Run(ctx);
             document = new ServerNuiWindow(ctx, serial, serial + 100, "modelview", ModelDocument, OnEvent);
             Update("target", "model:plc_x0_jar");
@@ -1699,7 +1703,8 @@ internal static unsafe class PreviewViewportCheck
             owner = null;
             if (!NuiItemIcons.InputsReleased) throw new InvalidDataException("Leaked window image inputs or scratch.");
             RequireRejection(() => NuiFlush.UnbindStandalone(ctx));
-            if (RustHost.NuiCxArmed || NuiFlush.OwnsStandalone(ctx) || NuiFlush.StandaloneLive || VkTextures.Has(atlas) ||
+            if (Capabilities.Collect(Product.Version).Any(p => p.Name is "cx_cap_nuirender" or "cx_cap_policy") ||
+                RustHost.NuiCxArmed || NuiFlush.OwnsStandalone(ctx) || NuiFlush.StandaloneLive || VkTextures.Has(atlas) ||
                 NuiFlush.StandaloneCommands != 0 || NuiFlush.StandaloneFrames != 0 || NuiFlush.StandaloneLayers != 0)
                 throw new InvalidDataException("CX retained window state or its font atlas.");
         }

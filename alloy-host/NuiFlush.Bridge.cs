@@ -37,7 +37,10 @@ internal static unsafe partial class NuiFlush
             StartStyles();
             if (!_registered && !FrameRegistry.Global.Register(FramePhase.PrePresent, 8, StandaloneFrame, "NuiFlush.record", log))
                 throw new InvalidOperationException("CX rejected the window recorder.");
+            if (!_registered) RegisterCapability();
             _registered = true;
+            Renderer.Gui.Changed += Capabilities.Refresh;
+            CX.Services.Nui.NuiKnobs.Enabled.Changed += Capabilities.Refresh;
         }
         catch { ReleaseStandalone(); throw; }
     }
@@ -60,6 +63,13 @@ internal static unsafe partial class NuiFlush
         try { CX.Services.Nui.CxWindows.StartStandalone(_context); }
         catch
         {
+            ClearOwner(_context);
+            throw;
+        }
+        try { Capabilities.Refresh(); }
+        catch
+        {
+            CX.Services.Nui.CxWindows.StopStandalone(_context);
             ClearOwner(_context);
             throw;
         }
@@ -96,6 +106,7 @@ internal static unsafe partial class NuiFlush
             throw new InvalidOperationException("A live window image still owns this context.");
         CX.Services.Nui.CxWindows.StopStandalone(ctx);
         ClearOwner(ctx);
+        Capabilities.Refresh();
     }
 
     private static void ClearOwner(nint ctx)
@@ -113,6 +124,8 @@ internal static unsafe partial class NuiFlush
     {
         if (!_standalone) return;
         if (_context != 0) throw new InvalidOperationException("The window outlived its recorder.");
+        CX.Services.Nui.NuiKnobs.Enabled.Changed -= Capabilities.Refresh;
+        Renderer.Gui.Changed -= Capabilities.Refresh;
         CX.Services.Nui.NuiKnobs.PolicyProbe.Changed -= SyncProbe;
         NativeMemory.Free(_layout);
         _layout = null;

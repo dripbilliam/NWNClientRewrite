@@ -9,6 +9,7 @@ namespace NWNAnalog.AlloyHost;
 // One hook manager for the lifetime of CX's native services. There is no nwmain hook commit here.
 internal sealed class RendererSession : IDisposable
 {
+    private static bool _policyRegistered;
     private readonly ExtenderLog _log;
     private HookService? _hooks;
     internal HookService Hooks => _hooks ?? throw new ObjectDisposedException(nameof(RendererSession));
@@ -38,6 +39,14 @@ internal sealed class RendererSession : IDisposable
         if (RustHost.CasterSnapshot().Armed != 1)
             throw new InvalidOperationException("CX's native shadow service did not start.");
         WindowInputs.BindGuiWindow(_log, Hooks);
+        // CxWindows registers its live capability for the whole process.
+        // Only the bound server context can arm it in this application.
+        if (!_policyRegistered)
+        {
+            CX.Services.Nui.CxWindows.Init(_log, Hooks);
+            _policyRegistered = true;
+        }
+        if (RustHost.NuiCxArmed) throw new InvalidOperationException("Unexpected original NUI window hooks.");
         CameraWindow.Register();
         new CX.Services.Camera.PhotoModeService().Initialize(_log, Hooks);
         CX.Services.Camera.MouseLookService.RegisterWindowAim();

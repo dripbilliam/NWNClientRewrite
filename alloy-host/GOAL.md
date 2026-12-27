@@ -1741,6 +1741,12 @@ Verified published main f852390c742ae7f79dc01f3a5947cc0cf439ecf3 and matching st
 
 Carry forward only the approved login, existing device properties and contact callbacks and withdrawal. Share the accepted branch of isolated handshake.rs between the original hook and a named login_bridge.rs declared in services.rs. Share the private managed accepted body and add partial declarations on HotkeyHandshakeService and Capabilities so project HotkeyHandshake.Bridge.cs can bind the real outputs and detach them. Preserve CX's own collection, version packing, withdrawal values, login ordering, contact selection and session reset. With a managed callback only ServerPolicy.Clear clears policy. Use the existing OnClear consent callback. Keep the original game path and no-callback behavior. No fake message handle, advertised key list, replacement policy decisions or stored credentials.
 
+### 233. Reuse the v0.18.6 NUI recorder announcement for #56
+
+Verified published main 6e789bf23ceb597d7a78dd3c2cc8cd9f48b2bcd8 and matching standalone bundle 0dac4cbbe53e0bda2da12d50002663063908f9bc against the pristine release. Stock NuiFlush.Install returned unarmed without nk_sdl_render and the other original engine symbols. The existing bridge still recorded real server windows, but with a live context, GUI and NUI enabled the installed session collected zero cx_cap_nuirender entries. Even a partial cannot call the inline registration after the hook guard. Declaring another predicate or emitting the property from NWNAnalog would duplicate CX.
+
+Self-approved only sharing that exact registration in a private helper in the isolated NuiFlush.cs. Leave the original call at the same point. NuiFlush.Bridge.cs binds the shared registration once, attaches and detaches CX refresh notifications for the GUI and NUI settings and refreshes on accepted owner changes, unwinding on failed admission. Use stock CxWindows.Init directly with the existing hook owner for its separate policy registration. No hook simulation, predicate changes, alternate drawing, changes to Rust or new game symbols.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
