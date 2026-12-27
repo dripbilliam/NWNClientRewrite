@@ -11,6 +11,9 @@ namespace CX.Services.Inventory
         // The second window has its own balance and cannot spend it.
         internal static int PlayerPurse => PanelInput is { HasPlayerRepository: true } player ? player.Gold : 0;
 
+        private static QuantityPrompt.FacePair NewGoldFaces() =>
+            new("inventory.gold") { QueueFaces = TextRig.QueueInventoryFaces };
+
         private static TexRegistry.ITextureFiles? _goldCatalog;
         private static TexId _goldIcon;
 
@@ -68,6 +71,11 @@ namespace CX.Ui
 {
     internal sealed partial class QuantityPrompt
     {
+        public sealed partial class FacePair
+        {
+            internal Action<string, float, float, string>? QueueFaces { private get; init; }
+        }
+
         // Unbound CX prompts (including pre-service checks) keep CX's own
         // inputs. The inventory binds its instance before registration.
         private Func<uint, string> _goldWord = Native.TlkText;

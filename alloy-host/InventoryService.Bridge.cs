@@ -31,7 +31,7 @@ namespace CX.Services.Inventory
         private static bool _standaloneModels, _viewAttached, _ownsRegistration;
         private static InventoryWindow _inv = new();
         private static QuantityPrompt _gold = new();
-        private static QuantityPrompt.FacePair _goldFaces = new("inventory.gold");
+        private static QuantityPrompt.FacePair _goldFaces = NewGoldFaces();
         private static TargetFire.CoverPick? _ownerCover;
         private static (ExtenderLog Log, HookService Hooks)? _device;
         internal static InventoryInput? StandaloneInput { get; private set; }
@@ -145,7 +145,7 @@ namespace CX.Services.Inventory
             TextRig.ReleaseInventoryFaces(_scale.Owner, "inventory.gold");
             _inv = new();
             _gold = new();
-            _goldFaces = new("inventory.gold");
+            _goldFaces = NewGoldFaces();
             _goldState.Batch = _under = _over = _gridUnder = _gridOver = _lootUnder = _lootOver = null;
             _scale = new();
             _bagSeqAt = 0;

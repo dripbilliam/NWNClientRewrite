@@ -1405,6 +1405,12 @@ Self-approved after verifying origin/main 540332cb1a395a24d846e37f91689650beb55b
 
 Use only InventoryPointer.Bridge.cs to supply the same modal fact to the gold surface through the existing SuspendedForInput connection. Let UiHost and Rust exclude this surface and resume it when the modal leaves. No synthetic Escape, host drop policy, new input path or CX source changes. Other windows, drawing and game authority stay unchanged.
 
+### 177. Retire the player gold prompt font job with its own inventory registration
+
+Self-approved after verifying origin/main 8a97c98a222e130f4168b8c95a0f4fefa613d350 and matching v0.18.6 bundle c61372f799cd239c75ed6bbf6507585a0c99fdc6. With CX's bake lock held on three installed admissions, changing the actual gold FacePair typeface enqueued its native worker. The existing project release removed every live holder and queued ticket, then the worker recreated two early requests for the retired inventory.gold owner on each run. The private ThreadPool job in QuantityPrompt.FacePair.Ensure has no owner-bound admission check. Releasing again after a delay cannot protect a new registration with the same name. There is no callback or ticket to invalidate from the backend.
+
+On the isolated update branch make only the nested FacePair declaration partial and allow the standalone queue call to accept a per-instance submission callback. Set that callback only on the player gold pair in InventoryGold.Bridge.cs. Use the existing TextRig.QueueInventoryFaces and release tickets from section 4.171, passing CX's actual typeface, both sizes and owner without changes. Leave original game jobs, unrelated prompts, face selection, scale, atlas, font generation, draw and pristine sources unchanged.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

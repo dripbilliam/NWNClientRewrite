@@ -1760,11 +1760,29 @@ namespace CX.Ui
             {
                 QueueInventoryFaces(face, 15, 12, owner);
                 var old = _inventoryBakes[owner];
-                // Hold the worker behind the same real bake lock across release.
-                InventoryService.CheckGoldFaceChange(face == FontRegistry.EmbeddedName
-                    ? FontRegistry.DefaultName : FontRegistry.EmbeddedName);
+                // A replacement of the active pair must bake. A change still
+                // queued on retirement must never bake into the next session.
+                const string gold = "inventory.gold";
+                string alternate = face == FontRegistry.EmbeddedName ? FontRegistry.DefaultName : FontRegistry.EmbeddedName;
+                InventoryService.CheckGoldFaceChange(alternate);
+                var currentGold = _inventoryBakes[gold];
+                BakeInventoryFaces(currentGold);
+                if (_inventoryBakes.ContainsKey(gold) || !_early.Contains((alternate, currentGold.Large, gold)) ||
+                    !_early.Contains((alternate, currentGold.Small, gold)))
+                    throw new InvalidDataException("The live CX gold face job did not request both sizes.");
+                InventoryService.CheckGoldFaceChange(face);
+                var retiredGold = _inventoryBakes[gold];
                 release();
                 if (InventoryHasFaces()) throw new InvalidDataException("Retained inventory font ticket.");
+                QueueInventoryFaces(retiredGold.Face, retiredGold.Large, retiredGold.Small, gold);
+                var nextGold = _inventoryBakes[gold];
+                BakeInventoryFaces(retiredGold);
+                if (!ReferenceEquals(_inventoryBakes.GetValueOrDefault(gold), nextGold) ||
+                    _early.Any(f => f.Owner == gold) || _holders.Values.Any(v => v.Contains(gold)))
+                    throw new InvalidDataException("A retired gold face reached the new window.");
+                CancelInventoryBake(gold);
+                BakeInventoryFaces(nextGold);
+                if (InventoryHasFaces()) throw new InvalidDataException("Canceled gold job reclaimed a font.");
                 QueueInventoryFaces(face, 15, 12, owner);
                 var next = _inventoryBakes[owner];
                 BakeInventoryFaces(old);
@@ -1774,12 +1792,7 @@ namespace CX.Ui
                 BakeInventoryFaces(next);
                 if (InventoryHasFaces()) throw new InvalidDataException("Retired bake reclaimed a font.");
             }
-            bool late = SpinWait.SpinUntil(InventoryHasFaces, 2000);
-            lock (_bakeLock)
-            {
-                Console.WriteLine($"CX inventory gold face after release late={late} queued={_early.Count(f => f.Owner == "inventory.gold")}");
-                if (late) ReleaseInventoryFaces("inventory.gold");
-            }
+            Console.WriteLine("CX inventory gold font live=both stale=ignored replacement=preserved cancel=clean");
             Console.WriteLine("CX inventory queued font release=clean replacement=preserved late=ignored");
         }
 
