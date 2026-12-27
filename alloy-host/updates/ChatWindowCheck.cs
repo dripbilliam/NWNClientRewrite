@@ -78,6 +78,7 @@ internal static unsafe class ChatWindowCheck
             ChatClockCheck.Run(input, present);
             ChatIngestCheck.Run(input, present);
             ChatRosterCheck.Run(input, Check, present);
+            TargetFrameCheck.Run(log, hooks, present);
             ChatSendCheck.Run(input, Check);
             int existing = ChatService.LineCount;
             ChatService.EchoLocal("Chat input");
