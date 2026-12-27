@@ -1303,6 +1303,12 @@ Self-approved after verifying origin/main 74f71af756cf66447fa521de54dbd12d4a9c07
 
 Permit a single guarded input at Native.ModalPanelUp on the isolated standalone branch. The project bridge exposes the active gameplay panel state already published through the primary inventory. No stored second flag, no original game pointers and no state from a retired player. All callers of the shared reader see the same stock modal state while attached. Preserve CX's own response to that input and the original game implementation. This does not authorize changes to visibility, other services or drawing.
 
+### 160. Supply independent inventory visibility to the CX inventory service
+
+Self-approved after verifying origin/main 6f5d146059d575527ccc452d357def2e2e7ec2e1 and matching standalone bundle e323d634c7d28b75ea9e7e6c1ae6ba1c019cfc68. The installed window accepted a revealed click, yet its registered DrawContent closed that same open window with GameGate.InWorld true, GameGate.InGame false and Revealed true. InventoryService.Draw checks only the global HUD gate before any layout. The associated prompt, hover and tooltip reads also have no input for independent panel visibility. UiHost has no per-panel visibility input. Omitting the draw would prevent a reveal, reopening through OnSetVisible would send additional status and page requests, and setting InGame would expose the whole HUD.
+
+Permit the separate branch's InventoryService.Visibility.Bridge.cs and only the panel visibility reads for the player inventory, its prompt, hover and tooltip. Supply the actual reveal flag while in world, keep an unrevealed suspended panel dormant, and preserve the existing close on world departure. Use the same attached input for the inventory hit and keyboard queries. No global gate writes, synthetic session or changed render, layout, item, warm-up or command rules. Leave original-game visibility, pristine trees and other HUD windows unchanged.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

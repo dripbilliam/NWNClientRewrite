@@ -381,6 +381,11 @@ namespace NWNAnalog.Upgrade
                 input.Modal = false;
                 input.PointerState(false, false, false, 1, false);
                 if (Button(true)) throw new InvalidDataException("Hidden inventory received a click.");
+                bool rawHit = UiHost.HitTest(pos.X, pos.Y)?.StandsFor == GuiPanel.Inventory;
+                bool rawPress = Pointer(input, 3, true, pos.X, pos.Y);
+                Pointer(input, 3, false, pos.X, pos.Y);
+                Console.WriteLine($"CX inventory hidden shared hit={rawHit} click={rawPress} menu={menus.Count}");
+                if (rawPress) ExpectMenu(menus, worn, pos.X, pos.Y, InventoryNative.RadialEquipped);
                 input.PointerState(false, false, false, 1, true);
                 if (!GameGate.InWorld || GameGate.InGame || !Button(true) || !UiHost.HasPointerGrab ||
                     !Button(false) || UiHost.HasPointerGrab)
@@ -393,6 +398,58 @@ namespace NWNAnalog.Upgrade
             if (HudPointer.Revealed(input, 3, true, pos.X, pos.Y, 0) || menus.Count != 0)
                 throw new InvalidDataException("Retired session received a revealed click.");
             Console.WriteLine("CX inventory revealed hud=exclusive hidden=blocked modal=blocked shown=once retired=clear");
+        }
+
+        private static void CheckReveal(InventoryWindow view, Window player, InventoryInput input, int[] keys, List<string> events)
+        {
+            bool search = InventoryKnobs.Search.V;
+            int count = events.Count;
+            WindowInputs.Attach();
+            try
+            {
+                WindowInputs.BindFrame();
+                WindowInputs.PublishSession(true, hudHidden: true);
+                input.PointerState(false, false, false, 1, false);
+                if (!GameGate.InWorld || GameGate.InGame || !view.Open || player.DrawContent == null ||
+                    TextRig.ViewportW != 0 || TextRig.ViewportH != 0 || TextRig.Atlas != null ||
+                    !view.SearchOn || view.S != Metrics.Scale * InventoryKnobs.Size.V)
+                    throw new InvalidDataException("Invalid inventory before HUD suspension.");
+                // CX must defer a pending layout while hidden, apply it on reveal
+                // and leave the rest of the HUD gated throughout both draws.
+                var pos = (X: (int)(view.X + view.W / 2), Y: (int)(view.Y + view.H / 2));
+                if (!player.Hit(pos.X, pos.Y))
+                    throw new InvalidDataException("Missing inventory region for suspension check.");
+                InventoryKnobs.Search.SetTransient(false);
+                InventoryService.Relayout();
+                UiHost.DrawFrame();
+                if (!view.Open || !view.SearchOn || InventoryService.StandaloneHit(pos.X, pos.Y) ||
+                    InventoryService.StandaloneKey((uint)keys[0], false, false, false, null))
+                    throw new InvalidDataException("Hidden inventory closed, laid out or accepted input.");
+                input.PointerState(false, false, false, 1, true);
+                if (!InventoryService.StandaloneHit(pos.X, pos.Y))
+                    throw new InvalidDataException("Revealed inventory did not regain its region.");
+                UiHost.DrawFrame();
+                if (!GameGate.InWorld || GameGate.InGame || !view.Open || view.SearchOn || events.Count != count)
+                    throw new InvalidDataException($"Revealed CX inventory open={view.Open} search={view.SearchOn} events={events.Count}/{count}.");
+                WindowInputs.PublishSession(true);
+                input.PointerState(false, false, false, 1, false);
+                InventoryKnobs.Search.SetTransient(true);
+                InventoryService.Relayout();
+                UiHost.DrawFrame();
+                if (!GameGate.InGame || !view.Open || !view.SearchOn || events.Count != count)
+                    throw new InvalidDataException("Inventory did not return to the ordinary HUD.");
+                input.PointerState(false, false, false, 1, true);
+                WindowInputs.PublishSession(false);
+                UiHost.DrawFrame();
+                if (GameGate.InWorld || view.Open || events.Count != count || UiHost.HasPointerGrab)
+                    throw new InvalidDataException("Revealed inventory outlived its module or sent a close.");
+                Console.WriteLine("CX inventory roll call hidden=dormant reveal=layout hud=restored module=closed status=unchanged");
+            }
+            finally
+            {
+                InventoryKnobs.Search.SetTransient(search);
+                WindowInputs.DetachWindow();
+            }
         }
 
         private static void CheckKeys(InventoryWindow view, InventoryInput input, int[] keys, List<string> events)
@@ -602,18 +659,7 @@ namespace NWNAnalog.Upgrade
                         Pointer(input, 1, false, 0, 0);
                         if (view.SearchFocused || view.Search != "cleric" || menus.Count != 0)
                             throw new InvalidDataException("Search inherited a stale release.");
-                        WindowInputs.Attach();
-                        try
-                        {
-                            WindowInputs.BindFrame();
-                            WindowInputs.PublishSession(true, hudHidden: true);
-                            input.PointerState(false, false, false, 1, true);
-                            if (!GameGate.InWorld || GameGate.InGame || !view.Open || player.DrawContent == null)
-                                throw new InvalidDataException("Invalid revealed inventory before draw.");
-                            player.DrawContent();
-                            Console.WriteLine($"CX inventory reveal draw world={GameGate.InWorld} hud={GameGate.InGame} revealed={input.Revealed} open={view.Open}");
-                        }
-                        finally { WindowInputs.DetachWindow(); }
+                        CheckReveal(view, player, input, keys, events);
                     }
                     int count = events.Count;
                     if (visit == 1) input.Modal = true;

@@ -25,7 +25,7 @@ internal sealed partial class InventoryWindow
 
 public sealed unsafe partial class InventoryService
 {
-    private static bool CanReceiveKeys => _viewAttached && StandaloneInput is { Modal: false };
+    private static bool CanReceiveKeys => !InventorySuspended && PanelInput is { Modal: false };
     internal static bool StandaloneSearchFocused => CanReceiveKeys && _window!.WantsKeyboard;
     internal static bool StandaloneKeyboard => StandaloneSearchFocused || (CanReceiveKeys && _goldState.Win!.SuppressChords);
 
