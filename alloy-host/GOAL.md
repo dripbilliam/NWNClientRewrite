@@ -1457,6 +1457,12 @@ Verified b1ee8a16db1dc672327933e7c96b157b3c31a98c on origin/main with standalone
 
 Carry only the approved dialog portrait lookup and lifetime forward. Permit the standalone TextRig readiness check and the two resource reads in ResolvePortraitTid to accept the active dialog catalog on the separate branch. Scope it in DialogPortrait.Bridge.cs to the existing window callback. Hold CX registry references for the current portrait and release them on replacement, retirement or teardown. Preserve CX's own name preparation, medium preference, misses, geometry, clipping and recording. Keep other windows, the original game and pristine checkout unchanged. Stock panel delivery and actions remain separate.
 
+### 186. Deliver CX's stock dialog choice to the installed panel in v0.18.6
+
+Verified 458bdfa5d3a6906f0d4549d9c7387fa08a99afa9 on origin/main with standalone bundle 74f84a84f99e8d2c782ec38389bed26ecbe12a51. In both catalogs on entry and reentry CX chose stock for the disabled window and the panel received no current text. The Rust on_show_entry and on_show_replies handlers return to the original game's entry and reply trampolines in this case. Those hooks are unavailable to the client. Changing the server data, re-registering ordinary overlay callbacks or mounting the GUI model cannot supply the missing game functions.
+
+Carry forward only the approved standalone stock node input. First use a project bridge to deliver the original borrowed entry and replies to the same CX message callbacks only when Rust returns ownership to our panel. Retire stale CX overlay content with its existing Close. Expose the delivered speaker, body, page and rows to the installed panel, bound to a real current entry. No additional reply data, selection policy, fake GUI object, Rust ownership writes, second window or alternate rendering. Check relayout, entry ownership across a settings change, repeated visits and release. No CX source edit under this bridge scope.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

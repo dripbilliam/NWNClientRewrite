@@ -166,9 +166,34 @@ public sealed unsafe partial class DialogService
             if (_frame != null || !art.Held(absent).IsNull || TextRig.RecordingPortrait != null)
                 throw new InvalidDataException("A closed dialog kept its image.");
             Console.WriteLine("CX dialog pages rows=2,1 ordinal=0 hidden=drawn portrait=matched missing=empty released=clean");
-            DialogKnobs.Enabled.SetTransient(false);
-            bool custom = EntryStandalone(author, actor, entryText, title, portraits[0]);
-            Console.WriteLine($"CX dialog disabled custom={custom} current={_npcText == Encoding.Latin1.GetString(entryText)} visible={_visible}");
+            var last = doc.RootElement[doc.RootElement.GetArrayLength() - 1];
+            if (!EntryStandalone(last.GetProperty("owner").GetUInt32(), last.GetProperty("speaker").GetUInt32(),
+                WindowInputs.EncodeChat(last.GetProperty("body").GetString()!), last.GetProperty("name").GetString()!, portraits[^1]))
+                throw new InvalidDataException("Missing overlay before the stock handoff.");
+            RepliesStandalone(last.GetProperty("lines").Deserialize<string[]>()!.Select(WindowInputs.EncodeChat).ToArray(),
+                last.GetProperty("ids").Deserialize<uint[]>()!, 0, last.GetProperty("page").GetUInt32(), 0);
+            present();
+            present();
+            // Hand a new page to stock before the previous overlay has faded.
+            // The setting can change again between entry and reply dispatch.
+            foreach (var node in doc.RootElement.EnumerateArray())
+            {
+                uint owner = node.GetProperty("owner").GetUInt32(), speaker = node.GetProperty("speaker").GetUInt32();
+                uint page = node.GetProperty("page").GetUInt32();
+                byte[] text = WindowInputs.EncodeChat(node.GetProperty("body").GetString()!);
+                string name = node.GetProperty("name").GetString()!;
+                uint[] ids = node.GetProperty("ids").Deserialize<uint[]>()!;
+                byte[][] lines = node.GetProperty("lines").Deserialize<string[]>()!.Select(WindowInputs.EncodeChat).ToArray();
+                DialogKnobs.Enabled.SetTransient(false);
+                bool custom = EntryStandalone(owner, speaker, text, name, portraits[0]);
+                var stock = StockEntry;
+                DialogKnobs.Enabled.SetTransient(true);
+                RepliesStandalone(lines, ids, 0, page, 0);
+                Relayout();
+                present();
+                var offered = StockReplyRows.Current;
+                Console.WriteLine($"CX stock handoff page={page} before={stock.Page} custom={custom} current={stock.Body == Encoding.Latin1.GetString(text)} rows={offered.Length} visible={_visible} layout={_frame != null} chords={window.SuppressChords}");
+            }
 
             DialogKnobs.Enabled.SetTransient(true);
             if (!EntryStandalone(author, actor, entryText, title, portraits[0]))

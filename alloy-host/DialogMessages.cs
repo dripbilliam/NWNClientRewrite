@@ -2,6 +2,7 @@
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Dialog;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -15,6 +16,7 @@ internal static unsafe class DialogMessages
         {
             ExoStringRec record = new() { Buf = p, Len = (uint)text.Length };
             RustHost.DialogDispatchShowEntry(0, (nint)(&record), owner, speaker);
+            DialogService.ReceiveStockEntry(in record, owner, speaker);
         }
     }
 
@@ -34,7 +36,10 @@ internal static unsafe class DialogMessages
             }
             fixed (ExoStringRec* rows = records)
             fixed (uint* indices = ids)
+            {
                 RustHost.DialogDispatchShowReplies(0, lines.Length, (nint)rows, (nint)indices, old, page, more);
+                DialogService.ReceiveStockReplies(lines.Length, (nint)rows, (nint)indices, old, page, more);
+            }
         }
         finally
         {

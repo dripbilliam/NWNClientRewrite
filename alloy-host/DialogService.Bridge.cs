@@ -10,7 +10,8 @@ public sealed unsafe partial class DialogService
 {
     internal static bool StandaloneActive { get; private set; }
     internal static Window? StandaloneWindow => StandaloneActive ? _window : null;
-    internal static bool StandaloneStock => StandaloneActive && _engineOwns;
+    // Rust keeps its last panel choice until the next entry, including over disconnect.
+    internal static bool StandaloneStock => StandaloneActive && _engineOwns && (_open || _replies.Length != 0);
     internal static bool StandaloneOpen => StandaloneActive && _open;
     internal static bool StandaloneVisible => StandaloneActive && _visible;
 
