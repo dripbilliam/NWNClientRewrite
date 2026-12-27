@@ -6,6 +6,41 @@ namespace NWNAnalog.Upgrade;
 
 internal static unsafe class InventoryBackpackCheck
 {
+    internal static List<uint> Populate(InventoryInput first, JsonElement data, out int[] equipped)
+    {
+        equipped = data.GetProperty("boxes").Deserialize<int[]>()!;
+        var creature = new uint[InventoryInput.WornColumns];
+        data.GetProperty("worn").Deserialize<uint[]>()!.CopyTo(creature, 2);
+        fixed (int* pairs = equipped)
+        fixed (uint* slots = creature)
+            InventoryConnection.ReceiveEquipment(first, pairs, equipped.Length, (int*)slots, creature.Length);
+        first.EquipmentChanged();
+        first.Gold = data.GetProperty("gold").GetInt32();
+        first.WeightTenths = data.GetProperty("weight").GetInt32();
+        var ids = new List<uint>();
+        foreach (var row in data.GetProperty("items").EnumerateArray())
+        {
+            var id = row.GetProperty("id").GetUInt32();
+            var item = row.GetProperty("item");
+            bool inBag = row.GetProperty("channel").GetString() == "R";
+            var facts = new InventoryItem(row.GetProperty("owner").GetUInt32(),
+                inBag ? row.GetProperty("x").GetInt32() : -1, inBag ? row.GetProperty("y").GetInt32() : -1,
+                item.GetProperty("baseItem").GetInt32(), item.GetProperty("stackSize").GetInt32(),
+                false, item.GetProperty("canUse").GetInt32() != 0, item.GetProperty("identified").GetInt32() != 0,
+                false, row.GetProperty("width").GetInt32(), row.GetProperty("height").GetInt32(),
+                row.GetProperty("mask").GetUInt32(), row.GetProperty("stacking").GetInt32(),
+                row.GetProperty("container").GetBoolean(),
+                item.GetProperty("properties").EnumerateArray().Select(p => p.GetProperty("type").GetUInt16()).ToArray(), "");
+            first.Items.Add(id, facts);
+            if (inBag)
+            {
+                ids.Add(id);
+                first.BagAdd(id, facts.RepoY);
+            }
+        }
+        return ids;
+    }
+
     internal static void Run(JsonElement data)
     {
         uint player = data.GetProperty("player").GetUInt32();
@@ -17,36 +52,7 @@ internal static unsafe class InventoryBackpackCheck
             other.BeginBackpack(player);
             try { first.BeginBackpack(player); throw new InvalidDataException("Accepted duplicate inventory."); }
             catch (InvalidOperationException) { }
-            var equipped = data.GetProperty("boxes").Deserialize<int[]>()!;
-            var creature = new uint[InventoryInput.WornColumns];
-            data.GetProperty("worn").Deserialize<uint[]>()!.CopyTo(creature, 2);
-            fixed (int* pairs = equipped)
-            fixed (uint* slots = creature)
-                InventoryConnection.ReceiveEquipment(first, pairs, equipped.Length, (int*)slots, creature.Length);
-            first.EquipmentChanged();
-            first.Gold = data.GetProperty("gold").GetInt32();
-            first.WeightTenths = data.GetProperty("weight").GetInt32();
-            var ids = new List<uint>();
-            foreach (var row in data.GetProperty("items").EnumerateArray())
-            {
-                var id = row.GetProperty("id").GetUInt32();
-                var item = row.GetProperty("item");
-                bool inBag = row.GetProperty("channel").GetString() == "R";
-                var facts = new InventoryItem(row.GetProperty("owner").GetUInt32(),
-                    inBag ? row.GetProperty("x").GetInt32() : -1, inBag ? row.GetProperty("y").GetInt32() : -1,
-                    item.GetProperty("baseItem").GetInt32(), item.GetProperty("stackSize").GetInt32(),
-                    false, item.GetProperty("canUse").GetInt32() != 0, item.GetProperty("identified").GetInt32() != 0,
-                    false, row.GetProperty("width").GetInt32(), row.GetProperty("height").GetInt32(),
-                    row.GetProperty("mask").GetUInt32(), row.GetProperty("stacking").GetInt32(),
-                    row.GetProperty("container").GetBoolean(),
-                    item.GetProperty("properties").EnumerateArray().Select(p => p.GetProperty("type").GetUInt16()).ToArray(), "");
-                first.Items.Add(id, facts);
-                if (inBag)
-                {
-                    ids.Add(id);
-                    first.BagAdd(id, facts.RepoY);
-                }
-            }
+            var ids = Populate(first, data, out var equipped);
             var model = new InventoryModel();
             first.Fill(model);
             int worn = model.Equipped.Count(item => item.Oid != InventoryModel.Invalid);

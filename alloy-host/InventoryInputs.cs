@@ -168,6 +168,16 @@ public static unsafe partial class LiveClient
     private static void InstallInventory(ExtenderLog log)
     {
         InventoryKnobs.Enabled.V = true;
+#if NWNANALOG_STANDALONE
+        InventoryService.InstallStandalone(log, CX.Alloy.AlloyRenderer.PoseHooks, new InventoryInput
+        {
+            Word = id => CurrentInventory().Words[id],
+            Status = open => CurrentInventory().Emit("Status", x: open ? 1 : 0),
+            SelectPanel = page => CurrentInventory().Emit("SelectPanel", x: page),
+            Radial = (oid, x, y, flags) => CurrentInventory().Events.Enqueue(
+                ("Radial", oid, 0, x, y, 0, "", "", default, 0, flags, -1, 0))
+        });
+#else
         InventoryService.InstallStandalone(log, new InventoryInput
         {
             Word = id => CurrentInventory().Words[id],
@@ -188,6 +198,7 @@ public static unsafe partial class LiveClient
             Drop = (verb, oid, amount, world) => CurrentInventory().Emit(verb, oid, amount, world: world),
             Move = (x, y) => CurrentInventory().Emit("MoveWindow", x: (int)x, y: (int)y)
         });
+#endif
     }
 
     private static void SetIcon(PlayerItemIcons icons, uint item, int kind, int width, int height, int rotate,
@@ -249,6 +260,9 @@ public static unsafe partial class LiveClient
                 SetInventoryKeys(inv.Input, new ReadOnlySpan<int>(keys, keysCount));
                 ReadOnlySpan<uint> ids = [3731,7260,6685,6759,6758,6757,1518,123,335,1520,2220,67,553];
                 for (int i = 0; i < ids.Length; ++i) inv.Words.Add(ids[i], Text(words[i]));
+#if NWNANALOG_STANDALONE
+                InventoryService.AttachStandalone(inv.Input);
+#endif
             }
             catch { area.EndInventory(); throw; }
             return 0;

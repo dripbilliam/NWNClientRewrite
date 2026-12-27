@@ -106,6 +106,8 @@ try {
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory receipt box=True resolved=True unknown=kept rejected=clean release=clean' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory receipt box=False resolved=False unknown=kept rejected=clean release=clean' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory original windows=0 player=missing equipment=empty' -Quiet) -or
+        @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory action hits=9 radial=0').Count -ne 3 -or
+        !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory lifecycle owners=3 windows=3 callbacks=1 status=matched pages=1,0 repository=9 search=clean grab=clean released=clean' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory original bag=2 admitted=0 seq=unchanged' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory window items=9 words=13 right=matched hidden=clear reopen=clean grab=released' -Quiet) -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory repository bag=2 worn=7 properties=checked barter=returned prune=clean reuse=fresh restart=clean' -Quiet) -or

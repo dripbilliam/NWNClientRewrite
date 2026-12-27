@@ -10,9 +10,9 @@ internal static class StartupCheck
 {
     public static void Main(string[] args) => Run(args, null);
 
-    internal static void CheckMenus(Action installed) => Run(["--radial-only"], installed);
+    internal static void CheckMenus(Action installed, Action<ExtenderLog, HookService> inventory) => Run(["--radial-only"], installed, inventory);
 
-    private static void Run(string[] args, Action? installed)
+    private static void Run(string[] args, Action? installed, Action<ExtenderLog, HookService>? inventory = null)
     {
         bool window = args is ["--window"] or ["--show-window"];
         bool client = window || args is ["--session-textures"] or ["--texture", ..] or ["--material", _] or ["--profile"] or ["--device-only"] or ["--caster-original"];
@@ -63,6 +63,7 @@ internal static class StartupCheck
             // UiHost drawing. CX budgets frame reads once UI frames exist.
             installed?.Invoke();
             InventoryEquipmentCheck.Original(log, owner.Hooks);
+            inventory?.Invoke(log, owner.Hooks);
             if (!new Checker(log).ExpectFlushed() || AlloyDevice.VulkanMade != null)
                 throw new InvalidDataException("CX menu checks need a flushed log and no device.");
             var lines = Directory.GetFiles(logs, "cx*.log").SelectMany(File.ReadLines).ToArray();

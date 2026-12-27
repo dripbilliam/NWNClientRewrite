@@ -8,6 +8,21 @@ namespace NWNAnalog.Upgrade;
 // original hook requirement is checked independently in InventoryEquipmentCheck.
 internal static class InventoryWindowCheck
 {
+    internal static Dictionary<uint,(int X,int Y)> Targets(InventoryWindow view, InventoryInput input, Window window)
+    {
+        var targets = new Dictionary<uint,(int X,int Y)>();
+        for (int y = (int)view.Y; y < view.Y + view.H; y += 4)
+            for (int x = (int)view.X; x < view.X + view.W; x += 4)
+            {
+                if (!view.TryGetHoveredItem(x, y, out uint id, out _, out _, out _, out _)) continue;
+                if (targets.ContainsKey(id) || UiHost.HitTest(x, y) != window) continue;
+                targets.Add(id, (x,y));
+            }
+        if (targets.Count != input.Items.Count || !input.Items.Keys.All(targets.ContainsKey))
+            throw new InvalidDataException($"CX window covered {targets.Count} of {input.Items.Count} items.");
+        return targets;
+    }
+
     internal static void Run(InventoryInput input)
     {
         using var file = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")!));
@@ -24,16 +39,7 @@ internal static class InventoryWindowCheck
             view.Layout(Metrics.Scale * InventoryKnobs.Size.V, InventoryKnobs.Mode.V == InventoryKnobs.ModeScrolled,
                 InventoryKnobs.Search.V, 1280, 800);
             input.Fill(view.Model);
-            var targets = new Dictionary<uint,(int X,int Y)>();
-            for (int y = (int)view.Y; y < view.Y + view.H; y += 4)
-                for (int x = (int)view.X; x < view.X + view.W; x += 4)
-                {
-                    if (!view.TryGetHoveredItem(x, y, out uint id, out _, out _, out _, out _)) continue;
-                    if (targets.ContainsKey(id) || UiHost.HitTest(x, y) != window) continue;
-                    targets.Add(id, (x,y));
-                }
-            if (targets.Count != input.Items.Count || !input.Items.Keys.All(targets.ContainsKey))
-                throw new InvalidDataException($"CX window covered {targets.Count} of {input.Items.Count} items.");
+            var targets = Targets(view, input, window);
             foreach (var (id, pos) in targets)
             {
                 int n = requests.Count;

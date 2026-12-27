@@ -97,6 +97,12 @@ public static unsafe partial class LiveClient
                     }
                     if (TexRegistry.SessionSource != null || AlloyDevice.VulkanMade != null)
                         throw new InvalidDataException("Menu-only checks retained a catalog or started Vulkan.");
+                }, (log, hooks) =>
+                {
+                    using var files = new SessionCatalog(read, kind, locate, file);
+                    TexRegistry.SessionSource = files;
+                    try { Upgrade.InventoryLifecycleCheck.Run(log, hooks); }
+                    finally { TexRegistry.SessionSource = null; }
                 });
                 return 0;
             }
