@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using CX.Services.Chat;
+using CX.Ui;
 using CX.Services.Chat.Core;
 using NWNAnalog.AlloyHost;
 
@@ -38,7 +39,7 @@ internal static unsafe class ChatRosterCheck
         }
     }
 
-    internal static unsafe void Run(ChatConnection input, ChatCompletionCheck.CheckKey check)
+    internal static unsafe void Run(ChatConnection input, ChatCompletionCheck.CheckKey check, Action present)
     {
         string path = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".roster";
         using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
@@ -65,8 +66,38 @@ internal static unsafe class ChatRosterCheck
         }
         catch (InvalidDataException e) when (e.Message == "Duplicate chat player.") { }
         Expect(local, peer);
+        using var speech = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".lines"));
+        string image = speech.RootElement[0].GetProperty("portrait").GetString()!;
+        ChatService.AppendStandalone(input, "Peer: check"u8, 1, 8, 7, System.Text.Encoding.ASCII.GetBytes(image));
+        present();
+        present();
         Deliver(input, rows[1]);
         Expect(local, other);
+        var win = ChatService.MainWindow!;
+        var hit = win.PortraitHits.Single(h => h.PlayerId == 7 && h.Speaker == "Peer" && !h.TipOnly);
+        int pics = 0;
+        foreach (var layer in UiHost.Windows.Where(ChatService.OwnsStandaloneWindow).Select(w => w.DrawBand).Distinct())
+        {
+            var list = UiHostService.Windows(layer);
+            for (int i = 0; i < list.CmdN; ++i)
+                if (list.Cmds[i].Kind == UiDrawKind.Portrait) ++pics;
+        }
+        int hitX = (int)(hit.X + hit.W / 2), hitY = (int)(hit.Y + hit.H / 2);
+        int prior = ChatKnobs.TellOpen.V;
+        try
+        {
+            ChatKnobs.TellOpen.SetTransient((int)TellAutoOpen.Off);
+            if (!LiveClient.RouteHudPointer(null, 1, true, hitX, hitY, 0, false, false))
+                throw new InvalidDataException("CX did not take the portrait press.");
+            LiveClient.RouteHudPointer(null, 1, false, hitX, hitY, 0, false, false);
+            Console.WriteLine($"CX original chat portrait image={image} draws={pics} held={!ChatService.ActivePortraits().Held(image).IsNull} hit=True original={TextRig._aurGet != null} editor={ChatService.WantsKey} events={string.Join(",", input.Events.Select(e => e.Kind))}");
+            ChatSendCheck.Edge(input, true);
+            check(5, "/tp \"Peer\" ", ctrl: true);
+            check(3, "");
+            check(2, "");
+            ChatSendCheck.Edge(input, false);
+        }
+        finally { ChatKnobs.TellOpen.SetTransient(prior); }
         if (resolver.PlayerOfCreature(peer) != null) throw new InvalidDataException("Remote control did not retire.");
         Deliver(input, rows[2]);
         Expect(0x80000004, other);

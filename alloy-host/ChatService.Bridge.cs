@@ -19,6 +19,14 @@ public sealed unsafe partial class ChatService
         internal readonly bool PriorFocus = UiInputService.AppFocused;
         internal readonly SlashChord Slash = new();
         internal Window? Above;
+        internal ChatPortraits? BelowArt, AboveArt;
+
+        internal void ReleasePortraits()
+        {
+            BelowArt?.Dispose();
+            AboveArt?.Dispose();
+            BelowArt = AboveArt = null;
+        }
         internal bool Area;
         internal (int Hour, int MinutesPerHour) Clock = (-1, 0);
     }
@@ -76,7 +84,13 @@ public sealed unsafe partial class ChatService
         if (_session is not { Area: false } session || !GameGate.InModule || TexRegistry.TextureFiles == null)
             throw new InvalidOperationException("No new area for chat.");
         DirtyAll();
-        session.Area = true;
+        try
+        {
+            session.BelowArt = new ChatPortraits(_uiWindow!);
+            session.AboveArt = new ChatPortraits(session.Above!);
+            session.Area = true;
+        }
+        catch { session.ReleasePortraits(); throw; }
     }
 
     internal static void SetStandaloneForeground(bool focused)
@@ -102,6 +116,7 @@ public sealed unsafe partial class ChatService
         // belongs to the old area and cannot be delivered on the next one.
         session.Input.Events.Clear();
         session.Input.SetRoster(uint.MaxValue, []);
+        session.ReleasePortraits();
         session.Area = false;
         ReleaseAreaFrames();
     }
@@ -118,6 +133,7 @@ public sealed unsafe partial class ChatService
         {
             session.Input.Events.Clear();
             session.Input.SetRoster(uint.MaxValue, []);
+            session.ReleasePortraits();
             UiHost.RemoveChordConsumer(session.Slash);
             if (_uiWindow != null) UiHost.Unregister(_uiWindow);
             if (session.Above != null) UiHost.Unregister(session.Above);
