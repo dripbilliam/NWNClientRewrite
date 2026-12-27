@@ -38,7 +38,8 @@ internal static unsafe class InventoryFrameCheck
     {
         using var players = Read("NWNANALOG_SPELL_PLAYERS");
         using var doc = Read("NWNANALOG_SPELL_INPUTS");
-        var trade = players.RootElement.EnumerateArray().Single(p => p.TryGetProperty("trade", out _)).GetProperty("trade");
+        var actor = players.RootElement.EnumerateArray().Single(p => p.TryGetProperty("trade", out _));
+        var trade = actor.GetProperty("trade");
         var data = trade.GetProperty("inventory");
         var secondary = data.GetProperty("associate");
         var keys = doc.RootElement.GetProperty("inventoryKeys").Deserialize<int[]>()!;
@@ -153,6 +154,10 @@ internal static unsafe class InventoryFrameCheck
             present();
             VerifyHits(primary, first, ownBag);
             VerifyHits(surface, second, otherBag);
+            var pair = actor.GetProperty("itemButtons").EnumerateArray().Single(b => b.GetProperty("secondaryItemId").GetUInt32() != 0);
+            var hands = new[] { pair.GetProperty("itemId").GetUInt32() | 0x80000000u,
+                pair.GetProperty("secondaryItemId").GetUInt32() | 0x80000000u };
+            if (reentry) Array.Reverse(hands);
             var selected = ownBag[reentry ? 1 : 0];
             Search(first, player.Items[selected].Name);
             VerifyHits(primary, first, ownBag, selected);
@@ -160,8 +165,8 @@ internal static unsafe class InventoryFrameCheck
             Clear(first);
             VerifyHits(primary, first, ownBag);
             LiveArea.CheckSpellDrop(registry, new SpellDropCheck(), reentry,
-                (bar, _) => CheckItemDrop(player, first, primary, selected, bar.X, bar.Y, bar.Slot, bar.Pick, false));
-            CheckCustomDrop(player, first, primary, selected, reentry, present);
+                (bar, _) => CheckButton(player, first, primary, selected, bar.X, bar.Y, bar.Slot, bar.Pick, false, hands, reentry));
+            CheckCustomDrop(player, first, primary, selected, reentry, present, hands);
             var gold = InventoryLifecycleCheck.OpenGold(player, first, primary);
             int balance = player.Gold;
             if (!gold.Open || balance != gold.Max || gold.Qty != balance || !second.Open)
@@ -329,7 +334,7 @@ internal static unsafe class InventoryFrameCheck
 
     // Borrow the same installed panel and press path as normal inventory input.
     private static void CheckCustomDrop(InventoryInput player, InventoryWindow bag, Window surface,
-        uint selected, bool reentry, Action present)
+        uint selected, bool reentry, Action present, uint[]? hands = null)
     {
         var view = QuickbarService.StandaloneInput ?? throw new InvalidDataException("Missing quickbar input.");
         var windows = UiHost.Windows.ToArray();
@@ -359,7 +364,7 @@ internal static unsafe class InventoryFrameCheck
                     layout.SlotRect(cell, out float left, out float top, out float right, out float bottom);
                     int x = (int)((left + right) / 2), y = (int)((top + bottom) / 2);
                     if (UiHost.HitTest(x, y) != bar || QuickbarNative.SlotHit(x, y) != slot) continue;
-                    CheckItemDrop(player, bag, surface, selected, x, y, slot, QuickbarNative.SlotHit, true);
+                    CheckButton(player, bag, surface, selected, x, y, slot, QuickbarNative.SlotHit, true, hands, !reentry);
                     return;
                 }
             }
@@ -379,11 +384,25 @@ internal static unsafe class InventoryFrameCheck
         }
     }
 
+    private static void CheckButton(InventoryInput player, InventoryWindow bag, Window surface,
+        uint selected, int x, int y, int slot, Func<int, int, int> pick, bool custom, uint[]? hands, bool sticky)
+    {
+        CheckItemDrop(player, bag, surface, selected, x, y, slot, pick, custom);
+        if (hands == null) return;
+        // The second release must land on exactly the same button as the first.
+        // Reentry reverses the equipment order and the gesture used on each bar.
+        foreach (uint hand in hands)
+            CheckItemDrop(player, bag, surface, hand, x, y, slot, pick, custom, sticky);
+    }
+
     private static void CheckItemDrop(InventoryInput player, InventoryWindow bag, Window surface,
-        uint selected, int x, int y, int slot, Func<int, int, int> pick, bool custom)
+        uint selected, int x, int y, int slot, Func<int, int, int> pick, bool custom, bool? equipmentCarry = null)
     {
         if (slot < 0 || pick(x, y) != slot || !custom && UiHost.HitTest(x, y) != null)
             throw new InvalidDataException("No installed quickbar button.");
+        int worn = bag.Model.SlotOf(selected);
+        if ((worn >= 0) != equipmentCarry.HasValue) throw new InvalidDataException("Unexpected inventory source.");
+        uint mask = worn < 0 ? 0 : InventoryModel.Slots[worn].Mask;
         var rect = bag.LootShown ? bag.LootRect() : (bag.X, bag.Y, bag.W, bag.H);
         var source = (from py in Enumerable.Range((int)rect.Y, (int)rect.H)
                       where py % 4 == 0
@@ -401,10 +420,10 @@ internal static unsafe class InventoryFrameCheck
         {
             player.PointerState(false, false, false, 1, false);
             if (!HudPointer.Route(player, 1, true, source.X, source.Y, 0, false, false))
-                throw new InvalidDataException("CX missed the backpack press.");
+                throw new InvalidDataException("CX missed the inventory press.");
             if (sticky) HudPointer.Route(player, 1, false, source.X, source.Y, 0, false, false);
             HudPointer.Route(player, 0, false, x, y, 0, false, !custom);
-            if (!bag.DragIcon(out var icon) || icon.Oid != selected || !bag.Info(selected).CastSpell || bag.StickyDragging != sticky)
+            if (!bag.DragIcon(out var icon) || icon.Oid != selected || (worn < 0 && !bag.Info(selected).CastSpell) || bag.StickyDragging != sticky)
                 throw new InvalidDataException("CX lost the carried item.");
             int hit = pick(x, y);
             if (hit != slot) throw new InvalidDataException($"CX button changed from {slot} to {hit}.");
@@ -423,7 +442,7 @@ internal static unsafe class InventoryFrameCheck
             ServerPolicy.Send = (_, body) => routed.Add(body);
             if (!ServerPolicy.Set(key, "server")) throw new InvalidDataException("Missing inventory shortcut policy.");
             uint item = Release();
-            if (routed.Count != 1 || !routed.Single().StartsWith($"inventory.quickbar;{item:x};0;{slot};0;") || queue.Count != 0)
+            if (routed.Count != 1 || !routed.Single().StartsWith($"inventory.quickbar;{item:x};{mask:x};{slot};0;") || queue.Count != 0)
                 throw new InvalidDataException($"Unexpected quickbar policy custom={custom} {string.Join(",", routed)}.");
             if (!ServerPolicy.Set(key, "deny")) throw new InvalidDataException("Cannot deny shortcuts.");
             Release();
@@ -431,7 +450,7 @@ internal static unsafe class InventoryFrameCheck
             Release(nui: true);
             Release(lost: true);
             if (queue.Count != 0 || routed.Count != 1) throw new InvalidDataException("Blocked shortcut escaped.");
-            foreach (bool sticky in new[] { false, true })
+            foreach (bool sticky in equipmentCarry.HasValue ? new[] { equipmentCarry.Value } : new[] { false, true })
             {
                 if (Release(sticky) != item || queue.Count != 1 || routed.Count != 1)
                     throw new InvalidDataException($"Shortcut missing or duplicated custom={custom} sticky={sticky} commands={queue.Count}.");
@@ -440,7 +459,10 @@ internal static unsafe class InventoryFrameCheck
                     throw new InvalidDataException("Wrong assigned CX shortcut.");
                 (Publish ?? throw new InvalidDataException("Missing inventory event sink."))(queue);
             }
-            Console.WriteLine($"CX inventory quickbar custom={custom} item={item:x} button={slot} policy=matched blocked=clean held=1 sticky=1");
+            if (equipmentCarry.HasValue)
+                Console.WriteLine($"CX inventory hand custom={custom} item={item:x} button={slot} mask={mask} sticky={equipmentCarry.Value} policy=matched blocked=clean");
+            else
+                Console.WriteLine($"CX inventory quickbar custom={custom} item={item:x} button={slot} policy=matched blocked=clean held=1 sticky=1");
         }
         finally
         {

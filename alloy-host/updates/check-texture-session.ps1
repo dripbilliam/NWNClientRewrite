@@ -421,7 +421,7 @@ try {
     $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $moveLog
     $packets = & node --test --test-name-pattern="CX installed quickbar (moves|releases)" "$source/tools/alloy/inventory_inputs.test.mjs"
     if ($LASTEXITCODE -or !($packets -match 'CX move packets verified across four visits') -or
-        !($packets -match 'CX inventory shortcut packets=24 stale=24 enchanted=2 owned=8 saved=matched equipment-orders=2')) {
+        !($packets -match 'CX inventory shortcut packets=40 stale=40 enchanted=2 owned=8 saved=matched equipped=16 pairs=8')) {
         $packets | Write-Output
         throw 'CX quickbar assignment packet check failed.'
     }

@@ -268,8 +268,8 @@ async function inventoryRecords(session) {
       stacking:base.stacking,container:base.container !== 0});
   };
   for (const id of actor.nativeRepository.ids()) await add(id,'R');
-  const backpackRecords = records.slice();
   for (const id of actor.nativeEquipment.ids) if (id !== OBJECT_INVALID) await add(id,'I');
+  const playerRecords = records.slice();
   const items = inputs.length;
   const container = Array.from(session.areas.values()).flatMap(area => area.objects)
     .map(id => session.registry.get(id)).find(o => o?.objectType === 9 && o.nativeHasInventory4f8 === 1 &&
@@ -376,7 +376,7 @@ async function inventoryRecords(session) {
     owned.areaId = world.areaId;
     owned.localObjectId = player;
     owned.registry.addObjectAtPos(player,{id:player,objectType:5,areaId:owned.areaId,replicated:{}});
-    owned.apply({kind:'object-updates',complete:true,records:[...backpackRecords,records[0]]});
+    owned.apply({kind:'object-updates',complete:true,records:[...playerRecords,records[0]]});
     owned.apply({kind:'container-status',primary:1,targetId:external(gui.openInventory.id)});
     const grid = bag.nativeRepository;
     owned.apply({kind:'object-updates',complete:true,records:[

@@ -167,6 +167,11 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
  assert.equal(backpack.length,2);
  const prefix='CX inventory shortcut requests=';
  const slots=/^CX inventory quickbar custom=(True|False) item=([0-9a-f]+) button=(\d+) policy=matched blocked=clean held=1 sticky=1$/;
+ const pair=cleric.itemButtons.find(b=>b.secondaryItemId);
+ assert.ok(pair);
+ const hands=[pair.itemId,pair.secondaryItemId].map(id=>((id|0x80000000)>>>0));
+ const worn=/^CX inventory hand custom=(True|False) item=([0-9a-f]+) button=(\d+) mask=(\d+) sticky=(True|False) policy=matched blocked=clean$/;
+ let pairs=0,releases=0;
  for(const name of ['session.txt','storm-model.txt']){
   const lines=readFileSync(new URL(name,pathToFileURL(process.env.NWNANALOG_SPELL_PLAYERS)),'utf8').split(/\r?\n/);
   const requests=lines.filter(l=>l.startsWith(prefix));
@@ -174,7 +179,9 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
   const hits=lines.map(l=>l.match(slots)).filter(Boolean);
   assert.deepEqual(hits.map(h=>h[1]),['False','True','False','False','True','True']);
   const messages=JSON.parse(requests[0].slice(prefix.length));
-  assert.equal(messages.length,12);
+  const handHits=lines.map(l=>l.match(worn)).filter(Boolean);
+  assert.equal(handHits.length,8);
+  assert.equal(messages.length,20);
   for(const [visit,original] of backpack.entries()){
    const {s,sent}=harness(),replies=[];
    t.after(()=>s.disconnect());
@@ -183,27 +190,47 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
    const world=s.world;
    world.localObjectId=player;world.areaId=areaId;world.cxInventory=true;
    s.areaGeneration=1;
-   world.registry.addObjectAtPos(player,{id:player,objectType:5,areaId,replicated:{}});
-   world.apply({kind:'object-updates',complete:true,records:backpack.map(({id,x,y,item})=>
-    ({action:'inventory',operation:'A',channel:'R',id,x,y,item}))});
+   world.registry.addObjectAtPos(player,{id:player,objectType:5,areaId,replicated:{},appearance:{appearance:cleric.appearance}});
+   world.apply({kind:'object-updates',complete:true,records:items.map(({id,item,inventoryLocation})=>
+    ({action:'inventory',operation:'A',id,item,...inventoryLocation}))});
    const command=nativeActions(s,replies,{},true);
-   for(const [index,message] of messages.slice(6*visit,6*visit+6).entries()){
-    if(index===4){
+   const order=visit?[...hands].reverse():hands;
+   // Each bar receives two enchanted drops followed by both hands. The
+   // final two drops come from the open owned container.
+   for(const [index,message] of messages.slice(10*visit,10*visit+10).entries()){
+    const bar=Math.floor(index/4),offset=index%4;
+    const equipment=bar<2 && offset>=2,paired=equipment && offset===3;
+    if(index===8){
      const received=row=>({action:'inventory',operation:'A',channel:row.channel,id:row.id,x:row.x,y:row.y,item:row.item});
      world.apply({kind:'object-updates',complete:true,records:[received(bag)]});
      world.apply({kind:'container-status',primary:1,targetId:bag.id});
      world.apply({kind:'object-updates',complete:true,records:[
       {action:'inventory',channel:'C',operation:'P',pageCount:owned.pageCount},received(child)]});
     }
-    const source=index<4?original:child;
-    const restoredId=index<4?original.id:owned.original;
-    const saved=cleric.itemButtons.find(b=>((b.itemId|0x80000000)>>>0)===restoredId);
-    assert.ok(saved && !saved.secondaryItemId);
-    const property=source.item.properties[saved.intParam&255];
-    assert.equal(property.type,15);
-    assert.ok(Number.isInteger(property.subtype));
-    const hit=hits[visit*3+Math.floor(index/2)];
-    assert.equal(parseInt(hit[2],16),source.id);
+    const hit=hits[visit*3+bar];
+    let source,expected;
+    if(equipment){
+     source=items.find(i=>i.id===order[offset-2]);
+     assert.equal(source.channel,'I');
+     const hand=handHits[visit*4+bar*2+offset-2];
+     assert.equal(hand[1],hit[1]);
+     assert.equal(parseInt(hand[2],16),source.id);
+     assert.equal(hand[3],hit[3]);
+     assert.equal(Number(hand[4]),source.inventoryLocation.slot);
+     assert.equal(message.sourceCell.slot,source.inventoryLocation.slot);
+     assert.equal(hand[5],visit===bar?'False':'True');
+     expected=pair.intParam;
+    }else{
+     source=bar<2?original:child;
+     const restoredId=bar<2?original.id:owned.original;
+     const saved=cleric.itemButtons.find(b=>((b.itemId|0x80000000)>>>0)===restoredId);
+     assert.ok(saved && !saved.secondaryItemId);
+     const property=source.item.properties[saved.intParam&255];
+     assert.equal(property.type,15);
+     assert.ok(Number.isInteger(property.subtype));
+     expected=saved.intParam;
+     assert.equal(parseInt(hit[2],16),source.id);
+    }
     assert.equal(message.index,Number(hit[3]));
     assert.equal(message.kind,'native-quickbar-assign');
     assert.equal(message.button.itemId,source.id);
@@ -230,58 +257,26 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
     assert.equal(reader.setReadMessage(packet.subarray(3),packet.length-3,0xffffffff,1),1);
     assert.equal(reader.readByte(),message.index);
     assert.equal(reader.readByte(),1);
-    assert.equal(reader.readObjectIdClient(),source.id);
-    assert.equal(reader.readInt(),saved.intParam);
-    assert.equal(reader.readBool(),0);
+    assert.equal(reader.readObjectIdClient(),paired?hands[0]:source.id);
+    assert.equal(reader.readInt(),expected);
+    assert.equal(reader.readBool(),Number(paired));
+    if(paired){
+     assert.equal(reader.readObjectIdClient(),hands[1]);
+     assert.equal(world.quickbar[message.index].itemId,hands[0]);
+     assert.equal(world.quickbar[message.index].secondaryItemId,hands[1]);
+     pairs++;
+    }
+    releases++;
     assert.equal(reader.messageReadOverflow(),0);
     assert.equal(reader.messageReadUnderflow(),0);
-    assert.equal(world.quickbar[message.index].intParam,saved.intParam);
+    assert.equal(world.quickbar[message.index].intParam,expected);
     assert.equal(world.registry.get(source.id).inventoryAdmission,source.inventoryAdmission);
    }
   }
  }
- // Separately verify the native setter against the character's restored pair.
- // These are sender checks. Only the enchanted drops above came from pointer events.
- const pair=cleric.itemButtons.find(b=>b.secondaryItemId);
- assert.ok(pair);
- const hands=[pair.itemId,pair.secondaryItemId].map(id=>((id|0x80000000)>>>0));
- const {s,sent}=harness(),replies=[];
- t.after(()=>s.disconnect());
- s.objectRules=rules;
- const world=s.world=new NetworkWorld();
- world.localObjectId=player;world.areaId=areaId;world.cxInventory=true;
- world.registry.addObjectAtPos(player,{id:player,objectType:5,areaId,replicated:{},appearance:{appearance:cleric.appearance}});
- world.apply({kind:'object-updates',complete:true,records:items.map(({id,item,inventoryLocation})=>
-  ({action:'inventory',operation:'A',id,item,...inventoryLocation}))});
- const command=nativeActions(s,replies,{},true);
- for(const [index,order] of [hands,[...hands].reverse()].entries()){
-  for(const itemId of order){
-   const row=items.find(i=>i.id===itemId);
-   assert.equal(row.channel,'I');
-   await command({kind:'native-quickbar-assign',generation:s.areaGeneration,areaId,actorId:player,index,
-    button:{type:1,itemId,intParam:0xff00ff},sourceCell:{...row.inventoryLocation,
-     inventoryAdmission:row.inventoryAdmission,stack:row.item.stackSize??row.item.field454}});
-   const result=replies.shift();
-   assert.equal(result.accepted,true,result.text);
-  }
-  assert.equal(sent.length,2);
-  const packet=Uint8Array.from(sent[1]);
-  sent.length=0;
-  assert.deepEqual([...packet.slice(0,3)],[112,30,2]);
-  const reader=new NativeMessageReader(1);
-  assert.equal(reader.setReadMessage(packet.subarray(3),packet.length-3,0xffffffff,1),1);
-  assert.equal(reader.readByte(),index);
-  assert.equal(reader.readByte(),1);
-  assert.equal(reader.readObjectIdClient(),hands[0]);
-  assert.equal(reader.readInt(),pair.intParam);
-  assert.equal(reader.readBool(),1);
-  assert.equal(reader.readObjectIdClient(),hands[1]);
-  assert.equal(reader.messageReadOverflow(),0);
-  assert.equal(reader.messageReadUnderflow(),0);
-  assert.equal(world.quickbar[index].itemId,hands[0]);
-  assert.equal(world.quickbar[index].secondaryItemId,hands[1]);
- }
- console.log('CX inventory shortcut packets=24 stale=24 enchanted=2 owned=8 saved=matched equipment-orders=2');
+ assert.equal(releases,40);
+ assert.equal(pairs,8);
+ console.log('CX inventory shortcut packets=40 stale=40 enchanted=2 owned=8 saved=matched equipped=16 pairs=8');
 });
 
 if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar moves reach the two native assignments once',async t=>{
@@ -1032,6 +1027,66 @@ test('CX inventory shortcuts use the item setter for variants, restrictions and 
  await assign(off,4,false);
  assert.equal(w.quickbar[4].itemId,main);
  assert.equal(w.quickbar[4].secondaryItemId,0x7f000000);
+});
+
+test('CX inventory shortcuts retire a pending pair when the other hand leaves its slot',async t=>{
+ const {s,sent,peer}=harness(),w=s.world,replies=[],dispatch=nativeActions(s,replies,{},true);
+ t.after(()=>s.disconnect());
+ w.cxInventory=true;
+ w.registry.get(PC).appearance={appearance:0};
+ const main=0x80000061,off=main+1;
+ const equip=(id,slot,baseItem)=>({action:'inventory',channel:'I',operation:'A',id,slot,
+  item:{baseItem,identified:1,canUse:1,field454:1,properties:[]}});
+ const right=equip(main,16,75),left=equip(off,32,76);
+ const receive=(...records)=>w.apply({kind:'object-updates',complete:true,records});
+ const replace=()=>receive({...right,operation:'D'},right);
+ const first={type:1,itemId:main,secondaryItemId:0x7f000000,intParam:0xff00ff};
+ const seed=()=>w.applyQuickbar({entries:[{index:1,button:first,items:[]}]});
+ const send=async()=>{
+  const hand=w.registry.get(off);
+  await dispatch({kind:'native-quickbar-assign',generation:2,areaId:AREA,actorId:PC,index:1,
+   button:{type:1,itemId:off,intParam:0xff00ff},
+   sourceCell:{...hand.inventoryLocation,inventoryAdmission:hand.inventoryAdmission,stack:1}});
+  return replies.shift();
+ };
+ receive(right,left);
+ seed();
+ const admission=w.registry.get(main).inventoryAdmission;
+ s.objectRules.itemShortcutTables=async()=>{replace();return shortcutRules();};
+ assert.equal((await send()).accepted,false);
+ assert.notEqual(w.registry.get(main).inventoryAdmission,admission);
+ assert.equal(sent.length,0);
+ assert.equal(w.quickbar[1].secondaryItemId,first.secondaryItemId);
+ s.objectRules.itemShortcutTables=shortcutRules;
+ const original=peer.sendGameMessage;
+ peer.sendGameMessage=async packet=>{await original(packet);replace();};
+ assert.equal((await send()).accepted,false);
+ assert.equal(sent.length,1);
+ assert.equal(w.quickbar[1].secondaryItemId,first.secondaryItemId);
+ // A refresh of the same member is valid, as is a restored shortcut
+ // disclosed by its button alone before this owner's equipment arrives.
+ peer.sendGameMessage=original;
+ s.objectRules.itemShortcutTables=async()=>{receive(right);return shortcutRules();};
+ assert.equal((await send()).accepted,true);
+ assert.equal(w.quickbar[1].secondaryItemId,off);
+ const restored=main+2;
+ w.applyQuickbar({entries:[{index:1,button:{...first,itemId:restored},items:[{id:restored,item:right.item}]}]});
+ s.objectRules.itemShortcutTables=shortcutRules;
+ assert.equal((await send()).accepted,true);
+ assert.equal(w.quickbar[1].itemId,restored);
+ assert.equal(w.quickbar[1].secondaryItemId,off);
+ // A matching server publication settles the pair. Never overwrite a
+ // different binding that arrived while the packet was being sent.
+ for(const accepted of [true,false]){
+  seed();
+  const button=accepted?{...first,secondaryItemId:off}:{type:4,intParam:12};
+  peer.sendGameMessage=async packet=>{
+   await original(packet);
+   w.applyQuickbar({entries:[{index:1,button,items:[]}]});
+  };
+  assert.equal((await send()).accepted,accepted);
+  for(const key in button)assert.equal(w.quickbar[1][key],button[key]);
+ }
 });
 
 test('CX inventory shortcuts follow the original item and current owned bag through native dispatch',async t=>{

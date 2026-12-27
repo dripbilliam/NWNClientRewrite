@@ -804,9 +804,20 @@ export class NetworkGameSession extends EventEmitter {
   // are independent of that view and may be rearranged after it closes.
   const fromInventory=this.world.cxInventory&&sourceCell!==undefined;
   const previous=fromInventory?structuredClone(this.world.quickbar[index]):null;
-  const requireShortcutSource=()=>{
-   if(!previous||!Number.isInteger(index)||!isDeepStrictEqual(this.world.quickbar[index],previous))
+  // The existing hand can be replaced without changing a single button field.
+  // A restored shortcut may have its own disclosure before the first inventory.
+  const other=previous?.type===1?this.world.registry.get(previous.itemId):null;
+  const lifetime=other?this.world.entityDisclosures.token(other):null,admission=other?.inventoryAdmission;
+  const requireShortcutSource=(sent=false)=>{
+   const current=this.world.quickbar[index];
+   const echoed=sent&&current?.type===1&&current.itemId===normalized.itemId&&
+    current.secondaryItemId===normalized.secondaryItemId&&current.intParam===normalized.intParam;
+   if(!previous||!Number.isInteger(index)||!echoed&&!isDeepStrictEqual(current,previous))
     throw Error('Inventory shortcut slot changed');
+   if(normalized.secondaryItemId!==OBJECT_INVALID&&(!other||other.replicationRemoved||
+      this.world.registry.get(previous.itemId)!==other||this.world.entityDisclosures.existingToken(other)!==lifetime||
+      other.inventoryAdmission!==admission))
+    throw Error('Inventory shortcut equipment changed');
    const item=this.world.registry.get(b.itemId);
    if(b.type!==1||(b.secondaryItemId??OBJECT_INVALID)!==OBJECT_INVALID||item?.inventoryLocationStatus!=='current'||
       !Number.isSafeInteger(sourceCell?.inventoryAdmission)||!Number.isSafeInteger(sourceCell.stack)||sourceCell.stack<=0)
@@ -820,6 +831,7 @@ export class NetworkGameSession extends EventEmitter {
        !this.objectRules.quickbarItemInfo?.(bag.item?.baseItem)?.container)
      throw Error('Inventory shortcut bag is unavailable');
    }
+   return echoed;
   };
   if(fromInventory){
    requireShortcutSource();
@@ -829,6 +841,7 @@ export class NetworkGameSession extends EventEmitter {
    const binding=bindNetworkItem(this.world,tables,previous,b);
    if(!binding)throw Error('Item shortcut unavailable');
    Object.assign(normalized,binding);
+   if(binding.secondaryItemId!==OBJECT_INVALID)requireShortcutSource();
   }else if(b.type===1)for(const id of [b.itemId,normalized.secondaryItemId]){
    if(id===OBJECT_INVALID)continue;
    const item=this.world.registry.get(id),location=item?.inventoryLocation,
@@ -839,7 +852,7 @@ export class NetworkGameSession extends EventEmitter {
   const packet=quickbarAssignmentRequest({index,button:normalized});
   await this.peer.sendGameMessage(packet);
   if(this.controlledActor(areaId,areaGeneration)!==actor)throw Error('Native quickbar assignment retired');
-  if(fromInventory)requireShortcutSource();
+  if(fromInventory&&requireShortcutSource(true))return{sent:true,button:normalized};
   // Native8602a0 sends after the local widget changes and suppresses sends
   // during server refresh. This is a client-owned shortcut layout, not a
   // fabricated server packet or a local gameplay action/result.
