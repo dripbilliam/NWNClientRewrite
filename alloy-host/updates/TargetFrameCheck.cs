@@ -3,6 +3,7 @@ using CX.Framework;
 using CX.Services.Camera;
 using CX.Services.Nameplate;
 using CX.Ui;
+using NWNAnalog.AlloyHost;
 
 namespace NWNAnalog.Upgrade;
 
@@ -18,12 +19,14 @@ internal static class TargetFrameCheck
         var creature = new PlateObject
         {
             Type = NameplateNative.TypeCreature, Id = inventory.GetProperty("player").GetUInt32(),
-            First = fields.GetProperty("first").GetString()!, Last = fields.GetProperty("last").GetString()!
+            First = ChatConnection.ByteText(fields.GetProperty("first").GetString()!),
+            Last = ChatConnection.ByteText(fields.GetProperty("last").GetString()!),
+            OverrideName = ChatConnection.ByteText(fields.GetProperty("overrideName").GetString()!)
         };
         var prop = new PlateObject
         {
             Type = NameplateNative.TypePlaceable, Id = inventory.GetProperty("container").GetUInt32(),
-            Name = inventory.GetProperty("loot").GetProperty("title").GetString()!
+            Name = ChatConnection.ByteText(inventory.GetProperty("loot").GetProperty("title").GetString()!)
         };
         if (creature.First.Length + creature.Last.Length == 0 || prop.Name.Length == 0)
             throw new InvalidDataException("Missing installed names.");
@@ -33,7 +36,19 @@ internal static class TargetFrameCheck
             NameplateNative.CreatureName(actor, creature.Type).Length != 0 ||
             NameplateNative.PlaceableName(placeable).Length != 0)
             throw new InvalidDataException("Unexpected original game name source.");
-        Console.WriteLine("CX stock target names supplied=2 pointers=0 returned=0");
+        string expected = ChatConnection.ByteText(player.GetProperty("name").GetString()!);
+        if (RustHost.NameplateCreatureName(creature) != expected || RustHost.NameplatePlaceableName(prop) != prop.Name)
+            throw new InvalidDataException("CX lost an installed name.");
+        creature.OverrideName = ChatConnection.ByteText(received.RootElement[1].GetProperty("overrideName").GetString()!);
+        if (creature.OverrideName.Length == 0 || RustHost.NameplateCreatureName(creature) != expected)
+            throw new InvalidDataException("The override suppressed the original stats.");
+        creature.OverrideName = "\u0085" + prop.Name + "\u00a0";
+        if (RustHost.NameplateCreatureName(creature) != prop.Name)
+            throw new InvalidDataException("CX lost the nonempty override.");
+        creature.OverrideName = new string('a', 257);
+        if (RustHost.NameplateCreatureName(creature) != expected)
+            throw new InvalidDataException("Out-of-range override reached the display name.");
+        Console.WriteLine("CX target names original=unavailable creature=matched placeable=matched override=bounded");
     }
 
     internal static void Run(ExtenderLog log, Action present, Action exercise)

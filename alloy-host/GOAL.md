@@ -1589,6 +1589,12 @@ Verified project b450a9338a96f870ab2da83e3c740c1ea5680b97 on origin/main with ma
 
 Apply the approved #49 frame lifetime and mouse access only. On the isolated branch allow a partial declaration and a conditional source for the actual pointer at that SDL read. Keep registration, catalog binding, per-window release, observation and area ownership in NWNAnalog's TargetFrame.Bridge.cs. Reuse v0.18.6 Init, WindowFrame, CancelDrag, UiHost and the existing portrait recorder. Do not port the old mover or change selection, anchoring, lock logic, frame geometry or original-game behavior. Target metadata at Draw and native Rust startup remain separate dependencies.
 
+### 208. Let CX consume the disclosed target name fields without an original object pointer
+
+Verified project 022c3c0dc02e8c91f4646326bab90e25508ae383 on origin/main with matching CX bundle ea4b9b348794a6db7c579ef7739763559eb32583. The installed cleric and inventory container supplied nonempty fields on two area visits. NameplateNative.GameObject returned null for each real ID. NameplateNative.CreatureName and PlaceableName returned empty. The existing Rust entry points in services/hud/nameplate.rs must dereference an original game object or stats before they reach the only implementations. A bridge alone cannot supply the fields. Rebuilding the name in NWNAnalog or fabricating a stats object would bypass the required owner.
+
+Apply the approved #49 name input on the isolated branch. Share only the existing field-consuming portions of creature_name_bytes and placeable_name_bytes with nameplate/name_bridge.rs. Leave original object checks and lazy access intact. Keep the same bounded_latin1, trimming, override, first and last, separator and copy behavior. Allow only the standalone field ABI and tests in that module plus a project-owned managed caller. Keep the target draw, lock, original game interfaces, selection and other nameplate behavior separate.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

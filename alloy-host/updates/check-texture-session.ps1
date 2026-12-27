@@ -92,6 +92,7 @@ $clockLog = Join-Path $fixture 'chat-clock.txt'
 & $godot --headless --audio-driver Dummy --path $project --no-header --quit-after 150 --script res://tools/alloy/chat_clock_check.gd -- $env:NWNANALOG_SPELL_PLAYERS $game 2>&1 |
     Out-File -LiteralPath $clockLog -Encoding utf8
 if ($LASTEXITCODE -or (Select-String -LiteralPath $clockLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+    !(Select-String -LiteralPath $clockLog -SimpleMatch 'CX target fields constructor=withheld publication=kept whitespace=raw stale=refused' -Quiet) -or
     !(Select-String -LiteralPath $clockLog -SimpleMatch 'CX chat module readings ' -Quiet)) {
     Get-Content -LiteralPath $clockLog -Tail 12
     throw 'Chat did not receive the module clock.'
@@ -566,6 +567,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat roster snapshots=8 player0=valid control=2 plate=peer guest=unselected duplicate=atomic delete=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat completion reads=8 loss=1 order=reversed cycle=stable duplicates=collapsed hidden=excluded self=excluded tell=closed travel=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat keys enter=2 scalar=1 erase=2 copy=1 cut=1 paste=1 slash=2 cancel=clean').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target names original=unavailable creature=matched placeable=matched override=bounded').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target frame admissions=2 duplicate=refused unlocked=hidden chat-grabs=preserved release=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat surfaces=2 text=owned focus=released travel=retained disconnect=clean').Count -ne 2 -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog server stock=(True|False) gates=5 closed=1 dialog=open binding=released$').Count -ne 4) -or
