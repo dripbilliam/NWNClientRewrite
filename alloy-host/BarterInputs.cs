@@ -96,8 +96,8 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
-    // UiHost delivers top-left physical pixels. StoreRelease always buys,
-    // while StoreCell is the same footprint and occupancy test with no send.
+    // Read the result after UiHost has handled the release. Coordinates
+    // are physical pixels from the top left in both calls.
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     public static int BarterReturn(int generation, int view, uint item, int x, int y, int* result)
     {
@@ -106,6 +106,14 @@ public static unsafe partial class LiveClient
             if (result == null) throw new ArgumentNullException(nameof(result));
             var area = BarterArea(generation, view);
             *result = -1;
+#if NWNANALOG_STANDALONE
+            if (area.Inventory is { } current)
+            {
+                int response = current.Input.TakeReclaim(view, item, x, y);
+                if (area.CameraPresented && _window?.Aligned == true) *result = response;
+            }
+#else
+            // The retained CX version has no native Reclaim action.
             if (!area.CameraPresented || _window?.Aligned != true || area.Inventory is not { } inventory ||
                 !inventory.Input.CanBarter || !inventory.Window.Open ||
                 InventoryService.StandaloneKeyboard && !InventoryService.StandaloneSearchFocused ||
@@ -114,6 +122,7 @@ public static unsafe partial class LiveClient
                 offered.InvSlotWidth < 1 || offered.InvSlotHeight < 1) return 0;
             if (inventory.Window.StoreCell(x, y, item, offered.InvSlotWidth, offered.InvSlotHeight, out int col, out int row))
                 *result = col | InventoryModel.Flip(row, offered.InvSlotHeight) << 8;
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }

@@ -15,8 +15,7 @@ namespace NWNAnalog.Upgrade
         {
             public uint Item;
             public int X, Y, Flags;
-            public bool Radial, Offer, Reclaim;
-            public uint Destination;
+            public bool Radial, Offer;
             public uint Partner;
             public long Serial;
             public int Amount;
@@ -35,8 +34,6 @@ namespace NWNAnalog.Upgrade
             var operation = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(kind);
             result->Radial = operation.SequenceEqual("Radial"u8);
             result->Offer = operation.SequenceEqual("offer"u8);
-            result->Reclaim = operation.SequenceEqual("Reclaim"u8);
-            result->Destination = destination;
             result->Partner = other;
             result->Serial = trade;
             result->Amount = amount;

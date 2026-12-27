@@ -150,6 +150,20 @@ func begin_drag(slot: int, record: int) -> Variant:
 	_pointer = get_viewport().get_mouse_position()
 	return data
 
+func sync_drag(point: Vector2) -> String:
+	if view < 0 or (_drag_slot < 0 and not _drag_drawn): return ""
+	var screen := Vector2i(get_viewport_rect().size)
+	var data: Variant = get_viewport().gui_get_drag_data()
+	var row := _item(_drag_slot, view) if _drag_slot >= 0 else {}
+	var active: bool = not row.is_empty() and row.channel == "B" and not row.pending \
+			and get_viewport().gui_is_dragging() and _barter.can_remove(data) and row.itemId == data.itemId \
+			and point.is_finite() and Rect2(Vector2.ZERO, screen).has_point(point)
+	var pixel := Vector2i(point) if active else Vector2i.ZERO
+	var result: String = ClassDB.class_call_static(BACKEND, &"barter_drag", _generation, view, _drag_slot if active else -1,
+			pixel.x, pixel.y, screen.x, screen.y)
+	if result.is_empty(): _drag_drawn = active
+	return result
+
 func return_to_bag(at: Vector2i, data: Variant) -> String:
 	if not _barter.can_remove(data): return ""
 	var row := _item(_drag_slot, view)
@@ -175,6 +189,16 @@ func release_offer(point: Vector2, covered: bool) -> bool:
 	if _drag_slot < 0: return false
 	var data: Variant = get_viewport().gui_get_drag_data()
 	if not _barter._owns_item_drag(data, _serial): return false
+	# StoreRelease deliberately passes the event on, even when CX selected a
+	# cell. Read its answer before canceling the source. Neither backpack
+	# allows an underlying grid move, including when policy denied a return.
+	var inventory = _ui.inventory.alloy_inventory
+	var other = inventory._other()
+	if inventory.blocks_pointer(point):
+		_failure = return_to_bag(inventory._pixel(point), data)
+		covered = true
+	elif is_instance_valid(other) and other.blocks_pointer(point):
+		covered = true
 	var cell := -1 if covered else move_cell(point, data, view)
 	_barter._cancel_owned_drag(_serial)
 	if cell >= 0: _barter.item_command("move", data.itemId, cell % 3, floori(cell / 3.0))
@@ -349,14 +373,8 @@ func sync_frame(generation: int, pixel: Callable) -> String:
 	var result: String = ClassDB.class_call_static(BACKEND, &"barter_window", generation, view,
 			roundi(origin.x), screen.y - roundi(origin.y) - roundi(size.y), _pressed, _hover, _flags())
 	if not result.is_empty(): return result
-	if _drag_slot >= 0 or _drag_drawn:
-		var draw: bool = _drag_slot >= 0 and _pointer.is_finite() and Rect2(Vector2.ZERO, screen).has_point(_pointer) \
-				and get_viewport().gui_is_dragging() and _barter.can_remove(get_viewport().gui_get_drag_data())
-		var point := Vector2i(_pointer) if draw else Vector2i.ZERO
-		result = ClassDB.class_call_static(BACKEND, &"barter_drag", generation, view, _drag_slot if draw else -1,
-				point.x, point.y, screen.x, screen.y)
-		if not result.is_empty(): return result
-		_drag_drawn = draw
+	result = sync_drag(_pointer)
+	if not result.is_empty(): return result
 	if not visible: show()
 	if _barter.window_serial != _serial:
 		_barter.window_serial = _serial

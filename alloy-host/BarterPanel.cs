@@ -25,6 +25,7 @@ internal sealed partial class LiveArea
     private long _barterOwner = -1;
     private int _barterView = -1, _barterSerial, _barterPresents, _barterFlags, _barterDragSlot = -1;
     private int? _barterIssued;
+    private (int Slot, int X, int Y, int Width, int Height)? _barterPointer;
     private bool _barterPlaced;
 
     internal void RequireBarter(int view)
@@ -298,11 +299,36 @@ internal sealed partial class LiveArea
 
     internal void MoveBarterDrag(int slot, int x, int y, int width, int height)
     {
-        if (slot == -1) { ReleaseBarterDrag(); return; }
+        // The mouse can reach the bag and release before the next draw.
+        // Publish the held source now. Only RequestBarterView touches the scene.
+        _barterPointer = null;
+#if NWNANALOG_STANDALONE
+        Inventory?.Input.ReleaseOffer();
+#endif
+        if (slot == -1) return;
         if (!_barterPlaced || slot < 32 || slot - 32 >= _barterItems.Count || !_barterItems[slot - 32].Own ||
             width < 1 || height < 1 || (uint)x >= width || (uint)y >= height ||
-            (_barterDragScene.IsNull ? _barterPresents == 0 : slot != _barterDragSlot))
+            (_barterDragScene.IsNull && _barterPresents == 0))
             throw new InvalidOperationException("Stale barter drag.");
+        _barterPointer = (slot, x, y, width, height);
+#if NWNANALOG_STANDALONE
+        var held = _barterItems[slot - 32].Stock;
+        if (CameraPresented && Inventory is { } current && current.Owner == _barterOwner &&
+            current.Input.BarterSerial == _barterSerial && current.Input.Items.TryGetValue((uint)held.Item, out var item) &&
+            item.Possessor == current.Owner)
+            current.Input.CaptureOffer(_barterView, (uint)held.Item, held.Width, held.Height);
+#endif
+    }
+
+    private void PlaceBarterDrag()
+    {
+        if (_barterPointer is not { } pointer)
+        {
+            if (!_barterDragScene.IsNull) ReleaseBarterDrag();
+            return;
+        }
+        var (slot, x, y, width, height) = pointer;
+        if (!_barterDragScene.IsNull && slot != _barterDragSlot) ReleaseBarterDrag();
         try
         {
             if (_barterDragScene.IsNull)
@@ -324,6 +350,7 @@ internal sealed partial class LiveArea
     {
         if (!_barterPlaced) return;
         RequireBarter(_barterView);
+        PlaceBarterDrag();
         RequestGuiView(_barterScene, _barterCamera);
     }
 
@@ -403,6 +430,10 @@ internal sealed partial class LiveArea
     private void ReleaseBarterItems()
     {
         _barterPlaced = false;
+        _barterPointer = null;
+#if NWNANALOG_STANDALONE
+        Inventory?.Input.ReleaseOffer();
+#endif
         _barterPresents = _barterFlags = 0;
         _barterIssued = null;
         ReleaseBarterDrag();

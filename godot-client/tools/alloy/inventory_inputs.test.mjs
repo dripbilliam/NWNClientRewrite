@@ -956,13 +956,22 @@ test('CX trade return follows the held offer through native dispatch without pre
  await assert.rejects(s.barterInput({...scope,operation:'move',sourceCell:old,x:1,y:1}),/offer changed/);
  assert.equal(sent.length,0);
  const request={kind:'native-barter',operation:'remove',generation:2,areaId:AREA,actorId:PC,targetId:partner,
-  connection:1,serial:w.barter.serial,itemId};
+  connection:1,serial:w.barter.serial,itemId,requestId:47};
+ const checkReply=accepted=>{
+  const reply=replies.shift();
+  assert.equal(reply.accepted,accepted);
+  assert.equal(reply.operation,'remove');
+  assert.equal(reply.nativeBarterSerial,request.serial);
+  assert.equal(reply.actorId,PC);
+  assert.equal(reply.itemId,itemId);
+  assert.equal(reply.requestId,request.requestId);
+ };
  await dispatch({...request,sourceCell:old,x:2,y:4});
- assert.equal(replies.shift().accepted,false);
+ checkReply(false);
  assert.equal(sent.length,0);
  for(const [x,y] of [[2,4],[2,10],[255,255]]){
   await dispatch({...request,sourceCell:current,x,y});
-  assert.equal(replies.shift().accepted,true);
+  checkReply(true);
   assert.deepEqual(sent.at(-1),[...barterRequest({operation:'remove',targetId:partner,itemId,x,y})]);
   assert.deepEqual(cell(),current);
  }

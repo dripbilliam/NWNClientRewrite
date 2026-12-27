@@ -505,10 +505,10 @@ func pointer_input(event: InputEventMouse) -> String:
 		_dirty = false
 	var error := _state(event.position, event)
 	if not error.is_empty(): return error
-	if opened and not _associate and is_instance_valid(ui.barter) and ui.barter.active() \
-			and get_viewport().gui_is_dragging() and event is InputEventMouseButton \
-			and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
-		error = ui.barter.view.return_to_bag(_pixel(event.position), get_viewport().gui_get_drag_data())
+	# Refresh the held source after cx_inv_state, including a release in the
+	# same frame as the first motion. CX receives this pointer only once.
+	if not _associate and is_instance_valid(ui.barter) and ui.barter.active() and get_viewport().gui_is_dragging():
+		error = ui.barter.view.sync_drag(event.position)
 		if not error.is_empty(): return error
 	if (opened or keyboard) and (get_viewport().gui_is_dragging() or (event is InputEventMouseButton and \
 			event.button_index == MOUSE_BUTTON_LEFT)):

@@ -46,7 +46,7 @@ namespace CX.Services.Inventory
         internal void BeginWorldDispatch(int button, int x, int y, bool gui = false)
         {
             var hit = _nextPick;
-            ClearWorld();
+            ClearPick();
             // Stock GUI coverage invalidates a world pick but must preserve
             // the actual surface tag for this same press or release.
             if (button == 1 && !Modal && HasPlayerRepository && hit is { } picked &&
@@ -55,6 +55,14 @@ namespace CX.Services.Inventory
         }
 
         internal void ClearWorld()
+        {
+            // A lock or trade change invalidates the held source even if
+            // the same partner unlocks again before the next mouse event.
+            ReleaseOffer();
+            ClearPick();
+        }
+
+        internal void ClearPick()
         {
             _pixel = null;
             _nextPick = _pick = null;

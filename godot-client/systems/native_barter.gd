@@ -18,6 +18,8 @@ var area:=-1
 var actor:=-1
 var signature:=""
 var window_serial:=-1
+# Keep request IDs distinct across retries and trade replacements.
+var _request_serial:=0
 var closed:=false
 var stats:={"views":0,"commands":0,"stale_input":0,"rejected":0,"native_only":true}
 
@@ -93,10 +95,20 @@ func refresh() -> void:
 	signature=next; own_rows=own; all_rows=all; stats.views+=1
 	view.observe(identities)
 
+func _pending_key(operation: String, data: Dictionary) -> String:
+	if operation in ["add","move","remove"]: return "item:"+str(int(data.get("itemId",-1)))
+	return operation
+
 func emit_command(operation: String,extra: Dictionary={}) -> void:
 	var value:={"kind":"native-barter","operation":operation,"serial":int(state.get("serial",-1)),"targetId":int(state.get("partnerId",INVALID))}; value.merge(extra,true)
 	if operation=="accept" and bool(value.get("value",false)) and state.has("offerLockRevision"):
 		value.offerLockRevision=int(state.offerLockRevision)
+	var key:=_pending_key(operation,value)
+	if pending.has(key):
+		_request_serial+=1
+		pending[key].requestId=_request_serial
+		pending[key].operation=operation
+		value.requestId=_request_serial
 	stats.commands+=1; owner_ui.desktop.command(value)
 func command(operation: String,extra: Dictionary={}) -> void:
 	if not active() or pending.has("close"): stats.stale_input+=1; return
@@ -159,7 +171,15 @@ func item_menu(id: int,point: Vector2) -> void:
 func receive(message: Dictionary) -> void:
 	if closed: return
 	if message.kind=="native-action-result" and message.get("action","")=="native-barter" and not message.get("accepted",false):
-		pending.clear(); receipts.clear(); stats.rejected+=1; signature=""
+		var operation:=str(message.get("operation",""))
+		if operation in ["add","move","remove","lock","accept","close"]:
+			if not active() or int(message.get("nativeBarterSerial",-1))!=int(state.serial) or int(message.get("actorId",-1))!=actor: return
+			var key:=_pending_key(operation,message)
+			var request: Dictionary=pending.get(key,{})
+			if request.get("operation")!=operation or int(message.get("requestId",-1))!=request.get("requestId"): return
+			pending.erase(key)
+			receipts.erase(key)
+		stats.rejected+=1; signature=""
 		var reason := str(message.get("text","Barter request was rejected."))
 		owner_ui.chat.append_message({"system":true,"text":reason})
 		refresh()

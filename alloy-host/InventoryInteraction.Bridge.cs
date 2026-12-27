@@ -7,12 +7,12 @@ internal sealed partial class InventoryInput
 {
     internal Action<uint, int, int, int> Purchase = null!;
     internal Action<uint> TargetItem = null!;
-    internal Action<long, uint, int, uint, int, int> ReclaimItem = null!;
     private sealed class Interaction
     {
         internal bool Targeting, Dragging;
         internal (uint Oid, int W, int H, int View) Stock;
         internal (long Serial, uint Partner, int View, uint Oid, int W, int H) Offer;
+        internal (long Serial, uint Partner, int View, uint Oid, int X, int Y, int Cell)? Returned;
         internal (uint Oid, int W, int H) ReadStock() => (Stock.Oid, Stock.W, Stock.H);
     }
     private Interaction? _interaction;
@@ -32,7 +32,7 @@ internal sealed partial class InventoryInput
     {
         var state = _interaction ?? throw new InvalidOperationException("Detached inventory input.");
         state.Stock = default;
-        state.Offer = default;
+        ReleaseOffer();
         state.Targeting = targeting;
         state.Dragging = dragging;
         if (stock == default) return;
@@ -53,8 +53,15 @@ internal sealed partial class InventoryInput
 
     internal void ReleaseOffer(uint? withdrawn = null)
     {
-        if (_interaction is { } state && (withdrawn == null || state.Offer.Oid == withdrawn))
-            state.Offer = default;
+        if (_interaction is not { } state) return;
+        if (withdrawn == null || state.Offer.Oid == withdrawn) state.Offer = default;
+        if (withdrawn == null || state.Returned?.Oid == withdrawn) state.Returned = null;
+    }
+
+    internal void FinishOfferRelease()
+    {
+        // Keep just the native answer for the synchronous barter_return read.
+        if (_interaction is { } state) state.Offer = default;
     }
 
     private (uint Oid, int W, int H) ReadOffer()
@@ -68,8 +75,20 @@ internal sealed partial class InventoryInput
 
     internal void Reclaim(uint oid, int x, int y)
     {
-        if (_interaction is not { } state || ReadOffer() is not { W: > 0 } offer || offer.Oid != oid) return;
-        ReclaimItem(BarterSerial, BarterPartner, state.Offer.View, oid, x, y);
+        if (_interaction is not { } state || CursorPixel is not { } at ||
+            ReadOffer() is not { W: > 0 } offer || offer.Oid != oid) return;
+        if (state.Returned.HasValue) throw new InvalidOperationException("Duplicate CX reclaim.");
+        // InventoryService.OnAction has already applied policy and wire Y.
+        state.Returned = (BarterSerial, BarterPartner, state.Offer.View, oid, at.X, at.Y,
+            checked((byte)x) | checked((byte)y) << 8);
+    }
+
+    internal int TakeReclaim(int view, uint oid, int x, int y)
+    {
+        if (_interaction is not { Returned: { } row } state) return -1;
+        state.Returned = null;
+        return CanBarter && !Modal && row.Serial == BarterSerial && row.Partner == BarterPartner &&
+            row.View == view && row.Oid == oid && row.X == x && row.Y == y ? row.Cell : -1;
     }
 
     internal void ReleaseStock()

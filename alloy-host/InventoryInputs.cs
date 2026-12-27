@@ -196,8 +196,6 @@ public static unsafe partial class LiveClient
             BarterHit = (x, y) => _area is { CameraPresented: true } area && _window?.Aligned == true
                 ? area.BarterHit(x, y) : null,
             BarterOffer = (serial, partner, item, amount, x, y) => CurrentInventory().Events.Offer(serial, partner, item, amount, x, y),
-            ReclaimItem = (serial, partner, view, item, x, y) =>
-                CurrentInventory().Events.Reclaim(serial, partner, view, item, x, y),
             Purchase = (id, x, y, view) => CurrentInventory().Events.Purchase(id, x, y, view),
             TargetItem = id => CurrentInventory().Events.TargetItem(id),
             WorldCommand = (kind, oid, amount, hit) => CurrentInventory().Events.WorldCommand(kind, oid, amount, hit),

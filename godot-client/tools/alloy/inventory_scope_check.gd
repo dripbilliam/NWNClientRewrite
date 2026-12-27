@@ -239,6 +239,11 @@ func _associate(raw: Dictionary) -> void:
 	windows.close()
 	_check(inventory.objects.has(ITEM), "associate shutdown erased shared primary objects")
 
+class TradeNotices:
+	var lines: Array[Dictionary] = []
+	func append_message(value: Dictionary) -> void:
+		lines.append(value)
+
 func _trade() -> void:
 	var trade = preload("res://systems/native_barter.gd").new()
 	trade.actor = ACTOR
@@ -264,7 +269,8 @@ func _trade() -> void:
 	desktop.area_id = 7
 	desktop.objects[ACTOR] = {"id":ACTOR}
 	desktop.request.connect(_capture)
-	trade.owner_ui = {"tables_ready":false,"desktop":desktop}
+	var notices := TradeNotices.new()
+	trade.owner_ui = {"tables_ready":false,"desktop":desktop,"chat":notices}
 	var count := sent.size()
 	trade.remove_to(held, 2, 4)
 	_check(sent.size() == count, "stale offer reached the command sender")
@@ -272,10 +278,28 @@ func _trade() -> void:
 	trade.remove_to(fresh, 2, 4)
 	trade.remove_to(fresh, 2, 4)
 	_check(sent.size() == count + 1 and sent.back() == {"actorId":ACTOR,"areaId":7,"generation":3,
-			"kind":"native-barter","operation":"remove","serial":12,"targetId":ASSOCIATE,"itemId":ITEM,
+			"kind":"native-barter","operation":"remove","serial":12,"requestId":1,"targetId":ASSOCIATE,"itemId":ITEM,
 			"x":2,"y":4,"sourceCell":{"channel":"B","ownerId":ACTOR,"x":2,"y":1,"stack":4,
 			"inventoryAdmission":13,"addSerial":4}}, "lost offer identity or sent more than once")
 	_check(offer.inventoryLocation.channel == "B", "trade return predicted server membership")
+	var key := "item:" + str(ITEM)
+	trade.command("lock", {"value":true})
+	trade.receipts.lock = 5
+	var rejection := {"kind":"native-action-result","action":"native-barter","operation":"remove",
+			"nativeBarterSerial":12,"actorId":ACTOR,"requestId":1,"itemId":ITEM,"accepted":false}
+	for change in [{"nativeBarterSerial":11},{"requestId":0},{"operation":"move"},{"actorId":ASSOCIATE},
+			{"itemId":STOCK},{"accepted":true}]:
+		trade.receive(rejection.merged(change, true))
+	_check(trade.pending.has(key) and trade.pending.has("lock") and trade.receipts.has("lock")
+			and notices.lines.is_empty(), "unrelated transport reply released a trade request")
+	trade.receive(rejection)
+	_check(not trade.pending.has(key) and trade.pending.has("lock") and trade.receipts.has("lock")
+			and notices.lines.size() == 1, "return failure released an unrelated lock")
+	trade.receive(rejection.merged({"operation":"lock","requestId":2,"itemId":null}, true))
+	_check(trade.pending.is_empty() and trade.receipts.is_empty(), "matching lock failure left stale state")
+	trade.remove_to(fresh, 2, 4)
+	trade.receive(rejection)
+	_check(trade.pending.has(key) and notices.lines.size() == 2, "late rejection released a newer return")
 	sent.resize(count)
 	desktop.free()
 	trade.free()

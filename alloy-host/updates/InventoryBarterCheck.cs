@@ -24,7 +24,6 @@ internal static unsafe partial class InventoryLifecycleCheck
         if (returned.GetProperty("ownerId").GetUInt32() != player.PlayerId || returned.GetProperty("channel").GetString() != "R" ||
             w != 2 || h != 2 || held.GetProperty("recipe").GetInt32() < 0 || commands.Count != 0)
             throw new InvalidDataException("Expected the held two-cell player offer and accepted backpack return.");
-        player.ReclaimItem = commands.Reclaim;
         player.SetBarter(serial, partner, false);
         player.BarterAdd(item);
         const string policy = "inventory.reclaim.route";
@@ -53,18 +52,18 @@ internal static unsafe partial class InventoryLifecycleCheck
             if (bag.BoxDrag(out var kind) != (item, w, h) || kind != InvActKind.Reclaim)
                 throw new InvalidDataException("CX did not recognize the held offer.");
         }
-        void Release((int X, int Y) at, bool nui = false)
+        void Release((int X, int Y) at, bool nui = false, bool answer = false)
         {
-            if (HudPointer.Route(player, 1, false, at.X, at.Y, 0, nui, false) || bag.BarterDrag().W != 0)
-                throw new InvalidDataException("Trade retained the borrowed release.");
+            if (HudPointer.Route(player, 1, false, at.X, at.Y, 0, nui, false) || bag.BarterDrag().W != 0 ||
+                commands.Count != 0 || !answer && player.TakeReclaim(view, item, at.X, at.Y) != -1)
+                throw new InvalidDataException("Trade retained the borrowed release or returned an unexpected cell.");
         }
-        void Expect(int col, int row)
+        void Expect((int X, int Y) at, int col, int row)
         {
-            Receipt a = default;
-            if (commands.Count != 1 || commands.WriteNext((nint)(&a), &Receive) != 0 || commands.Count != 0 ||
-                !a.Reclaim || a.Serial != serial || a.Partner != partner || a.Destination != view || a.Item != item ||
-                a.X != col || a.Y != row)
-                throw new InvalidDataException("Incorrect native trade return request.");
+            Release(at, answer: true);
+            if (player.TakeReclaim(view, item, at.X, at.Y) != (col | row << 8) ||
+                player.TakeReclaim(view, item, at.X, at.Y) != -1)
+                throw new InvalidDataException("Incorrect or repeated native trade return response.");
         }
         try
         {
@@ -86,6 +85,12 @@ internal static unsafe partial class InventoryLifecycleCheck
             player.SetBarter(serial, partner, true);
             Release(cell);
             player.SetBarter(serial, partner, false);
+            Capture(cell);
+            player.SetBarter(serial, partner, true);
+            player.SetBarter(serial, partner, false);
+            Release(cell);
+            if (commands.Count != 0 || sent.Count != 1)
+                throw new InvalidDataException("Trade unlock resurrected a retired capture.");
             Capture(cell);
             player.Withdraw(item);
             player.BarterAdd(item);
@@ -116,20 +121,34 @@ internal static unsafe partial class InventoryLifecycleCheck
             Release(cell);
             player.SetBarter(serial, partner, false);
             if (commands.Count != 0 || sent.Count != 1) throw new InvalidDataException("Stale offer sent.");
+            foreach (int stale in new[] { 0, 1, 2, 3, 4, 5 })
+            {
+                Capture(cell);
+                Release(cell, answer: true);
+                if (stale == 0) player.Withdraw(item);
+                if (stale == 1)
+                {
+                    player.SetBarter(serial, partner, true);
+                    player.SetBarter(serial, partner, false);
+                }
+                if (stale == 2) player.InteractionFacts(false, true, default);
+                if (player.TakeReclaim(view + (stale == 3 ? 1 : 0), stale == 4 ? partner : item,
+                        cell.X, cell.Y + (stale == 5 ? 1 : 0)) != -1 ||
+                    player.TakeReclaim(view, item, cell.X, cell.Y) != -1)
+                    throw new InvalidDataException($"Reclaimed stale trade response {stale}.");
+                if (stale == 0) player.BarterAdd(item);
+            }
             Capture(cell);
-            Release(cell);
-            Expect(x, y);
+            Expect(cell, x, y);
             Release(cell);
             if (commands.Count != 0) throw new InvalidDataException("Replayed previous capture.");
             var later = Position(1);
             Capture(later);
-            Release(later);
-            Expect(x, y + InventoryModel.Rows);
+            Expect(later, x, y + InventoryModel.Rows);
             bag.SetPage(0);
             var title = ((int)bag.X + 12, (int)bag.Y + 9);
             Capture(title);
-            Release(title);
-            Expect(InventoryWindow.AutoCell, InventoryWindow.AutoCell);
+            Expect(title, InventoryWindow.AutoCell, InventoryWindow.AutoCell);
             if (bag.Model.Find(item) >= 0 || sent.Count != 1)
                 throw new InvalidDataException("Client predicted trade membership or emitted twice.");
         }
@@ -141,7 +160,7 @@ internal static unsafe partial class InventoryLifecycleCheck
             player.InteractionFacts(false, false, default);
             player.Withdraw(item);
         }
-        Console.WriteLine("CX inventory reclaim held=2x2 callback=matched page=matched auto=matched policy=matched covered=clean retired=clean");
+        Console.WriteLine("CX inventory reclaim held=2x2 response=once page=matched auto=matched policy=matched covered=clean unlock=retired");
     }
 
     // Opt-in input from a verified local two-player visit. Only the pointer

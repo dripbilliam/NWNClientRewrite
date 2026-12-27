@@ -24,7 +24,6 @@ namespace NWNAnalog.AlloyHost
             // A menu can receive the next press before a new inventory publication.
             if (nui || CX.Services.NuiItems.ItemMenuService.IsOpen)
             {
-                input?.ReleaseOffer();
                 input?.ClearWorld();
             }
             else
@@ -35,8 +34,8 @@ namespace NWNAnalog.AlloyHost
             try { return Dispatch(input, button, down, x, y, wheel, nui, gui); }
             finally
             {
-                input?.ClearWorld();
-                if (button == 1 && !down) input?.ReleaseOffer();
+                input?.ClearPick();
+                if (button == 1 && !down) input?.FinishOfferRelease();
             }
         }
 
