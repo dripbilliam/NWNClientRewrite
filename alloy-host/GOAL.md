@@ -1607,6 +1607,12 @@ Verified project fe28181dcd9167230e22a65d88b34a51b778f549 on origin/main with ma
 
 Limit the isolated branch change to conditional compilation of the existing standalone output sites in ChatService.Send.cs. Preserve the release text in the original configuration and the previous standalone text when selected. Keep the actual bindings in ChatSend.Bridge.cs. Check both versions against their prior source, build the original configuration and repeat the installed chat and lifetime checks. No change to dispatch, recipient selection, wire data, memory ownership, or the pristine release.
 
+### 211. Bind the v0.18.6 target key reader to the admitting window
+
+Verified project 86b8262f0410ac3a8e1d6ae42f4bb85cbeaea1cd on origin/main with matching CX bundle b8250c1b4f795c5f3c7cbee8f27a046fcee4e545. On all four installed visits KeyNames.Code returned different values from the actual window for Tab, Backspace and F. The existing KeyNames.WindowKeys.Code supplied the correct values. CameraKnobs registers TabTargetService.KeysChanged directly on all five settings and its local Code always selects the SDL overload. A window callback alone cannot change that call. A host rewrite of the five bindings or replacing the change handlers would duplicate CX's work and miss policy updates.
+
+Use the approved #49 window input exception only for that local key lookup in the isolated TabTargetService.cs. Select the attached KeyNames.WindowKeys reader for standalone builds, unbound while detached. Keep the owner, admission, rollback and release in NWNAnalog's TargetKeys.Bridge.cs. Preserve the existing five settings, CX parsing, ordering, callbacks, native setter and the original game path. Do not claim the key events, acquisition, actions or the mouse service from this lookup.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

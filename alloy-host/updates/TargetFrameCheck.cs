@@ -71,10 +71,80 @@ internal static class TargetFrameCheck
         var names = data.GetProperty("settings_names").Deserialize<Dictionary<int, string>>()!;
         var window = new KeyNames.WindowKeys(keys[15], keys[16], keys[17], keys[18],
             name => codes.GetValueOrDefault(name), key => names.GetValueOrDefault(key, ""));
+        CheckKeys(window);
         string[] bindings = [TabTarget.CycleKey.Default, TabTarget.ClearKey.Default, TabTarget.LockKey.Default];
         if (bindings.Any(name => window.Code(name) <= 0 || window.Code(name) == KeyNames.Code(name)))
             throw new InvalidDataException("Recheck the window and original CX target key codes.");
         Console.WriteLine($"CX target inputs camera=matched stale=refused keys=3 original=unavailable visible={visible} hidden={hidden}");
+    }
+
+    private static void CheckKeys(KeyNames.WindowKeys window)
+    {
+        Knob<string>[] settings = [TabTarget.CycleKey, TabTarget.AllyKey, TabTarget.AttackKey, TabTarget.ClearKey, TabTarget.LockKey];
+        if (!KnobFile.Holding || settings.Any(k => k.Enforced || k.V != k.Default))
+            throw new InvalidOperationException("Target settings require a private, unmodified profile.");
+        int writes = KnobFile.Writes;
+        var reads = new List<string>();
+        var owner = window with { Key = name =>
+        {
+            reads.Add(name);
+            int code = window.Key(name);
+            if (code <= 0 || window.Name(code) != name) throw new InvalidDataException($"Unresolved target key {name}.");
+            return code;
+        }};
+        var next = owner with { };
+        void CheckReads()
+        {
+            if (!reads.SequenceEqual(settings.Select(k => k.V).Where(name => name.Length > 0)))
+                throw new InvalidDataException($"Unexpected CX key readers: {string.Join(",", reads)}.");
+            reads.Clear();
+        }
+        try
+        {
+            TabTargetService.BindWindowKeys(owner with { Key = _ => throw new InvalidDataException("Reader withdrawn.") });
+            throw new InvalidDataException("CX accepted a failed target key reader.");
+        }
+        catch (InvalidDataException e) when (e.Message == "Reader withdrawn.") { }
+
+        TabTargetService.BindWindowKeys(owner);
+        try
+        {
+            CheckReads();
+            try
+            {
+                TabTargetService.BindWindowKeys(next);
+                throw new InvalidDataException("CX replaced a live target key reader.");
+            }
+            catch (InvalidOperationException e) when (e.Message == "CX target keys already bound.") { }
+            for (int i = 0; i < settings.Length; ++i)
+            {
+                if (!settings[i].Enforce($"F{i + 5}")) throw new InvalidDataException("Target key policy failed.");
+                CheckReads();
+            }
+        }
+        finally
+        {
+            TabTargetService.ReleaseWindowKeys(owner);
+            foreach (var setting in settings) setting.Release();
+        }
+        if (reads.Count != 0 || settings.Any(k => k.Enforced || k.V != k.Default) || KnobFile.Writes != writes)
+            throw new InvalidDataException("A retired key reader ran or its policy persisted.");
+
+        TabTargetService.BindWindowKeys(next);
+        try
+        {
+            CheckReads();
+            try
+            {
+                TabTargetService.ReleaseWindowKeys(owner);
+                throw new InvalidDataException("A stale window cleared CX target keys.");
+            }
+            catch (InvalidOperationException e) when (e.Message == "Stale CX target keys.") { }
+            TabTargetService.KeysChanged();
+            CheckReads();
+        }
+        finally { TabTargetService.ReleaseWindowKeys(next); }
+        Console.WriteLine("CX target keys policy=5 duplicate=refused rollback=clean stale=refused retired=0 writes=0");
     }
 
     private static void CheckNames()

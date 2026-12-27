@@ -61,6 +61,10 @@ public static unsafe partial class LiveClient
             try
             {
                 StartMouseLook(input, keys[2]);
+#if NWNANALOG_STANDALONE
+                TabTargetService.BindWindowKeys(input.Keys);
+                input.TargetKeysBound = true;
+#endif
                 TabTargetService.StartStandalone(_log!, input.Keys, &ReadTargetArea, &TargetHilite);
                 input.TabStarted = true;
                 TabTargetFrame.InstallStandalone(_log!, input.TargetFrameSource);
@@ -189,7 +193,15 @@ public static unsafe partial class LiveClient
                         throw new InvalidOperationException("CX retained a retired mouse target owner.");
                 }
             }
-            finally { FeedbackLine.ReleaseStandalone(); }
+            finally
+            {
+#if NWNANALOG_STANDALONE
+                try { if (input?.TargetKeysBound == true) TabTargetService.ReleaseWindowKeys(input.Keys); }
+                finally { FeedbackLine.ReleaseStandalone(); }
+#else
+                FeedbackLine.ReleaseStandalone();
+#endif
+            }
         }
     }
 
@@ -212,6 +224,9 @@ public static unsafe partial class LiveClient
         internal readonly long View = view;
         internal readonly uint Player = player;
         internal KeyNames.WindowKeys Keys = null!;
+#if NWNANALOG_STANDALONE
+        internal bool TargetKeysBound;
+#endif
         internal delegate* unmanaged<long, byte*, int> WindowKey;
         internal delegate* unmanaged<long, int, byte*, int, int> WindowName, GameAction;
         internal delegate* unmanaged<long, float*, uint*, nint, nint, nint, int> Area;
