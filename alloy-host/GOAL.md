@@ -1523,6 +1523,12 @@ Verified project 430efbc2e2447fc22c549273d3319d8bdec010e9 on origin/main with ma
 
 Self-approved for this key input only. On the isolated branch let the two private key declarations read an event-scoped physical Escape binding in standalone mode. Keep both SDL values and original behavior outside that call. Bind the existing stock camera rectangle to the CX window's EscArea and stock presentation to DropUnderGui. Keep the stock and overlay handler in the CX window walk, removing the client's separate stock invocation. Use the original CX input pump and key-down service, with the actual modal, cutscene, keyboard, target, NUI editor and current server context facts. Keep all priority, overlap, cancellation and send decisions in CX. No changes to keyboard policy, server authorization, generated sources or game startup.
 
+### 197. Bind the v0.18.6 chat surface and keyboard owner to the current session
+
+Verified project 7dc7393192dc3deef5755edd8df18ca91f6d5291 on origin/main with matching bundle 54c65b6d47e50bd895468539ef6d99b9e5076f54. ChatWindowCheck ran ChatService.Initialize in both installed catalogs. Both had chat enabled and a snap registration but no windows, layout or keyboard capture after Open and physical Enter. The original AppendToMsgBuffer check precedes InitRender. NewSurfaces by itself would leave Open without a layout and KeyboardMode without its window. Calling InitRender externally would bypass Initialize, still request the original Quick Chat hooks and lose the upper window and slash registration. Its static store only adds observers, so repeated admission would also accumulate OnIngest callbacks.
+
+Self-approved for standalone chat lifecycle only. In the isolated ChatService.Initialize let the attached session supply startup in place of the original symbol and executable hook requirements. In InitRender retain the two original surface handles and original slash consumer for teardown, bind the process-wide static observer once, and leave Quick Chat registration to the existing client lifetime. Contain the session, registration and release access in ChatService.Bridge.cs. Use the real roster through IPlayerResolver, real window focus through CX and normal CX reset, layout, command, input and draw methods. Keep the original game path unchanged. This does not authorize editing keyboard rules, message processing, art or server decisions.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

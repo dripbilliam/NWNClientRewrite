@@ -520,6 +520,7 @@ foreach ($sessionLog in $log,$modelLog) {
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX ending stock=(True|False) offered=True local=False retired=True$').Count -ne 4) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog report observed=True vertices=[1-9]\d* stale=refused pick=matched$').Count -ne 1) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog report observed=False vertices=[1-9]\d* stale=refused pick=matched$').Count -ne 1) -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat surfaces=2 text=owned focus=released travel=retained disconnect=clean').Count -ne 2 -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog server stock=(True|False) gates=5 closed=1 dialog=open binding=released$').Count -ne 4) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog order stock=(True|False) top=(menu|bag|dialog) dialogFirst=(True|False) abort=1 other=unchanged$').Count -ne 12) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog keys stock=(True|False) digits=2 abort=1 continue=1 copy=queued selection=(True|False) focus=matched$').Count -ne 4) -or

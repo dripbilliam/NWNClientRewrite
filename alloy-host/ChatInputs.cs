@@ -124,7 +124,11 @@ public static unsafe partial class LiveClient
                     pulseAdvance, pulsePublished, modelPhase, modelStep);
                 try
                 {
+#if NWNANALOG_STANDALONE
+                    ChatService.InstallStandalone(_log!, CX.Alloy.AlloyRenderer.PoseHooks, _chat);
+#else
                     ChatService.InstallStandalone(_log!, _chat);
+#endif
                     ChatService.SetStandaloneKeys(new ReadOnlySpan<int>(keys, count));
                 }
                 catch { ReleaseChat(); throw; }
@@ -184,7 +188,11 @@ public static unsafe partial class LiveClient
             if (prior && !chat.Focused)
             {
                 CX.Services.Camera.TabTargetFrame.CancelStandaloneDrag();
+#if NWNANALOG_STANDALONE
+                if (!lostWindow) ChatService.StandaloneFocusLost();
+#else
                 ChatService.StandaloneFocusLost();
+#endif
                 VoiceMenu.Panel.CancelGrab();
             }
             ChatService.SetStandaloneClock(hour, minutesPerHour);
@@ -424,7 +432,10 @@ public static unsafe partial class LiveClient
 
 // The roster and connection are gameplay data. Chat windows, the message
 // history, filtering, the edit buffer and recipient choice stay in CX.
-internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInput, ChatService.IStandaloneFacts
+internal sealed unsafe partial class ChatConnection
+#if !NWNANALOG_STANDALONE
+    : ChatService.IStandaloneInput, ChatService.IStandaloneFacts
+#endif
 {
     private readonly delegate* unmanaged<long, uint*, float*, nint, delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> _area;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _label;
@@ -432,9 +443,6 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
     private int _areaReads, _areaCount, _namedVisible, _labels;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _nuiLabel;
     private readonly delegate* unmanaged<long, uint, NuiWorldItemInput*, byte*, int, int*, int*, int> _worldItem;
-    private Dictionary<uint,(string Character,string Account)> _players = new();
-    private string[] _online = [];
-    private uint? _local;
     internal int Delivered, Sent, FocusEvents;
     internal int StockPresses, StockWheels, StockConsumed;
     public bool Focused { get; internal set; }
@@ -574,31 +582,6 @@ internal sealed unsafe partial class ChatConnection : ChatService.IStandaloneInp
 
     public byte[] EngineBytes(string text) => WindowInputs.EncodeChat(text);
     internal static string ByteText(string text) => Encoding.Latin1.GetString(WindowInputs.EncodeChat(text));
-
-    internal void SetRoster(uint local, Dictionary<uint,(string Character,string Account)> entries)
-    {
-        _players = entries;
-        _local = entries.ContainsKey(local) ? local : null;
-        _online = entries.Values.Select(row => row.Character).Where(s => s.Length > 0).ToArray();
-    }
-
-    public uint? LocalIngestId() => _local;
-    public IReadOnlyList<string> OnlineNames() => _online;
-    public string? NameOf(uint id) => _players.TryGetValue(id, out var row) && row.Character.Length > 0 ? row.Character : null;
-    internal uint? AccountId(string account)
-    {
-        if (account.Length == 0) return null;
-        foreach (var p in _players) if (p.Value.Account == account) return p.Key;
-        return null;
-    }
-
-    public uint? Resolve(string name)
-    {
-        if (name.Length == 0) return null;
-        foreach (var p in _players) if (string.Equals(p.Value.Character, name, StringComparison.OrdinalIgnoreCase)) return p.Key;
-        foreach (var p in _players) if (string.Equals(p.Value.Account, name, StringComparison.OrdinalIgnoreCase)) return p.Key;
-        return null;
-    }
 
     public void Send(Channel channel, uint? playerId, string? tellName, string text)
     {
