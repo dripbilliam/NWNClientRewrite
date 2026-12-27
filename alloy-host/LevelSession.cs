@@ -32,7 +32,7 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static int LevelOpen(int view, int generation, long actor, int role)
+    public static int LevelOpen(int view, int generation, long actor, int role, long request)
     {
         try
         {
@@ -49,8 +49,17 @@ public static unsafe partial class LiveClient
                 // CloseGUIsForLevelup runs on entry, before the Class choice.
                 if (role == LiveArea.BrowserPanel.ClassChoice)
                 {
+#if NWNANALOG_STANDALONE
+                    var input = area.Inventory is { } inv
+                        ? ActivePlayerInventory(generation, (uint)actor, inv.View).Input : null;
+                    area.LevelEntry.Begin((uint)actor, request, input, static () =>
+                    {
+                        if (_spells != null) SpellbookService.CloseAllModals();
+                    });
+#else
                     if (_spells != null) SpellbookService.CloseAllModals();
                     if (area.Inventory != null) InventoryService.OnSetVisible(show: false, notify: true);
+#endif
                 }
             }
             catch { panel.Dispose(); throw; }
@@ -137,6 +146,10 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
+#if NWNANALOG_STANDALONE
+    internal readonly InventoryLevelUp LevelEntry = new();
+#endif
+
     internal DbId LevelRoot(uint actor) =>
         actor == _playerId &&
         _actors.TryGetValue(actor, out var body) && !body.IsItem && body.Posed && !body.AdmissionOpen &&

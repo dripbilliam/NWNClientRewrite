@@ -570,7 +570,7 @@ struct Client {
  decltype(keys_label) video_modes;
  int (*video_window)(int, int, int, int, int, int, int, int, int, float, float*);
  decltype(keys_rail) video_rail;
- int (*level_open)(int, int, int64_t, int);
+ int (*level_open)(int, int, int64_t, int, int64_t);
  int (*level_presented)(int, int*);
  int (*pre_login_open)(int, int, int);
  int (*pre_login_place)(int, int, int, int, int, int, int, int);
@@ -3086,7 +3086,7 @@ Method methods[] = {
  {Op::PreDetailsPlace, "pre_details_place", "iiiiiiiif", {"view", "x", "y", "pressed", "hover", "enabled", "checks", "scroll", "size_time"}},
  {Op::PreDetailsRail, "pre_details_rail", "iffss", {"view", "time", "offset", "up", "down"}},
  {Op::LevelPresented, "level_presented", "i", {"view"}},
- {Op::LevelOpen, "level_open", "iiui", {"view", "generation", "actor", "role"}},
+ {Op::LevelOpen, "level_open", "iiuil", {"view", "generation", "actor", "role", "request"}},
  {Op::PreLoginOpen, "pre_login_open", "iii", {"view", "owner", "world"}},
  {Op::PreLoginPlace, "pre_login_place", "iiiiiiii", {"view", "x", "y", "pressed", "hover", "focus", "enabled", "selected"}},
  {Op::PreLoginDrop, "pre_login_drop", "iiiii", {"view", "action", "x", "y", "value"}},
@@ -4029,7 +4029,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::LevelOpen:
-   rc = client.level_open(integers[0], integers[1], object_ids[2], integers[3]);
+   rc = client.level_open(integers[0], integers[1], object_ids[2], integers[3], signed64);
    break;
   case Op::PreLoginOpen:
    rc = client.pre_login_open(integers[0], integers[1], integers[2]);

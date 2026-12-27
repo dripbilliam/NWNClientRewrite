@@ -393,7 +393,8 @@ func _sync_level(epoch: int, controlled: int) -> bool:
 	if panel == null: return true
 	if _level_view <= 0:
 		_main_serial += 1
-		if not _accept(ClassDB.class_call_static(BACKEND, &"level_open", _main_serial, epoch, controlled, panel.role)): return false
+		if not _accept(ClassDB.class_call_static(BACKEND, &"level_open", _main_serial, epoch, controlled,
+				panel.role, ui.desktop.level_owner.ui.request_serial)): return false
 		_level_panel = panel
 		_level_view = _main_serial
 		_level_revision = panel.revision

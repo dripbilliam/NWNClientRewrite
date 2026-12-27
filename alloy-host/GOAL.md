@@ -1321,6 +1321,12 @@ Self-approved after verifying origin/main ea6b6f424a78b3b8b03f6bdecbaeaa098f78da
 
 Permit only shared ownership, familiar and toggle input points extracted from the current Rust inventory.rs on the separate branch. Keep the same armed, enabled, key, level-up and refusal logic and original hooks. Use the existing inventory_bridge.rs for a synchronous repository call and the original visibility arguments. InventoryToggle.Bridge.cs binds that call to the attached player and CX OnSetVisible. Supply raw associate type and ruleset integer from the client, isolating the retained version's previous boolean contract. No changes to warm-up, level-up entry or gameplay authorization in this exception.
 
+### 163. Run the CX inventory close chain on level-up entry
+
+Self-approved after verifying origin/main 5bd0544a5fe0d7cd6061e2c8a3b4baff8f54505a and matching standalone bundle a4bd1d99b3883c002fc8a88662e2896c3aa90d07. All three installed cleric admissions reopened when the direct close was followed by a popup toggle. Reordering LevelOpen alone does not establish the guard. CX orders inventory at 50 before spellbook at 20. The active repository toggle can read LEVELING_UP but only the private original-game hook sets it around the next callback. That hook reads a game slot and a process-wide visibility trampoline, neither available here. The bridge cannot call it with a real GUI address or supply its continuation. Writing those slots or the guard in a bridge would bypass CX.
+
+Permit only extraction of the existing close arguments and level-up sequence in inventory.rs on the separate branch. Keep the original hooks, order, suppression and release. Bind synchronous visibility and next callbacks on a live repository in inventory_bridge.rs and the project InventoryLevelUp.Bridge.cs. The main client supplies its actual level request lifetime and downstream spellbook close. No new possession, warm-up, spellbook policy, server or original-game behavior.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

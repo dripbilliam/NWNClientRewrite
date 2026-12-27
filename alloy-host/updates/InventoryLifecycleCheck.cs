@@ -495,6 +495,63 @@ namespace NWNAnalog.Upgrade
             }
         }
 
+        private static void CheckLevel(InventoryInput input, InventoryWindow view, List<string> events,
+                                       int associate, int allInteract)
+        {
+            var entry = new InventoryLevelUp();
+            uint actor = input.PlayerId;
+            int before = events.Count, calls = 0;
+            void Unexpected() => throw new InvalidDataException("Unexpected downstream level-up call.");
+            void Next()
+            {
+                ++calls;
+                if (view.Open || events.Count != before + 1 || events[^1] != "close")
+                    throw new InvalidDataException("CX did not close once before the next handler.");
+                CX.Services.Spellbook.SpellbookService.CloseAllModals();
+                if (!InventoryService.ToggleStandalone(false) || !InventoryService.ToggleStandalone(true) ||
+                    view.Open || events.Count != before + 1)
+                    throw new InvalidDataException("Level-up popup or key reopened the inventory.");
+                input.ControlFacts(3, 0);
+                if (InventoryService.ToggleStandalone(true))
+                    throw new InvalidDataException("Guard masked the familiar refusal.");
+                input.ControlFacts(associate, allInteract);
+            }
+
+            try { entry.Begin(actor ^ 1, 1, input, Unexpected); throw new InvalidDataException("Accepted another actor."); }
+            catch (InvalidOperationException e) when (e.Message.Contains("admission")) { }
+            entry.Begin(actor, 1, input, Next);
+            if (calls != 1 || !InventoryService.ToggleStandalone(false) || !view.Open)
+                throw new InvalidDataException("Level-up retained the popup guard.");
+            entry.Begin(actor, 1, input, Unexpected);
+            if (!view.Open) throw new InvalidDataException("Class revision repeated inventory close.");
+
+            var failure = new IOException("Interrupted level-up callback.");
+            before = events.Count;
+            try
+            {
+                entry.Begin(actor, 2, input, () => { Next(); throw failure; });
+                throw new InvalidDataException("Lost downstream failure.");
+            }
+            catch (IOException e) when (ReferenceEquals(e, failure)) { }
+            // Retry while already closed. CX should still guard the downstream chain.
+            entry.Begin(actor, 2, input, Next);
+            if (calls != 3 || !InventoryService.ToggleStandalone(true) || !view.Open)
+                throw new InvalidDataException("Failed continuation kept the guard or consumed the retry.");
+
+            var status = input.Status;
+            input.Status = visible => { status(visible); if (!visible) throw failure; };
+            try
+            {
+                entry.Begin(actor, 3, input, Unexpected);
+                throw new InvalidDataException("Lost inventory status failure.");
+            }
+            catch (IOException e) when (ReferenceEquals(e, failure)) { }
+            finally { input.Status = status; }
+            if (view.Open || !InventoryService.ToggleStandalone(true) || !view.Open)
+                throw new InvalidDataException("Failed close left CX input blocked.");
+            Console.WriteLine("CX inventory level close=first popup=blocked key=blocked revision=once retry=clean callbacks=released");
+        }
+
         private static void CheckKeys(InventoryWindow view, InventoryInput input, int[] keys, List<string> events)
         {
             bool Press(int slot, bool ctrl = false) =>
@@ -677,14 +734,7 @@ namespace NWNAnalog.Upgrade
                     InventoryService.SetStandaloneVisible(true, false);
                     if (!view.Open) throw new InvalidDataException("Key policy blocked the server show.");
                     input.ControlFacts(associate, allInteract);
-                    // Current level entry issues just this direct close. A subsequent
-                    // popup toggle can run while the other GUIs are being closed.
-                    int atLevel = events.Count;
-                    InventoryService.OnSetVisible(false, true);
-                    if (view.Open || events.Count != atLevel + 1 || events[^1] != "close" ||
-                        !InventoryService.ToggleStandalone(false) || !view.Open || events[atLevel + 1] != "open")
-                        throw new InvalidDataException("Level-up direct close no longer exposes popup reentry.");
-                    Console.WriteLine("CX inventory direct level close=once nested-show=reopened");
+                    CheckLevel(input, view, events, associate, allInteract);
                     view.Layout(Metrics.Scale * InventoryKnobs.Size.V, InventoryKnobs.Mode.V == InventoryKnobs.ModeScrolled,
                         InventoryKnobs.Search.V, 1280, 800);
                     InventoryNative.Fill(view.Model);
@@ -752,7 +802,14 @@ namespace NWNAnalog.Upgrade
                     else InventoryService.ReleaseStandalone();
                     if (StandaloneStockPanels.Modal != null || Native.ModalPanelUp() || input.Modal)
                         throw new InvalidDataException("Retired panel kept the HUD covered.");
+                    uint retired = input.PlayerId;
                     input.EndBackpack();
+                    var level = new InventoryLevelUp();
+                    int spellOnly = 0;
+                    try { level.Begin(retired, 1, input, () => ++spellOnly); throw new InvalidDataException("Accepted retired level owner."); }
+                    catch (InvalidOperationException e) when (e.Message.Contains("admission")) { }
+                    level.Begin(retired, 1, null, () => ++spellOnly);
+                    if (spellOnly != 1) throw new InvalidDataException("Lost level-up without inventory.");
                     try { InventoryService.ToggleStandalone(true); throw new InvalidDataException("Toggled retired owner."); }
                     catch (InvalidOperationException e) when (e.Message.Contains("retired")) { }
                     Console.WriteLine("CX inventory toggle player=open familiar=refused,permitted show=kept key=close disabled=blocked retired=blocked");

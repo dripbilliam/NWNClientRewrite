@@ -113,6 +113,7 @@ try {
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory routed wheel=1,0 focus=clear modifiers=matched ctrl=unequip deny=clean server=once placed=matched outbound=2').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory interrupt mixed=kept order=kept late=clear sticky=clear').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory toggle player=open familiar=refused,permitted show=kept key=close disabled=blocked retired=blocked').Count -ne 3 -or
+        @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory level close=first popup=blocked key=blocked revision=once retry=clean callbacks=released').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory shared hidden=blocked behind=once hud-grab=clear reveal-grab=clear').Count -ne 3 -or
         !(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory roll call hidden=dormant reveal=layout hud=restored module=closed status=unchanged' -Quiet) -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory modal native=matched hit=blocked click=blocked wheel=blocked reopened=once').Count -ne 3 -or
