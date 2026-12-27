@@ -7,10 +7,13 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
-    internal static void CheckKeyControl(LiveArea area, int serial, uint owner, uint page, uint first, bool stock)
+    internal static void CheckKeyOutput(LiveArea area, int serial, uint owner, uint page, uint reply, bool abort)
     {
-        if (stock ? _dialogAction.HasValue : _dialogAction != new DialogAction(serial, owner, page, first, 0, false))
-            throw new InvalidDataException("Unexpected result for the original keyboard input.");
+        var action = _dialogAction ?? throw new InvalidDataException("No keyboard output.");
+        Span<long> fields = stackalloc long[6];
+        DeliverDialogEvent(area, fields, in action);
+        if (!fields.SequenceEqual([serial, owner, page, reply, abort ? 1L : 0L, 0L]) || _dialogAction != null)
+            throw new InvalidDataException("Unexpected keyboard output.");
         CheckServerDismissal(area);
     }
 

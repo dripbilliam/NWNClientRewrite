@@ -1493,6 +1493,12 @@ Self-approved read-only project bridge access after verifying e240b9f346e434be9b
 
 Expose diagnostics only when the client requests them. Observe the current CX frame, row IDs, speaker and private HitTestContent in DialogDiagnostics.Bridge.cs and measure only the original draw inside the attached window callback. Refuse stale layout and draw evidence and release the observer with the window. No input routing, ownership changes or edits to CX sources.
 
+### 192. Pass physical Escape and Copy values and actual presentation to the CX v0.18.6 dialogue classifier
+
+Verified project 89d763b71a8f518caeadcd710ec165656434aa9f on origin/main with matching bundle ea0e58f11348ab0bd0d10c5581836a526b301b07. The client tried the raw values through UiHost.DispatchKeyPumpSwallow and stock HandleKey on both mounted catalogs twice. The overlay took digits only. The installed stock panel took no keys because HandleKey supplies only the overlay visibility. Neither owner accepted Escape 4194305 or Ctrl+C 67. The original Rust entry compares against constants 27 and 99. The callback has no parameters for the actual bindings. Substituting SDL values in NWNAnalog would translate events. Pretending the overlay was visible would also create an extra draw owner.
+
+Self-approved under the existing conversation key input scope. Keep the same Rust classifier body and original SDL entry. Parameterize its two key values only and add a separate standalone FFI bridge module with one registration line. On the isolated branch let the existing managed HandleKey classification call accept this input from DialogKeys.Bridge.cs for the active client window, including CX's actual stock or overlay presentation. Keep the action switch, digits, escape and choice rules, UI order, clipboard, visibility state and original game path intact. Check the original Rust defaults and the physical window path. Clipboard delivery and higher-window Escape precedence require separate checks.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

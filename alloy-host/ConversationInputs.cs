@@ -13,7 +13,7 @@ public static unsafe partial class LiveClient
         if (DialogService.StandaloneActive) return;
         _observeConversation = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_CONVERSATION_CHECK") == "1";
 #if NWNANALOG_STANDALONE
-        DialogService.AttachWindow(_log!, CX.Alloy.AlloyRenderer.PoseHooks, PublishDialogReply, _observeConversation);
+        DialogService.AttachWindow(_log!, CX.Alloy.AlloyRenderer.PoseHooks, escape, copy, PublishDialogReply, _observeConversation);
 #else
         DialogService.InstallStandalone(_log!, escape, copy,
             PublishDialogReply,

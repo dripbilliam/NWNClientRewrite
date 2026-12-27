@@ -54,15 +54,20 @@ public sealed unsafe partial class DialogService
         send(owner, reply, abort, page);
     }
 
-    internal static void AttachWindow(ExtenderLog log, HookService hooks, Action<uint, uint, byte, uint> send, bool observe)
+    internal static void AttachWindow(ExtenderLog log, HookService hooks, uint escape, uint copy,
+        Action<uint, uint, byte, uint> send, bool observe)
     {
         ArgumentNullException.ThrowIfNull(log);
         ArgumentNullException.ThrowIfNull(hooks);
         ArgumentNullException.ThrowIfNull(send);
+        if (escape == 0 || copy == 0 || escape == copy || escape is >= '0' and <= '9' || copy is >= '0' and <= '9')
+            throw new ArgumentException("Invalid dialog bindings.");
         if (StandaloneActive || _window != null || _log != null || WindowSnap.HasSource(WindowSnap.Order.Dialog))
             throw new InvalidOperationException("Dialog registration is occupied.");
         if (!GuiPass.HasWindowInput || !GuiPass.Capturing || !GameGate.InModule || TexRegistry.TextureFiles == null)
             throw new InvalidOperationException("Missing dialog area or GUI.");
+        _windowEscape = escape;
+        _windowCopy = copy;
         _reply = send;
         StandaloneActive = true;
         try
@@ -96,6 +101,7 @@ public sealed unsafe partial class DialogService
             _log = null;
             StandaloneActive = false;
             _reply = null;
+            _windowEscape = _windowCopy = 0;
             _observation = null;
             _portraits?.SetImage(null);
             _portraits = null;
