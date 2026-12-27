@@ -588,6 +588,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse capture windows=2 idle=clean retired=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse window streams=2 events=32 idle=forward cursor=matched invalid=refused stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse hudCursor frames=10 beforeDraw=matched hidden=held focus=release options=release dialog=release cutscene=release visible=release stale=refused$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX camera follow owners=2 reader=matched solves=2 clamp=held sameScene=required release=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX window visibility hides=10 restores=10 released=true$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse window concurrent reports=64 admissions=64 releases=64$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse requests packets=13 cancellation=cleared stale=refused thread=checked retired=clean$').Count -ne 2 -or

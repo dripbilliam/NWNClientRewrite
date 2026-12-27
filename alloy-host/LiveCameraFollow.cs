@@ -5,6 +5,11 @@ using CX.Alloy.Db;
 using CX.Alloy.Seam;
 using CX.Framework;
 using CX.Services.Camera;
+#if NWNANALOG_STANDALONE
+using FollowOwner = CX.Alloy.Db.WindowFollow;
+#else
+using FollowOwner = CX.Alloy.Db.DbAnimCamera;
+#endif
 
 namespace NWNAnalog.AlloyHost;
 
@@ -52,7 +57,7 @@ internal sealed partial class LiveArea
         }
         finally
         {
-            DbAnimCamera.ReleaseStandalone(Camera);
+            FollowOwner.ReleaseStandalone(Camera);
             _followTarget = default;
             _cameraReady = CameraPresented = false;
         }
@@ -100,7 +105,7 @@ internal sealed partial class LiveArea
         bool entering = _followTarget.IsNull;
         if (entering)
         {
-            DbAnimCamera.BindStandalone(Camera, target);
+            FollowOwner.BindStandalone(Camera, target);
             try
             {
                 CameraService.StartStandalone(Camera);
@@ -113,7 +118,7 @@ internal sealed partial class LiveArea
             }
             catch
             {
-                DbAnimCamera.ReleaseStandalone(Camera);
+                FollowOwner.ReleaseStandalone(Camera);
                 throw;
             }
             _followTarget = target;
@@ -135,7 +140,7 @@ internal sealed partial class LiveArea
         s.PredictYawImpulse = controls[21];
         s.PredictPitchImpulse = controls[22];
 
-        var follow = DbAnimCamera.StandaloneFollow(Camera);
+        var follow = FollowOwner.StandaloneFollow(Camera);
         // Only admission or a changed gameplay value (e.g. a server camera
         // command) writes an axis. CX retains the integrated values.
         if (s.FindClearView != 0) follow.Yaw = RustHost.HeadTrackYawOf(SceneDb.ObjRot[target.Index]);

@@ -287,7 +287,7 @@ internal static unsafe class WorldSessionCheck
         using var window = new SecondaryWindow(640, 360);
         window.Attach(vk, hidden: true);
         DbId scene = DbScene.Create("sceneWorldNWNAnalog");
-        DbId camera = DbCamera.Create(FacadeParts.NewCameraObject("camera"));
+        DbId camera = default;
         var lights = new AreaLightInputs();
         var create = (delegate* unmanaged<nint, nint, nint, nint>)registry.Replacements
             .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
@@ -296,19 +296,19 @@ internal static unsafe class WorldSessionCheck
         var vision = new VisionSessionCheck();
         FrameHoist lighting = default;
         nint world = Facade.Mint(FacadeKind.Scene, scene);
-        nint view = Facade.Mint(FacadeKind.Camera, camera);
+        nint view = 0;
         bool watchedStorm = false;
         SpellWindowCheck? spells = null;
         DbId guiCamera = default, brazier = default, shaft = default;
         nint guiView = 0;
         try
         {
-            if (world == 0 || view == 0) throw new InvalidDataException("No live world camera.");
-            DbCamera.AttachToScene(camera, scene);
+            if (world == 0) throw new InvalidDataException("No live world.");
             ((delegate* unmanaged<nint, int, int, int, byte, float, void>)SceneSlots.Table[6])(
                 world, 1, 1, TileBuild.EngineRing, 1, TileBuild.TileSize);
+            camera = LiveArea.CreateWorldCamera(world, "camera");
+            view = SceneDb.CamFacade[camera.Index];
             if (RenderSnapshot.Fold == null) throw new InvalidOperationException("Missing CX snapshot fold.");
-            WorldShaderInputs.BindWorldInputs(camera);
             DbCamera.SetPosition(camera, new(5, 5, 3));
             WindowInputs.PublishSession(true);
             try { AlloyRenderer.RetireStandaloneModule(); throw new InvalidDataException("Retired an active world."); }
@@ -730,6 +730,8 @@ internal static unsafe class WorldSessionCheck
                 MouseFeedbackCheck.Run();
                 LiveClient.CheckDialogPanel(registry, area => ChatWindowCheck.Run(log, hooks, PresentDialogFrame, area));
                 SpellCatalogCheck.Run(reentry);
+                // These are full scene ticks. Run after the wind and frame-count checks.
+                LiveArea.CheckWorldFollow(camera, scene, placed);
             }
             if (drive == "strafe")
             {
@@ -799,10 +801,12 @@ internal static unsafe class WorldSessionCheck
             GrassField.CheckGrassDeparture(scene);
             if (guiView != 0) Facade.Retire(guiView);
             if (SceneDb.Cameras.Valid(guiCamera)) DbCamera.Destroy(guiCamera);
-            SceneDb.CamFollow[camera.Index] = default;
-            WorldShaderInputs.UnbindWorldInputs(camera);
-            if (view != 0) Facade.Retire(view);
-            DbCamera.Destroy(camera);
+            if (SceneDb.Cameras.Valid(camera))
+            {
+                SceneDb.CamFollow[camera.Index] = default;
+                WorldShaderInputs.UnbindWorldInputs(camera);
+                LiveArea.DestroyCheckCamera(camera);
+            }
             lights.Dispose();
             InstalledDayNightCheck.VerifySunRelease(sun);
             if (!sun.IsNull)

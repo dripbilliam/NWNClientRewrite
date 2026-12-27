@@ -1679,6 +1679,12 @@ Before approval verified origin/main a05071a64ce5be7c896503b4e9f7f858c22f0b24 wi
 
 Use the existing set_software_cursor with the publishing window's actual software cursor lifecycle. Supply its actual shape visibility query, hide and restore callback in a separate native visibility_bridge.rs with the corresponding FFI and client bindings. Only declare that module and direct show_raw to the attached sink in the existing isolated pointer_capture.rs. Preserve the original hold, deferred visibility, Windows relative capture, warp handling, Linux and original game paths. Bind one window independently of players and menus, retain its current hardware shapes through a hold and release it on shutdown. Remove the v0.18.6 client's independent blanking decision. Do not change desktop mouse mode or touch the pristine checkout.
 
+### 223. Recognize the registered v0.18.6 native camera follow record
+
+Verified origin/main 178f9912f69fc8f8f360cd5ed253b72df6b66d1a and its matching f08783e3e0ac765f7ffe3309b9bbfb8ac4b7c030 bundle. Rechecked the two isolated lookup files against the pristine release. With the production world camera and an installed plc_x0_jar, CX CameraSlots.Table[21] accepted the target but could not resolve operator new. No behavior was allocated. Table[29] installed the actual native follow record in all three readers. DbAnim.IsCameraFollow still rejected it because Kind requires an original-game Control address. DbCamera.BehaviorFollow would dereference the same absent virtual table through Views.g.cs AsBehaviorCameraFollowFn. A separate allocator cannot make either lookup recognize the record without manufacturing an engine vtable.
+
+Carry forward only the approved #51 standalone registration and release with its two exact identity checks in DbAnim.Behavior.cs and DbCamera.cs. Isolate lifetime and layout access in WindowFollow.Bridge.cs. Use the original camera slots to install and clear the record. Keep the original solver, table dispatch, camera service and game path intact. The live actor, prop, static cell and area already release before destruction. Do not restore the previous CameraSlots refactor or broad destruction hooks here.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
