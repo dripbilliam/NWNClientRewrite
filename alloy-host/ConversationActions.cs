@@ -59,6 +59,17 @@ public static unsafe partial class LiveClient
         return taken;
     }
 
+    internal static bool DialogKey(uint key, bool shift, bool ctrl, bool alt, bool foreground, bool chatOwnsKey)
+    {
+        if (key == 0 || !foreground || chatOwnsKey) return false;
+        int mods = WindowFieldKeys.Modifiers(shift, ctrl, alt);
+        var end = OpenDialogEnd();
+        bool handled = DialogService.StandaloneStock ? DialogService.HandleKey(key, mods) :
+            DialogService.StandaloneVisible && CX.Ui.UiHost.DispatchKeyPumpSwallow(key, mods);
+        if (handled) FinishDialogEnd(end);
+        return handled;
+    }
+
     private static void RejectDialogPage(int serial, uint page)
     {
         if (_dialogPage is not { } current || serial != current.Serial || current.Page != page ||

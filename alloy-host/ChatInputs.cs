@@ -252,10 +252,15 @@ public static unsafe partial class LiveClient
             {
                 // A conversation opened with the HUD hidden has the real
                 // foreground window, while the chat keyboard stays suspended.
+#if NWNANALOG_STANDALONE
+                bool handled = key > 0 && DialogKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt),
+                    chat.Foreground == true, ChatService.WantsKey);
+#else
                 bool dialog = DialogService.StandaloneStock ? chat.Foreground == true :
                     chat.Focused && DialogService.StandaloneVisible;
                 bool handled = key > 0 && dialog && !ChatService.WantsKey &&
                     DialogService.StandaloneKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt));
+#endif
                 if (!handled && key > 0)
                     handled = ChatService.StandaloneKey((uint)key, InputBit(shift), InputBit(ctrl), InputBit(alt));
                 if (!handled && *entered != 0) handled = ChatService.StandaloneText(Text(entered));

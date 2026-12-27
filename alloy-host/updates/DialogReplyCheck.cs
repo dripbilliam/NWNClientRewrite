@@ -172,6 +172,7 @@ public sealed unsafe partial class DialogService
             if (_frame != null || !art.Held(absent).IsNull || TextRig.RecordingPortrait != null)
                 throw new InvalidDataException("A closed dialog kept its image.");
             Console.WriteLine("CX dialog pages rows=2,1 ordinal=0 hidden=drawn portrait=matched missing=empty released=clean");
+            CheckKeys(source, notes.RootElement, portraits[0], area, present);
             CheckTermination(input, portraits[^1], window, area, present);
             var last = doc.RootElement[doc.RootElement.GetArrayLength() - 1];
             if (!EntryStandalone(last.GetProperty("owner").GetUInt32(), last.GetProperty("speaker").GetUInt32(),
@@ -310,6 +311,46 @@ public sealed unsafe partial class DialogService
                 throw new InvalidDataException("Report lost a reply or retained a stale hit.");
         }
         return report;
+    }
+
+    private static void CheckKeys(JsonElement node, JsonElement inputs, string portrait, LiveArea area, Action present)
+    {
+        var keys = inputs.GetProperty("keys").Deserialize<uint[]>()!;
+        var digits = inputs.GetProperty("dialog_digits").Deserialize<uint[]>()!;
+        uint escape = keys[2], copy = keys[6];
+        uint owner = node.GetProperty("owner").GetUInt32(), speaker = node.GetProperty("speaker").GetUInt32();
+        uint page = node.GetProperty("page").GetUInt32();
+        int serial = node.GetProperty("version").GetInt32();
+        var ids = node.GetProperty("ids").Deserialize<uint[]>()!;
+        var body = WindowInputs.EncodeChat(node.GetProperty("body").GetString()!);
+        var lines = node.GetProperty("lines").Deserialize<string[]>()!.Select(WindowInputs.EncodeChat).ToArray();
+        bool Key(uint code, bool ctrl = false) => LiveClient.DialogKey(code, false, ctrl, false, true, false);
+
+        if (RustHost.DialogClassifyKey(true, true, escape, false).Kind != 0 ||
+            RustHost.DialogClassifyKey(true, true, copy, true).Kind != 0)
+            throw new InvalidDataException("Recheck native keys before testing the system clipboard.");
+        foreach (bool stock in new[] { false, true })
+        {
+            DialogKnobs.Enabled.SetTransient(!stock);
+            if (EntryStandalone(owner, speaker, body, node.GetProperty("name").GetString()!, portrait) == stock)
+                throw new InvalidDataException("Dialog keyboard owner changed.");
+            if (stock) area.OpenConversation(StockEntry.Body, StockEntry.Name, StockEntry.Portrait);
+            LiveClient.DeliverDialogPage(area, serial, page, lines, ids, 0, 0);
+            if (stock) area.CheckStockPage(present, ending: true);
+            else present();
+            if (LiveClient.DialogKey(digits[1], false, false, false, false, false) ||
+                LiveClient.DialogKey(digits[1], false, false, false, true, true) || !_open)
+                throw new InvalidDataException("A background dialog or focused chat took a key.");
+            bool escaped = Key(escape), copied = Key(copy, true);
+            bool invalid = Key(digits[0]);
+            if (!_open) throw new InvalidDataException("Unexpected choice before a valid number key.");
+            bool selected = Key(digits[1]);
+            Console.WriteLine($"CX dialog key control stock={stock} escape={escape}/{escaped} copy={copy}/{copied} zero={invalid} one={selected} open={_open}");
+            LiveClient.CheckKeyControl(area, serial, owner, page, ids[0], stock);
+            if (Key(digits[1])) throw new InvalidDataException("A retired dialog handled a digit.");
+            present();
+        }
+        DialogKnobs.Enabled.SetTransient(true);
     }
 
     private static void CheckTermination(string input, string portrait, Window window, LiveArea area, Action present)

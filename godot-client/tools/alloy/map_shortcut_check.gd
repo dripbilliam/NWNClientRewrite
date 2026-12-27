@@ -71,7 +71,14 @@ func _write_inputs(catalog, editor) -> void:
 		Input.flush_buffered_events()
 		observed.append(source.window_key_down(KEY_F12))
 	_check(observed == [1, 1, 0], "Window did not expose physical F12 down, repeat and release")
-	var inputs := {"peek_observed":observed, "settings_codes":codes, "settings_names":names, "settings_find":find, "settings_slash":slash, "font":font, "txi":metrics.get_string_from_ascii(), "single":PackedInt32Array(table.single),
+	var digits := PackedInt32Array()
+	for digit in [KEY_0, KEY_1, KEY_2]:
+		var press := InputEventKey.new()
+		press.keycode = digit
+		press.physical_keycode = digit
+		press.pressed = true
+		digits.append(Bindings.physical(press))
+	var inputs := {"dialog_digits":digits, "peek_observed":observed, "settings_codes":codes, "settings_names":names, "settings_find":find, "settings_slash":slash, "font":font, "txi":metrics.get_string_from_ascii(), "single":PackedInt32Array(table.single),
 			"settings_keys":preload("res://tools/alloy/pre_main_keys.gd").KEYS,
 			"spell_keys":preload("res://tools/alloy/cx_spellbook.gd").KEYS,
 			"debug_keys":preload("res://tools/alloy/cx_debug_selector.gd").INPUT_KEYS,

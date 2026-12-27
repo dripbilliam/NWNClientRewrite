@@ -7,6 +7,13 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
+    internal static void CheckKeyControl(LiveArea area, int serial, uint owner, uint page, uint first, bool stock)
+    {
+        if (stock ? _dialogAction.HasValue : _dialogAction != new DialogAction(serial, owner, page, first, 0, false))
+            throw new InvalidDataException("Unexpected result for the original keyboard input.");
+        CheckServerDismissal(area);
+    }
+
     internal static void CheckEndOutput(LiveArea area, int serial, uint owner, uint page, bool offered)
     {
         var result = _dialogAction ?? throw new InvalidDataException("No end result for the current client.");
