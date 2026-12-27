@@ -121,7 +121,7 @@ internal sealed partial class LiveArea
             {
                 inv.CloseMenu();
 #if NWNANALOG_STANDALONE
-                RadialService.InstallStandalone(log, CX.Alloy.AlloyRenderer.PoseHooks);
+                RadialService.InstallStandalone(log, CX.Alloy.AlloyRenderer.PoseHooks, LiveClient.HudWindowKey);
 #else
                 RadialService.InstallStandalone(log);
 #endif

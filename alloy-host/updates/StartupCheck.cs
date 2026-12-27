@@ -45,6 +45,24 @@ internal static class StartupCheck
             WeatherSessionCheck.Receiver();
             return;
         }
+        if (args is ["--radial-only"])
+        {
+            using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
+            MenuActionCheck.Original(log, owner.Hooks);
+            if (!new Checker(log).ExpectFlushed() || AlloyDevice.VulkanMade != null)
+                throw new InvalidDataException("CX menu checks need a flushed log and no device.");
+            var lines = Directory.GetFiles(logs, "cx*.log").SelectMany(File.ReadLines).ToArray();
+            foreach (string line in lines.Where(l => l.Contains("SelfCheck") || l.Contains("FAIL")))
+                Console.WriteLine(line);
+            foreach (string suite in new[] { "RadialTree", "RadialIcons", "RadialService", "SelfActions", "RadialPins",
+                                             "RadialKeysApprovedExamples", "RadialKeysRegressions",
+                                             "RadialSizeApprovedExamples", "RadialSizeRegressions" })
+                if (!lines.Any(l => l.Contains(suite + ".SelfCheck: passed")))
+                    throw new InvalidDataException($"Missing passing {suite} self-check.");
+            if (lines.Any(l => l.Contains("FAIL") && l.Contains("SelfCheck")))
+                throw new InvalidDataException("CX menu self-check failed.");
+            return;
+        }
         if (args is ["--clock-only"])
         {
             FrameDelta.Resolve(log);

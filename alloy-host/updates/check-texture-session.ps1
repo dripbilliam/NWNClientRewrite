@@ -373,6 +373,7 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX radial original windows=0 callbacks=0$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX radial lifecycle windows=1 duplicate=refused restart=fresh callbacks=1 released=True').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX item source is_protcircl children=is_circevil,is_circgood activated=0$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX radial cascade empty=refused escape=clean outside=clean stale=refused calls=1 leaf=1 receipt=[1-9]\d*$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX radial tree root=3 child=0,1 retained=True duplicate=refused retired=clean').Count -ne 2) {
         throw 'Missing item menu source or original startup control.'
     }

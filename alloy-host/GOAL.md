@@ -1213,6 +1213,12 @@ Self-approved under the original menu lifecycle scope after verifying project bf
 
 Allow only standalone registration lifetime access at RadialService.Initialize on the separate update branch. For a bound standalone host, omit original symbol, layout, original tree/thread hooks and allow the existing post-present registration to survive a window detach and reattach. Use the same NewWindow and FrameRegistry registration as the original. Supply and release the session owner, window and retained resources in the project RadialService.Bridge.cs. Do not change the pristine tree, the original game path, frame ordering, menu policy or navigation. Opening, drawing and activating a supplied tree remain separate work.
 
+### 145. Keep the #39 native menu owner through the v0.18.6 cascade
+
+Self-approved under the item and general menu input and lifetime scope after verifying project f223472ede6a198a284bcfaff07deedca80bfe02 and matching bundle 3d110908469f55f8e213f81c3902f19c6a4349f2. The project-only RadialService.Bridge.cs build failed at OpenCascade with CS1503, RadialMenuRef cannot convert to nint. The unchanged level array, hoist tag and HeaderItem retain or dereference original game pointers. Entering at OpenRows would skip ItemsFor, pin resolution and CX open behavior. Escape and outside presses close CascadeMenu before the service checks its original held pointer, so a standalone tree would survive dismissal.
+
+Allow only typed menu access in RadialService, RadialRowTag and RadialIcons.HeaderItem on the separate update branch. Supply actual root identity, kind, target, item name, screen point and viewport, retain the same source to leaf invocation and release it with the root. Keep the owner, key inputs, skin and cleanup in the project bridge. Preserve original pointer semantics and CX layout, promotion, pin rules, input, Rust invoke bracket, drawing and action decisions. Artwork resolution, trade data and self actions are separate checks.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

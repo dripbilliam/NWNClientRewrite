@@ -23,13 +23,14 @@ internal static class MenuActionCheck
     internal static void Install(ExtenderLog log, HookService hooks)
     {
         var before = UiHost.Windows.ToArray();
-        RadialService.InstallStandalone(log, hooks);
+        int WindowKey(string name) => CX.Services.Quickbar.QuickbarService.StandaloneInput!.WindowKey(name);
+        RadialService.InstallStandalone(log, hooks, WindowKey);
         _window = UiHost.Windows.Single(RadialService.OwnsStandaloneWindow);
         if (_window.Layer != UiLayer.Popup || !_window.CapturesPointer || _window.Focusable ||
             _window.OnMouseButton == null || _window.OnKey == null || _window.DrawContent == null ||
             _window.SuppressChords || _window.Hit(100, 100) || before.Contains(_window))
             throw new InvalidDataException("Incorrect idle radial window.");
-        try { RadialService.InstallStandalone(log, hooks); throw new InvalidDataException("Second menu owner accepted."); }
+        try { RadialService.InstallStandalone(log, hooks, WindowKey); throw new InvalidDataException("Second menu owner accepted."); }
         catch (InvalidOperationException e) when (e.Message.Contains("Duplicate")) { }
         if (UiHost.Windows.Count != before.Length + 1 || !RadialService.OwnsStandaloneWindow(_window))
             throw new InvalidDataException("Duplicate menu replaced the window.");

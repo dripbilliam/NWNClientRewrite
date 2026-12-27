@@ -20,6 +20,11 @@ public static unsafe partial class LiveClient
     private static RecordingNotice? _recordingNotice;
     internal static bool RecordingLoads => _recordingNotice != null;
 
+#if NWNANALOG_STANDALONE
+    internal static int HudWindowKey(string name) => (WindowInputs.HudKeys ??
+        throw new InvalidOperationException("Missing HUD window keys.")).Code(name);
+#endif
+
     internal static void InstallUi(ExtenderLog log)
     {
         if (!HasGuiRuntime) return;
@@ -32,16 +37,18 @@ public static unsafe partial class LiveClient
         {
             Press = index => CurrentBar().Emit("press", index),
             Swap = (from, to) => { CurrentBar().Emit("swap", from, to); return true; },
+#if NWNANALOG_STANDALONE
+            WindowKey = HudWindowKey,
+#else
             WindowKey = static name => (WindowInputs.HudKeys ??
                 throw new InvalidOperationException("Missing quickbar window keys.")).Code(name),
-#if !NWNANALOG_STANDALONE
             Move = (x, y) => CurrentBar().Move(x, y),
 #endif
             TipText = index => CurrentBar().Tip(index)
         });
         InstallInventory(log);
 #if NWNANALOG_STANDALONE
-        RadialService.InstallStandalone(log, CX.Alloy.AlloyRenderer.PoseHooks);
+        RadialService.InstallStandalone(log, CX.Alloy.AlloyRenderer.PoseHooks, HudWindowKey);
 #else
         RadialService.InstallStandalone(log);
 #endif

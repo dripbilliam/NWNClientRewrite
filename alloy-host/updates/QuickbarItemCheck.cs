@@ -77,6 +77,7 @@ internal static class QuickbarItemCheck
                 throw new InvalidDataException("Missing restored CX item dimensions, rotations or layers.");
 
             MenuActionCheck.ReadInstalled();
+            RadialService.CheckCascade(MenuActionCheck.Source!, present);
             var pair = view.Slots[4];
             var sword = ItemArtwork.FindStandaloneItem(pair.Item)!;
             var shield = ItemArtwork.FindStandaloneItem(pair.Item2)!;
