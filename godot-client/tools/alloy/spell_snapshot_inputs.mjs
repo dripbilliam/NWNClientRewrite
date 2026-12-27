@@ -6,6 +6,8 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {openLocalModule} from '../../../scripts/local-module.mjs';
 import {ModuleSession} from '../../../src/module_session.js';
+import {NetworkWorld} from '../../../src/network_world.js';
+import {EXTERNAL_OBJECT} from '../../../src/game_object_array.js';
 import {creatureRoot} from '../../../src/creature_rules.js';
 import {bonusFeats} from '../../../src/bonus_feat_effect.js';
 import {intEntry} from '../../../src/combat_stats.js';
@@ -60,6 +62,60 @@ async function verifyPreparation(session) {
     }
   }
   console.log('CX spell preparation server visits=4 clear=8 prepare=8 pending-rest=8 stale-area=8 other-slots=unchanged');
+}
+
+// These inputs come from an installed store and the same actor's real bag
+// and equipment. Exercise the normal network owner without sending a purchase.
+async function menuTrade(session) {
+  const actor = session.player;
+  const merchant = Array.from(session.areas.values()).flatMap(area => area.objects)
+    .map(id => session.registry.get(id)).find(o => o?.nativeStoreRepositories && o.authored.StoreList?.some(r => r.ItemList?.length));
+  const shop = session.register('store', 'runtime:utm:'+session.registry.nextObjectId[0],
+    {tag:'', authored:{}, deferTagLookup:true});
+  assert.equal(await session.worldTemplates.load('store', shop, merchant.authored.ResRef, 'InstalledUTM_'+shop.id),1);
+  const goods = shop.nativeStoreRepositories.flatMap(repo => [...repo.ids()]);
+  const first = ids => [...ids].map(id => session.registry.get(id)).find(o => o?.objectType === 6 && !session.items.baseInfo(o).container);
+  const stock = first(goods), bag = first(actor.nativeRepository.ids()), worn = first(actor.nativeEquipment.ids);
+  assert.equal(stock.possessorId,shop.id);
+  assert.equal(bag.possessorId,actor.id);
+  const external = id => (id | EXTERNAL_OBJECT) >>> 0;
+  const player = external(actor.id);
+  const world = new NetworkWorld();
+  world.cxInventory = true;
+  world.localObjectId = player;
+  world.areaId = external(actor.areaId);
+  world.registry.addObjectAtPos(player,{id:player,objectType:5,areaId:world.areaId,replicated:{}});
+  const panel = shop.nativeStoreRepositories.findIndex(repo => [...repo.ids()].includes(stock.id));
+  const open = () => world.apply({kind:'store-open',panel,sellRate:shop.nativeStoreFields[0x384],
+    buyRate:shop.nativeStoreFields[0x380],gold:shop.nativeStoreFields[0x38c]});
+  const add = (channel,item) => ({action:'inventory',channel,operation:'A',id:external(item.id),
+    ...(channel === 'I' ? {slot:actor.nativeEquipment.slot(item)} : {x:0,y:0}),
+    item:{baseItem:item.baseItem,field454:item.authored.StackSize ?? 1}});
+  const receive = (...records) => world.apply({kind:'object-updates',complete:true,records});
+  open();
+  receive(add('M',stock),add('R',bag),add('I',worn));
+  const read = o => {
+    const entry = world.registry.get(external(o.id));
+    assert.ok(entry.inventoryAdmission > 0);
+    return {id:entry.id,baseItem:entry.item.baseItem,channel:entry.inventoryLocation.channel,
+      slots:session.items.baseInfo(o).equipableSlots,store:world.store.open,owned:entry.inventoryLocation.ownerId === player};
+  };
+  const items = [read(stock),read(bag),read(worn)];
+  const slots = world.registry.get(player).clientEquipmentSlots;
+  assert.equal(slots[actor.nativeEquipment.slot(worn)],external(worn.id));
+  const before = world.merchantAdmission(external(stock.id));
+  assert.ok(before > 0);
+  world.apply({kind:'store-close'});
+  assert.ok(!world.store.open && world.merchantAdmission(external(stock.id)) === null);
+  const closed = read(bag);
+  open();
+  receive(add('M',stock));
+  assert.notEqual(world.merchantAdmission(external(stock.id)),before);
+  items.push({...read(stock),pending:true},{...read(bag),pending:true},closed,read(stock));
+  world.apply({kind:'store-close'});
+  await session.lifecycle.destroy(shop);
+  assert.ok(goods.every(id => !session.registry.get(id)));
+  return {slots,items};
 }
 
 async function snapshot(bic) {
@@ -132,6 +188,7 @@ async function snapshot(bic) {
     });
     assert.equal(items.size,4);
     out.items = [...items.values()];
+    out.trade = await menuTrade(session);
   }
   if (bic === 'wizard.bic') {
     // Withdraw only one of the installed wizard's two Light slots.

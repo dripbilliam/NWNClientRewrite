@@ -106,5 +106,7 @@ internal static unsafe class MenuPinCheck
         }
         finally { menu.UnbindSelf(); }
         Console.WriteLine("CX pin rejection=clean withdrawn=clean rebound=fresh");
+        RadialService.CheckTrade(menu, players.RootElement.EnumerateArray().Single(record =>
+            record.TryGetProperty("trade", out _)).GetProperty("trade"));
     }
 }

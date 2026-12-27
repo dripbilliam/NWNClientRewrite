@@ -12,6 +12,8 @@ var spell_menu := preload("res://systems/native_data/spell_radial.gd").new()
 var spell_rows := []
 var spell_receipts := []
 var openings := 0
+var trade := {}
+var policy := Policy.new()
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -25,13 +27,15 @@ func run(root: String) -> bool:
 	var players: Array = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("NWNANALOG_SPELL_PLAYERS")))
 	for record in players:
 		if record.has("withdrawn"): player = int(record.facts.playerOid)
-	if not player: return false
+		if record.has("trade"): trade = record.trade
+	if not player or trade.is_empty(): return false
 	var text := preload("res://systems/native_data/talk_text.gd").new()
 	var catalog := preload("res://systems/native_data/resource_catalog.gd").new()
 	if not catalog.mount_install(root) or not text.base.open_file(root.path_join("lang/en/data/dialog.tlk")): return false
 	creature.rules = Policy.Rules.new()
 	creature.rules.text = text
 	spell_menu.rules = creature.rules
+	policy.rules = creature.rules
 	var parser := preload("res://systems/native_data/two_da.gd").new()
 	text.publish_table("spells", parser.parse(catalog.get_resource("spells", 2017).get_string_from_ascii()))
 	if not parser.failure.is_empty(): return false
@@ -74,6 +78,12 @@ func get_slots(parent: int) -> Array:
 	if parent != 0: return []
 	openings += 1
 	var rows := []
+	if openings > 2:
+		var item: Dictionary = trade.items[openings - 3]
+		for entry in policy.root(item, item):
+			entry.submenu = entry.action == "spells"
+			rows.append(Policy.menu_slot(entry, rows.size() + 1, true, false))
+		return rows
 	for entry in creature.commands() if openings == 1 else spell_rows:
 		rows.append(Policy.menu_slot(entry, rows.size() + 1, false, false))
 	return rows

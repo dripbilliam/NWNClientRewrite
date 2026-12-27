@@ -97,7 +97,7 @@ try {
         Get-Content -LiteralPath $pinLog -Tail 24
         throw 'Missing installed menu pin input checks.'
     }
-    Get-Content -LiteralPath $pinLog | Select-String '^CX pin |^CX commands '
+    Get-Content -LiteralPath $pinLog | Select-String '^CX pin |^CX commands |^CX trade '
 } finally {
     $env:CX_SELFCHECK = $beforeChecks
     $env:NWNANALOG_MENU_CHECK = $beforeMenu
