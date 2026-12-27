@@ -423,7 +423,7 @@ try {
     $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $moveLog
     $packets = & node --test --test-name-pattern="CX installed quickbar (moves|releases)" "$source/tools/alloy/inventory_inputs.test.mjs"
     if ($LASTEXITCODE -or !($packets -match 'CX move packets verified across four visits') -or
-        !($packets -match 'CX inventory shortcut packets=40 stale=40 enchanted=2 owned=8 saved=matched equipped=16 pairs=8')) {
+        !($packets -match 'CX inventory shortcut packets=48 stale=48 enchanted=3 owned=16 saved=matched equipped=16 pairs=8 child=8 unidentified=4')) {
         $packets | Write-Output
         throw 'CX quickbar assignment packet check failed.'
     }
@@ -483,8 +483,9 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar viewport=640x360 active=False stock=False rects=0').Count -ne 4 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar grid 640x360 centre=320,180 vertices=[1-9][0-9]* released=True$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar stock slot=[0-9]+ snap=matched released=True$').Count -ne 7 -or
-        @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory quickbar custom=False item=[0-9a-f]+ button=[0-9]+ policy=matched blocked=clean held=1 sticky=1$').Count -ne 3 -or
-        @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory quickbar custom=True item=[0-9a-f]+ button=[0-9]+ policy=matched blocked=clean held=1 sticky=1$').Count -ne 3 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory quickbar custom=False item=[0-9a-f]+ button=[0-9]+ policy=matched blocked=clean held=1 sticky=1$').Count -ne 4 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory quickbar custom=True item=[0-9a-f]+ button=[0-9]+ policy=matched blocked=clean held=1 sticky=1$').Count -ne 4 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory circle reentry=(False|True) child=is_circevil next=is_circgood parent=is_protcircl$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory owned bag reentry=(False|True) child=[0-9a-f]+ closed=clean$').Count -ne 2) {
         throw 'Missing stock or custom quickbar snapping, grid or withdrawal.'
     }

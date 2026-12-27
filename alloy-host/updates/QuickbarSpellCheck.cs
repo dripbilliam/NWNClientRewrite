@@ -58,6 +58,19 @@ internal static class QuickbarSpellCheck
                 throw new InvalidDataException("Paired or unassigned item retained a spell background.");
         }
         QuickbarItemCheck.Run(columns.GetProperty("itemArt"), columns.GetProperty("tradeArt"), buttons, installed, reentry, present);
+        // Use the actual identified bag item and the same packed word that
+        // the native sender checks for the default child of property zero.
+        var circle = cleric.GetProperty("trade").GetProperty("inventory").GetProperty("owned").GetProperty("items")[2];
+        uint circleId = circle.GetProperty("id").GetUInt32();
+        var itemData = circle.GetProperty("item");
+        var props = itemData.GetProperty("properties").EnumerateArray().ToArray();
+        bar.SetProperties(circleId, itemData.GetProperty("baseItem").GetInt32(),
+            props.Select(p => p.GetProperty("type").GetInt32()).ToArray(),
+            props.Select(p => p.GetProperty("subtype").GetInt32()).ToArray());
+        string Circle(int param) => QuickbarNative.ItemSpellIcon(circleId, 0, param, 0, bar);
+        if (Circle(0) != "is_circevil" || Circle(1 << 16) != "is_circgood" || Circle(0xff0000) != "is_protcircl")
+            throw new InvalidDataException($"CX did not distinguish the installed circle children and parent. {Circle(0)}/{Circle(1 << 16)}/{Circle(0xff0000)}");
+        Console.WriteLine($"CX inventory circle reentry={reentry} child={Circle(0)} next={Circle(1 << 16)} parent={Circle(0xff0000)}");
         int checks = 0;
         foreach (var sample in columns.GetProperty("samples").EnumerateArray())
         {
@@ -95,7 +108,7 @@ internal static class QuickbarSpellCheck
         bar.SetProperties(first, next.BaseItem, [], []);
         if (Current() != "") throw new InvalidDataException("Retained withdrawn property.");
         bar.ReleaseSpellRows();
-        if (bar.Item(first) != null || bar.SpellAt(0) != null || bar.SpellIndex(property.SubType) != -1 || Current() != "")
+        if (bar.Item(first) != null || bar.Item(circleId) != null || bar.SpellAt(0) != null || bar.SpellIndex(property.SubType) != -1 || Current() != "")
             throw new InvalidDataException("Retained retired quickbar data.");
         Console.WriteLine($"CX quickbar items reentry={reentry} server=4 pair=empty icons=is_resurrec,is_flmstrike blueprint-checks={checks} rebound=clean released=True");
     }

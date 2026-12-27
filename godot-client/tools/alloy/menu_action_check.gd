@@ -37,7 +37,7 @@ func install(catalog, root: String) -> bool:
 # During the two Vulkan visits the managed check writes the actual CX
 # releases into the same extension array used by cx_inv_event.
 func inventory_actions(events: Array) -> int:
-	if events.size() != 20 * 18: return 1
+	if events.size() != 24 * 18: return 1
 	for offset in range(0, events.size(), 18):
 		if events[offset] != "quickbar": return 1
 	print("CX inventory shortcut events=", JSON.stringify(events))

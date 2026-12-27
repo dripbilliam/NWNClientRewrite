@@ -254,14 +254,15 @@ async function inventoryRecords(session) {
   world.registry.addObjectAtPos(player,{id:player,objectType:5,areaId:world.areaId,replicated:{}});
   const records = [];
   const inputs = [];
+  const inventoryItem = async (o,base) => ({baseItem:o.baseItem,field454:o.stackSize,identified:o.identified,
+      ...inventoryAppearance(o,base),
+      canUse:await canUseItem(actor,o,0,session.itemUseProviders()),
+      properties:o.activeProperties.map(({type,subtype}) => ({type,subtype}))});
   const add = async (id,channel,owner=actor) => {
     const o = session.registry.get(id);
     const base = session.items.baseInfo(o);
     assert.equal(o.possessorId,owner.id);
-    const item = {baseItem:o.baseItem,field454:o.stackSize,identified:o.identified,
-      ...inventoryAppearance(o,base),
-      canUse:await canUseItem(actor,o,0,session.itemUseProviders()),
-      properties:o.activeProperties.map(({type,subtype}) => ({type,subtype}))};
+    const item = await inventoryItem(o,base);
     records.push({action:'inventory',operation:'A',id:external(id),channel,item,
       ...(channel === 'I' || channel === 'i' ? {slot:owner.nativeEquipment.slot(o)} : {x:o.repositoryX,y:o.repositoryY})});
     inputs.push({id:external(id),width:base.width,height:base.height,mask:base.equipableSlots>>>0,
@@ -362,6 +363,16 @@ async function inventoryRecords(session) {
   const child = session.registry.get(copyId);
   assert.ok([...bag.nativeRepository.ids()].includes(copyId));
   assert.deepEqual(child.activeProperties,source.activeProperties);
+  // The installed Magic Circle item has two children. Let the server create
+  // and identify it, retaining the original restriction for a refusal check.
+  const circleId = await session.commands.CreateItemOnObject(['x0_it_mthnmisc09',bag.id,1,'shortcut_circle']);
+  const circle = session.registry.get(circleId);
+  assert.ok(circle && [...bag.nativeRepository.ids()].includes(circleId));
+  const unidentified = await inventoryItem(circle,session.items.baseInfo(circle));
+  assert.equal(unidentified.identified,0);
+  await session.commands.SetIdentified([circleId,1]);
+  assert.equal(circle.identified,1);
+  assert.equal(circle.activeProperties[0].subtype,286);
   const gui = session.combat.broadcastProviders().client(actor.id).inventoryGUI;
   await session.lifecycle.openItemInventory(bag,actor.id);
   try {
@@ -371,6 +382,7 @@ async function inventoryRecords(session) {
     records.length = 0;
     await add(bagId,'R');
     await add(copyId,'C',bag);
+    await add(circleId,'C',bag);
     const owned = new NetworkWorld();
     owned.cxInventory = true;
     owned.areaId = world.areaId;
@@ -380,7 +392,7 @@ async function inventoryRecords(session) {
     owned.apply({kind:'container-status',primary:1,targetId:external(gui.openInventory.id)});
     const grid = bag.nativeRepository;
     owned.apply({kind:'object-updates',complete:true,records:[
-      {action:'inventory',channel:'C',operation:'P',pageCount:grid.width*grid.height/grid.boundary},records[1]]});
+      {action:'inventory',channel:'C',operation:'P',pageCount:grid.width*grid.height/grid.boundary},records[1],records[2]]});
     const view = owned.inventories.get('C');
     const rows = inputs.slice(first);
     for (const row of rows) {
@@ -395,7 +407,9 @@ async function inventoryRecords(session) {
     const rules = await loadNetworkObjectRules(session.resolver);
     const bagRule = rules.quickbarItemInfo(bag.baseItem);
     assert.ok(bagRule.container);
-    snapshot.owned = {items:rows,bagRule,original:external(source.id),receipt:view.receipt,
+    assert.equal(rows[2].owner,rows[0].id);
+    assert.equal(rows[2].item.canUse,1);
+    snapshot.owned = {items:rows,bagRule,original:external(source.id),unidentified,receipt:view.receipt,
       panel:view.panel,pageCount:view.pageCount,arrival:view.arrivalPanel};
   } finally {
     await session.lifecycle.closeItemInventory(bag,actor.id,1);

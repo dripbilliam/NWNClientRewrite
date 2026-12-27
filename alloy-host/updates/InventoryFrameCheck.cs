@@ -165,8 +165,8 @@ internal static unsafe class InventoryFrameCheck
             Clear(first);
             VerifyHits(primary, first, ownBag);
             LiveArea.CheckSpellDrop(registry, new SpellDropCheck(), reentry,
-                (bar, _) => CheckButton(player, first, primary, selected, bar.X, bar.Y, bar.Slot, bar.Pick, false, hands, reentry));
-            CheckCustomDrop(player, first, primary, selected, reentry, present, hands);
+                (bar, _) => CheckButton(player, first, primary, [selected], bar.X, bar.Y, bar.Slot, bar.Pick, false, hands, reentry));
+            CheckCustomDrop(player, first, primary, [selected], reentry, present, hands);
             var gold = InventoryLifecycleCheck.OpenGold(player, first, primary);
             int balance = player.Gold;
             if (!gold.Open || balance != gold.Max || gold.Qty != balance || !second.Open)
@@ -253,23 +253,28 @@ internal static unsafe class InventoryFrameCheck
                 throw new InvalidDataException("Unexpected inventory after withdrawal.");
 
             // The original repository has no container. The isolated player
-            // acquired a bag and copied an enchanted item into it afterwards.
+            // acquired a bag, an enchanted copy and an item with two subspells.
             var owned = data.GetProperty("owned");
             var rows = owned.GetProperty("items");
             uint parent = rows[0].GetProperty("id").GetUInt32(), child = rows[1].GetProperty("id").GetUInt32();
+            uint circle = rows[2].GetProperty("id").GetUInt32();
+            uint[] contained = [child, circle];
             foreach (var row in rows.EnumerateArray())
             {
                 uint id = row.GetProperty("id").GetUInt32();
                 player.Items.Add(id, InventoryBackpackCheck.ReadItem(row));
                 SetIcon(player, ownIcons, id);
             }
-            var packed = player.Items[child];
             if (!player.Items[parent].Container || player.Items[parent].Possessor != player.PlayerId ||
-                packed.Possessor != parent || !packed.InContainer)
+                contained.Any(id => player.Items[id].Possessor != parent || !player.Items[id].InContainer))
                 throw new InvalidDataException("Foreign shortcut bag.");
             player.BagAdd(parent, player.Items[parent].RepoY);
             var grid = (uint[])empty.Clone();
-            grid[packed.RepoY * LootModel.Cols + packed.RepoX] = child;
+            foreach (uint id in contained)
+            {
+                var packed = player.Items[id];
+                grid[packed.RepoY * LootModel.Cols + packed.RepoX] = id;
+            }
             player.ReceiveContainer(parent, owned.GetProperty("receipt").GetInt32(), true,
                 owned.GetProperty("pageCount").GetInt32(), player.Items[parent].Name,
                 owned.GetProperty("panel").GetInt32(), grid, owned.GetProperty("arrival").GetInt32());
@@ -277,25 +282,25 @@ internal static unsafe class InventoryFrameCheck
             present();
             // The original item already supplied the copy's layers. Account
             // for only the newly disclosed sheets before testing noise reads.
-            var added = new[] { parent, child }.Select(id => art[id])
+            var added = new[] { parent, child, circle }.Select(id => art[id])
                 .Where(row => (IconKind)row.GetProperty("kind").GetInt32() is IconKind.Plain or IconKind.Composite)
                 .SelectMany(row => row.GetProperty("names").Deserialize<string[]>()!)
                 .Except(sheets, StringComparer.OrdinalIgnoreCase).ToArray();
             for (int i = 0; i < 16 && catalog.FrameReads.Count < added.Length; ++i) present();
             present();
             catalog.VerifyInventoryFrames(added);
-            if (Quads(primary, Textures([parent])) == 0 || Quads(primary, left) <= left.Length)
+            if (Quads(primary, Textures([parent])) == 0 || Quads(primary, Textures([circle])) == 0 || Quads(primary, left) <= left.Length)
                 throw new InvalidDataException("Missing owned bag or duplicate item layer.");
             if (!first.LootShown || !first.Loot.IsItem || first.Loot.Oid != parent ||
-                first.Loot.Find(child) < 0 || first.Model.Find(parent) < 0 || first.Model.Find(child) >= 0)
+                first.Model.Find(parent) < 0 || contained.Any(id => first.Loot.Find(id) < 0 || first.Model.Find(id) >= 0))
                 throw new InvalidDataException("CX did not display the owned bag.");
-            if (reentry) CheckCustomDrop(player, first, primary, child, true, present);
+            if (reentry) CheckCustomDrop(player, first, primary, contained, true, present);
             else LiveArea.CheckSpellDrop(registry, new SpellDropCheck(), false,
-                (bar, _) => CheckItemDrop(player, first, primary, child, bar.X, bar.Y, bar.Slot, bar.Pick, false));
+                (bar, _) => CheckButton(player, first, primary, contained, bar.X, bar.Y, bar.Slot, bar.Pick, false, null, false));
             player.ReceiveContainer(InventoryModel.Invalid, -1, false, 0, "", 0, empty, -1);
-            player.Withdraw(child);
+            foreach (uint id in contained) player.Withdraw(id);
             present();
-            if (first.LootShown || first.Loot.Find(child) >= 0 || first.Dragging || UiHost.HasPointerGrab)
+            if (first.LootShown || contained.Any(id => first.Loot.Find(id) >= 0) || first.Dragging || UiHost.HasPointerGrab)
                 throw new InvalidDataException("Owned bag survived closure.");
             Console.WriteLine($"CX inventory owned bag reentry={reentry} child={child:x} closed=clean");
         }
@@ -334,7 +339,7 @@ internal static unsafe class InventoryFrameCheck
 
     // Borrow the same installed panel and press path as normal inventory input.
     private static void CheckCustomDrop(InventoryInput player, InventoryWindow bag, Window surface,
-        uint selected, bool reentry, Action present, uint[]? hands = null)
+        uint[] selected, bool reentry, Action present, uint[]? hands = null)
     {
         var view = QuickbarService.StandaloneInput ?? throw new InvalidDataException("Missing quickbar input.");
         var windows = UiHost.Windows.ToArray();
@@ -385,9 +390,9 @@ internal static unsafe class InventoryFrameCheck
     }
 
     private static void CheckButton(InventoryInput player, InventoryWindow bag, Window surface,
-        uint selected, int x, int y, int slot, Func<int, int, int> pick, bool custom, uint[]? hands, bool sticky)
+        uint[] selected, int x, int y, int slot, Func<int, int, int> pick, bool custom, uint[]? hands, bool sticky)
     {
-        CheckItemDrop(player, bag, surface, selected, x, y, slot, pick, custom);
+        foreach (uint id in selected) CheckItemDrop(player, bag, surface, id, x, y, slot, pick, custom);
         if (hands == null) return;
         // The second release must land on exactly the same button as the first.
         // Reentry reverses the equipment order and the gesture used on each bar.
