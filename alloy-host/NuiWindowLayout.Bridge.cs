@@ -12,10 +12,12 @@ internal static unsafe class NuiWindowLayout
     private struct Layout
     {
         internal int ContextSize, WindowSize, Memory, Allocated, Begin, Seq, Next, Hidden;
+        internal int Current, HiddenClosed;
+        internal uint Minimized;
     }
 
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_nui_windows_attach(nint ctx, Layout layout);
+    private static extern byte cxrs_nui_windows_attach_layout(nint ctx, Layout layout);
 
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_nui_windows_detach(nint ctx);
@@ -29,7 +31,8 @@ internal static unsafe class NuiWindowLayout
     private static Layout Read()
     {
         var nk = NuklearContext.NativeLayout;
-        var image = NuklearContext.ImageFields;
+        var fields = NuklearContext.WindowFields;
+        var image = fields.Slice(29, 4);
         Require("NkWindow", "seq", nk.WinSeq);
         Require("NkWindow", "name", nk.WinName);
         Require("NkWindow", "flags", nk.WinFlags);
@@ -71,13 +74,14 @@ internal static unsafe class NuiWindowLayout
         return new Layout
         {
             ContextSize = nk.ContextSize, WindowSize = nk.WindowSize, Memory = nk.Memory,
-            Allocated = nk.Allocated, Begin = nk.Begin, Seq = nk.Seq, Next = nk.Next, Hidden = nk.Hidden
+            Allocated = nk.Allocated, Begin = nk.Begin, Seq = nk.Seq, Next = nk.Next, Hidden = nk.Hidden,
+            Current = fields[1], HiddenClosed = fields[22], Minimized = Nuklear.Minimized
         };
     }
 
     internal static void Attach(nint ctx)
     {
-        if (ctx == 0 || cxrs_nui_windows_attach(ctx, Read()) == 0)
+        if (ctx == 0 || cxrs_nui_windows_attach_layout(ctx, Read()) == 0)
             throw new InvalidOperationException("CX rejected the native window layout.");
     }
 
@@ -90,13 +94,13 @@ internal static unsafe class NuiWindowLayout
 
 internal sealed unsafe partial class NuklearContext
 {
-    internal static ReadOnlySpan<int> ImageFields
+    internal static ReadOnlySpan<int> WindowFields
     {
         get
         {
             var fields = (int*)nwn_nui_widget_layout(34);
-            if (fields == null) throw new InvalidDataException("Missing native image field layout.");
-            return new ReadOnlySpan<int>(fields + 29, 4);
+            if (fields == null) throw new InvalidDataException("Missing native window field layout.");
+            return new ReadOnlySpan<int>(fields, 34);
         }
     }
 }

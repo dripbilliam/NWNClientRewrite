@@ -237,6 +237,7 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'CX loading camera replaced area fog before the next world').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX viewport control installed=plc_x0_jar box=True ready=False ctor=False camera=False image=0 size=0x0').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX viewport window control queued=True layers=0 draws=0 nui: engine (not armed)').Count -ne 1 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX server escape order=matched hidden=skipped collapsed=restored current=skipped release=clean').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX window style image=255->128 hidden=255 ghost=linked rebound=clean').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX window restart retained one recorder.').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX server model document parsed target and size, original hooks unarmed, no policy acquired.').Count -ne 1 -or
@@ -399,6 +400,7 @@ if ($rc -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX loading camera replaced area fog before the next world').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX viewport control installed=plc_x0_jar box=True ready=False ctor=False camera=False image=0 size=0x0').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX viewport window control queued=True layers=0 draws=0 nui: engine (not armed)').Count -ne 1 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX server escape order=matched hidden=skipped collapsed=restored current=skipped release=clean').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX window style image=255->128 hidden=255 ghost=linked rebound=clean').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX window restart retained one recorder.').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX server model document parsed target and size, original hooks unarmed, no policy acquired.').Count -ne 1 -or

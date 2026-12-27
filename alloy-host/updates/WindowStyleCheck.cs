@@ -8,6 +8,7 @@ internal static class WindowStyleCheck
 {
     internal static void Run(uint texture)
     {
+        CheckEscape();
         const string prefix = "nui.modelview.";
         if (ServerPolicy.HasPrefix(prefix)) throw new InvalidDataException("Unexpected modelview policy.");
         try
@@ -51,6 +52,72 @@ internal static class WindowStyleCheck
         finally { ServerPolicy.Set(prefix + "*", ""); }
         if (ServerPolicy.HasPrefix(prefix)) throw new InvalidDataException("Retained modelview policy.");
         Console.WriteLine("CX window style image=255->128 hidden=255 ghost=linked rebound=clean");
+    }
+
+    private static void CheckEscape()
+    {
+        NuklearContext.CheckLocalInput((ctx, clear) =>
+        {
+            const string first = "JsonWindow::quest", second = "JsonWindow::reply";
+            const string collapsed = "JsonWindow::min", fixedPanel = "JsonWindow::status";
+            const string outside = "JsonWindow::other", current = "JsonWindow::active";
+            static bool Escape(nint owner) => RustHost.UiEscNuiCloseOver(owner, 120, 115, 70, 90);
+            void Add(string name, int x, uint flags)
+            {
+                var bounds = new Nuklear.Bounds { X = x, Y = 100, W = 250, H = 180 };
+                int shown = Nuklear.nk_begin_titled(ctx, name, name, bounds, flags | Nuklear.Title);
+                try
+                {
+                    if (shown == 0) throw new InvalidDataException("Missing native Escape target.");
+                    if (name == current && RustHost.UiEscNuiCloseOver(ctx, 840, 120, 10, 10))
+                        throw new InvalidDataException("Closed an active Nuklear begin.");
+                    Nuklear.nk_layout_row_dynamic(ctx, 24, 1);
+                    Nuklear.nk_label(ctx, name, Nuklear.TextLeft);
+                }
+                finally { Nuklear.nk_end(ctx); }
+            }
+            bool Closed(string name)
+            {
+                if (Nuklear.nk_window_find(ctx, name) == 0) throw new InvalidDataException("Lost a window before clear.");
+                return Nuklear.nk_window_is_closed(ctx, name) != 0;
+            }
+
+            if (Escape(ctx)) throw new InvalidDataException("Unbound context took Escape.");
+            NuiWindowLayout.Attach(ctx);
+            try
+            {
+                Nuklear.nk_input_begin(ctx);
+                Nuklear.nk_input_end(ctx);
+                Add(first, 100, Nuklear.Closable);
+                Add(second, 110, Nuklear.Closable);
+                Add(fixedPanel, 115, 0);
+                Add(collapsed, 116, Nuklear.Closable | Nuklear.Minimizable);
+                Add(outside, 430, Nuklear.Closable);
+                Add("client", 118, Nuklear.Closable);
+                Add(current, 810, Nuklear.Closable);
+                Nuklear.nk_window_collapse(ctx, collapsed, 0);
+                var mini = new NkWindow(Nuklear.nk_window_find(ctx, collapsed));
+                if (mini.IsNull || (mini.Flags & Nuklear.Minimized) == 0 || Nuklear.nk_window_is_collapsed(ctx, collapsed) == 0)
+                    throw new InvalidDataException("Unexpected native minimized flag.");
+                if (!Escape(ctx) || !Closed(second) || Closed(first) || Closed(current))
+                    throw new InvalidDataException("Escape missed the upper overlapping server window.");
+                if (!Escape(ctx) || !Closed(first) || Escape(ctx) || Closed(collapsed) || Closed(fixedPanel) ||
+                    Closed(outside) || Closed("client"))
+                    throw new InvalidDataException("Hidden or ineligible windows claimed Escape.");
+                Nuklear.nk_window_collapse(ctx, collapsed, 1);
+                if (!Escape(ctx) || !Closed(collapsed))
+                    throw new InvalidDataException("Restored window did not take Escape.");
+                NuklearContext.CheckLocalInput((foreign, _) =>
+                {
+                    if (Escape(foreign)) throw new InvalidDataException("Foreign context claimed a key.");
+                });
+            }
+            finally { NuiWindowLayout.Detach(ctx); }
+            if (RustHost.UiEscNuiCloseOver(ctx, 840, 120, 10, 10) || Closed(current))
+                throw new InvalidDataException("Detached context retained Escape access.");
+            clear(true);
+        });
+        Console.WriteLine("CX server escape order=matched hidden=skipped collapsed=restored current=skipped release=clean");
     }
 
     private static void CheckImage(nint ctx, uint texture, bool closed)

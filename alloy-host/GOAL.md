@@ -1511,6 +1511,12 @@ Verified project 7003421a1adcc076f1a2dc8f40686f21f12bc701 on origin/main with bu
 
 Self-approved project-only window binding. Keep the overlay's existing HandleKey on its actual visible window. Give the installed stock handler only inputs unconsumed by CX's normal key dispatch. Keep all key choices, focus and layer ordering in CX. Check both settings against the installed inventory and Quickbar popup. No change to the standalone source branch. The earlier input pump for server windows needs separate layout and binding checks.
 
+### 195. Supply the v0.18.6 server window layout to CX's conversation Escape walk
+
+Verified project e1a04988ffcbd72ddd0d5564673bb2c6ee1989e3 on origin/main with matching bundle 8848dcd58463bdf83fba2aae435d7bd894197e8a. On the installed conversations UiHost.DispatchKey correctly ordered CX windows but has no server window input. The earlier CX pump calls EscNui.CloseOver, whose sole export accepts only the context and rectangle. The checked nwnnui.dll reported current 0x4920 and begin 0x4908 inside 0x4938 bytes. The original executable expects 0x6738 and 0x6720. Window next is 0x210 vs 0x1c0. Hidden and closed together are 0x6000 vs 0xc000. Minimized is 0x8000 vs 0x10000. The original walk would read out of bounds. Section 92 applies its layout only to the style recorder. The generated views and CX's visibility predicate have no input for these differences. Neither a managed offset change nor any of the upstream Nuklear versions tried under section 4 makes the layouts agree. Do not run the incompatible pointer walk or rebuild the window list.
+
+Self-approved for this standalone Escape read and close only. Extend the existing checked Rust and managed layout bridge with the current field and real window status bits. Require its matching active, unlinked owner for the standalone Escape walk. On the isolated branch let the existing platform walk borrow these fields, including both next reads and the final close bits. Parameterize the same core visibility and closability predicates with the real mask, keeping original defaults and specifications. Preserve CX's window selection, ordering, intersection, cycle guard, original game inputs, generated files, and all other operations. Test the actual Nuklear queue, rejection and release. Physical key admission and live server output are separate steps.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

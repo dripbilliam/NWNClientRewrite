@@ -32,6 +32,7 @@ internal static unsafe class Nuklear
 
     private const string Lib = NuklearContext.Library;
     internal const uint Border = 1, Movable = 2, Scalable = 4, Closable = 8, Minimizable = 16, Title = 64;
+    internal const uint Minimized = 1u << 15; // NK_WINDOW_MINIMIZED, shared with the CX visibility test.
     internal const uint TextLeft = 0x11;
     internal const int Left = 0, Static = 1;
 

@@ -125,7 +125,7 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
         if (!changed && !retained && _lastBounds.HasValue) bounds = _lastBounds.Value;
         bool requested = collapsed.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? collapsed.GetBoolean() : _collapsed == true;
-        if (!retained && requested) flags |= 1u << 15; // NK_WINDOW_MINIMIZED
+        if (!retained && requested) flags |= Minimized;
         if (retained && _collapsed != requested) nk_window_collapse(ctx, _name, requested ? 0 : 1);
         bool visible = nk_begin_titled(ctx, _name, title, bounds, flags) != 0;
         try
