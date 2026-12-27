@@ -31,8 +31,6 @@ var _roster := []
 var _local := -1
 var _failure := ""
 var _opened := false
-var _hour := -1
-var _minutes := 0
 var _focused := false
 var nui_audio_history: Array[Dictionary] = []
 
@@ -70,9 +68,14 @@ func _queue_line(row: Dictionary, notice_epoch := -1) -> void:
 		"player":int(speaker.get("player_id", Reply.NO_PLAYER)), "portrait":str(speaker.get("portrait", "")),
 		"raw":raw, "notice_epoch":notice_epoch})
 
+# The server updates the module hour independently of the world animation timer.
+static func module_clock(state: Dictionary) -> Vector2i:
+	return Vector2i(int(state.get("time", {}).get("hour", -1)), int(state.get("module", {}).get("minutesPerHour", 0)))
+
 func _state(focused: bool) -> String:
 	_focused = focused
-	return ClassDB.class_call_static(BACKEND, &"cx_chat_state", generation, view, int(focused), _hour, _minutes,
+	var clock := module_clock(ui.desktop.state)
+	return ClassDB.class_call_static(BACKEND, &"cx_chat_state", generation, view, int(focused), clock.x, clock.y,
 			int(get_window().has_focus()), int(ui.playing_options_active or ui.modal_order.has_live_top()))
 
 func _notification(what: int) -> void:
@@ -115,7 +118,7 @@ func _publish_roster() -> String:
 		_local = local
 	return error
 
-func sync(epoch: int, timing: Dictionary) -> String:
+func sync(epoch: int) -> String:
 	if not _failure.is_empty(): return _failure
 	if ui.closed or ui.generation != epoch or ui.desktop.generation != epoch: return "Stale CX chat owner"
 	var error := ""
@@ -124,8 +127,6 @@ func sync(epoch: int, timing: Dictionary) -> String:
 		if not error.is_empty(): return error
 		generation = epoch
 		_opened = true
-	_minutes = int(timing.day_length / 1440000)
-	_hour = int(timing.now_ms / (60000 * _minutes)) if _minutes > 0 else -1
 	error = _state(get_window().has_focus() and ui.presentation_enabled)
 	if not error.is_empty(): return error
 	error = _publish_roster()

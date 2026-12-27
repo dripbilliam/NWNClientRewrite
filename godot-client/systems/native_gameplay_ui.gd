@@ -355,10 +355,10 @@ func startup_snapshot() -> Dictionary:
 	if is_instance_valid(desktop): result.merge({"party_visible":desktop.party.visible,"quickbar_visible":desktop.quickbar.visible,"party_layout_ready":desktop.party_frame.layout_ready,"quickbar_layout_ready":desktop.quickbar_frame.layout_ready})
 	if is_instance_valid(desktop) and desktop.radial_active(): result.radial=desktop.radial_diagnostic()
 	return result
-func desktop_world_header(header: Dictionary) -> Dictionary:
+static func desktop_world_header(header: Dictionary) -> Dictionary:
 	var ui: Dictionary = header.get("ui", {})
 	return {
-		"area": header.get("area", {}), "module": header.get("module", {}),
+		"area": header.get("area", {}), "module": header.get("module", {}), "time": header.get("time", {}),
 		"scriptTargeting": ui.get("scriptTargeting"), "scriptTargetingData": ui.get("scriptTargetingData"),
 		"spellTargetingOverrides": ui.get("spellTargetingOverrides", {}),
 		"playerAttitudes": ui.get("playerAttitudes", []), "partyInviteNotice": ui.get("partyInviteNotice"),

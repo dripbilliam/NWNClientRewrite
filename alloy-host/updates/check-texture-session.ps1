@@ -62,6 +62,7 @@ $visited = [Collections.Generic.HashSet[string]]::new()
 $queue.Enqueue('tools/alloy/texture_locations_check.gd')
 $queue.Enqueue('tools/alloy/menu_pin_check.gd')
 $queue.Enqueue('tools/alloy/spell_catalog_check.gd')
+$queue.Enqueue('tools/alloy/chat_clock_check.gd')
 if ($DialogModule) { $queue.Enqueue('tools/alloy/dialog_inputs_check.gd') }
 while ($queue.Count) {
     $script = $queue.Dequeue()
@@ -85,6 +86,14 @@ $env:NWNANALOG_BARTER_RECEIPT = if ($BarterReceipt) { (Resolve-Path -LiteralPath
 $env:NWNANALOG_SPELL_PLAYERS = Join-Path $fixture 'spell-players.json'
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS
 if ($LASTEXITCODE) { throw 'Installed Chapter 1 spell pools unavailable.' }
+$clockLog = Join-Path $fixture 'chat-clock.txt'
+& $godot --headless --audio-driver Dummy --path $project --no-header --quit-after 150 --script res://tools/alloy/chat_clock_check.gd -- $env:NWNANALOG_SPELL_PLAYERS 2>&1 |
+    Out-File -LiteralPath $clockLog -Encoding utf8
+if ($LASTEXITCODE -or (Select-String -LiteralPath $clockLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+    !(Select-String -LiteralPath $clockLog -SimpleMatch 'CX chat module readings ' -Quiet)) {
+    Get-Content -LiteralPath $clockLog -Tail 12
+    throw 'Chat did not receive the module clock.'
+}
 $spellLog = Join-Path $fixture 'spell-inputs.txt'
 $env:NWNANALOG_SPELL_INPUTS = Join-Path $fixture 'spell-inputs.json'
 & $godot --headless --audio-driver Dummy --path $project --no-header --quit-after 12000 --script res://tools/alloy/spell_catalog_check.gd -- $game $env:NWNANALOG_SPELL_INPUTS 2>&1 |

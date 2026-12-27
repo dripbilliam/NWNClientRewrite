@@ -70,6 +70,7 @@ internal static unsafe class ChatWindowCheck
             ChatService.SetStandaloneForeground(true);
             // The first draw can publish its own CX skin notice through the live sink.
             present();
+            ChatClockCheck.Run(input, present);
             int existing = ChatService.LineCount;
             ChatService.EchoLocal("Chat input");
             int retained = ChatService.LineCount;

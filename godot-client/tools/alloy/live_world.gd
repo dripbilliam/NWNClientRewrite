@@ -2664,7 +2664,7 @@ func _area_frame(session, world, settings, delta: float) -> void:
 			or timing.now_ms < 0 or timing.now_ms >= timing.get("day_length", 0):
 		_accept("Missing world timer milliseconds for Alloy")
 		return
-	if not _accept(session.gameplay_ui.chat.sync(_generation, timing)): return
+	if not _accept(session.gameplay_ui.chat.sync(_generation)): return
 	if not _accept(session.gameplay_ui.alloy_plates.sync_frame(world, _generation, session.camera_cutscene,
 			session.gameplay_ui.playing_options_active)): return
 	if not _sync_target(session, world): return

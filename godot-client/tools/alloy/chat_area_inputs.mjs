@@ -1,6 +1,33 @@
 // Installed local Chapter 1 only. Keep the server's area order, including the
 // controlled character, hidden creatures and repeated names. CX does the walk.
 import assert from 'node:assert/strict';
+import {RawWorldDeltas} from '../raw-world-deltas.cjs';
+
+// Sample the installed module clock after the last gameplay check in this
+// disposable session. Keep the initial area header fixed across hour updates.
+export function chatClockInputs(session) {
+  const timer = session.worldTimer;
+  const area = {time:{hour:session.commands.GetTimeHour()}};
+  const module = {minutesPerHour:session.module.nativeMinutesPerHour3b8};
+  assert.equal(module.minutesPerHour, timer.minutesPerHour);
+  const read = () => ({area, module, time:{hour:session.commands.GetTimeHour()}});
+  const initial = read();
+  const {year, month, day} = timer.calendar();
+  timer.setCalendar(year, month, day, 23, 0, 0, 0, 1);
+  const late = read();
+  timer.setTime(timer.time().day + 1, 0, 1);
+  const next = read();
+  assert.deepEqual([late.time.hour, next.time.hour], [23, 0]);
+  const deltas = new RawWorldDeltas();
+  return [initial, late, next].map((snapshot, index) => {
+    const scope = {connection:1, generation:1, serial:index + 1};
+    const update = deltas.plan({...scope, reuseArea:true, data:{...snapshot, objects:[]}});
+    assert.equal(update.bridgeMode, index === 0 ? 'full' : 'delta');
+    if (index > 0) assert.equal(update.bridgeReuseArea, true);
+    assert.equal(deltas.acknowledge(scope), true);
+    return update;
+  });
+}
 
 export async function chatAreaInputs(session) {
   const me = session.player;
