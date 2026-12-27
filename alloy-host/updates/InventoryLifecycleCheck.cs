@@ -159,6 +159,58 @@ namespace NWNAnalog.Upgrade
             Console.WriteLine("CX inventory withdrawal held=clear unrelated=kept reuse=clean sticky=clear release=clean");
         }
 
+        private static void CheckKeys(InventoryWindow view, InventoryInput input, int[] keys, List<string> events)
+        {
+            bool Press(int slot, bool ctrl = false) =>
+                InventoryService.StandaloneKey((uint)keys[slot], false, ctrl, false, null);
+
+            // Make a page change immediately observable, independently of the
+            // user's scroll animation and without advancing a synthetic clock.
+            view.Layout(Metrics.Scale * InventoryKnobs.Size.V, false, true, 1280, 800);
+            if (view.Page != 0 || !Press(4) || view.Page != 1 || !Press(3) || view.Page != 0)
+                throw new InvalidDataException("Inventory page keys did not reach CX.");
+            input.Modal = true;
+            if (Press(5, true) || Press(0) || view.SearchFocused || !view.Open)
+                throw new InvalidDataException("Inventory answered a covered key.");
+            input.Modal = false;
+            var other = new Window(0, 0, 0, 0) { OnKey = (_, _) => throw new InvalidDataException("Forwarded to a different editor.") };
+            try
+            {
+                UiHost.RequestKeyboard(other, true);
+                if (Press(5, true) || view.SearchFocused) throw new InvalidDataException("Inventory stole the keyboard.");
+            }
+            finally
+            {
+                UiHost.RequestKeyboard(other, false);
+                UiHost.Unregister(other);
+            }
+            if (Press(5) || !Press(5, true) || !InventoryService.StandaloneSearchFocused ||
+                !InventoryService.StandaloneKeyboard || !UiHost.AnyKeyboardOwner || view.Search.Length != 0)
+                throw new InvalidDataException("CX inventory did not start search with Ctrl+F.");
+            fixed (byte* f = "f\0"u8)
+            fixed (byte* accent = "é\0"u8)
+            {
+                uint key = (uint)keys[5];
+                if (!InventoryService.StandaloneKey(key, false, false, false, f) ||
+                    !InventoryService.StandaloneKey(key, false, true, false, f) ||
+                    !InventoryService.StandaloneKey(key, false, false, true, f) ||
+                    !InventoryService.StandaloneKey(0, false, false, false, accent) || view.Search != "fé")
+                    throw new InvalidDataException("Inventory lost Unicode or typed a modified key.");
+            }
+            if (!Press(2) || view.Search != "f" || !Press(1) || UiHost.AnyKeyboardOwner ||
+                InventoryService.StandaloneKeyboard || !view.Open || !Press(5, true) || !Press(2) ||
+                view.Search.Length != 0 || !Press(0) || !view.Open || UiHost.AnyKeyboardOwner)
+                throw new InvalidDataException("Enter or Escape failed to release CX search.");
+            int before = events.Count;
+            if (!Press(0) || view.Open || events.Count != before + 1 || events[^1] != "close" ||
+                Press(0) || Press(5, true))
+                throw new InvalidDataException("CX inventory close did not send exactly one status.");
+            InventoryService.SetStandaloneVisible(true, false);
+            view.Layout(Metrics.Scale * InventoryKnobs.Size.V, InventoryKnobs.Mode.V == InventoryKnobs.ModeScrolled,
+                InventoryKnobs.Search.V, 1280, 800);
+            Console.WriteLine("CX inventory keys=6 pages=1,0 search=utf8 modal=blocked foreign=blocked close=once");
+        }
+
         private static void Search(InventoryWindow view)
         {
             for (int y = (int)view.Y; y < view.Y + view.H; y += 3)
@@ -183,6 +235,7 @@ namespace NWNAnalog.Upgrade
             var data = players.RootElement.EnumerateArray().Single(p => p.TryGetProperty("trade", out _))
                 .GetProperty("trade").GetProperty("inventory");
             using var strings = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")!));
+            var keys = strings.RootElement.GetProperty("inventoryKeys").Deserialize<int[]>()!;
             var words = strings.RootElement.GetProperty("inventoryWords").Deserialize<Dictionary<uint, string>>()!;
             var previous = UiHost.Windows.ToArray();
             var frames = FrameRegistry.Global;
@@ -219,8 +272,16 @@ namespace NWNAnalog.Upgrade
                     if (!previous.SequenceEqual(UiHost.Windows)) throw new InvalidDataException("Inventory active before player.");
                     input.PlayerId = data.GetProperty("player").GetUInt32();
                     input.BeginBackpack(input.PlayerId);
-                    InventoryService.AttachStandalone(input);
-                    try { InventoryService.AttachStandalone(input); throw new InvalidDataException("Duplicate view accepted."); }
+                    int[] bad = (int[])keys.Clone();
+                    if (visit == 0) bad = bad[..^1];
+                    else if (visit == 1) bad[0] = 0;
+                    else bad[5] = bad[2];
+                    try { InventoryService.AttachStandalone(input, bad); throw new InvalidOperationException("Invalid key list accepted."); }
+                    catch (InvalidDataException e) when (e.Message.Contains("inventory")) { }
+                    if (!previous.SequenceEqual(UiHost.Windows) || UiHost.AnyKeyboardOwner || InventoryService.StandaloneKeyboard)
+                        throw new InvalidDataException("Failed key binding retained an inventory window or keyboard.");
+                    InventoryService.AttachStandalone(input, keys);
+                    try { InventoryService.AttachStandalone(input, keys); throw new InvalidDataException("Duplicate view accepted."); }
                     catch (InvalidOperationException e) when (e.Message.Contains("admission")) { }
                     var view = InventoryService.StandaloneWindow;
                     if (view == old || view.Open || view.Search != "" || view.Model.Count != 0 ||
@@ -290,6 +351,7 @@ namespace NWNAnalog.Upgrade
                     if (RadialService.OpenAt != null || menus.Count != 0)
                         throw new InvalidDataException("Withdrawn menu request retained an anchor or sent an action.");
                     Console.WriteLine($"CX inventory action hits={targets.Count} radial={clicks} flags=matched override=clean withdrawn=clean slots=private output=wire");
+                    CheckKeys(view, input, keys, events);
                     Search(view);
                     int count = events.Count;
                     if (visit == 0) InventoryService.ResetStandalone();
@@ -297,7 +359,8 @@ namespace NWNAnalog.Upgrade
                     input.EndBackpack();
                     old = view;
                     frames.Run(FramePhase.Start);
-                    if (view.Open || events.Count != count || view.Act != null || UiHost.HasPointerGrab || UiHost.AnyKeyboardOwner ||
+                    if (InventoryService.StandaloneKey((uint)keys[5], false, true, false, null) ||
+                        view.Open || events.Count != count || view.Act != null || UiHost.HasPointerGrab || UiHost.AnyKeyboardOwner ||
                         !previous.SequenceEqual(UiHost.Windows) || WindowSnap.HasSource(WindowSnap.Order.Inventory) ||
                         RustHost.PolicyIsHoldable(prefix) || TargetFire.CurrentCover != null || TextRig.InventoryHasFaces())
                         throw new InvalidDataException("Inventory retained resources or sent on release.");

@@ -209,6 +209,7 @@ public static unsafe partial class LiveClient
         icons.Set(item, (IconKind)kind, width, height, InputBit(rotate), names, new ReadOnlySpan<int>(rows, rowCount));
     }
 
+#if !NWNANALOG_STANDALONE
     private static void SetInventoryKeys(InventoryInput input, ReadOnlySpan<int> keys)
     {
         if (keys.Length != 22) throw new InvalidDataException("Missing inventory bindings.");
@@ -236,6 +237,7 @@ public static unsafe partial class LiveClient
         input.Kp8 = checked((uint)keys[i++]);
         input.Kp9 = checked((uint)keys[i++]);
     }
+#endif
 
     [UnmanagedCallersOnly]
     public static int CxInvBegin(int generation, uint owner, long view, int* keys, int keysCount, byte** words, int wordsCount,
@@ -255,11 +257,12 @@ public static unsafe partial class LiveClient
             var inv = area.BeginInventory(owner, view);
             try
             {
-                SetInventoryKeys(inv.Input, new ReadOnlySpan<int>(keys, keysCount));
                 ReadOnlySpan<uint> ids = [3731,7260,6685,6759,6758,6757,1518,123,335,1520,2220,67,553];
                 for (int i = 0; i < ids.Length; ++i) inv.Words.Add(ids[i], Text(words[i]));
 #if NWNANALOG_STANDALONE
-                InventoryService.AttachStandalone(inv.Input);
+                InventoryService.AttachStandalone(inv.Input, new ReadOnlySpan<int>(keys, keysCount));
+#else
+                SetInventoryKeys(inv.Input, new ReadOnlySpan<int>(keys, keysCount));
 #endif
             }
             catch { area.EndInventory(); throw; }
@@ -492,10 +495,14 @@ public static unsafe partial class LiveClient
                 *value = CX.Ui.UiHost.DispatchKey(code, modifiers) ? 1 : 0;
                 return 0;
             }
+#if NWNANALOG_STANDALONE
+            bool handled = InventoryService.StandaloneKey(checked((uint)key), InputBit(shift), InputBit(ctrl), InputBit(alt), text);
+#else
             bool search = InventoryService.StandaloneSearchFocused;
             bool handled = InventoryService.StandaloneKey(checked((uint)key), InputBit(shift), InputBit(ctrl), InputBit(alt));
             if (search && InventoryService.StandaloneSearchFocused && ctrl == 0 && alt == 0)
                 handled |= InventoryService.StandaloneText(Text(text));
+#endif
             *value = (handled ? 1 : 0) | (InventoryService.StandaloneKeyboard ? 2 : 0);
             return 0;
         }

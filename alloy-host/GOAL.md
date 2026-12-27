@@ -1273,6 +1273,12 @@ Self-approved only after verifying origin/main e8db0b90e601f11b767787f25214783d1
 
 Permit only clearing that exact retired click reference in the existing project-side InventoryWithdrawal.Bridge.cs partial with CX’s own invalid object value. Leave other items, actual double-click timing and actions, every standalone CX source file and all pristine sources untouched.
 
+### 155. Bind the inventory window's six physical keys at admission
+
+Self-approved after verifying origin/main ee380637f3c60167a0d98c85d47a58d7faa22ec4 with matching standalone bundle 285220d78947c29ab5ae97a235dd54fbbf57848b. The installed headless run obtained all 22 physical key settings from cx_inventory.gd. UiHost dispatched Escape, Enter, Backspace, Page Up, Page Down and Ctrl+F to a registered unbound CX inventory. None was consumed. All nine item hits reached the same window. InventoryWindow.Key captures six compile-time SDL constants with no binding input. A partial alone cannot supply these reads. Rewriting incoming keys as SDL codes or handling search and paging in NWNAnalog would duplicate or translate CX decisions.
+
+Permit a standalone-only local binding of these six values at the start of InventoryWindow.Key in the separate update checkout. Keep validation, per-window values and the real modifier and UTF-8 inputs in the NWNAnalog InventoryKeys.Bridge.cs file. Use CX's own keyboard owner and modal suppression state, DispatchKey, DispatchText and original inventory handlers. Require actual settings at every player admission. Preserve the detached self-check defaults, original game, pristine trees and quantity prompt. This does not authorize edits to pointer routing or the gold prompt.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

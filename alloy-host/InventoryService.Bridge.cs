@@ -28,8 +28,6 @@ namespace CX.Services.Inventory
         internal static InventoryInput? StandaloneInput { get; private set; }
         internal static InventoryWindow StandaloneWindow => _viewAttached ? _inv :
             throw new InvalidOperationException("No attached CX player inventory.");
-        internal static bool StandaloneSearchFocused => _viewAttached && _inv.SearchFocused;
-        internal static bool StandaloneKeyboard => _viewAttached && (_window!.WantsKeyboard || _gold.Open);
         private static string PolicyPrefix => InventoryKnobs.G.Name + ".";
 
         internal static void InstallStandalone(ExtenderLog log, HookService hooks, InventoryInput input)
@@ -69,7 +67,7 @@ namespace CX.Services.Inventory
             UiHost.Unregister(_goldState.Win);
         }
 
-        internal static void AttachStandalone(InventoryInput input)
+        internal static void AttachStandalone(InventoryInput input, ReadOnlySpan<int> keys)
         {
             if (_viewAttached || !ReferenceEquals(input, StandaloneInput) || !input.HasPlayerRepository)
                 throw new InvalidOperationException("Invalid CX inventory admission.");
@@ -78,6 +76,7 @@ namespace CX.Services.Inventory
             {
                 if (!_ready) StartPlayerWindows();
                 _skin.Raw.BindCatalog(files);
+                _inv.BindWindowKeys(keys);
                 _inv.Word = input.Word;
                 UiHost.Register(_window!);
                 UiHost.Register(_carry.Win!);
@@ -97,6 +96,7 @@ namespace CX.Services.Inventory
         {
             if (!_ownsRegistration) return;
             _viewAttached = _ready = false;
+            if (StandaloneInput != null) StandaloneInput.Modal = false;
             RustHost.InvSetArmed(false);
             _inv.HoverItem = null;
             _inv.Hide();
