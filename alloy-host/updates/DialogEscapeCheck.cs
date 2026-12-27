@@ -43,7 +43,6 @@ public sealed unsafe partial class DialogService
             DialogKnobs.Anim.SetTransient(false);
             foreach (bool stock in new[] { false, true })
             foreach (string first in new[] { "menu", "bag", "dialog" })
-            foreach (string route in new[] { "client", "dispatch", "pump" })
             {
                 bool popup = first == "menu";
                 bool top = first == "dialog";
@@ -68,21 +67,33 @@ public sealed unsafe partial class DialogService
                 if (!bag.Open || !_open || inventory.SuppressChords || inventory.Band != (top ? UiLayer.BelowNui : UiLayer.AboveNui) ||
                     _window!.Band != (top ? UiLayer.AboveNui : UiLayer.BelowNui))
                     throw new InvalidDataException("Missing inventory and dialogue overlap.");
-                var under = new UiInputService.EscUnder(false, false, 0);
-                bool used = route switch
+                void Press()
                 {
-                    "pump" => UiInputService.PumpKeyDown(escape, 0, under) || UiInputService.RouteKeyDown(escape, 0, false, under),
-                    "dispatch" => UiHost.DispatchKey(escape, 0),
-                    _ => LiveClient.DialogKey(escape, false, false, false, true, false)
-                };
-                string result = !_open ? "dialog" : !bag.Open ? "bag" : popup && !RadialService.StandaloneOpen ? "menu" : "none";
-                Console.WriteLine($"CX dialog order stock={stock} top={first} route={route} result={result} handled={used}");
-                if (menu.Selection != selection || chat.Events.Count != 0) throw new InvalidDataException("Unexpected keyboard output.");
-                if (RadialService.StandaloneOpen) RadialService.CloseStandalone();
-                if (bag.Open) InventoryService.SetStandaloneVisible(false, false);
-                if (_open && !LiveClient.DialogKey(escape, false, false, false, true, false))
-                    throw new InvalidDataException("Uncovered dialog missed Escape.");
+                    if (!LiveClient.DialogKey(escape, false, false, false, true, false) ||
+                        menu.Selection != selection || chat.Events.Count != 0)
+                        throw new InvalidDataException("Unexpected Escape result.");
+                }
+
+                if (popup)
+                {
+                    Press();
+                    if (RadialService.StandaloneOpen || !bag.Open || !_open)
+                        throw new InvalidDataException("Escape passed through the menu.");
+                }
+                // The stock panel is drawn by GuiPass. Raising a dormant overlay
+                // must never put that stock panel above the live inventory.
+                bool dialogFirst = !stock && top;
+                if (!dialogFirst)
+                {
+                    Press();
+                    if (bag.Open || !_open || _dialogId != owner || _pageId != id)
+                        throw new InvalidDataException("Escape passed through the inventory.");
+                }
+                Press();
+                if (_open || bag.Open != dialogFirst || UiHost.AnyKeyboardOwner || UiHost.HasPointerGrab)
+                    throw new InvalidDataException("Escape did not release the correct window.");
                 LiveClient.CheckKeyOutput(area, serial, owner, id, uint.MaxValue, true);
+                Console.WriteLine($"CX dialog order stock={stock} top={first} dialogFirst={dialogFirst} abort=1 other=unchanged");
                 present();
             }
         }

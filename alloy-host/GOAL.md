@@ -1505,6 +1505,12 @@ Verified project 2621014bb7b12b8368aa378109e97f60ebc9b28a on origin/main with ma
 
 Self-approved under the existing conversation clipboard scope. On the isolated branch add one standalone output at the end of DialogService.Copy. Deliver its finished text and whether it came from raw message bytes through DialogKeys.Bridge.cs. Bind and release the callback with that window. Use the existing client clipboard queue and CX color parser on raw messages only. Keep the original game path, SelectableText, keyboard classifier, selection and all other clipboard users unchanged. Verify the queued text before OS delivery without accessing the user's clipboard.
 
+### 194. Bind the v0.18.6 conversation key handler to the actual presentation
+
+Verified project 7003421a1adcc076f1a2dc8f40686f21f12bc701 on origin/main with bundle 8848dcd58463bdf83fba2aae435d7bd894197e8a. Both installed catalogs showed the same wrong owner. Direct stock dispatch skipped the popup and inventory. The overlay modal walk skipped the higher inventory. UiHost.DispatchKey accepted their actual keys and resolved both layers. With the overlay preference above NUI but a stock conversation active, even this walk delivered Escape to the dormant overlay through the stock visibility input. Supplying different inventory keys or reordering windows in the client would bypass CX's own keyboard owner.
+
+Self-approved project-only window binding. Keep the overlay's existing HandleKey on its actual visible window. Give the installed stock handler only inputs unconsumed by CX's normal key dispatch. Keep all key choices, focus and layer ordering in CX. Check both settings against the installed inventory and Quickbar popup. No change to the standalone source branch. The earlier input pump for server windows needs separate layout and binding checks.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

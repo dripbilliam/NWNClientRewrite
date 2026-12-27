@@ -64,8 +64,9 @@ public static unsafe partial class LiveClient
         if (key == 0 || !foreground || chatOwnsKey) return false;
         int mods = WindowFieldKeys.Modifiers(shift, ctrl, alt);
         var end = OpenDialogEnd();
-        bool handled = DialogService.StandaloneStock ? DialogService.HandleKey(key, mods) :
-            DialogService.StandaloneVisible && CX.Ui.UiHost.DispatchKeyPumpSwallow(key, mods);
+        if (!DialogService.StandaloneVisible && !DialogService.StandaloneStock) return false;
+        bool handled = CX.Ui.UiHost.DispatchKey(key, mods) ||
+            (DialogService.StandaloneStock && DialogService.HandleKey(key, mods));
         if (handled) FinishDialogEnd(end);
         return handled;
     }

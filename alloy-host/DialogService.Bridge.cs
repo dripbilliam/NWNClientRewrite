@@ -81,6 +81,8 @@ public sealed unsafe partial class DialogService
             _portraits = new DialogPortrait();
             if (observe) _observation = new();
             _window.DrawContent = DrawWithPortrait;
+            // An installed stock panel has no place in this overlay's z-order.
+            _window.OnKey = static (key, mods) => _visible && HandleKey(key, mods);
         }
         catch { ReleaseStandalone(); throw; }
     }
