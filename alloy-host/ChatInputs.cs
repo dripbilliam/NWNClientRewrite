@@ -195,7 +195,7 @@ public static unsafe partial class LiveClient
                 VoiceMenu.Panel.CancelGrab();
             }
 #if NWNANALOG_STANDALONE
-            chat.ModuleClock = (hour, minutesPerHour);
+            ChatService.SetStandaloneClock(chat, hour, minutesPerHour);
 #else
             ChatService.SetStandaloneClock(hour, minutesPerHour);
 #endif

@@ -530,6 +530,7 @@ foreach ($sessionLog in $log,$modelLog) {
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog report observed=True vertices=[1-9]\d* stale=refused pick=matched$').Count -ne 1) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog report observed=False vertices=[1-9]\d* stale=refused pick=matched$').Count -ne 1) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX chat overlap stock=(True|False) first=typing second=abort$').Count -ne 4) -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat module hours=3 early=3 drawn=3 midnight=retained stale=refused invalid=2 history=stable').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat completion reads=8 loss=1 order=reversed cycle=stable duplicates=collapsed hidden=excluded self=excluded tell=closed travel=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat keys enter=2 scalar=1 erase=2 copy=1 cut=1 paste=1 slash=2 cancel=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat surfaces=2 text=owned focus=released travel=retained disconnect=clean').Count -ne 2 -or

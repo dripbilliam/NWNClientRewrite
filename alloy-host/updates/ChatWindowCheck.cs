@@ -35,6 +35,7 @@ internal static unsafe class ChatWindowCheck
         }
         void RefuseRetired()
         {
+            ChatClockCheck.RefuseRetired(input);
             try { Key(0); }
             catch (InvalidOperationException e) when (e.Message == "Retired chat keyboard.") { return; }
             throw new InvalidDataException("A retired area retained the keyboard.");
@@ -188,6 +189,7 @@ internal static unsafe class ChatWindowCheck
             ChatService.Open();
             if (!ChatService.WantsKey || ChatService.LineCount != retained)
                 throw new InvalidDataException("CX lost the active connection on area return.");
+            ChatClockCheck.Returned(present);
         }
         finally
         {

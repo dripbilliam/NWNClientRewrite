@@ -1,8 +1,20 @@
 #if NWNANALOG_STANDALONE
-namespace NWNAnalog.AlloyHost;
+using NWNAnalog.AlloyHost;
 
-internal sealed unsafe partial class ChatConnection
+namespace CX.Services.Chat;
+
+public sealed unsafe partial class ChatService
 {
-    internal (int Hour, int MinutesPerHour) ModuleClock { get; set; } = (-1, 0);
+    private static (int Hour, int MinutesPerHour) WindowModuleClock => _session?.Clock ?? (-1, 0);
+
+    internal static void SetStandaloneClock(ChatConnection input, int hour, int minutesPerHour)
+    {
+        if (_session is not { Area: true } session || input != session.Input)
+            throw new InvalidOperationException("Retired chat clock.");
+
+        session.Clock = (hour, minutesPerHour);
+        // The pending chat lines arrive before the next UI frame.
+        PollGameClock();
+    }
 }
 #endif

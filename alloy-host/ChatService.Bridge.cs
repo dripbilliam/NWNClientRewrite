@@ -20,6 +20,7 @@ public sealed unsafe partial class ChatService
         internal readonly SlashChord Slash = new();
         internal Window? Above;
         internal bool Area;
+        internal (int Hour, int MinutesPerHour) Clock = (-1, 0);
     }
 
     private static Session? _session;

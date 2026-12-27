@@ -1541,6 +1541,12 @@ Verified project 9beb4b5f3d6c929d48cf3f5133993bd70b2a4955 on origin/main with ma
 
 Self-approved under the existing chat completion scope only. Read the admitted area from ChatService.Bridge.cs and ChatCompletion.cs at the original object walk in isolated ChatService.Complete.cs. Let CX use the controlled ID, position, creature IDs, visibility, byte names and positions in place of executable pointers. Retain the original distance calculation, sorting, roster, cleaning, token and cycle logic. No extra editor or candidate provider, no invented game pointers, no changes to Rust, original-game startup, send actions or UI settings.
 
+### 200. Supply the server calendar to the existing v0.18.6 chat clock
+
+Verified project 8511eb47c1a4df12a0f1da71b52179e0845d678d on origin/main and matching standalone bundle 5d6f0b18e4ca0f536a35e863ad446e9d304b60c4. Restoring the server clock in the desktop header and feeding it to the connection gave 13, 23 and 0 at two minutes per hour. The unchanged CX window produced six lines with invalid game time on two visits. PollGameClock reads exclusively through GameModule and clears its private hour on every frame without an original executable. A separate input field cannot reach the read. Writing CX clock fields externally would bypass its own validation and anchor logic.
+
+Self-approved under the chat clock input only. Bind hour and MinutesPerHour to the real chat session in ChatClock.Bridge.cs. Use the same PollGameClock when the input arrives before pending messages and during the existing frame poll. On the isolated branch change only the CNWCModule read in ChatService.Config.cs for the standalone build. Preserve the original hour checks, rate defaults, monotonic anchor, interpolation, formatting and reset. Keep the clock across a same-module area move and retire it with the connection. No alteration to game startup, animation clocks, server messages, time policy or Rust.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
