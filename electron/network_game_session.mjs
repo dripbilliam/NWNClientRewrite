@@ -794,7 +794,7 @@ export class NetworkGameSession extends EventEmitter {
    this.off('message',onMessage);
   }
  }
- async assignQuickbar({areaId,areaGeneration,index,button,sourceCell}){
+ async assignQuickbar({areaId,areaGeneration,index,button,sourceCell,displayed,displayedAdmission}){
   const actor=this.controlledActor(areaId,areaGeneration),b=button??{type:0},normalized=Object.fromEntries(Object.keys(emptyQuickbarButton()).filter(k=>Object.hasOwn(b,k)).map(k=>[k,structuredClone(b[k])]));
   // The wire's omitted secondary-item field means OBJECT_INVALID. Reflect
   // that same value in the client-owned layout rather than retaining a zero
@@ -803,7 +803,7 @@ export class NetworkGameSession extends EventEmitter {
   // A CX inventory release names one disclosed source. Existing bar buttons
   // are independent of that view and may be rearranged after it closes.
   const fromInventory=this.world.cxInventory&&sourceCell!==undefined;
-  const previous=fromInventory?structuredClone(this.world.quickbar[index]):null;
+  const previous=fromInventory?structuredClone(displayed):null;
   // The existing hand can be replaced without changing a single button field.
   // A restored shortcut may have its own disclosure before the first inventory.
   const other=previous?.type===1?this.world.registry.get(previous.itemId):null;
@@ -835,6 +835,7 @@ export class NetworkGameSession extends EventEmitter {
   };
   if(fromInventory){
    requireShortcutSource();
+   if((displayedAdmission??null)!==(admission??null))throw Error('Inventory shortcut hand changed');
    const tables=await this.objectRules.itemShortcutTables();
    if(this.controlledActor(areaId,areaGeneration)!==actor)throw Error('Native quickbar assignment retired');
    requireShortcutSource();

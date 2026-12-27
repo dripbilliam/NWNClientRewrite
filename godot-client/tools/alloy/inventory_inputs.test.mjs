@@ -151,7 +151,38 @@ test('CX character record sends scoped pages and rejects old clicks after the sa
  assert.deepEqual(report.alloySheetSends.map(r=>[r.actorLifetime,r.subjectLifetime,r.page]),[[prior,prior,0],[current,current,2]]);
 });
 
-if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar releases carry both enchanted items through the native sender',async t=>{
+// Use a pipe to give the real desktop the actual session buttons between
+// releases. This also checks stale header rejection before native dispatch.
+async function inventoryDesktop(t){
+ const {spawn}=await import('node:child_process');
+ const {createInterface}=await import('node:readline');
+ const {once}=await import('node:events');
+ const {fileURLToPath}=await import('node:url');
+ const child=spawn(process.env.NWNANALOG_CHECK_SHORTCUT_RUNTIME,
+  ['--headless','--audio-driver','Dummy','--no-header','--path',fileURLToPath(new URL('../../',import.meta.url)),
+   '--script','res://tools/alloy/inventory_shortcut_check.gd'],{windowsHide:true,timeout:45000});
+ const closed=once(child,'close'),prefix='CX desktop request=';
+ let errors='';
+ child.stderr.setEncoding('utf8').on('data',text=>{errors+=text});
+ const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+ t.after(async()=>{
+  child.stdin.end();
+  const [code]=await closed;
+  assert.equal(code,0,errors);
+  assert.doesNotMatch(errors,/SCRIPT ERROR|ERROR:/);
+ });
+ return async(event,buttons)=>{
+  child.stdin.write(JSON.stringify({event,buttons})+'\n');
+  for(;;){
+   const {value,done}=await lines.next();
+   if(done)throw Error('Inventory desktop stopped before submitting the release. '+errors);
+   if(value.startsWith(prefix))return JSON.parse(value.slice(prefix.length));
+  }
+ };
+}
+
+if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar releases carry enchanted items and both equipped hands through the native sender',async t=>{
+ const release=await inventoryDesktop(t);
  const cleric=JSON.parse(readFileSync(process.env.NWNANALOG_SPELL_PLAYERS,'utf8')).find(p=>p.trade);
  const {items,player,areaId,owned}=cleric.trade.inventory;
  const {openLocalModule}=await import('../../../scripts/local-module.mjs');
@@ -165,7 +196,7 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
  assert.deepEqual(child.item.properties,items.find(i=>i.id===owned.original).item.properties);
  const backpack=items.filter(i=>i.channel==='R');
  assert.equal(backpack.length,2);
- const prefix='CX inventory shortcut requests=';
+ const prefix='CX inventory shortcut events=';
  const slots=/^CX inventory quickbar custom=(True|False) item=([0-9a-f]+) button=(\d+) policy=matched blocked=clean held=1 sticky=1$/;
  const pair=cleric.itemButtons.find(b=>b.secondaryItemId);
  assert.ok(pair);
@@ -178,10 +209,10 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
   assert.equal(requests.length,1);
   const hits=lines.map(l=>l.match(slots)).filter(Boolean);
   assert.deepEqual(hits.map(h=>h[1]),['False','True','False','False','True','True']);
-  const messages=JSON.parse(requests[0].slice(prefix.length));
+  const events=JSON.parse(requests[0].slice(prefix.length));
   const handHits=lines.map(l=>l.match(worn)).filter(Boolean);
   assert.equal(handHits.length,8);
-  assert.equal(messages.length,20);
+  assert.equal(events.length,20*18);
   for(const [visit,original] of backpack.entries()){
    const {s,sent}=harness(),replies=[];
    t.after(()=>s.disconnect());
@@ -197,7 +228,7 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
    const order=visit?[...hands].reverse():hands;
    // Each bar receives two enchanted drops followed by both hands. The
    // final two drops come from the open owned container.
-   for(const [index,message] of messages.slice(10*visit,10*visit+10).entries()){
+   for(let index=0;index<10;index++){
     const bar=Math.floor(index/4),offset=index%4;
     const equipment=bar<2 && offset>=2,paired=equipment && offset===3;
     if(index===8){
@@ -207,6 +238,9 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
      world.apply({kind:'object-updates',complete:true,records:[
       {action:'inventory',channel:'C',operation:'P',pageCount:owned.pageCount},received(child)]});
     }
+    const start=18*(10*visit+index);
+    const message=await release(events.slice(start,start+18),world.quickbar);
+    assert.deepEqual(message.displayed,world.quickbar[message.index]);
     const hit=hits[visit*3+bar];
     let source,expected;
     if(equipment){
@@ -243,6 +277,8 @@ if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar rele
      assert.equal(message.sourceCell.receipt,owned.receipt);
     }
     const before=structuredClone(world.quickbar);
+    await command({...message,displayed:{...message.displayed,type:4}});
+    assert.equal(replies.shift().accepted,false);
     await command({...message,sourceCell:{...message.sourceCell,inventoryAdmission:source.inventoryAdmission+1}});
     assert.equal(replies.shift().accepted,false);
     assert.equal(sent.length,0);
@@ -975,6 +1011,12 @@ test('CX stack splits require the same admission, cell and count and send only t
  assert.deepEqual(sent[1],[...splitItemRequest({itemId,amount:4})]);
 });
 
+function destination(w,index){
+ const displayed=structuredClone(w.quickbar[index]);
+ const other=displayed.type===1?w.registry.get(displayed.itemId):null;
+ return {displayed,displayedAdmission:other?.inventoryAdmission??null};
+}
+
 function shortcutRules(){
  const baseitems={orderedRows:[]};
  baseitems.orderedRows[75]={EquipableSlots:'16',WeaponType:'1',WeaponSize:'3',WeaponWield:'0',QBBehaviour:'0'};
@@ -998,7 +1040,7 @@ test('CX inventory shortcuts use the item setter for variants, restrictions and 
   add(unknown,75,{identified:0}),add(unusable,75,{canUse:0})]});
  const assign=async(itemId,index,accepted=true)=>{
   const item=w.registry.get(itemId),before=sent.length;
-  await dispatch({kind:'native-quickbar-assign',generation:2,areaId:AREA,actorId:PC,index,
+  await dispatch({kind:'native-quickbar-assign',generation:2,areaId:AREA,actorId:PC,index,...destination(w,index),
    button:{type:1,itemId,intParam:0xff00ff},
    sourceCell:{...item.inventoryLocation,inventoryAdmission:item.inventoryAdmission,stack:1}});
   const reply=replies.shift();
@@ -1042,15 +1084,24 @@ test('CX inventory shortcuts retire a pending pair when the other hand leaves it
  const replace=()=>receive({...right,operation:'D'},right);
  const first={type:1,itemId:main,secondaryItemId:0x7f000000,intParam:0xff00ff};
  const seed=()=>w.applyQuickbar({entries:[{index:1,button:first,items:[]}]});
- const send=async()=>{
+ const send=async(target=destination(w,1))=>{
   const hand=w.registry.get(off);
-  await dispatch({kind:'native-quickbar-assign',generation:2,areaId:AREA,actorId:PC,index:1,
+  await dispatch({kind:'native-quickbar-assign',generation:2,areaId:AREA,actorId:PC,index:1,...target,
    button:{type:1,itemId:off,intParam:0xff00ff},
    sourceCell:{...hand.inventoryLocation,inventoryAdmission:hand.inventoryAdmission,stack:1}});
   return replies.shift();
  };
  receive(right,left);
  seed();
+ s.objectRules.itemShortcutTables=shortcutRules;
+ const displayed=destination(w,1);
+ w.applyQuickbar({entries:[{index:1,button:{type:0},items:[]}]});
+ assert.equal((await send(displayed)).accepted,false);
+ seed();
+ replace();
+ assert.equal((await send(displayed)).accepted,false);
+ assert.equal((await send({})).accepted,false);
+ assert.equal(sent.length,0);
  const admission=w.registry.get(main).inventoryAdmission;
  s.objectRules.itemShortcutTables=async()=>{replace();return shortcutRules();};
  assert.equal((await send()).accepted,false);
@@ -1107,7 +1158,7 @@ test('CX inventory shortcuts follow the original item and current owned bag thro
  };
  const send=async(sourceCell,accepted,index=1)=>{
   const count=sent.length;
-  await dispatch({...msg,index,sourceCell});
+  await dispatch({...msg,index,sourceCell,...destination(w,index)});
   const result=replies.shift();
   assert.equal(result.accepted,accepted,result.text??'unexpected assignment');
   if(accepted)assert.deepEqual(sent.slice(count),[[...quickbarAssignmentRequest({index,button:btn})]]);
@@ -1159,7 +1210,7 @@ test('CX inventory shortcuts follow the original item and current owned bag thro
  const oldBar=structuredClone(w.quickbar);
  const sendGameMessage=peer.sendGameMessage;
  peer.sendGameMessage=async()=>{await update(erase,parent);};
- await dispatch({...msg,index:7,sourceCell:cell()});
+ await dispatch({...msg,index:7,sourceCell:cell(),...destination(w,7)});
  assert.equal(replies.shift().accepted,false);
  assert.deepEqual(w.quickbar,oldBar);
  peer.sendGameMessage=sendGameMessage;
@@ -1167,7 +1218,7 @@ test('CX inventory shortcuts follow the original item and current owned bag thro
  w.registry.addObjectAtPos(partner,{id:partner,objectType:5,areaId:AREA});
  const before=structuredClone(w.quickbar[6]);
  peer.sendGameMessage=async()=>{w.localObjectId=partner;};
- await dispatch({...msg,index:6,sourceCell:cell()});
+ await dispatch({...msg,index:6,sourceCell:cell(),...destination(w,6)});
  assert.equal(replies.shift().accepted,false);
  assert.deepEqual(w.quickbar[6],before);
 });

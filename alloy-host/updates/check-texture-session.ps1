@@ -416,7 +416,9 @@ if ($LASTEXITCODE -or (Select-String -LiteralPath $moveLog -Pattern 'SCRIPT ERRO
 }
 Get-Content -LiteralPath $moveLog | Select-String '^CX quickbar commands' | ForEach-Object { $_.Line }
 $priorMoves = $env:NWNANALOG_CHECK_QUICKBAR_MOVES
+$priorRuntime = $env:NWNANALOG_CHECK_SHORTCUT_RUNTIME
 try {
+    $env:NWNANALOG_CHECK_SHORTCUT_RUNTIME = $godot
     $env:NWNANALOG_CATALOG_TEST_INSTALL = $game
     $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $moveLog
     $packets = & node --test --test-name-pattern="CX installed quickbar (moves|releases)" "$source/tools/alloy/inventory_inputs.test.mjs"
@@ -428,6 +430,7 @@ try {
     $packets | Select-String 'CX move packets verified|CX inventory shortcut packets=' | ForEach-Object { $_.Line }
 } finally {
     $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $priorMoves
+    $env:NWNANALOG_CHECK_SHORTCUT_RUNTIME = $priorRuntime
     $env:NWNANALOG_CATALOG_TEST_INSTALL = $catalogBefore
 }
 foreach ($sessionLog in $log,$modelLog) {

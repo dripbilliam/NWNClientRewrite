@@ -745,7 +745,14 @@ func assign(index: int,binding: Dictionary,source_cell: Dictionary = {}) -> void
 	# Inventory releases carry CX's SetButtonItem argument to the native setter.
 	var button: Dictionary=item_binding(binding) if source_cell.is_empty() and int(binding.get("type",0))==1 else FeatRadial.binding(int(binding.intParam),int(binding.get("auxiliary",(int(binding.intParam)>>16)&65535))) if int(binding.get("type",0))==4 else binding
 	var request_data := {"kind":"native-quickbar-assign","index":index,"button":button}
-	if not source_cell.is_empty(): request_data.sourceCell = source_cell
+	if not source_cell.is_empty():
+		var accepted: Array = state.get("quickbar", [])
+		if index >= mini(accepted.size(), quick_bindings.size()) or accepted[index] != quick_bindings[index]: return
+		var shown: Dictionary = quick_bindings[index]
+		request_data.sourceCell = source_cell
+		request_data.displayed = shown.duplicate(true)
+		if int(shown.get("type", 0)) == 1:
+			request_data.displayedAdmission = objects.get(int(shown.itemId), {}).get("inventoryAdmission")
 	command(request_data)
 func swap_quickbar_slots(source: int, target: int) -> void:
 	# CX already checked the custom bar's lock when it took the drag.

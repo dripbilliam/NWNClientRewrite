@@ -10,7 +10,6 @@ var commands := {}
 var serial := 0
 const Trade := preload("res://tools/alloy/menu_trade_check.gd")
 var trade_rows := []
-var player_inventory := {}
 var trade_index := 0
 var trade_record := {}
 
@@ -33,46 +32,15 @@ func install(catalog, root: String) -> bool:
 	for player in players:
 		if player.has("trade"):
 			trade_rows = player.trade.items
-			player_inventory = player.trade.inventory
 	return trade_rows.size() == 9
 
 # During the two Vulkan visits the managed check writes the actual CX
 # releases into the same extension array used by cx_inv_event.
 func inventory_actions(events: Array) -> int:
 	if events.size() != 20 * 18: return 1
-	var desktop = preload("res://systems/native_game_desktop.gd").new()
-	var inventory = preload("res://systems/native_inventory.gd").new()
-	var panel = preload("res://tools/alloy/cx_inventory.gd").new()
-	inventory.add_child(panel)
-	var actor := int(player_inventory.player)
-	inventory.controlled_id = actor
-	panel.inventory = inventory
-	panel.player = actor
-	panel.ui = {"desktop":desktop}
-	desktop.actor_id = actor
-	desktop.generation = 1
-	desktop.area_id = int(player_inventory.areaId)
-	desktop.objects[actor] = {"id":actor}
-	desktop.rules.text = policy.rules.text
-	inventory.containers["C"] = int(player_inventory.owned.items[0].id)
-	inventory.inventories["C"] = {"receipt":int(player_inventory.owned.receipt)}
-	for row in player_inventory.items + player_inventory.owned.items:
-		if row.channel not in ["R", "C", "I"]: continue
-		var id := int(row.id)
-		inventory.objects[id] = row
-		desktop.objects[id] = row
-		panel._published[id] = [[row.get("nativeLifetime"), row.clientKnownLifetime, row.inventoryAdmission],
-				row.item, row.owner, row.channel, row.get("x"), row.get("y"), 0, 0, inventory._action_cell(id)]
-	var requests := []
-	desktop.request.connect(func(request): requests.append(request.duplicate(true)))
 	for offset in range(0, events.size(), 18):
-		var event := events.slice(offset, offset + 18)
-		if event[0] != "quickbar" or not panel._action(event).is_empty(): break
-	panel.ui = null
-	inventory.free()
-	desktop.free()
-	if requests.size() != 20: return 1
-	print("CX inventory shortcut requests=", JSON.stringify(requests))
+		if events[offset] != "quickbar": return 1
+	print("CX inventory shortcut events=", JSON.stringify(events))
 	return 0
 
 # Each order check borrows the facts and actions of one installed item.

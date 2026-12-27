@@ -326,11 +326,18 @@ func _trade() -> void:
 	desktop.objects[ITEM] = bag
 	var shortcut := ["quickbar",ITEM,0,25,0xff00ff,0,"","",0,0,0,0,0,0,0,0,-1,0]
 	before = sent.size()
+	_check(panel._action(shortcut).is_empty() and sent.size() == before, "shortcut used an absent bar")
+	for i in 36: desktop.quick_bindings.append({"type":0})
+	desktop.state.quickbar = desktop.quick_bindings.duplicate(true)
+	desktop.state.quickbar[25] = {"type":1,"itemId":ITEM,"intParam":0xff00ff}
+	_check(panel._action(shortcut).is_empty() and sent.size() == before, "shortcut used a newer header")
+	desktop.quick_bindings = desktop.state.quickbar.duplicate(true)
 	bag.inventoryAdmission += 1
 	_check(panel._action(shortcut).is_empty() and sent.size() == before, "shortcut followed a reused item id")
 	bag.inventoryAdmission -= 1
 	_check(panel._action(shortcut).is_empty() and sent.size() == before + 1 and sent.back().kind == "native-quickbar-assign"
 			and sent.back().index == 25 and sent.back().sourceCell == inventory._action_cell(ITEM)
+			and sent.back().displayed == desktop.quick_bindings[25] and sent.back().displayedAdmission == bag.inventoryAdmission
 			and sent.back().button.itemId == ITEM and sent.back().button.intParam == 0xff00ff, "lost CX shortcut or source")
 	before = sent.size()
 	bag.inventoryLocation = {"channel":"I","ownerId":ACTOR,"slot":2}
