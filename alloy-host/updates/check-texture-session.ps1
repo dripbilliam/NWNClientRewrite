@@ -516,6 +516,8 @@ foreach ($sessionLog in $log,$modelLog) {
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog retry overlay page=0 receipt=\d+ stale=refused cleared=True$').Count -ne 2) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX ending stock=(True|False) offered=False local=True retired=True$').Count -ne 4) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX ending stock=(True|False) offered=True local=False retired=True$').Count -ne 4) -or
+        ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog report observed=True vertices=[1-9]\d* stale=refused pick=matched$').Count -ne 1) -or
+        ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog report observed=False vertices=[1-9]\d* stale=refused pick=matched$').Count -ne 1) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX stock restart empty=True stale=refused$').Count -ne 2) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog resident disconnect hardClose=(False|True) released=clean$').Count -ne 2) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog pages rows=2,1 ordinal=0 hidden=drawn portrait=matched missing=empty released=clean$').Count -ne 2) -or

@@ -1487,6 +1487,12 @@ Self-approved the project bridge access only after verifying project 6b4f3f3c533
 
 For the approved close input and local result only, expose the owner and page of CX's open EndDialog node read-only in DialogService.Bridge.cs and connect CX's SoftClose for server dismissal. Keep Close for the installed panel's records and teardown. Observe only a close during the same input dispatch for the same receipt. Leave the stock latch, node classifier, Select, animation and action handling in CX. No edits to either CX checkout or changes to network packets.
 
+### 191. Restore opt-in v0.18.6 dialogue evidence from the active CX window
+
+Self-approved read-only project bridge access after verifying e240b9f346e434be9b3256576f81702f4de7d495 on origin/main with matching standalone bundle ea0e58f11348ab0bd0d10c5581836a526b301b07. ConversationInputs.cs line 41 still failed with CS0117. MouseOverUi and SnapRectOut describe the whole panel. They cannot supply the server IDs, current selectable rows or individual hits required by the existing live check. The public draw list contains other windows and can merge commands.
+
+Expose diagnostics only when the client requests them. Observe the current CX frame, row IDs, speaker and private HitTestContent in DialogDiagnostics.Bridge.cs and measure only the original draw inside the attached window callback. Refuse stale layout and draw evidence and release the observer with the window. No input routing, ownership changes or edits to CX sources.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

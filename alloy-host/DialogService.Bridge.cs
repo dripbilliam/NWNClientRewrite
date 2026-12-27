@@ -34,7 +34,11 @@ public sealed unsafe partial class DialogService
         if (TextRig.RecordingPortrait != null) throw new InvalidOperationException("Nested dialog draw.");
         art.SetImage(_frame?.PortraitResref);
         TextRig.RecordingPortrait = art;
-        try { Draw(); }
+        try
+        {
+            if (_observation == null) Draw();
+            else _observation.ObserveDraw();
+        }
         finally
         {
             TextRig.RecordingPortrait = null;
@@ -50,7 +54,7 @@ public sealed unsafe partial class DialogService
         send(owner, reply, abort, page);
     }
 
-    internal static void AttachWindow(ExtenderLog log, HookService hooks, Action<uint, uint, byte, uint> send)
+    internal static void AttachWindow(ExtenderLog log, HookService hooks, Action<uint, uint, byte, uint> send, bool observe)
     {
         ArgumentNullException.ThrowIfNull(log);
         ArgumentNullException.ThrowIfNull(hooks);
@@ -68,6 +72,7 @@ public sealed unsafe partial class DialogService
                 throw new InvalidOperationException("CX declined the standalone dialog window.");
             _skin.Raw.BindCatalog(TexRegistry.TextureFiles);
             _portraits = new DialogPortrait();
+            if (observe) _observation = new();
             _window.DrawContent = DrawWithPortrait;
         }
         catch { ReleaseStandalone(); throw; }
@@ -91,6 +96,7 @@ public sealed unsafe partial class DialogService
             _log = null;
             StandaloneActive = false;
             _reply = null;
+            _observation = null;
             _portraits?.SetImage(null);
             _portraits = null;
             _skin.Raw.ReleaseStandalone();

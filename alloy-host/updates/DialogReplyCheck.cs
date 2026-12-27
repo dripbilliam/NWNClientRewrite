@@ -16,7 +16,7 @@ public sealed unsafe partial class DialogService
             throw new InvalidDataException("Missing attached module or occupied dialog window.");
         void RejectDuplicate()
         {
-            try { AttachWindow(log, hooks, LiveClient.PublishDialogReply); }
+            try { AttachWindow(log, hooks, LiveClient.PublishDialogReply, observe: false); }
             catch (InvalidOperationException e) when (e.Message == "Dialog registration is occupied.") { return; }
             throw new InvalidDataException("Accepted a duplicate dialog owner.");
         }
@@ -30,7 +30,7 @@ public sealed unsafe partial class DialogService
                 throw new InvalidDataException("Dialog removed a foreign snap owner.");
         }
         finally { WindowSnap.Unregister(WindowSnap.Order.Dialog); }
-        AttachWindow(log, hooks, LiveClient.PublishDialogReply);
+        AttachWindow(log, hooks, LiveClient.PublishDialogReply, observe: !reentry);
         var window = StandaloneWindow ?? throw new InvalidDataException("No CX dialog.");
         var images = _portraits ?? throw new InvalidDataException("Missing dialog resource owner.");
         TexId atDisconnect = default;
@@ -47,7 +47,7 @@ public sealed unsafe partial class DialogService
                 throw new InvalidDataException("HUD visibility replaced dialog ownership.");
             if (Environment.GetEnvironmentVariable("NWNANALOG_DIALOG_PAGES") is { Length: > 0 } input)
             {
-                atDisconnect = CheckMessages(ref window, ref images, present, input, log, hooks, area);
+                atDisconnect = CheckMessages(ref window, ref images, present, input, log, hooks, area, !reentry);
                 heldName = TexRegistry.ResrefOf(atDisconnect);
                 if (reentry) Close(); // ChatService's hard close, without another frame before teardown.
             }
@@ -67,7 +67,7 @@ public sealed unsafe partial class DialogService
             Console.WriteLine($"CX dialog resident disconnect hardClose={reentry} released=clean");
         }
         if (_open || _visible || _frame != null || _window != null || StandaloneActive || window.SuppressChords ||
-            _portraits != null || _reply != null || TextRig.RecordingPortrait != null ||
+            _portraits != null || _reply != null || _observation != null || StandaloneStats(1) != null || TextRig.RecordingPortrait != null ||
             _replies.Length != 0 || _npcText.Length != 0 || WindowSnap.HasSource(WindowSnap.Order.Dialog) ||
             !before.SequenceEqual(UiHost.Windows))
             throw new InvalidDataException("Dialog registration or content survived release.");
@@ -75,7 +75,7 @@ public sealed unsafe partial class DialogService
     }
 
     private static TexId CheckMessages(ref Window window, ref DialogPortrait art, Action present, string input,
-        ExtenderLog log, HookService hooks, LiveArea area)
+        ExtenderLog log, HookService hooks, LiveArea area, bool observed)
     {
         using var doc = JsonDocument.Parse(File.ReadAllBytes(input));
         using var notes = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
@@ -113,6 +113,9 @@ public sealed unsafe partial class DialogService
                         _replies[i].Text != Encoding.Latin1.GetString(lines[i]))
                         throw new InvalidDataException("Dialog row no longer matches the server offer.");
                 present();
+                if (observed) CheckReport(node, portrait, drawn: true);
+                else if (_observation != null || StandaloneStats(1) != null)
+                    throw new InvalidDataException("Disabled diagnostics retained a report.");
                 if (GameGate.InGame || !GameGate.InWorld || _frame == null || _windowAlpha <= 0 || window.W <= 0 ||
                     window.H <= 0 || _frame.ContentCount == 0 || UiHostService.Windows(window.DrawBand).VertN == 0)
                     throw new InvalidDataException($"Missing hidden-HUD dialog draw: inGame={GameGate.InGame} inWorld={GameGate.InWorld} alpha={_windowAlpha} width={window.W}.");
@@ -201,7 +204,7 @@ public sealed unsafe partial class DialogService
                 Relayout();
                 area.CheckStockPage(present);
                 var offered = StockReplyRows.Current;
-                if (custom || !StandaloneStock || !StandaloneOpen || _visible || _frame != null ||
+                if (custom || !StandaloneStock || !StandaloneOpen || _visible || _frame != null || StandaloneStats(1) != null ||
                     window.SuppressChords || !art.Held(portrait).IsNull || _incomingSpeaker != null ||
                     stock.Owner != owner || stock.Page != 0 || stock.Name != name || stock.Portrait != portrait ||
                     stock.Body != Encoding.Latin1.GetString(text) || StockEntry.Page != page || offered.Length != ids.Length)
@@ -232,7 +235,7 @@ public sealed unsafe partial class DialogService
             ReleaseStandalone();
             if (StandaloneStock || _open || _frame != null || _reply != null || _replies.Length != 0 || UiHost.Windows.Contains(window))
                 throw new InvalidDataException("Stock dialog content survived disconnect.");
-            AttachWindow(log, hooks, LiveClient.PublishDialogReply);
+            AttachWindow(log, hooks, LiveClient.PublishDialogReply, observe: true);
             window = StandaloneWindow ?? throw new InvalidDataException("Missing reattached window.");
             art = _portraits ?? throw new InvalidDataException("Missing reattached portrait owner.");
             if (StandaloneStock || StockReplyRows.Current.Length != 0 || StandaloneOpen || StandaloneVisible)
@@ -253,11 +256,14 @@ public sealed unsafe partial class DialogService
             present();
             if (StandaloneStock || StockReplyRows.Current.Length != 0 || !_visible || !window.SuppressChords)
                 throw new InvalidDataException("Stock rows survived the return to CX.");
-            var f = _frame ?? throw new InvalidDataException("No CX overlay to pick.");
-            var second = f.Hits.First(r => r.Index == 1);
-            int px = (int)(second.X + second.W * .5f);
-            int py = (int)(f.PanelY + f.TitleH + second.Y + second.H * .5f - _scroll);
-            if (UiHost.HitTest(px, py) != window || HitTestContent(f, px, py) != 1)
+            CheckReport(source, portraits[0], drawn: true);
+            Relayout();
+            CheckReport(source, portraits[0], drawn: false);
+            present();
+            var report = CheckReport(source, portraits[0], drawn: true);
+            var second = report.GetProperty("rows")[1];
+            int px = second.GetProperty("x").GetInt32(), py = second.GetProperty("y").GetInt32();
+            if (UiHost.HitTest(px, py) != window || HitTestContent(_frame, px, py) != 1)
                 throw new InvalidDataException("CX missed its second reply.");
             LiveClient.CheckDialogChoice(source.GetProperty("version").GetInt32(), author, initialPage, initialIds[1], "overlay", () =>
             {
@@ -266,6 +272,7 @@ public sealed unsafe partial class DialogService
                 if (!UiHost.DispatchMouseButton(true, 1, px, py) || !UiHost.DispatchMouseButton(false, 1, px, py) || _open)
                     throw new InvalidDataException("CX did not take the real reply button pair.");
             });
+            Console.WriteLine($"CX dialog report observed={observed} vertices={report.GetProperty("vertices").GetInt32()} stale=refused pick=matched");
             var live = art.Held(portraits[0]);
             if (!TexRegistry.Resident(live)) throw new InvalidDataException("Missing portrait before disconnect.");
             return live;
@@ -276,6 +283,33 @@ public sealed unsafe partial class DialogService
             DialogKnobs.Enabled.SetTransient(enabled);
             WindowInputs.ReleaseLanguage();
         }
+    }
+
+    private static JsonElement CheckReport(JsonElement node, string portrait, bool drawn)
+    {
+        int serial = node.GetProperty("version").GetInt32();
+        var report = JsonSerializer.SerializeToElement(StandaloneStats(serial)
+            ?? throw new InvalidDataException("No attached dialog report."));
+        var rows = report.GetProperty("rows");
+        var ids = node.GetProperty("ids");
+        int vertices = report.GetProperty("vertices").GetInt32();
+        if (!report.GetProperty("open").GetBoolean() || !report.GetProperty("visible").GetBoolean() ||
+            report.GetProperty("serial").GetInt32() != serial ||
+            report.GetProperty("owner").GetUInt32() != node.GetProperty("owner").GetUInt32() ||
+            report.GetProperty("page").GetUInt32() != node.GetProperty("page").GetUInt32() ||
+            report.GetProperty("speakerName").GetString() != node.GetProperty("name").GetString() ||
+            report.GetProperty("text").GetString() != Encoding.Latin1.GetString(WindowInputs.EncodeChat(node.GetProperty("body").GetString()!)) ||
+            report.GetProperty("portrait").GetString() != portrait || rows.GetArrayLength() != ids.GetArrayLength() ||
+            (drawn ? vertices <= 0 : vertices != 0))
+            throw new InvalidDataException($"Invalid dialog report at receipt {serial} drawn={drawn} vertices={vertices}.");
+        for (int i = 0; i < ids.GetArrayLength(); ++i)
+        {
+            var row = rows[i];
+            if (row.GetProperty("id").GetUInt32() != ids[i].GetUInt32() || !row.GetProperty("selectable").GetBoolean() ||
+                row.GetProperty("hit").GetBoolean() != drawn)
+                throw new InvalidDataException("Report lost a reply or retained a stale hit.");
+        }
+        return report;
     }
 
     private static void CheckTermination(string input, string portrait, Window window, LiveArea area, Action present)
