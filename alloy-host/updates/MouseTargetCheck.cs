@@ -44,11 +44,83 @@ internal static unsafe class MouseTargetCheck
             throw new InvalidDataException("Idle CX MouseLook suppressed a walk or a player pick.");
     }
 
-    private static void Refused(int generation, long view, uint player)
+    private static int[][] WindowEvents()
     {
+        using var note = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
+        var samples = note.RootElement.GetProperty("mouse_window").Deserialize<int[][]>()!;
+        if (sizeof(MouseLookService.WindowInput) != 92 || samples.Any(e => e.Length != 14) ||
+            !samples.Select(e => e[0]).SequenceEqual(new[] { 0, 1, 1, 2, 1, 2, 3, 4, 3, 4, 3, 4, 3, 4, 5, 6 }) ||
+            samples[1][1] <= 0 || samples[2][1] != samples[1][1] || samples[3][1] != samples[1][1] ||
+            samples[2][2] != 1 || samples[4][3] != 1 || samples[5][3] != 1 ||
+            !samples.Skip(6).Take(8).Select(e => e[1]).SequenceEqual(new[] { 2, 2, 3, 3, 4, 4, 5, 5 }) ||
+            samples[6][13] == samples[7][13] || samples[6][4] <= 0 || samples[6][5] <= 0 ||
+            samples[14][6] != 11 || samples[14][7] != -4 || samples[15][10] != 0 ||
+            samples.Take(15).Any(e => e[10] != 1 || e[11] != 0 || e[13] == 0))
+            throw new InvalidDataException("Missing physical client event inputs.");
+        return samples;
+    }
+
+    private static void IdleEvent(int generation, long view, uint player, int[] fields)
+    {
+        Span<int> result = stackalloc int[11];
+        Span<float> turns = stackalloc float[2];
+        result.Fill(-1);
+        turns.Fill(float.NaN);
+        MouseWindowInput.Deliver(generation, view, player, fields, result, turns);
+        if (result[0] != 1 || result[1] != fields[4] || result[2] != fields[5] ||
+            result[3..].ContainsAnyExcept(0) || turns[0] != 0 || turns[1] != 0 ||
+            AimAssist.CursorId() != fields[13] || RustHost.PointerCaptureStats().Active != 0)
+            throw new InvalidDataException($"Incorrect inactive CX mouse reply for event {fields[0]}, cursor {AimAssist.CursorId()}.");
+    }
+
+    private static void RefusedEvent(int generation, long view, uint player, int[] fields)
+    {
+        try
+        {
+            MouseWindowInput.Deliver(generation, view, player, fields, new int[11], new float[2]);
+            throw new InvalidDataException("CX accepted another window's event.");
+        }
+        catch (InvalidOperationException e) when (e.Message == "CX refused the window event.") { }
+    }
+
+    private static void Refused(int generation, long view, uint player, int[] fields)
+    {
+        RefusedEvent(generation, view, player, fields);
         if (RustHost.cxrs_mouse_pointer_walk(generation, view, player) != -1 ||
             RustHost.cxrs_mouse_hide_pick(generation, view, player, player) != -1)
             throw new InvalidDataException("CX returned a pointer decision for the wrong window.");
+    }
+
+    // Status reads acquire CX's mouse state and inspect the player slot.
+    // Exercise that order concurrently with the first admission of a window.
+    private static void CheckConcurrentStatus(int generation, long view, uint player)
+    {
+        using var barrier = new Barrier(2);
+        void Meet()
+        {
+            if (!barrier.SignalAndWait(TimeSpan.FromSeconds(10)))
+                throw new TimeoutException("MouseLook admission and report did not meet.");
+        }
+        var reader = Task.Run(() =>
+        {
+            for (int i = 0; i < 64; ++i)
+            {
+                Meet();
+                var report = RustHost.MouseLookReport();
+                if (report.DragState != 0 || report.Action != 0 || report.CrosshairVisible != 0)
+                    throw new InvalidDataException("MouseLook reported an active drag on admission.");
+                Meet();
+            }
+        });
+        for (int i = 0; i < 64; ++i)
+        {
+            Meet();
+            MouseLookService.BindWindowTarget(generation, view, player, &RejectUnexpected);
+            try { Meet(); }
+            finally { MouseLookService.ReleaseWindowTarget(generation, view, player); }
+        }
+        reader.GetAwaiter().GetResult();
+        Console.WriteLine("CX mouse window concurrent reports=64 admissions=64 releases=64");
     }
 
     private static void CheckOwner(ref MouseLookService.WindowAction action, uint door)
@@ -56,26 +128,34 @@ internal static unsafe class MouseTargetCheck
         long view = long.Parse(Environment.GetEnvironmentVariable("NWNANALOG_TARGET_VIEW")!);
         const int generation = 1;
         uint player = action.Player;
+        var events = WindowEvents();
         var before = RustHost.MouseLookReport();
         var capture = RustHost.PointerCaptureStats();
         if (capture.Active != 0 || capture.OwnTrack != 0)
             throw new InvalidDataException("Expected the idle Windows capture service.");
-        Refused(generation, view, player);
+        Refused(generation, view, player, events[0]);
         for (int i = 0; i < 2; ++i)
         {
             MouseLookService.BindWindowTarget(generation, view, action.Player, &RejectUnexpected);
             try
             {
                 CheckPointer(generation, view, player, door);
-                Refused(generation + 1, view, player);
-                Refused(generation, view + 1, player);
-                Refused(generation, view, door);
-                Task.Run(() => Refused(generation, view, player)).GetAwaiter().GetResult();
+                if (AimAssist.CursorId() != 0) throw new InvalidDataException("Previous player cursor survived.");
+                foreach (var e in events) IdleEvent(generation, view, player, e);
+                var malformed = (int[])events[6].Clone();
+                malformed[1] = 0;
+                RefusedEvent(generation, view, player, malformed);
+                Refused(generation + 1, view, player, events[6]);
+                Refused(generation, view + 1, player, events[6]);
+                Refused(generation, view, door, events[6]);
+                Task.Run(() => Refused(generation, view, player, events[6])).GetAwaiter().GetResult();
                 try
                 {
                     WindowInputs.PublishSession(true, hudHidden: true);
                     if (GameGate.InGame || !GameGate.InWorld)
                         throw new InvalidDataException("Missing hidden HUD world.");
+                    if (AimAssist.CursorId() != 0) throw new InvalidDataException("Refused event changed CX cursor.");
+                    IdleEvent(generation, view, player, events[0]);
                     CheckPointer(generation, view, player, door);
                 }
                 finally { WindowInputs.PublishSession(true); }
@@ -86,10 +166,10 @@ internal static unsafe class MouseTargetCheck
             }
             finally { MouseLookService.ReleaseWindowTarget(generation, view, action.Player); }
             var released = RustHost.PointerCaptureStats();
-            if (released.Active != 0 || released.Held != capture.Held || released.Warps != capture.Warps ||
+            if (AimAssist.CursorId() != 0 || released.Active != 0 || released.Held != capture.Held || released.Warps != capture.Warps ||
                 released.RawActive != capture.RawActive)
                 throw new InvalidDataException("Idle Windows capture leaked across a player change.");
-            Refused(generation, view, player);
+            Refused(generation, view, player, events[0]);
             try
             {
                 MouseLookService.WalkAllowed(generation, view, player);
@@ -106,11 +186,13 @@ internal static unsafe class MouseTargetCheck
                 MouseLookService.ActivateStandalone(generation, view, ref action) || _unexpected != 0)
                 throw new InvalidDataException("A detached mouse owner remained callable.");
         }
+        CheckConcurrentStatus(generation, view, player);
         var after = RustHost.MouseLookReport();
         if (after.SelfHidden != before.SelfHidden || after.WalksRefused != before.WalksRefused)
             throw new InvalidDataException("CX counted a refusal while idle.");
         Console.WriteLine("CX mouse pointer walk=allowed self=visible door=visible hidden=live owner=checked stale=refused released=2");
         Console.WriteLine("CX mouse capture windows=2 idle=clean retired=clean");
+        Console.WriteLine("CX mouse window streams=2 events=32 idle=forward cursor=matched invalid=refused stale=refused");
     }
 
     internal static void Run(SpellbookInput player, uint door, int[] fields)

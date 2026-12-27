@@ -1661,6 +1661,12 @@ Verified origin/main 042c99f875286620b94ceae6d9f20f3fbac17729 with matching bund
 
 Carry forward the approved standalone pointer ownership and output access on the isolated branch. Attach and detach with the exact target owner in target_bridge.rs. Keep the Windows relative mode and one-shot restore destination in ui/pointer_capture/window_bridge.rs. Only intercept the SDL window lookup and relative mode and warp sinks in pointer_capture.rs. Preserve CX active state, plan_capture_end, release order, cursor holds, motion handling, Linux capture and the original-game path. No host-initiated OS capture for the private checks. The actual window event dispatch and HUD visibility service still need their own inputs.
 
+### 220. Bind v0.18.6 MouseLook to actual client window events
+
+Verified origin/main 599ac4b7f98359e71c79cdbe529c36de69ab6f0b and matching standalone bundle d404b57987bc53786ea5f6ac791ba796b9b351a4 before approval. Running the current production producer against the release still gives CS0426 and CS0117 for WindowInput and Window in CxMouseWindow. Original startup in the installed session refused the mouse hook. The only exported event probe cxrs_test_mouse_look_win_msg takes an SDL event address. The installed client supplies a borrowed physical window event, not SDL memory. A managed binding alone cannot reach the private drag state, replay a deferred press or return the camera impulses that are sent directly to CNWCModule.
+
+Carry forward only the approved MouseLook window and camera input and output access on the isolated branch. Keep event access and lifetime in mouse_look/event_bridge.rs, target_bridge.rs and the native and managed MouseWindow bindings. In mouse_look.rs let the same handler borrow either event source, use the actual viewport and cursor and deliver the existing turn, tilt and deferred press to the owning window. Preserve the current decision order, mode, focus, HUD and UI gates, action, drag, movement and picking rules. Reject other owners, threads and retired windows. No SDL impersonation, forced camera mode, new control rules or changes to the original checkout. Active camera and HUD cursor inputs require separate verification.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

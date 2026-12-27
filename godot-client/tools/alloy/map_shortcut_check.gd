@@ -29,6 +29,20 @@ func _key(chord: Dictionary, echo := false) -> void:
 		event.echo = echo and down
 		root.push_input(event, true)
 
+const Look = preload("res://tools/alloy/cx_mouse_look.gd")
+
+# Exercise the same physical pixels, key codes, button order and cursor IDs
+# as the live window. No input is sent to the desktop.
+func _mouse_fields(event: InputEvent, kind := Look.SYNC) -> PackedInt32Array:
+	var source := Look.window_event(event) if event != null else Vector2i(kind, 0)
+	var focused := kind != Look.LOST and root.has_focus()
+	var pos: Vector2 = event.position if event is InputEventMouse else root.get_mouse_position()
+	var pick := Look.Cursor.selection()
+	var pressed: bool = event is InputEventMouseButton and event.pressed
+	var cursor := 0 if kind == Look.LOST else Look.Cursor.variant(pick.id, pick.allow_pressed, pressed)
+	return Look.window_fields(source.x, source.y, event, root.get_final_transform(), pos, root.size,
+			focused, not focused, false, cursor)
+
 # Optional input file for the offline host probe. Keep installed font data
 # local to the test, outside both checkouts.
 func _write_inputs(catalog, editor) -> void:
@@ -60,6 +74,7 @@ func _write_inputs(catalog, editor) -> void:
 		names[str(key)] = label
 	# Poll the same physical key on down, repeat and release in this headless
 	# process only. No operating system keyboard events are sent.
+	var mouse := [_mouse_fields(null)]
 	var observed := []
 	for step in 3:
 		var press := InputEventKey.new()
@@ -70,7 +85,26 @@ func _write_inputs(catalog, editor) -> void:
 		Input.parse_input_event(press)
 		Input.flush_buffered_events()
 		observed.append(source.window_key_down(KEY_F12))
+		mouse.append(_mouse_fields(press))
 	_check(observed == [1, 1, 0], "Window did not expose physical F12 down, repeat and release")
+	for down in [true, false]:
+		var alt := InputEventKey.new()
+		alt.keycode = KEY_ALT
+		alt.physical_keycode = KEY_ALT
+		alt.pressed = down
+		mouse.append(_mouse_fields(alt))
+	for button in [MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_XBUTTON1, MOUSE_BUTTON_XBUTTON2]:
+		for down in [true, false]:
+			var click := InputEventMouseButton.new()
+			click.position = root.get_visible_rect().get_center()
+			click.button_index = button
+			click.pressed = down
+			mouse.append(_mouse_fields(click))
+	var motion := InputEventMouseMotion.new()
+	motion.position = root.get_visible_rect().get_center() + Vector2(11, -4)
+	motion.screen_relative = Vector2(11, -4)
+	mouse.append(_mouse_fields(motion))
+	mouse.append(_mouse_fields(null, Look.LOST))
 	var digits := PackedInt32Array()
 	for digit in [KEY_0, KEY_1, KEY_2]:
 		var press := InputEventKey.new()
@@ -78,7 +112,7 @@ func _write_inputs(catalog, editor) -> void:
 		press.physical_keycode = digit
 		press.pressed = true
 		digits.append(Bindings.physical(press))
-	var inputs := {"dialog_digits":digits, "peek_observed":observed, "settings_codes":codes, "settings_names":names, "settings_find":find, "settings_slash":slash, "font":font, "txi":metrics.get_string_from_ascii(), "single":PackedInt32Array(table.single),
+	var inputs := {"dialog_digits":digits, "peek_observed":observed, "mouse_window":mouse, "settings_codes":codes, "settings_names":names, "settings_find":find, "settings_slash":slash, "font":font, "txi":metrics.get_string_from_ascii(), "single":PackedInt32Array(table.single),
 			"settings_keys":preload("res://tools/alloy/pre_main_keys.gd").KEYS,
 			"spell_keys":preload("res://tools/alloy/cx_spellbook.gd").KEYS,
 			"debug_keys":preload("res://tools/alloy/cx_debug_selector.gd").INPUT_KEYS,
