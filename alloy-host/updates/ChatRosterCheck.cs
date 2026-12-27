@@ -38,7 +38,7 @@ internal static unsafe class ChatRosterCheck
         }
     }
 
-    internal static void Run(ChatConnection input, ChatCompletionCheck.CheckKey check)
+    internal static unsafe void Run(ChatConnection input, ChatCompletionCheck.CheckKey check)
     {
         string path = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".roster";
         using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
@@ -70,6 +70,20 @@ internal static unsafe class ChatRosterCheck
         if (resolver.PlayerOfCreature(peer) != null) throw new InvalidDataException("Remote control did not retire.");
         Deliver(input, rows[2]);
         Expect(0x80000004, other);
+        if (CX.Framework.ClientApi.Message() != IntPtr.Zero || CX.Engine.EngineFn.SendPartyAction != null)
+            throw new InvalidOperationException("Offline chat test has an original party sender.");
+        int focus = input.FocusEvents, sent = input.Sent;
+        foreach (string command in new[] { "/invite Selected Character", "/ACCEPT" })
+        {
+            check(0, "");
+            check(8, command, command);
+            check(0, "");
+            ChatSendCheck.Edge(input, true);
+            ChatSendCheck.Edge(input, false);
+            if (input.Events.Count != 0 || input.Sent != sent)
+                throw new InvalidDataException("Unexpected original party output.");
+        }
+        Console.WriteLine($"CX chat original party target={resolver.PartyObjectOf(same):x} focus={input.FocusEvents - focus} actions=0");
         if (resolver.PlayerOfCreature(local) != null) throw new InvalidDataException("Local control did not retire.");
         int mode = ChatKnobs.TellOpen.V;
         try
