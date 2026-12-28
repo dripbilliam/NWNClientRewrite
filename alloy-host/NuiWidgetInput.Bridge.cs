@@ -29,6 +29,13 @@ internal static unsafe class NuiWidgetInput
         fixed (int* layout = NuklearContext.WindowFields)
             if (_owner != 0 || cxrs_nui_widget_standalone_start(input.Context, input.ContextSlot, input.WidgetSpace, layout) == 0)
                 throw new InvalidOperationException("CX rejected the native widget queue.");
+        try { NuiPlacement.Attach(input.Context); }
+        catch
+        {
+            if (cxrs_nui_widget_standalone_stop(input.Context) == 0)
+                throw new InvalidOperationException("Failed to unwind the native widget queue.");
+            throw;
+        }
         _owner = input.Context;
     }
 
@@ -41,6 +48,7 @@ internal static unsafe class NuiWidgetInput
     internal static void Stop(nint ctx)
     {
         RequireIdle(ctx);
+        NuiPlacement.Detach(ctx);
         if (cxrs_nui_widget_standalone_stop(ctx) == 0)
             throw new InvalidOperationException("CX rejected widget release.");
         _owner = 0;

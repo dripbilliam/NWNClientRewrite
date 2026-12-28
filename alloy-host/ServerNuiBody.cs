@@ -103,7 +103,7 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
         return flags;
     }
 
-    internal bool Draw(nint ctx, int width, int height)
+    internal bool Draw(nint ctx, int width, int height, int modifiers = 0)
     {
         Editing = false;
         if (_window.Headless || _closing) return false;
@@ -139,6 +139,11 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
         try
         {
             _native = nk_window_find(ctx, _name);
+#if NWNANALOG_STANDALONE
+            // Like JsonWindow::Render, run inside this window's begin/end pair.
+            // The Rust owner processes the focused window once per Nuklear sequence.
+            if (visible) NuiPlacement.BeforeRender(ctx, width, height, modifiers);
+#endif
             _lastBounds = nk_window_get_bounds(ctx);
             if (_native == 0) throw new InvalidOperationException("Nuklear rejected the server window.");
             if (!_opened)

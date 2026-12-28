@@ -74,8 +74,41 @@ internal static class WindowWidgetCheck
             Queue(x, y, false);
             if (nk_window_find(ctx, windowName) != childWindow.Ptr)
                 throw new InvalidDataException("The live placement window changed.");
-            Console.WriteLine($"CX placement original child={normal.W}x{normal.H} rects={count} screen={width}x{height} " +
+            Console.WriteLine($"CX placement child={normal.W}x{normal.H} rects={count} screen={width}x{height} " +
                 $"before={width + 40}x{height + 30} after={b[2]}x{b[3]} active={RustHost.NuiPlacePlacing}");
+            if (count != 1 || rectangles[0].X != normal.X || rectangles[0].Y != normal.Y ||
+                rectangles[0].W != normal.W || rectangles[0].H != normal.H ||
+                b[2] != width || b[3] != height || RustHost.NuiPlacePlacing)
+                throw new InvalidDataException("CX did not exchange or fit the live server window.");
+            try
+            {
+                NuiKnobs.FitScreen.SetTransient(false);
+                NuiKnobs.Snap.SetTransient(false);
+                nk_window_set_bounds(ctx, windowName, new Bounds { W = width + 40, H = height + 30 });
+                Queue(x, y, false);
+                if (b[2] != width + 40 || b[3] != height + 30 || RustHost.NuiPlaceRects(rectangles) != 0)
+                    throw new InvalidDataException("CX ignored disabled placement settings.");
+            }
+            finally
+            {
+                NuiKnobs.Snap.SetTransient(true);
+                NuiKnobs.FitScreen.SetTransient(true);
+            }
+            nk_window_set_bounds(ctx, windowName, normal);
+            Queue(x, y, false);
+            int tx = (int)normal.X + 50, ty = (int)normal.Y + 10;
+            Queue(tx, ty, false);
+            Queue(tx, ty, true);
+            Queue(tx - 10, ty, true);
+            bool placing = RustHost.NuiPlacePlacing && CX.Ui.WindowSnap.AnyPlacing;
+            Queue(54, ty, true);
+            float edge = b[0];
+            Queue(54, ty, true, modifiers: WindowFieldKeys.Modifiers(true, false, false));
+            float shifted = b[0];
+            Queue(54, ty, false);
+            Console.WriteLine($"CX placement drag={placing} edge={edge} shift={shifted} released={!RustHost.NuiPlacePlacing}");
+            if (!placing || edge != 0 || shifted != 4 || RustHost.NuiPlacePlacing)
+                throw new InvalidDataException("CX placement did not own the edge, Shift or release.");
             nk_window_set_bounds(ctx, windowName, normal);
             Queue(x, y, false);
 
@@ -90,14 +123,14 @@ internal static class WindowWidgetCheck
             Queue(x, y, false);
             HoverCardCheck.Run(log, ctx, () => Queue(x, y, false), helmet, inputs);
 
-            void Queue(int mx, int my, bool down, bool folded = false)
+            void Queue(int mx, int my, bool down, bool folded = false, int modifiers = 0)
             {
                 nk_input_begin(ctx);
                 nk_input_motion(ctx, mx, my);
                 nk_input_button(ctx, Left, mx, my, down ? 1 : 0);
                 nk_input_end(ctx);
                 document.Tick();
-                if (body.Draw(ctx, width, height) == folded) throw new InvalidDataException("Unexpected child state.");
+                if (body.Draw(ctx, width, height, modifiers) == folded) throw new InvalidDataException("Unexpected child state.");
                 present();
             }
         }

@@ -148,6 +148,12 @@ try {
         if ($LASTEXITCODE) { throw "CX widget queue validation failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::nui::hit_test::tests
         if ($LASTEXITCODE) { throw "CX active hit lookup failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib nui::window_place::
+        if ($LASTEXITCODE) { throw "CX window placement rules failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::nui::window_place::
+        if ($LASTEXITCODE) { throw "CX window placement inputs failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::ui::ui_input::tests::snap_suppressed
+        if ($LASTEXITCODE) { throw "CX window snap modifiers failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::nui::window_style::
         if ($LASTEXITCODE) { throw "CX native window style or layout failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::anim::pose::tests
