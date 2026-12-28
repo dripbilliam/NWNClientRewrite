@@ -39,7 +39,7 @@ internal static class NameplateWindowCheck
             Id = row.GetProperty("id").GetUInt32(), Type = row.GetProperty("kind").GetByte(),
             NativeLifetime = row.GetProperty("nativeLifetime").GetInt64(),
             KnownLifetime = row.GetProperty("clientKnownLifetime").GetInt64(),
-            Area = wizard.GetProperty("targetMember").GetProperty("queue").GetProperty("withdrawn").GetProperty("playerAreaId").GetUInt32(),
+            Plated = true, Area = wizard.GetProperty("targetMember").GetProperty("queue").GetProperty("withdrawn").GetProperty("playerAreaId").GetUInt32(),
             Position = new(position.GetProperty("x").GetSingle(), position.GetProperty("y").GetSingle(), position.GetProperty("z").GetSingle()),
             First = ChatConnection.ByteText(fields.GetProperty("first").GetString()!),
             Last = ChatConnection.ByteText(fields.GetProperty("last").GetString()!),
@@ -98,7 +98,7 @@ internal static class NameplateWindowCheck
         var oldRot = DbCamera.RotOf(input.Camera);
         var key = actor.Identity;
         actor.Name = ""; // The production creature has the stats fields alone.
-        actor.Visible = actor.Plated = true;
+        actor.Visible = true;
         try
         {
             Empty();

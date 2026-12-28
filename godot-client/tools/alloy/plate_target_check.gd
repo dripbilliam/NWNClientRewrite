@@ -175,6 +175,10 @@ func _exercise(check, world, visit: Dictionary, input, subject: Dictionary, cove
 	if facts.get("nativeLifetime") != subject.native or facts.get("knownLifetime") != subject.known \
 			or not facts.get("visible", false) or not Source.has_name_input(facts):
 		return "Tab speech identity no longer matches hovered creature"
+	var feedback = session.gameplay_ui.alloy_plates
+	if feedback._tab.get(target) != [target, subject.native, subject.known]:
+		return "Held Tab plate did not receive the current area disclosure"
+	proof.tabWitness = feedback._tab[target]
 	proof.tabCount = _targets.size()
 	proof.sweeps = _sweeps
 	proof.refreshed = input.key_bindings.highlight_policy.refresh > 0
@@ -210,6 +214,8 @@ func _exercise(check, world, visit: Dictionary, input, subject: Dictionary, cove
 	input._pointer_at(0.0, covered)
 	if _held or input.tab or _hover != -1 or not _targets.is_empty() or input.key_bindings.highlight_key != 0:
 		return "Released Tab retained a target under the HUD"
+	if not feedback._tab.is_empty() or not feedback._pending_sweep.is_empty():
+		return "Released Tab retained an area disclosure"
 	proof.released = true
 	var last: int = renderer.stats().presents
 	for frame in 120:

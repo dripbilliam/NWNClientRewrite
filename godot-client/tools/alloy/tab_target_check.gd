@@ -106,6 +106,15 @@ static func _cycle(check, world, visit: Dictionary, owner, proof: Dictionary, st
 				return "CX turn did not move and settle on the original target without further input"
 			visit.cameraTurn = {"id":sample.tabLock, "from":[start.x,start.y], "to":[finish.x,finish.y],
 				"initial":released.tab.aim, "settled":sample.tab.aim, "solves":follow.solves}
+		if not sample.lockMouse.is_empty():
+			var ui = session.gameplay_ui
+			var source: Dictionary = ui.text.objects.get(int(sample.tabLock), {})
+			var plates = ui.alloy_plates
+			if source.is_empty(): continue
+			if int(source.objectType) in [5, 6, 9] and plates.feedback_word() != 0 and plates.Caption.permits_caption(source, true):
+				if plates._lock_mouse != sample.lockMouse or plates._lock_view != owner.view: continue
+				sample.lockFeedback = plates._lock_mouse
+			elif not plates._lock_mouse.is_empty(): continue
 		proof[stage] = sample
 		return ""
 	return "No matching CX lock-channel highlight after %s" % stage
@@ -131,6 +140,10 @@ static func _hold(check, world, visit: Dictionary, owner, proof: Dictionary, pri
 				break
 			if Time.get_ticks_msec() < until: continue
 			if held.present > down.present and held.roots >= 2 and held.quads > 0 and _identity(session, owner, held):
+				if not held.lockMouse.is_empty():
+					var plates = session.gameplay_ui.alloy_plates
+					if plates._lock_mouse != held.lockMouse or plates._lock_view != owner.view: continue
+					held.lockFeedback = plates._lock_mouse
 				proof.held = held
 				break
 	Drive._key(session.root, TAB, false)
@@ -177,6 +190,7 @@ static func _exercise(check, world, visit: Dictionary, owner, proof: Dictionary)
 				or sample.tab.cycles != prior.tab.cycles: return "Backspace failed to clear exactly once %s" % [sample]
 		if sample.present < prior.present + 2 or sample.tab.hilite != 0 or sample.tab.native != 0 or sample.tab.known != 0: continue
 		if sample.hover != prior.tabLock and session._alloy_renderer.owns_glow(int(prior.tabLock)): continue
+		if not sample.lockMouse.is_empty() and not session.gameplay_ui.alloy_plates._lock_mouse.is_empty(): continue
 		proof.clear = sample
 		for field in ["pointerCommands", "actions", "walks", "fires", "admissions"]:
 			if sample[field] != proof.before[field]: return "Target cycling changed " + field

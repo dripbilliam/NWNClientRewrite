@@ -111,14 +111,16 @@ func _withdraw(current: Dictionary, witness: Array) -> void:
 	if _speakers.get(id) == witness: _speakers.erase(id)
 	if _live: _withdrawals.append(witness)
 
-func _mouse_witness(id: int, previous: Array, held: bool, sweep: bool) -> Array:
+# The physical pointer uses MouseOver(0). CX's target lock uses the same
+# MouseOver(1) permission as the area sweep, independently of selection.
+func _mouse_witness(id: int, tab: bool) -> Array:
+	if feedback_word() == 0: return []
 	var row: Dictionary = _ui.text.objects.get(id, {})
 	var witness := Anchor.witness(row)
 	# JSON object types can arrive as floats. Array membership compares
 	# Variant types strictly, unlike the numeric equality used by Tab.
 	var kind: Variant = row.get("objectType")
-	if witness.is_empty() or (kind != 5 and kind != 6 and kind != 9) or not Caption.permits_caption(row, false) \
-			or not (mouseover_feedback_enabled or held and (sweep or witness == previous)): return []
+	if (kind != 5 and kind != 6 and kind != 9) or not Caption.permits_caption(row, tab): return []
 	return witness
 
 # CX sends MouseOver on every retained frame. Only a new disclosure raises a
@@ -138,8 +140,7 @@ func _sync_lock_mouse() -> String:
 				return "Invalid CX TabTarget mouse disclosure"
 			view = input.view
 			if state[9] != 0:
-				var previous: Array = _lock_mouse if view == _lock_view else []
-				var witness := _mouse_witness(state[9], previous, _held, false)
+				var witness := _mouse_witness(state[9], true)
 				if not witness.is_empty() and witness[0] == state[9] and witness[1] == state[10] \
 						and witness[2] == state[11] and not _withdrawals.has(witness): next = witness
 	if view != _lock_view or next != _lock_mouse:
@@ -154,10 +155,12 @@ func feedback_targets(ids: Array, hovered: int, held: bool, sweep: bool) -> void
 	if not is_instance_valid(_ui) or _ui.closed: return
 	_enter(_identity(_ui.overhead_context()))
 	if _scope.is_empty(): return
-	if not held or sweep or not mouseover_feedback_enabled:
+	if not held or sweep:
 		_tab.clear()
 		_pending_sweep.clear()
-	if held and sweep and mouseover_feedback_enabled:
+	# HandleTooltip sweeps the area before updating the held bit (6ef824).
+	# MouseOver(1) reads the entire previous word, including on refresh.
+	if held and sweep and feedback_word() != 0:
 		for id in Caption.visible_ids(ids, _ui.world_registry.entities):
 			var source: Dictionary = _ui.text.objects.get(id, {})
 			if source.get("objectType") != 5 or not Caption.permits_caption(source, true): continue
@@ -165,17 +168,18 @@ func feedback_targets(ids: Array, hovered: int, held: bool, sweep: bool) -> void
 			if not who.is_empty():
 				_tab[id] = who
 				_pending_sweep.append(id)
-	var pointer := _mouse_witness(hovered, _pointer, held, sweep)
+	var released := _held and not held
+	_held = held
+	var pointer := _mouse_witness(hovered, false)
 	if pointer.is_empty():
 		_pointer = []
 		_pending_pointer = false
 	else:
 		# MouseOver on a new target, the separate pointer pass at the end
 		# of a real Tab sweep, and the ordinary pointer after Tab release.
-		if pointer != _pointer or held and sweep or _held and not held:
+		if pointer != _pointer or held and sweep or released:
 			_pending_pointer = true
 		_pointer = pointer
-	_held = held
 
 # Note and NoteBubble capture the portrait once. Keep a table-backed
 # receipt pending until the actual portrait publication has arrived.

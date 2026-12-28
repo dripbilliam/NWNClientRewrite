@@ -8,8 +8,9 @@ namespace NWNAnalog.Upgrade;
 
 internal static unsafe class NameplateBandCheck
 {
+    private sealed record TabFeedback(int Word, uint[] Pending, long[] Witness);
     private sealed record Source(long Revision, string[] Cells, int[] Refs, string[] Words,
-        string[] Columns, string[][] Physical, string? Portrait);
+        string[] Columns, string[][] Physical, string? Portrait, TabFeedback? Tab);
 
     internal static void CheckOriginal(PlateInput input, Action present)
     {
@@ -169,7 +170,13 @@ internal static unsafe class NameplateBandCheck
             Install(source, rows.Columns, rows.Physical);
             who.Portrait = rows.Portrait ?? throw new InvalidDataException("Missing retained Wizard portrait.");
             var window = CX.Ui.UiHost.Windows.Except(before).Single();
+            if (rows.Tab is not { Word: 2, Pending: [var id], Witness: [var disclosed, var native, var known] } tab ||
+                id != disclosed || !who.Identity.Matches(id, native, known))
+                throw new InvalidDataException("Held Tab did not deliver the current Wizard identity.");
+            input.FeedbackWord = tab.Word;
+            who.Plated = true;
             NameplateWindowCheck.CheckDisclosure(input, who, model, window, present);
+            Console.WriteLine($"CX held Tab id={id} lifetime={native}/{known} word={input.FeedbackWord} pending={tab.Pending.Length} drawn=1 withdrawn=1");
             NameplatePortraitCheck.Withdrawal(input, who, window, present);
         }
         finally { NameplateService.ReleaseStandalone(); }

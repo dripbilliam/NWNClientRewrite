@@ -1025,6 +1025,9 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX spell audio released, disabled UI and book exercised, no managed replacement$').Count -ne 2) {
         throw 'Missing CX area UI sound playback or release.'
     }
+    if ($PlateActor -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX held Tab id=\d+ lifetime=\d+/\d+ word=2 pending=1 drawn=1 withdrawn=1$').Count -ne 2) {
+        throw 'Missing held Tab feedback for the disclosed actor.'
+    }
     if ($PlateActor -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX damage disclosure id=\d+ lifetime=\d+/\d+ level=0 vertices=([1-9]\d*)/[1-9]\d*/\1$').Count -ne 2) {
         throw 'Missing CX submissions for the disclosed damage byte.'
     }

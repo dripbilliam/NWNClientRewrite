@@ -296,6 +296,82 @@ func _highlight_order(current: Dictionary, tell: Dictionary, following: Dictiona
 	keys.free()
 	speech.clear()
 
+func _tab_feedback(current: Dictionary, actor: Dictionary) -> Dictionary:
+	var ui := GameplayUI.new()
+	ui.generation = int(current.generation)
+	ui.area_id = int(current.areaId)
+	ui.native_connection_query = func(): return current.connection
+	ui.text = Text.new()
+	ui.text.objects[int(actor.id)] = actor
+	var plates := Plates.new()
+	plates.setup(ui)
+	plates.mouseover_feedback_enabled = false
+	var registry := preload("res://systems/entity_registry.gd").new()
+	ui.world_registry = registry
+	var policy = preload("res://systems/native_interaction_policy.gd")
+	var id := int(actor.id)
+	var who := Plates.Anchor.witness(actor)
+	registry.entities[id] = {"type":int(actor.objectType), "eligible":policy.eligible(actor, ui.area_id)}
+	plates.feedback_targets([id], id, false, false)
+	check(plates._pointer.is_empty() and plates._tab.is_empty(), "Disabled ordinary hover stays quiet")
+	check(plates._mouse_witness(id, true).is_empty(), "An idle lock respects disabled feedback")
+	plates.feedback_targets([id], id, true, true)
+	check(plates._pointer == who and plates._pending_pointer and plates._tab.is_empty()
+			and plates._pending_sweep.is_empty(), "First Tab sweep precedes the held bit and still writes the pointer")
+	plates.feedback_targets([id], -1, true, false)
+	check(plates._pointer.is_empty() and not plates._pending_pointer and plates._tab.is_empty(),
+			"Clearing the pointer does not trigger an area refresh")
+	check(plates._mouse_witness(id, true) == who, "Held bit admits new CX lock feedback")
+	plates.feedback_targets([id], id, true, false)
+	check(plates._pointer == who and plates._pending_pointer and plates._tab.is_empty(),
+			"A fresh hover between sweeps sees the held bit")
+	plates.feedback_targets([id], -1, true, true)
+	check(plates._tab.get(id) == who and plates._pending_sweep == [id] and plates._pointer.is_empty(),
+			"Held Tab refresh admits the disclosed Wizard with ordinary hover disabled")
+	var receipt := {"word":plates.feedback_word(), "pending":plates._pending_sweep.duplicate(),
+			"witness":plates._tab.get(id, [])}
+	plates.feedback_targets([id], -1, true, false)
+	check(plates._tab.get(id) == who and plates._pending_sweep == [id],
+			"Keep the pending held disclosure until the next sweep")
+	plates.feedback_targets([id], -1, true, true)
+	check(plates._pending_sweep == [id], "A second refresh does not duplicate pending events")
+	var restricted := actor.duplicate(true)
+	ui.text.objects[id] = restricted
+	# Negative controls on a copy. Neither writer may use the other permission.
+	restricted.replicated.light = {"field26c":4}
+	plates.feedback_targets([id], id, true, true)
+	check(plates._pointer == who and plates._tab.is_empty() and plates._mouse_witness(id, true).is_empty(),
+			"Pointer permission alone cannot admit the area or lock writer")
+	restricted.replicated.light.field26c = 8
+	plates.feedback_targets([id], id, true, true)
+	check(plates._pointer.is_empty() and plates._tab.get(id) == who and plates._mouse_witness(id, true) == who,
+			"Lock and area permission alone cannot admit the physical pointer")
+	restricted.replicated.light.field264 = false
+	plates.feedback_targets([id], id, true, true)
+	check(plates._pointer.is_empty() and plates._tab.is_empty() and plates._mouse_witness(id, true).is_empty(),
+			"Disabled object feedback closes every writer")
+	ui.text.objects[id] = actor
+	plates.feedback_targets([id], -1, true, true)
+	check(plates._tab.get(id) == who and plates._pending_sweep == [id], "Held event pending at release")
+	plates.feedback_targets([], -1, false, false)
+	check(plates._tab.is_empty() and plates._pending_sweep.is_empty() and plates.feedback_word() == 0,
+			"Release clears held names with hover disabled")
+	plates.mouseover_feedback_enabled = true
+	plates.feedback_targets([id], -1, true, true)
+	check(plates._tab.get(id) == who and plates._pending_sweep == [id], "Enabled hover admits the first sweep")
+	ui._retire_speech_source(actor, {})
+	check(plates._tab.is_empty() and plates._pending_sweep.is_empty(), "Withdrawal cancels the exact Tab event")
+	registry.forget_entity(id)
+	plates.feedback_targets([id], -1, true, true)
+	check(plates._tab.is_empty() and plates._pending_sweep.is_empty(), "No fresh event for a withdrawn registry id")
+	plates.feedback_targets([], -1, false, false)
+	ui.world_registry = null
+	registry.free()
+	plates.close()
+	ui.text.close()
+	ui.free()
+	return receipt
+
 func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> void:
 	var catalog := Catalog.new()
 	if not catalog.mount_key(install.path_join("data/nwn_base.key"), install, 1):
@@ -318,6 +394,8 @@ func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> 
 	if not disclosure.is_empty():
 		var capture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(disclosure))
 		var actor_facts: Dictionary = capture.last_world.controlled
+		damage_bands.tab = _tab_feedback({"connection":capture.last_world.connection,
+				"generation":capture.last_world.generation, "areaId":capture.last_world.area_id}, actor_facts)
 		var rules := preload("res://systems/native_data/game_ui_rules.gd").new()
 		rules.text = text
 		damage_bands.portrait = rules.portrait(actor_facts, 3)
@@ -333,6 +411,7 @@ func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> 
 	check(Plates.portrait_ready(by_row, "", text.tables) and Plates.portrait_ready({}, "", {}),
 			"Release table-backed request after publication and admit portraitless receipts")
 	var actor: Dictionary = quick.speaker
+	_tab_feedback(current, actor)
 	var id := int(actor.id)
 	var voices := Voices.new()
 	voices.table = TwoDA.new().parse(catalog.get_resource("soundset", 2017).get_string_from_ascii())
