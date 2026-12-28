@@ -373,8 +373,11 @@ func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> 
 	damage_bands.feedback.append(plates.feedback_word())
 	plates.mouseover_feedback_enabled = false
 	damage_bands.feedback.append(plates.feedback_word())
+	plates.feedback_targets([], -1, true, false)
+	damage_bands.feedback.append(plates.feedback_word())
+	plates.feedback_targets([], -1, false, false)
 	plates.mouseover_feedback_enabled = true
-	check(damage_bands.feedback == [1, 3, 1, 0], "Client feedback word follows hover, Tab and option inputs")
+	check(damage_bands.feedback == [1, 3, 1, 0, 2], "Client feedback word follows hover, Tab and option inputs")
 	check(plates._pointer.is_empty() and not plates._pending_pointer, "Mouse-off withdraws unsubmitted hover")
 	plates.feedback_targets([id], id, false, false)
 	ui._retire_speech_source(actor, actor)

@@ -2151,6 +2151,12 @@ Verified the pushed project at origin/perf/alloy-renderer 046ff4b90a9a91db550aab
 
 Permit read-only access through project NameplateStats.Bridge.cs to NameplateService's published spans, visible entries, hit buffer, table counts and accepted presses. Observe the existing window recording for nonempty draws and actual portrait quads only when diagnostics are selected. Stop observing on area release. Preserve the existing live diagnostic fields. No writes to CX buffers, new drawing, regenerated hit tests or changes to existing CX files.
 
+### 300. Connect the v0.18.6 nameplate command's diagnostic inputs
+
+Verified the pre-change project at origin/perf/alloy-renderer ec5082ec32eaee2289e6bb535761e7c88250324c and matching standalone bundle aee6465fadf763804dd306f6c5ef3ab94034b0ae. In four registered /nameplate command trials status received 1/3/1/0 in the area but always reported zero. The original /nameplate probe log showed visible=1, missing camera and viewport and no live object for Wizard 5871. The project WindowPlateInputs bridge successfully resolved that entry, anchor and camera on those same frames. Status and Probe call NameplateNative directly, which requires AppManager, module camera and game object pointers. The command group exposes no data readers and substituting the command would duplicate its handler.
+
+On nwnanalog/update-v0186 permit only the input alias for Status and Probe in NameplateService and selection of the disclosed entry in place of the unavailable object pointer. Reuse project WindowPlateInputs in PlateTable.Bridge.cs for the current object, position, anchor, camera and viewport. Add only the actual feedback word and raw camera viewport fields there. Keep the original executable path, independent GL query, command gate, probe timing, projection, calculation and reporting. No original engine globals or synthetic GL viewport.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

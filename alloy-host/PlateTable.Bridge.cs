@@ -130,6 +130,18 @@ namespace CX.Services.Nameplate
             throw new InvalidOperationException("No nameplate area.");
 
         internal static bool UiCutsceneMode() => Area.Cutscene;
+        internal static int FeedbackWord() => Area.FeedbackWord;
+
+        // The probe requests these raw fields separately from the effective
+        // projection rectangle. Zero extents are valid camera inputs.
+        internal static bool CameraViewportRect(out float x, out float y, out float w, out float h)
+        {
+            var camera = Area.Camera;
+            if (!SceneDb.Cameras.Valid(camera)) { x = y = w = h = 0; return false; }
+            int i = camera.Index;
+            (x, y, w, h) = (SceneDb.CamViewX[i], SceneDb.CamViewY[i], SceneDb.CamViewW[i], SceneDb.CamViewH[i]);
+            return true;
+        }
 
         internal static bool Ready => NameplateService.StandaloneInput is { } input &&
             SceneDb.Cameras.Valid(input.Camera) && SceneDb.Scenes.Valid(SceneDb.CamScene[input.Camera.Index]) &&

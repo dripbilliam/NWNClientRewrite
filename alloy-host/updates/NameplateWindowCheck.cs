@@ -299,6 +299,7 @@ internal static class NameplateWindowCheck
             if (!NameplateService.Suppressing || Advertised() != 1 || !UiHost.Windows.Contains(window) ||
                 RustHost.NameplateArmed() || RustHost.NameplateChatHooked())
                 throw new InvalidDataException("CX did not restore the area nameplate source.");
+            NameplateProbeCheck.Transition(true);
         }
         finally { NameplateService.ReleaseStandalone(); }
         NameplateService.ReleaseStandalone();
@@ -307,6 +308,7 @@ internal static class NameplateWindowCheck
         Inactive();
         if (!UiHost.Windows.SequenceEqual(before))
             throw new InvalidDataException("Nameplate window retained after area release.");
+        NameplateProbeCheck.Transition(false);
         NameplateBandCheck.CheckActor(log, camera, modelName, actorName, present);
         NameplateSpeechCheck.Run(log, camera, present);
         NameplateStatsCheck.Detached();

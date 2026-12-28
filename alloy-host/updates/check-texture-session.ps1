@@ -1039,6 +1039,15 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX plate stats current=matched hidden=empty behind=empty withdrawn=empty hit=accepted clicks=7 release=clean').Count -ne 2) {
         throw 'Missing CX nameplate diagnostic checks.'
     }
+    if ($CheckPlateInput) {
+        $probe = @(Select-String -LiteralPath $sessionLog -SimpleMatch '[nameplate probe]')
+        if ($probe.Count -ne 4 -or
+            @($probe.Line -match '\[nameplate probe\] draw=640x360 used=\(0,0,640,360\) camvp=\(0,0,0,0\) glvp=MISSING .*campos=\(.+\) camfwd=\(0,0,-1\) visible=1$').Count -ne 2 -or
+            @($probe.Line -match '\[nameplate probe\] id=0x[0-9a-f]+ type=5 .*raw=\(320,180\) draw=\(320,180\) world=\(5,5,0\) fwddot=[0-9].*plated=True bubble=False alive=True band=-1').Count -ne 2 -or
+            @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX nameplate probe gate=honored feedback=1/3/1/0/2 object=resolved camera=current released=clean').Count -ne 2) {
+            throw 'Missing CX status, probe data or one-shot release.'
+        }
+    }
     if ($CheckPlateInput -and (
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX damage original installed=6 rust=-1 tlk=6409 generation=advanced captions=0').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX damage installed=6 physical=matched cache=retained override=colored restored=6 sparse=3 cap=256 withdrawal=empty truncated=refused republish=6').Count -ne 2)) {
