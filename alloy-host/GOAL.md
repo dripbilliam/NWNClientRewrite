@@ -2073,6 +2073,12 @@ Verified origin/perf/alloy-renderer at 5b8edac29ff86db2fe0c718e66817b7fa0470ab5 
 
 On nwnanalog/update-v0186 allow only module declarations in rust/cx_host/src/services/ui/ui_input.rs and rust/cx_ffi/src/ui/mod.rs. Separate window key bridge files may expose only the existing set's press, release and clear for standalone use. In NWNAnalog bind those exports, pass the actual key, keyboard mode, focus, dialog and NUI facts, release on key up and clear on focus loss or owner retirement. Allow the project spell window bridge to compare the existing private consumer to the result of UiHost.ResolveChord. Preserve the ordinary window walk, CX Rust freshness and gate, FireChords, original gameplay continuation and other consumers. No private code assignment, new binding decisions, SDL hook changes or pristine edits.
 
+### 287. Self-approved #39 v0.18.6 physical shortcut capture in the Buffs tab
+
+Verified origin/perf/alloy-renderer at 4d5890cb334e61e8d4a7a5b6df4ddc86b5959db8 with matching isolated bundle bf337dc17625c29ebe6ab2898168f440c080cf4e before this exception. The installed multiclass player's real callbacks accepted Shift+F11, reloaded it and refused Shift+F12. Clicking Buffs and Key through the original hits and sending physical Shift 4194325 through UiHost took the key but immediately stopped capture on all four visits. BuffKeyCaptureKey calls the SDL-only modifier and formatting overloads and compares three SDL constants. Supplying the settings key reader, registering shortcuts and binding the window editor could not change these internal calls. Filtering modifiers, translating physical key codes or saving a replacement string in the host would take over the editor.
+
+Only the modifier input, Escape, Backspace and Delete comparisons and formatter input of SpellbookWindow.Buffs.cs may take the bound window on nwnanalog/update-v0186. Keep the active book identity and access to KeyNames' existing private window modifier overload in the separate project SpellbookCapture.Bridge.cs. Only the admitted book can use that reader. Preserve original SDL inputs on detached capture, CX capture state, formatting, conflict checks, storage, audio, keyboard release and the pristine checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

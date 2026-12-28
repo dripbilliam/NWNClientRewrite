@@ -146,17 +146,45 @@ public sealed partial class SpellbookService
             }
             present();
             Click(book.BuffControl(false));
-            present();
-            Click(book.BuffControl(true));
-            if (!StandaloneKeyboard) throw new InvalidDataException("CX did not enter key capture.");
-            WindowInput.Shift = true;
-            try
+            int replacement = keys.Code("F10");
+            if (replacement <= 0) throw new InvalidDataException("Missing installed F10.");
+            void Capture(uint key, bool shift, string expected)
             {
-                bool taken = StandaloneKey(keys.Shift);
-                Console.WriteLine($"CX spell capture shift={keys.Shift} taken={taken} waiting={StandaloneKeyboard} binding={buffs.ActiveKey}");
+                present();
+                Click(book.BuffControl(true));
+                if (!StandaloneKeyboard || !book.WantsKeyboard)
+                    throw new InvalidDataException("CX did not enter key capture.");
+                string prior = buffs.ActiveKey;
+                WindowInput.Shift = shift;
+                try
+                {
+                    if (shift && (!StandaloneKey(keys.Shift) || !StandaloneKeyboard ||
+                        !book.WantsKeyboard || buffs.ActiveKey != prior))
+                        throw new InvalidDataException("Shift ended the Buffs key capture.");
+                    if (!StandaloneKey(key) || StandaloneKeyboard || book.WantsKeyboard ||
+                        buffs.ActiveKey != expected || SpellbookStore.LoadBuffKey(id, name) != expected)
+                        throw new InvalidDataException($"Buffs key {key} saved '{buffs.ActiveKey}', expected '{expected}'.");
+                }
+                finally
+                {
+                    WindowKeyUp(key);
+                    if (shift) WindowKeyUp(keys.Shift);
+                    WindowInput.Shift = false;
+                }
             }
-            finally { WindowInput.Shift = false; WindowKeyUp(keys.Shift); }
-            if (StandaloneKeyboard) StandaloneKey(WindowInput.Escape);
+            Capture((uint)replacement, true, "Shift+F10");
+            if (UiHost.ResolveChord(replacement) != _chord || UiHost.ResolveChord(code) == _chord)
+                throw new InvalidDataException("The captured binding did not replace F11.");
+            Capture(WindowInput.Escape, false, "Shift+F10");
+            Capture((uint)keys.Code("F12"), true, "Shift+F10");
+            Capture(WindowInput.Backspace, false, "");
+            if (UiHost.ResolveChord(replacement) == _chord)
+                throw new InvalidDataException("Backspace retained the captured binding.");
+            Capture((uint)code, true, chord);
+            Capture(WindowInput.Delete, false, "");
+            if (UiHost.ResolveChord(code) == _chord || !book.Open || !book.BuffTabShown)
+                throw new InvalidDataException("Delete lost the Buffs editor or retained its binding.");
+            Console.WriteLine("CX spell capture shift=waiting F10=bound F12=refused escape=kept clear=both keyboard=free");
             Click(book.BuffControl(false, back: true));
         }
         finally { book.OnBuffDelete!(); }
