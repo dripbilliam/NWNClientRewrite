@@ -9,7 +9,7 @@ namespace NWNAnalog.Upgrade;
 
 internal static class WindowWidgetCheck
 {
-    internal static void Run(ExtenderLog log, Action present, Func<NuklearContext> open, string helmet)
+    internal static void Run(ExtenderLog log, Action present, Func<NuklearContext> open, string helmet, WindowLookCheck inputs)
     {
         var path = Environment.GetEnvironmentVariable("NWNANALOG_CHECK_CHILD");
         if (string.IsNullOrEmpty(path)) return;
@@ -63,7 +63,7 @@ internal static class WindowWidgetCheck
             // The held service stopped its own watch. CX selects the window on the next flush.
             NuiHitTest.WatchTopWindow();
             Queue(x, y, false);
-            HoverCardCheck.Run(log, ctx, () => Queue(x, y, false), helmet);
+            HoverCardCheck.Run(log, ctx, () => Queue(x, y, false), helmet, inputs);
 
             void Queue(int mx, int my, bool down)
             {

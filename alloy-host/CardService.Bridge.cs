@@ -19,6 +19,30 @@ public sealed unsafe partial class CardService
         internal Window? Window;
         internal readonly Func<uint, bool> Item = item;
         internal bool Named, Stacked;
+        internal int Floats, ImageFloats;
+
+        internal void Observe(Action draw)
+        {
+            if (Window == null || !ReferenceEquals(this, Owner(Context)))
+                throw new InvalidOperationException("Detached card window.");
+            var layer = UiHostService.Windows(Window.DrawBand);
+            int start = layer.VertN;
+            Floats = ImageFloats = 0;
+            try { ItemArtwork.WithCardItems(Item, draw); }
+            finally { Textures.Sweep(); }
+
+            // The private server checks read only what this popup submitted.
+            // Adjacent submissions with identical state may share a command.
+            Floats = layer.VertN - start;
+            for (int index = layer.CmdN - 1; index >= 0 && Floats != 0; index--)
+            {
+                ref var cmd = ref layer.Cmds[index];
+                int end = (cmd.First + cmd.Count) * VertexBatch.Floats;
+                if (end <= start) break;
+                if (cmd.Kind is UiDrawKind.Icon or UiDrawKind.IconPlt)
+                    ImageFloats += end - Math.Max(start, cmd.First * VertexBatch.Floats);
+            }
+        }
 
         internal PanelSubject Subject(uint serverId)
         {
@@ -32,6 +56,10 @@ public sealed unsafe partial class CardService
     private static Inputs? _inputs;
     private static bool _registered;
     internal static nint Context => _inputs?.Context ?? 0;
+    internal static (bool Attached, int Icons, int Looks, int Floats, int Images, string Key, bool Named, bool Stacked)
+        StandaloneRead => (_inputs?.Window != null, _inputs?.Textures.Count ?? 0, CardLooks.StandaloneCount,
+            _inputs?.Floats ?? 0, _inputs?.ImageFloats ?? 0, _s.Presenter.Set?.Key ?? "",
+            _inputs?.Named == true, _inputs?.Stacked == true);
     private static Inputs Owner(nint context) =>
         _inputs is { } input && input.Context == context && NuiFlush.OwnsStandalone(context)
             ? input : throw new InvalidOperationException("Stale hover card owner.");
@@ -72,11 +100,7 @@ public sealed unsafe partial class CardService
         {
             input.Window = NewWindow();
             var draw = input.Window.DrawContent!;
-            input.Window.DrawContent = () =>
-            {
-                try { ItemArtwork.WithCardItems(input.Item, draw); }
-                finally { input.Textures.Sweep(); }
-            };
+            input.Window.DrawContent = () => input.Observe(draw);
         }
         catch
         {
@@ -102,13 +126,15 @@ public sealed unsafe partial class CardService
             // Cut ends the hover. A fresh presenter also releases its old view.
             var previous = _s;
             input.Named = input.Stacked = false;
+            input.Floats = input.ImageFloats = 0;
             _s = new CardServiceState
             {
                 Log = previous.Log, Ready = previous.Ready,
                 FileGen = previous.FileGen, LoadedAt = previous.LoadedAt, LateDone = previous.LateDone
             };
             _s.Presenter.SubjectOf = previous.Presenter.SubjectOf;
-            input.Textures.Dispose();
+            try { CardLooks.ReleaseStandalone(); }
+            finally { input.Textures.Dispose(); }
         }
     }
 

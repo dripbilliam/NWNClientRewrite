@@ -14,6 +14,9 @@ internal sealed class WindowLookCheck
 {
     private readonly JsonElement _data = LiveArea.CheckAppearanceData();
     private bool _testing, _invalid;
+    internal int Makes { get; private set; }
+    internal string Absent => $"@look:{_data.GetProperty("look_default").GetProperty("base").GetInt32():x4}000003e7" +
+        new string('0', 72) + "010203040506";
 
     private static NuiItemIcons.IconSource Read(JsonElement input) =>
         new((IconKind)input.GetProperty("kind").GetInt32(), input.GetProperty("width").GetInt32(),
@@ -23,6 +26,7 @@ internal sealed class WindowLookCheck
     internal NuiItemIcons.IconSource? Make(int id, byte gender, byte effect, ReadOnlySpan<ushort> parts,
         ReadOnlySpan<byte> colors, ReadOnlySpan<byte> channels)
     {
+        Makes++;
         if (!_testing || effect != 0 || parts.Length != 19 || colors.Length != 6 || channels.Length != 114)
             throw new InvalidDataException("Unexpected look callback.");
         if (id == _data.GetProperty("look_default").GetProperty("base").GetInt32() && parts[0] == 999)
@@ -148,7 +152,7 @@ internal sealed class WindowLookCheck
                 throw new InvalidDataException("Changed per-part appearance lost its dyes.");
 
             var missing = _data.GetProperty("look_default");
-            string absent = $"@look:{missing.GetProperty("base").GetInt32():x4}000003e7" + new string('0', 72) + "010203040506";
+            string absent = Absent;
             using var fallback = Load(absent);
             using var unknown = Load("@item:ff", fallback);
             if (fallback.Known || fallback.Name != missing.GetProperty("name").GetString() || Pixels(fallback).Length == 0 ||

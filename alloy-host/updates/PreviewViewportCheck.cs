@@ -402,7 +402,7 @@ internal static unsafe class PreviewViewportCheck
             StandinWindowCheck.Run(log, document!.Context, PresentArt);
             CheckModelPointer(slot);
             inputs.Icons.WithInputs(() => WindowWidgetCheck.Run(log, () => Present(),
-                () => NuklearContext.FromServer(log, artwork.Disclosed, () => inputs), ItemInputs.Helmet));
+                () => NuklearContext.FromServer(log, artwork.Disclosed, () => inputs), ItemInputs.Helmet, inputs.Icons));
             OpenOwner(3);
             var beforeHeld = CX.Ui.UiHost.Windows.ToArray();
             new HeldImageService().Initialize(log, hooks);

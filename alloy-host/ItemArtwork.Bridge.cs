@@ -62,6 +62,13 @@ internal static class ItemArtwork
         old?.Release();
     }
 
+    internal static ItemIconSource HoldCardLook(NuiItemIcons.IconSource source)
+    {
+        if (!Standalone || source.Width <= 0 || source.Height <= 0)
+            throw new InvalidOperationException("Invalid area or appearance dimensions.");
+        return AcquireStandaloneSource(source.Kind, source.Width, source.Height, false, source.Names, source.Rows);
+    }
+
     private static ItemIconSource AcquireStandaloneSource(IconKind kind, int cellsW, int cellsH, bool canRotate,
                                                           ReadOnlySpan<string> names, ReadOnlySpan<int> rows)
     {

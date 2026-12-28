@@ -16,7 +16,7 @@ internal static class HoverCardCheck
     private static ReadOnlySpan<byte> Declaration =>
         """P6Gcard.third={"width":260,"delay":0,"fadein":0,"fadeout":0,"blocks":[{"type":"status","icon":"is_light","px":32,"text":"Light"}],"images":[{"src":"po_crimprpht_h","at":"tr","w":32,"h":50,"crop":[0,0,1,0.78125]}]}"""u8;
 
-    internal static void Run(ExtenderLog log, nint context, Action hover, string helmet)
+    internal static void Run(ExtenderLog log, nint context, Action hover, string helmet, WindowLookCheck inputs)
     {
         var previous = UiHost.Windows.ToArray();
         var cards = NuiKnobs.Cards.Changed;
@@ -84,7 +84,9 @@ internal static class HoverCardCheck
                 Declare();
                 Draw(context, window, hover);
                 item.Run(window, hover, publisher);
-                HoverLookCheck.Control(context, helmet, hover);
+                Send("P6Gnui.itemicons=0"u8, 10);
+                HoverLookCheck.Run(context, window, helmet, inputs, hover);
+                Send("P6Gnui.itemicons="u8, 10);
             }
             finally
             {
@@ -175,7 +177,7 @@ internal static class HoverCardCheck
 
     internal static void Rebound()
     {
-        if (!NuiHitTest.Armed || CardService.Context != 0 || CardRegistry.Count != 0 || PanelFonts.Count != 0 ||
+        if (!NuiHitTest.Armed || CardService.Context != 0 || CardRegistry.Count != 0 || CardLooks.StandaloneCount != 0 || PanelFonts.Count != 0 ||
             CardService.SuppressesNuiTooltip || Capabilities.Collect(Product.Version).Any(p => p.Name == "cx_cap_card"))
             throw new InvalidDataException("Unexpected card capability or policy without a window service.");
     }

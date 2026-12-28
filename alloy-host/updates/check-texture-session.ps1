@@ -795,6 +795,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX model input wheel=live drag=.+ limit=.+ outside=tracked release=button,cancel,replace,close foreign=refused error=clean$').Count -ne 1 -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held press child=third visits=2 pending=live confirmed=live expired=clean drag=once cancel=clean').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX card popup hit=third version=10 accepted=2 setting=once master=once full=is_light crop=po_crimprpht_h text=live malformed=dropped suspension=retained retired=clean').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX card look source=ihelm_001 cells=2x2 plt=6 shared=1 failed=once withdrawn=0 reminted=live raster=none').Count -ne 2) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX card item id=[0-9a-f]+ text=([1-9][0-9]*),[1-9][0-9]*,\1 image=6,0,6 retained=live error=clean$').Count -ne 2) -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX menu session accepted=2 property=1 hidden=live master=once retired=clean').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX menu keys bound=4194305,4194309,4194310 dismiss=1 picks=2 unrelated=passed').Count -ne 1 -or
