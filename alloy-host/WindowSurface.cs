@@ -40,6 +40,14 @@ internal static unsafe partial class WindowInputs
     internal static bool HasWorldCommands(CX.Graphics.Rhi.VkBackend vk, long submitsBefore) =>
         vk.HostFrameHeld || vk.Submits > submitsBefore;
 
+    internal static void InstallMovies(CX.Framework.ExtenderLog log, CX.Framework.HookService hooks)
+    {
+        if (!_guiBound || _rect == null) throw new InvalidOperationException("Missing CX movie surface.");
+        fixed (int* p = _rect) MovieService.BindWindow(p + 2, p + 3);
+        new MovieService().Initialize(log, hooks);
+        if (!MovieService.StandaloneArmed) throw new InvalidOperationException("CX movie service is not armed.");
+    }
+
     internal static void BindGuiWindow(CX.Framework.ExtenderLog log, CX.Framework.HookService hooks)
     {
         if (!_frameBound || _rect == null) throw new InvalidOperationException("Missing CX window.");

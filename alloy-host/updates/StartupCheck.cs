@@ -15,7 +15,8 @@ internal static class StartupCheck
     private static void Run(string[] args, Action? installed, Action<ExtenderLog, HookService>? inventory = null)
     {
         bool window = args is ["--window"] or ["--show-window"];
-        bool client = window || args is ["--session-textures"] or ["--texture", ..] or ["--material", _] or ["--profile"] or ["--device-only"] or ["--caster-original"] or ["--nui-status-original"];
+        bool movies = args is ["--movie-window", _, _, _];
+        bool client = movies || window || args is ["--session-textures"] or ["--texture", ..] or ["--material", _] or ["--profile"] or ["--device-only"] or ["--caster-original"] or ["--nui-status-original"];
         string root = Directory.CreateTempSubdirectory("cx-startup-").FullName;
         string logs = NWNAnalog.AlloyHost.Program.ConfigureDirectories(profile: client ? Path.Combine(root, "settings") : null, dataRoot: root);
         ExtenderLog.MoveTo(logs);
@@ -404,6 +405,7 @@ internal static class StartupCheck
                 }
                 catch (InvalidOperationException e) when (e.Message == "Invalid CX GUI window owner.") { }
             }
+            if (movies) NWNAnalog.AlloyHost.WindowInputs.InstallMovies(log, session.Hooks);
             if (args is ["--profile"]) QuickbarServiceCheck.Original(log, session.Hooks);
             if (args is ["--session-textures"]) PreviewViewportCheck.Install(log, session.Hooks);
             if (args is ["--session-textures"])
@@ -456,6 +458,11 @@ internal static class StartupCheck
                 MaterialInputCheck.Texture(args, log);
                 return;
             }
+            if (movies)
+            {
+                MovieWindowCheck.Run(args[1], args[2], args[3], root);
+                return;
+            }
             if (window)
             {
                 WindowInputCheck.Run(log, visible: args is ["--show-window"]);
@@ -506,7 +513,11 @@ internal static class StartupCheck
             }
             finally
             {
-                try { NWNAnalog.AlloyHost.RendererSession.ReleaseDevice(); }
+                try
+                {
+                    try { if (movies) MovieService.ReleaseStandalone(shutdown: true); }
+                    finally { NWNAnalog.AlloyHost.RendererSession.ReleaseDevice(); }
+                }
                 finally
                 {
                     FramePump.Available = false;

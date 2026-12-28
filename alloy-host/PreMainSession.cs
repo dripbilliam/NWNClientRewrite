@@ -61,7 +61,12 @@ public static unsafe partial class LiveClient
     private static int _moviesRetired;
     private static object MovieStats => new
     {
+#if NWNANALOG_STANDALONE
+        active = MovieService.StandaloneImage, pending = MovieService.StandalonePending,
+        armed = MovieService.StandaloneArmed, onscreen = MovieService.OnScreen,
+#else
         active = MovieFrame.StandaloneRows.Ok, onscreen = MovieService.OnScreen,
+#endif
         drawn = MovieService.StandaloneDraws, retired = _moviesRetired,
         width = MovieFrame.StandaloneRows.Width, height = MovieFrame.StandaloneRows.Height,
         staged = MovieFrame.StandaloneRows.Ok
@@ -96,6 +101,10 @@ public static unsafe partial class LiveClient
             RequireOwner();
             if (MovieFrame.StandaloneRows.Ok) ++_moviesRetired;
             MovieService.ReleaseStandalone();
+#if NWNANALOG_STANDALONE
+            if (!MovieService.StandaloneArmed || MovieService.StandalonePending || MovieService.StandaloneImage)
+                throw new InvalidOperationException("CX movie clip did not release its pending frame and image.");
+#endif
             if (MovieService.OnScreen || MovieFrame.StandaloneRows.Ok)
                 throw new InvalidOperationException("CX kept a withdrawn movie.");
             return 0;

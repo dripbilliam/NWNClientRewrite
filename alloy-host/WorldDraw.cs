@@ -78,7 +78,7 @@ public sealed unsafe partial class AlloyRenderer
             throw new InvalidOperationException("CX refused model cache maintenance.");
         WindowInputs.BindGui(log);
 #if NWNANALOG_STANDALONE
-        new MovieService().Initialize(log, _rendererSession.Hooks);
+        WindowInputs.InstallMovies(log, _rendererSession.Hooks);
 #else
         new MovieService().Initialize(log, null!);
 #endif
