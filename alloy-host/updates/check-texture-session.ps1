@@ -1036,6 +1036,12 @@ foreach ($sessionLog in $log,$modelLog) {
         (Select-String -LiteralPath $sessionLog -Pattern '\[combattext\] (draw fault|capture failed)' -Quiet)) {
         throw 'Missing CX combat text window or font lifetime checks.'
     }
+    if ($CombatReports -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat numeric identity disclosures=3 stack=0/1 shared=1 evicted=oldest live=2 clear=all').Count -ne 2) {
+        throw 'Missing numeric combat target collision trial.'
+    }
+    if ($CombatReports -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat capture gate=anchor+object+master+ui+policy bytes=0/1024/1025 latin1=exact rgb=exact kinds=both banner=6/6 ring=0/1/0 hook=off').Count -ne 2) {
+        throw 'Missing CX Rust combat text capture checks.'
+    }
     if ($CombatReports -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat packets damage=3 banner=94 serial=5 fonts=matched anchor=available gameObject=absent hook=off live=0').Count -ne 2) {
         throw 'Missing original combat text receipts or anchor trial.'
     }

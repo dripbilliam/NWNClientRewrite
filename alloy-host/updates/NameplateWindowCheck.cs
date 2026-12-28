@@ -312,6 +312,7 @@ internal static class NameplateWindowCheck
         NameplateProbeCheck.Transition(false);
         NameplateBandCheck.CheckActor(log, camera, modelName, actorName, present);
         NameplateSpeechCheck.Run(log, camera, present);
+        CombatTextReceiptCheck.Run(log, camera, present);
         NameplateStatsCheck.Detached();
         Console.WriteLine("CX plate stats current=matched hidden=empty behind=empty withdrawn=empty hit=accepted clicks=7 release=clean");
         Console.WriteLine("CX nameplate area window=UnderGui camera=required duplicate=refused master=on-off-on capability=1-0-1 hooks=off release=clean");

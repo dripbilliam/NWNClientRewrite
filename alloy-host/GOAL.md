@@ -2163,6 +2163,12 @@ Carry the explicit #39 startup and release approval forward after verifying orig
 
 On nwnanalog/update-v0186 permit only the partial declaration in CombatTextService, sharing the original window and font registration block and selecting the actual area source for the two readiness checks. Keep the real executable hook, registration order, knob callbacks, font choice and draw behavior intact. Use project CombatTextService.Bridge.cs for standalone admission, release of the window, table, callbacks, face and area references. This scope excludes capture, lifetime keys, projection and draw diagnostics. No game hook flag is set by NWNAnalog.
 
+### 302. Supply borrowed gameplay strings to v0.18.6 Rust combat capture
+
+Verified origin/perf/alloy-renderer at 766ee8f8bda0cf806bc30671022c17feb639b48a and its matching standalone bundle db5d7bddb978b132b4ae86b85d17cf9f0e54544b before carrying forward the approved floating text input. In four visits the public classifier recognized both original packet fonts but the table stayed empty. The active area has a projected anchor and no CNWCObject. Without a game build key the original initializer cannot install the hook or register its callback. A separate rustc caller failed E0603 on the hook, byte reader, limit and knob. The hook also consumes game-owned CExoStrings on Win64. Neither borrowed packet data nor a project partial can supply an executable object, trampoline and destructors.
+
+On nwnanalog/update-v0186 allow combat_text.rs to declare a separate window_bridge.rs and share its existing eligibility and capture blocks with that module. Keep the hook's color read, lazy bubble and identity lookup, unfreeze, forwarding and by-value destruction in the executable path. The separate module may bind the real active source, object and bubble availability, borrowed records, RGB and one synchronous callback under the selected record table, without setting any hook state. Use project CombatTextCapture.Bridge.cs to lend inputs and the existing OnRustNoteFloaty callback. Exercise the entry isolated from gameplay until exact identity and withdrawal are connected. No changes to the cap, classification, parser, admission, identity, drawing or original game startup.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
