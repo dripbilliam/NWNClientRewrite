@@ -9,7 +9,7 @@ namespace NWNAnalog.Upgrade;
 
 internal static class WindowWidgetCheck
 {
-    internal static void Run(ExtenderLog log, Action present)
+    internal static void Run(ExtenderLog log, Action present, Func<NuklearContext> open, string helmet)
     {
         var path = Environment.GetEnvironmentVariable("NWNANALOG_CHECK_CHILD");
         if (string.IsNullOrEmpty(path)) return;
@@ -19,8 +19,7 @@ internal static class WindowWidgetCheck
             throw new InvalidDataException("Missing widget test surface.");
         if (NuiService.Activity.Counting || NuiHitTest.Armed || NuiHitTest.TryGetCurrent(out _))
             throw new InvalidDataException("Inherited widget state.");
-        using var owner = NuklearContext.FromEmbeddedFont(log);
-        owner.Bind();
+        using var owner = open();
         nint ctx = owner.Live.Context;
         string id = child.GetProperty("id").GetString()!;
         var layout = child.GetProperty("layout");
@@ -64,7 +63,7 @@ internal static class WindowWidgetCheck
             // The held service stopped its own watch. CX selects the window on the next flush.
             NuiHitTest.WatchTopWindow();
             Queue(x, y, false);
-            HoverCardCheck.Run(log, ctx, () => Queue(x, y, false));
+            HoverCardCheck.Run(log, ctx, () => Queue(x, y, false), helmet);
 
             void Queue(int mx, int my, bool down)
             {

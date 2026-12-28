@@ -91,6 +91,14 @@ internal sealed class WindowLookCheck
         finally { Capabilities.DisconnectStandalone(); }
     }
 
+    internal void WithInputs(Action check)
+    {
+        if (_testing) throw new InvalidOperationException("Nested appearance fixture.");
+        _testing = true;
+        try { check(); }
+        finally { _testing = false; }
+    }
+
     internal void Run(nint context, string helmet, Func<uint, byte[]> present, PlayerItemIcons player, uint item, string key,
         Action checkHeld)
     {
@@ -107,8 +115,7 @@ internal sealed class WindowLookCheck
             }
             throw new InvalidDataException("No appearance texture for " + image.Name);
         }
-        _testing = true;
-        try
+        WithInputs(() =>
         {
             foreach (var bad in new[] { helmet + "F", helmet + "\0", "@look:12", helmet.Replace('1', '\u0131'),
                          "@look:ffff" + helmet[10..] })
@@ -148,7 +155,6 @@ internal sealed class WindowLookCheck
                 !ReferenceEquals(fallback, Load(absent, fallback)) || unknown.Name != "cxnoitem")
                 throw new InvalidDataException("Unexpected default icon or unknown item image.");
             Console.WriteLine("CX icon look helmet=identical armor=dyed default=installed malformed=refused palette=recovered reuse=exact");
-        }
-        finally { _testing = false; }
+        });
     }
 }
