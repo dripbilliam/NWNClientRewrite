@@ -9,6 +9,14 @@ namespace NWNAnalog.Upgrade;
 
 internal sealed class WindowItemArtworkCheck
 {
+    // The ownership check compares these markers with CX's rejection log.
+    // Drain the original writer and keep the entire sequence on stderr.
+    internal static void Mark(string line)
+    {
+        ExtenderLog.FlushNow();
+        Console.Error.WriteLine(line);
+    }
+
     private uint _disclosed;
 
     internal bool Disclosed(uint id) => id != 0 && id == _disclosed;
@@ -51,7 +59,7 @@ internal sealed class WindowItemArtworkCheck
             IconFrames.Size(0, 32f, source.Width, source.Height, out float sw, out float sh);
             if (!frame.Known || IconFrames.Of(0).Known || AurTex.Ready)
                 throw new InvalidDataException("Unexpected original held-icon inputs.");
-            Console.WriteLine($"CX held size original source={frame.Cw}x{frame.Ch} pointer=unknown cells={source.Width}x{source.Height} size={sw}x{sh}");
+            Mark($"CX held size original source={frame.Cw}x{frame.Ch} pointer=unknown cells={source.Width}x{source.Height} size={sw}x{sh}");
             Changed(empty, helm, "installed helm");
             if (NuiModelView.HasWindowImages(context) || !NuiItemIcons.HasWindowImages(context))
                 throw new InvalidDataException("Expected an item-only owner.");
@@ -96,7 +104,7 @@ internal sealed class WindowItemArtworkCheck
             // Isolation control. ResolveTid calls the original function unconditionally.
             int naked = CX.Ui.TextRig.ResolveSized("is_light", out int tw, out int th);
             bool original = CX.Ui.TextRig._aurGet != null;
-            Console.WriteLine($"CX window name before engine={AurTex.Ready} get={original} size={tw}x{th} resolved={naked} held={held!.Resolve(out int iw, out int ih) != 0} item={iw}x{ih}");
+            Mark($"CX window name before engine={AurTex.Ready} get={original} size={tw}x{th} resolved={naked} held={held!.Resolve(out int iw, out int ih) != 0} item={iw}x{ih}");
             if (original || AurTex.Ready || naked != 0 || tw != 0 || th != 0 || iw != 32 || ih != 32)
                 throw new InvalidDataException("Review original texture control.");
 
@@ -121,7 +129,7 @@ internal sealed class WindowItemArtworkCheck
         shortcut.Dispose();
         player.Dispose();
         if (owners.Count != 0 || NuiItemIcons.HasWindowImages(context) || ItemArtwork.Standalone) throw new InvalidDataException("The icon publishers survived release.");
-        Console.WriteLine("CX window artwork helm=64x64 dye=changed sword=3 plain=is_light owners=2 blocked=empty withdrawn=empty same-id=exact retired=clean");
+        Mark("CX window artwork helm=64x64 dye=changed sword=3 plain=is_light owners=2 blocked=empty withdrawn=empty same-id=exact retired=clean");
         return plain;
 
         void Helm(PlayerItemIcons owner) => owner.Set(item, IconKind.Layered, 2, 2, true, ["ihelm_001"],

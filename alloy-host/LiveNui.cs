@@ -73,6 +73,24 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int NuiUpdate(long connection, int generation)
+    {
+        try
+        {
+            var session = Nui(connection);
+#if NWNANALOG_STANDALONE
+            // Continue admitted documents across a loading cover. Do not
+            // resolve an incoming JUI against the previous area's catalog.
+            session.CatalogGeneration = _area is { Ready: true } area && area.Generation == generation
+                ? generation : null;
+            session.Update(session.CatalogGeneration.HasValue ? _resources : null);
+#endif
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int NuiDebug(long connection, int enabled, int* count)
     {
         try
@@ -84,6 +102,15 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
+    private static bool CanDrainNui(ServerNuiSession session)
+    {
+#if NWNANALOG_STANDALONE
+        return _area is { Ready: true } area && session.CatalogGeneration == area.Generation;
+#else
+        return _area != null;
+#endif
+    }
+
     [UnmanagedCallersOnly]
     public static int ReadNuiEvent(long connection, nint context, delegate* unmanaged<nint, byte*, void> emit)
     {
@@ -91,7 +118,7 @@ public static unsafe partial class LiveClient
         {
             if (context == 0 || emit == null) throw new ArgumentNullException(nameof(emit));
             var session = Nui(connection);
-            if (_area == null || _resources == null) return 0;
+            if (!CanDrainNui(session) || _resources == null) return 0;
             session.Drain(_resources);
             if (session.Next() is { } reply)
                 fixed (byte* p = Encoding.UTF8.GetBytes(reply + "\0")) emit(context, p);
@@ -107,7 +134,7 @@ public static unsafe partial class LiveClient
         {
             if (covered == null) throw new ArgumentNullException(nameof(covered));
             var session = Nui(connection);
-            if (button == Nuklear.Left && session.Pending != 0 && _area != null && _resources != null)
+            if (button == Nuklear.Left && session.Pending != 0 && CanDrainNui(session) && _resources != null)
                 session.Drain(_resources);
             *covered = session.Pointer(x, y, button, InputBit(down), scroll) ? 1 : 0;
             return 0;

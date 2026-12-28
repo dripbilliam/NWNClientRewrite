@@ -43,6 +43,9 @@ internal static class ServerWindowPolicyCheck
             throw new InvalidDataException("CX did not hold the server's jar declaration.");
         nint old = checked((nint)first.Serial);
         Reject(() => CxWindows.OpenStandalone(ctx, old, first.Id, jar));
+        // A name-only server document never relaxes the CX policy input cap.
+        string oversized = JsonSerializer.Serialize(new string('x', 200_001));
+        Reject(() => CxWindows.TickStandalone(ctx, old, [("tint", oversized)], _ => { }, (_, _, _, _) => { }));
         using (var next = Open(first.Id, light))
         {
             first.Dispose();

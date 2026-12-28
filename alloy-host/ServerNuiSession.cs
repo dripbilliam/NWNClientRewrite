@@ -21,6 +21,9 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     private readonly Func<uint, string> _text;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private long _lastSerial;
+#if NWNANALOG_STANDALONE
+    internal int? CatalogGeneration { get; set; }
+#endif
     // CX caches card targets by element, row and image across windows.
     // Each admitted element keeps a distinct identity for this connection.
     private int _lastElement;
@@ -308,12 +311,13 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             ItemMenuService.HideStandalone(_owner.Live.Context);
     }
 
-    internal void Update(IResourceSource catalog)
+    internal void Update(IResourceSource? catalog)
     {
+        ObjectDisposedException.ThrowIf(_closed, this);
         int previous = ItemMenuPolicy.Menu.Gen;
-        Drain(catalog);
+        if (catalog != null) Drain(catalog);
         foreach (var body in _windows.Values)
-            body.Document.Tick();
+            body.Update();
         if (_debugUpdates is { Count: > 0 } updates)
         {
             foreach (var (token, serial, name) in updates)
@@ -515,6 +519,9 @@ internal sealed unsafe class ServerNuiSession : IDisposable
 
     internal void ReleaseArea()
     {
+#if NWNANALOG_STANDALONE
+        CatalogGeneration = null;
+#endif
         Suspend();
         foreach (var body in _windows.Values) body.ReleaseImages();
     }

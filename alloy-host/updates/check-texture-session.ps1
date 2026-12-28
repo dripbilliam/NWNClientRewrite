@@ -208,6 +208,15 @@ if ($CheckNuiChild) {
     if ($LASTEXITCODE) { throw 'Failed the installed NUI child input check.' }
     & node "$root/alloy-host/nui/check-session.mjs" (Join-Path $nuiCheck 'session.json')
     if ($LASTEXITCODE) { throw 'Failed the installed NUI session input check.' }
+    $env:NWNANALOG_NUI_TLK_42 = node --input-type=module -e '
+        import {pathToFileURL} from "node:url";
+        import {readFileSync} from "node:fs";
+        const {parseTalkTable} = await import(pathToFileURL(process.argv[1]));
+        const text = parseTalkTable(readFileSync(process.argv[2])).get(42);
+        if (!text) throw new Error("Missing NUI reference 42");
+        process.stdout.write(text);
+    ' "$root/src/talk_table.js" "$game/lang/en/data/dialog.tlk"
+    if ($LASTEXITCODE -or !$env:NWNANALOG_NUI_TLK_42) { throw 'Missing installed NUI label.' }
 }
 [IO.File]::WriteAllText($env:NWNANALOG_CHECK_SOURCES, $physical[0].Matches[0].Groups[1].Value)
 $env:NWNANALOG_WEATHER_INPUTS = Join-Path $fixture 'daynight-area-check.json'
@@ -253,6 +262,13 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             '^CX placement withdrawal='
             '^CX feedback live '
             '^CX feedback cues='
+            '^CX hydration root '
+            '^CX hydration pending='
+            '^CX hydration fade '
+            '^CX hydration overlay='
+            '^CX hydration name-only '
+            '^CX hydration ordinary '
+            '^CX hydration oversized '
             '^CX feedback detached='
             '^CX widget current='
         }
@@ -662,6 +678,13 @@ foreach ($sessionLog in $log,$modelLog) {
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX placement withdrawal=clean resumed=live').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX feedback live hit=third press=30 motion=outside release=clean bottom=').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX feedback cues=button,close,open settings=live cancel=clean').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX hydration root before=0 opened=1 tick=1 held=1 open=1').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX hydration pending=1 shown=1 framed=True rects=1 widgets=0').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern 'NuiHydration: win="root" -> all_binds .*declared=16, overflow=false, groups=2, hud=false, binds=17, matched=16/16, overlay_frames=2\)').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX hydration overlay=[1-9]\d* binds=17 ready=0 widgets=[1-9]\d* opened=1 stale=refused$').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX hydration name-only rows=12000 bytes=\d+ held=True$').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX hydration oversized name=skipped valid=17 ready=immediate').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX hydration ordinary duplicate=refused withdrawn=clean disabled=released,skipped').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX feedback detached=clean').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX widget current=nested rollback=parent,empty occlusion=front image=released cull=1 busy=refused withdrawal=once released=true').Count -ne 1) -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX recorder policy=paired binds=2 settings=gui,nui callbacks=bind,release rejoin=bound disconnect=silent').Count -ne 1 -or

@@ -103,7 +103,7 @@ func receive(message: Dictionary) -> void:
 	if _before_device.is_empty() and _attached(): _deliver(data)
 	else: _before_device.append(data)
 
-func pump(connection: int, ready: bool) -> String:
+func pump(connection: int, ready: bool, generation: int) -> String:
 	if not _failure.is_empty(): return _failure
 	if connection < 0 or connection != _owner(): return ""
 	if _connection >= 0 and _connection != connection: return "Server NUI connection changed without retirement"
@@ -122,6 +122,12 @@ func pump(connection: int, ready: bool) -> String:
 		_deliver(data)
 		if not _failure.is_empty(): return _failure
 	_before_device.clear()
+	# Advance the connection's documents once, even when no world frame
+	# can be presented. Only the current area may admit a new document.
+	var update: Variant = ClassDB.class_call_static(BACKEND, &"nui_update", connection, generation)
+	if not update is String or not update.is_empty():
+		_fail(update)
+		return _failure
 	var active := _interactive() and get_window().has_focus()
 	if _lost or (_input_active and not active): _release_inputs()
 	_input_active = active

@@ -11,7 +11,7 @@ namespace NWNAnalog.AlloyHost;
 internal static unsafe class NuiWidgetInput
 {
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_nui_widget_standalone_start(nint ctx, nint slot, nint space, int* layout);
+    private static extern byte cxrs_nui_widget_start_with_panel(nint ctx, nint slot, nint space, int* layout, nuint count);
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_nui_widget_standalone_flush(nint ctx);
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
@@ -27,7 +27,8 @@ internal static unsafe class NuiWidgetInput
     {
         _ = (NuiKnobs.Enabled, NuiKnobs.Cull, NuiKnobs.HitDebug);
         fixed (int* layout = NuklearContext.WindowFields)
-            if (_owner != 0 || cxrs_nui_widget_standalone_start(input.Context, input.ContextSlot, input.WidgetSpace, layout) == 0)
+            if (_owner != 0 || cxrs_nui_widget_start_with_panel(input.Context, input.ContextSlot, input.WidgetSpace,
+                    layout, (nuint)NuklearContext.WindowFields.Length) == 0)
                 throw new InvalidOperationException("CX rejected the native widget queue.");
         try { NuiPlacement.Attach(input.Context); }
         catch

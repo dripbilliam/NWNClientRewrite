@@ -26,6 +26,13 @@ internal sealed class ServerNuiWindow : IDisposable
     internal long Serial { get; }
     internal string Id { get; }
     internal bool Headless => _policy == 2;
+    internal bool Closed { get; set; }
+#if NWNANALOG_STANDALONE
+    // CX tracks server window loading even without a policy declaration.
+    private bool Admitted => _policy >= 0;
+#else
+    private bool Admitted => _policy != 0;
+#endif
     internal JsonElement Layout { get { RequireLive(); return _layout; } }
     internal JsonElement Root { get { RequireLive(); return _root; } }
 
@@ -61,16 +68,23 @@ internal sealed class ServerNuiWindow : IDisposable
         _bindings[bind] = value.Clone();
         // Preserve the wire order, including updates before the first tick
         // when CX registers the names it observes.
-        if (_policy != 0) _updates.Add((bind, value.GetRawText()));
+        // Only a CX policy consumes the JSON value. A name-only entry
+        // carries zero value bytes and keeps large server lists in the window.
+        if (Admitted) _updates.Add((bind, _policy == 0 ? string.Empty : value.GetRawText()));
     }
 
     internal void Tick()
     {
         RequireLive();
-        if (_policy == 0) return;
+        if (!Admitted) return;
         try
         {
+#if NWNANALOG_STANDALONE
+            Closed = CxWindows.TickStandalone(_ctx, (nint)Serial, _updates, Register, Refuse,
+                Closed ? (byte)1 : (byte)0) != 0;
+#else
             CxWindows.TickStandalone(_ctx, (nint)Serial, _updates, Register, Refuse);
+#endif
         }
         finally { _updates.Clear(); }
     }
@@ -321,7 +335,7 @@ internal sealed class ServerNuiWindow : IDisposable
     public void Dispose()
     {
         if (_send == null) return;
-        if (_policy != 0) CxWindows.CloseStandalone(_ctx, (nint)Serial);
+        if (Admitted) CxWindows.CloseStandalone(_ctx, (nint)Serial);
         _send = null;
         Detached = null;
         _layout = _root = default;

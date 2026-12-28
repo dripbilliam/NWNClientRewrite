@@ -72,8 +72,8 @@ internal static unsafe partial class CxWindows
             throw new InvalidOperationException("CxWindows refused window release.");
     }
 
-    internal static void TickStandalone(nint ctx, nint owner, IReadOnlyList<(string Name, string Json)> updates,
-        Action<string> bind, Action<string, string, string, string> refuse)
+    internal static byte TickStandalone(nint ctx, nint owner, IReadOnlyList<(string Name, string Json)> updates,
+        Action<string> bind, Action<string, string, string, string> refuse, byte closed = 0)
     {
         ArgumentNullException.ThrowIfNull(updates);
         ArgumentNullException.ThrowIfNull(bind);
@@ -83,8 +83,9 @@ internal static unsafe partial class CxWindows
         _refuse = refuse;
         if (!RustHost.NuiCxStandaloneTick(ctx, owner, updates,
                 (nint)(delegate* unmanaged[Cdecl]<byte*, nuint, void>)&OnBind,
-                (nint)(delegate* unmanaged[Cdecl]<byte*, nuint, byte*, nuint, byte*, nuint, byte*, nuint, void>)&OnRefusal))
+                (nint)(delegate* unmanaged[Cdecl]<byte*, nuint, byte*, nuint, byte*, nuint, byte*, nuint, void>)&OnRefusal, ref closed))
             throw new InvalidOperationException("CxWindows refused the window tick.");
+        return closed;
     }
 
     private static string Read(byte* p, nuint len)

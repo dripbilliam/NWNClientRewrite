@@ -194,7 +194,7 @@ internal static class HeldImageCheck
                 Expect(HeldKind.Resref, "missing_iv_39", 0);
                 ServerPolicy.Set(Held.Key, "is_light");
                 Expect(HeldKind.Resref, "is_light");
-                Console.WriteLine("CX held image plain=6 pointer=live cursor=default,none undisclosed=empty model=6 release=clean resume=live absent=empty,recovered caps=2,3");
+                WindowItemArtworkCheck.Mark("CX held image plain=6 pointer=live cursor=default,none undisclosed=empty model=6 release=clean resume=live absent=empty,recovered caps=2,3");
             }
             finally { Held.HideStandalone(context); }
         }
@@ -242,7 +242,7 @@ internal static class HeldImageCheck
             ServerPolicy.Set(Held.Key, helmet);
             Verify(HeldKind.Look, 6);
             Verify(HeldKind.Look, 6);
-            Console.WriteLine("CX held artwork item=6 withdrawn=0 readmitted=6 policy=unchanged look=6");
+            WindowItemArtworkCheck.Mark("CX held artwork item=6 withdrawn=0 readmitted=6 policy=unchanged look=6");
         }
         finally
         {

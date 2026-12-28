@@ -1845,6 +1845,12 @@ Verified origin/perf/alloy-renderer at 1c2177fd9b7de293c1c89453969973bdffbdae8f 
 
 Self-approve only the placement registration at cxrs_nui_place_init in rust/cx_ffi/src/nui/hot.rs and sharing its existing callback store in window_place.rs on nwnanalog/update-v0186. Use the same managed callback. Keep the normal executable path, host validation and all other services intact. Let the original snap_suppressed in ui_input.rs consume the bound queue's actual modifiers for both the pass and its grid. Keep separable registration and inputs in the placement bridges and the client window sample. Release the placement binding when the last server window withdraws. No changes to the original modifier rule, placement decisions, grid or test overrides.
 
+### 250. Supply #56 v0.18.6 server window input to the original CX loading service
+
+Verified origin/perf/alloy-renderer at f3de88637b3518ae3b367dcb0baa286d2d3110e4 with matching isolated bundle 86fc62cded48491e3993713b4a3549c3a234e0ef before this exception. With the live game gate and loader enabled, the installed GodotNui6 root produced zero active slots on construction and first Tick, and zero holds. Its event script waits for open before sending the 17 binds. The new NWNAnalog native JSON input passed the original Rust reader on the actual nested list and other binds. It cannot reach hydration through the exposed status, rectangles or plan. The existing standalone document bridge only enters policy admission and tick. The executable hooks require JsonWindow fields, a C++ update deque, class rows and an SDL context. A window serial is never an executable object.
+
+Self-approve only sharing the native scanner admission, update inputs, closed write and render and rectangle context in rust/cx_host/src/services/nui/hydration.rs on nwnanalog/update-v0186. Keep all separable access in hydration/hydration_bridge.rs and the standalone document, FFI, widget and NWNAnalog bridges. Bind the genuine native JSON only for admission, the existing ordered server updates before drain, actual close state, panel bounds and live queue sequence, with ordinary serial checks, release and teardown. Keep open delivery during the hold. Preserve executable behavior, original logic, HUD and policy decisions, clocks, limits, hash, bind scan, state transitions, clip selection and overlay drawing.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

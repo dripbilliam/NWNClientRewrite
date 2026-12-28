@@ -158,6 +158,7 @@ struct Client {
  int (*nui_receive)(int64_t, const uint8_t*, int);
  int (*nui_event)(int64_t, void*, void (*)(void*, const char*));
  int (*nui_pointer)(int64_t, int, int, int, int, int, int*);
+ int (*nui_update)(int64_t, int);
  int (*nui_debug)(int64_t, int, int*);
  int (*nui_window_pointer)(int64_t, int, int, int);
  int (*nui_cursor)(int64_t, int, int, int, int, int*);
@@ -799,6 +800,7 @@ void bind_client() {
  bind("ReceiveNui", api.nui_receive);
  bind("ReadNuiEvent", api.nui_event);
  bind("NuiPointer", api.nui_pointer);
+ bind("NuiUpdate", api.nui_update);
  bind("NuiDebug", api.nui_debug);
  bind("NuiWindowPointer", api.nui_window_pointer);
  bind("NuiCursor", api.nui_cursor);
@@ -3010,7 +3012,7 @@ enum class Op {
 #ifdef NWNANALOG_STANDALONE
  CursorOpen, CursorSoftware, CursorClose,
 #endif
- PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiDebug, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
+ PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiUpdate, NuiDebug, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
                 DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey, DirectorInput, DirectorTrial,
                 ConfigOpen, ConfigSync, ConfigEvent, ConfigClose, ConfigPointer, ConfigKey, ConfigFlags, ConfigBounds,
                 CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, ParticleOptions, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, FocusLighting, CheckBlindLights, ActionMarker, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
@@ -3083,6 +3085,7 @@ Method methods[] = {
  {Op::NuiReceive, "nui_receive", "lB", {"connection", "data"}},
  {Op::NuiEvent, "nui_event", "l", {"connection"}},
  {Op::NuiPointer, "nui_pointer", "liiiii", {"connection", "x", "y", "button", "down", "scroll"}},
+ {Op::NuiUpdate, "nui_update", "li", {"connection", "generation"}},
  {Op::NuiDebug, "nui_debug", "li", {"connection", "enabled"}},
  {Op::NuiWindowPointer, "nui_window_pointer", "liii", {"connection", "x", "y", "modifiers"}},
  {Op::NuiCursor, "nui_cursor", "liiii", {"connection", "x", "y", "requested", "target"}},
@@ -3820,6 +3823,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) result.emplace(static_cast<int64_t>(covered));
    break;
   }
+  case Op::NuiUpdate:
+   rc = client.nui_update(signed64, integers[1]);
+   break;
   case Op::NuiDebug: {
    int unknownBinds{};
    rc = client.nui_debug(signed64, integers[1], &unknownBinds);

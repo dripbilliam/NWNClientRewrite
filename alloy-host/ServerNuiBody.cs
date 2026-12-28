@@ -19,7 +19,7 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
     private readonly Dictionary<JsonElement, int> _identities = [];
     private readonly Func<int> _nextIdentity;
     private nint _native;
-    private bool _opened, _closing, _unfocusDetached;
+    private bool _opened, _unfocusDetached;
     private bool? _collapsed;
     private Bounds? _lastBounds, _requestedBounds;
     private string _ancestor = "";
@@ -103,10 +103,27 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
         return flags;
     }
 
+    internal void Update()
+    {
+        _window.Tick();
+#if NWNANALOG_STANDALONE
+        // OnOpened drives the server's first NuiSetBind batch. It must
+        // still run during a CX hold and while the HUD is suspended.
+        OpenOnce();
+#endif
+    }
+
+    private void OpenOnce()
+    {
+        if (_opened || _window.Headless) return;
+        _opened = true;
+        _window.Event("open", "_window_");
+    }
+
     internal bool Draw(nint ctx, int width, int height, int modifiers = 0)
     {
         Editing = false;
-        if (_window.Headless || _closing) return false;
+        if (_window.Headless || _window.Closed) return false;
         var layout = _window.Layout;
         bool enabled = Allowed(layout, "accepts_input");
         string title = Label(Member(layout, "title"));
@@ -126,7 +143,7 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
         var collapsed = At(layout, "collapsed");
         // nk_clear retires the native window while the HUD is suspended.
         // Re-admit its last bounds and state without a new server open or edit.
-        bool retained = _opened && nk_window_find(ctx, _name) != 0;
+        bool retained = _native != 0 && nk_window_find(ctx, _name) == _native;
         bool changed = !_requestedBounds.HasValue || !_requestedBounds.Value.Equals(bounds);
         _requestedBounds = bounds;
         if (changed && retained) nk_window_set_bounds(ctx, _name, bounds);
@@ -146,12 +163,13 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
 #endif
             _lastBounds = nk_window_get_bounds(ctx);
             if (_native == 0) throw new InvalidOperationException("Nuklear rejected the server window.");
-            if (!_opened)
-            {
-                _opened = true;
-                _window.Event("open", "_window_");
-            }
-            if (visible)
+            bool drawBody = visible;
+#if NWNANALOG_STANDALONE
+            if (drawBody) drawBody = !NuiHydration.Loading(ctx, _window.Serial);
+#else
+            OpenOnce();
+#endif
+            if (drawBody)
             {
                 if (_unfocusDetached)
                 {
@@ -168,7 +186,7 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
         SweepImages();
         if (nk_window_is_closed(ctx, _name) != 0)
         {
-            _closing = true;
+            _window.Closed = true;
             _window.Event("close", "_window_");
         }
         else

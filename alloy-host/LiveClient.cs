@@ -499,7 +499,9 @@ public static unsafe partial class LiveClient
             WindowInputs.PublishArea(area);
 #endif
             area.CustomBar?.Publish();
+#if !NWNANALOG_STANDALONE
             _nui?.Update(_resources!);
+#endif
             // The first uncovered view establishes this area's HUD.
             var streaming = _loading == null && GameGate.InGame && area.WorldShown ? area : null;
             bool ready = TexRegistry.PrepareTextureFrame(streaming);

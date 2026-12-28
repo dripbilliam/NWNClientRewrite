@@ -93,7 +93,7 @@ internal static class WindowFeedbackCheck
         }
     }
 
-    private static bool Submitted(Window window, VertexBatch batch)
+    internal static bool Submitted(Window window, VertexBatch batch)
     {
         var layer = UiHostService.Windows(window.DrawBand);
         return batch.VertexCount > 0 && layer.Verts.AsSpan(0, layer.VertN).IndexOf(batch.AsSpan()) >= 0;

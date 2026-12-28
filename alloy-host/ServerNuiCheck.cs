@@ -1656,7 +1656,7 @@ internal static class ServerNuiCheck
             throw new InvalidOperationException("A retired item retained an icon.");
     }
 
-    private static void CheckBindDiagnostics(ServerNuiSession session, IResourceSource catalog)
+    private static void CheckBindDiagnostics(ServerNuiSession session, IResourceSource catalog, Action<int, long> opened)
     {
         void Frame(object data) => session.Receive(JsonSerializer.SerializeToUtf8Bytes(data));
         const int token = 17;
@@ -1667,9 +1667,12 @@ internal static class ServerNuiCheck
             updates = names.Select(bind => new { token, nativeSerial = serial, bind, value = 1 })
         });
         void Close(long serial) => Frame(new { kind = "nui-destroy", major = 55, minor = 2, token, nativeSerial = serial });
-        void Check(int expected, bool enabled = true)
+        void Check(int expected, bool enabled = true, long opening = 0)
         {
             session.Update(catalog);
+#if NWNANALOG_STANDALONE
+            if (opening != 0) opened(token, opening);
+#endif
             int actual = session.PollBindDiagnostics(enabled);
             if (actual != expected || session.PollBindDiagnostics(enabled) != 0 || session.Next() != null)
                 throw new InvalidOperationException($"Debug Nui expected {expected} unknown bindings, got {actual}, or produced output.");
@@ -1687,7 +1690,7 @@ internal static class ServerNuiCheck
             }
         });
         Bind(first, "disabled");
-        Check(0);
+        Check(0, opening: first);
         Bind(first, "caption", "hidden", "panel_bg", "unknown", "unknown");
         Bind(first - 1, "stale");
         Check(2);
@@ -1709,7 +1712,7 @@ internal static class ServerNuiCheck
         });
         Bind(first, "old");
         Bind(second, "next");
-        Check(1);
+        Check(1, opening: second);
         Bind(second, "discard");
         Check(0, false);
         Bind(second, "disabled");
@@ -1717,7 +1720,7 @@ internal static class ServerNuiCheck
         Close(second);
         Check(0, false);
         if (session.Count != 0) throw new InvalidOperationException("Debug Nui retained a window.");
-        Console.WriteLine("Debug Nui disabled, enabled, CX policy, replace, detach, duplicate, reuse and release passed with no replies.");
+        Console.WriteLine("Debug Nui disabled, enabled, CX policy, replace, detach, duplicate, reuse and release passed with no extra replies.");
     }
 
     internal static void Run(VkBackend vk, InstalledScene scene, ExtenderLog log, string jui, string input, string? installedLabel)
@@ -1855,9 +1858,10 @@ internal static class ServerNuiCheck
             throw new InvalidOperationException("A retired NUI window retained input, output or queued work.");
         Console.WriteLine($"NUI input session received={session.Applied} jui={session.Resources} windows={session.Count} " +
             $"reuse={before}->{next.Document.Serial} stale=refused");
+        void Opened(int token, long serial) => Event("open", "_window_", token, serial);
         if (installedLabel == null)
         {
-            CheckBindDiagnostics(session, catalog);
+            CheckBindDiagnostics(session, catalog, Opened);
             return;
         }
 #if NWNANALOG_STANDALONE
@@ -1980,7 +1984,7 @@ internal static class ServerNuiCheck
             Step(false);
             if (session.Count != 0 || session.Next() != null || root.HeldImages != 0 || toolbar.HeldImages != 0 || vk.Faults != 0)
                 throw new InvalidOperationException("A server window retained images or events.");
-            CheckBindDiagnostics(session, catalog);
+            CheckBindDiagnostics(session, catalog, Opened);
         }
         finally
         {

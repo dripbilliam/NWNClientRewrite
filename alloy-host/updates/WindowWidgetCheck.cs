@@ -145,7 +145,7 @@ internal static class WindowWidgetCheck
                 nk_input_motion(ctx, mx, my);
                 nk_input_button(ctx, Left, mx, my, down ? 1 : 0);
                 nk_input_end(ctx);
-                document.Tick();
+                body.Update();
                 if (body.Draw(ctx, width, height, modifiers) == folded) throw new InvalidDataException("Unexpected child state.");
                 present();
             }
@@ -155,7 +155,7 @@ internal static class WindowWidgetCheck
             throw new InvalidDataException("CX retained a retired window or missed its withdrawal.");
         CheckCallbacks(owner, present);
         CheckStack(owner, present);
-        CheckHydration(ctx, path);
+        CheckHydration(ctx, path, width, height, present);
         owner.Dispose();
         if (NuiHapticsService.FeedbackOwner != 0 || NuiHapticsService.ReadFeedback() != default ||
             !before.SequenceEqual(CX.Ui.UiHost.Windows))
@@ -185,26 +185,176 @@ internal static class WindowWidgetCheck
         }
     }
 
-    private static void CheckHydration(nint ctx, string path)
+    private static void CheckHydration(nint ctx, string path, int width, int height, Action present)
     {
         string session = Path.Combine(Path.GetDirectoryName(path)!, "session.json");
         var frames = JsonSerializer.Deserialize<string[]>(File.ReadAllBytes(session))!;
         using var create = JsonDocument.Parse(frames[6]);
+        using var incoming = JsonDocument.Parse(frames[7]);
         var root = create.RootElement;
-        var layout = root.GetProperty("layout");
-        if (root.GetProperty("id").GetString() != "root" || root.GetProperty("kind").GetString() != "nui-create" ||
+        int token = root.GetProperty("token").GetInt32();
+        long serial = root.GetProperty("nativeSerial").GetInt64();
+        string id = root.GetProperty("id").GetString()!;
+        string layout = root.GetProperty("layout").GetRawText();
+        if (id != "root" || root.GetProperty("kind").GetString() != "nui-create" ||
+            incoming.RootElement.GetProperty("kind").GetString() != "nui-binds" ||
             !NuiKnobs.Enabled.V || !NuiKnobs.Loader.V || !GameGate.InGame)
             throw new InvalidDataException("Missing the server window or its live CX loader.");
-        RustHost.NuiHydrationStatus(out int before, out ulong initial, out _);
-        using var document = new ServerNuiWindow(ctx, root.GetProperty("token").GetInt32(),
-            root.GetProperty("nativeSerial").GetInt64(), root.GetProperty("id").GetString()!, layout.GetRawText(),
-            (_, _) => throw new InvalidDataException("Unexpected policy event."));
+        int opens = 0, identities = 0;
+        void Receive(string packet, bool close)
+        {
+            using var json = JsonDocument.Parse(packet);
+            var message = json.RootElement;
+            if (close || message.GetProperty("token").GetInt32() != token || message.GetProperty("serial").GetInt64() != serial)
+                throw new InvalidDataException("Wrong server window lifetime.");
+            foreach (var row in message.GetProperty("events").EnumerateArray())
+                if (row.GetProperty("type").GetString() == "open" && row.GetProperty("element").GetString() == "_window_")
+                    ++opens;
+        }
+        int words = 0;
+        string Word(uint reference)
+        {
+            ++words;
+            return reference == 42 && Environment.GetEnvironmentVariable("NWNANALOG_NUI_TLK_42") is { Length: > 0 } label
+                ? label : throw new InvalidDataException($"Missing installed NUI text {reference}.");
+        }
+        RustHost.NuiHydrationStatus(out int before, out ulong initial, out ulong overlays);
+        using var document = new ServerNuiWindow(ctx, token, serial, id, layout, Receive);
+        using var body = new ServerNuiBody(document, Word, () => ++identities, NuiItemIcons.LoadStandalone);
         RustHost.NuiHydrationStatus(out int opened, out _, out _);
-        document.Tick();
+        long prior = NuiService.Activity.Drawn;
+        body.Update();
         RustHost.NuiHydrationStatus(out int tick, out ulong held, out _);
-        document.Dispose();
-        RustHost.NuiHydrationStatus(out int disposed, out _, out _);
-        Console.WriteLine($"CX hydration root before={before} opened={opened} tick={tick} held={held - initial} retired={disposed}");
+        Console.WriteLine($"CX hydration root before={before} opened={opened} tick={tick} held={held - initial} open={opens}");
+        if (before != 0 || opened != 1 || tick != 1 || held - initial != 1 || opens != 1 || Draw())
+            throw new InvalidDataException("The bound server window did not send its open while held.");
+        present();
+        if (NuiService.Activity.Drawn != prior || identities != 0 || words != 0 || body.HeldImages != 0)
+            throw new InvalidDataException("A held window rendered a widget.");
+        // No 55/4 yet. Let the real CX clock advance past the initial hold.
+        Thread.Sleep(230);
+        body.Update();
+        RustHost.NuiHydrationStatus(out int pending, out _, out ulong shown);
+        Span<RustNuiLoadingRect> rects = stackalloc RustNuiLoadingRect[2];
+        bool framed = Draw();
+        int count = RustHost.NuiHydrationRects(rects);
+        Console.WriteLine($"CX hydration pending={pending} shown={shown - overlays} framed={framed} rects={count} widgets={NuiService.Activity.Drawn - prior}");
+        if (pending != 1 || shown - overlays != 1 || !framed || count != 1 || rects[0].W <= 0 || rects[0].H <= 0 ||
+            NuiService.Activity.Drawn != prior || identities != 0 || opens != 1)
+            throw new InvalidDataException("CX did not suppress the unbound controls inside the loading frame.");
+        // The first capture can have zero elapsed time. CX's own fade
+        // deliberately emits no fills at that instant. Observe a later frame.
+        uint firstElapsed = rects[0].ElapsedMs;
+        present();
+        if (RustHost.NuiHydrationRects(rects) != 0)
+            throw new InvalidDataException("CX returned a rectangle from a cleared Nuklear sequence.");
+        Thread.Sleep(65);
+        body.Update();
+        if (!Draw() || RustHost.NuiHydrationRects(rects) != 1 || NuiService.Activity.Drawn != prior)
+            throw new InvalidDataException("The pending window lost its next loading frame.");
+        present();
+        var feedback = NuiHapticsService.ReadFeedback();
+        Console.WriteLine($"CX hydration fade first={firstElapsed} current={rects[0].ElapsedMs} vertices={feedback.Feedback?.VertexCount} " +
+            $"held={feedback.Held} pulse={feedback.Pulse} stale={RustHost.NuiHydrationRects(rects)}");
+        if (words != 0 || body.HeldImages != 0 || feedback.Held || feedback.Pulse ||
+            feedback.Feedback == null || feedback.Press == null ||
+            !WindowFeedbackCheck.Submitted(feedback.Press, feedback.Feedback) || RustHost.NuiHydrationRects(rects) != 0)
+            throw new InvalidDataException("CX lost the loading overlay or retained stale rectangles.");
+        int vertices = feedback.Feedback.VertexCount;
+        int updates = 0;
+        foreach (var entry in incoming.RootElement.GetProperty("updates").EnumerateArray())
+        {
+            if (entry.GetProperty("token").GetInt32() != token || entry.GetProperty("nativeSerial").GetInt64() != serial)
+                throw new InvalidDataException("The module update belongs to another window.");
+            document.Update(entry.GetProperty("bind").GetString()!, entry.GetProperty("value"));
+            ++updates;
+        }
+        body.Update();
+        RustHost.NuiHydrationStatus(out int ready, out _, out _);
+        if (ready != 0 || updates != 17 || !Draw() || identities == 0 || NuiService.Activity.Drawn <= prior ||
+            RustHost.NuiHydrationRects(rects) != 0 || opens != 1)
+            throw new InvalidDataException("CX did not reveal the original document on its ordered bind batch.");
+        present();
+        if (words == 0 || body.HeldImages == 0 ||
+            document.ReadBinding("caption").GetString() != "Native open event accepted")
+            throw new InvalidDataException("The released window did not consume the installed text, binding and artwork.");
+        if (WindowFeedbackCheck.Submitted(feedback.Press, feedback.Feedback))
+            throw new InvalidDataException("Loading feedback survived settlement.");
+        using var destroy = JsonDocument.Parse(frames[11]);
+        var removed = destroy.RootElement;
+        if (removed.GetProperty("kind").GetString() != "nui-destroy" ||
+            removed.GetProperty("nativeSerial").GetInt64() != serial || removed.GetProperty("token").GetInt32() != token)
+            throw new InvalidDataException("Unexpected module window withdrawal.");
+        body.Dispose();
+        present();
+        Reject(() => NuiHydration.Loading(ctx, (nint)serial));
+        Reject(() => CxWindows.TickStandalone(ctx, (nint)serial, [], _ => { }, (_, _, _, _) => { }));
+        Reject(() => CxWindows.CloseStandalone(ctx, (nint)serial));
+        Console.WriteLine($"CX hydration overlay={vertices} binds={updates} ready={ready} widgets={identities} opened={opens} stale=refused");
+
+        // Reopen the same module document with fresh server identities.
+        // A closed hold must leave no tracking for its replacement. The
+        // loader knob must release an existing hold and decline new ones.
+        ServerNuiWindow Reopen(long owner) => new(ctx, token, owner, id, layout,
+            (_, _) => throw new InvalidDataException("Unexpected policy event."));
+        using (var withdrawn = Reopen(serial + 1))
+        {
+            Reject(() => CxWindows.OpenStandalone(ctx, (nint)withdrawn.Serial, id, layout));
+            withdrawn.Tick();
+            if (!withdrawn.Closed) throw new InvalidDataException("A bound replacement was not held.");
+        }
+        RustHost.NuiHydrationStatus(out int retired, out _, out _);
+        if (retired != 0) throw new InvalidDataException("Closing a held server window retained its slot.");
+        using var next = Reopen(serial + 2);
+        // Exercise an ordinary list that fits a 55/4 frame but is larger
+        // than CX's independent policy-text limit. Use the module's row data.
+        var rows = incoming.RootElement.GetProperty("updates").EnumerateArray()
+            .Single(row => row.GetProperty("bind").GetString() == "names").GetProperty("value");
+        var large = JsonSerializer.SerializeToElement(Enumerable.Range(0, 6)
+            .SelectMany(_ => rows.EnumerateArray()));
+        int bytes = System.Text.Encoding.UTF8.GetByteCount(large.GetRawText());
+        if (bytes <= 200_000 || bytes >= 1024 * 1024)
+            throw new InvalidDataException($"Unexpected list input size {bytes}.");
+        next.Update("names", large);
+        next.Tick();
+        if (!next.Closed || next.ReadBinding("names").GetArrayLength() != rows.GetArrayLength() * 6)
+            throw new InvalidDataException("Lost the large list or its pending window.");
+        Console.WriteLine($"CX hydration name-only rows={large.GetArrayLength()} bytes={bytes} held=True");
+        try
+        {
+            NuiKnobs.Loader.SetTransient(false);
+            next.Tick();
+            using var disabled = Reopen(serial + 3);
+            disabled.Tick();
+            RustHost.NuiHydrationStatus(out int active, out _, out _);
+            if (next.Closed || disabled.Closed || active != 0)
+                throw new InvalidDataException("A disabled loader retained a server window.");
+        }
+        finally { NuiKnobs.Loader.SetTransient(true); }
+        Console.WriteLine("CX hydration ordinary duplicate=refused withdrawn=clean disabled=released,skipped");
+
+        // A name outside the native reader's range must not consume the
+        // following rows. CX alone determines whether all content arrived.
+        using var batch = Reopen(serial + 4);
+        int index = 0;
+        foreach (var entry in incoming.RootElement.GetProperty("updates").EnumerateArray())
+        {
+            if (++index == 4) batch.Update(new string('x', 200_001), entry.GetProperty("value"));
+            batch.Update(entry.GetProperty("bind").GetString()!, entry.GetProperty("value"));
+        }
+        batch.Tick();
+        RustHost.NuiHydrationStatus(out int remaining, out _, out _);
+        if (remaining != 0 || batch.Closed)
+            throw new InvalidDataException("The window lost valid binds beside a rejected name.");
+        Console.WriteLine("CX hydration oversized name=skipped valid=17 ready=immediate");
+
+        bool Draw()
+        {
+            nk_input_begin(ctx);
+            nk_input_motion(ctx, 0, 0);
+            nk_input_end(ctx);
+            return body.Draw(ctx, width, height);
+        }
     }
 
     private static void Reject(Action action)
