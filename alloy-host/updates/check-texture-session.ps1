@@ -1036,6 +1036,9 @@ foreach ($sessionLog in $log,$modelLog) {
         (Select-String -LiteralPath $sessionLog -Pattern '\[combattext\] (draw fault|capture failed)' -Quiet)) {
         throw 'Missing CX combat text window or font lifetime checks.'
     }
+    if ($CombatReports -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat target fields=5 high=both low=both numeric=matched oldest=1 cap=2 banner=separate full=refused short=refused unaligned=refused').Count -ne 2) {
+        throw 'Missing full CX combat key checks.'
+    }
     if ($CombatReports -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat numeric identity disclosures=3 stack=0/1 shared=1 evicted=oldest live=2 clear=all').Count -ne 2) {
         throw 'Missing numeric combat target collision trial.'
     }

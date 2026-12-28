@@ -2169,6 +2169,12 @@ Verified origin/perf/alloy-renderer at 766ee8f8bda0cf806bc30671022c17feb639b48a 
 
 On nwnanalog/update-v0186 allow combat_text.rs to declare a separate window_bridge.rs and share its existing eligibility and capture blocks with that module. Keep the hook's color read, lazy bubble and identity lookup, unfreeze, forwarding and by-value destruction in the executable path. The separate module may bind the real active source, object and bubble availability, borrowed records, RGB and one synchronous callback under the selected record table, without setting any hook state. Use project CombatTextCapture.Bridge.cs to lend inputs and the existing OnRustNoteFloaty callback. Exercise the entry isolated from gameplay until exact identity and withdrawal are connected. No changes to the cap, classification, parser, admission, identity, drawing or original game startup.
 
+### 303. Supply the complete target key to the v0.18.6 Rust floaty slot selector
+
+Verified origin/perf/alloy-renderer at cadab211f7fdd1c7e470b01b962be5dc40640627 with matching standalone bundle 73ba8b60694294d9c0719a18ccdc034e0dde316c before carrying the approved pending and active target identity into Rust. Four native controls used the original public Note and Advance with one number and three distinct identities, including changes of 2^32 to either lifetime. CX shared a stack and evicted the earlier target. The original Rust ABI and choose_admit_slot accept only u32 keys. A direct Rust bridge call with the actual identity fields failed E0308. Neither selecting one field nor narrowing the serials can distinguish the cases in CatalogProbe. Synthetic replacement IDs, changes to occupancy and external admission logic are excluded.
+
+On nwnanalog/update-v0186 permit only the input key type of choose_admit_slot in rust/cx_core/src/services/combat_text.rs to admit equality on either the original u32 or the actual complete target. Use a separate combat_text/slot_bridge.rs beneath cx_host and project FloatyIdentity.Bridge.cs for the typed ABI and tests. Preserve the original game export and numeric callers. No edits to the selector's comparison, allocation, cap, stack, eviction, overflow rules or verification conditions. Verify the combat module with the upstream Verus pin. This step excludes changes to the managed table, callback, withdrawal, draws and counters.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

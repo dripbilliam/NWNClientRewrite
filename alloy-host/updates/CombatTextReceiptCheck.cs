@@ -128,6 +128,68 @@ internal static class CombatTextReceiptCheck
         Check(notes[1], FloatyKind.Banner, body, 1024, tint);
     }
 
+    private static void CheckTarget(PlateIdentity target)
+    {
+        const int n = FloatyTable.MaxSlots;
+        var bytes = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref target, 1));
+        if (bytes.Length != 32 || BitConverter.ToUInt32(bytes) != target.Id || bytes[4] != target.Type ||
+            BitConverter.ToUInt32(bytes[8..]) != target.Area || BitConverter.ToInt64(bytes[16..]) != target.NativeLifetime ||
+            BitConverter.ToInt64(bytes[24..]) != target.KnownLifetime)
+            throw new InvalidDataException("CX disclosure ABI layout changed.");
+        var used = new byte[n];
+        var ids = new PlateIdentity[n];
+        var kinds = new byte[n];
+        var seqs = new long[n];
+        var stacks = new int[n];
+        used[0] = used[1] = 1;
+        ids[0] = ids[1] = target;
+        seqs[0] = 4;
+        seqs[1] = 1;
+        stacks[0] = 1;
+        stacks[1] = 0;
+        var numeric = RustHost.FloatyChooseAdmitSlot(used, ids.Select(key => key.Id).ToArray(),
+            kinds, seqs, stacks, target.Id, (byte)FloatyKind.Damage, 2);
+        RustFloatyAdmitDecision Admit(PlateIdentity key, int max = 2, FloatyKind kind = FloatyKind.Damage)
+            => RustHost.FloatyChooseAdmitSlot(used, ids, kinds, seqs, stacks, key, (byte)kind, max);
+        var match = Admit(target);
+        if (!numeric.Equals(match) || match is not { Accepted: 1, Evicted: 1, SlotIndex: 1, Stack: 0 } ||
+            Admit(target, 3) is not { Accepted: 1, Evicted: 0, SlotIndex: 2, Stack: 2 } ||
+            Admit(target, 2, FloatyKind.Banner) is not { Accepted: 1, Evicted: 0, SlotIndex: 2, Stack: 0 })
+            throw new InvalidDataException("The original CX floaty decision changed.");
+        var others = new[]
+        {
+            target with { Id = target.Id - 1 },
+            target with { Type = (byte)(target.Type + 1) },
+            target with { Area = target.Area + 1 },
+            target with { NativeLifetime = target.NativeLifetime + 1 },
+            target with { KnownLifetime = target.KnownLifetime + 1 },
+            target with { NativeLifetime = target.NativeLifetime + (1L << 32) },
+            target with { KnownLifetime = target.KnownLifetime + (1L << 32) }
+        };
+        foreach (var other in others)
+            if (Admit(other) is not { Accepted: 1, Evicted: 0, SlotIndex: 2, Stack: 0 })
+                throw new InvalidDataException($"CX lost a target field. {other}");
+        Array.Fill(used, (byte)1);
+        Array.Fill(ids, target);
+        if (Admit(others[^1]) is not { Accepted: 0, Evicted: 0 })
+            throw new InvalidDataException("Other lifetimes did not retain their occupied slots.");
+        try
+        {
+            RustHost.FloatyChooseAdmitSlot(used, ids.AsSpan(1), kinds, seqs, stacks, target, 0, 2);
+            throw new InvalidDataException("Short disclosure array accepted.");
+        }
+        catch (InvalidDataException e) when (e.Message == "Unexpected CX combat slot layout.") { }
+        var buffer = new byte[n * bytes.Length + 1];
+        try
+        {
+            var misaligned = MemoryMarshal.Cast<byte, PlateIdentity>(buffer.AsSpan(1));
+            RustHost.FloatyChooseAdmitSlot(used, misaligned, kinds, seqs, stacks, target, 0, 2);
+            throw new InvalidDataException("Unaligned disclosure array accepted.");
+        }
+        catch (InvalidOperationException e) when (e.Message == "CX declined combat target inputs.") { }
+        Console.WriteLine("CX combat target fields=5 high=both low=both numeric=matched oldest=1 cap=2 banner=separate full=refused short=refused unaligned=refused");
+    }
+
     // Control for the existing CatalogProbe disclosure cases. The numeric
     // API cannot distinguish a later disclosure from an earlier one.
     private static void OriginalKeys(PlateObject source)
@@ -161,6 +223,7 @@ internal static class CombatTextReceiptCheck
         var message = notes[1];
         var source = ReadActor(folder, message, out string modelName);
         OriginalKeys(source);
+        CheckTarget(source.Identity);
         var input = new PlateInput { Camera = camera, Area = source.Area };
         input.Objects.Add(source.Id, source);
         var colour = new Vec3 { X = message.Rgb[0], Y = message.Rgb[1], Z = message.Rgb[2] };
