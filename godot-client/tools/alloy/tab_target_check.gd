@@ -157,15 +157,14 @@ static func _exercise(check, world, visit: Dictionary, owner, proof: Dictionary)
 			prior = proof.holdReleased
 	if prior.tabLock != proof.first.tabLock or prior.tab.native != proof.first.tab.native or prior.tab.known != proof.first.tab.known:
 		return "Shift+Tab did not return to the first disclosure"
+	var receipt := [int(prior.tabLock), int(prior.tab.native), int(prior.tab.known)]
 	for old in [check.result.visits[0].interact, check.result.visits[0].travel.interact]:
 		if int(old.view) == owner.view or not old.tabReady or not old.tabActive:
 			return "Missing distinct prior CX target admission"
-		var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_tab_click",
-				int(old.generation), int(old.view), int(prior.tabLock))
+		var stale: Variant = owner._click_input(int(old.generation), int(old.view), receipt, false, false)
 		if not stale is String or stale.is_empty(): return "Retired CX target owner accepted a click"
 		proof.stale += 1
-	var denied: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_tab_click",
-			owner.generation - 1, owner.view, int(prior.tabLock))
+	var denied: Variant = owner._click_input(owner.generation - 1, owner.view, receipt, false, false)
 	if not denied is String or denied.is_empty(): return "Current target accepted a stale generation"
 	proof.stale += 1
 	Drive._key(session.root, CLEAR, true)

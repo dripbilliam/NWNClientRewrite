@@ -4,6 +4,7 @@ signal panel_requested(id: String)
 signal portrait_selected(entry_id: int, point: Vector2)
 signal portrait_menu(entry_id: int, point: Vector2)
 var group_selection: Callable
+var portrait_click: Callable
 var view_id := -1
 var actor_id := -1
 var rows: Array = []
@@ -25,6 +26,7 @@ class AlloyButton extends BaseButton:
 	var model_name: String
 	var bounds_ready:=false
 	var pick: Callable
+	var release_ctrl := -1
 
 	func _init(id: int, query: Callable, entry: int=0) -> void:
 		owner_id=id
@@ -38,15 +40,18 @@ class AlloyButton extends BaseButton:
 	# BaseButton can activate from its last motion even when the release
 	# targets a different CX model. Recheck that exact edge before it fires.
 	func _check_release(event: InputEvent) -> void:
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT \
-				and not event.pressed and button_pressed and not _has_point(event.position):
-			_cancel_press()
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			release_ctrl = -1
+			if not event.pressed and button_pressed:
+				if not _has_point(event.position): _cancel_press()
+				else: release_ctrl = int(event.ctrl_pressed)
 
 	func _notification(what: int) -> void:
 		if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
 			_cancel_press()
 
 	func _cancel_press() -> void:
+		release_ctrl = -1
 		if disabled or not button_pressed: return
 		# Disabling a held momentary button ends its press without activation.
 		disabled = true
@@ -224,9 +229,19 @@ func make_card(row: Dictionary) -> Control:
 	var button := _button(row)
 	button.name = "Portrait"
 	box.add_child(button)
+	var identity: Array = row.get("identity", [])
 	button.pressed.connect(func():
+		var edge := button.release_ctrl
+		button.release_ctrl = -1
 		if cards.get(index) != card or index >= rows.size() or not rows[index].available: return
-		if Input.is_key_pressed(KEY_CTRL) and group_selection.is_valid() and group_selection.call(int(rows[index].id)): return
+		var ctrl: bool
+		if edge >= 0 and portrait_click.is_valid():
+			if rows[index].identity != identity: return
+			ctrl = edge != 0
+			if portrait_click.call(self, index, card, identity, ctrl): return
+		else:
+			ctrl = Input.is_key_pressed(KEY_CTRL)
+		if ctrl and group_selection.is_valid() and group_selection.call(int(rows[index].id)): return
 		portrait_selected.emit(index, button.get_global_rect().get_center()))
 	button.gui_input.connect(func(event):
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:

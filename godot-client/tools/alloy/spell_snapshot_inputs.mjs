@@ -10,6 +10,8 @@ import {EntityDisclosureLifetimes} from '../../../src/network_entity_lifetimes.j
 import {feedbackInputs,castFeedbackInputs,feedbackQueue} from './mouse_feedback_inputs.mjs';
 import {ModuleSession} from '../../../src/module_session.js';
 import {NetworkWorld} from '../../../src/network_world.js';
+import {NativeMessageReader, NativeMessageWriter} from '../../../src/native_message.js';
+import {readNetworkParty} from '../../../src/network_party.js';
 import {getItemPartColor} from '../../../src/item_part_colors.js';
 import {EXTERNAL_OBJECT, GAME_OBJECT_TYPE, OBJECT_INVALID} from '../../../src/game_object_array.js';
 import {canUseItem} from '../../../src/item_use.js';
@@ -549,6 +551,56 @@ async function menuTrade(session) {
   return {items,inventory:await inventoryRecords(session)};
 }
 
+// Use the Wizard's own admitted creature and the actual faction notifications.
+// Keep the party receipt independent of the other character's inventory.
+async function portraitMember(session,disclose,targetFields) {
+  const actor = session.player;
+  const member = session.currentArea.objects.map(id=>session.registry.get(id)).find(o=>
+    o?.objectType===GAME_OBJECT_TYPE.creature && o.id!==actor.id && o.nativeRepository?.length>0 &&
+    o.nativeEquipment?.ids.some(id=>id!==OBJECT_INVALID));
+  assert.ok(member && member.masterId===OBJECT_INVALID && member.associateType===0);
+  const receipts = [], receive = session.onCombatMessage;
+  const world = new NetworkWorld();
+  const party = minor => {
+    const data = receipts.shift();
+    assert.equal(data?.updateType,minor);
+    assert.deepEqual(data.memberIds,[member.id]);
+    const writer = new NativeMessageWriter(1);
+    writer.create(1024,0xffffffff,1);
+    writer.writeInt(data.memberIds.length);
+    for (const id of data.memberIds) writer.writeObjectIdClient(id);
+    const body = writer.getWriteMessage().data.subarray(3);
+    const reader = new NativeMessageReader(1);
+    assert.equal(reader.setReadMessage(body,body.length,0xffffffff,1),1);
+    assert.ok(world.apply(readNetworkParty(reader,data.updateType)));
+    return {party:structuredClone(world.party)};
+  };
+  session.onCombatMessage = message => {
+    if (message.type==='partyList' && message.recipientId===actor.id) receipts.push(message.data);
+    else receive(message);
+  };
+  try {
+    await session.commands.AddHenchman([actor.id,member.id]);
+    assert.ok(actor.associateIds.includes(member.id) && member.masterId===actor.id &&
+      member.associateType===1 && member.factionId===actor.factionId);
+    const identity = disclose(member), joined = party(3);
+    const [x,y,z] = member.position;
+    assert.ok([x,y,z].every(Number.isFinite));
+    const reaction = session.aiReaction(actor,member.id);
+    assert.ok([member.nativeField8d4,member.nativeField700,reaction].every(Number.isInteger));
+    const replicated = {...targetFields(member).replicated, field8D4:member.nativeField8d4,
+      field700:member.nativeField700,reaction};
+    await session.commands.RemoveHenchman([actor.id,member.id]);
+    const removed = party(4);
+    assert.ok(!receipts.length && !actor.associateIds.includes(member.id) &&
+      member.masterId===OBJECT_INVALID && member.associateType===0 && member.factionId===member.originalFactionId);
+    assert.deepEqual(disclose(member),identity);
+    const retiredReaction = session.aiReaction(actor,member.id);
+    assert.ok(Number.isInteger(retiredReaction));
+    return {...identity,kind:member.objectType,position:{x,y:-z,z:y},replicated,joined,removed,retiredReaction};
+  } finally { session.onCombatMessage = receive; }
+}
+
 async function snapshot(bic) {
   const resolver = await openLocalModule(install,path.join(install,'data/nwm/Chapter1.nwm'));
   const session = await new ModuleSession(resolver,{
@@ -717,6 +769,7 @@ async function snapshot(bic) {
     assert.notEqual(out.targetRenewed.clientKnownLifetime,out.targetObjects[1].clientKnownLifetime);
     // Keep the existing player, door and renewed-door token sequence intact.
     out.targetPlaceable = {...disclose(placeable),...observed};
+    out.targetMember = await portraitMember(session,disclose,targetFields);
   }
   console.log('Installed CX player',bic,classes.map(c => [c.name,c.memorized.flat().length,c.known.flat().length]));
   return out;

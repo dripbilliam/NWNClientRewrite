@@ -298,7 +298,11 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxTabClick(int generation, long view, uint id, int* used)
+    public static int CxTabClick(int generation, long view, uint id,
+#if NWNANALOG_STANDALONE
+        long native, long known, int portrait, int ctrl,
+#endif
+        int* used)
     {
         try
         {
@@ -306,9 +310,17 @@ public static unsafe partial class LiveClient
             input.CheckTab();
             if (used == null || id == 0 || id == CX.Services.Chat.Core.TypingSignal.ObjectInvalid)
                 throw new InvalidDataException("Invalid CX default action.");
+#if NWNANALOG_STANDALONE
+            *used = TabTargetService.ClickStandalone(generation, view, input.Player,
+                id, native, known, portrait, ctrl) ? 1 : 0;
+#else
             *used = TabTargetService.ClickStandalone(id) ? 1 : 0;
+#endif
             input.CheckTab();
-            ++input.TabDefaultActions;
+#if NWNANALOG_STANDALONE
+            if (portrait == 0)
+#endif
+                ++input.TabDefaultActions;
             return 0;
         }
         catch (Exception error) { return Fail(error); }

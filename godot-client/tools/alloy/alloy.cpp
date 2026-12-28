@@ -414,10 +414,11 @@ struct Client {
                           InteractWalk, InteractSound, MouseArea, MouseActor, TabArea, InteractAct);
 #ifdef NWNANALOG_STANDALONE
  int (*cx_tab_key)(int, int64_t, const int*, int, int, uint32_t, int, int, const int*, int, int*, int64_t*);
+ int (*cx_tab_click)(int, int64_t, uint32_t, int64_t, int64_t, int, int, int*);
 #else
  int (*cx_tab_key)(int, int64_t, const int*, int, int*, int64_t*);
-#endif
  int (*cx_tab_click)(int, int64_t, uint32_t, int*);
+#endif
  int (*cx_tab_state)(int, int64_t, int64_t*, int, float*);
  int (*cx_interact_key)(int, int64_t, int, int, int, int, int, int, int, int*);
  int (*cx_mouse_request)(int, int64_t, const uint8_t*, int);
@@ -3409,10 +3410,11 @@ Method methods[] = {
  {Op::CxInteractBegin, "cx_interact_begin", "ilouI", {"generation", "view", "owner", "player", "keys"}},
 #ifdef NWNANALOG_STANDALONE
  {Op::CxTabKey, "cx_tab_key", "ilIiuiiI", {"generation", "view", "input", "keyboardMode", "hovered", "hoveredKind", "spell", "pairs"}},
+ {Op::CxTabClick, "cx_tab_click", "ilullii", {"generation", "view", "id", "nativeLifetime", "knownLifetime", "portrait", "ctrl"}},
 #else
  {Op::CxTabKey, "cx_tab_key", "ilI", {"generation", "view", "input"}},
-#endif
  {Op::CxTabClick, "cx_tab_click", "ilu", {"generation", "view", "id"}},
+#endif
  {Op::CxTabState, "cx_tab_state", "il", {"generation", "view"}},
  {Op::CxInteractKey, "cx_interact_key", "iliiiiiii", {"generation", "view", "code", "down", "repeat", "gameplay", "focused", "typing", "modal"}},
  {Op::CxMouseRequest, "cx_mouse_request", "ilB", {"generation", "view", "bytes"}},
@@ -3741,6 +3743,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (code == 'l' && ((method.op == Op::ActionQueueButton && i == 4) ||
                       (method.op == Op::EffectButton && i == 5) ||
                       (method.op == Op::CxVoicePage && i == 2))) button_serial = number;
+   else if (code == 'l' && method.op == Op::CxTabClick && (i == 3 || i == 4))
+    lifetimes[i - 3] = number;
    else if (code == 'l' && (i == 2 || i == 3) &&
             (method.op == Op::CxPlateObject || method.op == Op::CxPlateLine ||
              method.op == Op::CxPlateNote || method.op == Op::CxCombatText || method.op == Op::CxPlateWithdraw))
@@ -5116,7 +5120,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CxTabClick: {
    if (!current_window_owner(interact_owner, signed64)) return "Stale TabTarget click owner";
    int used{};
+#ifdef NWNANALOG_STANDALONE
+   rc = client.cx_tab_click(integers[0], signed64, object_ids[2], lifetimes[0], lifetimes[1],
+                            integers[5], integers[6], &used);
+#else
    rc = client.cx_tab_click(integers[0], signed64, object_ids[2], &used);
+#endif
    if (!rc) result.emplace(static_cast<int64_t>(used));
    break;
   }

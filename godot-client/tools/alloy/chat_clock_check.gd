@@ -26,7 +26,12 @@ func _target_colours(player: Dictionary, path: String) -> bool:
 		changed.append(_rgb(colour))
 	registry.free()
 	if colours.size() != 5 or changed.size() != 5 or changed[3] == changed[4]: return false
+	var member: Dictionary = player.targetMember
+	var party := TargetSource.target_party_ids(member.joined)
+	var retired := TargetSource.target_party_ids(member.removed)
+	if not party.has(int(member.id)) or retired.has(int(member.id)): return false
 	var data := {"colours":colours, "changed":changed,
+			"party":party, "retiredParty":retired, "member":_rgb(TargetSource.target_colour(member.replicated)),
 			"door":_rgb(TargetSource.target_colour(objects[1].get("replicated", {}))),
 			"placeable":_rgb(TargetSource.target_colour(player.targetPlaceable.get("replicated", {}))),
 			"player":_rgb(TargetSource.target_colour(objects[0].get("replicated", {})))}

@@ -4,6 +4,7 @@ extends RefCounted
 # bindings and cycling state for the session, including an area load.
 const BACKEND := &"NwnAlloy"
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const Anchor = preload("res://systems/native_data/overhead_speech_anchor.gd")
 const MODIFIERS := [KEY_CTRL, KEY_SHIFT, KEY_ALT, KEY_META]
 
 class Source extends "res://tools/alloy/cx_interact_data.gd":
@@ -142,12 +143,39 @@ func tab_state() -> Array:
 	_failure = str(state)
 	return []
 
-func tab_click(id: int) -> bool:
-	if not _mouse_active or not _current() or not _failure.is_empty(): return true
-	var used: Variant = ClassDB.class_call_static(BACKEND, &"cx_tab_click", generation, view, id)
+func _click_input(epoch: int, owner: int, identity: Array, portrait: bool, ctrl: bool) -> Variant:
+	match session._alloy_renderer.area_clock_version:
+		18:
+			return ClassDB.class_call_static(BACKEND, &"cx_tab_click", epoch, owner,
+					identity[0], identity[1], identity[2], int(portrait), int(ctrl))
+		16:
+			return ClassDB.class_call_static(BACKEND, &"cx_tab_click", epoch, owner, identity[0])
+	return "Unrecognized CX targeting interface"
+
+func _offer_click(identity: Array, portrait: bool, ctrl: bool) -> bool:
+	var used: Variant = _click_input(generation, view, identity, portrait, ctrl)
 	if used is int: return used != 0
 	_failure = str(used)
 	return true
+
+func tab_click(id: int, kind: int, source: Dictionary, ctrl: bool) -> bool:
+	if not _mouse_active or not _current() or not _failure.is_empty(): return true
+	if session._alloy_renderer.area_clock_version == 16: return _offer_click([id], false, ctrl)
+	if not sync_target_owner().is_empty() or _source._interaction_scope().is_empty(): return true
+	var identity := Anchor.witness(source)
+	if identity.is_empty() or identity[0] != id or not _source._interaction_disclosed(
+			ui.desktop.objects.get(id, {}), id, kind, Lifetime.token(source)): return true
+	return _offer_click(identity, false, ctrl)
+
+# A current member card can outlive a same-area model. Lend the card's
+# actual disclosure and let CX decide whether the stock click should run.
+func tab_portrait(panel, index: int, card: Control, identity: Array, ctrl: bool) -> bool:
+	if not _mouse_active or not _current() or not sync_target_owner().is_empty() \
+			or _source._interaction_scope().is_empty() or panel != ui.desktop.party \
+			or panel.actor_id != _player or panel._alloy_card(index) != card or identity.size() != 3: return true
+	var id: int = identity[0]
+	if not ui.desktop.party_details.members.has(id) or ui.desktop._party_identity(id) != identity: return true
+	return _offer_click(identity, true, ctrl)
 
 func _source_retired(_scope: Dictionary, _witness: Array) -> void:
 	# The disclosure signal precedes the desktop's record replacement.

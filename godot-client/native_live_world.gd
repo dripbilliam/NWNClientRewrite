@@ -673,6 +673,8 @@ func receive(message: Dictionary) -> void:
 			configure_gameplay_pointer(gameplay_ui.mouse_cursor)
 			gameplay_ui.native_connection_query=native_text_connection
 			gameplay_ui.desktop.party.group_selection = toggle_stock_group_member
+			if gameplay_ui.alloy_party and gameplay_ui.alloy_interact != null and _alloy_renderer.area_clock_version == 18:
+				gameplay_ui.desktop.party.portrait_click = gameplay_ui.alloy_interact.tab_portrait
 			gameplay_ui.script_floating_object_delta_query=native_script_floating_object_delta
 			print("NATIVE_GAMEPLAY_UI_CONFIGURED elapsed_ms=",Time.get_ticks_msec()-ui_configure_began," ticks_ms=",Time.get_ticks_msec())
 			gameplay_ui.set_gameplay_visible(false)
@@ -1982,7 +1984,7 @@ func world_action(hit: Dictionary, from_pointer := false) -> bool:
 	if id>=0 and kind in [5,9,10]:
 		# Only physical default clicks enter the CX click-to-lock hook.
 		# Interact uses the original default action after its own selection.
-		if from_pointer and gameplay_ui.alloy_interact.tab_click(id): return false
+		if from_pointer and gameplay_ui.alloy_interact.tab_click(id, kind, selected_object, bool(hit.get("ctrl_pressed", false))): return false
 		var action:="object.use"
 		var creature: Dictionary = selected_object.get("replicated", {})
 		# Use the server's corpse target, just as its existing Loot action does.

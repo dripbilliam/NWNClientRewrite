@@ -192,7 +192,8 @@ internal static unsafe class MouseAimCheck
         if (result == null || _area.Objects == null ||
             (id != 0 && id != _area.Player &&
                 (_area.Count < 2 || id != _area.Objects[1].Id) &&
-                (_area.Count < 3 || id != _area.Objects[2].Id))) return 0;
+                (_area.Count < 3 || id != _area.Objects[2].Id) &&
+                (_area.Count < 4 || id != _area.Objects[3].Id))) return 0;
         if (_renewOnLookup != 0 && id == _area.Objects[1].Id)
         {
             _area.Objects[1].KnownLifetime = _renewOnLookup;
@@ -217,7 +218,7 @@ internal static unsafe class MouseAimCheck
         var slots = colours.GetProperty(reentry ? "changed" : "colours");
         if (slots.GetArrayLength() != 5) throw new InvalidDataException("Missing installed highlight palette.");
         for (int i = 0; i < 15; ++i) _area.Colours[i] = slots[i / 3][i % 3].GetSingle();
-        var rows = stackalloc TabTargetService.WindowObject[3];
+        var rows = stackalloc TabTargetService.WindowObject[4];
         for (int i = 0; i < 2; ++i)
         {
             var identity = identities[i];
@@ -246,6 +247,20 @@ internal static unsafe class MouseAimCheck
             NativeLifetime = target.GetProperty("nativeLifetime").GetInt64(),
             KnownLifetime = target.GetProperty("clientKnownLifetime").GetInt64()
         };
+        var member = record.GetProperty("targetMember");
+        pos = member.GetProperty("position");
+        var fields = member.GetProperty("replicated");
+        rows[3] = new()
+        {
+            Id = member.GetProperty("id").GetUInt32(), Kind = member.GetProperty("kind").GetInt32(),
+            Pos = new(pos.GetProperty("x").GetSingle(), pos.GetProperty("y").GetSingle(), pos.GetProperty("z").GetSingle()),
+            Visible = 1, Highlightable = 1, Colour = Rgb(colours.GetProperty("member")),
+            NativeLifetime = member.GetProperty("nativeLifetime").GetInt64(),
+            KnownLifetime = member.GetProperty("clientKnownLifetime").GetInt64(),
+            AiFlags = fields.GetProperty("field8D4").GetInt32(),
+            Attitude = fields.GetProperty("reaction").GetInt32(),
+            Combat = fields.GetProperty("field700").GetInt32()
+        };
         var samples = record.GetProperty("mouseFeedback").GetProperty("queue").GetProperty("samples");
         if (samples[1].GetProperty("aiTarget").GetUInt32() != rows[2].Id ||
             rows[1].Colour.X >= 0 || rows[2].Colour.X >= 0)
@@ -261,7 +276,8 @@ internal static unsafe class MouseAimCheck
         TargetAreaInput.SetView(ref _area, camera, scene, source.Player);
         _area.Count = 2;
         _area.Objects = rows;
-        try { CheckPrompt(generation, view, keys, source, known, present, reentry, camera, scene, samples, slots); }
+        try { CheckPrompt(generation, view, keys, source, known, present, reentry, camera, scene, samples, slots, colours,
+            member.GetProperty("retiredReaction").GetInt32()); }
         finally
         {
             DbCamera.SetPosition(camera, rows[1].Pos + Vector3.UnitZ * 6);
@@ -272,7 +288,7 @@ internal static unsafe class MouseAimCheck
 
     private static void CheckPrompt(int generation, long view, KeyNames.WindowKeys keys,
         MouseLookService.WindowAction source, long renewed, Action present, bool reentry,
-        DbId camera, DbId scene, JsonElement samples, JsonElement slots)
+        DbId camera, DbId scene, JsonElement samples, JsonElement slots, JsonElement colours, int retiredReaction)
     {
         uint player = source.Player;
         int tab = keys.Code("Tab"), cast = keys.Code("A"), alternate = keys.Code("F5");
@@ -413,10 +429,10 @@ internal static unsafe class MouseAimCheck
                 {
                     var exact = Identity(index);
                     int beforeReads = _scans, beforeTarget = _lookups, beforeActor = _actorReads;
-                    int over = _overs, colours = _colours;
+                    int over = _overs, highlights = _colours;
                     present();
                     if (_mouseError != null || _scans != beforeReads + 1 || _lookups != beforeTarget ||
-                        _actorReads != beforeActor + 1 || _overs != over + 1 || _colours != colours + 1 ||
+                        _actorReads != beforeActor + 1 || _overs != over + 1 || _colours != highlights + 1 ||
                         TabTargetService.Lock != exact.Id || _mouse != exact || _highlight != exact ||
                         _rgb != Rgb(slots[slot]))
                         throw new InvalidDataException($"CX frame {exact.Id} lock {TabTargetService.Lock}, scans {_scans - beforeReads}, reads {_lookups - beforeTarget}, actor {_actorReads - beforeActor}, mouse {_mouse}, highlight {_highlight}, RGB {_rgb}.", _mouseError);
@@ -528,6 +544,73 @@ internal static unsafe class MouseAimCheck
                     RustHost.TabTargetStats().Clicks != clicks)
                     throw new InvalidDataException("Recheck CX public click ownership.");
                 Console.WriteLine("CX target click verdict=LockOnly lock=0 clicks=unchanged");
+                bool Click(TargetMouseInput target, int portrait = 0, int ctrl = 0) =>
+                    TabTargetService.ClickStandalone(generation, view, player, target.Id,
+                        target.Native, target.Known, portrait, ctrl);
+                int Raw(long owner, TargetMouseInput target, byte portrait, byte ctrl) =>
+                    RustHost.cxrs_tab_target_window_click(generation, owner, player,
+                        target.Id, target.Native, target.Known, portrait, ctrl);
+                if (Raw(view + 1, currentDoor, 0, 0) != -1 || Raw(view, originalDoor, 0, 0) != -1 ||
+                    Raw(view, currentDoor, 2, 0) != -1 || Raw(view, currentDoor, 0, 2) != -1 ||
+                    Click(Identity(0)) || Click(Identity(0), 1) || TabTargetService.Lock != 0)
+                    throw new InvalidDataException("Stale, malformed or self click changed CX ownership.");
+                if (!TabTarget.Objects.Enforce("0") || Click(currentDoor) || TabTargetService.Lock != 0 ||
+                    !TabTarget.Objects.Enforce("1") || !Click(currentDoor) ||
+                    TabTargetService.Lock != currentDoor.Id || Click(currentDoor) ||
+                    RustHost.TabTargetStats().Clicks != clicks + 1)
+                    throw new InvalidDataException("CX did not consume only the first admitted door click.");
+                LockedFrame(1, 4);
+                Console.WriteLine("CX target world self=pass objects=required stale=refused first=lock second=pass");
+                if (!TabTarget.AttackKey.Enforce("F6"))
+                    throw new InvalidDataException("CX refused attack key binding.");
+                int attack = keys.Code(TabTarget.AttackKey.V);
+                int attacks = RustHost.TabTargetStats().AttackKeys;
+                if (attack <= 0 || !Key(attack, true) || Key(attack, false) ||
+                    RustHost.TabTargetStats().AttackKeys != attacks || TabTargetService.Lock != currentDoor.Id)
+                    throw new InvalidDataException("Recheck game-only attack binding.");
+                Console.WriteLine("CX target attack key=consumed door=locked dispatch=absent");
+                TabTarget.AttackKey.Release();
+                if (!Key(clear, true) || Key(clear, false) || TabTargetService.Lock != 0)
+                    throw new InvalidDataException("Could not release CX world click.");
+                _area.Count = 4;
+                var friend = Identity(3);
+                var joined = colours.GetProperty("party").Deserialize<uint[]>()!;
+                var dismissed = colours.GetProperty("retiredParty").Deserialize<uint[]>()!;
+                if (!joined.Contains(friend.Id) || dismissed.Contains(friend.Id) ||
+                    _area.Objects[3].Attitude != 1 || _area.Objects[3].Colour.X >= 0)
+                    throw new InvalidDataException("Recheck the installed Wizard's associate disclosure.");
+                int portraits = RustHost.TabTargetStats().PartyLocks;
+                fixed (uint* party = joined, after = dismissed)
+                {
+                    try
+                    {
+                        _area.PartyIds = party;
+                        _area.PartyCount = joined.Length;
+                        if (Click(friend, 1, 1) || !TabTarget.PartyLock.Enforce("0") ||
+                            Click(friend, 1) || TabTargetService.Lock != 0)
+                            throw new InvalidDataException("CX consumed Ctrl or a disabled portrait.");
+                        TabTarget.PartyLock.Release();
+                        if (!Click(friend, 1) || TabTargetService.Lock != friend.Id || interact.Lock != friend.Id ||
+                            RustHost.TabTargetStats().PartyLocks != portraits + 1 ||
+                            RustHost.TabTargetStats().Clicks != clicks + 2)
+                            throw new InvalidDataException("CX did not consume the live member portrait.");
+                        LockedFrame(3, 1);
+                        offs = _offs;
+                        releases = _releases;
+                        _area.PartyIds = after;
+                        _area.PartyCount = dismissed.Length;
+                        _area.Objects[3].Attitude = retiredReaction;
+                        present();
+                        Released(friend, offs, releases);
+                    }
+                    finally
+                    {
+                        _area.PartyIds = null;
+                        _area.PartyCount = 0;
+                        _area.Count = 2;
+                    }
+                }
+                Console.WriteLine("CX target portrait self=pass ctrl=pass disabled=pass associate=locked removed=cleared");
                 Key(cast, true);
                 Open(9, true);
                 FollowAttack();
@@ -547,6 +630,8 @@ internal static unsafe class MouseAimCheck
             TabTarget.Objects.Release();
             TabTarget.Filter.Release();
             TabTarget.AllyKey.Release();
+            TabTarget.AttackKey.Release();
+            TabTarget.PartyLock.Release();
             TabTarget.Cast.Release();
             TabTarget.Enabled.Release();
         }

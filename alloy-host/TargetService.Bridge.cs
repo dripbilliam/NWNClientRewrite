@@ -21,6 +21,10 @@ namespace CX.Framework
         internal static extern byte cxrs_tab_target_window_stop(int generation, long view, uint player);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int cxrs_tab_target_window_click(int generation, long view, uint player,
+            uint id, long native, long known, byte portrait, byte ctrl);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int cxrs_tab_target_window_key(int generation, long view, uint player,
             in TabTargetService.WindowKey key, byte keyboardMode, byte editing, byte dialog, MouseLookService.WindowAction* action);
     }
@@ -46,6 +50,16 @@ namespace CX.Services.Camera
             if (RustHost.cxrs_tab_target_window_stop(generation, view, player) != 1)
                 throw new InvalidOperationException("Stale CX TabTarget owner.");
         }
+
+        internal static bool ClickStandalone(int generation, long view, uint player,
+            uint id, long native, long known, int portrait, int ctrl) =>
+            RustHost.cxrs_tab_target_window_click(generation, view, player, id, native, known,
+                checked((byte)portrait), checked((byte)ctrl)) switch
+            {
+                0 => false,
+                1 => true,
+                _ => throw new InvalidOperationException("CX refused a stale target or invalid press.")
+            };
 
         internal static bool KeyStandalone(int generation, long view, uint player,
             in WindowKey key, int keyboardMode, bool editing, bool dialog, MouseLookService.WindowAction* action) =>
