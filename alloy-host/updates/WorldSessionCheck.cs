@@ -754,6 +754,7 @@ internal static unsafe class WorldSessionCheck
                 MouseAimCheck.Run(camera, scene, PresentDialogFrame, hooks, targetKeys, reentry, log, registry);
                 MouseFeedbackCheck.Run();
                 LiveClient.CheckDialogPanel(registry, area => ChatWindowCheck.Run(log, hooks, PresentDialogFrame, area));
+                LiveClient.CheckReadout(log, reentry, PresentDialogFrame);
                 SpellCatalogCheck.Run(reentry);
                 ModelDef? subject = null;
                 PoseSessionCheck.WithPlayer(log, hooks, registry, scene, player =>

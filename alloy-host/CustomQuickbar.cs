@@ -16,7 +16,10 @@ public static unsafe partial class LiveClient
     internal static bool HasGuiRuntime => _ui != 0 ||
         Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_OFFSCREEN_CHECK") == "1";
 
-    private static Window? _fpsWindow, _streamingWindow;
+    private static Window? _streamingWindow;
+#if !NWNANALOG_STANDALONE
+    private static Window? _fpsWindow;
+#endif
     private static RecordingNotice? _recordingNotice;
     internal static bool RecordingLoads => _recordingNotice != null;
 
@@ -52,6 +55,10 @@ public static unsafe partial class LiveClient
 #else
         RadialService.InstallStandalone(log);
 #endif
+#if NWNANALOG_STANDALONE
+        InstallReadout(log);
+        int before = UiHost.Windows.Count;
+#else
         // CX registers its noninteractive readout synchronously. Retain the
         // actual window so this UI host can remove it when the device closes.
         int before = UiHost.Windows.Count;
@@ -60,6 +67,7 @@ public static unsafe partial class LiveClient
             throw new InvalidOperationException("CX did not register its FPS readout.");
         _fpsWindow = fps;
         before = UiHost.Windows.Count;
+#endif
         new StreamingBarService().Initialize(log, null!);
         if (UiHost.Windows.Count != before + 1 || UiHost.Windows[before] is not { Focusable: false } bar ||
             bar.DrawContent?.Method.DeclaringType != typeof(StreamingBarService))
@@ -83,18 +91,24 @@ public static unsafe partial class LiveClient
 #else
         if (!UiHostService.StandaloneActive) return;
 #endif
+#if NWNANALOG_STANDALONE
+        ReleaseReadout();
+#else
         ServerPing.ReleaseStandalone();
+#endif
         KnobPanelService.ReleaseStandalone();
         if (_streamingWindow is { } bar)
         {
             UiHost.Unregister(bar);
             _streamingWindow = null;
         }
+#if !NWNANALOG_STANDALONE
         if (_fpsWindow is { } fps)
         {
             UiHost.Unregister(fps);
             _fpsWindow = null;
         }
+#endif
         RadialService.ReleaseStandalone();
         ReleaseChat();
         CX.Services.Inventory.InventoryService.ReleaseStandalone();

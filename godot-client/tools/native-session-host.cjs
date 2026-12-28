@@ -504,15 +504,6 @@ function receiveRawWorldMotion(message){
  if(!ending&&report.rawWorldMotionReceipts&&ownsConnection(message)&&message.generation===session.areaGeneration&&message.areaId===session.world.areaId)
   rawWorldMotion.receive(message);
 }
-function receiveSessionPingSample(message){
- if(alloyRenderer||ending||!ownsConnection(message)||message.generation!==session.areaGeneration||
-  !session.peer?.window||typeof message.enabled!=='boolean')return;
- if(message.enabled&&(!Number.isSafeInteger(message.requestId)||message.requestId<=0||
-  session.phase!=='playing'||!session.areaReadySent))return;
- const rttMs=session.peer.window.sampleRoundTrip(message.generation,message.enabled,performance.now());
- if(message.enabled)sendForConnection(message.connection,{kind:'session-ping-sample',generation:message.generation,
-  requestId:message.requestId,rttMs});
-}
 function submitNativePlayerDmInput(message,owner,currentLobby,active){
  const hasPassword=Object.hasOwn(message,'password'),password=message.password;
  delete message.password;
@@ -4060,8 +4051,6 @@ async function finish(reason){
       // Receipts refer only to rows already applied by the local client.
       // A server command waiting for its reply must not delay this proof.
       if(client===socket)receiveRawWorldMotion(message);
-     }else if(authenticated&&message.kind==='session-ping-sample'){
-      if(client===socket)receiveSessionPingSample(message);
      }else if(authenticated&&message.kind==='general-work-started'){
       if(!ending&&client===socket)generalWork.started(message);
      }else if(authenticated&&directHandoffCheck&&message.kind==='direct-handoff-progress')directHandoffHarness.command(message,session,message.connection);

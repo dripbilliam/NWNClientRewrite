@@ -21,6 +21,8 @@ public sealed partial class Skin
 
     private bool CatalogHas(string resref)
     {
+        // Arm has already latched the current epoch at this point.
+        _catalog ??= NWNAnalog.AlloyHost.LiveClient.ReadoutCatalog(this);
         if (_catalog == null) return false;
         if (!ReferenceEquals(_catalog, TexRegistry.TextureFiles))
             throw new InvalidOperationException("Skin lost its catalog.");

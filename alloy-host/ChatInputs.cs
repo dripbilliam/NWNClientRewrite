@@ -377,7 +377,7 @@ public static unsafe partial class LiveClient
             *result = CX.Framework.GameGate.InGame && ItemMenuService.IsOpen ? 3 :
                 hit != null && hit == chat.VoiceWindow ? 2 :
                 ChatService.OwnsStandaloneWindow(hit) || hit != null && (hit == DialogService.StandaloneWindow ||
-                    hit == CX.Services.Camera.TabTargetFrame.StandaloneWindow) ||
+                    hit == _fpsWindow || hit == CX.Services.Camera.TabTargetFrame.StandaloneWindow) ||
                 DialogService.StandaloneStock && (_area!.ConversationCaptured || _area.ConversationHit(x, y) != -2) ? 1 : 0;
             return 0;
         }

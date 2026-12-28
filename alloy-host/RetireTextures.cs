@@ -10,6 +10,7 @@ internal static class TextureRetirement
     {
         if (!CX.Framework.GameGate.InModule) return false;
 #if NWNANALOG_STANDALONE
+        LiveClient.ReleaseReadoutArt();
         WindowInputs.ReleaseSession();
 #else
         CX.Framework.GameGate.InModule = false;
