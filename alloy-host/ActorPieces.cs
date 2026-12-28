@@ -134,7 +134,7 @@ internal sealed partial class LiveArea
             // mesh to that one receiver for lighting and shadow ownership.
             if (root.IsNull && !body.IsItem)
             {
-                ((delegate* unmanaged<nint, int, void>)GobSlot(shell, 34))(shell, CX.Framework.EngineLayout.GobKindCreature);
+                SetExternalKind(shell, CX.Framework.EngineLayout.GobKindCreature);
                 ((delegate* unmanaged<nint, void>)GobSlot(shell, 67))(shell);
             }
             if (ObjectSlots.ApplyScale(obj, shell, scale, 0) == 0)

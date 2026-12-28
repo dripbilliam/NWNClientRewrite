@@ -880,6 +880,8 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target drive locked=False turn=1 run=0 strafe=1 abort=0 denied=8 preview=unsent').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target drive locked=True turn=0 run=1 strafe=0 abort=1 denied=8 preview=unsent').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX stock drive permission off=4/4 keys=1/1 active=0/0').Count -ne 4 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX kind wearer=1 armor=15 cloak=1 sword=3 receivers=[1-9]\d* turn=stable$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX kind loose=0 chest=9 door=10 creature=none retired=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX grafts owned=15 riders=1 missing=refused duplicate=retired nested=owned$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX outfit outside=0 arrived=([1-9]\d*)/\1 stale=0 cloak=[1-9]\d* carried,travel,turn$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX outfit retired=[1-9]\d* stale=refused$').Count -ne 2 -or

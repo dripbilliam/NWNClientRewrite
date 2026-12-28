@@ -326,6 +326,7 @@ internal static unsafe class WorldSessionCheck
             water?.Open();
             PlaceGrassTile(scene, world);
             PoseSessionCheck.Ground(scene, world);
+            if (drive == null) LiveArea.CheckGarment(log, hooks, registry, scene, reentry);
             if (drive == null) PoseSessionCheck.Exercise(log, hooks, registry, scene, gui, world);
             GrassField.CheckGrassAdmission(scene);
             WindowInputs.PublishViewport(1, .016f);

@@ -7,6 +7,33 @@ namespace NWNAnalog.AlloyHost;
 
 internal sealed partial class LiveArea
 {
+    private static int CheckCreatureReceivers(DbId wearer, IEnumerable<DbId> pieces, Action<bool, string> Require)
+    {
+        int receivers = 0;
+        foreach (DbId piece in pieces)
+        {
+            int o = piece.Index;
+            var gob = new CX.Engine.Gob(Facade.ObjectShell(piece));
+            bool kind = gob.ExternalType == CX.Framework.EngineLayout.GobKindCreature;
+            bool flagged = (SceneDb.ObjFlags[o] & ObjFlag.Creature) != 0;
+            Require(ObjectSlots.Has(piece, SeamFlag.Character) == (piece == wearer),
+                $"CX character designation on {SceneDb.ObjModel[o]?.Name} disagrees with wearer");
+            Require(kind == (piece == wearer) && flagged == kind,
+                $"CX creature kind on {SceneDb.ObjModel[o]?.Name}: external={kind}, flag={flagged}");
+            int first = SceneDb.ObjPartFirst[o];
+            for (int p = first; p < first + SceneDb.ObjPartCount[o]; ++p)
+            {
+                int slot = SceneDb.PartSlot[p];
+                if (!AlloyRenderer.DbSlot(slot) || AlloyRenderer._oDbPart[slot] != p) continue;
+                Require(AlloyRenderer.SlotCreatureObj(slot) == (wearer.IsNull ? -1 : wearer.Index),
+                    $"split CX creature receiver on {SceneDb.ObjModel[o]?.Name}");
+                ++receivers;
+            }
+        }
+        Require(receivers > 0, "missing equipment receivers");
+        return receivers;
+    }
+
     private static (int grafts, int riders) CheckAttachmentLists(DbId wearer, IEnumerable<DbId> pieces, Action<bool, string> Require)
     {
         // An appended body model belongs to the composition, never

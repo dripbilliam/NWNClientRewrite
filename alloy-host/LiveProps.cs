@@ -92,6 +92,9 @@ internal sealed partial class LiveArea
         var obj = AllocateModelObject(resref);
         try
         {
+#if NWNANALOG_STANDALONE
+            SetPlacementKind(obj, kind);
+#endif
             _unposed.Add(obj);
             if (kind == 9) _placeables.Add(obj);
             _props.Add(id, obj);
@@ -122,6 +125,9 @@ internal sealed partial class LiveArea
             // CX reads the emitter owner's adjusted scale through its object
             // shell. A bare scene record always reports unit scale there.
             nint shell = Facade.ObjectShell(obj);
+#if NWNANALOG_STANDALONE
+            if (shell == 0) throw new InvalidOperationException($"Lost CX placement {id}.");
+#else
             if (shell == 0 && scale != 1f)
             {
                 shell = Facade.Mint(FacadeKind.Object, obj);
@@ -129,6 +135,7 @@ internal sealed partial class LiveArea
                 ObjectFns.SeedShell(shell);
                 if (!initial) Facade.SetSceneWord(shell, SceneDb.SceneFacade[Scene.Index]);
             }
+#endif
             if ((initial || SceneDb.ObjScale[o] != scale) && ObjectSlots.ApplyScale(obj, shell, scale, 0) == 0)
                 throw new InvalidDataException($"CX refused the scale of placement {id}.");
             Facade.SetXform(obj, shell, position, turn);

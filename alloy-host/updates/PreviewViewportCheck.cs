@@ -112,6 +112,8 @@ internal static unsafe class PreviewViewportCheck
         }
     }
 
+    internal static ReadOnlySpan<string> SwordParts => ItemInputs.Parts;
+
     // The original showcase sword requests three installed models, with no
     // ground substitute, colour palette or inventory object behind the look.
     private sealed class ItemInputs(SessionCatalog catalog) : NuiItemIcons.ILookInput

@@ -33,13 +33,13 @@ internal static class PoseSessionCheck
         }
     }
 
-    private sealed class Subject(DbId scene, DbId root, bool running = false) : IStandalonePoseSource
+    internal sealed class Subject(DbId scene, DbId root, bool running = false, DbId garment = default) : IStandalonePoseSource
     {
         public DbId Scene => scene;
         public DbId Player => root;
         public int CreatureCount => 1;
-        public int Reads, PlayerReads;
-        internal bool Withdrawn, Walking, Reject;
+        public int Reads, PlayerReads, GarmentReads;
+        internal bool Withdrawn, Walking, Reject, GarmentRetired;
         internal int Footfalls;
         internal Action<DbId>? OnLanding;
 
@@ -48,11 +48,12 @@ internal static class PoseSessionCheck
         public bool TryActor(DbId obj, out StandalonePoseActor actor)
         {
             Reads++;
+            if (!garment.IsNull && obj == garment) GarmentReads++;
             if (Reject) throw new InvalidDataException("Actor input control.");
             actor = running
                 ? new(root, 16, 4, 2f, 3.375f, 1, false, true, 1000, 1000, 16, OnLanding == null ? 2 : 9, 9, 0)
-                : new(root, 6, Walking ? 2 : 0, 2f, 4f, Walking ? 1 : 0, false, Walking, 1000, 1000, 16, 2, 3, 0);
-            return obj == root && !Withdrawn;
+                : new(root, garment.IsNull ? 6 : 1, Walking ? 2 : 0, 2f, 4f, Walking ? 1 : 0, false, Walking, 1000, 1000, 16, 2, 3, 0);
+            return !Withdrawn && (obj == root || (!garment.IsNull && obj == garment && !GarmentRetired));
         }
 
         public void Footfall(DbId body)

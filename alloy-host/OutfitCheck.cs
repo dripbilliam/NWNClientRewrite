@@ -100,28 +100,7 @@ internal sealed partial class LiveArea
             {
                 _outfitModels = subject.Pieces.ToArray();
                 _walkStart = SceneDb.ObjPos[subject.Root.Index];
-                int receivers = 0;
-                foreach (DbId piece in _outfitModels)
-                {
-                    int o = piece.Index;
-                    var gob = new CX.Engine.Gob(Facade.ObjectShell(piece));
-                    bool kind = gob.ExternalType == CX.Framework.EngineLayout.GobKindCreature;
-                    bool flagged = (SceneDb.ObjFlags[o] & ObjFlag.Creature) != 0;
-                    Require(ObjectSlots.Has(piece, SeamFlag.Character) == (piece == subject.Root),
-                        $"CX character designation on {SceneDb.ObjModel[o]?.Name} disagrees with wearer");
-                    Require(kind == (piece == subject.Root) && flagged == kind,
-                        $"CX creature kind on {SceneDb.ObjModel[o]?.Name}: external={kind}, flag={flagged}");
-                    int first = SceneDb.ObjPartFirst[o];
-                    for (int p = first; p < first + SceneDb.ObjPartCount[o]; ++p)
-                    {
-                        int slot = SceneDb.PartSlot[p];
-                        if (!AlloyRenderer.DbSlot(slot) || AlloyRenderer._oDbPart[slot] != p) continue;
-                        Require(AlloyRenderer.SlotCreatureObj(slot) == subject.Root.Index,
-                            $"split CX creature receiver on {SceneDb.ObjModel[o]?.Name}");
-                        ++receivers;
-                    }
-                }
-                Require(receivers > 0, "missing creature receivers");
+                int receivers = CheckCreatureReceivers(subject.Root, _outfitModels, Require);
                 log.Info($"Remote equipment one CX creature, {receivers} receiver slots");
                 var (grafts, riders) = CheckAttachmentLists(subject.Root, _outfitModels, Require);
                 log.Info($"Remote equipment grafts={grafts} riders={riders} {ObjectSlots.TreeStats()}");

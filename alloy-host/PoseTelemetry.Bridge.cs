@@ -23,14 +23,14 @@ public static unsafe partial class RustHost
 
     // Diagnostics only. Use one as the divisor to collect exact event totals
     // from CX's period report. No gameplay or rendering decisions read this.
-    internal static (int Steps, int Rays, int Tiles, int Placeables, int Strided) TakePoseCheck()
+    internal static (int Steps, int Rays, int Tiles, int Placeables, int Strided, int Followed) TakePoseCheck()
     {
         var report = AnimPoseStats(1, 0, 0);
         var match = System.Text.RegularExpressions.Regex.Match(report,
-            @" ([0-9]+)\.0 gobs/f, ([0-9]+)\.0 rays/f, hits ([0-9]+)\.0 tile \+ ([0-9]+)\.0 placeable/f, .*? ([0-9]+)\.0 strided,");
+            @" ([0-9]+)\.0 gobs/f, ([0-9]+)\.0 rays/f, hits ([0-9]+)\.0 tile \+ ([0-9]+)\.0 placeable/f, .*? ([0-9]+)\.0 strided, .*? ([0-9]+)\.0 attachments posed/f,");
         if (!match.Success) throw new InvalidDataException("Cannot read native CX pose counters.");
         int Read(int i) => int.Parse(match.Groups[i].Value, System.Globalization.CultureInfo.InvariantCulture);
-        return (Read(1), Read(2), Read(3), Read(4), Read(5));
+        return (Read(1), Read(2), Read(3), Read(4), Read(5), Read(6));
     }
 }
 #endif

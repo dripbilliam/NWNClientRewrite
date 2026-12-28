@@ -15,7 +15,9 @@ internal sealed partial class LiveArea
         {
             AppendCheckModels(factory, body, scene, CheckAppearanceData().GetProperty("cloak").GetProperty("together"), gui: false);
             CheckGrafts(factory, body, scene);
-            int cloak = body.Pieces[^1].Index;
+            DbId cloakId = body.Pieces[^1];
+            int cloak = cloakId.Index;
+            EquipSword(factory, scene, body);
             if (DbAnim.Grafted(cloak) || (SceneDb.ObjFlags[cloak] & ObjFlag.Static) != 0 ||
                 SceneDb.ObjAttachTo[cloak] != body.Root || SceneDb.ObjModel[cloak]?.Name != "pmh0_cloak_002")
                 throw new InvalidDataException("Missing independently attached cloak.");
@@ -58,7 +60,8 @@ internal sealed partial class LiveArea
                 present();
             }
             var arrived = OutfitRecords(body.Pieces, camera);
-            var rider = OutfitRecords([body.Pieces[^1]], camera, grafts: false);
+            int receivers = CheckWearer(body);
+            var rider = OutfitRecords([cloakId], camera, grafts: false);
             if (rider.seated < 1 || rider.submitted != rider.seated || rider.inView != rider.seated || rider.stale != 0)
                 throw new InvalidDataException($"CX cloak {rider}.");
             if (arrived.inView != arrived.seated || arrived.seated != outside.seated || arrived.submitted != arrived.seated || arrived.stale != 0)
@@ -68,8 +71,10 @@ internal sealed partial class LiveArea
             if (SceneDb.Objects.MarkAt(cloak) == mark || (SceneDb.Objects.DirtyAt(cloak) & Dirty.Xform) == 0)
                 throw new InvalidDataException("CX missed the attached rider turn.");
             present();
-            if (OutfitRecords(body.Pieces, camera) != arrived || OutfitRecords([body.Pieces[^1]], camera, grafts: false) != rider)
+            if (OutfitRecords(body.Pieces, camera) != arrived || OutfitRecords([cloakId], camera, grafts: false) != rider ||
+                CheckWearer(body) != receivers)
                 throw new InvalidDataException("Lost attachments on turn.");
+            Console.WriteLine($"CX kind wearer=1 armor=15 cloak=1 sword=3 receivers={receivers} turn=stable");
             Console.WriteLine($"CX outfit outside={outside.inView} arrived={arrived.submitted}/{arrived.seated} stale=0 cloak={rider.submitted} carried,travel,turn");
         }
         finally { FreePieces(body); }
@@ -80,5 +85,6 @@ internal sealed partial class LiveArea
         if ((SceneDb.Objects.MarkClock, SceneDb.Objects.DirtyMark) != before)
             throw new InvalidDataException("CX admitted a withdrawn movement.");
         Console.WriteLine($"CX outfit retired={body.Pieces.Count} stale=refused");
+        CheckNonCreatures(factory, scene, present);
     }
 }

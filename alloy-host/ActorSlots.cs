@@ -27,10 +27,30 @@ internal sealed partial class LiveArea
             shell = Facade.Mint(FacadeKind.Object, obj);
             if (shell == 0) throw new InvalidOperationException($"CX could not bind placement {obj.Value}.");
             ObjectFns.SeedShell(shell);
-            Facade.SetSceneWord(shell, SceneDb.SceneFacade[scene.Index]);
-            Facade.SetXform(obj, shell, SceneDb.ObjPos[obj.Index], SceneDb.ObjRot[obj.Index]);
+            if (!scene.IsNull)
+            {
+                Facade.SetSceneWord(shell, SceneDb.SceneFacade[scene.Index]);
+                Facade.SetXform(obj, shell, SceneDb.ObjPos[obj.Index], SceneDb.ObjRot[obj.Index]);
+#if NWNANALOG_STANDALONE
+                if ((SceneDb.ObjFlags[obj.Index] & ObjFlag.Placeable) != 0)
+                    SetExternalKind(shell, CX.Framework.EngineLayout.GobKindPlaceable);
+#endif
+            }
         }
         return shell;
+    }
+
+    private static unsafe void SetExternalKind(nint shell, int kind)
+    {
+        ((delegate* unmanaged<nint, int, void>)GobSlot(shell, 34))(shell, kind);
+        if (((delegate* unmanaged<nint, int>)GobSlot(shell, 33))(shell) != kind)
+            throw new InvalidOperationException($"CX refused external type {kind}.");
+    }
+
+    private static void SetPlacementKind(DbId obj, int kind)
+    {
+        // The scene and transform arrive at the first accepted pose.
+        SetExternalKind(PlacementShell(default, obj), kind);
     }
 
     internal static void PoseRoot(DbId root, Vector3 position, Quaternion rotation)
