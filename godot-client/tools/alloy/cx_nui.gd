@@ -129,7 +129,10 @@ func pump(connection: int, ready: bool) -> String:
 	# position before drawing, without creating a Nuklear pointer event.
 	if _window_active():
 		var pixel := _pixel(get_viewport().get_mouse_position())
-		var status: Variant = ClassDB.class_call_static(BACKEND, &"nui_window_pointer", connection, pixel.x, pixel.y)
+		var modifiers := 0
+		if active:
+			modifiers = int(Input.is_key_pressed(KEY_SHIFT)) | (int(Input.is_key_pressed(KEY_CTRL)) << 1) | (int(Input.is_key_pressed(KEY_ALT)) << 2)
+		var status: Variant = ClassDB.class_call_static(BACKEND, &"nui_window_pointer", connection, pixel.x, pixel.y, modifiers)
 		if not status is String or not status.is_empty(): _fail(status)
 	if not _failure.is_empty() or not ready or _received == 0: return _failure
 	while _attached():

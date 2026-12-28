@@ -53,10 +53,12 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         }
     }
     private (int X, int Y) _windowPointer;
-    internal void WindowPointer(int x, int y)
+    private int _windowModifiers;
+    internal void WindowPointer(int x, int y, int? modifiers = null)
     {
         if (_lent) return;
         _windowPointer = (x, y);
+        if (modifiers.HasValue) _windowModifiers = modifiers.Value;
         if (_heldSession) ItemMenuService.OnPointer(x, y);
     }
 
@@ -358,13 +360,6 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         try
         {
             Probe?.Begin();
-#if NWNANALOG_STANDALONE
-            // The live HUD already samples the window's modifiers on every input edge.
-            int modifiers = _heldSession ? CX.Services.Quickbar.QuickbarService.StandaloneInput?.Modifiers ??
-                throw new InvalidOperationException("Missing server window modifiers.") : 0;
-#else
-            int modifiers = 0;
-#endif
             foreach (var body in _windows.Values)
             {
                 if (Probe != null)
@@ -372,7 +367,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                     body.InspectWidget = Probe.Observe;
                     body.InspectItem = Probe.ObserveItem;
                 }
-                if (body.Draw(ctx, width, height, modifiers)) ++Submitted;
+                if (body.Draw(ctx, width, height, _windowModifiers)) ++Submitted;
             }
             debug?.Draw(ctx, width, height);
             _layoutChanged = false;
@@ -422,6 +417,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         }
         if (button == -3)
         {
+            _windowModifiers = 0;
             // Revoke the popup's pending press as well as the Nuklear
             // transitions. Keep the server declaration for the next draw.
             if (_heldSession && ItemMenuService.IsOpen) ItemMenuService.HideStandalone(ctx);

@@ -116,11 +116,13 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int NuiWindowPointer(long connection, int x, int y)
+    public static int NuiWindowPointer(long connection, int x, int y, int modifiers)
     {
         try
         {
-            Nui(connection).WindowPointer(x, y);
+            if ((uint)modifiers > 7) throw new ArgumentOutOfRangeException(nameof(modifiers));
+            Nui(connection).WindowPointer(x, y, WindowFieldKeys.Modifiers(
+                (modifiers & 1) != 0, (modifiers & 2) != 0, (modifiers & 4) != 0));
             return 0;
         }
         catch (Exception error) { return Fail(error); }

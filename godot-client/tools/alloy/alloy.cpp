@@ -159,7 +159,7 @@ struct Client {
  int (*nui_event)(int64_t, void*, void (*)(void*, const char*));
  int (*nui_pointer)(int64_t, int, int, int, int, int, int*);
  int (*nui_debug)(int64_t, int, int*);
- int (*nui_window_pointer)(int64_t, int, int);
+ int (*nui_window_pointer)(int64_t, int, int, int);
  int (*nui_cursor)(int64_t, int, int, int, int, int*);
  int (*nui_escape)(int64_t, int, int, int, int, int*);
  int (*nui_editing)(int64_t, int*);
@@ -3084,7 +3084,7 @@ Method methods[] = {
  {Op::NuiEvent, "nui_event", "l", {"connection"}},
  {Op::NuiPointer, "nui_pointer", "liiiii", {"connection", "x", "y", "button", "down", "scroll"}},
  {Op::NuiDebug, "nui_debug", "li", {"connection", "enabled"}},
- {Op::NuiWindowPointer, "nui_window_pointer", "lii", {"connection", "x", "y"}},
+ {Op::NuiWindowPointer, "nui_window_pointer", "liii", {"connection", "x", "y", "modifiers"}},
  {Op::NuiCursor, "nui_cursor", "liiii", {"connection", "x", "y", "requested", "target"}},
  {Op::NuiEscape, "nui_escape", "liiii", {"connection", "modifiers", "modal", "cutscene", "typing"}},
  {Op::NuiEditing, "nui_editing", "l", {"connection"}},
@@ -3827,7 +3827,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::NuiWindowPointer:
-   rc = client.nui_window_pointer(signed64, integers[1], integers[2]);
+   rc = client.nui_window_pointer(signed64, integers[1], integers[2], integers[3]);
    break;
   case Op::NuiCursor: {
    int selected{};

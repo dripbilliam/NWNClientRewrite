@@ -246,6 +246,9 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
         if ($WithChild) {
             $draw
             '^CX widget child opens='
+            '^CX placement child='
+            '^CX placement drag='
+            '^CX placement withdrawal='
             '^CX feedback live '
             '^CX feedback cues='
             '^CX feedback detached='
@@ -652,6 +655,9 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX camera drive keys=6 walk=1 turn=scene abort=held gated=dialog preview=unsent interrupted=cleared pending=retired thread=refused invalid=unchanged off=stock$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX camera follow owners=2 reader=matched solves=2 clamp=held sameScene=required release=clean$').Count -ne 2 -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX widget child opens=1 third=1 widgets=28 armed=True hit=True row=-1 frames=7 commands=[1-9]\d*$').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX placement child=420x180 rects=1 screen=640x360 before=680x390 after=640x360 active=False').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX placement drag=True edge=0 shift=4 released=True').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX placement withdrawal=clean resumed=live').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX feedback live hit=third press=30 motion=outside release=clean bottom=').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX feedback cues=button,close,open settings=live cancel=clean').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX feedback detached=clean').Count -ne 1) -or

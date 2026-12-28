@@ -105,13 +105,29 @@ internal static class WindowWidgetCheck
             float edge = b[0];
             Queue(54, ty, true, modifiers: WindowFieldKeys.Modifiers(true, false, false));
             float shifted = b[0];
+            bool suppressed = CX.Ui.WindowSnap.Suppressed;
             Queue(54, ty, false);
             Console.WriteLine($"CX placement drag={placing} edge={edge} shift={shifted} released={!RustHost.NuiPlacePlacing}");
-            if (!placing || edge != 0 || shifted != 4 || RustHost.NuiPlacePlacing)
+            if (!placing || edge != 0 || shifted != 4 || !suppressed || CX.Ui.WindowSnap.Suppressed || RustHost.NuiPlacePlacing)
                 throw new InvalidDataException("CX placement did not own the edge, Shift or release.");
             nk_window_set_bounds(ctx, windowName, normal);
             Queue(x, y, false);
 
+            Queue(tx, ty, false);
+            Queue(tx, ty, true);
+            Queue(tx - 10, ty, true);
+            if (!RustHost.NuiPlacePlacing) throw new InvalidDataException("Missing second drag.");
+            present();
+            if (RustHost.NuiPlacePlacing || RustHost.NuiPlaceRects(rectangles) != 0)
+                throw new InvalidDataException("Retained an interrupted server window drag.");
+            NuiHitTest.WatchTopWindow();
+            Queue(x, y, false);
+            nk_window_set_bounds(ctx, windowName, normal);
+            Queue(x, y, false);
+            Queue(x, y, false);
+            if (RustHost.NuiPlacePlacing || RustHost.NuiPlaceRects(rectangles) != 1)
+                throw new InvalidDataException("Placement lost the resumed window.");
+            Console.WriteLine("CX placement withdrawal=clean resumed=live");
             WindowFeedbackCheck.Run(ctx, x, y, fold =>
             {
                 nk_window_collapse(ctx, "JsonWindow::" + id, fold ? 0 : 1);

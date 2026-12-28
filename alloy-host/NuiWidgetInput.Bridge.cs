@@ -59,6 +59,7 @@ internal static unsafe class NuiWidgetInput
         RequireIdle(ctx);
         if (cxrs_nui_widget_standalone_flush(ctx) == 0)
             throw new InvalidOperationException("CX rejected widget publication.");
+        NuiPlacement.Finish(ctx);
     }
 
     internal static bool RenderStandalone(nint ctx, nint window, nint element, int row, bool stateful,
