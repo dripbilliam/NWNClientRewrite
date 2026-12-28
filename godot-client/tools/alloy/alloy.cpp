@@ -374,7 +374,7 @@ struct Client {
  int (*actor_wind)(int, int64_t, int);
  int (*area_wind)(int, double, double, double, double, double);
  int (*check_highlight_style)(int, int);
- int (*highlight)(int, int64_t, int, double, double, double, const int32_t*, const int32_t*);
+ int (*highlight)(int, int64_t, int, const float*, const int32_t*, const int32_t*, int*);
  int (*target)(int, int, int, int, int, int, double, double, double, double, double, double, double, double, double, double);
  int (*camera)(int, double, double, double, double, double, double, double, double, int);
  int (*keyhole_inputs)(int, int, int, int, int, double, double, double);
@@ -3432,7 +3432,7 @@ Method methods[] = {
  {Op::ActorWind, "actor_wind", "iui", {"generation", "id", "enabled"}},
  {Op::AreaWind, "area_wind", "ifffff", {"generation", "x", "y", "z", "yaw", "pitch"}},
  {Op::CheckHighlightStyle, "check_highlight_style", "ii", {"generation", "outline"}},
- {Op::Highlight, "highlight", "iuifffII", {"generation", "id", "enabled", "red", "green", "blue", "active", "glow"}},
+ {Op::Highlight, "highlight", "iuiVII", {"generation", "id", "enabled", "colours", "active", "glow"}},
  {Op::Target, "target", "iiiiiiffffffffff", {"generation", "type", "shape", "flags", "spell", "feat",
     "size_x", "size_y", "range", "x", "y", "z", "r", "g", "b", "a"}},
  {Op::Camera, "camera", "iffffffffi", {"generation", "x", "y", "z", "w", "qx", "qy", "qz", "fovy", "cut"}},
@@ -4827,13 +4827,20 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::AreaWind: rc = client.area_wind(integers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5]); break;
   case Op::CheckHighlightStyle: rc = client.check_highlight_style(integers[0], integers[1]); break;
   case Op::Highlight: {
-   PackedInput channels(args[6], as_indices), glow(args[7], as_indices);
+   if (integers[2] != 0 && integers[2] != 1) return "Invalid CX highlight state";
+   PackedInput colours(args[3], as_vertices), channels(args[4], as_indices), glow(args[5], as_indices);
    const int size = integers[2] ? 5 : 0;
-   if (channels.count != size || glow.count != size) return "Invalid CX highlight channels";
-   const auto* a = size ? index_at(channels.data, 0) : nullptr;
-   const auto* g = size ? index_at(glow.data, 0) : nullptr;
-   if (size && (!a || !g)) return "Missing CX highlight channel storage";
-   rc = client.highlight(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5], a, g);
+   if (colours.count != size || channels.count != size || glow.count != size) return "Invalid CX highlight channels";
+   const auto* rgb = size ? static_cast<const float*>(vertex_at(colours.data, 0)) : nullptr;
+   const auto* a = channels.indices();
+   const auto* g = glow.indices();
+   if (size && (!rgb || !a || !g)) return "Missing CX highlight channel storage";
+   int member = -1;
+   rc = client.highlight(integers[0], id, integers[2], rgb, a, g, &member);
+   if (!rc) {
+    if (member != 0 && member != 1) return "Invalid CX highlight membership";
+    result.emplace(static_cast<int64_t>(member));
+   }
    break;
   }
   case Op::Target:
@@ -6568,7 +6575,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
 #endif
        method.op == Op::CursorPixels || method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasureTooltip ||
        method.op == Op::EffectInfo || method.op == Op::EffectPart || method.op == Op::EffectFades ||
-       method.op == Op::NoteBounds ||
+       method.op == Op::Highlight || method.op == Op::NoteBounds ||
        method.op == Op::NoteInput || method.op == Op::NoteText ||
        method.op == Op::EditPopupInput || method.op == Op::EditPopupText ||
        method.op == Op::NoteMetrics ||

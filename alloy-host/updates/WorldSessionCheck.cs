@@ -296,6 +296,7 @@ internal static unsafe class WorldSessionCheck
             .Single(r => r.Symbol == SymbolMap.NewCAurObject).Handler;
         DbId sun = default;
         var lamp = new LampSessionCheck();
+        var glow = new GlowSessionCheck();
         var vision = new VisionSessionCheck();
         FrameHoist lighting = default;
         nint world = Facade.Mint(FacadeKind.Scene, scene);
@@ -336,16 +337,7 @@ internal static unsafe class WorldSessionCheck
             if (!SceneDb.Objects.Valid(placed) || ModelCache.RefsOf(model) == 0)
                 throw new InvalidDataException("CX rejected the placed model.");
             Console.WriteLine($"CX placed {model.Name} parts={SceneDb.ObjPartCount[placed.Index]}");
-            GobGlow.Attach(log);
-            fixed (byte* name = "fxpa_dot02\0"u8)
-                ((delegate* unmanaged<nint, byte*, void>)SceneSlots.Table[38])(world, name);
-            using var palette40 = System.Text.Json.JsonDocument.Parse(File.ReadAllText(
-                Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".target-colours"));
-            var rgb40 = palette40.RootElement.GetProperty("colours")[3];
-            DbScene.AddHighlight(scene, placed, new(rgb40[0].GetSingle(), rgb40[1].GetSingle(), rgb40[2].GetSingle()));
-            var found40 = new[] { SymbolMap.GobHighlightAmplitude, SymbolMap.GobHighlightFrequency,
-                SymbolMap.GobHighlightIntensity, SymbolMap.GobHighlightSize, SymbolMap.DeltaT };
-            Console.WriteLine($"CX original glow inputs={found40.Count(sym => Native.Sym(sym) != 0)}/5 scene={scene.Value} texture={SceneFeed.HighlightTexture(scene)}");
+            glow.Start(log, scene, world, placed);
             SceneDb.CamFollow[camera.Index] = placed;
             if (drive == null) WindSessionCheck.Camera(camera);
             // The session publishes area-ready before the lamp batch is sealed.
@@ -614,12 +606,7 @@ internal static unsafe class WorldSessionCheck
                 if (!Beams.ProjectionDetached) throw new InvalidDataException("Projection survived a world draw.");
                 int staged = Beams.CheckStaged - stagedBefore;
                 frames.Run(FramePhase.PostPresent);
-                if (frame < 3)
-                {
-                    uint tex40 = GobGlow.TexName(out _, out string name40);
-                    Console.WriteLine($"CX original glow roots={SceneFeed.HighlightCount(scene)} quads={GobGlow.Staged().Length} tex={tex40} name={name40} parts={SceneDb.ObjPartCount[placed.Index]}");
-                    if (frame == 2) DbScene.RemoveHighlight(scene, placed);
-                }
+                glow.Presented(frame);
                 water?.Presented(frame);
                 if (frame == 0) EmitterSessionCheck.Check(brazier);
                 WindSessionCheck.Presented(frame, scene, camera);
@@ -832,6 +819,7 @@ internal static unsafe class WorldSessionCheck
         }
         finally
         {
+            glow.End();
             water?.Dispose();
             spells?.Dispose();
             vision.Dispose();

@@ -40,6 +40,8 @@ internal static unsafe partial class WindowInputs
 #if NWNANALOG_STANDALONE
         if (EmitterSim.Armed) throw new InvalidOperationException("Release the emitter clock before detaching.");
 #endif
+        if (!GobGlow.StandaloneScene.IsNull)
+            throw new InvalidOperationException("Release scene highlights before detaching the clock.");
         if (!AlloyWind.StandaloneScene.IsNull)
             throw new InvalidOperationException("Release world wind before detaching the clock.");
         fixed (float* clock = _seconds) FrameDelta.UnbindStandalone(clock);

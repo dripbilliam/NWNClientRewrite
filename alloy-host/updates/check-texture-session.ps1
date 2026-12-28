@@ -69,6 +69,7 @@ $queue.Enqueue('tools/alloy/cursor_inputs_check.gd')
 $queue.Enqueue('tools/alloy/menu_pin_check.gd')
 $queue.Enqueue('tools/alloy/spell_catalog_check.gd')
 $queue.Enqueue('tools/alloy/chat_clock_check.gd')
+$queue.Enqueue('tools/alloy/glow_inputs_check.gd')
 $queue.Enqueue('tools/alloy/chat_send_check.gd')
 if ($DialogModule) { $queue.Enqueue('tools/alloy/dialog_inputs_check.gd') }
 while ($queue.Count) {
@@ -103,6 +104,14 @@ if ($LASTEXITCODE -or (Select-String -LiteralPath $clockLog -Pattern 'SCRIPT ERR
     !(Select-String -LiteralPath $clockLog -SimpleMatch 'CX chat module readings ' -Quiet)) {
     Get-Content -LiteralPath $clockLog -Tail 12
     throw 'Chat did not receive the module clock.'
+}
+$glowLog = Join-Path $fixture 'glow-inputs.txt'
+& $godot --headless --audio-driver Dummy --path $project --no-header --quit-after 150 --script res://tools/alloy/glow_inputs_check.gd -- $env:NWNANALOG_SPELL_PLAYERS 2>&1 |
+    Out-File -LiteralPath $glowLog -Encoding utf8
+if ($LASTEXITCODE -or (Select-String -LiteralPath $glowLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+    !(Select-String -LiteralPath $glowLog -SimpleMatch 'CX glow writers lazy=observed early=observed overlap=raw hidden=latched multipart=root retired=clean' -Quiet)) {
+    Get-Content -LiteralPath $glowLog -Tail 12
+    throw 'CX highlight inputs failed.'
 }
 $spellLog = Join-Path $fixture 'spell-inputs.txt'
 $env:NWNANALOG_SPELL_INPUTS = Join-Path $fixture 'spell-inputs.json'
@@ -791,6 +800,9 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target click verdict=LockOnly lock=0 clicks=unchanged').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target world self=pass objects=required stale=refused first=lock second=pass').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target attack key=consumed refused=uncounted current=once repeat=quiet friendly=quiet empty=quiet').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX glow inputs lock=claimed held=claimed pointer=claimed suppressed=retained empty=removed effect=unclaimed').Count -ne 8 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX glow submitted pulse=advanced texture=resident withdrawn=clean').Count -ne 4 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX glow retired binding=clear claims=0 texture=clear').Count -ne 8 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target spell current=lock latch=self owner=required release=immediate').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target enemy neutral=quiet attack=acquired palette=enemy cleared=once unrelated=retained').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target selection tab=manual ally=quick focus=retired shift=reverse lock=toggle').Count -ne 2 -or

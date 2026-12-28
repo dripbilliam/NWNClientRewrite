@@ -68,7 +68,7 @@ var placement_revision := 0
 # CreatureStream delivers both creature rigs (5) and ground items (6).
 var _creatures: Dictionary[int, int] = {}
 var _actors: Dictionary[int, Dictionary] = {}
-var _glowing: Dictionary[int, Array] = {}
+var _highlight_inputs: Dictionary[int, Array] = {}
 var _area_wind_signature: Array = []
 var _placeable_lights
 var _transition_targets
@@ -1201,7 +1201,7 @@ func _unplace(id: int) -> bool:
 	_unbind_prop(id)
 	if not _accept(_placeable_lights.detach_alloy(_generation, id)): return false
 	if not _accept(ClassDB.class_call_static(BACKEND, &"remove", _generation, id)): return false
-	_glowing.erase(id)
+	_highlight_inputs.erase(id)
 	_placed.erase(id)
 	placement_revision += 1
 	return true
@@ -1222,7 +1222,7 @@ func _remove_actor(id: int, resume_gameplay := false) -> bool:
 		var released: String = rigs.unbind_alloy_models(_generation, id, resume_gameplay)
 		if not released.is_empty(): pending = released if pending.is_empty() else pending + "\n" + released
 	var result: String = ClassDB.class_call_static(BACKEND, &"remove_actor", _generation, id)
-	_glowing.erase(id)
+	_highlight_inputs.erase(id)
 	_actors.erase(id)
 	placement_revision += 1
 	var world = instance_from_id(_owner_id)
@@ -2212,13 +2212,15 @@ func _sync_target(session, world) -> bool:
 			0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
 
 func owns_glow(id: int) -> bool:
-	return _glowing.has(id)
+	return _highlight_inputs.has(id) and _highlight_inputs[id][3] == 1
 
 func matches_tab(members: Dictionary, roots: int) -> bool:
-	if _glowing.size() != roots: return false
-	for id: int in _glowing:
+	var present := 0
+	for id: int in _highlight_inputs:
+		if not owns_glow(id): continue
 		if not members.has(id): return false
-	return true
+		present += 1
+	return present == roots
 
 func _sync_lock_highlight(world, registry, selection, ui, active: bool) -> bool:
 	var state: Array = []
@@ -2253,10 +2255,10 @@ func _sync_highlights(world, registry, camera: Camera3D, ui) -> bool:
 	var active: bool = is_instance_valid(selection) and not selection.closed and selection.camera != null \
 			and selection.camera.get_ref() == camera and selection.glow_enabled
 	if is_instance_valid(selection) and not _sync_lock_highlight(world, registry, selection, ui, active): return false
-	if _glowing.is_empty() and (not active or selection.scene_glow_members().is_empty()): return true
+	if _highlight_inputs.is_empty() and (not active or selection.scene_highlight_inputs().is_empty()): return true
 	var wanted: Dictionary[int, Array] = {}
 	if active:
-		for id: int in selection.scene_glow_members():
+		for id: int in selection.scene_highlight_inputs():
 			var owner: Node3D = world.instances.get(id)
 			if not _admitted(world, id, owner) or registry.native_owners.get(id) != owner \
 					or not registry.target_reveal_admitted(id, owner):
@@ -2265,29 +2267,29 @@ func _sync_highlights(world, registry, camera: Camera3D, ui) -> bool:
 				continue
 			var state = selection.scene_highlight_state(id, owner)
 			if state == null: continue
-			var rgb: Vector3 = state.scene_glow_rgb
-			if not rgb.is_finite(): return _accept("Invalid CX highlight colour")
-			# The same colour can move from an effect to a claimed channel.
-			# Snapshot both inputs so later in-place changes reach CX.
-			var previous: Array = _glowing.get(id, [])
-			if not previous.is_empty() and previous[0] == rgb \
+			# Keep the raw channels, including changes underneath a held highlight.
+			# Only CX knows whether this submission touched the scene list.
+			var previous: Array = _highlight_inputs.get(id, [])
+			if not previous.is_empty() and previous[0] == state.vectors \
 					and previous[1] == state.vector_active and previous[2] == state.vector_glow:
 				wanted[id] = previous
 			else:
-				wanted[id] = [rgb, state.vector_active.duplicate(), state.vector_glow.duplicate()]
-	for id in _glowing:
+				wanted[id] = [state.vectors.duplicate(), state.vector_active.duplicate(), state.vector_glow.duplicate()]
+	for id in _highlight_inputs:
 		if wanted.has(id): continue
-		if not _accept(ClassDB.class_call_static(BACKEND, &"highlight", _generation, id, 0, 0.0, 0.0, 0.0,
-				PackedInt32Array(), PackedInt32Array())):
-			return false
+		var released: Variant = ClassDB.class_call_static(BACKEND, &"highlight", _generation, id, 0,
+				PackedVector3Array(), PackedInt32Array(), PackedInt32Array())
+		if not released is int or released != 0:
+			return _accept("CX highlight withdrawal failed for %d, %s" % [id, released])
 	for id in wanted:
 		var inputs: Array = wanted[id]
-		if is_same(_glowing.get(id), inputs): continue
-		var rgb: Vector3 = inputs[0]
-		if not _accept(ClassDB.class_call_static(BACKEND, &"highlight", _generation, id, 1, rgb.x, rgb.y, rgb.z,
-				inputs[1], inputs[2])):
-			return false
-	_glowing = wanted
+		if is_same(_highlight_inputs.get(id), inputs): continue
+		var member: Variant = ClassDB.class_call_static(BACKEND, &"highlight", _generation, id, 1,
+				inputs[0], inputs[1], inputs[2])
+		if not member is int or member not in [0, 1]:
+			return _accept("Invalid CX highlight receipt for %d, %s" % [id, member])
+		inputs.append(member)
+	_highlight_inputs = wanted
 	return true
 
 func retire(owner: Node = null) -> void:
@@ -2350,7 +2352,7 @@ func retire(owner: Node = null) -> void:
 	_placeable_lights = null
 	for id in _placed: _unbind_prop(id)
 	_placed.clear()
-	_glowing.clear()
+	_highlight_inputs.clear()
 	_area_wind_signature.clear()
 	_view_lights.clear()
 	_vision_effect = 0

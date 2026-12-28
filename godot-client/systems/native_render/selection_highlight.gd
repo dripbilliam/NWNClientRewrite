@@ -6,7 +6,7 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 var entries: Dictionary={}
 var tab_members: Dictionary={}
 var _scene_watchers: Dictionary={}
-var _glow_members: Dictionary={}
+var _highlight_inputs: Dictionary={}
 var _tab_hidden_latches: Dictionary={}
 var _tab_was_active:=false
 var hovered:=-1
@@ -54,7 +54,14 @@ func register_entity(id: int,row: Dictionary,owner: Node3D,tab_color: Variant=nu
 	forget(id)
 	if not is_instance_valid(owner) or not owner.has_method("set_renderer_vector") or not owner.has_method("renderer_alpha_model_indices"):return false
 	var lifetime: Array=owner.get_meta("native_selection_scope") if owner.has_meta("native_selection_scope") else ["physical-owner",id,owner.get_instance_id()]
-	entries[id]={"owner":weakref(owner),"owner_id":owner.get_instance_id(),"lifetime":lifetime.duplicate(true),"indices":owner.renderer_alpha_model_indices(),"color":color,"hover_color":pointer_color,"layer":null,"retired_supported":"retired" in owner,"tab":false,"hover":false}
+	entries[id]={"owner":weakref(owner),"owner_id":owner.get_instance_id(),"lifetime":lifetime.duplicate(true),"indices":owner.renderer_alpha_model_indices(),"color":color,"hover_color":pointer_color,"retired_supported":"retired" in owner,"tab":false,"hover":false}
+	# A trap can write slot 0 directly, before any pointer or Tab input.
+	# Observe the root without allocating an alpha layer for an idle placement.
+	var layer: Variant=_layer(owner)
+	if layer!=null and not layer.closed:
+		_watch_scene_state(layer.models.get(0),id,owner.get_instance_id())
+	elif owner.has_signal(&"highlight_root_ready"):
+		owner.connect(&"highlight_root_ready",_watch_scene_state.bind(id,owner.get_instance_id()),CONNECT_ONE_SHOT)
 	revision+=1;stats.registrations+=1;return true
 func clear_lock_highlight() -> bool:
 	var id := _lock_channel_id
@@ -72,35 +79,17 @@ func _channel(id: int,slot: int,value: Variant) -> bool:
 	var owner:=_owner(id)
 	if owner==null:return false
 	var entry: Dictionary=entries[id]
-	# CX requests glow explicitly on 4. The model's existing channel
-	# priority decides when that colour is visible over the other inputs.
+	# CX requests glow explicitly on 4 and resolves the competing inputs.
 	var accepted: bool=owner.set_renderer_vector(slot,value,entry.indices,true) if slot==4 else owner.set_renderer_vector(slot,value,entry.indices)
 	stats.channel_writes+=1
 	if not accepted:stats.channel_failures+=1;return false
-	# Static clones enroll lazily on the first colour command. Retain a weak
-	# endpoint afterwards; per-frame alpha reads never enumerate properties.
 	if entries.has(id) and is_same(entries[id],entry):
-		var layer: Variant=_layer(owner)
-		var old_reference: WeakRef=entry.layer
-		var old_layer: Variant=old_reference.get_ref() if old_reference!=null else null
 		if slot==1:entry.hover=value!=null
 		elif slot==2:entry.tab=value!=null
-		if old_layer!=layer:
-			entry.layer=weakref(layer) if layer is RefCounted else null
-		if not entries.has(id) or not is_same(entries[id], entry): return false
-		if slot==4 or entry.get("primary_scene",false) \
-				or entry.get("effect_scene",false) or entry.indices.size()==1 and entry.indices[0]==0:
-			var state: Variant=layer.models.get(0) if layer!=null and not layer.closed else null
-			if state is PrimaryState and not state.closed:
-				_watch_scene_state(id,entry,state)
-				_scene_membership_changed(id,entry.owner_id)
-				return true
-			if slot==4:return false
-		if entry.get("primary_scene",false):
-			_unwatch_scene_state(id)
-		else:
-			_set_glow_membership(id,entry.tab or entry.hover)
-		return true
+		var layer: Variant=_layer(owner)
+		var state: Variant=layer.models.get(0) if layer!=null and not layer.closed else null
+		_watch_scene_state(state,id,entry.owner_id)
+		return slot!=4 or _scene_watchers.has(id)
 	return false
 func set_effect_highlight(id: int,owner: Node3D,value: Variant) -> bool:
 	if closed or _owner(id)!=owner or owner==null or not owner.has_method("set_renderer_effect_highlight"):return false
@@ -110,46 +99,39 @@ func set_effect_highlight(id: int,owner: Node3D,value: Variant) -> bool:
 	if layer==null or layer.closed:return false
 	var state: Variant=layer.models.get(0)
 	if not state is PrimaryState or state.closed:return false
-	var old_reference: WeakRef=entry.layer
-	if not entry.get("effect_scene",false) or old_reference==null or old_reference.get_ref()!=layer:
-		entry.layer=weakref(layer)
-		entry.effect_scene=true
-	_watch_scene_state(id,entry,state)
-	var accepted: bool=owner.set_renderer_effect_highlight(value,entry.indices)
-	_scene_membership_changed(id,entry.owner_id)
-	return accepted
+	entry.effect_scene=true
+	_watch_scene_state(state,id,entry.owner_id)
+	return owner.set_renderer_effect_highlight(value,entry.indices)
 
-func _watch_scene_state(id: int,entry: Dictionary,state) -> void:
+func _watch_scene_state(state: Variant,id: int,owner_id: int) -> void:
+	if closed or not entries.has(id) or entries[id].owner_id!=owner_id:return
 	var watcher: Dictionary=_scene_watchers.get(id,{})
-	if watcher.has("state"):
-		if watcher.state.get_ref()==state:return
+	if state!=null and watcher.has("state") and watcher.state.get_ref()==state:return
 	_unwatch_scene_state(id)
-	var listener:=_scene_membership_changed.bind(id,entry.owner_id)
-	state.scene_glow_membership_changed.connect(listener)
+	if not state is PrimaryState or state.closed:return
+	var listener:=_scene_membership_changed.bind(id,owner_id)
+	state.highlight_inputs_changed.connect(listener)
 	_scene_watchers[id]={"state":weakref(state),"listener":listener}
-	entry.primary_scene=true
+	_scene_membership_changed(id,owner_id)
 
 func _scene_membership_changed(id: int,owner_id: int) -> void:
 	if closed or not entries.has(id) or entries[id].owner_id!=owner_id or not _scene_watchers.has(id):return
 	var state: Variant=_scene_watchers[id].state.get_ref()
-	if state==null or state.closed or not state.scene_glow_member and state.vector_active[1]==0 and state.vector_active[2]==0 and state.vector_active[3]==0 and state.vector_active[4]==0:
+	if state==null or state.closed:
 		_unwatch_scene_state(id)
 		return
-	_set_glow_membership(id,state.scene_glow_member)
-
-func _set_glow_membership(id: int,member: bool) -> void:
-	if member==_glow_members.has(id):return
-	if member:_glow_members[id]=true
-	else:_glow_members.erase(id)
+	# Keep watching an idle root for the next direct write.
+	if state.has_highlight_inputs():_highlight_inputs[id]=true
+	else:_highlight_inputs.erase(id)
 
 func _unwatch_scene_state(id: int) -> void:
 	if not _scene_watchers.has(id):return
 	var watcher: Dictionary=_scene_watchers[id]
 	var state: Variant=watcher.state.get_ref()
-	if state!=null and state.scene_glow_membership_changed.is_connected(watcher.listener):
-		state.scene_glow_membership_changed.disconnect(watcher.listener)
+	if state!=null and state.highlight_inputs_changed.is_connected(watcher.listener):
+		state.highlight_inputs_changed.disconnect(watcher.listener)
 	_scene_watchers.erase(id)
-	_set_glow_membership(id,false)
+	_highlight_inputs.erase(id)
 
 func clear_effect_highlights() -> void:
 	for id: int in _scene_watchers.keys():
@@ -157,18 +139,18 @@ func clear_effect_highlights() -> void:
 		var owner:=_owner(id)
 		if owner!=null:set_effect_highlight(id,owner,null)
 
-func scene_glow_members() -> Dictionary:
-	return _glow_members
+func scene_highlight_inputs() -> Dictionary:
+	return _highlight_inputs
 
 func scene_highlight_state(id: int, owner: Node3D) -> Variant:
-	if closed or not glow_enabled or not _glow_members.has(id) or _owner(id) != owner:
+	if closed or not glow_enabled or not _highlight_inputs.has(id) or not is_instance_valid(owner) or _owner(id) != owner:
 		return null
-	var entry: Dictionary = entries[id]
-	if _tab_hidden_latches.has(id) and not entry.hover and id != _lock_channel_id and not entry.get("effect_scene",false):
+	var state: Variant = _scene_watchers[id].state.get_ref()
+	if state==null or not state.has_highlight_inputs():return null
+	# A hidden Tab latch by itself is unscheduled. Never hide another input.
+	if _tab_hidden_latches.has(id) and state.vector_active[2]!=0 and state.vector_active.count(1)==1:
 		return null
-	var layer: Variant = entry.layer.get_ref() if entry.layer != null else null
-	var state: Variant = layer.models.get(0) if layer != null and not layer.closed else null
-	return state if state is PrimaryState and not state.closed else null
+	return state
 
 func note_tab_edge(held: bool) -> void:
 	_tab_released_at=0 if held or tab_members.is_empty() else Timing.begin()
@@ -259,8 +241,11 @@ func forget(id: int) -> void:
 	if not entries.has(id) or not is_same(entries[id],entry):return
 	if hovered==id:_channel(id,1,null);hovered=-1
 	if not entries.has(id) or not is_same(entries[id],entry):return
+	var registered: Variant=entry.owner.get_ref()
+	var ready:=_watch_scene_state.bind(id,entry.owner_id)
+	if is_instance_valid(registered) and registered.has_signal(&"highlight_root_ready") and registered.is_connected(&"highlight_root_ready",ready):
+		registered.disconnect(&"highlight_root_ready",ready)
 	_unwatch_scene_state(id)
-	_set_glow_membership(id,false)
 	if entry.get("effect_scene",false):
 		var owner:=_owner(id)
 		if owner!=null:owner.set_renderer_effect_highlight(null,entry.indices)
@@ -272,5 +257,5 @@ func close() -> void:
 	# Channel publication can synchronously re-enter close via material signals.
 	closed=true
 	for id in entries.keys():forget(int(id))
-	_glow_members.clear()
+	_highlight_inputs.clear()
 func _exit_tree() -> void:close()

@@ -65,6 +65,7 @@ static func scene_bounds(source) -> Dictionary:
 	return result
 class Placement:
 	extends Node3D
+	signal highlight_root_ready(state)
 	var parts: Array=[]
 	var meshes: Array=[]
 	var pick_surfaces: Array=[]
@@ -84,7 +85,9 @@ class Placement:
 		# Track disclosure for the CX placement without creating any material.
 		var owner:=preload("res://systems/native_render/actor_alpha/actor-alpha-owner.gd").new();owner.begin_model(0)
 		if _draw_listener.is_valid(): owner.watch_draw_admission(_draw_listener)
-		renderer_alpha=owner;return true
+		renderer_alpha=owner
+		highlight_root_ready.emit(owner.models[0])
+		return not retired and renderer_alpha==owner
 	func set_renderer_visibility_fade_word(word: int) -> bool:
 		return _ensure_renderer_alpha() and renderer_alpha.set_visibility_fade_word(word)
 

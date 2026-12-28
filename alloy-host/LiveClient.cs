@@ -694,10 +694,8 @@ public static unsafe partial class LiveClient
             {
                 try
                 {
-                    if (!AlloyWind.StandaloneScene.IsNull) AlloyWind.ReleaseStandalone(_area.Scene);
-                    if (!GobGlow.StandaloneScene.IsNull) GobGlow.ReleaseStandalone(_area.Scene);
-                    if (GobGlow.TexName(out _, out string held) != 0 || held.Length != 0)
-                        throw new InvalidOperationException("CX retained the outgoing scene's glow texture.");
+                    try { if (!AlloyWind.StandaloneScene.IsNull) AlloyWind.ReleaseStandalone(_area.Scene); }
+                    finally { WindowInputs.ReleaseGlow(_area.Scene); }
                 }
                 finally
                 {
