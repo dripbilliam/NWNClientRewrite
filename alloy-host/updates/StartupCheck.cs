@@ -66,6 +66,26 @@ internal static class StartupCheck
                 args.Length == 3 ? args[1] : "First", args.Length == 3 ? args[2] : "Second");
             return;
         }
+        if (args is ["--nui-status-original"])
+        {
+            // Isolated process only. The original initializer attempts game hooks.
+            using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
+            _ = CX.Services.Nui.NuiKnobs.Enabled;
+            var registry = CommandRegistry.Global;
+            Console.WriteLine($"CX status gate={General.Commands.V} known={registry.Knows("/nui")}");
+            if (!General.Commands.Enforce("1")) throw new InvalidDataException("Cannot open CX command gate.");
+            try
+            {
+                bool known = registry.TryDispatch("/nui", out var before);
+                int windows = CX.Ui.UiHost.Windows.Count();
+                Console.WriteLine($"CX status before known={known} report={before?.Length} solverBroken={RustHost.NuiSolverBroken} windows={windows}");
+                new CX.Services.Nui.NuiService().Initialize(log, owner.Hooks);
+                bool dispatched = registry.TryDispatch("/nui", out var reply);
+                Console.WriteLine($"CX status original dispatched={dispatched} solverBroken={RustHost.NuiSolverBroken} counting={CX.Services.Nui.NuiService.Activity.Counting} windows={CX.Ui.UiHost.Windows.Count() - windows} reply={reply}");
+            }
+            finally { General.Commands.Release(); }
+            return;
+        }
         if (args is ["--nui-widget-original"])
         {
             using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
