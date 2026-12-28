@@ -11,7 +11,7 @@ import {feedbackInputs,castFeedbackInputs,feedbackQueue} from './mouse_feedback_
 import {ModuleSession} from '../../../src/module_session.js';
 import {NetworkWorld} from '../../../src/network_world.js';
 import {getItemPartColor} from '../../../src/item_part_colors.js';
-import {EXTERNAL_OBJECT, OBJECT_INVALID} from '../../../src/game_object_array.js';
+import {EXTERNAL_OBJECT, GAME_OBJECT_TYPE, OBJECT_INVALID} from '../../../src/game_object_array.js';
 import {canUseItem} from '../../../src/item_use.js';
 import {creatureRoot} from '../../../src/creature_rules.js';
 import {bonusFeats} from '../../../src/bonus_feat_effect.js';
@@ -663,8 +663,8 @@ async function snapshot(bic) {
     out.withdrawn = {lv,slot,spell:light};
     out.mouseFeedback.queue = await feedbackQueue(session);
 
-    // Keep the installed objects in their own registry. Only their transport
-    // identities cross into the native target check.
+    // Keep the installed objects in their own registry. Export only transport
+    // identities and the fields read by the native target check.
     const raw = new RawCombatEvents(), disclosures = new EntityDisclosureLifetimes();
     const disclose = object => {
       assert.equal(session.registry.get(object.id),object);
@@ -674,7 +674,31 @@ async function snapshot(bic) {
       assert.ok(nativeLifetime > 0 && clientKnownLifetime > 0);
       return {id,nativeLifetime,clientKnownLifetime};
     };
-    out.targetObjects = [disclose(actor),disclose(door)];
+    const targetFields = object => {
+      const replicated = {};
+      if (object === actor) {
+        assert.ok(Number.isInteger(actor.nativeField700));
+        replicated.field700 = actor.nativeField700;
+        if (actor.nativeField8d4 != null) {
+          assert.ok(Number.isInteger(actor.nativeField8d4));
+          replicated.field8D4 = actor.nativeField8d4;
+        }
+      }
+      const position = object.replicated?.light?.position;
+      if (position != null) {
+        assert.ok(position.length === 3 && position.every(Number.isFinite));
+        replicated.light = {position:[...position]};
+      }
+      return Object.keys(replicated).length ? {replicated} : {};
+    };
+    const playerIdentity = disclose(actor);
+    out.targetObjects = [{...playerIdentity,...targetFields(actor)},{...disclose(door),...targetFields(door)}];
+    const placeable = session.registry.get(out.mouseFeedback.queue.target);
+    assert.equal(placeable?.objectType,GAME_OBJECT_TYPE.placeable);
+    assert.equal(placeable.areaId,actor.areaId);
+    const [px,py,pz] = placeable.position;
+    assert.ok([px,py,pz].every(Number.isFinite));
+    const observed = {kind:placeable.objectType,position:{x:px,y:-pz,z:py},...targetFields(placeable)};
 
     // Withdraw the local disclosure only after the Wizard has left this
     // door's area. The server retains the same door across the return trip.
@@ -687,10 +711,12 @@ async function snapshot(bic) {
     assert.equal(disclosures.existingToken(door),null);
     await session.enterArea(area.resRef,origin);
     assert.equal(session.currentArea,area);
-    assert.deepEqual(disclose(actor),out.targetObjects[0]);
+    assert.deepEqual(disclose(actor),playerIdentity);
     out.targetRenewed = disclose(door);
     assert.equal(out.targetRenewed.nativeLifetime,out.targetObjects[1].nativeLifetime);
     assert.notEqual(out.targetRenewed.clientKnownLifetime,out.targetObjects[1].clientKnownLifetime);
+    // Keep the existing player, door and renewed-door token sequence intact.
+    out.targetPlaceable = {...disclose(placeable),...observed};
   }
   console.log('Installed CX player',bic,classes.map(c => [c.name,c.memorized.flat().length,c.known.flat().length]));
   return out;

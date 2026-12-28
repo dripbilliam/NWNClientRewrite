@@ -119,12 +119,80 @@ internal static unsafe class MouseAimCheck
     private static uint _expectedTarget;
     private static int _scans, _lookups;
     private static long _renewOnLookup;
+    private static byte _state;
+    private static uint _aiTarget;
+    private static TargetMouseInput? _mouse, _highlight, _off, _released;
+    private static Vector3 _rgb;
+    private static int _actorReads, _overs, _offs, _colours, _releases;
+    private static Exception? _mouseError;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static int Actor(byte* state, uint* target)
+    {
+        if (state == null || target == null || _area.Objects == null) return -1;
+        ++_actorReads;
+        *state = _state;
+        *target = _aiTarget;
+        return 1;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static byte Highlight(uint id, long native, long known, float* rgb)
+    {
+        var row = new TargetMouseInput(id, native, known);
+        if (rgb == null)
+        {
+            _released = row;
+            if (_highlight == row) _highlight = null;
+            ++_releases;
+        }
+        else
+        {
+            _highlight = row;
+            _rgb = new(rgb[0], rgb[1], rgb[2]);
+            ++_colours;
+        }
+        return 1;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static byte Mouse(uint id, long native, long known, byte over)
+    {
+        try
+        {
+            TargetMouseInput.Write(ref _mouse, id, native, known, over);
+            if (over == 0)
+            {
+                ++_offs;
+                _off = new(id, native, known);
+            }
+            else ++_overs;
+            return 1;
+        }
+        catch (Exception error)
+        {
+            _mouseError = error;
+            return 0;
+        }
+    }
+
+    private static void Sample(JsonElement sample)
+    {
+        _state = sample.GetProperty("state").GetByte();
+        _aiTarget = sample.GetProperty("aiTarget").GetUInt32();
+    }
+
+    private static Vector3 Rgb(JsonElement rgb) =>
+        new(rgb[0].GetSingle(), rgb[1].GetSingle(), rgb[2].GetSingle());
+
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
     private static byte ReadArea(uint id, TabTargetService.WindowArea* result)
     {
         if (result == null || _area.Objects == null ||
-            (id != 0 && id != _area.Objects[1].Id && id != _area.Player)) return 0;
+            (id != 0 && id != _area.Player &&
+                (_area.Count < 2 || id != _area.Objects[1].Id) &&
+                (_area.Count < 3 || id != _area.Objects[2].Id))) return 0;
         if (_renewOnLookup != 0 && id == _area.Objects[1].Id)
         {
             _area.Objects[1].KnownLifetime = _renewOnLookup;
@@ -143,7 +211,13 @@ internal static unsafe class MouseAimCheck
         var record = data.RootElement.EnumerateArray().Single(p => p.TryGetProperty("withdrawn", out _));
         var identities = record.GetProperty("targetObjects");
         var sameDoor = record.GetProperty("targetRenewed");
-        var rows = stackalloc TabTargetService.WindowObject[2];
+        using var raw = JsonDocument.Parse(File.ReadAllBytes(
+            Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".target-colours"));
+        var colours = raw.RootElement;
+        var slots = colours.GetProperty(reentry ? "changed" : "colours");
+        if (slots.GetArrayLength() != 5) throw new InvalidDataException("Missing installed highlight palette.");
+        for (int i = 0; i < 15; ++i) _area.Colours[i] = slots[i / 3][i % 3].GetSingle();
+        var rows = stackalloc TabTargetService.WindowObject[3];
         for (int i = 0; i < 2; ++i)
         {
             var identity = identities[i];
@@ -154,10 +228,29 @@ internal static unsafe class MouseAimCheck
             {
                 Id = original.Id, Kind = original.Kind, Visible = original.Visible,
                 Highlightable = original.Highlightable, Pos = original.Pos,
+                Colour = Rgb(colours.GetProperty(i == 0 ? "player" : "door")),
                 NativeLifetime = identity.GetProperty("nativeLifetime").GetInt64(),
                 KnownLifetime = identity.GetProperty("clientKnownLifetime").GetInt64()
             };
         }
+        var actor = identities[0].GetProperty("replicated");
+        rows[0].Combat = actor.GetProperty("field700").GetInt32();
+        if (actor.TryGetProperty("field8D4", out var flags)) rows[0].AiFlags = flags.GetInt32();
+        var target = record.GetProperty("targetPlaceable");
+        var pos = target.GetProperty("position");
+        rows[2] = new()
+        {
+            Id = target.GetProperty("id").GetUInt32(), Kind = target.GetProperty("kind").GetInt32(),
+            Pos = new(pos.GetProperty("x").GetSingle(), pos.GetProperty("y").GetSingle(), pos.GetProperty("z").GetSingle()),
+            Visible = 1, Highlightable = 1, Colour = Rgb(colours.GetProperty("placeable")),
+            NativeLifetime = target.GetProperty("nativeLifetime").GetInt64(),
+            KnownLifetime = target.GetProperty("clientKnownLifetime").GetInt64()
+        };
+        var samples = record.GetProperty("mouseFeedback").GetProperty("queue").GetProperty("samples");
+        if (samples[1].GetProperty("aiTarget").GetUInt32() != rows[2].Id ||
+            rows[1].Colour.X >= 0 || rows[2].Colour.X >= 0)
+            throw new InvalidDataException("Recheck installed target and raw palette evidence.");
+        Sample(samples[0]);
         long known = sameDoor.GetProperty("clientKnownLifetime").GetInt64();
         if (sameDoor.GetProperty("id").GetUInt32() != rows[1].Id ||
             sameDoor.GetProperty("nativeLifetime").GetInt64() != rows[1].NativeLifetime ||
@@ -168,12 +261,18 @@ internal static unsafe class MouseAimCheck
         TargetAreaInput.SetView(ref _area, camera, scene, source.Player);
         _area.Count = 2;
         _area.Objects = rows;
-        try { CheckPrompt(generation, view, keys, source, known, present, reentry); }
-        finally { _area = default; _renewOnLookup = 0; }
+        try { CheckPrompt(generation, view, keys, source, known, present, reentry, camera, scene, samples, slots); }
+        finally
+        {
+            DbCamera.SetPosition(camera, rows[1].Pos + Vector3.UnitZ * 6);
+            _area = default;
+            _renewOnLookup = 0;
+        }
     }
 
     private static void CheckPrompt(int generation, long view, KeyNames.WindowKeys keys,
-        MouseLookService.WindowAction source, long renewed, Action present, bool reentry)
+        MouseLookService.WindowAction source, long renewed, Action present, bool reentry,
+        DbId camera, DbId scene, JsonElement samples, JsonElement slots)
     {
         uint player = source.Player;
         int tab = keys.Code("Tab"), cast = keys.Code("A"), alternate = keys.Code("F5");
@@ -206,16 +305,16 @@ internal static unsafe class MouseAimCheck
         }
 
         var frames = FrameRegistry.Global;
-        if (RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation + 1, view, player, &ReadArea) != 0)
+        if (RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation + 1, view, player, &ReadArea, &Actor, &Highlight, &Mouse) != 0)
             throw new InvalidDataException("Foreign TabTarget owner admitted.");
         TabTargetService.BindWindowKeys(keys);
         try
         {
-            TabTargetService.StartStandalone(generation, view, player, &ReadArea);
+            TabTargetService.StartStandalone(generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse);
             try
             {
                 if (RustHost.TabTargetStats().Ready != 1 || TabTargetService.Active ||
-                    RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player, &ReadArea) != 0 ||
+                    RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse) != 0 ||
                     RustHost.cxrs_tab_target_window_stop(generation, view + 1, player) != 0)
                     throw new InvalidDataException("Wrong native targeting owner.");
                 Open(1, false);
@@ -305,6 +404,50 @@ internal static unsafe class MouseAimCheck
                 Open(8, false);
                 if (RustHost.TabTargetStats().LockFires != 1 || _fires != 2)
                     throw new InvalidDataException("CX did not fire Quick at the lock.");
+                TargetMouseInput Identity(int index)
+                {
+                    var row = _area.Objects[index];
+                    return new(row.Id, row.NativeLifetime, row.KnownLifetime);
+                }
+                void LockedFrame(int index, int slot)
+                {
+                    var exact = Identity(index);
+                    int beforeReads = _scans, beforeTarget = _lookups, beforeActor = _actorReads;
+                    int over = _overs, colours = _colours;
+                    present();
+                    if (_mouseError != null || _scans != beforeReads + 1 || _lookups != beforeTarget ||
+                        _actorReads != beforeActor + 1 || _overs != over + 1 || _colours != colours + 1 ||
+                        TabTargetService.Lock != exact.Id || _mouse != exact || _highlight != exact ||
+                        _rgb != Rgb(slots[slot]))
+                        throw new InvalidDataException($"CX frame {exact.Id} lock {TabTargetService.Lock}, scans {_scans - beforeReads}, reads {_lookups - beforeTarget}, actor {_actorReads - beforeActor}, mouse {_mouse}, highlight {_highlight}, RGB {_rgb}.", _mouseError);
+                }
+                void Released(TargetMouseInput prior, int offs, int releases)
+                {
+                    if (_mouseError != null || _off != prior || _released != prior || _offs != offs + 1 ||
+                        _releases != releases + 1 || _mouse != null || _highlight != null ||
+                        TabTargetService.Lock != 0 || RustHost.TabTargetStats().Aim != 0)
+                        throw new InvalidDataException($"CX failed to retire {prior} once, mouse {_offs - offs}, highlight {_releases - releases}, lock {TabTargetService.Lock}.", _mouseError);
+                }
+                void LookAt(int index)
+                {
+                    DbCamera.SetPosition(camera, _area.Objects[index].Pos + Vector3.UnitZ * 6);
+                    TargetAreaInput.SetView(ref _area, camera, scene, player);
+                }
+                void FollowAttack()
+                {
+                    _area.Count = 3;
+                    LookAt(2);
+                    int follows = RustHost.TabTargetStats().AutoRetargets;
+                    Sample(samples[1]);
+                    LockedFrame(2, 3);
+                    Sample(samples[2]);
+                    LockedFrame(2, 3);
+                    if (RustHost.TabTargetStats().AutoRetargets != follows + 1)
+                        throw new InvalidDataException("CX did not follow a changed AI target exactly once.");
+                }
+                LockedFrame(1, 4);
+                var originalDoor = Identity(1);
+                int offs = _offs, releases = _releases;
                 if (reentry)
                 {
                     // On the second visit the same real disclosure transition
@@ -312,15 +455,30 @@ internal static unsafe class MouseAimCheck
                     int release = keys.Code(TabTarget.ClearKey.V);
                     if (!Key(release, true) || Key(release, false) || TabTargetService.Lock != 0)
                         throw new InvalidDataException("Could not release the first CX door.");
+                    Released(originalDoor, offs, releases);
+                    FollowAttack();
+                    var previous = Identity(2);
+                    offs = _offs;
+                    releases = _releases;
+                    LookAt(1);
+                    _area.Objects[2].Highlightable = 0;
                     _renewOnLookup = renewed;
                     Cycle(0);
                     if (_renewOnLookup != 0) throw new InvalidDataException("No CX disclosure read.");
+                    Released(previous, offs, releases);
+                    Sample(samples[3]);
+                    _area.Objects[2].Highlightable = 1;
+                    _area.Count = 2;
+                    present();
+                    Released(previous, offs, releases);
+                    Console.WriteLine("CX target replacement old=placeable next=renewed-door off=once inherited=false");
                     Console.WriteLine("CX target renewal during=acquisition inherited=false");
                 }
                 else
                 {
                     _area.Objects[1].KnownLifetime = renewed;
-                    Key(0, false);
+                    present();
+                    Released(originalDoor, offs, releases);
                     Console.WriteLine("CX target renewal during=lock inherited=false");
                 }
                 if (TabTargetService.Lock != 0 || RustHost.TabTargetStats().Aim != 0 ||
@@ -333,13 +491,48 @@ internal static unsafe class MouseAimCheck
                     throw new InvalidDataException("CX refused to release the renewed lock.");
                 Console.WriteLine("CX target area objects=required hidden=excluded highlight=required lock=door aim=once interact=matched fire=lock renewed=cleared reacquired=door clear=key");
                 Cycle(source.Hovered);
-                int reads = _scans + _lookups;
+                LockedFrame(1, 4);
+                LockedFrame(1, 4);
+                var currentDoor = Identity(1);
+                TargetMouseInput.Write(ref _mouse, originalDoor.Id, originalDoor.Native, originalDoor.Known, 0);
+                if (_mouse != currentDoor) throw new InvalidDataException("Late MouseOff retired the renewed door.");
+                offs = _offs;
+                releases = _releases;
+                _area.Count = 1;
                 present();
-                if (TabTargetService.Lock != 0 || reads != _scans + _lookups)
-                    throw new InvalidDataException("Recheck the original PostPresent area dependency.");
-                Console.WriteLine("CX target frame before=door after=cleared reader=unused");
+                Released(currentDoor, offs, releases);
+                present();
+                Released(currentDoor, offs, releases);
+
+                FollowAttack();
+                var priorTarget = Identity(2);
+                offs = _offs;
+                releases = _releases;
+                if (!Key(clear, true) || Key(clear, false))
+                    throw new InvalidDataException("CX did not clear the automatic target.");
+                present();
+                Released(priorTarget, offs, releases);
+                Sample(samples[3]);
+                present();
+                Released(priorTarget, offs, releases);
+                LookAt(1);
+                _area.Count = 2;
+                Console.WriteLine("CX target frame door=retained palette=door+placeable actor=followed repeat=stable clear=preserved withdrawal=once");
+                // The public verdict is a pure decision. It cannot stand in for
+                // the original default-action handler or own a target.
+                int clicks = RustHost.TabTargetStats().Clicks;
+                var decision = TabTargetCore.Click((byte)_area.Objects[1].Kind, false, false, false,
+                    (TabTargetCore.TargetFilter)TabTarget.Filter.V, TabTarget.Objects.V,
+                    TabTargetService.Lock == currentDoor.Id, false, MouseLookService.ActionHeld, TabTarget.ClickAttack.V);
+                if (decision != TabTargetCore.ClickVerdict.LockOnly || TabTargetService.Lock != 0 ||
+                    RustHost.TabTargetStats().Clicks != clicks)
+                    throw new InvalidDataException("Recheck CX public click ownership.");
+                Console.WriteLine("CX target click verdict=LockOnly lock=0 clicks=unchanged");
                 Key(cast, true);
                 Open(9, true);
+                FollowAttack();
+                if (RustHost.TabTargetStats().Pending == 0)
+                    throw new InvalidDataException("Missing Preview during lock retirement.");
             }
             finally
             {
@@ -358,9 +551,12 @@ internal static unsafe class MouseAimCheck
             TabTarget.Enabled.Release();
         }
         var retired = RustHost.TabTargetStats();
-        if (retired.Ready != 0 || retired.Pending != 0 || retired.Lock != 0 || _fires != 2 ||
+        var stopped = new TargetMouseInput(_area.Objects[2].Id, _area.Objects[2].NativeLifetime, _area.Objects[2].KnownLifetime);
+        if (_mouseError != null || _highlight != null || _mouse != null || _released != stopped || _off != stopped ||
+            retired.Ready != 0 || retired.Pending != 0 || retired.Lock != 0 || _fires != 2 ||
             KnobFile.Writes != writes || MouseLookService.ActivateStandalone(generation, view, ref source))
             throw new InvalidDataException("CX retained a retired owner, action or key.");
+        Console.WriteLine("CX target stop pending=retired lock=retired mouse=off highlight=released");
         _fires = 0;
         Console.WriteLine("CX target prompt spell=14 owner=exact tap=release repeat=held keyboard=blocked dialog=blocked inactive=retired stale=refused malformed=retired withdrawal=quiet focus=quiet cursor=once pending=retired");
     }

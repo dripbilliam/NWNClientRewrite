@@ -34,11 +34,15 @@ static func _sample(check, world, visit: Dictionary, owner, tracking := false) -
 			or cx.mouseHeld or cx.tab.pending or state.faults != 0 \
 			or not check.glow_owner_error(state, int(visit.worldScene)).is_empty(): return {}
 	var receipt: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_tab_state", owner.generation, owner.view)
-	if not receipt is Array or receipt.size() != 9 or receipt[0] != cx.tabLock or receipt[1] != 1 \
+	var has_mouse: bool = renderer.area_clock_version == 18
+	if not receipt is Array or receipt.size() != (12 if has_mouse else 9) or receipt[0] != cx.tabLock or receipt[1] != 1 \
 			or receipt[2] != int(tracking) or receipt[3] != cx.tab.hilite or receipt[4] != cx.tab.native \
 			or receipt[5] != cx.tab.known or not Vector3(receipt[6], receipt[7], receipt[8]).is_finite(): return {}
+	if has_mouse and (not receipt[9] is int or not receipt[10] is int or not receipt[11] is int \
+			or receipt[9] != receipt[3] or receipt[10] != receipt[4] or receipt[11] != receipt[5]): return {}
 	var input = session.world_input
 	return {"view":cx.view, "generation":cx.generation, "player":cx.player, "tabReady":cx.tabReady,
+		"lockMouse":receipt.slice(9) if has_mouse else [],
 		"tabActive":cx.tabActive, "tabLock":cx.tabLock, "tab":cx.tab, "present":state.presents,
 		"held":input.tab, "highlightKey":input.key_bindings.highlight_key, "hover":input.presented_hover,
 		"roots":state.glow.roots, "quads":state.glow.quads, "resident":state.glow.resident,

@@ -21,6 +21,7 @@ public static unsafe partial class LiveClient
         internal int TabPartyCount;
 #endif
         internal int TabReads, TabRows, TabPresses, TabDefaultActions, TabColours;
+        internal TargetMouseInput? TabMouseOver;
         internal uint Hilite;
         internal long NativeLifetime, KnownLifetime;
         internal Vector3 Colour;
@@ -164,6 +165,47 @@ public static unsafe partial class LiveClient
         }
     }
 
+#if NWNANALOG_STANDALONE
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static int ReadTargetActor(byte* state, uint* target)
+    {
+        var input = _interact?.Active;
+        try
+        {
+            RequireOwner();
+            if (input == null || !input.TabStarted || state == null || target == null) return -1;
+            CurrentInteract(input.Generation, input.View);
+            int present = input.MouseActor(input.View, state, target);
+            if ((uint)present > 1 || input != _interact?.Active)
+                throw new InvalidDataException("Invalid CX target actor.");
+            return present;
+        }
+        catch (Exception error)
+        {
+            if (input != null) input.TabError ??= error;
+            return -1;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static byte TargetMouse(uint id, long native, long known, byte over)
+    {
+        var input = _interact?.Active;
+        try
+        {
+            RequireOwner();
+            if (input == null || !input.TabStarted) return 0;
+            TargetMouseInput.Write(ref input.TabMouseOver, id, native, known, over);
+            return 1;
+        }
+        catch (Exception error)
+        {
+            if (input != null) input.TabError ??= error;
+            return 0;
+        }
+    }
+#endif
+
     // The CX frame callback supplies the lock-channel write for the next
     // presentation. Retire only that same disclosure when CX releases it.
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
@@ -279,7 +321,12 @@ public static unsafe partial class LiveClient
         {
             var input = CurrentInteract(generation, view).Active!;
             input.CheckTab();
-            if (output == null || count != 6 || rgb == null)
+#if NWNANALOG_STANDALONE
+            const int fields = 9;
+#else
+            const int fields = 6;
+#endif
+            if (output == null || count != fields || rgb == null)
                 throw new InvalidDataException("Invalid CX target output.");
             output[0] = TabTargetService.Lock;
             output[1] = TabTargetService.Active ? 1 : 0;
@@ -287,6 +334,11 @@ public static unsafe partial class LiveClient
             output[3] = input.Hilite;
             output[4] = input.NativeLifetime;
             output[5] = input.KnownLifetime;
+#if NWNANALOG_STANDALONE
+            output[6] = input.TabMouseOver?.Id ?? 0;
+            output[7] = input.TabMouseOver?.Native ?? 0;
+            output[8] = input.TabMouseOver?.Known ?? 0;
+#endif
             rgb[0] = input.Colour.X;
             rgb[1] = input.Colour.Y;
             rgb[2] = input.Colour.Z;

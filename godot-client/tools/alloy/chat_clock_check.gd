@@ -1,10 +1,40 @@
 extends SceneTree
 
 const TargetSource = preload("res://tools/alloy/cx_interact_data.gd")
+const Registry = preload("res://systems/entity_registry.gd")
 const Roster = preload("res://tools/alloy/chat_roster_check.gd")
 const Ingest = preload("res://tools/alloy/chat_ingest_check.gd")
 const Gameplay = preload("res://systems/native_gameplay_ui.gd")
 const Chat = preload("res://tools/alloy/cx_chat.gd")
+
+static func _rgb(value: Vector3) -> Array[float]:
+	return [value.x, value.y, value.z]
+
+func _target_colours(player: Dictionary, path: String) -> bool:
+	var objects: Array = player.targetObjects
+	if objects.size() != 2 or objects[0].id != player.facts.playerOid or objects[1].id != player.doorId: return false
+	var registry := Registry.new()
+	registry.configure_live_highlights(registry.hilite_enabled, registry.hilite_glow)
+	var colours := []
+	for colour in TargetSource.target_colours(registry.hilite_palette):
+		colours.append(_rgb(colour))
+	# The two stock slots are identical. Exercise the normal palette setter
+	# on the private test registry so the second visit can distinguish them.
+	registry.set_hilite_color("door", registry.hilite_palette.neutral)
+	var changed := []
+	for colour in TargetSource.target_colours(registry.hilite_palette):
+		changed.append(_rgb(colour))
+	registry.free()
+	if colours.size() != 5 or changed.size() != 5 or changed[3] == changed[4]: return false
+	var data := {"colours":colours, "changed":changed,
+			"door":_rgb(TargetSource.target_colour(objects[1].get("replicated", {}))),
+			"placeable":_rgb(TargetSource.target_colour(player.targetPlaceable.get("replicated", {}))),
+			"player":_rgb(TargetSource.target_colour(objects[0].get("replicated", {})))}
+	var output := FileAccess.open(path + ".target-colours", FileAccess.WRITE)
+	if output == null: return false
+	output.store_string(JSON.stringify(data, "", false, true))
+	output.close()
+	return true
 
 func _target_fields(player: Dictionary, path: String) -> bool:
 	var members := []
@@ -44,7 +74,13 @@ func _initialize() -> void:
 	var inputs: Array = JSON.parse_string(FileAccess.get_file_as_string(path))
 	var readings := []
 	var received := false
+	var colours_received := false
 	for player in inputs:
+		if player.has("targetObjects"):
+			if colours_received or not _target_colours(player, path):
+				quit(1)
+				return
+			colours_received = true
 		if player.has("chatSpeech"):
 			received = _target_fields(player, path) and Ingest.write(OS.get_cmdline_user_args()[1], path, player.chatSpeech) and Roster.write(path, player.chatRoster)
 		for snapshot in player.get("chatClock", []):
@@ -53,7 +89,7 @@ func _initialize() -> void:
 				quit(1)
 				return
 			readings.append([clock.x, clock.y])
-	if not received or readings.size() != 3 or readings[1][0] != 23 or readings[2][0] != 0 \
+	if not received or not colours_received or readings.size() != 3 or readings[1][0] != 23 or readings[2][0] != 0 \
 			or Chat.module_clock(Gameplay.desktop_world_header({})) != Vector2i(-1, 0):
 		quit(1)
 		return

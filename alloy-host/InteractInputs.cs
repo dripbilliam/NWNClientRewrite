@@ -70,7 +70,8 @@ public static unsafe partial class LiveClient
                 PhotoKeys.Bind(input.Keys);
                 TabTargetService.BindWindowKeys(input.Keys);
                 input.TargetKeysBound = true;
-                TabTargetService.StartStandalone(generation, view, player, &ReadTargetArea);
+                TabTargetService.StartStandalone(generation, view, player, &ReadTargetArea,
+                    &ReadTargetActor, &TargetHilite, &TargetMouse);
 #else
                 TabTargetService.StartStandalone(_log!, input.Keys, &ReadTargetArea, &TargetHilite);
 #endif
@@ -190,7 +191,8 @@ public static unsafe partial class LiveClient
                 input.TabStarted = false;
                 var last = RustHost.TabTargetStats();
                 if (frame != null && UiHost.Windows.Contains(frame) || TabTargetFrame.StandaloneWindow != null ||
-                    TabTargetFrame.Dragging || last.Ready != 0 || last.Lock != 0 || last.Pending != 0 || input.Hilite != 0 || input.TabError != null)
+                    TabTargetFrame.Dragging || last.Ready != 0 || last.Lock != 0 || last.Pending != 0 || input.Hilite != 0 ||
+                    input.TabMouseOver != null || input.TabError != null)
                     throw new InvalidOperationException("CX retained a retired lock or activation.", input.TabError);
             }
         }

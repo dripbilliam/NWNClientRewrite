@@ -25,11 +25,14 @@ var _live := false
 var _withdrawals: Array[Array] = []
 var _held := false
 var _pointer: Array = []
+var _lock_mouse: Array = []
+var _lock_view := 0
 var _tab: Dictionary = {}
 # A feedback writer notifies CX once. Polling its Plated flag on a later
 # frame must not bank a second candidate or acquire another portrait.
 var _pending_sweep: Array[int] = []
 var _pending_pointer := false
+var _pending_lock_mouse := false
 var _speakers: Dictionary = {}
 var _failure := ""
 
@@ -59,8 +62,11 @@ func _enter(scope: Array) -> void:
 	_combat.clear()
 	_tab.clear()
 	_pointer = []
+	_lock_mouse = []
+	_lock_view = 0
 	_pending_sweep.clear()
 	_pending_pointer = false
+	_pending_lock_mouse = false
 	_held = false
 
 static func _identity(current: Dictionary) -> Array:
@@ -85,8 +91,48 @@ func _withdraw(current: Dictionary, witness: Array) -> void:
 	if _pointer == witness:
 		_pointer = []
 		_pending_pointer = false
+	if _lock_mouse == witness:
+		_lock_mouse = []
+		_pending_lock_mouse = false
 	if _speakers.get(id) == witness: _speakers.erase(id)
 	if _live: _withdrawals.append(witness)
+
+func _mouse_witness(id: int, previous: Array, held: bool, sweep: bool) -> Array:
+	var row: Dictionary = _ui.text.objects.get(id, {})
+	var witness := Anchor.witness(row)
+	# JSON object types can arrive as floats. Array membership compares
+	# Variant types strictly, unlike the numeric equality used by Tab.
+	var kind: Variant = row.get("objectType")
+	if witness.is_empty() or (kind != 5 and kind != 6 and kind != 9) or not Caption.permits_caption(row, false) \
+			or not (mouseover_feedback_enabled or held and (sweep or witness == previous)): return []
+	return witness
+
+# CX sends MouseOver on every retained frame. Only a new disclosure raises a
+# feedback event. MouseOff leaves any physical hover and Tab sweep intact.
+func _sync_lock_mouse() -> String:
+	var input = _ui.alloy_interact
+	var view := 0
+	var next: Array = []
+	if input != null and input.generation == _scope[1]:
+		var state: Array = input.tab_state()
+		if not input._failure.is_empty(): return input._failure
+		if not state.is_empty():
+			if state.size() != 12 or not state[9] is int or not state[10] is int or not state[11] is int \
+					or not Scope.integer(state[9], 0, Scope.MAX_ID) \
+					or not Scope.integer(state[10], 0, Scope.MAX_SAFE) or not Scope.integer(state[11], 0, Scope.MAX_SAFE) \
+					or (state[9] == 0) != (state[10] == 0) or (state[9] == 0) != (state[11] == 0):
+				return "Invalid CX TabTarget mouse disclosure"
+			view = input.view
+			if state[9] != 0:
+				var previous: Array = _lock_mouse if view == _lock_view else []
+				var witness := _mouse_witness(state[9], previous, _held, false)
+				if not witness.is_empty() and witness[0] == state[9] and witness[1] == state[10] \
+						and witness[2] == state[11] and not _withdrawals.has(witness): next = witness
+	if view != _lock_view or next != _lock_mouse:
+		_lock_view = view
+		_lock_mouse = next
+		_pending_lock_mouse = not next.is_empty()
+	return ""
 
 # The bulk Tab writer runs on an area sweep. The independent pointer writer
 # can change between sweeps and is also called after a sweep with Tab held.
@@ -105,13 +151,8 @@ func feedback_targets(ids: Array, hovered: int, held: bool, sweep: bool) -> void
 			if not who.is_empty():
 				_tab[id] = who
 				_pending_sweep.append(id)
-	var row: Dictionary = _ui.text.objects.get(hovered, {})
-	var pointer := Anchor.witness(row)
-	# JSON object types can arrive as floats. Array membership compares
-	# Variant types strictly, unlike the numeric equality used by Tab.
-	var kind: Variant = row.get("objectType")
-	if pointer.is_empty() or (kind != 5 and kind != 6 and kind != 9) or not Caption.permits_caption(row, false) \
-			or not (mouseover_feedback_enabled or held and (sweep or pointer == _pointer)):
+	var pointer := _mouse_witness(hovered, _pointer, held, sweep)
+	if pointer.is_empty():
 		_pointer = []
 		_pending_pointer = false
 	else:
@@ -129,7 +170,7 @@ func _publish(id: int, eye: Vector3, submitted: Dictionary) -> String:
 		submitted[id] = {}
 		return ""
 	var witness := [id, facts.nativeLifetime, facts.knownLifetime]
-	var plated: bool = _pointer == witness or _tab.get(id) == witness
+	var plated: bool = _pointer == witness or _lock_mouse == witness or _tab.get(id) == witness
 	var anchor: Variant = Objects.world_anchor(facts, _world, eye)
 	var portrait: String = _ui.desktop.rules.portrait(_ui.text.objects[id], 3)
 	# The target frame caches its first complete metadata for this identity.
@@ -170,6 +211,12 @@ func _deliver_feedback(submitted: Dictionary) -> String:
 		var error := _note(_pointer)
 		if not error.is_empty(): return error
 		_pending_pointer = false
+	if _pending_lock_mouse and _note_ready(submitted, _lock_mouse):
+		# Both earlier writers already notify CX for their own disclosures.
+		if _lock_mouse != _pointer and _tab.get(_lock_mouse[0]) != _lock_mouse:
+			var error := _note(_lock_mouse)
+			if not error.is_empty(): return error
+		_pending_lock_mouse = false
 	return ""
 
 func combat_feedback(message: Dictionary, id: int, content: String, font: String, colour: Vector3) -> void:
@@ -234,7 +281,7 @@ func _line(event: Dictionary, channel: int, raw: PackedByteArray, forced: float,
 			event.source.nativeLifetime, event.source.knownLifetime, channel, raw,
 			0.75 if channel == 11 else 1.0, forced, age)
 
-func sync_frame(world, generation: int, cutscene: bool, options_open: bool) -> String:
+func sync_frame(world, generation: int, cutscene: bool, options_open: bool, has_lock_mouse: bool) -> String:
 	if not _failure.is_empty(): return _failure
 	if not is_instance_valid(_ui) or _ui.closed or _ui.generation != generation \
 			or not is_instance_valid(world) or world.closed or world.retiring or world.generation != generation \
@@ -245,6 +292,9 @@ func sync_frame(world, generation: int, cutscene: bool, options_open: bool) -> S
 	if _scope.is_empty(): return "No live nameplate session"
 	_world = world
 	var error := ""
+	if has_lock_mouse:
+		error = _sync_lock_mouse()
+		if not error.is_empty(): return error
 	for witness in _withdrawals:
 		error = ClassDB.class_call_static(BACKEND, &"cx_plate_withdraw", generation, witness[0], witness[1], witness[2])
 		if not error.is_empty(): return error
@@ -270,6 +320,7 @@ func sync_frame(world, generation: int, cutscene: bool, options_open: bool) -> S
 
 	var submitted := {}
 	if not _pointer.is_empty(): active.append(_pointer[0])
+	if not _lock_mouse.is_empty(): active.append(_lock_mouse[0])
 	active.append_array(_tab.keys())
 	for id in active:
 		error = _publish(id, eye[0], submitted)

@@ -5122,13 +5122,19 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::CxTabState: {
    if (!current_window_owner(interact_owner, signed64)) return "Stale TabTarget state owner";
-   int64_t fields[6]{};
+#ifdef NWNANALOG_STANDALONE
+   constexpr int field_count = 9;
+#else
+   constexpr int field_count = 6;
+#endif
+   int64_t fields[field_count]{};
    float rgb[3]{};
-   rc = client.cx_tab_state(integers[0], signed64, fields, 6, rgb);
+   rc = client.cx_tab_state(integers[0], signed64, fields, field_count, rgb);
    if (!rc) {
     result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
-    for (int64_t value : fields) result->append(Variant(value));
+    for (int i = 0; i < 6; ++i) result->append(Variant(fields[i]));
     for (float value : rgb) result->append(Variant(static_cast<double>(value)));
+    for (int i = 6; i < field_count; ++i) result->append(Variant(fields[i]));
    }
    break;
   }

@@ -99,16 +99,27 @@ static func target_party_ids(state: Dictionary) -> Array[int]:
 		ids.append(int(member.id))
 	return ids
 
-# Cycle reads disclosure order. A lock or camera query needs only the
-# requested object and the controlled creature from that same live owner.
-func tab_area(requested: int, with_party := false) -> Array:
-	if not is_instance_valid(session) or not is_instance_valid(session.registry): return []
-	var palette: Dictionary = session.registry.hilite_palette
+# Supply the five window slots and the raw object field separately. CX
+# decides which colour applies to the current lock.
+static func target_colours(palette: Dictionary) -> Array[Vector3]:
 	var colors: Array[Vector3] = []
 	for role in ["enemy", "friend", "neutral", "placeable", "door"]:
 		if not palette.get(role) is Color: return []
 		var color: Color = palette[role]
 		colors.append(Vector3(color.r, color.g, color.b))
+	return colors
+
+static func target_colour(state: Dictionary) -> Vector3:
+	var colour: Variant = state.get("light", {}).get("position")
+	if colour is Array and colour.size() == 3: return Vector3(colour[0], colour[1], colour[2])
+	return Vector3(-1, -1, -1)
+
+# Cycle reads disclosure order. A lock or camera query needs only the
+# requested object and the controlled creature from that same live owner.
+func tab_area(requested: int, with_party := false) -> Array:
+	if not is_instance_valid(session) or not is_instance_valid(session.registry): return []
+	var colors := target_colours(session.registry.hilite_palette)
+	if colors.is_empty(): return []
 	var rows: Array = []
 	if _interaction_scope().is_empty(): return [colors, rows, []] if with_party else [colors, rows]
 	var ids := PackedInt64Array()
@@ -122,7 +133,7 @@ func tab_area(requested: int, with_party := false) -> Array:
 		if facts.is_empty() or not facts.lifetime[0][1] or not facts.lifetime[1][1]: continue
 		rows.append([id, facts.type, facts.visible, facts.highlightable, facts.position,
 				facts.get("aiFlags", 0), facts.get("attitude", 0), int(facts.get("combatState", false)),
-				facts.get("hiliteColour", Vector3(-1, -1, -1)), facts.lifetime[0][2], facts.lifetime[1][2]])
+				facts.hiliteColour, facts.lifetime[0][2], facts.lifetime[1][2]])
 	return [colors, rows, target_party_ids(ui.desktop.state)] if with_party else [colors, rows]
 
 func mouse_actor() -> Array:
@@ -157,8 +168,7 @@ func target_object(id: int, combat := true) -> Dictionary:
 		if point.size() != 3: return {}
 		facts.position = Vector3(point[0], point[1], point[2])
 		if not facts.position.is_finite(): return {}
-	var colour: Variant = state.get("light", {}).get("position")
-	if colour is Array and colour.size() == 3: facts.hiliteColour = Vector3(colour[0], colour[1], colour[2])
+	facts.hiliteColour = target_colour(state)
 	return facts
 
 func _interaction_thing(source: Dictionary, id: int, kind: int, visible: bool) -> Array:

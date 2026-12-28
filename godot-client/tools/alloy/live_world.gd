@@ -2225,7 +2225,8 @@ func _sync_lock_highlight(world, registry, selection, ui, active: bool) -> bool:
 	if active and registry.hilite_enabled and is_instance_valid(ui) and ui.world_registry == registry and ui.alloy_interact != null:
 		state = ui.alloy_interact.tab_state()
 	if not state.is_empty():
-		if state.size() != 9 or not state[3] is int or state[3] < 0 or state[3] > 0xffffffff \
+		if state.size() != (12 if area_clock_version == 18 else 9) \
+				or not state[3] is int or state[3] < 0 or state[3] > 0xffffffff \
 				or not state[4] is int or state[4] < 0 or not state[5] is int or state[5] < 0 \
 				or not state[6] is float or not state[7] is float or not state[8] is float:
 			return _accept("Invalid CX TabTarget highlight input")
@@ -2695,7 +2696,7 @@ func _area_frame(session, world, settings, delta: float) -> void:
 		return
 	if not _accept(session.gameplay_ui.chat.sync(_generation)): return
 	if not _accept(session.gameplay_ui.alloy_plates.sync_frame(world, _generation, session.camera_cutscene,
-			session.gameplay_ui.playing_options_active)): return
+			session.gameplay_ui.playing_options_active, area_clock_version == 18)): return
 	if not _sync_target(session, world): return
 	var draw_start := Time.get_ticks_usec() if _profile else 0
 	_world_requested = true

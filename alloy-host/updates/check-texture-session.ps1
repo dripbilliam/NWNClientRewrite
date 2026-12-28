@@ -772,7 +772,10 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target area objects=required hidden=excluded highlight=required lock=door aim=once interact=matched fire=lock renewed=cleared reacquired=door clear=key').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target renewal during=lock inherited=false').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target renewal during=acquisition inherited=false').Count -ne 1 -or
-        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target frame before=door after=cleared reader=unused').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target frame door=retained palette=door+placeable actor=followed repeat=stable clear=preserved withdrawal=once').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target click verdict=LockOnly lock=0 clicks=unchanged').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target stop pending=retired lock=retired mouse=off highlight=released').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target replacement old=placeable next=renewed-door off=once inherited=false').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX Interact feedback live empty=0,0 duplicate=refused faces=reacquired release=clean shown=[1-9]\d*,[1-9]\d*$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX Interact policy before-area=19 refused=escape,range corrected=true disconnect=restored writes=0').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX device departure first=area clears=1 sessionDelta=1 camera=released sender=released interact=restored').Count -ne 1 -or

@@ -48,6 +48,21 @@ namespace CX.Services.Camera
 
 namespace NWNAnalog.AlloyHost
 {
+    // CX issues MouseOver independently of its lock-channel highlight.
+    // The nameplate input owner consumes this exact disclosure, even when
+    // glow is disabled. A delayed MouseOff cannot clear a new tenant.
+    internal readonly record struct TargetMouseInput(uint Id, long Native, long Known)
+    {
+        internal static void Write(ref TargetMouseInput? current, uint id, long native, long known, byte over)
+        {
+            if (id == 0 || native <= 0 || known <= 0 || over > 1)
+                throw new InvalidDataException("Invalid CX target mouse event.");
+            var source = new TargetMouseInput(id, native, known);
+            if (over != 0) current = source;
+            else if (current == source) current = null;
+        }
+    }
+
     internal static class TargetAreaInput
     {
         internal static int CameraIndex(DbId camera, DbId scene)
