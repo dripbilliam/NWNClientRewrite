@@ -1328,6 +1328,7 @@ internal static unsafe class PreviewViewportCheck
                 if (newCloak.Any(piece => SceneDb.Objects.Valid(piece)) ||
                     combined.Any(piece => SceneDb.ObjModel[piece.Index]?.Name is "pmh0_shor015" or "pmh0_shol015"))
                     throw new InvalidDataException("Original cloak or covered shoulders still present.");
+                var checkRetiredProgram = ActorProgramCheck.Run(combined, LiveArea.CheckAppearanceData(), () => Present(id));
                 int cloakEpoch = ServerPolicy.Epoch;
                 InventoryAppearance.Publish(inputs.Inventory, cloakId, cloakBase, -1, [], []);
                 if (Resolve(widget!) != 0) throw new InvalidDataException("Stale cloak after withdrawal.");
@@ -1336,6 +1337,8 @@ internal static unsafe class PreviewViewportCheck
                     !uncovered.Any(piece => SceneDb.ObjModel[piece.Index]?.Name == "pmh0_shor015") ||
                     !uncovered.Any(piece => SceneDb.ObjModel[piece.Index]?.Name == "pmh0_shol015"))
                     throw new InvalidDataException("The chest did not recover its uncovered shoulders.");
+
+                checkRetiredProgram();
 
                 string CloakLook(int number) => $"@look:{cloakBase:x4}0000{number:x4}" + new string('0', 18 * 4) +
                     string.Concat(cloakColors.Select(value => value.ToString("x2")));
@@ -1370,6 +1373,18 @@ internal static unsafe class PreviewViewportCheck
                     slot.Doll.Mounted is not NuiModelView.IPieceViewport nextRow || !nextRow.ItemPieces.IsEmpty)
                     throw new InvalidDataException("Cloak-only dressing survived the target change.");
                 Console.WriteLine("CX cloak reuse=fresh shoulders=hidden,restored priority=last invalid=refused clear=clean");
+
+                Update("target", "app:3");
+                Update("wear", CloakLook(2));
+                for (int frame = 0; frame < 60 && Resolve(widget!) == 0; ++frame) Present();
+                if (Resolve(widget!) != id || slot.Doll.Mounted is not NuiModelView.IPieceViewport halfling ||
+                    halfling.ItemPieces.Length != 2)
+                    throw new InvalidDataException("Missing halfling and cloak.");
+                var cape = halfling.ItemPieces[1];
+                ActorProgramCheck.CheckCloak(cape, LiveArea.CheckAppearanceData(), () => Present(id));
+                Update("wear", "");
+                Present();
+                if (SceneDb.Objects.Valid(cape)) throw new InvalidDataException("Retained halfling cloak.");
 
                 Update("target", "app:16");
                 Update("vfxmute", "1");

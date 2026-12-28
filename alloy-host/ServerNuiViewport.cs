@@ -300,8 +300,8 @@ internal sealed partial class LiveArea
                 {
                     var area = LiveClient.FrameArea ?? throw new InvalidOperationException("NUI effect outside a live area.");
                     _textureProgram = true;
-                    if (_primary.Count == 0) area.ReplaceActorTexture(_model, texture);
-                    else foreach (var target in _primary) area.ReplaceActorTexture(target.Piece, texture);
+                    if (_primary.Count == 0) area.ProgramTextures.Replace(_model, texture);
+                    else foreach (var target in _primary) area.ProgramTextures.Replace(target.Piece, texture);
                 }
                 DbId listedRider = default;
                 if (listed is { } input)
@@ -498,10 +498,10 @@ internal sealed partial class LiveArea
             // effects again. Only this doll owns these appearance inputs.
             if (_textureProgram)
             {
-                if (_primary.Count == 0) RestoreProgramTexture(_model, "", false);
+                if (_primary.Count == 0) ActorProgramTextures.Restore(_model, "", false);
                 else foreach (var target in _primary)
                 {
-                    RestoreProgramTexture(target.Piece, target.Bitmap, target.IsPlt);
+                    ActorProgramTextures.Restore(target.Piece, target.Bitmap, target.IsPlt);
                     if (target.ItemPalette.Length != 0) ItemPaletteSlots(target.Piece, target.ItemPalette);
                 }
                 _textureProgram = false;

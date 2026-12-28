@@ -241,46 +241,22 @@ internal sealed partial class LiveArea
     internal static void ApplyBitmap(DbId obj, string bitmap, bool isPlt)
     {
         TexKind kind = isPlt ? TexKind.Plt : TexKind.Plain;
-        int matched = ObjectTex.Replace(obj, null, bitmap, kind: kind);
-        MtrDef? equipmentMaterial = null;
+        bool accepted = ObjectTex.Replace(obj, null, bitmap, kind: kind) != 0;
         int first = SceneDb.ObjPartFirst[obj.Index], end = first + SceneDb.ObjPartCount[obj.Index];
-        bool authored = false;
         for (int p = first; p < end; ++p)
         {
             int raw = SceneDb.PartTexId[p * PartSlots.Slots];
             if (raw != 0)
-            {
                 RequireBitmap(new((uint)raw), bitmap, kind, p);
-                // Some wearables name only the model in the diffuse slot.
-                // The appearance table supplies the actual bitmap. CX builds
-                // its shared recipe before applying the instance's texture,
-                // so supply the selected map on a native instance material
-                // when there is no underlying diffuse or material to load.
-                if (SceneDb.PartMeshDef[p] is { Render: true } mesh && SceneDb.PartMtr[p] == null &&
-                    !SceneDb.PartMtrOverride[p] && TexRegistry.SessionSource is { } source)
-                {
-                    string diffuse = DrawRecipe.SlotName(0, null, mesh);
-                    if (diffuse.Length != 0 && !diffuse.Equals(bitmap, StringComparison.OrdinalIgnoreCase) &&
-                        TexLoad.CatalogRaster(source, diffuse) == 0 && source.StorageKind(diffuse, 6) == 0)
-                    {
-                        if (equipmentMaterial == null)
-                        {
-                            equipmentMaterial = MtrDef.Parse(ReadOnlySpan<byte>.Empty, bitmap);
-                            equipmentMaterial.Textures[0] = bitmap;
-                        }
-                        if (ObjectTex.ApplyPartMaterial(p, mesh, true, equipmentMaterial))
-                            SceneDb.Touch(obj, Dirty.Material | Dirty.Texture);
-                    }
-                }
-                continue;
+            else if (SceneDb.PartMeshDef[p] is { Render: true })
+            {
+                // CX can retain an authored material instead of writing an override.
+                if (SceneDb.PartMtr[p] == null)
+                    throw new InvalidDataException($"Missing Alloy diffuse override {bitmap} on part {p}.");
+                accepted = true;
             }
-            if (SceneDb.PartMeshDef[p] is not { Render: true }) continue;
-            // A material can reserve slot zero. DrawRecipe owns its texture.
-            if (SceneDb.PartMtr[p] is { } m && m.Textures[0].Length != 0 &&
-                !m.Textures[0].Equals("null", StringComparison.OrdinalIgnoreCase)) authored = true;
-            else throw new InvalidDataException($"Missing Alloy diffuse override {bitmap} on part {p}.");
         }
-        if (matched == 0 && !authored)
+        if (!accepted)
             throw new InvalidDataException($"No Alloy mesh accepted diffuse override {bitmap}.");
     }
 

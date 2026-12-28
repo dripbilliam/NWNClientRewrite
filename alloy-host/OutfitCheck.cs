@@ -239,8 +239,9 @@ internal sealed partial class LiveArea
                     int recipe = SceneDb.PartRecipe[p];
                     if (recipe < 0) continue;
                     var tex = SceneDb.PartTex(p, recipe, 0);
-                    var map = DrawRecipe.Tex(recipe, 0);
-                    Require(!tex.IsNull && map.Value == tex.Value && TexRegistry.Resident(tex) &&
+                    // DbStageHandles reads the instance override. The mesh's own map is absent.
+                    Require(!tex.IsNull && SceneDb.PartTexId[p * PartSlots.Slots] == (int)tex.Value &&
+                        SceneDb.PartMtr[p] == null && TexRegistry.Handle(tex) != 0 && TexRegistry.Resident(tex) &&
                         TexRegistry.KindOf(tex) == TexKind.Plt && TexRegistry.ResrefOf(tex) == "cloak_010", "cloak diffuse");
                     Require(!DbAnim.Grafted(o) && SceneDb.ObjAttachTo[o] == body.Root, "cloak parent");
                     log.Info($"Equipment {stage} cloak sampled={TexRegistry.ResrefOf(tex)} recipe={recipe}");

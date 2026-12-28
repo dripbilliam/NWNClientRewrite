@@ -145,7 +145,7 @@ func send_hand_inputs(catalog) -> bool:
 	var hands := {}
 	const Lookup = preload("res://systems/native_data/animation_lookup.gd")
 	var lookup := Lookup.new()
-	for appearance in [6, 16, 127, 179]:
+	for appearance in [3, 6, 16, 127, 179]:
 		var row := planner.row(tables, "appearance", appearance)
 		if not check(not row.is_empty(), "Missing equipment appearance"): return false
 		var actor := Stream.Appearance.blank_appearance(appearance)
@@ -195,6 +195,12 @@ func send_hand_inputs(catalog) -> bool:
 			and together.size() == worn.size() - 1 and together.back().model == bare[1].model,
 			"Unexpected installed cloak: " + planner.failure): return false
 	hands["cloak"] = {"base":cape.root.BaseItem, "row":cloak_row, "colors":Array(cloak_colors), "models":bare, "together":together}
+	# The halfling cloak from equipment_gameplay_check names a missing base map.
+	var halfling := planner.armored_models(null, tables, catalog, [], PackedInt32Array(), PackedInt32Array(),
+			PackedInt32Array(), 2, cloak_colors, true, 3)
+	if not check(halfling.size() == 2 and halfling[1].model == "pma0_cloak_001" and halfling[1].bitmap == "cloak_010",
+			"Unexpected halfling cloak: " + planner.failure): return false
+	hands["halfling"] = {"row":2, "colors":Array(cloak_colors), "models":halfling}
 	# Change only the torso's first material for the server look check.
 	channels[7 * 6] = 42
 	var dyed := planner.armored_models(null, tables, catalog, [], words, colors, channels, -1, PackedInt32Array(), true, 6)
@@ -260,6 +266,11 @@ func send_hand_inputs(catalog) -> bool:
 			fx["%d/%d" % [appearance, visual]] = {"light":light, "prior":Array(prior)}
 			prior.append(visual)
 			prior.append(light[7])
+	for visual in [351, 465]:
+		var skin: Variant = loader.preview(6, visual, true, tables, {"quality64":1, "violence40":2})
+		if not check(skin is Array and skin.size() == 13 and not str(skin[10]).is_empty(),
+				"Missing installed actor texture for " + str(visual)): return false
+		fx[str(visual)] = skin[10]
 	hands["effects"] = fx
 	OS.set_environment("NWNANALOG_CHECK_HANDS", JSON.stringify(hands))
 	return OS.has_environment("NWNANALOG_CHECK_HANDS")

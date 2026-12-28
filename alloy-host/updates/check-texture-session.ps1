@@ -988,6 +988,12 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX listed app=16,6 rows=4 rejected=1 riders=3 attached=last repeat=stable mute=changed invalid=refused replace=clean clear=clean').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX cloak x2_it_mcloak001 row=3 model=pmh0_cloak_002 attached=root red=[1-9][0-9]* green=[1-9][0-9]* repeat=stable$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX cloak reuse=fresh shoulders=hidden,restored priority=last invalid=refused clear=clean').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX actor program vdu_tex_stone grafts=15 attached=1 pending=0').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX actor program vdu_tex_ice grafts=15 attached=1 pending=0').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX actor program restored=true rows=170 invalid=refused missing=failed recovered=true').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX actor program retired=clean stale=refused').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX actor cloak mesh=pma0_cloak_001 base=Failed sampled=cloak_010 material=none').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX actor cloak mesh=pma0_cloak_001 base=Failed sampled=vdu_tex_stone material=none').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX armor nw_aarcl001 pmh0 grafts=17 palette=180 red=[1-9][0-9]* green=[1-9][0-9]* repeat=stable$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX armor reuse=fresh withdrawal=hidden literal=dyed torso=42 clear=clean').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX helmet live (socket=False pieces=1|socket=True pieces=2) actor=unchanged released=True$').Count -ne 1 -or

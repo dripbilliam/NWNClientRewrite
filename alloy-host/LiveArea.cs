@@ -178,7 +178,7 @@ internal sealed partial class LiveArea : IDisposable
     internal void PreparePresentation(uint controlled, float delta)
     {
         RequireCompleteActors();
-        CheckProgramTextures();
+        ProgramTextures.Check();
         ControlledId = controlled;
         AdvanceEffects(controlled, delta);
     }
@@ -205,7 +205,7 @@ internal sealed partial class LiveArea : IDisposable
     internal bool CanStreamTextures()
     {
         var pending = default(WaitingForImage);
-        foreach (var obj in _pendingProgramTextures)
+        foreach (var obj in ProgramTextures.Pending)
             if (PartSlots.ForEach(obj, 0, grafts: true, ref pending) != 0) return false;
         for (int s = 1; s < SceneDb.Scenes.High; ++s)
         {

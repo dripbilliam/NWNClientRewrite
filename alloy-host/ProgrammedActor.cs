@@ -14,7 +14,7 @@ public static unsafe partial class LiveClient
         {
             var area = CurrentArea(generation, id);
             var obj = area.AnimationOwner((uint)id, index);
-            area.ReplaceActorTexture(obj, Text(name));
+            area.ProgramTextures.Replace(obj, Text(name));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -27,7 +27,7 @@ public static unsafe partial class LiveClient
         {
             var area = CurrentArea(generation, id);
             var obj = area.AnimationOwner((uint)id, index);
-            LiveArea.RestoreProgramTexture(obj, Text(bitmap), Flag(isPlt));
+            ActorProgramTextures.Restore(obj, Text(bitmap), Flag(isPlt));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -47,56 +47,7 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
-    // Only generation-checked Gob identities survive until the next
-    // presentation. CX owns acquisition and can reject a texture later,
-    // or restore/release the object before the worker finishes.
-    private readonly HashSet<DbId> _pendingProgramTextures = new();
-
-    internal void ReplaceActorTexture(DbId obj, string resref)
-    {
-        if (string.IsNullOrWhiteSpace(resref) || resref.AsSpan().IndexOfAny('.', '/', '\\') >= 0)
-            throw new InvalidDataException("Invalid programmed texture.");
-        // CX traverses the grafts of the original Gob itself. A material
-        // may reserve slot zero, so only CX can decide which parts change.
-        if (DbAnim.Grafted(obj.Index)) return;
-        int count = ObjectTex.Replace(obj, null, resref);
-        TexRegistry.CheckCatalogAccess();
-        if (count > 0) _pendingProgramTextures.Add(obj);
-    }
-
-    internal static void RestoreProgramTexture(DbId obj, string appearance, bool plt)
-    {
-        if (plt && string.IsNullOrWhiteSpace(appearance))
-            throw new InvalidDataException("Missing appearance palette.");
-        // Restore resets to the mesh defaults. Replay the character's own
-        // appearance inputs in admission order, including graft bitmaps.
-        if (!DbAnim.Grafted(obj.Index)) ObjectTex.Restore(obj);
-        if (appearance.Length != 0) ApplyBitmap(obj, appearance, plt);
-        TexRegistry.CheckCatalogAccess();
-    }
-
-    private readonly struct ProgramTextureCheck : IPartSlots
-    {
-        public int At(int p, int slot)
-        {
-            int raw = SceneDb.PartTexId[p * PartSlots.Slots + slot];
-            if (raw == 0) return 0;
-            var tex = new TexId((uint)raw);
-            if (TexRegistry.StateOf(tex) != TexState.Resident)
-                throw new InvalidDataException($"CX programmed texture '{TexRegistry.ResrefOf(tex)}' is {TexRegistry.StateOf(tex)} on part {p}.");
-            return 0;
-        }
-
-        public void Done(DbId obj, int changed) { }
-    }
-
-    private void CheckProgramTextures()
-    {
-        var check = default(ProgramTextureCheck);
-        foreach (var obj in _pendingProgramTextures)
-            PartSlots.ForEach(obj, 0, grafts: true, ref check);
-        _pendingProgramTextures.Clear();
-    }
+    internal readonly ActorProgramTextures ProgramTextures = new();
 
     // ChunkModel keeps matching attachment points from the retiring body.
     // CX takes world positions and retains the replacement's own orientation.

@@ -48,10 +48,10 @@ internal sealed partial class LiveArea
                 {
                     // Take only the output of the actual installed producer for this exact dressing.
                     var chest = inputs.GetProperty("armor");
-                    var cloak = inputs.GetProperty("cloak");
+                    var cloak = inputs.GetProperty(row == 3 ? "halfling" : "cloak");
                     bool dyed = armor.Armor && armor.ArmorPartColors.SequenceEqual(
                         chest.GetProperty("channels").EnumerateArray().Select(v => v.GetByte()));
-                    if (!blank || row != 6 || (!armor.Armor && !armor.Cloak) ||
+                    if (!blank || (row != 6 && (row != 3 || armor.Armor)) || (!armor.Armor && !armor.Cloak) ||
                         armor.Armor && (!armor.ArmorParts.SequenceEqual(chest.GetProperty("parts").EnumerateArray().Select(p => p.GetUInt16())) ||
                             !armor.ArmorColors.SequenceEqual(chest.GetProperty("colors").EnumerateArray().Select(c => c.GetByte())) ||
                             !dyed && armor.ArmorPartColors.Any(c => c != 255)) ||
