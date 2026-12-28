@@ -32,6 +32,7 @@ func _target_colours(player: Dictionary, path: String) -> bool:
 	if not party.has(int(member.id)) or retired.has(int(member.id)): return false
 	var data := {"colours":colours, "changed":changed,
 			"party":party, "retiredParty":retired, "member":_rgb(TargetSource.target_colour(member.replicated)),
+			"guard":_rgb(TargetSource.target_colour(player.targetGuard.enemy)),
 			"door":_rgb(TargetSource.target_colour(objects[1].get("replicated", {}))),
 			"placeable":_rgb(TargetSource.target_colour(player.targetPlaceable.get("replicated", {}))),
 			"player":_rgb(TargetSource.target_colour(objects[0].get("replicated", {})))}

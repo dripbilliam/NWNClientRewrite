@@ -698,6 +698,33 @@ async function portraitMember(session,disclose,targetFields,disclosures) {
   } finally { session.onCombatMessage = receive; }
 }
 
+// Reputation changes are independent of area entry, dismissal and withdrawal.
+// Observe all three reactions on a single remaining Chapter 1 disclosure.
+async function guardReputation(session,disclose,targetFields) {
+  const actor = session.player, self = {self:actor.id};
+  const guard = session.currentArea.objects.map(id=>session.registry.get(id)).find(o=>
+    o?.objectType===GAME_OBJECT_TYPE.creature && o.id!==actor.id && !session.isDead(o) &&
+    session.aiReaction(actor,o.id)===0);
+  assert.ok(guard);
+  const identity = disclose(guard), [x,y,z] = guard.position;
+  const read = () => {
+    assert.deepEqual(disclose(guard),identity);
+    const reaction = session.aiReaction(actor,guard.id);
+    assert.ok([guard.nativeField8d4,guard.nativeField700,reaction].every(Number.isInteger));
+    return {...targetFields(guard).replicated,field8D4:guard.nativeField8d4,
+      field700:guard.nativeField700,reaction};
+  };
+  const prior = read();
+  await session.commands.SetIsTemporaryEnemy([actor.id,guard.id],self);
+  const enemy = read();
+  assert.equal(await session.commands.GetIsReactionTypeHostile([guard.id,actor.id],self),1);
+  await session.commands.ClearPersonalReputation([actor.id,guard.id],self);
+  const cleared = read();
+  assert.deepEqual(cleared,prior);
+  assert.equal(await session.commands.GetIsReactionTypeHostile([guard.id,actor.id],self),0);
+  return {...identity,kind:guard.objectType,position:{x,y:-z,z:y},prior,enemy,cleared};
+}
+
 async function snapshot(bic) {
   const resolver = await openLocalModule(install,path.join(install,'data/nwm/Chapter1.nwm'));
   const session = await new ModuleSession(resolver,{
@@ -867,6 +894,7 @@ async function snapshot(bic) {
     // Keep the existing player, door and renewed-door token sequence intact.
     out.targetPlaceable = {...disclose(placeable),...observed};
     out.targetMember = await portraitMember(session,disclose,targetFields,disclosures);
+    out.targetGuard = await guardReputation(session,disclose,targetFields);
     if (process.argv[4] === '--verify-tab-cancel') return verifyTabCancel(session,out);
   }
   console.log('Installed CX player',bic,classes.map(c => [c.name,c.memorized.flat().length,c.known.flat().length]));

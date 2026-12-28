@@ -792,6 +792,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target world self=pass objects=required stale=refused first=lock second=pass').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target attack key=consumed refused=uncounted current=once repeat=quiet friendly=quiet empty=quiet').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target spell current=lock latch=self owner=required release=immediate').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target enemy neutral=quiet attack=acquired palette=enemy cleared=once unrelated=retained').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target selection tab=manual ally=quick focus=retired shift=reverse lock=toggle').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target window door=renewed name=drawn hit=current withdrawal=immediate released=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target window close=owned lock=cleared grab=released').Count -ne 1 -or

@@ -264,6 +264,22 @@ internal static unsafe class MouseAimCheck
         return 1;
     }
 
+    private static TabTargetService.WindowObject Creature(JsonElement actor, JsonElement fields, JsonElement colour)
+    {
+        var pos = actor.GetProperty("position");
+        return new()
+        {
+            Id = actor.GetProperty("id").GetUInt32(), Kind = actor.GetProperty("kind").GetInt32(),
+            Pos = new(pos.GetProperty("x").GetSingle(), pos.GetProperty("y").GetSingle(), pos.GetProperty("z").GetSingle()),
+            Visible = 1, Highlightable = 1, Colour = Rgb(colour),
+            NativeLifetime = actor.GetProperty("nativeLifetime").GetInt64(),
+            KnownLifetime = actor.GetProperty("clientKnownLifetime").GetInt64(),
+            AiFlags = fields.GetProperty("field8D4").GetInt32(),
+            Attitude = fields.GetProperty("reaction").GetInt32(),
+            Combat = fields.GetProperty("field700").GetInt32()
+        };
+    }
+
     private static void CheckArea(int generation, long view, KeyNames.WindowKeys keys,
         MouseLookService.WindowAction source, DbId camera, DbId scene, Action present, bool reentry, ExtenderLog log)
     {
@@ -307,19 +323,7 @@ internal static unsafe class MouseAimCheck
             KnownLifetime = target.GetProperty("clientKnownLifetime").GetInt64()
         };
         var member = record.GetProperty("targetMember");
-        pos = member.GetProperty("position");
-        var fields = member.GetProperty("replicated");
-        rows[3] = new()
-        {
-            Id = member.GetProperty("id").GetUInt32(), Kind = member.GetProperty("kind").GetInt32(),
-            Pos = new(pos.GetProperty("x").GetSingle(), pos.GetProperty("y").GetSingle(), pos.GetProperty("z").GetSingle()),
-            Visible = 1, Highlightable = 1, Colour = Rgb(colours.GetProperty("member")),
-            NativeLifetime = member.GetProperty("nativeLifetime").GetInt64(),
-            KnownLifetime = member.GetProperty("clientKnownLifetime").GetInt64(),
-            AiFlags = fields.GetProperty("field8D4").GetInt32(),
-            Attitude = fields.GetProperty("reaction").GetInt32(),
-            Combat = fields.GetProperty("field700").GetInt32()
-        };
+        rows[3] = Creature(member, member.GetProperty("replicated"), colours.GetProperty("member"));
         var samples = record.GetProperty("mouseFeedback").GetProperty("queue").GetProperty("samples");
         if (samples[1].GetProperty("aiTarget").GetUInt32() != rows[2].Id ||
             rows[1].Colour.X >= 0 || rows[2].Colour.X >= 0)
@@ -336,7 +340,7 @@ internal static unsafe class MouseAimCheck
         _area.Count = 2;
         _area.Objects = rows;
         try { CheckPrompt(generation, view, keys, source, known, present, reentry, camera, scene, samples, slots, colours,
-            member.GetProperty("retiredReaction").GetInt32(), member.GetProperty("queue"), log); }
+            member.GetProperty("retiredReaction").GetInt32(), member.GetProperty("queue"), record.GetProperty("targetGuard"), log); }
         finally
         {
             DbCamera.SetPosition(camera, rows[1].Pos + Vector3.UnitZ * 6);
@@ -347,7 +351,8 @@ internal static unsafe class MouseAimCheck
 
     private static void CheckPrompt(int generation, long view, KeyNames.WindowKeys keys,
         MouseLookService.WindowAction source, long renewed, Action present, bool reentry,
-        DbId camera, DbId scene, JsonElement samples, JsonElement slots, JsonElement colours, int retiredReaction, JsonElement queue, ExtenderLog log)
+        DbId camera, DbId scene, JsonElement samples, JsonElement slots, JsonElement colours, int retiredReaction, JsonElement queue,
+        JsonElement guard, ExtenderLog log)
     {
         uint player = source.Player;
         int tab = keys.Code("Tab"), cast = keys.Code("A"), alternate = keys.Code("F5");
@@ -672,8 +677,6 @@ internal static unsafe class MouseAimCheck
                     _attackCalls != 2 || _attack is not { } received || received != currentDoor ||
                     RustHost.TabTargetStats().AttackKeys != attacks + 1 || TabTargetService.Lock != currentDoor.Id)
                     throw new InvalidDataException("CX did not dispatch one attack on the renewed door.");
-                File.WriteAllText(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".tab-attack",
-                    JsonSerializer.Serialize(new { id = received.Id, native = received.Native, known = received.Known, player }));
                 var caster = StandaloneSpellCatalog.Owner ?? throw new InvalidDataException("Missing installed caster.");
                 var targetSnapshot = new SpellbookSnapshot();
                 if (caster.HasTargetOwner != null || !SpellbookNative.FillSnapshot(targetSnapshot) || targetSnapshot.Target.Valid)
@@ -795,6 +798,40 @@ internal static unsafe class MouseAimCheck
                     RustHost.TabTargetStats().AttackKeys != attacks + 1 || TabTargetService.Lock != 0)
                     throw new InvalidDataException("CX attacked without a hostile candidate.");
                 Console.WriteLine("CX target attack key=consumed refused=uncounted current=once repeat=quiet friendly=quiet empty=quiet");
+                // The withdrawn associate's CounterSpell remains on this panel. A
+                // reputation change on a different actor must never cancel it.
+                void Guard(string field) => _area.Objects[3] =
+                    Creature(guard, guard.GetProperty(field), colours.GetProperty("guard"));
+                Guard("prior");
+                _area.Count = 4;
+                LookAt(3);
+                var guardId = Identity(3);
+                if (!TabTarget.Range.Enforce("50") || !Key(attack, true) || Key(attack, false) ||
+                    _attackCalls != 2 || TabTargetService.Lock != 0 || guardId.Id == friend.Id)
+                    throw new InvalidDataException("CX attacked a neutral guard.");
+                Guard("enemy");
+                _accepted = guardId;
+                if (!Key(attack, true) || Key(attack, true, repeat: true) || Key(attack, false) ||
+                    _attackCalls != 3 || _attack is not { } hostile || hostile != guardId ||
+                    RustHost.TabTargetStats().AttackKeys != attacks + 2 || TabTargetService.Lock != guardId.Id)
+                    throw new InvalidDataException($"Wrong CX hostile attack {_attackCalls}, {_attack}, lock {TabTargetService.Lock}.");
+                LockedFrame(3, 0);
+                offs = _offs;
+                releases = _releases;
+                Guard("cleared");
+                present();
+                Released(guardId, offs, releases);
+                present();
+                Released(guardId, offs, releases);
+                if (!Key(attack, true) || Key(attack, false) || _attackCalls != 3 || TabTargetService.Lock != 0 ||
+                    _queueReads != 2 || _queueCalls != 1 || _queueError != null ||
+                    RustHost.TabTargetStats().QueueCancels != cancellations + (reentry ? 1 : 0))
+                    throw new InvalidDataException($"CX retained the enemy or cancelled another target {_queueReads}/{_queueCalls}.", _queueError);
+                TabTarget.Range.Release();
+                File.WriteAllText(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".tab-attack",
+                    JsonSerializer.Serialize(new[] { received, hostile }.Select(row =>
+                        new { id = row.Id, native = row.Native, known = row.Known, player })));
+                Console.WriteLine("CX target enemy neutral=quiet attack=acquired palette=enemy cleared=once unrelated=retained");
                 TabTarget.AttackKey.Release();
                 Key(cast, true);
                 Open(13, true);
