@@ -21,7 +21,8 @@ namespace CX.Services.Spellbook
         internal static bool CheckRetired => _windowInput == null && _owner == null && !_s.Ready && _s.BookWin == null &&
             _s.QcWin == null && _s.RadialWin == null && _s.CtxWin == null && _s.Snap.Classes.Count == 0 &&
             _s.Snap.ReadySpells.Count == 0 && _heldFaces.Count == 0 &&
-            _spellFiles == null && _spellImages.Count == 0 && _s.LoadedCharKey.Length == 0;
+            _spellFiles == null && _spellImages.Count == 0 && _s.LoadedCharKey.Length == 0 &&
+            _spellObservers.Count == 0 && StandaloneDraws == (0, 0, 0, 0);
         internal static bool CheckOpened => _s.Book.Open && _s.Qc.Open && _s.Ready &&
             _s.Snap.PlayerOid == _owner?.PlayerOid && _s.LoadedCharKey == _owner.CharacterKey &&
             _s.Snap.ReadySpells.Count == 26;
@@ -145,6 +146,13 @@ namespace NWNAnalog.Upgrade
 
         internal void AfterPresentation(int frame, CX.Alloy.Seam.SeamRegistry registry)
         {
+            var draws = SpellbookService.StandaloneDraws;
+            if (draws != (frame + 1, frame + 1, frame >= 1 ? 1 : 0, frame >= 2 ? 1 : 0) ||
+                !SpellbookService.StandaloneBook.Open || !SpellbookService.StandaloneQuickcast.Open ||
+                SpellbookService.StandaloneRadial.Open != (frame == 1) ||
+                SpellbookService.StandaloneContext.Open != (frame == 2) ||
+                SpellbookService.StandaloneSnapshot.PlayerOid != _input.PlayerOid)
+                throw new InvalidDataException($"Unexpected CX spell window recording at {frame}: {draws}.");
             if (frame == 0) SpellbookService.CheckWheelOpen();
             if (frame == 1)
             {
@@ -228,6 +236,12 @@ namespace NWNAnalog.Upgrade
             if (!SpellbookService.CheckOpened || LoadScreen.PanelUp || _draws != 6 ||
                 _bookIcons == 0 || _quickIcons == 0 || _skinDraws == 0 || names.Length == 0)
                 throw new InvalidDataException("Missing spellbook or Quickcast artwork.");
+            int held = SpellbookService.StandaloneIconCount;
+            int resident = names.Count(name => SpellbookService.ResidentSpellIcon(name) != 0);
+            if (held != names.Length || resident == 0 || SpellbookService.ResidentSpellIcon("unheld") != 0 ||
+                SpellbookService.StandaloneIconCount != held)
+                throw new InvalidDataException("Invalid read-only spell artwork diagnostic.");
+            Console.WriteLine($"CX spell recordings draws={SpellbookService.StandaloneDraws} resident={resident} held={held}");
             if (names.Any(name => TexRegistry.Forget(name)))
                 throw new InvalidDataException("Released a spell icon while drawing.");
             _audio.Verify();
@@ -241,7 +255,8 @@ namespace NWNAnalog.Upgrade
             try { SpellbookNative.ExamineSpell(_contextSpell); throw new Exception("Accepted a stale Examine request."); }
             catch (InvalidOperationException) { }
             if (_examined.Count != 3) throw new InvalidDataException("Examine outlived its spell player.");
-            if (skins.Any(skin => !skin.ReleasedForCheck) || names.Any(name => !TexRegistry.Forget(name)))
+            if (SpellbookService.ResidentSpellIcon(names[0]) != 0 || SpellbookService.StandaloneIconCount != 0 ||
+                skins.Any(skin => !skin.ReleasedForCheck) || names.Any(name => !TexRegistry.Forget(name)))
                 throw new InvalidDataException("A spell image stayed referenced.");
             try { SpellbookService.CheckIcon(names[0]); throw new InvalidDataException("Accepted stale spell art."); }
             catch (InvalidOperationException) { }

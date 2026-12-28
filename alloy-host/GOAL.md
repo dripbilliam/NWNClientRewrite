@@ -2091,6 +2091,12 @@ Verified origin/perf/alloy-renderer at 8e068426c79a9c8ea040ff96692fc3bbbfe3e88c 
 
 Permit only a checked typed binding in the NWNAnalog SpellbookPointer.Bridge.cs file to the existing private static bool UiInputService.ClearEngineButton(byte) after CX takes the exact unclaimed spell shortcut. Preserve the original pointer outcome, current input owner, CX Rust gate, TryChordMouseDown, ranked gameplay dispatch for an unmatched press, genuine motion and release. No direct state access, duplicate button tracking, forced release, service or generated file edits, or CX checkout changes.
 
+### 290. Self-approved #39 v0.18.6 read-only spell window observations
+
+Verified origin/perf/alloy-renderer at 9251d975cba373e9a62600b55757a686cf635215 with matching isolated bundle 6f3f1be7b8ccf85a37b77b37d0344aa60557befc before this exception. The full host compile with the v0.18.6 service and window bridges still reports 15 missing members in SpellbookInputs and SpellbookCheck. The former standalone service fields and counters do not exist upstream. Four registered windows and a live player already passed the installed check, yet registration persists for closed windows and UiHost.DrawFrame calls DrawContent even when a service returns without drawing. Its recorded layers are shared. Keyboard ownership cannot identify open windows with selective key handling. No public API returns the four underlying spell objects or the exact populated service snapshot.
+
+Allow the separate NWNAnalog SpellbookDiagnostics.Bridge.cs to expose only those current service objects and snapshot for existing status and checks. Observe the four public Window.DrawContent callbacks in the lifetime of the admitted service, preserving each real call exactly once and counting only actual recorded output. Restore callbacks and retire counts on release including failed admission. Use existing project-held spell artwork, resident-only registry reads, SpellbookNative.GetSpellInfo and UiHost.HitTest. No acquisition for a diagnostic, duplicate snapshot, inferred window state, drawing changes, original CX edits or new standalone CX patch.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

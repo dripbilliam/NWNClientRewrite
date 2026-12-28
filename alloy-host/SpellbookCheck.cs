@@ -33,7 +33,12 @@ internal static class SpellbookCheck
                     });
             foreach (var row in cv.Known[level])
             {
+#if NWNANALOG_STANDALONE
+                string icon = SpellbookNative.GetSpellInfo(row.SpellId)?.Icon ??
+                    throw new InvalidDataException($"Missing CX spell metadata for {row.SpellId}.");
+#else
                 string icon = input.Spells[row.SpellId].Icon;
+#endif
                 known.Add(new { classIndex = cv.MultiClassIdx, level, spell = row.SpellId, domain = row.IsDomain, icon });
                 // The book visits every base-level row of its selected class
                 // before clipping. Do not ask for another class's unheld icons.
@@ -62,7 +67,11 @@ internal static class SpellbookCheck
             foreach (var (spell, icon) in names)
             {
                 if (icon.Length == 0) continue;
+#if NWNANALOG_STANDALONE
+                uint texture = SpellbookService.ResidentSpellIcon(icon);
+#else
                 uint texture = (uint)RadialIcons.StandaloneTid(icon);
+#endif
                 if (texture != 0 && !byTexture.TryAdd(texture, spell)) byTexture[texture] = uint.MaxValue;
             }
             foreach (var layer in UiHost.Layers)
@@ -190,7 +199,7 @@ internal static class SpellbookCheck
                 {
                     tag = item.Tag as string ?? "", label = item.Label, x, y,
                     child = item.HasChildren, disabled = item.Disabled, vertices = vertices[index],
-                    hit = menu.ItemAt(top, x, y) == index && SpellbookService.StandaloneHit(x, y)
+                    hit = menu.ItemAt(top, x, y) == index && SpellbookService.OwnsStandaloneWindow(UiHost.HitTest(x, y))
                 };
             }).ToArray()
         };

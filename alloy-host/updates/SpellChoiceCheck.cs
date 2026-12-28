@@ -147,6 +147,31 @@ namespace NWNAnalog.Upgrade
 {
     internal static class SpellChoiceCheck
     {
+        // Spellbook.SelfCheck creates its own book and wheel inside Initialize.
+        // Neither belongs to the current physical window.
+        private static void CheckDetached(SpellbookWindowInput window, string character, bool active)
+        {
+            var book = new SpellbookWindow { Open = true };
+            var wheel = new SpellRadialWindow();
+            wheel.OpenAt(320, 180, 640, 360, character);
+            const int escape = 0x1B;
+            string Observe(Func<int, int, bool> key, Func<bool> open)
+            {
+                try
+                {
+                    bool handled = key(escape, 0);
+                    return handled && !open() ? "closed" : "ignored";
+                }
+                catch (InvalidOperationException ex) when (ex.Message == "Spell window input has been released.")
+                {
+                    return "borrowed";
+                }
+            }
+            string left = Observe(book.Key, () => book.Open);
+            string right = Observe(wheel.Key, () => wheel.Open);
+            Console.WriteLine($"CX spell detached active={active} windowEscape={window.Escape} book={left} radial={right}");
+        }
+
         internal static void Run(ExtenderLog log, HookService hooks, SeamRegistry registry, bool reentry, Action present, Action<Action?> capture)
         {
             var player = SpellSnapshotCheck.Multiclass();
@@ -174,6 +199,7 @@ namespace NWNAnalog.Upgrade
                 SpellbookKnobs.RadialKey.SetTransient("Shift+Mouse4");
                 using var windows = new SpellbookWindows(player, input, () => SpellbookService.CheckSettingsKeys(input));
                 windows.Activate(log, hooks);
+                CheckDetached(input, player.CharacterKey, true);
                 SpellbookService.CheckMouseRoute();
                 SpellbookService.ToggleSpellbook();
                 SpellbookService.CheckBuffKeys(present);
@@ -195,6 +221,7 @@ namespace NWNAnalog.Upgrade
                     SpellbookKnobs.Enabled.SetTransient(enabled);
                 }
             }
+            CheckDetached(input, player.CharacterKey, false);
             var sent = bar.Requests.Single();
             if (QuickbarNative.AssignSpell(sent.Slot, sent.Packed) || bar.Requests.Count != 1 || prepare.Requests.Count != 0 ||
                 casts.Casts.Count != 0 || casts.Cursors.Count != 0 || UiHost.HasPointerGrab || UiHost.AnySuppressChords ||

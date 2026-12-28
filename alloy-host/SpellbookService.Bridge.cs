@@ -38,6 +38,7 @@ public sealed partial class SpellbookService
             BindStandaloneArt();
             new SpellbookService().Initialize(log, hooks);
             if (!_s.Ready) throw new InvalidOperationException("CX did not start the spellbook service.");
+            ObserveSpellWindows();
         }
         catch
         {
@@ -81,6 +82,7 @@ public sealed partial class SpellbookService
         }
         finally
         {
+            ReleaseSpellObservers();
             WindowSnap.Unregister(WindowSnap.Order.Spellbook);
             WindowSnap.Unregister(WindowSnap.Order.Quickcast);
             if (_s.CtxWin != null) UiHost.Unregister(_s.CtxWin);
