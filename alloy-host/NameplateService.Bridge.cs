@@ -61,6 +61,7 @@ public sealed unsafe partial class NameplateService
                 _plates.DrawContent = null;
                 _plates.OnMouseButton = null;
             }
+            _recording = null;
             _standaloneClicks = 0;
             _plates = null;
             NameplateKnobs.G.Status = null;

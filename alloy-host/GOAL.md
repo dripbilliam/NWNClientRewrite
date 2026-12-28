@@ -2145,6 +2145,12 @@ Verified origin/perf/alloy-renderer at 65d8e6d60c5e6402bc0c86f650a01d513c19669a 
 
 On nwnanalog/update-v0186 allow only selection of that one cutscene input in NameplateService.OnPlateClick. Keep the original source for the executable. Use the project WindowPlateInputs bridge for the area bit. In a separate project NameplateTell.Bridge.cs allow lifecycle access to the published hit buffer, retiring only contacts whose last drawn table identity is no longer disclosed, and observing accepted presses for the existing diagnostic. Forward the original callback, including every release. Do not change hit construction, coordinates, opt-in, click order, cutscene rule, grab, Flatten, StartTell, player lookup, text, routing or transmission. Deliver already queued withdrawals from the backend before the next press or frame.
 
+### 299. Read the v0.18.6 nameplate window's published diagnostics
+
+Verified the pushed project at origin/perf/alloy-renderer 046ff4b90a9a91db550aabae02a3b4a12757959e and matching standalone bundle aee6465fadf763804dd306f6c5ef3ab94034b0ae before this #39 diagnostic access. The existing LiveClient statistics call failed with CS0117 for NameplateService.StandaloneStats. On four visits the project window observer recorded real vertices and portrait commands but no object IDs or name rectangles in the draw list. UiHost.HitTest returned no window even at the Wizard glyph that opened Tell. The same table row remained active when hidden or behind the camera with zero vertices. Status and the public rows thus cannot identify the actual per-object output, and predicting the layout would duplicate CX.
+
+Permit read-only access through project NameplateStats.Bridge.cs to NameplateService's published spans, visible entries, hit buffer, table counts and accepted presses. Observe the existing window recording for nonempty draws and actual portrait quads only when diagnostics are selected. Stop observing on area release. Preserve the existing live diagnostic fields. No writes to CX buffers, new drawing, regenerated hit tests or changes to existing CX files.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

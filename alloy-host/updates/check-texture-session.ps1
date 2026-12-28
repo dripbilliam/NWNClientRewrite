@@ -1036,6 +1036,9 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX plate Tell actor=\d+ disabled=quiet current=exact cutscene=quiet invalid=4 withdrawn=quiet release=paired cancelled=7 sent=0$').Count -ne 2) {
         throw 'Missing CX nameplate Tell admission, cancellation or lifetime checks.'
     }
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX plate stats current=matched hidden=empty behind=empty withdrawn=empty hit=accepted clicks=7 release=clean').Count -ne 2) {
+        throw 'Missing CX nameplate diagnostic checks.'
+    }
     if ($CheckPlateInput -and (
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX damage original installed=6 rust=-1 tlk=6409 generation=advanced captions=0').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX damage installed=6 physical=matched cache=retained override=colored restored=6 sparse=3 cap=256 withdrawal=empty truncated=refused republish=6').Count -ne 2)) {

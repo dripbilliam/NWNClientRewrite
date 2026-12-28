@@ -77,7 +77,7 @@ internal static class NameplateTellCheck
             // The stock chat window covers the centre of the small test viewport.
             // Use CX's own camera ray to approach from its exposed right edge.
             var ray = DbCamera.MouseDir(input.Camera, (int)TextRig.ViewportW - 100,
-                (int)TextRig.ViewportH / 2, 0, 0, TextRig.ViewportW, TextRig.ViewportH);
+                (int)TextRig.ViewportH - 18, 0, 0, TextRig.ViewportW, TextRig.ViewportH);
             DbCamera.SetPosition(input.Camera, actor.Anchor.Value - ray * 6);
             NameplateService.NoteStandalone(actor.Id);
             present();
@@ -92,6 +92,7 @@ internal static class NameplateTellCheck
                     throw new InvalidDataException("No new tick for the nameplate fade.");
             }
             var off = Glyph(window, present);
+            NameplateStatsCheck.Drawn(shown, 0);
             if (Click(off.X, off.Y) || !NameplateKnobs.ClickToTell.Enforce("1"))
                 throw new InvalidDataException("The opt-in plate setting did not gate the click.");
             var at = Glyph(window, present);
@@ -100,7 +101,10 @@ internal static class NameplateTellCheck
             input.Cutscene = true;
             if (Click(at.X, at.Y)) throw new InvalidDataException("A cutscene opened the editor.");
             input.Cutscene = false;
-            if (!Click(at.X, at.Y)) throw new InvalidDataException("The cutscene retired a current name.");
+            var center = NameplateStatsCheck.Hit(shown);
+            if (UiHost.HitTest(center.X, center.Y) != null || !Click(center.X, center.Y))
+                throw new InvalidDataException($"CX's published name center {center} did not open Tell.");
+            NameplateStatsCheck.Clicks(2);
 
             // Each negative starts with a fresh, working CX hit. No draw
             // intervenes between withdrawal or replacement and the press.
@@ -115,6 +119,7 @@ internal static class NameplateTellCheck
                     case "hidden": actor.Visible = false; break;
                     case "retired": actor.Retired = true; break;
                 }
+                NameplateStatsCheck.Quiet(1);
                 if (Click(at.X, at.Y)) throw new InvalidDataException($"Stale name accepted after {change}.");
                 actor.NativeLifetime = identity.NativeLifetime;
                 actor.KnownLifetime = identity.KnownLifetime;
@@ -131,6 +136,8 @@ internal static class NameplateTellCheck
             input.Cutscene = false;
             if (NameplateService.ObservedPlate(actor.Id) != null || Click(at.X, at.Y))
                 throw new InvalidDataException("Withdrawn name still opened the Tell editor.");
+            NameplateStatsCheck.Quiet(0);
+            NameplateStatsCheck.Clicks(7);
             Console.WriteLine($"CX plate Tell actor={actor.Id} disabled=quiet current=exact cutscene=quiet invalid=4 withdrawn=quiet release=paired cancelled=7 sent=0");
         }
         finally

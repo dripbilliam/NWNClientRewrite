@@ -55,6 +55,7 @@ internal static unsafe class NameplatePortraitCheck
             if (off.Images != 0 || off.Vertices <= 0)
                 throw new InvalidDataException("Disabled portraits changed nameplate ownership.");
             Empty(Art);
+            NameplateStatsCheck.Drawn(shown, 0);
         }
         finally { NameplateKnobs.Portraits.Release(); }
         int restored = Resident(window, present);

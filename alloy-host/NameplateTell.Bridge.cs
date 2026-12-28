@@ -15,7 +15,7 @@ public sealed unsafe partial class NameplateService
         {
             if (down) RetireExpiredHits(input);
             bool consumed = button(down, code, x, y);
-            if (down && consumed) ++_standaloneClicks;
+            if (down && consumed && _recording != null) ++_standaloneClicks;
             return consumed;
         };
     }

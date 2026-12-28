@@ -104,6 +104,7 @@ public static unsafe partial class LiveClient
             var textures = TexRegistry.CountOwners();
 #if NWNANALOG_STANDALONE
             var window = _vk?.ReadWindowFacts() ?? default;
+            var nameplateIds = _observePlates ? CX.Services.Nameplate.NameplateService.StandaloneIds() : null;
 #endif
             return Write(dst, capacity, System.Text.Json.JsonSerializer.Serialize(new
             {
@@ -152,10 +153,12 @@ public static unsafe partial class LiveClient
                 conversation = ConversationStats(),
                 combatTextActive = CX.Services.CombatText.CombatTextService.StandaloneActive,
                 combatText = _observeCombat ? CX.Services.CombatText.CombatTextService.StandaloneStats() : null,
+#if NWNANALOG_STANDALONE
+                nameplates = nameplateIds == null ? null : CX.Services.Nameplate.NameplateService.StandaloneStats(nameplateIds.Length),
+                nameplateIds, nameplateBands = _observePlates ? CX.Services.Nameplate.BandWords.Current : null,
+#else
                 nameplates = _observePlates ? CX.Services.Nameplate.NameplateService.StandaloneStats() : null,
                 nameplateIds = _observePlates ? CX.Services.Nameplate.NameplateService.StandaloneIds() : null,
-#if NWNANALOG_STANDALONE
-                nameplateBands = _observePlates ? CX.Services.Nameplate.BandWords.Current : null,
 #endif
                 nameplatesActive = _plates != null || CX.Services.Nameplate.NameplateService.StandaloneActive,
                 effectModels = area?.EffectCount ?? 0, effectVisible = area?.VisibleEffectCount ?? 0, effectListeners = area?.EffectListenerCount ?? 0,

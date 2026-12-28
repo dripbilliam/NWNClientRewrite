@@ -16,6 +16,7 @@ internal static class NameplateWindowCheck
 
     internal static void Inactive()
     {
+        NameplateStatsCheck.Detached();
         NameplateBandCheck.Empty();
         if (NameplateService.PlateArt != null) throw new InvalidDataException("Active nameplate artwork after teardown.");
         if (NameplateService.StandaloneActive || NameplateService.StandaloneInput != null ||
@@ -108,6 +109,7 @@ internal static class NameplateWindowCheck
             if (InteractFeedbackCheck.Vertices(window, present) != 0)
                 throw new InvalidDataException("Missing anchor submitted a plate.");
             var first = Entry();
+            NameplateStatsCheck.Quiet(1);
             // Exercise the physical projection with the installed model's own
             // authored world point. Gameplay popup lift needs the live client.
             var model = ModelCache.Acquire(modelName) ?? throw new InvalidDataException("Missing Wizard model.");
@@ -140,16 +142,20 @@ internal static class NameplateWindowCheck
                 Math.Abs(shown.AnchorX - TextRig.ViewportW * .5f) > .5f || Math.Abs(shown.AnchorY - TextRig.ViewportH * .5f) > .5f)
                 throw new InvalidDataException($"Missing CX projection {shown.AnchorX},{shown.AnchorY}, world={shown.HasWorld}, alpha={shown.Alpha}, fade={shown.DistanceFade}, verts={verts}, {NameplateKnobs.G.Status!()}.");
             NameplateBandCheck.CheckDraw(actor, shown, window, present, verts);
+            long draws = NameplateStatsCheck.Drawn(shown, actor.Portrait.Length == 0 ? 0 : 1);
             actor.Visible = false;
             if (InteractFeedbackCheck.Vertices(window, present) != 0 || Entry() != first)
                 throw new InvalidDataException("Hidden object drew or lost its live feedback.");
             NameplatePortraitCheck.Empty(NameplatePortraitCheck.Art);
+            if (NameplateStatsCheck.Quiet(1) != draws) throw new InvalidDataException("Hidden name counted a draw.");
             actor.Visible = true;
             DbCamera.SetPosition(input.Camera, actor.Position - Vector3.UnitZ * 6);
             if (InteractFeedbackCheck.Vertices(window, present) != 0 || Entry() != first)
                 throw new InvalidDataException("Behind-camera object drew or lost its live feedback.");
+            if (NameplateStatsCheck.Quiet(1) != draws) throw new InvalidDataException("Behind-camera name counted a draw.");
             input.Objects.Clear();
             present();
+            NameplateStatsCheck.Quiet(0);
             Empty();
             if (first.Used || first.Identity != null) throw new InvalidDataException("Released slot kept its old identity.");
 
@@ -259,6 +265,7 @@ internal static class NameplateWindowCheck
                 throw new InvalidDataException("Duplicate nameplate admission.");
             }
             catch (InvalidOperationException e) when (e.Message == "An area already owns nameplates.") { }
+            NameplateStatsCheck.Begin();
             var window = UiHost.Windows.Except(before).Single();
             if (window.Focusable || window.Layer != UiLayer.UnderGui || window.HitTestOverride != null ||
                 window.DrawContent == null || window.OnMouseButton == null ||
@@ -282,6 +289,7 @@ internal static class NameplateWindowCheck
                 if (NameplateService.StandaloneIds().Length != 0)
                     throw new InvalidDataException("Disabled nameplates admitted feedback before the next frame.");
                 present();
+                NameplateStatsCheck.Quiet(0);
                 if (NameplateService.Suppressing || Advertised() != 0 || !NameplateService.StandaloneActive)
                     throw new InvalidDataException("Nameplate window lost the disabled master edge.");
             }
@@ -300,6 +308,8 @@ internal static class NameplateWindowCheck
             throw new InvalidDataException("Nameplate window retained after area release.");
         NameplateBandCheck.CheckActor(log, camera, modelName, actorName, present);
         NameplateSpeechCheck.Run(log, camera, present);
+        NameplateStatsCheck.Detached();
+        Console.WriteLine("CX plate stats current=matched hidden=empty behind=empty withdrawn=empty hit=accepted clicks=7 release=clean");
         Console.WriteLine("CX nameplate area window=UnderGui camera=required duplicate=refused master=on-off-on capability=1-0-1 hooks=off release=clean");
     }
 }

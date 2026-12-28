@@ -51,6 +51,9 @@ public static unsafe partial class LiveClient
                 {
                     CombatTextService.InstallStandalone(_log!);
                     NameplateService.InstallStandalone(_log!, _plates);
+#if NWNANALOG_STANDALONE
+                    if (_observePlates) NameplateService.ObserveStandalone();
+#endif
                 }
                 catch { ReleasePlates(); throw; }
             }

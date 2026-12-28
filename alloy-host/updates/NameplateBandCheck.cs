@@ -160,6 +160,7 @@ internal static unsafe class NameplateBandCheck
         var art = NameplatePortraitCheck.Art;
         try
         {
+            NameplateStatsCheck.Begin();
             var table = Environment.GetEnvironmentVariable("NWNANALOG_PLATE_RECEIPTS")!;
             var rows = JsonSerializer.Deserialize<Source>(File.ReadAllBytes(table + ".bands"), JsonSerializerOptions.Web)!;
             var source = input.Bands = new BandSources();
