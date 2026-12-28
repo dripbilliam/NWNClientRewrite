@@ -80,7 +80,7 @@ internal sealed unsafe partial class ServerNuiBody
         else if (name.StartsWith('@'))
         {
             _itemImages.TryGetValue(name, out var held);
-            var image = LiveArea.LoadNuiImage(_window.Context, name, held);
+            var image = _loadItem(_window.Context, name, held);
             if (image == null) return default;
             if (!ReferenceEquals(held, image))
             {

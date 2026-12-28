@@ -60,7 +60,12 @@ internal static unsafe partial class NuiFlush
         _convert = (NkConvertFn)input.Convert;
         _clear = (NkClearFn)input.Clear;
         _armed = true;
-        try { CX.Services.Nui.CxWindows.StartStandalone(_context); }
+        try
+        {
+            NuiWidgetInput.Start(in input);
+            try { CX.Services.Nui.CxWindows.StartStandalone(_context); }
+            catch { NuiWidgetInput.Stop(_context); throw; }
+        }
         catch
         {
             ClearOwner(_context);
@@ -70,6 +75,7 @@ internal static unsafe partial class NuiFlush
         catch
         {
             CX.Services.Nui.CxWindows.StopStandalone(_context);
+            NuiWidgetInput.Stop(_context);
             ClearOwner(_context);
             throw;
         }
@@ -86,6 +92,8 @@ internal static unsafe partial class NuiFlush
         _recording = true;
         try
         {
+            // A busy widget still owns its queue. Only finish a published frame.
+            NuiWidgetInput.Flush(_context);
             new NkContext(_context).DeltaTime = FrameDelta.Delta(0);
             try { RecordQueue(_context); }
             finally { FinishQueue(_context); }
@@ -104,7 +112,9 @@ internal static unsafe partial class NuiFlush
         if (CX.Services.Nui.NuiModelView.HasWindowImages(ctx) || CX.Services.Nui.NuiItemIcons.HasWindowImages(ctx) ||
             ServerWindowTextures.HasWindowImages(ctx))
             throw new InvalidOperationException("A live window image still owns this context.");
+        NuiWidgetInput.RequireIdle(ctx);
         CX.Services.Nui.CxWindows.StopStandalone(ctx);
+        NuiWidgetInput.Stop(ctx);
         ClearOwner(ctx);
         Capabilities.Refresh();
     }

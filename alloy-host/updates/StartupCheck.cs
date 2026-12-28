@@ -55,6 +55,18 @@ internal static class StartupCheck
                 args.Length == 3 ? args[1] : "First", args.Length == 3 ? args[2] : "Second");
             return;
         }
+        if (args is ["--nui-widget-original"])
+        {
+            using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
+            bool widget = RustHost.NuiWidgetInit(owner.Hooks, 0);
+            bool hit = RustHost.NuiHitInit(owner.Hooks);
+            var fields = NWNAnalog.AlloyHost.NuklearContext.WindowFields;
+            var old = ClientBuilds.Offset("NkContext", "current").Windows;
+            Console.WriteLine($"CX widget original render={widget} hit={hit} current={old}/{fields[1]} inactive=0x{fields[22]:x}");
+            if (widget || hit || CX.Services.Nui.NuiService.Activity.Counting || CX.Services.Nui.NuiHitTest.Armed)
+                throw new InvalidDataException("Original widget hooks active with no game.");
+            return;
+        }
         if (args is ["--nui-icons-original"])
         {
             using var owner = new NWNAnalog.AlloyHost.RendererSession(log);

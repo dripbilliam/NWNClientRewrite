@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string]$RustLibrary,
     [string]$BarterReceipt,
     [string]$DialogModule,
+    [switch]$CheckNuiChild,
     [switch]$MenuOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -198,6 +199,14 @@ try {
 $physical = @(Select-String -LiteralPath $sourceLog -Pattern '^CX physical sources (.+)$')
 if ($physical.Count -ne 1) { throw 'No installed actor effect sequence.' }
 $env:NWNANALOG_CHECK_SOURCES = Join-Path $fixture 'preview-sources.json'
+$env:NWNANALOG_CHECK_CHILD = $null
+if ($CheckNuiChild) {
+    $nuiCheck = Join-Path $root '.cache/alloy-host/nui56/isolated'
+    [void][IO.Directory]::CreateDirectory($nuiCheck)
+    $env:NWNANALOG_CHECK_CHILD = Join-Path $nuiCheck 'child.json'
+    & node "$root/alloy-host/nui/check-child.mjs" $env:NWNANALOG_CHECK_CHILD
+    if ($LASTEXITCODE) { throw 'Failed the installed NUI child input check.' }
+}
 [IO.File]::WriteAllText($env:NWNANALOG_CHECK_SOURCES, $physical[0].Matches[0].Groups[1].Value)
 $env:NWNANALOG_WEATHER_INPUTS = Join-Path $fixture 'daynight-area-check.json'
 & node "$source/tools/alloy/weather_inputs.mjs" --install $game --output $env:NWNANALOG_WEATHER_INPUTS --lightning
@@ -225,6 +234,39 @@ if ($DialogModule) {
         throw 'Local conversation portrait unavailable.'
     }
 }
+# NuiFlush announces its first draw once per context, not once per session.
+# Require each announcement between the actual bind and release landmarks.
+function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
+    $draw = 'NuiFlush: LIVE -- [1-9]\d* nuklear draw command'
+    $expected = @(
+        '^CX window queue cleared under the real loading control'
+        $draw
+        '^CX viewport lit texture='
+        '^CX window portrait='
+        if ($WithChild) {
+            $draw
+            '^CX widget child opens='
+            '^CX widget current='
+        }
+        '^CX NUI capabilities owner=3 '
+        $draw
+        '^CX icon look helmet='
+    )
+    $markers = @($expected | Where-Object { $_ -ne $draw }) + 'NuiFlush: LIVE --'
+    $events = @(Select-String -LiteralPath $Path -Pattern $markers)
+    if ($events.Count -ne $expected.Count) {
+        Write-Warning "NUI owner trace in $Path had $($events.Count) events, expected $($expected.Count)."
+        return $false
+    }
+    for ($i = 0; $i -lt $expected.Count; $i++) {
+        if ($events[$i].Line -notmatch $expected[$i]) {
+            Write-Warning "NUI owner trace in $Path at line $($events[$i].LineNumber) expected $($expected[$i])."
+            return $false
+        }
+    }
+    return $true
+}
+
 $env:NWNANALOG_CHAT_FEEDBACK = $null
 $log = Join-Path $fixture 'session.txt'
 & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
@@ -271,7 +313,7 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     @(Select-String -LiteralPath $log -SimpleMatch 'CX model light binds reached the installed preview through three document owners.').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX window queue cleared under the real loading control, released before drawing').Count -ne 1 -or
     @(Select-String -LiteralPath $log -Pattern '^CX window recorder commands=[1-9][0-9]* frames=5 rebound=1 atlas released after each owner$').Count -ne 1 -or
-    @(Select-String -LiteralPath $log -SimpleMatch 'NuiFlush: LIVE --').Count -ne 2 -or
+    !(Test-NuiRecorderOrder $log $CheckNuiChild) -or
     @(Select-String -LiteralPath $log -Pattern '^CX viewport engine pixels=[1-9][0-9]* direct red=[1-9][0-9]* restored on same model$').Count -ne 1 -or
     @(Select-String -LiteralPath $log -Pattern '^CX viewport lit texture=[1-9][0-9]* red=[1-9][0-9]* green=[1-9][0-9]* submitted on same owner$').Count -ne 1 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX viewport refused unbound appearance and absent resource, restored model and released all owners').Count -ne 1 -or
@@ -454,7 +496,7 @@ if ($rc -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX model light binds reached the installed preview through three document owners.').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX window queue cleared under the real loading control, released before drawing').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX window recorder commands=[1-9][0-9]* frames=5 rebound=1 atlas released after each owner$').Count -ne 1 -or
-    @(Select-String -LiteralPath $modelLog -SimpleMatch 'NuiFlush: LIVE --').Count -ne 2 -or
+    !(Test-NuiRecorderOrder $modelLog $CheckNuiChild) -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX viewport engine pixels=[1-9][0-9]* direct red=[1-9][0-9]* restored on same model$').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX viewport lit texture=[1-9][0-9]* red=[1-9][0-9]* green=[1-9][0-9]* submitted on same owner$').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX viewport refused unbound appearance and absent resource, restored model and released all owners').Count -ne 1 -or
@@ -606,6 +648,8 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo commands=both motion=scene walk=1 drive=blocked server=clamped combat=refused,exit fov=restored hud=preserved rebind=clean thread=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX camera drive keys=6 walk=1 turn=scene abort=held gated=dialog preview=unsent interrupted=cleared pending=retired thread=refused invalid=unchanged off=stock$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX camera follow owners=2 reader=matched solves=2 clamp=held sameScene=required release=clean$').Count -ne 2 -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX widget child opens=1 third=1 widgets=28 armed=True hit=True row=-1 frames=7 commands=[1-9]\d*$').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX widget current=nested rollback=parent,empty occlusion=front image=released cull=1 busy=refused withdrawal=once released=true').Count -ne 1) -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX recorder policy=paired binds=2 settings=gui,nui callbacks=bind,release rejoin=bound disconnect=silent').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX NUI capabilities owner=[12] record=1 policy=1 item=1 look=0 ').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX NUI capabilities owner=3 record=1 policy=1 item=1 look=1 ').Count -ne 1 -or

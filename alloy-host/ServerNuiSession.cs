@@ -258,7 +258,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                 try
                 {
                     if (_debugUpdates != null) window.SetBindDiagnostics(true);
-                    _windows.Add(token, new ServerNuiBody(window, _text, NextElement) { Retired = RetireInput });
+                    _windows.Add(token, new ServerNuiBody(window, _text, NextElement, LiveArea.LoadNuiImage) { Retired = RetireInput });
                 }
                 catch { window.Dispose(); throw; }
                 _lastSerial = serial;

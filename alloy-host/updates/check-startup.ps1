@@ -5,10 +5,12 @@ param(
     [string]$BuildRoot = (Join-Path $PSScriptRoot '../../.cache/cx18'),
     [string]$CMake,
     [string]$Key,
+    [switch]$CheckNuiChild,
     [switch]$Fetch
 )
 
 $ErrorActionPreference = 'Stop'
+if ($CheckNuiChild -and !$Key) { throw 'The installed NUI child check requires -Key.' }
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $stage = (Resolve-Path -LiteralPath $BuildRoot).Path
 if ($stage -eq $root -or !$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Use an isolated Windows x64 build root.' }
@@ -142,6 +144,10 @@ try {
         if ($LASTEXITCODE) { throw "CX document ownership failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib nui::cold::
         if ($LASTEXITCODE) { throw "CX document ABI failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib nui::hot::widget_inputs::tests
+        if ($LASTEXITCODE) { throw "CX widget queue validation failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::nui::hit_test::tests
+        if ($LASTEXITCODE) { throw "CX active hit lookup failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::nui::window_style::
         if ($LASTEXITCODE) { throw "CX native window style or layout failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib services::anim::pose::tests
@@ -188,9 +194,13 @@ try {
     }
     if ($Key) {
         $env:CX_SELFCHECK = $null
+        if ($CheckNuiChild) {
+            & $dotnet "$run/bin/StartupCheck.dll" --nui-widget-original
+            if ($LASTEXITCODE) { throw 'The original NUI widget hook control failed.' }
+        }
         & $dotnet "$run/bin/StartupCheck.dll" --material (Resolve-Path -LiteralPath $Key).Path
         if ($LASTEXITCODE) { throw 'Installed CX material check failed' }
-        & "$PSScriptRoot/check-texture-session.ps1" -BuildRoot $stage -Key $Key -RustLibrary $built
+        & "$PSScriptRoot/check-texture-session.ps1" -BuildRoot $stage -Key $Key -RustLibrary $built -CheckNuiChild:$CheckNuiChild
     } else {
         Write-Output 'Installed material and texture session checks skipped. Supply -Key with nwn_base.key to run it.'
     }

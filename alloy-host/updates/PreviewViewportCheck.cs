@@ -21,6 +21,8 @@ internal static unsafe class PreviewViewportCheck
     internal static void Install(ExtenderLog log, HookService hooks)
     {
         // Control for the original executable. No synthetic SDL hook or game context.
+        if (RustHost.NuiWidgetInit(hooks, 0) || RustHost.NuiHitInit(hooks))
+            throw new InvalidDataException("Unexpected original NUI widget or window hook.");
         NuiFlush.Install(log, hooks);
         if (NuiFlush.Stats() != "nui: engine (not armed)")
             throw new InvalidDataException("Unexpected original NUI flush.");
@@ -391,6 +393,7 @@ internal static unsafe class PreviewViewportCheck
             CheckQueuedRelease(original);
             StandinWindowCheck.Run(log, document!.Context, PresentArt);
             ReleaseOwner();
+            WindowWidgetCheck.Run(log, () => Present());
             OpenOwner(3);
             byte[] plain = artwork.Run(document!.Context, PresentArt, inputs.Icons, ItemInputs.Helmet);
             WindowNamedImageCheck.Run(document.Context, PresentRegion, plain);

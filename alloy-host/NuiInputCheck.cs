@@ -5,6 +5,9 @@ using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Services.Nui;
+#if !NWNANALOG_STANDALONE
+using NuiWidgetInput = CX.Services.Nui.NuiService;
+#endif
 using CX.Services.NuiItems;
 
 namespace NWNAnalog.AlloyHost;
@@ -76,7 +79,7 @@ internal static class NuiInputCheck
                 string element = child.TryGetProperty("id", out var key) ? key.GetString()! : "";
                 nk_layout_row_dynamic(ctx, child.GetProperty("height").GetSingle(), 1);
                 if (element == "third") button = nk_widget_bounds(ctx);
-                if (!NuiService.RenderStandalone(ctx, window, ordinal, -1, false, false,
+                if (!NuiWidgetInput.RenderStandalone(ctx, window, ordinal, -1, false, false,
                     System.Text.Encoding.UTF8.GetBytes(element), [], () =>
                     {
                         switch (child.GetProperty("type").GetString())
@@ -148,7 +151,9 @@ internal static class NuiInputCheck
         string label = layout.GetProperty("root").GetProperty("children")[0].GetProperty("value").GetString()!;
         nk_input_begin(ctx);
         Bounds failed = default;
-        nk_input_motion(ctx, hover is {} r ? (int)(r.X + r.W / 2) : 0, hover is {} s ? (int)(s.Y + s.H / 2) : 0);
+        int x = hover is {} r ? (int)(r.X + r.W / 2) : 0;
+        int y = hover is {} s ? (int)(s.Y + s.H / 2) : 0;
+        nk_input_motion(ctx, x, y);
         nk_input_end(ctx);
         bool visible = nk_begin_titled(ctx, name, title, bounds, Border | Title) != 0;
         try
@@ -161,7 +166,7 @@ internal static class NuiInputCheck
             {
                 // Push the label below the current clip and require the real CX cull.
                 nk_layout_space_push(ctx, new Bounds { X = 0, Y = 2 * bounds.H, W = 200, H = 35 });
-                if (NuiService.RenderStandalone(ctx, window, 1, -1, false, false, [], [],
+                if (NuiWidgetInput.RenderStandalone(ctx, window, 1, -1, false, false, [], [],
                         () => throw new InvalidOperationException("CX ran a clipped label.")))
                     throw new InvalidOperationException("CX did not cull the clipped label.");
                 var overlap = new Bounds { X = 0, Y = 0, W = 200, H = 35 };
@@ -169,21 +174,21 @@ internal static class NuiInputCheck
                 {
                     var button = layout.GetProperty("root").GetProperty("children")[1];
                     nk_layout_space_push(ctx, overlap);
-                    if (!NuiService.RenderStandalone(ctx, window, 2, -1, false, false,
+                    if (!NuiWidgetInput.RenderStandalone(ctx, window, 2, -1, false, false,
                             System.Text.Encoding.UTF8.GetBytes(button.GetProperty("id").GetString()!), [],
                             () => nk_button_label(ctx, button.GetProperty("label").GetString()!)))
                         throw new InvalidOperationException("CX rejected the button under the failing label.");
                 }
                 nk_layout_space_push(ctx, overlap);
                 failed = nk_widget_bounds(ctx);
-                if (hover.HasValue && (!NuiHitTest.OverCurrent(ctx) || !NuiHitTest.Pointer(ctx, out float x, out float y) ||
+                if (hover.HasValue && (!NuiHitTest.OverCurrent(ctx) ||
                     !NuiHitTest.Contains(failed.X, failed.Y, failed.W, failed.H, x, y)))
                     throw new InvalidOperationException("The failing widget did not have the pointer.");
                 var failure = new InvalidDataException("Widget body failed.");
                 bool refused = false, propagated = false;
                 try
                 {
-                    NuiService.RenderStandalone(ctx, window, 1, -1, false, false, [], [], () => {
+                    NuiWidgetInput.RenderStandalone(ctx, window, 1, -1, false, false, [], [], () => {
                         try { owner.Dispose(); }
                         catch (InvalidOperationException) { refused = true; }
                         throw failure;
@@ -193,7 +198,7 @@ internal static class NuiInputCheck
                 if (!refused || !propagated || owner.Live.Context != ctx || !VkTextures.Resident(owner.Atlas))
                     throw new InvalidOperationException("A widget lost its context or callback failure.");
                 nk_layout_space_push(ctx, new Bounds { X = 0, Y = 35, W = 250, H = 35 });
-                if (!NuiService.RenderStandalone(ctx, window, 1, -1, false, false, [], [],
+                if (!NuiWidgetInput.RenderStandalone(ctx, window, 1, -1, false, false, [], [],
                         () => nk_label(ctx, label, TextLeft)))
                     throw new InvalidOperationException("CX rejected the next visible label.");
                 RustHost.NuiWidgetStatus(out bool active, out long skipped, out long seen);

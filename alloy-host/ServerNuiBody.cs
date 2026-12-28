@@ -1,6 +1,10 @@
 using System.Text;
 using System.Text.Json;
 using CX.Services.Nui;
+using ItemImage = CX.Services.Nui.NuiItemIcons.StandaloneImage;
+#if !NWNANALOG_STANDALONE
+using NuiWidgetInput = CX.Services.Nui.NuiService;
+#endif
 using static NWNAnalog.AlloyHost.Nuklear;
 
 namespace NWNAnalog.AlloyHost;
@@ -24,8 +28,12 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
     internal Action<string, int, Bounds>? InspectWidget;
     internal Action<nint, nint>? Retired;
 
-    internal ServerNuiBody(ServerNuiWindow window, Func<uint, string> text, Func<int> nextIdentity)
+    private readonly Func<nint, string, ItemImage?, ItemImage?> _loadItem;
+
+    internal ServerNuiBody(ServerNuiWindow window, Func<uint, string> text, Func<int> nextIdentity,
+        Func<nint, string, ItemImage?, ItemImage?> loadItem)
     {
+        _loadItem = loadItem;
         _window = window;
         _text = text;
         _nextIdentity = nextIdentity;
@@ -206,7 +214,7 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
         string image = type is "image" or "button_image"
             ? Label(Member(element, type == "image" ? "value" : "label"), index) : "";
         if (!layout) InspectWidget?.Invoke(token, index, nk_widget_bounds(ctx));
-        bool drawn = NuiService.RenderStandalone(ctx, _native, Identity(element), index, stateful, layout,
+        bool drawn = NuiWidgetInput.RenderStandalone(ctx, _native, Identity(element), index, stateful, layout,
             Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes(image), () =>
             {
                 string previous = _ancestor;

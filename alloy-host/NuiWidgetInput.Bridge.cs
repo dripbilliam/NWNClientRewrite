@@ -1,0 +1,100 @@
+#if NWNANALOG_STANDALONE
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using CX.Services.Nui;
+
+namespace NWNAnalog.AlloyHost;
+
+// The callback is synchronous. Keep the delegate, exception and parent on
+// its owning thread. All layout, culling, hit selection and publication are CX's.
+internal static unsafe class NuiWidgetInput
+{
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nui_widget_standalone_start(nint ctx, nint slot, nint space, int* layout);
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nui_widget_standalone_flush(nint ctx);
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nui_widget_standalone_stop(nint ctx);
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_nui_widget_standalone_render(nint ctx, nint window, nint element, int row,
+        byte stateful, byte noPush, byte* token, int tokenLength, byte* image, int imageLength, nint draw, nint data);
+
+    [ThreadStatic] private static nint _owner;
+    [ThreadStatic] private static (nint Element, Action? Body, Exception? Failure) _widget;
+
+    internal static void Start(in NuklearContext.Inputs input)
+    {
+        _ = (NuiKnobs.Enabled, NuiKnobs.Cull, NuiKnobs.HitDebug);
+        fixed (int* layout = NuklearContext.WindowFields)
+            if (_owner != 0 || cxrs_nui_widget_standalone_start(input.Context, input.ContextSlot, input.WidgetSpace, layout) == 0)
+                throw new InvalidOperationException("CX rejected the native widget queue.");
+        _owner = input.Context;
+    }
+
+    internal static void RequireIdle(nint ctx)
+    {
+        if (ctx == 0 || ctx != _owner || _widget.Element != 0)
+            throw new InvalidOperationException("Stale or busy widget queue.");
+    }
+
+    internal static void Stop(nint ctx)
+    {
+        RequireIdle(ctx);
+        if (cxrs_nui_widget_standalone_stop(ctx) == 0)
+            throw new InvalidOperationException("CX rejected widget release.");
+        _owner = 0;
+    }
+
+    internal static void Flush(nint ctx)
+    {
+        RequireIdle(ctx);
+        if (cxrs_nui_widget_standalone_flush(ctx) == 0)
+            throw new InvalidOperationException("CX rejected widget publication.");
+    }
+
+    internal static bool RenderStandalone(nint ctx, nint window, nint element, int row, bool stateful,
+        bool noPush, ReadOnlySpan<byte> token, ReadOnlySpan<byte> image, Action draw)
+    {
+        ArgumentNullException.ThrowIfNull(draw);
+        if (ctx == 0 || ctx != _owner || window == 0 || element == 0)
+            throw new ArgumentException("Missing standalone NUI widget identity.");
+        if (row < -1) throw new ArgumentOutOfRangeException(nameof(row));
+
+        var parent = _widget;
+        _widget = (element, draw, null);
+        try
+        {
+            int result;
+            fixed (byte* id = token)
+            fixed (byte* key = image)
+                result = cxrs_nui_widget_standalone_render(ctx, window, element, row,
+                    (byte)(stateful ? 1 : 0), (byte)(noPush ? 1 : 0),
+                    id, token.Length, key, image.Length, (nint)(delegate* unmanaged[Cdecl]<nint, int>)&DrawStandalone, element);
+            if (_widget.Failure is { } failure) ExceptionDispatchInfo.Throw(failure);
+            if (result == 1 && _widget.Body == null) return true;
+            if (result == 0 && _widget.Body != null) return false;
+            throw new InvalidOperationException("Standalone NUI widget traversal failed.");
+        }
+        finally { _widget = parent; }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static int DrawStandalone(nint element)
+    {
+        var body = _widget.Body;
+        if (body == null || element != _widget.Element) return -1;
+        _widget.Body = null;
+        try
+        {
+            body();
+            return 1;
+        }
+        catch (Exception failure)
+        {
+            _widget.Failure = failure;
+            return -1;
+        }
+    }
+}
+#endif
