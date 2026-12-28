@@ -247,9 +247,9 @@ internal sealed partial class LiveArea : IDisposable
         Ready = false;
         try
         {
+            ReleaseShinyWater();
             _streamCheck?.Release();
             ReleaseCameraFollow();
-            ReleaseShinyWater();
             GrassField.HostEnd(Scene);
             WorldShaderInputs.ReleaseHostCamera(Camera);
             if (SceneDb.Cameras.Valid(Camera)) SceneDb.CamFollow[Camera.Index] = default;

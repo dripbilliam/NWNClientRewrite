@@ -8,6 +8,7 @@ param(
     [string]$BarterReceipt,
     [string]$DialogModule,
     [switch]$CheckNuiChild,
+    [switch]$CheckMissingWaterNoise,
     [switch]$MenuOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -243,6 +244,15 @@ if ($LASTEXITCODE -or (Select-String -LiteralPath $noteLog -Pattern 'SCRIPT ERRO
     Get-Content -LiteralPath $noteLog -Tail 12
     throw "Failed installed editor inputs. See $noteLog"
 }
+$waterLog = Join-Path $fixture 'shiny-inputs.txt'
+& $godot --headless --audio-driver Dummy --path $source --no-header --quit-after 150 --script res://tools/alloy/shiny_water_options_check.gd 2>&1 |
+    Out-File -LiteralPath $waterLog -Encoding utf8
+$waterInputs = @(Select-String -LiteralPath $waterLog -Pattern '^CX Shiny Water inputs (.+)$')
+if ($LASTEXITCODE -or $waterInputs.Count -ne 1 -or (Select-String -LiteralPath $waterLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+    !(Select-String -LiteralPath $waterLog -SimpleMatch 'Shiny Water options verified' -Quiet)) {
+    throw "Missing Shiny Water preference events. See $waterLog"
+}
+$env:NWNANALOG_WATER_INPUTS = $waterInputs[0].Matches[0].Groups[1].Value
 # Use the installed window's actual key names with the native policy receiver.
 $priorExits = $env:NWNANALOG_INTERACT_EXITS
 $priorInstall = $env:NWNANALOG_CATALOG_TEST_INSTALL
@@ -262,6 +272,8 @@ try {
         }
     } else { Write-Output 'DensePerf Interact exits skipped. No local module installed.' }
     $env:CX_SELFCHECK = '1'
+    & "$tools/dotnet.exe" "$bin/NWNAnalog.AlloyHost.dll" --water-original
+    if ($LASTEXITCODE) { throw 'Unexpected original water input.' }
     $interactQueue = Join-Path $fixture 'interact-queue.json'
     & node "$source/tools/alloy/interact46/queue-inputs.mjs" $interactQueue
     if ($LASTEXITCODE) { throw 'Failed Interact queue decode.' }
@@ -372,7 +384,7 @@ try {
     & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
     $rc = $LASTEXITCODE
 } finally { $env:NWNANALOG_NUI_SOLVE_PROFILE = $previousSolverProfile }
-Get-Content $log | Select-String 'CX vision |CX lamp |CX storm resolved|CX lightning|CX area turns|CX area fold|CX fog rejected|LIVE \(Rust\) for the (grass|additive particles|particle|light shafts)|the Vulkan light shafts are LIVE|CX day/night |CX installed day/night |CX shaft uniform |CX light shaft |CX emitter |CX pose |CX wind |CX weather |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
+Get-Content $log | Select-String 'CX vision |CX lamp |CX storm resolved|CX lightning|CX area turns|CX area fold|CX fog rejected|LIVE \(Rust\) for the (grass|additive particles|particle|light shafts)|the Vulkan light shafts are LIVE|CX day/night |CX installed day/night |CX shaft uniform |CX light shaft |CX emitter |CX pose |CX wind |CX weather |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX shiny |CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
 if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog release verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX area turns verified across midnight with legacy color inputs disconnected' -Quiet) -or
@@ -526,6 +538,8 @@ if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog re
     !(Select-String -LiteralPath $log -SimpleMatch 'CX shadow reentry and retirement verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX next menu retained' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX populated presentation verified' -Quiet) -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'enabled=True masked=False draws=').Count -ne 4 -or
+    @(Select-String -LiteralPath $log -SimpleMatch 'CX shiny unbound steps=4 retired=true').Count -ne 2 -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX noise lifetime verified' -Quiet) -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX PLT upload').Count -ne 2 -or
     @(Select-String -LiteralPath $log -SimpleMatch 'CX live catalog upload').Count -ne 3 -or
@@ -565,6 +579,8 @@ if (@(Select-String -LiteralPath $modelLog -SimpleMatch 'CX feedback ring instal
 }
 Get-Content $modelLog | Select-String '^CX storm resolved|^CX world check failed|^ERROR' | ForEach-Object { $_.Line }
 if ($rc -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'enabled=True masked=False draws=').Count -ne 4 -or
+    @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX shiny unbound steps=4 retired=true').Count -ne 2 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX storm panel released before catalog retirement').Count -ne 1 -or
     @(Select-String -LiteralPath $modelLog -Pattern '^CX thunder delivered once after deadline rolling=[01]$').Count -ne 3 -or
     @(Select-String -LiteralPath $modelLog -SimpleMatch 'CX thunder disabled while pending, no playback').Count -ne 1 -or
@@ -1026,5 +1042,27 @@ foreach ($sessionLog in $log,$modelLog) {
     }
     if (Select-String -LiteralPath $sessionLog -Pattern 'GuiPassVk: the stand-in for model view texture .*REFUSED' -Quiet) {
         throw 'The native GUI rejected a model view upload.'
+    }
+}
+
+if ($CheckMissingWaterNoise) {
+    $missingLog = Join-Path $fixture 'water-missing.txt'
+    $beforeSolver = $env:NWNANALOG_NUI_SOLVE_PROFILE
+    $beforeNoise = $env:NWNANALOG_CHECK_MISSING_NOISE
+    try {
+        $env:NWNANALOG_CHECK_MISSING_NOISE = '1'
+        if ($CheckNuiChild) { $env:NWNANALOG_NUI_SOLVE_PROFILE = '1' }
+        & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 |
+            Out-File -FilePath $missingLog -Encoding utf8
+        if ($LASTEXITCODE -or (Select-String -LiteralPath $missingLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+            @(Select-String -LiteralPath $missingLog -SimpleMatch 'enabled=True masked=True draws=0 ').Count -ne 4 -or
+            @(Select-String -LiteralPath $missingLog -SimpleMatch 'CX shiny unbound steps=4 retired=true').Count -ne 2 -or
+            !(Select-String -LiteralPath $missingLog -SimpleMatch 'CX native catalog release verified.' -Quiet)) {
+            throw "Expected CX to skip stock water without solid_noise. See $missingLog"
+        }
+        Select-String -LiteralPath $missingLog -Pattern '^CX shiny ' | ForEach-Object { $_.Line }
+    } finally {
+        $env:NWNANALOG_CHECK_MISSING_NOISE = $beforeNoise
+        $env:NWNANALOG_NUI_SOLVE_PROFILE = $beforeSolver
     }
 }

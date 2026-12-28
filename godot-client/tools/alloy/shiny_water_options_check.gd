@@ -41,6 +41,7 @@ func _run() -> void:
 	for row: Dictionary in JSON.parse_string(options._data()).fields: fields[row.id] = row
 	_check(not settings.is_class("CanvasItem") and "content" not in settings and "client_option_nodes" not in settings,
 			"Legacy settings view or control builder present")
+	var initial: bool = settings.stock_shiny_water
 	var changes := []
 	settings.stock_shiny_water_changed.connect(func(value: bool): changes.append(value))
 	_check(not fields.stock_shiny_water.disabled and not fields.stock_shiny_water.value,
@@ -67,5 +68,6 @@ func _run() -> void:
 			and saved.get_value("graphics.water", "reflection-quality") == 3, "Water preferences lost on reload")
 	other.free()
 	if not _failures:
+		print("CX Shiny Water inputs ", JSON.stringify([initial] + changes))
 		print("Shiny Water options verified")
 	quit(1 if _failures else 0)

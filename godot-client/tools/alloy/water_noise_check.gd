@@ -6,11 +6,12 @@ const MODULE := "res://../.cache/alloy-host/denseperf/modules/DensePerf.mod"
 const NOISE := "solid_noise"
 const ABSENT := "absent_noise_042"
 var _ids: Array[int] = []
+var _reports_binding := false
 
 func _released() -> bool:
 	var state := _stats()
 	var noise: Dictionary = state.waterNoise
-	return _check(not noise.shiny and not noise.asked and noise.id == 0 and noise.image == 0 and not noise.resident
+	return _check((not _reports_binding or not noise.shinyBound) and not noise.shiny and not noise.asked and noise.id == 0 and noise.image == 0 and not noise.resident
 			and not noise.failed and state.generation == -1 and state.textureReferences == 0
 			and state.faults == 0 and state.presents == 0, "water reference outside live catalog " + str(noise))
 
@@ -51,7 +52,8 @@ func _exercise(stream: AreaStream, name: String, generation: int) -> bool:
 		if not _check(error.is_empty(), "river submission " + error): return false
 		var state := _stats()
 		var noise: Dictionary = state.waterNoise
-		if not _check(state.worldScene > 0 and state.worldScene == initial.worldScene and noise.shiny == enabled
+		if not _check(state.worldScene > 0 and state.worldScene == initial.worldScene \
+				and (not _reports_binding or noise.shinyBound) and noise.shiny == enabled
 				and state.generation == generation and state.tiles == 100 and state.faults == 0
 				and state.presents == 0 and noise.asked and noise.id > 0 and noise.name == NOISE,
 				"missing native noise owner " + str(noise)): return false
@@ -94,6 +96,7 @@ func _run_water(install: String) -> void:
 		if not _check(GDExtensionManager.load_extension(EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
 				"load Alloy extension"): return
 	if not _start_offscreen(0): return
+	_reports_binding = ClassDB.class_call_static(BACKEND, &"area_clock_version") == 18
 	# The shared visit checks all previous native scene and texture references
 	# before the catalog is detached and retires the whole area on failure.
 	var verified := _released() and _visit(catalog, lights, "dense_a", 421) and _released() \

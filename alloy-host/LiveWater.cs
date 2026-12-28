@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using CX.Alloy;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -23,28 +22,13 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
-    // CX reads this option by address. Keep the same storage through live changes.
-    private int[]? _shinyWater;
+    private readonly ShinyWaterSetting _shinyWater = new();
 
-    internal unsafe void SetShinyWater(int enabled)
+    internal void SetShinyWater(int enabled)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if ((uint)enabled > 1) throw new ArgumentOutOfRangeException(nameof(enabled));
-        if (_shinyWater != null)
-        {
-            _shinyWater[0] = enabled;
-            return;
-        }
-        var setting = GC.AllocateArray<int>(1, pinned: true);
-        setting[0] = enabled;
-        fixed (int* value = setting) PartTable.BindStandaloneWater(value);
-        _shinyWater = setting;
+        _shinyWater.Set(enabled);
     }
 
-    private unsafe void ReleaseShinyWater()
-    {
-        if (_shinyWater == null) return;
-        fixed (int* value = _shinyWater) PartTable.ReleaseStandaloneWater(value);
-        _shinyWater = null;
-    }
+    private void ReleaseShinyWater() => _shinyWater.Dispose();
 }

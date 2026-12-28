@@ -784,7 +784,8 @@ func _local_options(pregame: bool) -> String:
 	var water: Dictionary
 	if not pregame:
 		water = session._alloy_renderer.stats().waterNoise
-		if "water_wave_quality" in owner or "water_reflection_quality" in owner or water.shiny != owner.stock_shiny_water \
+		if (session._alloy_renderer.area_clock_version == 18 and not water.shinyBound) \
+				or "water_wave_quality" in owner or "water_reflection_quality" in owner or water.shiny != owner.stock_shiny_water \
 				or not water.resident or water.failed or "_stock_water_factory" in session or "_stock_water_installed_profile" in session:
 			return "Missing native water before preview"
 		issue = await LocalCheck.find(session, child, "stock_shiny_water")
@@ -792,7 +793,8 @@ func _local_options(pregame: bool) -> String:
 		issue = await LocalCheck.click(session, child, "stock_shiny_water")
 		if not issue.is_empty(): return issue
 		var changed: Dictionary = session._alloy_renderer.stats().waterNoise
-		if changed.shiny == water.shiny or changed.shiny != owner.stock_shiny_water or changed.id != water.id \
+		if (session._alloy_renderer.area_clock_version == 18 and not changed.shinyBound) \
+				or changed.shiny == water.shiny or changed.shiny != owner.stock_shiny_water or changed.id != water.id \
 				or changed.failed or not changed.resident: return "Missing live water preview"
 		result.settingWater = {"before":water.shiny, "preview":changed.shiny, "id":water.id}
 	issue = await LocalCheck.click(session, child, "@cancel")
@@ -818,7 +820,8 @@ func _local_options(pregame: bool) -> String:
 				or live.probe.modelSlots != 0 or live.pending != 0 or live.commands <= commands or live.submitted != submitted:
 			return "Server windows received local input or lost their owner"
 		var back: Dictionary = session._alloy_renderer.stats().waterNoise
-		if back.shiny != water.shiny or back.shiny != owner.stock_shiny_water or back.id != water.id \
+		if (session._alloy_renderer.area_clock_version == 18 and not back.shinyBound) \
+				or back.shiny != water.shiny or back.shiny != owner.stock_shiny_water or back.id != water.id \
 				or back.failed or not back.resident: return "Missing live water rollback"
 		result.settingWater.restored = back.shiny
 		result.settingWater.restoredId = back.id

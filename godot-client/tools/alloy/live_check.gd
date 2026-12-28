@@ -1141,7 +1141,8 @@ func _check_water_changes(visit: Dictionary) -> bool:
 			var state: Dictionary = renderer.stats()
 			if state.presents < start + 3: continue
 			var noise: Dictionary = state.waterNoise
-			if noise.shiny != enabled or session.render_settings.stock_shiny_water != enabled \
+			if (session._alloy_renderer.area_clock_version == 18 and not noise.shinyBound) \
+					or noise.shiny != enabled or session.render_settings.stock_shiny_water != enabled \
 					or noise.id != visit.waterNoise.id or not noise.resident or noise.failed \
 					or "_stock_water_factory" in session or "_stock_water_installed_profile" in session:
 				issue = "Live water setting or ownership changed unexpectedly " + str(noise)
@@ -2393,6 +2394,7 @@ func _process(_delta: float) -> void:
 					return
 			var noise: Dictionary = current.waterNoise
 			if not noise.asked or noise.id <= 0 or noise.failed or not noise.resident or noise.image <= 0 \
+					or (session._alloy_renderer.area_clock_version == 18 and not noise.shinyBound) \
 					or noise.name != "solid_noise" or noise.shiny != session.render_settings.stock_shiny_water \
 					or "_stock_water_factory" in session or "_stock_water_installed_profile" in session:
 				_fail("Expected only CX to hold the installed water texture " + str(noise))
@@ -3049,7 +3051,8 @@ func _process(_delta: float) -> void:
 				_fail("The retired CX interaction source is still bound")
 				return
 			var noise: Dictionary = current.waterNoise
-			if noise.shiny or noise.asked or noise.id != 0 or noise.image != 0 or noise.resident or noise.failed:
+			if (session._alloy_renderer.area_clock_version == 18 and noise.shinyBound) \
+					or noise.shiny or noise.asked or noise.id != 0 or noise.image != 0 or noise.resident or noise.failed:
 				_fail("CX retained the retired water texture " + str(noise))
 				return
 			if current.get("catalog") != null:

@@ -327,6 +327,12 @@ func run(root: String, scratch: String) -> bool:
 			var module := OS.get_environment("NWNANALOG_NUI_MODULE")
 			if not check(not module.is_empty() and catalog.mount_erf(module, 4000000),
 					"Cannot mount NUI module " + catalog.failure): return false
+		if OS.get_environment("NWNANALOG_CHECK_MISSING_NOISE") == "1":
+			if not check(catalog.raster_type("solid_noise") != 0, "Missing installed noise"): return false
+			for type in Catalog.RASTER_FORMAT_ORDER:
+				if not check(catalog.apply_resource_alias("S", type, "solid_noise", "absent_noise_042"),
+						"Cannot hide noise in test catalog"): return false
+			if not check(catalog.raster_type("solid_noise") == 0, "Unmasked water noise"): return false
 		var palettes := catalog.resource_names(6)
 		if not check(palettes.size() >= 2, "Missing installed PLT files"): return false
 		if not check(catalog.apply_resource_alias("S", 6, "locplt", palettes[0]) and

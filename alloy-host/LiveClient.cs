@@ -87,6 +87,9 @@ public static unsafe partial class LiveClient
         {
             asked, id = id.Value, name = id.IsNull ? "" : TexRegistry.ResrefOf(id), image, resident,
             failed = asked && TexRegistry.Final(id),
+#if NWNANALOG_STANDALONE
+            shinyBound = PartTable.BumpyWaterResolved,
+#endif
             shiny = PartTable.BumpyWaterOn,
             draws = AlloyRenderer.Counters._drawsByClass[(int)AlloyClass.Water]
         };

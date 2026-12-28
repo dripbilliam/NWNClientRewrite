@@ -1929,6 +1929,12 @@ Verified origin/perf/alloy-renderer at 6c9563c4b814d3728af4fc7f5ef59b07ab3e3894 
 
 On nwnanalog/update-v0186 permit one optional input read in InteractEngineWorld.KeysFree after the original module and Photo Mode checks. InteractPress.Bridge.cs may expose only whether this press is still active after actual actor, area and CX window admission. Keep press lifetime checking independent of refusal. Remove the host photo decision. Preserve original game pointers and checks for the game, Photo Mode, Rust gates, chord arbitration, key release, repeat and all action behavior.
 
+### 264. Carry forward only the #47 v0.18.6 PartTable water input
+
+Verified origin/perf/alloy-renderer at 50c94a022a2bec6902a10790ef9cbe0e2d0ba269 and matching isolated bundle dd43ba4ee07e85eebc3e97aebf363a5ec1c18d3c before this exception. Original PartTable.Resolve in StartupCheck --water-original with the stable Rust library returned false. Native.Sym(SymbolMap.EnableBumpyWater) returned zero and BumpyWaterResolved and BumpyWaterOn both stayed false. The Windows resolver only asks for the game's export. The existing LiveWater.cs bind and release both fail CS0117. A separate PartTable declaration reading BumpyWaterResolved failed CS0260. The previous #47 scope requires PartTable itself to own this input and forbids assigning its internal pointer from the host.
+
+On nwnanalog/update-v0186 self-approve only the partial declaration in managed/Alloy/Scene/PartTable.cs. Keep the bind and exact-owner release of the pinned live graphics.water.shiny setting in a named PartTable water bridge. Refuse null, duplicate and foreign ownership. Preserve Resolve and original startup, BumpyWaterResolved, BumpyWaterOn, recipe classification and reclassification, mist, water and fluid settings, passes and shaders. No other symbols, simulated engine services or changes to the pristine checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

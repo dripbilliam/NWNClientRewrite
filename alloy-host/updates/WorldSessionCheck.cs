@@ -302,6 +302,7 @@ internal static unsafe class WorldSessionCheck
         nint view = 0;
         bool watchedStorm = false;
         SpellWindowCheck? spells = null;
+        var water = !leaveDuringHold && drive == null ? new WaterSessionCheck() : null;
         DbId guiCamera = default, brazier = default, shaft = default;
         nint guiView = 0;
         try
@@ -321,6 +322,7 @@ internal static unsafe class WorldSessionCheck
             PresentTarget.Ensure(640, 360);
             Grass.Style.Set(reentry ? Grass.StyleBlades : Grass.StyleTextures);
             WeatherSessionCheck.Begin(reentry);
+            water?.Open();
             PlaceGrassTile(scene, world);
             PoseSessionCheck.Ground(scene, world);
             if (drive == null) PoseSessionCheck.Exercise(log, hooks, registry, scene, gui, world);
@@ -414,6 +416,7 @@ internal static unsafe class WorldSessionCheck
             int weatherPhase = reentry ? -1 : 0;
             for (int frame = 0; frame < 360; ++frame)
             {
+                water?.BeforeFrame();
                 bool departingStrike = drive == "walk" && verifiedGrass;
                 WaitForCatalog();
                 Console.WriteLine("CX ready to draw: " + TexRegistry.Note());
@@ -601,6 +604,7 @@ internal static unsafe class WorldSessionCheck
                 if (!Beams.ProjectionDetached) throw new InvalidDataException("Projection survived a world draw.");
                 int staged = Beams.CheckStaged - stagedBefore;
                 frames.Run(FramePhase.PostPresent);
+                water?.Presented(frame);
                 if (frame == 0) EmitterSessionCheck.Check(brazier);
                 WindSessionCheck.Presented(frame, scene, camera);
                 LoadingBarBinding.Presented(bar, barShell);
@@ -678,6 +682,7 @@ internal static unsafe class WorldSessionCheck
                 }
                 if (frame > 4) Thread.Sleep(8);
             }
+            water?.Complete();
             if (!verifiedGrass) throw new InvalidDataException("The grass submission check never completed.");
             if (drive != null && (!driveSent || !driveReleased || !releasedOnFirstPresent))
                 throw new InvalidDataException($"CX missed the current {drive} input.");
@@ -811,6 +816,7 @@ internal static unsafe class WorldSessionCheck
         }
         finally
         {
+            water?.Dispose();
             spells?.Dispose();
             vision.Dispose();
             lamp.Dispose();

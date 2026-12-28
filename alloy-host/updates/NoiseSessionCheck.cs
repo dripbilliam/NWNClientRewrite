@@ -6,11 +6,20 @@ namespace NWNAnalog.Upgrade;
 
 internal static class NoiseSessionCheck
 {
+    internal static bool Masked => Environment.GetEnvironmentVariable("NWNANALOG_CHECK_MISSING_NOISE") == "1";
+
     internal static TexId Current()
     {
         var (asked, id) = FrameSnapshot.StandaloneNoise;
-        if (!asked || !TexRegistry.Valid(id) || TexRegistry.ResrefOf(id) != "solid_noise" ||
-            !TexRegistry.TryResident(id, out uint name, out _) || !VkTextures.Resident(name))
+        if (!asked || !TexRegistry.Valid(id) || TexRegistry.ResrefOf(id) != "solid_noise")
+            throw new InvalidDataException("CX lost its noise texture request.");
+        if (Masked)
+        {
+            if (!TexRegistry.Final(id) || TexRegistry.TryResident(id, out _, out _) || FrameSnapshot.Noise != 0)
+                throw new InvalidDataException("CX used an absent or stale noise texture.");
+            return id;
+        }
+        if (!TexRegistry.TryResident(id, out uint name, out _) || !VkTextures.Resident(name))
             throw new InvalidDataException("CX has no resident solid_noise for this session.");
         return id;
     }
@@ -87,7 +96,7 @@ internal static class NoiseSessionCheck
         }
         TexRegistry.CheckCatalogAccess();
         TexId id = Current();
-        if (FrameSnapshot.OwnNoise() == 0 || Current() != id)
+        if ((FrameSnapshot.OwnNoise() == 0) != Masked || Current() != id)
             throw new InvalidDataException("A repeated noise lookup changed the texture.");
         return id;
     }
