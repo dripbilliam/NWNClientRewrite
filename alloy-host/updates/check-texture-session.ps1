@@ -262,7 +262,10 @@ try {
         }
     } else { Write-Output 'DensePerf Interact exits skipped. No local module installed.' }
     $env:CX_SELFCHECK = '1'
-    & "$tools/dotnet.exe" "$bin/NWNAnalog.AlloyHost.dll" --interact-original $env:NWNANALOG_NOTE_INPUTS
+    $interactQueue = Join-Path $fixture 'interact-queue.json'
+    & node "$source/tools/alloy/interact46/queue-inputs.mjs" $interactQueue
+    if ($LASTEXITCODE) { throw 'Failed Interact queue decode.' }
+    & "$tools/dotnet.exe" "$bin/NWNAnalog.AlloyHost.dll" --interact-original $env:NWNANALOG_NOTE_INPUTS $interactQueue
     if ($LASTEXITCODE) { throw 'CX Interact window, object and policy checks failed.' }
 } finally {
     $env:CX_SELFCHECK = $beforeChecks

@@ -9,12 +9,13 @@ namespace NWNAnalog.Upgrade;
 
 // Give CX's own test world the installed window key reader. Its existing
 // queue, object facts and action observations stay with the upstream suite.
-internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.WindowKeys keys, IWindowKeymap? game = null) : IInteractWindow
+internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.WindowKeys keys,
+    IWindowKeymap? game = null, IReadOnlyList<QueuedAction>? queue = null) : IInteractWindow
 {
     public KeyNames.WindowKeys WindowKeys => keys;
     public Vector3 Player => world.Player;
     public IReadOnlyList<Thing> Things => world.Things;
-    public IReadOnlyList<QueuedAction> QueuedActions => world.QueuedActions;
+    public IReadOnlyList<QueuedAction> QueuedActions => queue ?? world.QueuedActions;
     public uint Crosshair => world.Crosshair;
     public uint Lock => world.Lock;
     public bool KeysFree => world.KeysFree;
@@ -60,6 +61,8 @@ internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.Windo
             }
 
             Expect(true);
+            var engine = new InteractEngineWorld(new InteractPressCheck());
+            Console.WriteLine($"CX Interact press gate module={GameGate.InModule} world={GameGate.InWorld} photo={photo} app={CX.Services.Camera.CameraService.App()} free={engine.KeysFree}");
             Expect(false, gameplay: false);
             Expect(false, focus: false);
             Expect(false, typing: true);

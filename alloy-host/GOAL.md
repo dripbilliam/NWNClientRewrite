@@ -1917,6 +1917,12 @@ Verified origin/perf/alloy-renderer at 8abb6d0b0b91f674ffceaae64abbc065f4c20ac4 
 
 Permit only GameKeymap.cs on nwnanalog/update-v0186 to share its existing Action, ActionOf and Name operations with the current window's real key slots, ordered full bindings and actions, table cell and localized text. Isolate input access and the two description sources in a named keymap bridge. Preserve the original game calls, slot and action limits, first match, walk limit, modifier handling, spelling, key conflict priority, settings and acceptance behavior. No manufactured game records, replacement lookup or changes to the original checkout.
 
+### 262. Self-approved #46 v0.18.6 Interact press inputs
+
+Verified origin/perf/alloy-renderer at 43c1a567d7ec3fad4fd1993645bc5440be0dd621 and matching standalone bundle 156713282a4f4d2345853976d5645effe7aa7515 before this exception. Direct InteractEngineWorld reads on the installed build returned an empty queue, invalid crosshair and false sight without the original panel, player and area pointers. A separate raw input probe failed CS1955 for Crosshair and CS0122 for EyeHeight and MaxActionQueue. The NWNAnalog receiver retains all server actions in order. The previous press path exposed every row, while RefreshQueue admits the current action and at most 64 following it. The host also duplicated the hover gate and one-metre eye offsets. Lock is publicly readable and requires no change.
+
+On nwnanalog/update-v0186 permit only an optional native press source in InteractEngineWorld, its declaration and shared input sites for Crosshair, Sees and RefreshQueue. Bind actual current and queued action fields, the live hovered object ID and the existing CX area walkmesh ray in a named press bridge. Keep eye height, button admission, action camera gate and queue bounds in the original CX methods. Release the borrowed press data on all exits. Preserve the original game path, hit query, lock, Rust selection, cancellation and server authority. No fabricated player, panel or area, no new targeting mode and no changes to the pristine checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

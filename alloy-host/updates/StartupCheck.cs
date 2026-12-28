@@ -175,7 +175,7 @@ internal static class StartupCheck
                 if (line.Contains("PhotoMode") || line.Contains("PhotoPanel")) Console.WriteLine(line);
             return;
         }
-        if (args is ["--interact-original", var keysPath])
+        if (args is ["--interact-original", var keysPath, var queuePath])
         {
             using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
             if (!KnobFile.Holding) throw new InvalidOperationException("Interact checks require the boot hold.");
@@ -223,6 +223,7 @@ internal static class StartupCheck
             InteractKeyCheck.Run(interactWindow, log);
             InteractObjectCheck.Run();
             new InteractKeymapCheck(notes.RootElement).Run(interactWindow);
+            new InteractPressCheck().Run(queuePath, interactWindow);
             if (Environment.GetEnvironmentVariable("NWNANALOG_INTERACT_EXITS") is { Length: > 0 } exitPath)
                 InteractObjectCheck.Exits(exitPath);
             if (!new Checker(log).ExpectFlushed() || !door || !transition || !cycle || !kept || !priority || !remaining)

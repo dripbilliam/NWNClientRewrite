@@ -361,8 +361,10 @@ public static unsafe partial class LiveClient
         }
     }
 
-    private sealed class InteractWorld : IInteractWindow
+    private sealed class InteractWorld : IInteractWindow, IInteractPress
     {
+        private readonly InteractEngineWorld _engine;
+        internal InteractWorld() => _engine = new InteractEngineWorld(this);
         internal InteractArea? Active;
         internal int? Generation;
         internal long LastView;
@@ -377,7 +379,9 @@ public static unsafe partial class LiveClient
         public Vector3 Player { get; private set; }
         public uint Crosshair => Input.Crosshair;
         public uint Lock => Input.Lock;
-        public IReadOnlyList<QueuedAction> QueuedActions => _queue;
+        public IReadOnlyList<QueuedAction> QueuedActions { get; private set; } = [];
+        uint IInteractPress.Hovered => Input.Hovered;
+        ReadOnlySpan<QueuedAction> IInteractPress.Actions => CollectionsMarshal.AsSpan(_queue);
         private InteractArea Input
         {
             get
@@ -402,6 +406,8 @@ public static unsafe partial class LiveClient
             finally
             {
                 _things.Clear();
+                _engine.ReleasePress();
+                QueuedActions = [];
                 _queue.Clear();
                 Player = default;
                 _press = null;
@@ -437,10 +443,11 @@ public static unsafe partial class LiveClient
                 Player = player;
                 input.Hovered = hovered;
                 input.ActionHeld = MouseLookService.ActionHeld;
-                input.Crosshair = input.ActionHeld ? hovered : TypingSignal.ObjectInvalid;
-                input.Lock = TabTargetService.Lock is var id && id != 0 ? id : TypingSignal.ObjectInvalid;
+                input.Crosshair = _engine.Crosshair;
+                input.Lock = _engine.Lock;
+                QueuedActions = _engine.QueuedActions;
                 input.Things = _things.Count;
-                input.Queued = _queue.Count;
+                input.Queued = QueuedActions.Count;
                 ++input.Picks;
                 HitFeed.Sync();
                 return _things;
@@ -478,7 +485,9 @@ public static unsafe partial class LiveClient
             catch (Exception error) { world._failure ??= error; return -1; }
         }
 
-        public bool Sees(Vector3 from, Vector3 to)
+        public bool Sees(Vector3 from, Vector3 to) => _engine.Sees(from, to);
+
+        bool IInteractPress.ClearLineOfSight(Vector3 from, Vector3 to)
         {
             // Called by CX's unmanaged sight trampoline. Defer any exception
             // until Rust returns, before accepting an action or showing feedback.
@@ -487,7 +496,7 @@ public static unsafe partial class LiveClient
                 var input = Input;
                 if (_area is not { } area || area.Generation != input.Generation || !SceneDb.Scenes.Valid(area.Scene))
                     throw new InvalidOperationException("Retired CX Interact scene.");
-                var query = HitQuery.Ray(area.Scene, from + Vector3.UnitZ, to + Vector3.UnitZ, statics: false);
+                var query = HitQuery.Ray(area.Scene, from, to, statics: false);
                 query.Ground = false;
                 query.Objects = false;
                 query.WalkMesh = true;
