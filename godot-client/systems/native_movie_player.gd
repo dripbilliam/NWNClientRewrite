@@ -90,7 +90,6 @@ func play(clips: Array, volume: float=1.0, verify_audio: bool=false) -> bool:
 	var arguments := PackedStringArray([worker,"--install="+install,"--clips="+",".join(clips),
 		"--runtime-home="+home,"--volume="+str(clampf(volume,0.0,1.0)),
 		"--transport-port="+str(listener.get_local_port()),"--transport-token="+token])
-	arguments.append("--alloy-rgba=true")
 	if verify_audio: arguments.append("--verify-audio=true")
 	child_pid = OS.create_process(executable,arguments,false)
 	if child_pid <= 0:

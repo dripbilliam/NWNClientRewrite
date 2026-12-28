@@ -9,6 +9,7 @@ param(
     [string]$DialogModule,
     [switch]$CheckNuiChild,
     [switch]$CheckMissingWaterNoise,
+    [switch]$CheckMovies,
     [switch]$MenuOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -187,6 +188,21 @@ try {
 }
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-unequip
 if ($LASTEXITCODE) { throw 'CX inventory command or packet did not match the installed equipment.' }
+if ($CheckMovies) {
+    $movieLog = Join-Path $fixture 'movie-window.txt'
+    try {
+        $env:CX_SELFCHECK = $null
+        & "$tools/dotnet.exe" "$bin/NWNAnalog.AlloyHost.dll" --movie-window "$root/node_modules/electron/dist/electron.exe" "$source/tools/native-movie-worker.cjs" $game *> $movieLog
+        if ($LASTEXITCODE -or
+            !(Select-String -LiteralPath $movieLog -SimpleMatch '720x480 from the decode, letterboxed at 533x400 into the 640x400 screen' -Quiet) -or
+            !(Select-String -LiteralPath $movieLog -SimpleMatch 'CX movie decoder=closed audio=decoded,muted cancel=withdrawn native=retired' -Quiet)) {
+            Get-Content $movieLog -Tail 12
+            throw 'CX installed movie startup, presentation or withdrawal failed.'
+        }
+        Select-String -LiteralPath $movieLog -Pattern '^CX movie ' | ForEach-Object { $_.Line }
+    }
+    finally { $env:CX_SELFCHECK = $beforeChecks }
+}
 if ($MenuOnly) { return }
 # Only the gameplay producer runs here. Its admitted physical records are
 # consumed below by the isolated v0.18.6 player window on both catalogs.

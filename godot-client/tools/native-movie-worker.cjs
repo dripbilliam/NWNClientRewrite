@@ -14,7 +14,6 @@ const token=argument('transport-token');
 const clips=(argument('clips')??'').split(',');
 const gain=Number(argument('volume')??'1');
 const verifyAudio=argument('verify-audio')==='true';
-const alloyRgba=argument('alloy-rgba')==='true';
 if(!install||!path.isAbsolute(install)||!profile||!path.isAbsolute(profile)||!Number.isInteger(port)||port<1||port>65535||
  !/^[a-f0-9]{64}$/.test(token??'')||clips.length>20||
  clips.some(clip=>!/^[a-z0-9_]{1,32}$/.test(clip))||!Number.isFinite(gain))process.exit(2);
@@ -28,7 +27,7 @@ app.commandLine.appendSwitch('no-first-run');
 app.commandLine.appendSwitch('force-device-scale-factor','1');
 protocol.registerSchemesAsPrivileged([{scheme:'nwn-movie',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
 
-let window,rendering=false,frameInFlight=false,stopping=false,clipActive=false,skipPending=false;
+let window,frameInFlight=false,stopping=false,clipActive=false,skipPending=false;
 let acknowledgeFrame;
 const transport=createConnection({host:'127.0.0.1',port},()=>transport.write(token));
 transport.setNoDelay(true);
@@ -62,7 +61,6 @@ transport.on('data',bytes=>{
 function shutdown(code,flush=false){
  if(stopping)return;
  stopping=true;
- rendering=false;
  window?.destroy();
  const exit=()=>app.exit(code);
  if(flush)transport.end(exit);
@@ -70,7 +68,7 @@ function shutdown(code,flush=false){
 }
 
 const html=`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self'; style-src 'unsafe-inline'">
-${alloyRgba?'':'<style>html,body,video{margin:0;width:100%;height:100%;background:#000}video{display:block;object-fit:contain}</style>'}<video playsinline></video>`;
+<video playsinline></video>`;
 
 async function browserOpen(){
  window=new BrowserWindow({width:640,height:480,show:false,focusable:false,useContentSize:true,
@@ -91,15 +89,6 @@ async function browserOpen(){
  });
  window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  window.webContents.on('will-navigate',event=>event.preventDefault());
- if(!alloyRgba)window.webContents.on('paint',(_event,_dirty,image)=>{
-  if(!rendering||frameInFlight)return;
-  const size=image.getSize();
-  if(size.width<1||size.height<1||size.width>1280||size.height>720)return;
-  const surface=image.toBitmap({scaleFactor:1});
-  if(surface.length!==size.width*size.height*4)return;
-  frameInFlight=true;
-  packet(1,surface,size);
- });
  await window.loadURL('nwn-movie://local/');
 }
 
@@ -130,11 +119,10 @@ async function playClip(){
   const video=document.querySelector('video');
   let frames=0,maxPcm=0,complete=false,frameCallback=0,stallTimer;
   const audio=globalThis.movieAudio;
-  const direct=${alloyRgba};
   // The first request comes with play(). A new request arrives only after
   // the client has consumed the previous frame. The media clock never waits.
   let requested=resolve,copying=false,ending=false;
-  if(direct)globalThis.nextMovieFrame=()=>new Promise(take=>{requested=take;});
+  globalThis.nextMovieFrame=()=>new Promise(take=>{requested=take;});
   function finish(outcome){
    if(complete)return;
    if(outcome==='ended'&&copying){ending=true;return;}
@@ -146,7 +134,7 @@ async function playClip(){
    video.onerror=null;
    globalThis.skipMovie=null;
    const end={outcome,frames,maxPcm,mediaTime:video.currentTime};
-   if(direct)globalThis.nextMovieFrame=requested?null:()=>end;
+   globalThis.nextMovieFrame=requested?null:()=>end;
    requested?.(end);
    requested=null;
   }
@@ -182,7 +170,7 @@ async function playClip(){
    }
    armTimeout();
    frameCallback=video.requestVideoFrameCallback(presented);
-   if(direct&&requested&&!copying)void deliver();
+   if(requested&&!copying)void deliver();
   }
   globalThis.skipMovie=()=>finish('skipped');
   video.onended=()=>finish('ended');
@@ -196,7 +184,6 @@ async function playClip(){
    await video.play();
   }catch{finish('failed');}
  })`,true);
- if(!alloyRgba)return result;
  // The renderer settles with either one decoded plane or the clip's final
  // status. Drain even the last ACK before allowing the next clip to load.
  let decoded;
@@ -238,18 +225,12 @@ async function run(){
   if(stopping)return;
   let result={outcome:skipPending||metadata?.skipped?'skipped':'failed',frames:0,maxPcm:0};
   if(metadata?.width>0&&metadata.height>0&&!skipPending){
-   if(!alloyRgba){
-    const scale=Math.min(1,1280/metadata.width,720/metadata.height);
-    window.setContentSize(Math.max(1,Math.round(metadata.width*scale)),Math.max(1,Math.round(metadata.height*scale)));
-   }
    status({event:'playing',name,...metadata});
-   rendering=true;
    result=await playClip();
-   rendering=false;
   }
   clipActive=false;
   if(!stopping)status({event:'clip-ended',name,...result});
-  if(alloyRgba&&!stopping&&(result.outcome==='failed'||(result.outcome==='ended'&&!result.frames)))
+  if(!stopping&&(result.outcome==='failed'||(result.outcome==='ended'&&!result.frames)))
    throw Object.assign(Error('Movie decoder unavailable'),{code:'MOVIE_DECODE_FAILED'});
  }
  if(!stopping){packet(3,Buffer.alloc(0));shutdown(0,true);}

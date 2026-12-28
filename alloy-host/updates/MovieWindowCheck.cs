@@ -31,12 +31,13 @@ internal static class MovieWindowCheck
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        // verify-audio places a zero-gain output after the decoder's analyser.
         var start = new ProcessStartInfo(electron)
         {
             UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
             ArgumentList = { worker, "--install=" + install, "--runtime-home=" + Path.Combine(root, "decoder"),
                 "--transport-port=" + ((IPEndPoint)listener.LocalEndpoint).Port, "--transport-token=" + token,
-                "--volume=0", "--verify-audio=true", "--alloy-rgba=true", "--clips=" + string.Join(',', clips) }
+                "--volume=1", "--verify-audio=true", "--clips=" + string.Join(',', clips) }
         };
         start.Environment.Remove("ELECTRON_RUN_AS_NODE");
         using var decoder = Process.Start(start) ?? throw new IOException("Movie decoder did not start.");
@@ -109,7 +110,7 @@ internal static class MovieWindowCheck
                 }
                 int before = MovieService.StandaloneDraws;
                 long presents = vk.Presents;
-                bool cancel = index == 3 && drawn >= 2;
+                bool cancel = index == 3 && drawn >= 24;
                 if (!cancel) frames.Run(FramePhase.Start);
                 MovieService.ShowStandalone(rgba, w, h, displayW, displayH);
                 if (!MovieService.StandalonePending || !MovieService.OnScreen)
@@ -142,7 +143,8 @@ internal static class MovieWindowCheck
         }
         if (decoder.ExitCode != 0 || index != clips.Length || !audio || !cancelled ||
             MovieService.StandaloneArmed || MovieService.OnScreen || MovieService.StandaloneDraws != 0)
-            throw new InvalidDataException("Incomplete movie shutdown.");
+            throw new InvalidDataException($"Movie exit={decoder.ExitCode} clips={index} audio={audio} cancelled={cancelled} " +
+                $"armed={MovieService.StandaloneArmed} screen={MovieService.OnScreen} draws={MovieService.StandaloneDraws}.");
         Console.WriteLine("CX movie decoder=closed audio=decoded,muted cancel=withdrawn native=retired");
     }
 }

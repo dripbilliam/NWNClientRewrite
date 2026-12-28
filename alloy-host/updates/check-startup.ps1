@@ -6,10 +6,12 @@ param(
     [string]$CMake,
     [string]$Key,
     [switch]$CheckNuiChild,
+    [switch]$CheckMovies,
     [switch]$Fetch
 )
 
 $ErrorActionPreference = 'Stop'
+if ($CheckMovies -and !$Key) { throw 'The installed movie check requires -Key.' }
 if ($CheckNuiChild -and !$Key) { throw 'The installed NUI child check requires -Key.' }
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $stage = (Resolve-Path -LiteralPath $BuildRoot).Path
@@ -110,6 +112,12 @@ try {
         if ($LASTEXITCODE) { throw "Photo service failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib camera::photo_bridge:: -- --test-threads=1
         if ($LASTEXITCODE) { throw "Photo window interface failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib movie_plate_fit_fixes_div_by_zero_and_on_screen_saturates
+        if ($LASTEXITCODE) { throw "Movie fit failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_host --lib movie_on_screen_pending_dispatch_and_plate_fit
+        if ($LASTEXITCODE) { throw "Native movie dispatch failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib -- movie_context_refuses_missing_or_sealed_hosts ffi_roundtrips_seam_assets_and_services --test-threads=1
+        if ($LASTEXITCODE) { throw "Movie interface failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib camera::film:: -- --test-threads=1
         if ($LASTEXITCODE) { throw "Flight motion failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_core --lib alloy::sky::world::tests
@@ -207,7 +215,7 @@ try {
         }
         & $dotnet "$run/bin/StartupCheck.dll" --material (Resolve-Path -LiteralPath $Key).Path
         if ($LASTEXITCODE) { throw 'Installed CX material check failed' }
-        & "$PSScriptRoot/check-texture-session.ps1" -BuildRoot $stage -Key $Key -RustLibrary $built -CheckNuiChild:$CheckNuiChild
+        & "$PSScriptRoot/check-texture-session.ps1" -BuildRoot $stage -Key $Key -RustLibrary $built -CheckNuiChild:$CheckNuiChild -CheckMovies:$CheckMovies
     } else {
         Write-Output 'Installed material and texture session checks skipped. Supply -Key with nwn_base.key to run it.'
     }
