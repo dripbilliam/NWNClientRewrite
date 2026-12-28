@@ -92,6 +92,10 @@ internal static unsafe class InventoryFrameCheck
             bool same = surface.DrawContent == primary.DrawContent && surface.DrawOver == primary.DrawOver;
             Console.WriteLine($"CX inventory frame reentry={reentry} shared={same} player={first.Model.Count}/{first.H}/{p} associate={second.Model.Count}/{second.H}/{a} layers={left.Length}/{right.Length}");
             catalog.VerifyInventoryFrames(sheets);
+            var skin = InventoryService.InventorySkin;
+            Console.WriteLine($"CX inventory skin reentry={reentry} native={Theme.IsNative} armed={skin.Armed} missing={skin.Missing}");
+            if (Theme.IsNative && (!skin.Armed || skin.Missing.Length != 0))
+                throw new InvalidDataException($"Missing inventory skin {skin.Missing}.");
             if (!first.Open || !second.Open || same || first.Model.Count != ownBag.Count ||
                 first.H <= 0 || p != left.Length || second.Model.Count != otherBag.Count || second.H <= 0 ||
                 a != right.Length || !second.ReadOnly || first.ReadOnly || second.Model.Awaiting >= 0 ||
@@ -316,6 +320,8 @@ internal static unsafe class InventoryFrameCheck
             ownIcons.Dispose();
             InventoryKnobs.Enabled.SetTransient(enabled);
         }
+        if (InventoryService.InventorySkin is not (false, ""))
+            throw new InvalidDataException("Inventory skin state survived release.");
         if (player.CursorPixel != null || !InventoryService.CheckGoldDetached || InventoryNative.Gold() != 0)
             throw new InvalidDataException("Gold state survived inventory retirement.");
         if (ItemArtwork.Standalone || owners.Count != 0 || TextRig.InventoryHasFaces() || !previous.SequenceEqual(UiHost.Windows))

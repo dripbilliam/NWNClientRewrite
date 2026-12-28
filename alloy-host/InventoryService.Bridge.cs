@@ -35,6 +35,8 @@ namespace CX.Services.Inventory
         private static TargetFire.CoverPick? _ownerCover;
         private static (ExtenderLog Log, HookService Hooks)? _device;
         internal static InventoryInput? StandaloneInput { get; private set; }
+        // Draw takes a view and its scale state. Both views use the same ThemedSkin.
+        internal static (bool Armed, string Missing) InventorySkin => (_skin.Raw.Armed, _skin.Raw.Missing);
         internal static InventoryWindow StandaloneWindow => _viewAttached ? _inv :
             throw new InvalidOperationException("No attached CX player inventory.");
         private static string PolicyPrefix => InventoryKnobs.G.Name + ".";

@@ -203,7 +203,7 @@ try {
     if($LASTEXITCODE){throw 'Unbound runtime control failed'}
     Copy-Item -LiteralPath $built -Destination "$run/bin/cxrs.dll" -Force
     if((Get-FileHash "$run/bin/cxrs.dll").Hash -ne (Get-FileHash $built).Hash){throw 'Mismatched startup runtime'}
-    foreach ($case in '--clock-only', '--weather-only', '--dialog-rows', '--radial-only', '--gate-only', '--gate-no-draw', '--gate-stats', '--photo-startup', '--server-receiver', '--login-original', '--login-standalone', '--check-server-link') {
+    foreach ($case in '--clock-only', '--weather-only', '--dialog-rows', '--radial-only', '--gate-only', '--gate-no-draw', '--gate-stats', '--photo-startup', '--server-receiver', '--login-original', '--login-standalone', '--check-server-link', '--check-inventory-focus') {
         & $dotnet "$run/bin/StartupCheck.dll" $case
         if ($LASTEXITCODE) { throw "Startup input check failed for $case" }
     }

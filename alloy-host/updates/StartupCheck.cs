@@ -29,6 +29,11 @@ internal static class StartupCheck
             Console.WriteLine(NWNAnalog.AlloyHost.ServerLinkCheck.Run());
             return;
         }
+        if (args is ["--check-inventory-focus"])
+        {
+            Console.WriteLine(NWNAnalog.AlloyHost.LiveArea.CheckInventoryFocus());
+            return;
+        }
         RustHost.Attach(log);
         if (args is ["--session-textures"] &&
             Environment.GetEnvironmentVariable("NWNANALOG_NUI_SOLVE_PROFILE") is { Length: > 0 } profile)
