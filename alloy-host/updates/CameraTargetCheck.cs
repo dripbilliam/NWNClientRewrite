@@ -90,6 +90,7 @@ internal sealed partial class LiveArea
                 if (!turned || !tilted || steps >= 180 || follow.Yaw == 16 || input.ChaseSuppressed == 0 ||
                     DbCamera.PosOf(camera) == start || RustHost.TabTargetStats().Aim != (locked ? 2 : 0))
                     throw new InvalidDataException($"CX target camera did not settle. Yaw={follow.Yaw} pitch={follow.Pitch} steps={steps} aim={RustHost.TabTargetStats().Aim} chase={input.ChaseSuppressed}.");
+                CheckTargetDrive(camera, player.AiFlags, target.Id, locked);
                 retired = input;
             }
             finally { CameraWindow.ReleaseFollow(camera); }

@@ -122,12 +122,35 @@ func _admit_subjects() -> bool:
 func _receive(id: int, point: Vector3) -> void:
 	world.motion.observe(id, {"position":point, "animation":0, "path":[]}, false, {}, false, true)
 
+# Stage a real installed run binding, without flushing it to any sender.
+# This offscreen world has no gameplay surface or focused desktop.
+func _stage_drive_key() -> bool:
+	var keys := preload("res://systems/native_key_bindings.gd").new()
+	keyboard = Keyboard.new()
+	root.add_child(keyboard)
+	keyboard.add_child(keys)
+	keys.install(_installed_table("keymap"))
+	if not _require(keys.bindings_ready, keys.failure): return false
+	keyboard.context_query = _keyboard_subject
+	keyboard.end_prediction = world.end_drive
+	_alloy_renderer.bind_drive(keyboard)
+	keyboard.set_key_bindings(keys)
+	keyboard.set_frame_input_admission(true)
+	keyboard.require_focus = false
+	var event := InputEventKey.new()
+	event.physical_keycode = keys.native_chord(keys.active.normal.values[90]).key
+	event.pressed = true
+	return _require(keyboard.mapped_input(event, true) and keyboard.held.has(KEY_W)
+			and keyboard.physical_held.has(event.physical_keycode) and keyboard.input_pending
+			and keyboard.stats.admission_events == 1 and not keyboard.request_serial, "pending mapped drive")
+
 func _control_gap() -> bool:
 	var motion: Dictionary = world.motion.objects[SUBJECT]
 	var previous: Vector3 = motion.render
 	var stable: bool = _alloy_renderer.area_clock_version == 18
 	var state: Dictionary = controller.follow_state.state
 	if stable:
+		if not _stage_drive_key(): return false
 		controller.orbit(Vector2(12, 0))
 		controller.follow_state.input({"zoom":1.0})
 		_sample_subject()
@@ -138,7 +161,7 @@ func _control_gap() -> bool:
 		var actor: CameraActor = world.instances[SUBJECT]
 		world.instances.erase(SUBJECT)
 		var kept: bool = _sync_camera_subject() and is_same(_alloy_renderer._follow_receipt, _previous_follow) \
-				and controller.alloy_follow_controls() == staged
+				and controller.alloy_follow_controls() == staged and keyboard.input_pending and keyboard.held.has(KEY_W)
 		world.instances[SUBJECT] = actor
 		if not _require(kept, "model replacement retired current player"): return false
 	world.receive_delta([], [], 0x7f000000)
@@ -157,6 +180,12 @@ func _control_gap() -> bool:
 	if not _require(_alloy_renderer._controlled_focus(world, true) == previous,
 			"same-area control did not resume"): return false
 	if not _publish("control restored", stable, 0): return false
+	if stable:
+		keyboard.flush_input_frame()
+		if not _require(keyboard.held.is_empty() and keyboard.physical_held.is_empty() and not keyboard.input_pending
+				and keyboard.stats.admission_cancelled_events == 1 and keyboard.stats.admission_flushes == 0
+				and not keyboard.moving and keyboard.owner_identity.is_empty() and keyboard.cx_drive_stats.is_empty()
+				and keyboard.request_serial == 0, "withdrawn drive crossed the same-player gap"): return false
 	# A real assigned player without a finite position still fails admission.
 	var invalid := Output.new()
 	motion.render = Vector3.INF
@@ -493,7 +522,7 @@ func _visit(area: Dictionary, start: Vector3) -> bool:
 		var subject := CameraActor.new()
 		subject.object_id = id
 		world.instances[id] = subject
-		var motion := {"position":start,"orientation":[0,1,0],"animation":0,"walkRate":2000,"runRate":4000,"field700":0}
+		var motion := {"position":[start.x,start.y,start.z],"orientation":[0,1,0],"animation":0,"walkRate":2000,"runRate":4000,"field700":0}
 		world.motion.observe(id, motion, true)
 		# The native session receives object fields as JSON numbers. Keep
 		# the first area typed and test the real wire representation on rejoin.
@@ -539,6 +568,9 @@ func _visit(area: Dictionary, start: Vector3) -> bool:
 	retired = _require(stats.generation == -1 and stats.actors == 0 and stats.pieces == 0 and stats.worldCamera == 0
 			and stats.worldScene == 0 and stats.textureReferences == 0 and stats.presents == 0
 			and stats.modelRetirement.remaining == 0 and stats.modelRetirement.held.is_empty(), "camera retirement") and retired
+	if is_instance_valid(keyboard):
+		keyboard.free()
+		keyboard = null
 	for owner in world.instances.values(): owner.free()
 	world.instances.clear()
 	world.free()

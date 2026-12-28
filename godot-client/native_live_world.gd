@@ -1211,7 +1211,17 @@ func _sync_camera_subject() -> bool:
 	if _camera_control.get("world") == owner and _camera_control.generation == epoch:
 		if _camera_control.id == id and (id == -1 or CameraLifetime.matches(actor, _camera_control.identity)):
 			return true
-		if _camera_control.id != -1 and not _alloy_renderer.withdraw_camera_follow(world): return false
+		if _camera_control.id != -1:
+			# A withdrawal and re-entry may arrive before the next input flush.
+			# Retire pending keys here, without sending a stop for a new owner.
+			if is_instance_valid(keyboard): keyboard.stop(false)
+			# The old body can still be present. End only its own held preview.
+			var former: int = _camera_control.id
+			var prior: Dictionary = world.desired.get(former, {}).get("object", {})
+			if prior.get("id") == former and CameraLifetime.matches(prior, _camera_control.identity) \
+					and world.motion.objects.get(former, {}).get("driveHeld", false):
+				world.end_drive(former)
+			if not _alloy_renderer.withdraw_camera_follow(world): return false
 		if entry_camera.anchored and is_instance_valid(controller): controller.retire_follow_subject()
 	elif id == -1:
 		# The new area's first snapshot may still be arriving.
@@ -1713,9 +1723,17 @@ func _install_drive_input() -> bool:
 
 func keyboard_context() -> Dictionary:
 	if loading_blocks_gameplay(): return {}
-	if closing or not is_instance_valid(world) or not world.ready_for_control() or not world.motion.objects.has(world.controlled_id): return {}
+	if closing or not is_instance_valid(world) or not world.ready_for_control(): return {}
+	return _keyboard_subject()
+
+func _keyboard_subject() -> Dictionary:
+	if not world.motion.objects.has(world.controlled_id): return {}
 	var state: Dictionary=world.motion.objects[world.controlled_id]
 	var object: Dictionary=world.desired.get(world.controlled_id,{}).get("object",{})
+	# stop(false) may run after the new record has replaced its predecessor.
+	# Never end a preview on the incoming player, even for a reused motion ID.
+	if _camera_control.get("world") == world.get_instance_id() and _camera_control.generation == epoch \
+			and (_camera_control.id != world.controlled_id or not CameraLifetime.matches(object, _camera_control.identity)): return {}
 	var replicated: Dictionary=object.get("replicated",{})
 	var position: Array=replicated.get("position",[])
 	if position.size()<3: return {}

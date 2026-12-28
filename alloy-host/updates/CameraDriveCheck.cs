@@ -7,6 +7,64 @@ namespace NWNAnalog.AlloyHost;
 
 internal sealed partial class LiveArea
 {
+    // Same player and solved camera, first with a one-shot selection and
+    // then a real persistent TabTarget lock. Exercise both drive permission
+    // inputs. These are previews with no network send or heading receipt.
+    private static void CheckTargetDrive(DbId camera, int flags, uint target, bool locked)
+    {
+        var profile = CameraModes.TopDown;
+        if (profile.Drive.Enforced || profile.Face.Enforced || profile.SideRun.Enforced ||
+            TabTargetService.Lock != target || TabTargetService.LockedOn != locked)
+            throw new InvalidDataException("Unexpected CX drive target or mode.");
+
+        DriveWindow.WindowDrive Preview(int enabled, int turn, int strafe, int reason)
+        {
+            ref var world = ref CameraWindow.StandaloneInputs(camera);
+            var step = new DriveWindow.WindowDrive
+            {
+                CreatureType = world.CreatureType, AiFlags = flags, DriveEnabled = enabled,
+                ChaseSuppressed = world.ChaseSuppressed, ChaseWasIdle = world.ChaseWasIdle,
+                TurnLeft = turn, StrafeLeft = strafe
+            };
+            DriveWindow.BeforeStandalone(camera, ref step);
+            var reply = DriveWindow.AfterStandalone(step.Ticket, 0);
+            if (step.Why != reason || reply.Why != reason || reply.Sends != 0 ||
+                TabTargetService.Lock != target || TabTargetService.LockedOn != locked)
+                throw new InvalidDataException($"CX drive lock={locked} expected {reason} got {step.Why}, sends={reply.Sends}.");
+            return step;
+        }
+        try
+        {
+            if (!profile.Drive.Enforce("0")) throw new InvalidDataException("CX refused drive-off settings.");
+            var denied = Preview(0, 1, 0, 4);
+            var allowed = Preview(1, 1, 0, 4);
+            if (denied.TurnLeft != 1 || allowed.TurnLeft != 1 || denied.Active != 0 || allowed.Active != 0)
+                throw new InvalidDataException("CX changed the stock drive-off slots.");
+            Console.WriteLine($"CX stock drive permission off={denied.Why}/{allowed.Why} keys={denied.TurnLeft}/{allowed.TurnLeft} active={denied.Active}/{allowed.Active}");
+            profile.Drive.Release();
+            if (!profile.Drive.Enforce("1") || !profile.Face.Enforce("1") || !profile.SideRun.Enforce("0"))
+                throw new InvalidDataException("CX refused target drive settings.");
+            Preview(0, 1, 0, 8);
+            var turn = Preview(1, 1, 0, locked ? 0 : 12);
+            var release = Preview(1, 0, 0, 1);
+            var side = Preview(1, 0, 1, 0);
+            var idle = Preview(1, 0, 0, 1);
+            if (turn.TurnLeft != 0 || turn.TurnAxis != (locked ? 0 : 1) ||
+                turn.Forward != (locked ? 1 : 0) || release.Abort != (locked ? 1 : 0) ||
+                side.Forward != (locked ? 1 : 0) || side.StrafeLeft != (locked ? 0 : 1) ||
+                side.ChaseSuppressed != 1 || side.ChaseWasIdle != 0 ||
+                idle.Abort != 0 || idle.TurnAxis != 0 || RustHost.CameraDriveStats().Held != 0)
+                throw new InvalidDataException($"CX drive lock={locked} turn={turn.TurnAxis}/{turn.Forward} side={side.StrafeLeft}/{side.Forward} abort={release.Abort}/{idle.Abort}.");
+            Console.WriteLine($"CX target drive locked={locked} turn={turn.TurnAxis} run={turn.Forward} strafe={side.StrafeLeft} abort={release.Abort} denied=8 preview=unsent");
+        }
+        finally
+        {
+            profile.SideRun.Release();
+            profile.Face.Release();
+            profile.Drive.Release();
+        }
+    }
+
     // Exercise the installed world's real follow and native steering. Receipts
     // exercise sender boundaries without issuing movement on a public server.
     private static unsafe void CheckWindowDrive(DbId camera, Action<CameraService.Gate> tick)
