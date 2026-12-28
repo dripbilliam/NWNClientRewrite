@@ -200,7 +200,7 @@ internal sealed partial class LiveArea
             {
                 int next = model.Find("next");
                 if (next < 0) throw new InvalidDataException("Missing player list next hook.");
-                delta = -DbAnim.RestWorld(model, next).Translation.Y;
+                delta = -DbAnim.ModelRestPosition(model, next).Y;
             }
             finally { ModelCache.Release(model); }
         }

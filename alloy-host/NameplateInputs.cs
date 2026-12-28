@@ -254,7 +254,7 @@ internal sealed partial class LiveArea
             (model.Name.Length > 4 ? model.Name[4..] : "") + "_head_hit";
         int node = model.Find(hook);
         if (node < 0) return true;
-        Vector3 point = DbAnim.RestWorld(model, node).Translation;
+        Vector3 point = DbAnim.ModelRestPosition(model, node);
         if (!float.IsFinite(point.LengthSquared()))
             throw new InvalidDataException($"Invalid {hook} rest position on {model.Name}.");
         rest = point;

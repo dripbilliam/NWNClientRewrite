@@ -1,3 +1,4 @@
+using System.Numerics;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.Framework;
@@ -6,12 +7,54 @@ namespace NWNAnalog.Upgrade;
 
 internal static class ModelSessionCheck
 {
+    private static void CheckRestHooks()
+    {
+        // Independent references from nameplate_pixels_check.gd and
+        // blocker-asset-base-models-v1.json, before any world transform.
+        foreach (var (name, hook, expected) in new[] {
+            ("c_dummy", "HeadConjure", new Vector3(0, -.233786f, 3.01745f)),
+            ("plc_u02", "u02_head_hit", new Vector3(.00398437f, .0108252f, .533898f)) })
+        {
+            var model = ModelCache.Acquire(name) ?? throw new InvalidDataException($"Missing {name}.");
+            try
+            {
+                int node = model.Find(hook);
+                if (node < 0 || model.Nodes[node].Parent < 0)
+                    throw new InvalidDataException($"Missing child hook {hook}.");
+                var at = DbAnim.ModelRestPosition(model, node);
+                if (!float.IsFinite(at.LengthSquared()) || Vector3.Distance(at, expected) >= .001f)
+                    throw new InvalidDataException($"Wrong {hook} rest position {at}.");
+                Console.WriteLine($"CX model hook {name} {hook}={at}");
+            }
+            finally { ModelCache.Release(model); }
+        }
+
+        foreach (string resource in new[] { "ctl_ig_btn_pvp", "ctl_opt_btn_key", "ctl_pre_btn_char",
+            "ctl_cg_btn_snds", "ctl_cg_btn_famil", "ctl_cg_btn_dom", "ctl_cg_btn_feat",
+            "ctl_cg_btn_skill", "ctl_cg_btn_class" })
+        {
+            var row = ModelCache.Acquire(resource) ?? throw new InvalidDataException($"Missing {resource}.");
+            try
+            {
+                int next = row.Find("next");
+                if (next < 0) throw new InvalidDataException($"Missing next hook in {resource}.");
+                var at = DbAnim.ModelRestPosition(row, next);
+                if (!float.IsFinite(at.LengthSquared()) || at.Y >= 0 ||
+                    (resource == "ctl_ig_btn_pvp" && MathF.Abs(at.Y + .31f) > .001f))
+                    throw new InvalidDataException($"Invalid next hook in {resource}: {at}.");
+                Console.WriteLine($"CX model hook {resource} next={at}");
+            }
+            finally { ModelCache.Release(row); }
+        }
+    }
+
     internal static void Run(SessionCatalog source, ExtenderLog log)
     {
         const string name = "plc_x0_jar";
         ModelCache.Attach(log);
         long over = ModelCache.OverReleases, recovered = ModelCache.Recovered;
         int reads = source.ModelReads;
+        int generationReads;
         source.InstallModels();
         try
         {
@@ -52,6 +95,10 @@ internal static class ModelSessionCheck
             finally { ModelCache.Release(first); }
             if (ModelCache.Holds(first) || ModelCache.OverReleases != over || ModelCache.Recovered != recovered)
                 throw new InvalidDataException("Detached model lifetime failed.");
+            generationReads = source.ModelReads - reads;
+            CheckRestHooks();
+            if (ModelCache.OverReleases != over || ModelCache.Recovered != recovered)
+                throw new InvalidDataException("Unexpected recovery or release of an installed hook model.");
         }
         finally
         {
@@ -60,6 +107,6 @@ internal static class ModelSessionCheck
         }
         if (ModelCache.Source != null || ModelCache.Resident != 0 || ModelCache.Finished != 0)
             throw new InvalidDataException("Model source did not close.");
-        Console.WriteLine($"CX model generation verified: {name}, {source.ModelReads - reads} worker reads including invalid MDL.");
+        Console.WriteLine($"CX model generation verified: {name}, {generationReads} worker reads including invalid MDL.");
     }
 }

@@ -76,7 +76,7 @@ internal sealed partial class LiveArea
             {
                 int next = model.Find("next");
                 if (next < 0) throw new InvalidDataException("Missing character chooser row spacing.");
-                int step = checked((int)MathF.Round(-DbAnim.RestWorld(model, next).Translation.Y / TextObjects.UnitPerPixel));
+                int step = checked((int)MathF.Round(-DbAnim.ModelRestPosition(model, next).Y / TextObjects.UnitPerPixel));
                 if (step <= 0) throw new InvalidDataException("Invalid character chooser row spacing.");
                 return step;
             }

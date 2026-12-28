@@ -21,7 +21,7 @@ internal static class NameplateWindowCheck
     internal static void Run(ExtenderLog log, DbId camera, DbId scene, Action present)
     {
         Inactive();
-        if (!GameGate.InModule || !TextRig.Ready || !NameplateKnobs.Enabled.V ||
+        if (!GameGate.InModule || !TextRig.Ready || NameplateKnobs.Enabled.Enforced || !NameplateKnobs.Enabled.V ||
             !SceneDb.Cameras.Valid(camera) || SceneDb.CamScene[camera.Index] != scene)
             throw new InvalidDataException("Missing installed nameplate area.");
         var before = UiHost.Windows.ToArray();

@@ -2109,6 +2109,12 @@ Carry the explicit #39 nameplate startup and release approval forward after veri
 
 On nwnanalog/update-v0186 allow only the NameplateService partial declaration, the bound source input at capability registration and Draw, and separation of the original window registration and status assignment from the executable hook block so both paths use them. Leave the original executable startup and Rust hook flags intact. Register the existing policy and options once. Keep the live camera, catalog and area admission, original ApplyMaster call before the first event, and release of that window, service state, skin and published hits in project NameplateService.Bridge.cs. This does not change the table, anchor selection, speech, captions, portrait lookup, input decisions or drawing.
 
+### 293. Use the existing DbAnim partial for #39 model hooks
+
+Verified origin/perf/alloy-renderer at 182e212bc4b43b43bb99765238b4a1d3ba28c894 with matching standalone bundle 114411a123fe77331f4b2c0a634dac42f3ef5203 before carrying forward the approved rest-pose read. The full v0.18.6 host compile rejected all four DbAnim.RestWorld calls with CS0122 in NameplateInputs, BrowserChooserRows, KeySettingsRows and PlayersRows. ModelDef.Find identifies the node, whose Position is relative to its parent. PartWorld needs a live part and includes placement and pose. The list row callers can have only an acquired model, and the overhead hook requires its authored position even after flattening or animation.
+
+Use only a project ModelRest.Bridge.cs accessor on the existing partial DbAnim to read the translation from its own RestWorld. Keep model acquisition, node lookup and release with their callers. No copy of the parent walk, change to CX accessibility, source edit, change to a pin or modification to a model.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

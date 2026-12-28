@@ -52,7 +52,7 @@ internal sealed partial class LiveArea
                 {
                     int next = model.Find("next");
                     if (next < 0) throw new InvalidDataException("Missing Controls next hook.");
-                    _keysStep = checked((int)MathF.Round(-DbAnim.RestWorld(model, next).Translation.Y / TextObjects.UnitPerPixel));
+                    _keysStep = checked((int)MathF.Round(-DbAnim.ModelRestPosition(model, next).Y / TextObjects.UnitPerPixel));
                     if (_keysStep <= 0) throw new InvalidDataException("Invalid Controls row step.");
                 }
                 finally { ModelCache.Release(model); }
