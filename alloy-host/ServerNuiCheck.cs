@@ -1945,10 +1945,23 @@ internal static class ServerNuiCheck
             Event("click", "next", 13, root.Document.Serial);
             Step();
             Step();
-            using var scrolled = JsonDocument.Parse(session.Next() ??
+            // With CX smoothing, a three-notch wheel may not have crossed
+            // the first row boundary yet. Keep pumping without further input.
+            long wheelDeadline = Environment.TickCount64 + 1500;
+            string? wheelReceipt = session.Next();
+            while (wheelReceipt == null && Environment.TickCount64 < wheelDeadline)
+            {
+                Thread.Sleep(10);
+                Step();
+                wheelReceipt = session.Next();
+            }
+            using var scrolled = JsonDocument.Parse(wheelReceipt ??
                 throw new InvalidOperationException("Pending click displaced a subsequent server list wheel."));
-            var moved = scrolled.RootElement.GetProperty("events")[0];
-            if (moved.GetProperty("type").GetString() != "range" || moved.GetProperty("element").GetString() != "rows" ||
+            var receipt = scrolled.RootElement;
+            var moved = receipt.GetProperty("events")[0];
+            if (receipt.GetProperty("token").GetInt32() != 13 || receipt.GetProperty("serial").GetInt64() != root.Document.Serial ||
+                receipt.GetProperty("events").GetArrayLength() != 1 || receipt.GetProperty("binds").GetArrayLength() != 0 ||
+                moved.GetProperty("type").GetString() != "range" || moved.GetProperty("element").GetString() != "rows" ||
                 moved.GetProperty("payload").GetProperty("a").GetInt32() <= 0 || session.Next() != null)
                 throw new InvalidOperationException("Unexpected list range after queued wheel.");
             int resident = root.HeldTexture("is_light", out int iw, out int ih);

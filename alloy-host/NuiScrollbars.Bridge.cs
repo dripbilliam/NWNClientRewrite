@@ -45,7 +45,8 @@ internal static unsafe class NuiScrollbarsInput
     }
 
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
-    internal static extern byte cxrs_nui_scroll_attach(nint ctx, nint hooks, Inputs* fields, nuint size);
+    internal static extern byte cxrs_nui_scroll_attach_with_visibility(nint ctx, nint hooks,
+        Inputs* fields, nuint size, Visibility* bars, nuint barsSize);
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_nui_scroll_detach(nint ctx);
 
@@ -58,11 +59,14 @@ internal static unsafe class NuiScrollbarsInput
             throw new InvalidOperationException("Invalid or duplicate scrollbar owner.");
         _ = (NuiKnobs.Enabled, NuiKnobs.Smooth, NuiKnobs.Thumb, NuiKnobs.NuiSounds);
         CX.Ui.UiMotion.SyncToRust();
+        _ = (NuiKnobs.AutoHide, NuiKnobs.HoverBars);
         Inputs fields = Read();
+        Visibility bars = ReadVisibility();
         var hooks = new HookService(log);
         try
         {
-            if (cxrs_nui_scroll_attach(ctx, hooks.RustHandle, &fields, (nuint)sizeof(Inputs)) != 1)
+            if (cxrs_nui_scroll_attach_with_visibility(ctx, hooks.RustHandle,
+                    &fields, (nuint)sizeof(Inputs), &bars, (nuint)sizeof(Visibility)) != 1)
                 throw new InvalidOperationException("CX refused the live scrollbar pair.");
         }
         catch { hooks.Dispose(); throw; }

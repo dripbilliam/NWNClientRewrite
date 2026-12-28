@@ -267,6 +267,9 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             '^CX hydration fade '
             '^CX scrollbar rows='
             '^CX scrollbar drag='
+            '^CX visibility list '
+            '^CX visibility fade-in='
+            '^CX visibility horizontal='
             '^CX scrollbar growth='
             '^CX hydration overlay='
             '^CX hydration name-only '
@@ -689,6 +692,10 @@ foreach ($sessionLog in $log,$modelLog) {
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX hydration oversized name=skipped valid=17 ready=immediate').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX hydration ordinary duplicate=refused withdrawn=clean disabled=released,skipped').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX scrollbar original installed=False native=2 ').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX visibility original installed=False native=2 ').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX visibility list active=255 away=0 dwell=0 row=\d+ hover=True$').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX visibility fade-in=[1-9]\d* fade-out=[1-9]\d* held=visible released=hidden motion=instant setting=live$').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX visibility horizontal=shown,hidden,shown fitted=absent withdrawing=[1-9]\d*$').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX scrollbar growth=live drag=paired page=3 audio=local,global,on foreign=refused').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX feedback detached=clean').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX widget current=nested rollback=parent,empty occlusion=front image=released cull=1 busy=refused withdrawal=once released=true').Count -ne 1) -or

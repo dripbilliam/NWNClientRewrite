@@ -1857,6 +1857,12 @@ Verified origin/perf/alloy-renderer at 2f7d0104710c44fba17c828cf8ad2561b2eee447 
 
 Self-approve only a child bridge declaration in rust/cx_host/src/services/nui/scrollbars.rs on nwnanalog/update-v0186 and the click cue connection there to CX's existing UI audio output while the standalone pair is bound. Use scrollbars/scrollbar_bridge.rs, the existing widget field bridge and NWNAnalog's NuiScrollbars bridges to provide the queue lifetime, actual mouse offsets and original handlers through the CX hook manager on the project's own nwnnui library. Release hooks, latch and glide state with that queue. Preserve original executable initialization, callback pairing, settings, sound decisions, motion, geometry, wheel and drag processing, draw and all other services.
 
+### 252. Supply #56 v0.18.6 native scrollbar visibility inputs through the existing bridges
+
+Verified origin/perf/alloy-renderer at 71b39d399f386a393ddccc1d04bb9fb36796df6e with matching isolated bundle 21e441dfaff665ee3d346cd417afdb6c2971cc17 before this exception. The project supplied both real Nuklear panel functions and their layout. RustHost.NuiScrollbarHideInit declined without the executable. With HoverBars enabled the installed list stayed at alpha 255 for eight spaced frames after departure. The earlier pair starts inside the scrollbar and cannot see the pre-call panel, style, target or command range. Executable style offsets differ from the native context. The original registration depends on the executable identity and both generated symbols.
+
+Self-approve only extending scrollbars/scrollbar_bridge.rs and widget/widget_bridge.rs on nwnanalog/update-v0186 to register CX's original two panel callbacks on NWNAnalog's own native functions, bind the verified style and size fields, validate the existing buffer and panel offsets and release all corresponding references and fade state with the queue. No additional edits to original CX files. Preserve CX's fit, hover, alpha, timing, scrolling and command processing, including ordinary executable startup.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
