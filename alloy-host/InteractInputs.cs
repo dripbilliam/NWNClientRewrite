@@ -419,7 +419,7 @@ public static unsafe partial class LiveClient
                 {
                     _emitting = GCHandle.ToIntPtr(handle);
                     int result = input.Area(input.View, &player.X, &hovered, _emitting,
-                        (nint)(delegate* unmanaged<nint, uint, int, float*, float*, int, int*, int>)&EmitThing,
+                        (nint)(delegate* unmanaged<nint, uint, int, float*, float*, int, long*, uint*, int, int>)&EmitThing,
                         (nint)(delegate* unmanaged<nint, int, int, uint, int>)&EmitQueue);
                     _ = Input;
                     if (result != 0 || !float.IsFinite(player.LengthSquared()))
@@ -444,70 +444,21 @@ public static unsafe partial class LiveClient
         }
 
         [UnmanagedCallersOnly]
-        private static int EmitThing(nint context, uint id, int type, float* pos, float* outline, int count, int* facts)
+        private static int EmitThing(nint context, uint id, int type, float* pos, float* outline, int count,
+            long* facts, uint* roster, int players)
         {
             var world = _interact;
             if (world == null || context == 0 || world._emitting != context) return -1;
             try
             {
-                if (id == world.Input.Player || id == TypingSignal.ObjectInvalid || pos == null || facts == null ||
-                    (type == TabTargetCore.TypeTrigger ? outline == null || count is < 3 or > 255 : count != 0))
+                uint player = world.Input.Player;
+                if (id == player || id == TypingSignal.ObjectInvalid)
                     throw new InvalidDataException($"Invalid CX Interact object {id}.");
-                for (int i = 2; i < 12; i++)
-                    if ((uint)facts[i] > 1) throw new InvalidDataException($"Invalid CX Interact flag {i} for {id}.");
-                var t = new Thing { Id = id, Pos = Point(pos) };
-                switch (type)
-                {
-                    case TabTargetCore.TypeCreature:
-                        t.Kind = ThingKind.Creature;
-                        t.Attitude = checked((byte)facts[1]) switch
-                        {
-                            TabTargetService.AttitudeFriend => Attitude.Friend,
-                            TabTargetService.AttitudeNeutral => Attitude.Neutral,
-                            _ => Attitude.Hostile
-                        };
-                        t.Dead = facts[5] != 0;
-                        t.Lootable = facts[6] != 0;
-                        t.Party = facts[9] != 0;
-                        t.OtherPlayer = facts[10] != 0;
-                        break;
-                    case TabTargetCore.TypeItem:
-                        t.Kind = ThingKind.Item;
-                        t.Pending = facts[11] != 0;
-                        break;
-                    case TabTargetCore.TypePlaceable:
-                        t.Kind = facts[2] != 0 ? ThingKind.BodyBag : ThingKind.Placeable;
-                        t.Locked = facts[3] != 0;
-                        t.TrapFound = facts[4] != 0;
-                        t.Usable = facts[7] != 0;
-                        t.Lootable = t.Kind == ThingKind.BodyBag && t.Usable;
-                        break;
-                    case TabTargetCore.TypeDoor:
-                        t.Kind = ThingKind.Door;
-                        t.Locked = facts[3] != 0;
-                        t.TrapFound = facts[4] != 0;
-                        InteractEngineWorld.ReadDoorState(ref t, checked((byte)facts[0]));
-                        t.LeadsAway = facts[8] != 0;
-                        break;
-                    case TabTargetCore.TypeTrigger:
-                        if (facts[8] == 0) throw new InvalidDataException("Expected an area transition.");
-                        t.Kind = ThingKind.Transition;
-                        t.LeadsAway = true;
-                        t.Outline = new Vector3[count];
-                        for (int i = 0; i < count; ++i) t.Outline[i] = Point(outline + i * 3);
-                        break;
-                    default: throw new InvalidDataException($"Unexpected CX Interact object class {type}.");
-                }
-                world._things.Add(t);
+                if (InteractObjectInputs.Read(id, player, type, pos, outline, count, facts, roster, players) is { } thing)
+                    world._things.Add(thing);
                 return 0;
             }
             catch (Exception error) { world._failure ??= error; return -1; }
-
-            static Vector3 Point(float* p)
-            {
-                var v = new Vector3(p[0], p[1], p[2]);
-                return float.IsFinite(v.LengthSquared()) ? v : throw new InvalidDataException("Invalid Interact position.");
-            }
         }
 
         [UnmanagedCallersOnly]

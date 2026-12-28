@@ -33,7 +33,7 @@ using SpellWindowName = int (*)(int64_t, int, char*, int);
 #ifdef NWNANALOG_STANDALONE
 using WindowKeyDown = int (*)(int64_t, int);
 #endif
-using InteractThing = int (*)(void*, uint32_t, int, const float*, const float*, int, const int*);
+using InteractThing = int (*)(void*, uint32_t, int, const float*, const float*, int, const int64_t*, const uint32_t*, int);
 using InteractQueue = int (*)(void*, int, int, uint32_t);
 using InteractArea = int (*)(int64_t, float*, uint32_t*, void*, InteractThing, InteractQueue);
 using InteractCancel = int (*)(int64_t, int, int);
@@ -2372,15 +2372,18 @@ int interact_area(int64_t view, float* origin, uint32_t* hovered,
    return static_cast<int>(n);
   };
   Variant area(*interact_owner, "interaction_area", nullptr, 0);
-  if (size(area) != 4) return -1;
-  Variant player(area, 0), things(area, 2), queue(area, 3);
+  if (size(area) != 5) return -1;
+  Variant player(area, 0), things(area, 2), queue(area, 3), players(area, 4);
+  const int count = size(players);
+  std::vector<uint32_t> roster(static_cast<size_t>(count));
+  for (int i = 0; i < count; ++i) roster[i] = id(players, i);
   if (type_of(player.data) != GDEXTENSION_VARIANT_TYPE_VECTOR3) return -1;
   as_vector3(origin, player.data);
   *hovered = id(area, 1);
   const int objects = size(things), actions = size(queue);
   for (int i = 0; i < objects; ++i) {
    Variant row(things, i);
-   if (size(row) != 16) return -1;
+   if (size(row) != 18) return -1;
    Variant point(row, 2), outline(row, 3);
    if (type_of(point.data) != GDEXTENSION_VARIANT_TYPE_VECTOR3 ||
        type_of(outline.data) != GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY) return -1;
@@ -2388,12 +2391,9 @@ int interact_area(int64_t view, float* origin, uint32_t* hovered,
    as_vector3(pos, point.data);
    PackedInput vertices(outline.data, as_vertices);
    const auto* xyz = vertices.count ? static_cast<const float*>(vertex_at(vertices.data, 0)) : nullptr;
-   int facts[12];
-   for (int k = 0; k < 12; ++k) {
-    facts[k] = field(row, 4 + k);
-    if (k >= 2 && facts[k] != 0 && facts[k] != 1) return -1;
-   }
-   if (thing(context, id(row, 0), field(row, 1), pos, xyz, vertices.count, facts)) return -1;
+   int64_t facts[14];
+   for (int k = 0; k < 14; ++k) facts[k] = Variant(row, 4 + k).integer();
+   if (thing(context, id(row, 0), field(row, 1), pos, xyz, vertices.count, facts, roster.data(), count)) return -1;
   }
   for (int i = 0; i < actions; ++i) {
    Variant row(queue, i);

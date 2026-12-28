@@ -1905,6 +1905,12 @@ Verified origin/perf/alloy-renderer at f49672ed9b50ae49b1649865e34c2d24bbe2fd4c 
 
 Self-approve only the partial declaration of FeedbackLine on nwnanalog/update-v0186. Keep the standalone lifecycle in alloy-host/InteractFeedback.Bridge.cs. Permit calling unchanged Register, retaining and unregistering its exact window, unwinding failed registration and retiring the standalone line, batch, timestamp and held face on release. Preserve the original game startup, Show, sizing, timing, rendering, input, queue and all Interact decisions. No other service or source edits authorized by this exception.
 
+### 260. Self-approved #46 v0.18.6 raw Interact object and roster inputs
+
+Verified origin/perf/alloy-renderer at cdc61a47e7ff2adf811c11bc77f3950da512a45f and matching standalone bundle 7d3335922697cc4024caefd38026a16c9233b00d before this exception. The backend fed already classified Things to IInteractWorld.Things. Its AI, loot, master, roster, attitude, bag, item and trigger decisions overlap CX. A separate RawInteractProbe in the installed StartupCheck build tried the unmodified readers with raw position, flags, roster and vertices. Read and ReadTrigger failed CS0122, TabTargetService.Dead(short) failed CS1503 and PlayerIdentity.IsPlayerCreature(id, roster) failed CS1501. Even a partial alone cannot provide the original CGameObject, CNWCObject, area casts and player pointers. Rust dead_of dereferences CNWCCreature. No engine memory or object handles may be fabricated.
+
+Permit only the shared input sites of InteractEngineWorld.Refresh, Read and ReadTrigger in InteractService.cs on nwnanalog/update-v0186 to accept real disclosed scalar fields and borrowed polygon data, and the PlayerIdentity.PlayerOf roster walk to accept real player creature IDs. Keep the original type switch, filters, classifications, roster bound and decisions in CX. In tab_target.rs share only the existing dead_of AI flag predicate, with a separate Interact FFI bridge module and its declaration. Put raw access in named Interact bridge files. Retain original game reads and behavior, server disclosure, identity and lifetime checks. No changes to selection, actions, camera, target ranking, renderer, generated views or pristine source.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -244,11 +244,31 @@ if ($LASTEXITCODE -or (Select-String -LiteralPath $noteLog -Pattern 'SCRIPT ERRO
     throw "Failed installed editor inputs. See $noteLog"
 }
 # Use the installed window's actual key names with the native policy receiver.
+$priorExits = $env:NWNANALOG_INTERACT_EXITS
+$priorInstall = $env:NWNANALOG_CATALOG_TEST_INSTALL
 try {
+    $env:NWNANALOG_INTERACT_EXITS = $null
+    if (Test-Path -LiteralPath "$root/.cache/alloy-host/denseperf/modules/DensePerf.mod") {
+        $env:NWNANALOG_CATALOG_TEST_INSTALL = $game
+        & node "$source/tools/alloy/transition_inputs.mjs"
+        if ($LASTEXITCODE) { throw 'Failed to decode DensePerf exits.' }
+        $env:NWNANALOG_INTERACT_EXITS = Join-Path $fixture 'interact-exits.json'
+        $exitLog = Join-Path $fixture 'interact-exits.txt'
+        & $godot --headless --audio-driver Dummy --path $source --no-header --quit-after 150 --script res://tools/alloy/interact_objects_check.gd 2>&1 |
+            Out-File -LiteralPath $exitLog -Encoding utf8
+        if ($LASTEXITCODE -or (Select-String -LiteralPath $exitLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+            !(Select-String -LiteralPath $exitLog -SimpleMatch 'CX Interact DensePerf exit rows=10 reveal=hidden,shown' -Quiet)) {
+            throw "Failed Interact input delivery. See $exitLog"
+        }
+    } else { Write-Output 'DensePerf Interact exits skipped. No local module installed.' }
     $env:CX_SELFCHECK = '1'
     & "$tools/dotnet.exe" "$bin/NWNAnalog.AlloyHost.dll" --interact-original $env:NWNANALOG_NOTE_INPUTS
-    if ($LASTEXITCODE) { throw 'CX Interact window and policy checks failed.' }
-} finally { $env:CX_SELFCHECK = $beforeChecks }
+    if ($LASTEXITCODE) { throw 'CX Interact window, object and policy checks failed.' }
+} finally {
+    $env:CX_SELFCHECK = $beforeChecks
+    $env:NWNANALOG_INTERACT_EXITS = $priorExits
+    $env:NWNANALOG_CATALOG_TEST_INSTALL = $priorInstall
+}
 $env:NWNANALOG_DIALOG_PAGES = $null
 if ($DialogModule) {
     $env:NWNANALOG_DIALOG_PAGES = Join-Path $fixture 'dialog-pages.json'

@@ -3,6 +3,7 @@ extends RefCounted
 # Live gameplay facts for one synchronous CX interaction. Keep only lifetime
 # witnesses for callbacks. CX owns selection, cycling and queue decisions.
 const InteractKeys = preload("res://systems/native_key_bindings.gd")
+const InteractRoster = preload("res://systems/native_data/chat_reply.gd")
 const InteractPolicy = preload("res://systems/native_interaction_policy.gd")
 const InteractLifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const InteractObjects = preload("res://systems/native_render/object_stream.gd")
@@ -38,6 +39,11 @@ func _interaction_scope() -> Array:
 	return [session.session_connection, world.generation, world.area_id, world.controlled_id, identity]
 
 func _interaction_visible(source: Dictionary, id: int, kind: int, identity: Array) -> bool:
+	if not _interaction_disclosed(source, id, kind, identity): return false
+	if kind == 6 and source.get("equipmentOwnerId") != null: return false
+	return kind not in [6, 7] or InteractPolicy.eligible(source, session.world.area_id)
+
+func _interaction_disclosed(source: Dictionary, id: int, kind: int, identity: Array) -> bool:
 	var world = session.world
 	if source.get("id") != id or source.get("areaId") != world.area_id or source.get("replicationRemoved", false) \
 			or source.get("destroyed", false) or not InteractLifetime.matches(source, identity): return false
@@ -46,8 +52,9 @@ func _interaction_visible(source: Dictionary, id: int, kind: int, identity: Arra
 		if not is_instance_valid(targets) or targets.get_parent() != world: return false
 		var trigger = targets.instances.get(id)
 		return is_instance_valid(trigger) and trigger.bound_generation(id) == world.generation \
-				and InteractLifetime.matches(targets.objects.get(id, {}), identity) and InteractPolicy.eligible(source, world.area_id)
-	if kind == 6 and (source.get("equipmentOwnerId") != null or not InteractPolicy.eligible(source, world.area_id)): return false
+				and InteractLifetime.matches(targets.objects.get(id, {}), identity)
+	if kind == 6 and (not source.has("inventoryLocation") or source.inventoryLocation != null \
+			or not source.has("equipmentOwnerId")): return false
 	var placed: Dictionary = world.desired.get(id, {}).get("object", {})
 	return placed.get("objectType") == kind and InteractLifetime.matches(placed, identity) \
 			and world.alloy_placement_current(id, world.instances.get(id))
@@ -143,7 +150,7 @@ func target_object(id: int, combat := true) -> Dictionary:
 	if colour is Array and colour.size() == 3: facts.hiliteColour = Vector3(colour[0], colour[1], colour[2])
 	return facts
 
-func _interaction_thing(source: Dictionary, id: int, kind: int, players: Dictionary) -> Array:
+func _interaction_thing(source: Dictionary, id: int, kind: int, visible: bool) -> Array:
 	var state: Dictionary = source.get("replicated", {})
 	var position: Vector3
 	var outline := PackedVector3Array()
@@ -155,7 +162,6 @@ func _interaction_thing(source: Dictionary, id: int, kind: int, players: Diction
 		var point := InteractObjects.nwn_position(source)
 		if kind == 7:
 			var vertices: Array = state.get("vertices", [])
-			if vertices.size() < 3 or vertices.size() > 255: return []
 			for vertex in vertices:
 				if not vertex is Array or vertex.size() != 3: return []
 				var p := Vector3(vertex[0], vertex[1], vertex[2])
@@ -163,7 +169,9 @@ func _interaction_thing(source: Dictionary, id: int, kind: int, players: Diction
 				outline.append(p)
 			# Transition creation can carry only the polygon. CX measures and
 			# walks on the outline itself, never a reconstructed center.
-			if point.is_empty(): position = outline[0]
+			if point.is_empty():
+				if outline.is_empty(): return []
+				position = outline[0]
 		elif point.is_empty(): return []
 		if not point.is_empty(): position = Vector3(point[0], point[1], point[2])
 	if not position.is_finite(): return []
@@ -171,19 +179,21 @@ func _interaction_thing(source: Dictionary, id: int, kind: int, players: Diction
 	var attitude := 0
 	var bag := false
 	var locked := false
-	var dead := false
-	var lootable := false
+	var ai_flags := 0
+	var lootable := 0
 	var usable := false
-	var party := false
+	var master := INTERACT_INVALID
+	var equipped_by := INTERACT_INVALID
 	var pending := false
 	match kind:
 		5:
 			attitude = int(state.reaction)
-			dead = int(state.field8D4) == 0
-			lootable = int(state.get("stats", {}).get("field4E8", 0)) == 1
-			party = state.get("master") == session.world.controlled_id
+			ai_flags = int(state.field8D4)
+			lootable = int(state.get("stats", {}).get("field4E8", 0))
+			master = int(state.get("master", INTERACT_INVALID))
 		6:
 			var item: Dictionary = source.get("item", state.get("item", {}))
+			if source.get("equipmentOwnerId") != null: equipped_by = int(source.equipmentOwnerId)
 			pending = bool(item.get("ghost", false))
 		9:
 			bag = bool(state.get("field514", false))
@@ -195,8 +205,9 @@ func _interaction_thing(source: Dictionary, id: int, kind: int, players: Diction
 			locked = bool(state.get("field424", false))
 	var trap: Variant = state.get("trapPresentation")
 	var shown := trap is Dictionary and bool(trap.get("revealed", false))
-	return [id, kind, position, outline, door_state, attitude, int(bag), int(locked), int(shown), int(dead),
-			int(lootable), int(usable), int(bool(state.get("hasTransition", false))), int(party), int(players.has(id)), int(pending)]
+	return [id, kind, position, outline, door_state, attitude, int(bag), int(locked), int(shown), ai_flags,
+			lootable, int(usable), int(bool(state.get("hasTransition", false))), master, equipped_by, int(pending),
+			int(bool(state.get("isTrap", false))), int(visible)]
 
 func interaction_area() -> Array:
 	_press_scope.clear()
@@ -205,17 +216,19 @@ func interaction_area() -> Array:
 	if scope.is_empty(): return []
 	var position: Variant = session.world.motion.objects.get(session.world.controlled_id, {}).get("render")
 	if not position is Vector3 or not position.is_finite(): return []
-	var players := {}
+	var players: Array[int] = []
 	for entry in ui.desktop.state.get("players", []):
-		players[InteractPolicy.roster_current_object_id(entry)] = true
+		if not entry is Array or entry.size() != 2 or not entry[1] is Dictionary: return []
+		players.append(InteractRoster.creature(entry[1]))
 	var things: Array = []
 	for source: Dictionary in ui.desktop.objects.values():
 		var id := int(source.get("id", INTERACT_INVALID))
 		var kind := int(source.get("objectType", 0))
 		if id == session.world.controlled_id or id == INTERACT_INVALID or kind not in [5, 6, 7, 9, 10]: continue
 		var identity := InteractLifetime.token(source)
-		if not _interaction_visible(source, id, kind, identity): continue
-		var thing := _interaction_thing(source, id, kind, players)
+		if not _interaction_disclosed(source, id, kind, identity): continue
+		var visible: bool = session.registry.target_reveal_admitted(id, session.world.instances.get(id))
+		var thing := _interaction_thing(source, id, kind, visible)
 		if thing.is_empty(): continue
 		things.append(thing)
 		_press_targets[id] = identity
@@ -230,7 +243,7 @@ func interaction_area() -> Array:
 		if picked > 0 and _press_targets.has(picked) and session.world_input.last_hit.get("id") == picked:
 			hover = picked
 	_press_scope = scope
-	return [position, hover, things, queue]
+	return [position, hover, things, queue, players]
 
 func _interaction_current() -> bool:
 	return not _press_scope.is_empty() and _interaction_scope() == _press_scope and session.world.ready_for_control() \
@@ -240,7 +253,10 @@ func _interaction_type(id: int) -> int:
 	if not _interaction_current() or not _press_targets.has(id): return 0
 	var source: Dictionary = ui.desktop.objects.get(id, {})
 	var kind := int(source.get("objectType", 0))
-	return kind if _interaction_visible(source, id, kind, _press_targets[id]) else 0
+	if not _interaction_disclosed(source, id, kind, _press_targets[id]): return 0
+	if kind != 7 and not session.registry.target_reveal_admitted(id, session.world.instances.get(id)): return 0
+	if kind == 6 and source.equipmentOwnerId != null: return 0
+	return kind
 
 func cancel_action(action_type: int, group: int) -> bool:
 	if not _interaction_current(): return false
