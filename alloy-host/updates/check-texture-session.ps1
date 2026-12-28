@@ -880,6 +880,8 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target drive locked=False turn=1 run=0 strafe=1 abort=0 denied=8 preview=unsent').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target drive locked=True turn=0 run=1 strafe=0 abort=1 denied=8 preview=unsent').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX stock drive permission off=4/4 keys=1/1 active=0/0').Count -ne 4 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX outfit outside=0 arrived=([1-9]\d*)/\1 stale=0 cloak=[1-9]\d* carried,travel,turn$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX outfit retired=[1-9]\d* stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX streaming enabled=True textures=[1-9]\d* resident=1024 held=0 busy=[1-9]\d* full=[1-9]\d* cleared=True retired=clean$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX streaming enabled=False textures=[1-9]\d* resident=1024 held=0 busy=0 full=0 cleared=False retired=clean$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX readout native=frame,text above=text drag=moved probe=sent reentry=True retired=clean$').Count -ne 1 -or

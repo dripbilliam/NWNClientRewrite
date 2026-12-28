@@ -195,10 +195,4 @@ internal sealed partial class LiveArea
         }
         return (n, n > 0 ? (float)sum/n : 0);
     }
-
-    private static bool NearPose(in Matrix4x4 a, in Matrix4x4 b) =>
-        Vector3.Distance(a.Translation, b.Translation) < .0002f &&
-        Vector3.Distance(Vector3.TransformNormal(Vector3.UnitX, a), Vector3.TransformNormal(Vector3.UnitX, b)) < .0002f &&
-        Vector3.Distance(Vector3.TransformNormal(Vector3.UnitY, a), Vector3.TransformNormal(Vector3.UnitY, b)) < .0002f &&
-        Vector3.Distance(Vector3.TransformNormal(Vector3.UnitZ, a), Vector3.TransformNormal(Vector3.UnitZ, b)) < .0002f;
 }

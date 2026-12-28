@@ -186,24 +186,15 @@ internal sealed partial class LiveArea
         if (body.Posed && !resized && SceneDb.ObjPos[i] == position && SceneDb.ObjRot[i] == rotation) return;
         if (body.Posed && !body.IsItem) ++ActorMoves;
         bool wasPosed = body.Posed;
-        // SetXform announces the root only. CX composes dynamic children
-        // without marking them. Announce the same movement for the attached
-        // models so CX can update their bounds before the visibility test.
+#if !NWNANALOG_STANDALONE
+        // The v0.16 baseline needs these notices. Stable CX owns attachment
+        // movement and decides when each child's bounds need refreshing.
         if (wasPosed)
             for (int j = 1; j < body.Pieces.Count; ++j)
                 SceneDb.Touch(body.Pieces[j], Dirty.Xform);
+#endif
         PoseBody(body, position, rotation);
         if (!wasPosed && !body.AdmissionOpen) _incompleteActors.Remove(id);
-    }
-
-    private static void PoseBody(Body body, Vector3 position, Quaternion rotation)
-    {
-        DbId root = body.Root;
-        PoseRoot(root, position, rotation);
-        if (!body.Posed)
-            foreach (var obj in body.Pieces)
-                if (obj != root) DbAnim.ComposeFor(obj);
-        body.Posed = true;
     }
 
     internal static void PlayClip(DbId obj, string name, float speed, int flags, float start)

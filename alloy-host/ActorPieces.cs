@@ -147,7 +147,9 @@ internal sealed partial class LiveArea
             }
             if (envmap.Length != 0) ObjectTex.SetEnvMap(obj, envmap);
             if (bitmap.Length != 0) ApplyBitmap(obj, bitmap, isPlt);
+#if !NWNANALOG_STANDALONE
             if (!graft) SceneDb.Touch(obj, Dirty.Created | Dirty.Tree | Dirty.Xform);
+#endif
         }
         catch
         {
@@ -270,6 +272,18 @@ internal sealed partial class LiveArea
             if ((uint)row >= PltPalettes.Height)
                 throw new InvalidDataException($"PLT row {row} is outside the master palette.");
         PltColors.SetRows(obj, rows);
+    }
+
+    private static void PoseBody(Body body, Vector3 position, Quaternion rotation)
+    {
+        DbId root = body.Root;
+        PoseRoot(root, position, rotation);
+#if !NWNANALOG_STANDALONE
+        if (!body.Posed)
+            foreach (var obj in body.Pieces)
+                if (obj != root) DbAnim.ComposeFor(obj);
+#endif
+        body.Posed = true;
     }
 
     private static void FreePieces(Body body)

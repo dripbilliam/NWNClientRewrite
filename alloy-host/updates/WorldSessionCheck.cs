@@ -773,6 +773,17 @@ internal static unsafe class WorldSessionCheck
                     if (ReferenceEquals(subject, DrawRecipe.Model(r)))
                         throw new InvalidDataException("Photo subject retained a recipe after eviction.");
                 Console.WriteLine("CX photo subject idle=true evicted=true recipes=retired");
+                LiveArea.CheckApproach(registry, scene, camera, () =>
+                {
+                    WaitForCatalog();
+                    long before = vk.Presents;
+                    ((delegate* unmanaged<nint, void>)CameraSlots.Table[3])(view);
+                    frames.Run(FramePhase.PrePresent);
+                    if (!ScreenOwner.Present(window.Handle)) throw new InvalidDataException("Equipment presentation failed.");
+                    frames.Run(FramePhase.PostPresent);
+                    if (vk.Presents != before + 1 || vk.HostFrameHeld || vk.Faults != 0 || !window.Poll())
+                        throw new InvalidDataException("Equipment presentation ownership failed. " + vk.LastFault);
+                });
             }
             if (drive == "strafe")
             {

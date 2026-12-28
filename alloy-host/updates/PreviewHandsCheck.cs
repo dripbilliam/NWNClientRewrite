@@ -19,6 +19,23 @@ internal sealed partial class LiveArea
         NuiItemIcons.WearModel? helmet = null, bool blank = false, NuiModelGear.Dressing? armor = null) =>
         new ModelViewport(NuiModelSource(width, height, factory), model, row, width, height, factory, right, left, helmet, blank, armor);
 
+    private static unsafe void AppendCheckModels(NewAurObjectFn factory, Body body, DbId scene, JsonElement models, bool gui)
+    {
+        foreach (var part in models.EnumerateArray())
+        {
+            AppendPiece(factory, body, scene.Value, scene, SceneDb.SceneFacade[scene.Index],
+                part.GetProperty("model").GetString()!, part.GetProperty("anchor").GetString()!,
+                part.TryGetProperty("scale", out var scale) ? scale.GetSingle() : 1f,
+                part.GetProperty("follow").GetBoolean(), part.GetProperty("bitmap").GetString()!,
+                part.GetProperty("is_plt").GetBoolean(),
+                part.TryGetProperty("reflectionMap", out var map) ? map.GetString()! : "",
+                part.GetProperty("parent_model").GetInt32(), part.TryGetProperty("graft", out var graft) && graft.GetBoolean());
+            var piece = body.Pieces[^1];
+            if (gui) SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
+            SetDyeRows(piece, part.GetProperty("plt_rows").EnumerateArray().Select(v => v.GetInt32()).ToArray());
+        }
+    }
+
     private sealed partial class ModelViewport
     {
         private readonly DbId _head;
@@ -60,19 +77,7 @@ internal sealed partial class LiveArea
                         throw new InvalidDataException("Unexpected CX dressing.");
                     var models = armor.Cloak ? cloak.GetProperty(armor.Armor ? "together" : "models")
                         : chest.GetProperty(dyed ? "dyed" : "models");
-                    foreach (var part in models.EnumerateArray())
-                    {
-                        AppendPiece(factory, _body, _scene.Value, _scene, SceneDb.SceneFacade[_scene.Index],
-                            part.GetProperty("model").GetString()!, part.GetProperty("anchor").GetString()!,
-                            part.TryGetProperty("scale", out var scale) ? scale.GetSingle() : 1f,
-                            part.GetProperty("follow").GetBoolean(), part.GetProperty("bitmap").GetString()!,
-                            part.GetProperty("is_plt").GetBoolean(),
-                            part.TryGetProperty("reflectionMap", out var map) ? map.GetString()! : "",
-                            part.GetProperty("parent_model").GetInt32(), part.TryGetProperty("graft", out var graft) && graft.GetBoolean());
-                        var piece = _body.Pieces[^1];
-                        SceneDb.ObjFlags[piece.Index] |= ObjFlag.Gui;
-                        SetDyeRows(piece, part.GetProperty("plt_rows").EnumerateArray().Select(v => v.GetInt32()).ToArray());
-                    }
+                    AppendCheckModels(factory, _body, _scene, models, gui: true);
                 }
                 _model = _body.Root;
                 SceneDb.ObjFlags[_model.Index] |= ObjFlag.Gui;

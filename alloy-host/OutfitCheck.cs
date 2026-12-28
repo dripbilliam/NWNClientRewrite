@@ -154,26 +154,11 @@ internal sealed partial class LiveArea
             }
             File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(typeof(LiveArea).Assembly.Location)!,
                 "host-data", $"outfit-{stage}.bgra"), frame);
-            int seated = 0, submitted = 0, stale = 0;
-            foreach (DbId piece in _outfitModels)
-            {
-                int o = piece.Index;
-                if (!DbAnim.Grafted(o)) continue;
-                int first = SceneDb.ObjPartFirst[o];
-                for (int p = first; p < first + SceneDb.ObjPartCount[o]; ++p)
-                {
-                    int slot = SceneDb.PartSlot[p];
-                    if (!AlloyRenderer.DbSlot(slot) || AlloyRenderer._oDbPart[slot] != p) continue;
-                    ++seated;
-                    ref var record = ref AlloyRenderer._dData[slot];
-                    if (!NearPose(record.Model, SceneDb.PartWorld[p])) ++stale;
-                    int draw = Array.IndexOf(AlloyRenderer._dSlot, slot, 0, AlloyRenderer._drawN);
-                    if (draw >= 0 && AlloyRenderer._dCount[draw] > 0 && record.Alpha > 0) ++submitted;
-                }
-            }
-            log.Info($"Remote equipment {stage} seated={seated} submitted={submitted} stale={stale}");
+            var (seated, submitted, stale, inView) = OutfitRecords(_outfitModels, Camera);
+            log.Info($"Remote equipment {stage} seated={seated} submitted={submitted} stale={stale} inView={inView}");
             if (!arrived) _outsideMeshes = seated;
-            Require(seated >= 2 && seated == _outsideMeshes && stale == 0 && (arrived ? submitted == seated : submitted < seated),
+            Require(seated >= 2 && seated == _outsideMeshes && stale == 0 &&
+                (arrived ? submitted == seated && inView == seated : inView < seated),
                 $"remote body parts {submitted}/{seated}, stale transforms {stale}");
             return;
         }
