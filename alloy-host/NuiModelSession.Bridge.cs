@@ -145,6 +145,7 @@ internal static unsafe partial class NuiModelView
     internal static void ReleaseStandalone()
     {
         if (_openViewport == null) return;
+        if (_sharedContext != 0) throw new InvalidOperationException("NUI model services still own the context.");
         ReleaseAreaViews();
         if (_s.Views.Count != 0) throw new InvalidOperationException("Live CX window model views at shutdown.");
         lock (_s.Jobs)

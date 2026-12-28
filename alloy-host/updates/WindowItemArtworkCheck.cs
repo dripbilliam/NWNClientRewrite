@@ -45,6 +45,12 @@ internal sealed class WindowItemArtworkCheck
             Helm(player);
             _disclosed = item;
             var helm = Show(true, 64, 64);
+            var source = held!.Source ?? throw new InvalidDataException("Missing helm icon source.");
+            var frame = IconFrames.Of(0, source);
+            IconFrames.Size(0, 32f, source.Width, source.Height, out float sw, out float sh);
+            if (!frame.Known || IconFrames.Of(0).Known || AurTex.Ready)
+                throw new InvalidDataException("Unexpected original held-icon inputs.");
+            Console.WriteLine($"CX held size original source={frame.Cw}x{frame.Ch} pointer=unknown cells={source.Width}x{source.Height} size={sw}x{sh}");
             Changed(empty, helm, "installed helm");
             if (NuiModelView.HasWindowImages(context) || !NuiItemIcons.HasWindowImages(context))
                 throw new InvalidDataException("Expected an item-only owner.");

@@ -78,6 +78,9 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                 }
                 finally { baked = TextRig.EndBatch(); }
                 if (!baked) throw new InvalidOperationException("CX card font registration failed.");
+#if NWNANALOG_STANDALONE
+                NuiModelView.BindSharedModels(_owner.Live.Context);
+#endif
             }
             catch
             {
@@ -528,7 +531,15 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                     }
                 }
             }
-            finally { foreach (var body in _windows.Values) body.Dispose(); }
+            finally
+            {
+#if NWNANALOG_STANDALONE
+                try { if (_heldSession) NuiModelView.UnbindSharedModels(_owner.Live.Context); }
+                finally { foreach (var body in _windows.Values) body.Dispose(); }
+#else
+                foreach (var body in _windows.Values) body.Dispose();
+#endif
+            }
         }
         finally
         {

@@ -1767,6 +1767,12 @@ Verified perf/alloy-renderer checkpoints ba3eb2f827f462ad03d3997900b0a75720a6b6a
 
 Self-approved only the prior standalone model drag input for this release. Keep ownership validation and the view's borrowed horizontal position and left-button reader in the project NuiModelPointer.Bridge.cs. On the isolated update branch allow the smallest input and capture sites in NuiModelView.OnPress, Turn and EndDrag and release the same standalone loan on target teardown. Keep game SDL input and capture, original view selection, wheel, turn limits, orbit, policy and presentation unchanged. No held-image, card or capability changes.
 
+### 237. Supply the #56 v0.18.6 held-image and card model owner at creation
+
+Verified origin/perf/alloy-renderer at 078103e649a2fbde09473a0502eb976065fc177f with bundle c99e1f678b469af3e2006f91cb615e4b115dd5e7. In the installed control the window showed the real app:179 appearance, but NuiModelView.Show for that same key returned zero and the document received the CX refusal "game object source is not bound". The original Show has no context input. NamedInputs requires one for the real table. Reusing the widget texture would defeat the independent owned slot and linger. Changing Show to take an extra parameter as in the earlier release would also change the held and card callers.
+
+Self-approved only the native owner input through the existing standalone partial declarations. The project NuiModelOwner.Bridge.cs supplies the admitted service context to the existing WindowContext field on construction. Reject conflicting or lingering owners before attachment, use CX ReleaseAreaViews at suspension and detach, and retain the independent contextless control. ServerNuiSession connects and releases that input with the held and card services. Keep Show, slot selection, model policy, expiry, render and game entry points intact. No CX source file edits, ownership of unrelated windows, new announcements or drawing changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

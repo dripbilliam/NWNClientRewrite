@@ -9,7 +9,7 @@ namespace CX.Services.Nui;
 internal static unsafe partial class NuiModelView
 {
     internal static bool HasWindowImages(nint context) =>
-        context != 0 && _s.Views.Exists(v => v.WindowContext == context);
+        context != 0 && (_sharedContext == context || _s.Views.Exists(v => v.WindowContext == context));
 
     internal sealed class StandaloneImage : IDisposable
     {

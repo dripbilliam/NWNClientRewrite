@@ -402,6 +402,16 @@ internal static unsafe class PreviewViewportCheck
             CheckModelPointer(slot);
             WindowWidgetCheck.Run(log, () => Present());
             OpenOwner(3);
+            var beforeHeld = CX.Ui.UiHost.Windows.ToArray();
+            new HeldImageService().Initialize(log, hooks);
+            var announced = Capabilities.Collect(Product.Version);
+            if (!NuiHitTest.Armed || !NuiService.Activity.Counting || !NuiKnobs.HeldImage.V ||
+                !announced.Contains(("cx_cap_lookicon", 1)) || !announced.Contains(("cx_cap_itemicon", 1)) ||
+                CX.Engine.EngineFn.SdlGetMouseState != null || CX.Services.Radial.RadialIcons.Init(log) ||
+                !beforeHeld.SequenceEqual(CX.Ui.UiHost.Windows) ||
+                announced.Any(p => p.Name is "cx_cap_heldimage" or "cx_cap_heldpick"))
+                throw new InvalidDataException("Unexpected original held-image service inputs.");
+            Console.WriteLine("CX held original owner=live hits=armed icons=item,look sdl=absent radial=unavailable window=none caps=none");
             byte[] plain = artwork.Run(document!.Context, PresentArt, inputs.Icons, ItemInputs.Helmet);
             WindowNamedImageCheck.Run(document.Context, PresentRegion, plain);
             slot = LoadWidget();
@@ -877,6 +887,7 @@ internal static unsafe class PreviewViewportCheck
                 try
                 {
                     if (Show() != 0) throw new InvalidDataException("A card borrowed the window texture.");
+                    RequireRejection(() => NuiModelView.BindSharedModels(document!.Context));
                     for (int i = 0; i < 8 && expectedRefusal != null; ++i)
                     {
                         Present(id);
@@ -894,6 +905,52 @@ internal static unsafe class PreviewViewportCheck
                     NuiModelView.ReleaseAreaViews();
                     expectedReason = "appearance row unavailable";
                 }
+
+                nint modelContext = document!.Context;
+                uint previousShared = 0;
+                using (var other = NuklearContext.FromEmbeddedFont(log))
+                {
+                    RequireRejection(() => NuiModelView.BindSharedModels(other.Live.Context));
+                    for (int pass = 0; pass < 2; ++pass)
+                    {
+                        NuiModelView.BindSharedModels(modelContext);
+                        DbId copy = default, copyScene = default, copyCamera = default;
+                        try
+                        {
+                            RequireRejection(() => NuiModelView.BindSharedModels(modelContext));
+                            RequireRejection(NuiModelView.ReleaseStandalone);
+                            RequireRejection(() => NuiModelView.UnbindSharedModels(other.Live.Context));
+                            if (Show() != 0) throw new InvalidDataException("Shared view exposed an old texture.");
+                            uint shared = 0;
+                            for (int i = 0; i < 60 && shared == 0; ++i)
+                            {
+                                Present(id);
+                                shared = Show();
+                            }
+                            var owned = NuiModelDoll.OfTexture(shared)
+                                ?? throw new InvalidDataException("Missing owned appearance.");
+                            copy = Facade.ObjectId(owned.Doll.Model);
+                            copyScene = Facade.SceneId(owned.Doll.Scene);
+                            copyCamera = Facade.CameraId(owned.Doll.Camera);
+                            if (shared == id || shared == previousShared || Show() != shared ||
+                                source.Opens != ++opened || !owned.Rendered || owned == slot ||
+                                copy == former || copyScene == oldView || copyCamera == oldCamera ||
+                                !SceneDb.Objects.Valid(copy) || SceneDb.ObjModel[copy.Index]?.Name != "c_hellhound" ||
+                                !SceneDb.Cameras.Valid(copyCamera) || SceneDb.CamScene[copyCamera.Index] != copyScene ||
+                                !SceneDb.Scenes.Valid(copyScene) || SceneDb.SceneIsWorld[copyScene.Index])
+                                throw new InvalidDataException("Shared model did not own an independent CX view.");
+                            previousShared = shared;
+                            if (pass == 0) NuiModelView.ReleaseAreaViews();
+                        }
+                        finally { NuiModelView.UnbindSharedModels(modelContext); }
+                        RequireRejection(() => NuiModelView.UnbindSharedModels(modelContext));
+                        if (SceneDb.Objects.Valid(copy) || SceneDb.Scenes.Valid(copyScene) ||
+                            SceneDb.Cameras.Valid(copyCamera) || NuiModelDoll.OfTexture(previousShared) != null ||
+                            Resolve(widget!) != id || !SceneDb.Objects.Valid(former) || NuiModelDoll.OfTexture(id) != slot)
+                            throw new InvalidDataException("Shared model retirement affected the wrong view.");
+                    }
+                }
+                Console.WriteLine("CX owned model app=179 independent=2 reuse=exact foreign=refused area=clean detach=clean window=live");
 
                 int epoch = ServerPolicy.Epoch;
                 var replacement = new InstalledAppearance(installedTable);
