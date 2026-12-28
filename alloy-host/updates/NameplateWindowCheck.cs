@@ -16,6 +16,7 @@ internal static class NameplateWindowCheck
 
     internal static void Inactive()
     {
+        NameplateBandCheck.Empty();
         if (NameplateService.StandaloneActive || NameplateService.StandaloneInput != null ||
             NameplateKnobs.G.Status != null || NameplateService.Suppressing || Advertised() != 0 ||
             RustHost.NameplateArmed() || RustHost.NameplateChatHooked())
@@ -67,7 +68,7 @@ internal static class NameplateWindowCheck
         Console.WriteLine($"CX nameplate original id={actor.Id} lifetime={actor.NativeLifetime}/{actor.KnownLifetime} ready=0 object=absent used=0 visible=0");
     }
 
-    private static void CheckDisclosure(PlateInput input, PlateObject actor, string modelName, Window window, Action present)
+    internal static void CheckDisclosure(PlateInput input, PlateObject actor, string modelName, Window window, Action present)
     {
         string expected = actor.Name;
         void Empty()
@@ -137,6 +138,7 @@ internal static class NameplateWindowCheck
                 !(shown.Distance > 0 && shown.Alpha > 0) || verts <= 0 || !NameplateKnobs.G.Status!().Contains("tracked=1 ") ||
                 Math.Abs(shown.AnchorX - TextRig.ViewportW * .5f) > .5f || Math.Abs(shown.AnchorY - TextRig.ViewportH * .5f) > .5f)
                 throw new InvalidDataException($"Missing CX projection {shown.AnchorX},{shown.AnchorY}, world={shown.HasWorld}, alpha={shown.Alpha}, fade={shown.DistanceFade}, verts={verts}, {NameplateKnobs.G.Status!()}.");
+            NameplateBandCheck.CheckDraw(actor, shown, window, present, verts);
             actor.Visible = false;
             if (InteractFeedbackCheck.Vertices(window, present) != 0 || Entry() != first)
                 throw new InvalidDataException("Hidden object drew or lost its live feedback.");
@@ -234,6 +236,7 @@ internal static class NameplateWindowCheck
         var before = UiHost.Windows.ToArray();
         var input = new PlateInput { Camera = camera };
         var actor = DisclosedActor(input, out string modelName);
+        var actorName = actor.Name;
         try
         {
             NameplateService.InstallStandalone(log, new PlateInput { Area = scene.Value });
@@ -243,6 +246,7 @@ internal static class NameplateWindowCheck
         Inactive();
 
         int generation = RustHost.BandWordsGeneration();
+        BandSources? bands = null;
         NameplateService.InstallStandalone(log, input);
         try
         {
@@ -262,6 +266,7 @@ internal static class NameplateWindowCheck
             if (RustHost.BandWordsGeneration() != generation + 1)
                 throw new InvalidDataException("CX missed the module edge in the nameplate draw.");
             NameplateBandCheck.CheckOriginal(input, present);
+            bands = input.Bands;
             CheckOriginal(input, actor);
             CheckDisclosure(input, actor, modelName, window, present);
             CheckWithdrawal(input, actor, present);
@@ -284,9 +289,12 @@ internal static class NameplateWindowCheck
         }
         finally { NameplateService.ReleaseStandalone(); }
         NameplateService.ReleaseStandalone();
+        if (bands is { IsClosed: false } || input.Bands != null)
+            throw new InvalidDataException("CX retained damage sources after area release.");
         Inactive();
         if (!UiHost.Windows.SequenceEqual(before))
             throw new InvalidDataException("Nameplate window retained after area release.");
+        NameplateBandCheck.CheckActor(log, camera, modelName, actorName, present);
         NameplateSpeechCheck.Run(log, camera, present);
         Console.WriteLine("CX nameplate area window=UnderGui camera=required duplicate=refused master=on-off-on capability=1-0-1 hooks=off release=clean");
     }

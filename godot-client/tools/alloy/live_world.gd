@@ -92,7 +92,7 @@ func configure(viewport: Window) -> String:
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"actor_wind", &"area_wind",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"particle_options", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
-			&"cx_plates_frame", &"cx_plate_word", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
+			&"cx_plates_frame", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
 			&"loading_update", &"loading_draw", &"loading_pick", &"loading_art_ready", &"loading_close",
 			&"loading_cover_owner", &"loading_cover_key", &"loading_cover_button",
 			&"debug_sync", &"debug_event", &"debug_pointer", &"debug_key", &"debug_close",
@@ -150,12 +150,12 @@ func configure(viewport: Window) -> String:
 	if not version is int or version not in [16, 18]: return "Unknown Alloy area clock interface"
 	area_clock_version = version
 	if not ClassDB.class_has_method(BACKEND, &"area_light_turn"): return "Alloy is missing area_light_turn"
-	var live_inputs := [&"area_day_night", &"area_fog_range", &"weather_models", &"storm_audio", &"ui_audio"]
-	var legacy_inputs := [&"area_palette", &"area_lights", &"area_fog"]
+	var live_inputs := [&"area_day_night", &"area_fog_range", &"weather_models", &"storm_audio", &"ui_audio", &"cx_plate_bands", &"cx_plate_language", &"cx_plate_override"]
+	var legacy_inputs := [&"area_palette", &"area_lights", &"area_fog", &"cx_plate_word"]
 	for method in live_inputs if version == 18 else legacy_inputs:
 		if not ClassDB.class_has_method(BACKEND, method): return "Alloy is missing " + str(method)
 	for method in legacy_inputs if version == 18 else live_inputs:
-		if ClassDB.class_has_method(BACKEND, method): return "Conflicting Alloy lighting input " + str(method)
+		if ClassDB.class_has_method(BACKEND, method): return "Conflicting Alloy input " + str(method)
 	if version == 18:
 		for method in [&"cursor_open", &"cursor_software", &"cursor_close", &"release_world_follow", &"cx_drive_permitted", &"cx_drive_wire", &"cx_plate_hilite"]:
 			if not ClassDB.class_has_method(BACKEND, method): return "Alloy is missing " + str(method)

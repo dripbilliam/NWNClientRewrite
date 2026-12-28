@@ -21,6 +21,8 @@ var _combat: Array[Dictionary] = []
 signal combat_received(scope: Array, witness: Array, line: PackedByteArray, font: String, colour: Vector3)
 var _scope: Array = []
 var _revision := -1
+var _languages := {}
+var _band_inputs := false
 var _live := false
 var _withdrawals: Array[Array] = []
 var _held := false
@@ -38,6 +40,7 @@ var _failure := ""
 
 func setup(ui) -> void:
 	_ui = ui
+	_band_inputs = ClassDB.class_exists(BACKEND) and ClassDB.class_has_method(BACKEND, &"cx_plate_bands")
 	ui.speech_received.connect(_receive)
 	ui.quick_chat_received.connect(_quick_chat)
 	ui.speech_source_retired.connect(_withdraw)
@@ -61,6 +64,7 @@ func _enter(scope: Array) -> void:
 	_scope = scope
 	_live = false
 	_revision = -1
+	_languages.clear()
 	_withdrawals.clear()
 	_speakers.clear()
 	_combat.clear()
@@ -294,6 +298,34 @@ func _line(event: Dictionary, channel: int, raw: PackedByteArray, forced: float,
 			event.source.nativeLifetime, event.source.knownLifetime, channel, raw,
 			per_char(channel), forced, age)
 
+# The source revision identifies a new open of the same language owner.
+# Only the active catalog supplies bytes. CX reads the actual TLK entries.
+func _publish_language(table, custom: bool) -> String:
+	var slot := int(custom)
+	if _languages.has(slot) and _languages[slot][0] == table.get_instance_id() \
+			and _languages[slot][1] == table.source_revision: return ""
+	var data := PackedByteArray()
+	if table.length != 0:
+		if not _ui.text.native_file_ready(table): return "Invalid damage caption language input"
+		data = table.read(0, table.length)
+		if data.size() != table.length: return "Incomplete damage caption language input"
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_plate_language", _scope[1], slot, data)
+	if error.is_empty(): _languages[slot] = [table.get_instance_id(), table.source_revision]
+	return error
+
+func _publish_bands() -> String:
+	var text = _ui.text
+	var table: Dictionary = text.tables.get("damagelevels", {})
+	var error: String = ClassDB.class_call_static(BACKEND, &"cx_plate_bands", _scope[1],
+			table.get("columns", []), table.get("orderedCells", []))
+	if not error.is_empty(): return error
+	for ref in text.overrides:
+		var entry: Dictionary = text.native_override_bytes.get(ref, {})
+		if not entry.has("bytes") or entry.text != text.overrides[ref]: return "Missing original talk override bytes"
+		error = ClassDB.class_call_static(BACKEND, &"cx_plate_override", _scope[1], ref, entry.bytes)
+		if not error.is_empty(): return error
+	return ""
+
 func sync_frame(world, generation: int, cutscene: bool, options_open: bool, has_lock_mouse: bool) -> String:
 	if not _failure.is_empty(): return _failure
 	if not is_instance_valid(_ui) or _ui.closed or _ui.generation != generation \
@@ -321,13 +353,22 @@ func sync_frame(world, generation: int, cutscene: bool, options_open: bool, has_
 			word, int(cutscene), int(options_open), active, eye)
 	if not error.is_empty(): return error
 	if not eye[0] is Vector3 or not eye[0].is_finite(): return "Invalid CX nameplate camera position"
+	if _band_inputs:
+		error = _publish_language(_ui.text.base, false)
+		if not error.is_empty(): return error
+		error = _publish_language(_ui.text.custom, true)
+		if not error.is_empty(): return error
 	if not _live or _revision != revision:
-		var rows: Array = _ui.text.tables.get("damagelevels", {}).get("orderedRows", [])
-		for index in mini(rows.size(), 256):
-			var caption: Variant = Objects.damage_word(_ui.text, index)
-			if caption == null: continue
-			error = ClassDB.class_call_static(BACKEND, &"cx_plate_word", generation, index, caption)
+		if _band_inputs:
+			error = _publish_bands()
 			if not error.is_empty(): return error
+		else:
+			var rows: Array = _ui.text.tables.get("damagelevels", {}).get("orderedRows", [])
+			for index in mini(rows.size(), 256):
+				var caption: Variant = Objects.damage_word(_ui.text, index)
+				if caption == null: continue
+				error = ClassDB.class_call_static(BACKEND, &"cx_plate_word", generation, index, caption)
+				if not error.is_empty(): return error
 		_revision = revision
 		_live = true
 

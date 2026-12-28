@@ -3,6 +3,7 @@ extends RefCounted
 # original tables remain installed and no resolved UI text comes from JS.
 const Binary=preload("res://systems/native_data/binary_data.gd")
 const Encoding=preload("res://systems/native_data/native_text_encoding.gd")
+var source_revision := 0
 var file: FileAccess
 var bytes:=PackedByteArray()
 var failure:=""
@@ -52,4 +53,5 @@ func entry(index: int) -> Dictionary:
 	if records.size()>=4096: records.erase(records.keys()[0])
 	records[index]=result; return result
 func close() -> void:
+	source_revision += 1
 	file=null; bytes=PackedByteArray(); records.clear(); count=0; language=0; text_offset=0; length=0; reads=0; failure=""

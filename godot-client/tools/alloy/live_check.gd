@@ -505,7 +505,7 @@ static func _check_plate_hook(world, facts: Dictionary, report: Dictionary) -> S
 	report.hooks[category] = int(report.hooks.get(category, 0)) + 1
 	return ""
 
-static func _plate_sources(session_ui, world, registry, visit: Dictionary) -> String:
+static func _plate_sources(session_ui, world, registry, visit: Dictionary, frame: Dictionary) -> String:
 	# Inspect the same disclosure and placement lookup used by the CX input.
 	# No GUI, forced hover or fake objects. This alone cannot prove a CX draw.
 	const Source = preload("res://tools/alloy/cx_plate_objects.gd")
@@ -521,11 +521,19 @@ static func _plate_sources(session_ui, world, registry, visit: Dictionary) -> St
 	var bands: Array = session_ui.text.tables.get("damagelevels", {}).get("orderedRows", [])
 	report.damageRows = bands.size()
 	report.localized = 0
-	for index in bands.size():
-		var word: Variant = Source.damage_word(session_ui.text, index)
-		if word is String and not word.is_empty(): report.localized += 1
-	if report.localized == 0 or Source.damage_word(session_ui.text, bands.size()) != null:
-		return "Missing damage table or invalid row accepted " + str(report)
+	if ClassDB.class_has_method(&"NwnAlloy", &"cx_plate_bands"):
+		var captions: Variant = frame.get("nameplateBands")
+		if not captions is Array or captions.size() != mini(256, bands.size()):
+			return "Missing CX damage table or wrong physical row count " + str(report)
+		for caption in captions:
+			if caption is String and not caption.is_empty(): report.localized += 1
+		if report.localized == 0: return "CX has no damage captions " + str(report)
+	else:
+		for index in bands.size():
+			var word: Variant = Source.damage_word(session_ui.text, index)
+			if word is String and not word.is_empty(): report.localized += 1
+		if report.localized == 0 or Source.damage_word(session_ui.text, bands.size()) != null:
+			return "Missing damage table or invalid row accepted " + str(report)
 	if str(actor.get("portraitRef", "")) in ["", "****"] and str(actor.get("portraitBase", "")) in ["", "****", "<null>"]:
 		return "Neither custom nor table portrait disclosed " + str(report)
 	var error := _check_plate_hook(world, actor, report)
@@ -628,7 +636,7 @@ func _check_map(visit: Dictionary) -> bool:
 				or session.world_input._alloy_feedback != ui.alloy_plates.feedback_targets:
 			_fail("CX needs exclusive ownership of nameplates and speech")
 			return false
-		issue = _plate_sources(ui, world, session.registry, visit)
+		issue = _plate_sources(ui, world, session.registry, visit, renderer.stats())
 		visit.plateInputs.godotOwner = false
 		if issue.is_empty():
 			_advance("nameplate targets", 15)

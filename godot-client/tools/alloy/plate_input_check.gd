@@ -305,7 +305,8 @@ func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> 
 	text.publish_table("damagelevels", bands)
 	var rows: Array = bands.get("orderedRows", [])
 	check(rows.size() == 6, "Installed damagelevels rows")
-	damage_bands = {"revision":text.revision, "cells":[], "refs":[], "words":[]}
+	damage_bands = {"revision":text.revision, "cells":[], "refs":[], "words":[],
+			"columns":bands.columns, "physical":bands.orderedCells}
 	for index in rows.size():
 		var cell: String = rows[index].STRING_REF
 		var caption: Variant = Plates.Objects.damage_word(text, index)

@@ -9,6 +9,7 @@ param(
     [string]$DialogModule,
     [switch]$CheckNuiChild,
     [switch]$CheckPlateInput,
+    [string]$PlateActor,
     [switch]$CheckMissingWaterNoise,
     [switch]$CheckMovies,
     [switch]$MenuOnly
@@ -95,8 +96,15 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 [IO.File]::WriteAllText("$project/.godot/global_script_class_cache.cfg", "list=[]`n")
 $env:NWNANALOG_BARTER_RECEIPT = if ($BarterReceipt) { (Resolve-Path -LiteralPath $BarterReceipt).Path } else { $null }
 $env:NWNANALOG_ALLOY_VOICE_MENU_CHECK = '1'
+$env:NWNANALOG_PLATE_ACTOR = $null
+if ($PlateActor) {
+    if (!$CheckPlateInput) { throw 'The disclosed actor needs the installed plate inputs.' }
+    $env:NWNANALOG_PLATE_ACTOR = (Resolve-Path -LiteralPath $PlateActor).Path
+}
+$env:NWNANALOG_PLATE_TLK = $null
 $env:NWNANALOG_PLATE_RECEIPTS = $null
 if ($CheckPlateInput) {
+    $env:NWNANALOG_PLATE_TLK = Join-Path $game 'lang/en/data/dialog.tlk'
     $env:NWNANALOG_PLATE_RECEIPTS = Join-Path $fixture 'plate-receipts.json'
     & node "$source/tools/alloy/plate_input_check.mjs" $game $env:NWNANALOG_PLATE_RECEIPTS $godot
     if ($LASTEXITCODE) { throw 'CX speech receipt check failed.' }
@@ -1016,6 +1024,14 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX UI sound kind=$wavKind WAV=").Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX spell audio released, disabled UI and book exercised, no managed replacement$').Count -ne 2) {
         throw 'Missing CX area UI sound playback or release.'
+    }
+    if ($PlateActor -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX damage disclosure id=\d+ lifetime=\d+/\d+ level=0 vertices=([1-9]\d*)/[1-9]\d*/\1$').Count -ne 2) {
+        throw 'Missing CX submissions for the disclosed damage byte.'
+    }
+    if ($CheckPlateInput -and (
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX damage original installed=6 rust=-1 tlk=6409 generation=advanced captions=0').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX damage installed=6 physical=matched cache=retained override=colored restored=6 sparse=3 cap=256 withdrawal=empty truncated=refused republish=6').Count -ne 2)) {
+        throw 'Missing CX damage table source or lifetime checks.'
     }
     if ($CheckPlateInput -and (
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX speech original lines=77 sources=2 banked=0 hook=off tell=0 received=e8a8ff$').Count -ne 2 -or

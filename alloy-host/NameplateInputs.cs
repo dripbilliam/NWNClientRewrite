@@ -60,11 +60,15 @@ public static unsafe partial class LiveClient
             input.FeedbackWord = feedbackWord;
             input.Cutscene = InputBit(cutscene);
             input.OptionsOpen = InputBit(optionsOpen);
+#if NWNANALOG_STANDALONE
+            (input.Bands ??= new BandSources()).Begin(revision);
+#else
             if (input.TextRevision != revision || input.DamageWords == null)
             {
                 input.DamageWords = new string?[256];
                 input.TextRevision = revision;
             }
+#endif
             // Republish only the current disclosures requested by CX and
             // incoming events. Absence must be observable on the next walk.
             input.Objects.Clear();
@@ -78,6 +82,45 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
+#if NWNANALOG_STANDALONE
+    private static BandSources DamageTable(int generation) => Plates(generation).Bands
+        ?? throw new InvalidOperationException("Missing active CX damage table source.");
+
+    [UnmanagedCallersOnly]
+    public static int CxPlateBands(int generation, byte** cells, int count, int width)
+    {
+        try
+        {
+            DamageTable(generation).Table(cells, count, width);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxPlateLanguage(int generation, int custom, byte* bytes, int size)
+    {
+        try
+        {
+            if (size < 0 || size != 0 && bytes == null) throw new InvalidDataException("Invalid TLK input.");
+            DamageTable(generation).Language(InputBit(custom), new ReadOnlySpan<byte>(bytes, size));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int CxPlateOverride(int generation, uint strref, byte* bytes, int size)
+    {
+        try
+        {
+            if (size < 0 || size != 0 && bytes == null) throw new InvalidDataException("Invalid TLK override.");
+            DamageTable(generation).SetOverride(strref, new ReadOnlySpan<byte>(bytes, size));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+#else
     [UnmanagedCallersOnly]
     public static int CxPlateWord(int generation, int row, byte* word)
     {
@@ -90,6 +133,8 @@ public static unsafe partial class LiveClient
         }
         catch (Exception error) { return Fail(error); }
     }
+
+#endif
 
     [UnmanagedCallersOnly]
     public static int CxPlateObject(int generation, uint id, long nativeLifetime, long knownLifetime, int type,

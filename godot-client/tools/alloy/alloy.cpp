@@ -467,7 +467,13 @@ struct Client {
  int (*cx_interact_end)(int, int64_t);
  int (*cx_interact_close)(int64_t);
  int (*cx_plates_frame)(int, uint32_t, int64_t, int, int, int, void*, void (*)(void*, uint32_t), float*);
+#ifdef NWNANALOG_STANDALONE
+ int (*cx_plate_bands)(int, const char* const*, int, int);
+ int (*cx_plate_language)(int, int, const uint8_t*, int);
+ int (*cx_plate_override)(int, uint32_t, const uint8_t*, int);
+#else
  int (*cx_plate_word)(int, int, const char*);
+#endif
  int (*cx_plate_object)(int, uint32_t, int64_t, int64_t, int, const float*, int, int, const float*, int, int, int, int,
                         const char*, const char*, const char*, const char*, const char*, const char*, int);
 #ifdef NWNANALOG_STANDALONE
@@ -1129,7 +1135,13 @@ void bind_client() {
  bind("CxInteractEnd", api.cx_interact_end);
  bind("CxInteractClose", api.cx_interact_close);
  bind("CxPlatesFrame", api.cx_plates_frame);
+#ifdef NWNANALOG_STANDALONE
+ bind("CxPlateBands", api.cx_plate_bands);
+ bind("CxPlateLanguage", api.cx_plate_language);
+ bind("CxPlateOverride", api.cx_plate_override);
+#else
  bind("CxPlateWord", api.cx_plate_word);
+#endif
  bind("CxPlateObject", api.cx_plate_object);
 #ifdef NWNANALOG_STANDALONE
  bind("CxPlateHilite", api.cx_plate_hilite);
@@ -3170,9 +3182,11 @@ enum class Op {
                 CxMouseRequest, CxMouseActivate, CxMouseWindow, CxMouseWalk, CxMouseHide, CxMouseDialogCamera, CxInteractUp, CxInteractEnd, CxInteractClose,
                 CxDialogEntry, CxDialogReplies, CxDialogReject, CxDialogHit, CxDialogEvent, CxDialogClose,
 #ifdef NWNANALOG_STANDALONE
-                CxPlateHilite,
+                CxPlateHilite, CxPlateBands, CxPlateLanguage, CxPlateOverride,
+#else
+                CxPlateWord,
 #endif
-                CxPlatesFrame, CxPlateWord, CxPlateObject, CxPlateLine, CxCombatText, CxPlateNote, CxPlateWithdraw, CxPlateSpeakers,
+                CxPlatesFrame, CxPlateObject, CxPlateLine, CxCombatText, CxPlateNote, CxPlateWithdraw, CxPlateSpeakers,
                 CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatSpeakerLine, CxChatKey, CxChatPointer, CxOptionsPointer, CxOptionsPressLost, CxChatHit, CxChatBounds, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
                 CxInvBegin, CxInvEnd, CxInvPossess, CxInvShow, CxInvStats, CxInvIcon, CxInvItem, CxInvRemove, CxInvEquipment, CxInvAdd, CxInvBarter, CxInvLoot, CxInvKey, CxInvHit, CxInvFlags, CxInvPointer, CxInvToggle, CxInvState, CxInvTarget, CxInvEvent,
@@ -3556,7 +3570,13 @@ Method methods[] = {
  {Op::CxInteractEnd, "cx_interact_end", "il", {"generation", "view"}},
  {Op::CxInteractClose, "cx_interact_close", "l", {"last_view"}},
  {Op::CxPlatesFrame, "cx_plates_frame", "iuliiiaa", {"generation", "area", "revision", "feedback_word", "cutscene", "options_open", "active", "eye"}},
+#ifdef NWNANALOG_STANDALONE
+ {Op::CxPlateBands, "cx_plate_bands", "iaa", {"generation", "columns", "rows"}},
+ {Op::CxPlateLanguage, "cx_plate_language", "iiB", {"generation", "custom", "bytes"}},
+ {Op::CxPlateOverride, "cx_plate_override", "iuB", {"generation", "strref", "bytes"}},
+#else
  {Op::CxPlateWord, "cx_plate_word", "iis", {"generation", "row", "word"}},
+#endif
  {Op::CxPlateObject, "cx_plate_object", "iulliviiviiiissssssi", {"generation", "id", "native_lifetime", "known_lifetime", "kind", "position", "visible", "has_anchor", "anchor", "plated", "attitude", "damage", "mode", "name", "first", "last", "override_name", "override_text", "portrait", "metadata_ready"}},
 #ifdef NWNANALOG_STANDALONE
  {Op::CxPlateHilite, "cx_plate_hilite", "ii", {"generation", "on"}},
@@ -5468,9 +5488,52 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    }
    break;
   }
+#ifdef NWNANALOG_STANDALONE
+  case Op::CxPlateBands: {
+   Variant columns(args[1]), rows(args[2]);
+   const auto width = Variant(columns, "size", nullptr, 0).integer();
+   const auto height = Variant(rows, "size", nullptr, 0).integer();
+   if (width < 0 || width > INT32_MAX || height < 0 || height >= INT32_MAX ||
+       (!width && height) || width * (height + 1) > INT32_MAX) return "Invalid damagelevels dimensions";
+   std::vector<std::string> storage;
+   storage.reserve(static_cast<size_t>(width * (height + 1)));
+   auto append = [&](const Variant& fields) {
+    for (int i = 0; i < width; ++i) {
+     Variant field(fields, i);
+     if (type_of(field.data) != GDEXTENSION_VARIANT_TYPE_STRING) return false;
+     storage.emplace_back(Text(field.data).bytes());
+    }
+    return true;
+   };
+   if (!append(columns)) return "Invalid damagelevels header";
+   for (int i = 0; i < height; ++i) {
+    Variant row(rows, i);
+    if (type_of(row.data) != GDEXTENSION_VARIANT_TYPE_ARRAY ||
+        Variant(row, "size", nullptr, 0).integer() != width || !append(row)) return "Invalid damagelevels row";
+   }
+   std::vector<const char*> fields;
+   fields.reserve(storage.size());
+   for (const auto& cell : storage) fields.push_back(cell.c_str());
+   rc = client.cx_plate_bands(integers[0], fields.data(), static_cast<int>(fields.size()), static_cast<int>(width));
+   break;
+  }
+  case Op::CxPlateLanguage:
+  case Op::CxPlateOverride: {
+   Variant input(args[2]);
+   const auto size = Variant(input, "size", nullptr, 0).integer();
+   if (size < 0 || size > INT32_MAX) return "Invalid CX damage language bytes";
+   PackedBytes storage(input);
+   auto* data = size ? byte_at(storage.data, 0) : nullptr;
+   rc = method.op == Op::CxPlateLanguage
+    ? client.cx_plate_language(integers[0], integers[1], data, static_cast<int>(size))
+    : client.cx_plate_override(integers[0], object_ids[1], data, static_cast<int>(size));
+   break;
+  }
+#else
   case Op::CxPlateWord:
    rc = client.cx_plate_word(integers[0], integers[1], text[0].c_str());
    break;
+#endif
   case Op::CxPlateObject: {
    float position[3], anchor[3];
    as_vector3(position, const_cast<void*>(args[5]));

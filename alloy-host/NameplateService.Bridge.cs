@@ -40,7 +40,7 @@ public sealed unsafe partial class NameplateService
 
     internal static void ReleaseStandalone()
     {
-        if (StandaloneInput == null) return;
+        if (StandaloneInput is not { } input) return;
         StandaloneInput = null;
         try
         {
@@ -57,6 +57,7 @@ public sealed unsafe partial class NameplateService
         }
         finally
         {
+            BandWords.ReleaseSource(input);
             _log = null;
             try { _chrome.Skin.Raw.ReleaseStandalone(); }
             finally { Capabilities.Refresh(); }

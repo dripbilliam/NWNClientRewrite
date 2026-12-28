@@ -25,8 +25,7 @@ internal sealed class PlateInput
     internal uint Area;
     internal int FeedbackWord;
     internal bool Cutscene, OptionsOpen;
-    internal long TextRevision;
-    internal string?[]? DamageWords;
+    internal BandSources? Bands;
     internal readonly Dictionary<uint, PlateObject> Objects = new();
 }
 
