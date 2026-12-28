@@ -278,6 +278,7 @@ internal static class WindowWidgetCheck
         var solver = new WindowSolverCheck();
         body.InspectWidget = solver.Observe;
         RustHost.NuiSolverStatus();
+        RustHost.NuiFastSolverStatus();
         RustHost.NuiHydrationStatus(out int ready, out _, out _);
         if (ready != 0 || updates != 17 || !Draw() || identities == 0 || NuiService.Activity.Drawn <= prior ||
             RustHost.NuiHydrationRects(rects) != 0 || opens != 1)
@@ -298,6 +299,8 @@ internal static class WindowWidgetCheck
             throw new InvalidDataException("Unexpected module window withdrawal.");
         body.Dispose();
         if (body.LayoutGroups != 0) throw new InvalidDataException("Native NUI layouts survived their root.");
+        WindowSolverCheck.RequireTracked(ctx, 0);
+        Console.WriteLine($"CX solver disposed groups={body.LayoutGroups} tracked={NuiSolverInput.cxrs_nui_group_count(ctx)}");
         present();
         Reject(() => NuiHydration.Loading(ctx, (nint)serial));
         Reject(() => CxWindows.TickStandalone(ctx, (nint)serial, [], _ => { }, (_, _, _, _) => { }));

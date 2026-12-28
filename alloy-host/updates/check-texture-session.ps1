@@ -270,6 +270,7 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             '^CX hydration fade '
             '^CX solver boot='
             '^CX solver native fixed='
+            '^CX solver policy retained='
             '^CX solver nested height='
             '^CX solver resize='
             '^CX solver list dynamic='
@@ -279,6 +280,7 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             '^CX visibility fade-in='
             '^CX visibility horizontal='
             '^CX scrollbar growth='
+            '^CX solver disposed groups='
             '^CX hydration overlay='
             '^CX hydration name-only '
             '^CX hydration ordinary '
@@ -307,8 +309,12 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
 
 $env:NWNANALOG_CHAT_FEEDBACK = $null
 $log = Join-Path $fixture 'session.txt'
-& $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
-$rc = $LASTEXITCODE
+$previousSolverProfile = $env:NWNANALOG_NUI_SOLVE_PROFILE
+try {
+    if ($CheckNuiChild) { $env:NWNANALOG_NUI_SOLVE_PROFILE = '0' }
+    & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session 2>&1 | Out-File -FilePath $log -Encoding utf8
+    $rc = $LASTEXITCODE
+} finally { $env:NWNANALOG_NUI_SOLVE_PROFILE = $previousSolverProfile }
 Get-Content $log | Select-String 'CX vision |CX lamp |CX storm resolved|CX lightning|CX area turns|CX area fold|CX fog rejected|LIVE \(Rust\) for the (grass|additive particles|particle|light shafts)|the Vulkan light shafts are LIVE|CX day/night |CX installed day/night |CX shaft uniform |CX light shaft |CX emitter |CX pose |CX wind |CX weather |CX grass |CX world check failed|CX loading drive|CX loading late hold|CX loading bake sample|CX loading final sample|CX loading art|CX loading input|CX loading click|CX installed LOAD_SCREEN|CX loading panel attached|CX loading bar released|CX cube trace|CX area acknowledgement|CX load cover|CX departure during loading hold|CX lightmap reentry|CX stock shader misses|CX installed shader|CX shader catalog|CX shadow |CX module retired|CX next menu retained|CX populated view|CX populated presentation verified|CX noise lifetime verified|CX model generation verified|CX palette upload verified|CX PLT upload|CX catalog lanes|CX live catalog upload|CX native catalog release|CX file facts' | ForEach-Object { $_.Line }
 if ($rc -or !(Select-String -LiteralPath $log -SimpleMatch 'CX native catalog release verified' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'CX file facts passed' -Quiet) -or
@@ -490,8 +496,12 @@ $env:NWNANALOG_CHAT_FEEDBACK = "$env:NWNANALOG_SPELL_PLAYERS.feedback"
 # A second isolated catalog keeps the panel neutral and supplies a different
 # physical ModelLightning cell. Only CX can choose the installed model's tint.
 $modelLog = Join-Path $fixture 'storm-model.txt'
-& $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session-model 2>&1 | Out-File -FilePath $modelLog -Encoding utf8
-$rc = $LASTEXITCODE
+$previousSolverProfile = $env:NWNANALOG_NUI_SOLVE_PROFILE
+try {
+    if ($CheckNuiChild) { $env:NWNANALOG_NUI_SOLVE_PROFILE = '1' }
+    & $godot --headless --path $project --no-header --quit-after 150 --script res://tools/alloy/texture_locations_check.gd -- $game session-model 2>&1 | Out-File -FilePath $modelLog -Encoding utf8
+    $rc = $LASTEXITCODE
+} finally { $env:NWNANALOG_NUI_SOLVE_PROFILE = $previousSolverProfile }
 $env:NWNANALOG_CHAT_FEEDBACK = $null
 if (@(Select-String -LiteralPath $modelLog -SimpleMatch 'CX feedback ring installed=1 override=1 category=128 borrowed=released').Count -ne 2) {
     throw 'CX did not receive formatted feedback on both visits.'
@@ -590,6 +600,17 @@ try {
     $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $priorMoves
     $env:NWNANALOG_CHECK_SHORTCUT_RUNTIME = $priorRuntime
     $env:NWNANALOG_CATALOG_TEST_INSTALL = $catalogBefore
+}
+if ($CheckNuiChild) {
+    foreach ($case in @(
+        @($log, '^CX solver boot=False groups=\d+ calls=[1-9]\d* visited=\d+/[1-9]\d* off=0 active=0 constraints=0 suggests=0$', '-1'),
+        @($modelLog, '^CX solver boot=True groups=\d+ calls=0 visited=0/0 off=0 active=1 constraints=[1-9]\d* suggests=[1-9]\d*$', '0')
+    )) {
+        if (@(Select-String -LiteralPath $case[0] -Pattern $case[1]).Count -ne 1 -or
+            @(Select-String -LiteralPath $case[0] -SimpleMatch "CX solver disposed groups=0 tracked=$($case[2])").Count -ne 1) {
+            throw "Missing CX layout execution or teardown in $($case[0])."
+        }
+    }
 }
 foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX area clock raw=seconds boundaries=14 steady=night held=45 terminal=owned ended=clean').Count -ne 4) {

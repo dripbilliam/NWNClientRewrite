@@ -1869,6 +1869,12 @@ Verified origin/perf/alloy-renderer at 10a478704c55ef38650822355ff521578d6aaeb5 
 
 Self-approve only a child module declaration in rust/cx_host/src/services/nui/solver.rs and a separate solver/index_bridge.rs on nwnanalog/update-v0186 for the real substitute callback and original, registration with the active queue, notices and release of that queue's index state. Supply the native addresses, records, controls, CX optimize thunk and actual server layout constraints from NWNAnalog. Keep the executable initialization and all solving, substitution, checking and indexing behavior intact. This scope does not authorize changing the fast solver, error reporting algorithms or the original checkout.
 
+### 254. Register #56 v0.18.6 Rust Kiwi lifecycle and native group identities
+
+Verified origin/perf/alloy-renderer at 8a0d2ea8b2dd4d5408e25f3b333153dfaa97ad15 with matching isolated bundle e203ff74d1f4e3bd353edfa4f94371a9b4a951f4 before this exception. With the actual indexed solver and Kiwi inputs in place, an isolated CX settings file set perf.enabled at boot. The original RustHost.NuiFastSolverInit failed with all five CX thunks present, zero originals and no Rust constraints or suggestions on GodotNui6. The normal executable key, symbols and game group types are absent. The public callbacks cannot register the real owning types or arm the lifecycle and destructor. A separate SolverImpl allocation has no fixed offset from its owner. Use an embedded member and actual native row and column constraint methods on NWNAnalog's groups to satisfy the unchanged check.
+
+Self-approve only a child module declaration in rust/cx_host/src/services/nui/fast_solver.rs and separate fast_solver/group_bridge.rs on nwnanalog/update-v0186. Bind the original private lifecycle installer, non-deleting destructor, notice and registration state to the project's own Kiwi methods and active queue. Accept the real compiler-generated owner type pointers and common member offset from live groups before their first edit variable, expose tracked count for release checks and retire the registration only with no remaining solvers. Preserve CX's boot and live settings, ownership predicate, solver, rebuild, check, replay, native exception frames and executable behavior. No game objects, generated source changes or synthetic type identities.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

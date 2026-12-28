@@ -15,7 +15,7 @@ internal sealed unsafe partial class ServerNuiBody
     [DllImport(NuklearContext.Library)]
     private static extern int nwn_nui_panel_input(nint ctx, out Bounds panel, out Gap gap, out float minimum);
     [DllImport(NuklearContext.Library)]
-    private static extern int nwn_nui_solve(ref nint group, in Bounds panel, Gap gap, int row, Size* sizes,
+    private static extern int nwn_nui_solve(nint ctx, nint bind, ref nint group, in Bounds panel, Gap gap, int row, Size* sizes,
         int count, Bounds* output, out float extent);
     [DllImport(NuklearContext.Library)]
     private static extern void nwn_nui_group_release(nint group);
@@ -37,7 +37,7 @@ internal sealed unsafe partial class ServerNuiBody
         int result;
         fixed (Size* input = sizes)
         fixed (Bounds* output = boxes)
-            result = nwn_nui_solve(ref group, panel, gap, horizontal ? 1 : 0, input, sizes.Length, output, out extent);
+            result = nwn_nui_solve(ctx, NuiSolverInput.BindGroup, ref group, panel, gap, horizontal ? 1 : 0, input, sizes.Length, output, out extent);
         if (group == 0) _groups.Remove(element);
         else _groups[element] = group;
         NuiSolverInput.CheckNotice();

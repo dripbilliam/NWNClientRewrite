@@ -1,7 +1,6 @@
 // Bind the unmodified Kiwi methods and CX's native exception frames.
 // Built for the x64 MSVC release ABI. No C++ exception may reach a managed caller.
 #include <kiwi/kiwi.h>
-#include <array>
 #include <cstring>
 #include <type_traits>
 
@@ -38,8 +37,9 @@ template<class T> void* address(T member) {
 }
 
 extern "C" void cx_kiwi_get_thunks(void**);
-extern "C" void* cx_optimize_thunk(void*, void*);
-extern "C" __declspec(noinline) void nwn_kiwi_destroy(Solver* solver) { delete solver; }
+// The compiler calls this complete destructor for the embedded member.
+extern "C" void nwn_kiwi_destroy(Solver*);
+#pragma comment(linker, "/alternatename:nwn_kiwi_destroy=??1SolverImpl@impl@kiwi@@QEAA@XZ")
 
 struct Inputs {
     void* substitute;

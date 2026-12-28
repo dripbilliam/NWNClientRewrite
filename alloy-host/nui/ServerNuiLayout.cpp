@@ -8,7 +8,6 @@
 #include "nuklear.h"
 
 using GroupSolver = kiwi::impl::SolverImpl;
-extern "C" void nwn_kiwi_destroy(GroupSolver*);
 namespace {
 using namespace kiwi;
 struct Size {
@@ -30,28 +29,28 @@ struct Group {
     Variable extent;
     std::vector<Box> cells;
     std::vector<Constraint> constraints;
-    std::unique_ptr<GroupSolver, decltype(&nwn_kiwi_destroy)> solver{new GroupSolver, nwn_kiwi_destroy};
+    // Destroy the solver before releasing any constraint or variable it uses.
+    GroupSolver solver;
+    virtual ~Group() = default;
+    virtual void position(size_t i) = 0;
 
     void require(Constraint constraint) {
         constraints.push_back(std::move(constraint));
-        solver->addConstraint(constraints.back());
+        solver.addConstraint(constraints.back());
     }
 
     Group(const Size* input, int count, bool row, struct nk_vec2 spacing)
-        : sizes(input, input + count), horizontal(row), gap(spacing), cells(count) {
+        : sizes(input, input + count), horizontal(row), gap(spacing), cells(count) {}
+
+    void constrain() {
         for (auto* variable : {&area.x, &area.y, &area.w, &area.h})
-            solver->addEditVariable(*variable, strength::strong);
+            solver.addEditVariable(*variable, strength::strong);
 
         const Variable* flexible = nullptr;
-        for (int i = 0; i < count; ++i) {
+        for (size_t i = 0; i < sizes.size(); ++i) {
             const auto& size = sizes[i];
             const auto& box = cells[i];
-            if (horizontal && i)
-                require(box.x == cells[i - 1].x + cells[i - 1].w + gap.x);
-            else require(box.x == area.x);
-            if (!horizontal && i)
-                require(box.y == cells[i - 1].y + cells[i - 1].h + gap.y);
-            else require(box.y == area.y);
+            position(i);
 
             if (horizontal && size.stretch) {
                 require(box.w >= size.width);
@@ -71,11 +70,11 @@ struct Group {
     }
 
     float solve(const struct nk_rect& bounds, struct nk_rect* out) {
-        solver->suggestValue(area.x, bounds.x);
-        solver->suggestValue(area.y, bounds.y);
-        solver->suggestValue(area.w, bounds.w);
-        solver->suggestValue(area.h, bounds.h);
-        solver->updateVariables();
+        solver.suggestValue(area.x, bounds.x);
+        solver.suggestValue(area.y, bounds.y);
+        solver.suggestValue(area.w, bounds.w);
+        solver.suggestValue(area.h, bounds.h);
+        solver.updateVariables();
         for (const auto& cell : cells) {
             *out++ = {float(cell.x.value()), float(cell.y.value()),
                       float(cell.w.value()), float(cell.h.value())};
@@ -83,13 +82,38 @@ struct Group {
         return float(extent.value());
     }
 };
+
+struct RowGroup final : Group {
+    using Group::Group;
+
+    void position(size_t i) override {
+        const auto& cell = cells[i];
+        if (i) require(cell.x == cells[i - 1].x + cells[i - 1].w + gap.x);
+        else require(cell.x == area.x);
+        require(cell.y == area.y);
+    }
+};
+
+struct ColumnGroup final : Group {
+    using Group::Group;
+
+    void position(size_t i) override {
+        const auto& cell = cells[i];
+        require(cell.x == area.x);
+        if (i) require(cell.y == cells[i - 1].y + cells[i - 1].h + gap.y);
+        else require(cell.y == area.y);
+    }
+};
+static_assert(sizeof(RowGroup) == sizeof(Group) && sizeof(ColumnGroup) == sizeof(Group));
+
+using BindGroup = unsigned char (*)(void*, const Group*, const GroupSolver*, size_t);
 }
 
 // Catch at the native boundary. No exceptions through Rust or managed frames.
-extern "C" __declspec(dllexport) int nwn_nui_solve(Group** handle,
+extern "C" __declspec(dllexport) int nwn_nui_solve(void* ctx, BindGroup bind, Group** handle,
     const struct nk_rect* bounds, struct nk_vec2 gap, int row, const Size* sizes,
     int count, struct nk_rect* out, float* extent) noexcept {
-    if (!handle || !bounds || !sizes || count <= 0 || !out || !extent ||
+    if (!ctx || !handle || !bounds || !sizes || count <= 0 || !out || !extent ||
         !std::isfinite(bounds->x) || !std::isfinite(bounds->y) ||
         !std::isfinite(bounds->w) || !std::isfinite(bounds->h) ||
         !std::isfinite(gap.x) || !std::isfinite(gap.y)) return 0;
@@ -100,7 +124,11 @@ extern "C" __declspec(dllexport) int nwn_nui_solve(Group** handle,
         if (!group || group->horizontal != (row != 0) || group->gap.x != gap.x ||
             group->gap.y != gap.y || group->sizes.size() != size_t(count) ||
             !std::equal(group->sizes.begin(), group->sizes.end(), sizes)) {
-            auto next = std::make_unique<Group>(sizes, count, row != 0, gap);
+            std::unique_ptr<Group> next;
+            if (row) next = std::make_unique<RowGroup>(sizes, count, true, gap);
+            else next = std::make_unique<ColumnGroup>(sizes, count, false, gap);
+            if (bind && !bind(ctx, next.get(), &next->solver, sizeof(Group))) return -2;
+            next->constrain();
             delete group;
             group = next.release();
         }
