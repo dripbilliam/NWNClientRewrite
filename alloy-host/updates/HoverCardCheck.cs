@@ -54,7 +54,7 @@ internal static class HoverCardCheck
                 Check(10);
                 Send("P6Gnui.cards=0"u8, 0);
                 Send("P6Gnui.cards="u8, 10);
-                Send("P6Gnui.enabled=0"u8, 0);
+                Send("P6Gnui.enabled=0"u8, 0, 0);
                 Send("P6Gnui.enabled="u8, 10);
                 Declare();
                 publisher = new PlayerItemIcons([]);
@@ -87,10 +87,14 @@ internal static class HoverCardCheck
                 Draw(context, window, hover);
                 item.Run(window, hover, publisher);
                 HoverModelCheck.Run(context, window, hover);
+                if (!sent.SequenceEqual([10, 10]) || !models.SequenceEqual([0, 9]))
+                    throw new InvalidDataException($"Model setting sent cards={string.Join(',', sent)} models={string.Join(',', models)}.");
+                sent.Clear();
+                models.Clear();
                 Send("P6Gnui.itemicons=0"u8, 10);
                 HoverLookCheck.Run(context, window, helmet, inputs, hover);
                 Send("P6Gnui.itemicons="u8, 10);
-                Console.WriteLine($"CX card model login={visit} properties=[{string.Join(',', models)}]");
+                Console.WriteLine($"CX card model login={visit} modelview=9 master=once setting=once itemicons=independent");
             }
             finally
             {
@@ -107,22 +111,25 @@ internal static class HoverCardCheck
             }
             Reject(() => CardService.ShowStandalone(context));
             Capabilities.Refresh();
-            if (sent.Count != 0 || !UiHost.Windows.SequenceEqual(previous) || cards != NuiKnobs.Cards.Changed ||
+            if (sent.Count != 0 || models.Count != 0 || !UiHost.Windows.SequenceEqual(previous) || cards != NuiKnobs.Cards.Changed ||
                 enabled != NuiKnobs.Enabled.Changed || ServerWindowTextures.HasWindowImages(context))
                 throw new InvalidDataException("A retired card retained its sender, popup, listeners or artwork.");
             Rebound();
 
-            void Check(int value)
+            void Check(int value, int model = 9)
             {
+                if (!models.SequenceEqual([model]))
+                    throw new InvalidDataException($"Model admission {visit} expected {model} and received {string.Join(',', models)}.");
+                models.Clear();
                 if (!sent.SequenceEqual([value]))
                     throw new InvalidDataException($"Card admission {visit} expected {value} and received {string.Join(',', sent)}.");
                 sent.Clear();
             }
 
-            void Send(ReadOnlySpan<byte> input, int value)
+            void Send(ReadOnlySpan<byte> input, int value, int model = 9)
             {
                 if (!HotkeyServerLinkService.ReceiveStandalone(input)) throw new InvalidDataException("Card setting refused.");
-                Check(value);
+                Check(value, model);
             }
         }
         Console.WriteLine("CX card popup hit=third version=10 accepted=2 setting=once master=once full=is_light crop=po_crimprpht_h text=live malformed=dropped suspension=retained retired=clean");

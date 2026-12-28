@@ -20,7 +20,6 @@ internal static class HoverModelCheck
         void Begin() => first = layer.VertN / VertexBatch.Floats;
         void End() => last = layer.VertN / VertexBatch.Floats;
         var draw = window.DrawContent;
-        int announcements = -1;
         uint texture = 0;
         DbId scene = default, camera = default, model = default;
         if (ServerPolicy.HasPrefix("model.cardjar.")) throw new InvalidDataException("Stale card policy.");
@@ -43,7 +42,9 @@ internal static class HoverModelCheck
                 !SceneDb.Objects.Valid(model) || SceneDb.ObjScene[model.Index] != scene ||
                 SceneDb.ObjModel[model.Index]?.Name != "plc_x0_jar" || Shown() != texture)
                 throw new InvalidDataException("Card lost its own model, camera or texture.");
-            announcements = Capabilities.Collect(Product.Version).Count(p => p.Name == "cx_cap_modelview");
+            if (!Capabilities.Collect(Product.Version).Where(p => p.Name == "cx_cap_modelview")
+                .Select(p => p.Value).SequenceEqual([9]))
+                throw new InvalidDataException("Model capability was not live during card presentation.");
             Send("P6Gnui.modelview=0"u8);
             if (NuiKnobs.ModelView.V || Shown() != 0) throw new InvalidDataException("Disabled model remained on the card.");
             Send("P6Gnui.modelview="u8);
@@ -66,7 +67,7 @@ internal static class HoverModelCheck
             window.DrawContent = draw;
             NuiModelView.UnbindSharedModels(context);
         }
-        Console.WriteLine($"CX card model name=plc_x0_jar request=popup image=6 reused=live toggle=restored area=clean announcements={announcements}");
+        Console.WriteLine("CX card model name=plc_x0_jar request=popup image=6 reused=live toggle=restored area=clean version=9");
 
         uint Shown()
         {

@@ -651,8 +651,11 @@ foreach ($sessionLog in $log,$modelLog) {
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX widget child opens=1 third=1 widgets=28 armed=True hit=True row=-1 frames=7 commands=[1-9]\d*$').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX widget current=nested rollback=parent,empty occlusion=front image=released cull=1 busy=refused withdrawal=once released=true').Count -ne 1) -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX recorder policy=paired binds=2 settings=gui,nui callbacks=bind,release rejoin=bound disconnect=silent').Count -ne 1 -or
-        @(Select-String -LiteralPath $sessionLog -Pattern '^CX NUI capabilities owner=[12] record=1 policy=1 item=1 look=0 ').Count -ne 2 -or
-        @(Select-String -LiteralPath $sessionLog -Pattern '^CX NUI capabilities owner=3 record=1 policy=1 item=1 look=1 ').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX NUI capabilities owner=[12] record=1 policy=1 item=1 look=0 models=0$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX NUI capabilities owner=3 record=1 policy=1 item=1 look=1 models=1$').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX model capability shutdown=clean').Count -ne 1 -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX card model name=plc_x0_jar request=popup image=6 reused=live toggle=restored area=clean version=9').Count -ne 2) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX card model login=[01] modelview=9 master=once setting=once itemicons=independent$').Count -ne 2) -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX icon look helmet=identical armor=dyed default=installed malformed=refused palette=recovered reuse=exact').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX window visibility hides=10 restores=10 released=true$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse window concurrent reports=64 admissions=64 releases=64$').Count -ne 2 -or

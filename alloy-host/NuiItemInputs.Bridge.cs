@@ -16,6 +16,7 @@ internal static unsafe partial class NuiItemIcons
     }
 
     private static bool _imagesRegistered;
+    internal static bool ModelInputsBound => ItemsBound() && _looks != null;
     private static bool ItemsBound() => _disclosed != null && NuiFlush.OwnsStandalone(_owner) && NuiFlush.StandaloneLive;
 
     private static nint _owner;

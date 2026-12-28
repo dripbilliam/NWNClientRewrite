@@ -348,7 +348,7 @@ internal static class StartupCheck
                 {
                     CX.Services.Inventory.InventoryService.ReleaseStandalone();
                     SettingsKeyCheck.Release();
-                    try { CX.Services.Nui.NuiModelView.ReleaseStandalone(); }
+                    try { PreviewViewportCheck.Release(); }
                     finally { NuiFlush.ReleaseStandalone(); }
                 }
                 PoseSessionCheck.WithoutGame(log, session.Hooks);

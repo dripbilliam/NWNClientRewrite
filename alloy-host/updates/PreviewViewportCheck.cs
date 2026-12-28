@@ -16,7 +16,16 @@ internal static unsafe class PreviewViewportCheck
 {
     internal static (uint Image, int Width, int Height) Unbound { get; private set; }
     private static NewAurObjectFn _factory;
-    private static Action? _beforeGui;
+    private static Action? _beforeGui, _priorModelListener;
+
+    internal static void Release()
+    {
+        NuiModelView.ReleaseStandalone();
+        if (NuiKnobs.ModelView.Changed != _priorModelListener ||
+            Capabilities.Collect(Product.Version).Any(p => p.Name == "cx_cap_modelview"))
+            throw new InvalidDataException("Model service retained a device listener or availability.");
+        Console.WriteLine("CX model capability shutdown=clean");
+    }
 
     internal static void Install(ExtenderLog log, HookService hooks)
     {
@@ -48,7 +57,10 @@ internal static unsafe class PreviewViewportCheck
             throw new InvalidDataException("Original model service became available without the game.");
         uint image = NuiModelView.Show("jar", out int w, out int h);
         Unbound = (image, w, h);
+        _priorModelListener = NuiKnobs.ModelView.Changed;
         NuiModelView.InstallStandalone(log, Open, Creature, static () => _appearance);
+        if (Capabilities.Collect(Product.Version).Any(p => p.Name == "cx_cap_modelview"))
+            throw new InvalidDataException("Unbound device advertised model views.");
         if (!FrameRegistry.Global.Register(FramePhase.PrePresent, 2, () => _beforeGui?.Invoke(),
                 "preview test window withdrawal", log))
             throw new InvalidOperationException("Missing window lifetime test callback.");
@@ -1861,6 +1873,9 @@ internal static unsafe class PreviewViewportCheck
             if (caps.Count(p => p == ("cx_cap_nuirender", 1)) != 1 || caps.Count(p => p == ("cx_cap_policy", 1)) != 1)
                 throw new InvalidDataException("Missing or repeated CX window capabilities.");
             Console.WriteLine($"CX NUI capabilities owner={serial} record=1 policy=1 item={caps.Count(p => p.Name == "cx_cap_itemicon")} look={caps.Count(p => p.Name == "cx_cap_lookicon")} models={caps.Count(p => p.Name == "cx_cap_modelview")}");
+            var models = caps.Where(p => p.Name == "cx_cap_modelview").Select(p => p.Value);
+            if (!models.SequenceEqual(serial == 3 ? [9] : Array.Empty<int>()))
+                throw new InvalidDataException("Unexpected modelview provider for owner " + serial);
             if (serial == 3) HoverCardCheck.Rebound();
             WindowLookCheck.Gates(ctx, ItemInputs.Helmet, serial == 3);
             if (serial == 1) ServerWindowPolicyCheck.Run(ctx);

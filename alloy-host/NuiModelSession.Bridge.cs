@@ -115,6 +115,12 @@ internal static unsafe partial class NuiModelView
         return false;
     }
 
+    private static bool _modelCapabilityRegistered;
+    // A successful login can precede the first area. Check the providers
+    // themselves without attempting any area reads during the handshake.
+    private static bool ModelProvidersBound() =>
+        _openViewport != null && _creatureSource != null && _appearanceSource != null && NuiItemIcons.ModelInputsBound;
+
     // Original-game initialization installs hooks and enables Prepare/Loaded.
     // A standalone owner supplies an actual viewport and uses CX's Frame and Show.
     internal static void InstallStandalone(ExtenderLog log, Func<string, int, int, IViewport?> open,
@@ -131,6 +137,13 @@ internal static unsafe partial class NuiModelView
         _openViewport = open;
         _creatureSource = creature;
         _appearanceSource = appearance;
+        if (!_modelCapabilityRegistered)
+        {
+            RegisterCapability(ModelProvidersBound);
+            _modelCapabilityRegistered = true;
+        }
+        // The active recorder or drag service already refreshes on Enabled.
+        NuiKnobs.ModelView.Changed += Capabilities.Refresh;
     }
 
     // A card can outlive its last Show by LingerMs. A retiring module cannot
@@ -154,6 +167,7 @@ internal static unsafe partial class NuiModelView
             _s.Jobs.Clear();
             _s.JobN = 0;
         }
+        NuiKnobs.ModelView.Changed -= Capabilities.Refresh;
         _s.CapSaid = false;
         _s.Log = null;
         _creatureSource = null;
