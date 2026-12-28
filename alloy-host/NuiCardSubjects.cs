@@ -32,8 +32,13 @@ internal sealed partial class LiveArea
         area._readingNuiImage = true;
         try
         {
+#if NWNANALOG_STANDALONE
+            // ItemArtwork.ForHandle reads the current source after disclosure.
+            return area.NuiItemDisclosed(item, LiveClient.NuiAppearances());
+#else
             return area.NuiItemDisclosed(item, LiveClient.NuiAppearances()) &&
                 CX.Services.Radial.RadialIcons.FindStandaloneItem(item) != null;
+#endif
         }
         finally { area._readingNuiImage = false; }
     }

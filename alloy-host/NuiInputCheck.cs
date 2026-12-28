@@ -5,7 +5,10 @@ using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Services.Nui;
-#if !NWNANALOG_STANDALONE
+#if NWNANALOG_STANDALONE
+using WindowItemCatalog = CX.Services.Radial.ItemArtwork;
+#else
+using WindowItemCatalog = CX.Services.Radial.RadialIcons;
 using NuiWidgetInput = CX.Services.Nui.NuiService;
 #endif
 using CX.Services.NuiItems;
@@ -459,8 +462,13 @@ internal static class NuiInputCheck
         {
             using (var session = Connect(log))
             {
-                if (Versions() != "9") throw new InvalidOperationException("Missing or duplicate card service.");
-                CX.Services.Radial.RadialIcons.BeginStandalone();
+#if NWNANALOG_STANDALONE
+                const string expected = "10";
+#else
+                const string expected = "9";
+#endif
+                if (Versions() != expected) throw new InvalidOperationException("Missing or duplicate card service.");
+                WindowItemCatalog.BeginStandalone();
                 try
                 {
                     session.QueueWindows(1280, 800);
@@ -472,7 +480,7 @@ internal static class NuiInputCheck
                 finally
                 {
                     session.ReleaseArea();
-                    CX.Services.Radial.RadialIcons.EndStandalone();
+                    WindowItemCatalog.EndStandalone();
                 }
             }
             if (Versions() != "" || CX.Services.Cards.CardService.Context != 0 ||
@@ -497,7 +505,7 @@ internal static class NuiInputCheck
             _ => throw new InvalidOperationException("Unexpected menu text lookup."), _ => false);
         session.StartHeld(log);
         CX.Ui.Window menu;
-        CX.Services.Radial.RadialIcons.BeginStandalone();
+        WindowItemCatalog.BeginStandalone();
         try
         {
             session.QueueWindows(1280, 800);
@@ -515,7 +523,7 @@ internal static class NuiInputCheck
         finally
         {
             session.ReleaseArea();
-            CX.Services.Radial.RadialIcons.EndStandalone();
+            WindowItemCatalog.EndStandalone();
         }
         if (ItemMenuPolicy.Menu.Look.RowHeight != 26 || ItemMenuService.MenuWindow != null ||
             CX.Ui.UiHost.Windows.Contains(menu) || ItemMenuService.IsOpen)

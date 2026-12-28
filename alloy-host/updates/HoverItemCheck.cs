@@ -53,24 +53,70 @@ internal sealed class HoverItemCheck
             throw new InvalidDataException("CX refused the inventory card.");
     }
 
-    // Exercise stock drawing without an item subject. The original game's item
-    // reader requires an app manager even when looking up an absent item.
-    internal void Control(nint context, Window window, Action hover, PlayerItemIcons retained)
+    private bool _disclosed;
+    private int _subjects, _images;
+
+    internal PanelSubject Subject(uint id)
     {
+        if (id != _id) throw new InvalidDataException($"Wrong card subject {id:x}.");
+        _subjects++;
+        return _disclosed ? new(_name, _stack.ToString(System.Globalization.CultureInfo.InvariantCulture)) : default;
+    }
+
+    internal bool Item(uint id)
+    {
+        if (id != _id) throw new InvalidDataException($"Wrong card artwork {id:x}.");
+        _images++;
+        return _disclosed;
+    }
+
+    internal void Run(Window window, Action hover, PlayerItemIcons retained)
+    {
+        if (_subjects != 0 || _images != 0) throw new InvalidDataException("Non-item card requested an inventory record.");
         Publish(retained);
-        Declare($$"""{"delay":0,"fadein":0,"fadeout":0,"blocks":[{"type":"status","icon":"@item:{{Hex}}","px":32,"text":"Inspect"}]}""");
+        var source = ItemArtwork.ForHandle((nint)_id) ?? throw new InvalidDataException("Missing retained artwork.");
+        try
+        {
+            ItemArtwork.WithCardItems(_ => throw new IOException("Disconnected card provider."),
+                () => _ = ItemArtwork.ForHandle((nint)_id));
+            throw new InvalidDataException("Lost disclosure error.");
+        }
+        catch (IOException) { }
+        Outside();
+
+        string declaration = $$"""{"item":"{{Hex}}","delay":0,"fadein":0,"fadeout":0,"blocks":[{"type":"status","icon":"@item:{{Hex}}","px":32,"text":"Inspect {item.name} {item.stack}"}]}""";
+        _disclosed = true;
+        Declare(declaration);
         Draw(window, hover, true);
-        CardService.HideStandalone(context);
-        if (!NuiHitTest.TryGet(out var hit) || !hit.Token().SequenceEqual("third"u8))
-            throw new InvalidDataException("Missing original hover.");
-        uint asked = 0;
-        Declare($$"""{"item":"{{Hex}}","delay":0,"fadein":0,"fadeout":0,"blocks":[{"type":"text","text":"{item.name} {item.stack}"}]}""");
-        var presenter = new CardPresenter { SubjectOf = id => { asked = id; return default; } };
-        presenter.Update(true, in hit);
-        if (!presenter.Prepare(TextRig.ViewportW, TextRig.ViewportH) || asked != (_id & ~ImageNames.ServerIdBit) ||
-            ItemArtwork.FindStandaloneItem(asked) != null || ItemArtwork.FindStandaloneItem(_id) == null)
-            throw new InvalidDataException($"Review subject key {_id:x}/{asked:x}.");
-        Console.WriteLine($"CX card item before client={_id:x} requested={asked:x} name={_name.Length} stack={_stack} retained=6 raw=absent");
+        int admitted = Text();
+        if (_subjects == 0 || _images == 0) throw new InvalidDataException("Card did not read the disclosed inputs.");
+        int images = _images;
+        _disclosed = false;
+        Draw(window, hover, false);
+        if (_images == images) throw new InvalidDataException("CX did not recheck the retained image.");
+        Outside();
+
+        // Subject lookup belongs to the CX layout rebuild, while a card's
+        // item image is read on every draw. Reissue the server declaration.
+        int before = _subjects;
+        Declare(declaration);
+        Draw(window, hover, false);
+        int empty = Text();
+        if (empty <= 0 || empty >= admitted || _subjects == before)
+            throw new InvalidDataException($"Missing subject withdrawal {admitted} -> {empty}.");
+        _disclosed = true;
+        Declare(declaration);
+        Draw(window, hover, true);
+        if (Text() != admitted) throw new InvalidDataException("Card did not recover the item subject.");
+        Outside();
+        Console.WriteLine($"CX card item id={_id:x} text={admitted},{empty},{Text()} image=6,0,6 retained=live error=clean");
+
+        int Text() => CardRegistry.Find("third")!.Views!.Single().Text.VertexCount;
+        void Outside()
+        {
+            if (!ReferenceEquals(source, ItemArtwork.ForHandle((nint)_id)))
+                throw new InvalidDataException("A card invalidated the shortcut's artwork.");
+        }
     }
 
     private void Draw(Window window, Action hover, bool visible)

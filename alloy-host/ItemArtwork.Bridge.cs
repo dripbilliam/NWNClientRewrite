@@ -110,8 +110,25 @@ internal static class ItemArtwork
 
     // CX passes the item's object ID as its icon handle. Missing or withdrawn
     // records have no texture. The original game's icon pointer is never used.
-    internal static ItemIconSource? ForHandle(nint handle) =>
-        Standalone && (nuint)handle <= uint.MaxValue ? FindStandaloneItem((uint)handle) : null;
+    // Only a card's synchronous read of a CX item handle needs this admission.
+    // An inventory or quickbar can still have a hold after disclosure ends.
+    private static Func<uint, bool>? _cardItem;
+
+    internal static void WithCardItems(Func<uint, bool> item, Action draw)
+    {
+        if (_cardItem != null) throw new InvalidOperationException("Nested card artwork read.");
+        _cardItem = item;
+        try { draw(); }
+        finally { _cardItem = null; }
+    }
+
+    internal static ItemIconSource? ForHandle(nint handle)
+    {
+        if (!Standalone || (nuint)handle > uint.MaxValue) return null;
+        uint id = (uint)handle;
+        if (_cardItem != null && !_cardItem(id)) return null;
+        return FindStandaloneItem(id);
+    }
 
     // Supply the same held plain or PLT textures and compacted palette rows
     // the player published. CX consumes this scratch in the same draw call.

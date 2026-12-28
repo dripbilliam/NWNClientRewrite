@@ -12,11 +12,21 @@ namespace CX.Services.Cards;
 
 public sealed unsafe partial class CardService
 {
-    private sealed class Inputs(nint context)
+    private sealed class Inputs(nint context, Func<uint, PanelSubject> subject, Func<uint, bool> item)
     {
         internal readonly nint Context = context;
         internal readonly ServerWindowTextures Textures = new();
         internal Window? Window;
+        internal readonly Func<uint, bool> Item = item;
+        internal bool Named, Stacked;
+
+        internal PanelSubject Subject(uint serverId)
+        {
+            var data = subject(NuiItemIcons.ClientItemId(serverId));
+            Named = !string.IsNullOrEmpty(data.Name);
+            Stacked = !string.IsNullOrEmpty(data.Stack);
+            return data;
+        }
     }
 
     private static Inputs? _inputs;
@@ -30,17 +40,21 @@ public sealed unsafe partial class CardService
     private static int TextureId(string resref) =>
         Owner(Context).Textures.Use(Context, resref, out _, out _, allowMissing: true);
 
-    internal static void StartStandalone(nint context, ExtenderLog log)
+    internal static void StartStandalone(nint context, ExtenderLog log,
+        Func<uint, PanelSubject> subject, Func<uint, bool> item)
     {
         ArgumentNullException.ThrowIfNull(log);
+        ArgumentNullException.ThrowIfNull(subject);
+        ArgumentNullException.ThrowIfNull(item);
         if (_inputs != null || _s.Ready || !NuiFlush.StandaloneLive || !NuiFlush.OwnsStandalone(context))
             throw new InvalidOperationException("Missing or busy hover card session.");
-        _inputs = new(context);
+        _inputs = new(context, subject, item);
         try
         {
             // The recorder already refreshes the capabilities on master changes.
             Prepare(log, register: !_registered, listenMaster: false);
             _registered = true;
+            _s.Presenter.SubjectOf = _inputs.Subject;
             _s.Ready = true;
         }
         catch { StopStandalone(context); throw; }
@@ -60,7 +74,7 @@ public sealed unsafe partial class CardService
             var draw = input.Window.DrawContent!;
             input.Window.DrawContent = () =>
             {
-                try { draw(); }
+                try { ItemArtwork.WithCardItems(input.Item, draw); }
                 finally { input.Textures.Sweep(); }
             };
         }
@@ -87,7 +101,12 @@ public sealed unsafe partial class CardService
         {
             // Cut ends the hover. A fresh presenter also releases its old view.
             var previous = _s;
-            _s = new CardServiceState { Log = previous.Log, Ready = previous.Ready };
+            input.Named = input.Stacked = false;
+            _s = new CardServiceState
+            {
+                Log = previous.Log, Ready = previous.Ready,
+                FileGen = previous.FileGen, LoadedAt = previous.LoadedAt, LateDone = previous.LateDone
+            };
             _s.Presenter.SubjectOf = previous.Presenter.SubjectOf;
             input.Textures.Dispose();
         }

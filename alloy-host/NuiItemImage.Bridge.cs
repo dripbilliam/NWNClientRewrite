@@ -68,13 +68,15 @@ internal static unsafe partial class NuiItemIcons
         }
     }
 
+    internal static uint ClientItemId(uint serverId) => serverId | ImageNames.ServerIdBit;
+
     internal static StandaloneImage? LoadStandalone(nint context, string key, StandaloneImage? held)
     {
         if (_owner == 0 || context != _owner || !NuiFlush.OwnsStandalone(context) || _ref != null)
             throw new InvalidOperationException("Stale or busy window item owner.");
         if (!ItemsBound() || !IconsEnabled) return null;
         if (!ImageNames.TryItem(key, out uint oid)) return LoadLook(key, held);
-        uint client = oid | ImageNames.ServerIdBit;
+        uint client = ClientItemId(oid);
         // The disclosure callback can supply or retire a world item. Only
         // after it returns is the current area's artwork identity meaningful.
         var source = _disclosed!(client) ? ItemArtwork.FindStandaloneItem(client) : null;

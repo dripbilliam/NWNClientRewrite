@@ -1809,6 +1809,12 @@ Verified origin/perf/alloy-renderer at 174ecfd982c572824899a3319910aa09f40d851d 
 
 Self-approved only the partial declaration, sharing the existing startup, single registration, listener inputs and window creation, and admitting native texture availability and IDs into the two resref paths in CardService.cs on nwnanalog/update-v0186. Project CardService.Bridge.cs binds the recorder, real area catalog, skin and texture holds, balances the card and font notifications, and retires the popup, presenter and server policy at their respective lifetimes. Keep the original game's tooltip hook, master listener and resource path. Keep the Rust predicate, original hover priority, layout, placement, sizing, crop, timing, drawing and shader behavior. No item subject, appearance mint, stock GUI or model changes in this exception.
 
+### 244. Supply the #56 v0.18.6 hover card with disclosed subjects and item artwork
+
+Verified origin/perf/alloy-renderer at 6c64c546869703dcfa9999c2e5ba4d7e8f7122c7 with matching isolated bundle e9d98dc5a7cac6fc4398d55adb741a54475bc4bc before carrying this access forward. On two installed admissions the CX presenter requested server item 16f1. The title and stack were available on the player record and the retained artwork was keyed by client ID 800016f1 only. A subject-free @item:16f1 in the actual popup still drew six vertices with only the retained art present. A raw lookup cannot supply the subject and a retained icon is insufficient proof of current disclosure. The original game data provider calls RadialIcons.Item, which dereferences its app manager slot before the first null check. Do not invoke that pointer path here.
+
+Use the existing CardPresenter.SubjectOf input and the project item-image binding for CX's native object ID. Limit this access to the current server connection's subject records and the current area's disclosure check at the existing ItemArtwork.ForHandle input during card drawing. Keep the project's private test observations and preserve the session's original debug policy state across area suspension. The original presenter chooses the subject, builds views and expands fields through CX. RadialIcons.Draw continues to request the actual item layers on each draw. No additional upstream edits, appearance mint, new hit handling, manual view invalidation or substitute items.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

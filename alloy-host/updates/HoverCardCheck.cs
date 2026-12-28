@@ -30,17 +30,18 @@ internal static class HoverCardCheck
         {
             Rebound();
             var sent = new List<int>();
+            var item = new HoverItemCheck();
             PlayerItemIcons? publisher = null;
             HotkeyServerLinkService.StartStandalone(log, (_, _) => throw new InvalidDataException("Unexpected card event."));
             try
             {
                 TextRig.BeginBatch();
                 bool baked;
-                try { CardService.StartStandalone(context, log); }
+                try { CardService.StartStandalone(context, log, item.Subject, item.Item); }
                 finally { baked = TextRig.EndBatch(); }
                 if (!baked || !UiHost.Windows.SequenceEqual(previous) || CardService.Context != context)
                     throw new InvalidDataException("Unexpected hidden card startup.");
-                Reject(() => CardService.StartStandalone(context, log));
+                Reject(() => CardService.StartStandalone(context, log, item.Subject, item.Item));
                 Reject(() => CardService.ShowStandalone(0));
                 Reject(() => CardService.ShowStandalone(context));
                 Reject(() => NuiFlush.UnbindStandalone(context));
@@ -82,8 +83,7 @@ internal static class HoverCardCheck
                     throw new InvalidDataException("Refused card retained artwork.");
                 Declare();
                 Draw(context, window, hover);
-                if (Environment.GetEnvironmentVariable("NWNANALOG_CHECK_CARD_ITEM") == "1")
-                    new HoverItemCheck().Control(context, window, hover, publisher);
+                item.Run(window, hover, publisher);
             }
             finally
             {
