@@ -67,12 +67,32 @@ internal sealed unsafe partial class NuklearContext : IDisposable
         }
     }
 
+    private static bool _dragInstalled;
+
+    // The drag service subscribes for the process. Until its first login a
+    // local NUI owner still needs the recorder's setting change notification.
+    internal void InstallDrag(ExtenderLog log)
+    {
+        if (!_bound) throw new InvalidOperationException("Missing drag input owner.");
+        if (_dragInstalled) return;
+        CX.Services.NuiItems.ItemDragService.Init(log);
+        _dragInstalled = true;
+#if NWNANALOG_STANDALONE
+        NuiKnobs.Enabled.Changed -= RefreshRecorder;
+#endif
+    }
+
+#if NWNANALOG_STANDALONE
+    private static void RefreshRecorder() => Capabilities.Refresh();
+#endif
+
     internal void Bind()
     {
         var src = Live;
         if (_bound) throw new InvalidOperationException("NUI context is already bound.");
 #if NWNANALOG_STANDALONE
         NuiFlush.BindStandalone(in src);
+        if (!_dragInstalled) NuiKnobs.Enabled.Changed += RefreshRecorder;
 #else
         NuiFlush.BindStandalone(src.Context, src.Commands, src.NullTexture, src.Convert, src.Clear,
             checked((uint)NativeLayout.Hidden), src.ContextSlot, src.WidgetSpace, nwn_nui_widget_layout(34));
@@ -93,6 +113,9 @@ internal sealed unsafe partial class NuklearContext : IDisposable
             // native context. A failed announcement after detach does not.
             if (!_bound || !NuiFlush.OwnsStandalone(_inputs.Context))
             {
+#if NWNANALOG_STANDALONE
+                if (_bound && !_dragInstalled) NuiKnobs.Enabled.Changed -= RefreshRecorder;
+#endif
                 _bound = false;
                 try
                 {

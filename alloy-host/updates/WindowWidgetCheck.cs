@@ -60,6 +60,11 @@ internal static class WindowWidgetCheck
                 NuiFlush.StandaloneFrames - frames != 7 || NuiFlush.StandaloneCommands <= commands || owner.Queued != 0)
                 throw new InvalidDataException("Session did not publish the rendered child button.");
 
+            HeldImageCheck.Press(owner, log, x, y, () => Queue(x, y, false));
+            // The held service stopped its own watch. CX selects the window on the next flush.
+            NuiHitTest.WatchTopWindow();
+            Queue(x, y, false);
+
             void Queue(int mx, int my, bool down)
             {
                 nk_input_begin(ctx);

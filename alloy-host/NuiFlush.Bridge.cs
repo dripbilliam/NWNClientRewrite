@@ -40,7 +40,6 @@ internal static unsafe partial class NuiFlush
             if (!_registered) RegisterCapability();
             _registered = true;
             Renderer.Gui.Changed += Capabilities.Refresh;
-            CX.Services.Nui.NuiKnobs.Enabled.Changed += Capabilities.Refresh;
         }
         catch { ReleaseStandalone(); throw; }
     }
@@ -110,7 +109,7 @@ internal static unsafe partial class NuiFlush
         if (!OwnsStandalone(ctx) || _recording)
             throw new InvalidOperationException("Stale or busy native window owner.");
         if (CX.Services.Nui.NuiModelView.HasWindowImages(ctx) || CX.Services.Nui.NuiItemIcons.HasWindowImages(ctx) ||
-            ServerWindowTextures.HasWindowImages(ctx))
+            ServerWindowTextures.HasWindowImages(ctx) || CX.Services.Nui.HeldImageService.OwnsStandalone(ctx))
             throw new InvalidOperationException("A live window image still owns this context.");
         NuiWidgetInput.RequireIdle(ctx);
         CX.Services.Nui.CxWindows.StopStandalone(ctx);
@@ -134,7 +133,6 @@ internal static unsafe partial class NuiFlush
     {
         if (!_standalone) return;
         if (_context != 0) throw new InvalidOperationException("The window outlived its recorder.");
-        CX.Services.Nui.NuiKnobs.Enabled.Changed -= Capabilities.Refresh;
         Renderer.Gui.Changed -= Capabilities.Refresh;
         CX.Services.Nui.NuiKnobs.PolicyProbe.Changed -= SyncProbe;
         NativeMemory.Free(_layout);

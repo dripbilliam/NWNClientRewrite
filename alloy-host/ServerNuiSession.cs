@@ -29,7 +29,6 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     private readonly Queue<PointerEvent> _edges = [];
     private int _mouseX, _mouseY;
     private bool _heldSession;
-    private static bool _dragInstalled;
     // Keep only the lifetime of the native press. CX owns all gesture state.
     private nint _pressedWindow, _pressedElement;
     private bool _retiredHit;
@@ -95,13 +94,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             throw;
         }
         _heldSession = true;
-        // Like CX's normal startup, install its policy handler, press
-        // predicate and capability once. Gestures belong to the connection.
-        if (!_dragInstalled)
-        {
-            ItemDragService.Init(log);
-            _dragInstalled = true;
-        }
+        _owner.InstallDrag(log);
     }
 
     private bool _leftDown;

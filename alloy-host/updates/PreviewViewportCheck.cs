@@ -314,6 +314,7 @@ internal static unsafe class PreviewViewportCheck
         try
         {
             RecorderCapabilityCheck.Run(log);
+            HeldImageCheck.Login(log, artwork.Disclosed, () => inputs);
             var installedSword = new ItemSourceCheck().Run(log);
             OpenOwner(1);
             if (Show() != 0 || Show() != 0) throw new InvalidDataException("Unrendered texture was exposed.");
@@ -412,7 +413,9 @@ internal static unsafe class PreviewViewportCheck
                 announced.Any(p => p.Name is "cx_cap_heldimage" or "cx_cap_heldpick"))
                 throw new InvalidDataException("Unexpected original held-image service inputs.");
             Console.WriteLine("CX held original owner=live hits=armed icons=item,look sdl=absent radial=unavailable window=none caps=none");
-            byte[] plain = artwork.Run(document!.Context, PresentArt, inputs.Icons, ItemInputs.Helmet);
+            HeldImageCheck.Run(document!.Context, log, () => Present());
+            byte[] plain = artwork.Run(document!.Context, PresentArt, inputs.Icons, ItemInputs.Helmet,
+                disclose => HeldImageCheck.Artwork(document.Context, log, () => Present(), ItemInputs.Helmet, disclose));
             WindowNamedImageCheck.Run(document.Context, PresentRegion, plain);
             slot = LoadWidget();
             primed = NuiFlush.StandaloneFrames;

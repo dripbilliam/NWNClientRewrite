@@ -763,8 +763,15 @@ foreach ($sessionLog in $log,$modelLog) {
                       'CX window artwork helm=64x64 dye=changed sword=3 plain=is_light owners=2 blocked=empty withdrawn=empty same-id=exact retired=clean') {
         if (@(Select-String -LiteralPath $sessionLog -SimpleMatch $marker).Count -ne 1) { throw "Missing item artwork check $marker" }
     }
-    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'NuiItemIcons: @item:2a is not an item this client knows').Count -ne 3) {
-        throw 'Expected the original CX empty icon for shortcut-only, withdrawn and removed artwork.'
+    $unknownItem = 'NuiItemIcons: @item:2a is not an item this client knows'
+    $observed = @(Select-String -LiteralPath $sessionLog -Pattern @($unknownItem, '^CX held image plain=', '^CX held size original ',
+        '^CX held artwork ', '^CX window name before ', '^CX window artwork ') | ForEach-Object {
+        if ($_.Pattern -eq $unknownItem) { 'unknown' } else { $_.Pattern }
+    })
+    $expected = @('unknown', '^CX held image plain=', 'unknown', '^CX held size original ', 'unknown', '^CX held artwork ',
+        '^CX window name before ', 'unknown', 'unknown', '^CX window artwork ')
+    if (($observed -join '|') -cne ($expected -join '|')) {
+        throw 'Expected CX empty icons for held and window images at initial denial, withdrawal and removal.'
     }
     foreach ($marker in 'CX window name before engine=False get=False size=0x0 resolved=0 held=True item=32x32',
                       'CX window named=is_light size=32x32 windows=2 toolbar=12 crop=changed restored=exact missing=rejected detach=rejected retired=clean') {
@@ -786,6 +793,11 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX item withdrawal parts=3 camera=gone scene=gone refused=missing,malformed,row image=0').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX model original spot=True wheel=True camera=.+ drag=False after=.+ sdl=False$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX model input wheel=live drag=.+ limit=.+ outside=tracked release=button,cancel,replace,close foreign=refused error=clean$').Count -ne 1 -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held press child=third visits=2 pending=live confirmed=live expired=clean drag=once cancel=clean').Count -ne 1) -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held login accepted=1 drag=1 item=1 look=1 hidden=1 pick=absent image=absent').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held artwork item=6 withdrawn=0 readmitted=6 policy=unchanged look=6').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held image plain=6 pointer=live cursor=default,none undisclosed=empty model=6 release=clean resume=live absent=empty,recovered caps=none').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held size original source=64x64 pointer=unknown cells=2x2 size=64x64').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held original owner=live hits=armed icons=item,look sdl=absent radial=unavailable window=none caps=none').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX owned model original app=179 window=live shared=refused source=present').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX owned model app=179 independent=2 reuse=exact foreign=refused area=clean detach=clean window=live').Count -ne 1 -or

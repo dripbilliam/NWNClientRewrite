@@ -91,7 +91,8 @@ internal sealed class WindowLookCheck
         finally { Capabilities.DisconnectStandalone(); }
     }
 
-    internal void Run(nint context, string helmet, Func<uint, byte[]> present, PlayerItemIcons player, uint item, string key)
+    internal void Run(nint context, string helmet, Func<uint, byte[]> present, PlayerItemIcons player, uint item, string key,
+        Action checkHeld)
     {
         Image Load(string name, Image? held = null) => NuiItemIcons.LoadStandalone(context, name, held)
             ?? throw new InvalidDataException("No appearance image for " + name);
@@ -121,6 +122,7 @@ internal sealed class WindowLookCheck
             if (!ReferenceEquals(literal, Load(helmet, literal))) throw new InvalidDataException("Look cache miss.");
             var src = Read(_data.GetProperty("look_helm"));
             player.Set(item, src.Kind, src.Width, src.Height, true, src.Names, src.Rows);
+            checkHeld();
             using var other = Load(key, literal);
             if (ReferenceEquals(literal, other) || !literal.Known || !Pixels(literal).SequenceEqual(Pixels(other)))
                 throw new InvalidDataException("Window look differs from the same player item.");

@@ -22,7 +22,7 @@ internal sealed class ServerWindowTextures : IDisposable
 #endif
     internal int Count => _held.Count;
 
-    internal int Use(nint context, string name, out int width, out int height)
+    internal int Use(nint context, string name, out int width, out int height, bool allowMissing = false)
     {
 #if NWNANALOG_STANDALONE
         if (!NuiFlush.StandaloneLive || !NuiFlush.OwnsStandalone(context) || TexRegistry.TextureFiles == null ||
@@ -33,7 +33,10 @@ internal sealed class ServerWindowTextures : IDisposable
             throw new ArgumentException("Invalid window image resref.", nameof(name));
         if (!_held.ContainsKey(name))
         {
-            var id = ItemArtwork.AcquireIcon(name, TexKind.Plain);
+            // A held resref can name absent art. Let CX retain its failed
+            // lookup until the hold ends, just as it retains a pending one.
+            var id = allowMissing ? TexRegistry.Acquire(name, TexKind.Plain) : ItemArtwork.AcquireIcon(name, TexKind.Plain);
+            if (id.IsNull) throw new InvalidOperationException("No CX texture slot for " + name);
             try
             {
                 TexRegistry.CheckCatalogAccess();
@@ -43,6 +46,12 @@ internal sealed class ServerWindowTextures : IDisposable
             _catalog = TexRegistry.TextureFiles;
             _context = context;
             _references++;
+        }
+        if (allowMissing && TexRegistry.Final(_held[name]))
+        {
+            _frame.Add(name);
+            width = height = 0;
+            return 0;
         }
 #else
         if (_held.Add(name))
