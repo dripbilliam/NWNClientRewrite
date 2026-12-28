@@ -27,7 +27,7 @@ internal sealed unsafe class VisionSessionCheck : IDisposable
         _actor = Facade.ObjectId(shell);
         if (!SceneDb.Objects.Valid(_actor)) throw new InvalidDataException("Missing installed vision owner.");
         ((delegate* unmanaged<nint, int, void>)LiveArea.GobSlot(shell, 34))(shell, EngineLayout.GobKindCreature);
-        ((delegate* unmanaged<nint, void>)LiveArea.GobSlot(shell, 67))(shell);
+        LiveArea.DesignateCharacter(_actor, shell);
         ObjectSlots.JoinScene(_actor, shell, scene, world);
         LiveArea.PoseRoot(_actor, new(4, 4, 0), Quaternion.Identity);
         _effect = LiveArea.CreateViewLight(create, "fx_light_clr", _actor, scene, "root", "headconjure", Offset);
@@ -58,7 +58,12 @@ internal sealed unsafe class VisionSessionCheck : IDisposable
         if (FrameInputs.Blind != blind || FrameInputs.LightScene != scene.Value)
             throw new InvalidDataException($"Incorrect CX vision state in phase {_phase}.");
         if (_phase == 0 || _phase >= 5) return false;
-        if (_phase is >= 1 and <= 3) _preview.Verify(_phase);
+        if (_phase is >= 1 and <= 3)
+        {
+            if (!ObjectSlots.Has(_actor, SeamFlag.Character) || ObjectSlots.Has(_effect, SeamFlag.Character))
+                throw new InvalidDataException("Incorrect character designation on vision light or wearer.");
+            _preview.Verify(_phase);
+        }
         int count = FrameInputs.LiveLightCount;
         Console.WriteLine($"CX vision phase={_phase} blind={FrameInputs.Blind} live={count} " +
             $"ambient={FrameInputs.AreaAmbient} diffuse={FrameInputs.HasAreaDiffuse} fog={FrameInputs.FogColor} pages={LightmapBake.VkLivePages}");

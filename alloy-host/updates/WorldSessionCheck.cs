@@ -759,11 +759,13 @@ internal static unsafe class WorldSessionCheck
                 LiveClient.CheckReadout(log, reentry, PresentDialogFrame);
                 LiveArea.CheckStreaming(log, reentry, () => PresentGui(null, testLayers: false, streaming: true));
                 SpellCatalogCheck.Run(reentry);
+                bool playerDetail = false;
                 ModelDef? subject = null;
                 PoseSessionCheck.WithPlayer(log, hooks, registry, scene, player =>
                 {
                     subject = SceneDb.ObjModel[player.Index];
                     LiveArea.CheckCameraMode(camera, scene, player, placed, PresentDialogFrame, reentry, log, hooks);
+                    playerDetail = CharacterLodCheck.Run(camera, player, placed, PresentEquipment);
                 });
                 // Presenting the panel admits the subject's draw recipes. Exercise
                 // native eviction of just that idle model before the next area.
@@ -774,7 +776,10 @@ internal static unsafe class WorldSessionCheck
                     if (ReferenceEquals(subject, DrawRecipe.Model(r)))
                         throw new InvalidDataException("Photo subject retained a recipe after eviction.");
                 Console.WriteLine("CX photo subject idle=true evicted=true recipes=retired");
-                LiveArea.CheckApproach(registry, scene, camera, () =>
+                LiveArea.CheckApproach(registry, scene, camera, PresentEquipment);
+                if (!playerDetail) throw new InvalidDataException("Character detail did not follow the controlled model.");
+
+                void PresentEquipment()
                 {
                     WaitForCatalog();
                     long before = vk.Presents;
@@ -784,7 +789,7 @@ internal static unsafe class WorldSessionCheck
                     frames.Run(FramePhase.PostPresent);
                     if (vk.Presents != before + 1 || vk.HostFrameHeld || vk.Faults != 0 || !window.Poll())
                         throw new InvalidDataException("Equipment presentation ownership failed. " + vk.LastFault);
-                });
+                }
             }
             if (drive == "strafe")
             {

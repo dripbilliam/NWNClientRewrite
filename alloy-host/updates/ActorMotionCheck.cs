@@ -86,5 +86,6 @@ internal sealed partial class LiveArea
             throw new InvalidDataException("CX admitted a withdrawn movement.");
         Console.WriteLine($"CX outfit retired={body.Pieces.Count} stale=refused");
         CheckNonCreatures(factory, scene, present);
+        CheckCharacterLight(factory, scene, present);
     }
 }

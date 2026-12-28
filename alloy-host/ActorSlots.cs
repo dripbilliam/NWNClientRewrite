@@ -40,6 +40,15 @@ internal sealed partial class LiveArea
         return shell;
     }
 
+    internal static unsafe void DesignateCharacter(DbId obj, nint shell)
+    {
+        if (!SceneDb.Objects.Valid(obj) || shell == 0 || Facade.ObjectId(shell) != obj)
+            throw new InvalidOperationException("Missing CX character owner.");
+        ((delegate* unmanaged<nint, void>)GobSlot(shell, 67))(shell);
+        if (!ObjectSlots.Has(obj, SeamFlag.Character))
+            throw new InvalidOperationException("CX refused character designation.");
+    }
+
     private static unsafe void SetExternalKind(nint shell, int kind)
     {
         ((delegate* unmanaged<nint, int, void>)GobSlot(shell, 34))(shell, kind);

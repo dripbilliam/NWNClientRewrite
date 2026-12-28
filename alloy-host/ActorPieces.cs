@@ -135,7 +135,7 @@ internal sealed partial class LiveArea
             if (root.IsNull && !body.IsItem)
             {
                 SetExternalKind(shell, CX.Framework.EngineLayout.GobKindCreature);
-                ((delegate* unmanaged<nint, void>)GobSlot(shell, 67))(shell);
+                DesignateCharacter(obj, shell);
             }
             if (ObjectSlots.ApplyScale(obj, shell, scale, 0) == 0)
                 throw new InvalidDataException($"CX refused scale for {model}.mdl.");

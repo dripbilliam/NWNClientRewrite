@@ -27,6 +27,11 @@ internal sealed partial class LiveArea
                 if (!AlloyRenderer.DbSlot(slot) || AlloyRenderer._oDbPart[slot] != p) continue;
                 Require(AlloyRenderer.SlotCreatureObj(slot) == (wearer.IsNull ? -1 : wearer.Index),
                     $"split CX creature receiver on {SceneDb.ObjModel[o]?.Name}");
+#if NWNANALOG_STANDALONE
+                AlloyRenderer.ClassifySlotCharacter(slot, out bool character, out bool player);
+                Require(character == (!wearer.IsNull || player),
+                    $"CX character LOD on {SceneDb.ObjModel[o]?.Name} disagrees with its owner");
+#endif
                 ++receivers;
             }
         }

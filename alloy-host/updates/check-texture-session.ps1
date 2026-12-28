@@ -759,6 +759,10 @@ if ($CheckNuiChild) {
     }
 }
 foreach ($sessionLog in $log,$modelLog) {
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX player LOD controlled=stable attachment=separate return=clean$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX character shared=isolated jar=static,dynamic,static lod=matched foreign=refused retired=clean$').Count -ne 2) {
+        throw "Missing CX character designation or carried light evidence in $sessionLog."
+    }
     # One initial visit, one reentry and four departures during loading.
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX kind static=9 creature=none$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX robe churn=False frames=44 followed=44 matches=440 retired=clean$').Count -ne 1 -or
