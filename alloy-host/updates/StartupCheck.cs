@@ -182,8 +182,9 @@ internal static class StartupCheck
             bool door = CX.Services.Interact.DoorEdges.SelfCheck(log);
             bool transition = CX.Services.Interact.TransitionEdges.SelfCheck(log);
             bool cycle = CX.Services.Interact.ActivatableEdges.SelfCheck(log);
+            bool priority = CX.Services.Interact.ChordWinner.SelfCheck(log);
             bool kept = CX.Services.Interact.InteractSettingsKept.SelfCheck(log);
-            Console.WriteLine($"CX Interact original door={door} transition={transition} cycle={cycle} settings={kept}");
+            Console.WriteLine($"CX Interact original door={door} transition={transition} cycle={cycle} settings={kept} priority={priority}");
             using var notes = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(keysPath));
             var codes = notes.RootElement.GetProperty("settings_codes");
             var keys = notes.RootElement.GetProperty("settings_keys");
@@ -208,7 +209,7 @@ internal static class StartupCheck
             }
             finally { CX.Services.Interact.InteractWorldDouble.Restore(); }
             InteractKeyCheck.Run(interactWindow);
-            if (!new Checker(log).ExpectFlushed() || !door || !transition || !cycle || !kept)
+            if (!new Checker(log).ExpectFlushed() || !door || !transition || !cycle || !kept || !priority)
                 throw new InvalidDataException("Original Interact self-check failed.");
             return;
         }

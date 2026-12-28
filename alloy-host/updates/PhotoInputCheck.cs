@@ -166,7 +166,9 @@ internal sealed partial class LiveArea
                     $"missing panel {panel.W}x{panel.H}, hit={Hit()}, vertices={UiHostService.Windows(panel.DrawBand).VertN}.");
                 Require(Tap("Tab"), "hide panel.");
                 present();
-                Require(!Hit() && !RustHost.PhotoPanelShown && Tap("Tab"), "hidden panel picked.");
+                Require(!Hit() && !RustHost.PhotoPanelShown, "hidden panel picked.");
+                NWNAnalog.Upgrade.InteractKeyCheck.CheckWindow(owner, photo: true);
+                Require(Tap("Tab"), "restore panel.");
                 present();
                 Require(Drawn(), "show panel.");
                 Console.WriteLine("CX photo panel shown=drawn hide=unpicked restored=drawn");
@@ -337,6 +339,7 @@ internal sealed partial class LiveArea
                     PhotoWindow.Close(camera, player).Warp == 0, "drag close did not restore once.");
                 tick(CameraService.Gate.Active);
                 CheckPanel();
+                NWNAnalog.Upgrade.InteractKeyCheck.CheckWindow(owner, photo: false);
                 tick(CameraService.Gate.Active);
             }
             finally

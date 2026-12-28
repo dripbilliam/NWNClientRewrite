@@ -412,7 +412,7 @@ struct Client {
  int (*cx_tab_key)(int, int64_t, const int*, int, int*, int64_t*);
  int (*cx_tab_click)(int, int64_t, uint32_t, int*);
  int (*cx_tab_state)(int, int64_t, int64_t*, int, float*);
- int (*cx_interact_key)(int, int64_t, int, int, int, int, int*);
+ int (*cx_interact_key)(int, int64_t, int, int, int, int, int, int, int, int*);
  int (*cx_mouse_request)(int, int64_t, const uint8_t*, int);
 #ifdef NWNANALOG_STANDALONE
  int (*cx_mouse_activate)(int, int64_t, int, uint32_t, int, int, const int*, int, int64_t*);
@@ -3377,7 +3377,7 @@ Method methods[] = {
  {Op::CxTabKey, "cx_tab_key", "ilI", {"generation", "view", "input"}},
  {Op::CxTabClick, "cx_tab_click", "ilu", {"generation", "view", "id"}},
  {Op::CxTabState, "cx_tab_state", "il", {"generation", "view"}},
- {Op::CxInteractKey, "cx_interact_key", "iliiii", {"generation", "view", "code", "down", "repeat", "free"}},
+ {Op::CxInteractKey, "cx_interact_key", "iliiiiiii", {"generation", "view", "code", "down", "repeat", "gameplay", "focused", "typing", "modal"}},
  {Op::CxMouseRequest, "cx_mouse_request", "ilB", {"generation", "view", "bytes"}},
 #ifdef NWNANALOG_STANDALONE
  {Op::CxMouseActivate, "cx_mouse_activate", "iliuiiI", {"generation", "view", "serial", "hovered", "hoveredKind", "spell", "pairs"}},
@@ -5051,7 +5051,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CxInteractKey: {
    if (!current_window_owner(interact_owner, signed64)) return "Stale interaction key owner";
    int used{};
-   rc = client.cx_interact_key(integers[0], signed64, integers[2], integers[3], integers[4], integers[5], &used);
+   rc = client.cx_interact_key(integers[0], signed64, integers[2], integers[3], integers[4], integers[5],
+                               integers[6], integers[7], integers[8], &used);
    if (!rc) result.emplace(static_cast<int64_t>(used));
    break;
   }

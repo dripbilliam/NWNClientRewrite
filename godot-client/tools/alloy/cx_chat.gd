@@ -1035,7 +1035,7 @@ func _input(event: InputEvent) -> void:
 		if dispatched is int and is_instance_valid(spells):
 			if not (dispatched & 1) and down and button > 0 and spells.mouse_chord(button, at):
 				dispatched |= 1
-			if not (dispatched & 1) and down and button > 0 and not stock and not keyboard \
+			if not (dispatched & 1) and down and button > 0 and not stock \
 					and ui.alloy_interact != null and not ui.blocks_pointer(event.position) and ui.alloy_interact.press(-button, false):
 				dispatched |= 1
 			_failure = spells.receive()

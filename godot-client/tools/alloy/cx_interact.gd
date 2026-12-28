@@ -296,13 +296,14 @@ func release(code: int) -> void:
 func press(code: int, repeated: bool) -> bool:
 	if not _mouse_active or not _current() or code == 0 or not _failure.is_empty(): return false
 	var input = session.world_input
-	var free: bool = (ui.presentation_enabled or ui.gui_suspended) and ui.get_window().has_focus() and not ui.chat.keyboard \
-			and is_instance_valid(input) and input.can_process() \
-			and not ui.key_bindings.blocked() \
-			and session.enhancement_world_input_allowed()
 	if not sync_target_owner().is_empty(): return true
+	var gameplay: bool = (ui.presentation_enabled or ui.gui_suspended) and is_instance_valid(input) and input.can_process() \
+			and not ui.key_bindings.bindings_suspended() and not session.options_capture_active() \
+			and session.enhancement_actor_input_allowed()
+	var modal: bool = ui.modal_order.has_live_top() or not ui.presentation_admitted
 	var taken: Variant = ClassDB.class_call_static(BACKEND, &"cx_interact_key", generation, view,
-			code, 1, int(repeated), int(free))
+			code, 1, int(repeated), int(gameplay), int(ui.get_window().has_focus()),
+			int(ui.alloy_keyboard_mode(ui.get_viewport())), int(modal))
 	if taken is int: return taken != 0
 	_failure = str(taken)
 	return true

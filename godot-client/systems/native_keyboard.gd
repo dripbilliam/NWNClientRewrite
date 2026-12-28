@@ -230,7 +230,7 @@ func _input(event: InputEvent) -> void:
 	if is_instance_valid(key_bindings):
 		# CX's native chord dispatcher gets first refusal before the same
 		# physical key can start movement or reach other world shortcuts.
-		if event.pressed and interact_press.is_valid() and enabled() \
+		if event.pressed and interact_press.is_valid() \
 				and interact_press.call(key_bindings.physical(event), event.echo):
 			get_viewport().set_input_as_handled()
 			return

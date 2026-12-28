@@ -90,19 +90,21 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxInteractKey(int generation, long view, int code, int down, int repeat, int free, int* used)
+    public static int CxInteractKey(int generation, long view, int code, int down, int repeat,
+        int gameplay, int focused, int typing, int modal, int* used)
     {
         try
         {
             var world = CurrentInteract(generation, view);
-            if (used == null || code == 0 || (uint)down > 1 || (uint)repeat > 1 || (uint)free > 1)
+            if (used == null || code == 0 || (uint)down > 1 || (uint)repeat > 1 ||
+                (uint)gameplay > 1 || (uint)focused > 1 || (uint)typing > 1 || (uint)modal > 1)
                 throw new ArgumentException("Invalid CX Interact key.");
             bool consumed = false;
             if (down == 0) InteractInput.KeyUp(code);
-            else if (free != 0 && GameGate.InWorld && !UiHost.AnyKeyboardOwner && !UiHost.AnySuppressChords)
+            else if (WindowInputs.InteractChord(code, gameplay != 0, focused != 0, typing != 0,
+                modal != 0, _nui?.Editing == true) is { } chord)
             {
-                var chord = UiHost.ResolveChord(code);
-                if (chord == InteractInput.Chord && GameGate.InGame) consumed = world.Press(code, repeat != 0);
+                if (chord == InteractInput.Chord) consumed = world.Press(code, repeat != 0);
                 else if (chord == MouseLookService.StandaloneToggle)
                 {
                     if (repeat == 0)
@@ -389,7 +391,7 @@ public static unsafe partial class LiveClient
             _press.LastCode = code;
             try
             {
-                bool result = InteractInput.KeyDown(code, repeat);
+                bool result = WindowInputs.FireInteract(code, repeat);
                 _ = Input;
                 return result;
             }

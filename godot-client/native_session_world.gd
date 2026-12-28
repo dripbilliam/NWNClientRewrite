@@ -2438,11 +2438,14 @@ func alloy_free_camera_inputs(connection: int, generation: int, actor_id: int, l
 			"keys":keyboard.drive_keys(), "walk":keyboard.drive_walk(), "hudOff":gameplay_ui.gui_suspended}
 
 func enhancement_world_input_allowed() -> bool:
+	return enhancement_actor_input_allowed() and not gameplay_ui.modal_order.has_live_top()
+
+func enhancement_actor_input_allowed() -> bool:
 	if not is_instance_valid(gameplay_ui) or not gameplay_presentation_allowed() or not world.ready_for_control():
 		return false
 	if camera_cutscene or snapshot_transition_waiting() or gameplay_ui.playing_options_active:
 		return false
-	if gameplay_ui.modal_order.has_live_top() or not gameplay_ui.desktop.target.is_empty():
+	if not gameplay_ui.desktop.target.is_empty():
 		return false
 	return not gameplay_ui.inventory.alloy_inventory.dragging \
 		and not gameplay_ui.inventory_windows.alternate.alloy_inventory.dragging

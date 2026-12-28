@@ -240,6 +240,13 @@ func set_native_window_placement(enabled: bool) -> void:
 func set_manual_minimap_placement(enabled: bool) -> void:
 	if is_instance_valid(stock_window_slots): stock_window_slots.set_manual_minimap(enabled)
 
+func alloy_keyboard_mode(viewport: Viewport) -> bool:
+	var focus := viewport.gui_get_focus_owner()
+	if focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) and bool(focus.get_meta(&"alloy_edit", false))):
+		return true
+	if gui_suspended: return inventory_revealed() and inventory.alloy_inventory.keyboard
+	return chat.keyboard or inventory.alloy_inventory.keyboard or desktop.alloy_spells.keyboard
+
 func stock_window_eviction_ready() -> bool:
 	if closed or not presentation_admitted or playing_options_active or get_viewport().gui_is_dragging(): return false
 	if (inventory.alloy_inventory.dragging or inventory_windows.alternate.alloy_inventory.dragging or inventory.alloy_inventory.keyboard or desktop.alloy_spells.keyboard): return false

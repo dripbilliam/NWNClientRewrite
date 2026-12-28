@@ -809,10 +809,10 @@ func _interact_admission(current: Dictionary) -> String:
 					player = row[4] == session.world.motion.objects[session.world.controlled_id].render
 			if not player: return "The CX aim area lost the current physical player"
 		var denied: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_interact_key",
-				int(old.generation), int(old.view), KEY_F7, 1, 0, 1)
+				int(old.generation), int(old.view), KEY_F7, 1, 0, 1, 1, 0, 0)
 		if not denied is String or denied.is_empty(): return "Retired CX interaction owner accepted input"
 		if int(old.generation) != cx.generation:
-			denied = ClassDB.class_call_static(&"NwnAlloy", &"cx_interact_key", int(old.generation), cx.view, KEY_F7, 1, 0, 1)
+			denied = ClassDB.class_call_static(&"NwnAlloy", &"cx_interact_key", int(old.generation), cx.view, KEY_F7, 1, 0, 1, 1, 0, 0)
 			if not denied is String or denied.is_empty(): return "Stale CX interaction generation accepted input"
 	# At spawn the transition is well outside the two metre rule. The real key
 	# must reach CX exactly once, and neither the old resolver nor a walk.

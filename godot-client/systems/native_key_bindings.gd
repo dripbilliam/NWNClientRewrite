@@ -211,9 +211,10 @@ func set_gameplay_shortcuts_suspended(value: bool) -> void:
 	gameplay_shortcuts_suspended=value
 	if value: clear_highlight()
 	gameplay_suspension_changed.emit(value)
+func bindings_suspended() -> bool:
+	return closed or not bindings_ready or capturing or gameplay_shortcuts_suspended
 func blocked() -> bool:
-	return closed or not bindings_ready or capturing or gameplay_shortcuts_suspended \
-		or (gameplay_capture_query.is_valid() and gameplay_capture_query.call())
+	return bindings_suspended() or (gameplay_capture_query.is_valid() and gameplay_capture_query.call())
 static func hotbar_page(event: InputEventKey, selected_page: int=0) -> int:
 	# Godot's Windows backend omits each modifier's own flag on its key edge.
 	var key:=physical(event)

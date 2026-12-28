@@ -721,6 +721,8 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat keys enter=2 scalar=1 erase=2 copy=1 cut=1 paste=1 slash=2 cancel=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target stock mouse=refused assist=off tab=refused lock=0 callbacks=0').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX Interact feedback live empty=0,0 duplicate=refused faces=reacquired release=clean shown=[1-9]\d*,[1-9]\d*$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX Interact photo active=refused keyboard=free').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX Interact gate gameplay=required focus=required typing=blocked edit=blocked modal=blocked owner=blocked suppress=blocked options=blocked hidden=live F9=once Mouse4=passed resumed=live').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target inputs camera=matched stale=refused keys=3 original=unavailable').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse actions rows=[1-9]\d* duplicate=[1-9]\d* hostile=[1-9]\d* ground=[1-9]\d* rejected=7$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse queue counts=0,1,2,0 target=matched no-panel=empty failure=refused$').Count -ne 2 -or
