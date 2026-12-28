@@ -239,6 +239,7 @@ internal static unsafe class PreviewViewportCheck
         {"root":{"type":"image","value":"@model:jar","cx":{"model":{
           "size":"64x64","bg":"#000000ff","target":{"bind":"target"},"anim":{"bind":"anim"},
           "vfx":{"bind":"vfx"},"vfxmute":{"bind":"vfxmute"},
+          "drag":{"bind":"drag"},"dragrange":{"bind":"dragrange"},"zoom":{"bind":"zoom"},
           "wear":{"bind":"wear"},"fitzone":{"bind":"fitzone"},"light":{"bind":"light"},"lightambient":{"bind":"lightambient"},
           "lightcolor":{"bind":"lightcolor"},"lightdir":{"bind":"lightdir"}}}}}
         """;
@@ -263,7 +264,8 @@ internal static unsafe class PreviewViewportCheck
         });
     }
 
-    internal static void QueueWindow(nint ctx, uint texture, Nuklear.NativeImage? region = null)
+    internal static void QueueWindow(nint ctx, uint texture, Nuklear.NativeImage? region = null,
+        (int X, int Y, bool Down)? pointer = null)
     {
         if (!GuiPass.Screen(out int width, out int height) ||
             (NuiModelDoll.OfTexture(texture) is { } slot
@@ -272,6 +274,11 @@ internal static unsafe class PreviewViewportCheck
             throw new InvalidDataException("Missing live preview for the window.");
         var box = new Nuklear.Bounds { X = (width - 96) / 2, Y = (height - 96) / 2, W = 96, H = 96 };
         Nuklear.nk_input_begin(ctx);
+        if (pointer is { } p)
+        {
+            Nuklear.nk_input_motion(ctx, p.X, p.Y);
+            Nuklear.nk_input_button(ctx, Nuklear.Left, p.X, p.Y, p.Down ? 1 : 0);
+        }
         Nuklear.nk_input_end(ctx);
         int shown = Nuklear.nk_begin_titled(ctx, "modelview", "modelview", box, Nuklear.NoScrollbar);
         try
@@ -392,6 +399,7 @@ internal static unsafe class PreviewViewportCheck
             CheckSibling(original);
             CheckQueuedRelease(original);
             StandinWindowCheck.Run(log, document!.Context, PresentArt);
+            CheckModelPointer(slot);
             ReleaseOwner();
             WindowWidgetCheck.Run(log, () => Present());
             OpenOwner(3);
@@ -1579,6 +1587,34 @@ internal static unsafe class PreviewViewportCheck
             return capture;
         }
 
+        void CheckModelPointer(NuiModelDoll.ModelSlot current)
+        {
+            if (!GuiPass.Screen(out int width, out int height))
+                throw new InvalidDataException("Missing model input surface.");
+            int x = width / 2, y = height / 2;
+            Update("drag", "1");
+            Update("dragrange", "-45,45");
+            Update("zoom", "1,5");
+            Present(id, pointer: (x, y, false));
+            Present(id, pointer: (x, y, true));
+            var before = DbCamera.PosOf(camera);
+            if (!NuiImageSpot.PointerOn(current) || !NuiModelView.OnWheel(1))
+                throw new InvalidDataException("CX did not find the window model under the pointer.");
+            Present(id, pointer: (x, y, true));
+            var near = DbCamera.PosOf(camera);
+            if (near == before || !NuiImageSpot.PointerOn(current))
+                throw new InvalidDataException("CX did not zoom the selected model.");
+            NuiModelView.OnPress();
+            Present(id, pointer: (x + 16, y, true));
+            bool dragging = NuiModelView.AnyDragging();
+            var after = DbCamera.PosOf(camera);
+            NuiModelView.OnRelease();
+            Present(id, pointer: (x, y, false));
+            Console.WriteLine($"CX model original spot=True wheel=True camera={before}->{near} drag={dragging} after={after} sdl={CX.Engine.EngineFn.SdlGetMouseState != null}");
+            if (dragging || after != near || CX.Engine.EngineFn.SdlGetMouseState != null)
+                throw new InvalidDataException("The original model hook acquired a pointer unexpectedly.");
+        }
+
         void CheckQueuedRelease((int Ink, int Red, int Green) original)
         {
             using var transient = new ServerNuiWindow(document!.Context, 9, 109, "transient",
@@ -1722,7 +1758,7 @@ internal static unsafe class PreviewViewportCheck
         }
 
         (int Ink, int Red, int Green) Present(uint texture = 0, bool covered = false, byte[]? capture = null,
-            Nuklear.NativeImage? region = null)
+            Nuklear.NativeImage? region = null, (int X, int Y, bool Down)? pointer = null)
         {
             long previous = vk.Presents;
             frames.Run(FramePhase.Start);
@@ -1736,7 +1772,7 @@ internal static unsafe class PreviewViewportCheck
                     !VkTextures.Resident(owner.Atlas) || owner.Queued != 0 ||
                     GuiCapture.LayerN != 0 || GuiCapture.DrawN != 0)
                     throw new InvalidDataException("Unexpected GUI source before native window recording.");
-                QueueWindow(owner.Live.Context, texture, region);
+                QueueWindow(owner.Live.Context, texture, region, pointer);
                 if (owner.Queued == 0) throw new InvalidDataException("No native window commands queued.");
                 if (covered) FrameInputCheck.QueueGui();
             }
