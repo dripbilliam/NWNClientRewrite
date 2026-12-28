@@ -2,7 +2,10 @@ using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Services.Cards;
+using CX.Services.Hotkeys;
 using CX.Services.Nui;
+using CX.Services.Panels;
+using CX.Services.Radial;
 using CX.Ui;
 using NWNAnalog.AlloyHost;
 
@@ -10,81 +13,167 @@ namespace NWNAnalog.Upgrade;
 
 internal static class HoverCardCheck
 {
-    private static bool Control => Environment.GetEnvironmentVariable("NWNANALOG_CHECK_CARD_CONTROL") == "1";
-    private static Window? _removed;
+    private static ReadOnlySpan<byte> Declaration =>
+        """P6Gcard.third={"width":260,"delay":0,"fadein":0,"fadeout":0,"blocks":[{"type":"status","icon":"is_light","px":32,"text":"Light"}],"images":[{"src":"po_crimprpht_h","at":"tr","w":32,"h":50,"crop":[0,0,1,0.78125]}]}"""u8;
 
-    // Original Initialize has process-wide registrations and no release API.
-    // Run this observation only in a disposable installed session.
-    internal static void Original(ExtenderLog log, HookService hooks, nint context, Action hover)
+    internal static void Run(ExtenderLog log, nint context, Action hover)
     {
-        if (!Control) return;
         var previous = UiHost.Windows.ToArray();
         var cards = NuiKnobs.Cards.Changed;
         var enabled = NuiKnobs.Enabled.Changed;
         if (!NuiFlush.OwnsStandalone(context) || !NuiHitTest.Armed ||
             !NuiHitTest.TryGet(out var hit) || !hit.Token().SequenceEqual("third"u8) ||
-            !NuiKnobs.Cards.V || Capabilities.Collect(Product.Version).Any(p => p.Name == "cx_cap_card"))
-            throw new InvalidDataException("Unexpected original card owner.");
+            !NuiKnobs.Cards.V || ItemArtwork.Standalone)
+            throw new InvalidDataException("Missing child hit or stale hover card owner.");
 
-        using var icon = new ServerWindowTextures();
-        for (int frame = 0; frame < 90; frame++)
+        for (int visit = 0; visit < 2; visit++)
         {
-            var tid = icon.Use(context, "is_light", out int width, out int height);
-            icon.Sweep();
-            if (tid != 0 && width == 32 && height == 32 && TexRegistry.SamplersReady()) break;
-            if (frame == 89) throw new InvalidDataException("No installed icon for card trial.");
-            hover();
-        }
+            Rebound();
+            var sent = new List<int>();
+            PlayerItemIcons? publisher = null;
+            HotkeyServerLinkService.StartStandalone(log, (_, _) => throw new InvalidDataException("Unexpected card event."));
+            try
+            {
+                TextRig.BeginBatch();
+                bool baked;
+                try { CardService.StartStandalone(context, log); }
+                finally { baked = TextRig.EndBatch(); }
+                if (!baked || !UiHost.Windows.SequenceEqual(previous) || CardService.Context != context)
+                    throw new InvalidDataException("Unexpected hidden card startup.");
+                Reject(() => CardService.StartStandalone(context, log));
+                Reject(() => CardService.ShowStandalone(0));
+                Reject(() => CardService.ShowStandalone(context));
+                Reject(() => NuiFlush.UnbindStandalone(context));
+                HotkeyHandshakeService.AcceptStandalone((name, value) =>
+                {
+                    if (name == "cx_cap_card") sent.Add(value);
+                }, (_, _) => { });
+                Check(10);
+                Send("P6Gnui.cards=0"u8, 0);
+                Send("P6Gnui.cards="u8, 10);
+                Send("P6Gnui.enabled=0"u8, 0);
+                Send("P6Gnui.enabled="u8, 10);
+                Declare();
+                publisher = new PlayerItemIcons([]);
+                CardService.ShowStandalone(context);
+                CardService.ShowStandalone(context);
+                var window = UiHost.Windows.Except(previous).Single();
+                if (window.Layer != UiLayer.AboveNui || window.Focusable)
+                    throw new InvalidDataException("Incorrect hover window.");
+                Draw(context, window, hover);
+                Send("P6Gnui.cards=0"u8, 0);
+                hover();
+                if (CardService.SuppressesNuiTooltip || ServerWindowTextures.HasWindowImages(context))
+                    throw new InvalidDataException("Disabled card retained images or covered a tooltip.");
+                Send("P6Gnui.cards="u8, 10);
+                Draw(context, window, hover);
+                CardService.HideStandalone(context);
+                if (!UiHost.Windows.SequenceEqual(previous) || CardRegistry.Count != 1 ||
+                    ServerWindowTextures.HasWindowImages(context))
+                    throw new InvalidDataException("Suspended card lost policy or retained artwork.");
+                CardService.ShowStandalone(context);
+                window = UiHost.Windows.Except(previous).Single();
+                Draw(context, window, hover);
+                if (!HotkeyServerLinkService.ReceiveStandalone("P6Gcard.third={"u8) ||
+                    CardRegistry.Count != 0 || CardService.SuppressesNuiTooltip)
+                    throw new InvalidDataException("Malformed card retained its old declaration.");
+                hover();
+                if (ServerWindowTextures.HasWindowImages(context))
+                    throw new InvalidDataException("Refused card retained artwork.");
+                Declare();
+                Draw(context, window, hover);
+            }
+            finally
+            {
+                try { HotkeyHandshakeService.StopStandalone(); }
+                finally
+                {
+                    try { if (CardService.Context == context) CardService.StopStandalone(context); }
+                    finally
+                    {
+                        publisher?.Dispose();
+                        HotkeyServerLinkService.StopStandalone();
+                    }
+                }
+            }
+            Reject(() => CardService.ShowStandalone(context));
+            Capabilities.Refresh();
+            if (sent.Count != 0 || !UiHost.Windows.SequenceEqual(previous) || cards != NuiKnobs.Cards.Changed ||
+                enabled != NuiKnobs.Enabled.Changed || ServerWindowTextures.HasWindowImages(context))
+                throw new InvalidDataException("A retired card retained its sender, popup, listeners or artwork.");
+            Rebound();
 
-        TextRig.BeginBatch();
-        bool baked;
-        try { new CardService().Initialize(log, hooks); }
-        finally { baked = TextRig.EndBatch(); }
-        var window = UiHost.Windows.Except(previous).Single();
+            void Check(int value)
+            {
+                if (!sent.SequenceEqual([value]))
+                    throw new InvalidDataException($"Card admission {visit} expected {value} and received {string.Join(',', sent)}.");
+                sent.Clear();
+            }
+
+            void Send(ReadOnlySpan<byte> input, int value)
+            {
+                if (!HotkeyServerLinkService.ReceiveStandalone(input)) throw new InvalidDataException("Card setting refused.");
+                Check(value);
+            }
+        }
+        Console.WriteLine("CX card popup hit=third version=10 accepted=2 setting=once master=once full=is_light crop=po_crimprpht_h text=live malformed=dropped suspension=retained retired=clean");
+    }
+
+    private static void Declare()
+    {
+        if (!HotkeyServerLinkService.ReceiveStandalone(Declaration) || CardRegistry.Find("third") == null)
+            throw new InvalidDataException("CX refused the installed card declaration.");
+    }
+
+    private static void Draw(nint context, Window window, Action hover)
+    {
+        var layer = UiHostService.Windows(window.DrawBand);
+        int start = -1, finish = -1, full = 0, crop = 0;
+        using var observer = new ServerWindowTextures();
+        void Begin() => start = layer.VertN / VertexBatch.Floats;
+        void End()
+        {
+            finish = layer.VertN / VertexBatch.Floats;
+            full = observer.Use(context, "is_light", out _, out _);
+            crop = observer.Use(context, "po_crimprpht_h", out _, out _);
+            observer.Sweep();
+        }
+        var draw = window.DrawContent;
+        window.DrawContent = (Action)Begin + draw + End;
         try
         {
-            if (!baked || window.Layer != UiLayer.AboveNui || window.Focusable ||
-                !Capabilities.Collect(Product.Version).Contains(("cx_cap_card", 10)))
-                throw new InvalidDataException("Unexpected original card startup.");
-            const string style = """cardstyle={"delay":0,"fadein":0,"fadeout":0}""";
-            const string declaration = """card.third={"images":[{"src":"is_light","w":32,"h":32},{"src":"is_light","w":16,"h":32,"crop":[0,0,0.5,1]}],"blocks":[{"type":"text","text":"Inspect"}]}""";
-            if (ServerPolicy.Apply(style + "\n" + declaration) != 2)
-                throw new InvalidDataException("CX refused the card declaration.");
-            var layer = UiHostService.Windows(window.DrawBand);
-            int start = -1, finish = -1;
-            void Begin() => start = layer.VertN / VertexBatch.Floats;
-            void End() => finish = layer.VertN / VertexBatch.Floats;
-            var draw = window.DrawContent;
-            window.DrawContent = (Action)Begin + draw + End;
-            try { hover(); hover(); }
-            finally { window.DrawContent = draw; }
-            var views = CardRegistry.Find("third")?.Views;
-            var commands = layer.Cmds.AsSpan(0, layer.CmdN).ToArray()
-                .Where(c => c.First < finish && c.First + c.Count > start).ToArray();
-            if (start < 0 || finish <= start || views?.Length != 1 || views[0].Icons.Count != 2 ||
-                !commands.Any(c => c.Kind == UiDrawKind.Text) || commands.Any(c => c.Kind == UiDrawKind.Icon) ||
-                !NuiHitTest.TryGet(out hit) || !hit.Token().SequenceEqual("third"u8) || AurTex.Ready)
-                throw new InvalidDataException($"Review card hit third, views={views?.Length} icons={views?.FirstOrDefault()?.Icons.Count} draws={string.Join(',', commands.Select(c => c.Kind))} range={start}..{finish} aur={AurTex.Ready}.");
-            Console.WriteLine("CX card original hit=third version=10 icon=32x32 declared=2 text=live drawn=0 aur=absent");
+            for (int frame = 0; frame < 90; frame++)
+            {
+                start = finish = -1;
+                hover();
+                if (start < 0 || finish <= start || full == 0 || crop == 0 || !TexRegistry.SamplersReady()) continue;
+                var commands = layer.Cmds.AsSpan(0, layer.CmdN).ToArray()
+                    .Where(c => c.First < finish && c.First + c.Count > start).ToArray();
+                bool Icon(int id) => commands.Count(c => c.Kind == UiDrawKind.Icon && c.Tex == (uint)id && c.Count == 6) == 1;
+                if (!Icon(full) || !Icon(crop)) continue;
+                var views = CardRegistry.Find("third")?.Views;
+                if (full == crop || views?.Length != 1 || views[0].Icons.Count != 2 ||
+                    !commands.Any(c => c.Kind == UiDrawKind.Text) || !CardService.SuppressesNuiTooltip ||
+                    !NuiHitTest.TryGet(out var hit) || !hit.Token().SequenceEqual("third"u8))
+                    throw new InvalidDataException("Card lost its hit, tooltip priority, text or images.");
+                return;
+            }
+            throw new InvalidDataException($"Missing card draw range={start}..{finish} full={full} crop={crop} suppression={CardService.SuppressesNuiTooltip}.");
         }
-        finally
-        {
-            UiHost.Unregister(window);
-            _removed = window;
-        }
-        if (!UiHost.Windows.SequenceEqual(previous) || cards == NuiKnobs.Cards.Changed ||
-            enabled == NuiKnobs.Enabled.Changed || CardRegistry.Count != 1)
-            throw new InvalidDataException("Review card retirement after unregister.");
-        CardRegistry.Release("");
-        CardRegistry.SetStyle("", "");
+        finally { window.DrawContent = draw; }
+    }
+
+    private static void Reject(Action action)
+    {
+        try { action(); }
+        catch (InvalidOperationException) { return; }
+        throw new InvalidDataException("Accepted a missing, duplicate or stale card owner.");
     }
 
     internal static void Rebound()
     {
-        if (!Control) return;
-        if (_removed == null || UiHost.Windows.Contains(_removed) || !NuiHitTest.Armed ||
-            !Capabilities.Collect(Product.Version).Contains(("cx_cap_card", 10)))
-            throw new InvalidDataException("Review card availability after reconnect.");
-        Console.WriteLine("CX card original rebound=armed attached=False retained=10 listeners=retained");
+        if (!NuiHitTest.Armed || CardService.Context != 0 || CardRegistry.Count != 0 || PanelFonts.Count != 0 ||
+            CardService.SuppressesNuiTooltip || Capabilities.Collect(Product.Version).Any(p => p.Name == "cx_cap_card"))
+            throw new InvalidDataException("Unexpected card capability or policy without a window service.");
     }
 }

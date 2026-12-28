@@ -1803,6 +1803,12 @@ Verified origin/perf/alloy-renderer at 21168db1fa79a1e60dfe60e1925bfcbdae116947 
 
 Apply the previously approved physical key input scope after this new trial and checkpoint. Allow only the standalone key predicate at ItemMenuService.OnKey on nwnanalog/update-v0186 to use the existing per-instance TakesNavigation. Project ItemMenu.Bridge.cs binds the same window source and validated inputs as the radial menu via CascadeMenu.Bridge.cs. Keep the original executable path, Rust comparison, key dispatch, hover and activation, event emission and unrelated shortcuts unchanged. No key translation or other CX changes.
 
+### 243. Reconnect the #56 hover card window, capability and resref inputs to v0.18.6
+
+Verified origin/perf/alloy-renderer at 174ecfd982c572824899a3319910aa09f40d851d with matching bundle cbbe8bc2450cd89a6c2dc9a346bdf98504a32f38 before this exception. The unchanged CardService.Initialize created the AboveNui window with a live child hit on third. CardRegistry held a card and the presenter laid out two icons. ServerWindowTextures supplied is_light at 32 by 32, yet both DrawResref and DrawCropped declined the missing AurTex and only text was recorded. Unregister removed the window while both listeners and the policy remained. A new recorder with hit testing armed and no card popup still announced card=10. The original service's extra master listener caused duplicate zero withdrawals for item and look on both trials. Its private state, window construction, versioned Rust readiness and hardwired texture lookups are unreachable from a separate file.
+
+Self-approved only the partial declaration, sharing the existing startup, single registration, listener inputs and window creation, and admitting native texture availability and IDs into the two resref paths in CardService.cs on nwnanalog/update-v0186. Project CardService.Bridge.cs binds the recorder, real area catalog, skin and texture holds, balances the card and font notifications, and retires the popup, presenter and server policy at their respective lifetimes. Keep the original game's tooltip hook, master listener and resource path. Keep the Rust predicate, original hover priority, layout, placement, sizing, crop, timing, drawing and shader behavior. No item subject, appearance mint, stock GUI or model changes in this exception.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

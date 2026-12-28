@@ -113,6 +113,8 @@ internal static unsafe partial class NuiFlush
             throw new InvalidOperationException("A live window image still owns this context.");
         if (CX.Services.NuiItems.ItemMenuService.OwnsStandalone(ctx))
             throw new InvalidOperationException("A live item menu still owns this context.");
+        if (CX.Services.Cards.CardService.Context == ctx)
+            throw new InvalidOperationException("A live hover card service still owns this context.");
         NuiWidgetInput.RequireIdle(ctx);
         CX.Services.Nui.CxWindows.StopStandalone(ctx);
         NuiWidgetInput.Stop(ctx);
