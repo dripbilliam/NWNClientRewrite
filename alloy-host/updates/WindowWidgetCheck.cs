@@ -280,6 +280,7 @@ internal static class WindowWidgetCheck
             throw new InvalidDataException("The released window did not consume the installed text, binding and artwork.");
         if (WindowFeedbackCheck.Submitted(feedback.Press, feedback.Feedback))
             throw new InvalidDataException("Loading feedback survived settlement.");
+        WindowScrollCheck.Run(ctx, body, width, height, present);
         using var destroy = JsonDocument.Parse(frames[11]);
         var removed = destroy.RootElement;
         if (removed.GetProperty("kind").GetString() != "nui-destroy" ||

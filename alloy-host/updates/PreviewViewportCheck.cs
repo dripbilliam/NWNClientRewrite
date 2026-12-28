@@ -32,6 +32,7 @@ internal static unsafe class PreviewViewportCheck
         // Control for the original executable. No synthetic SDL hook or game context.
         if (RustHost.NuiWidgetInit(hooks, 0) || RustHost.NuiHitInit(hooks))
             throw new InvalidDataException("Unexpected original NUI widget or window hook.");
+        WindowScrollCheck.Original(hooks);
         NuiFlush.Install(log, hooks);
         if (NuiFlush.Stats() != "nui: engine (not armed)")
             throw new InvalidDataException("Unexpected original NUI flush.");

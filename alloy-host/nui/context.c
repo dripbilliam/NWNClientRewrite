@@ -13,6 +13,7 @@
 #include "nuklear.h"
 
 #define API __declspec(dllexport)
+#include "NuiScrollbars.Bridge.h"
 #define CHECK(member, bytes) _Static_assert(offsetof(struct nk_buffer, member) == bytes, "nk_buffer." #member)
 _Static_assert(sizeof(void *) == 8 && sizeof(nk_draw_index) == 2, "CX requires x64 and 16-bit indices");
 _Static_assert(sizeof(struct nk_buffer) == 0x78, "nk_buffer");
