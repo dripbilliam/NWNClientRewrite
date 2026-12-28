@@ -2175,6 +2175,12 @@ Verified origin/perf/alloy-renderer at cadab211f7fdd1c7e470b01b962be5dc40640627 
 
 On nwnanalog/update-v0186 permit only the input key type of choose_admit_slot in rust/cx_core/src/services/combat_text.rs to admit equality on either the original u32 or the actual complete target. Use a separate combat_text/slot_bridge.rs beneath cx_host and project FloatyIdentity.Bridge.cs for the typed ABI and tests. Preserve the original game export and numeric callers. No edits to the selector's comparison, allocation, cap, stack, eviction, overflow rules or verification conditions. Verify the combat module with the upstream Verus pin. This step excludes changes to the managed table, callback, withdrawal, draws and counters.
 
+### 304. Retain the approved combat target through the CX managed queue and lifetime
+
+Verified origin/perf/alloy-renderer at e56cdd7ff012e853b121280a05cc6e6cf4cc65cc and matching standalone bundle a2e2c8d9b72841e6a5097974ec05c74aec885082 before this change. The unchanged FloatyTable stores just the object number. The numeric control wrongly shared stack rows between distinct runs and evicted another lifetime. A project caller could neither withdraw a specific target nor access the ring, tail or Retire (CS1061 and CS0122). Separate partial declarations of FloatyTable and Slot failed CS0260. The new typed Rust entry distinguishes all five fields but cannot recover an identity lost before the drain. A second queue or ID lookup at draw would not preserve the arrival identity.
+
+On nwnanalog/update-v0186 allow only partial declarations in FloatyTable.cs, sharing the original enqueue operation and its success result, attaching the actual key at publication and slot adoption, passing that key to the selected Rust input, and notifying retirement, expiry and area clear. Use project FloatyTable.Bridge.cs and CombatTextCapture.Bridge.cs for the borrowed callback identity, limited to the current table on this synchronous call, exact withdrawal from pending and live storage, the existing active-ID and lifetime checks and the release of retired entries. Keep the original game API, Rust decisions, callback, color parser, ring lock, capacity, drop order and clocks unchanged. Use the existing NWNAnalog combat event, withdrawal and active-object producers to supply raw bytes and actual identities. No changes to game hooks, drawing or projection in this step.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

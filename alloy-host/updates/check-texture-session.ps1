@@ -1036,6 +1036,16 @@ foreach ($sessionLog in $log,$modelLog) {
         (Select-String -LiteralPath $sessionLog -Pattern '\[combattext\] (draw fault|capture failed)' -Quiet)) {
         throw 'Missing CX combat text window or font lifetime checks.'
     }
+    if (!(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat catalog ring=wrapped disclosure=separate withdrawal=exact expiry=isolated clear=empty' -Quiet)) {
+        throw 'Missing CX combat text lifetime probe.'
+    }
+    if ($CombatReports -and (
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat ring accepted=127 overflow=1 removed=125 wrapped=ordered cap=exact high=both release=clean').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat area release live=1 pending=1 reentry=empty retired=clean').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat withdrawal pending=2 repeated=0 changed=0 live=1 mixed=2 targets=clean').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat projection original=quiet active=1 anchor=ready gameObject=absent').Count -ne 2)) {
+        throw 'Missing exact CX combat text withdrawal or projection check.'
+    }
     if ($CombatReports -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat target fields=5 high=both low=both numeric=matched oldest=1 cap=2 banner=separate full=refused short=refused unaligned=refused').Count -ne 2) {
         throw 'Missing full CX combat key checks.'
     }

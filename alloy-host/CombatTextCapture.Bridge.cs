@@ -38,13 +38,41 @@ namespace CX.Services.CombatText
 {
     public sealed unsafe partial class CombatTextService
     {
+        // Only the CX callback on the current thread can see this borrowed
+        // key. The game service and numeric self-checks keep their own API.
+        [ThreadStatic] private static PlateIdentity? _posting;
+
+        internal static PlateIdentity? CaptureTarget(FloatyTable owner, uint id)
+        {
+            if (!ReferenceEquals(owner, _table)) return null;
+            if (_posting is not { } key || key.Id != id)
+                throw new InvalidOperationException("Combat callback outside its disclosure.");
+            return key;
+        }
+
+        internal static int StandalonePendingCount => _table.PendingCount;
+
+        internal static uint[] StandaloneIds() => StandaloneActive ? _table.StandaloneIds() : [];
+
+        internal static int WithdrawStandalone(uint id, long native, long known)
+        {
+            if (!StandaloneActive) throw new InvalidOperationException("Missing combat text area.");
+            return _table.WithdrawStandalone(id, native, known);
+        }
+
         internal static bool CaptureStandalone(PlateObject source, ReadOnlySpan<byte> body,
             ReadOnlySpan<byte> font, Vec3 colour)
         {
             var current = TargetDisclosure.Borrow(NameplateService.StandaloneInput, source.Id,
                 source.NativeLifetime, source.KnownLifetime, source.Identity);
-            return RustHost.CaptureFloaty(StandaloneActive, ReferenceEquals(current, source),
-                source.Anchor.HasValue, source.Id, body, font, colour, &OnRustNoteFloaty);
+            var previous = _posting;
+            try
+            {
+                _posting = current?.Identity;
+                return RustHost.CaptureFloaty(StandaloneActive, ReferenceEquals(current, source),
+                    source.Anchor.HasValue, source.Id, body, font, colour, &OnRustNoteFloaty);
+            }
+            finally { _posting = previous; }
         }
     }
 }

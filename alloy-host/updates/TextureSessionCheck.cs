@@ -227,6 +227,8 @@ public static unsafe partial class LiveClient
             if (!lanes.Contains(", 1 sync, 1 urgent", StringComparison.Ordinal))
                 throw new InvalidDataException($"Unexpected foreground jobs: {lanes}");
             Console.WriteLine("CX catalog lanes " + lanes);
+            CheckCombatTextLifetime();
+            Console.WriteLine("CX combat catalog ring=wrapped disclosure=separate withdrawal=exact expiry=isolated clear=empty");
             Upgrade.ModelSessionCheck.Run(source, log);
             Upgrade.WorldSessionCheck.Run(source, log, hooks);
             noise = Upgrade.NoiseSessionCheck.Current();

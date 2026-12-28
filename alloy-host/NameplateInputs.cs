@@ -237,8 +237,14 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException("Combat text for an undisclosed or retired target.");
             if (line == null || length <= 0 || font == null || colour == null || !float.IsFinite(colour->LengthSquared()))
                 throw new InvalidDataException("Invalid CX combat text input.");
+#if NWNANALOG_STANDALONE
+            CombatTextService.CaptureStandalone(source, new ReadOnlySpan<byte>(line, length),
+                MemoryMarshal.CreateReadOnlySpanFromNullTerminated(font),
+                new CX.Engine.Vec3 { X = colour->X, Y = colour->Y, Z = colour->Z });
+#else
             string body = System.Text.Encoding.Latin1.GetString(new ReadOnlySpan<byte>(line, length));
             CombatTextService.ShowStandalone(source, body, Text(font), colour->X, colour->Y, colour->Z);
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }

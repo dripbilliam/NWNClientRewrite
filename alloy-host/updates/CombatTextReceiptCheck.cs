@@ -216,6 +216,77 @@ internal static class CombatTextReceiptCheck
         Console.WriteLine("CX combat numeric identity disclosures=3 stack=0/1 shared=1 evicted=oldest live=2 clear=all");
     }
 
+    private static void Capacity(PlateIdentity first)
+    {
+        var table = new FloatyTable();
+        var runs = CX.Services.Chat.Core.ColorRunParser.Parse("3");
+        var other = first with { NativeLifetime = first.NativeLifetime + (1L << 32) };
+        var last = first with { KnownLifetime = first.KnownLifetime + (1L << 32) };
+        bool Note(PlateIdentity key) => table.Note(key.Id, FloatyKind.Damage, runs, 1, 1, 1, key);
+        int Drop(PlateIdentity key) => table.WithdrawStandalone(key.Id, key.NativeLifetime, key.KnownLifetime);
+        for (int i = 0; i < 125; ++i)
+            if (!Note(first)) throw new InvalidDataException("Early CX queue refusal.");
+        if (Drop(first) != 125 || !Note(other)) throw new InvalidDataException("Failed to position CX queue.");
+        for (int i = 0; i < 125; ++i)
+            if (!Note(first)) throw new InvalidDataException("Failed to wrap CX queue.");
+        if (!Note(last) || table.PendingCount != 127 || Note(first) || table.Overflow != 1 ||
+            Drop(first) != 125 || table.PendingCount != 2 || !Note(first) ||
+            table.Advance(0, 1, 1000, 1500) != 3 || table.PendingCount != 0 ||
+            table.Live[0].Identity != other || table.Live[1].Identity != last || table.Live[2].Identity != first ||
+            table.Live.Take(3).Any(s => s.Stack != 0) || table.Overflow != 1 || table.Expired != 0)
+            throw new InvalidDataException("CX changed queue order, lost a disclosure or evicted a different lifetime.");
+        if (!Note(last) || table.Advance(1, 1, 1000, 1500) != 3 ||
+            table.Live[0].Identity != other || table.Live[1].Identity != first || table.Live[2].Identity != last ||
+            table.Live[2].SpawnMs != 1 || Drop(first) != 1 || Drop(last) != 1 || Drop(other) != 1 ||
+            table.LiveCount != 0 || table.StandaloneIds().Length != 0)
+            throw new InvalidDataException("CX did not replace exactly the capped lifetime.");
+        Console.WriteLine("CX combat ring accepted=127 overflow=1 removed=125 wrapped=ordered cap=exact high=both release=clean");
+    }
+
+    private static void Queued(PlateObject source, Func<bool> send, Action present)
+    {
+        var original = source.Identity;
+        var changed = original with { KnownLifetime = original.KnownLifetime + (1L << 32) };
+        int Drop(PlateIdentity key) => CombatTextService.WithdrawStandalone(key.Id, key.NativeLifetime, key.KnownLifetime);
+        void Tracked(bool expected)
+        {
+            var ids = CombatTextService.StandaloneIds();
+            if (expected ? ids.Length != 1 || ids[0] != source.Id : ids.Length != 0)
+                throw new InvalidDataException("Unexpected CX active target IDs.");
+        }
+        Tracked(false);
+        if (!send() || !send() || Drop(changed) != 0) throw new InvalidDataException("Pending capture failed.");
+        Tracked(true);
+        if (Drop(original) != 2 || Drop(original) != 0) throw new InvalidDataException("Pending retirement mismatch.");
+        Tracked(false);
+        present();
+        Live(0);
+
+        if (!send()) throw new InvalidDataException("No banner before disclosure change.");
+        source.KnownLifetime = changed.KnownLifetime;
+        try
+        {
+            present();
+            Live(1);
+            Tracked(true);
+            if (Drop(changed) != 0 || Drop(original) != 1 || Drop(original) != 0)
+                throw new InvalidDataException("The callback resolved a replacement at drain.");
+            Tracked(false);
+            Live(0);
+        }
+        finally { source.KnownLifetime = original.KnownLifetime; }
+        if (!send()) throw new InvalidDataException("No disclosed banner.");
+        present();
+        Live(1);
+        if (!send() || Drop(original with { NativeLifetime = original.NativeLifetime + (1L << 32) }) != 0 ||
+            Drop(original) != 2)
+            throw new InvalidDataException("Failed to withdraw pending and active banner together.");
+        Tracked(false);
+        present();
+        Live(0);
+        Console.WriteLine("CX combat withdrawal pending=2 repeated=0 changed=0 live=1 mixed=2 targets=clean");
+    }
+
     internal static void Run(ExtenderLog log, DbId camera, Action present)
     {
         if (Environment.GetEnvironmentVariable("NWNANALOG_COMBAT_REPORTS") is not { Length: > 0 } folder) return;
@@ -224,6 +295,7 @@ internal static class CombatTextReceiptCheck
         var source = ReadActor(folder, message, out string modelName);
         OriginalKeys(source);
         CheckTarget(source.Identity);
+        Capacity(source.Identity);
         var input = new PlateInput { Camera = camera, Area = source.Area };
         input.Objects.Add(source.Id, source);
         var colour = new Vec3 { X = message.Rgb[0], Y = message.Rgb[1], Z = message.Rgb[2] };
@@ -280,24 +352,47 @@ internal static class CombatTextReceiptCheck
             Borrowed(notes);
             present();
             Live(0);
+            Queued(source, Send, present);
+            var combat = CX.Ui.UiHost.Windows.Single(w => w.DrawContent?.Method.DeclaringType == typeof(CombatTextService));
+            var pos = DbCamera.PosOf(camera);
+            var rot = DbCamera.RotOf(camera);
             if (!CombatTextKnobs.BannerLife.Enforce("200")) throw new InvalidDataException("No duration hold.");
             try
             {
+                DbCamera.SetOrientation(camera, System.Numerics.Quaternion.Identity);
+                DbCamera.SetPosition(camera, source.Anchor.Value + System.Numerics.Vector3.UnitZ * 6);
                 if (!Send()) throw new InvalidDataException("Rust declined the disclosed scripted banner.");
                 Live(0);
-                present();
+                int vertices = InteractFeedbackCheck.Vertices(combat, present);
                 Live(1);
+                if (!WindowPlateInputs.AnchorRaw(source, out _, out _) || NameplateNative.GameObject(source.Id) != 0 ||
+                    vertices != 0 || CombatTextService.StandaloneIds() is not [uint.MaxValue])
+                    throw new InvalidDataException("Review the original combat projection with a live target.");
+                Console.WriteLine("CX combat projection original=quiet active=1 anchor=ready gameObject=absent");
                 Thread.Sleep(220);
                 present();
                 Live(0);
             }
-            finally { CombatTextKnobs.BannerLife.Release(); }
+            finally
+            {
+                DbCamera.SetPosition(camera, pos);
+                DbCamera.SetOrientation(camera, rot);
+                CombatTextKnobs.BannerLife.Release();
+            }
+            if (CombatTextService.StandaloneIds().Length != 0)
+                throw new InvalidDataException("Expired combat target retained.");
+
+            // Release the area with one live banner and one undrained note.
+            if (!Send()) throw new InvalidDataException("Expected a live banner at release.");
+            present();
+            Live(1);
+            if (!Send() || CombatTextService.StandalonePendingCount != 1)
+                throw new InvalidDataException("Expected a pending banner at release.");
         }
         finally { NameplateService.ReleaseStandalone(); }
         NameplateWindowCheck.Inactive();
         Declined();
-        present();
-        Live(0);
+        Live(1);
         Console.WriteLine("CX combat capture gate=anchor+object+master+ui+policy bytes=0/1024/1025 latin1=exact rgb=exact kinds=both banner=6/6 ring=0/1/0 hook=off");
     }
 

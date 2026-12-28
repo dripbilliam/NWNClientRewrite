@@ -30,7 +30,7 @@ internal static class CombatTextWindowCheck
         Console.WriteLine("CX combat original hook=off window=absent factory=UnderGui status=absent callback=quiet released=1");
     }
 
-    private static float PeakRequest()
+    private static float PeakRequest(int live = 0, object? cached = null)
     {
         var status = CombatTextKnobs.G.Status;
         if (status?.Method.DeclaringType != typeof(CombatTextService))
@@ -39,10 +39,14 @@ internal static class CombatTextWindowCheck
         int at = text.LastIndexOf(" @ ", StringComparison.Ordinal);
         int end = text.LastIndexOf("px", StringComparison.Ordinal);
         string face = CombatTextKnobs.Text.Typeface.V;
-        if (at < 0 || end <= at + 3 || !text.Contains("live=0 overflow=0 peakface=") ||
+        if (at < 0 || end <= at + 3 || !text.Contains($"live={live} overflow=0 peakface=") ||
             !float.TryParse(text.AsSpan(at + 3, end - at - 3), System.Globalization.CultureInfo.InvariantCulture, out var px) ||
-            !(px > 0) || !TextRig.Asks(face, px) || TextRig.BakedFace(face, px) == null)
+            !(px > 0) || TextRig.BakedFace(face, px) is not { } baked)
             throw new InvalidDataException($"Missing CX combat text face. {text}");
+        // A last release drops the next bake request. FaceLocked can still
+        // return the unchanged sheet's existing face on immediate reentry.
+        if (cached == null ? !TextRig.Asks(face, px) : !ReferenceEquals(cached, baked))
+            throw new InvalidDataException($"Unexpected combat bake or cached face. {text}");
         return px;
     }
 
@@ -53,6 +57,7 @@ internal static class CombatTextWindowCheck
         var scale = CombatTextKnobs.BannerSize;
         if (!KnobFile.Holding || scale.Enforced || CombatTextService.StandaloneActive)
             throw new InvalidDataException("Occupied combat text policy or window.");
+        bool mixed = Environment.GetEnvironmentVariable("NWNANALOG_COMBAT_REPORTS") is { Length: > 0 };
         Window? window = null;
         float original = 0, changed = 0;
         CombatTextService.InstallStandalone(log);
@@ -82,7 +87,8 @@ internal static class CombatTextWindowCheck
             if (PeakRequest() != original || TextRig.Asks(CombatTextKnobs.Text.Typeface.V, changed))
                 throw new InvalidDataException("Combat text did not restore its original peak face.");
             checkNameplates();
-            if (PeakRequest() != original || UiHost.Windows.Except(before).Single() != window)
+            if (PeakRequest(mixed ? 1 : 0) != original || UiHost.Windows.Except(before).Single() != window ||
+                CombatTextService.StandalonePendingCount != (mixed ? 1 : 0))
                 throw new InvalidDataException("Nameplate teardown retired the combat window.");
         }
         finally { CombatTextService.ReleaseStandalone(); }
@@ -92,6 +98,25 @@ internal static class CombatTextWindowCheck
             CombatTextKnobs.G.Status != null || window.DrawContent != null ||
             TextRig.Asks(CombatTextKnobs.Text.Typeface.V, original) || !UiHost.Windows.SequenceEqual(before))
             throw new InvalidDataException("Retained combat text face, callback or window.");
+        if (mixed)
+        {
+            var cached = TextRig.BakedFace(CombatTextKnobs.Text.Typeface.V, original)
+                ?? throw new InvalidDataException("Released combat face missing from current sheet.");
+            CombatTextService.InstallStandalone(log);
+            try
+            {
+                if (CombatTextService.StandalonePendingCount != 0 || CombatTextService.StandaloneIds().Length != 0)
+                    throw new InvalidDataException("An earlier area retained combat text.");
+                present();
+                if (PeakRequest(cached: cached) != original || CombatTextService.StandaloneIds().Length != 0)
+                    throw new InvalidDataException("An earlier combat note entered the next area.");
+            }
+            finally { CombatTextService.ReleaseStandalone(); }
+            if (!UiHost.Windows.SequenceEqual(before) || CombatTextKnobs.G.Status != null ||
+                TextRig.Asks(CombatTextKnobs.Text.Typeface.V, original))
+                throw new InvalidDataException("Combat text reentry retained the window or face.");
+            Console.WriteLine("CX combat area release live=1 pending=1 reentry=empty retired=clean");
+        }
         Console.WriteLine($"CX combat window=UnderGui duplicate=refused hook=off face={original}/{changed}/{original} release=clean");
     }
 }
