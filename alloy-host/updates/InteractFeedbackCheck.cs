@@ -75,7 +75,7 @@ namespace NWNAnalog.Upgrade
             Console.WriteLine($"CX Interact feedback live empty=0,0 duplicate=refused faces=reacquired release=clean shown={first.Shown},{second.Shown}");
         }
 
-        private static int Vertices(Window window, Action present)
+        internal static int Vertices(Window window, Action present)
         {
             var layer = UiHostService.Windows(window.DrawBand);
             int start = -1, end = -1;

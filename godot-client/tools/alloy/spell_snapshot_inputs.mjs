@@ -851,6 +851,21 @@ async function snapshot(bic) {
   const [dx,dy,dz] = door.position;
   const out = {facts,spellSource:spellSource(actor,source,providers),name:actor.name,doorId:door.id,
     door:{type:door.objectType,overrideName:door.name,position:{x:dx,y:-dz,z:dy}}};
+  // The two installed actors have separate registries and disclosures.
+  async function nameFields(id) {
+    const field = async loc => loc?.entries?.[0]?.text ??
+      (!loc || loc.strRef === 0xffffffff ? '' : await session.talkTable.getString(loc.strRef));
+    const fields = {first:await field(source.FirstName),last:await field(source.LastName)};
+    assert.ok(fields.first || fields.last);
+    const {stageNativeActorName} = await import('../../../src/network_actor_name_state.js');
+    const actorRecord = {id,objectType:5};
+    const created = stageNativeActorName(null,{...actorRecord,action:'create'},
+      {sequence:1,typedOwner:'absent',historyComplete:true});
+    const name = {firstName:{text:fields.first}, lastName:{text:fields.last}};
+    const published = stageNativeActorName(created,{...actorRecord,action:'appearance',mask:0x400,state:{name}},
+      {sequence:2,typedOwner:'present',historyComplete:true});
+    return {...fields,records:[created,published]};
+  }
   if (bic === 'cleric.bic') {
     // Use the actor's restored buttons, which hold this session's object IDs.
     const buttons = actor.nativeQuickbar4e0;
@@ -877,19 +892,7 @@ async function snapshot(bic) {
     out.items = [...items.values()];
     out.mouseFeedback = feedbackInputs(actor,door.id,[dx,-dz,dy],out.items[0].id);
     out.trade = await menuTrade(session);
-    // Keep the installed creature's two localized fields separate through the target check.
-    const field = async loc => loc?.entries?.[0]?.text ??
-      (!loc || loc.strRef === 0xffffffff ? '' : await session.talkTable.getString(loc.strRef));
-    out.targetNames = {first:await field(source.FirstName),last:await field(source.LastName)};
-    assert.ok(out.targetNames.first || out.targetNames.last);
-    const {stageNativeActorName} = await import('../../../src/network_actor_name_state.js');
-    const actorRecord = {id:out.trade.inventory.player,objectType:5};
-    const created = stageNativeActorName(null,{...actorRecord,action:'create'},
-      {sequence:1,typedOwner:'absent',historyComplete:true});
-    const name = {firstName:{text:out.targetNames.first}, lastName:{text:out.targetNames.last}};
-    const published = stageNativeActorName(created,{...actorRecord,action:'appearance',mask:0x400,state:{name}},
-      {sequence:2,typedOwner:'present',historyComplete:true});
-    out.targetNames.records = [created,published];
+    out.targetNames = await nameFields(out.trade.inventory.player);
     const {chatAreaInputs, chatClockInputs, chatSpeechInputs} = await import('./chat_area_inputs.mjs');
     const {chatRosterInputs} = await import('./chat_roster_inputs.mjs');
     const roster = await chatRosterInputs(session.player.areaId);
@@ -944,6 +947,7 @@ async function snapshot(bic) {
       return Object.keys(replicated).length ? {replicated} : {};
     };
     const playerIdentity = disclose(actor);
+    out.plateNames = await nameFields(playerIdentity.id);
     assert.ok(actor.appearance?.model && actor.orientation.length === 3 &&
       actor.orientation.every(Number.isFinite) && Number.isInteger(actor.creatureAnimation));
     out.cameraActor = {...playerIdentity,model:actor.appearance.model,kind:actor.objectType,

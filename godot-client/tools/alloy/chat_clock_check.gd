@@ -48,10 +48,13 @@ func _target_fields(player: Dictionary, path: String) -> bool:
 		members.append(TargetSource.target_party_ids(state))
 	if members != [[0x80000013], [0x80000013, 0x80000034], [0x80000034], []]: return false
 	print("CX target party full=1 add=2 remove=1 empty=0 hud=absent")
-	var packet: Dictionary = player.targetNames
-	var ctx := {"connection":1, "generation":1, "areaId":player.trade.inventory.areaId, "actorNameHistoryComplete":true}
-	var row := {"id":player.trade.inventory.player, "objectType":5, "areaId":ctx.areaId,
-			"nativeLifetime":1, "clientKnownLifetime":1, "nativeActorNameState":packet.records[0]}
+	return _name_fields(player.targetNames, player.trade.inventory.areaId,
+			{"id":player.trade.inventory.player, "nativeLifetime":1, "clientKnownLifetime":1}, path + ".target")
+
+func _name_fields(packet: Dictionary, area_id: int, actor: Dictionary, destination: String) -> bool:
+	var ctx := {"connection":1, "generation":1, "areaId":area_id, "actorNameHistoryComplete":true}
+	var row := {"id":actor.id, "objectType":5, "areaId":ctx.areaId,
+			"nativeLifetime":actor.nativeLifetime, "clientKnownLifetime":actor.clientKnownLifetime, "nativeActorNameState":packet.records[0]}
 	var names := Gameplay.ActorNames.new()
 	var reader := Gameplay.TextOwner.new()
 	names.observe_world([row], reader, ctx)
@@ -69,7 +72,7 @@ func _target_fields(player: Dictionary, path: String) -> bool:
 	if control != {"first":packet.first, "last":packet.last, "overrideName":"  "}: return false
 	row.clientKnownLifetime += 1
 	if not names.plate_fields(row, ctx).is_empty(): return false
-	var output := FileAccess.open(path + ".target", FileAccess.WRITE)
+	var output := FileAccess.open(destination, FileAccess.WRITE)
 	output.store_string(JSON.stringify([supplied, control]))
 	output.close()
 	print("CX target fields constructor=withheld publication=kept whitespace=raw stale=refused")
@@ -83,7 +86,8 @@ func _initialize() -> void:
 	var colours_received := false
 	for player in inputs:
 		if player.has("targetObjects"):
-			if colours_received or not _target_colours(player, path):
+			if colours_received or not _target_colours(player, path) or not _name_fields(
+					player.plateNames, int(player.targetMember.queue.withdrawn.playerAreaId), player.cameraActor, path + ".plate"):
 				quit(1)
 				return
 			colours_received = true

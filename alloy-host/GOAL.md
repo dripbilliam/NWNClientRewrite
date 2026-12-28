@@ -2115,6 +2115,12 @@ Verified origin/perf/alloy-renderer at 182e212bc4b43b43bb99765238b4a1d3ba28c894 
 
 Use only a project ModelRest.Bridge.cs accessor on the existing partial DbAnim to read the translation from its own RestWorld. Keep model acquisition, node lookup and release with their callers. No copy of the parent walk, change to CX accessibility, source edit, change to a pin or modification to a model.
 
+### 294. Supply disclosed objects to the v0.18.6 nameplate table
+
+Verified origin/perf/alloy-renderer at bf58a3d18d63b4970c29c6f83073384bab63dbfa and matching standalone bundle 114411a123fe77331f4b2c0a634dac42f3ef5203 before this carry-forward of the user's #39 feedback and plate input approvals. NameplateWindowCheck supplied the installed Wizard, two lifetimes and area to the active service on four visits. Original GameObject returned null, Ready was false and Note and Refresh retained no entry. AppManager is absent. A project partial can call Bank but cannot supply a pointer for RawName, the Rust feedback hook and override reads or the object and viewport reads inside Refresh. An ID alone also cannot protect a pending note or a pooled entry from a later disclosure with that number. The live lookup, queue and native validation must stay in CX.
+
+On nwnanalog/update-v0186 permit only the PlateTable capture split for real fields through its existing name rules and note code, the pending and entry identity declarations and checks at application and release, and the bound input reads in Refresh. Use the original pointer API in the executable. Keep all separate input, withdrawal, active ID, observation and DbCamera access in project PlateTable.Bridge.cs. Use the existing Rust name bridge. In the isolated Rust nameplate host share only the feedback admission expression and override mode and length checks with a named standalone bridge. No changes to decisions, text or placement algorithms, no fake engine state, no copied table or alternate draw. Speech delivery, caption resources, portrait ownership and hit input are separate checks.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
