@@ -284,6 +284,25 @@ public static unsafe partial class LiveClient
     }
 #endif
 
+    internal static InventoryConnection AdmitPlayerInventory(LiveArea area, uint owner, long view,
+        ReadOnlySpan<int> keys, byte** words, int wordsCount)
+    {
+        if (words == null || wordsCount != 13) throw new InvalidDataException("Incomplete CX inventory words.");
+        var inv = area.BeginInventory(owner, view);
+        try
+        {
+            ReadOnlySpan<uint> ids = [3731,7260,6685,6759,6758,6757,1518,123,335,1520,2220,67,553];
+            for (int i = 0; i < ids.Length; ++i) inv.Words.Add(ids[i], Text(words[i]));
+#if NWNANALOG_STANDALONE
+            InventoryService.AttachStandalone(inv.Input, keys);
+#else
+            SetInventoryKeys(inv.Input, keys);
+#endif
+        }
+        catch { area.EndInventory(); throw; }
+        return inv;
+    }
+
     [UnmanagedCallersOnly]
     public static int CxInvBegin(int generation, uint owner, long view, int* keys, int keysCount, byte** words, int wordsCount,
         uint controlled, int serial, int receipt)
@@ -298,19 +317,8 @@ public static unsafe partial class LiveClient
                 area.BeginAssociateInventory(controlled, owner, view, serial, receipt, new ReadOnlySpan<int>(keys, keysCount));
                 return 0;
             }
-            if (serial != 0 || receipt != 0 || keys == null || words == null || wordsCount != 13) throw new InvalidDataException("Incomplete CX inventory controls.");
-            var inv = area.BeginInventory(owner, view);
-            try
-            {
-                ReadOnlySpan<uint> ids = [3731,7260,6685,6759,6758,6757,1518,123,335,1520,2220,67,553];
-                for (int i = 0; i < ids.Length; ++i) inv.Words.Add(ids[i], Text(words[i]));
-#if NWNANALOG_STANDALONE
-                InventoryService.AttachStandalone(inv.Input, new ReadOnlySpan<int>(keys, keysCount));
-#else
-                SetInventoryKeys(inv.Input, new ReadOnlySpan<int>(keys, keysCount));
-#endif
-            }
-            catch { area.EndInventory(); throw; }
+            if (serial != 0 || receipt != 0 || keys == null) throw new InvalidDataException("Incomplete CX inventory controls.");
+            AdmitPlayerInventory(area, owner, view, new ReadOnlySpan<int>(keys, keysCount), words, wordsCount);
             return 0;
         }
         catch (Exception error) { return Fail(error); }

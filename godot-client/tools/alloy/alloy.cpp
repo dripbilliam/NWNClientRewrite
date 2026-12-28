@@ -198,7 +198,8 @@ struct Client {
  int (*cursor_software)(int64_t, int);
 #endif
  int (*check_tile_pixels)();
- int (*check_party_panel)(int, int, int, int, int, int, int, int, const char*, const char*, double);
+ int (*check_party_panel)(int, int, int, int, int, int, int, int, const char*, const char*, double,
+                           const int*, int, const char* const*, int);
  int (*check_tile_motion)();
  int (*check_prop_animation)(const char*, double);
  int (*check_door_owner)(int, int64_t, const char*);
@@ -3242,7 +3243,7 @@ Method methods[] = {
  {Op::CursorClose, "cursor_close", "l", {"view"}},
 #endif
  {Op::CheckTilePixels, "check_tile_pixels", "", {}},
- {Op::CheckPartyPanel, "check_party_panel", "iiiiiiiissf", {"generation", "screen_w", "screen_h", "x", "y", "width", "height", "step", "portrait", "clip", "sample"}},
+ {Op::CheckPartyPanel, "check_party_panel", "iiiiiiiissfIa", {"generation", "screen_w", "screen_h", "x", "y", "width", "height", "step", "portrait", "clip", "sample", "keys", "words"}},
  {Op::CheckTileMotion, "check_tile_motion", "", {}},
  {Op::CheckPropAnimation, "check_prop_animation", "sf", {"stage", "delta"}},
  {Op::CheckDoorOwner, "check_door_owner", "ils", {"generation", "object_id", "stage"}},
@@ -4109,11 +4110,6 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::CheckTileMotion:
    rc = client.check_tile_motion();
-   break;
-  case Op::CheckPartyPanel:
-   rc = client.check_party_panel(integers[0], integers[1], integers[2], integers[3],
-                                 integers[4], integers[5], integers[6], integers[7],
-                                 text[0].c_str(), text[1].c_str(), numbers[10]);
    break;
   case Op::CheckTilePixels:
    rc = client.check_tile_pixels();
@@ -5599,9 +5595,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) chat_owner.reset();
    break;
   }
+  case Op::CheckPartyPanel:
   case Op::CxInvBegin: {
-   PackedInput keys(args[3], as_indices);
-   Variant refs(args[4]);
+   const bool check = method.op == Op::CheckPartyPanel;
+   const int first = check ? 11 : 3;
+   PackedInput keys(args[first], as_indices);
+   Variant refs(args[first + 1]);
    const auto n = Variant(refs, "size", nullptr, 0).integer();
    if (n < 1 || n > 64) return "Invalid CX inventory string count";
    std::vector<std::string> names(static_cast<size_t>(n));
@@ -5611,6 +5610,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     if (type_of(key.data) != GDEXTENSION_VARIANT_TYPE_STRING) return "Expected CX inventory strings";
     names[i] = Text(key.data).bytes();
     pointers[i] = names[i].c_str();
+   }
+   if (check) {
+    rc = client.check_party_panel(integers[0], integers[1], integers[2], integers[3],
+                                  integers[4], integers[5], integers[6], integers[7],
+                                  text[0].c_str(), text[1].c_str(), numbers[10],
+                                  keys.indices(), keys.count, pointers.data(), static_cast<int>(n));
+    break;
    }
    rc = client.cx_inv_begin(integers[0], object_ids[1], signed64, keys.indices(), keys.count, pointers.data(),
                             static_cast<int>(n), object_ids[5], integers[6], integers[7]);

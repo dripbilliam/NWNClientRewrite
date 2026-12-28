@@ -230,15 +230,15 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException("CX retained the helm grab.");
     }
 
-    private void CheckAssociateInventory(VkBackend vk, InventoryConnection primary)
+    private void CheckAssociateInventory(VkBackend vk, InventoryConnection primary, int[] keys)
     {
         const uint owner = 77, item = 43;
         int windows = UiHost.Windows.Count;
         bool rejected = false;
-        try { BeginAssociateInventory(primary.Owner, primary.Owner, 20, 1, 1); }
+        try { BeginAssociateInventory(primary.Owner, primary.Owner, 20, 1, 1, keys); }
         catch (InvalidOperationException) { rejected = true; }
         if (!rejected || AssociateInventory != null) throw new InvalidOperationException("Player accepted as associate.");
-        var other = BeginAssociateInventory(primary.Owner, owner, 21, 2, 3);
+        var other = BeginAssociateInventory(primary.Owner, owner, 21, 2, 3, keys);
         try
         {
             var input = other.Input;
@@ -276,6 +276,9 @@ internal sealed partial class LiveArea
     private void CheckInventoryRequests(VkBackend vk, InventoryConnection primary, ExtenderLog log)
     {
         const uint item = 45;
+#if NWNANALOG_STANDALONE
+        bool opened = false;
+#endif
         var player = primary.Window;
         var input = primary.Input;
         int row = player.Page * InventoryModel.Rows;
@@ -310,59 +313,123 @@ internal sealed partial class LiveArea
                     throw new InvalidOperationException($"CX expected {verb} on {source}, got " +
                         string.Join(", ", actions.Select(e => $"{e.Kind}:{e.Oid}:{e.X}")));
             }
+            bool Pointer(int button, bool down, int px, int py, int tag = 0, int slot = -1,
+                (uint Oid, int W, int H, int View) stockDrag = default)
+            {
+#if NWNANALOG_STANDALONE
+                input.PointerState(false, false, false, 1, false);
+                input.WorldPixel(px, py);
+                input.InteractionFacts(false, stockDrag != default, stockDrag);
+                if (tag != 0 || slot >= 0)
+                    input.WorldFacts(default, 0, InventoryModel.Invalid, false, tag, slot,
+                        tag == InventoryNative.StoreBoxTag ? InventoryStoreView(primary.Owner) : 0);
+                return HudPointer.Route(input, button, down, px, py, 0, false, tag != 0 || slot >= 0);
+#else
+                primary.Slot = slot;
+                primary.GuiTag = tag;
+                return button == 0 ? UiHost.DispatchMouseMotion(px, py) :
+                    UiHost.DispatchMouseButton(down, button, px, py);
+#endif
+            }
             void Drag(string verb, int tag, int slot)
             {
                 int at = primary.Events.Count;
-                primary.Slot = slot;
-                primary.GuiTag = tag;
-                if (!UiHost.DispatchMouseButton(true, 1, bag.X, bag.Y))
+                if (!Pointer(1, true, bag.X, bag.Y))
                     throw new InvalidOperationException("CX rejected disclosed item press.");
-                UiHost.DispatchMouseMotion(x, y);
+                Pointer(0, false, x, y);
                 if (!player.Dragging || !player.DragIcon(out var d) || d.Oid != item)
                     throw new InvalidOperationException("No CX inventory item drag.");
-                UiHost.DispatchMouseButton(false, 1, x, y);
+                Pointer(1, false, x, y, tag, slot);
                 if (verb.Length != 0) Expect(verb, item, at, slot < 0 ? null : slot);
                 else if (primary.Events.Skip(at).Any(e => e.Kind != "HoverItem"))
                     throw new InvalidOperationException("CX accepted a barter drop without a live trade.");
             }
             int before = primary.Events.Count;
-            UiHost.DispatchMouseButton(true, 3, bag.X, bag.Y);
-            UiHost.DispatchMouseButton(false, 3, bag.X, bag.Y);
+            Pointer(3, true, bag.X, bag.Y);
+            Pointer(3, false, bag.X, bag.Y);
             Expect("Radial", item, before);
             Drag("quickbar", 0, 8);
             Drag("", InventoryWindow.BarterBoxTag, -1);
             before = primary.Events.Count;
+#if NWNANALOG_STANDALONE
+            if (_storePlaced || _storeOwner != -1) throw new InvalidOperationException("Unexpected existing shop.");
+            const uint stock = 46;
+            int publication = checked(Math.Max(0, _storeView) + 1);
+            OpenStore(publication, primary.Owner, publication, 0, 0, 1);
+            opened = true;
+            SetStoreLabel(10, "Store");
+            SetStoreLabel(11, "1");
+            SetStoreItem(32, stock, 0, 0, 1, 1, 1, "gui_icon_1x1l", ["ir_attack"], [], IconKind.Plain, false);
+            var viewport = WindowInputs.PanelViewport();
+            int left = player.X < viewport.Width / 2 ? viewport.Width - (int)_storeExtent.Z : 0;
+            PlaceStore(left, 0, -1, -1, 0, 0, 0);
+            TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
+            PartyPresented();
+            var sample = (from sy in Enumerable.Range(1, (int)_storeExtent.W - 1)
+                          where sy % 8 == 0
+                          from sx in Enumerable.Range(left, (int)_storeExtent.Z)
+                          where sx % 8 == 0 && UiHost.HitTest(sx, viewport.Height - sy) == null &&
+                                PickStore(sx, sy) is 9 or >= 32
+                          select (sx, sy)).First();
+            var capture = InventoryStock(primary.Owner, stock);
+            if (capture.View != publication) throw new InvalidOperationException("Missing store selection.");
+            Pointer(1, false, free.X, free.Y, stockDrag: capture);
+            input.ReleaseStock();
+            Expect("Buy", stock, before);
+            if (primary.Events.Last().Other != publication) throw new InvalidOperationException("Wrong purchase view.");
+            (x, y) = (sample.sx, viewport.Height - sample.sy);
+#else
             input.StoreDrag = (46, 1, 1);
             UiHost.DispatchMouseButton(false, 1, free.X, free.Y);
             input.StoreDrag = default;
             Expect("Buy", 46, before);
+#endif
             Drag("sell", InventoryNative.StoreBoxTag, -1);
+#if NWNANALOG_STANDALONE
+            if (primary.Events.Last().Other != publication) throw new InvalidOperationException("Wrong sale view.");
+#endif
             log.Info("CX inventory request callbacks verified: radial, quickbar, refusal without a trade, buy and sell.");
         }
         finally
         {
+#if NWNANALOG_STANDALONE
+            input.ClearWorld();
+            if (opened) ReleaseStore();
+#else
             primary.GuiTag = 0;
             primary.Slot = -1;
             input.StoreDrag = default;
+#endif
             primary.RemoveItem(item);
         }
         TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
         if (UiHost.HasPointerGrab || player.Dragging || player.Model.Find(item) >= 0 ||
+#if NWNANALOG_STANDALONE
+            InventoryStoreView(primary.Owner) != 0 || input.StoreDrag.W != 0 ||
+            primary.Events.Any(action => action.Oid == item && action.Kind is "quickbar" or "sell") ||
+#endif
             ItemArtwork.StandaloneItemCells(item, out _, out _))
             throw new InvalidOperationException("CX kept a retired request source.");
     }
 
-    private void CheckInventoryOverlap(VkBackend vk, InventoryConnection primary)
+    private unsafe void CheckInventoryOverlap(VkBackend vk, InventoryConnection primary, int[] keys)
     {
         var player = primary.Window;
         var input = primary.Input;
         int gold = input.Gold, windows = UiHost.Windows.Count;
-        uint escape = input.Escape;
+        bool Escape()
+        {
+#if NWNANALOG_STANDALONE
+            return InventoryService.StandaloneKey(checked((uint)keys[0]), false, false, false, null);
+#else
+            return UiHost.DispatchKey(input.Escape, 0);
+#endif
+        }
         List<string> failures = new();
 
         InventoryConnection Disclose(int view)
         {
-            var other = BeginAssociateInventory(primary.Owner, 77, view, view, view);
+            var other = BeginAssociateInventory(primary.Owner, 77, view, view, view, keys);
             InventoryService.SetAssociateVisible(true, false);
             TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
             if (!other.Window.Open || !other.Window.ReadOnly || !player.Open ||
@@ -381,7 +448,6 @@ internal sealed partial class LiveArea
         try
         {
             input.Gold = 100;
-            input.Escape = 0x1B;
             if (InventoryService.StandaloneKeyboard || UiHost.HasPointerGrab ||
                 !UiHost.DispatchMouseButton(true, 1, button.X, button.Y) ||
                 !UiHost.DispatchMouseButton(false, 1, button.X, button.Y) || !InventoryService.StandaloneKeyboard ||
@@ -390,7 +456,7 @@ internal sealed partial class LiveArea
             var other = Disclose(22);
             int before = primary.Events.Count, alternate = other.Events.Count;
             bool modal = InventoryService.StandaloneKeyboard && !InventoryService.StandaloneSearchFocused;
-            bool handled = UiHost.DispatchKey(input.Escape, 0);
+            bool handled = Escape();
             if (!modal || !handled || InventoryService.StandaloneKeyboard || !player.Open || !other.Window.Open ||
                 primary.Events.Count != before || other.Events.Count != alternate)
                 failures.Add($"Gold Escape at {button}, modal={modal}, handled={handled}, " +
@@ -400,9 +466,8 @@ internal sealed partial class LiveArea
         {
             if (UiHost.HasPointerGrab) UiHost.DispatchMouseButton(false, 1, button.X, button.Y);
             EndAssociateInventory();
-            if (InventoryService.StandaloneKeyboard) UiHost.DispatchKey(input.Escape, 0);
+            if (InventoryService.StandaloneKeyboard) Escape();
             input.Gold = gold;
-            input.Escape = escape;
         }
 
         // Admit a backpack item so the covered player cell is a live drop target, not a loading page.
@@ -460,19 +525,25 @@ internal sealed partial class LiveArea
         if (failures.Count != 0) throw new InvalidOperationException(string.Join(" | ", failures));
     }
 
-    private void CheckInventory(VkBackend vk, ExtenderLog log)
+    private unsafe void CheckInventory(VkBackend vk, ExtenderLog log, int[] keys, byte** words, int wordCount)
     {
         int initial = UiHost.Windows.Count;
-        var inv = BeginInventory(ControlledId, 17);
+        var inv = LiveClient.AdmitPlayerInventory(this, ControlledId, 17, keys, words, wordCount);
         try
         {
             var input = inv.Input;
-            foreach (uint word in new uint[] {3731,7260,6685,6759,6758,6757,1518,123,335,1520,2220,67,553})
-                inv.Words.Add(word, word.ToString());
+#if NWNANALOG_STANDALONE
+            input.ControlFacts(3, 0);
+#else
             input.IsFamiliar = true;
+#endif
             if (InventoryService.ToggleStandalone(true) || inv.Events.Count != 0)
                 throw new InvalidOperationException("A refused familiar activated the player inventory.");
+#if NWNANALOG_STANDALONE
+            input.ControlFacts(0, 0);
+#else
             input.IsFamiliar = false;
+#endif
             inv.Icons.Set(42, IconKind.Layered, 2, 2, true, ["ihelm_001"],
                 [0,256,770,771,1028,1029,1286,1287,1536,1536]);
             bool rejected = false;
@@ -499,9 +570,9 @@ internal sealed partial class LiveArea
             CloseCustomBar();
             if (!ItemArtwork.StandaloneItemCells(42, out _, out _))
                 throw new InvalidOperationException("Quickbar closure removed the player inventory icon.");
-            CheckAssociateInventory(vk, inv);
+            CheckAssociateInventory(vk, inv, keys);
             CheckInventoryRequests(vk, inv, log);
-            CheckInventoryOverlap(vk, inv);
+            CheckInventoryOverlap(vk, inv, keys);
             CheckItemMenuLifetime(vk, inv, log);
             int beforeWithdrawal = inv.Events.Count;
             var helm = input.Items[42];

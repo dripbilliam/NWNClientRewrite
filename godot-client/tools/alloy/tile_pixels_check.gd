@@ -79,6 +79,7 @@ var _failed := false
 var _pixels_verified := false
 var _finished := false
 var _files: Array[String] = []
+var _inventory_words: Array[String] = []
 
 func _check(ok: bool, label: String) -> bool:
 	if not ok:
@@ -386,6 +387,7 @@ func _action_markers() -> bool:
 # Use the desktop's own layout before any Godot Control or art is built.
 # Require CX capture, Vulkan submission and retirement for each panel lifetime.
 func _party_inputs(catalog: Catalog) -> bool:
+	var inventory_keys := PackedInt32Array(preload("res://tools/alloy/cx_inventory.gd").KEYS)
 	var portraits: Array[String] = []
 	for name in catalog.resource_names(3):
 		var key := str(name).to_lower()
@@ -421,28 +423,34 @@ func _party_inputs(catalog: Catalog) -> bool:
 			if index == 0:
 				var invalid_portrait: String = [palette_only, missing][cycle]
 				var rejected: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION,
-						size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, 0, invalid_portrait, pose.clip, pose.time)
+						size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, 0, invalid_portrait, pose.clip, pose.time, inventory_keys, _inventory_words)
 				if not _check(rejected.contains("Missing CX portrait raster " + invalid_portrait + "."),
 						"expected CX to reject portrait " + invalid_portrait + ", got " + rejected): return false
 				# Fail after admission and a real texture binding, then use the same area again.
 				var refused: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION,
-						size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, 0, portrait, "absent_hp", 0.0)
+						size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, 0, portrait, "absent_hp", 0.0, inventory_keys, _inventory_words)
 				if not _check(refused.contains("refused the party health clip"), "bad health clip " + refused): return false
 			if index == 1:
 				var stale: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION - 1,
-						size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, 2, portrait, pose.clip, pose.time)
+						size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, 2, portrait, pose.clip, pose.time, inventory_keys, _inventory_words)
 				if not _check(stale.contains("stale party area"), "stale party resize " + stale): return false
 				var invalid: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION,
-						size.x, size.y, rect.position.x, rect.position.y, 0, rect.size.y, 0, portrait, pose.clip, pose.time)
+						size.x, size.y, rect.position.x, rect.position.y, 0, rect.size.y, 0, portrait, pose.clip, pose.time, inventory_keys, _inventory_words)
 				if not _check(invalid.contains("party viewport"), "invalid party viewport " + invalid): return false
 			var issue: String = ClassDB.class_call_static(BACKEND, &"check_party_panel", GENERATION,
-					size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, index, portrait, pose.clip, pose.time)
+					size.x, size.y, rect.position.x, rect.position.y, rect.size.x, rect.size.y, index, portrait, pose.clip, pose.time, inventory_keys, _inventory_words)
 			if not _check(issue.is_empty(), "party panel %d/%d " % [cycle,index] + issue): return false
 	print("Alloy party panel inputs, native GUI draws and release verified.")
 	return true
 
 func _run(folder: String, install: String) -> void:
 	if not _write_inputs(folder): return
+	var talk := preload("res://systems/native_data/talk_text.gd").new()
+	if not _check(talk.base.open_file(install.path_join("lang/en/data/dialog.tlk")), "inventory TLK"): return
+	for ref in preload("res://tools/alloy/cx_inventory.gd").WORDS:
+		var word: Dictionary = talk.fetch_reference(ref)
+		if not _check(word.get("found", false), "inventory word %d" % ref): return
+		_inventory_words.append(str(word.text))
 	var catalog := Catalog.new()
 	if not _check(catalog.mount_key(install.path_join("data/nwn_base.key"), install, 1),
 			"installed archive " + catalog.failure): return

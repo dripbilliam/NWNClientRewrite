@@ -88,7 +88,8 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly]
     public static int CheckPartyPanel(int generation, int screenW, int screenH, int x, int y, int width, int height, int step,
-                                      byte* portrait, byte* clip, double sample)
+                                      byte* portrait, byte* clip, double sample,
+                                      int* keys, int keyCount, byte** words, int wordCount)
     {
         try
         {
@@ -97,7 +98,8 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException("Party input checks require the offscreen area.");
             if (area.Generation != generation) throw new InvalidOperationException("Rejected stale party area.");
             area.CheckPartyPanelInputs(_vk!, _log!, screenW, screenH, x, y, width, height, step,
-                                       Text(portrait), Text(clip), (float)sample);
+                                       Text(portrait), Text(clip), (float)sample,
+                                       new ReadOnlySpan<int>(keys, keyCount).ToArray(), words, wordCount);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -531,9 +533,9 @@ internal sealed partial class LiveArea
         return (long.Parse(counts.Groups[1].Value), long.Parse(counts.Groups[2].Value));
     }
 
-    internal void CheckPartyPanelInputs(VkBackend vk, ExtenderLog log, int screenW, int screenH,
+    internal unsafe void CheckPartyPanelInputs(VkBackend vk, ExtenderLog log, int screenW, int screenH,
                                        int x, int y, int width, int height, int step,
-                                       string portrait, string clip, float sample)
+                                       string portrait, string clip, float sample, int[] keys, byte** words, int wordCount)
     {
         if (screenW is < 1 or > 4096 || screenH is < 1 or > 4096 || width <= 0 || height <= 0 ||
             x < 0 || y < 0 || x > screenW - width || y > screenH - height)
@@ -546,7 +548,7 @@ internal sealed partial class LiveArea
             FrameRegistry.Global.Names(FramePhase.PrePresent).Count(n => n == "GuiPass.flush") != 1)
             throw new InvalidOperationException("Party check requires one active CX GUI pass.");
         PresentTarget.Ensure(screenW, screenH);
-        if (step == 0) AdmitPartyPanel();
+        if (step == 0) PartyAnchor(ControlledId, "portrait");
         DbId panel = _partyScene, camera = _partyCamera, body = _partyBacking;
         DbId eye = SceneDb.CamObj[camera.Index], picture = _partyPortrait, health = _partyHealth;
         var portraitModel = SceneDb.ObjModel[picture.Index]!;
@@ -557,6 +559,9 @@ internal sealed partial class LiveArea
         {
             PlacePartyPanel(x, y, width, height);
             SetPartyStatus(portrait, clip, sample);
+#if NWNANALOG_STANDALONE
+            WindowInputs.PublishArea(this);
+#endif
             var members = DbScene.Members(panel);
             if (_partyScene != panel || _partyCamera != camera || members.IndexOf(eye) < 0 ||
                 members.IndexOf(picture) < 0 || members.IndexOf(health) < 0 || picture != _partyPortrait ||
@@ -597,7 +602,7 @@ internal sealed partial class LiveArea
                 CheckMapNote(vk, log);
                 CheckBarSwitch(vk, log);
                 CheckCustomQuickbar(vk, log);
-                CheckInventory(vk, log);
+                CheckInventory(vk, log, keys, words, wordCount);
                 CheckSettingsBackground();
                 CheckCompass(vk, log, screenW);
                 CheckHudInputs();
@@ -803,6 +808,9 @@ internal sealed partial class LiveArea
         void CheckRetirement()
         {
             RetirePartyPanel();
+#if NWNANALOG_STANDALONE
+            WindowInputs.PublishArea(this);
+#endif
             if (WorldShaderInputs.CameraOwner?.Id != Camera || SceneDb.Scenes.Valid(panel) ||
                 SceneDb.Cameras.Valid(camera) || SceneDb.Objects.Valid(eye) ||
                 SceneDb.Objects.Valid(picture) || SceneDb.Objects.Valid(health) ||
