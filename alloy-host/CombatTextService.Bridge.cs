@@ -27,6 +27,7 @@ public sealed unsafe partial class CombatTextService
     {
         if (_window is not { } window) return;
         _window = null;
+        _recording = null;
         TextRig.FontChanged -= RequestPeakFace;
         CombatTextKnobs.G.Status = null;
         try

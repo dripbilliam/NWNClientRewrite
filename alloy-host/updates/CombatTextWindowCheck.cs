@@ -87,6 +87,7 @@ internal static class CombatTextWindowCheck
             finally { scale.Release(); }
             if (PeakRequest() != original || TextRig.Asks(CombatTextKnobs.Text.Typeface.V, changed))
                 throw new InvalidDataException("Combat text did not restore its original peak face.");
+            if (mixed) CombatTextStatsCheck.Begin();
             checkNameplates();
             if (PeakRequest(mixed ? 1 : 0) != original || UiHost.Windows.Except(before).Single() != window ||
                 CombatTextService.StandalonePendingCount != (mixed ? 1 : 0))
@@ -94,6 +95,7 @@ internal static class CombatTextWindowCheck
         }
         finally { CombatTextService.ReleaseStandalone(); }
         CombatTextService.ReleaseStandalone();
+        CombatTextStatsCheck.Detached();
         CombatTextService.RequestPeakFace();
         if (CombatTextService.StandaloneActive || RustHost.CombatTextArmed() ||
             CombatTextKnobs.G.Status != null || window.DrawContent != null ||
@@ -111,12 +113,14 @@ internal static class CombatTextWindowCheck
                 present();
                 if (PeakRequest(cached: cached) != original || CombatTextService.StandaloneIds().Length != 0)
                     throw new InvalidDataException("An earlier combat note entered the next area.");
+                CombatTextStatsCheck.Begin();
                 CombatTextReceiptCheck.Damage(log, camera, present);
             }
             finally { CombatTextService.ReleaseStandalone(); }
             if (!UiHost.Windows.SequenceEqual(before) || CombatTextKnobs.G.Status != null ||
                 TextRig.Asks(CombatTextKnobs.Text.Typeface.V, original))
                 throw new InvalidDataException("Combat text reentry retained the window or face.");
+            CombatTextStatsCheck.Detached();
             Console.WriteLine("CX combat area release live=1 pending=1 reentry=empty retired=clean");
         }
         Console.WriteLine($"CX combat window=UnderGui duplicate=refused hook=off face={original}/{changed}/{original} release=clean");

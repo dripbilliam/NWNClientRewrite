@@ -229,7 +229,12 @@ internal static class CombatTextReceiptCheck
         if (Drop(first) != 125 || !Note(other)) throw new InvalidDataException("Failed to position CX queue.");
         for (int i = 0; i < 125; ++i)
             if (!Note(first)) throw new InvalidDataException("Failed to wrap CX queue.");
-        if (!Note(last) || table.PendingCount != 127 || Note(first) || table.Overflow != 1 ||
+        int before = table.CaptureCursor;
+        if (!Note(last) || table.AcceptedAt(before, last) != FloatyKind.Damage ||
+            table.AcceptedAt(before, first) != null || table.PendingCount != 127)
+            throw new InvalidDataException("Missing last admitted combat note.");
+        int full = table.CaptureCursor;
+        if (Note(first) || table.AcceptedAt(full, first) != null || table.Overflow != 1 ||
             Drop(first) != 125 || table.PendingCount != 2 || !Note(first) ||
             table.Advance(0, 1, 1000, 1500) != 3 || table.PendingCount != 0 ||
             table.Live[0].Identity != other || table.Live[1].Identity != last || table.Live[2].Identity != first ||
@@ -332,10 +337,14 @@ internal static class CombatTextReceiptCheck
         var offset = System.Numerics.Vector3.UnitZ * 6;
         var window = CX.Ui.UiHost.Windows.Single(w => w.DrawContent?.Method.DeclaringType == typeof(CombatTextService));
         int Draw() => InteractFeedbackCheck.Vertices(window, present);
+        long draws = 0;
+        int submitted = 0;
         void Quiet(string reason)
         {
             if (Draw() != 0) throw new InvalidDataException($"Unexpected damage vertices with {reason}.");
             Live(1);
+            if (CombatTextStatsCheck.Check(key, FloatyKind.Damage, 1, 0, 1, 0, submitted: submitted) != draws)
+                throw new InvalidDataException($"Quiet damage counted a draw with {reason}.");
         }
 
         NameplateWindowCheck.Inactive();
@@ -350,9 +359,13 @@ internal static class CombatTextReceiptCheck
             try
             {
                 var colour = new Vec3 { X = note.Rgb[0], Y = note.Rgb[1], Z = note.Rgb[2] };
-                if (!CombatTextService.CaptureStandalone(source, note.Line, Encoding.Latin1.GetBytes(note.Font), colour) ||
-                    CombatTextService.StandalonePendingCount != 1) throw new InvalidDataException("Missing CC3 capture.");
+                bool Capture() => CombatTextService.CaptureStandalone(source, note.Line, Encoding.Latin1.GetBytes(note.Font), colour);
+                if (!Capture() || CombatTextService.StandalonePendingCount != 1)
+                    throw new InvalidDataException("Missing CC3 capture.");
+                CombatTextStatsCheck.Check(key, FloatyKind.Damage, 1, 0, 0, 0, pending: 1, submitted: 0);
                 int vertices = Draw();
+                submitted = vertices;
+                draws = CombatTextStatsCheck.Check(key, FloatyKind.Damage, 1, 0, 1, vertices, submitted: submitted);
                 Live(1);
                 if (vertices <= 0 || CombatTextService.StandalonePendingCount != 0 ||
                     NameplateNative.GameObject(source.Id) != 0 || CombatTextService.StandaloneIds() is not [uint.MaxValue])
@@ -377,10 +390,24 @@ internal static class CombatTextReceiptCheck
                 if (!WindowPlateInputs.AnchorRaw(source, out _, out _)) throw new InvalidDataException("No mirrored point.");
                 Quiet("target behind camera");
                 DbCamera.SetPosition(camera, anchor + offset);
-                if (Draw() <= 0 || CombatTextService.WithdrawStandalone(key.Id, key.NativeLifetime, key.KnownLifetime) != 1 ||
+                int recovered = Draw();
+                submitted += recovered;
+                if (recovered <= 0 || CombatTextService.WithdrawStandalone(key.Id, key.NativeLifetime, key.KnownLifetime) != 1 ||
                     Draw() != 0 || CombatTextService.StandaloneIds().Length != 0)
                     throw new InvalidDataException("Damage text did not recover or retire.");
                 Live(0);
+                CombatTextStatsCheck.Check(key, FloatyKind.Damage, 1, 1, 0, 0, submitted: submitted);
+                // Repeat this one input twice as a stack control. Both rows
+                // reach a single DrawBatch, each with its own recorded end.
+                if (!Capture() || !Capture()) throw new InvalidDataException("Missing duplicate control inputs.");
+                int combined = Draw();
+                submitted += combined;
+                if (combined != vertices * 2 ||
+                    CombatTextStatsCheck.Check(key, FloatyKind.Damage, 3, 1, 2, combined, submitted: submitted) != draws + 2 ||
+                    CombatTextService.WithdrawStandalone(key.Id, key.NativeLifetime, key.KnownLifetime) != 2)
+                    throw new InvalidDataException("Missing second combat slot or incorrect batch count.");
+                CombatTextStatsCheck.Check(key, FloatyKind.Damage, 3, 3, 0, 0, submitted: submitted);
+                Console.WriteLine($"CX combat stats pending=1 hidden=quiet single={vertices} stacked={combined} rows=2 withdrawn=3");
                 Console.WriteLine($"CX combat damage packet=191 vertices={vertices} stale=2 retired=quiet hidden=quiet missing=quiet behind=quiet restored=1 withdrawn=1");
             }
             finally { life.Release(); }
@@ -453,6 +480,7 @@ internal static class CombatTextReceiptCheck
             present();
             Live(0);
             Queued(source, Send, present);
+            CombatTextStatsCheck.Check(source.Identity, FloatyKind.Banner, 5, 5, 0, 0);
             var combat = CX.Ui.UiHost.Windows.Single(w => w.DrawContent?.Method.DeclaringType == typeof(CombatTextService));
             var pos = DbCamera.PosOf(camera);
             var rot = DbCamera.RotOf(camera);
@@ -460,7 +488,8 @@ internal static class CombatTextReceiptCheck
             try
             {
                 DbCamera.SetOrientation(camera, System.Numerics.Quaternion.Identity);
-                DbCamera.SetPosition(camera, source.Anchor.Value + System.Numerics.Vector3.UnitZ * 6);
+                var anchor = source.Anchor ?? throw new InvalidDataException("Banner lost its source anchor.");
+                DbCamera.SetPosition(camera, anchor + System.Numerics.Vector3.UnitZ * 6);
                 if (!Send()) throw new InvalidDataException("Rust declined the disclosed scripted banner.");
                 Live(0);
                 int vertices = InteractFeedbackCheck.Vertices(combat, present);
@@ -468,6 +497,7 @@ internal static class CombatTextReceiptCheck
                 if (!WindowPlateInputs.AnchorRaw(source, out _, out _) || NameplateNative.GameObject(source.Id) != 0 ||
                     vertices <= 0 || CombatTextService.StandaloneIds() is not [uint.MaxValue])
                     throw new InvalidDataException("Review the original combat projection with a live target.");
+                CombatTextStatsCheck.Check(source.Identity, FloatyKind.Banner, 6, 5, 1, vertices);
                 Console.WriteLine($"CX combat projection banner=94 active=1 anchor=ready gameObject=absent vertices={vertices}");
                 Thread.Sleep(220);
                 present();
@@ -482,6 +512,8 @@ internal static class CombatTextReceiptCheck
             if (CombatTextService.StandaloneIds().Length != 0)
                 throw new InvalidDataException("Expired combat target retained.");
 
+            CombatTextStatsCheck.Check(source.Identity, FloatyKind.Banner, 6, 5, 0, 0, expired: 1);
+            Console.WriteLine("CX combat stats banner=6 withdrawn=5 expired=1 duplicates=refused");
             // Release the area with one live banner and one undrained note.
             if (!Send()) throw new InvalidDataException("Expected a live banner at release.");
             present();

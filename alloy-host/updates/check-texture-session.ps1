@@ -1052,6 +1052,10 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX combat projection banner=94 active=1 anchor=ready gameObject=absent vertices=[1-9]\d*$').Count -ne 2)) {
         throw 'Missing exact CX combat text withdrawal or projection check.'
     }
+    if (($CombatReports -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat stats banner=6 withdrawn=5 expired=1 duplicates=refused').Count -ne 2) -or
+        ($CombatWire -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX combat stats pending=1 hidden=quiet single=[1-9]\d* stacked=[1-9]\d* rows=2 withdrawn=3$').Count -ne 2)) {
+        throw 'Missing combat slot and batch diagnostic checks.'
+    }
     if ($CombatWire -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX combat damage packet=191 vertices=[1-9]\d* stale=2 retired=quiet hidden=quiet missing=quiet behind=quiet restored=1 withdrawn=1$').Count -ne 2) {
         throw 'Missing isolated original CC3 projection and exact retirement.'
     }

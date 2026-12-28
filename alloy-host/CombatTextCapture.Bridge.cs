@@ -57,7 +57,9 @@ namespace CX.Services.CombatText
         internal static int WithdrawStandalone(uint id, long native, long known)
         {
             if (!StandaloneActive) throw new InvalidOperationException("Missing combat text area.");
-            return _table.WithdrawStandalone(id, native, known);
+            int count = _table.WithdrawStandalone(id, native, known);
+            if (_recording is { } sample) sample.Withdrawn += count;
+            return count;
         }
 
         internal static bool CaptureStandalone(PlateObject source, ReadOnlySpan<byte> body,
@@ -69,8 +71,11 @@ namespace CX.Services.CombatText
             try
             {
                 _posting = current?.Identity;
-                return RustHost.CaptureFloaty(StandaloneActive, ReferenceEquals(current, source),
+                int cursor = _recording == null ? -1 : _table.CaptureCursor;
+                bool dispatched = RustHost.CaptureFloaty(StandaloneActive, ReferenceEquals(current, source),
                     source.Anchor.HasValue, source.Id, body, font, colour, &OnRustNoteFloaty);
+                if (cursor >= 0 && dispatched && _posting is { } key) _recording?.Accepted(_table.AcceptedAt(cursor, key));
+                return dispatched;
             }
             finally { _posting = previous; }
         }

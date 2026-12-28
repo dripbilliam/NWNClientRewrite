@@ -2187,6 +2187,12 @@ Verified origin/perf/alloy-renderer at 51f26b7cfd7473fa5d7e5b50168dbf6c4c561df0 
 
 On nwnanalog/update-v0186 permit only selecting the existing plate frame input in CombatTextService.cs and resolving the actual slot identity in place of the game pointer in the standalone draw. Use the project nameplate bridge and CombatTextAnchor.Bridge.cs for the exact disclosed target. Keep the original executable pointer checks and CX viewport, projection, clipping, behind-camera test, text placement, animation, glyphs, batch and lifetime decisions. No changes to the table, rendering algorithms, shaders or diagnostic counters.
 
+### 306. Observe the end of each emitted v0.18.6 combat slot
+
+Verified origin/perf/alloy-renderer at 4a9aa7eb5c2209e799999450a8c17689534a661a with matching standalone bundle e80e0232f6c5740b9c19ac102c1ca9a8a6285247 before this exception. The existing live combat check needs vertices attributed to each disclosed damage number and banner. Wrapping the actual combat window measured the layer changes for each separate receipt in four visits. DrawFrame retains the end of each slot only in its local n and passes a single batch to TextRig.DrawBatch. That call records one text command without target identities. The separate read-only observer trial could read VertN but failed CS1061 on Slot.Vertices and the table counters and CS0103 on _spans. Status reports live and overflow only. The existing partials can read the accepted ring, withdrawals and expiry. A batch total alone cannot attribute mixed, clipped or skipped slots without duplicating CX decisions.
+
+On nwnanalog/update-v0186 permit only one standalone observation immediately after CombatTextService.EmitSlot, passing the actual slot and cumulative float count. Keep all accounting, frame and area lifetime, comparison with the recorded batch, and existing diagnostic output in the separate project CombatTextStats.Bridge.cs and project lifecycle and capture bindings. No in-file table change. Preserve the executable, original callback, capture and policy, queue, ordering, placement, text, glyphs, batch and draws.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
