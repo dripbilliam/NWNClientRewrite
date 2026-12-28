@@ -305,6 +305,18 @@ func _initialize() -> void:
 		and original.map(func(row: Dictionary): return row.model) == ["body","chest","blade","cloak"] \
 		and original[2].anchor == "left" and original[3].anchor == "root" and plan.size() == pieces.size() \
 		and actor.unattached_equipment.size() == 1 and actor.unattached_appearance.size() == 1
+	# A socket on the first node of a graft belongs to the gameplay rig.
+	# CX must still receive the wearer's original named Append request.
+	var nested := [
+		{"model":"body","bundle":pieces[0].bundle},
+		{"model":"chest","anchor":"chest","graft":true,"partIndex":1,"bundle":pieces[1].bundle},
+		{"model":"trim","anchor":"Cape","graft":true,"partIndex":2}
+	]
+	var requests := [{"model":"body"},{"model":"chest","anchor":"chest","graft":true},
+			{"model":"trim","anchor":"Cape","graft":true}]
+	var admitted := actor.admitted_pieces(nested, requests)
+	passed = passed and admitted.size() == 3 and admitted[2].get("anchor_part", []) == [1,0] \
+			and requests[2].parent_model == 0 and requests[2].anchor == "Cape" and requests[2].graft
 	actor.sync_creature_visual_scale({"legacy":{"channels":[{"value":0.5}]}})
 	passed = passed and actor.renderer_visual_scale() == 0.5
 	actor.sync_creature_visual_scale(null)

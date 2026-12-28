@@ -119,7 +119,9 @@ internal sealed partial class LiveArea
         {
             int o = obj.Index;
             if (graft && (shell == 0 || SceneDb.ObjSeamAppendOwner[o] != root ||
-                    at < 0 || !SceneDb.Parts.LiveAt(at) || SceneDb.PartObj[at] != parent ||
+                    SceneDb.ObjAttachTo[o] != root || at < 0 || !SceneDb.Parts.LiveAt(at) ||
+                    !SceneDb.Objects.Valid(SceneDb.PartObj[at]) ||
+                    (parent != root && SceneDb.PartObj[at] != parent) ||
                     SceneDb.ObjScene[o] != scene || !DbAnim.Grafted(o)))
                 throw new InvalidDataException($"Wrong CX graft owner for {model}.mdl.");
             var def = RequireActorModel(obj);
@@ -153,17 +155,37 @@ internal sealed partial class LiveArea
         }
         catch
         {
-            // A rejected texture or .lod may have failed after Append linked
-            // the child. A dead head would truncate every subsequent walk.
-            if (graft && !SceneDb.PieceUnlink(root, obj))
-                throw new InvalidOperationException($"Failed to unlink rejected actor {id} graft {model}.");
-            DestroyModelObject(obj);
+            if (graft) RejectGraft(root, obj);
+            else DestroyModelObject(obj);
             throw;
         }
         if (root.IsNull) body.BaseScale = scale;
         body.Pieces.Add(obj);
         body.Dyed = false;
         return true;
+    }
+
+    private static unsafe void RejectGraft(DbId wearer, DbId piece)
+    {
+        // CX can publish an unreadable resource as a record without a model.
+        // Only the handle-based release applies when there is no node to name.
+        string? name = SceneDb.ObjModel[piece.Index] is { Nodes.Length: > 0 } model ? model.Nodes[0].Name : null;
+        if (string.IsNullOrEmpty(name))
+        {
+            if (!SceneDb.PieceUnlink(wearer, piece))
+                throw new InvalidOperationException("CX refused to unlink an unnamed graft.");
+            DestroyModelObject(piece);
+            return;
+        }
+        // Shared rig names may also exist on earlier pieces. Only amputate
+        // when CX itself selects the record published by this Append.
+        if (ObjectSlots.AmputateTarget(wearer, name, out bool contained) != piece || contained || name.Contains('\0'))
+            throw new InvalidOperationException("CX did not select the rejected graft.");
+        nint shell = Facade.ObjectShell(wearer);
+        var amputate = (delegate* unmanaged<nint, nint, int>)GobSlot(shell, 46);
+        fixed (byte* node = System.Text.Encoding.UTF8.GetBytes(name + "\0"))
+            if (amputate(shell, (nint)node) != 1 || SceneDb.Objects.Valid(piece))
+                throw new InvalidOperationException("CX failed to release the rejected graft.");
     }
 
     // Validate both factory and append results. A CX Gob can be

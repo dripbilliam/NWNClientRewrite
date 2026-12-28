@@ -14,6 +14,7 @@ internal sealed partial class LiveArea
         try
         {
             AppendCheckModels(factory, body, scene, CheckAppearanceData().GetProperty("cloak").GetProperty("together"), gui: false);
+            CheckGrafts(factory, body, scene);
             int cloak = body.Pieces[^1].Index;
             if (DbAnim.Grafted(cloak) || (SceneDb.ObjFlags[cloak] & ObjFlag.Static) != 0 ||
                 SceneDb.ObjAttachTo[cloak] != body.Root || SceneDb.ObjModel[cloak]?.Name != "pmh0_cloak_002")

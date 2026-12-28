@@ -116,7 +116,14 @@ func admitted_pieces(pieces: Array, models: Array = []) -> Array:
 			continue
 		var parent_model := -1 if index == 0 else 0
 		var parent_part := -1
-		if index > 0 and piece.get("optional_appearance_anchor", false) and not anchor.is_empty() and not anchors.has(anchor):
+		# The gameplay rig can have a physical parent on an earlier body
+		# piece. Leave the native graft on the wearer with its exact socket.
+		if index > 0 and piece.get("graft", false) and not anchor.is_empty() and not anchors.has(anchor):
+			var physical := _earlier_body_anchor(accepted, anchor)
+			if not physical.is_empty():
+				piece = piece.duplicate()
+				piece.anchor_part = physical
+		elif index > 0 and piece.get("optional_appearance_anchor", false) and not anchor.is_empty() and not anchors.has(anchor):
 			var source := _earlier_body_anchor(accepted, anchor)
 			if source.is_empty():
 				var bundle: Dictionary = piece.get("bundle", {})
