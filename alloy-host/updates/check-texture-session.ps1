@@ -265,6 +265,9 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             '^CX hydration root '
             '^CX hydration pending='
             '^CX hydration fade '
+            '^CX scrollbar rows='
+            '^CX scrollbar drag='
+            '^CX scrollbar growth='
             '^CX hydration overlay='
             '^CX hydration name-only '
             '^CX hydration ordinary '
@@ -685,6 +688,8 @@ foreach ($sessionLog in $log,$modelLog) {
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX hydration name-only rows=12000 bytes=\d+ held=True$').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX hydration oversized name=skipped valid=17 ready=immediate').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX hydration ordinary duplicate=refused withdrawn=clean disabled=released,skipped').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX scrollbar original installed=False native=2 ').Count -ne 1) -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX scrollbar growth=live drag=paired page=3 audio=local,global,on foreign=refused').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX feedback detached=clean').Count -ne 1) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX widget current=nested rollback=parent,empty occlusion=front image=released cull=1 busy=refused withdrawal=once released=true').Count -ne 1) -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX recorder policy=paired binds=2 settings=gui,nui callbacks=bind,release rejoin=bound disconnect=silent').Count -ne 1 -or
@@ -745,6 +750,11 @@ foreach ($sessionLog in $log,$modelLog) {
         }
     }
     $wavKind = if ($sessionLog -eq $modelLog) { 2 } else { 1 }
+    # The installed control session emits eight scroll cues. Of the
+    # three extra page presses only the last has both sound settings on.
+    if ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX UI sound kind=\d+ WAV=.*"gui_scroll": 9[, ]').Count -ne 1) {
+        throw "Unexpected scrollbar sound delivery in $sessionLog."
+    }
     if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX UI sound kind=$wavKind WAV=").Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX spell audio released, disabled UI and book exercised, no managed replacement$').Count -ne 2) {
         throw 'Missing CX area UI sound playback or release.'

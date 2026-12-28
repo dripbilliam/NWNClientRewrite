@@ -61,7 +61,7 @@ internal static unsafe partial class NuiFlush
         _armed = true;
         try
         {
-            NuiWidgetInput.Start(in input);
+            NuiWidgetInput.Start(in input, _log ?? throw new InvalidOperationException("Missing recorder log."));
             try { CX.Services.Nui.CxWindows.StartStandalone(_context); }
             catch { NuiWidgetInput.Stop(_context); throw; }
         }

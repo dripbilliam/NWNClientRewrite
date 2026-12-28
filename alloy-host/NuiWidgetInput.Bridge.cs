@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using CX.Framework;
 using CX.Services.Nui;
 
 namespace NWNAnalog.AlloyHost;
@@ -23,14 +24,19 @@ internal static unsafe class NuiWidgetInput
     [ThreadStatic] private static nint _owner;
     [ThreadStatic] private static (nint Element, Action? Body, Exception? Failure) _widget;
 
-    internal static void Start(in NuklearContext.Inputs input)
+    internal static void Start(in NuklearContext.Inputs input, ExtenderLog log)
     {
         _ = (NuiKnobs.Enabled, NuiKnobs.Cull, NuiKnobs.HitDebug);
         fixed (int* layout = NuklearContext.WindowFields)
             if (_owner != 0 || cxrs_nui_widget_start_with_panel(input.Context, input.ContextSlot, input.WidgetSpace,
                     layout, (nuint)NuklearContext.WindowFields.Length) == 0)
                 throw new InvalidOperationException("CX rejected the native widget queue.");
-        try { NuiPlacement.Attach(input.Context); }
+        try
+        {
+            NuiPlacement.Attach(input.Context);
+            try { NuiScrollbarsInput.Attach(input.Context, log); }
+            catch { NuiPlacement.Detach(input.Context); throw; }
+        }
         catch
         {
             if (cxrs_nui_widget_standalone_stop(input.Context) == 0)
@@ -49,6 +55,7 @@ internal static unsafe class NuiWidgetInput
     internal static void Stop(nint ctx)
     {
         RequireIdle(ctx);
+        NuiScrollbarsInput.Detach(ctx);
         NuiPlacement.Detach(ctx);
         if (cxrs_nui_widget_standalone_stop(ctx) == 0)
             throw new InvalidOperationException("CX rejected widget release.");

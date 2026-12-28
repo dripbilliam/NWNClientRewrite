@@ -155,11 +155,14 @@ internal static class WindowWidgetCheck
             throw new InvalidDataException("CX retained a retired window or missed its withdrawal.");
         CheckCallbacks(owner, present);
         CheckStack(owner, present);
+        WindowScrollCheck.RejectDuplicate(log, ctx);
         CheckHydration(ctx, path, width, height, present);
         owner.Dispose();
         if (NuiHapticsService.FeedbackOwner != 0 || NuiHapticsService.ReadFeedback() != default ||
             !before.SequenceEqual(CX.Ui.UiHost.Windows))
             throw new InvalidDataException("CX retained feedback after the child session.");
+        if (NuiScrollbarsInput.cxrs_nui_scroll_detach(ctx) != 0)
+            throw new InvalidDataException("CX accepted a stale scrollbar owner.");
         Console.WriteLine("CX feedback detached=clean");
         if (NuiService.Activity.Counting || NuiHitTest.Armed || NuiHitTest.TryGetCurrent(out _) || NuiHitTest.TakeWindowGone())
             throw new InvalidDataException("CX retained a widget owner.");
