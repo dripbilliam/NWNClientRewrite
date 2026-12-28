@@ -129,6 +129,8 @@ namespace CX.Services.Nameplate
         private static PlateInput Area => NameplateService.StandaloneInput ??
             throw new InvalidOperationException("No nameplate area.");
 
+        internal static bool UiCutsceneMode() => Area.Cutscene;
+
         internal static bool Ready => NameplateService.StandaloneInput is { } input &&
             SceneDb.Cameras.Valid(input.Camera) && SceneDb.Scenes.Valid(SceneDb.CamScene[input.Camera.Index]) &&
             DbCamera.ViewAngleOf(input.Camera) > 0;

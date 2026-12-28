@@ -48,10 +48,11 @@ internal static class NameplateTellCheck
         var rot = DbCamera.RotOf(input.Camera);
         var identity = actor.Identity;
         string expected = $"/t \"{name}\" ";
-        bool Click(int x, int y)
+        bool Click(int x, int y, Action? during = null)
         {
             bool press = LiveClient.RouteHudPointer(null, 1, true, x, y, 0, false, false);
             bool grabbed = UiHost.HasPointerGrab;
+            during?.Invoke();
             bool release = LiveClient.RouteHudPointer(null, 1, false, x, y, 0, false, false);
             if (grabbed != press || release != press || UiHost.HasPointerGrab || ChatService.WantsKey != press)
                 throw new InvalidDataException($"Unexpected name click at {x},{y}, press={press} grab={grabbed} release={release} key={ChatService.WantsKey}.");
@@ -97,26 +98,48 @@ internal static class NameplateTellCheck
             NameplateService.WithdrawStandalone(actor.Id, identity.NativeLifetime, identity.KnownLifetime + 1);
             if (!Click(at.X, at.Y)) throw new InvalidDataException($"No Tell on the current name at {at}.");
             input.Cutscene = true;
-            bool scene = Click(at.X, at.Y);
+            if (Click(at.X, at.Y)) throw new InvalidDataException("A cutscene opened the editor.");
             input.Cutscene = false;
-            actor.NativeLifetime++;
-            bool native = Click(at.X, at.Y);
-            actor.NativeLifetime = identity.NativeLifetime;
-            actor.KnownLifetime++;
-            bool known = Click(at.X, at.Y);
-            actor.KnownLifetime = identity.KnownLifetime;
-            NameplateService.WithdrawStandalone(actor.Id, identity.NativeLifetime, identity.KnownLifetime);
-            input.Objects.Remove(actor.Id);
-            bool retired = Click(at.X, at.Y);
-            if (NameplateService.ObservedPlate(actor.Id) != null || !scene || !native || !known || !retired)
-                throw new InvalidDataException($"Recheck original Tell inputs, cutscene={scene}, native={native}, known={known}, retired={retired}.");
-            Console.WriteLine($"CX plate Tell original actor={actor.Id} disabled=quiet current=exact cutscene=opened changed=2 withdrawn=opened cancelled=5 sent=0");
+            if (!Click(at.X, at.Y)) throw new InvalidDataException("The cutscene retired a current name.");
+
+            // Each negative starts with a fresh, working CX hit. No draw
+            // intervenes between withdrawal or replacement and the press.
+            foreach (string change in new[] { "native", "known", "hidden", "retired" })
+            {
+                at = Glyph(window, present);
+                if (!Click(at.X, at.Y)) throw new InvalidDataException($"Missing hit before {change}.");
+                switch (change)
+                {
+                    case "native": ++actor.NativeLifetime; break;
+                    case "known": ++actor.KnownLifetime; break;
+                    case "hidden": actor.Visible = false; break;
+                    case "retired": actor.Retired = true; break;
+                }
+                if (Click(at.X, at.Y)) throw new InvalidDataException($"Stale name accepted after {change}.");
+                actor.NativeLifetime = identity.NativeLifetime;
+                actor.KnownLifetime = identity.KnownLifetime;
+                actor.Visible = true;
+                actor.Retired = false;
+            }
+            at = Glyph(window, present);
+            if (!Click(at.X, at.Y, () =>
+            {
+                NameplateService.WithdrawStandalone(actor.Id, identity.NativeLifetime, identity.KnownLifetime);
+                input.Objects.Remove(actor.Id);
+                input.Cutscene = true;
+            })) throw new InvalidDataException("Withdrawal broke a grabbed release.");
+            input.Cutscene = false;
+            if (NameplateService.ObservedPlate(actor.Id) != null || Click(at.X, at.Y))
+                throw new InvalidDataException("Withdrawn name still opened the Tell editor.");
+            Console.WriteLine($"CX plate Tell actor={actor.Id} disabled=quiet current=exact cutscene=quiet invalid=4 withdrawn=quiet release=paired cancelled=7 sent=0");
         }
         finally
         {
             NameplateKnobs.ClickToTell.Release();
             actor.NativeLifetime = identity.NativeLifetime;
             actor.KnownLifetime = identity.KnownLifetime;
+            actor.Visible = true;
+            actor.Retired = false;
             input.Objects[actor.Id] = actor;
             input.Cutscene = false;
             DbCamera.SetPosition(input.Camera, eye);

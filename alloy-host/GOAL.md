@@ -2139,6 +2139,12 @@ Verified origin/perf/alloy-renderer at 74ca08117d5fad3931d7bd5acf6744b47534308e 
 
 Permit only the standalone readiness and texture input at the two calls in NameplateService.DrawPortraits on nwnanalog/update-v0186. Bind the existing ChatPortraits owner at window startup and release in project NameplateService.Bridge.cs. Keep the original executable reads, requested medium resref, visibility, draw order, geometry, sampler and rendering. No texture manager flags or pointers, new lookup rules, independent cache or changes to TextRig.
 
+### 298. Bind the scene and disclosure lifetime for v0.18.6 nameplate clicks
+
+Verified origin/perf/alloy-renderer at 65d8e6d60c5e6402bc0c86f650a01d513c19669a and matching standalone bundle da7b641aef4fe8c7c07bcf581606e727991744d8 before this narrow carry-forward of the #39 name click approval. NameplateTellCheck used the registered window, project PlateInput and the normal HUD press and release. With the original click handler the Wizard's name opened the exact unsent Tell draft even during a cutscene, after either lifetime changed and after the entry and object were withdrawn, on four visits. CxPlatesFrame already supplies Cutscene. The window callback accepts only button and coordinates, PointerUnder has no cutscene value and the direct RustHost.UiCutsceneMode call reads the unavailable original app_internal through sdl.rs. Suppressing presses in a wrapper would replace CX's own cutscene decision.
+
+On nwnanalog/update-v0186 allow only selection of that one cutscene input in NameplateService.OnPlateClick. Keep the original source for the executable. Use the project WindowPlateInputs bridge for the area bit. In a separate project NameplateTell.Bridge.cs allow lifecycle access to the published hit buffer, retiring only contacts whose last drawn table identity is no longer disclosed, and observing accepted presses for the existing diagnostic. Forward the original callback, including every release. Do not change hit construction, coordinates, opt-in, click order, cutscene rule, grab, Flatten, StartTell, player lookup, text, routing or transmission. Deliver already queued withdrawals from the backend before the next press or frame.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

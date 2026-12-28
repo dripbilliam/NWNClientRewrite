@@ -368,6 +368,35 @@ func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> 
 			"Ordinary hover of received Wizard type %s (%s) admitted before Tab" % [actor.objectType, type_string(typeof(actor.objectType))])
 	plates.feedback_targets([], -1, false, false)
 	check(plates._pointer.is_empty() and not plates._pending_pointer, "Mouse-off withdraws unsubmitted hover")
+	plates.feedback_targets([id], id, false, false)
+	ui._retire_speech_source(actor, actor)
+	check(not plates._pointer.is_empty(), "An unchanged Wizard disclosure keeps its pending hover")
+	ui._retire_speech_source(actor, {})
+	check(plates._pointer.is_empty() and not plates._pending_pointer and plates._withdrawals.is_empty()
+			and plates.flush_withdrawals(ui.generation).is_empty(), "Withdrawal before first frame has no native recipient")
+	# Exercise the actual delivery queue without a native window. The two
+	# identities come from the decoded voice and received speech sources.
+	var voice := Plates.Anchor.witness(actor)
+	var row: Dictionary = native_receipts[0].source
+	var source := [row.id, row.nativeLifetime, row.knownLifetime]
+	var delivered_ids: Array[Array] = []
+	var accept := func(witness: Array) -> String:
+		delivered_ids.append(witness)
+		return ""
+	plates._withdrawals.append(voice)
+	plates._withdrawals.append(source)
+	check(plates._deliver_withdrawals(accept).is_empty() and plates._deliver_withdrawals(accept).is_empty()
+			and delivered_ids == [voice, source], "Press followed by draw delivers withdrawals once")
+	delivered_ids.clear()
+	plates._withdrawals.append(voice)
+	plates._withdrawals.append(source)
+	plates._withdrawals.append(voice)
+	var reject := func(witness: Array) -> String:
+		delivered_ids.append(witness)
+		return "failure" if delivered_ids.size() == 2 else ""
+	check(plates._deliver_withdrawals(reject) == "failure" and plates._deliver_withdrawals(accept) == "failure"
+			and delivered_ids == [voice, source] and plates._withdrawals == [voice],
+			"Failure retains only the undispatched suffix and stops delivery")
 	plates.close()
 	var captions: Array = []
 	ui.quick_chat_received.connect(func(scope: Dictionary, metadata: Dictionary, body: String, raw: PackedByteArray):

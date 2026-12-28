@@ -331,6 +331,30 @@ func _publish_bands() -> String:
 		if not error.is_empty(): return error
 	return ""
 
+# A server withdrawal can arrive between the draw and a pointer press.
+# Deliver the queued identities once, before the next press or draw.
+func flush_withdrawals(generation: int) -> String:
+	if _withdrawals.is_empty(): return ""
+	if not _live or not is_instance_valid(_ui) or _ui.closed or _ui.generation != generation \
+			or _identity(_ui.overhead_context()) != _scope:
+		return "Nameplate withdrawals outlived their area"
+	return _deliver_withdrawals(_submit_withdrawal)
+
+func _submit_withdrawal(witness: Array) -> String:
+	return ClassDB.class_call_static(BACKEND, &"cx_plate_withdraw", _scope[1], witness[0], witness[1], witness[2])
+
+func _deliver_withdrawals(submit: Callable) -> String:
+	if not _failure.is_empty(): return _failure
+	for i in _withdrawals.size():
+		var error: String = submit.call(_withdrawals[i])
+		if not error.is_empty():
+			# A failed native callback may already have released its target.
+			_withdrawals = _withdrawals.slice(i + 1)
+			_failure = error
+			return error
+	_withdrawals.clear()
+	return ""
+
 func sync_frame(world, generation: int, cutscene: bool, options_open: bool, has_lock_mouse: bool) -> String:
 	if not _failure.is_empty(): return _failure
 	if not is_instance_valid(_ui) or _ui.closed or _ui.generation != generation \
@@ -345,10 +369,8 @@ func sync_frame(world, generation: int, cutscene: bool, options_open: bool, has_
 	if has_lock_mouse:
 		error = _sync_lock_mouse()
 		if not error.is_empty(): return error
-	for witness in _withdrawals:
-		error = ClassDB.class_call_static(BACKEND, &"cx_plate_withdraw", generation, witness[0], witness[1], witness[2])
-		if not error.is_empty(): return error
-	_withdrawals.clear()
+	error = flush_withdrawals(generation)
+	if not error.is_empty(): return error
 
 	var active := []
 	var eye := [Vector3.ZERO]

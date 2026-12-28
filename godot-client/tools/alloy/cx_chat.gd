@@ -838,6 +838,11 @@ func _window_key(event: InputEventKey, key: int, entered: String, paste: String,
 		int(event.shift_pressed), int(event.ctrl_pressed), int(event.alt_pressed), int(modal),
 		int(get_tree().camera_cutscene), int(keyboard or editing), int(targeting), entered, paste)
 
+func _flush_plate_input(button: int, down: bool) -> bool:
+	if not down or button <= 0 or ui.alloy_plates == null: return true
+	_failure = ui.alloy_plates.flush_withdrawals(ui.generation)
+	return _failure.is_empty()
+
 func _window_pointer(button: int, down: bool, at: Vector2i, wheel: int, event: InputEventMouse, stock: bool) -> Variant:
 	return ClassDB.class_call_static(BACKEND, &"cx_chat_pointer", generation, view,
 		button, int(down), at.x, at.y, wheel, int(event.shift_pressed), int(stock))
@@ -856,6 +861,7 @@ func photo_input(event: InputEvent, field: bool, button: int, wheel: int, pixel:
 		dispatched = _window_key(event, key, entered, paste, false)
 	elif event is InputEventMouse:
 		var down: bool = event is InputEventMouseButton and event.pressed
+		if not _flush_plate_input(button, down): return true
 		dispatched = _window_pointer(button, down, pixel, wheel, event, false)
 	else:
 		return false
@@ -963,6 +969,7 @@ func _input(event: InputEvent) -> void:
 				and ui.alloy_interact.press(-button, false):
 			get_viewport().set_input_as_handled()
 		return
+	if not _flush_plate_input(button, down): return
 	# The server menu has a modal CX popup, including click-away. Give
 	# it the event before the bar, inventory, or a stock dialog can act.
 	if not voice_only and not inventory_only and not dialog_only and event is InputEventMouse:

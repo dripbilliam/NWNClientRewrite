@@ -37,6 +37,7 @@ public sealed unsafe partial class NameplateService
         {
             _chrome.Skin.Raw.BindCatalog(catalog);
             RegisterWindow();
+            BindPlateButton(_plates!, input);
             PlateArt = new ChatPortraits(_plates!);
             // The first notes can arrive before the first Draw. ApplyMaster
             // clears the table on an edge, so take the initial edge here.
@@ -55,7 +56,12 @@ public sealed unsafe partial class NameplateService
             if (_plates != null) UiHost.Unregister(_plates);
             PlateArt?.Dispose();
             PlateArt = null;
-            if (_plates != null) _plates.DrawContent = null;
+            if (_plates != null)
+            {
+                _plates.DrawContent = null;
+                _plates.OnMouseButton = null;
+            }
+            _standaloneClicks = 0;
             _plates = null;
             NameplateKnobs.G.Status = null;
             ApplyMaster(false);
