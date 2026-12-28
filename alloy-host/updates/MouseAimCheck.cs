@@ -26,7 +26,7 @@ internal static unsafe class MouseAimCheck
     private static extern byte cxrs_mouse_aim_read(int generation, long view, uint player, out Readout result);
 
     private static MouseLookService.WindowAim _current;
-    private static int _reads, _fires;
+    private static int _reads, _fires, _expected;
     private static bool _refuse;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
@@ -39,10 +39,10 @@ internal static unsafe class MouseAimCheck
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
-    private static byte Reject(int serial, uint id)
+    private static byte Fire(int serial, uint id)
     {
         ++_fires;
-        return 0;
+        return (byte)(_expected > 0 && serial == _expected && id == 0 ? 1 : 0);
     }
 
     private static void CheckHud(int generation, long view, uint player, DbId camera, Action present)
@@ -113,7 +113,142 @@ internal static unsafe class MouseAimCheck
         Console.WriteLine("CX mouse hudCursor frames=10 beforeDraw=matched hidden=held focus=release options=release dialog=release cutscene=release visible=release stale=refused");
     }
 
-    internal static void Run(DbId camera, DbId scene, Action present, HookService hooks)
+    // Reborrow only a live prompt on release. The native callback completes
+    // before the host can execute any gameplay click.
+    private static void CheckPrompt(int generation, long view, KeyNames.WindowKeys keys,
+        MouseLookService.WindowAction source)
+    {
+        uint player = source.Player;
+        int tab = keys.Code("Tab"), cast = keys.Code("A"), alternate = keys.Code("F5");
+        int writes = KnobFile.Writes;
+        if (!KnobFile.Holding || TabTarget.Enabled.V || TabTarget.Enabled.Enforced ||
+            TabTarget.Cast.Enforced || !RustHost.TargetFireReady || tab <= 0 || cast <= 0 || alternate <= 0)
+            throw new InvalidDataException("Invalid private target profile.");
+
+        bool Key(int code, bool down, int serial = 0, bool repeat = false, int focused = 1, int mode = 0, bool dialog = false)
+        {
+            TabTargetService.WindowKey key = new()
+            {
+                Code = code, Down = down ? 1 : 0, Repeat = repeat ? 1 : 0,
+                Focused = focused, Tab = tab, Serial = serial
+            };
+            var current = source;
+            current.Serial = serial;
+            return TabTargetService.KeyStandalone(generation, view, player, key, mode, false, dialog,
+                !down && code != 0 && serial > 0 ? &current : null);
+        }
+
+        void Open(int serial, bool pending)
+        {
+            var action = source;
+            action.Serial = serial;
+            if (!MouseLookService.ActivateStandalone(generation, view, ref action) ||
+                (RustHost.TabTargetStats().Pending != 0) != pending ||
+                MouseLookService.ActivateStandalone(generation, view, ref action))
+                throw new InvalidDataException($"Invalid CX admission or replay for {serial} {RustHost.TabTargetStats().Pending}.");
+        }
+
+        var frames = FrameRegistry.Global;
+        if (RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation + 1, view, player) != 0)
+            throw new InvalidDataException("Foreign TabTarget owner admitted.");
+        TabTargetService.BindWindowKeys(keys);
+        try
+        {
+            TabTargetService.StartStandalone(generation, view, player);
+            try
+            {
+                if (RustHost.TabTargetStats().Ready != 1 || TabTargetService.Active ||
+                    RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player) != 0 ||
+                    RustHost.cxrs_tab_target_window_stop(generation, view + 1, player) != 0)
+                    throw new InvalidDataException("Wrong native targeting owner.");
+                Open(1, false);
+                if (!TabTarget.Enabled.Enforce("1") || !TabTargetService.Active ||
+                    !TabTarget.AllyKey.Enforce("F5") || !TabTarget.Filter.Enforce("1") || !TabTarget.Objects.Enforce("1"))
+                    throw new InvalidDataException("Target policy did not reach CX.");
+                int before = RustHost.TabTargetStats().Cycles;
+                if (Key(tab, true) || Key(tab, true, repeat: true) || RustHost.TabTargetStats().Cycles != before ||
+                    Key(tab, false) || RustHost.TabTargetStats().Cycles != before + 1)
+                    throw new InvalidDataException("CX failed to forward Tab or cycle once on release.");
+                if (!Key(alternate, true) || !Key(alternate, true, repeat: true) ||
+                    Key(alternate, false) || RustHost.TabTargetStats().Cycles != before + 2 ||
+                    Key(alternate, true, mode: 1) || Key(alternate, false) ||
+                    Key(alternate, true, dialog: true) || Key(alternate, false) ||
+                    RustHost.TabTargetStats().Cycles != before + 2)
+                    throw new InvalidDataException("CX rebound, repeat or keyboard gate failed.");
+
+                if (TabTargetService.Lock != 0 ||
+                    !TabTargetService.ResolveTarget(CameraService.App(), source.Hovered, out _).IsNull)
+                    throw new InvalidDataException("An installed door unexpectedly resolved through a game address.");
+                Console.WriteLine("CX target cycle objects=enabled filter=all hover=door gameObject=absent lock=0");
+                Open(2, false);
+                if (!TabTarget.Cast.Enforce("2") || RustHost.TabTargetStats().CastMode != 2)
+                    throw new InvalidDataException("CX Preview policy refused.");
+                Key(cast, true);
+                Open(3, true);
+                Key(0, false);
+                Key(cast, false);
+                if (_fires != 0 || RustHost.TabTargetStats().Pending != 0)
+                    throw new InvalidDataException("Withdrawn spell retained a preview.");
+                Key(cast, true);
+                Open(4, true);
+                Key(0, false, 4, focused: 0);
+                Key(cast, false, 4);
+                if (_fires != 0 || RustHost.TabTargetStats().Pending != 0)
+                    throw new InvalidDataException("Focus loss kept a pending spell.");
+
+                Key(cast, true);
+                TabTarget.Enabled.Release();
+                if (TabTargetService.Active || Key(cast, false) || !TabTarget.Enabled.Enforce("1"))
+                    throw new InvalidDataException("CX did not retire an inactive release.");
+                Open(5, false);
+                Key(cast, true);
+                Open(6, true);
+                var stale = new TabTargetService.WindowKey { Code = cast, Focused = 1, Tab = tab, Serial = 5 };
+                var old = source;
+                old.Serial = 5;
+                if (RustHost.cxrs_tab_target_window_key(generation, view, player, stale, 0, 0, 0, &old) != -1 ||
+                    RustHost.TabTargetStats().Pending != 1)
+                    throw new InvalidDataException("An old release changed the active preview.");
+                stale.Serial = 6;
+                if (RustHost.cxrs_tab_target_window_key(generation, view, player, stale, 0, 0, 0, &old) != -1 ||
+                    RustHost.TabTargetStats().Pending != 0 || _fires != 0)
+                    throw new InvalidDataException("Malformed release retained its pending action.");
+                Key(cast, true);
+                Open(7, true);
+                _expected = 7;
+                Key(cast, false, 7);
+                Key(cast, false, 7);
+                var result = RustHost.TabTargetStats();
+                if (_fires != 1 || result.Pending != 0 || result.CursorFires != 1 ||
+                    result.LockFires != 0 || result.ReleaseFires != 1)
+                    throw new InvalidDataException("CX did not release exactly one cursor action.");
+                Key(cast, true);
+                Open(8, true);
+            }
+            finally
+            {
+                _expected = 0;
+                TabTargetService.StopStandalone(generation, view, player);
+            }
+        }
+        finally
+        {
+            TabTargetService.ReleaseWindowKeys(keys);
+            TabTarget.Objects.Release();
+            TabTarget.Filter.Release();
+            TabTarget.AllyKey.Release();
+            TabTarget.Cast.Release();
+            TabTarget.Enabled.Release();
+        }
+        var retired = RustHost.TabTargetStats();
+        if (retired.Ready != 0 || retired.Pending != 0 || retired.Lock != 0 || _fires != 1 ||
+            KnobFile.Writes != writes || MouseLookService.ActivateStandalone(generation, view, ref source))
+            throw new InvalidDataException("CX retained a retired owner, action or key.");
+        _fires = 0;
+        Console.WriteLine("CX target prompt spell=14 owner=exact tap=release repeat=held keyboard=blocked dialog=blocked inactive=retired stale=refused malformed=retired withdrawal=quiet focus=quiet cursor=once pending=retired");
+    }
+
+    internal static void Run(DbId camera, DbId scene, Action present, HookService hooks, KeyNames.WindowKeys keys)
     {
         var wizard = SpellSnapshotCheck.Wizard(out uint id, out _);
         uint player = wizard.PlayerOid;
@@ -148,7 +283,7 @@ internal static unsafe class MouseAimCheck
 
         int start = _reads;
         Refused(generation);
-        MouseLookService.BindWindowTarget(generation, view, player, &Reject);
+        MouseLookService.BindWindowTarget(generation, view, player, &Fire);
         try
         {
             MouseLookService.BindWindowAim(generation, view, player, &Read);
@@ -195,6 +330,7 @@ internal static unsafe class MouseAimCheck
                             RustHost.TabTargetStats().Pending != 0)
                             throw new InvalidDataException("An unbound target consumed the installed door prompt.");
                         Console.WriteLine("CX target action spell=14 hover=door tab=unbound activation=refused fires=0");
+                        CheckPrompt(generation, view, keys, action);
                     }
                 }
                 finally { StandaloneSpellCatalog.Release(wizard); }

@@ -206,7 +206,11 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxTabKey(int generation, long view, int* fields, int count, int* used, long* fire)
+    public static int CxTabKey(int generation, long view, int* fields, int count,
+#if NWNANALOG_STANDALONE
+        int keyboardMode, uint hovered, int hoveredKind, int spell, int* pairs, int pairWords,
+#endif
+        int* used, long* fire)
     {
         try
         {
@@ -222,7 +226,20 @@ public static unsafe partial class LiveClient
             input.ActivatingTarget = key.Serial > 0 && key.Serial == input.TargetSerial;
             try
             {
+#if NWNANALOG_STANDALONE
+                if ((uint)keyboardMode > 1)
+                    throw new InvalidDataException("Invalid window keyboard mode.");
+                MouseLookService.WindowAction action = default;
+                bool reading = input.ActivatingTarget && key.Code != 0 && key.Down == 0;
+                if (reading)
+                    action = MouseLookService.WindowAction.Borrow(key.Serial, input.Player, hovered, hoveredKind,
+                        spell, pairs, pairWords, _spells?.Generation == generation ? _spells.Input : null);
+                *used = TabTargetService.KeyStandalone(generation, view, input.Player, key, keyboardMode,
+                    _nui?.Editing == true, CX.Services.Dialog.DialogService.StandaloneVisible ||
+                    CX.Services.Dialog.DialogService.StandaloneStock, reading ? &action : null) ? 1 : 0;
+#else
                 *used = TabTargetService.KeyStandalone(key) ? 1 : 0;
+#endif
                 input.CheckTab();
                 if (input.AimError != null) throw new InvalidOperationException("Target release failed.", input.AimError);
                 *fire = input.TargetFire;

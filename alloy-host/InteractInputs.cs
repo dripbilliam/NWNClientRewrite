@@ -70,8 +70,10 @@ public static unsafe partial class LiveClient
                 PhotoKeys.Bind(input.Keys);
                 TabTargetService.BindWindowKeys(input.Keys);
                 input.TargetKeysBound = true;
-#endif
+                TabTargetService.StartStandalone(generation, view, player);
+#else
                 TabTargetService.StartStandalone(_log!, input.Keys, &ReadTargetArea, &TargetHilite);
+#endif
                 input.TabStarted = true;
                 TabTargetFrame.InstallStandalone(_log!, input.TargetFrameSource);
                 FeedbackLine.RegisterStandalone();
@@ -180,7 +182,11 @@ public static unsafe partial class LiveClient
                 // CX clears the highlighted disclosure through this window.
                 var frame = TabTargetFrame.StandaloneWindow;
                 try { TabTargetFrame.ReleaseStandalone(); }
+#if NWNANALOG_STANDALONE
+                finally { TabTargetService.StopStandalone(input.Generation, input.View, input.Player); }
+#else
                 finally { TabTargetService.StopStandalone(); }
+#endif
                 input.TabStarted = false;
                 var last = RustHost.TabTargetStats();
                 if (frame != null && UiHost.Windows.Contains(frame) || TabTargetFrame.StandaloneWindow != null ||

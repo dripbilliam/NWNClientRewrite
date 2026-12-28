@@ -31,7 +31,7 @@ internal static class TargetFrameCheck
         Console.WriteLine("CX target postPresent=1 afterAim=true duplicate=refused");
     }
 
-    internal static unsafe void CheckArea(DbId camera, DbId scene, ExtenderLog log, Action present)
+    internal static unsafe KeyNames.WindowKeys CheckArea(DbId camera, DbId scene, ExtenderLog log, Action present)
     {
         if (!GameGate.InGame || sizeof(TabTargetService.WindowObject) != 72 ||
             sizeof(TabTargetService.WindowArea) != 152 || sizeof(TabTargetService.WindowKey) != 36)
@@ -96,6 +96,7 @@ internal static class TargetFrameCheck
         if (bindings.Any(name => window.Code(name) <= 0 || window.Code(name) == KeyNames.Code(name)))
             throw new InvalidDataException("Recheck the window and original CX target key codes.");
         Console.WriteLine($"CX target inputs camera=matched stale=refused keys=3 original=unavailable visible={visible} hidden={hidden}");
+        return window;
     }
 
     private static void CheckKeys(KeyNames.WindowKeys window)

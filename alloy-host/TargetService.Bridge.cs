@@ -1,6 +1,7 @@
 #if NWNANALOG_STANDALONE
 using System.Runtime.InteropServices;
 using CX.Framework;
+using CX.Services.Camera;
 
 namespace CX.Framework
 {
@@ -8,6 +9,16 @@ namespace CX.Framework
     {
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern byte cxrs_tab_target_window_register(nint frames);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern byte cxrs_tab_target_window_start(nint frames, int generation, long view, uint player);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern byte cxrs_tab_target_window_stop(int generation, long view, uint player);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int cxrs_tab_target_window_key(int generation, long view, uint player,
+            in TabTargetService.WindowKey key, byte keyboardMode, byte editing, byte dialog, MouseLookService.WindowAction* action);
     }
 }
 
@@ -15,6 +26,29 @@ namespace CX.Services.Camera
 {
     public sealed unsafe partial class TabTargetService
     {
+        internal static void StartStandalone(int generation, long view, uint player)
+        {
+            if (_targetKeys == null ||
+                RustHost.cxrs_tab_target_window_start(FrameRegistry.Global.RustHandle, generation, view, player) != 1)
+                throw new InvalidOperationException("CX refused the TabTarget owner.");
+        }
+
+        internal static void StopStandalone(int generation, long view, uint player)
+        {
+            if (RustHost.cxrs_tab_target_window_stop(generation, view, player) != 1)
+                throw new InvalidOperationException("Stale CX TabTarget owner.");
+        }
+
+        internal static bool KeyStandalone(int generation, long view, uint player,
+            in WindowKey key, int keyboardMode, bool editing, bool dialog, MouseLookService.WindowAction* action) =>
+            RustHost.cxrs_tab_target_window_key(generation, view, player, key, checked((byte)keyboardMode),
+                (byte)(editing ? 1 : 0), (byte)(dialog ? 1 : 0), action) switch
+            {
+                0 => false,
+                1 => true,
+                _ => throw new InvalidOperationException("CX refused the TabTarget key or release.")
+            };
+
         internal static void RegisterWindow(ExtenderLog log, HookService hooks)
         {
             // Use CX's camera settings, status and key declarations. The standalone

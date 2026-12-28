@@ -101,26 +101,30 @@ func _owns_target(owner: int, serial: int, binding: Dictionary) -> bool:
 	var lease = ui.desktop.script_pointer if int(binding.get("type", 0)) == 45 else ui.desktop
 	return is_instance_valid(order) and order.has_pointer_owner(lease)
 
+func _target_hover() -> Array[int]:
+	var pointer = session.world_input
+	if not is_instance_valid(pointer) or pointer.registry != ui.world_registry: return []
+	var hovered := int(pointer.presented_hover)
+	var object: Dictionary = ui.desktop.objects.get(hovered, {})
+	if hovered <= 0 or hovered == Source.INTERACT_INVALID or pointer.last_hit.get("id") != hovered or not object.has("objectType") \
+			or not _source._interaction_visible(object, hovered, int(object.objectType), Lifetime.token(object)):
+		return [Source.INTERACT_INVALID, 0]
+	return [hovered, int(object.objectType)]
+
 func _activate_target(owner: int, serial: int, binding: Dictionary) -> void:
 	if serial == 0 or _admission != serial: return
 	_admission = 0
 	if not _owns_target(owner, serial, binding): return
-	var pointer = session.world_input
-	if not is_instance_valid(pointer) or pointer.registry != ui.world_registry: return
-	var hovered := int(pointer.presented_hover)
-	var object: Dictionary = ui.desktop.objects.get(hovered, {})
-	if hovered <= 0 or pointer.last_hit.get("id") != hovered or object.is_empty() \
-			or not _source._interaction_visible(object, hovered, int(object.objectType), Lifetime.token(object)):
-		hovered = Source.INTERACT_INVALID
+	var hover := _target_hover()
+	if hover.is_empty(): return
 	var result: Variant
 	match session._alloy_renderer.area_clock_version:
 		18:
-			var kind := 0 if hovered == Source.INTERACT_INVALID else int(object.objectType)
 			result = ClassDB.class_call_static(BACKEND, &"cx_mouse_activate",
-					generation, owner, serial, hovered, kind, ui.desktop.target_spell_id(), ui.desktop.target_allowed_pairs())
+					generation, owner, serial, hover[0], hover[1], ui.desktop.target_spell_id(), ui.desktop.target_allowed_pairs())
 		16:
 			result = ClassDB.class_call_static(BACKEND, &"cx_mouse_activate",
-					generation, owner, serial, hovered, ui.desktop.target_allowed_types())
+					generation, owner, serial, hover[0], ui.desktop.target_allowed_types())
 		_:
 			_failure = "Unrecognized CX targeting interface"
 			return
@@ -157,11 +161,34 @@ func sync_target_owner() -> String:
 		_tab_clear(view, _target_serial, ui.get_window().has_focus(), mouse.target_serial)
 	return _failure
 
+func _tab_input(owner: int, fields: PackedInt32Array) -> Variant:
+	match session._alloy_renderer.area_clock_version:
+		16:
+			return ClassDB.class_call_static(BACKEND, &"cx_tab_key", generation, owner, fields)
+		18:
+			var hovered := Source.INTERACT_INVALID
+			var kind := 0
+			var spell := -1
+			var pairs := PackedInt32Array()
+			# Only an actual key release can borrow the current prompt again.
+			if fields[0] != 0 and fields[1] == 0 and fields[8] > 0:
+				var hover := _target_hover()
+				if hover.is_empty():
+					fields[8] = 0
+				else:
+					hovered = hover[0]
+					kind = hover[1]
+					spell = ui.desktop.target_spell_id()
+					pairs = ui.desktop.target_allowed_pairs()
+			return ClassDB.class_call_static(BACKEND, &"cx_tab_key", generation, owner, fields,
+					int(ui.alloy_keyboard_mode(ui.get_viewport())), hovered, kind, spell, pairs)
+		_:
+			return "Unrecognized CX targeting interface"
+
 func _tab_clear(owner: int, serial: int, focused: bool, prompt := 0) -> void:
 	if not _mouse_active or not _current() or owner != view or not _failure.is_empty(): return
 	if serial != _target_serial: return
-	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_tab_key", generation, view,
-			PackedInt32Array([0, 0, 0, 0, 0, int(focused), 1, KEY_TAB, prompt]))
+	var result: Variant = _tab_input(owner, PackedInt32Array([0, 0, 0, 0, 0, int(focused), 1, KEY_TAB, prompt]))
 	if not result is Array: _failure = str(result)
 
 func tab_key(event: InputEventKey, enabled: bool) -> bool:
@@ -180,9 +207,8 @@ func tab_key(event: InputEventKey, enabled: bool) -> bool:
 	var binding: Dictionary = ui.desktop.target
 	var serial := int(mouse.target_serial)
 	if serial != 0 and not _owns_target(owner, serial, binding): serial = 0
-	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_tab_key", generation, owner,
-			PackedInt32Array([code, int(event.pressed), int(event.echo), int(code in MODIFIERS),
-				int(event.shift_pressed), int(focused), int(blocked), KEY_TAB, serial]))
+	var result: Variant = _tab_input(owner, PackedInt32Array([code, int(event.pressed), int(event.echo),
+			int(code in MODIFIERS), int(event.shift_pressed), int(focused), int(blocked), KEY_TAB, serial]))
 	if not result is Array:
 		_failure = str(result)
 		return true

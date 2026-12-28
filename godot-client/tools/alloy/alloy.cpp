@@ -412,7 +412,11 @@ struct Client {
  int (*cx_interact_begin)(int, int64_t, uint32_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
                           SpellWindowName, InteractKeymap, InteractCell, InteractArea, InteractCancel, InteractAct,
                           InteractWalk, InteractSound, MouseArea, MouseActor, TabArea, InteractAct);
+#ifdef NWNANALOG_STANDALONE
+ int (*cx_tab_key)(int, int64_t, const int*, int, int, uint32_t, int, int, const int*, int, int*, int64_t*);
+#else
  int (*cx_tab_key)(int, int64_t, const int*, int, int*, int64_t*);
+#endif
  int (*cx_tab_click)(int, int64_t, uint32_t, int*);
  int (*cx_tab_state)(int, int64_t, int64_t*, int, float*);
  int (*cx_interact_key)(int, int64_t, int, int, int, int, int, int, int, int*);
@@ -3403,7 +3407,11 @@ Method methods[] = {
  {Op::CxSpellEvent, "cx_spell_event", "il", {"generation", "view"}},
  {Op::CxSpellEnd, "cx_spell_end", "il", {"generation", "view"}},
  {Op::CxInteractBegin, "cx_interact_begin", "ilouI", {"generation", "view", "owner", "player", "keys"}},
+#ifdef NWNANALOG_STANDALONE
+ {Op::CxTabKey, "cx_tab_key", "ilIiuiiI", {"generation", "view", "input", "keyboardMode", "hovered", "hoveredKind", "spell", "pairs"}},
+#else
  {Op::CxTabKey, "cx_tab_key", "ilI", {"generation", "view", "input"}},
+#endif
  {Op::CxTabClick, "cx_tab_click", "ilu", {"generation", "view", "id"}},
  {Op::CxTabState, "cx_tab_state", "il", {"generation", "view"}},
  {Op::CxInteractKey, "cx_interact_key", "iliiiiiii", {"generation", "view", "code", "down", "repeat", "gameplay", "focused", "typing", "modal"}},
@@ -5091,7 +5099,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    PackedInput fields(args[2], as_indices);
    int used{};
    int64_t fire = -1;
+#ifdef NWNANALOG_STANDALONE
+   PackedInput pairs(args[7], as_indices);
+   rc = client.cx_tab_key(integers[0], signed64, fields.indices(), fields.count, integers[3], object_ids[4],
+                          integers[5], integers[6], pairs.indices(), pairs.count, &used, &fire);
+#else
    rc = client.cx_tab_key(integers[0], signed64, fields.indices(), fields.count, &used, &fire);
+#endif
    if (!rc) {
     result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
     result->append(Variant(static_cast<int64_t>(used)));
