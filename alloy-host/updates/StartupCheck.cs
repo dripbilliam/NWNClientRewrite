@@ -415,23 +415,7 @@ internal static class StartupCheck
             if (args is ["--session-textures"]) PreviewViewportCheck.Install(log, session.Hooks);
             if (args is ["--session-textures"])
             {
-                int beforeGear = CX.Ui.UiHost.Windows.Count;
-                new CX.Ui.UiHostService().Initialize(log, session.Hooks);
-                var gear = CX.Ui.UiHost.Windows[beforeGear];
-                int gearCalls = 0;
-                gear.DrawContent += () =>
-                {
-                    if (!RustHost.UiHostGearSurface || ++gearCalls > 4) return;
-                    var layer = CX.Ui.UiHostService.Windows(gear.DrawBand);
-                    Console.WriteLine($"CX gear call={gearCalls} band={gear.DrawBand} recorder={CX.Ui.TextRig.RecordingInto(layer)} ready={CX.Ui.TextRig.Ready} vulkan={Renderer.OnVulkan} nullGl={NullGl.Active} gl={Gl.Init(log)} bounds={CX.Ui.UiHostService.GearRect}");
-                };
-                Console.WriteLine($"CX original gear windows={CX.Ui.UiHost.Windows.Count - beforeGear} gui={GuiPass.HasWindowInput} capture={GuiPass.Capturing}");
-                NWNAnalog.AlloyHost.WindowInputs.PublishSession(true, modal: true, optionsShown: true);
-                try
-                {
-                    Console.WriteLine($"CX original Options shown={GameGate.OptionsOpen} surface={RustHost.UiHostGearSurface} resume={RustHost.UiHostResumeFromOptions()}");
-                }
-                finally { NWNAnalog.AlloyHost.WindowInputs.ReleaseSession(); }
+                GearSessionCheck.Install(log, session.Hooks);
                 EditSelect.Install(log, session.Hooks);
                 SettingsKeyCheck.Install(log, session.Hooks);
                 QuickbarServiceCheck.Install(log, session.Hooks);
@@ -467,7 +451,8 @@ internal static class StartupCheck
                 finally
                 {
                     CX.Services.Inventory.InventoryService.ReleaseStandalone();
-                    SettingsKeyCheck.Release();
+                    try { SettingsKeyCheck.Release(); }
+                    finally { GearSessionCheck.Release(); }
                     try { PreviewViewportCheck.Release(); }
                     finally { NuiFlush.ReleaseStandalone(); }
                 }

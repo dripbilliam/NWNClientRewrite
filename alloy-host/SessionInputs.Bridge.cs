@@ -25,6 +25,7 @@ internal static partial class WindowInputs
         if (!_frameBound) throw new InvalidOperationException("Session input requires the live CX window.");
         if (modulePresent && mainMenu || optionsShown && (!modulePresent || !modal))
             throw new ArgumentException("Invalid session or panel lifetime.");
+        bool gearVisible = UiHostService.GearVisible;
         bool inventoryVisible = InventoryService.PlayerPresented;
         bool associateVisible = InventoryService.AssociatePresented;
         if (cxrs_ui_host_window_inputs(_guiBound && CX.Alloy.GuiPass.Capturing,
@@ -32,6 +33,7 @@ internal static partial class WindowInputs
             throw new InvalidOperationException("CX rejected the standalone session inputs.");
         UiHostService.RefreshGateForDbFrame();
         // Existing grabs bypass the new event's hit plan.
+        if (gearVisible && !UiHostService.GearVisible) UiHostService.CancelGearInput();
         if (inventoryVisible && !InventoryService.PlayerPresented) InventoryService.StandalonePointerLost();
         else if (associateVisible && !InventoryService.AssociatePresented) InventoryService.AssociatePointerLost();
     }
@@ -41,6 +43,7 @@ internal static partial class WindowInputs
         if (cxrs_ui_host_release_session_inputs() != 1)
             throw new InvalidOperationException("CX rejected the standalone session release.");
         UiHostService.RefreshGateForDbFrame();
+        UiHostService.ReleaseGearSession();
     }
 }
 #endif

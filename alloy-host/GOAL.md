@@ -2043,6 +2043,12 @@ Verified origin/perf/alloy-renderer at 0467692b963f6515e891e2de46c3e9f1125ec450 
 
 On nwnanalog/update-v0186 allow only preserving the actual standalone StoreBoxTag at the existing tag lookup in managed/Services/Inventory/InventoryService.Gold.cs and binding the standalone InventoryNative.Sell sender in InventoryNative.cs to the project inventory bridge. Carry the current store view and retire withdrawn actions in NWNAnalog. Preserve CX hit ordering, SellsOn, policy, pending and all original game paths. No fabricated GUI object, direct backend decision to sell, new price or quantity behavior, Rust or pristine edits.
 
+### 282. Self-approved #39 v0.18.6 standalone settings gear recorder, input and lifetime
+
+Verified origin/perf/alloy-renderer at 2a80c7bf21bdc3fbe50be9d697033122ef4b5741 with matching isolated bundle 84351f0251ae564d56a538822a84fe41bf91a0b1 before this exception. Both installed catalogs accepted UiHostService.Initialize and registered a single gear. On all four sampled calls in each session the gear window had its BelowNui recorder, TextRig ready and Vulkan active. NullGl and Gl.Init were false with SDL_GL_GetProcAddress unresolved. DrawGear returned before asking for the icon, leaving an empty rectangle. Publishing the real session fields set OptionsOpen and UiHostGearSurface but Rust UiHostResumeFromOptions returned false. Its only destination is the original client's GUI modal panel. No public callback enters either private call site. Unregister alone cannot release the service's private gear, cached face, tooltip artwork or observe its actual hover. Motion returns false regardless. Direct MenuWindowAt calls in LoadingSession and CustomQuickbar failed CS0122.
+
+Allow only a partial declaration on managed/Ui/UiHostService.cs on nwnanalog/update-v0186, the active Vulkan window recorder at DrawGear's GL check and the application's synchronous Resume callback at ResumeFromOptions. Keep startup through the original Initialize. Keep access, actual per-window vertex observation, hover, catalog binding, release and the exact UiInputService.MenuWindowAt delegate in project bridge files. Preserve original game registration, all native gear and panel decisions, actual glyph baking, layout, drawing, press, release, routing and existing session gates. No simulated engine panel, hidden GL context, replacement hit test, Rust or pristine edits.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

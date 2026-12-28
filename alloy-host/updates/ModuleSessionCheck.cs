@@ -47,6 +47,7 @@ internal static class ModuleSessionCheck
                         Console.WriteLine($"CX menu clear exposed black on view {k + 1}");
                         if (!ScreenOwner.Present(window.Handle)) throw new InvalidDataException("Menu presentation failed.");
                         frames.Run(FramePhase.PostPresent);
+                        if (k == 0) GearSessionCheck.AwaitFace();
                         if (!GameGate.AtMainMenu || GameGate.InModule || !window.Poll() ||
                             vk.Faults != 0 || vk.HostFrameHeld || vk.Presents != count + 1 ||
                             AlloyRenderer.FrameSeq != before + 1)
@@ -64,10 +65,11 @@ internal static class ModuleSessionCheck
                 finally { TexRegistry.Release(image); }
             }
             finally { ModelCache.Release(model); }
-            Console.WriteLine($"CX original menu gear surface={RustHost.UiHostGearSurface} visible={CX.Ui.UiHostService.GearVisible} rect={CX.Ui.UiHostService.GearRect} atlas={CX.Ui.TextRig.Ready}");
+            GearSessionCheck.Check();
             SettingsKeyCheck.Run(() => SettingsFrameCheck.Present(window, log),
                 () => SettingsFrameCheck.Present(window, log, missing: true),
                 () => SettingsFrameCheck.Present(window, log, peek: true));
+            GearSessionCheck.HoldButton();
             Console.WriteLine("CX next menu retained its model and texture through both presentations.");
         }
         finally
@@ -83,5 +85,6 @@ internal static class ModuleSessionCheck
                 TexRegistry.Tick();
             }
         }
+        GearSessionCheck.CheckWithdrawal();
     }
 }

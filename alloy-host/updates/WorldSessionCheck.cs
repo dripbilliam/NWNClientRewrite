@@ -755,6 +755,7 @@ internal static unsafe class WorldSessionCheck
                 var targetKeys = TargetFrameCheck.CheckArea(camera, scene, log, PresentDialogFrame);
                 MouseAimCheck.Run(camera, scene, PresentDialogFrame, hooks, targetKeys, reentry, log, registry);
                 MouseFeedbackCheck.Run();
+                GearSessionCheck.Options(PresentDialogFrame);
                 LiveClient.CheckDialogPanel(registry, area => ChatWindowCheck.Run(log, hooks, PresentDialogFrame, area));
                 LiveClient.CheckReadout(log, reentry, PresentDialogFrame);
                 LiveArea.CheckStreaming(log, reentry, () => PresentGui(null, testLayers: false, streaming: true));

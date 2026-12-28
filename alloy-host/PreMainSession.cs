@@ -473,6 +473,20 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
+    private static void ClosePreMainControls()
+    {
+        try
+        {
+            try { CloseConfig(); }
+            finally { CancelPreMainInput(); }
+        }
+        finally
+        {
+            try { KnobPanelService.Close(); }
+            finally { KnobPanelService.StandalonePanel?.ReleaseStandaloneArt(); }
+        }
+    }
+
     private static void ReleasePreMain(bool keepSurface = false)
     {
         SuspendDebug();
@@ -490,15 +504,15 @@ public static unsafe partial class LiveClient
         {
             try
             {
-                try { CloseConfig(); }
-                finally { CancelPreMainInput(); }
-                KnobPanelService.Close();
-                KnobPanelService.StandalonePanel?.ReleaseStandaloneArt();
+                try { ClosePreMainControls(); }
+                finally
+                {
 #if NWNANALOG_STANDALONE
-                WindowInputs.ReleaseSession();
+                    WindowInputs.ReleaseSession();
 #else
-                UiHostService.SetStandaloneState(false, false, false, 1f, false, atMainMenu: false);
+                    UiHostService.SetStandaloneState(false, false, false, 1f, false, atMainMenu: false);
 #endif
+                }
             }
             finally
             {

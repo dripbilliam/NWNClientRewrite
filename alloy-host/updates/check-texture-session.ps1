@@ -1146,6 +1146,10 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX settings live search=palette edit=cancelled copy=cut-paste owner=rebound duplicate=refused').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX settings released window and snap source').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX settings control menu=live').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX gear options=True vertices=[1-9]\d* hit=live hover=cleared open=press resumes=1 stale=quiet$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX gear options=False vertices=[1-9]\d* hit=live hover=cleared open=press resumes=0 stale=quiet$').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX gear interrupted right=held withdrawal=cleared').Count -ne 3 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX gear detached window=gone callback=quiet bounds=cleared').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX field live keys=10 clipboard=scoped AltGr=declined private=isolated unbound=clean duplicate=refused').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'NUI DebugSelector resman=1 dm=1 editor=1 revoked=2 shared=1 changeOwner=1 sound=1 seek=1 stale=0 reopen=1 retired=clean').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX field control select=False left=False backspace=False unchanged=True').Count -ne 1 -or

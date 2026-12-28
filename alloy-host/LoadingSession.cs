@@ -201,7 +201,7 @@ public static unsafe partial class LiveClient
             if (button == 0 || !OwnsCoverEvent(generation, button, press)) return 0;
             bool gui = _loading == null ? InputBit(stockGui) :
                 _loadingShown && _window?.Aligned == true && _loading.Hit(x, y);
-            var under = new UiInputService.PointerUnder(NuiCovers(x, y), gui, UiInputService.MenuWindowAt(x, y));
+            var under = new UiInputService.PointerUnder(NuiCovers(x, y), gui, UiMenuInput.MenuWindowAt(x, y));
             *consumed = LightmapBake.LoadingButton(checked((byte)button), press, x, y, under) ? 1 : 0;
             return 0;
         }
