@@ -172,14 +172,7 @@ func _ready() -> void:
 # The normal DensePerf catalog can settle before CX's display threshold.
 # Request installed, small portraits without injecting counters or changing CX timing.
 func _stream_portraits(current: Dictionary, enabled: bool) -> bool:
-	var catalog = session.world.catalog
-	var names := PackedStringArray()
-	for name in catalog.resource_names(3):
-		var key := str(name).to_lower()
-		if not key.begins_with("po_") or not key.ends_with("s") or key.contains(","): continue
-		if not catalog.has_installed_archive_binding(key, catalog.raster_type(key)): continue
-		names.append(key)
-		if names.size() == 1024: break
+	var names := preload("res://tools/alloy/stream_portraits.gd").installed(session.world.catalog)
 	if names.size() < 128:
 		_fail("No installed portrait list for the CX streaming trial")
 		return false

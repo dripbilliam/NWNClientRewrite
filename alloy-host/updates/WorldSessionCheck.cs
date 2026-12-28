@@ -721,10 +721,11 @@ internal static unsafe class WorldSessionCheck
                 void PresentSpellFrame() => PresentAndRead(null);
                 void PresentAndRead(Action? read) => PresentGui(read, testLayers: true);
                 void PresentDialogFrame() => PresentGui(null, testLayers: false);
-                void PresentGui(Action? read, bool testLayers)
+                void PresentGui(Action? read, bool testLayers, bool streaming = false)
                 {
                     long presented = vk.Presents;
-                    WaitForCatalog();
+                    if (streaming) frames.Run(FramePhase.Start);
+                    else WaitForCatalog();
                     if (testLayers) FrameInputCheck.QueueGui();
                     frames.Run(FramePhase.PrePresent);
                     read?.Invoke();
@@ -755,6 +756,7 @@ internal static unsafe class WorldSessionCheck
                 MouseFeedbackCheck.Run();
                 LiveClient.CheckDialogPanel(registry, area => ChatWindowCheck.Run(log, hooks, PresentDialogFrame, area));
                 LiveClient.CheckReadout(log, reentry, PresentDialogFrame);
+                LiveArea.CheckStreaming(log, reentry, () => PresentGui(null, testLayers: false, streaming: true));
                 SpellCatalogCheck.Run(reentry);
                 ModelDef? subject = null;
                 PoseSessionCheck.WithPlayer(log, hooks, registry, scene, player =>

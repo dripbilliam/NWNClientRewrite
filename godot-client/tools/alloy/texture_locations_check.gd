@@ -374,6 +374,8 @@ func run(root: String, scratch: String) -> bool:
 			if curves.size() != 6 or curves.any(func(ref: WeakRef) -> bool: return ref.get_ref() == null): return false
 		var result: Variant
 		if ClassDB.class_has_method(&"NwnAlloy", &"check_catalog_menu"):
+			var portraits := preload("res://tools/alloy/stream_portraits.gd").installed(catalog)
+			if not check(portraits.size() == 1024, "Missing installed streaming portraits"): return false
 			var actions = preload("res://tools/alloy/menu_action_check.gd").new()
 			if not check(actions.install(catalog, root), "Missing installed item actions"): return false
 			var target_source := preload("res://tools/alloy/cx_interact.gd").Source.new()
@@ -383,7 +385,9 @@ func run(root: String, scratch: String) -> bool:
 				if shape == Input.CURSOR_ARROW: transitions.append(image != null and image.get_size() == Vector2i.ONE)
 			if not check(cursor.open().is_empty(), "Cannot attach the CX cursor window"): return false
 			OS.set_environment("NWNANALOG_TARGET_VIEW", str(target_source.get_instance_id()))
+			OS.set_environment("NWNANALOG_STREAM_PORTRAITS", ",".join(portraits))
 			result = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog_menu", catalog, actions)
+			OS.unset_environment("NWNANALOG_STREAM_PORTRAITS")
 			OS.unset_environment("NWNANALOG_TARGET_VIEW")
 			var closed := cursor.close()
 			if not check(closed.is_empty(), "CX cursor release " + closed): return false

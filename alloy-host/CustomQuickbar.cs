@@ -16,7 +16,6 @@ public static unsafe partial class LiveClient
     internal static bool HasGuiRuntime => _ui != 0 ||
         Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_OFFSCREEN_CHECK") == "1";
 
-    private static Window? _streamingWindow;
 #if !NWNANALOG_STANDALONE
     private static Window? _fpsWindow;
 #endif
@@ -57,7 +56,6 @@ public static unsafe partial class LiveClient
 #endif
 #if NWNANALOG_STANDALONE
         InstallReadout(log);
-        int before = UiHost.Windows.Count;
 #else
         // CX registers its noninteractive readout synchronously. Retain the
         // actual window so this UI host can remove it when the device closes.
@@ -66,13 +64,8 @@ public static unsafe partial class LiveClient
         if (UiHost.Windows.Count != before + 1 || UiHost.Windows[before] is not { Focusable: false, DrawContent: not null } fps)
             throw new InvalidOperationException("CX did not register its FPS readout.");
         _fpsWindow = fps;
-        before = UiHost.Windows.Count;
 #endif
-        new StreamingBarService().Initialize(log, null!);
-        if (UiHost.Windows.Count != before + 1 || UiHost.Windows[before] is not { Focusable: false } bar ||
-            bar.DrawContent?.Method.DeclaringType != typeof(StreamingBarService))
-            throw new InvalidOperationException("CX did not register its streaming bar.");
-        _streamingWindow = bar;
+        InstallStreamingBar(log);
         if (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_RECORDING_NOTICE") == "1")
             _recordingNotice = new RecordingNotice();
         Theme.Apply();
@@ -97,11 +90,7 @@ public static unsafe partial class LiveClient
         ServerPing.ReleaseStandalone();
 #endif
         KnobPanelService.ReleaseStandalone();
-        if (_streamingWindow is { } bar)
-        {
-            UiHost.Unregister(bar);
-            _streamingWindow = null;
-        }
+        ReleaseStreamingBar();
 #if !NWNANALOG_STANDALONE
         if (_fpsWindow is { } fps)
         {

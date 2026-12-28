@@ -12,11 +12,12 @@ internal sealed partial class LiveArea
     // The real bar can draw and disappear between two scripted visit checks.
     // Keep only this area's observations and only in an isolated functional run.
     private readonly StreamingBarCheck? _streamCheck =
-        Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1" ? new() : null;
+        Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1"
+            ? new(Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_DM_CHECK") == "1") : null;
     internal object? StreamingBarEvidence => _streamCheck;
     internal void ObserveStreamingBar(Window window) => _streamCheck?.Observe(window);
 
-    private sealed class StreamingBarCheck
+    private sealed class StreamingBarCheck(bool trial)
     {
         public bool enabled { get; private set; }
         public bool admitted { get; private set; }
@@ -30,16 +31,15 @@ internal sealed partial class LiveArea
         public int requested { get; private set; }
         public int resident { get; private set; }
         public int held => _images.Count;
-        private readonly bool _trial = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_DM_CHECK") == "1";
         private string[]? _names;
         private readonly List<TexId> _images = new();
 
-        // Only the private DM trial supplies these installed portrait resrefs.
+        // Only isolated functional trials supply these installed portrait resrefs.
         // Keep a bounded set of real jobs. CX still controls all clocks, worker
         // scheduling, uploads, the decision to show the bar and its draw.
         private void Portraits()
         {
-            if (!_trial) return;
+            if (!trial) return;
             if (_names == null)
             {
                 var names = Environment.GetEnvironmentVariable("NWNANALOG_STREAM_PORTRAITS");
