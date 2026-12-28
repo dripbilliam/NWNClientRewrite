@@ -25,6 +25,25 @@ internal static unsafe class NuiScrollbarsInput
         return *fields;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Visibility
+    {
+        internal nint Vertical, Horizontal;
+        internal int StyleV, StyleH, BarX, BarY, Base, End, Panel, Memory, Allocated, ContextSize;
+    }
+
+    [DllImport(NuklearContext.Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Visibility* nwn_nui_scroll_visibility(nuint size);
+
+    internal static Visibility ReadVisibility()
+    {
+        var fields = nwn_nui_scroll_visibility((nuint)sizeof(Visibility));
+        if (fields == null || fields->Vertical == 0 || fields->Horizontal == 0 ||
+            fields->Vertical == fields->Horizontal || fields->ContextSize != NuklearContext.NativeLayout.ContextSize)
+            throw new InvalidDataException("Missing native scrollbar visibility inputs.");
+        return *fields;
+    }
+
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_nui_scroll_attach(nint ctx, nint hooks, Inputs* fields, nuint size);
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]

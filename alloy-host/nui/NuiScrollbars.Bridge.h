@@ -24,3 +24,34 @@ API const struct nwn_nui_scroll_inputs *nwn_nui_scroll_inputs(size_t size)
     };
     return size == sizeof(fields) ? &fields : NULL;
 }
+
+/* Visibility hooks take the full native panel entry points. In panel
+ * and edit calls the output is an nk_window.buffer, including groups. */
+struct nwn_nui_bars {
+    void (*vertical)(void);
+    void (*horizontal)(void);
+    int style_v, style_h, bar_x, bar_y, base, end, layout, memory, allocated;
+    int context_size;
+};
+_Static_assert(offsetof(struct nk_window, layout) ==
+               offsetof(struct nk_window, buffer) + sizeof(struct nk_command_buffer),
+               "CX panel following the command buffer");
+
+API const struct nwn_nui_bars *nwn_nui_scroll_visibility(size_t size)
+{
+    static const struct nwn_nui_bars fields = {
+        (void (*)(void))nk_do_scrollbarv,
+        (void (*)(void))nk_do_scrollbarh,
+        offsetof(struct nk_context, style.scrollv),
+        offsetof(struct nk_context, style.scrollh),
+        offsetof(struct nk_context, style.window.scrollbar_size.x),
+        offsetof(struct nk_context, style.window.scrollbar_size.y),
+        offsetof(struct nk_command_buffer, base),
+        offsetof(struct nk_command_buffer, end),
+        offsetof(struct nk_window, layout) - offsetof(struct nk_window, buffer),
+        offsetof(struct nk_buffer, memory.ptr),
+        offsetof(struct nk_buffer, allocated),
+        sizeof(struct nk_context)
+    };
+    return size == sizeof(fields) ? &fields : NULL;
+}

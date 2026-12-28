@@ -19,6 +19,12 @@ internal static class WindowScrollCheck
         bool stock = RustHost.NuiScrollbarsInit(hooks, 0);
         Console.WriteLine($"CX scrollbar original installed={stock} native=2 clicked={fields.Clicked} wheel={fields.Wheel} size={fields.Size}");
         if (stock) throw new InvalidDataException("Unexpected executable scrollbar hooks.");
+        var visibility = NuiScrollbarsInput.ReadVisibility();
+        _ = (NuiKnobs.AutoHide, NuiKnobs.HoverBars);
+        if (NuiScrollbarsInput.nwn_nui_scroll_visibility(0) != null || RustHost.NuiScrollbarHideInit(hooks, 0))
+            throw new InvalidOperationException("Unexpected executable visibility registration or layout.");
+        Console.WriteLine($"CX visibility original installed=False native=2 styles={visibility.StyleV},{visibility.StyleH} " +
+            $"size={visibility.BarX},{visibility.BarY} panel={visibility.Panel} end={visibility.End}");
     }
 
     internal static unsafe void RejectDuplicate(ExtenderLog log, nint ctx)
@@ -29,7 +35,7 @@ internal static class WindowScrollCheck
             throw new InvalidDataException("CX accepted a second registrar for the live queue.");
     }
 
-    private static Bounds Thumb(nint ctx, Bounds list)
+    private static Bounds Thumb(nint ctx, Bounds list, out int alpha)
     {
         var queue = new NkContext(ctx);
         var window = new NkWindow(queue.WindowBegin);
@@ -45,7 +51,10 @@ internal static class WindowScrollCheck
             {
                 var box = new NkCommandRectFilled(cmd.Ptr);
                 if (track)
+                {
+                    alpha = box.Color.A;
                     return new Bounds { X = box.X, Y = box.Y, W = box.W, H = box.H };
+                }
                 track = box.W < box.H && box.X + box.W == list.X + list.W &&
                         box.Y == list.Y && box.H > list.H / 2;
             }
@@ -60,6 +69,8 @@ internal static class WindowScrollCheck
         var queue = new Queue<PointerEvent>();
         Bounds first = default, caption = default, list = default;
         Bounds thumb = default;
+        int alpha = -1;
+        bool hover = NuiKnobs.HoverBars.V;
         float size = NuiKnobs.Thumb.V;
         bool smooth = NuiKnobs.Smooth.V, sounds = NuiKnobs.NuiSounds.V, audio = UiKnobs.Sounds.V;
         int row = -1, x = 0, y = 0;
@@ -82,7 +93,7 @@ internal static class WindowScrollCheck
                 body.Update();
                 if (!body.Draw(ctx, width, height) || (rows && row < 0))
                     throw new InvalidDataException($"Missing installed server list {width}x{height} bounds={list.X},{list.Y},{list.W},{list.H}.");
-                if (rows) thumb = Thumb(ctx, list);
+                if (rows) thumb = Thumb(ctx, list, out alpha);
                 present();
                 return row;
             }
@@ -165,6 +176,22 @@ internal static class WindowScrollCheck
             Page(false, true);
             Page(true, false);
             Page(true, true);
+            // Keep the list fixed and move outside its panel. The same
+            // server rows and the same native cursor must remain in the queue.
+            int active = alpha, savedRow = row;
+            NuiKnobs.HoverBars.SetTransient(true);
+            x = 20;
+            y = 15;
+            Frame();
+            int away = alpha;
+            for (int i = 0; i < 8; i++)
+            {
+                Thread.Sleep(55);
+                Frame();
+            }
+            Console.WriteLine($"CX visibility list active={active} away={away} dwell={alpha} row={row} hover={NuiKnobs.HoverBars.V}");
+            if (active <= 0 || row != savedRow || !NuiKnobs.HoverBars.V)
+                throw new InvalidDataException("Lost the list while checking scrollbar visibility.");
             if (NuiScrollbarsInput.cxrs_nui_scroll_detach(ctx + 1) != 0)
                 throw new InvalidDataException("Foreign owner released the scrollbar pair.");
             Console.WriteLine("CX scrollbar growth=live drag=paired page=3 audio=local,global,on foreign=refused");
@@ -172,6 +199,7 @@ internal static class WindowScrollCheck
         finally
         {
             body.InspectWidget = null;
+            NuiKnobs.HoverBars.SetTransient(hover);
             NuiKnobs.Smooth.SetTransient(smooth);
             NuiKnobs.Thumb.SetTransient(size);
             NuiKnobs.NuiSounds.SetTransient(sounds);
