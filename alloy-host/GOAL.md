@@ -2031,6 +2031,12 @@ Verified origin/perf/alloy-renderer at bfe3dc2a96aea3a497ff8f139ab0577344804cc4 
 
 On nwnanalog/update-v0186 permit only the registered attachment dependency in managed/Alloy/Db/DbAnim.Wearer.Bridge.cs and its one standalone call inside DbAnim.StepObject after the original scene guard and before individual rates. Use the original MaxAttach limit, StepObject with the incoming delta and depth, and liveness recheck after possible callbacks. Reuse the same registration result at the section 4.278 pose gate. Use only the existing project PoseInputs.Bridge.cs registry for live non-grafted attachments of distinct creature owners. Preserve original engine behavior, visibility, rate, queue, pose and solver code and the pristine checkout.
 
+### 280. Self-approved #63 v0.18.6 controlled model for character detail
+
+Verified origin/perf/alloy-renderer at 510af16572738c749d1aff7fe6b7f6cc519039a9 with matching isolated bundle 5dc1bfe858b0ef6d5f327a9c1643129cdb6a439e before this exception. The installed Curst Swordsman's real model and player were already bound to PoseInputs.Bridge.cs. The ordinary world and camera passes classified all 20 player records correctly, then none when WindowFollow bound a separate placeable. All four placement records acquired player status. Returning the camera restored the counts. CameraService.PlayerCreature returned zero on each visit. The private AlloyRenderer.ResolvePlayerRoot reads the body only via the original game creature's GetModel before its own camera and rate queries. It never consults the existing bridge's live player reader. The renderer exposes no player model input. Changing the camera would discard the real attachment, a scene shell cannot serve as a CNWCCreature, and SetPlayerRootForCheck is a private-state override for self-checks.
+
+On nwnanalog/update-v0186 allow only the standalone body input at that lookup in managed/Alloy/Scene/AlloyRenderer.Db.cs. Share the actual validated player model shell with the Rust pose reader through NWNAnalog PoseInputs.Bridge.cs. Keep the original executable lookup in its own build. Preserve all native scene validation, root resolution, camera and rate queries, classification, culling, shadows and detail choices. No cached host identity, camera edits, synthetic creature, render overrides or pristine changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

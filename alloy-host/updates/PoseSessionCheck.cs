@@ -140,7 +140,7 @@ internal static class PoseSessionCheck
             WindSessionCheck.BeforeRemoval(obj, world);
         }
         finally { ObjectSlots.DestroyRecord(obj); }
-        if (PoseInputs.Live(obj) || SceneDb.Objects.Valid(obj) || RustHost.AnimPoseArmed() ||
+        if (PoseInputs.PlayerModel != 0 || PoseInputs.Live(obj) || SceneDb.Objects.Valid(obj) || RustHost.AnimPoseArmed() ||
             RustHost.AnimSceneRayArmed() || DbAnim.PoseBefore != null || DbAnim.PoseAfter != null)
             throw new InvalidDataException("Actor session was not released.");
         Console.WriteLine("CX pose detached with no live actor or callbacks.");
@@ -201,6 +201,7 @@ internal static class PoseSessionCheck
                         throw new InvalidDataException("The window retired its source creature.");
                     PoseInputs.Retire(obj);
                     source.Withdrawn = true;
+                    if (PoseInputs.PlayerModel != 0) throw new InvalidDataException("Withdrawn player still owns character detail.");
                     RustHost.TakePoseCheck();
                     return;
                 }

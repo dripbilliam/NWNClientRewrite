@@ -29,7 +29,8 @@ internal static class CharacterLodCheck
                 var prop = Records(placement);
                 Console.WriteLine($"CX player LOD attached={target != player} body={body} prop={prop} " +
                     $"gameCreature={CameraService.PlayerCreature() != 0}");
-                if (SceneDb.CamFollow[camera.Index] != target || body.slots == 0 ||
+                if (PoseInputs.PlayerModel != Facade.ObjectShell(player) ||
+                    SceneDb.CamFollow[camera.Index] != target || body.slots == 0 ||
                     body.characters != body.slots || body.players != body.slots ||
                     prop.slots == 0 || prop.players != 0 || prop.characters != 0)
                     matched = false;

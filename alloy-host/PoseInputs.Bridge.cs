@@ -163,6 +163,10 @@ internal static unsafe class PoseInputs
         catch (Exception e) { _failure ??= e; return 0; }
     }
 
+    // The render pass and pose service share the controlled model even
+    // while the server attaches the camera to another object.
+    internal static nint PlayerModel => _source is { } source ? Creature(source.Player) : 0;
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static nint ReadPlayer(int* count)
     {
@@ -170,7 +174,7 @@ internal static unsafe class PoseInputs
         try
         {
             *count = _source.CreatureCount;
-            return Creature(_source.Player);
+            return PlayerModel;
         }
         catch (Exception e) { _failure ??= e; return 0; }
     }
