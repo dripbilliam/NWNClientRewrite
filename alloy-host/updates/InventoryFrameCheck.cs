@@ -303,6 +303,7 @@ internal static unsafe class InventoryFrameCheck
             if (reentry) CheckCustomDrop(player, first, primary, contained, true, present);
             else LiveArea.CheckSpellDrop(registry, new SpellDropCheck(), false,
                 (bar, _) => CheckButton(player, first, primary, contained, bar.X, bar.Y, bar.Slot, bar.Pick, false, null, false));
+            CheckBagSale(player, first, primary, child, trade.GetProperty("items")[1].GetProperty("storeGeneration").GetInt32());
             player.ReceiveContainer(InventoryModel.Invalid, -1, false, 0, "", 0, empty, -1);
             foreach (uint id in contained) player.Withdraw(id);
             present();
@@ -409,6 +410,48 @@ internal static unsafe class InventoryFrameCheck
             CheckItemDrop(player, bag, surface, hand, x, y, slot, pick, custom, sticky);
     }
 
+    private static (int X, int Y) ItemPoint(InventoryWindow bag, Window surface, uint selected)
+    {
+        var rect = bag.LootShown ? bag.LootRect() : (bag.X, bag.Y, bag.W, bag.H);
+        return (from py in Enumerable.Range((int)rect.Y, (int)rect.H)
+                      where py % 4 == 0
+                      from px in Enumerable.Range((int)rect.X, (int)rect.W)
+                      where px % 4 == 0 && UiHost.HitTest(px, py) == surface &&
+                            bag.TryGetHoveredItem(px, py, out uint id, out _, out _, out _, out _) && id == selected
+                      select (X: px, Y: py)).First();
+    }
+
+    private static void CheckBagSale(InventoryInput player, InventoryWindow bag, Window surface, uint child, int publication)
+    {
+        var source = ItemPoint(bag, surface, child);
+        int x = 1, y = 1;
+        while (x < 1280 && UiHost.HitTest(x, y) != null) x += 23;
+        if (x >= 1280) throw new InvalidDataException("Missing uncovered release point.");
+        var queue = new InventoryEvents();
+        var original = player.Sale;
+        try
+        {
+            player.Sale = queue.Sale;
+            player.PointerState(false, false, false, 1, false);
+            if (!HudPointer.Route(player, 1, true, source.X, source.Y, 0, false, false))
+                throw new InvalidDataException("CX missed the open bag.");
+            HudPointer.Route(player, 0, false, x, y, 0, false, true);
+            if (!bag.DragIcon(out var icon) || icon.Oid != child)
+                throw new InvalidDataException("CX lost the child on the way to the store.");
+            player.WorldPixel(x, y);
+            player.WorldFacts(default, 0, InventoryModel.Invalid, false, InventoryNative.StoreBoxTag, storeView: publication);
+            HudPointer.Route(player, 1, false, x, y, 0, false, true);
+            var command = queue.Single();
+            if (command.Kind != "sell" || command.Oid != child || command.Other != publication ||
+                UiHost.HasPointerGrab || bag.Dragging || player.GuiTagAt(x, y) != 0)
+                throw new InvalidDataException("CX failed to release the open bag item.");
+            (Publish ?? throw new InvalidDataException("Missing inventory event sink."))(queue);
+            bag.ApplyPending();
+            if (!bag.Info(child).Ghost) throw new InvalidDataException("Bag sale did not become pending.");
+        }
+        finally { player.Sale = original; }
+    }
+
     private static void CheckItemDrop(InventoryInput player, InventoryWindow bag, Window surface,
         uint selected, int x, int y, int slot, Func<int, int, int> pick, bool custom, bool? equipmentCarry = null)
     {
@@ -417,13 +460,7 @@ internal static unsafe class InventoryFrameCheck
         int worn = bag.Model.SlotOf(selected);
         if ((worn >= 0) != equipmentCarry.HasValue) throw new InvalidDataException("Unexpected inventory source.");
         uint mask = worn < 0 ? 0 : InventoryModel.Slots[worn].Mask;
-        var rect = bag.LootShown ? bag.LootRect() : (bag.X, bag.Y, bag.W, bag.H);
-        var source = (from py in Enumerable.Range((int)rect.Y, (int)rect.H)
-                      where py % 4 == 0
-                      from px in Enumerable.Range((int)rect.X, (int)rect.W)
-                      where px % 4 == 0 && UiHost.HitTest(px, py) == surface &&
-                            bag.TryGetHoveredItem(px, py, out uint id, out _, out _, out _, out _) && id == selected
-                      select (X: px, Y: py)).First();
+        var source = ItemPoint(bag, surface, selected);
         var queue = new InventoryEvents();
         var original = player.QuickItem;
         const string key = "inventory.quickbar.route";

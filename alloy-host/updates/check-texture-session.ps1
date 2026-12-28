@@ -734,13 +734,14 @@ try {
     $env:NWNANALOG_CHECK_SHORTCUT_RUNTIME = $godot
     $env:NWNANALOG_CATALOG_TEST_INSTALL = $game
     $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $moveLog
-    $packets = & node --test --test-name-pattern="CX installed quickbar (moves|releases)" "$source/tools/alloy/inventory_inputs.test.mjs"
+    $packets = & node --test --test-name-pattern="CX installed (quickbar (moves|releases)|bag sale)" "$source/tools/alloy/inventory_inputs.test.mjs"
     if ($LASTEXITCODE -or !($packets -match 'CX move packets verified across four visits') -or
+        !($packets -match 'CX bag sale visits=4 packet=matched foreign=quiet changed=4 replaced=quiet closed=quiet') -or
         !($packets -match 'CX inventory shortcut packets=48 stale=48 enchanted=3 owned=16 saved=matched equipped=16 pairs=8 child=8 unidentified=4 cues=48 retired=4')) {
         $packets | Write-Output
         throw 'CX quickbar assignment packet check failed.'
     }
-    $packets | Select-String 'CX move packets verified|CX inventory shortcut packets=' | ForEach-Object { $_.Line }
+    $packets | Select-String 'CX move packets verified|CX inventory shortcut packets=|CX bag sale visits=' | ForEach-Object { $_.Line }
 } finally {
     $env:NWNANALOG_CHECK_QUICKBAR_MOVES = $priorMoves
     $env:NWNANALOG_CHECK_SHORTCUT_RUNTIME = $priorRuntime

@@ -411,7 +411,7 @@ async function inventoryRecords(session) {
     const rows = inputs.slice(first);
     for (const row of rows) {
       const obj = owned.registry.get(row.id), where = obj.inventoryLocation;
-      Object.assign(row,{owner:where.ownerId,channel:where.channel,x:where.x,y:where.y,
+      Object.assign(row,{objectType:obj.objectType,owner:where.ownerId,channel:where.channel,x:where.x,y:where.y,
         item:obj.item,inventoryLocation:where,inventoryAdmission:obj.inventoryAdmission,
         inventoryLocationStatus:obj.inventoryLocationStatus,clientKnownLifetime:owned.entityDisclosures.token(obj)});
     }
@@ -423,7 +423,7 @@ async function inventoryRecords(session) {
     assert.ok(bagRule.container);
     assert.equal(rows[2].owner,rows[0].id);
     assert.equal(rows[2].item.canUse,1);
-    snapshot.owned = {items:rows,bagRule,original:external(source.id),unidentified,receipt:view.receipt,
+    snapshot.owned = {items:rows,bagRule,ownerAdmission:view.ownerAdmission,original:external(source.id),unidentified,receipt:view.receipt,
       panel:view.panel,pageCount:view.pageCount,arrival:view.arrivalPanel};
   } finally {
     await session.lifecycle.closeItemInventory(bag,actor.id,1);
@@ -531,8 +531,9 @@ async function menuTrade(session) {
   world.areaId = external(actor.areaId);
   world.registry.addObjectAtPos(player,{id:player,objectType:5,areaId:world.areaId,replicated:{}});
   const panel = shop.nativeStoreRepositories.findIndex(repo => [...repo.ids()].includes(stock.id));
-  const open = () => world.apply({kind:'store-open',panel,sellRate:shop.nativeStoreFields[0x384],
-    buyRate:shop.nativeStoreFields[0x380],gold:shop.nativeStoreFields[0x38c]});
+  const opening = {kind:'store-open',panel,sellRate:shop.nativeStoreFields[0x384],
+    buyRate:shop.nativeStoreFields[0x380],gold:shop.nativeStoreFields[0x38c]};
+  const open = () => world.apply(opening);
   const add = (channel,item) => ({action:'inventory',channel,operation:'A',id:external(item.id),
     ...(channel === 'I' ? {slot:actor.nativeEquipment.slot(item)} :
       {x:item.repositoryX,y:item.repositoryY}),
@@ -589,7 +590,7 @@ async function menuTrade(session) {
   world.apply({kind:'store-close'});
   await session.lifecycle.destroy(shop);
   assert.ok(goods.every(id => !session.registry.get(id)));
-  return {items,inventory:await inventoryRecords(session)};
+  return {items,opening,inventory:await inventoryRecords(session)};
 }
 
 async function displayedQueue(actor) {

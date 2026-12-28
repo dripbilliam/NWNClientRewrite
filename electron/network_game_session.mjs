@@ -825,14 +825,8 @@ export class NetworkGameSession extends EventEmitter {
       !Number.isSafeInteger(sourceCell?.inventoryAdmission)||!Number.isSafeInteger(sourceCell.stack)||sourceCell.stack<=0)
     throw Error('Inventory shortcut source changed');
    this.requireInventoryCell(b.itemId,sourceCell,actor.id);
-   if(sourceCell.channel==='C'){
-    const bag=this.world.registry.get(sourceCell.ownerId),location=bag?.inventoryLocation;
-    if(bag?.objectType!==6||bag.replicationRemoved||bag.inventoryLocationStatus!=='current'||
-       location?.ownerId!==actor.id||!['R','I'].includes(location.channel)||
-       !Number.isSafeInteger(bag.inventoryAdmission)||bag.inventoryAdmission!==this.world.inventories.get('C')?.ownerAdmission||
-       !this.objectRules.quickbarItemInfo?.(bag.item?.baseItem)?.container)
-     throw Error('Inventory shortcut bag is unavailable');
-   }
+   if(sourceCell.channel==='C'&&!this.ownsInventoryBag(sourceCell.ownerId,actor.id))
+    throw Error('Inventory shortcut bag is unavailable');
    return echoed;
   };
   if(fromInventory){
@@ -1241,10 +1235,12 @@ export class NetworkGameSession extends EventEmitter {
       !world.inventories.get('M')?.entries.some(row=>row.id===itemId&&row.x===location.x&&row.y===location.y))
     throw Error('Merchant stock selection changed');
   }
+  let bagSale=false;
   if(world.cxInventory&&operation==='sell'){
-   if(!['R','I'].includes(sourceCell?.channel)||sourceCell.inventoryAdmission===undefined||
+   if(!['R','I','C'].includes(sourceCell?.channel)||sourceCell.inventoryAdmission===undefined||
       sourceCell.stack===undefined||item?.inventoryLocationStatus!=='current')throw Error('Inventory selection changed');
    this.requireInventoryCell(itemId,sourceCell,actor.id);
+   if(sourceCell.channel==='C')bagSale=this.ownsInventoryBag(sourceCell.ownerId,actor.id);
   }
   if(world.cxInventory&&operation==='identify'){
    if(sourceCell?.inventoryAdmission===undefined)throw Error('Inventory selection changed');
@@ -1253,7 +1249,7 @@ export class NetworkGameSession extends EventEmitter {
   }
   if(['buy','sell','identify'].includes(operation)){
    const owned=location?.ownerId===actor.id&&['R','I'].includes(location.channel),stock=location?.channel==='M'&&this.world.inventories.get('M')?.entries.some(v=>v.id===itemId);
-   if(item?.objectType!==6||item.replicationRemoved||!(operation==='buy'?stock:owned))throw new Error('Native store item is unavailable');
+   if(item?.objectType!==6||item.replicationRemoved||!(operation==='buy'?stock:owned||bagSale))throw new Error('Native store item is unavailable');
   }else if(operation==='panel'){if(!Number.isInteger(panel)||panel<0||panel>=5)throw new Error('Invalid native store panel');}
   else if(operation==='page'){const count=this.world.inventories.get('M')?.pageCount??1;if(!Number.isInteger(page)||page<0||page>=count)throw new Error('Invalid native store page');}
   else if(operation!=='close')throw new Error('Invalid native store operation');
@@ -1387,6 +1383,15 @@ export class NetworkGameSession extends EventEmitter {
      !rows.some(row=>row.id===itemId&&row.x===x&&row.y===y)||
      rows.some(row=>row.id!==itemId&&row.x===x&&row.y===y))throw Error('Backpack selection changed');
   return use();
+ }
+ // After requireInventoryCell has matched the child and the current opening,
+ // the parent must still be the same disclosed bag in the actor's inventory.
+ ownsInventoryBag(ownerId,actorId){
+  const bag=this.world.registry.get(ownerId),location=bag?.inventoryLocation;
+  return bag?.objectType===6&&!bag.replicationRemoved&&bag.inventoryLocationStatus==='current'&&
+   location?.ownerId===actorId&&['R','I'].includes(location.channel)&&
+   Number.isSafeInteger(bag.inventoryAdmission)&&bag.inventoryAdmission===this.world.inventories.get('C')?.ownerAdmission&&
+   !!this.objectRules?.quickbarItemInfo?.(bag.item?.baseItem)?.container;
  }
  // Selection checks run in the serialized command lane. The click can
  // predate a sort, stack update or a new opening of the same chest.

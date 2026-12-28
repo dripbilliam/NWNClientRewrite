@@ -274,7 +274,8 @@ func accepts_drop(kind: String, id: int) -> bool:
 	if not allows_pointer_capture() or confirmation.visible: return false
 	if kind == "Buy": return active_drag().get("itemId") == id
 	var row: Dictionary = _inventory.valid_item({"entryId":id, "viewId":_inventory.view_serial})
-	return kind == "sell" and row.get("channel") == "R" and not row.pending and row.price >= 0
+	if kind != "sell" or row.is_empty() or row.pending or row.price < 0: return false
+	return row.channel == "R" or (row.channel == "C" and _inventory.current_bag_source(_inventory._action_cell(id)))
 
 func _invoke(slot: int, record: int) -> void:
 	if record != view or not allows_pointer_capture() or _drag_slot >= 0: return

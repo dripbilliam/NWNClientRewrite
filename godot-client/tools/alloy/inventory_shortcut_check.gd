@@ -41,8 +41,9 @@ func _run() -> void:
 	desktop.objects[actor] = {"id":actor, "objectType":5, "areaId":desktop.area_id,
 			"clientKnownLifetime":player_inventory.actorLifetime}
 	inventory.containers["C"] = int(player_inventory.owned.items[0].id)
-	inventory.inventories["C"] = {"receipt":int(player_inventory.owned.receipt)}
-	for row in player_inventory.items + player_inventory.owned.items:
+	inventory.inventories["C"] = {"receipt":int(player_inventory.owned.receipt),
+			"ownerAdmission":int(player_inventory.owned.ownerAdmission)}
+	for row in player_inventory.items + player_inventory.owned.items + player_inventory.loot.items:
 		if row.channel not in ["R", "C", "I"]: continue
 		var id := int(row.id)
 		inventory.objects[id] = row
@@ -51,10 +52,20 @@ func _run() -> void:
 				row.item, row.owner, row.channel, row.get("x"), row.get("y"), 0, 0, inventory._action_cell(id)]
 	var requests := []
 	desktop.request.connect(func(request): requests.append(request.duplicate(true)))
+	inventory.request.connect(func(request): requests.append(request.duplicate(true)))
 	while true:
 		var line := OS.read_string_from_stdin(65536)
 		if line.strip_edges().is_empty(): break
 		var input: Dictionary = JSON.parse_string(line)
+		if input.has("sale"):
+			inventory.store = input.store
+			var id := int(input.sale)
+			var sell := {"kind":"native-store", "operation":"sell", "itemId":id, "storeGeneration":inventory.store.generation}
+			inventory.send_command(sell)
+			inventory.send_command(sell)
+			if requests.size() > 1: break
+			print("CX desktop request=", JSON.stringify({} if requests.is_empty() else requests.pop_front()))
+			continue
 		if input.has("reply"):
 			var before := audio.history.size()
 			var id := int(input.item)

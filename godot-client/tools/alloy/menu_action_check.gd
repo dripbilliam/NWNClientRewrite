@@ -37,10 +37,17 @@ func install(catalog, root: String) -> bool:
 # During the two Vulkan visits the managed check writes the actual CX
 # releases into the same extension array used by cx_inv_event.
 func inventory_actions(events: Array) -> int:
-	if events.size() != 24 * 18: return 1
+	if events.size() != 26 * 18: return 1
+	var shortcuts := []
 	for offset in range(0, events.size(), 18):
-		if events[offset] != "quickbar": return 1
-	print("CX inventory shortcut events=", JSON.stringify(events))
+		var event := events.slice(offset, offset + 18)
+		if offset % (13 * 18) == 12 * 18:
+			if event[0] != "sell" or event[5] <= 0: return 1
+			print("CX inventory bag release=", JSON.stringify(event))
+		else:
+			if event[0] != "quickbar": return 1
+			shortcuts.append_array(event)
+	print("CX inventory shortcut events=", JSON.stringify(shortcuts))
 	return 0
 
 # Each order check borrows the facts and actions of one installed item.

@@ -239,6 +239,18 @@ func _action_cell(id: int) -> Dictionary:
 	if raw.channel == "C": cell.receipt = inventories.get("C", {}).get("receipt", -1)
 	return cell
 
+func current_bag_source(cell: Dictionary) -> bool:
+	var owner := int(cell.get("ownerId", INVALID))
+	var bag: Dictionary = objects.get(owner, {})
+	var open: Dictionary = inventories.get("C", {})
+	var location: Variant = bag.get("inventoryLocation")
+	return owner != INVALID and owner == int(containers.get("C", INVALID)) \
+			and cell.get("channel") == "C" and cell.get("receipt", -1) > 0 and cell.receipt == open.get("receipt") \
+			and bag.get("objectType") == 6 and not bag.get("replicationRemoved", false) \
+			and bag.get("inventoryLocationStatus") == "current" and location is Dictionary \
+			and location.get("channel") in ["R", "I"] and location.get("ownerId") == controlled_id \
+			and bag.get("inventoryAdmission", 0) > 0 and bag.inventoryAdmission == open.get("ownerAdmission")
+
 func send_command(value: Dictionary) -> void:
 	# Confirmation, radial commands and CX drops share the same pending item.
 	# A positioned CX purchase already has its server coordinates from StoreCell.
@@ -250,6 +262,8 @@ func send_command(value: Dictionary) -> void:
 		if value.sourceCell.get("inventoryAdmission") == null: return
 		if value.operation == "buy":
 			if value.sourceCell.channel != "M": return
+		elif value.operation == "sell" and value.sourceCell.channel == "C":
+			if not current_bag_source(value.sourceCell): return
 		elif value.sourceCell.channel not in ["R", "I"]: return
 		if value.operation == "identify": value.identifyPrice = int(store.get("identifyPrice", -1))
 	if window_role == "primary" and value.get("kind") in ["item-action", "item-use"]:

@@ -199,6 +199,74 @@ async function inventoryDesktop(t){
  };
 }
 
+if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed bag sale preserves the opening, item and receipt',async t=>{
+ const desktop=await inventoryDesktop(t);
+ const {trade}=JSON.parse(readFileSync(process.env.NWNANALOG_SPELL_PLAYERS,'utf8')).find(p=>p.trade);
+ const {items,player,areaId,owned}=trade.inventory;
+ const [bag,child]=owned.items;
+ const foreign=trade.inventory.loot.items.find(row=>row.x===child.x&&row.y===child.y&&
+  row.inventoryAdmission===child.inventoryAdmission);
+ assert.notEqual(foreign.owner,bag.id);
+ const {s,sent}=harness(),replies=[];
+ t.after(()=>s.disconnect());
+ const {openLocalModule}=await import('../../../scripts/local-module.mjs');
+ const {loadNetworkObjectRules}=await import('../../../src/network_object_rules.js');
+ const {join}=await import('node:path');
+ const root=process.env.NWNANALOG_CATALOG_TEST_INSTALL;
+ s.objectRules=await loadNetworkObjectRules(await openLocalModule(root,join(root,'data/nwm/Chapter1.nwm')));
+ const world=s.world=new NetworkWorld();
+ world.localObjectId=player;
+ world.areaId=areaId;
+ world.cxInventory=true;
+ world.registry.addObjectAtPos(player,{id:player,objectType:5,areaId,replicated:{}});
+ const add=row=>({action:'inventory',operation:'A',id:row.id,item:row.item,...row.inventoryLocation});
+ const receive=(...records)=>world.apply({kind:'object-updates',complete:true,records});
+ receive(...items.map(add),add(bag));
+ world.apply({kind:'container-status',primary:1,targetId:bag.id});
+ receive({action:'inventory',channel:'C',operation:'P',pageCount:owned.pageCount},add(child));
+ world.apply(trade.opening);
+ const {store}=world;
+ assert.ok(store.open);
+ assert.equal(world.inventories.get('C').ownerAdmission,owned.ownerAdmission);
+ assert.deepEqual(await desktop({sale:foreign.id,store}),{});
+ const prefix='CX inventory bag release=';
+ const releases=['session.txt','storm-model.txt'].flatMap(name=>{
+  const lines=readFileSync(new URL(name,pathToFileURL(process.env.NWNANALOG_SPELL_PLAYERS)),'utf8').split(/\r?\n/);
+  const visits=lines.filter(line=>line.startsWith(prefix)).map(line=>JSON.parse(line.slice(prefix.length)));
+  assert.equal(visits.length,2);
+  return visits;
+ });
+ for(const event of releases){
+  assert.equal(event[0],'sell');
+  assert.equal(event[1],child.id);
+  assert.equal(event[5],trade.items[1].storeGeneration);
+ }
+ const message=await desktop({sale:releases[0][1],store});
+ assert.equal(message.operation,'sell');
+ const cell=message.sourceCell;
+ assert.deepEqual(cell,{channel:'C',ownerId:bag.id,inventoryAdmission:child.inventoryAdmission,
+  x:child.x,y:child.y,stack:child.item.field454,receipt:owned.receipt});
+ const submit=nativeActions(s,replies,{},true);
+ const sell=async(change,expected)=>{
+  const before=sent.length;
+  await submit({...message,areaId,generation:s.areaGeneration,sourceCell:{...cell,...change}});
+  const result=replies.shift();
+  assert.equal(result.accepted,expected,result.text);
+  assert.equal(sent.length,before+Number(expected));
+ };
+ for(const change of [{receipt:owned.receipt+1},{inventoryAdmission:cell.inventoryAdmission+1},
+  {ownerId:foreign.owner},{stack:cell.stack+1}])await sell(change,false);
+ await sell({},true);
+ assert.deepEqual(sent,[[...storeRequest({operation:'sell',itemId:child.id})]]);
+ s.requireInventoryCell(child.id,cell,player);
+ receive({action:'inventory',channel:'R',operation:'D',id:bag.id},add(bag));
+ assert.notEqual(world.registry.get(bag.id).inventoryAdmission,owned.ownerAdmission);
+ await sell({},false);
+ world.apply({kind:'container-status',primary:1,targetId:0x7f000000});
+ await sell({},false);
+ console.log('CX bag sale visits=4 packet=matched foreign=quiet changed=4 replaced=quiet closed=quiet');
+});
+
 if (process.env.NWNANALOG_CHECK_QUICKBAR_MOVES) test('CX installed quickbar releases carry enchanted items and both equipped hands through the native sender',async t=>{
  const desktop=await inventoryDesktop(t);
  const sounds=new Map([[9,'it_metalbluntmed'],[14,'it_woodsmall'],[44,'it_woodsmall'],[46,'it_woodsmall'],[79,'it_genericsmall']]);
