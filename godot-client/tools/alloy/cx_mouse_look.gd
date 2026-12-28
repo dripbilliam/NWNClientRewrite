@@ -126,7 +126,9 @@ func _send(owner, kind: int, event: InputEvent = null, code := 0) -> bool:
 	if action or (event is InputEventMouse and (pixel.x != result[1] or pixel.y != result[2])):
 		point = transform.affine_inverse() * Vector2(result[1], result[2])
 		if event is InputEventMouse: event.position = point
-	if action and event is InputEventMouseMotion:
+	# CX clears relative motion in the event handler. Subpixel motion can
+	# round to zero even when the original window event must pass through.
+	if event is InputEventMouseMotion and (bool(result[0] & 4) if session._alloy_renderer.area_clock_version == 18 else action):
 		event.relative = Vector2.ZERO
 		event.screen_relative = Vector2.ZERO
 	if kind == PRESS and code == 3 and not forwarded: _pending = event

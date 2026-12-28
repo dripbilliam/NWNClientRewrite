@@ -8,6 +8,8 @@ namespace CX.Framework
     public static unsafe partial class RustHost
     {
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int cxrs_mouse_dialog_camera(int generation, long view, uint player, byte state);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int cxrs_mouse_window_event(int generation, long view, uint player,
             ref MouseLookService.WindowInput input);
     }
@@ -25,10 +27,19 @@ namespace CX.Services.Camera
             public float Turn, Tilt;
         }
 
+        internal static bool SuppressDialogCamera(int generation, long view, uint player, byte state) =>
+            RustHost.cxrs_mouse_dialog_camera(generation, view, player, state) switch
+            {
+                0 => false,
+                1 => true,
+                _ => throw new InvalidOperationException("Stale CX dialogue camera owner.")
+            };
+
         internal static int WindowEvent(int generation, long view, uint player, ref WindowInput input)
         {
             int flags = RustHost.cxrs_mouse_window_event(generation, view, player, ref input);
-            return (uint)flags <= 3 ? flags : throw new InvalidOperationException("CX refused the window event.");
+            // Forward, mouse-look enabled, relative motion cleared by CX.
+            return (uint)flags <= 7 ? flags : throw new InvalidOperationException("CX refused the window event.");
         }
     }
 }

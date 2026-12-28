@@ -434,6 +434,7 @@ struct Client {
  int (*cx_interact_key)(int, int64_t, int, int, int, int, int, int, int, int*);
  int (*cx_mouse_request)(int, int64_t, const uint8_t*, int);
 #ifdef NWNANALOG_STANDALONE
+ int (*cx_mouse_dialog_camera)(int, int64_t, int, int*);
  int (*cx_mouse_activate)(int, int64_t, int, uint32_t, int, int, const int*, int, int64_t*);
 #else
  int (*cx_mouse_activate)(int, int64_t, int, uint32_t, const int*, int, int64_t*);
@@ -1083,6 +1084,9 @@ void bind_client() {
  bind("CxMouseRequest", api.cx_mouse_request);
  bind("CxMouseActivate", api.cx_mouse_activate);
  bind("CxMouseWindow", api.cx_mouse_window);
+#ifdef NWNANALOG_STANDALONE
+ bind("CxMouseDialogCamera", api.cx_mouse_dialog_camera);
+#endif
  bind("CxMouseWalk", api.cx_mouse_walk);
  bind("CxMouseHide", api.cx_mouse_hide);
  bind("CxInteractUp", api.cx_interact_up);
@@ -3127,7 +3131,7 @@ enum class Op {
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
                 CxInteractBegin, CxInteractKey, CxTabKey, CxTabClick, CxTabState,
-                CxMouseRequest, CxMouseActivate, CxMouseWindow, CxMouseWalk, CxMouseHide, CxInteractUp, CxInteractEnd, CxInteractClose,
+                CxMouseRequest, CxMouseActivate, CxMouseWindow, CxMouseWalk, CxMouseHide, CxMouseDialogCamera, CxInteractUp, CxInteractEnd, CxInteractClose,
                 CxDialogEntry, CxDialogReplies, CxDialogReject, CxDialogHit, CxDialogEvent, CxDialogClose,
                 CxPlatesFrame, CxPlateWord, CxPlateObject, CxPlateLine, CxCombatText, CxPlateNote, CxPlateWithdraw, CxPlateSpeakers,
                 CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatSpeakerLine, CxChatKey, CxChatPointer, CxOptionsPointer, CxOptionsPressLost, CxChatHit, CxChatBounds, CxChatTell, CxChatEvent, CxChatClose,
@@ -3485,6 +3489,7 @@ Method methods[] = {
  {Op::CxInteractKey, "cx_interact_key", "iliiiiiii", {"generation", "view", "code", "down", "repeat", "gameplay", "focused", "typing", "modal"}},
  {Op::CxMouseRequest, "cx_mouse_request", "ilB", {"generation", "view", "bytes"}},
 #ifdef NWNANALOG_STANDALONE
+ {Op::CxMouseDialogCamera, "cx_mouse_dialog_camera", "ili", {"generation", "view", "state"}},
  {Op::CxMouseActivate, "cx_mouse_activate", "iliuiiI", {"generation", "view", "serial", "hovered", "hoveredKind", "spell", "pairs"}},
 #else
  {Op::CxMouseActivate, "cx_mouse_activate", "iliuI", {"generation", "view", "serial", "hovered", "types"}},
@@ -5268,6 +5273,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) result.emplace(static_cast<int64_t>(hidden));
    break;
   }
+#ifdef NWNANALOG_STANDALONE
+  case Op::CxMouseDialogCamera: {
+   if (!current_window_owner(interact_owner, signed64)) return "Stale dialogue camera owner";
+   int suppressed{};
+   rc = client.cx_mouse_dialog_camera(integers[0], signed64, integers[2], &suppressed);
+   if (!rc) result.emplace(static_cast<int64_t>(suppressed));
+   break;
+  }
+#endif
   case Op::CxMouseWalk: {
    if (!current_window_owner(interact_owner, signed64)) return "Stale mouse walk owner";
    int allowed{};
@@ -6584,7 +6598,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::CxSpellKey || method.op == Op::CxSpellEvent || method.op == Op::CxSpellWindow ||
        method.op == Op::AdvanceWorldFollow || method.op == Op::CxFreeWindow || method.op == Op::CxDriveBegin || method.op == Op::CxDriveEnd ||
        method.op == Op::CxTabKey || method.op == Op::CxTabClick || method.op == Op::CxTabState ||
-       method.op == Op::CxInteractKey || method.op == Op::CxMouseActivate || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide ||
+       method.op == Op::CxInteractKey || method.op == Op::CxMouseActivate || method.op == Op::CxMouseWindow || method.op == Op::CxMouseWalk || method.op == Op::CxMouseHide || method.op == Op::CxMouseDialogCamera ||
        method.op == Op::CxDialogHit || method.op == Op::CxDialogEvent ||
        method.op == Op::CxChatKey ||
        method.op == Op::LoadingCoverOwner || method.op == Op::LoadingCoverKey || method.op == Op::LoadingCoverButton ||

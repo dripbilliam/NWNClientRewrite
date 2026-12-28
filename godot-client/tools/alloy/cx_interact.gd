@@ -67,6 +67,13 @@ func inventory_target_current(id: int, source: Dictionary) -> bool:
 	return _current() and not _source._interaction_scope().is_empty() \
 			and _source._interaction_visible(source, id, int(source.get("objectType", 0)), Lifetime.token(source))
 
+func suppress_dialog_camera(state: int) -> bool:
+	if not _current(): return false
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_mouse_dialog_camera", generation, view, state)
+	if result is int: return result != 0
+	_failure = str(result)
+	return true
+
 func pointer_walk_allowed() -> bool:
 	if not _mouse_active or not _current() or not _failure.is_empty(): return false
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"cx_mouse_walk", generation, view)

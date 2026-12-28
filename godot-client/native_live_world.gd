@@ -1328,7 +1328,14 @@ func depth_of_field_camera_phases() -> Vector2i:
 	return Vector2i(dialog_phase,int(camera_cutscene))
 func receive_camera_dialog(message: Dictionary,generation: int) -> void:
 	if generation!=epoch or not is_instance_valid(controller): return
+	if _alloy_renderer.area_clock_version == 18:
+		controller.suppress_dialog_camera = _suppress_dialog_camera
 	controller.receive_dialog(message)
+
+func _suppress_dialog_camera(state: int) -> bool:
+	# Pending speakers resolve against the window that actually owns the camera.
+	if not is_instance_valid(gameplay_ui) or gameplay_ui.alloy_interact == null: return false
+	return gameplay_ui.alloy_interact.suppress_dialog_camera(state)
 func camera_dialog_inputs() -> Dictionary:
 	var dialog: Dictionary=controller.follow_state.dialog_camera
 	var result: Dictionary={"paused":bool(area_audio_pause_flags&2)}

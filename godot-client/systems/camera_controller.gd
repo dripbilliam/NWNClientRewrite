@@ -22,6 +22,7 @@ var gameplay_input_blocked := false
 var pointer_input_block: Callable
 var alloy_mouse
 var alloy_free_active: Callable
+var suppress_dialog_camera: Callable
 var edge_turning := false
 var turn_speed := DEFAULT_TURN_SPEED:
 	set(value): turn_speed = Color(value,0,0).r
@@ -110,7 +111,7 @@ func enable_follow(mode: int, position: Vector3, height: float = 1.0, remembered
 		follow_state.state.quaternion = follow_state.quaternion(follow_state.state.yaw,follow_state.state.pitch)
 	follow_state.dialog_zoom_enabled=dialog_zoom_enabled
 	if pending_dialog_speaker!=null:
-		follow_state.request_dialog_camera(int(pending_dialog_speaker),true)
+		_request_dialog_camera(int(pending_dialog_speaker), true)
 		pending_dialog_speaker=null
 	follow_height = height
 	clear_binding_keys()
@@ -131,6 +132,10 @@ func set_dialog_zoom(enabled: bool) -> void:
 	dialog_zoom_enabled=enabled
 	if follow_state!=null: follow_state.dialog_zoom_enabled=enabled
 
+func _request_dialog_camera(speaker: int, opening: bool) -> void:
+	if suppress_dialog_camera.is_valid() and suppress_dialog_camera.call(1 if opening else 2): return
+	follow_state.request_dialog_camera(speaker, opening)
+
 func receive_dialog(message: Dictionary) -> void:
 	match message.get("kind"):
 		"dialog-entry":
@@ -139,13 +144,13 @@ func receive_dialog(message: Dictionary) -> void:
 			# Stock 0x140796ac2 opens the camera only for a first-group reply.
 			if int(message.get("firstCount",0))<=0 or message.get("flag1",true): return
 			if follow_state!=null:
-				follow_state.request_dialog_camera(dialog_speaker,true)
+				_request_dialog_camera(dialog_speaker, true)
 			elif dialog_zoom_enabled and pending_dialog_speaker==null:
 				pending_dialog_speaker=dialog_speaker
 		"dialog-close":
 			dialog_speaker=-1
 			pending_dialog_speaker=null
-			if follow_state!=null: follow_state.request_dialog_camera(-1,false)
+			if follow_state!=null: _request_dialog_camera(-1, false)
 
 func clear_dialog_camera() -> void:
 	dialog_speaker=-1

@@ -249,6 +249,22 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
+#if NWNANALOG_STANDALONE
+    [UnmanagedCallersOnly]
+    public static int CxMouseDialogCamera(int generation, long view, int state, int* suppressed)
+    {
+        try
+        {
+            var input = CurrentInteract(generation, view).Active!;
+            if (!input.MouseActive || suppressed == null || (uint)state > byte.MaxValue)
+                throw new InvalidOperationException("Invalid dialogue camera request.");
+            *suppressed = MouseLookService.SuppressDialogCamera(generation, view, input.Player, (byte)state) ? 1 : 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+#endif
+
     [UnmanagedCallersOnly]
     public static int CxMouseWalk(int generation, long view, int* allowed)
     {

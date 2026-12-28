@@ -53,13 +53,24 @@ internal sealed partial class LiveArea
 
         using var events = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
         var fractional = events.RootElement.GetProperty("mouse_fractional").EnumerateArray().Select(v => v.GetInt32()).ToArray();
-        void Fractional()
+        void Fractional(bool cleared)
         {
             if (fractional[0] != 5 || fractional[6] != 0 || fractional[7] != 0)
                 throw new InvalidDataException("Missing subpixel mouse input.");
             MouseHudInput.Publish(generation, view, player, camera);
             MouseWindowInput.Deliver(generation, view, player, fractional, reply, turns);
-            Console.WriteLine($"CX mouse fractional held={MouseLookService.ActionHeld} flags={reply[0]} turns={turns[0]},{turns[1]}");
+            if ((reply[0] & 4) != (cleared ? 4 : 0) || turns[0] != 0 || turns[1] != 0)
+                throw new InvalidDataException($"Wrong CX fractional motion result {reply[0]}.");
+        }
+
+        void Dialog(bool suppress)
+        {
+            if (MouseLookService.SuppressDialogCamera(generation, view, player, 1) != suppress ||
+                MouseLookService.SuppressDialogCamera(generation, view, player, 2) ||
+                RustHost.cxrs_mouse_dialog_camera(generation + 1, view, player, 1) != -1 ||
+                RustHost.cxrs_mouse_dialog_camera(generation, view + 1, player, 1) != -1 ||
+                RustHost.cxrs_mouse_dialog_camera(generation, view, player ^ 1, 1) != -1)
+                throw new InvalidDataException("Incorrect CX dialogue camera admission.");
         }
 
         MouseLookService.StartStandalone(log, keys);
@@ -68,11 +79,13 @@ internal sealed partial class LiveArea
             RustHost.UiSetAppFocused(true);
             _lookArea = MouseAimInput.Read(camera, SceneDb.CamScene[camera.Index], player, &self, 1);
             MouseLookService.BindWindowAim(generation, view, player, &ReadLookArea);
+            Dialog(false);
             if (!mode.Action.Enforce("1") || !MouseLookService.ActionAllowedIn(1))
                 throw new InvalidDataException("CX rejected the active action setting.");
             Send(0, false, false);
             Send(14, true, true, turn: true);
-            Fractional();
+            Fractional(true);
+            Dialog(true);
             present();
             if (!Crosshair.Visible || !MouseLookService.ActionHeld ||
                 MouseLookService.WalkAllowed(generation, view, player) ||
@@ -86,15 +99,19 @@ internal sealed partial class LiveArea
             Send(14, true, true, turn: true);
             present();
             var report = RustHost.MouseLookReport();
-            Console.WriteLine($"CX mouse hidden held={MouseLookService.ActionHeld} game={GameGate.InGame} world={GameGate.InWorld} visible={Crosshair.Visible} report={report.CrosshairVisible} aim={RustHost.AimAssistReady} fire={RustHost.TargetFireReady} reads={_lookReads - before}");
+            if (!MouseLookService.ActionHeld || GameGate.InGame || !GameGate.InWorld ||
+                Crosshair.Visible || report.CrosshairVisible != 0 || !RustHost.AimAssistReady ||
+                RustHost.TargetFireReady || _lookReads != before + 2 || RustHost.AimAssistTarget != 0)
+                throw new InvalidDataException($"CX lost hidden HUD aim or enabled firing, reads={_lookReads - before}.");
             WindowInputs.PublishSession(true);
             Send(14, true, true, turn: true);
             present();
-            if (_lookReads < before + 2 || !RustHost.AimAssistReady || !RustHost.TargetFireReady)
+            if (_lookReads != before + 3 || !RustHost.AimAssistReady || !RustHost.TargetFireReady)
                 throw new InvalidDataException("CX lost active aim on HUD return.");
             Send(4, false, false, restore: 0);
             Send(14, false, false);
-            Fractional();
+            Fractional(false);
+            Dialog(true);
             Send(5, true, true);
             Send(15, false, false, restore: 0);
             Send(0, false, false);
@@ -103,6 +120,7 @@ internal sealed partial class LiveArea
                 throw new InvalidDataException("CX retained action gates on focus loss.");
 
             mode.Action.Release();
+            Dialog(false);
             Send(6, false, true);
             Send(14, false, true, turn: true);
             Send(7, false, false, restore: 6);
@@ -136,6 +154,7 @@ internal sealed partial class LiveArea
         if (MouseLookService.ActionHeld || Crosshair.Visible || RustHost.PointerCaptureStats().Active != 0 ||
             writes != KnobFile.Writes)
             throw new InvalidDataException("CX retained the action camera or wrote private test settings.");
+        Console.WriteLine("CX mouse camera hidden=aim,fire-gated self=excluded dialogue=allowed,suppressed,alt,close fractional=clear,pass stale=refused photo=handoff");
         Console.WriteLine("CX mouse active mode=1 hold=relative walk=refused self=hidden alt=release,return focus=release middle=relative right=click,drag restore=once");
     }
 }

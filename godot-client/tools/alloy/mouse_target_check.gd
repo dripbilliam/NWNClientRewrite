@@ -25,7 +25,9 @@ static func _state(session, owner) -> Dictionary:
 	var live: Variant = stats.get("interact")
 	if not live is Dictionary or live.view != str(owner.view) or live.generation != owner.generation \
 			or live.player != session.world.controlled_id or not live.mouseActive or not live.aimReady \
-			or not live.targetFireReady or live.tabActive or live.tabLock != 0 or stats.faults != 0: return {}
+			or live.tabActive or live.tabLock != 0 or stats.faults != 0: return {}
+	var fire_ready: bool = live.mouse.inGame if session._alloy_renderer.area_clock_version == 18 else true
+	if live.targetFireReady != fire_ready: return {}
 	return live
 
 static func _motion(window: Window, dx: float) -> void:
@@ -37,7 +39,9 @@ static func _motion(window: Window, dx: float) -> void:
 	window.push_input(event, true)
 
 static func _captured(session, owner, state: Dictionary) -> bool:
-	return not state.is_empty() and state.mouseHeld and state.mouse.allowed and state.mouse.crosshair \
+	if state.is_empty(): return false
+	var visible: bool = state.mouse.inGame if session._alloy_renderer.area_clock_version == 18 else true
+	return state.mouseHeld and state.mouse.allowed and state.mouse.crosshair == visible \
 			and owner.mouse.action and owner.mouse.owns_look and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED \
 			and state.mouse.drag == 0 and not session.controller.dragging
 
