@@ -9,7 +9,7 @@ namespace NWNAnalog.Upgrade;
 internal static unsafe class NameplateBandCheck
 {
     private sealed record Source(long Revision, string[] Cells, int[] Refs, string[] Words,
-        string[] Columns, string[][] Physical);
+        string[] Columns, string[][] Physical, string? Portrait);
 
     internal static void CheckOriginal(PlateInput input, Action present)
     {
@@ -165,6 +165,7 @@ internal static unsafe class NameplateBandCheck
             source.Begin(rows.Revision);
             source.Language(false, File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_PLATE_TLK")!));
             Install(source, rows.Columns, rows.Physical);
+            who.Portrait = rows.Portrait ?? throw new InvalidDataException("Missing retained Wizard portrait.");
             var window = CX.Ui.UiHost.Windows.Except(before).Single();
             NameplateWindowCheck.CheckDisclosure(input, who, model, window, present);
         }
@@ -185,6 +186,7 @@ internal static unsafe class NameplateBandCheck
         int restored = InteractFeedbackCheck.Vertices(window, present);
         if (plain <= 0 || plain >= verts || restored != verts || actor.Identity != shown.Identity)
             throw new InvalidDataException($"Damage submission {verts}/{plain}/{restored}.");
+        NameplatePortraitCheck.Check(shown, window, present);
         Console.WriteLine($"CX damage disclosure id={actor.Id} lifetime={actor.NativeLifetime}/{actor.KnownLifetime} level={shown.Damage} vertices={verts}/{plain}/{restored}");
     }
 

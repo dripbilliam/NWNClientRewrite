@@ -314,6 +314,16 @@ func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> 
 		damage_bands.cells.append(cell)
 		damage_bands.refs.append(cell.to_int())
 		damage_bands.words.append(caption)
+	var disclosure := OS.get_environment("NWNANALOG_PLATE_ACTOR")
+	if not disclosure.is_empty():
+		var capture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(disclosure))
+		var actor_facts: Dictionary = capture.last_world.controlled
+		var rules := preload("res://systems/native_data/game_ui_rules.gd").new()
+		rules.text = text
+		damage_bands.portrait = rules.portrait(actor_facts, 3)
+		check(damage_bands.portrait == "po_el_m_06_m" and \
+				(catalog.has_resource(damage_bands.portrait, 3) or catalog.has_resource(damage_bands.portrait, 2033)),
+				"Disclosed Wizard medium portrait " + str(damage_bands.portrait))
 	var actor: Dictionary = quick.speaker
 	var id := int(actor.id)
 	var voices := Voices.new()
