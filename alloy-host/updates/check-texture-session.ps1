@@ -206,6 +206,8 @@ if ($CheckNuiChild) {
     $env:NWNANALOG_CHECK_CHILD = Join-Path $nuiCheck 'child.json'
     & node "$root/alloy-host/nui/check-child.mjs" $env:NWNANALOG_CHECK_CHILD
     if ($LASTEXITCODE) { throw 'Failed the installed NUI child input check.' }
+    & node "$root/alloy-host/nui/check-session.mjs" (Join-Path $nuiCheck 'session.json')
+    if ($LASTEXITCODE) { throw 'Failed the installed NUI session input check.' }
 }
 [IO.File]::WriteAllText($env:NWNANALOG_CHECK_SOURCES, $physical[0].Matches[0].Groups[1].Value)
 $env:NWNANALOG_WEATHER_INPUTS = Join-Path $fixture 'daynight-area-check.json'

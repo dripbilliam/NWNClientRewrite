@@ -98,9 +98,9 @@ internal sealed unsafe partial class NuklearContext
     {
         get
         {
-            var fields = (int*)nwn_nui_widget_layout(34);
+            var fields = (int*)nwn_nui_widget_layout(35);
             if (fields == null) throw new InvalidDataException("Missing native window field layout.");
-            return new ReadOnlySpan<int>(fields, 34);
+            return new ReadOnlySpan<int>(fields, 35);
         }
     }
 }

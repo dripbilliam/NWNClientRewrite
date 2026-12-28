@@ -1,5 +1,5 @@
 #Requires -Version 7.2
-# Build the upstream single header as a native input library without an SDL or GL backend.
+# Build the native Nuklear and JSON inputs without an SDL or GL backend.
 param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) { throw 'Use x64 PowerShell on Windows.' }
@@ -16,6 +16,25 @@ if (-not (Test-Path -LiteralPath $header)) {
     Move-Item -LiteralPath "$header.part" -Destination $header
 }
 if ((Get-FileHash -LiteralPath $header).Hash -cne $hash) { throw 'Unexpected Nuklear header.' }
+# Same nlohmann header as the project's NWNX reference. The CX scanner
+# expects a release MSVC document and borrows it only during admission.
+$jsonPin = '9107532f28b3de5789a08244193c007ea0f6c13b'
+$jsonHash = '7804B38146921D03374549C9E2A5E3ACDA097814C43CAF2B96A0278E58DF26E0'
+$jsonPath = 'NWNXLib/External/json/json.hpp'
+$jsonDirectory = [IO.Directory]::CreateDirectory("$root/.cache/alloy-host/json/$jsonPin").FullName
+$jsonHeader = Join-Path $jsonDirectory 'json.hpp'
+if (-not (Test-Path -LiteralPath $jsonHeader)) {
+    $reference = "$root/references/nwnxee-unified/$jsonPath"
+    if ((Test-Path -LiteralPath $reference) -and (Get-FileHash -LiteralPath $reference).Hash -ceq $jsonHash) {
+        Copy-Item -LiteralPath $reference -Destination $jsonHeader
+    } else {
+        $url = "https://raw.githubusercontent.com/nwnxee/unified/$jsonPin/$jsonPath"
+        Invoke-WebRequest -Uri $url -OutFile "$jsonHeader.part" -TimeoutSec 60
+        if ((Get-FileHash -LiteralPath "$jsonHeader.part").Hash -cne $jsonHash) { throw 'Unexpected NUI JSON download.' }
+        Move-Item -LiteralPath "$jsonHeader.part" -Destination $jsonHeader
+    }
+}
+if ((Get-FileHash -LiteralPath $jsonHeader).Hash -cne $jsonHash) { throw 'Unexpected NUI JSON header.' }
 $target = [IO.Directory]::CreateDirectory($OutputDirectory).FullName
 $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
 $vs = & $vswhere -all -products '*' -property installationPath | Where-Object { Test-Path -LiteralPath "$_/VC/Tools/MSVC" } | Select-Object -First 1
@@ -53,7 +72,9 @@ try {
         'nk_stroke_polyline','nk_fill_polygon','nk_draw_image',
         'nk_draw_text'
     ) | ForEach-Object { "/EXPORT:$_" }
-    cl.exe /nologo /std:c17 /wd5287 /O2 /MT /DNDEBUG /LD "/I$obj" "$PSScriptRoot/nui/context.c" /link /OUT:nwnnui.dll @exports
+    cl.exe /nologo /std:c++17 /EHsc /O2 /MT /DNDEBUG /c "/I$jsonDirectory" "$PSScriptRoot/nui/NuiJson.Bridge.cpp"
+    if ($LASTEXITCODE) { throw 'Could not build the native NUI JSON input.' }
+    cl.exe /nologo /std:c17 /wd5287 /O2 /MT /DNDEBUG /LD "/I$obj" "$PSScriptRoot/nui/context.c" NuiJson.Bridge.obj /link /OUT:nwnnui.dll @exports
     if ($LASTEXITCODE) { throw 'Could not build nwnnui.dll.' }
     Copy-Item -LiteralPath "$obj/nwnnui.dll" -Destination $target -Force
 } finally {

@@ -226,8 +226,10 @@ API const int *nwn_nui_widget_layout(size_t count)
         offsetof(struct nk_command, type), offsetof(struct nk_command, next),
         offsetof(struct nk_command_image, x), offsetof(struct nk_command_image, y),
         offsetof(struct nk_command_image, w), offsetof(struct nk_command_image, h),
-        offsetof(struct nk_command_image, img.handle)
+        offsetof(struct nk_command_image, img.handle),
+        offsetof(struct nk_panel, bounds)
     };
-    _Static_assert(sizeof(fields) / sizeof(fields[0]) == 34, "NUI widget and image layout");
-    return count == sizeof(fields) / sizeof(fields[0]) ? fields : NULL;
+    _Static_assert(sizeof(fields) / sizeof(fields[0]) == 35, "NUI widget, image and panel layout");
+    /* The original baseline consumes the first 34 fields. */
+    return count == 34 || count == sizeof(fields) / sizeof(fields[0]) ? fields : NULL;
 }

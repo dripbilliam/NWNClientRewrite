@@ -155,6 +155,7 @@ internal static class WindowWidgetCheck
             throw new InvalidDataException("CX retained a retired window or missed its withdrawal.");
         CheckCallbacks(owner, present);
         CheckStack(owner, present);
+        CheckHydration(ctx, path);
         owner.Dispose();
         if (NuiHapticsService.FeedbackOwner != 0 || NuiHapticsService.ReadFeedback() != default ||
             !before.SequenceEqual(CX.Ui.UiHost.Windows))
@@ -182,6 +183,28 @@ internal static class WindowWidgetCheck
                 }
             }
         }
+    }
+
+    private static void CheckHydration(nint ctx, string path)
+    {
+        string session = Path.Combine(Path.GetDirectoryName(path)!, "session.json");
+        var frames = JsonSerializer.Deserialize<string[]>(File.ReadAllBytes(session))!;
+        using var create = JsonDocument.Parse(frames[6]);
+        var root = create.RootElement;
+        var layout = root.GetProperty("layout");
+        if (root.GetProperty("id").GetString() != "root" || root.GetProperty("kind").GetString() != "nui-create" ||
+            !NuiKnobs.Enabled.V || !NuiKnobs.Loader.V || !GameGate.InGame)
+            throw new InvalidDataException("Missing the server window or its live CX loader.");
+        RustHost.NuiHydrationStatus(out int before, out ulong initial, out _);
+        using var document = new ServerNuiWindow(ctx, root.GetProperty("token").GetInt32(),
+            root.GetProperty("nativeSerial").GetInt64(), root.GetProperty("id").GetString()!, layout.GetRawText(),
+            (_, _) => throw new InvalidDataException("Unexpected policy event."));
+        RustHost.NuiHydrationStatus(out int opened, out _, out _);
+        document.Tick();
+        RustHost.NuiHydrationStatus(out int tick, out ulong held, out _);
+        document.Dispose();
+        RustHost.NuiHydrationStatus(out int disposed, out _, out _);
+        Console.WriteLine($"CX hydration root before={before} opened={opened} tick={tick} held={held - initial} retired={disposed}");
     }
 
     private static void Reject(Action action)
