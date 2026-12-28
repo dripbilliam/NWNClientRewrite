@@ -11,6 +11,7 @@ import {EntityDisclosureLifetimes} from '../../../src/network_entity_lifetimes.j
 import {NativeTextEventScope} from '../native-text-event-scope.cjs';
 import {RawCombatEvents} from '../raw-combat-events.cjs';
 import {RawVoiceEvents} from '../raw-voice-events.cjs';
+import {receivedDamage} from './combat_damage_receipt.mjs';
 import {receivedSpeechFixture} from '../native-overhead-received-fixture.mjs';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -43,9 +44,11 @@ function quickChatFixture({scope, speaker}) {
   return {speaker:disclosed, heard, hidden, self, stale};
 }
 
-test('Alloy nameplate inputs from received chat, Quick Chat and installed localized speech', () => {
+test('Alloy nameplate inputs from received chat, Quick Chat and installed localized speech', async () => {
   const fixture = receivedSpeechFixture();
   fixture.quick = quickChatFixture(fixture);
+  const wire = process.env.NWNANALOG_COMBAT_WIRE;
+  if (wire) fixture.combat = await receivedDamage(wire, install);
   const root = path.join(project, '.cache/overhead-integration');
   fs.mkdirSync(root, {recursive:true});
   const work = fs.mkdtempSync(path.join(root, 'cx39-plate-'));

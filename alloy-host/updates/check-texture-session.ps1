@@ -11,6 +11,7 @@ param(
     [switch]$CheckPlateInput,
     [string]$PlateActor,
     [string]$CombatReports,
+    [string]$CombatWire,
     [switch]$CheckMissingWaterNoise,
     [switch]$CheckMovies,
     [switch]$MenuOnly
@@ -101,6 +102,11 @@ $env:NWNANALOG_PLATE_ACTOR = $null
 if ($PlateActor) {
     if (!$CheckPlateInput) { throw 'The disclosed actor needs the installed plate inputs.' }
     $env:NWNANALOG_PLATE_ACTOR = (Resolve-Path -LiteralPath $PlateActor).Path
+}
+$env:NWNANALOG_COMBAT_WIRE = $null
+if ($CombatWire) {
+    if (!$CombatReports) { throw 'Damage packet checks need the combat tables and packet inputs.' }
+    $env:NWNANALOG_COMBAT_WIRE = (Resolve-Path -LiteralPath $CombatWire).Path
 }
 $env:NWNANALOG_COMBAT_REPORTS = $null
 if ($CombatReports) {
@@ -1043,8 +1049,11 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat ring accepted=127 overflow=1 removed=125 wrapped=ordered cap=exact high=both release=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat area release live=1 pending=1 reentry=empty retired=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat withdrawal pending=2 repeated=0 changed=0 live=1 mixed=2 targets=clean').Count -ne 2 -or
-        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat projection original=quiet active=1 anchor=ready gameObject=absent').Count -ne 2)) {
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX combat projection banner=94 active=1 anchor=ready gameObject=absent vertices=[1-9]\d*$').Count -ne 2)) {
         throw 'Missing exact CX combat text withdrawal or projection check.'
+    }
+    if ($CombatWire -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX combat damage packet=191 vertices=[1-9]\d* stale=2 retired=quiet hidden=quiet missing=quiet behind=quiet restored=1 withdrawn=1$').Count -ne 2) {
+        throw 'Missing isolated original CC3 projection and exact retirement.'
     }
     if ($CombatReports -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat target fields=5 high=both low=both numeric=matched oldest=1 cap=2 banner=separate full=refused short=refused unaligned=refused').Count -ne 2) {
         throw 'Missing full CX combat key checks.'

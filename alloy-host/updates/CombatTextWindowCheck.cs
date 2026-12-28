@@ -1,3 +1,4 @@
+using CX.Alloy.Db;
 using CX.Framework;
 using CX.Services.CombatText;
 using CX.Ui;
@@ -50,7 +51,7 @@ internal static class CombatTextWindowCheck
         return px;
     }
 
-    internal static void Run(ExtenderLog log, Action present, Action checkNameplates)
+    internal static void Run(ExtenderLog log, DbId camera, Action present, Action checkNameplates)
     {
         Original(present);
         var before = UiHost.Windows.ToArray();
@@ -110,6 +111,7 @@ internal static class CombatTextWindowCheck
                 present();
                 if (PeakRequest(cached: cached) != original || CombatTextService.StandaloneIds().Length != 0)
                     throw new InvalidDataException("An earlier combat note entered the next area.");
+                CombatTextReceiptCheck.Damage(log, camera, present);
             }
             finally { CombatTextService.ReleaseStandalone(); }
             if (!UiHost.Windows.SequenceEqual(before) || CombatTextKnobs.G.Status != null ||

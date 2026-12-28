@@ -124,7 +124,7 @@ namespace CX.Services.Nameplate
     }
 
     // Inputs borrowed by the original PlateTable.Refresh for one frame.
-    internal static class WindowPlateInputs
+    internal static partial class WindowPlateInputs
     {
         private static PlateInput Area => NameplateService.StandaloneInput ??
             throw new InvalidOperationException("No nameplate area.");

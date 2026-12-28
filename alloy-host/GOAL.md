@@ -2181,6 +2181,12 @@ Verified origin/perf/alloy-renderer at e56cdd7ff012e853b121280a05cc6e6cf4cc65cc 
 
 On nwnanalog/update-v0186 allow only partial declarations in FloatyTable.cs, sharing the original enqueue operation and its success result, attaching the actual key at publication and slot adoption, passing that key to the selected Rust input, and notifying retirement, expiry and area clear. Use project FloatyTable.Bridge.cs and CombatTextCapture.Bridge.cs for the borrowed callback identity, limited to the current table on this synchronous call, exact withdrawal from pending and live storage, the existing active-ID and lifetime checks and the release of retired entries. Keep the original game API, Rust decisions, callback, color parser, ring lock, capacity, drop order and clocks unchanged. Use the existing NWNAnalog combat event, withdrawal and active-object producers to supply raw bytes and actual identities. No changes to game hooks, drawing or projection in this step.
 
+### 305. Use the current nameplate frame for the v0.18.6 combat draw
+
+Verified origin/perf/alloy-renderer at 51f26b7cfd7473fa5d7e5b50168dbf6c4c561df0 with matching standalone bundle f3d7694ff7bf2fbbd4e3a79262b07dca772707a5 before carrying the approved combat anchor input forward. In four visits the original draw advanced a real scripted banner. The published target had a projected point but no executable object, and the combat window submitted zero vertices. Separate callers passing the identity to NameplateNative.GameObject, the object to AnchorRaw and the live slot to WindowPlateInputs.GameObject failed CS1503. A partial NameplateNative failed CS0260. That facade requires game pointers and its numeric lookup alone cannot preserve the captured disclosure. An unrelated projection or a fabricated object cannot supply this input.
+
+On nwnanalog/update-v0186 permit only selecting the existing plate frame input in CombatTextService.cs and resolving the actual slot identity in place of the game pointer in the standalone draw. Use the project nameplate bridge and CombatTextAnchor.Bridge.cs for the exact disclosed target. Keep the original executable pointer checks and CX viewport, projection, clipping, behind-camera test, text placement, animation, glyphs, batch and lifetime decisions. No changes to the table, rendering algorithms, shaders or diagnostic counters.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

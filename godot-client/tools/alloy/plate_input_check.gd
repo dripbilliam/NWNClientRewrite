@@ -246,7 +246,7 @@ func exercise(fixture: Dictionary, install: String) -> void:
 	speech.clear()
 	delivered.clear()
 	_highlight_order(current, tell, following)
-	exercise_quick(fixture.quick, current, install)
+	exercise_quick(fixture.quick, current, install, fixture.get("combat", {}))
 
 func _highlight_order(current: Dictionary, tell: Dictionary, following: Dictionary) -> void:
 	var keys := preload("res://systems/native_key_bindings.gd").new()
@@ -372,7 +372,7 @@ func _tab_feedback(current: Dictionary, actor: Dictionary) -> Dictionary:
 	ui.free()
 	return receipt
 
-func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> void:
+func exercise_quick(quick: Dictionary, current: Dictionary, install: String, wire: Dictionary) -> void:
 	var catalog := Catalog.new()
 	if not catalog.mount_install(install):
 		check(false, "Mount original sound set catalog")
@@ -395,6 +395,10 @@ func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> 
 		var received := preload("res://tools/alloy/combat_packet_check.gd").collect(reports, catalog, text)
 		check(received.size() == 2, "Original combat damage and scripted banner")
 		damage_bands.combat = received
+		if not wire.is_empty():
+			var actual := preload("res://tools/alloy/combat_packet_check.gd").damage_receipt(wire, catalog, text)
+			check(not actual.is_empty(), "Original CC3 through current host and disclosed actor")
+			damage_bands.damageReceipt = actual
 	var disclosure := OS.get_environment("NWNANALOG_PLATE_ACTOR")
 	if not disclosure.is_empty():
 		var capture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(disclosure))

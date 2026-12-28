@@ -1,5 +1,5 @@
 extends RefCounted
-# Two independent original-server captures. The earlier CC3 report predates
+# Independent original-server captures. The earlier CC3 report predates
 # disclosure tokens and supplies the formatted payload only.
 const Feedback = preload("res://systems/native_data/combat_feedback.gd")
 const Floating = preload("res://systems/native_script_floating.gd")
@@ -67,3 +67,54 @@ static func collect(folder: String, catalog, text) -> Array:
 	owner.close()
 	owner.free()
 	return result
+
+# Replay the original CC3 through the current producer in its own disclosure
+# scope. No fields from the other reports identify this creature.
+static func damage_receipt(wire: Dictionary, catalog, text) -> Dictionary:
+	var frame: Dictionary = wire.frame
+	var row: Dictionary = wire.row
+	var targets: Dictionary = frame.message.nativeFloatyTargets
+	var tables := {}
+	for name in preload("res://systems/native_render/creature_stream.gd").ACTOR_RULE_TABLES:
+		tables[name] = TwoDA.new().parse(catalog.get_resource(name, 2017).get_string_from_ascii())
+	var appearance := preload("res://systems/native_data/creature_appearance.gd").new()
+	var plan := appearance.plan(row, tables)
+	if plan.is_empty(): return {}
+	var pieces := preload("res://systems/native_data/creature_appearance.gd").body_pieces(plan)
+	if pieces.is_empty(): return {}
+	var model := preload("res://systems/native_data/creature_appearance.gd").available_model(pieces[0], catalog)
+	if model.is_empty(): return {}
+
+	var observed := []
+	var ui := preload("res://systems/native_gameplay_ui.gd").new()
+	ui.generation = int(frame.generation)
+	ui.area_id = int(row.areaId)
+	ui.native_connection_query = func(): return targets.connection
+	ui.alloy_party = true
+	var previous: Dictionary = text.objects
+	text.objects = {}
+	ui.text = text
+	ui._update_disclosures([row], [])
+	var plates := Plates.new()
+	plates.setup(ui)
+	plates.combat_received.connect(func(scope: Array, who: Array, line: PackedByteArray, font: String, colour: Vector3):
+		if scope != [int(targets.connection), ui.generation, ui.area_id] \
+				or who != Plates.Anchor.witness(ui.overhead_source(int(row.id))): return
+		var note := _note(who[0], line, font, colour)
+		note.witness = who
+		note.area = ui.area_id
+		note.type = int(row.objectType)
+		note.position = row.replicated.position
+		note.model = model
+		observed.append(note))
+	var feedback := Feedback.new()
+	feedback.text = text
+	feedback.combat_text = plates.combat_feedback
+	feedback.format(frame.message)
+	var queued := plates.pending_combat_inputs()
+	ui._update_disclosures([], [int(row.id)])
+	var retained := plates.pending_combat_inputs()
+	plates.close()
+	ui.free()
+	text.objects = previous
+	return observed[0] if observed.size() == 1 and queued == 1 and retained == 0 else {}

@@ -287,6 +287,113 @@ internal static class CombatTextReceiptCheck
         Console.WriteLine("CX combat withdrawal pending=2 repeated=0 changed=0 live=1 mixed=2 targets=clean");
     }
 
+    // A controlled projection point from the installed model, shared by
+    // both isolated draw tests. Live gameplay supplies the lifted anchor.
+    private static void Head(PlateObject source, string modelName)
+    {
+        var model = ModelCache.Acquire(modelName) ?? throw new InvalidDataException("Missing combat model.");
+        try
+        {
+            int head = model.Find("HeadConjure");
+            if (head < 0) throw new InvalidDataException("Missing combat model head.");
+            source.Anchor = source.Position + DbAnim.ModelRestPosition(model, head);
+        }
+        finally { ModelCache.Release(model); }
+    }
+
+    private sealed record DamageSource(uint Id, byte[] Line, string Font, float[] Rgb, long[] Witness,
+        uint Area, byte Type, float[] Position, string Model);
+
+    internal static void Damage(ExtenderLog log, DbId camera, Action present)
+    {
+        if (Environment.GetEnvironmentVariable("NWNANALOG_COMBAT_WIRE") is not { Length: > 0 }) return;
+        string path = Environment.GetEnvironmentVariable("NWNANALOG_PLATE_RECEIPTS")!;
+        using var data = JsonDocument.Parse(File.ReadAllBytes(path + ".bands"));
+        var note = data.RootElement.GetProperty("damageReceipt").Deserialize<DamageSource>(JsonSerializerOptions.Web)!;
+        if (note.Id != uint.MaxValue || note.Area != 2147483685 || note.Type != 5 || note.Model != "pme0" ||
+            note.Witness is not [uint.MaxValue, > 0, > 0] || note.Position.Length != 3 ||
+            !note.Position.All(float.IsFinite) || !note.Rgb.SequenceEqual(new float[] { 1, 1, 1 }) ||
+            !note.Line.AsSpan().SequenceEqual(Convert.FromBase64String("PGP/ZgE+MTwvYz4=")) ||
+            note.Font != "fnt_floaty_smal" || !CombatTextNative.IsDamageFont(note.Font))
+            throw new InvalidDataException("Unexpected current damage receipt.");
+        var source = new PlateObject
+        {
+            Area = note.Area, Type = note.Type, Id = note.Id, Visible = true,
+            NativeLifetime = note.Witness[1], KnownLifetime = note.Witness[2],
+            Position = new(note.Position[0], note.Position[1], note.Position[2])
+        };
+        var key = source.Identity;
+        Head(source, note.Model);
+        var anchor = source.Anchor!.Value;
+        var input = new PlateInput { Camera = camera, Area = source.Area };
+        input.Objects.Add(source.Id, source);
+        var pos = DbCamera.PosOf(camera);
+        var rot = DbCamera.RotOf(camera);
+        var offset = System.Numerics.Vector3.UnitZ * 6;
+        var window = CX.Ui.UiHost.Windows.Single(w => w.DrawContent?.Method.DeclaringType == typeof(CombatTextService));
+        int Draw() => InteractFeedbackCheck.Vertices(window, present);
+        void Quiet(string reason)
+        {
+            if (Draw() != 0) throw new InvalidDataException($"Unexpected damage vertices with {reason}.");
+            Live(1);
+        }
+
+        NameplateWindowCheck.Inactive();
+        NameplateService.InstallStandalone(log, input);
+        try
+        {
+            Live(0);
+            DbCamera.SetOrientation(camera, System.Numerics.Quaternion.Identity);
+            DbCamera.SetPosition(camera, anchor + offset);
+            var life = CombatTextKnobs.Life;
+            if (life.Enforced || !life.Enforce("6000")) throw new InvalidDataException("No damage duration hold.");
+            try
+            {
+                var colour = new Vec3 { X = note.Rgb[0], Y = note.Rgb[1], Z = note.Rgb[2] };
+                if (!CombatTextService.CaptureStandalone(source, note.Line, Encoding.Latin1.GetBytes(note.Font), colour) ||
+                    CombatTextService.StandalonePendingCount != 1) throw new InvalidDataException("Missing CC3 capture.");
+                int vertices = Draw();
+                Live(1);
+                if (vertices <= 0 || CombatTextService.StandalonePendingCount != 0 ||
+                    NameplateNative.GameObject(source.Id) != 0 || CombatTextService.StandaloneIds() is not [uint.MaxValue])
+                    throw new InvalidDataException("Missing CX damage draw.");
+                source.NativeLifetime += 1L << 32;
+                if (!WindowPlateInputs.AnchorRaw(source, out _, out _)) throw new InvalidDataException("Lost anchor.");
+                Quiet("reused object");
+                source.NativeLifetime = key.NativeLifetime;
+                source.KnownLifetime += 1L << 32;
+                Quiet("renewed disclosure");
+                source.KnownLifetime = key.KnownLifetime;
+                source.Retired = true;
+                Quiet("retired target");
+                source.Retired = false;
+                source.Visible = false;
+                Quiet("hidden target");
+                source.Visible = true;
+                source.Anchor = null;
+                Quiet("no anchor");
+                source.Anchor = anchor;
+                DbCamera.SetPosition(camera, anchor - offset);
+                if (!WindowPlateInputs.AnchorRaw(source, out _, out _)) throw new InvalidDataException("No mirrored point.");
+                Quiet("target behind camera");
+                DbCamera.SetPosition(camera, anchor + offset);
+                if (Draw() <= 0 || CombatTextService.WithdrawStandalone(key.Id, key.NativeLifetime, key.KnownLifetime) != 1 ||
+                    Draw() != 0 || CombatTextService.StandaloneIds().Length != 0)
+                    throw new InvalidDataException("Damage text did not recover or retire.");
+                Live(0);
+                Console.WriteLine($"CX combat damage packet=191 vertices={vertices} stale=2 retired=quiet hidden=quiet missing=quiet behind=quiet restored=1 withdrawn=1");
+            }
+            finally { life.Release(); }
+        }
+        finally
+        {
+            DbCamera.SetPosition(camera, pos);
+            DbCamera.SetOrientation(camera, rot);
+            NameplateService.ReleaseStandalone();
+        }
+        NameplateWindowCheck.Inactive();
+    }
+
     internal static void Run(ExtenderLog log, DbId camera, Action present)
     {
         if (Environment.GetEnvironmentVariable("NWNANALOG_COMBAT_REPORTS") is not { Length: > 0 } folder) return;
@@ -317,14 +424,7 @@ internal static class CombatTextReceiptCheck
             Policy(true);
             Live(0);
             Declined(); // no bubble anchor
-            var model = ModelCache.Acquire(modelName) ?? throw new InvalidDataException("Missing script model.");
-            try
-            {
-                int head = model.Find("HeadConjure");
-                if (head < 0) throw new InvalidDataException("Missing script model head.");
-                source.Anchor = source.Position + DbAnim.ModelRestPosition(model, head);
-            }
-            finally { ModelCache.Release(model); }
+            Head(source, modelName);
             source.Retired = true;
             Declined();
             source.Retired = false;
@@ -366,9 +466,9 @@ internal static class CombatTextReceiptCheck
                 int vertices = InteractFeedbackCheck.Vertices(combat, present);
                 Live(1);
                 if (!WindowPlateInputs.AnchorRaw(source, out _, out _) || NameplateNative.GameObject(source.Id) != 0 ||
-                    vertices != 0 || CombatTextService.StandaloneIds() is not [uint.MaxValue])
+                    vertices <= 0 || CombatTextService.StandaloneIds() is not [uint.MaxValue])
                     throw new InvalidDataException("Review the original combat projection with a live target.");
-                Console.WriteLine("CX combat projection original=quiet active=1 anchor=ready gameObject=absent");
+                Console.WriteLine($"CX combat projection banner=94 active=1 anchor=ready gameObject=absent vertices={vertices}");
                 Thread.Sleep(220);
                 present();
                 Live(0);
