@@ -260,6 +260,8 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
         if ($WithChild) {
             $draw
             '^CX widget child opens='
+            '^CX status child '
+            '^CX status repeat '
             '^CX placement child='
             '^CX placement drag='
             '^CX placement withdrawal='
@@ -268,6 +270,7 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             '^CX hydration root '
             '^CX hydration pending='
             '^CX hydration fade '
+            '^CX status loading '
             '^CX solver boot='
             '^CX solver native fixed='
             '^CX solver policy retained='
@@ -282,12 +285,14 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             '^CX visibility fade-in='
             '^CX visibility horizontal='
             '^CX scrollbar growth='
+            '^CX status settled '
             '^CX solver disposed groups='
             '^CX hydration overlay='
             '^CX hydration name-only '
             '^CX hydration ordinary '
             '^CX hydration oversized '
             '^CX color detached=clean$'
+            '^CX status detached=unhooked command=single$'
             '^CX feedback detached='
             '^CX widget current='
         }
@@ -684,6 +689,7 @@ foreach ($sessionLog in $log,$modelLog) {
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX chat overlap stock=(True|False) first=typing second=abort$').Count -ne 4) -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat module hours=3 early=3 drawn=3 midnight=retained stale=refused invalid=2 history=stable').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat incoming installed=2 dm=2 bytes=1 clipped=1 rejected=5 stale=refused borrowed=released').Count -ne 2 -or
+        ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX status chat gate=honored reply=local sent=0$').Count -ne 2) -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat outgoing sends=11 focus=30 channels=6 tells=5 suppressed=4 echo=bytes identity=retained prefill=3 feedback=3').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX chat portrait image=po_hu_m_28_t medium=[1-9]\d*x[1-9]\d* clipped=1 hit=matched$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat portrait click current=1 offline=0 prefill=2 messages=0').Count -ne 2 -or

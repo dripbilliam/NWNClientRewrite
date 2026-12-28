@@ -43,6 +43,7 @@ internal sealed class RendererSession : IDisposable
         // Only the bound server context can arm it in this application.
         if (!_policyRegistered)
         {
+            NuiStatus.Register();
             CX.Services.Nui.CxWindows.Init(_log, Hooks);
             CX.Services.Nui.NuiWindowPlace.Init(_log, Hooks);
             _policyRegistered = true;

@@ -23,6 +23,7 @@ internal static class WindowWidgetCheck
         using var owner = open();
         nint ctx = owner.Live.Context;
         WindowSolverCheck.Start(log, ctx);
+        WindowStatusCheck.Open();
         string id = child.GetProperty("id").GetString()!;
         var layout = child.GetProperty("layout");
         long frames = NuiFlush.StandaloneFrames, commands = NuiFlush.StandaloneCommands;
@@ -61,6 +62,7 @@ internal static class WindowWidgetCheck
                 NuiFlush.StandaloneFrames - frames != 7 || NuiFlush.StandaloneCommands <= commands || owner.Queued != 0)
                 throw new InvalidDataException("Session did not publish the rendered child button.");
 
+            WindowStatusCheck.Child();
             string windowName = "JsonWindow::" + id;
             if (!NuiKnobs.Enabled.V || !NuiKnobs.Snap.V || !NuiKnobs.FitScreen.V)
                 throw new InvalidDataException("Missing CX window placement settings.");
@@ -161,6 +163,7 @@ internal static class WindowWidgetCheck
         owner.Dispose();
         WindowSolverCheck.Released(ctx);
         WindowColorCheck.Released(ctx);
+        WindowStatusCheck.Released();
         if (NuiHapticsService.FeedbackOwner != 0 || NuiHapticsService.ReadFeedback() != default ||
             !before.SequenceEqual(CX.Ui.UiHost.Windows))
             throw new InvalidDataException("CX retained feedback after the child session.");
@@ -267,6 +270,7 @@ internal static class WindowWidgetCheck
             feedback.Feedback == null || feedback.Press == null ||
             !WindowFeedbackCheck.Submitted(feedback.Press, feedback.Feedback) || RustHost.NuiHydrationRects(rects) != 0)
             throw new InvalidDataException("CX lost the loading overlay or retained stale rectangles.");
+        WindowStatusCheck.Loading();
         int vertices = feedback.Feedback.VertexCount;
         int updates = 0;
         foreach (var entry in incoming.RootElement.GetProperty("updates").EnumerateArray())
@@ -295,6 +299,7 @@ internal static class WindowWidgetCheck
         solver.Rebind(ctx, body, width, height, frames[8], Draw, present);
         WindowColorCheck.Run(input, body, path, frames[8], Draw, present);
         WindowScrollCheck.Run(ctx, body, width, height, present);
+        WindowStatusCheck.Settled();
         using var destroy = JsonDocument.Parse(frames[11]);
         var removed = destroy.RootElement;
         if (removed.GetProperty("kind").GetString() != "nui-destroy" ||

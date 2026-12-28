@@ -1887,6 +1887,12 @@ Verified origin/perf/alloy-renderer at e8a34c84185e4f4eeeb039e8ffc3eb7aa1dbd837 
 
 Self-approve only a Windows child module declaration and one scoped codepoint input lookup in rust/cx_host/src/services/nui/color.rs on nwnanalog/update-v0186. Keep the native function, queue, session codepoint and release bindings in color/color_bridge.rs and the separate project bridges. Register CX's own width, edit, text block, clear and draw-list text callbacks on the actual Nuklear library. Leave recognition, mapping, measurement, wrapping state, per-piece placement, settings, clearing and original game behavior unchanged. No generated changes or edits to the pristine checkout.
 
+### 257. Bind the original #56 v0.18.6 /nui report through its public status slot
+
+Verified origin/perf/alloy-renderer at 92de86386940601715a1ba3e0c3c24c5d389955a and matching standalone bundle 7128d2674b1bad383dca9e3c4924f6b8c58341b8. The isolated --nui-status-original client with Settings.Load, UiCategory.Declare and real HookService reported a 324-character settings list with commands enabled. NuiService.Initialize registered the correct report but then tried all the original executable services. With no matching game executable, the solver changed from healthy to broken, counting stayed off and two feedback windows were registered without a queue. Standalone initialization needs a healthy solver and registers the feedback pair for the real context. The default closed command gate correctly declined /nui.
+
+Self-approve only project-side access in NuiStatus.Bridge.cs to bind the exact private static string NuiService.Status() callback to the existing public NuiKnobs.G.Status slot during standalone registration. The original class is sealed and non-partial. Keep the group, command, gate, counters, formatting, resets, chat reply, game behavior and both CX trees unchanged. No new command, private field access, replacement report or separate status state.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
