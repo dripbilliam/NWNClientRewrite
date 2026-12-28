@@ -46,6 +46,7 @@ internal sealed class RendererSession : IDisposable
             NuiStatus.Register();
             CX.Services.Nui.CxWindows.Init(_log, Hooks);
             CX.Services.Nui.NuiWindowPlace.Init(_log, Hooks);
+            new CX.Services.CombatText.CombatTextService().Initialize(_log, Hooks);
             new CX.Services.Nameplate.NameplateService().Initialize(_log, Hooks);
             _policyRegistered = true;
         }
