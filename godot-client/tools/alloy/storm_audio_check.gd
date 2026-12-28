@@ -71,11 +71,12 @@ func finish() -> bool:
 	var kind: int = catalog.resource_kind("gui_open", 4)
 	print("CX UI sound kind=", kind, " WAV=", raw, " PCM=", generated)
 	if played != 3 or raw.get("gui_spell_erase") != 2 or raw.get("gui_spell_mem") != 6: ok = false
-	if raw.get("gui_close") != 2 or generated.get("gui_close") != 2: ok = false
+	# Each installed visit also closes and reopens Quickcast with Shift+F12.
+	if raw.get("gui_close") != 2 or generated.get("gui_close") != 4: ok = false
 	if kind == 1:
-		if generated.get("gui_open") != 4 or raw.get("gui_open") != 2: ok = false
+		if generated.get("gui_open") != 6 or raw.get("gui_open") != 2: ok = false
 	elif kind == 2:
-		if generated.has("gui_open") or raw.get("gui_open") != 6: ok = false
+		if generated.has("gui_open") or raw.get("gui_open") != 8: ok = false
 	else: ok = false
 	world_audio.close()
 	if world_audio.alloy_ui_sound(1, "gui_open", PackedByteArray(), 0): ok = false

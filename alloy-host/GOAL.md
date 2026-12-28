@@ -2061,6 +2061,12 @@ Verified origin/perf/alloy-renderer at 0244214fd4b07522722a3c3ad02812ff0bf32ca8 
 
 On nwnanalog/update-v0186 limit managed/Services/Chat/VoiceMenu.cs to a partial declaration and raw category presence, identity and child field access at Observe and Rows. Keep the binding and release of input, existing catalog skin and held face in the project VoiceMenu.Bridge.cs. Use the installed child order, hotkey and localized text including missing translations. Keep CX in charge of the one observer, row filtering, opening and selection sounds, window draw, native Rust panel, hits, placement and selection. ChatVoice.cs registers the original window, routes the child index and revision, and retires only that window and its inputs. No simulated pointers, altered game hooks, Rust edits or changes to the original checkout.
 
+### 285. Self-approved #39 v0.18.6 spell shortcut key lookup
+
+Verified origin/perf/alloy-renderer at 593a32232c970e267b85c62c3c2428bb79a54fc1 and matching isolated CX bundle d87206c975d3e9723189f223e3baaa47c6917162 before this exception. SpellbookWindows bound the installed player's physical keys before the original Initialize. On entry and return in both catalogs, Shift+F12 parsed through the window as 4194343 and modifier 3. RefreshKeys stored 0 and the registered spell consumer did not resolve. The three-argument KeyNames.ParseChord always passes null for the window. The private RefreshKeys, BuffReloadKeys and BuffSetKey call that same overload directly. A separate bridge alone cannot provide its fourth argument. Replacing the stored chord, overwriting the service's codes after parsing, registering another consumer or changing everyone's key source would bypass CX or mix owners.
+
+On nwnanalog/update-v0186 keep the window access in managed/Services/Spellbook/SpellbookKeys.Bridge.cs. Only the three parser calls in SpellbookService.RefreshKeys and one each in SpellbookService.AutoBuff.cs BuffReloadKeys and BuffSetKey may receive the existing KeyNames.WindowKeys of the same admitted player. Unattached and original game calls keep the null source. Preserve parser, format, storage, assignments, priorities, modifier rules, conflicts, dispatch and actions. This does not authorize capture, mouse state or dispatch changes. No edits to the pristine tree.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

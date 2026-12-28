@@ -230,6 +230,8 @@ namespace NWNAnalog.Upgrade
             _audio.Verify();
             SpellbookService.RememberCastOwner();
             Dispose();
+            if (KnobPanelService.StandalonePanel?.WindowInput != null || _windows.Installed)
+                throw new InvalidDataException("Retained spell window key owner.");
             _bar.VerifyReleased();
             SpellbookService.CheckPreparationRelease(_preparation, _reentry);
             SpellbookService.CheckCastRelease(_casts, _reentry);

@@ -112,18 +112,15 @@ namespace NWNAnalog.Upgrade
             {
                 SpellbookKnobs.Enabled.SetTransient(true);
                 SpellbookKnobs.Sounds.SetTransient(false);
-                SpellbookService.InstallStandalone(log, hooks, player, input);
-                try
-                {
-                    SpellbookService.ToggleSpellbook();
-                    present();
-                    SpellbookService.CheckChoice(bar, reentry, present, registry);
-                    RustHost.SpellUnpackId(bar.Requests.Single().Packed, out ushort spell, out _, out _, out _, out _);
-                    var info = SpellbookNative.GetSpellInfo(spell) ?? throw new InvalidDataException("Missing assigned spell.");
-                    assignedIcon = info.Icon;
-                    assignedTitle = info.Name;
-                }
-                finally { SpellbookService.ReleaseStandalone(player); }
+                using var windows = new SpellbookWindows(player, input, () => SpellbookService.CheckSettingsKeys(input));
+                windows.Activate(log, hooks);
+                SpellbookService.ToggleSpellbook();
+                present();
+                SpellbookService.CheckChoice(bar, reentry, present, registry);
+                RustHost.SpellUnpackId(bar.Requests.Single().Packed, out ushort spell, out _, out _, out _, out _);
+                var info = SpellbookNative.GetSpellInfo(spell) ?? throw new InvalidDataException("Missing assigned spell.");
+                assignedIcon = info.Icon;
+                assignedTitle = info.Name;
             }
             finally
             {

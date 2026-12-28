@@ -54,10 +54,21 @@ public sealed partial class SpellbookService
         var keys = KnobPanelService.StandalonePanel?.WindowInput ?? throw new InvalidDataException("Lost player keys.");
         KeyNames.ParseChord(SpellbookKnobs.QuickcastKey.V, out int code, out int mods, keys.Keys);
         if (code != keys.F12 || code == 0) throw new InvalidDataException("Missing installed F12.");
+        if (_s.QcKeyCode != code || _s.QcKeyMods != mods || UiHost.ResolveChord(code) != _chord ||
+            !_s.Qc.Open || !KnobFile.Holding)
+            throw new InvalidDataException("Missing physical CX Quickcast binding.");
+        UiHost.FireChords(keys.F12, 0);
+        if (!_s.Qc.Open) throw new InvalidDataException("Quickcast ignored its Shift requirement.");
         WindowInput.Shift = true;
         try
         {
-            Console.WriteLine($"CX spell chord key={code} registered={_s.QcKeyCode} owns={UiHost.ResolveChord(code) == _chord} required={mods} window={WindowInput.Modifiers} mouse={SpellbookNative.GetModState()}");
+            bool used = StandaloneKey(keys.F12);
+            Console.WriteLine($"CX spell window key={keys.F12} taken={used} quickcastOpen={_s.Qc.Open}");
+            UiHost.FireChords(keys.F12, WindowInput.Modifiers);
+            if (_s.Qc.Open) throw new InvalidDataException("Shift+F12 did not hide Quickcast.");
+            UiHost.FireChords(keys.F12, WindowInput.Modifiers);
+            if (!_s.Qc.Open) throw new InvalidDataException("Shift+F12 did not reopen Quickcast.");
+            Console.WriteLine($"CX spell chord toggle=both plain=quiet key={code} registered={_s.QcKeyCode} owns={UiHost.ResolveChord(code) == _chord} required={mods} window={WindowInput.Modifiers} mouse={SpellbookNative.GetModState()}");
         }
         finally { WindowInput.Shift = false; }
     }
