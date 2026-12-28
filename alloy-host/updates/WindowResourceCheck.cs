@@ -35,6 +35,7 @@ internal static class WindowResourceCheck
                 disclosed, looks, NuiItemIcons.LoadStandalone, null);
             var item = new HoverItemCheck();
             session.StartHeld(log, item.Subject, item.Item);
+            LoginCheck.Nui(path);
             nint ctx = session.Owner.Live.Context;
             void Receive(int i) => session.Receive(Encoding.UTF8.GetBytes(frames[i]));
             void Frame(bool visible = true)

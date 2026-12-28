@@ -7,7 +7,10 @@ const positive = n => Number.isSafeInteger(n) && n > 0;
 const endpoint = '127.0.0.1:5135';
 const command = '-native-nui';
 const loginProperties = [['CX_ENABLED',1],['cx_cap_itemicon',1],['cx_cap_lookicon',1],['cx_cap_nuirender',1],['cx_cap_modelview',9],
- ['cx_cap_heldpick',2],['cx_cap_heldimage',3],['cx_cap_drag',1],['cx_cap_menu',1],['cx_cap_card',9],['cx_cap_policy',1]];
+ ['cx_cap_heldpick',2],['cx_cap_heldimage',3],['cx_cap_drag',1],['cx_cap_menu',1],['cx_cap_policy',1]];
+const card = 'cx_cap_card';
+const installed = [['cx_cap_sky',2],['cx_cap_lut',1]];
+const optional = [['cx_cap_palette',1],['cx_cap_nameplate',1],['cx_cap_map',1]];
 const mirrorEvents = ['A147','A408','D147','D408','A153','D153','A247','D247'];
 const menuIds = ['inspect','away','escape','enter','keypad','withdraw'];
 const menuSends = ['menu;inspect','menu;','menu;','menu;enter','menu;keypad'];
@@ -312,9 +315,10 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
 
  // The device announces before the area and the first fixture request. Keep
  // only successful sends from this admission, including zero withdrawals.
- const properties = loginProperties.map(([name]) => name);
- if (report.serverNuiTravel) properties.push('cx_version');
+ const properties = [...loginProperties, ...installed, ...optional].map(([name]) => name);
+ properties.push(card, 'cx_version', 'cx_sky_state', 'cx_sky_refused', 'cx_sky_held', 'cx_sky_report');
  p.announcements = [];
+ p.updatedProperties = 0;
  const send = session.peer.sendGameMessage.bind(session.peer);
  session.peer.sendGameMessage = async (bytes, ...options) => {
   const major = bytes[1], minor = bytes[2];
@@ -352,8 +356,14 @@ function attach(report, session, connection, Reader, readNuiJson, current) {
     const entry = {name, value:packet.readInt32LE(15 + name.length), login:!!session.nativeCxLogin};
     const result = await send(bytes, ...options);
     if (current() && !session.closed && session.nativeCxDevice === owner) {
-     if (name === 'cx_version') {
-      if (p.versionMessage) reject();
+     // Capabilities.Refresh repeats the version and includes zero withdrawals.
+     // Only the accepted login establishes the set for this connection.
+     if (!entry.login) {
+      if (!p.versionMessage || name === 'CX_ENABLED' ||
+          (name === 'cx_version' && entry.value !== p.versionMessage.value)) reject();
+      p.updatedProperties++;
+     } else if (name === 'cx_version') {
+      if (p.versionMessage || p.announcements.length !== 1 || p.announcements[0].name !== 'CX_ENABLED') reject();
       p.versionMessage = entry;
      } else if (p.announcements.length < 32) p.announcements.push(entry);
      else p.announcementsOverflow = true;
@@ -1021,28 +1031,37 @@ function verifyMenus(p, trial) {
 
 function verifyLogin(p) {
  const caps = p?.announcements;
- if (!Array.isArray(caps) || p.announcementsOverflow ||
-     caps.length !== loginProperties.length || !loginProperties.every(
-      ([name,value]) => caps.some(entry => entry?.login === true && entry.name === name && entry.value === value))) return false;
- return true;
+ const version = p?.versionMessage;
+ if (!Array.isArray(caps) || p.announcementsOverflow || version?.name !== 'cx_version' ||
+     // The v16 project used the SDK's default assembly version. CX packs an
+     // unrecognised build suffix as zero. The v18 project pins v0.18.6.
+     version.login !== true || ![0, 1000000, 16005, 16006, 18006].includes(version.value) ||
+     new Set(caps.map(entry => entry?.name)).size !== caps.length) return false;
+ const expected = [...loginProperties, [card, version.value === 18006 ? 10 : 9]];
+ if (version.value === 18006) expected.push(...installed);
+ const allowed = [...expected, ...optional];
+ return expected.every(([name]) => caps.some(entry => entry?.name === name)) &&
+  caps.every(entry => entry?.login === true &&
+   allowed.some(([name,value]) => entry.name === name && entry.value === value));
 }
 
 function verifyVisits(report, trial, p) {
  if (!report.serverNuiTravel)
   return report.areas?.length === 1 && !p.crossing && !p.rejoin && !trial?.firstRelease && !trial?.visits?.length;
  const back = p.rejoin, crossing = p.crossing, visits = trial?.visits;
- if (!report.serverNuiModelFixture || !p.released || !back?.released || back.rejected || back.chat ||
+ if (!report.serverNuiModelFixture || !verifyLogin(p) || !p.released || !back?.released || back.rejected || back.chat ||
      back.sent !== 0 || back.writes !== 0 || !verifyLogin(back) ||
-     p.versionMessage?.name !== 'cx_version' || p.versionMessage.login !== true ||
-     !Number.isSafeInteger(p.versionMessage.value) || p.versionMessage.value < 0 ||
      !isDeepStrictEqual(p.versionMessage,back.versionMessage) || !crossing || crossing.sent !== p.sent ||
      !positive(back.connection) || back.connection <= p.connection || report.areas?.length !== 3 ||
      !Array.isArray(visits) || visits.length !== 3 || !visits.every((v,i) => {
       const area = report.areas[i];
+      const owner = i === 2 ? back : p;
+      const initial = owner.announcements.length + 1;
       return positive(v?.connection) && v.connection === area?.connection && positive(v.generation) &&
        v.generation === area.generation && positive(v.area_id) && v.area_id === area.id &&
        positive(v.actor) && v.device?.connection === v.connection && positive(v.device.session) &&
-       v.device.properties === loginProperties.length + 1 && v.retired === i && v.pending === 0 &&
+       Number.isSafeInteger(v.device.properties) && v.device.properties >= initial &&
+       v.device.properties <= initial + owner.updatedProperties && v.retired === i && v.pending === 0 &&
        v.transport?.connection === v.connection && v.transport.native_only === true &&
        v.transport.closed === false && v.transport.pending === 0;
      })) return false;
@@ -1061,6 +1080,7 @@ function verifyVisits(report, trial, p) {
   a.jar === before.jarTexture && a.creature === before.houndTexture && a.submitted === trial.resumed.submitted &&
   a.slots === 8 && b.slots === a.slots && a.transport.sent === p.sent - 1 && positive(a.transport.received) &&
   isDeepStrictEqual(a.transport,b.transport) && a.device.session === b.device.session &&
+  b.device.properties >= a.device.properties &&
   a.area_id !== b.area_id && b.area_id === crossing.areaId &&
   b.generation === a.generation + 1 && b.generation === crossing.generation &&
   b.submitted > a.submitted && b.uses > a.uses + 1 && b.retiredModels === a.retiredModels + 1 &&
@@ -1429,4 +1449,4 @@ function verify(report, value) {
   last?.generation === -1 && last.nui === null && last.faults === 0);
 }
 
-module.exports = {attach, verify, command};
+module.exports = {attach, verify, verifyLogin, command};

@@ -386,10 +386,11 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
 }
 
 $env:NWNANALOG_CHAT_FEEDBACK = $null
-function Test-AlloyMenuEvent {
-    & node --test --test-name-pattern="CX menu policy event" "$source/tools/alloy/cx_device_check.mjs"
-    if ($LASTEXITCODE) { throw 'CX menu event did not survive device transport.' }
+function Test-AlloyDeviceEvents {
+    & node --test --test-name-pattern="CX menu policy event|CX installed NUI login" "$source/tools/alloy/cx_device_check.mjs"
+    if ($LASTEXITCODE) { throw 'CX login or menu event did not survive device transport.' }
     [IO.File]::WriteAllBytes($menuReceipt, [byte[]]@())
+    if ($CheckNuiChild) { [IO.File]::WriteAllBytes($loginReceipt, [byte[]]@()) }
 }
 function Test-AlloyTabAttack {
     & node "$source/tools/alloy/tab_attack_check.mjs" $env:NWNANALOG_SPELL_PLAYERS
@@ -398,6 +399,10 @@ function Test-AlloyTabAttack {
     if ($LASTEXITCODE) { throw 'CX tracked-target cancellation failed on the local server.' }
 }
 
+if ($CheckNuiChild) {
+    $loginReceipt = "$env:NWNANALOG_CHECK_CHILD.login.json"
+    [IO.File]::WriteAllBytes($loginReceipt, [byte[]]@())
+}
 $menuReceipt = "$env:NWNANALOG_SPELL_PLAYERS.menu-event"
 [IO.File]::WriteAllBytes($menuReceipt, [byte[]]@())
 $attackReceipt = "$env:NWNANALOG_SPELL_PLAYERS.tab-attack"
@@ -590,7 +595,7 @@ function Test-AlloyChatOutput {
 
 Test-AlloyChatOutput
 Test-AlloyTabAttack
-Test-AlloyMenuEvent
+Test-AlloyDeviceEvents
 [IO.File]::WriteAllText($cancelReceipt, '')
 [IO.File]::WriteAllText($attackReceipt, '')
 $env:NWNANALOG_CHAT_FEEDBACK = "$env:NWNANALOG_SPELL_PLAYERS.feedback"
@@ -662,7 +667,7 @@ if ($rc -or
 
 Test-AlloyChatOutput
 Test-AlloyTabAttack
-Test-AlloyMenuEvent
+Test-AlloyDeviceEvents
 
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-preparation
 if ($LASTEXITCODE) { throw 'CX spell preparation failed in the installed Chapter 1 server session.' }

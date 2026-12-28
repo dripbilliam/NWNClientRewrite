@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter,once} from 'node:events';
 import {NativeCommandPump} from '../native-command-pump.mjs';
 import {createCxDeviceLink} from './cx_device_link.mjs';
+import nui from './nui_receipts.cjs';
 import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
 import {writeGff,gffRecord} from '../../../src/gff_writer.js';
 import {NativeMessageWriter} from '../../../src/native_message.js';
@@ -194,6 +195,44 @@ test('CX Interact policy reaches the confirmed device unchanged before area admi
  await session.disconnect();
  assert.equal(retired(hold),false);
  assert.equal(privateFrames.length,3);
+});
+
+test('CX installed NUI login keeps the original capabilities across refreshes',
+ {skip:!process.env.NWNANALOG_CHECK_CHILD},async()=>{
+ const batches=JSON.parse(readFileSync(process.env.NWNANALOG_CHECK_CHILD+'.login.json','utf8'));
+ assert.equal(batches.length,3);
+ const {session,submit,receive,command,connection,sent}=linkFixture();
+ const report={endpoint:'127.0.0.1:5135',serverNuiTravel:true};
+ nui.attach(report,session,connection,null,null,()=>!session.closed);
+ try{
+  await submit();
+  const opened=once(session,'message'),delivery=receive(confirmation);
+  await opened;
+  for(const [i,properties] of batches.entries()){
+   for(const {Key:name,Value:value} of properties){
+    const field={kind:'cx-property',name,value};
+    const before=sent.length;
+    assert.equal(await command(field),true);
+    assert.equal(sent.length,before+1);
+    checkProperty(sent[before],field);
+   }
+   if(!i){await command(complete);await delivery;}
+   assert.equal(nui.verifyLogin(report.serverNuiProof),true);
+  }
+  const proof=report.serverNuiProof;
+  assert.equal(proof.versionMessage.value,18006);
+  assert.equal(nui.verifyLogin({...proof,versionMessage:{...proof.versionMessage,value:18005}}),false);
+  for(const name of ['cx_cap_sky','cx_cap_lut']){
+   assert.equal(nui.verifyLogin({...proof,announcements:proof.announcements.filter(p=>p.name!==name)}),false);
+  }
+  assert.equal(proof.announcements.length+1,batches[0].length);
+  assert.equal(proof.updatedProperties,batches[1].length+batches[2].length);
+  const card=proof.announcements.find(item=>item.name==='cx_cap_card');
+  assert.equal(card.value,10);
+  assert.equal(nui.verifyLogin({...proof,announcements:[...proof.announcements,card]}),false);
+  assert.equal(nui.verifyLogin({...proof,announcements:proof.announcements.filter(item=>item!==card)}),false);
+  assert.equal(nui.verifyLogin({...proof,announcements:proof.announcements.map(item=>item===card?{...item,value:9}:item)}),false);
+ }finally{await session.disconnect();}
 });
 
 test('CX menu policy event survives the native transport unchanged',async()=>{

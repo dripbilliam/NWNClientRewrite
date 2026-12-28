@@ -22,6 +22,38 @@ internal static class LoginCheck
         }
     }
 
+    // Use the same server window owner as OpenDevice. Keep only capability
+    // properties from the installed check, never the contact or any token.
+    internal static void Nui(string child)
+    {
+        var batches = new List<KeyValuePair<string, int>[]>();
+        var sent = new List<KeyValuePair<string, int>>();
+        void Batch(int card, bool login)
+        {
+            Require(sent.Select(p => p.Key).Distinct().Count() == sent.Count &&
+                sent.Count > 2 && sent[0].Key == (login ? "CX_ENABLED" : "cx_version") &&
+                sent[login ? 1 : 0].Equals(new KeyValuePair<string, int>("cx_version", 18006)) &&
+                sent.Contains(new("cx_cap_card", card)) && sent.Contains(new("cx_cap_modelview", 9)),
+                "NUI login or refresh");
+            batches.Add(sent.ToArray());
+            sent.Clear();
+        }
+        try
+        {
+            HotkeyHandshakeService.AcceptStandalone((key, value) => sent.Add(new(key, value)), (_, _) => { });
+            Batch(10, true);
+            Require(HotkeyServerLinkService.ReceiveStandalone("P6Gnui.cards=0"u8), "card hold");
+            Batch(0, false);
+            Require(HotkeyServerLinkService.ReceiveStandalone("P6Gnui.cards="u8), "card release");
+            Batch(10, false);
+        }
+        finally { HotkeyHandshakeService.StopStandalone(); }
+        Capabilities.Refresh();
+        Require(sent.Count == 0, "detached NUI output");
+        File.WriteAllBytes(child + ".login.json", System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(batches));
+        Console.WriteLine($"CX login NUI properties={batches[0].Length} card=10,0,10 modelview=9 detach=silent");
+    }
+
     internal static void Run(ExtenderLog log, bool installed)
     {
         var properties = new List<(string Name, int Value)>();
