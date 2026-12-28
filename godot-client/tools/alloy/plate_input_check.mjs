@@ -69,6 +69,7 @@ test('Alloy nameplate inputs from received chat, Quick Chat and installed locali
     const bytes = fs.readFileSync(path.join(work, 'receipts.json'));
     assert.equal(JSON.parse(bytes).length, 77);
     fs.writeFileSync(process.argv[3], bytes);
+    fs.copyFileSync(path.join(work, 'receipts.json.bands'), process.argv[3] + '.bands');
   }
   console.log(result.checks + ' checks passed. Report ' + report);
 });

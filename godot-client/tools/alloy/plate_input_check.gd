@@ -22,6 +22,7 @@ var checks := 0
 var delivered: Array[Dictionary] = []
 
 var native_receipts: Array[Dictionary] = []
+var damage_bands: Dictionary = {}
 
 func _retain_delivered() -> void:
 	for line in delivered:
@@ -300,6 +301,18 @@ func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> 
 	if not catalog.mount_key(install.path_join("data/nwn_base.key"), install, 1):
 		check(false, "Mount original sound set catalog")
 		return
+	var bands := TwoDA.new().parse(catalog.get_resource("damagelevels", 2017).get_string_from_ascii())
+	text.publish_table("damagelevels", bands)
+	var rows: Array = bands.get("orderedRows", [])
+	check(rows.size() == 6, "Installed damagelevels rows")
+	damage_bands = {"revision":text.revision, "cells":[], "refs":[], "words":[]}
+	for index in rows.size():
+		var cell: String = rows[index].STRING_REF
+		var caption: Variant = Plates.Objects.damage_word(text, index)
+		check(cell.is_valid_int() and caption is String and not caption.is_empty(), "Installed band " + str(index))
+		damage_bands.cells.append(cell)
+		damage_bands.refs.append(cell.to_int())
+		damage_bands.words.append(caption)
 	var actor: Dictionary = quick.speaker
 	var id := int(actor.id)
 	var voices := Voices.new()
@@ -391,6 +404,12 @@ func _initialize() -> void:
 			quit(2)
 			return
 		stream.store_string(JSON.stringify(native_receipts, "", false, true))
+		stream.close()
+		stream = FileAccess.open(args["--receipts"] + ".bands", FileAccess.WRITE)
+		if stream == null:
+			quit(2)
+			return
+		stream.store_string(JSON.stringify(damage_bands, "", false, true))
 		stream.close()
 	var out := FileAccess.open(args["--report"], FileAccess.WRITE)
 	out.store_string(JSON.stringify({"success":failures.is_empty(), "checks":checks, "failures":failures,

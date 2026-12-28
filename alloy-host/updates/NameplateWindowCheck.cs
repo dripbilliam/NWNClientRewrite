@@ -261,6 +261,7 @@ internal static class NameplateWindowCheck
             present();
             if (RustHost.BandWordsGeneration() != generation + 1)
                 throw new InvalidDataException("CX missed the module edge in the nameplate draw.");
+            NameplateBandCheck.CheckOriginal(input, present);
             CheckOriginal(input, actor);
             CheckDisclosure(input, actor, modelName, window, present);
             CheckWithdrawal(input, actor, present);
