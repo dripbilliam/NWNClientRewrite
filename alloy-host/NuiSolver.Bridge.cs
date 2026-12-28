@@ -77,7 +77,8 @@ internal static unsafe class NuiSolverInput
             if (cxrs_nui_index_attach(ctx, hooks.RustHandle, entries[0], &Report) != 1)
                 throw new InvalidOperationException("CX refused the NUI solver index.");
             attached = true;
-            nint thunk = cx_optimize_thunk(RustHost.NuiSolverBeforeOptimizePtr(), 0);
+            nint after = NuiLayoutErrorInput.Attach(ctx, hooks);
+            nint thunk = cx_optimize_thunk(RustHost.NuiSolverBeforeOptimizePtr(), after);
             nint orig = hooks.InstallAt(entries[1], thunk, "KiwiOptimize");
             if (orig == 0 || orig == entries[1]) throw new InvalidOperationException("Missing Kiwi optimize hook.");
             cx_optimize_set_orig(orig);
@@ -126,6 +127,7 @@ internal static unsafe class NuiSolverInput
         }
         cx_optimize_set_orig(0);
         cx_optimize_thunk(0, 0);
+        NuiLayoutErrorInput.Detach(ctx);
         _log = null;
         _noticeFailure = null;
         if (cxrs_nui_index_detach(ctx) != 1) throw new InvalidOperationException("CX refused NUI solver release.");

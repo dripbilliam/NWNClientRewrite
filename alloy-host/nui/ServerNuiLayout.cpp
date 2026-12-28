@@ -2,6 +2,7 @@
 // to this group until its children change or the server withdraws the group.
 #include <kiwi/kiwi.h>
 #include <cmath>
+#include <exception>
 #include <memory>
 #include <vector>
 #define NK_INCLUDE_FIXED_TYPES
@@ -13,10 +14,13 @@ using namespace kiwi;
 struct Size {
     float width, height;
     int stretch;
+    float aspect;
     bool operator==(const Size& other) const {
-        return width == other.width && height == other.height && stretch == other.stretch;
+        return width == other.width && height == other.height && stretch == other.stretch &&
+               aspect == other.aspect;
     }
 };
+static_assert(sizeof(Size) == 16);
 struct Box {
     Variable x, y, w, h;
 };
@@ -52,15 +56,20 @@ struct Group {
             const auto& box = cells[i];
             position(i);
 
-            if (horizontal && size.stretch) {
-                require(box.w >= size.width);
-                if (flexible) require((box.w == *flexible) | strength::medium);
-                else flexible = &box.w;
-            } else if (size.width > 0) require(box.w == size.width);
-            else require(box.w == area.w);
+            // With an authored aspect, leave the missing dimension to Kiwi.
+            // When neither is specified the normal row allocation supplies width.
+            if (size.aspect <= 0 || size.width > 0 || size.height <= 0) {
+                if (horizontal && size.stretch) {
+                    require(box.w >= size.width);
+                    if (flexible) require((box.w == *flexible) | strength::medium);
+                    else flexible = &box.w;
+                } else if (size.width > 0) require(box.w == size.width);
+                else require(box.w == area.w);
+            }
 
             if (size.height > 0) require(box.h == size.height);
-            else require(box.h == area.h);
+            else if (size.aspect <= 0) require(box.h == area.h);
+            if (size.aspect > 0) require(box.w == box.h * size.aspect);
             if (horizontal) require(extent >= box.h);
         }
         if (horizontal) require((extent == area.h) | strength::weak);
@@ -109,36 +118,47 @@ static_assert(sizeof(RowGroup) == sizeof(Group) && sizeof(ColumnGroup) == sizeof
 using BindGroup = unsigned char (*)(void*, const Group*, const GroupSolver*, size_t);
 }
 
+#include "NuiLayoutErrors.Bridge.h"
+
 // Catch at the native boundary. No exceptions through Rust or managed frames.
 extern "C" __declspec(dllexport) int nwn_nui_solve(void* ctx, BindGroup bind, Group** handle,
     const struct nk_rect* bounds, struct nk_vec2 gap, int row, const Size* sizes,
-    int count, struct nk_rect* out, float* extent) noexcept {
-    if (!ctx || !handle || !bounds || !sizes || count <= 0 || !out || !extent ||
+    int count, struct nk_rect* out, float* extent, intptr_t window, const char* tag,
+    void (*handleError)(intptr_t, const char*, const char*)) noexcept {
+    if (!ctx || !handle || !bounds || !sizes || count <= 0 || !out || !extent || !window || !tag || !handleError ||
         !std::isfinite(bounds->x) || !std::isfinite(bounds->y) ||
         !std::isfinite(bounds->w) || !std::isfinite(bounds->h) ||
         !std::isfinite(gap.x) || !std::isfinite(gap.y)) return 0;
     for (int i = 0; i < count; ++i)
-        if (!std::isfinite(sizes[i].width) || !std::isfinite(sizes[i].height)) return 0;
+        if (!std::isfinite(sizes[i].width) || !std::isfinite(sizes[i].height) ||
+            !std::isfinite(sizes[i].aspect)) return 0;
+    std::unique_ptr<Group> next;
+    LayoutErrorScope scope(ctx);
     try {
         auto*& group = *handle;
         if (!group || group->horizontal != (row != 0) || group->gap.x != gap.x ||
             group->gap.y != gap.y || group->sizes.size() != size_t(count) ||
             !std::equal(group->sizes.begin(), group->sizes.end(), sizes)) {
-            std::unique_ptr<Group> next;
             if (row) next = std::make_unique<RowGroup>(sizes, count, true, gap);
             else next = std::make_unique<ColumnGroup>(sizes, count, false, gap);
             if (bind && !bind(ctx, next.get(), &next->solver, sizeof(Group))) return -2;
+            scope.group = next.get();
             next->constrain();
             delete group;
             group = next.release();
         }
+        scope.group = group;
         *extent = group->solve(*bounds, out);
         return 1;
+    } catch (const std::exception& error) {
+        handleError(window, tag, error.what());
     } catch (...) {
-        delete *handle;
-        *handle = nullptr;
-        return -1;
+        // No native diagnostic string for a non-standard exception.
     }
+    scope.group = nullptr;
+    delete *handle;
+    *handle = nullptr;
+    return -1;
 }
 
 extern "C" __declspec(dllexport) void nwn_nui_group_release(Group* group) noexcept {

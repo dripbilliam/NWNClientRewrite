@@ -11,7 +11,8 @@ internal sealed class ServerNuiWindow : IDisposable
     private readonly int _policy;
     private Action<string, bool>? _send;
     private JsonElement _layout, _root;
-    private readonly bool _rootGroup;
+    private bool _rootGroup;
+    internal string? ErrorTitle { get; private set; }
     private readonly Dictionary<string, JsonElement> _bindings = new(StringComparer.Ordinal);
     private readonly List<(string Name, string Json)> _updates = [];
     private readonly HashSet<string> _policyBinds = new(StringComparer.Ordinal);
@@ -271,6 +272,19 @@ internal sealed class ServerNuiWindow : IDisposable
         }
     }
 
+    // JsonWindow::HandleError replaces the contents of the existing window.
+    // The message has already been selected by CX, including its rate limit.
+    internal void HandleError(string tag, string message)
+    {
+        RequireLive();
+        _targets ??= new(StringComparer.Ordinal);
+        ChildrenChanging?.Invoke(_layout);
+        Detach(_root);
+        _rootGroup = false;
+        ErrorTitle = "Error " + tag;
+        _root = JsonSerializer.SerializeToElement(new { type = "text", value = message });
+    }
+
     internal void Replace(string element, JsonElement layout)
     {
         RequireLive();
@@ -288,6 +302,7 @@ internal sealed class ServerNuiWindow : IDisposable
             ChildrenChanging?.Invoke(_layout);
             Detach(_root);
             _root = child;
+            ErrorTitle = null;
         }
         else
         {

@@ -16,17 +16,11 @@ internal sealed class WindowSolverCheck
             _boxes[id] = box;
     }
 
-    internal static unsafe void Start(ExtenderLog log, nint ctx)
+    internal static void Start(ExtenderLog log, nint ctx)
     {
         NuiSolverInput.Require(ctx);
-        using (var hooks = new HookService(log))
-        {
-            _ = (NuiKnobs.Enabled, NuiKnobs.Explain);
-            bool registered = RustHost.NuiLayoutErrorsInit(hooks,
-                (nuint)(delegate* unmanaged[Cdecl]<byte*, nuint, void>)&NuiSolverInput.Report);
-            RustHost.NuiLayoutErrorsStatus(out bool broken, out long explained, out long missed);
-            Console.WriteLine($"CX solver explanation original={registered} after={RustHost.NuiLayoutErrorsAfterOptimizePtr() != 0} explain={NuiKnobs.Explain.V} broken={broken} counts={explained},{missed}");
-        }
+        if (NuiLayoutErrorInput.cxrs_nui_error_detach(ctx + 1) != 0)
+            throw new InvalidDataException("Foreign window error release succeeded.");
         if (NuiSolverInput.cxrs_nui_index_detach(ctx + 1) != 0 || RustHost.NuiSolverStatus().Off != 0)
             throw new InvalidDataException("Invalid solver registration.");
         RequireTracked(ctx, 0);
@@ -224,6 +218,7 @@ internal sealed class WindowSolverCheck
             if (_boxes["check"].W != original || _boxes["next"].W != 140)
                 throw new InvalidDataException("The original panel width was not restored.");
             Console.WriteLine($"CX solver resize={original},{narrowed},{_boxes["check"].W} replaced=1 fresh={fresh.Calls} rust={freshRust.Constraints} nested=restored");
+            CheckLayoutErrors(ctx, body, frame.GetProperty("layout"), Visit);
         }
         finally
         {
@@ -232,9 +227,73 @@ internal sealed class WindowSolverCheck
         }
     }
 
+    private static void CheckLayoutErrors(nint ctx, ServerNuiBody body, System.Text.Json.JsonElement replacement,
+        Action visit)
+    {
+        var document = body.Document;
+        var root = document.Layout.GetProperty("root");
+        var children = root.GetProperty("children");
+        long serial = document.Serial;
+        var native = nk_window_find(ctx, "JsonWindow::root");
+        const string original = "The constraint can not be satisfied.";
+        // Keep the installed image dimensions, or the list's stretched minimum.
+        // Only the test copy has conflicting authored values.
+        var layout = System.Text.Json.Nodes.JsonNode.Parse(children[Fast ? 11 : 6].GetRawText())!;
+        string id = Fast ? "row" : "image";
+        var target = Fast ? layout["row_template"]![0]![0]! : layout["children"]![2]!;
+        if (target["id"]!.GetValue<string>() != id || native == 0 || !NuiKnobs.Explain.V || NuiKnobs.Explain.Enforced)
+            throw new InvalidDataException("Unexpected installed layout error inputs.");
+        if (Fast) target["height"] = layout["row_height"]!.GetValue<int>();
+        target["aspect"] = Fast ? 0.01f : 1f;
+        var conflict = System.Text.Json.JsonSerializer.SerializeToElement(layout);
+        RustHost.NuiLayoutErrorsStatus(out bool broken, out long explained, out long missed);
+        if (broken) throw new InvalidDataException("Layout explanation is disabled.");
+
+        void Fail(bool enriched, long count)
+        {
+            document.Replace("_window_", conflict);
+            RustHost.NuiFastSolverStatus();
+            visit();
+            var fast = RustHost.NuiFastSolverStatus();
+            RustHost.NuiLayoutErrorsStatus(out bool off, out long total, out long failures);
+            if (document.ErrorTitle != "Error Render" || document.Root.GetProperty("type").GetString() != "text" ||
+                document.Serial != serial || document.Closed || body.LayoutGroups != 0 || RustHost.NuiSolverBroken ||
+                off || total != count || failures != missed || (Fast && fast.Fallbacks == 0))
+                throw new InvalidDataException($"Layout error was not delivered for {id}. title={document.ErrorTitle} " +
+                    $"groups={body.LayoutGroups} off={off} total={total}/{count} missed={failures}/{missed} replay={fast.Fallbacks}");
+            RequireTracked(ctx, 0);
+            string text = document.Root.GetProperty("value").GetString()!;
+            if (enriched ? !text.StartsWith(original, StringComparison.Ordinal) ||
+                !text.Contains($"\"{id}\".width") || !text.Contains($"\"{id}\".height") ||
+                !text.Contains("\"aspect\":") || !text.Contains("the rule being added") : text != original)
+                throw new InvalidDataException($"Unexpected CX layout explanation for {id}: {text}");
+            long drawn = NuiService.Activity.Drawn;
+            visit();
+            if (NuiService.Activity.Drawn != drawn + 1 || nk_window_find(ctx, "JsonWindow::root") != native ||
+                body.LayoutGroups != 1 || document.ErrorTitle != "Error Render")
+                throw new InvalidDataException("The error widget did not replace the original window content.");
+            RequireTracked(ctx, 1);
+        }
+
+        if (!NuiKnobs.Explain.Enforce("0")) throw new InvalidDataException("Server explanation setting rejected.");
+        try { Fail(false, explained); }
+        finally { NuiKnobs.Explain.Release(); }
+        Fail(true, explained + 1);
+        Fail(false, explained + 1);
+        document.Replace("_window_", root);
+        document.Replace("replace", replacement);
+        visit();
+        if (document.ErrorTitle != null || body.LayoutGroups < 4 || document.Closed ||
+            nk_window_find(ctx, "JsonWindow::root") != native)
+            throw new InvalidDataException("The original module window did not recover.");
+        RequireTracked(ctx, body.LayoutGroups);
+        Console.WriteLine($"CX solver layout error id={id} disabled=plain explained=1 repeated=plain missed=0 recovered=True");
+    }
+
     internal static void Released(nint ctx)
     {
         if (NuiSolverInput.cxrs_nui_group_count(ctx) != -1 || RustHost.NuiFastSolverStatus().Active != 0 ||
+            NuiLayoutErrorInput.cxrs_nui_error_detach(ctx) != 0 ||
             NuiSolverInput.cxrs_nui_group_detach(ctx) != 0 ||
             NuiSolverInput.cxrs_nui_index_detach(ctx) != 0 || RustHost.NuiSolverStatus().Off == 0)
             throw new InvalidDataException("Stale NUI index survived shutdown.");

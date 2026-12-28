@@ -1875,6 +1875,12 @@ Verified origin/perf/alloy-renderer at 8a0d2ea8b2dd4d5408e25f3b333153dfaa97ad15 
 
 Self-approve only a child module declaration in rust/cx_host/src/services/nui/fast_solver.rs and separate fast_solver/group_bridge.rs on nwnanalog/update-v0186. Bind the original private lifecycle installer, non-deleting destructor, notice and registration state to the project's own Kiwi methods and active queue. Accept the real compiler-generated owner type pointers and common member offset from live groups before their first edit variable, expose tracked count for release checks and retire the registration only with no remaining solvers. Preserve CX's boot and live settings, ownership predicate, solver, rebuild, check, replay, native exception frames and executable behavior. No game objects, generated source changes or synthetic type identities.
 
+### 255. Bind #56 v0.18.6 CX layout error capture to actual Kiwi rules and server IDs
+
+Verified origin/perf/alloy-renderer at b243793111c240320f3ee1d0776d78119c1a06cf with matching isolated bundle 83901df7ba1af989446de0bf49f319ebec2c844e before this exception. On a live installed widget queue with Explain enabled, a valid HookService and notice callback, RustHost.NuiLayoutErrorsInit returned false despite the available after-optimize pointer. The executable key is missing. The original registration needs KiwiCreateRow, NuiHandleError and game vtables. An external bridge can supply the real method and share CX's optimize thunk, but cannot bind the private handlers, originals, capture, group field reads or ID list. The game offsets and vtables are invalid on NWNAnalog's Group, Box and window. The self-check export hardcodes example data.
+
+Self-approve only a child module declaration and narrow native input lookups in rust/cx_host/src/services/nui/layout_errors.rs on nwnanalog/update-v0186. Keep standalone hook registration, queue ownership, actual group and element fields, variable addresses, JSON IDs, notification callback and release in separate layout_errors/error_bridge.rs and project bridges. Bind the real Kiwi createRow and after-optimize callback, the active window and its native exception message. Share CX's existing walk, proof, reporting, settings, throttling and counters. Do not change game behavior, generated layouts, solver decisions or diagnostic text. Preserve the pristine checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

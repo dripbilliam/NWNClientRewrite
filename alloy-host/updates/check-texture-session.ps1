@@ -273,6 +273,7 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             '^CX solver policy retained='
             '^CX solver nested height='
             '^CX solver resize='
+            '^CX solver layout error id=(image|row) disabled=plain explained=1 repeated=plain missed=0 recovered=True$'
             '^CX solver list dynamic='
             '^CX scrollbar rows='
             '^CX scrollbar drag='
@@ -607,6 +608,8 @@ if ($CheckNuiChild) {
         @($modelLog, '^CX solver boot=True groups=\d+ calls=0 visited=0/0 off=0 active=1 constraints=[1-9]\d* suggests=[1-9]\d*$', '0')
     )) {
         if (@(Select-String -LiteralPath $case[0] -Pattern $case[1]).Count -ne 1 -or
+            @(Select-String -LiteralPath $case[0] -SimpleMatch 'NuiLayoutErrors: a server window could not lay out').Count -ne 1 -or
+            @(Select-String -LiteralPath $case[0] -SimpleMatch '[notice] A server window could not lay out: 3 of its rules').Count -ne 1 -or
             @(Select-String -LiteralPath $case[0] -SimpleMatch "CX solver disposed groups=0 tracked=$($case[2])").Count -ne 1) {
             throw "Missing CX layout execution or teardown in $($case[0])."
         }

@@ -13,6 +13,10 @@ namespace NWNAnalog.AlloyHost;
 // same server elements supply the native Nuklear calls under CX traversal.
 internal sealed unsafe partial class ServerNuiBody : IDisposable
 {
+    [System.Runtime.InteropServices.DllImport(NuklearContext.Library)]
+    private static extern void nk_label_wrap(nint ctx,
+        [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPUTF8Str)] string text);
+
     private readonly ServerNuiWindow _window;
     private readonly Func<uint, string> _text;
     private readonly string _name;
@@ -128,7 +132,7 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
         if (_window.Headless || _window.Closed) return false;
         var layout = _window.Layout;
         bool enabled = Allowed(layout, "accepts_input");
-        string title = Label(Member(layout, "title"));
+        string title = _window.ErrorTitle ?? Label(Member(layout, "title"));
         uint flags = Movable;
         if (!enabled) flags |= NoInput;
         if (Allowed(layout, "closable")) flags |= Closable;
@@ -184,6 +188,10 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
                 else
                     Single(ctx, layout, root, enabled);
             }
+        }
+        catch (NuiLayoutErrorInput.WindowError error)
+        {
+            _window.HandleError(error.Tag, error.Message);
         }
         finally { nk_end(ctx); }
         SweepImages();
@@ -247,7 +255,9 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
                         case "chart": Chart(ctx, element, id, index, active); break;
                         case "spacer": nk_spacer(ctx); break;
                         case "label": case "text":
-                            nk_label(ctx, Label(Member(element, "value"), index), TextLeft);
+                            if (_window.ErrorTitle != null && element.Equals(_window.Root))
+                                nk_label_wrap(ctx, RawString(element, "value"));
+                            else nk_label(ctx, Label(Member(element, "value"), index), TextLeft);
                             break;
                         case "button":
                             if (nk_button_label(ctx, Label(Member(element, "label"), index)) != 0 && active && id.Length != 0)
