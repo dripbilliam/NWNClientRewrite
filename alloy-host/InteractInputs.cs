@@ -355,7 +355,7 @@ public static unsafe partial class LiveClient
         }
     }
 
-    private sealed class InteractWorld : IInteractWorld
+    private sealed class InteractWorld : IInteractWindow
     {
         internal InteractArea? Active;
         internal int? Generation;

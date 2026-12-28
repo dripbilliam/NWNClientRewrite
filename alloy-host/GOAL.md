@@ -1893,6 +1893,12 @@ Verified origin/perf/alloy-renderer at 92de86386940601715a1ba3e0c3c24c5d389955a 
 
 Self-approve only project-side access in NuiStatus.Bridge.cs to bind the exact private static string NuiService.Status() callback to the existing public NuiKnobs.G.Status slot during standalone registration. The original class is sealed and non-partial. Keep the group, command, gate, counters, formatting, resets, chat reply, game behavior and both CX trees unchanged. No new command, private field access, replacement report or separate status state.
 
+### 258. Carry forward only the #46 v0.18.6 Interact window key inputs
+
+Verified origin/perf/alloy-renderer at fd68430f676420b5206f6f71ed6e1fb45356d2e6 and matching standalone bundle 7128d2674b1bad383dca9e3c4924f6b8c58341b8 before this exception. StartupCheck --interact-original used map_shortcut_check.gd and the actual KeyNames.WindowKeys reader. F9 round-tripped as 4194340 while KeyNames.Code returned 0. An open transition door in the original CX test world received no action on this press. Ctrl was 4194326 and the original IsModifier reported false. The original door, transition, activatable and saved settings suites passed. InteractInputs.cs already has the window keys. IInteractWorld exposes no such input and InteractInput's private state reads the one-argument methods directly at KeysChanged and KeyDown. A separate extension cannot inject the window into these calls. No SDL translation, private cache writes or global replacement permitted.
+
+Self-approve only the existing #46 scope for these two reads on nwnanalog/update-v0186. Keep the optional world interface and access to the existing KeyNames parser and modifier test in managed/Services/Interact/InteractKeys.Bridge.cs. Permit only the two call sites in InteractInput.cs to supply their active world to those reads. Leave InteractCore.cs, the original engine world, registration, chord priority, consumption, Rust gates, classification, selection, queue, feedback and action decisions unchanged. No feedback lifetime hook in this exception.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

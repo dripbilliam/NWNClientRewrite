@@ -207,6 +207,7 @@ internal static class StartupCheck
                     throw new InvalidDataException("Recheck upstream modifier access.");
             }
             finally { CX.Services.Interact.InteractWorldDouble.Restore(); }
+            InteractKeyCheck.Run(interactWindow);
             if (!new Checker(log).ExpectFlushed() || !door || !transition || !cycle || !kept)
                 throw new InvalidDataException("Original Interact self-check failed.");
             return;
