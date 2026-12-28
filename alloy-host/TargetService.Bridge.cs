@@ -15,7 +15,8 @@ namespace CX.Framework
             delegate* unmanaged[Cdecl]<uint, TabTargetService.WindowArea*, byte> area,
             delegate* unmanaged[Cdecl]<byte*, uint*, int> actor,
             delegate* unmanaged[Cdecl]<uint, long, long, float*, byte> highlight,
-            delegate* unmanaged[Cdecl]<uint, long, long, byte, byte> mouse);
+            delegate* unmanaged[Cdecl]<uint, long, long, byte, byte> mouse,
+            delegate* unmanaged[Cdecl]<uint, long, long, int> attack);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern byte cxrs_tab_target_window_stop(int generation, long view, uint player);
@@ -38,10 +39,11 @@ namespace CX.Services.Camera
             delegate* unmanaged[Cdecl]<uint, WindowArea*, byte> area,
             delegate* unmanaged[Cdecl]<byte*, uint*, int> actor,
             delegate* unmanaged[Cdecl]<uint, long, long, float*, byte> highlight,
-            delegate* unmanaged[Cdecl]<uint, long, long, byte, byte> mouse)
+            delegate* unmanaged[Cdecl]<uint, long, long, byte, byte> mouse,
+            delegate* unmanaged[Cdecl]<uint, long, long, int> attack)
         {
             if (_targetKeys == null ||
-                RustHost.cxrs_tab_target_window_start(FrameRegistry.Global.RustHandle, generation, view, player, area, actor, highlight, mouse) != 1)
+                RustHost.cxrs_tab_target_window_start(FrameRegistry.Global.RustHandle, generation, view, player, area, actor, highlight, mouse, attack) != 1)
                 throw new InvalidOperationException("CX refused the TabTarget owner.");
         }
 

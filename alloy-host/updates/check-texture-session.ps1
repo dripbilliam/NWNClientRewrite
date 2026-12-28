@@ -377,6 +377,13 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
 }
 
 $env:NWNANALOG_CHAT_FEEDBACK = $null
+function Test-AlloyTabAttack {
+    & node "$source/tools/alloy/tab_attack_check.mjs" $env:NWNANALOG_SPELL_PLAYERS
+    if ($LASTEXITCODE) { throw 'The CX attack did not reach the native packet with the current disclosure.' }
+}
+
+$attackReceipt = "$env:NWNANALOG_SPELL_PLAYERS.tab-attack"
+[IO.File]::WriteAllText($attackReceipt, '')
 $log = Join-Path $fixture 'session.txt'
 $previousSolverProfile = $env:NWNANALOG_NUI_SOLVE_PROFILE
 try {
@@ -562,6 +569,8 @@ function Test-AlloyChatOutput {
 }
 
 Test-AlloyChatOutput
+Test-AlloyTabAttack
+[IO.File]::WriteAllText($attackReceipt, '')
 $env:NWNANALOG_CHAT_FEEDBACK = "$env:NWNANALOG_SPELL_PLAYERS.feedback"
 
 # A second isolated catalog keeps the panel neutral and supplies a different
@@ -630,6 +639,7 @@ if ($rc -or
 }
 
 Test-AlloyChatOutput
+Test-AlloyTabAttack
 
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-preparation
 if ($LASTEXITCODE) { throw 'CX spell preparation failed in the installed Chapter 1 server session.' }
@@ -775,7 +785,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target frame door=retained palette=door+placeable actor=followed repeat=stable clear=preserved withdrawal=once').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target click verdict=LockOnly lock=0 clicks=unchanged').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target world self=pass objects=required stale=refused first=lock second=pass').Count -ne 2 -or
-        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target attack key=consumed door=locked dispatch=absent').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target attack key=consumed refused=uncounted current=once repeat=quiet friendly=quiet empty=quiet').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target portrait self=pass ctrl=pass disabled=pass associate=locked removed=cleared').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target stop pending=retired lock=retired mouse=off highlight=released').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target replacement old=placeable next=renewed-door off=once inherited=false').Count -ne 1 -or

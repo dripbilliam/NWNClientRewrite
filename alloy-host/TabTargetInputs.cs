@@ -17,6 +17,8 @@ public static unsafe partial class LiveClient
         internal bool ReadingTab, TabStarted;
         internal PlateIdentity? FrameMetadata;
 #if NWNANALOG_STANDALONE
+        internal delegate* unmanaged<long, uint, long, long, int> TabAttack;
+        internal bool SendingTabAttack;
         internal uint[] TabParty = [];
         internal int TabPartyCount;
 #endif
@@ -166,6 +168,33 @@ public static unsafe partial class LiveClient
     }
 
 #if NWNANALOG_STANDALONE
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static int TargetAttack(uint id, long native, long known)
+    {
+        var input = _interact?.Active;
+        try
+        {
+            RequireOwner();
+            if (input == null || !input.TabStarted) return 0;
+            CurrentInteract(input.Generation, input.View);
+            if (input.SendingTabAttack || id == 0 || native <= 0 || known <= 0)
+                throw new InvalidOperationException("Invalid or recursive CX attack.");
+            input.SendingTabAttack = true;
+            try
+            {
+                bool sent = input.Sent(input.TabAttack(input.View, id, native, known));
+                if (input != _interact?.Active) throw new InvalidOperationException("CX attack owner changed.");
+                return sent ? 1 : 0;
+            }
+            finally { input.SendingTabAttack = false; }
+        }
+        catch (Exception error)
+        {
+            if (input != null) input.TabError ??= error;
+            return -1;
+        }
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
     private static int ReadTargetActor(byte* state, uint* target)
     {

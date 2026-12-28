@@ -57,6 +57,7 @@ struct TabObject {
 static_assert(sizeof(TabObject) == 72);
 #ifdef NWNANALOG_STANDALONE
 using TabBorrow = TabObject* (*)(int, int, uint32_t**);
+using TabAttack = int (*)(int64_t, uint32_t, int64_t, int64_t);
 #else
 using TabBorrow = TabObject* (*)(int);
 #endif
@@ -411,11 +412,13 @@ struct Client {
  int (*cx_spell_end)(int, int64_t);
  int (*cx_interact_begin)(int, int64_t, uint32_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
                           SpellWindowName, InteractKeymap, InteractCell, InteractArea, InteractCancel, InteractAct,
-                          InteractWalk, InteractSound, MouseArea, MouseActor, TabArea, InteractAct);
+                          InteractWalk, InteractSound, MouseArea, MouseActor,
 #ifdef NWNANALOG_STANDALONE
+                          TabArea, InteractAct, TabAttack);
  int (*cx_tab_key)(int, int64_t, const int*, int, int, uint32_t, int, int, const int*, int, int*, int64_t*);
  int (*cx_tab_click)(int, int64_t, uint32_t, int64_t, int64_t, int, int, int*);
 #else
+                          TabArea, InteractAct);
  int (*cx_tab_key)(int, int64_t, const int*, int, int*, int64_t*);
  int (*cx_tab_click)(int, int64_t, uint32_t, int*);
 #endif
@@ -2437,9 +2440,9 @@ int interact_area(int64_t view, float* origin, uint32_t* hovered,
  } catch (...) { return -1; }
 }
 
-int interact_result(const char* method, Variant& first, Variant* second = nullptr) {
- GDExtensionConstVariantPtr args[] = {first.data, second ? second->data : nullptr};
- Variant sent(*interact_owner, method, args, second ? 2 : 1);
+int interact_result(const char* method, Variant& first, Variant* second = nullptr, Variant* third = nullptr) {
+ GDExtensionConstVariantPtr args[] = {first.data, second ? second->data : nullptr, third ? third->data : nullptr};
+ Variant sent(*interact_owner, method, args, third ? 3 : second ? 2 : 1);
  if (type_of(sent.data) != GDEXTENSION_VARIANT_TYPE_BOOL) return -1;
  return booleanize(sent.data) ? 1 : 0;
 }
@@ -2467,6 +2470,16 @@ int interact_act(int64_t view, uint32_t id) noexcept {
 int interact_toggle_door(int64_t view, uint32_t id) noexcept {
  return interact_target(view, id, "toggle_door");
 }
+
+#ifdef NWNANALOG_STANDALONE
+int tab_attack(int64_t view, uint32_t id, int64_t native, int64_t known) noexcept {
+ try {
+  if (!current_window_owner(interact_owner, view)) return -1;
+  Variant target(static_cast<int64_t>(id)), native_lifetime(native), known_lifetime(known);
+  return interact_result("target_attack", target, &native_lifetime, &known_lifetime);
+ } catch (...) { return -1; }
+}
+#endif
 
 int interact_walk(int64_t view, uint32_t id, float* point) noexcept {
  try {
@@ -5086,7 +5099,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.cx_interact_begin(integers[0], signed64, object_ids[3], keys.indices(), keys.count,
                                  interact_window_key, interact_window_name, interact_game_text,
                                  interact_game_keys, interact_game_cell, interact_area,
-                                 interact_cancel, interact_act, interact_walk, interact_sound, mouse_area, mouse_actor, tab_area, interact_toggle_door);
+                                 interact_cancel, interact_act, interact_walk, interact_sound, mouse_area, mouse_actor,
+#ifdef NWNANALOG_STANDALONE
+                                 tab_area, interact_toggle_door, tab_attack);
+#else
+                                 tab_area, interact_toggle_door);
+#endif
    if (rc) interact_owner.reset();
    break;
   }

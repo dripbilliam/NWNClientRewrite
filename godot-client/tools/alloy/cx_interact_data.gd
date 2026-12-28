@@ -304,6 +304,20 @@ func toggle_door(id: int) -> bool:
 	ui.desktop.command({"kind":"interact", "targetId":id, "action":"door.close"})
 	return true
 
+# TabTarget has already chosen its action and target. Only dispatch while
+# the original input owner and the exact area disclosure are still live.
+func target_attack(id: int, native: int, known: int) -> bool:
+	if _interaction_scope().is_empty() or not is_instance_valid(ui.alloy_interact) \
+			or ui.alloy_interact._source != self or not ui.alloy_interact._current() \
+			or not session.world.ready_for_control() or session.loading_blocks_gameplay() \
+			or session.peer.get_status() != StreamPeerTCP.STATUS_CONNECTED: return false
+	var source: Dictionary = ui.desktop.objects.get(id, {})
+	var identity := InteractLifetime.token(source)
+	if identity[0][2] != native or identity[1][2] != known \
+			or not _interaction_disclosed(source, id, int(source.get("objectType", 0)), identity): return false
+	ui.desktop.command({"kind":"interact", "targetId":id, "action":"combat.attack"})
+	return true
+
 func walk_to(id: int, point: Vector3) -> bool:
 	var kind := _interaction_type(id)
 	if kind not in [7, 10] or not point.is_finite(): return false

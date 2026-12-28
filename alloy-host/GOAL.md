@@ -1965,6 +1965,12 @@ Verified the project push on origin/perf/alloy-renderer at e5f32c3bbea2c50a3db6d
 
 On nwnanalog/update-v0186 self-approve the camera/tab_target/window_bridge click input module, its declaration and the minimum sharing of the original on_default_action and on_party_portrait_click bodies in camera/tab_target.rs. Supply only the current owner, physical source, modifier, scene, player, raw object and party facts, and the exact disclosed identity. Return consumption to the actual caller. Preserve the original game callbacks, eligibility, timing, click history, double-click, held action, filter, tracking and lock decisions inside CX. Never synthesize an address, duplicate the verdict or send an extra action. No permission here for attack dispatch, cancellation, other services, generated code or the pristine checkout.
 
+### 270. Carry forward #49 v0.18.6 locked attack input and dispatch
+
+Verified origin/perf/alloy-renderer at 391c150c025cdcffd66e9e7b0697414d59422690 and the matching standalone bundle a7de557c89859346affb1a49f213efb0b285d139 before this exception. The isolated installed Wizard pressed the server-enforceable F6 attack binding on the admitted door in each of four visits. CX consumed the press, held the same lock and never advanced AttackKeys. The original camera/tab_target.rs attack_locked returns on a null CClientExoApp before the attack lookup. It then requires game object addresses, SendInputAttack and the game's NWC message. A separate crate failed E0425 on window_attack and E0603 on attack_locked. The existing Interact default action on this door is an open, close or transition request. Calling that or selecting a target again in NWNAnalog would not send CX's attack.
+
+On nwnanalog/update-v0186 self-approve only a scoped attack callback in camera/tab_target/window_bridge with its area and admission bindings, and the minimum access sites in camera/tab_target.rs attack_locked for the current owner, typed objects and delivery to the existing server request. Supply the current id and both lifetimes. Use the original CX key, automatic hostile pick, eligibility, timer and accepted send counter. Preserve game dispatch, command validation and server authority. No queue cancellation, other services, fake app or message pointers, host attack decision, generated code or pristine edits.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

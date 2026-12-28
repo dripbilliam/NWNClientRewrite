@@ -125,6 +125,16 @@ internal static unsafe class MouseAimCheck
     private static Vector3 _rgb;
     private static int _actorReads, _overs, _offs, _colours, _releases;
     private static Exception? _mouseError;
+    private static TargetMouseInput? _attack, _accepted;
+    private static int _attackCalls;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static int Attack(uint id, long native, long known)
+    {
+        ++_attackCalls;
+        _attack = new TargetMouseInput(id, native, known);
+        return _attack == _accepted ? 1 : 0;
+    }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
     private static int Actor(byte* state, uint* target)
@@ -321,16 +331,17 @@ internal static unsafe class MouseAimCheck
         }
 
         var frames = FrameRegistry.Global;
-        if (RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation + 1, view, player, &ReadArea, &Actor, &Highlight, &Mouse) != 0)
+        if (RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation + 1, view, player, &ReadArea, &Actor, &Highlight, &Mouse, &Attack) != 0 ||
+            RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse, null) != 0)
             throw new InvalidDataException("Foreign TabTarget owner admitted.");
         TabTargetService.BindWindowKeys(keys);
         try
         {
-            TabTargetService.StartStandalone(generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse);
+            TabTargetService.StartStandalone(generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse, &Attack);
             try
             {
                 if (RustHost.TabTargetStats().Ready != 1 || TabTargetService.Active ||
-                    RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse) != 0 ||
+                    RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse, &Attack) != 0 ||
                     RustHost.cxrs_tab_target_window_stop(generation, view + 1, player) != 0)
                     throw new InvalidDataException("Wrong native targeting owner.");
                 Open(1, false);
@@ -565,11 +576,18 @@ internal static unsafe class MouseAimCheck
                     throw new InvalidDataException("CX refused attack key binding.");
                 int attack = keys.Code(TabTarget.AttackKey.V);
                 int attacks = RustHost.TabTargetStats().AttackKeys;
+                _accepted = originalDoor;
                 if (attack <= 0 || !Key(attack, true) || Key(attack, false) ||
+                    _attackCalls != 1 || _attack != currentDoor ||
                     RustHost.TabTargetStats().AttackKeys != attacks || TabTargetService.Lock != currentDoor.Id)
-                    throw new InvalidDataException("Recheck game-only attack binding.");
-                Console.WriteLine("CX target attack key=consumed door=locked dispatch=absent");
-                TabTarget.AttackKey.Release();
+                    throw new InvalidDataException("CX credited a refused attack or used the expired disclosure.");
+                _accepted = currentDoor;
+                if (!Key(attack, true) || Key(attack, true, repeat: true) || Key(attack, false) ||
+                    _attackCalls != 2 || _attack is not { } received || received != currentDoor ||
+                    RustHost.TabTargetStats().AttackKeys != attacks + 1 || TabTargetService.Lock != currentDoor.Id)
+                    throw new InvalidDataException("CX did not dispatch one attack on the renewed door.");
+                File.WriteAllText(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".tab-attack",
+                    JsonSerializer.Serialize(new { id = received.Id, native = received.Native, known = received.Known, player }));
                 if (!Key(clear, true) || Key(clear, false) || TabTargetService.Lock != 0)
                     throw new InvalidDataException("Could not release CX world click.");
                 _area.Count = 4;
@@ -595,6 +613,9 @@ internal static unsafe class MouseAimCheck
                             RustHost.TabTargetStats().Clicks != clicks + 2)
                             throw new InvalidDataException("CX did not consume the live member portrait.");
                         LockedFrame(3, 1);
+                        if (!Key(attack, true) || Key(attack, false) || _attackCalls != 2 ||
+                            RustHost.TabTargetStats().AttackKeys != attacks + 1 || TabTargetService.Lock != friend.Id)
+                            throw new InvalidDataException("CX attacked the friendly associate.");
                         offs = _offs;
                         releases = _releases;
                         _area.PartyIds = after;
@@ -611,6 +632,11 @@ internal static unsafe class MouseAimCheck
                     }
                 }
                 Console.WriteLine("CX target portrait self=pass ctrl=pass disabled=pass associate=locked removed=cleared");
+                if (!Key(attack, true) || Key(attack, false) || _attackCalls != 2 ||
+                    RustHost.TabTargetStats().AttackKeys != attacks + 1 || TabTargetService.Lock != 0)
+                    throw new InvalidDataException("CX attacked without a hostile candidate.");
+                Console.WriteLine("CX target attack key=consumed refused=uncounted current=once repeat=quiet friendly=quiet empty=quiet");
+                TabTarget.AttackKey.Release();
                 Key(cast, true);
                 Open(9, true);
                 FollowAttack();
@@ -621,6 +647,8 @@ internal static unsafe class MouseAimCheck
             {
                 _expected = 0;
                 _expectedTarget = 0;
+                _attack = _accepted = null;
+                _attackCalls = 0;
                 TabTargetService.StopStandalone(generation, view, player);
             }
         }

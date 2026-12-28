@@ -40,7 +40,11 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, nint, int> aimArea,
         delegate* unmanaged<long, byte*, uint*, int> mouseActor,
         delegate* unmanaged<long, uint, nint, float*, int> tabArea,
-        delegate* unmanaged<long, uint, int> toggleDoor)
+        delegate* unmanaged<long, uint, int> toggleDoor
+#if NWNANALOG_STANDALONE
+        , delegate* unmanaged<long, uint, long, long, int> tabAttack
+#endif
+        )
     {
         try
         {
@@ -51,8 +55,14 @@ public static unsafe partial class LiveClient
                 area == null || cancel == null || act == null ||
                 walk == null || sound == null || aimArea == null || mouseActor == null || tabArea == null || toggleDoor == null)
                 throw new InvalidOperationException("Invalid CX Interact admission.");
+#if NWNANALOG_STANDALONE
+            if (tabAttack == null) throw new InvalidOperationException("Missing CX attack callback.");
+#endif
             var input = new InteractArea(generation, view, player)
             {
+#if NWNANALOG_STANDALONE
+                TabAttack = tabAttack,
+#endif
                 WindowKey = windowKey, WindowName = windowName,
                 GameText = gameText, GameKeys = gameKeys, GameCell = gameCell,
                 Area = area, Cancel = cancel, Act = act, ToggleDoor = toggleDoor, Walk = walk, Sound = sound, AimArea = aimArea, MouseActor = mouseActor, TabArea = tabArea
@@ -71,7 +81,7 @@ public static unsafe partial class LiveClient
                 TabTargetService.BindWindowKeys(input.Keys);
                 input.TargetKeysBound = true;
                 TabTargetService.StartStandalone(generation, view, player, &ReadTargetArea,
-                    &ReadTargetActor, &TargetHilite, &TargetMouse);
+                    &ReadTargetActor, &TargetHilite, &TargetMouse, &TargetAttack);
 #else
                 TabTargetService.StartStandalone(_log!, input.Keys, &ReadTargetArea, &TargetHilite);
 #endif
