@@ -1,4 +1,6 @@
+using System.Text.Json;
 using CX.Alloy.Db;
+using NWNAnalog.AlloyHost;
 using CX.Framework;
 using CX.Services.Nameplate;
 using CX.Ui;
@@ -18,6 +20,44 @@ internal static class NameplateWindowCheck
             throw new InvalidDataException("Nameplate area or original hooks still active.");
     }
 
+    private static PlateObject DisclosedActor(PlateInput input)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
+        var wizard = doc.RootElement.EnumerateArray().Single(p => p.TryGetProperty("cameraActor", out _));
+        var row = wizard.GetProperty("cameraActor");
+        var position = row.GetProperty("position");
+        var actor = new PlateObject
+        {
+            Id = row.GetProperty("id").GetUInt32(), Type = row.GetProperty("kind").GetByte(),
+            NativeLifetime = row.GetProperty("nativeLifetime").GetInt64(),
+            KnownLifetime = row.GetProperty("clientKnownLifetime").GetInt64(),
+            Area = wizard.GetProperty("targetMember").GetProperty("queue").GetProperty("withdrawn").GetProperty("playerAreaId").GetUInt32(),
+            Position = new(position.GetProperty("x").GetSingle(), position.GetProperty("y").GetSingle(), position.GetProperty("z").GetSingle()),
+            Name = ChatConnection.ByteText(wizard.GetProperty("name").GetString()!)
+        };
+        if (actor.Id != wizard.GetProperty("facts").GetProperty("playerOid").GetUInt32() ||
+            actor.Type != NameplateNative.TypeCreature || actor.Name.Length == 0 ||
+            actor.NativeLifetime <= 0 || actor.KnownLifetime <= 0 || actor.Area == 0)
+            throw new InvalidDataException("Missing installed nameplate actor.");
+        input.Area = actor.Area;
+        input.Objects.Add(actor.Id, actor);
+        return actor;
+    }
+
+    private static void CheckOriginal(PlateInput input, PlateObject actor)
+    {
+        if (actor.Identity.Resolve(input) != actor || NameplateService.StandaloneInput != input)
+            throw new InvalidDataException("Nameplate actor or session missing.");
+        var table = new PlateTable();
+        var pointer = NameplateNative.GameObject(actor.Id);
+        table.Note(pointer, actor.Type);
+        table.Refresh(Environment.TickCount64, 0, NameplateKnobs.Anim.V, NameplateKnobs.MaxDist.V,
+            NameplateKnobs.FadeDist.V, NameplateKnobs.Queue.V, TextRig.ViewportW, TextRig.ViewportH);
+        if (NameplateNative.Ready || pointer != 0 || table.Entries.Any(e => e.Used) || table.VisibleCount != 0)
+            throw new InvalidDataException("Recheck original nameplate object access.");
+        Console.WriteLine($"CX nameplate original id={actor.Id} lifetime={actor.NativeLifetime}/{actor.KnownLifetime} ready=0 object=absent used=0 visible=0");
+    }
+
     internal static void Run(ExtenderLog log, DbId camera, DbId scene, Action present)
     {
         Inactive();
@@ -25,7 +65,8 @@ internal static class NameplateWindowCheck
             !SceneDb.Cameras.Valid(camera) || SceneDb.CamScene[camera.Index] != scene)
             throw new InvalidDataException("Missing installed nameplate area.");
         var before = UiHost.Windows.ToArray();
-        var input = new PlateInput { Camera = camera, Area = scene.Value };
+        var input = new PlateInput { Camera = camera };
+        var actor = DisclosedActor(input);
         try
         {
             NameplateService.InstallStandalone(log, new PlateInput { Area = scene.Value });
@@ -53,6 +94,7 @@ internal static class NameplateWindowCheck
             present();
             if (RustHost.BandWordsGeneration() != generation + 1)
                 throw new InvalidDataException("CX missed the module edge in the nameplate draw.");
+            CheckOriginal(input, actor);
             if (!NameplateKnobs.Enabled.Enforce("0"))
                 throw new InvalidDataException("Nameplate disable policy refused.");
             try
