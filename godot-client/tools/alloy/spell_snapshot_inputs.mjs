@@ -433,33 +433,58 @@ async function inventoryRecords(session) {
   return snapshot;
 }
 
-async function verifyStoreOutput(world,stockId) {
+async function verifyStoreOutput(world,stockId,bagId,reopen) {
   const {EventEmitter} = await import('node:events');
   const {NetworkGameSession} = await import('../../../electron/network_game_session.mjs');
   const {storeRequest} = await import('../../../src/network_store.js');
   const lines = (await fs.readFile(path.join(path.dirname(output),'menu-pins.txt'),'utf8')).split(/\r?\n/);
   const prefix = 'CX inventory merchant output=';
   const rows = lines.filter(line => line.startsWith(prefix)).map(line => JSON.parse(line.slice(prefix.length)));
-  assert.equal(rows.length,9);
+  assert.equal(rows.length,12);
   const packets = [];
   const peer = new EventEmitter();
   peer.sendGameMessage = async bytes => packets.push([...bytes]);
   peer.disconnect = async () => {};
   const client = new NetworkGameSession({peer,identity:{dispose(){}},build:{dispose(){}},resources:{}});
   Object.assign(client,{world,phase:'playing',areaReadySent:true,areaGeneration:1});
+  let lastSale;
   const item = world.registry.get(stockId);
   const sourceCell = {channel:'M',x:item.inventoryLocation.x,y:item.inventoryLocation.y,
     inventoryAdmission:item.inventoryAdmission,cost:item.item.cost,stack:item.item.stackSize ?? item.item.field454 ?? 1};
   try {
     for (const [i,row] of rows.entries()) {
-      if (i % 3 === 2) {
+      if (i % 4 === 3) {
+        assert.equal(row.kind,'sell');
+        assert.equal(row.itemId,bagId);
+        assert.equal(row.view,world.store.generation);
+        const bag = world.registry.get(bagId);
+        const {channel,ownerId,x,y} = bag.inventoryLocation;
+        assert.equal(channel,'R');
+        const cell = {channel,ownerId,x,y,inventoryAdmission:bag.inventoryAdmission,
+          stack:bag.item.stackSize ?? bag.item.field454 ?? 1};
+        const sell = {operation:'sell',itemId:bagId};
+        const request = {...sell,areaId:world.areaId,areaGeneration:1,actorId:world.localObjectId,
+          storeGeneration:world.store.generation,sourceCell:cell};
+        const before = packets.length;
+        await assert.rejects(client.storeInput({...request,sourceCell:{...cell,
+          inventoryAdmission:cell.inventoryAdmission+1}}),/Inventory selection changed/);
+        await assert.rejects(client.storeInput({...request,storeGeneration:request.storeGeneration+1}),/Native store request is stale/);
+        assert.equal(packets.length,before);
+        await client.storeInput(request);
+        assert.equal(packets.length,before+1);
+        assert.deepEqual(packets[before],[...storeRequest(sell)]);
+        client.requireInventoryCell(bagId,cell,world.localObjectId);
+        lastSale = request;
+        continue;
+      }
+      if (i % 4 === 2) {
         assert.equal(row.kind,'Target');
         continue;
       }
       assert.equal(row.kind,'Buy');
       assert.equal(row.itemId,stockId);
       assert.equal(row.view,world.store.generation);
-      assert.equal(row.x === 255,i % 3 === 1);
+      assert.equal(row.x === 255,i % 4 === 1);
       const buy = {operation:'buy',itemId:stockId,...(row.x === 255 ? {} : {x:row.x,y:row.y})};
       const send = cell => client.storeInput({...buy,areaId:world.areaId,areaGeneration:1,
         actorId:world.localObjectId,storeGeneration:world.store.generation,sourceCell:cell});
@@ -470,9 +495,17 @@ async function verifyStoreOutput(world,stockId) {
       assert.equal(packets.length,before+1);
       assert.deepEqual(packets[before],[...storeRequest(buy)]);
     }
-    assert.equal(packets.length,6);
+    assert.equal(packets.length,9);
     assert.equal(item.inventoryLocation.channel,'M');
-    console.log('CX merchant placed=3 automatic=3 stale=6 packets=matched');
+    world.apply({kind:'store-close'});
+    assert.equal(world.store.open,false);
+    await assert.rejects(client.storeInput(lastSale),/Native store request is stale/);
+    reopen();
+    assert.ok(world.store.open && world.store.generation !== lastSale.storeGeneration);
+    client.requireInventoryCell(bagId,lastSale.sourceCell,world.localObjectId);
+    await assert.rejects(client.storeInput(lastSale),/Native store request is stale/);
+    assert.equal(packets.length,9);
+    console.log('CX merchant placed=3 automatic=3 sold=3 stale=12 closed=quiet reopened=quiet packets=matched');
   } finally {
     await client.disconnect();
   }
@@ -501,14 +534,17 @@ async function menuTrade(session) {
   const open = () => world.apply({kind:'store-open',panel,sellRate:shop.nativeStoreFields[0x384],
     buyRate:shop.nativeStoreFields[0x380],gold:shop.nativeStoreFields[0x38c]});
   const add = (channel,item) => ({action:'inventory',channel,operation:'A',id:external(item.id),
-    ...(channel === 'I' ? {slot:actor.nativeEquipment.slot(item)} : channel === 'M' ?
-      {x:item.repositoryX,y:item.repositoryY} : {x:0,y:0}),
+    ...(channel === 'I' ? {slot:actor.nativeEquipment.slot(item)} :
+      {x:item.repositoryX,y:item.repositoryY}),
     item:{baseItem:item.baseItem,field454:item.authored.StackSize ?? 1,cost:item.authored.Cost}});
   const receive = (...records) => world.apply({kind:'object-updates',complete:true,records});
   open();
   receive(add('M',stock),add('R',bag),add('I',worn));
   if (process.argv[4] === '--verify-unequip') {
-    await verifyStoreOutput(world,external(stock.id));
+    await verifyStoreOutput(world,external(stock.id),external(bag.id),() => {
+      open();
+      receive(add('M',stock));
+    });
     await session.lifecycle.destroy(shop);
     return inventoryRecords(session);
   }

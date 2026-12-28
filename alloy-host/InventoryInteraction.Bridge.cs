@@ -93,6 +93,8 @@ internal sealed partial class InventoryInput
 
     internal void ReleaseStock()
     {
+        // A store may retire between the target publication and the button edge.
+        if (_nextPick is { StoreView: > 0 } || _pick is { StoreView: > 0 }) ClearPick();
         if (_interaction is { } state && state.Stock != default)
         {
             state.Stock = default;

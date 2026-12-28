@@ -692,7 +692,8 @@ func _action(event: Array) -> String:
 			inventory.send_command(command)
 		"Buy", "sell":
 			if not inventory.store.get("open", false): return ""
-			if kind == "Buy" and other != 0 and other != inventory.store_skin.view: return ""
+			if other != 0 and other != inventory.store_skin.view: return ""
+			if kind == "sell" and _released_cell(id).is_empty(): return ""
 			if _associate or not inventory.store_skin.accepts_drop(kind, id): return ""
 			var request := {"kind":"native-store", "operation":"buy" if kind == "Buy" else "sell",
 					"itemId":id, "storeGeneration":int(inventory.store.generation)}

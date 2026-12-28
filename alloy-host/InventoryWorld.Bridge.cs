@@ -8,9 +8,10 @@ namespace CX.Services.Inventory
     {
         internal Action<string, uint, int, WorldHit> WorldCommand = null!;
         internal Action<uint, int, int>? QuickItem;
+        internal Action<uint, int> Sale = null!;
 
         // Only the matching dispatched pointer edge may borrow this CX pick.
-        private readonly record struct Pick(int X, int Y, WorldHit Hit, int Associate, uint Master, bool Container, int GuiTag, int Slot);
+        private readonly record struct Pick(int X, int Y, WorldHit Hit, int Associate, uint Master, bool Container, int GuiTag, int Slot, int StoreView);
         private (int X, int Y)? _pixel;
         private Pick? _nextPick, _pick;
 
@@ -30,7 +31,7 @@ namespace CX.Services.Inventory
             ClearWorld();
         }
 
-        internal void WorldFacts(WorldHit hit, int associate, uint master, bool container, int guiTag = 0, int slot = -1)
+        internal void WorldFacts(WorldHit hit, int associate, uint master, bool container, int guiTag = 0, int slot = -1, int storeView = 0)
         {
             _nextPick = null;
             var pixel = _pixel;
@@ -41,7 +42,8 @@ namespace CX.Services.Inventory
             if (hit.Kind == WorldKind.Object && (hit.Oid == InventoryModel.Invalid || hit.Type <= 2) ||
                 hit.Kind == WorldKind.Ground && (hit.Oid != InventoryModel.Invalid || hit.Type != 0))
                 throw new InvalidDataException("Invalid inventory world hit.");
-            _nextPick = new Pick(pixel.Value.X, pixel.Value.Y, hit, associate, master, container, guiTag, slot);
+            if (guiTag == InventoryNative.StoreBoxTag && storeView <= 0) return;
+            _nextPick = new Pick(pixel.Value.X, pixel.Value.Y, hit, associate, master, container, guiTag, slot, storeView);
         }
 
         internal void BeginWorldDispatch(int button, int x, int y, bool gui = false)
@@ -92,6 +94,13 @@ namespace CX.Services.Inventory
 
         internal int GuiTagAt(int x, int y) =>
             _pick is { } pick && pick.X == x && pick.Y == y ? pick.GuiTag : 0;
+
+        internal void Sell(uint oid)
+        {
+            if (_pick is { GuiTag: InventoryNative.StoreBoxTag, StoreView: > 0 } pick &&
+                HasPlayerRepository && Items.ContainsKey(oid))
+                Sale(oid, pick.StoreView);
+        }
 
         internal WorldHit WorldAt(int x, int y) =>
             _pick is { } pick && pick.X == x && pick.Y == y ? pick.Hit : default;

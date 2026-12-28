@@ -26,7 +26,7 @@ internal static unsafe class InventoryFrameCheck
         {
             Word = id => words[id],
             Status = events.Status, SelectPanel = events.SelectPanel, LootStep = events.LootStep,
-            HideContainer = events.CloseContainer, Purchase = events.Purchase, TargetItem = events.TargetItem,
+            HideContainer = events.CloseContainer, Purchase = events.Purchase, Sale = events.Sale, TargetItem = events.TargetItem,
             WorldCommand = events.WorldCommand, Radial = events.Radial, Unequip = events.Unequip
         });
     }

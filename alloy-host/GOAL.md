@@ -2037,6 +2037,12 @@ Verified origin/perf/alloy-renderer at 510af16572738c749d1aff7fe6b7f6cc519039a9 
 
 On nwnanalog/update-v0186 allow only the standalone body input at that lookup in managed/Alloy/Scene/AlloyRenderer.Db.cs. Share the actual validated player model shell with the Rust pose reader through NWNAnalog PoseInputs.Bridge.cs. Keep the original executable lookup in its own build. Preserve all native scene validation, root resolution, camera and rate queries, classification, culling, shadows and detail choices. No cached host identity, camera edits, synthetic creature, render overrides or pristine changes.
 
+### 281. Self-approved #39 v0.18.6 standalone merchant drop and single sale output
+
+Verified origin/perf/alloy-renderer at 0467692b963f6515e891e2de46c3e9f1125ec450 with matching isolated bundle c8fa2335b12973ebe507d4131f8d5bd84fb0a57d before this exception. InventoryLifecycleCheck passed the installed player's owned backpack item 2147489528 through the real pointer dispatch with StoreBoxTag 53746f72 available at the exact release pixel in InventoryWorld.Bridge.cs. Cancellation and NUI stayed quiet. A regular release with inventory.sell routed to the server produced zero policy messages. Private InventoryService.DropInWorld preserved only the barter tag. Rust inventory.rs gui_object_at clears the supplied tag before asking the original CGuiMan for a game object. Testing InventoryNative.Sell independently on that item reported no connection and queued zero commands. Rust send_sell requires the original client message object and game function. Neither lookup accepts our existing bridge callbacks. Bulk selling starts a different quantity workflow.
+
+On nwnanalog/update-v0186 allow only preserving the actual standalone StoreBoxTag at the existing tag lookup in managed/Services/Inventory/InventoryService.Gold.cs and binding the standalone InventoryNative.Sell sender in InventoryNative.cs to the project inventory bridge. Carry the current store view and retire withdrawn actions in NWNAnalog. Preserve CX hit ordering, SellsOn, policy, pending and all original game paths. No fabricated GUI object, direct backend decision to sell, new price or quantity behavior, Rust or pristine edits.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

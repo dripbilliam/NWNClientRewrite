@@ -234,9 +234,12 @@ internal sealed partial class LiveArea
     }
 
 #if NWNANALOG_STANDALONE
+    internal int InventoryStoreView(uint owner) =>
+        _storePlaced && !_storeConfirmPlaced && _storeOwner == owner ? _storeView : 0;
+
     internal (uint Oid, int W, int H, int View) InventoryStock(uint owner, uint item)
     {
-        if (!_storePlaced || _storeConfirmPlaced || _storeOwner != owner) return default;
+        if (InventoryStoreView(owner) <= 0) return default;
         foreach (var stock in _storeItems)
             if (stock.Item == item) return (item, stock.Width, stock.Height, _storeView);
         return default;

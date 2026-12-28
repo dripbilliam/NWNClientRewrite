@@ -198,6 +198,7 @@ public static unsafe partial class LiveClient
                 ? area.BarterHit(x, y) : null,
             BarterOffer = (serial, partner, item, amount, x, y) => CurrentInventory().Events.Offer(serial, partner, item, amount, x, y),
             Purchase = (id, x, y, view) => CurrentInventory().Events.Purchase(id, x, y, view),
+            Sale = (id, view) => CurrentInventory().Events.Sale(id, view),
             TargetItem = id => CurrentInventory().Events.TargetItem(id),
             WorldCommand = (kind, oid, amount, hit) => CurrentInventory().Events.WorldCommand(kind, oid, amount, hit),
             QuickItem = (oid, slot, property) => CurrentInventory().Events.QuickItem(oid, slot, property),
@@ -662,7 +663,8 @@ public static unsafe partial class LiveClient
 #if NWNANALOG_STANDALONE
             if (kind != 0 && (slot >= 0 || guiTag != 0))
                 throw new InvalidDataException("Covered inventory world hit.");
-            inv.Input.WorldFacts(hit, associateType, master, isContainer, guiTag, slot);
+            inv.Input.WorldFacts(hit, associateType, master, isContainer, guiTag, slot,
+                guiTag == InventoryNative.StoreBoxTag ? _area!.InventoryStoreView(owner) : 0);
 #else
             inv.Slot = slot;
             inv.GuiTag = guiTag;

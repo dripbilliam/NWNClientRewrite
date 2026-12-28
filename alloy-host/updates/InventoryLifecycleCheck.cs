@@ -959,15 +959,16 @@ namespace NWNAnalog.Upgrade
             throw new InvalidDataException("Missing exposed CX gold button.");
         }
 
-        private static void CheckWorldDrop(InventoryWindow view, InventoryInput input, JsonElement data, uint saleId,
+        private static void CheckWorldDrop(InventoryWindow view, InventoryInput input, JsonElement data, JsonElement saleItem, uint equipped,
             Dictionary<uint, (int X, int Y)> targets, InventoryEvents commands, Action<InventoryEvents> publish)
         {
             var point = data.GetProperty("position").Deserialize<float[]>()!;
             var self = new WorldHit(WorldKind.Object, input.PlayerId, data.GetProperty("type").GetInt32(),
                 new System.Numerics.Vector3(point[0], point[1], point[2]));
             var ground = new WorldHit(WorldKind.Ground, InventoryModel.Invalid, 0, self.Point);
+            int publication = saleItem.GetProperty("storeGeneration").GetInt32();
+            uint saleId = saleItem.GetProperty("id").GetUInt32();
             var bag = input.Items.Single(p => p.Key == saleId && p.Value.RepoX >= 0 && p.Value.Possessor == input.PlayerId);
-            var at = targets[bag.Key];
             int x = 1, y = 1;
             while (x < 1280 && UiHost.HitTest(x, y) != null) x += 23;
             if (x >= 1280 || self.Type != InventoryNative.HitCreature) throw new InvalidDataException("Missing world area.");
@@ -975,16 +976,20 @@ namespace NWNAnalog.Upgrade
             {
                 input.PointerState(false, false, false, 1, false);
                 input.WorldPixel(x, y);
-                input.WorldFacts(hit, 0, InventoryModel.Invalid, false, tag);
+                input.WorldFacts(hit, 0, InventoryModel.Invalid, false, tag, storeView: tag == 0 ? 0 : publication);
             }
-            void Release(WorldHit hit, bool cancel = false, bool covered = false, int tag = 0, bool nui = false)
+            void Release(WorldHit hit, bool cancel = false, bool covered = false, int tag = 0,
+                bool nui = false, bool retire = false, bool worn = false)
             {
+                uint item = worn ? equipped : bag.Key;
+                var at = targets[item];
                 if (!Pointer(input, 1, true, at.X, at.Y) || !UiHost.HasPointerGrab)
                     throw new InvalidDataException("World drag did not start.");
                 Pointer(input, 0, false, x, y);
-                if (!view.DragIcon(out var icon) || icon.Oid != bag.Key)
+                if (!view.DragIcon(out var icon) || icon.Oid != item)
                     throw new InvalidDataException("Inventory did not carry the item.");
                 Pick(hit, tag);
+                if (retire) input.ReleaseStock();
                 if (cancel) InventoryService.StandalonePointerLost();
                 HudPointer.Route(input, 1, false, x, y, 0, nui, covered || tag != 0);
                 if (UiHost.HasPointerGrab || view.Dragging || input.GuiTagAt(x, y) != 0 ||
@@ -1005,9 +1010,6 @@ namespace NWNAnalog.Upgrade
                 string beforeSale = ServerPolicy.Str(sale, "");
                 try
                 {
-                    InventoryNative.Sell(bag.Key);
-                    Console.WriteLine($"CX inventory original sender item={bag.Key} commands={commands.Count}");
-                    if (commands.Count != 0) throw new InvalidDataException("Original sell already has an outbound binding.");
                     Pick(default, store);
                     input.BeginWorldDispatch(1, x, y, gui: true);
                     if (input.GuiTagAt(x, y) != store || input.GuiTagAt(x + 1, y) != 0)
@@ -1016,8 +1018,10 @@ namespace NWNAnalog.Upgrade
                     if (!ServerPolicy.Set(sale, "server")) throw new InvalidDataException("Cannot route sale.");
                     Release(default, tag: store, cancel: true);
                     Release(default, tag: store, nui: true);
+                    Release(default, tag: store, retire: true);
+                    Release(default, tag: store, worn: true);
                     if (routed.Count != 0 || commands.Count != 0)
-                        throw new InvalidDataException("Cancelled or covered sale escaped.");
+                        throw new InvalidDataException("Cancelled, covered, stale or equipped sale escaped.");
                     Release(default, tag: store);
                     Console.WriteLine($"CX inventory sale item={bag.Key} tag={store:x} policy={routed.Count} commands={commands.Count}");
                     if (routed.Count != 1 || !routed[0].StartsWith($"inventory.sell;{bag.Key:x};") || commands.Count != 0)
@@ -1033,13 +1037,18 @@ namespace NWNAnalog.Upgrade
                     if (!ServerPolicy.Set(sale, beforeSale)) throw new InvalidDataException("Cannot restore sale policy.");
                 }
                 Release(default, tag: store);
-                if (commands.Count != 1 || commands.Peek().Kind != "sell" || commands.Peek().Oid != bag.Key || routed.Count != 0)
+                if (commands.Count != 1 || commands.Peek().Kind != "sell" || commands.Peek().Oid != bag.Key ||
+                    commands.Peek().Other != publication || routed.Count != 0)
                     throw new InvalidDataException("CX did not request the single disclosed item sale.");
-                commands.Dequeue();
+                var retired = new InventoryEvents();
+                retired.Enqueue(commands.Peek());
+                retired.RetireItemDrop(bag.Key);
+                if (retired.Count != 0) throw new InvalidDataException("Sale survived withdrawal.");
+                publish(commands);
                 view.ApplyPending();
                 if (!view.Info(bag.Key).Ghost) throw new InvalidDataException("CX did not mark the sale pending.");
                 InventoryNative.Fill(view.Model);
-                Console.WriteLine("CX inventory sale policy=server+deny cancelled=quiet covered=quiet sender=once pending=live");
+                Console.WriteLine("CX inventory sale policy=server+deny cancelled=quiet covered=quiet retired=quiet worn=quiet sender=once pending=live");
                 Pick(ground);
                 input.BeginWorldDispatch(1, x + 1, y);
                 if (InventoryNative.PickWorld(x, y).Kind != WorldKind.None)
@@ -1527,6 +1536,7 @@ namespace NWNAnalog.Upgrade
                 LootStep = menus.LootStep,
                 HideContainer = menus.CloseContainer,
                 Purchase = menus.Purchase,
+                Sale = menus.Sale,
                 TargetItem = menus.TargetItem,
                 WorldCommand = menus.WorldCommand,
                 Radial = menus.Radial,
@@ -1683,7 +1693,7 @@ namespace NWNAnalog.Upgrade
                     finally { WindowInputs.DetachWindow(); }
                     CheckStoreDrop(view, input, trade.GetProperty("items")[0], equipped, targets[equipped], menus, publish);
                     CheckOffer(view, input, targets, menus, publish);
-                    CheckWorldDrop(view, input, data, trade.GetProperty("items")[1].GetProperty("id").GetUInt32(), targets, menus, publish);
+                    CheckWorldDrop(view, input, data, trade.GetProperty("items")[1], equipped, targets, menus, publish);
                     CheckPointer(view, input, targets, menus, visit, publish);
 
                     // No paper-doll update. The creature still discloses the equipped item.

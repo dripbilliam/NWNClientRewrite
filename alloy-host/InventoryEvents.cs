@@ -16,6 +16,9 @@ internal sealed class InventoryEvents : Queue<(string Kind, uint Oid, uint Mask,
     internal void Purchase(uint oid, int x, int y, int view) =>
         Enqueue(("Buy", oid, 0, x, y, checked((uint)view), "", "", default, 0, 0, -1, 0));
 
+    internal void Sale(uint oid, int view) =>
+        Enqueue(("sell", oid, 0, 0, 0, checked((uint)view), "", "", default, 0, 0, -1, 0));
+
     internal void Offer(long serial, uint partner, uint item, int amount, int x, int y) =>
         Enqueue(("offer", item, 0, x, y, partner, "", "", default, 0, 0, serial, amount));
 
@@ -26,7 +29,7 @@ internal sealed class InventoryEvents : Queue<(string Kind, uint Oid, uint Mask,
         for (int left = Count; left > 0; --left)
         {
             var action = Dequeue();
-            if (action.Oid == item && (action.Kind == "quickbar" || (action.Kind == "offer" && action.Amount == 0)))
+            if (action.Oid == item && (action.Kind is "quickbar" or "sell" || (action.Kind == "offer" && action.Amount == 0)))
                 continue;
             Enqueue(action);
         }

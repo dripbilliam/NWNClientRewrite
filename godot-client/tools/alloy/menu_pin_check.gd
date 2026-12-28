@@ -93,7 +93,7 @@ func _offer(panel, event: Array) -> bool:
 
 func inventory_actions(events: Array) -> int:
 	var offers := 6 if trade.inventory.has("barter") else 0
-	if events.size() != (36 + offers) * 18: return 1
+	if events.size() != (39 + offers) * 18: return 1
 	var inventory := preload("res://systems/native_inventory.gd").new()
 	var panel := preload("res://tools/alloy/cx_inventory.gd").new()
 	inventory.add_child(panel)
@@ -104,7 +104,7 @@ func inventory_actions(events: Array) -> int:
 	panel._player_lifetime = [null, int(trade.inventory.actorLifetime)]
 	for item in trade.inventory.items:
 		inventory.objects[int(item.id)] = item
-		if item.channel == "R" and offers > 0:
+		if item.channel == "R":
 			panel._published[int(item.id)] = [[item.get("nativeLifetime"), item.clientKnownLifetime, item.inventoryAdmission],
 					item.item, item.owner, item.channel, item.x, item.y, 0, 0, inventory._action_cell(int(item.id))]
 	var sent := []
@@ -114,8 +114,18 @@ func inventory_actions(events: Array) -> int:
 	inventory.inventories["C"] = {"receipt":receipt}
 	var i := 0
 	var normal := 0
-	for raw in 36 + offers:
+	var sales := 0
+	for raw in 39 + offers:
 		var event := events.slice(raw * 18, (raw + 1) * 18)
+		if event[0] == "sell":
+			var bag: Dictionary = trade.items[1]
+			if event[1] != int(bag.id) or event[5] != int(bag.storeGeneration) or panel._released_cell(event[1]).is_empty() \
+					or not panel._action(event).is_empty() or sent.size() != i:
+				inventory.free()
+				return 1
+			print("CX inventory merchant output=", JSON.stringify({"kind":event[0], "itemId":event[1], "view":event[5]}))
+			sales += 1
+			continue
 		if event[0] == "offer":
 			if not trade.inventory.has("barter") or not _offer(panel, event):
 				inventory.free()
@@ -165,7 +175,7 @@ func inventory_actions(events: Array) -> int:
 		print("CX inventory warmup status=" if column < 2 else label, JSON.stringify(sent[i]))
 		i += 1
 	inventory.free()
-	return 0 if normal == 36 else 1
+	return 0 if normal == 36 and sales == 3 else 1
 
 # Use a prepared spell that can target its caster and one that cannot.
 func _read_spells(actor: Dictionary) -> void:

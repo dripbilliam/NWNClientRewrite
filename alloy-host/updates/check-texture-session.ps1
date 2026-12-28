@@ -151,6 +151,7 @@ try {
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory possess open=closed repeat=quiet reopen=allowed').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory loot installed=2 cells=matched steps=2 close=1 pending=quiet empty=fresh reuse=clean withdrawal=clean').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory merchant placed=matched auto=matched policy=server+deny cancelled=quiet target=equipped').Count -ne 3 -or
+        @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory sale policy=server+deny cancelled=quiet covered=quiet retired=quiet worn=quiet sender=once pending=live').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory world self=quiet gold=feet cancelled=quiet miss=quiet policy=matched ground=pending').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -Pattern '^CX inventory warmup (equipment|bag|timeout) status=pair pages=0 container=quiet familiar=closed hud=retry module=retry$').Count -ne 3 -or
         @(Select-String -LiteralPath $pinLog -SimpleMatch 'CX inventory shared hidden=blocked behind=once hud-grab=clear reveal-grab=clear').Count -ne 3 -or
