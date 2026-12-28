@@ -229,7 +229,8 @@ internal static class NameplateWindowCheck
         Console.WriteLine($"CX nameplate member={member.Id} reaction=matched withdrawal=exact pending=wrapped survivor={actor.Id} overflow=0");
     }
 
-    internal static void Run(ExtenderLog log, DbId camera, DbId scene, Action present)
+    internal static void Run(ExtenderLog log, DbId camera, DbId scene, Action present,
+        ChatConnection chat, ChatCompletionCheck.CheckKey check)
     {
         Inactive();
         if (!GameGate.InModule || !TextRig.Ready || NameplateKnobs.Enabled.Enforced || !NameplateKnobs.Enabled.V ||
@@ -271,6 +272,7 @@ internal static class NameplateWindowCheck
             bands = input.Bands;
             CheckOriginal(input, actor);
             CheckDisclosure(input, actor, modelName, window, present);
+            NameplateTellCheck.Run(input, actor, actorName, window, present, chat, check);
             CheckWithdrawal(input, actor, present);
             if (!NameplateKnobs.Enabled.Enforce("0"))
                 throw new InvalidDataException("Nameplate disable policy refused.");
