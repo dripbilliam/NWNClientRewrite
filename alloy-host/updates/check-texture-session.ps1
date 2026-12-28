@@ -41,13 +41,16 @@ foreach ($dir in 'host/fxr/10.0.16', 'shared/Microsoft.NETCore.App/10.0.16') {
     [void][IO.Directory]::CreateDirectory($destination)
     Get-ChildItem -LiteralPath "$tools/$dir" -File | Copy-Item -Destination $destination -Force
 }
+# Always pair the managed checks with their own Kiwi and CX exception frames.
+& "$root/alloy-host/build-nui.ps1" -OutputDirectory "$fixture/native" -CxRoot $work
 $buildLog = Join-Path $fixture 'build.txt'
 & "$tools/dotnet.exe" build "$PSScriptRoot/StartupCheck.csproj" -c Release -o $bin `
     -p:AssemblyName=NWNAnalog.AlloyHost "-p:BaseIntermediateOutputPath=$fixture/obj/" `
     "-p:Cx=$work" "-p:NativeFolder=$native" "-p:RustLibrary=$RustLibrary" `
-    "-p:RuntimeFolder=$native/runtime" "-p:NuiLibrary=$root/.cache/alloy-host/native/nwnnui.dll" `
+    "-p:RuntimeFolder=$native/runtime" "-p:NuiLibrary=$fixture/native/nwnnui.dll" `
     "-p:RestoreSources=$env:NUGET_PACKAGES" -p:UseSharedCompilation=false -p:NuGetAudit=false --verbosity quiet *> $buildLog
 if ($LASTEXITCODE) { Get-Content $buildLog -Tail 14; throw 'Texture session build failed.' }
+if ((Get-FileHash "$bin/nwnnui.dll").Hash -ne (Get-FileHash "$fixture/native/nwnnui.dll").Hash) { throw 'Wrong Kiwi library.' }
 if ((Get-FileHash "$bin/cxrs.dll").Hash -ne (Get-FileHash $RustLibrary).Hash) { throw 'Wrong Rust library.' }
 
 $headers = "$tools/packs/Microsoft.NETCore.App.Host.win-x64/10.0.16/runtimes/win-x64/native"
@@ -265,6 +268,11 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             '^CX hydration root '
             '^CX hydration pending='
             '^CX hydration fade '
+            '^CX solver boot='
+            '^CX solver native fixed='
+            '^CX solver nested height='
+            '^CX solver resize='
+            '^CX solver list dynamic='
             '^CX scrollbar rows='
             '^CX scrollbar drag='
             '^CX visibility list '

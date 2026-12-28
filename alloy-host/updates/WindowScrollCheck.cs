@@ -101,7 +101,7 @@ internal static class WindowScrollCheck
     internal static unsafe void Run(nint ctx, ServerNuiBody body, int width, int height, Action present)
     {
         var queue = new Queue<PointerEvent>();
-        Bounds first = default, caption = default, list = default;
+        Bounds first = default, check = default, caption = default, list = default;
         Bounds thumb = default;
         int alpha = -1, horizontal = -1;
         bool hover = NuiKnobs.HoverBars.V;
@@ -114,6 +114,7 @@ internal static class WindowScrollCheck
         {
             if (token == "caption") caption = box;
             if (token == "rows") list = box;
+            if (token == "row_check" && row >= 0 && index == row) check = box;
             if (token != "row" || index < 0 || row >= 0) return;
             first = box;
             row = index;
@@ -146,6 +147,10 @@ internal static class WindowScrollCheck
             Frame(false);
             if (Frame() != 0 || first.W <= 0 || first.H <= 0 || !smooth)
                 throw new InvalidDataException("Missing initial module row.");
+            if (check.W != 100 || check.H != 30 || first.H != 30 || check.Y != first.Y ||
+                check.X < first.X + first.W || body.LayoutGroups < 5)
+                throw new InvalidDataException("Missing installed list template constraints.");
+            Console.WriteLine($"CX solver list dynamic={first.W} fixed={check.W} height={check.H} row={row}");
             x = (int)(first.X + first.W / 2);
             y = (int)(first.Y + first.H / 2);
             queue.Enqueue(new PointerEvent(x, y, -2, false, -12));

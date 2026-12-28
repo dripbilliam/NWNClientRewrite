@@ -42,10 +42,12 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
         if (window.Root.ValueKind != JsonValueKind.Object || _name.Contains('\0'))
             throw new InvalidDataException("Missing authored NUI root or invalid ID.");
         window.Detached += RetireElement;
+        window.ChildrenChanging += ReleaseLayout;
     }
 
     private void RetireElement(JsonElement element)
     {
+        ReleaseLayout(element);
         if (!_identities.Remove(element, out int identity)) return;
         Retired?.Invoke(_native, identity);
         _listRanges.Remove(identity);
@@ -177,9 +179,10 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
                     _unfocusDetached = false;
                 }
                 var root = _window.Root;
-                if (RawString(root, "type") is not ("row" or "col"))
-                    nk_layout_row_dynamic(ctx, Dimension(root, "height", h), 1);
-                Widget(ctx, root, -1, enabled);
+                if (RawString(root, "type") is "row" or "col")
+                    Widget(ctx, root, -1, enabled);
+                else
+                    Single(ctx, layout, root, enabled);
             }
         }
         finally { nk_end(ctx); }
@@ -200,31 +203,11 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
         return visible;
     }
 
-    private void Children(nint ctx, JsonElement parent, int index, bool enabled, bool horizontal)
-    {
-        if (horizontal)
-        {
-            nk_layout_row_template_begin(ctx, Dimension(parent, "height", 0, index));
-            foreach (var child in _window.Children(parent))
-            {
-                float width = Dimension(child, "width", 0, index);
-                if (width > 0) nk_layout_row_template_push_static(ctx, width);
-                else nk_layout_row_template_push_dynamic(ctx);
-            }
-            nk_layout_row_template_end(ctx);
-        }
-        foreach (var child in _window.Children(parent))
-        {
-            if (!horizontal && RawString(child, "type") is not ("row" or "col"))
-                nk_layout_row_dynamic(ctx, Dimension(child, "height", 0, index), 1);
-            Widget(ctx, child, index, enabled);
-        }
-    }
-
-    private void Widget(nint ctx, JsonElement element, int index, bool enabled)
+    private void Widget(nint ctx, JsonElement element, int index, bool enabled, Bounds? region = null)
     {
         string type = RawString(element, "type");
         bool layout = type is "row" or "col";
+        if (region.HasValue) nk_layout_space_push(ctx, region.Value);
         if (!Allowed(element, "visible", index))
         {
             if (!layout) nk_spacer(ctx);
@@ -253,7 +236,7 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
                     switch (type)
                     {
                         case "col": case "row":
-                            Children(ctx, element, index, active, type == "row");
+                            Children(ctx, element, index, active, type == "row", region);
                             break;
                         case "group":
                             if (nk_group_begin(ctx, "group:" + Identity(element), GroupFlags(element, index)) == 0) break;
@@ -292,6 +275,9 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
         Retired?.Invoke(_native, 0);
         Retired = null;
         _window.Detached -= RetireElement;
+        _window.ChildrenChanging -= ReleaseLayout;
+        foreach (var group in _groups.Values) nwn_nui_group_release(group);
+        _groups.Clear();
         _identities.Clear();
         _listRanges.Clear();
         _activeEdit = null;

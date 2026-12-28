@@ -21,6 +21,7 @@ internal sealed class ServerNuiWindow : IDisposable
     private readonly Dictionary<JsonElement, JsonElement> _replaced = [];
 
     internal event Action<JsonElement>? Detached;
+    internal event Action<JsonElement>? ChildrenChanging;
     internal nint Context { get { RequireLive(); return _ctx; } }
     internal int Token { get; }
     internal long Serial { get; }
@@ -220,11 +221,13 @@ internal sealed class ServerNuiWindow : IDisposable
     }
 
     // Stock lists admit up to 16 template cells once, independently of row count.
+    internal static int TemplateCount(JsonElement cells) => Math.Min(16, cells.GetArrayLength());
+
     private static IEnumerable<JsonElement> Template(JsonElement element, bool diagnostic = false)
     {
         if (Text(element, "type") != "list" || !element.TryGetProperty("row_template", out var cells)) yield break;
         if (diagnostic && cells.ValueKind != JsonValueKind.Array) yield break;
-        int count = Math.Min(16, cells.GetArrayLength());
+        int count = TemplateCount(cells);
         for (int i = 0; i < count; ++i)
         {
             var cell = cells[i];
@@ -282,6 +285,7 @@ internal sealed class ServerNuiWindow : IDisposable
         // A non-group root is the sole child of the game's implicit window group.
         if (element == "_window_" && !_rootGroup)
         {
+            ChildrenChanging?.Invoke(_layout);
             Detach(_root);
             _root = child;
         }
@@ -290,6 +294,7 @@ internal sealed class ServerNuiWindow : IDisposable
             var group = element == "_window_" ? _root : _targets.GetValueOrDefault(element);
             if (Text(group, "type") != "group")
                 throw new InvalidDataException("NUI layout target is missing or is not a group.");
+            ChildrenChanging?.Invoke(group);
             foreach (var old in Children(group)) Detach(old);
             _replaced[group] = child;
         }
@@ -338,6 +343,7 @@ internal sealed class ServerNuiWindow : IDisposable
         if (Admitted) CxWindows.CloseStandalone(_ctx, (nint)Serial);
         _send = null;
         Detached = null;
+        ChildrenChanging = null;
         _layout = _root = default;
         _updates.Clear();
         _bindings.Clear();

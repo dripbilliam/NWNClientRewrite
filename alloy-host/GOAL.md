@@ -1863,6 +1863,12 @@ Verified origin/perf/alloy-renderer at 71b39d399f386a393ddccc1d04bb9fb36796df6e 
 
 Self-approve only extending scrollbars/scrollbar_bridge.rs and widget/widget_bridge.rs on nwnanalog/update-v0186 to register CX's original two panel callbacks on NWNAnalog's own native functions, bind the verified style and size fields, validate the existing buffer and panel offsets and release all corresponding references and fade state with the queue. No additional edits to original CX files. Preserve CX's fit, hover, alpha, timing, scrolling and command processing, including ordinary executable startup.
 
+### 253. Bind #56 v0.18.6 indexed NUI solver registration to the project's Kiwi library
+
+Verified origin/perf/alloy-renderer at 10a478704c55ef38650822355ff521578d6aaeb5 with matching isolated bundle f5a7757c26b4e7cd0e2fc4c8ae84caa5f0f0030e before this exception. The project compiled real release Kiwi methods and CX's unchanged exception frames. On the active standalone widget queue the original RustHost.NuiSolverInit declined with nui.solve enabled. The executable key required at runtime/service.rs:134 is absent. The public optimize callback and HookService.InstallAt cannot supply solver.rs's private substitute trampoline, notice and index lifetime. The public core Cassowary solver has no such index registration.
+
+Self-approve only a child module declaration in rust/cx_host/src/services/nui/solver.rs and a separate solver/index_bridge.rs on nwnanalog/update-v0186 for the real substitute callback and original, registration with the active queue, notices and release of that queue's index state. Supply the native addresses, records, controls, CX optimize thunk and actual server layout constraints from NWNAnalog. Keep the executable initialization and all solving, substitution, checking and indexing behavior intact. This scope does not authorize changing the fast solver, error reporting algorithms or the original checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -34,7 +34,12 @@ internal static unsafe class NuiWidgetInput
         try
         {
             NuiPlacement.Attach(input.Context);
-            try { NuiScrollbarsInput.Attach(input.Context, log); }
+            try
+            {
+                NuiScrollbarsInput.Attach(input.Context, log);
+                try { NuiSolverInput.Attach(input.Context, log); }
+                catch { NuiScrollbarsInput.Detach(input.Context); throw; }
+            }
             catch { NuiPlacement.Detach(input.Context); throw; }
         }
         catch
@@ -55,6 +60,7 @@ internal static unsafe class NuiWidgetInput
     internal static void Stop(nint ctx)
     {
         RequireIdle(ctx);
+        NuiSolverInput.Detach(ctx);
         NuiScrollbarsInput.Detach(ctx);
         NuiPlacement.Detach(ctx);
         if (cxrs_nui_widget_standalone_stop(ctx) == 0)

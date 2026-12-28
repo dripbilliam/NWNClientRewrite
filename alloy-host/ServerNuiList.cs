@@ -43,7 +43,6 @@ internal sealed unsafe partial class ServerNuiBody
         if (count < 0 || count > 1_000_000 || height <= 0 || (height + 4L) * Math.Max(1, count) > int.MaxValue)
             throw new InvalidDataException("Invalid server NUI list dimensions.");
         var template = element.GetProperty("row_template");
-        int columns = Math.Min(16, template.GetArrayLength());
         int identity = Identity(element);
         ListView view = default;
         if (nk_list_view_begin(ctx, &view, $"list:{_window.Serial}:{identity}", GroupFlags(element), height, count) == 0)
@@ -53,30 +52,8 @@ internal sealed unsafe partial class ServerNuiBody
             // A count reduction can put the old scroll position past the
             // last row. End the group so Nuklear can correct its own offset.
             if (view.Count < 0) return;
-            if (view.Count > 0 && columns > 0)
-            {
-                nk_layout_row_template_begin(ctx, height);
-                for (int i = 0; i < columns; ++i)
-                {
-                    var cell = template[i];
-                    int length = cell.ValueKind == JsonValueKind.Array ? cell.GetArrayLength() : 0;
-                    float width = length > 1 ? cell[1].GetSingle() : 0f;
-                    if (!float.IsFinite(width)) throw new InvalidDataException("Invalid NUI list column width.");
-                    if (width <= 0f) nk_layout_row_template_push_dynamic(ctx);
-                    else if (length < 3 || cell[2].GetBoolean()) nk_layout_row_template_push_variable(ctx, width);
-                    else nk_layout_row_template_push_static(ctx, width);
-                }
-                nk_layout_row_template_end(ctx);
-
-                // Nuklear wraps a completed template to its next row. Each
-                // widget uses the original descriptor and the absolute index.
-                for (int row = view.Begin; row < view.End; ++row)
-                    for (int i = 0; i < columns; ++i)
-                    {
-                        var cell = template[i];
-                        Widget(ctx, cell.ValueKind == JsonValueKind.Array ? cell[0] : cell, row, enabled);
-                    }
-            }
+            if (view.Count > 0 && template.GetArrayLength() > 0)
+                ListCells(ctx, element, template, height, view.Begin, view.End, enabled);
         }
         finally { nk_list_view_end(&view); }
 

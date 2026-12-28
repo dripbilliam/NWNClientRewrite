@@ -182,7 +182,8 @@ try {
 
     $run = Join-Path $stage '.cache/startup-check'
     [void][IO.Directory]::CreateDirectory($run)
-    $nui=Join-Path $root '.cache/alloy-host/native/nwnnui.dll'
+    & "$root/alloy-host/build-nui.ps1" -OutputDirectory "$run/native" -CxRoot $work
+    $nui=Join-Path $run 'native/nwnnui.dll'
     $log="$run/build.txt"
     & $dotnet build "$root/alloy-host/updates/StartupCheck.csproj" -c Release -o "$run/bin" "-p:BaseIntermediateOutputPath=$run/obj/" `
         "-p:Cx=$work" "-p:NativeFolder=$native" "-p:RustLibrary=$native/check/cxrs.dll" `

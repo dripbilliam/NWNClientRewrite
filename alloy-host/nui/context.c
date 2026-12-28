@@ -14,6 +14,21 @@
 
 #define API __declspec(dllexport)
 #include "NuiScrollbars.Bridge.h"
+
+/* Read the active panel after begin, including actual group/list deductions.
+ * Scroll and clipping are applied by Nuklear when the widget consumes its box. */
+API int nwn_nui_panel_input(struct nk_context *ctx, struct nk_rect *area,
+    struct nk_vec2 *gap, float *min_height)
+{
+    if (!ctx || !ctx->current || !ctx->current->layout || !area || !gap || !min_height)
+        return 0;
+    const struct nk_panel *panel = ctx->current->layout;
+    *area = nk_rect(0, 0, panel->bounds.w, panel->bounds.h);
+    *gap = ctx->style.window.spacing;
+    *min_height = panel->row.min_height;
+    return 1;
+}
+
 #define CHECK(member, bytes) _Static_assert(offsetof(struct nk_buffer, member) == bytes, "nk_buffer." #member)
 _Static_assert(sizeof(void *) == 8 && sizeof(nk_draw_index) == 2, "CX requires x64 and 16-bit indices");
 _Static_assert(sizeof(struct nk_buffer) == 0x78, "nk_buffer");

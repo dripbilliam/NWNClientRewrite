@@ -21,8 +21,8 @@ internal static class WindowWidgetCheck
             throw new InvalidDataException("Inherited widget state.");
         var before = CX.Ui.UiHost.Windows.ToArray();
         using var owner = open();
-        WindowSolverCheck.Trial(log);
         nint ctx = owner.Live.Context;
+        WindowSolverCheck.Start(log, ctx);
         string id = child.GetProperty("id").GetString()!;
         var layout = child.GetProperty("layout");
         long frames = NuiFlush.StandaloneFrames, commands = NuiFlush.StandaloneCommands;
@@ -159,6 +159,7 @@ internal static class WindowWidgetCheck
         WindowScrollCheck.RejectDuplicate(log, ctx);
         CheckHydration(ctx, path, width, height, present);
         owner.Dispose();
+        WindowSolverCheck.Released(ctx);
         if (NuiHapticsService.FeedbackOwner != 0 || NuiHapticsService.ReadFeedback() != default ||
             !before.SequenceEqual(CX.Ui.UiHost.Windows))
             throw new InvalidDataException("CX retained feedback after the child session.");
@@ -274,6 +275,9 @@ internal static class WindowWidgetCheck
             ++updates;
         }
         body.Update();
+        var solver = new WindowSolverCheck();
+        body.InspectWidget = solver.Observe;
+        RustHost.NuiSolverStatus();
         RustHost.NuiHydrationStatus(out int ready, out _, out _);
         if (ready != 0 || updates != 17 || !Draw() || identities == 0 || NuiService.Activity.Drawn <= prior ||
             RustHost.NuiHydrationRects(rects) != 0 || opens != 1)
@@ -284,6 +288,8 @@ internal static class WindowWidgetCheck
             throw new InvalidDataException("The released window did not consume the installed text, binding and artwork.");
         if (WindowFeedbackCheck.Submitted(feedback.Press, feedback.Feedback))
             throw new InvalidDataException("Loading feedback survived settlement.");
+        solver.Check(body);
+        solver.Rebind(ctx, body, width, height, frames[8], Draw, present);
         WindowScrollCheck.Run(ctx, body, width, height, present);
         using var destroy = JsonDocument.Parse(frames[11]);
         var removed = destroy.RootElement;
@@ -291,6 +297,7 @@ internal static class WindowWidgetCheck
             removed.GetProperty("nativeSerial").GetInt64() != serial || removed.GetProperty("token").GetInt32() != token)
             throw new InvalidDataException("Unexpected module window withdrawal.");
         body.Dispose();
+        if (body.LayoutGroups != 0) throw new InvalidDataException("Native NUI layouts survived their root.");
         present();
         Reject(() => NuiHydration.Loading(ctx, (nint)serial));
         Reject(() => CxWindows.TickStandalone(ctx, (nint)serial, [], _ => { }, (_, _, _, _) => { }));

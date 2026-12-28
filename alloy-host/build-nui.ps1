@@ -98,9 +98,9 @@ try {
         cl.exe /nologo /std:c17 /O2 /MT /DNDEBUG /c $thunk
         if ($LASTEXITCODE) { throw 'Could not compile the native CX thunks.' }
         # Keep all Kiwi calls out of line, including internal substitutions.
-        cl.exe /nologo /std:c++17 /EHs /O2 /Ob0 /MT /DNDEBUG /c "/I$kiwi" "$PSScriptRoot/nui/NuiSolver.Bridge.cpp"
+        cl.exe /nologo /std:c++17 /EHs /O2 /Ob0 /MT /DNDEBUG /c "/I$kiwi" "/I$obj" "$PSScriptRoot/nui/NuiSolver.Bridge.cpp" "$PSScriptRoot/nui/ServerNuiLayout.cpp"
         if ($LASTEXITCODE) { throw 'Could not compile native Kiwi inputs.' }
-        $solver = @('NuiSolver.Bridge.obj', 'cxthunk.obj')
+        $solver = @('NuiSolver.Bridge.obj', 'ServerNuiLayout.obj', 'cxthunk.obj')
         $exports += @('/EXPORT:cx_kiwi_set_cbs','/EXPORT:cx_kiwi_set_origs','/EXPORT:cx_optimize_thunk','/EXPORT:cx_optimize_set_orig')
     }
     cl.exe /nologo /std:c17 /wd5287 /O2 /MT /DNDEBUG /LD "/I$obj" "$PSScriptRoot/nui/context.c" NuiJson.Bridge.obj @solver /link /OUT:nwnnui.dll @exports

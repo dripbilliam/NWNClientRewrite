@@ -29,6 +29,17 @@ internal static class StartupCheck
             return;
         }
         RustHost.Attach(log);
+        if (args is ["--session-textures"] &&
+            Environment.GetEnvironmentVariable("NWNANALOG_NUI_SOLVE_PROFILE") is { Length: > 0 } profile)
+        {
+            if (profile is not ("0" or "1")) throw new ArgumentException("Invalid isolated solver profile.");
+            string cfg = Path.Combine(root, "settings", "cx.cfg");
+            File.WriteAllText(cfg, $"perf.enabled={profile}\n");
+            Settings.Load(log);
+            if (!Settings.Existed || !Path.GetFullPath(Settings.Path).Equals(cfg, StringComparison.OrdinalIgnoreCase) ||
+                Settings.Raw("perf.enabled") != profile || CX.Services.Perf.EnginePerfKnobs.Enabled.Boot != (profile == "1"))
+                throw new InvalidDataException("CX missed the isolated solver boot profile.");
+        }
         KnobGroup.Log = log;
         ShaderResource.Attach();
         if (args is ["--reject-unbound"])
