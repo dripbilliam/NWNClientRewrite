@@ -13,6 +13,9 @@ var session
 var ui
 var _press_scope: Array = []
 var _press_targets: Dictionary = {}
+var _tab_panel_id := 0
+var _tab_panel_view := -1
+var _tab_button_count := 0
 
 func _game_keys_ready() -> bool:
 	return is_instance_valid(ui) and not ui.closed and is_instance_valid(ui.key_bindings) \
@@ -304,19 +307,82 @@ func toggle_door(id: int) -> bool:
 	ui.desktop.command({"kind":"interact", "targetId":id, "action":"door.close"})
 	return true
 
+func _target_gameplay() -> bool:
+	return not _interaction_scope().is_empty() and is_instance_valid(ui.alloy_interact) \
+			and ui.alloy_interact._source == self and ui.alloy_interact._current() \
+			and session.world.ready_for_control() and not session.loading_blocks_gameplay() \
+			and session.peer.get_status() == StreamPeerTCP.STATUS_CONNECTED
+
 # TabTarget has already chosen its action and target. Only dispatch while
 # the original input owner and the exact area disclosure are still live.
 func target_attack(id: int, native: int, known: int) -> bool:
-	if _interaction_scope().is_empty() or not is_instance_valid(ui.alloy_interact) \
-			or ui.alloy_interact._source != self or not ui.alloy_interact._current() \
-			or not session.world.ready_for_control() or session.loading_blocks_gameplay() \
-			or session.peer.get_status() != StreamPeerTCP.STATUS_CONNECTED: return false
+	if not _target_gameplay(): return false
 	var source: Dictionary = ui.desktop.objects.get(id, {})
 	var identity := InteractLifetime.token(source)
 	if identity[0][2] != native or identity[1][2] != known \
 			or not _interaction_disclosed(source, id, int(source.get("objectType", 0)), identity): return false
 	ui.desktop.command({"kind":"interact", "targetId":id, "action":"combat.attack"})
 	return true
+
+func _target_panel():
+	if not _target_gameplay(): return null
+	var panel = ui.desktop.action_queue
+	if not is_instance_valid(panel) or panel.desktop != ui.desktop or not panel._current() \
+			or not panel._failure.is_empty() or panel._scope[3] == null or panel._scope[4] == null \
+			or panel._dirty or panel.native_view < 0 or panel.native_owner != ui.desktop.actor_id \
+			or panel.native_generation != ui.desktop.generation: return null
+	return panel
+
+func _target_button(panel, index: int, action: Dictionary) -> Array:
+	if index < 0 or index >= panel.rows.size(): return []
+	var row: Dictionary = panel.rows[index]
+	var serial := int(row.widgetSerial)
+	var button = panel.buttons.get(serial)
+	var identity: Array = panel._identity(row)
+	if not is_instance_valid(button) or button.is_queued_for_deletion() or button.slot != index \
+			or button.get_meta("action_identity") != identity \
+			or int(action.widgetSerial) != serial or panel._identity(action) != identity \
+			or int(action.target) != int(row.target): return []
+	return [int(row.target), int(row.type), int(row.group), serial]
+
+# Slot zero is the published current action. Match the following controls
+# in order, including when an actor record has no corresponding HUD button.
+func target_queue(capacity: int) -> Array:
+	_tab_button_count = 0
+	var panel = _target_panel()
+	if panel == null or capacity <= 0 or panel.rows.is_empty(): return []
+	var actions: Array = ui.desktop.actor().get("playerState", {}).get("actionQueue", [])
+	var cursor := 0
+	var rows: Array = []
+	for index in mini(capacity, panel.rows.size()):
+		var serial := int(panel.rows[index].widgetSerial)
+		while cursor < actions.size() and int(actions[cursor].widgetSerial) != serial: cursor += 1
+		if cursor == actions.size(): return []
+		var button := _target_button(panel, index, actions[cursor])
+		if button.is_empty(): return []
+		rows.append(button)
+		cursor += 1
+	var labels: Array[String] = []
+	for record: Dictionary in ui.desktop.rules.text.tables.get("actions", {}).get("orderedRows", []):
+		labels.append(str(ui.desktop.rules.cell(record, "LABEL", "")))
+	_tab_panel_id = panel.get_instance_id()
+	_tab_panel_view = panel.native_view
+	_tab_button_count = rows.size()
+	return [rows, labels]
+
+func target_cancel(action_type: int, group: int, target: int, serial: int) -> bool:
+	var panel = _target_panel()
+	if panel == null or panel.get_instance_id() != _tab_panel_id or panel.native_view != _tab_panel_view: return false
+	var button = panel.buttons.get(serial)
+	if not is_instance_valid(button) or button.slot < 0 or button.slot >= _tab_button_count: return false
+	var actor: Dictionary = ui.desktop.actor()
+	for action: Dictionary in actor.get("playerState", {}).get("actionQueue", []):
+		if int(action.widgetSerial) != serial: continue
+		if _target_button(panel, button.slot, action) != [target, action_type, group, serial]: return false
+		ui.desktop.command({"kind":"native-cancel-action", "actionId":action_type, "groupId":group,
+				"widgetSerial":serial, "clientKnownLifetime":int(panel._scope[4])})
+		return true
+	return false
 
 func walk_to(id: int, point: Vector3) -> bool:
 	var kind := _interaction_type(id)

@@ -2,6 +2,19 @@
 using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Services.Camera;
+using NWNAnalog.AlloyHost;
+using unsafe TargetLabel = delegate* unmanaged[Cdecl]<ulong*, int, byte*, nuint, void>;
+
+namespace NWNAnalog.AlloyHost
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TargetQueueButton
+    {
+        internal uint Target;
+        internal ushort Action, Group;
+        internal long Serial;
+    }
+}
 
 namespace CX.Framework
 {
@@ -16,7 +29,9 @@ namespace CX.Framework
             delegate* unmanaged[Cdecl]<byte*, uint*, int> actor,
             delegate* unmanaged[Cdecl]<uint, long, long, float*, byte> highlight,
             delegate* unmanaged[Cdecl]<uint, long, long, byte, byte> mouse,
-            delegate* unmanaged[Cdecl]<uint, long, long, int> attack);
+            delegate* unmanaged[Cdecl]<uint, long, long, int> attack,
+            delegate* unmanaged[Cdecl]<TargetQueueButton*, int, ulong*, TargetLabel, int> queue,
+            delegate* unmanaged[Cdecl]<int, int, uint, long, int> cancel);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern byte cxrs_tab_target_window_stop(int generation, long view, uint player);
@@ -40,10 +55,12 @@ namespace CX.Services.Camera
             delegate* unmanaged[Cdecl]<byte*, uint*, int> actor,
             delegate* unmanaged[Cdecl]<uint, long, long, float*, byte> highlight,
             delegate* unmanaged[Cdecl]<uint, long, long, byte, byte> mouse,
-            delegate* unmanaged[Cdecl]<uint, long, long, int> attack)
+            delegate* unmanaged[Cdecl]<uint, long, long, int> attack,
+            delegate* unmanaged[Cdecl]<TargetQueueButton*, int, ulong*, TargetLabel, int> queue,
+            delegate* unmanaged[Cdecl]<int, int, uint, long, int> cancel)
         {
             if (_targetKeys == null ||
-                RustHost.cxrs_tab_target_window_start(FrameRegistry.Global.RustHandle, generation, view, player, area, actor, highlight, mouse, attack) != 1)
+                RustHost.cxrs_tab_target_window_start(FrameRegistry.Global.RustHandle, generation, view, player, area, actor, highlight, mouse, attack, queue, cancel) != 1)
                 throw new InvalidOperationException("CX refused the TabTarget owner.");
         }
 

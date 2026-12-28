@@ -6,6 +6,7 @@ using CX.Framework;
 using CX.Services.Camera;
 using CX.Services.Spellbook;
 using NWNAnalog.AlloyHost;
+using unsafe TargetLabel = delegate* unmanaged[Cdecl]<ulong*, int, byte*, nuint, void>;
 
 namespace NWNAnalog.Upgrade;
 
@@ -125,6 +126,54 @@ internal static unsafe class MouseAimCheck
     private static Vector3 _rgb;
     private static int _actorReads, _overs, _offs, _colours, _releases;
     private static Exception? _mouseError;
+    private static JsonElement _queueRows, _queueLabels;
+    private static int _queueReads, _queueCalls;
+    private static bool _acceptCancel;
+    private static TargetQueueButton _cancel;
+    private static Exception? _queueError;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static int ReadQueue(TargetQueueButton* rows, int capacity, ulong* context, TargetLabel label)
+    {
+        if (_queueRows.ValueKind == JsonValueKind.Undefined) return 0;
+        try
+        {
+            ++_queueReads;
+            int index = 0;
+            foreach (var name in _queueLabels.EnumerateArray())
+            {
+                byte[] bytes = System.Text.Encoding.UTF8.GetBytes(name.GetString()!);
+                fixed (byte* ptr = bytes) label(context, index++, ptr, (nuint)bytes.Length);
+            }
+            int count = 0;
+            foreach (var row in _queueRows.EnumerateArray())
+            {
+                if (count == capacity) break;
+                rows[count++] = new TargetQueueButton
+                {
+                    Action = row.GetProperty("action").GetUInt16(),
+                    Group = row.GetProperty("group").GetUInt16(),
+                    Target = row.GetProperty("targetId").GetUInt32(),
+                    Serial = row.GetProperty("widgetSerial").GetInt64()
+                };
+            }
+            return count;
+        }
+        catch (Exception error) { _queueError = error; return -1; }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static int Cancel(int action, int group, uint target, long serial)
+    {
+        ++_queueCalls;
+        if ((uint)action > ushort.MaxValue || (uint)group > ushort.MaxValue || serial < 0) return -1;
+        _cancel = new TargetQueueButton
+        {
+            Action = (ushort)action, Group = (ushort)group, Target = target, Serial = serial
+        };
+        return _acceptCancel ? 1 : 0;
+    }
+
     private static TargetMouseInput? _attack, _accepted;
     private static int _attackCalls;
 
@@ -287,7 +336,7 @@ internal static unsafe class MouseAimCheck
         _area.Count = 2;
         _area.Objects = rows;
         try { CheckPrompt(generation, view, keys, source, known, present, reentry, camera, scene, samples, slots, colours,
-            member.GetProperty("retiredReaction").GetInt32()); }
+            member.GetProperty("retiredReaction").GetInt32(), member.GetProperty("queue")); }
         finally
         {
             DbCamera.SetPosition(camera, rows[1].Pos + Vector3.UnitZ * 6);
@@ -298,7 +347,7 @@ internal static unsafe class MouseAimCheck
 
     private static void CheckPrompt(int generation, long view, KeyNames.WindowKeys keys,
         MouseLookService.WindowAction source, long renewed, Action present, bool reentry,
-        DbId camera, DbId scene, JsonElement samples, JsonElement slots, JsonElement colours, int retiredReaction)
+        DbId camera, DbId scene, JsonElement samples, JsonElement slots, JsonElement colours, int retiredReaction, JsonElement queue)
     {
         uint player = source.Player;
         int tab = keys.Code("Tab"), cast = keys.Code("A"), alternate = keys.Code("F5");
@@ -331,17 +380,19 @@ internal static unsafe class MouseAimCheck
         }
 
         var frames = FrameRegistry.Global;
-        if (RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation + 1, view, player, &ReadArea, &Actor, &Highlight, &Mouse, &Attack) != 0 ||
-            RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse, null) != 0)
+        if (RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation + 1, view, player, &ReadArea, &Actor, &Highlight, &Mouse, &Attack, &ReadQueue, &Cancel) != 0 ||
+            RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse, null, &ReadQueue, &Cancel) != 0 ||
+            RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse, &Attack, null, &Cancel) != 0 ||
+            RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse, &Attack, &ReadQueue, null) != 0)
             throw new InvalidDataException("Foreign TabTarget owner admitted.");
         TabTargetService.BindWindowKeys(keys);
         try
         {
-            TabTargetService.StartStandalone(generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse, &Attack);
+            TabTargetService.StartStandalone(generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse, &Attack, &ReadQueue, &Cancel);
             try
             {
                 if (RustHost.TabTargetStats().Ready != 1 || TabTargetService.Active ||
-                    RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse, &Attack) != 0 ||
+                    RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player, &ReadArea, &Actor, &Highlight, &Mouse, &Attack, &ReadQueue, &Cancel) != 0 ||
                     RustHost.cxrs_tab_target_window_stop(generation, view + 1, player) != 0)
                     throw new InvalidDataException("Wrong native targeting owner.");
                 Open(1, false);
@@ -597,6 +648,17 @@ internal static unsafe class MouseAimCheck
                 if (!joined.Contains(friend.Id) || dismissed.Contains(friend.Id) ||
                     _area.Objects[3].Attitude != 1 || _area.Objects[3].Colour.X >= 0)
                     throw new InvalidDataException("Recheck the installed Wizard's associate disclosure.");
+                var stages = queue.GetProperty("samples");
+                var withdrawn = queue.GetProperty("withdrawn");
+                if (withdrawn.GetProperty("id").GetUInt32() != friend.Id ||
+                    withdrawn.GetProperty("areaId").GetUInt32() != 0x7f000000 ||
+                    withdrawn.GetProperty("playerAreaId").GetUInt32() == 0x7f000000 ||
+                    withdrawn.GetProperty("clientKnownLifetime").ValueKind != JsonValueKind.Null)
+                    throw new InvalidDataException("Missing same-area associate withdrawal.");
+                int cancellations = RustHost.TabTargetStats().QueueCancels;
+                _queueLabels = queue.GetProperty("labels");
+                _queueRows = stages[0];
+                _acceptCancel = reentry;
                 int portraits = RustHost.TabTargetStats().PartyLocks;
                 fixed (uint* party = joined, after = dismissed)
                 {
@@ -621,8 +683,28 @@ internal static unsafe class MouseAimCheck
                         _area.PartyIds = after;
                         _area.PartyCount = dismissed.Length;
                         _area.Objects[3].Attitude = retiredReaction;
+                        _queueRows = stages[1];
                         present();
                         Released(friend, offs, releases);
+                        if (_queueReads != 0 || _queueCalls != 0 || RustHost.TabTargetStats().QueueCancels != cancellations)
+                            throw new InvalidDataException("CX cancelled a living, disclosed party target.");
+                        _queueRows = stages[2];
+                        _area.Count = 3;
+                        present();
+                        present();
+                        var current = _queueRows[0];
+                        if (_queueError != null || _queueReads != 1 || _queueCalls != 1 ||
+                            _cancel.Action != current.GetProperty("action").GetUInt16() ||
+                            _cancel.Group != current.GetProperty("group").GetUInt16() ||
+                            _cancel.Target != friend.Id || _cancel.Serial != current.GetProperty("widgetSerial").GetInt64() ||
+                            RustHost.TabTargetStats().QueueCancels != cancellations + (reentry ? 1 : 0))
+                            throw new InvalidDataException($"Unexpected CX queue dispatch {_queueReads}/{_queueCalls} after withdrawal.", _queueError);
+                        if (reentry)
+                            File.WriteAllText(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".tab-cancel",
+                                JsonSerializer.Serialize(new { action = _cancel.Action, group = _cancel.Group,
+                                    targetId = _cancel.Target, widgetSerial = _cancel.Serial, player }));
+                        Console.WriteLine("CX target queue dismissal=quiet withdrawal=once repeat=quiet " +
+                            (reentry ? "accepted=1" : "refused=1"));
                     }
                     finally
                     {
@@ -649,6 +731,11 @@ internal static unsafe class MouseAimCheck
                 _expectedTarget = 0;
                 _attack = _accepted = null;
                 _attackCalls = 0;
+                _queueLabels = _queueRows = default;
+                _queueReads = _queueCalls = 0;
+                _acceptCancel = false;
+                _cancel = default;
+                _queueError = null;
                 TabTargetService.StopStandalone(generation, view, player);
             }
         }

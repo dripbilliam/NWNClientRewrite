@@ -58,6 +58,11 @@ static_assert(sizeof(TabObject) == 72);
 #ifdef NWNANALOG_STANDALONE
 using TabBorrow = TabObject* (*)(int, int, uint32_t**);
 using TabAttack = int (*)(int64_t, uint32_t, int64_t, int64_t);
+struct TabButton { uint32_t target; uint16_t type, group; int64_t serial; };
+static_assert(sizeof(TabButton) == 16 && offsetof(TabButton, serial) == 8);
+using TabLabel = void (*)(void*, int, const uint8_t*, size_t);
+using TabQueue = int (*)(int64_t, TabButton*, int, void*, TabLabel);
+using TabCancel = int (*)(int64_t, int, int, uint32_t, int64_t);
 #else
 using TabBorrow = TabObject* (*)(int);
 #endif
@@ -414,11 +419,14 @@ struct Client {
                           SpellWindowName, InteractKeymap, InteractCell, InteractArea, InteractCancel, InteractAct,
                           InteractWalk, InteractSound, MouseArea, MouseActor,
 #ifdef NWNANALOG_STANDALONE
-                          TabArea, InteractAct, TabAttack);
+                          TabArea, InteractAct, TabAttack, TabQueue, TabCancel);
+#else
+                          TabArea, InteractAct);
+#endif
+#ifdef NWNANALOG_STANDALONE
  int (*cx_tab_key)(int, int64_t, const int*, int, int, uint32_t, int, int, const int*, int, int*, int64_t*);
  int (*cx_tab_click)(int, int64_t, uint32_t, int64_t, int64_t, int, int, int*);
 #else
-                          TabArea, InteractAct);
  int (*cx_tab_key)(int, int64_t, const int*, int, int*, int64_t*);
  int (*cx_tab_click)(int, int64_t, uint32_t, int*);
 #endif
@@ -2440,9 +2448,10 @@ int interact_area(int64_t view, float* origin, uint32_t* hovered,
  } catch (...) { return -1; }
 }
 
-int interact_result(const char* method, Variant& first, Variant* second = nullptr, Variant* third = nullptr) {
- GDExtensionConstVariantPtr args[] = {first.data, second ? second->data : nullptr, third ? third->data : nullptr};
- Variant sent(*interact_owner, method, args, third ? 3 : second ? 2 : 1);
+int interact_result(const char* method, Variant& first, Variant* second = nullptr, Variant* third = nullptr, Variant* fourth = nullptr) {
+ GDExtensionConstVariantPtr args[] = {first.data, second ? second->data : nullptr,
+                                     third ? third->data : nullptr, fourth ? fourth->data : nullptr};
+ Variant sent(*interact_owner, method, args, fourth ? 4 : third ? 3 : second ? 2 : 1);
  if (type_of(sent.data) != GDEXTENSION_VARIANT_TYPE_BOOL) return -1;
  return booleanize(sent.data) ? 1 : 0;
 }
@@ -2477,6 +2486,50 @@ int tab_attack(int64_t view, uint32_t id, int64_t native, int64_t known) noexcep
   if (!current_window_owner(interact_owner, view)) return -1;
   Variant target(static_cast<int64_t>(id)), native_lifetime(native), known_lifetime(known);
   return interact_result("target_attack", target, &native_lifetime, &known_lifetime);
+ } catch (...) { return -1; }
+}
+
+int tab_queue(int64_t view, TabButton* rows, int capacity, void* context, TabLabel label) noexcept {
+ try {
+  if (!current_window_owner(interact_owner, view) || capacity < 0 || (capacity && !rows) || !context || !label) return -1;
+  Variant limit(static_cast<int64_t>(capacity));
+  GDExtensionConstVariantPtr args[] = {limit.data};
+  Variant panel(*interact_owner, "target_queue", args, 1);
+  auto size = [](Variant& array) -> int64_t {
+   if (type_of(array.data) != GDEXTENSION_VARIANT_TYPE_ARRAY) return -1;
+   return Variant(array, "size", nullptr, 0).integer();
+  };
+  const auto fields = size(panel);
+  if (!fields) return 0;
+  if (fields != 2) return -1;
+  Variant buttons(panel, 0), labels(panel, 1);
+  const auto count = size(buttons), entries = size(labels);
+  if (count < 0 || count > capacity || entries < 0 || entries > INT_MAX) return -1;
+  for (int i = 0; i < count; ++i) {
+   Variant button(buttons, i);
+   if (size(button) != 4) return -1;
+   const auto target = Variant(button, 0).integer(), type = Variant(button, 1).integer();
+   const auto group = Variant(button, 2).integer(), serial = Variant(button, 3).integer();
+   if (target < 0 || target > UINT32_MAX || type < 0 || type > UINT16_MAX ||
+       group < 0 || group > UINT16_MAX || serial < 0) return -1;
+   rows[i] = {static_cast<uint32_t>(target), static_cast<uint16_t>(type), static_cast<uint16_t>(group), serial};
+  }
+  for (int i = 0; i < entries; ++i) {
+   Variant cell(labels, i);
+   if (type_of(cell.data) != GDEXTENSION_VARIANT_TYPE_STRING) return -1;
+   const auto bytes = Text(cell.data).bytes();
+   label(context, i, reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+  }
+  return static_cast<int>(count);
+ } catch (...) { return -1; }
+}
+
+int tab_cancel(int64_t view, int type, int group, uint32_t target, int64_t serial) noexcept {
+ try {
+  if (!current_window_owner(interact_owner, view)) return -1;
+  Variant action(static_cast<int64_t>(type)), number(static_cast<int64_t>(group));
+  Variant id(static_cast<int64_t>(target)), widget(serial);
+  return interact_result("target_cancel", action, &number, &id, &widget);
  } catch (...) { return -1; }
 }
 #endif
@@ -5101,7 +5154,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                                  interact_game_keys, interact_game_cell, interact_area,
                                  interact_cancel, interact_act, interact_walk, interact_sound, mouse_area, mouse_actor,
 #ifdef NWNANALOG_STANDALONE
-                                 tab_area, interact_toggle_door, tab_attack);
+                                 tab_area, interact_toggle_door, tab_attack, tab_queue, tab_cancel);
 #else
                                  tab_area, interact_toggle_door);
 #endif

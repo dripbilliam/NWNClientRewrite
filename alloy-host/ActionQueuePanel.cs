@@ -152,6 +152,16 @@ internal sealed partial class LiveArea
         queued = _queueControls.Count - 1;
     }
 
+#if NWNANALOG_STANDALONE
+    internal bool TargetButtonsCurrent(uint player, ReadOnlySpan<TargetQueueButton> buttons)
+    {
+        if (!_queuePublished || _queueOwner != player || buttons.Length > _queueControls.Count) return false;
+        for (int i = 0; i < buttons.Length; ++i)
+            if (buttons[i].Serial < 0 || QueueSlot(i).Serial != buttons[i].Serial) return false;
+        return true;
+    }
+#endif
+
     internal object? ActionQueueStats => !_queuePublished ? null : new
     {
         scene = _queueScene.Value, camera = _queueCamera.Value, owner = _queueOwner, view = _queueView,

@@ -7,6 +7,9 @@ using CX.Services.Camera;
 using CX.Services.Chat.Core;
 using CX.Services.Interact;
 using CX.Ui;
+#if NWNANALOG_STANDALONE
+using unsafe TargetLabel = delegate* unmanaged[Cdecl]<ulong*, int, byte*, nuint, void>;
+#endif
 
 namespace NWNAnalog.AlloyHost;
 
@@ -42,7 +45,9 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, uint, nint, float*, int> tabArea,
         delegate* unmanaged<long, uint, int> toggleDoor
 #if NWNANALOG_STANDALONE
-        , delegate* unmanaged<long, uint, long, long, int> tabAttack
+        , delegate* unmanaged<long, uint, long, long, int> tabAttack,
+        delegate* unmanaged<long, TargetQueueButton*, int, ulong*, TargetLabel, int> tabQueue,
+        delegate* unmanaged<long, int, int, uint, long, int> tabCancel
 #endif
         )
     {
@@ -56,12 +61,13 @@ public static unsafe partial class LiveClient
                 walk == null || sound == null || aimArea == null || mouseActor == null || tabArea == null || toggleDoor == null)
                 throw new InvalidOperationException("Invalid CX Interact admission.");
 #if NWNANALOG_STANDALONE
-            if (tabAttack == null) throw new InvalidOperationException("Missing CX attack callback.");
+            if (tabAttack == null || tabQueue == null || tabCancel == null)
+                throw new InvalidOperationException("Missing CX attack or action queue callback.");
 #endif
             var input = new InteractArea(generation, view, player)
             {
 #if NWNANALOG_STANDALONE
-                TabAttack = tabAttack,
+                TabAttack = tabAttack, TabQueue = tabQueue, TabCancel = tabCancel,
 #endif
                 WindowKey = windowKey, WindowName = windowName,
                 GameText = gameText, GameKeys = gameKeys, GameCell = gameCell,
@@ -81,7 +87,7 @@ public static unsafe partial class LiveClient
                 TabTargetService.BindWindowKeys(input.Keys);
                 input.TargetKeysBound = true;
                 TabTargetService.StartStandalone(generation, view, player, &ReadTargetArea,
-                    &ReadTargetActor, &TargetHilite, &TargetMouse, &TargetAttack);
+                    &ReadTargetActor, &TargetHilite, &TargetMouse, &TargetAttack, &ReadTargetQueue, &CancelTargetAction);
 #else
                 TabTargetService.StartStandalone(_log!, input.Keys, &ReadTargetArea, &TargetHilite);
 #endif

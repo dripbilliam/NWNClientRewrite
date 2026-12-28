@@ -5,6 +5,9 @@ using CX.Framework;
 using CX.Services.Camera;
 using CX.Services.Nameplate;
 using CX.Ui;
+#if NWNANALOG_STANDALONE
+using unsafe TargetLabel = delegate* unmanaged[Cdecl]<ulong*, int, byte*, nuint, void>;
+#endif
 
 namespace NWNAnalog.AlloyHost;
 
@@ -18,7 +21,9 @@ public static unsafe partial class LiveClient
         internal PlateIdentity? FrameMetadata;
 #if NWNANALOG_STANDALONE
         internal delegate* unmanaged<long, uint, long, long, int> TabAttack;
-        internal bool SendingTabAttack;
+        internal delegate* unmanaged<long, TargetQueueButton*, int, ulong*, TargetLabel, int> TabQueue;
+        internal delegate* unmanaged<long, int, int, uint, long, int> TabCancel;
+        internal bool SendingTabAttack, InTabQueue;
         internal uint[] TabParty = [];
         internal int TabPartyCount;
 #endif
@@ -168,6 +173,62 @@ public static unsafe partial class LiveClient
     }
 
 #if NWNANALOG_STANDALONE
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static int ReadTargetQueue(TargetQueueButton* rows, int capacity, ulong* context, TargetLabel label)
+    {
+        var input = _interact?.Active;
+        try
+        {
+            RequireOwner();
+            if (input == null || !input.TabStarted || _area == null) return 0;
+            CurrentInteract(input.Generation, input.View);
+            if (input.InTabQueue || rows == null || capacity <= 0 || context == null || label == null)
+                throw new InvalidOperationException("Invalid or recursive CX queue read.");
+            _area.MouseQueue(input.Player, out var panel, out var current, out int queued);
+            if (panel == 0 || current == 0) return 0;
+            input.InTabQueue = true;
+            int count;
+            try { count = input.TabQueue(input.View, rows, capacity, context, label); }
+            finally { input.InTabQueue = false; }
+            if ((uint)count > (uint)capacity || _interact?.Active != input)
+                throw new InvalidOperationException("CX action queue reader failed.");
+            if (count != Math.Min(capacity, 1 + queued)) return 0;
+            return _area.TargetButtonsCurrent(input.Player, new ReadOnlySpan<TargetQueueButton>(rows, count)) ? count : 0;
+        }
+        catch (Exception error)
+        {
+            if (input != null) input.TabError ??= error;
+            return -1;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static int CancelTargetAction(int action, int group, uint target, long serial)
+    {
+        var input = _interact?.Active;
+        try
+        {
+            RequireOwner();
+            if (input == null || !input.TabStarted) return 0;
+            CurrentInteract(input.Generation, input.View);
+            if (input.InTabQueue || serial < 0)
+                throw new InvalidOperationException("Invalid or recursive CX queue cancellation.");
+            input.InTabQueue = true;
+            try
+            {
+                bool sent = input.Sent(input.TabCancel(input.View, action, group, target, serial));
+                if (input != _interact?.Active) throw new InvalidOperationException("CX queue owner changed.");
+                return sent ? 1 : 0;
+            }
+            finally { input.InTabQueue = false; }
+        }
+        catch (Exception error)
+        {
+            if (input != null) input.TabError ??= error;
+            return -1;
+        }
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
     private static int TargetAttack(uint id, long native, long known)
     {

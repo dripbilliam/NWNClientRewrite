@@ -380,9 +380,13 @@ $env:NWNANALOG_CHAT_FEEDBACK = $null
 function Test-AlloyTabAttack {
     & node "$source/tools/alloy/tab_attack_check.mjs" $env:NWNANALOG_SPELL_PLAYERS
     if ($LASTEXITCODE) { throw 'The CX attack did not reach the native packet with the current disclosure.' }
+    & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-tab-cancel
+    if ($LASTEXITCODE) { throw 'CX tracked-target cancellation failed on the local server.' }
 }
 
 $attackReceipt = "$env:NWNANALOG_SPELL_PLAYERS.tab-attack"
+$cancelReceipt = "$env:NWNANALOG_SPELL_PLAYERS.tab-cancel"
+[IO.File]::WriteAllText($cancelReceipt, '')
 [IO.File]::WriteAllText($attackReceipt, '')
 $log = Join-Path $fixture 'session.txt'
 $previousSolverProfile = $env:NWNANALOG_NUI_SOLVE_PROFILE
@@ -570,6 +574,7 @@ function Test-AlloyChatOutput {
 
 Test-AlloyChatOutput
 Test-AlloyTabAttack
+[IO.File]::WriteAllText($cancelReceipt, '')
 [IO.File]::WriteAllText($attackReceipt, '')
 $env:NWNANALOG_CHAT_FEEDBACK = "$env:NWNANALOG_SPELL_PLAYERS.feedback"
 
@@ -786,6 +791,8 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target click verdict=LockOnly lock=0 clicks=unchanged').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target world self=pass objects=required stale=refused first=lock second=pass').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target attack key=consumed refused=uncounted current=once repeat=quiet friendly=quiet empty=quiet').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target queue dismissal=quiet withdrawal=once repeat=quiet refused=1').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target queue dismissal=quiet withdrawal=once repeat=quiet accepted=1').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target portrait self=pass ctrl=pass disabled=pass associate=locked removed=cleared').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target stop pending=retired lock=retired mouse=off highlight=released').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target replacement old=placeable next=renewed-door off=once inherited=false').Count -ne 1 -or

@@ -12,6 +12,11 @@ import {ModuleSession} from '../../../src/module_session.js';
 import {NetworkWorld} from '../../../src/network_world.js';
 import {NativeMessageReader, NativeMessageWriter} from '../../../src/native_message.js';
 import {readNetworkParty} from '../../../src/network_party.js';
+import {readPlayerState} from '../../../src/network_player_state.js';
+import {applyPlayerState} from '../../../src/network_player_state_store.js';
+import {cancelActionRequest} from '../../../src/network_player_requests.js';
+import {computeAIState} from '../../../src/object_actions.js';
+import {actionQueueRecords, updateActionQueueDisplay} from '../../../src/action_queue_display.js';
 import {getItemPartColor} from '../../../src/item_part_colors.js';
 import {EXTERNAL_OBJECT, GAME_OBJECT_TYPE, OBJECT_INVALID} from '../../../src/game_object_array.js';
 import {canUseItem} from '../../../src/item_use.js';
@@ -551,9 +556,71 @@ async function menuTrade(session) {
   return {items,inventory:await inventoryRecords(session)};
 }
 
+async function displayedQueue(actor) {
+  computeAIState(actor);
+  await updateActionQueueDisplay(actor);
+  return actionQueueRecords(actor).filter(row=>row.action!==65535 || row.special!==65535);
+}
+
+// Initial player-state update for the two ordinary target-bearing rows.
+// The same client widgets survive both roster removal and area withdrawal.
+function queueWidgets(actor,rows) {
+  const writer = new NativeMessageWriter(1);
+  writer.create(1024,0xffffffff,1);
+  writer.writeObjectIdClient(actor.id);
+  writer.writeWord(0x100);
+  writer.writeByte(rows.length);
+  for (const row of rows) {
+    writer.writeByte('A'.charCodeAt(0));
+    writer.writeWord(row.action);
+    writer.writeWord(row.group);
+    writer.writeObjectIdClient(row.targetId);
+  }
+  const body = writer.getWriteMessage().data.subarray(3);
+  const reader = new NativeMessageReader(1);
+  assert.equal(reader.setReadMessage(body,body.length,0xffffffff,1),1);
+  const record = readPlayerState(reader,{number:8193,revision:37,postfix:17});
+  assert.equal(record.id,actor.id);
+  assert.equal(reader.messageReadOverflow(),0);
+  assert.equal(reader.byteCursor44,reader.byteSize40);
+  const widgets = applyPlayerState({},record.state).actionQueue;
+  assert.deepEqual(widgets.map(w=>[w.type,w.group,w.target]),rows.map(r=>[r.action,r.group,r.targetId]));
+  return widgets;
+}
+
+// Recreate the same installed admission, then send only the pair CX emitted
+// through the ordinary cancel writer and the local server's player input queue.
+async function verifyTabCancel(session,out) {
+  const records = JSON.parse(await fs.readFile(output,'utf8'));
+  const wizards = records.filter(row=>row.targetMember);
+  assert.equal(wizards.length,1);
+  assert.deepEqual(wizards[0].targetObjects[0],out.targetObjects[0]);
+  assert.deepEqual(wizards[0].targetMember,out.targetMember);
+  const actor = session.player;
+  const [current,following] = out.targetMember.queue.samples[2];
+  const callback = JSON.parse(await fs.readFile(output+'.tab-cancel','utf8'));
+  assert.deepEqual(callback,{action:current.action,group:current.group,targetId:current.targetId,
+    widgetSerial:current.widgetSerial,player:actor.id});
+  const packet = cancelActionRequest({actionId:callback.action,groupId:callback.group});
+  assert.deepEqual([...packet.subarray(0,3)],[112,6,20]);
+  const reader = new NativeMessageReader(1);
+  assert.equal(reader.setReadMessage(packet.subarray(3),packet.length-3,0xffffffff,1),1);
+  const action = reader.readWord(), group = reader.readWord();
+  assert.equal(reader.messageReadOverflow(),0);
+  assert.equal(reader.byteCursor44,reader.byteSize40);
+  assert.deepEqual([action,group],[callback.action,callback.group]);
+  const done = session.queuePlayerCancelAction(action,group);
+  await session.drainPlayerInputs();
+  assert.equal(await done,1);
+  const {widgetSerial,...wait} = following;
+  assert.notEqual(widgetSerial,current.widgetSerial);
+  assert.deepEqual(await displayedQueue(actor),[wait]);
+  console.log('CX target queue packet=6/20 accepted=1 cancelled=CounterSpell retained=Wait');
+}
+
 // Use the Wizard's own admitted creature and the actual faction notifications.
 // Keep the party receipt independent of the other character's inventory.
-async function portraitMember(session,disclose,targetFields) {
+async function portraitMember(session,disclose,targetFields,disclosures) {
   const actor = session.player;
   const member = session.currentArea.objects.map(id=>session.registry.get(id)).find(o=>
     o?.objectType===GAME_OBJECT_TYPE.creature && o.id!==actor.id && o.nativeRepository?.length>0 &&
@@ -590,6 +657,16 @@ async function portraitMember(session,disclose,targetFields) {
     assert.ok([member.nativeField8d4,member.nativeField700,reaction].every(Number.isInteger));
     const replicated = {...targetFields(member).replicated, field8D4:member.nativeField8d4,
       field700:member.nativeField700,reaction};
+    const actions = await session.items.table('actions');
+    const labels = actions.orderedRows.map(row=>row.LABEL);
+    assert.ok(labels.every(label=>typeof label==='string'));
+    await session.commands.ActionCounterSpell([member.id],{self:actor.id});
+    await session.commands.ActionWait([1],{self:actor.id});
+    const samples = [await displayedQueue(actor)];
+    assert.deepEqual(samples[0].map(row=>labels[row.action]),['CounterSpell','Wait']);
+    assert.equal(samples[0][0].targetId,member.id);
+    assert.notEqual(samples[0][0].group,samples[0][1].group);
+    const widgets = queueWidgets(actor,samples[0]);
     await session.commands.RemoveHenchman([actor.id,member.id]);
     const removed = party(4);
     assert.ok(!receipts.length && !actor.associateIds.includes(member.id) &&
@@ -597,7 +674,27 @@ async function portraitMember(session,disclose,targetFields) {
     assert.deepEqual(disclose(member),identity);
     const retiredReaction = session.aiReaction(actor,member.id);
     assert.ok(Number.isInteger(retiredReaction));
-    return {...identity,kind:member.objectType,position:{x,y:-z,z:y},replicated,joined,removed,retiredReaction};
+    samples.push(await displayedQueue(actor));
+    assert.deepEqual(samples[1],samples[0]);
+
+    // Dismissal changes the roster but leaves this creature in sight.
+    // Withdraw the actual area object while the Wizard and queue stay put.
+    const area = session.currentArea;
+    await session.lifecycle.removeCreatureArea(member);
+    assert.equal(session.currentArea,area);
+    assert.equal(actor.areaId,area.id);
+    assert.equal(member.areaId,OBJECT_INVALID);
+    assert.ok(!area.objects.includes(member.id));
+    disclosures.observeAccepted([{action:'delete',id:member.id}],session.registry);
+    const withdrawn = {id:member.id,areaId:member.areaId,playerAreaId:actor.areaId,
+      clientKnownLifetime:disclosures.existingToken(member)};
+    assert.equal(withdrawn.clientKnownLifetime,null);
+    samples.push(await displayedQueue(actor));
+    assert.deepEqual(samples[2],samples[0]);
+    for (const rows of samples)
+      rows.forEach((row,i)=>{ row.widgetSerial = widgets[i].widgetSerial; });
+    return {...identity,kind:member.objectType,position:{x,y:-z,z:y},replicated,joined,removed,retiredReaction,
+      queue:{labels,samples,withdrawn}};
   } finally { session.onCombatMessage = receive; }
 }
 
@@ -769,13 +866,14 @@ async function snapshot(bic) {
     assert.notEqual(out.targetRenewed.clientKnownLifetime,out.targetObjects[1].clientKnownLifetime);
     // Keep the existing player, door and renewed-door token sequence intact.
     out.targetPlaceable = {...disclose(placeable),...observed};
-    out.targetMember = await portraitMember(session,disclose,targetFields);
+    out.targetMember = await portraitMember(session,disclose,targetFields,disclosures);
+    if (process.argv[4] === '--verify-tab-cancel') return verifyTabCancel(session,out);
   }
   console.log('Installed CX player',bic,classes.map(c => [c.name,c.memorized.flat().length,c.known.flat().length]));
   return out;
 }
 
-if (process.argv[4] === '--verify-preparation') {
+if (process.argv[4] === '--verify-preparation' || process.argv[4] === '--verify-tab-cancel') {
   await snapshot('wizard.bic');
 } else if (process.argv[4] === '--verify-unequip' || process.argv[4] === '--verify-chat') {
   await snapshot('cleric.bic');
