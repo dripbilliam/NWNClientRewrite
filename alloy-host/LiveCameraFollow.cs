@@ -112,7 +112,7 @@ internal sealed partial class LiveArea
     private DbId FollowObject(uint id)
     {
         if (_actors.TryGetValue(id, out var actor) && actor.Posed && !actor.IsItem) return actor.Root;
-        if (!_props.TryGetValue(id, out DbId obj) || _unposed.Contains(obj) || !_placeables.Contains(obj))
+        if (!_props.TryGetValue(id, out DbId obj) || _unposed.Contains(obj) || !IsPlaceable(obj))
             return default;
         RequirePlacementShell(obj, id);
         return obj;

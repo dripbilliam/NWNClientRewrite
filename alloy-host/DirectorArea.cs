@@ -54,7 +54,7 @@ internal sealed partial class LiveArea
             int o = obj.Index;
             if (!SceneDb.Objects.Valid(obj) || _unposed.Contains(obj) || !SceneDb.ObjVisible[o] ||
                 SceneDb.ObjScene[o] != Scene || SceneDb.ObjTint[o].W <= 0) continue;
-            bool door = !_placeables.Contains(obj);
+            bool door = !IsPlaceable(obj);
             if (door) f.Missing("door_fraction");
             string id = f.Id("prop", obj);
             var m = SceneDb.ObjWorld[o];

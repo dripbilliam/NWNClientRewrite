@@ -94,9 +94,10 @@ internal sealed partial class LiveArea
         {
 #if NWNANALOG_STANDALONE
             SetPlacementKind(obj, kind);
+#else
+            if (kind == 9) _placeables.Add(obj);
 #endif
             _unposed.Add(obj);
-            if (kind == 9) _placeables.Add(obj);
             _props.Add(id, obj);
         }
         catch
@@ -202,7 +203,9 @@ internal sealed partial class LiveArea
         if (_followTarget == obj) ReleaseCameraFollow();
         _unposed.Remove(obj);
         ClearViewLights(obj);
+#if !NWNANALOG_STANDALONE
         _placeables.Remove(obj);
+#endif
         DbAnim.RemoveAddInAnimations(obj);
         DestroyModelObject(obj);
     }
@@ -211,8 +214,10 @@ internal sealed partial class LiveArea
     {
         foreach (var obj in _props.Values)
         {
-            if (SceneDb.HitObjStatic[obj.Index]) _placeables.Remove(obj);
-            else FreeProp(obj);
+            if (!SceneDb.HitObjStatic[obj.Index]) FreeProp(obj);
+#if !NWNANALOG_STANDALONE
+            else _placeables.Remove(obj);
+#endif
         }
         _props.Clear();
     }

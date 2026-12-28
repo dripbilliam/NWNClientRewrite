@@ -32,7 +32,7 @@ internal sealed partial class LiveArea
                 Facade.SetSceneWord(shell, SceneDb.SceneFacade[scene.Index]);
                 Facade.SetXform(obj, shell, SceneDb.ObjPos[obj.Index], SceneDb.ObjRot[obj.Index]);
 #if NWNANALOG_STANDALONE
-                if ((SceneDb.ObjFlags[obj.Index] & ObjFlag.Placeable) != 0)
+                if (IsPlaceable(obj))
                     SetExternalKind(shell, CX.Framework.EngineLayout.GobKindPlaceable);
 #endif
             }
@@ -47,11 +47,16 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException($"CX refused external type {kind}.");
     }
 
+#if NWNANALOG_STANDALONE
+    private static bool IsPlaceable(DbId obj) =>
+        SceneDb.Objects.Valid(obj) && (SceneDb.ObjFlags[obj.Index] & ObjFlag.Placeable) != 0;
+
     private static void SetPlacementKind(DbId obj, int kind)
     {
         // The scene and transform arrive at the first accepted pose.
         SetExternalKind(PlacementShell(default, obj), kind);
     }
+#endif
 
     internal static void PoseRoot(DbId root, Vector3 position, Quaternion rotation)
     {

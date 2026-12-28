@@ -68,7 +68,9 @@ internal sealed partial class LiveArea
                 return owner;
             });
             _props.Add(id, owner);
+#if !NWNANALOG_STANDALONE
             _placeables.Add(owner);
+#endif
         }
         catch
         {
@@ -91,7 +93,9 @@ internal sealed partial class LiveArea
             if (_followTarget == obj) ReleaseCameraFollow();
             ReleaseEffectAnchor(obj);
             ClearViewLights(obj);
+#if !NWNANALOG_STANDALONE
             _placeables.Remove(obj);
+#endif
             _props.Remove(id);
         }
     }

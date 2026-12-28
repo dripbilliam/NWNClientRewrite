@@ -2025,6 +2025,12 @@ Verified origin/perf/alloy-renderer at d7e33f177f26497ae14b35b167ad887345d04af7 
 
 Keep the registered wearer lookup in NWNAnalog PoseInputs.Bridge.cs using the existing source, active world, real live object IDs and actual creature owner. On nwnanalog/update-v0186 permit only the standalone condition at the PoseLayer call in managed/Alloy/Db/DbAnim.cs for an attached, non-grafted model with that distinct registered wearer while the native callbacks are armed. Keep the original creature gate, callbacks, order, clocks, Rust solver, attachment transforms, original game and pristine checkout unchanged. No wearer scheduling change is authorized here.
 
+### 279. Self-approved #62 v0.18.6 registered wearer dependency
+
+Verified origin/perf/alloy-renderer at bfe3dc2a96aea3a497ff8f139ab0577344804cc4 with matching isolated bundle f1f23fc71b716a2f113e7797032d6c15cf77cac1 before this exception. After section 4.278 the installed elf and robe passed 44 steps and 440 comparisons. Two runs with animated door removal failed at frame 5 on joint 0. The first removal changed the first input from wearer to robe with no behavior and exactly one native step and one follow. ObjectSlots.AttachAt installs no CAurBehavior. SetSynchronizeAnimations supplies the rate, not a dependency. BehaviorControl returns on the observed null behavior and Base requires the game's dependency list. The registered wearer bridge has no call before RateStep. The DB pending attachment flush applies height only. External Animate would clear the stamp. Do not construct an engine behavior, schedule from NWNAnalog or copy a pose.
+
+On nwnanalog/update-v0186 permit only the registered attachment dependency in managed/Alloy/Db/DbAnim.Wearer.Bridge.cs and its one standalone call inside DbAnim.StepObject after the original scene guard and before individual rates. Use the original MaxAttach limit, StepObject with the incoming delta and depth, and liveness recheck after possible callbacks. Reuse the same registration result at the section 4.278 pose gate. Use only the existing project PoseInputs.Bridge.cs registry for live non-grafted attachments of distinct creature owners. Preserve original engine behavior, visibility, rate, queue, pose and solver code and the pristine checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

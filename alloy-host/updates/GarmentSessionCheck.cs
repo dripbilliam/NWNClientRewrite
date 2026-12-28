@@ -42,6 +42,7 @@ internal sealed partial class LiveArea
             {
                 RustHost.TakePoseCheck();
                 int matches = 0, frames = 0, followed = 0;
+                bool robeFirst = false;
                 float y = 2;
                 foreach (var (clip, ticks) in new[] { ("pause1", 8), ("walk", 24), ("pause1", 12) })
                 {
@@ -64,6 +65,7 @@ internal sealed partial class LiveArea
                             throw new InvalidDataException($"CX robe churn={churn} frame={frames} wearer={stats.Steps} " +
                                 $"followed={stats.Followed} garmentReads={source.GarmentReads} clip={clip} at={at}");
                         }
+                        robeFirst |= source.FirstRead == robe;
                         if (frames is 1 or 5)
                             Console.WriteLine($"CX robe input churn={churn} frame={frames} robeFirst={source.FirstRead == robe} " +
                                 $"behavior={DbAnim.Behavior(robe)} wearer={stats.Steps} followed={stats.Followed}");
@@ -71,6 +73,7 @@ internal sealed partial class LiveArea
                         KindCheck(stats.Steps == 1, "missing or repeated wearer pose");
                     }
                 }
+                KindCheck(!churn || robeFirst, "door removal never exercised robe-first order");
                 PoseInputs.Retire(robe);
                 source.GarmentRetired = true;
                 AnimateScene(world, .016f);

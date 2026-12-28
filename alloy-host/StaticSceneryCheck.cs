@@ -58,7 +58,7 @@ internal sealed partial class LiveArea
         bool inside = pos.X >= 0 && pos.Y >= 0 && pos.X < _width * TileBuild.TileSize &&
             pos.Y < (_cells / _width) * TileBuild.TileSize;
         if (!SceneDb.Objects.Valid(obj) || !TileBuild.IsStatic(obj) || !SceneDb.HitObjStatic[o] ||
-            SceneDb.ObjScene[o] != Scene || !_placeables.Contains(obj) ||
+            SceneDb.ObjScene[o] != Scene || !IsPlaceable(obj) ||
             (inside && (cell < 0 || SceneDb.TileIsBorder[cell])) ||
             (cell >= 0 && (!SceneDb.Objects.Valid(SceneDb.TileObj[cell]) || SceneDb.TileObj[cell] == obj)) ||
             (SceneDb.ObjFlags[o] & (ObjFlag.Tile | ObjFlag.Static)) != ObjFlag.Static ||
@@ -87,7 +87,7 @@ internal sealed partial class LiveArea
             {
                 bool kept = group.Key != t;
                 if (SceneDb.Objects.Valid(obj) != kept || TileBuild.IsStatic(obj) != kept ||
-                    _placeables.Contains(obj) != kept || (_props.GetValueOrDefault(id) == obj) != kept)
+                    IsPlaceable(obj) != kept || (_props.GetValueOrDefault(id) == obj) != kept)
                     throw new InvalidDataException($"Incorrect CX cell retirement for {id}.");
             }
         log.Info($"Static scenery dropped cell ({x},{y}) with {groups[0].Count()} owners, {_props.Count} neighbors retained.");

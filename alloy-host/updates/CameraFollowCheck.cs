@@ -16,7 +16,7 @@ internal sealed partial class LiveArea
         DbId owner = SceneDb.CamObj[c];
         nint shell = SceneDb.CamFacade[c];
         nint placement = PlacementShell(scene, target);
-        KindCheck(((delegate* unmanaged<nint, int>)GobSlot(placement, 33))(placement) == EngineLayout.GobKindPlaceable &&
+        KindCheck(IsPlaceable(target) && ((delegate* unmanaged<nint, int>)GobSlot(placement, 33))(placement) == EngineLayout.GobKindPlaceable &&
             (SceneDb.ObjFlags[target.Index] & (ObjFlag.Static | ObjFlag.Placeable | ObjFlag.Creature)) ==
                 (ObjFlag.Static | ObjFlag.Placeable), "static camera target");
         Console.WriteLine("CX kind static=9 creature=none");

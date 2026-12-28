@@ -26,7 +26,6 @@ public static unsafe partial class LiveClient
 internal sealed partial class LiveArea : IStandalonePoseSource
 {
     private readonly Dictionary<DbId, Body> _poseOwners = new();
-    private readonly HashSet<DbId> _placeables = new();
     private uint? _playerId;
     private bool _poseStarted;
     internal int PoseOwners => _poseOwners.Count;
@@ -51,7 +50,9 @@ internal sealed partial class LiveArea : IStandalonePoseSource
 #if NWNANALOG_STANDALONE
     int IStandalonePoseSource.CreatureCount => ActorCount;
 #else
-    bool IStandalonePoseSource.IsPlaceable(DbId obj) => _placeables.Contains(obj) && !_unposed.Contains(obj);
+    private readonly HashSet<DbId> _placeables = new();
+    private bool IsPlaceable(DbId obj) => _placeables.Contains(obj);
+    bool IStandalonePoseSource.IsPlaceable(DbId obj) => IsPlaceable(obj) && !_unposed.Contains(obj);
 #endif
 
     internal void StartPoses(ExtenderLog log)

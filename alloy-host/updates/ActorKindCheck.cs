@@ -51,13 +51,13 @@ internal sealed partial class LiveArea
                 var shell = Facade.ObjectShell(root);
                 KindCheck(((delegate* unmanaged<nint, int>)GobSlot(shell, 33))(shell) == kind &&
                     new CX.Engine.Gob(shell).ExternalType == kind &&
-                    ((SceneDb.ObjFlags[root.Index] & ObjFlag.Placeable) != 0) == (kind == EngineLayout.GobKindPlaceable),
+                    IsPlaceable(root) == (kind == EngineLayout.GobKindPlaceable),
                     "wrong placement type " + name);
                 CheckCreatureReceivers(default, body.Pieces, KindCheck);
             }
             finally { FreePieces(body); }
             present();
-            KindCheck(!SceneDb.Objects.Valid(body.Root), "owner retained " + name);
+            KindCheck(!SceneDb.Objects.Valid(body.Root) && !IsPlaceable(body.Root), "owner retained " + name);
         }
         Console.WriteLine("CX kind loose=0 chest=9 door=10 creature=none retired=clean");
     }

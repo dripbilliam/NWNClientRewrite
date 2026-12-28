@@ -242,7 +242,7 @@ internal sealed partial class LiveArea
         }
         else if (kind == NameplateNative.TypePlaceable)
         {
-            if (!_props.TryGetValue(id, out root) || !_placeables.Contains(root) || _unposed.Contains(root))
+            if (!_props.TryGetValue(id, out root) || !IsPlaceable(root) || _unposed.Contains(root))
                 return false;
         }
         else throw new ArgumentOutOfRangeException(nameof(kind));
