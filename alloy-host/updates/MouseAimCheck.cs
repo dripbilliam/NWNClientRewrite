@@ -42,7 +42,7 @@ internal static unsafe class MouseAimCheck
     private static byte Fire(int serial, uint id)
     {
         ++_fires;
-        return (byte)(_expected > 0 && serial == _expected && id == 0 ? 1 : 0);
+        return (byte)(_expected > 0 && serial == _expected && id == _expectedTarget ? 1 : 0);
     }
 
     private static void CheckHud(int generation, long view, uint player, DbId camera, Action present)
@@ -115,8 +115,65 @@ internal static unsafe class MouseAimCheck
 
     // Reborrow only a live prompt on release. The native callback completes
     // before the host can execute any gameplay click.
+    private static TabTargetService.WindowArea _area;
+    private static uint _expectedTarget;
+    private static int _scans, _lookups;
+    private static long _renewOnLookup;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static byte ReadArea(uint id, TabTargetService.WindowArea* result)
+    {
+        if (result == null || _area.Objects == null ||
+            (id != 0 && id != _area.Objects[1].Id && id != _area.Player)) return 0;
+        if (_renewOnLookup != 0 && id == _area.Objects[1].Id)
+        {
+            _area.Objects[1].KnownLifetime = _renewOnLookup;
+            _renewOnLookup = 0;
+        }
+        *result = _area;
+        if (id == 0) ++_scans;
+        else ++_lookups;
+        return 1;
+    }
+
+    private static void CheckArea(int generation, long view, KeyNames.WindowKeys keys,
+        MouseLookService.WindowAction source, DbId camera, DbId scene, Action present, bool reentry)
+    {
+        using var data = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
+        var record = data.RootElement.EnumerateArray().Single(p => p.TryGetProperty("withdrawn", out _));
+        var identities = record.GetProperty("targetObjects");
+        var sameDoor = record.GetProperty("targetRenewed");
+        var rows = stackalloc TabTargetService.WindowObject[2];
+        for (int i = 0; i < 2; ++i)
+        {
+            var identity = identities[i];
+            var original = _current.Objects[i];
+            if (identity.GetProperty("id").GetUInt32() != original.Id)
+                throw new InvalidDataException("Wizard or door belongs to another session.");
+            rows[i] = new()
+            {
+                Id = original.Id, Kind = original.Kind, Visible = original.Visible,
+                Highlightable = original.Highlightable, Pos = original.Pos,
+                NativeLifetime = identity.GetProperty("nativeLifetime").GetInt64(),
+                KnownLifetime = identity.GetProperty("clientKnownLifetime").GetInt64()
+            };
+        }
+        long known = sameDoor.GetProperty("clientKnownLifetime").GetInt64();
+        if (sameDoor.GetProperty("id").GetUInt32() != rows[1].Id ||
+            sameDoor.GetProperty("nativeLifetime").GetInt64() != rows[1].NativeLifetime ||
+            known == rows[1].KnownLifetime)
+            throw new InvalidDataException("Installed door was not redisclosed.");
+
+        _scans = _lookups = 0;
+        TargetAreaInput.SetView(ref _area, camera, scene, source.Player);
+        _area.Count = 2;
+        _area.Objects = rows;
+        try { CheckPrompt(generation, view, keys, source, known, present, reentry); }
+        finally { _area = default; _renewOnLookup = 0; }
+    }
+
     private static void CheckPrompt(int generation, long view, KeyNames.WindowKeys keys,
-        MouseLookService.WindowAction source)
+        MouseLookService.WindowAction source, long renewed, Action present, bool reentry)
     {
         uint player = source.Player;
         int tab = keys.Code("Tab"), cast = keys.Code("A"), alternate = keys.Code("F5");
@@ -149,21 +206,21 @@ internal static unsafe class MouseAimCheck
         }
 
         var frames = FrameRegistry.Global;
-        if (RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation + 1, view, player) != 0)
+        if (RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation + 1, view, player, &ReadArea) != 0)
             throw new InvalidDataException("Foreign TabTarget owner admitted.");
         TabTargetService.BindWindowKeys(keys);
         try
         {
-            TabTargetService.StartStandalone(generation, view, player);
+            TabTargetService.StartStandalone(generation, view, player, &ReadArea);
             try
             {
                 if (RustHost.TabTargetStats().Ready != 1 || TabTargetService.Active ||
-                    RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player) != 0 ||
+                    RustHost.cxrs_tab_target_window_start(frames.RustHandle, generation, view, player, &ReadArea) != 0 ||
                     RustHost.cxrs_tab_target_window_stop(generation, view + 1, player) != 0)
                     throw new InvalidDataException("Wrong native targeting owner.");
                 Open(1, false);
                 if (!TabTarget.Enabled.Enforce("1") || !TabTargetService.Active ||
-                    !TabTarget.AllyKey.Enforce("F5") || !TabTarget.Filter.Enforce("1") || !TabTarget.Objects.Enforce("1"))
+                    !TabTarget.AllyKey.Enforce("F5") || !TabTarget.Filter.Enforce("1") || TabTarget.Objects.V)
                     throw new InvalidDataException("Target policy did not reach CX.");
                 int before = RustHost.TabTargetStats().Cycles;
                 if (Key(tab, true) || Key(tab, true, repeat: true) || RustHost.TabTargetStats().Cycles != before ||
@@ -179,7 +236,7 @@ internal static unsafe class MouseAimCheck
                 if (TabTargetService.Lock != 0 ||
                     !TabTargetService.ResolveTarget(CameraService.App(), source.Hovered, out _).IsNull)
                     throw new InvalidDataException("An installed door unexpectedly resolved through a game address.");
-                Console.WriteLine("CX target cycle objects=enabled filter=all hover=door gameObject=absent lock=0");
+                if (_scans < 2) throw new InvalidDataException("CX did not query the installed area.");
                 Open(2, false);
                 if (!TabTarget.Cast.Enforce("2") || RustHost.TabTargetStats().CastMode != 2)
                     throw new InvalidDataException("CX Preview policy refused.");
@@ -222,12 +279,72 @@ internal static unsafe class MouseAimCheck
                 if (_fires != 1 || result.Pending != 0 || result.CursorFires != 1 ||
                     result.LockFires != 0 || result.ReleaseFires != 1)
                     throw new InvalidDataException("CX did not release exactly one cursor action.");
+                if (!TabTarget.Objects.Enforce("1"))
+                    throw new InvalidDataException("CX object targeting policy refused.");
+                var interact = new CX.Services.Interact.InteractEngineWorld(new InteractPressCheck());
+                void Cycle(uint expected)
+                {
+                    int scans = _scans, cycles = RustHost.TabTargetStats().Cycles;
+                    if (Key(tab, true) || Key(tab, false) || RustHost.TabTargetStats().Cycles != cycles + 1 ||
+                        _scans != scans + 1 || TabTargetService.Lock != expected ||
+                        interact.Lock != (expected == 0 ? CX.Services.Chat.Core.TypingSignal.ObjectInvalid : expected))
+                        throw new InvalidDataException($"CX area cycle expected {expected}, found {TabTargetService.Lock}, scans {_scans - scans}.");
+                }
+                _area.Objects[1].Visible = 0;
+                Cycle(0);
+                _area.Objects[1].Visible = 1;
+                _area.Objects[1].Highlightable = 0;
+                Cycle(0);
+                _area.Objects[1].Highlightable = 1;
+                Cycle(source.Hovered);
+                if (RustHost.TabTargetStats().Aim != 1 || _lookups == 0)
+                    throw new InvalidDataException("CX did not request turn-once mode for the door.");
+                _expected = 8;
+                _expectedTarget = source.Hovered;
+                TabTarget.Cast.Release();
+                Open(8, false);
+                if (RustHost.TabTargetStats().LockFires != 1 || _fires != 2)
+                    throw new InvalidDataException("CX did not fire Quick at the lock.");
+                if (reentry)
+                {
+                    // On the second visit the same real disclosure transition
+                    // falls between the ordered scan and the targeted lookup.
+                    int release = keys.Code(TabTarget.ClearKey.V);
+                    if (!Key(release, true) || Key(release, false) || TabTargetService.Lock != 0)
+                        throw new InvalidDataException("Could not release the first CX door.");
+                    _renewOnLookup = renewed;
+                    Cycle(0);
+                    if (_renewOnLookup != 0) throw new InvalidDataException("No CX disclosure read.");
+                    Console.WriteLine("CX target renewal during=acquisition inherited=false");
+                }
+                else
+                {
+                    _area.Objects[1].KnownLifetime = renewed;
+                    Key(0, false);
+                    Console.WriteLine("CX target renewal during=lock inherited=false");
+                }
+                if (TabTargetService.Lock != 0 || RustHost.TabTargetStats().Aim != 0 ||
+                    interact.Lock != CX.Services.Chat.Core.TypingSignal.ObjectInvalid)
+                    throw new InvalidDataException("The old lock transferred to a new disclosure.");
+                Cycle(source.Hovered);
+                int clear = keys.Code(TabTarget.ClearKey.V);
+                if (!Key(clear, true) || Key(clear, false) || TabTargetService.Lock != 0 ||
+                    !TabTarget.Cast.Enforce("2"))
+                    throw new InvalidDataException("CX refused to release the renewed lock.");
+                Console.WriteLine("CX target area objects=required hidden=excluded highlight=required lock=door aim=once interact=matched fire=lock renewed=cleared reacquired=door clear=key");
+                Cycle(source.Hovered);
+                int reads = _scans + _lookups;
+                present();
+                if (TabTargetService.Lock != 0 || reads != _scans + _lookups)
+                    throw new InvalidDataException("Recheck the original PostPresent area dependency.");
+                Console.WriteLine("CX target frame before=door after=cleared reader=unused");
                 Key(cast, true);
-                Open(8, true);
+                Open(9, true);
             }
             finally
             {
                 _expected = 0;
+                _expectedTarget = 0;
                 TabTargetService.StopStandalone(generation, view, player);
             }
         }
@@ -241,14 +358,14 @@ internal static unsafe class MouseAimCheck
             TabTarget.Enabled.Release();
         }
         var retired = RustHost.TabTargetStats();
-        if (retired.Ready != 0 || retired.Pending != 0 || retired.Lock != 0 || _fires != 1 ||
+        if (retired.Ready != 0 || retired.Pending != 0 || retired.Lock != 0 || _fires != 2 ||
             KnobFile.Writes != writes || MouseLookService.ActivateStandalone(generation, view, ref source))
             throw new InvalidDataException("CX retained a retired owner, action or key.");
         _fires = 0;
         Console.WriteLine("CX target prompt spell=14 owner=exact tap=release repeat=held keyboard=blocked dialog=blocked inactive=retired stale=refused malformed=retired withdrawal=quiet focus=quiet cursor=once pending=retired");
     }
 
-    internal static void Run(DbId camera, DbId scene, Action present, HookService hooks, KeyNames.WindowKeys keys)
+    internal static void Run(DbId camera, DbId scene, Action present, HookService hooks, KeyNames.WindowKeys keys, bool reentry)
     {
         var wizard = SpellSnapshotCheck.Wizard(out uint id, out _);
         uint player = wizard.PlayerOid;
@@ -308,7 +425,7 @@ internal static unsafe class MouseAimCheck
             try
             {
                 // Look straight down at the door for the read-only query.
-                // Restore the camera before running another frame.
+                // Keep this view for the PostPresent ownership check.
                 DbCamera.SetOrientation(camera, Quaternion.Identity);
                 DbCamera.SetPosition(camera, door.Position + Vector3.UnitZ * 6);
                 MouseLookService.WindowObject* rows = stackalloc MouseLookService.WindowObject[2];
@@ -330,7 +447,7 @@ internal static unsafe class MouseAimCheck
                             RustHost.TabTargetStats().Pending != 0)
                             throw new InvalidDataException("An unbound target consumed the installed door prompt.");
                         Console.WriteLine("CX target action spell=14 hover=door tab=unbound activation=refused fires=0");
-                        CheckPrompt(generation, view, keys, action);
+                        CheckArea(generation, view, keys, action, camera, scene, present, reentry);
                     }
                 }
                 finally { StandaloneSpellCatalog.Release(wizard); }

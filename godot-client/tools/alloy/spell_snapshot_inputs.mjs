@@ -5,6 +5,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {openLocalModule} from '../../../scripts/local-module.mjs';
+import {RawCombatEvents} from '../raw-combat-events.cjs';
+import {EntityDisclosureLifetimes} from '../../../src/network_entity_lifetimes.js';
 import {feedbackInputs,castFeedbackInputs,feedbackQueue} from './mouse_feedback_inputs.mjs';
 import {ModuleSession} from '../../../src/module_session.js';
 import {NetworkWorld} from '../../../src/network_world.js';
@@ -660,6 +662,35 @@ async function snapshot(bic) {
     assert.deepEqual([out.before,out.after],[2,1]);
     out.withdrawn = {lv,slot,spell:light};
     out.mouseFeedback.queue = await feedbackQueue(session);
+
+    // Keep the installed objects in their own registry. Only their transport
+    // identities cross into the native target check.
+    const raw = new RawCombatEvents(), disclosures = new EntityDisclosureLifetimes();
+    const disclose = object => {
+      assert.equal(session.registry.get(object.id),object);
+      assert.equal(object.areaId,session.currentArea.id);
+      assert.ok(session.currentArea.objects.includes(object.id));
+      const {id,nativeLifetime,clientKnownLifetime} = disclosures.transportRow(object,raw.object(object));
+      assert.ok(nativeLifetime > 0 && clientKnownLifetime > 0);
+      return {id,nativeLifetime,clientKnownLifetime};
+    };
+    out.targetObjects = [disclose(actor),disclose(door)];
+
+    // Withdraw the local disclosure only after the Wizard has left this
+    // door's area. The server retains the same door across the return trip.
+    const area = session.currentArea, origin = [...actor.position];
+    await session.enterArea('map_m1s4f',[...origin]);
+    assert.equal(actor.areaId,session.currentArea.id);
+    assert.notEqual(actor.areaId,door.areaId);
+    assert.ok(!session.currentArea.objects.includes(door.id));
+    disclosures.observeAccepted([{action:'delete',id:door.id}],session.registry);
+    assert.equal(disclosures.existingToken(door),null);
+    await session.enterArea(area.resRef,origin);
+    assert.equal(session.currentArea,area);
+    assert.deepEqual(disclose(actor),out.targetObjects[0]);
+    out.targetRenewed = disclose(door);
+    assert.equal(out.targetRenewed.nativeLifetime,out.targetObjects[1].nativeLifetime);
+    assert.notEqual(out.targetRenewed.clientKnownLifetime,out.targetObjects[1].clientKnownLifetime);
   }
   console.log('Installed CX player',bic,classes.map(c => [c.name,c.memorized.flat().length,c.known.flat().length]));
   return out;

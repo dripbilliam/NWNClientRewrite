@@ -70,7 +70,7 @@ public static unsafe partial class LiveClient
                 PhotoKeys.Bind(input.Keys);
                 TabTargetService.BindWindowKeys(input.Keys);
                 input.TargetKeysBound = true;
-                TabTargetService.StartStandalone(generation, view, player);
+                TabTargetService.StartStandalone(generation, view, player, &ReadTargetArea);
 #else
                 TabTargetService.StartStandalone(_log!, input.Keys, &ReadTargetArea, &TargetHilite);
 #endif

@@ -11,7 +11,8 @@ namespace CX.Framework
         internal static extern byte cxrs_tab_target_window_register(nint frames);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern byte cxrs_tab_target_window_start(nint frames, int generation, long view, uint player);
+        internal static extern byte cxrs_tab_target_window_start(nint frames, int generation, long view, uint player,
+            delegate* unmanaged[Cdecl]<uint, TabTargetService.WindowArea*, byte> area);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern byte cxrs_tab_target_window_stop(int generation, long view, uint player);
@@ -26,10 +27,11 @@ namespace CX.Services.Camera
 {
     public sealed unsafe partial class TabTargetService
     {
-        internal static void StartStandalone(int generation, long view, uint player)
+        internal static void StartStandalone(int generation, long view, uint player,
+            delegate* unmanaged[Cdecl]<uint, WindowArea*, byte> area)
         {
             if (_targetKeys == null ||
-                RustHost.cxrs_tab_target_window_start(FrameRegistry.Global.RustHandle, generation, view, player) != 1)
+                RustHost.cxrs_tab_target_window_start(FrameRegistry.Global.RustHandle, generation, view, player, area) != 1)
                 throw new InvalidOperationException("CX refused the TabTarget owner.");
         }
 
