@@ -93,6 +93,7 @@ public sealed partial class SpellbookService
             _s = new();
             _windowInput = null;
             _owner = null;
+            ClearWindowKeys();
         }
     }
 }

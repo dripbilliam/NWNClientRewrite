@@ -12,6 +12,8 @@ internal sealed class SpellbookWindowInput : ITextInputKeys
 {
     internal bool Focused { get; set; }
     internal bool Modal { get; set; }
+    internal bool NuiEditing { get; set; }
+    internal bool KeyboardMode { get; set; }
     internal bool NuiCovered { get; set; }
     internal bool GuiCovered { get; set; }
     internal bool Shift { get; set; }
@@ -71,21 +73,25 @@ public sealed partial class SpellbookService
     internal static bool StandaloneTyping => _owner != null &&
         (_s.BookWin?.WantsKeyboard == true || (_s.RadialWin?.WantsKeyboard == true && _s.Radial.Renaming));
 
-    private static bool AcceptsWindowInput => _windowInput is { Focused: true, Modal: false } &&
-        _s.Ready && _owner != null && StandaloneSpellCatalog.Owner == _owner && GameGate.InGame;
+    private static bool HasWindowInput => _windowInput != null && _s.Ready && _owner != null &&
+        StandaloneSpellCatalog.Owner == _owner && GameGate.InGame;
+    private static bool AcceptsWindowInput => HasWindowInput && WindowInput.Focused && !WindowInput.Modal;
 
     internal static bool StandaloneKey(uint key)
     {
-        if (key == 0 || !AcceptsWindowInput || (UiHost.AnyKeyboardOwner && !StandaloneKeyboard))
+        if (key == 0 || !HasWindowInput || (UiHost.AnyKeyboardOwner && !StandaloneKeyboard))
             return false;
         // Selective CX popup windows also need the dispatch walk even when
         // no editor has claimed the keyboard. UiHost owns order and consumption.
-        return UiHost.DispatchKey(key, WindowInput.Modifiers);
+        if (AcceptsWindowInput && !WindowInput.NuiEditing &&
+            UiHost.DispatchKey(key, WindowInput.Modifiers)) return true;
+        WindowChord(key);
+        return false;
     }
 
     internal static unsafe bool StandaloneText(string text)
     {
-        if (!AcceptsWindowInput || !StandaloneTyping || text.Length == 0) return false;
+        if (!AcceptsWindowInput || WindowInput.NuiEditing || !StandaloneTyping || text.Length == 0) return false;
         if (text.Contains('\0')) throw new InvalidDataException("Embedded null in spell text.");
         fixed (byte* p = Encoding.UTF8.GetBytes(text + "\0"))
             return UiHost.DispatchText((nint)p);

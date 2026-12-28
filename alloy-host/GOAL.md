@@ -2067,6 +2067,12 @@ Verified origin/perf/alloy-renderer at 593a32232c970e267b85c62c3c2428bb79a54fc1 
 
 On nwnanalog/update-v0186 keep the window access in managed/Services/Spellbook/SpellbookKeys.Bridge.cs. Only the three parser calls in SpellbookService.RefreshKeys and one each in SpellbookService.AutoBuff.cs BuffReloadKeys and BuffSetKey may receive the existing KeyNames.WindowKeys of the same admitted player. Unattached and original game calls keep the null source. Preserve parser, format, storage, assignments, priorities, modifier rules, conflicts, dispatch and actions. This does not authorize capture, mouse state or dispatch changes. No edits to the pristine tree.
 
+### 286. Self-approved #39 v0.18.6 spell key delivery and native press lifetime
+
+Verified origin/perf/alloy-renderer at 5b8edac29ff86db2fe0c718e66817b7fa0470ab5 with matching isolated bundle b85512a4ba5d3760ae036055e71bbc9498c3999d before this exception. On entry and return in two installed catalogs UiHost resolved Shift+F12 to the real spellbook consumer. StandaloneKey and DispatchKey returned false and left Quickcast open. Direct FireChords then toggled twice with no release. The existing window gate has no key state. The DLL exports no UI press or release for the set. Compiling a separate caller against the actual cx_host rlib failed E0603 at ui_input.rs:105 because keys_down is private. The SDL and engine hooks need the original executable. An event repeat flag cannot express a second down without a release, the set capacity or focus clears. A host set, replacement consumer or replay of the bound action would take over CX behavior.
+
+On nwnanalog/update-v0186 allow only module declarations in rust/cx_host/src/services/ui/ui_input.rs and rust/cx_ffi/src/ui/mod.rs. Separate window key bridge files may expose only the existing set's press, release and clear for standalone use. In NWNAnalog bind those exports, pass the actual key, keyboard mode, focus, dialog and NUI facts, release on key up and clear on focus loss or owner retirement. Allow the project spell window bridge to compare the existing private consumer to the result of UiHost.ResolveChord. Preserve the ordinary window walk, CX Rust freshness and gate, FireChords, original gameplay continuation and other consumers. No private code assignment, new binding decisions, SDL hook changes or pristine edits.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

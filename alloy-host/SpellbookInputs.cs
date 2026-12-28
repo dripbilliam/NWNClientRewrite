@@ -186,7 +186,12 @@ public static unsafe partial class LiveClient
         try
         {
             var session = Spellbook(generation, view);
-            if (count != 11 || state == null || position == null || !float.IsFinite(position[0] + position[1] + position[2]) ||
+#if NWNANALOG_STANDALONE
+            const int stateSize = 12;
+#else
+            const int stateSize = 11;
+#endif
+            if (count != stateSize || state == null || position == null || !float.IsFinite(position[0] + position[1] + position[2]) ||
                 session.ClassesReceived != session.Input.Classes.Length)
                 throw new InvalidDataException("Incomplete CX spellbook state.");
             session.Input.PlayerPos = new(position[0], position[1], position[2]);
@@ -207,6 +212,10 @@ public static unsafe partial class LiveClient
             input.MouseY = state[8];
             input.Clicks = state[9];
             session.StockSlot = state[10];
+#if NWNANALOG_STANDALONE
+            input.KeyboardMode = InputBit(state[11]);
+            input.NuiEditing = _nui?.Editing == true;
+#endif
             session.Activate(_log!);
 #if !NWNANALOG_STANDALONE
             SpellbookService.SyncStandaloneInput();
@@ -249,6 +258,23 @@ public static unsafe partial class LiveClient
         }
         catch (Exception error) { return Fail(error); }
     }
+
+#if NWNANALOG_STANDALONE
+    // A stock modal or editing control took this press before UiHost.
+    // CX still needs its lifetime, including the ordinary physical key-up.
+    [UnmanagedCallersOnly]
+    public static int CxSpellKeyHeld(int generation, long view, int key)
+    {
+        try
+        {
+            if (!Spellbook(generation, view).Installed || key <= 0)
+                throw new InvalidOperationException("Inactive or invalid spell key.");
+            SpellbookService.WindowKeyDown((uint)key);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+#endif
 
     [UnmanagedCallersOnly]
     public static int CxSpellKey(int generation, long view, int key, byte* text, byte* paste, int* result)

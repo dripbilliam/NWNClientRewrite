@@ -1025,6 +1025,10 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX spell search type=accepted backspace=edited clipboard=cut-paste enter=free keypad=free escape=free').Count -ne 2) {
         throw 'Missing native spell wheel and search keyboard checks.'
     }
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX spell chord toggle=both plain=quiet held=once focus=cleared gameplay=free').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX spell buff key=[1-9]\d* reload=matched conflict=refused deleted=clean$').Count -ne 2) {
+        throw 'Missing CX spell shortcut lifetime or auto-buff binding checks.'
+    }
     foreach ($again in 'False','True') {
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell service reentry=$again windows=4 commands=3 coveredDraws=0 ready=26 textured=both released=[1-9]\d*$").Count -ne 1) {
             throw "Missing covered and textured CX spell windows on reentry=$again"

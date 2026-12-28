@@ -864,6 +864,13 @@ func photo_input(event: InputEvent, field: bool, button: int, wheel: int, pixel:
 		_failure = _receive()
 	return bool(dispatched & 1)
 
+# These physical presses belong to a stock dialog or editor. Pair them
+# with the existing release above all overlays without dispatching again.
+func _held_key(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and is_instance_valid(ui.desktop) \
+			and is_instance_valid(ui.desktop.alloy_spells):
+		ui.desktop.alloy_spells.held_key(Bindings.physical(event))
+
 func _input(event: InputEvent) -> void:
 	# Key-up must reach CX even during an area load or after a modal opened.
 	if event is InputEventKey and not event.pressed:
@@ -903,6 +910,7 @@ func _input(event: InputEvent) -> void:
 				wheel = 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1
 			_: return
 	if ui.playing_options_active:
+		_held_key(event)
 		if event is InputEventMouseMotion or event is InputEventMouseButton:
 			var renderer = get_tree().get("_alloy_renderer")
 			if is_instance_valid(renderer) and renderer.options_pointer(event, button, down, wheel):
@@ -920,6 +928,7 @@ func _input(event: InputEvent) -> void:
 				return
 	var voice_only: bool = ui.modal_order.has_live_top()
 	if voice_only:
+		_held_key(event)
 		var menu = ui.desktop.quick_chat
 		if not event is InputEventMouse or not is_instance_valid(menu) or not menu.visible or not menu.lease.admits(): return
 		# Only the current CX chooser can accept presses through this lease.
@@ -980,8 +989,11 @@ func _input(event: InputEvent) -> void:
 		var focus := get_viewport().gui_get_focus_owner()
 		var editing: bool = focus is LineEdit or focus is TextEdit or (is_instance_valid(focus) \
 				and focus.get_meta(&"alloy_edit", false))
-		if not keyboard and editing: return
+		if not keyboard and editing:
+			_held_key(event)
+			return
 		if not keyboard and not dialog_only and not inventory_only and is_instance_valid(ui.nui) and ui.nui.key_input(event):
+			_held_key(event)
 			get_viewport().set_input_as_handled()
 			return
 		if event.echo and key in [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]: return

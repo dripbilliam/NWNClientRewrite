@@ -152,6 +152,10 @@ public static unsafe partial class LiveClient
         {
             RequireOwner();
             if (_ui == 0 || code == 0) throw new InvalidOperationException("Invalid CX Interact key release.");
+#if NWNANALOG_STANDALONE
+            if (code > 0 && _spells?.Installed == true)
+                CX.Services.Spellbook.SpellbookService.WindowKeyUp((uint)code);
+#endif
             if (_interact != null) InteractInput.KeyUp(code);
             return 0;
         }

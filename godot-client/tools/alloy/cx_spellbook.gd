@@ -125,6 +125,8 @@ func _state(point: Vector2, event: InputEventWithModifiers = null, covered := fa
 		int(event.ctrl_pressed if event != null else Input.is_key_pressed(KEY_CTRL)),
 		int(event.alt_pressed if event != null else Input.is_key_pressed(KEY_ALT)), at.x, at.y,
 		2 if event is InputEventMouseButton and event.double_click else 1, slot])
+	if ClassDB.class_has_method(BACKEND, &"cx_spell_catalog"):
+		state.append(int(ui.alloy_keyboard_mode(get_viewport())))
 	if ui.alloy_interact != null:
 		var issue: String = ui.alloy_interact.sync_target_owner()
 		if not issue.is_empty(): return issue
@@ -155,6 +157,11 @@ func toggle_book() -> void:
 func blocks_pointer(point: Vector2) -> bool:
 	var at := Vector2i((get_viewport().get_final_transform() * point).floor())
 	return bool(window(HIT, at) & 1)
+
+func held_key(key: int) -> void:
+	if key <= 0 or not installed or not _current() or not _failure.is_empty(): return
+	if ClassDB.class_has_method(BACKEND, &"cx_spell_catalog"):
+		_failure = ClassDB.class_call_static(BACKEND, &"cx_spell_key_held", generation, view, key)
 
 func key_input(event: InputEventKey, key: int, entered: String) -> bool:
 	if not installed or not _current(): return false

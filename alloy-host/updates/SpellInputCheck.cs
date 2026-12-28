@@ -14,6 +14,13 @@ internal sealed partial class SpellbookWindow
     }
 
     internal string SearchText => _searchInput.Text;
+
+    internal (int X, int Y) BuffControl(bool capture, bool back = false)
+    {
+        var kind = back ? HitKind.ClassTab : capture ? HitKind.BuffKey : HitKind.BuffTab;
+        var hit = _hits.Single(h => h.Kind == kind);
+        return ((int)((hit.X0 + hit.X1) / 2), (int)((hit.Y0 + hit.Y1) / 2));
+    }
 }
 
 public sealed partial class SpellbookService
@@ -57,20 +64,107 @@ public sealed partial class SpellbookService
         if (_s.QcKeyCode != code || _s.QcKeyMods != mods || UiHost.ResolveChord(code) != _chord ||
             !_s.Qc.Open || !KnobFile.Holding)
             throw new InvalidDataException("Missing physical CX Quickcast binding.");
-        UiHost.FireChords(keys.F12, 0);
-        if (!_s.Qc.Open) throw new InvalidDataException("Quickcast ignored its Shift requirement.");
+        void Press(bool open, string step)
+        {
+            if (StandaloneKey(keys.F12) || _s.Qc.Open != open)
+                throw new InvalidDataException($"Incorrect Quickcast or gameplay key result at {step}.");
+        }
+        Press(true, "plain");
+        WindowKeyUp(keys.F12);
         WindowInput.Shift = true;
         try
         {
-            bool used = StandaloneKey(keys.F12);
-            Console.WriteLine($"CX spell window key={keys.F12} taken={used} quickcastOpen={_s.Qc.Open}");
-            UiHost.FireChords(keys.F12, WindowInput.Modifiers);
-            if (_s.Qc.Open) throw new InvalidDataException("Shift+F12 did not hide Quickcast.");
-            UiHost.FireChords(keys.F12, WindowInput.Modifiers);
-            if (!_s.Qc.Open) throw new InvalidDataException("Shift+F12 did not reopen Quickcast.");
-            Console.WriteLine($"CX spell chord toggle=both plain=quiet key={code} registered={_s.QcKeyCode} owns={UiHost.ResolveChord(code) == _chord} required={mods} window={WindowInput.Modifiers} mouse={SpellbookNative.GetModState()}");
+            WindowInput.Focused = false;
+            Press(true, "unfocused");
+            WindowKeyUp(keys.F12);
+            WindowInput.Focused = true;
+            WindowInput.Modal = true;
+            Press(true, "modal");
+            WindowInput.Modal = false;
+            Press(true, "held after modal");
+            WindowKeyUp(keys.F12);
+            if (!WindowKeyDown(keys.F12)) throw new InvalidDataException("Lost initial editor press.");
+            Press(true, "held after editor");
+            WindowKeyUp(keys.F12);
+            WindowInput.KeyboardMode = true;
+            Press(true, "typing");
+            WindowInput.KeyboardMode = false;
+            Press(true, "held after typing");
+            WindowKeyUp(keys.F12);
+            WindowInput.NuiEditing = true;
+            Press(true, "NUI");
+            WindowInput.NuiEditing = false;
+            Press(true, "held after NUI");
+            ClearWindowKeys();
+            Press(false, "fresh after focus loss");
+            Press(false, "repeat");
+            WindowKeyUp(keys.F12);
+            Press(true, "fresh after release");
+            WindowKeyUp(keys.F12);
+            Console.WriteLine($"CX spell chord toggle=both plain=quiet held=once focus=cleared gameplay=free key={code} registered={_s.QcKeyCode} owns={UiHost.ResolveChord(code) == _chord} required={mods} window={WindowInput.Modifiers} mouse={SpellbookNative.GetModState()}");
         }
         finally { WindowInput.Shift = false; }
+    }
+
+    internal static void CheckBuffKeys(Action present)
+    {
+        var book = _s.Book;
+        var buffs = book.Buffs ?? throw new InvalidDataException("Missing CX Buffs tab.");
+        string id = _s.Snap.CharacterKey;
+        var keys = SpellKeys ?? throw new InvalidDataException("Missing spell keys.");
+        const string chord = "Shift+F11";
+        KeyNames.ParseChord(chord, out int code, out int mods, keys);
+        if (!KnobFile.Holding || !book.Open || code != keys.Code("F11") || code == 0 ||
+            buffs.Names.Count != 0 || buffs.Keys.Count != 0 || buffs.Active.Length != 0 ||
+            SpellbookStore.ListBuffSeqs(id).Count != 0 || SpellbookStore.LoadActiveBuffSeq(id).Length != 0)
+            throw new InvalidDataException("Expected an isolated, unbound spell profile.");
+        string requested = NextBuffSeqName(buffs.Names);
+        string name = SpellbookStore.SafeKey(requested);
+        if (SpellbookStore.LoadBuffKey(id, name).Length != 0)
+            throw new InvalidDataException("Existing key in isolated profile.");
+        book.OnBuffNew!(requested);
+        if (buffs.Active != name) throw new InvalidDataException("CX did not create the sequence.");
+        try
+        {
+            book.OnBuffKey!(chord);
+            var saved = buffs.Keys.Single();
+            if (saved.Name != name || saved.Code != code || saved.Mods != mods || saved.Chord != chord ||
+                SpellbookStore.LoadBuffKey(id, name) != chord || UiHost.ResolveChord(code) != _chord)
+                throw new InvalidDataException("CX did not parse and reload the stored buff binding.");
+            book.OnBuffKey!(SpellbookKnobs.QuickcastKey.V);
+            if (buffs.Keys.Single() != saved || SpellbookStore.LoadBuffKey(id, name) != chord)
+                throw new InvalidDataException("CX accepted a conflicting Quickcast key.");
+
+            void Click((int X, int Y) hit)
+            {
+                var (x, y) = hit;
+                WindowInput.MouseX = x;
+                WindowInput.MouseY = y;
+                if (UiHost.HitTest(x, y) != _s.BookWin || !UiHost.DispatchMouseButton(true, 1, x, y) ||
+                    !UiHost.DispatchMouseButton(false, 1, x, y) || UiHost.HasPointerGrab)
+                    throw new InvalidDataException("Lost a CX Buffs control.");
+            }
+            present();
+            Click(book.BuffControl(false));
+            present();
+            Click(book.BuffControl(true));
+            if (!StandaloneKeyboard) throw new InvalidDataException("CX did not enter key capture.");
+            WindowInput.Shift = true;
+            try
+            {
+                bool taken = StandaloneKey(keys.Shift);
+                Console.WriteLine($"CX spell capture shift={keys.Shift} taken={taken} waiting={StandaloneKeyboard} binding={buffs.ActiveKey}");
+            }
+            finally { WindowInput.Shift = false; WindowKeyUp(keys.Shift); }
+            if (StandaloneKeyboard) StandaloneKey(WindowInput.Escape);
+            Click(book.BuffControl(false, back: true));
+        }
+        finally { book.OnBuffDelete!(); }
+        if (buffs.Keys.Count != 0 || buffs.Names.Count != 0 || buffs.Active.Length != 0 ||
+            SpellbookStore.ListBuffSeqs(id).Count != 0 || SpellbookStore.LoadBuffKey(id, name).Length != 0 ||
+            SpellbookStore.LoadActiveBuffSeq(id).Length != 0 || UiHost.ResolveChord(code) == _chord)
+            throw new InvalidDataException("CX retained the deleted sequence or binding.");
+        Console.WriteLine($"CX spell buff key={code} reload=matched conflict=refused deleted=clean");
     }
 
     internal static void CheckWheelOpen()

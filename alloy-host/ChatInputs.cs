@@ -176,7 +176,13 @@ public static unsafe partial class LiveClient
             bool prior = chat.Focused;
             chat.Focused = InputBit(focused);
             // A revealed inventory can have a grab while the rest of the HUD is suspended.
-            if (lostWindow) UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
+            if (lostWindow)
+            {
+#if NWNANALOG_STANDALONE
+                if (_spells?.Installed == true) CX.Services.Spellbook.SpellbookService.ClearWindowKeys();
+#endif
+                UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
+            }
 #if !NWNANALOG_STANDALONE
             if (lostWindow || (prior && !chat.Focused))
                 CX.Services.Inventory.InventoryService.StandalonePointerLost();

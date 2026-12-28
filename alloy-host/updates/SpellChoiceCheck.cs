@@ -103,6 +103,7 @@ namespace NWNAnalog.Upgrade
             player.Unmemorize = prepare.Clear;
             player.DirectCast = casts.Record;
             player.Cursor = casts.Target;
+            string shortcut = SpellbookKnobs.QuickcastKey.V;
             bool enabled = SpellbookKnobs.Enabled.V, sound = SpellbookKnobs.Sounds.V;
             int writes = KnobFile.Writes;
             var before = UiHost.Windows.ToArray();
@@ -112,9 +113,11 @@ namespace NWNAnalog.Upgrade
             {
                 SpellbookKnobs.Enabled.SetTransient(true);
                 SpellbookKnobs.Sounds.SetTransient(false);
+                SpellbookKnobs.QuickcastKey.SetTransient("Shift+F12");
                 using var windows = new SpellbookWindows(player, input, () => SpellbookService.CheckSettingsKeys(input));
                 windows.Activate(log, hooks);
                 SpellbookService.ToggleSpellbook();
+                SpellbookService.CheckBuffKeys(present);
                 present();
                 SpellbookService.CheckChoice(bar, reentry, present, registry);
                 RustHost.SpellUnpackId(bar.Requests.Single().Packed, out ushort spell, out _, out _, out _, out _);
@@ -127,6 +130,7 @@ namespace NWNAnalog.Upgrade
                 try { StandaloneSpellCatalog.Release(player); }
                 finally
                 {
+                    SpellbookKnobs.QuickcastKey.SetTransient(shortcut);
                     SpellbookKnobs.Sounds.SetTransient(sound);
                     SpellbookKnobs.Enabled.SetTransient(enabled);
                 }

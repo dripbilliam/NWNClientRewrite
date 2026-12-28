@@ -426,6 +426,9 @@ struct Client {
  int (*cx_spell_key)(int, int64_t, int, const char*, const char*, int*);
  int (*cx_spell_window)(int, int64_t, int, int, int, int*);
  int (*cx_spell_event)(int, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, int, int, int, float*, const char*));
+#ifdef NWNANALOG_STANDALONE
+ int (*cx_spell_key_held)(int, int64_t, int);
+#endif
  int (*cx_spell_end)(int, int64_t);
  int (*cx_interact_begin)(int, int64_t, uint32_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
                           SpellWindowName, InteractKeymap, InteractCell, InteractArea, InteractCancel, InteractAct,
@@ -1092,6 +1095,9 @@ void bind_client() {
  bind("CxSpellKey", api.cx_spell_key);
  bind("CxSpellWindow", api.cx_spell_window);
  bind("CxSpellEvent", api.cx_spell_event);
+#ifdef NWNANALOG_STANDALONE
+ bind("CxSpellKeyHeld", api.cx_spell_key_held);
+#endif
  bind("CxSpellEnd", api.cx_spell_end);
  bind("CxInteractBegin", api.cx_interact_begin);
  bind("CxTabKey", api.cx_tab_key);
@@ -3147,6 +3153,9 @@ enum class Op {
                 CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, ParticleOptions, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, FocusLighting, CheckBlindLights, ActionMarker, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
+#ifdef NWNANALOG_STANDALONE
+                CxSpellKeyHeld,
+#endif
                 CxInteractBegin, CxInteractKey, CxTabKey, CxTabClick, CxTabState,
                 CxMouseRequest, CxMouseActivate, CxMouseWindow, CxMouseWalk, CxMouseHide, CxMouseDialogCamera, CxInteractUp, CxInteractEnd, CxInteractClose,
                 CxDialogEntry, CxDialogReplies, CxDialogReject, CxDialogHit, CxDialogEvent, CxDialogClose,
@@ -3500,6 +3509,9 @@ Method methods[] = {
  {Op::CxSpellKey, "cx_spell_key", "iliss", {"generation", "view", "key", "entered", "paste"}},
  {Op::CxSpellWindow, "cx_spell_window", "iliii", {"generation", "view", "command", "x", "y"}},
  {Op::CxSpellEvent, "cx_spell_event", "il", {"generation", "view"}},
+#ifdef NWNANALOG_STANDALONE
+ {Op::CxSpellKeyHeld, "cx_spell_key_held", "ili", {"generation", "view", "key"}},
+#endif
  {Op::CxSpellEnd, "cx_spell_end", "il", {"generation", "view"}},
  {Op::CxInteractBegin, "cx_interact_begin", "ilouI", {"generation", "view", "owner", "player", "keys"}},
 #ifdef NWNANALOG_STANDALONE
@@ -5208,6 +5220,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
       });
    break;
   }
+#ifdef NWNANALOG_STANDALONE
+  case Op::CxSpellKeyHeld:
+   rc = client.cx_spell_key_held(integers[0], signed64, integers[2]);
+   break;
+#endif
   case Op::CxSpellEnd: {
    rc = client.cx_spell_end(integers[0], signed64);
    if (!rc) spell_owner.reset();
