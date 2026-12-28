@@ -42,6 +42,10 @@ internal static unsafe class PreviewViewportCheck
         if (FrameRegistry.Global.Names(FramePhase.PrePresent).Count(name => name == "NuiFlush.record") != 1)
             throw new InvalidDataException("Window restart did not retain exactly one CX recorder.");
         Console.WriteLine("CX window restart retained one recorder.");
+        NuiModelView.Init(log, hooks);
+        if (FrameRegistry.Global.Names(FramePhase.PrePresent).Contains("NuiModelView.frame") ||
+            Capabilities.Collect(Product.Version).Any(p => p.Name == "cx_cap_modelview"))
+            throw new InvalidDataException("Original model service became available without the game.");
         uint image = NuiModelView.Show("jar", out int w, out int h);
         Unbound = (image, w, h);
         NuiModelView.InstallStandalone(log, Open, Creature, static () => _appearance);

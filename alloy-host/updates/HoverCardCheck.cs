@@ -30,6 +30,7 @@ internal static class HoverCardCheck
         {
             Rebound();
             var sent = new List<int>();
+            var models = new List<int>();
             var item = new HoverItemCheck();
             PlayerItemIcons? publisher = null;
             HotkeyServerLinkService.StartStandalone(log, (_, _) => throw new InvalidDataException("Unexpected card event."));
@@ -48,6 +49,7 @@ internal static class HoverCardCheck
                 HotkeyHandshakeService.AcceptStandalone((name, value) =>
                 {
                     if (name == "cx_cap_card") sent.Add(value);
+                    if (name == "cx_cap_modelview") models.Add(value);
                 }, (_, _) => { });
                 Check(10);
                 Send("P6Gnui.cards=0"u8, 0);
@@ -84,9 +86,11 @@ internal static class HoverCardCheck
                 Declare();
                 Draw(context, window, hover);
                 item.Run(window, hover, publisher);
+                HoverModelCheck.Run(context, window, hover);
                 Send("P6Gnui.itemicons=0"u8, 10);
                 HoverLookCheck.Run(context, window, helmet, inputs, hover);
                 Send("P6Gnui.itemicons="u8, 10);
+                Console.WriteLine($"CX card model login={visit} properties=[{string.Join(',', models)}]");
             }
             finally
             {
