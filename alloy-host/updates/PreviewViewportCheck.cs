@@ -417,7 +417,7 @@ internal static unsafe class PreviewViewportCheck
             CheckQueuedRelease(original);
             StandinWindowCheck.Run(log, document!.Context, PresentArt);
             CheckModelPointer(slot);
-            inputs.Icons.WithInputs(() => WindowWidgetCheck.Run(log, () => Present(),
+            inputs.Icons.WithInputs(() => WindowWidgetCheck.Run(log, hooks, () => Present(),
                 () => NuklearContext.FromServer(log, artwork.Disclosed, () => inputs), ItemInputs.Helmet, inputs.Icons));
             OpenOwner(3);
             var beforeHeld = CX.Ui.UiHost.Windows.ToArray();

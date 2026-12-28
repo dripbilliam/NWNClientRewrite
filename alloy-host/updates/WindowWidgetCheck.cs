@@ -9,7 +9,7 @@ namespace NWNAnalog.Upgrade;
 
 internal static class WindowWidgetCheck
 {
-    internal static void Run(ExtenderLog log, Action present, Func<NuklearContext> open, string helmet, WindowLookCheck inputs)
+    internal static void Run(ExtenderLog log, HookService hooks, Action present, Func<NuklearContext> open, string helmet, WindowLookCheck inputs)
     {
         var path = Environment.GetEnvironmentVariable("NWNANALOG_CHECK_CHILD");
         if (string.IsNullOrEmpty(path)) return;
@@ -59,20 +59,26 @@ internal static class WindowWidgetCheck
                 NuiFlush.StandaloneFrames - frames != 7 || NuiFlush.StandaloneCommands <= commands || owner.Queued != 0)
                 throw new InvalidDataException("Session did not publish the rendered child button.");
 
+            WindowFeedbackCheck.Original(log, hooks, x, y, () => Queue(x, y, false), ctx, (fold, snapshot) =>
+            {
+                nk_window_collapse(ctx, "JsonWindow::" + id, fold ? 0 : 1);
+                Queue(x, y, false, fold, snapshot);
+            });
             HeldImageCheck.Press(owner, log, x, y, () => Queue(x, y, false));
             // The held service stopped its own watch. CX selects the window on the next flush.
             NuiHitTest.WatchTopWindow();
             Queue(x, y, false);
             HoverCardCheck.Run(log, ctx, () => Queue(x, y, false), helmet, inputs);
 
-            void Queue(int mx, int my, bool down)
+            void Queue(int mx, int my, bool down, bool folded = false, Action? snapshot = null)
             {
                 nk_input_begin(ctx);
                 nk_input_motion(ctx, mx, my);
                 nk_input_button(ctx, Left, mx, my, down ? 1 : 0);
                 nk_input_end(ctx);
                 document.Tick();
-                if (!body.Draw(ctx, width, height)) throw new InvalidDataException("Child did not draw.");
+                if (body.Draw(ctx, width, height) == folded) throw new InvalidDataException("Unexpected child state.");
+                snapshot?.Invoke();
                 present();
             }
         }
