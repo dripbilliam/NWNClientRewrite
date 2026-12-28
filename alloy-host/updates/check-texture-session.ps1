@@ -8,6 +8,7 @@ param(
     [string]$BarterReceipt,
     [string]$DialogModule,
     [switch]$CheckNuiChild,
+    [switch]$CheckPlateInput,
     [switch]$CheckMissingWaterNoise,
     [switch]$CheckMovies,
     [switch]$MenuOnly
@@ -94,6 +95,12 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 [IO.File]::WriteAllText("$project/.godot/global_script_class_cache.cfg", "list=[]`n")
 $env:NWNANALOG_BARTER_RECEIPT = if ($BarterReceipt) { (Resolve-Path -LiteralPath $BarterReceipt).Path } else { $null }
 $env:NWNANALOG_ALLOY_VOICE_MENU_CHECK = '1'
+$env:NWNANALOG_PLATE_RECEIPTS = $null
+if ($CheckPlateInput) {
+    $env:NWNANALOG_PLATE_RECEIPTS = Join-Path $fixture 'plate-receipts.json'
+    & node "$source/tools/alloy/plate_input_check.mjs" $game $env:NWNANALOG_PLATE_RECEIPTS $godot
+    if ($LASTEXITCODE) { throw 'CX speech receipt check failed.' }
+}
 $env:NWNANALOG_SPELL_PLAYERS = Join-Path $fixture 'spell-players.json'
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS
 if ($LASTEXITCODE) { throw 'Installed Chapter 1 spell pools unavailable.' }

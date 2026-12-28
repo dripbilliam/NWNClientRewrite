@@ -20,6 +20,13 @@ var failures: Array[String] = []
 var checks := 0
 var delivered: Array[Dictionary] = []
 
+var native_receipts: Array[Dictionary] = []
+
+func _retain_delivered() -> void:
+	for line in delivered:
+		native_receipts.append({"channel":line.channel, "age":line.age, "forced":line.forced,
+				"source":line.event.source, "serial":line.event.serial, "raw":Marshalls.raw_to_base64(line.bytes)})
+
 func check(ok: bool, label: String) -> void:
 	checks += 1
 	if not ok: failures.append(label)
@@ -232,6 +239,7 @@ func exercise(fixture: Dictionary, install: String) -> void:
 		var next := int(line.event.serial)
 		check(next > serial and line.age >= 0 and line.channel == source.messages[next-1].message.channel, "Source order, age and original channel " + str(next))
 		serial = next
+	_retain_delivered()
 	speech.clear()
 	delivered.clear()
 	exercise_quick(fixture.quick, current, install)
@@ -298,6 +306,7 @@ func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> 
 		check(delivered[2].bytes == captions[2].raw and captions[2].raw.slice(-tlk.bytes.size()) == tlk.bytes and captions[2].raw != expected, "Unbracketed self keeps original bytes")
 		for line in delivered:
 			check(line.channel == -1 and line.forced == 1.0 and line.event.witness == [id, int(actor.nativeLifetime), int(actor.clientKnownLifetime)], "SSF channel and speaker identity")
+	_retain_delivered()
 	var replaced := actor.duplicate()
 	replaced.clientKnownLifetime += 1
 	text.objects[id] = replaced
@@ -325,6 +334,13 @@ func _initialize() -> void:
 	var fixture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(args["--fixture"]))
 	exercise(fixture, args["--install"])
 	text.close()
+	if args.has("--receipts") and failures.is_empty():
+		var stream := FileAccess.open(args["--receipts"], FileAccess.WRITE)
+		if stream == null:
+			quit(2)
+			return
+		stream.store_string(JSON.stringify(native_receipts, "", false, true))
+		stream.close()
 	var out := FileAccess.open(args["--report"], FileAccess.WRITE)
 	out.store_string(JSON.stringify({"success":failures.is_empty(), "checks":checks, "failures":failures,
 			"scope":"NWNAnalog speech inputs for CX from 75 original sender packets and a Quick Chat packet with installed Wizard SSF, TLK, delayed disclosure and retirement. No rendering or live server."}) + "\n")

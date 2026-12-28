@@ -52,9 +52,10 @@ test('Alloy nameplate inputs from received chat, Quick Chat and installed locali
   const inputs = path.join(work, 'received.json');
   const report = path.join(work, 'result.json');
   fs.writeFileSync(inputs, JSON.stringify(fixture), {flag:'wx'});
-  const client = path.join(project, '.tools/Godot_v4.7.2-stable_win64_console.exe');
+  const client = process.argv[4] || path.join(project, '.tools/Godot_v4.7.2-stable_win64_console.exe');
+  const extra = process.argv[3] ? ['--receipts='+path.join(work, 'receipts.json')] : [];
   const run = spawnSync(client, ['--headless', '--path', project, '--log-file', path.join(work, 'engine.log'),
-    '--script', 'res://tools/alloy/plate_input_check.gd', '--', '--install='+install, '--fixture='+inputs, '--report='+report],
+    '--script', 'res://tools/alloy/plate_input_check.gd', '--', '--install='+install, '--fixture='+inputs, '--report='+report, ...extra],
     {encoding:'utf8', windowsHide:true, timeout:65000});
   if (run.error) throw run.error;
   const output = run.stdout + '\n' + run.stderr;
@@ -64,5 +65,10 @@ test('Alloy nameplate inputs from received chat, Quick Chat and installed locali
   assert.deepEqual(result.failures, []);
   assert.equal(run.status, 0, output);
   assert.ok(result.success && result.checks > 0);
+  if (extra.length) {
+    const bytes = fs.readFileSync(path.join(work, 'receipts.json'));
+    assert.equal(JSON.parse(bytes).length, 77);
+    fs.writeFileSync(process.argv[3], bytes);
+  }
   console.log(result.checks + ' checks passed. Report ' + report);
 });

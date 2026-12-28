@@ -286,6 +286,7 @@ internal static class NameplateWindowCheck
         Inactive();
         if (!UiHost.Windows.SequenceEqual(before))
             throw new InvalidDataException("Nameplate window retained after area release.");
+        NameplateSpeechCheck.Run(log, camera, present);
         Console.WriteLine("CX nameplate area window=UnderGui camera=required duplicate=refused master=on-off-on capability=1-0-1 hooks=off release=clean");
     }
 }
