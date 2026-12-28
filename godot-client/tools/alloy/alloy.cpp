@@ -338,7 +338,12 @@ struct Client {
  int (*cx_free_window)(int, uint32_t, const int*, int, const float*, double, int*, float*);
  int (*cx_drive_begin)(int, uint32_t, const int*, int, int*, float*);
  int (*cx_drive_end)(int, uint32_t, uint32_t, int, int*);
+#ifdef NWNANALOG_STANDALONE
+ int (*release_world_follow)(int, uint32_t, int64_t, int64_t);
+ int (*advance_world_follow)(int, double, int64_t, int, const float*, uint32_t, const float*, const int*, int, const float*, int, double, int64_t, int64_t, int*, float*);
+#else
  int (*advance_world_follow)(int, double, int64_t, int, const float*, uint32_t, const float*, const int*, int, const float*, int, double, int*, float*);
+#endif
  int (*advance_world_scene)(int, double, int64_t, int, double, double, double);
 #ifdef NWNANALOG_STANDALONE
  int (*actor_footstep)(int, int64_t, int, int, int, int, int, int, StepSurfaceFn, StepRowFn, StepSoundFn, void*);
@@ -1008,6 +1013,9 @@ void bind_client() {
  bind("SeedActorRun", api.seed_actor_run);
  bind("SealActor", api.seal_actor);
  bind("AdvanceWorldFollow", api.advance_world_follow);
+#ifdef NWNANALOG_STANDALONE
+ bind("ReleaseWorldFollow", api.release_world_follow);
+#endif
  bind("CxFreeWindow", api.cx_free_window);
  bind("CxDriveBegin", api.cx_drive_begin);
  bind("CxDriveEnd", api.cx_drive_end);
@@ -3122,7 +3130,7 @@ enum class Op {
  AreaPalette, AreaLights, AreaFog,
 #endif
 #ifdef NWNANALOG_STANDALONE
- CursorOpen, CursorSoftware, CursorClose,
+ CursorOpen, CursorSoftware, CursorClose, ReleaseWorldFollow,
 #endif
  PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiUpdate, NuiDebug, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
                 DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey, DirectorInput, DirectorTrial,
@@ -3404,7 +3412,12 @@ Method methods[] = {
  {Op::CxFreeWindow, "cx_free_window", "iuIvf", {"generation", "player", "fields", "position", "server_max"}},
  {Op::CxDriveBegin, "cx_drive_begin", "iuI", {"generation", "player", "fields"}},
  {Op::CxDriveEnd, "cx_drive_end", "iuui", {"generation", "player", "ticket", "sent"}},
+#ifdef NWNANALOG_STANDALONE
+ {Op::AdvanceWorldFollow, "advance_world_follow", "iflivuvIFfll", {"generation", "delta", "controlled_id", "geometry", "focus", "attached", "orientation", "state", "controls", "fov", "nativeLifetime", "knownLifetime"}},
+ {Op::ReleaseWorldFollow, "release_world_follow", "iull", {"generation", "controlled_id", "nativeLifetime", "knownLifetime"}},
+#else
  {Op::AdvanceWorldFollow, "advance_world_follow", "iflivuvIFf", {"generation", "delta", "controlled_id", "geometry", "focus", "attached", "orientation", "state", "controls", "fov"}},
+#endif
  {Op::AdvanceWorldScene, "advance_world_scene", "iflifff", {"generation", "delta", "controlled_id", "geometry", "focus_x", "focus_y", "focus_z"}},
  {Op::BindActorEvents, "bind_actor_events", "iuol", {"generation", "id", "rig", "binding_serial"}},
  {Op::UnbindActorEvents, "unbind_actor_events", "iul", {"generation", "id", "binding_serial"}},
@@ -3814,6 +3827,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (code == 'l' && ((method.op == Op::ActionQueueButton && i == 4) ||
                       (method.op == Op::EffectButton && i == 5) ||
                       (method.op == Op::CxVoicePage && i == 2))) button_serial = number;
+#ifdef NWNANALOG_STANDALONE
+   else if (method.op == Op::AdvanceWorldFollow && (i == 10 || i == 11))
+    lifetimes[i - 10] = number;
+   else if (method.op == Op::ReleaseWorldFollow && (i == 2 || i == 3))
+    lifetimes[i - 2] = number;
+#endif
    else if (code == 'l' && method.op == Op::CxTabClick && (i == 3 || i == 4))
     lifetimes[i - 3] = number;
    else if (code == 'l' && (i == 2 || i == 3) &&
@@ -4675,6 +4694,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    }
    break;
   }
+#ifdef NWNANALOG_STANDALONE
+  case Op::ReleaseWorldFollow:
+   rc = client.release_world_follow(integers[0], object_ids[1], lifetimes[0], lifetimes[1]);
+   break;
+#endif
   case Op::AdvanceWorldFollow: {
    float focus[3], direction[3], pose[16]{};
    int receipt[7]{};
@@ -4684,7 +4708,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.advance_world_follow(integers[0], numbers[1], signed64, integers[3], focus, object_ids[5],
                                      direction, fields.indices(), fields.count,
                                      controls.count ? scalar_at(controls.data, 0) : nullptr, controls.count,
-                                     numbers[9], receipt, pose);
+                                     numbers[9],
+#ifdef NWNANALOG_STANDALONE
+                                     lifetimes[0], lifetimes[1],
+#endif
+                                     receipt, pose);
    if (!rc) {
     result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
     for (int x : receipt) result->append(Variant(static_cast<int64_t>(x)));

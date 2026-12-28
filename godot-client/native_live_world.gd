@@ -322,6 +322,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			state.renderer_receipt=result
 			if result.get("cancelled",false):cancel_native_entry_snapshot();return
 			if result.get("done",false) and native_entry_snapshot_current(state):
+				if not _sync_camera_subject(): return
 				# The session report embeds this exact renderer receipt in the
 				# serial-bearing entry row. Generations can repeat on reconnect.
 				world.effects.accept_controlled_loops(state.get("controlled_loops", {}))
@@ -802,12 +803,14 @@ func receive(message: Dictionary) -> void:
 			if str(data.get("bridgeMode","full"))=="delta":
 				var removed: Array=data.get("removedObjectIds",[])
 				world.receive_delta(data.objects,removed,int(data.controlledId))
+				if not _sync_camera_subject(): return
 				var ui_began:=FrameProfile.begin(); gameplay_ui.update_world(epoch,world.area_id,int(data.controlledId),data.objects,removed,data.get("inventory",{}),data); FrameProfile.finish("snapshot_ui_apply",ui_began)
 			else:
 				var world_began:=FrameProfile.begin()
 				creation_trace("snapshot:world-receive-before")
 				if not snapshot_metadata.is_empty() and is_same(snapshot_metadata_objects,data.objects):world.stage_received_metadata(data.objects,snapshot_metadata)
 				world.receive(data.objects,int(data.controlledId))
+				if not _sync_camera_subject(): return
 				if not controlled_loops.is_empty(): world.effects.accept_controlled_loops(controlled_loops)
 				creation_trace("snapshot:world-receive-after")
 				FrameProfile.finish("snapshot_world_apply",world_began)
@@ -1192,6 +1195,31 @@ func _follow_height(object: Dictionary) -> float:
 
 const CameraLifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 
+var _camera_control: Dictionary = {}
+
+# Observe every accepted change, including a withdrawal and re-entry in
+# one protocol burst. A model can be replaced without changing control.
+func _sync_camera_subject() -> bool:
+	if not is_instance_valid(_alloy_renderer) or _alloy_renderer.area_clock_version != 18: return true
+	if not is_instance_valid(world) or world.retiring or world.closed or world.generation != epoch: return true
+	var owner: int = world.get_instance_id()
+	var id: int = world.controlled_id
+	var actor: Dictionary = world.desired.get(id, {}).get("object", {})
+	if id == 0x7f000000 or actor.get("id") != id or actor.get("areaId") != world.area_id \
+			or actor.get("replicationRemoved", false) or actor.get("destroyed", false):
+		id = -1
+	if _camera_control.get("world") == owner and _camera_control.generation == epoch:
+		if _camera_control.id == id and (id == -1 or CameraLifetime.matches(actor, _camera_control.identity)):
+			return true
+		if _camera_control.id != -1 and not _alloy_renderer.withdraw_camera_follow(world): return false
+		if entry_camera.anchored and is_instance_valid(controller): controller.retire_follow_subject()
+	elif id == -1:
+		# The new area's first snapshot may still be arriving.
+		return true
+	_camera_control = {"world":owner, "generation":epoch, "id":id,
+			"identity":CameraLifetime.token(actor) if id != -1 else []}
+	return true
+
 # Hidden objects can keep their server record after their CX placement
 # is gone. A model swap instead keeps the same target until it is ready.
 func _camera_target_hidden(id: int, object: Dictionary) -> bool:
@@ -1313,6 +1341,7 @@ func set_camera_cutscene(enabled: bool) -> void:
 	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.key_bindings):
 		gameplay_ui.key_bindings.set_highlight_suppressed(enabled)
 func clear_camera_constraints() -> void:
+	_camera_control.clear()
 	pending_camera_constraints.clear()
 	camera_memory.clear()
 	# Stock clears the client cutscene setting on connection teardown. An area
@@ -1506,6 +1535,7 @@ func _profile_tick() -> void:
 		# an outstanding local launch owns a ticket until the first hello.
 		_protocol_disconnected(poll_error, "Local protocol peer is unavailable")
 		return
+	if not _sync_camera_subject(): return
 	# Complete one admitted OS-key burst after protocol changes and before output.
 	if is_instance_valid(keyboard) and keyboard.frame_input_admission and keyboard.can_process():keyboard.flush_input_frame()
 	flush_protocol_output()

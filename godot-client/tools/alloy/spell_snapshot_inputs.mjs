@@ -868,6 +868,10 @@ async function snapshot(bic) {
       return Object.keys(replicated).length ? {replicated} : {};
     };
     const playerIdentity = disclose(actor);
+    assert.ok(actor.appearance?.model && actor.orientation.length === 3 &&
+      actor.orientation.every(Number.isFinite) && Number.isInteger(actor.creatureAnimation));
+    out.cameraActor = {...playerIdentity,model:actor.appearance.model,kind:actor.objectType,
+      orientation:[...actor.orientation],animation:actor.creatureAnimation,position:facts.playerPos};
     out.targetObjects = [{...playerIdentity,...targetFields(actor)},{...disclose(door),...targetFields(door)}];
     const placeable = session.registry.get(out.mouseFeedback.queue.target);
     assert.equal(placeable?.objectType,GAME_OBJECT_TYPE.placeable);

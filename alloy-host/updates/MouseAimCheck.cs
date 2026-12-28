@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text.Json;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
+using CX.Alloy.Seam;
 using CX.Framework;
 using CX.Services.Camera;
 using CX.Services.Spellbook;
@@ -12,7 +13,7 @@ namespace NWNAnalog.Upgrade;
 
 // The installed Wizard and door supply actual identities and NWN world
 // positions. Vary visibility and highlight admission independently. No
-// camera action, capture state or target is written by these checks.
+// capture state or target is written by these checks.
 internal static unsafe class MouseAimCheck
 {
     [StructLayout(LayoutKind.Sequential)]
@@ -281,7 +282,7 @@ internal static unsafe class MouseAimCheck
     }
 
     private static void CheckArea(int generation, long view, KeyNames.WindowKeys keys,
-        MouseLookService.WindowAction source, DbId camera, DbId scene, Action present, bool reentry, ExtenderLog log)
+        MouseLookService.WindowAction source, DbId camera, DbId scene, Action present, bool reentry, ExtenderLog log, SeamRegistry registry)
     {
         using var data = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
         var record = data.RootElement.EnumerateArray().Single(p => p.TryGetProperty("withdrawn", out _));
@@ -340,7 +341,7 @@ internal static unsafe class MouseAimCheck
         _area.Count = 2;
         _area.Objects = rows;
         try { CheckPrompt(generation, view, keys, source, known, present, reentry, camera, scene, samples, slots, colours,
-            member.GetProperty("retiredReaction").GetInt32(), member.GetProperty("queue"), record.GetProperty("targetGuard"), log); }
+            member.GetProperty("retiredReaction").GetInt32(), member.GetProperty("queue"), record.GetProperty("targetGuard"), log, registry, record.GetProperty("cameraActor")); }
         finally
         {
             DbCamera.SetPosition(camera, rows[1].Pos + Vector3.UnitZ * 6);
@@ -352,7 +353,7 @@ internal static unsafe class MouseAimCheck
     private static void CheckPrompt(int generation, long view, KeyNames.WindowKeys keys,
         MouseLookService.WindowAction source, long renewed, Action present, bool reentry,
         DbId camera, DbId scene, JsonElement samples, JsonElement slots, JsonElement colours, int retiredReaction, JsonElement queue,
-        JsonElement guard, ExtenderLog log)
+        JsonElement guard, ExtenderLog log, SeamRegistry registry, JsonElement actor)
     {
         uint player = source.Player;
         int tab = keys.Code("Tab"), cast = keys.Code("A"), alternate = keys.Code("F5");
@@ -481,6 +482,14 @@ internal static unsafe class MouseAimCheck
                 Cycle(source.Hovered);
                 if (RustHost.TabTargetStats().Aim != 1 || _lookups == 0)
                     throw new InvalidDataException("CX did not request turn-once mode for the door.");
+                void Follow(int index, bool locked)
+                {
+                    int reads = _lookups;
+                    LiveArea.CheckTargetCamera(registry, camera, scene, actor, in _area, index, locked);
+                    if (_lookups <= reads)
+                        throw new InvalidDataException("CX followed a cached target without resolving it.");
+                }
+                Follow(1, false);
                 _expected = 8;
                 _expectedTarget = source.Hovered;
                 TabTarget.Cast.Release();
@@ -716,7 +725,10 @@ internal static unsafe class MouseAimCheck
                 Cycle(friend.Id, reverse: true);
                 int cameraLock = keys.Code(TabTarget.LockKey.V);
                 if (!Key(cameraLock, true) || Key(cameraLock, false) || !TabTargetService.LockedOn ||
-                    TabTargetService.Lock != friend.Id || !Key(cameraLock, true) || Key(cameraLock, false) ||
+                    TabTargetService.Lock != friend.Id)
+                    throw new InvalidDataException("CX did not lock the camera on the associate.");
+                Follow(3, true);
+                if (!Key(cameraLock, true) || Key(cameraLock, false) ||
                     TabTargetService.LockedOn || TabTargetService.Lock != friend.Id ||
                     !Key(clear, true) || Key(clear, false) || TabTargetService.Lock != 0)
                     throw new InvalidDataException("CX camera lock changed selection or failed to release.");
@@ -876,7 +888,7 @@ internal static unsafe class MouseAimCheck
         Console.WriteLine("CX target prompt spell=14 owner=exact tap=release repeat=held keyboard=blocked dialog=blocked inactive=retired stale=refused malformed=retired withdrawal=quiet focus=quiet cursor=once pending=retired");
     }
 
-    internal static void Run(DbId camera, DbId scene, Action present, HookService hooks, KeyNames.WindowKeys keys, bool reentry, ExtenderLog log)
+    internal static void Run(DbId camera, DbId scene, Action present, HookService hooks, KeyNames.WindowKeys keys, bool reentry, ExtenderLog log, SeamRegistry registry)
     {
         var wizard = SpellSnapshotCheck.Wizard(out uint id, out _);
         uint player = wizard.PlayerOid;
@@ -958,7 +970,7 @@ internal static unsafe class MouseAimCheck
                             RustHost.TabTargetStats().Pending != 0)
                             throw new InvalidDataException("An unbound target consumed the installed door prompt.");
                         Console.WriteLine("CX target action spell=14 hover=door tab=unbound activation=refused fires=0");
-                        CheckArea(generation, view, keys, action, camera, scene, present, reentry, log);
+                        CheckArea(generation, view, keys, action, camera, scene, present, reentry, log, registry);
                     }
                 }
                 finally

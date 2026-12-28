@@ -85,13 +85,40 @@ func clear_binding_keys() -> void: camera_keys.clear(); physical_camera_keys.cle
 func binding_capture(active: bool) -> void:
 	if active: clear_binding_keys()
 
-func enable_follow(mode: int, position: Vector3, height: float = 1.0, remembered: Dictionary = {}, persistent: Variant = null) -> void:
+func _reset_follow_inputs() -> void:
 	_follow_owner = 0
 	_alloy_inputs.clear()
 	_alloy_prepared = false
 	_alloy_solved = false
-	alloy_follow_error = ""
 	notify_camera_cut()
+
+# Only an authoritative change of control retires the player's pending
+# inputs. Leave connection settings, script constraints and Store intact.
+func retire_follow_subject() -> void:
+	_reset_follow_inputs()
+	cancel_manual_input()
+	camera_down_inside_stop = false
+	clear_dialog_camera()
+	follow_height = NAN
+	if follow_state == null: return
+	var s: Dictionary = follow_state.state
+	# prepare_controls will take the new subject's actual displayed pivot.
+	s.focus = null
+	s.position = null
+	s.modeAppearanceHeight = null
+	s.findClearView = false
+	for key in ["attachedId", "attachmentOwner", "attachmentOwnerLifetime", "attachmentLifetime", "clearViewQueries"]:
+		s.erase(key)
+	for key in ["turn", "tilt", "speed", "turnDelta", "tiltDelta", "zoomImpulse"]:
+		s[key] = 0.0
+	for key in ["manual", "manualLatch", "turning", "yawEvent", "zoomEvent"]:
+		s[key] = 0
+	s.wasIdle = 1
+	s.flags = s.get("serverFlags", s.flags)
+
+func enable_follow(mode: int, position: Vector3, height: float = 1.0, remembered: Dictionary = {}, persistent: Variant = null) -> void:
+	_reset_follow_inputs()
+	alloy_follow_error = ""
 	if persistent != null:
 		follow_state = persistent
 		follow_state.set_height(height,true)

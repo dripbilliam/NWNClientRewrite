@@ -28,6 +28,7 @@ func _history(expected: int, stage: String) -> bool:
 	return _accepted(ClassDB.class_call_static(Output.BACKEND, &"check_camera_cut", epoch, expected), stage)
 
 func _sample_subject() -> void:
+	if not _require(_sync_camera_subject(), "control binding"): return
 	var id := _follow_subject_id()
 	var subject: Node3D = world.instances[id]
 	var dialog := camera_dialog_inputs() if not controller.follow_state.dialog_camera.is_empty() else {}
@@ -50,8 +51,8 @@ func _refused(generation: int, fov: float, stage: String, retire := false) -> bo
 		state.get("serverFlags", state.flags)])
 	var attached := _follow_subject_id()
 	if retire and not _accepted(ClassDB.class_call_static(Output.BACKEND, &"retire"), "retire"): return false
-	var reply: Variant = ClassDB.class_call_static(Output.BACKEND, &"advance_world_follow", generation,
-			STEP, id, GEOMETRY, motion.render, attached, motion.orientation, fields, controls, fov)
+	var reply: Variant = _alloy_renderer._advance_follow_input(generation, STEP, id, GEOMETRY,
+			motion.render, attached, motion, fields, controls, fov, CameraLifetime.token(actor))
 	return _require(reply is String and not reply.is_empty(), stage + " accepted")
 
 func _advance() -> bool:
@@ -124,15 +125,38 @@ func _receive(id: int, point: Vector3) -> void:
 func _control_gap() -> bool:
 	var motion: Dictionary = world.motion.objects[SUBJECT]
 	var previous: Vector3 = motion.render
+	var stable: bool = _alloy_renderer.area_clock_version == 18
+	var state: Dictionary = controller.follow_state.state
+	if stable:
+		controller.orbit(Vector2(12, 0))
+		controller.follow_state.input({"zoom":1.0})
+		_sample_subject()
+		var staged: PackedFloat32Array = controller.alloy_follow_controls()
+		if not _require(staged.size() == 26 and state.turnDelta != 0.0 and state.zoomImpulse != 0.0,
+				"pending player controls"): return false
+		# The renderer may temporarily have no model for the same player.
+		var actor: CameraActor = world.instances[SUBJECT]
+		world.instances.erase(SUBJECT)
+		var kept: bool = _sync_camera_subject() and is_same(_alloy_renderer._follow_receipt, _previous_follow) \
+				and controller.alloy_follow_controls() == staged
+		world.instances[SUBJECT] = actor
+		if not _require(kept, "model replacement retired current player"): return false
 	world.receive_delta([], [], 0x7f000000)
+	if not _require(_sync_camera_subject(), "control withdrawal"): return false
+	if stable:
+		if not _require(_alloy_renderer._follow_receipt.is_empty() and not _alloy_renderer._follow_ready
+				and controller.alloy_follow_controls().is_empty() and state.focus == null and state.position == null
+				and state.turnDelta == 0.0 and state.zoomImpulse == 0.0, "retained withdrawn controls"): return false
+		_previous_follow = {}
 	if not _require(_alloy_renderer._controlled_focus(world, true) == null
 			and not _alloy_renderer._follow_ready and _alloy_renderer._fault.is_empty()
 			and is_same(world.motion.objects[SUBJECT], motion), "withdrawn control reused the old focus"): return false
 	if not _history(0, "control withdrawn"): return false
 	world.receive_delta([], [], SUBJECT)
+	if not _require(_sync_camera_subject(), "control readmission"): return false
 	if not _require(_alloy_renderer._controlled_focus(world, true) == previous,
 			"same-area control did not resume"): return false
-	if not _publish("control restored", false, 0): return false
+	if not _publish("control restored", stable, 0): return false
 	# A real assigned player without a finite position still fails admission.
 	var invalid := Output.new()
 	motion.render = Vector3.INF
@@ -285,8 +309,19 @@ func _drive_transfer() -> bool:
 	pending = _drive_step(epoch, id, fields)
 	if not _require(pending is Array, "drive did not recover"): return false
 	ticket = pending[13]
+	var prior: Dictionary = _previous_follow
 	world.controlled_id = SUBJECT + 1
-	if not _publish("control transfer", true) or not _publish("same owner", false): return false
+	if not _publish("control transfer", true): return false
+	if _alloy_renderer.area_clock_version == 18:
+		# A late release for the actual former player cannot retire the
+		# replacement, even when the former player was tracking that actor.
+		var identity: Array = prior.identity
+		var refusal: Variant = ClassDB.class_call_static(Output.BACKEND, &"release_world_follow",
+				prior.generation, prior.controlled, identity[0][2] if identity[0][1] else -1,
+				identity[1][2] if identity[1][1] else -1)
+		if not _require(refusal is String and not refusal.is_empty(), "stale release accepted"): return false
+	# Checks continuous native solve count and no extra history cut.
+	if not _publish("same owner", false): return false
 	if not _require(_drive_end(id, ticket, 1) is String and _drive_end(world.controlled_id, ticket, 1) is String,
 			"drive completion outlived its player"): return false
 	var next: Variant = _drive_step(epoch, world.controlled_id, fields)
@@ -447,6 +482,7 @@ func _visit(area: Dictionary, start: Vector3) -> bool:
 	_previous_follow = {}
 	_alloy_renderer._generation = epoch
 	world = World.new()
+	_alloy_renderer._owner_id = world.get_instance_id()
 	world.set_meta(&"alloy_world_output", true)
 	world.generation = epoch
 	world.area_id = epoch
@@ -498,6 +534,7 @@ func _visit(area: Dictionary, start: Vector3) -> bool:
 		passed = _require(controller.follow_state.state.heightOverride == null and controller.follow_state.state.flags == 0,
 				"retiring view took a future command")
 	var retired := _refused(epoch, 45.0, "retired camera", true) if passed else _accepted(ClassDB.class_call_static(Output.BACKEND, &"retire"), "retire")
+	_alloy_renderer._owner_id = 0
 	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(Output.BACKEND, &"stats"))
 	retired = _require(stats.generation == -1 and stats.actors == 0 and stats.pieces == 0 and stats.worldCamera == 0
 			and stats.worldScene == 0 and stats.textureReferences == 0 and stats.presents == 0
@@ -526,6 +563,7 @@ func _run_camera_check() -> bool:
 	if not _accepted(ClassDB.class_call_static(Output.BACKEND, &"start_offscreen_check", 4), "start"): return false
 	root.disable_3d = true
 	_alloy_renderer = Output.new()
+	_alloy_renderer.area_clock_version = ClassDB.class_call_static(Output.BACKEND, &"area_clock_version")
 	camera = Camera3D.new()
 	root.add_child(camera)
 	camera.current = true

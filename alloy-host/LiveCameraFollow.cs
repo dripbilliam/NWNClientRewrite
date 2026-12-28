@@ -22,6 +22,9 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly]
     public static int AdvanceWorldFollow(int generation, double delta, long controlled, int geometry, Vector3* focus,
         uint attached, Vector3* orientation, int* state, int count, float* controls, int length, double fov,
+#if NWNANALOG_STANDALONE
+        long nativeLifetime, long knownLifetime,
+#endif
         int* receipt, float* pose)
     {
         try
@@ -34,11 +37,28 @@ public static unsafe partial class LiveClient
             for (int i = 0; i < length; ++i)
                 if (!float.IsFinite(controls[i])) throw new InvalidDataException("Invalid CX camera control " + i);
             area.AdvanceWorldFollow((float)delta, controlled, geometry, *focus, attached, *orientation,
-                new(state, count), new(controls, length), (float)fov, new(receipt, 7), new(pose, 16));
+                new(state, count), new(controls, length), (float)fov,
+#if NWNANALOG_STANDALONE
+                (nativeLifetime, knownLifetime),
+#endif
+                new(receipt, 7), new(pose, 16));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
     }
+
+#if NWNANALOG_STANDALONE
+    [UnmanagedCallersOnly]
+    public static int ReleaseWorldFollow(int generation, uint player, long nativeLifetime, long knownLifetime)
+    {
+        try
+        {
+            CurrentArea(generation, 0).ReleaseControlledFollow(player, (nativeLifetime, knownLifetime));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+#endif
 }
 
 internal sealed partial class LiveArea
@@ -46,6 +66,17 @@ internal sealed partial class LiveArea
     private DbId _followTarget;
     private uint _followPlayer;
     private float _followFov;
+
+#if NWNANALOG_STANDALONE
+    private (long Native, long Known) _followLifetime;
+
+    internal void ReleaseControlledFollow(uint player, (long Native, long Known) lifetime)
+    {
+        if (_followTarget.IsNull || _followPlayer != player || _followLifetime != lifetime)
+            throw new InvalidOperationException("Stale CX camera owner.");
+        ReleaseCameraFollow();
+    }
+#endif
 
     private void ReleaseCameraFollow()
     {
@@ -73,6 +104,9 @@ internal sealed partial class LiveArea
 #endif
         _followTarget = default;
         _followPlayer = 0;
+#if NWNANALOG_STANDALONE
+        _followLifetime = default;
+#endif
     }
 
     private DbId FollowObject(uint id)
@@ -95,6 +129,9 @@ internal sealed partial class LiveArea
 
     internal void AdvanceWorldFollow(float delta, long controlled, int geometry, Vector3 focus, uint attached,
         Vector3 orientation, ReadOnlySpan<int> state, ReadOnlySpan<float> controls, float fov,
+#if NWNANALOG_STANDALONE
+        (long Native, long Known) lifetime,
+#endif
         Span<int> receipt, Span<float> pose)
     {
         if (state[0] is < 0 or > 2 || (uint)(state[1] | state[2] | state[3] | state[6] | state[9] | state[10]) > 1 ||
@@ -104,7 +141,11 @@ internal sealed partial class LiveArea
         pose.Clear();
         _cameraReady = CameraPresented = false;
         DbId target = controlled < 0 ? default : FollowObject(attached);
-        if (_followTarget != target || controlled != _followPlayer) ReleaseCameraFollow();
+        bool changed = _followTarget != target || controlled != _followPlayer;
+#if NWNANALOG_STANDALONE
+        changed |= _followLifetime != lifetime;
+#endif
+        if (changed) ReleaseCameraFollow();
         // New bodies carry this tick's accepted animation sample. They are admitted
         // AFTER the walk. Never draw until the next scheduled walk solves the camera.
         if (target.IsNull || !_actors.TryGetValue((uint)controlled, out var player) || !player.Posed)
@@ -126,6 +167,9 @@ internal sealed partial class LiveArea
             }
             _followTarget = target;
             _followPlayer = (uint)controlled;
+#if NWNANALOG_STANDALONE
+            _followLifetime = lifetime;
+#endif
             try { DriveWindow.StartStandalone(Camera); }
             catch
             {

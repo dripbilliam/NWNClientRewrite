@@ -747,13 +747,14 @@ internal static unsafe class WorldSessionCheck
                 LiveClient.CheckDialogPanel(registry, area =>
                     CX.Services.Dialog.DialogService.CheckWindow(log, hooks, reentry, PresentDialogFrame, area));
                 InteractFeedbackCheck.Lifetime(PresentDialogFrame);
+                // Complete the placement's follow lifetime before the server player takes the camera.
+                // These are full scene ticks. Run after the wind and frame-count checks.
+                LiveArea.CheckWorldFollow(camera, scene, placed);
                 var targetKeys = TargetFrameCheck.CheckArea(camera, scene, log, PresentDialogFrame);
-                MouseAimCheck.Run(camera, scene, PresentDialogFrame, hooks, targetKeys, reentry, log);
+                MouseAimCheck.Run(camera, scene, PresentDialogFrame, hooks, targetKeys, reentry, log, registry);
                 MouseFeedbackCheck.Run();
                 LiveClient.CheckDialogPanel(registry, area => ChatWindowCheck.Run(log, hooks, PresentDialogFrame, area));
                 SpellCatalogCheck.Run(reentry);
-                // These are full scene ticks. Run after the wind and frame-count checks.
-                LiveArea.CheckWorldFollow(camera, scene, placed);
                 ModelDef? subject = null;
                 PoseSessionCheck.WithPlayer(log, hooks, registry, scene, player =>
                 {

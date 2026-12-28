@@ -157,7 +157,7 @@ func configure(viewport: Window) -> String:
 	for method in legacy_inputs if version == 18 else live_inputs:
 		if ClassDB.class_has_method(BACKEND, method): return "Conflicting Alloy lighting input " + str(method)
 	if version == 18:
-		for method in [&"cursor_open", &"cursor_software", &"cursor_close"]:
+		for method in [&"cursor_open", &"cursor_software", &"cursor_close", &"release_world_follow"]:
 			if not ClassDB.class_has_method(BACKEND, method): return "Alloy is missing " + str(method)
 		cursor_window = CursorWindow.new()
 		var cursor_error := cursor_window.open()
@@ -1007,6 +1007,7 @@ func _begin(world, settings) -> bool:
 	if not _ensure_started() or not _publish_text_inputs(): return false
 	_retired_observation = {}
 	_follow_ready = false
+	_follow_receipt = {}
 	_drive_ticket = 0
 	_generation = world.generation
 	_replay_requested = false
@@ -1176,7 +1177,8 @@ func _unbind_prop(id: int) -> void:
 # OBJECT_INVALID is a server state. The former actor can still be present.
 func _controlled_focus(world, required: bool) -> Variant:
 	if world.controlled_id == 0x7f000000:
-		_suspend_follow()
+		if area_clock_version == 18: withdraw_camera_follow(world)
+		else: _suspend_follow()
 		return null
 	var focus: Variant = world.motion.objects.get(world.controlled_id, {}).get("render")
 	if focus is Vector3 and focus.is_finite(): return focus
@@ -1192,8 +1194,25 @@ func _suspend_follow() -> void:
 	if _free_camera.get("armed", false): _free_window(FREE_CLOSE)
 
 func _invalidate_follow(id: int) -> void:
-	if _follow_ready and (id == _follow_receipt.controlled or id == _follow_receipt.attached):
+	if not _follow_receipt.is_empty() and (id == _follow_receipt.controlled or id == _follow_receipt.attached):
 		_suspend_follow()
+		# Actor/placement removal retires its own managed follow.
+		_follow_receipt = {}
+
+# Control can end before object removal, or without removing a model at all.
+# Relinquish flight and the camera using the identity that last solved it.
+func withdraw_camera_follow(world) -> bool:
+	if area_clock_version != 18 or _follow_receipt.is_empty(): return true
+	if not is_instance_valid(world) or _owner_id != world.get_instance_id() \
+			or world.generation != _generation or _follow_receipt.generation != _generation: return false
+	var previous := _follow_receipt
+	_suspend_follow()
+	if not is_same(_follow_receipt, previous): return false
+	var identity: Array = previous.identity
+	if not _accept(ClassDB.class_call_static(BACKEND, &"release_world_follow", previous.generation,
+			previous.controlled, identity[0][2] if identity[0][1] else -1, identity[1][2] if identity[1][1] else -1)): return false
+	_follow_receipt = {}
+	return _fault.is_empty()
 
 func _unplace(id: int) -> bool:
 	if not _placed.has(id): return true
@@ -1570,6 +1589,16 @@ func _end_drive(current: Dictionary, sent: bool) -> Dictionary:
 var _follow_ready := false
 var _follow_receipt: Dictionary = {}
 
+func _advance_follow_input(generation: int, delta: float, controlled: int, geometry: int, focus: Vector3,
+		attached: int, movement: Dictionary, fields: PackedInt32Array, controls: PackedFloat32Array,
+		fov: float, identity: Array) -> Variant:
+	if area_clock_version == 18:
+		return ClassDB.class_call_static(BACKEND, &"advance_world_follow", generation, delta, controlled,
+				geometry, focus, attached, movement.orientation, fields, controls, fov,
+				identity[0][2] if identity[0][1] else -1, identity[1][2] if identity[1][1] else -1)
+	return ClassDB.class_call_static(BACKEND, &"advance_world_follow", generation, delta, controlled,
+			geometry, focus, attached, movement.orientation, fields, controls, fov)
+
 func _advance_follow(session, world, delta: float, controlled: int, geometry: int, focus: Vector3, fov: float) -> bool:
 	_follow_ready = false
 	var controller = session.controller
@@ -1588,16 +1617,19 @@ func _advance_follow(session, world, delta: float, controlled: int, geometry: in
 	var fields := PackedInt32Array([int(s.mode), int(not follow.dialog_camera.is_empty()), int(session.camera_cutscene),
 			int(s.findClearView), int(actor.objectType), int(movement.animation), int(flags), int(s.flags),
 			int(s.manualLatch), int(s.wasIdle), int(controller._alloy_cut_pending), int(s.get("serverFlags", s.flags))])
-	var result: Variant = ClassDB.class_call_static(BACKEND, &"advance_world_follow", _generation, delta, controlled,
-			geometry, focus, attached, movement.orientation, fields, controls, fov)
+	var identity := Lifetime.token(actor)
+	var result: Variant = _advance_follow_input(_generation, delta, controlled, geometry, focus, attached,
+			movement, fields, controls, fov, identity)
 	if result is String: return _accept(result)
 	if not result is Array or result.size() != 23: return _accept("Missing CX follow response")
-	if result[0] == 0: return true
+	if result[0] == 0:
+		_follow_receipt = {}
+		return true
 	controller.apply_alloy_follow(result)
 	if s.findClearView and controller.alloy_follow_error.is_empty(): controller.finish_alloy_clear_view(_generation)
 	if not controller.alloy_follow_error.is_empty(): return _accept(controller.alloy_follow_error)
 	_follow_ready = true
-	_follow_receipt = {"generation":_generation, "controlled":controlled, "lifetime":movement.lifetime,
+	_follow_receipt = {"generation":_generation, "controlled":controlled, "lifetime":movement.lifetime, "identity":identity,
 			"attached":attached, "mode":result[1],
 			"gate":result[2], "solves":result[6], "eye":result.slice(7,10), "fov":result[14]}
 	return true
@@ -2357,6 +2389,7 @@ func retire(owner: Node = null) -> void:
 	_view_lights.clear()
 	_vision_effect = 0
 	_follow_ready = false
+	_follow_receipt = {}
 	_drive_ticket = 0
 	_generation = -1
 	_options_ticket = {}
