@@ -1605,7 +1605,7 @@ internal static unsafe class PreviewViewportCheck
             camera = Facade.CameraId(slot.Doll.Camera);
             model = Facade.ObjectId(slot.Doll.Model);
             ItemMenuCheck.Skin(log);
-            ItemMenuCheck.Control(log, document!.Context, () => Present());
+            ItemMenuCheck.Popup(log, document!.Context, () => Present());
             ReleaseOwner();
             Console.WriteLine($"CX window recorder commands={commands} frames=5 rebound=1 atlas released after each owner");
             Console.WriteLine("CX model light binds reached the installed preview through three document owners.");

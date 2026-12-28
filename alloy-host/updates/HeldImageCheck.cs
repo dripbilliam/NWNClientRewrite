@@ -30,8 +30,9 @@ internal static class HeldImageCheck
                 Held.StartStandalone(context, log, static () => throw new InvalidDataException("Hidden pointer."), NuiItemIcons.LoadStandalone);
                 try
                 {
+                    ItemMenuService.StartStandalone(context, log);
                     owner.InstallDrag(log);
-                    CheckInstalled(true);
+                    CheckInstalled(true, menu: true);
                     if (visit == 0)
                     {
                         int reached = 0;
@@ -64,8 +65,28 @@ internal static class HeldImageCheck
                 finally
                 {
                     try { HotkeyHandshakeService.StopStandalone(); }
-                    finally { Held.StopStandalone(context); }
+                    finally
+                    {
+                        try
+                        {
+                            if (ItemMenuService.OwnsStandalone(context)) ItemMenuService.StopStandalone(context);
+                        }
+                        finally { Held.StopStandalone(context); }
+                    }
                 }
+                CheckInstalled(false);
+                // No other popup, model or image owns the recorder now.
+                ItemMenuService.StartStandalone(context, log);
+                try
+                {
+                    try
+                    {
+                        NuiFlush.UnbindStandalone(context);
+                        throw new InvalidDataException("Detached a live item menu.");
+                    }
+                    catch (InvalidOperationException e) when (e.Message == "A live item menu still owns this context.") { }
+                }
+                finally { ItemMenuService.StopStandalone(context); }
                 CheckInstalled(false);
                 if (NuiKnobs.HeldImage.Changed != listener)
                     throw new InvalidDataException("Held setting listener survived retirement.");
@@ -82,17 +103,24 @@ internal static class HeldImageCheck
             {
                 var held = properties.Where(p => p.Name is "cx_cap_heldpick" or "cx_cap_heldimage").ToArray();
                 var drags = properties.Where(p => p.Name == "cx_cap_drag").Select(p => p.Value);
+                var menus = properties.Where(p => p.Name == "cx_cap_menu").Select(p => p.Value);
+                if (!menus.SequenceEqual([drag]) || ItemMenuService.MenuWindow != null)
+                    throw new InvalidDataException($"Menu admission {visit} received {string.Join(',', menus)}.");
                 if (!held.SequenceEqual([("cx_cap_heldpick", pick), ("cx_cap_heldimage", image)]) ||
                     !drags.SequenceEqual([drag]))
                     throw new InvalidDataException($"Held admission {visit} received {string.Join(", ", held)} drag={string.Join(',', drags)}.");
                 properties.Clear();
             }
         }
+        Console.WriteLine("CX menu session accepted=2 property=1 hidden=live master=once retired=clean");
         Console.WriteLine("CX held login accepted=2 pick=2 image=3 drag=1 hidden=live setting=once master=once failure=recovered disconnect=silent");
     }
 
-    private static void CheckInstalled(bool installed)
+    private static void CheckInstalled(bool installed, bool menu = false)
     {
+        var menus = Capabilities.Collect(Product.Version).Where(p => p.Name == "cx_cap_menu");
+        if (!menus.Select(p => p.Value).SequenceEqual(menu ? [1] : Array.Empty<int>()))
+            throw new InvalidDataException("Incorrect menu availability.");
         var list = Capabilities.Collect(Product.Version).Where(p => p.Name is "cx_cap_heldpick" or "cx_cap_heldimage");
         if (!list.SequenceEqual(installed ? [("cx_cap_heldpick", 2), ("cx_cap_heldimage", 3)] : Array.Empty<(string, int)>()))
             throw new InvalidDataException("Incorrect held service availability.");

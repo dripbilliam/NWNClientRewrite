@@ -794,6 +794,9 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX model original spot=True wheel=True camera=.+ drag=False after=.+ sdl=False$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX model input wheel=live drag=.+ limit=.+ outside=tracked release=button,cancel,replace,close foreign=refused error=clean$').Count -ne 1 -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held press child=third visits=2 pending=live confirmed=live expired=clean drag=once cancel=clean').Count -ne 1) -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX menu session accepted=2 property=1 hidden=live master=once retired=clean').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX menu keys bound=4194305,4194309,4194310 pump=refused events=none').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX menu popup icon=is_light face=nuiskin rebake=live pick=inspect away=empty server=silent suspension=retained grab=retired disconnect=clean').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX menu source skin=4905 font=fnt_maintext ttf=790424 px=17 native=matched sources=game,server,loose missing=refused declaration=released').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held login accepted=2 pick=2 image=3 drag=1 hidden=live setting=once master=once failure=recovered disconnect=silent').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held artwork item=6 withdrawn=0 readmitted=6 policy=unchanged look=6').Count -ne 1 -or

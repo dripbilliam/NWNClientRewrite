@@ -1791,6 +1791,12 @@ Verified project af61b8d3968b4fa49690e57afba6dd2449175229 on origin/perf/alloy-r
 
 Self-approved only a standalone file-location input at the direct ResLocate block in NuiSkinFont.Load.cs on nwnanalog/update-v0186. Project NuiSkinInput.Bridge.cs supplies the typed file lookup using the existing TexRegistry location owner with failure checks. Keep the actual file reads, SourceOf, parser, metrics, SFNT validation, declaration, refont, NWSync path and original executable lookup intact. No menu lifetime, announcements, keyboard, art rendering or shader changes here.
 
+### 241. Carry the #56 server item menu owner and artwork input to v0.18.6
+
+Verified a9c08ad09d5e6f1d35b32e1f2d71c8652f2089f8 on origin/perf/alloy-renderer and the matching isolated bundle 73014268834e353fe71b768562335b2bfd02df55. Both installed trials with the original ItemMenuService, CX-loaded retail font and real item catalog accepted the enabled Inspect row and its is_light resref. NewWindow opened the cascade but left MenuWindow null and the popup nonmodal. Init made it modal and drew text. DrawIcon requires the old engine's _aurGet and AurTex and submitted no icon. Unregister removed the window but left MenuWindow, IsOpen and menu=1 intact. Init adds a permanent registration and setting listener. A separate file cannot retire the private readonly MenuState, including the cascade's retained atlas, supply the window owner or bind the texture at the private painter. Calling Dismiss would send a server action.
+
+Self-approved only a partial declaration and standalone state lifetime, shared policy initialization and capability registration with an installation input, and the native texture input to the existing icon draw in ItemMenuService.cs on nwnanalog/update-v0186. Keep the connection, popup and resource lifetimes in project ItemMenu.Bridge.cs. Use NewWindow and Close, the existing recorder's master notification and ServerWindowTextures for the icons CX paints. Retire the face, declaration, holds and grab when hidden. Preserve the server policy through suspension and release it on disconnect. Keep the original game path, cascade, menu rules, geometry, colors, command emission and shaders. No key changes here.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
