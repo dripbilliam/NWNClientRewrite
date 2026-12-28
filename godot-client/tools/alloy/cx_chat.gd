@@ -73,11 +73,11 @@ func _queue_line(row: Dictionary, notice_epoch := -1) -> void:
 static func module_clock(state: Dictionary) -> Vector2i:
 	return Vector2i(int(state.get("time", {}).get("hour", -1)), int(state.get("module", {}).get("minutesPerHour", 0)))
 
-func _state(focused: bool) -> String:
+func _state(focused: bool, window_lost := false) -> String:
 	_focused = focused
 	var clock := module_clock(ui.desktop.state)
 	return ClassDB.class_call_static(BACKEND, &"cx_chat_state", generation, view, int(focused), clock.x, clock.y,
-			int(get_window().has_focus()), int(ui.playing_options_active or ui.modal_order.has_live_top()))
+			int(not window_lost and get_window().has_focus()), int(ui.playing_options_active or ui.modal_order.has_live_top()))
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
@@ -91,11 +91,13 @@ func _notification(what: int) -> void:
 func _release_focus(epoch: int, owner: int) -> void:
 	if epoch != generation or owner != view: return
 	if is_instance_valid(ui) and ui.alloy_interact != null: ui.alloy_interact.release_mouse()
-	suspend_input()
+	# The Photo Mode editor can own a field or grab with chat and the HUD hidden.
+	# Preserve the physical loss even if focus returned during the managed draw.
+	suspend_input(true)
 
-func suspend_input() -> void:
-	if _attached() and (_focused or ui.conversation.opened or ui.inventory_revealed()) and _failure.is_empty():
-		_failure = _state(false)
+func suspend_input(window_lost := false) -> void:
+	if _attached() and (window_lost or _focused or ui.conversation.opened or ui.inventory_revealed()) and _failure.is_empty():
+		_failure = _state(false, window_lost)
 		if _failure.is_empty(): _failure = _receive()
 		keyboard = false
 

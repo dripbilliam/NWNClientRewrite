@@ -268,6 +268,8 @@ func _fire_target(owner: int, serial: int, binding: Dictionary, forced: int) -> 
 		ui.desktop.world_click(pick.hit)
 
 func retire() -> String:
+	if _source != null and is_instance_valid(session) and is_instance_valid(session._alloy_renderer):
+		session._alloy_renderer.release_photo_view(generation, view, _player)
 	release_mouse()
 	_active = false
 	_mouse_active = false

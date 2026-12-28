@@ -1394,9 +1394,20 @@ func hold_focus_release(release: Callable) -> bool:
 	return true
 
 func free_lost() -> void:
-	if _owner_id and _free_camera.get("armed", false) and not hold_focus_release(free_lost):
-		_free_window(FREE_LOST)
+	if _owner_id and _free_camera.get("armed", false):
+		var release := _free_focus_lost.bind(_follow_receipt, _free_camera.view, _free_camera.entries)
+		if not hold_focus_release(release): release.call()
 	_release_free_pointer()
+
+func _free_focus_lost(follow: Dictionary, view: int, entries: int) -> void:
+	if is_same(_follow_receipt, follow) and _free_camera.get("armed", false) \
+			and _free_camera.view == view and _free_camera.entries == entries:
+		_free_window(FREE_LOST)
+
+func release_photo_view(epoch: int, view: int, player: int) -> void:
+	if area_clock_version == 18 and epoch == _generation and view != 0 and _free_camera.get("armed", false) \
+			and _free_camera.view == view and _free_camera.controlled == player:
+		_free_window(FREE_CLOSE)
 
 # Only CX knows whether the cover is taking input or owns a late button-up.
 # Query it before collecting hit data so normal input reaches its usual owner once.
@@ -1470,8 +1481,12 @@ func _free_window(kind: int, event: InputEvent = null, code := 0, wheel := 0) ->
 	var ui = session.get("gameplay_ui")
 	var transform := _root.get_final_transform()
 	var id: int = _follow_receipt.get("controlled", 0)
+	var view := 0
 	if kind in [FREE_POLL, FREE_CLOSE, FREE_LOST]:
 		id = _free_camera.get("controlled", id)
+		view = _free_camera.get("view", 0)
+	elif is_instance_valid(ui) and ui.alloy_interact != null:
+		view = ui.alloy_interact.view
 	var fields := PackedInt32Array([kind])
 	var position := Vector3.ZERO
 	var maximum := 0.0
@@ -1513,7 +1528,7 @@ func _free_window(kind: int, event: InputEvent = null, code := 0, wheel := 0) ->
 		# Release the previous window input owners before accepting CX flight.
 		if is_instance_valid(session.controller): session.controller.cancel_manual_input()
 		if is_instance_valid(ui) and ui.alloy_interact != null: ui.alloy_interact.release_mouse()
-	_free_camera = {"controlled":id, "armed":bool(out[1]), "active":bool(out[2]), "leashed":bool(out[3]), "entries":out[4],
+	_free_camera = {"controlled":id, "view":view, "armed":bool(out[1]), "active":bool(out[2]), "leashed":bool(out[3]), "entries":out[4],
 			"leashHits":out[5], "looking":bool(out[7]), "localEntry":bool(int(out[11]) & 1), "position":out.slice(12,15),
 			"yaw":out[15], "pitch":out[16], "roll":out[17], "fov":out[18], "leash":out[19],
 			"speed":out[20], "limit":out[21]}
@@ -2702,6 +2717,11 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	var focus: Variant = _controlled_focus(world, session.gameplay_presentation_allowed()
 			or (session.loading_screen.epoch == _generation and session.loading_screen.world_ready()))
 	if focus == null: return
+	# A server attachment can rebind the same player's camera. Collect CX's
+	# final pointer and HUD requests before the managed follow drops that camera.
+	if area_clock_version == 18 and _follow_ready and _follow_receipt.attached != subject:
+		_suspend_follow()
+		if not _fault.is_empty(): return
 	if _follow_ready:
 		_free_window(FREE_SYNC)
 		if not _fault.is_empty(): return

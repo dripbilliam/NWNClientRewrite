@@ -37,7 +37,7 @@ static func _enter(check, world, visit: Dictionary, initial: Dictionary, proof: 
 			or renderer._follow_receipt.gate != 0 or is_equal_approx(renderer._follow_receipt.fov, FOV):
 		return "No local CX free camera command or distinct follow view " + str(start)
 	proof.start = start.duplicate(true)
-	proof.follow = renderer._follow_receipt.duplicate(true)
+	proof.follow = renderer._follow_receipt
 	proof.chatSent = chat.sent
 	proof.chatView = chat.view
 	Chat._key(window, KEY_ENTER)
@@ -162,6 +162,9 @@ static func _native_look(session, renderer, proof: Dictionary, center: Vector2) 
 	var held: Variant = ClassDB.class_call_static(renderer.BACKEND, &"cx_free_window",
 			renderer._generation, proof.player, event, facts.position, facts.serverMax)
 	if not held is Array or not held[0] or not held[7]: return "CX did not capture free look " + str(held)
+	# A deferred focus event from the earlier solve must leave this press intact.
+	if is_same(proof.follow, renderer._follow_receipt): return "Expected a new CX camera solve"
+	renderer._free_focus_lost(proof.follow, renderer._free_camera.view, renderer._free_camera.entries)
 	event[0] = renderer.FREE_MOTION
 	event[1] = 0
 	event[5] = 18
@@ -247,7 +250,8 @@ static func arrive(check, world, visit: Dictionary, prior: Dictionary) -> String
 	var follow: Dictionary = renderer._follow_receipt
 	var state: Dictionary = renderer._free_camera
 	if not renderer._follow_ready or follow.generation != visit.epoch or follow.controlled != world.controlled_id \
-			or not state.get("armed", false) or state.active or state.looking or state.entries != 0 \
+			or not state.get("armed", false) or state.active or state.looking \
+			or state.entries != (proof.entry.entries if renderer.area_clock_version == 18 else 0) \
 			or renderer._free_previous_mode >= 0 or session.gameplay_ui.gui_suspended \
 			or not is_equal_approx(follow.fov, proof.follow.fov) or not is_equal_approx(session.camera.fov, follow.fov):
 		return "New area retained the departed camera " + str([follow, state])
@@ -292,7 +296,8 @@ static func _server(check, world, visit: Dictionary, proof: Dictionary, command:
 			return "Flight interruption changed camera or player owner"
 		if watching:
 			var row: Dictionary = world.desired.get(follow.attached, {}).get("object", {})
-			if row.get("objectType") != 9 or row.get("replicated", {}).get("appearance") != 57 or state.entries != 0:
+			if row.get("objectType") != 9 or row.get("replicated", {}).get("appearance") != 57 \
+					or state.entries != (proof[command + "Entry"].entries if renderer.area_clock_version == 18 else 0):
 				return "Server attachment did not retire flight on the player"
 		if ready < 0: ready = renderer._frames
 		if renderer._frames <= ready: continue
@@ -313,7 +318,22 @@ static func _interrupt(check, world, visit: Dictionary, proof: Dictionary) -> St
 		issue = await _observe(check, world, visit, initial, before, "entry")
 		if not issue.is_empty(): return issue
 		proof[command + "Entry"] = before.entry
+		var window: Window = session.root
+		var pos := window.get_mouse_position()
+		var prior := Input.mouse_mode
+		var drag: bool = command == "-watch53" and initial.renderer.area_clock_version == 18 \
+				and window.has_focus() and window.get_visible_rect().has_point(pos) and prior != Input.MOUSE_MODE_CAPTURED
+		if drag:
+			_button(window, pos, MOUSE_BUTTON_RIGHT, true)
+			if not initial.renderer._free_camera.looking:
+				_button(window, pos, MOUSE_BUTTON_RIGHT, false)
+				return "No native capture before server attachment"
 		issue = await _server(check, world, visit, proof, command)
+		if drag:
+			var restored := Input.mouse_mode == prior and window.has_focus() and window.get_mouse_position().distance_to(pos) < 2.0
+			_button(window, pos, MOUSE_BUTTON_RIGHT, false)
+			if issue.is_empty() and not restored: return "Server attachment did not restore the pointer"
+			proof.dragRestored = restored
 		if not issue.is_empty(): return issue
 		if command == "-fight53":
 			# Let CX refuse its own local command while the real combat bit is set.

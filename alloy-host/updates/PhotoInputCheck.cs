@@ -335,10 +335,15 @@ internal sealed partial class LiveArea
                     PhotoInput.cxrs_photo_window_event(camera.Value, player ^ 1, ref poll, null, 0) == -1 &&
                     RustHost.FreeCamActive && RustHost.PointerCaptureStats().Active == 1 &&
                     PhotoWindow.TakeHud() == 0, "stale player released active camera.");
+                var entries = RustHost.FreeCamStats().Entries;
                 var closed = PhotoWindow.Close(camera, player);
                 Require(closed.Warp == 1 && closed.WarpX == press[4] && closed.WarpY == press[5] &&
                     !RustHost.FreeCamActive && PhotoWindow.TakeHud() == 1 && RustHost.PointerCaptureStats().Active == 0 &&
                     PhotoWindow.Close(camera, player).Warp == 0, "drag close did not restore once.");
+                Require(!Send(0) && reply.Warp == 0 && !Send(9) && reply.Warp == 0 &&
+                    reply.Captured == 0 && PhotoWindow.TakeHud() == -1 &&
+                    RustHost.FreeCamStats() is { Armed: 1, Active: 0 } rebound && rebound.Entries == entries,
+                    "rebind inherited a pointer, HUD change or new flight.");
                 tick(CameraService.Gate.Active);
                 CheckPanel();
                 NWNAnalog.Upgrade.InteractKeyCheck.CheckWindow(owner, photo: false);
@@ -358,6 +363,6 @@ internal sealed partial class LiveArea
         {
             MouseLookService.ReleaseWindowTarget(generation, view, player);
         }
-        Console.WriteLine("CX photo input keys=window remap=live layout=physical editing=guarded repeat=held drive=installed,modified wheel=roundtrip look=relative warp=once,close focus=released stale=refused");
+        Console.WriteLine("CX photo input keys=window remap=live layout=physical editing=guarded repeat=held drive=installed,modified wheel=roundtrip look=relative warp=once,close rebind=clean entries=retained focus=released stale=refused");
     }
 }

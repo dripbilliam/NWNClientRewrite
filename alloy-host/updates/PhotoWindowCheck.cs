@@ -106,14 +106,18 @@ internal sealed partial class LiveArea
             PhotoWindow.Sync(camera, input);
             Check(RustHost.FreeCamToggle().Outcome == 1 && PhotoWindow.TakeHud() == 0, "re-entry.");
             tick(CameraService.Gate.Active);
+            var entries = RustHost.FreeCamStats().Entries;
             PhotoWindow.StopStandalone(camera);
             Check(!RustHost.FreeCamActive && RustHost.FreeCamStats().Armed == 0 &&
                 RustHost.FreeCamToggle() is { Outcome: 2, RefusalKind: 0 } &&
                 PhotoWindow.TakeHud() == 1 && DbCamera.ViewAngleOf(camera) == 53, "active release.");
             PhotoWindow.Sync(camera, input);
-            Check(RustHost.FreeCamStats() is { Armed: 1, Active: 0 } && PhotoWindow.TakeHud() == -1, "rebind.");
+            var rebound = RustHost.FreeCamStats();
+            Check(rebound is { Armed: 1, Active: 0 } && rebound.Entries == entries &&
+                PhotoWindow.TakeHud() == -1, "rebind.");
             tick(CameraService.Gate.Active);
-            Check(RustHost.FreeCamToggle().Outcome == 1 && PhotoWindow.TakeHud() == 0, "HUD rebind.");
+            Check(RustHost.FreeCamToggle().Outcome == 1 && RustHost.FreeCamStats().Entries == entries + 1 &&
+                PhotoWindow.TakeHud() == 0, "HUD rebind.");
             PhotoWindow.StopStandalone(camera);
             // The old window closed without polling its final release.
             input.HudVisible = 0;
