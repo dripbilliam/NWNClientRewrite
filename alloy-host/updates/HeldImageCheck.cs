@@ -293,10 +293,15 @@ internal static class HeldImageCheck
                 Check(false, false);
                 ServerPolicy.Set("drag.third", "");
 
-                ServerPolicy.Set(Held.ConfirmKey, "50");
+                if (!ServerPolicy.Set(Held.ConfirmKey, "50") || ServerPolicy.Int(Held.ConfirmKey, 0) != 50)
+                    throw new InvalidDataException("CX rejected the short child confirmation window.");
                 Held.OnPress();
                 Check(true, true);
-                Thread.Sleep(60);
+                // Frame records the pick on its own TickCount64. A fixed sleep can
+                // finish before that clock advances through the confirmation window.
+                long observed = Environment.TickCount64;
+                if (!SpinWait.SpinUntil(() => Environment.TickCount64 - observed >= 50, 2000))
+                    throw new TimeoutException("The held-image clock did not advance.");
                 Check(false, false);
             }
             finally

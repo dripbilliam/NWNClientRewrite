@@ -121,7 +121,10 @@ public static unsafe partial class LiveClient
         _startupSplash = null;
         splash?.Dispose();
     }
-    private static bool _preMainIcons, _preMainShown, _preKeysShown, _preVideoShown;
+#if !NWNANALOG_STANDALONE
+    private static bool _preMainIcons;
+#endif
+    private static bool _preMainShown, _preKeysShown, _preVideoShown;
     private static int _preMainRetired;
     internal static bool IsPreMainSource(object source) =>
         (_preMain != null || _preBrowser != null || _preLoadingView > 0) && _area == null && ReferenceEquals(source, _resources);
@@ -141,7 +144,7 @@ public static unsafe partial class LiveClient
         try
         {
             RequireOwner();
-            if (_ui == 0 || _startupStatus != null || MovieFrame.StandaloneRows.Ok || _preMain != null || _preBrowser != null || _resources != null || _area != null || _settingsIcons != null ||
+            if (_ui == 0 || _startupStatus != null || MovieFrame.StandaloneRows.Ok || _preMain != null || _preBrowser != null || _resources != null || _area != null || _areaIcons != null ||
                 GameGate.InModule || view <= Math.Max(_preMainRetired, Math.Max(_preBrowserRetired, _preNoticeRetired)) || !UiHostService.StandaloneActive || !GuiPass.Capturing)
                 throw new InvalidOperationException("Invalid pregame menu admission.");
             if (role is not (>= 0 and <= 10 or 12 or 13 or 15 or 16 or 17 or 18 or 19 or 20 or 21 or 22 or 23 or 24 or 25 or 28 or 29 or 30 or 31 or 33 or 34 or LoadingRole)) throw new InvalidOperationException("Invalid pregame role.");
@@ -151,8 +154,11 @@ public static unsafe partial class LiveClient
                 AttachCatalog(_resources);
                 if (role == 0)
                 {
+#if !NWNANALOG_STANDALONE
+                    // The earlier settings skin borrowed the player item catalog.
                     RadialIcons.BeginStandalone();
                     _preMainIcons = true;
+#endif
                     AttachPreMainKeys();
                 }
                 if (role == LoadingRole) _preLoadingView = view;
@@ -499,8 +505,10 @@ public static unsafe partial class LiveClient
                 try { ReleasePreMainKeys(); }
                 finally
                 {
+#if !NWNANALOG_STANDALONE
                     try
                     {
+#endif
                         try
                         {
                             try { ReleaseLoading(); }
@@ -515,12 +523,14 @@ public static unsafe partial class LiveClient
                             try { ReleaseStartupSplash(); }
                             finally { menu?.Dispose(); }
                         }
+#if !NWNANALOG_STANDALONE
                     }
                     finally
                     {
                         if (_preMainIcons) RadialIcons.EndStandalone();
                         _preMainIcons = false;
                     }
+#endif
                 }
             }
         }

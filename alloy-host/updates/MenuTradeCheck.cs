@@ -153,6 +153,15 @@ public sealed unsafe partial class RadialService
             present();
             if (!StandaloneOpen || _root?.Art != art) throw new InvalidDataException("Lost menu during draw.");
             if (!names.All(name => Shown(art.Held(name)))) continue;
+            // InventoryStats must observe the menu's existing draw without acquiring a reference.
+            foreach (string name in names)
+            {
+                TexId held = art.Held(name);
+                int refs = TexRegistry.GrassCheckReferences(held);
+                if (!TexRegistry.TryResident(held, out uint texture, out _) ||
+                    (uint)StandaloneTid(name) != texture || TexRegistry.GrassCheckReferences(held) != refs)
+                    throw new InvalidDataException($"Wrong menu texture or reference count for {name}.");
+            }
             if (header.Kind == IconKind.Armor)
             {
                 if (!header.Names.All(name => TexRegistry.SessionSource!.StorageKind(name, 6) != 0
@@ -203,6 +212,11 @@ public sealed unsafe partial class RadialService
                         if (enabled) holds = CheckTradeIcons(id, entries, present);
                     }
                     finally { CloseStandalone(); icons.Remove(id); }
+                    if (holds.Length != 0)
+                    {
+                        try { _ = StandaloneTid(entries[0].Row.Icon); throw new InvalidDataException("Closed menu exposed an icon."); }
+                        catch (InvalidOperationException) { }
+                    }
                     foreach (var (texture, count) in holds)
                         if (count <= 0 || TexRegistry.GrassCheckReferences(texture) != count - 1)
                             throw new InvalidDataException("Dismissal lost or retained a menu icon reference.");

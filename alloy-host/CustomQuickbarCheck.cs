@@ -354,7 +354,7 @@ internal sealed partial class LiveArea
             _checkedBarBinding = true;
             long restored = Draw();
             if (restored != baseline || UiHost.Windows.Count != priorWindows || QuickbarService.CxActive ||
-                QuickbarService.StandaloneMoving || QuickbarService.StandaloneBinding || RadialIcons.Standalone)
+                QuickbarService.StandaloneMoving || QuickbarService.StandaloneBinding || ItemArtwork.Standalone)
                 throw new InvalidOperationException($"CX bar retained window or icon resources {baseline}/{shown}/{restored}.");
             log.Info($"CX window verified: {baseline}/{shown}/{restored} GUI draws, 36 picks, Shift/Ctrl layout, key, focus, binding, slot drag, swap, grouped movement and lost focus.");
 

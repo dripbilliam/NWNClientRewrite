@@ -472,12 +472,12 @@ internal sealed partial class LiveArea
                 x = SceneDb.CamViewX[_storeCamera.Index], y = SceneDb.CamViewY[_storeCamera.Index],
                 grid = _storeControls[9].Value, pager = _storeControls[11].Value,
                 presents = _storePresents, issued = _storeIssued,
-                // Observe the actual RadialIcons catalog only for the isolated
+                // Observe the shared item catalog only for the isolated
                 // stock menu trial. The grid has distinct ObjectTex owners.
                 menuItems = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_STORE_MENU") == "1" &&
                     Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_STORE_CHECK") == "1" &&
-                    RadialIcons.Standalone
-                    ? _storeItems.Where(s => RadialIcons.StandaloneItemCells(
+                    ItemArtwork.Standalone
+                    ? _storeItems.Where(s => ItemArtwork.StandaloneItemCells(
                           (uint)s.Item, out _, out _)).Select(s => s.Item).ToArray()
                     : null,
                 buttons = StoreButtons.Where(Active).Select(slot =>

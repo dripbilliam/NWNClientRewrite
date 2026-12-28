@@ -24,7 +24,7 @@ public static unsafe partial class LiveClient
     private static ModelLifetimeCheck? _modelCheck;
     private static object? _modelRetirement;
     private static LiveArea? _area;
-    private static PlayerItemIcons? _settingsIcons;
+    private static PlayerItemIcons? _areaIcons;
     internal static LiveArea? FrameArea => _area;
     private static VkBackend? _vk;
     private static SecondaryWindow? _window;
@@ -381,11 +381,11 @@ public static unsafe partial class LiveClient
 #endif
             if (_ui != 0)
             {
-                if (CX.Ui.KnobPanelService.StandaloneWindow == null || _settingsIcons != null)
+                if (CX.Ui.KnobPanelService.StandaloneWindow == null || _areaIcons != null)
                     throw new InvalidOperationException("Invalid CX settings window or catalog lifetime.");
-                // Live settings and spell windows share CX skin textures. Their catalog
-                // must outlive a player inventory or chat closed first on a disconnect.
-                _settingsIcons = new PlayerItemIcons(_area);
+                // The server HUD can show held images, menus and cards before an
+                // inventory opens. Keep its item catalog until ReleaseArea returns.
+                _areaIcons = new PlayerItemIcons(_area);
             }
             GrassField.HostBegin(_area.Scene);
             AttachGlow(_area);
@@ -682,9 +682,17 @@ public static unsafe partial class LiveClient
                         }
                         finally
                         {
-                            try { SuspendDebug(); _nui?.ReleaseArea(); }
-                            finally { _settingsIcons?.Dispose(); }
-                            _settingsIcons = null;
+                            try
+                            {
+                                try { SuspendDebug(); }
+                                finally { _nui?.ReleaseArea(); }
+                            }
+                            finally
+                            {
+                                var icons = _areaIcons;
+                                _areaIcons = null;
+                                icons?.Dispose();
+                            }
                         }
                     }
                 }

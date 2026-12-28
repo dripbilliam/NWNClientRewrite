@@ -1,6 +1,11 @@
 using System.Numerics;
 using CX.Services.Inventory;
 using CX.Services.Radial;
+#if NWNANALOG_STANDALONE
+using MenuIcons = CX.Services.Radial.RadialService;
+#else
+using MenuIcons = CX.Services.Radial.RadialIcons;
+#endif
 using CX.Ui;
 using CX.Framework;
 using CX.Graphics.Rhi;
@@ -53,7 +58,7 @@ internal sealed partial class LiveArea
                         MathF.Abs(y - (square.Y + .5f * square.Size)) > .01f) continue;
                     if (square.Handle != IntPtr.Zero && square.Handle == (IntPtr)RadialService.StandaloneItemId) headerIcon = true;
                     else if (square.Handle == IntPtr.Zero && !string.IsNullOrEmpty(square.Resref) &&
-                             cmd.Tex == (uint)RadialIcons.StandaloneTid(square.Resref)) actionIcons++;
+                             cmd.Tex == (uint)MenuIcons.StandaloneTid(square.Resref)) actionIcons++;
                     else continue;
                     icons++;
                     break;
@@ -211,7 +216,7 @@ internal sealed partial class LiveArea
             input.EquipmentChanged();
             TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
             UiHost.DispatchMouseMotion(px + 20, py + 20);
-            if (window.Dragging || RadialIcons.StandaloneItemCells(item, out _, out _))
+            if (window.Dragging || ItemArtwork.StandaloneItemCells(item, out _, out _))
                 throw new InvalidOperationException("Withdrawn item still held after pointer motion.");
             if (input.Items.ContainsKey(item) || window.Model.Equipped[slot].Oid == item)
                 throw new InvalidOperationException("CX retained withdrawn equipment.");
@@ -255,7 +260,7 @@ internal sealed partial class LiveArea
         }
         finally { EndAssociateInventory(); }
         if (UiHost.Windows.Count != windows || !primary.Window.Open || other.Input.Items.Count != 0 ||
-            !RadialIcons.StandaloneItemCells(42, out _, out _) || RadialIcons.StandaloneItemCells(item, out _, out _))
+            !ItemArtwork.StandaloneItemCells(42, out _, out _) || ItemArtwork.StandaloneItemCells(item, out _, out _))
             throw new InvalidOperationException("CX associate release affected the player or retained a resource.");
     }
 
@@ -423,7 +428,7 @@ internal sealed partial class LiveArea
         }
         TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
         if (UiHost.HasPointerGrab || player.Dragging || player.Model.Find(item) >= 0 ||
-            RadialIcons.StandaloneItemCells(item, out _, out _))
+            ItemArtwork.StandaloneItemCells(item, out _, out _))
             throw new InvalidOperationException("CX kept a retired request source.");
     }
 
@@ -530,7 +535,7 @@ internal sealed partial class LiveArea
             primary.RemoveItem(spare);
         }
         if (UiHost.Windows.Count != windows || UiHost.HasPointerGrab || InventoryService.StandaloneKeyboard ||
-            RadialIcons.StandaloneItemCells(spare, out _, out _))
+            ItemArtwork.StandaloneItemCells(spare, out _, out _))
             failures.Add($"CX inventory overlap leaked a window, grab, prompt or spare item. {State(primary)}");
         if (failures.Count != 0) throw new InvalidOperationException(string.Join(" | ", failures));
     }
@@ -553,7 +558,7 @@ internal sealed partial class LiveArea
             bool rejected = false;
             try { inv.Icons.Set(42, IconKind.Plain, 1, 1, false, ["missing_iv_39"], []); }
             catch (InvalidOperationException) { rejected = true; }
-            if (!rejected || !RadialIcons.StandaloneItemCells(42, out int width, out _) || width != 2)
+            if (!rejected || !ItemArtwork.StandaloneItemCells(42, out int width, out _) || width != 2)
                 throw new InvalidOperationException("Invalid inventory replacement lost its prior icon.");
             input.Items[42] = new InventoryItem(input.PlayerId, -1, -1, 17, 1, false, true, true, false,
                 2, 2, 1, 1, false, [], "Helm");
@@ -572,7 +577,7 @@ internal sealed partial class LiveArea
             CustomBar!.Icons.Set(42, IconKind.Layered, 2, 2, true, ["ihelm_001"],
                 [0,256,770,771,1028,1029,1286,1287,1536,1536]);
             CloseCustomBar();
-            if (!RadialIcons.StandaloneItemCells(42, out _, out _))
+            if (!ItemArtwork.StandaloneItemCells(42, out _, out _))
                 throw new InvalidOperationException("Quickbar closure removed the player inventory icon.");
             CheckAssociateInventory(vk, inv);
             CheckInventoryRequests(vk, inv, log);
@@ -599,12 +604,12 @@ internal sealed partial class LiveArea
             CustomBar!.Icons.Set(43, IconKind.Composite, 1, 4, true,
                 ["iwswls_b_011", "iwswls_m_011", "iwswls_t_011"], []);
             EndInventory();
-            if (RadialIcons.StandaloneItemCells(42, out _, out _) ||
-                !RadialIcons.StandaloneItemCells(43, out _, out _) || input.Items.Count != 0)
+            if (ItemArtwork.StandaloneItemCells(42, out _, out _) ||
+                !ItemArtwork.StandaloneItemCells(43, out _, out _) || input.Items.Count != 0)
                 throw new InvalidOperationException("Wrong CX inventory release scope.");
         }
         finally { EndInventory(); CloseCustomBar(); }
-        if (UiHost.Windows.Count != initial || RadialIcons.Standalone || IconOwners.Count != 0)
+        if (UiHost.Windows.Count != initial || ItemArtwork.Standalone || IconOwners.Count != 0)
             throw new InvalidOperationException("Inventory leaked icon references or windows.");
         log.Info("CX inventory verified: refusal, failed replacement, equipment, page request, separate read-only window, modal Escape, covered drop, press and drag withdrawal, close and both icon release orders.");
     }
