@@ -12,14 +12,8 @@ namespace NWNAnalog.Upgrade;
 
 internal static class ItemMenuCheck
 {
-    // Original Init has no corresponding service teardown. Keep this control
-    // isolated from admissions and let the process exit after the observation.
-    internal static void Control(ExtenderLog log, nint context, Action present)
+    internal static void Skin(ExtenderLog log)
     {
-        if (Environment.GetEnvironmentVariable("NWNANALOG_CHECK_MENU_CONTROL") != "1") return;
-        if (!NuiFlush.OwnsStandalone(context) || ItemMenuService.MenuWindow != null || !TextRig.Ready)
-            throw new InvalidDataException("Unexpected original menu owner.");
-        using var publisher = new PlayerItemIcons([]);
         using var handles = new TexLoadRead.Handles();
         byte[] Read(string name, ushort type)
         {
@@ -35,16 +29,56 @@ internal static class ItemMenuCheck
         if (!NuiSkinFont.Parse(Encoding.UTF8.GetString(skin), out string font, out float px))
             throw new InvalidDataException("No default font in the retail skin.");
         var data = Read(font, NuiSkinFontLoad.TtfResType);
-        bool found = NuiSkinFontLoad.Read(font, NuiSkinFontLoad.TtfResType, out _, out string? reason, out _);
-        float loaded = NuiSkinFontLoad.Ensure(log);
-        Console.WriteLine($"CX menu source skin={skin.Length} font={font} ttf={data.Length} px={px} native=matched read={found} ensure={loaded} why={reason}");
-        if (found || loaded != 0) throw new InvalidDataException("Review original menu font availability.");
+        if (!NuiSkinFontLoad.Read(font, NuiSkinFontLoad.TtfResType, out var actual, out string? reason, out var source) ||
+            source != FontSource.Game || !data.AsSpan().SequenceEqual(actual))
+            throw new InvalidDataException($"CX menu font read failed {source} {reason}.");
+        // The table kind of a HAK and a loose resource differs from the file
+        // kind the bitmap font reader must receive.
+        foreach (var (name, expected) in new[] { ("locarchive", FontSource.Server), ("loc_alias", FontSource.Loose) })
+        {
+            var location = TexRegistry.TextureFiles!.LocateTexture(name, 2033);
+            TexRegistry.CheckCatalogAccess();
+            if (!NuiSkinFontLoad.Read(name, 2033, out var raw, out reason, out source) || source != expected ||
+                !handles.Read(location, out var native, out reason) || !native.SequenceEqual(raw))
+                throw new InvalidDataException($"CX menu source {name} resolved as {source} {reason}.");
+        }
+        if (NuiSkinFontLoad.Read("locmissing", 2076, out var missing, out _, out _) || missing != null)
+            throw new InvalidDataException("Absent menu resource unexpectedly resolved.");
+        if (FontRegistry.Effective(NuiSkinFontLoad.FaceName) == NuiSkinFontLoad.FaceName)
+            throw new InvalidDataException("Unexpected menu face before first request.");
+        try
+        {
+            if (NuiSkinFontLoad.Ensure(log) != px || NuiSkinFontLoad.Ensure(log) != px ||
+                FontRegistry.Effective(NuiSkinFontLoad.FaceName) != NuiSkinFontLoad.FaceName ||
+                !data.AsSpan().SequenceEqual(FontRegistry.Bytes(NuiSkinFontLoad.FaceName)))
+                throw new InvalidDataException("The CX menu skin did not declare its installed font.");
+        }
+        finally
+        {
+            FontRegistry.Undeclare(NuiSkinFontLoad.FaceName);
+            NuiSkinFontLoad.Reset();
+        }
+        if (FontRegistry.Effective(NuiSkinFontLoad.FaceName) == NuiSkinFontLoad.FaceName)
+            throw new InvalidDataException("The menu font outlived its owner.");
+        Console.WriteLine($"CX menu source skin={skin.Length} font={font} ttf={data.Length} px={px} native=matched sources=game,server,loose missing=refused declaration=released");
+    }
 
+    // Original Init has no corresponding service teardown. Keep this control
+    // isolated from admissions and let the process exit after the observation.
+    internal static void Control(ExtenderLog log, nint context, Action present)
+    {
+        if (Environment.GetEnvironmentVariable("NWNANALOG_CHECK_MENU_CONTROL") != "1") return;
+        if (!NuiFlush.OwnsStandalone(context) || ItemMenuService.MenuWindow != null || !TextRig.Ready)
+            throw new InvalidDataException("Unexpected original menu owner.");
+        using var publisher = new PlayerItemIcons([]);
         static void Open()
         {
             ItemMenuService.OnPointer(120, 64);
             if (ServerPolicy.Apply("menu.open=pointer\nmenu.row.1=inspect;Inspect;is_light;1") != 2)
                 throw new InvalidDataException("CX refused the original menu policy.");
+            var row = ItemMenuPolicy.Menu.Rows().Single();
+            if (row.Id != "inspect" || row.Label != "Inspect" || row.Icon != "is_light" || !row.Enabled)
+                throw new InvalidDataException("The original menu did not retain the server row.");
         }
 
         var before = UiHost.Windows.ToArray();

@@ -1785,6 +1785,12 @@ Verified origin/perf/alloy-renderer at 24bb60d7ebf9f3c238baf210583738c8020ed28a 
 
 Self-approved only sharing the two registrations in HeldImageService with a readiness callback on nwnanalog/update-v0186. Keep the game readiness, versions, knobs and hit gate. In HeldImage.Bridge.cs register once with the currently attached service and live bound recorder as the installation input. Subscribe to HeldImage changes for that session only. The recorder or stock drag service already owns the master setting notification. Preserve frame, press, login, disconnect and wire behavior. No other capability, service or shader changes.
 
+### 240. Supply the #56 item menu font loader with its native file locations on v0.18.6
+
+Verified project af61b8d3968b4fa49690e57afba6dd2449175229 on origin/perf/alloy-renderer and bundle 382ea31a8754a167cc2f2c672b012efd00d37fe8. The isolated session returned nui_skin (4905 bytes) and fnt_maintext (790424 bytes) through the mounted catalog. CX Handles read the same bytes from the two BIF locations and the CX parser selected 17 px. With those inputs active, NuiSkinFontLoad.Read still returned false for the font, naming the missing original resource manager, and Ensure returned zero. Its only lookup goes directly through ResLocate.Attach, Find and Locate. A separate file cannot pass an existing native location through that entry. Calling Declare in the host would take validation and face ownership away from the loader. The catalog's format-selection table kind is also distinct from a physical file kind for ERF and loose files.
+
+Self-approved only a standalone file-location input at the direct ResLocate block in NuiSkinFont.Load.cs on nwnanalog/update-v0186. Project NuiSkinInput.Bridge.cs supplies the typed file lookup using the existing TexRegistry location owner with failure checks. Keep the actual file reads, SourceOf, parser, metrics, SFNT validation, declaration, refont, NWSync path and original executable lookup intact. No menu lifetime, announcements, keyboard, art rendering or shader changes here.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
