@@ -2157,6 +2157,12 @@ Verified the pre-change project at origin/perf/alloy-renderer ec5082ec32eaee2289
 
 On nwnanalog/update-v0186 permit only the input alias for Status and Probe in NameplateService and selection of the disclosed entry in place of the unavailable object pointer. Reuse project WindowPlateInputs in PlateTable.Bridge.cs for the current object, position, anchor, camera and viewport. Add only the actual feedback word and raw camera viewport fields there. Keep the original executable path, independent GL query, command gate, probe timing, projection, calculation and reporting. No original engine globals or synthetic GL viewport.
 
+### 301. Bind the v0.18.6 combat text window to the active area
+
+Carry the explicit #39 startup and release approval forward after verifying origin/perf/alloy-renderer at 9e630acb3019b8740a5c0bbf0fe9f9cfc478bce1 and matching standalone bundle 85166a31f16858fdeb152995583883a5927bdbf3. RendererSession tried the unchanged Initialize with its real hook manager. The standalone process has no game build key for Rust with_host_context, so it cannot install ShowFloatyText. In four visits there was no armed hook, window or status. A separate caller of NewWindow and RequestPeakFace registered an empty UnderGui callback but left status absent. Both RequestPeakFace and DrawFrame require the hook. A separate read-only project caller failed CS0122 on Status and the table. The service rejected a separate partial declaration with CS0260.
+
+On nwnanalog/update-v0186 permit only the partial declaration in CombatTextService, sharing the original window and font registration block and selecting the actual area source for the two readiness checks. Keep the real executable hook, registration order, knob callbacks, font choice and draw behavior intact. Use project CombatTextService.Bridge.cs for standalone admission, release of the window, table, callbacks, face and area references. This scope excludes capture, lifetime keys, projection and draw diagnostics. No game hook flag is set by NWNAnalog.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

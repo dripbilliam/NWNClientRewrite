@@ -1025,6 +1025,11 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX spell audio released, disabled UI and book exercised, no managed replacement$').Count -ne 2) {
         throw 'Missing CX area UI sound playback or release.'
     }
+    if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat original hook=off window=absent factory=UnderGui status=absent callback=quiet released=1').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX combat window=UnderGui duplicate=refused hook=off face=([1-9]\d*)/[1-9]\d*/\1 release=clean$').Count -ne 2 -or
+        (Select-String -LiteralPath $sessionLog -Pattern '\[combattext\] (draw fault|capture failed)' -Quiet)) {
+        throw 'Missing CX combat text window or font lifetime checks.'
+    }
     if ($PlateActor -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX held Tab id=\d+ lifetime=\d+/\d+ word=2 pending=1 drawn=1 withdrawn=1$').Count -ne 2) {
         throw 'Missing held Tab feedback for the disclosed actor.'
     }
