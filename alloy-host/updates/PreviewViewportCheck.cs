@@ -400,7 +400,6 @@ internal static unsafe class PreviewViewportCheck
             CheckQueuedRelease(original);
             StandinWindowCheck.Run(log, document!.Context, PresentArt);
             CheckModelPointer(slot);
-            ReleaseOwner();
             WindowWidgetCheck.Run(log, () => Present());
             OpenOwner(3);
             byte[] plain = artwork.Run(document!.Context, PresentArt, inputs.Icons, ItemInputs.Helmet);
@@ -1613,6 +1612,84 @@ internal static unsafe class PreviewViewportCheck
             Console.WriteLine($"CX model original spot=True wheel=True camera={before}->{near} drag={dragging} after={after} sdl={CX.Engine.EngineFn.SdlGetMouseState != null}");
             if (dragging || after != near || CX.Engine.EngineFn.SdlGetMouseState != null)
                 throw new InvalidDataException("The original model hook acquired a pointer unexpectedly.");
+
+            nint ctx = document!.Context;
+            int px = x, reads = 0;
+            bool held = false;
+            (int X, bool Down) Pointer()
+            {
+                ++reads;
+                return (px, held);
+            }
+            void Move(int dx, bool down)
+            {
+                px = x + dx;
+                held = down;
+                Present(id, pointer: (px, y, held));
+            }
+            void Begin()
+            {
+                Move(0, true);
+                NuiModelView.OnPress(ctx, Pointer);
+                if (!NuiModelView.AnyDragging()) throw new InvalidDataException("Model press was lost.");
+            }
+
+            using (var other = NuklearContext.FromEmbeddedFont(log))
+                NuiModelView.OnPress(other.Live.Context, Pointer);
+            if (reads != 0 || NuiModelView.AnyDragging()) throw new InvalidDataException("Foreign pointer borrowed.");
+            NuiModelView.OnPress(ctx, Pointer);
+            if (reads != 1 || NuiModelView.AnyDragging()) throw new InvalidDataException("Accepted a released button.");
+            Move(108, true);
+            NuiModelView.OnPress(ctx, Pointer);
+            if (NuiImageSpot.PointerOn(current) || reads != 1 || NuiModelView.AnyDragging())
+                throw new InvalidDataException("Accepted a press outside the model.");
+            Move(0, false);
+            try
+            {
+                NuiModelView.OnPress(ctx, () => throw new IOException("Pointer refused."));
+                throw new InvalidDataException("Missing pointer error.");
+            }
+            catch (IOException ex) when (ex.Message == "Pointer refused.") { }
+            if (NuiModelView.AnyDragging()) throw new InvalidDataException("Failed pointer remained attached.");
+
+            Begin();
+            Move(16, true);
+            var turned = DbCamera.PosOf(camera);
+            Move(80, true);
+            var limit = DbCamera.PosOf(camera);
+            Move(108, true);
+            if (near == turned || turned == limit || DbCamera.PosOf(camera) != limit ||
+                !NuiModelView.AnyDragging() || NuiImageSpot.PointerOn(current))
+                throw new InvalidDataException($"Model turn or range failed {near} {turned} {limit}.");
+            Move(0, false);
+            int released = reads;
+            Move(0, false);
+            if (NuiModelView.AnyDragging() || reads != released || DbCamera.PosOf(camera) != limit)
+                throw new InvalidDataException("Button release kept a model pointer.");
+            Begin();
+            NuiModelView.OnRelease();
+            released = reads;
+            Move(-16, true);
+            if (NuiModelView.AnyDragging() || reads != released || DbCamera.PosOf(camera) != limit)
+                throw new InvalidDataException("Cancellation left the model turning.");
+            Move(0, false);
+            Begin();
+            released = reads;
+            Update("target", "model:cx_missing_view");
+            Present();
+            if (NuiModelView.AnyDragging() || reads != released || SceneDb.Cameras.Valid(camera))
+                throw new InvalidDataException("A target change retained the old model drag.");
+            Update("target", "model:plc_x0_jar");
+            if (WaitForImage(widget!) != id || reads != released)
+                throw new InvalidDataException("A replacement model inherited the retired pointer.");
+            scene = Facade.SceneId(current.Doll.Scene);
+            camera = Facade.CameraId(current.Doll.Camera);
+            model = Facade.ObjectId(current.Doll.Model);
+            Move(0, false);
+            Begin();
+            ReleaseOwner();
+            if (NuiModelView.AnyDragging()) throw new InvalidDataException("Model drag survived window retirement.");
+            Console.WriteLine($"CX model input wheel=live drag={turned} limit={limit} outside=tracked release=button,cancel,replace,close foreign=refused error=clean");
         }
 
         void CheckQueuedRelease((int Ink, int Red, int Green) original)

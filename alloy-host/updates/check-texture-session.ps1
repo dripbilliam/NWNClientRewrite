@@ -785,6 +785,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX lit item installed=3 parsed=rust loader=absent attached=2 opens=1 red=[1-9][0-9]* green=[1-9][0-9]*$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX item withdrawal parts=3 camera=gone scene=gone refused=missing,malformed,row image=0').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX model original spot=True wheel=True camera=.+ drag=False after=.+ sdl=False$').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX model input wheel=live drag=.+ limit=.+ outside=tracked release=button,cancel,replace,close foreign=refused error=clean$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch "CxWindows: window 'modelview' set 15 key(s), 0 refused, 13 bound").Count -ne 3 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch "CxWindows: window 'modelview' closed, 15 key(s) released").Count -ne 3 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX wear sword=right shield=left copy=lit repeat=stable clear=clean malformed=refused actor=live').Count -ne 1 -or

@@ -1761,6 +1761,12 @@ Limit access to a project widget input bridge, the real queue's bind, flush and 
 
 For the carry-forward on perf/alloy-renderer, reverified pushed 181d2fe747ac3dadce7bd629707ebc85d36bc577 and the matching b2028ac2 bundle before touching the isolated patch. The original widget and hit entry points again refused startup with the real host. The pending extraction had moved counters past the trampoline check and changed the game status test to Counting. A standalone caller cannot restore the original hook order or the predicate in take_status. Within this same widget scope, retain the original order by sharing only the two counter increments, retain the original trampoline check and add only the attached standalone owner to the status read. Keep the hit bridge private to the NUI modules. This grants no new game behavior, replacement hooks or other services.
 
+### 236. Carry the #56 model window pointer input to v0.18.6
+
+Verified perf/alloy-renderer checkpoints ba3eb2f827f462ad03d3997900b0a75720a6b6a0 and 6a39e772c972c6a7ef105d423122fbd0a2de1f1f on origin with the matching standalone bundle 3f898b4a15fb4060fe6b5aaa0c50857f92dd8abe. In both installed sessions the real Nuklear image and button reached CX. NuiImageSpot.PointerOn and OnWheel succeeded on the jar. The camera moved from x 1.7648873 to 1.5148873. OnPress with drag 1 and a 16-pixel held movement left AnyDragging false and the camera unchanged. The generated SDL read was absent. ServerNuiSession already supplies its own native pointer and captures on the window. A separate partial alone cannot feed OnPress or Turn, which read SDL directly. A 55/4 bind can also replace a target inside Serve without a structural window notification. Teardown does not end a drag. Writing private drag state, emulating SDL, or choosing and turning the view in the host would bypass CX.
+
+Self-approved only the prior standalone model drag input for this release. Keep ownership validation and the view's borrowed horizontal position and left-button reader in the project NuiModelPointer.Bridge.cs. On the isolated update branch allow the smallest input and capture sites in NuiModelView.OnPress, Turn and EndDrag and release the same standalone loan on target teardown. Keep game SDL input and capture, original view selection, wheel, turn limits, orbit, policy and presentation unchanged. No held-image, card or capability changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
