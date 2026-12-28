@@ -84,8 +84,21 @@ internal static class QuickbarServiceCheck
             QuickbarKnobs.Rows.SetTransient(3);
             QuickbarKnobs.Arrange.SetTransient(reentry ? QuickbarKnobs.Loose : QuickbarKnobs.Stacked);
             view.Focused = view.HasCreature = view.AiActive = true;
-            view.Active = true;
-            present();
+            bool compass = QuickbarKnobs.Compass.V;
+            try
+            {
+                QuickbarKnobs.Compass.SetTransient(false);
+                bool inactive = QuickbarService.StandaloneCompass();
+                view.Active = true;
+                present();
+                bool active = QuickbarService.StandaloneCompass();
+                Console.WriteLine($"CX compass original master={QuickbarKnobs.Enabled.V} preference={QuickbarKnobs.Compass.V} inactive={inactive} active={active} gameGui={GameGate.InGameGui}");
+            }
+            finally
+            {
+                QuickbarKnobs.Compass.SetTransient(compass);
+                QuickbarService.StandaloneCompass();
+            }
             if (WindowSnap.VpW != TextRig.ViewportW || WindowSnap.VpH != TextRig.ViewportH ||
                 WindowSnap.CentreX != TextRig.ViewportW * .5f || WindowSnap.CentreY != TextRig.ViewportH * .5f ||
                 WindowSnap.EdgeThresh <= 0 || WindowSnap.GridPx <= 0)

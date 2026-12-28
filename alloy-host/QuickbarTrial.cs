@@ -22,6 +22,42 @@ internal sealed class QuickbarTrial : IDisposable
     ];
 
 #if NWNANALOG_STANDALONE
+    internal static void CheckCompassSetting()
+    {
+        var master = QuickbarKnobs.Enabled;
+        var compass = QuickbarKnobs.Compass;
+        if (master.Enforced || compass.Enforced)
+            throw new InvalidOperationException("Cannot exercise a server-controlled compass.");
+        bool enabled = master.Own, saved = compass.Own;
+        try
+        {
+            master.SetTransient(true);
+            compass.SetTransient(false);
+            if (QuickbarService.StandaloneCompass() || QuickbarService.StandaloneCompass())
+                throw new InvalidDataException("The CX compass did not stay hidden.");
+            master.SetTransient(false);
+            if (!QuickbarService.StandaloneCompass() || compass.V)
+                throw new InvalidDataException("The stock compass lost its master-off state.");
+            master.SetTransient(true);
+            if (QuickbarService.StandaloneCompass())
+                throw new InvalidDataException("The original compass preference was lost.");
+            compass.SetTransient(true);
+            if (!QuickbarService.StandaloneCompass() || !compass.Enforce("0") ||
+                QuickbarService.StandaloneCompass() || !compass.Own)
+                throw new InvalidDataException("The CX compass did not respect a held preference.");
+            compass.Release();
+            if (!QuickbarService.StandaloneCompass() || !compass.Own)
+                throw new InvalidDataException("The CX compass did not restore the user's preference.");
+        }
+        finally
+        {
+            compass.Release();
+            compass.SetTransient(saved);
+            master.SetTransient(enabled);
+            QuickbarService.StandaloneCompass();
+        }
+    }
+
     internal static (bool Placed, float X, float Y, string Anchor, float OffsetX, float OffsetY) Position()
     {
         var p = QuickbarKnobs.Placement;

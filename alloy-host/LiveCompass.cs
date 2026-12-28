@@ -17,7 +17,11 @@ public static unsafe partial class LiveClient
         try
         {
             var area = QuickbarOwner(generation, owner);
+#if NWNANALOG_STANDALONE
+            if (InputBit(show) && QuickbarService.StandaloneCompass())
+#else
             if (InputBit(show) && QuickbarService.StandaloneCompass(QuickbarKnobs.Compass.V))
+#endif
                 area.ShowCompass(width, Text(font));
             else
                 area.ReleaseCompass();
@@ -48,7 +52,7 @@ internal sealed partial class LiveArea
             {
                 owner = _partyOwner, scene = _compassScene.Value, camera = _compassCamera.Value,
                 requests = _compassViews, time, length,
-                issued = !_storePlaced && !_barterPlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && _compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
+                issued = !_storePlaced && !_barterPlaced && !DmTreePlaced && !_popupPlaced && !_examPlaced && !_invitePlaced && _compassRequested && _mapScene.IsNull && _noteScene.IsNull && _tipScene.IsNull
                     ? _lastPartyIssued : null,
                 heading = _compassRequested ? CompassCaption(doc) : null, vertices = doc.QuadVerts,
                 x = SceneDb.CamViewX[_compassCamera.Index], runs = DbAnim.RunCount(_compassDial),
@@ -160,6 +164,9 @@ internal sealed partial class LiveArea
         }
 
         const string font = "ttf fnt_default 14";
+#if NWNANALOG_STANDALONE
+        QuickbarTrial.CheckCompassSetting();
+#else
         bool saved = QuickbarKnobs.Compass.V;
         try
         {
@@ -168,6 +175,7 @@ internal sealed partial class LiveArea
                 throw new InvalidDataException("CX did not apply the standalone compass setting.");
         }
         finally { QuickbarService.StandaloneCompass(saved); }
+#endif
         bool refused = false;
         try { ShowCompass(0, font); }
         catch (InvalidOperationException) { refused = true; }
