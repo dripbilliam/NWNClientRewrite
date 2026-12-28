@@ -9,7 +9,7 @@ namespace NWNAnalog.Upgrade;
 
 internal static class WindowWidgetCheck
 {
-    internal static void Run(ExtenderLog log, HookService hooks, Action present, Func<NuklearContext> open, string helmet, WindowLookCheck inputs)
+    internal static void Run(ExtenderLog log, Action present, Func<NuklearContext> open, string helmet, WindowLookCheck inputs)
     {
         var path = Environment.GetEnvironmentVariable("NWNANALOG_CHECK_CHILD");
         if (string.IsNullOrEmpty(path)) return;
@@ -19,6 +19,7 @@ internal static class WindowWidgetCheck
             throw new InvalidDataException("Missing widget test surface.");
         if (NuiService.Activity.Counting || NuiHitTest.Armed || NuiHitTest.TryGetCurrent(out _))
             throw new InvalidDataException("Inherited widget state.");
+        var before = CX.Ui.UiHost.Windows.ToArray();
         using var owner = open();
         nint ctx = owner.Live.Context;
         string id = child.GetProperty("id").GetString()!;
@@ -59,18 +60,18 @@ internal static class WindowWidgetCheck
                 NuiFlush.StandaloneFrames - frames != 7 || NuiFlush.StandaloneCommands <= commands || owner.Queued != 0)
                 throw new InvalidDataException("Session did not publish the rendered child button.");
 
-            WindowFeedbackCheck.Original(log, hooks, x, y, () => Queue(x, y, false), ctx, (fold, snapshot) =>
+            WindowFeedbackCheck.Run(ctx, x, y, fold =>
             {
                 nk_window_collapse(ctx, "JsonWindow::" + id, fold ? 0 : 1);
-                Queue(x, y, false, fold, snapshot);
-            });
+                Queue(x, y, false, fold);
+            }, present);
             HeldImageCheck.Press(owner, log, x, y, () => Queue(x, y, false));
             // The held service stopped its own watch. CX selects the window on the next flush.
             NuiHitTest.WatchTopWindow();
             Queue(x, y, false);
             HoverCardCheck.Run(log, ctx, () => Queue(x, y, false), helmet, inputs);
 
-            void Queue(int mx, int my, bool down, bool folded = false, Action? snapshot = null)
+            void Queue(int mx, int my, bool down, bool folded = false)
             {
                 nk_input_begin(ctx);
                 nk_input_motion(ctx, mx, my);
@@ -78,7 +79,6 @@ internal static class WindowWidgetCheck
                 nk_input_end(ctx);
                 document.Tick();
                 if (body.Draw(ctx, width, height) == folded) throw new InvalidDataException("Unexpected child state.");
-                snapshot?.Invoke();
                 present();
             }
         }
@@ -88,6 +88,10 @@ internal static class WindowWidgetCheck
         CheckCallbacks(owner, present);
         CheckStack(owner, present);
         owner.Dispose();
+        if (NuiHapticsService.FeedbackOwner != 0 || NuiHapticsService.ReadFeedback() != default ||
+            !before.SequenceEqual(CX.Ui.UiHost.Windows))
+            throw new InvalidDataException("CX retained feedback after the child session.");
+        Console.WriteLine("CX feedback detached=clean");
         if (NuiService.Activity.Counting || NuiHitTest.Armed || NuiHitTest.TryGetCurrent(out _) || NuiHitTest.TakeWindowGone())
             throw new InvalidDataException("CX retained a widget owner.");
         Reject(() => NuiWidgetInput.Flush(ctx));

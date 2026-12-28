@@ -70,7 +70,11 @@ internal static unsafe partial class NuiFlush
             ClearOwner(_context);
             throw;
         }
-        try { Capabilities.Refresh(); }
+        try
+        {
+            CX.Services.Nui.NuiHapticsService.StartStandalone(_context);
+            Capabilities.Refresh();
+        }
         catch
         {
             CX.Services.Nui.CxWindows.StopStandalone(_context);
@@ -93,6 +97,7 @@ internal static unsafe partial class NuiFlush
         {
             // A busy widget still owns its queue. Only finish a published frame.
             NuiWidgetInput.Flush(_context);
+            CX.Services.Nui.NuiHapticsService.CaptureStandalone(_ctxSlot);
             new NkContext(_context).DeltaTime = FrameDelta.Delta(0);
             try { RecordQueue(_context); }
             finally { FinishQueue(_context); }
@@ -124,6 +129,8 @@ internal static unsafe partial class NuiFlush
 
     private static void ClearOwner(nint ctx)
     {
+        if (CX.Services.Nui.NuiHapticsService.FeedbackOwner == ctx)
+            CX.Services.Nui.NuiHapticsService.StopStandalone(ctx);
         NuiWindowLayout.Detach(ctx);
         _armed = _live = false;
         _ctxSlot = null;

@@ -1827,6 +1827,12 @@ Verified origin/perf/alloy-renderer at a5cac23fcaf314fd84b0be2ab3147eff2e683dab 
 
 Carry forward only the modelview registration exception. On nwnanalog/update-v0186 share the original registration in NuiModelView.cs through a readiness input. Retain version 9, both original setting checks and original game initialization. Project NuiModelSession.Bridge.cs and NuiItemInputs.Bridge.cs supply the installed viewport, creature and appearance providers and matching live recorder, disclosure and look bindings without requiring an area at login. Balance the model-specific listener at device lifetime. The recorder and drag service already own the master refresh. No additional frame registration, image loader, drawing or protocol changes.
 
+### 247. Connect #56 v0.18.6 NUI feedback to the real recorder lifetime
+
+Verified origin/perf/alloy-renderer at d34fe31dc113a128fbeea7b9a9c68c2437e73c8e with matching isolated bundle f9dec29df78ff949b534e7b1ac34cb0a76772989 before this exception. The original NuiHapticsService.Init created the two overlays but could not chain nk_sdl_render. Pressing the installed third button gave 30 feedback vertices and no shadow. A second trial supplied the live context directly to SnapshotContext. The existing bound offsets matched. CX returned the full shadow through collapse with an unchanged bottom of 276 across all three states. The original constants 0x4400 and 0x10000 do not match this Nuklear library's hidden/closed and minimized bits 0x6000 and 0x8000. The public snapshot also lacks the private capture gates, hydration and reset paths. The class is not partial and its windows cannot be retired or registered again through the original Init.
+
+Self-approve only the partial declaration, sharing the existing window registration and supplying the actual context slot and two flag inputs to CaptureLive and SnapshotContext in managed/Services/Nui/NuiHapticsService.cs on nwnanalog/update-v0186. Keep the original executable inputs and behavior. Project NuiHaptics.Bridge.cs owns the binding, validation, read-only checks and balanced release of the original callbacks and transient state. NuiFlush.Bridge.cs supplies the live queue before clearing it. ServerNuiSession.cs supplies the original press, motion, release and cancellation inputs. No replacement sounds, shadows, press decisions, hit tests, window walks, loader or draw logic.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

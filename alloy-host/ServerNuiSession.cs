@@ -39,6 +39,9 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         if (_pressedWindow == window && (element == 0 || _pressedElement == element))
         {
             _pressedWindow = _pressedElement = 0;
+#if NWNANALOG_STANDALONE
+            NuiHapticsService.Cancel();
+#endif
             ItemDragService.OnCancel();
         }
         else if (!_retiredHit && NuiHitTest.TryGet(out var hit) && hit.Window == window &&
@@ -398,6 +401,10 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         if (button == -3 || (button == Left && !down))
         {
             _leftDown = false;
+#if NWNANALOG_STANDALONE
+            if (button == -3 || _retiredHit) NuiHapticsService.Cancel();
+            else NuiHapticsService.OnRelease(x, y);
+#endif
             NuiModelView.OnRelease();
             if (_heldSession)
             {
@@ -423,6 +430,9 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         nk_input_motion(ctx, _mouseX = x, _mouseY = y);
         bool over = Covers(x, y);
         if (_layoutChanged) return over;
+#if NWNANALOG_STANDALONE
+        if (button == -2 && scroll == 0) NuiHapticsService.OnMotion(x, y);
+#endif
         if (_heldSession && button == -2 && scroll == 0) ItemDragService.OnMotion(x, y);
         if (button >= 0 && (over || !down) && _visible && _windows.Count > 0)
         {
@@ -438,6 +448,9 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                     ItemDragService.OnPress(x, y);
                 }
                 NuiModelView.OnPress(ctx, ReadPointer);
+#if NWNANALOG_STANDALONE
+                NuiHapticsService.OnPress(x, y);
+#endif
             }
             _edges.Enqueue(new(x, y, button, down));
         }

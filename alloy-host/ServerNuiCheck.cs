@@ -10,6 +10,11 @@ using CX.Services.NuiItems;
 using CX.Services.Cards;
 using CX.Services.Radial;
 using static NWNAnalog.AlloyHost.Nuklear;
+#if NWNANALOG_STANDALONE
+using ItemViewport = CX.Services.Nui.NuiModelView.IPieceViewport;
+#else
+using ItemViewport = CX.Services.Nui.NuiModelView.IViewport;
+#endif
 
 namespace NWNAnalog.AlloyHost;
 
@@ -370,6 +375,26 @@ internal sealed class ServerNuiProbe
         _boundItem != null && ImageNames.TryItem(_boundItem, out uint item) &&
         (target.Id | ImageNames.ServerIdBit) == (item | ImageNames.ServerIdBit);
 
+    private static NuiModelView.IViewport? Mounted(NuiModelDoll.ModelSlot slot) =>
+#if NWNANALOG_STANDALONE
+        slot.Doll.Mounted;
+#else
+        slot.Doll.Standalone;
+#endif
+
+    private static bool TryItemId(string text, out uint id)
+    {
+#if NWNANALOG_STANDALONE
+        // The fixture supplies one bare object ID or a literal look. Ask CX
+        // for the whole token, without minting or opening a second item.
+        uint serverId = NuiModelTarget.Parse(text).Id;
+        id = NuiItemIcons.ClientItemId(serverId);
+        return serverId != 0;
+#else
+        return NuiModelGear.TryItemId(text, out id);
+#endif
+    }
+
     private static object? PreviewInputs(DbId id)
     {
         if (id.IsNull || !SceneDb.Objects.Valid(id)) return null;
@@ -457,7 +482,7 @@ internal sealed class ServerNuiProbe
         bool separateHead = false;
         object? bodyParams = null, headParams = null;
         ushort[]? headRows = null;
-        bool requested = NuiModelGear.TryItemId(wear, out uint sourceId);
+        bool requested = TryItemId(wear, out uint sourceId);
         var source = requested ? LiveClient.NuiItemAppearance(sourceId) : null;
         bool held = requested && LiveClient.NuiTrialWorn(sourceId);
         bool freshOwner = false, bound = false, waiting = false, handEmpty = false;
@@ -492,7 +517,7 @@ internal sealed class ServerNuiProbe
         ushort[]? forearmRows = null;
         foreach (var slot in NuiModelDoll.Slots)
         {
-            if (!slot.Claimed || slot.TargetW != width || slot.Doll.Standalone is not { } view) continue;
+            if (!slot.Claimed || slot.TargetW != width || Mounted(slot) is not { } view) continue;
             var pieces = LiveArea.NuiCreaturePieces(view);
             // The same slot also hosts the subsequent appearance-only body.
             if (pieces.IsEmpty || pieces[0] == _blank) continue;
@@ -576,22 +601,39 @@ internal sealed class ServerNuiProbe
             if (dress.Cloak)
             {
                 cloakSlot = dress.CloakModel;
+#if NWNANALOG_STANDALONE
+                cloakBound = source != null && ReferenceEquals(slot.Gear.Input?.CloakOwner, source) &&
+                    slot.Gear.PreviewText == wear && source.Models[0] == cloakSlot &&
+#else
                 cloakBound = source != null && ReferenceEquals(dress.CloakOwner, source) &&
                     dress.CloakText == wear && source.Models[0] == cloakSlot &&
+#endif
                     source.Colors.Select(color => (ushort)color).SequenceEqual(dress.CloakColors);
             }
             if (dressed)
             {
+#if NWNANALOG_STANDALONE
+                armorBound = dress.Armor && source != null && ReferenceEquals(slot.Gear.Input?.ArmorOwner, source) &&
+                    slot.Gear.PreviewText == wear && source.Models.AsSpan().SequenceEqual(dress.ArmorParts) &&
+#else
                 armorBound = dress.Armor && source != null && ReferenceEquals(dress.ArmorOwner, source) &&
                     dress.ArmorText == wear && source.Models.AsSpan().SequenceEqual(dress.ArmorParts) &&
+#endif
                     source.Colors.AsSpan().SequenceEqual(dress.ArmorColors) &&
                     dress.ArmorPartColors.Length == 114 && dress.ArmorPartColors.All(value => value == 0xff);
                 wearerModels = names;
                 armorModels = new string[pieces.Length];
             }
             var hand = slot.Gear.Hands.Single(w => w.Slot == NuiModelGear.RightHand);
+#if NWNANALOG_STANDALONE
+            var hands = slot.Gear.Input;
+            handEmpty = slot.Gear.HandText[0].Length == 0 && hand.Text.Length == 0 && hands?.Right == null;
+            bound = source != null && hand.Text == wear && slot.Gear.HandText[0] == wear &&
+                hands != null && hands.Same(0) && ReferenceEquals(hands.Right?.Owner, source);
+#else
             handEmpty = hand.Selected == null && hand.Equipped == null;
             bound = source != null && hand.Text == wear && ReferenceEquals(hand.Equipped?.Owner, source);
+#endif
             if (bound)
             {
                 check.FirstHand ??= new(source!);
@@ -760,7 +802,7 @@ internal sealed class ServerNuiProbe
         {
             if (width != 48 || height != 96) throw new InvalidOperationException("Unexpected item model dimensions.");
             var target = NuiModelTarget.Parse(ServerPolicy.Str("model.sword.target", ""));
-            if (target.Kind == TargetKind.Item && NuiModelGear.TryItemId(target.Text, out uint loose))
+            if (target.Kind == TargetKind.Item && TryItemId(target.Text, out uint loose))
             {
                 // CX Resolve rejects any stale owner before returning this image.
                 if (LiveClient.FrameArea?.NuiTrialGroundSource(loose) != true)
@@ -897,7 +939,16 @@ internal sealed class ServerNuiProbe
                 break;
             }
         }
+#if NWNANALOG_STANDALONE
+        uint[]? keys = null;
+        if (attached && CX.Services.Quickbar.QuickbarService.StandaloneInput?.WindowKey is { } windowKey)
+        {
+            var navigation = CX.Ui.CascadeMenu.NavigationKeys.FromWindow(windowKey);
+            keys = [navigation.Escape, navigation.Enter, navigation.KeypadEnter];
+        }
+#else
         var keys = CX.Services.Inventory.InventoryService.StandaloneInput;
+#endif
         var model = ItemMenuPolicy.Menu;
         var rows = model.Rows();
         return new { open, attached, modal = window?.SuppressChords == true, x, top, bottom,
@@ -905,9 +956,13 @@ internal sealed class ServerNuiProbe
             count = rows.Length, first = rows.Length > 0 ? rows[0].Id : "", icon = rows.Length > 0 ? rows[0].Icon : "",
             disabled = rows.Length > 1 && !rows[1].Enabled, pointer = model.AtPointer,
             popupFloats = CX.Ui.UiHostService.Windows(CX.Ui.UiLayer.Popup).VertN,
+#if NWNANALOG_STANDALONE
+            keys, standard = keys?.Select(key => CX.Ui.CascadeMenu.Takes(key)).ToArray() };
+#else
             keys = keys == null ? null : new[] { keys.Escape, keys.Return, keys.KpEnter },
             standard = keys == null ? null : new[] { CX.Ui.CascadeMenu.Takes(keys.Escape),
                 CX.Ui.CascadeMenu.Takes(keys.Return), CX.Ui.CascadeMenu.Takes(keys.KpEnter) } };
+#endif
     }
 
     internal void ReadBindings(IEnumerable<ServerNuiBody> windows)
@@ -1007,11 +1062,17 @@ internal sealed class ServerNuiProbe
         foreach (var slot in NuiModelDoll.Slots)
         {
             if (slot.Claimed) ++modelSlots;
+#if NWNANALOG_STANDALONE
+            else if (slot.Doll.Mounted != null || slot.Gear.Input != null || slot.Gear.Waiting ||
+                slot.Gear.Dress.Armor || slot.Gear.Dress.Cloak || slot.Gear.HandText.Any(t => t.Length != 0) ||
+                slot.Gear.Hands.Any(hand => hand.Text.Length != 0 || hand.Item != 0))
+#else
             else if (slot.Gear.Standalone || slot.Gear.Waiting || slot.Gear.Dress.Armor || slot.Gear.Dress.Cloak ||
                 slot.Gear.Dress.ArmorOwner != null || slot.Gear.Dress.CloakOwner != null || slot.Gear.Hands.Any(hand =>
                 hand.Selected != null || hand.Equipped != null))
+#endif
                 throw new InvalidOperationException("A free model slot retained preview equipment.");
-            if (slot.Claimed && slot.TargetW == 32 && slot.TargetH == 32 && slot.Doll.Standalone is { } body)
+            if (slot.Claimed && slot.TargetW == 32 && slot.TargetH == 32 && Mounted(slot) is { } body)
             {
                 DbId root = CX.Alloy.Seam.Facade.ObjectId(body.Model);
                 // The old NPC can still be owned until the target is serviced.
@@ -1043,9 +1104,16 @@ internal sealed class ServerNuiProbe
                     blankRootRows = Enumerable.Range(0, PltColors.Layers).Select(layer => PltColors.Row(root, layer)).ToArray();
                     blankRows = Enumerable.Range(0, PltColors.Layers).Select(layer => PltColors.Row(shield, layer)).ToArray();
                     var left = slot.Gear.Hands.Single(w => w.Slot == NuiModelGear.LeftHand);
+#if NWNANALOG_STANDALONE
+                    blankEquipped = !slot.Gear.Waiting && slot.Gear.PreviewText == blankWear &&
+                        slot.Gear.HandText[1] == blankWear && left.Text == blankWear &&
+                        slot.Gear.Input is { Left: { Owner: null, BaseItem: 57 } gear } hands && hands.Same(1) &&
+                        gear.Names.Length == 1 && gear.Names[0] == blankShield &&
+#else
                     blankEquipped = slot.Gear.Standalone && !slot.Gear.Waiting && slot.Gear.PreviewText == blankWear &&
                         left.Text == blankWear && left.Equipped is { Owner: null, BaseItem: 57 } gear &&
                         ReferenceEquals(left.Selected, gear) && gear.Names.Length == 1 && gear.Names[0] == blankShield &&
+#endif
                         gear.Models[0] == 11 && gear.Colors.Length == 6 && gear.Colors.All(c => c == 1);
                 }
                 else if (!_blankShield.IsNull)
@@ -1068,7 +1136,7 @@ internal sealed class ServerNuiProbe
                     }
                 }
             }
-            if (slot.Rendered && slot.TargetW == 280 && slot.TargetH == 300 && slot.Doll.Standalone is { } creature)
+            if (slot.Rendered && slot.TargetW == 280 && slot.TargetH == 300 && Mounted(slot) is { } creature)
             {
                 var currentHound = CX.Alloy.Seam.Facade.ObjectId(creature.Model);
                 if (!_hound.IsNull && _hound != currentHound) throw new InvalidOperationException("Replaced a live NUI creature.");
@@ -1081,9 +1149,15 @@ internal sealed class ServerNuiProbe
                 int socket = DbAnim.PartByName(_hound, "rhand");
                 int rootPart = SceneDb.ObjPartFirst[_hound.Index];
                 var right = slot.Gear.Hands.Single(w => w.Slot == NuiModelGear.RightHand);
+#if NWNANALOG_STANDALONE
+                bool equipped = !slot.Gear.Waiting && right.Text == slot.Gear.PreviewText &&
+                    slot.Gear.HandText[0] == right.Text && slot.Gear.Input is { Right: { Owner: null, BaseItem: 1 } selected } hands &&
+                    hands.Same(0) && selected.Names.Length == 3;
+#else
                 bool equipped = !slot.Gear.Waiting && right.Equipped is { Owner: null, BaseItem: 1 } selected &&
                     ReferenceEquals(right.Selected, selected) && right.Text == slot.Gear.PreviewText &&
                     selected.Names.Length == 3;
+#endif
                 if (pieces.Length == 4 && pieces[0] == _hound)
                 {
                     if (_sampleHand.Length == 0) _sampleHand = pieces[1..].ToArray();
@@ -1132,7 +1206,7 @@ internal sealed class ServerNuiProbe
                     }
                 }
             }
-            if (slot.Rendered && slot.TargetW == 60 && slot.TargetH == 60 && slot.Doll.Standalone is { } helmet)
+            if (slot.Rendered && slot.TargetW == 60 && slot.TargetH == 60 && Mounted(slot) is ItemViewport helmet)
             {
                 var parts = helmet.ItemPieces;
                 if (parts.Length != 1 || !SceneDb.Objects.Valid(parts[0]) || SceneDb.ObjModel[parts[0].Index]?.Name != "helm_001")
@@ -1151,7 +1225,7 @@ internal sealed class ServerNuiProbe
                     helmPlt |= TexRegistry.KindOf(tex) == TexKind.Plt && TexRegistry.ResrefOf(tex) == "helm_001";
                 }
             }
-            if (slot.Claimed && slot.TargetW == 72 && slot.TargetH == 88 && slot.Doll.Standalone is { } current)
+            if (slot.Claimed && slot.TargetW == 72 && slot.TargetH == 88 && Mounted(slot) is ItemViewport current)
             {
                 if (slot.Rendered) equippedTexture = slot.TargetTex;
                 var parts = current.ItemPieces;
@@ -1172,7 +1246,7 @@ internal sealed class ServerNuiProbe
                     equippedParts[i] = SceneDb.ObjModel[parts[i].Index]?.Name ?? throw new InvalidOperationException("Missing item mesh.");
                 }
             }
-            if (slot.Rendered && slot.TargetW == 48 && slot.TargetH == 96 && slot.Doll.Standalone is { } sword && !sword.ItemPieces.IsEmpty)
+            if (slot.Rendered && slot.TargetW == 48 && slot.TargetH == 96 && Mounted(slot) is ItemViewport sword && !sword.ItemPieces.IsEmpty)
             {
                 if (swordTexture != 0) throw new InvalidOperationException("Unexpected second rendered sword.");
                 swordTexture = slot.TargetTex;
@@ -1231,8 +1305,8 @@ internal sealed class ServerNuiProbe
                 iconBound = LiveClient.FrameArea?.NuiWorldItemIconCurrent(groundId) == true,
                 // A retained document outlives the first area's icon catalog.
                 // Only a live catalog can confirm a withdrawn item is absent.
-                registered = RadialIcons.Standalone ? groundId != NuiModelDoll.InvalidId &&
-                    RadialIcons.FindStandaloneItem(groundId) != null : (bool?)null,
+                registered = ItemArtwork.Standalone ? groundId != NuiModelDoll.InvalidId &&
+                    ItemArtwork.FindStandaloneItem(groundId) != null : (bool?)null,
                 empty = _groundEmpty,
                 uses = _groundUses, iconUses = _groundIconUses, width = _groundWidth, height = _groundHeight,
                 parts = swordParts, texture = swordTexture, retired = _retiredSwordPieces },
@@ -1297,7 +1371,7 @@ internal static class ServerNuiCheck
             session.QueueWindows(1280, 800);
             LiveArea.CheckNuiSubmission(vk, scene, session.Owner, true);
         }
-        RadialIcons.BeginStandalone();
+        ItemArtwork.BeginStandalone();
         try
         {
             using var policy = new ServerNuiWindow(session.Owner.Live.Context, 21, 21, "drag",
@@ -1333,7 +1407,7 @@ internal static class ServerNuiCheck
         finally
         {
             session.ReleaseArea();
-            RadialIcons.EndStandalone();
+            ItemArtwork.EndStandalone();
             ServerPolicy.Clear();
         }
     }
@@ -1508,7 +1582,7 @@ internal static class ServerNuiCheck
         // check. Give the real CX lookup a server-form name with a cache suffix.
         const string key = "@item:2a?1";
         const uint item = 42u | ImageNames.ServerIdBit;
-        RadialIcons.SetStandaloneItem(item, IconKind.Layered, 2, 2, true, ["ihelm_001"],
+        ItemArtwork.SetStandaloneItem(item, IconKind.Layered, 2, 2, true, ["ihelm_001"],
             [0,256,770,771,1028,1029,1286,1287,1536,1536]);
         try
         {
@@ -1517,7 +1591,7 @@ internal static class ServerNuiCheck
             resref.Clear();
             "ihelm_001"u8.CopyTo(resref);
             var frame = IconFrames.Read(resref, true);
-            if (!ImageNames.TryItem(key, out uint id) || !RadialIcons.StandaloneItemCells(id | ImageNames.ServerIdBit,
+            if (!ImageNames.TryItem(key, out uint id) || !ItemArtwork.StandaloneItemCells(id | ImageNames.ServerIdBit,
                 out int w, out int h) || w != 2 || h != 2 || !frame.Known)
                 throw new InvalidOperationException("Missing installed NUI item data.");
             var caps = Capabilities.Collect("0");
@@ -1551,7 +1625,7 @@ internal static class ServerNuiCheck
             if (!helm.Known || helm.Resolve(out int hw, out int hh) == 0 || hw != 64 || hh != 64 ||
                 !ReferenceEquals(helm, Load(helm)))
                 throw new InvalidOperationException("Missing or unretained NUI helm.");
-            RadialIcons.SetStandaloneItem(item, IconKind.Layered, 2, 2, true, ["ihelm_001"],
+            ItemArtwork.SetStandaloneItem(item, IconKind.Layered, 2, 2, true, ["ihelm_001"],
                 [36,284,784,789,1038,1042,1296,1303,1543,1544]);
             using var dye = Load(helm);
             if (!dye.Known || dye.Name == helm.Name || dye.Resolve(out _, out _) == 0 || dye.Texture == helm.Texture)
@@ -1560,12 +1634,12 @@ internal static class ServerNuiCheck
             if (VkTextures.Has(helm.Texture) || !VkTextures.Has(dye.Texture))
                 throw new InvalidOperationException("Retired the wrong NUI item texture.");
 
-            RadialIcons.SetStandaloneItem(item, IconKind.Composite, 1, 4, true,
+            ItemArtwork.SetStandaloneItem(item, IconKind.Composite, 1, 4, true,
                 ["iwswls_b_011", "iwswls_m_011", "iwswls_t_011"], []);
             using var sword = Load(dye);
             if (!sword.Known || sword.Texture == 0 || sword.Resolve(out int sw, out int sh) == 0 || sw <= 1 || sh <= 1)
                 throw new InvalidOperationException("Missing composed NUI sword.");
-            RadialIcons.SetStandaloneItem(item, IconKind.Plain, 1, 1, true, ["is_light"], []);
+            ItemArtwork.SetStandaloneItem(item, IconKind.Plain, 1, 1, true, ["is_light"], []);
             while (!TexRegistry.TexturesReady()) Thread.Sleep(1);
             using var plain = Load(sword);
             if (!plain.Known || plain.Name != "is_light" || plain.Texture != 0 ||
@@ -1577,8 +1651,8 @@ internal static class ServerNuiCheck
                 throw new InvalidOperationException("Withdrawn item still visible to NUI.");
             Console.WriteLine($"NUI item input helm={hw}x{hh} dye=changed sword={sw}x{sh} plain={pw}x{ph} retired={aw}x{ah}");
         }
-        finally { RadialIcons.RemoveStandaloneItem(item); }
-        if (RadialIcons.StandaloneItemCells(item, out _, out _))
+        finally { ItemArtwork.RemoveStandaloneItem(item); }
+        if (ItemArtwork.StandaloneItemCells(item, out _, out _))
             throw new InvalidOperationException("A retired item retained an icon.");
     }
 
@@ -1786,10 +1860,15 @@ internal static class ServerNuiCheck
             CheckBindDiagnostics(session, catalog);
             return;
         }
+#if NWNANALOG_STANDALONE
+        if (!GuiPass.Capturing || !CX.Ui.TextRig.Ready || !NuiFlush.StandaloneLive ||
+            !NuiFlush.OwnsStandalone(session.Owner.Live.Context) || ItemArtwork.Standalone)
+#else
         if (!CX.Ui.UiHostService.StandaloneActive || CX.Services.Radial.RadialIcons.Standalone)
+#endif
             throw new InvalidOperationException("Expected the native UI process with a fresh icon owner.");
 
-        CX.Services.Radial.RadialIcons.BeginStandalone();
+        ItemArtwork.BeginStandalone();
         try
         {
             CheckItemInput(log, session.Owner.Live.Context, disclosed);
@@ -1906,7 +1985,7 @@ internal static class ServerNuiCheck
         finally
         {
             session.ReleaseArea();
-            CX.Services.Radial.RadialIcons.EndStandalone();
+            ItemArtwork.EndStandalone();
         }
     }
 }
