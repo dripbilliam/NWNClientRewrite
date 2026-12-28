@@ -46,6 +46,12 @@ public static unsafe partial class LiveClient
                 down,
 #endif
                 windowKey, windowName);
+#if NWNANALOG_STANDALONE
+            _spells.Input.HasTargetOwner = static input =>
+                _spells is { } session && session.Input == input && _area?.Generation == session.Generation &&
+                _interact?.Active is { TabStarted: true } active && active.Generation == session.Generation &&
+                active.Player == input.PlayerOid;
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -212,8 +218,10 @@ public static unsafe partial class LiveClient
                 session.ClassesReceived != session.Input.Classes.Length)
                 throw new InvalidDataException("Incomplete CX spellbook state.");
             session.Input.PlayerPos = new(position[0], position[1], position[2]);
+#if !NWNANALOG_STANDALONE
             session.Input.Lock = _interact?.Active is { TabStarted: true } player && player.Generation == generation &&
                 player.Player == session.Input.PlayerOid ? TabTargetService.Lock : 0;
+#endif
             session.Input.HoveredOid = hovered;
             var input = session.Window;
             input.Focused = state[0] != 0;

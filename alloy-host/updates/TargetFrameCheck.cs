@@ -251,6 +251,98 @@ internal static class TargetFrameCheck
         Console.WriteLine("CX target names original=unavailable creature=matched placeable=matched override=bounded");
     }
 
+    // A real target may become undisclosed before the next PostPresent clears
+    // the lock. The UI must release its hit immediately in that interval.
+    internal sealed class DoorFrame : IDisposable
+    {
+        private readonly PlateInput _plates;
+        private readonly PlateObject _door;
+        private readonly Func<TargetMouseInput?> _highlight;
+        private readonly Window _window;
+        private readonly Window[] _before;
+        private float _x, _y;
+
+        internal DoorFrame(ExtenderLog log, uint area, TabTargetService.WindowObject row,
+            Func<TargetMouseInput?> highlight)
+        {
+            _before = UiHost.Windows.ToArray();
+            _plates = new PlateInput { Area = area };
+            _door = new PlateObject
+            {
+                Id = row.Id, Type = checked((byte)row.Kind), Area = area, Position = row.Pos,
+                Visible = row.Visible != 0, NativeLifetime = row.NativeLifetime, KnownLifetime = row.KnownLifetime
+            };
+            _plates.Objects.Add(row.Id, _door);
+            _highlight = highlight;
+            TabTargetFrame.InstallStandalone(log, Read);
+            _window = TabTargetFrame.StandaloneWindow!;
+        }
+
+        private PlateObject? Read(uint id)
+        {
+            if (_highlight() is not { } exact || exact.Id != id) return null;
+            return TargetDisclosure.Borrow(_plates, id, exact.Native, exact.Known, _door.Identity);
+        }
+
+        internal void CheckDraw()
+        {
+            var rect = TabTargetFrame.StandaloneRects;
+            _x = rect.CloseX + rect.CloseSize * 0.5f;
+            _y = rect.CloseY + rect.CloseSize * 0.5f;
+            if (TabTargetFrame.StandaloneIdentity != _door.Identity || !TabTargetFrame.StandaloneNamed ||
+                TabTargetFrame.StandaloneVertices <= 0 || !rect.CloseContains(_x, _y) ||
+                UiHost.HitTest(_x, _y) != _window)
+                throw new InvalidDataException($"CX door frame identity {TabTargetFrame.StandaloneIdentity}, vertices {TabTargetFrame.StandaloneVertices}, hit {UiHost.HitTest(_x, _y) == _window}.");
+        }
+
+        private static bool Route(int button, bool down, int x, int y)
+        {
+            TabTargetFrame.StandalonePointer(x, y);
+            return HudPointer.Route(null, button, down, x, y, 0, false, false);
+        }
+
+        internal void BeginDrag()
+        {
+            var rect = TabTargetFrame.StandaloneRects;
+            int x = (int)(rect.X + rect.W / 2), y = (int)(rect.Y + rect.H / 2);
+            Route(0, false, x, y);
+            if (!Route(1, true, x, y) || !TabTargetFrame.Dragging || !UiHost.HasPointerGrab)
+                throw new InvalidDataException("The current target did not acquire its drag.");
+            Route(0, false, x + 4, y + 1);
+        }
+
+        internal void Close()
+        {
+            int x = (int)_x, y = (int)_y;
+            Route(0, false, x, y);
+            if (!Route(1, true, x, y) || TabTargetService.Lock != 0)
+                throw new InvalidDataException("The CX close button did not clear the current lock.");
+            Route(1, false, x, y);
+        }
+
+        internal void Withdraw()
+        {
+            if (!_plates.Objects.Remove(_door.Id) || TabTargetService.Lock != _door.Id ||
+                UiHost.HitTest(_x, _y) == _window)
+                throw new InvalidDataException("CX retained the withdrawn door hit before PostPresent.");
+        }
+
+        internal void CheckHidden()
+        {
+            if (TabTargetFrame.StandaloneVertices != 0 || TabTargetFrame.StandaloneIdentity != default ||
+                TabTargetFrame.Dragging || UiHost.HasPointerGrab || UiHost.HitTest(_x, _y) == _window)
+                throw new InvalidDataException("CX retained a frame after door withdrawal.");
+        }
+
+        public void Dispose()
+        {
+            TabTargetFrame.ReleaseStandalone();
+            if (TabTargetFrame.StandaloneWindow != null || !UiHost.Windows.SequenceEqual(_before) ||
+                _window.DrawContent != null || _window.OnMouseButton != null)
+                throw new InvalidDataException("Locked frame survived release.");
+        }
+    }
+
     internal static void Run(ExtenderLog log, Action present, Action exercise)
     {
         CheckNames();

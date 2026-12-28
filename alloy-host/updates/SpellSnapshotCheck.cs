@@ -147,15 +147,14 @@ internal static class SpellSnapshotCheck
                         throw new InvalidDataException("A withdrawal moved a slot or left a stale use.");
                     withdrew = true;
                 }
-                input.HoveredOid = doorId;
-                input.Lock = input.PlayerOid;
+                input.HoveredOid = input.PlayerOid;
                 if (!SpellbookNative.FillSnapshot(snap) || snap.Target.Kind != SpellTargetKind.Self || snap.Target.Name != self.OverrideName ||
                     !SpellbookNative.FillSnapshot(snap, doorId) || snap.Target.Kind != SpellTargetKind.Door || snap.Target.Pos != door.Position)
-                    throw new InvalidDataException("CX did not honor live lock and latched door.");
+                    throw new InvalidDataException("CX did not honor hover and the latched door.");
                 present = false;
                 if (!SpellbookNative.FillSnapshot(snap, doorId) || snap.Target.Kind != SpellTargetKind.Self)
-                    throw new InvalidDataException("Lost lock on door withdrawal.");
-                input.Lock = TargetSnapshot.Invalid;
+                    throw new InvalidDataException("Lost the hovered player on door withdrawal.");
+                input.HoveredOid = doorId;
                 if (!SpellbookNative.FillSnapshot(snap) || snap.Target.Oid != TargetSnapshot.Invalid)
                     throw new InvalidDataException("Retained withdrawn door.");
                 cls.GainWithBonus = [];

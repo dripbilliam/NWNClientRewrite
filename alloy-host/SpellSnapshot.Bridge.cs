@@ -1,5 +1,6 @@
 #if NWNANALOG_STANDALONE
 using System.Numerics;
+using CX.Services.Camera;
 
 namespace CX.Services.Spellbook;
 
@@ -10,7 +11,12 @@ internal sealed partial class SpellbookInput
     public uint PlayerOid = TargetSnapshot.Invalid;
     public Vector3 PlayerPos { get; set; }
     public string CharacterKey = "";
-    public uint Lock = TargetSnapshot.Invalid, HoveredOid = TargetSnapshot.Invalid;
+    public uint HoveredOid = TargetSnapshot.Invalid;
+    // Key and target-window events can clear a lock between two input publications.
+    // Keep only the scope check here. CX reads the lock when it takes its snapshot.
+    internal Func<SpellbookInput, bool>? HasTargetOwner;
+    internal uint Lock => StandaloneSpellCatalog.Owner == this && HasTargetOwner?.Invoke(this) == true
+        ? TabTargetService.Lock : 0;
     public Func<uint, SpellbookTargetInput?>? Lookup;
     public ushort[] Feats = [], BonusFeats = [];
     public byte[] MetaCosts = [];

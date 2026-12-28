@@ -791,6 +791,10 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target click verdict=LockOnly lock=0 clicks=unchanged').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target world self=pass objects=required stale=refused first=lock second=pass').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target attack key=consumed refused=uncounted current=once repeat=quiet friendly=quiet empty=quiet').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target spell current=lock latch=self owner=required release=immediate').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target selection tab=manual ally=quick focus=retired shift=reverse lock=toggle').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target window door=renewed name=drawn hit=current withdrawal=immediate released=clean').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target window close=owned lock=cleared grab=released').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target queue dismissal=quiet withdrawal=once repeat=quiet refused=1').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target queue dismissal=quiet withdrawal=once repeat=quiet accepted=1').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target portrait self=pass ctrl=pass disabled=pass associate=locked removed=cleared').Count -ne 2 -or

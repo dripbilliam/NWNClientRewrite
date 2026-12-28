@@ -265,7 +265,7 @@ internal static unsafe class MouseAimCheck
     }
 
     private static void CheckArea(int generation, long view, KeyNames.WindowKeys keys,
-        MouseLookService.WindowAction source, DbId camera, DbId scene, Action present, bool reentry)
+        MouseLookService.WindowAction source, DbId camera, DbId scene, Action present, bool reentry, ExtenderLog log)
     {
         using var data = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")!));
         var record = data.RootElement.EnumerateArray().Single(p => p.TryGetProperty("withdrawn", out _));
@@ -336,7 +336,7 @@ internal static unsafe class MouseAimCheck
         _area.Count = 2;
         _area.Objects = rows;
         try { CheckPrompt(generation, view, keys, source, known, present, reentry, camera, scene, samples, slots, colours,
-            member.GetProperty("retiredReaction").GetInt32(), member.GetProperty("queue")); }
+            member.GetProperty("retiredReaction").GetInt32(), member.GetProperty("queue"), log); }
         finally
         {
             DbCamera.SetPosition(camera, rows[1].Pos + Vector3.UnitZ * 6);
@@ -347,7 +347,7 @@ internal static unsafe class MouseAimCheck
 
     private static void CheckPrompt(int generation, long view, KeyNames.WindowKeys keys,
         MouseLookService.WindowAction source, long renewed, Action present, bool reentry,
-        DbId camera, DbId scene, JsonElement samples, JsonElement slots, JsonElement colours, int retiredReaction, JsonElement queue)
+        DbId camera, DbId scene, JsonElement samples, JsonElement slots, JsonElement colours, int retiredReaction, JsonElement queue, ExtenderLog log)
     {
         uint player = source.Player;
         int tab = keys.Code("Tab"), cast = keys.Code("A"), alternate = keys.Code("F5");
@@ -356,12 +356,12 @@ internal static unsafe class MouseAimCheck
             TabTarget.Cast.Enforced || !RustHost.TargetFireReady || tab <= 0 || cast <= 0 || alternate <= 0)
             throw new InvalidDataException("Invalid private target profile.");
 
-        bool Key(int code, bool down, int serial = 0, bool repeat = false, int focused = 1, int mode = 0, bool dialog = false)
+        bool Key(int code, bool down, int serial = 0, bool repeat = false, int focused = 1, int mode = 0, bool dialog = false, bool shift = false)
         {
             TabTargetService.WindowKey key = new()
             {
                 Code = code, Down = down ? 1 : 0, Repeat = repeat ? 1 : 0,
-                Focused = focused, Tab = tab, Serial = serial
+                Focused = focused, Tab = tab, Serial = serial, Shift = shift ? 1 : 0
             };
             var current = source;
             current.Serial = serial;
@@ -459,10 +459,10 @@ internal static unsafe class MouseAimCheck
                 if (!TabTarget.Objects.Enforce("1"))
                     throw new InvalidDataException("CX object targeting policy refused.");
                 var interact = new CX.Services.Interact.InteractEngineWorld(new InteractPressCheck());
-                void Cycle(uint expected)
+                void Cycle(uint expected, bool reverse = false)
                 {
                     int scans = _scans, cycles = RustHost.TabTargetStats().Cycles;
-                    if (Key(tab, true) || Key(tab, false) || RustHost.TabTargetStats().Cycles != cycles + 1 ||
+                    if (Key(tab, true, shift: reverse) || Key(tab, false) || RustHost.TabTargetStats().Cycles != cycles + 1 ||
                         _scans != scans + 1 || TabTargetService.Lock != expected ||
                         interact.Lock != (expected == 0 ? CX.Services.Chat.Core.TypingSignal.ObjectInvalid : expected))
                         throw new InvalidDataException($"CX area cycle expected {expected}, found {TabTargetService.Lock}, scans {_scans - scans}.");
@@ -482,6 +482,32 @@ internal static unsafe class MouseAimCheck
                 Open(8, false);
                 if (RustHost.TabTargetStats().LockFires != 1 || _fires != 2)
                     throw new InvalidDataException("CX did not fire Quick at the lock.");
+                int priorCycles = RustHost.TabTargetStats().Cycles;
+                if (Key(tab, true)) throw new InvalidDataException("Tab was swallowed before Quick.");
+                Open(9, false);
+                if (Key(tab, false) || _fires != 2 || RustHost.TabTargetStats().Cycles != priorCycles ||
+                    TabTargetService.Lock != source.Hovered)
+                    throw new InvalidDataException("Holding Tab did not defer Quick to manual input.");
+                if (!TabTarget.Cast.Enforce("0") || !Key(alternate, true))
+                    throw new InvalidDataException("The remapped ally key was unavailable.");
+                _expected = 10;
+                Open(10, false);
+                if (Key(alternate, false) || _fires != 3 || RustHost.TabTargetStats().LockFires != 2 ||
+                    RustHost.TabTargetStats().Cycles != priorCycles || TabTargetService.Lock != source.Hovered)
+                    throw new InvalidDataException("Holding the ally key did not trigger Quick once without cycling.");
+                if (Key(tab, true) || Key(0, false, focused: 0))
+                    throw new InvalidDataException("Focus withdrawal consumed Tab.");
+                Open(11, false);
+                if (Key(tab, false) || _fires != 3 || RustHost.TabTargetStats().Cycles != priorCycles ||
+                    TabTargetService.Lock != source.Hovered)
+                    throw new InvalidDataException("The old selection hold survived focus loss.");
+                if (!TabTarget.Cast.Enforce("2") || Key(tab, true) || Key(cast, true))
+                    throw new InvalidDataException("CX refused the held Preview input.");
+                Open(12, false);
+                if (Key(cast, false, 12) || Key(tab, false) || _fires != 3 ||
+                    RustHost.TabTargetStats().Cycles != priorCycles || TabTargetService.Lock != source.Hovered)
+                    throw new InvalidDataException("Holding Tab during Preview armed a release or cycled the lock.");
+                TabTarget.Cast.Release();
                 TargetMouseInput Identity(int index)
                 {
                     var row = _area.Objects[index];
@@ -569,18 +595,27 @@ internal static unsafe class MouseAimCheck
                     throw new InvalidDataException("CX refused to release the renewed lock.");
                 Console.WriteLine("CX target area objects=required hidden=excluded highlight=required lock=door aim=once interact=matched fire=lock renewed=cleared reacquired=door clear=key");
                 Cycle(source.Hovered);
-                LockedFrame(1, 4);
-                LockedFrame(1, 4);
                 var currentDoor = Identity(1);
-                TargetMouseInput.Write(ref _mouse, originalDoor.Id, originalDoor.Native, originalDoor.Known, 0);
-                if (_mouse != currentDoor) throw new InvalidDataException("Late MouseOff retired the renewed door.");
-                offs = _offs;
-                releases = _releases;
-                _area.Count = 1;
-                present();
-                Released(currentDoor, offs, releases);
-                present();
-                Released(currentDoor, offs, releases);
+                uint area = queue.GetProperty("withdrawn").GetProperty("playerAreaId").GetUInt32();
+                using (var frame = new TargetFrameCheck.DoorFrame(log, area, _area.Objects[1], () => _highlight))
+                {
+                    LockedFrame(1, 4);
+                    LockedFrame(1, 4);
+                    frame.CheckDraw();
+                    frame.BeginDrag();
+                    TargetMouseInput.Write(ref _mouse, originalDoor.Id, originalDoor.Native, originalDoor.Known, 0);
+                    if (_mouse != currentDoor) throw new InvalidDataException("Late MouseOff retired the renewed door.");
+                    offs = _offs;
+                    releases = _releases;
+                    _area.Count = 1;
+                    frame.Withdraw();
+                    present();
+                    Released(currentDoor, offs, releases);
+                    present();
+                    Released(currentDoor, offs, releases);
+                    frame.CheckHidden();
+                }
+                Console.WriteLine("CX target window door=renewed name=drawn hit=current withdrawal=immediate released=clean");
 
                 FollowAttack();
                 var priorTarget = Identity(2);
@@ -639,10 +674,52 @@ internal static unsafe class MouseAimCheck
                     throw new InvalidDataException("CX did not dispatch one attack on the renewed door.");
                 File.WriteAllText(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".tab-attack",
                     JsonSerializer.Serialize(new { id = received.Id, native = received.Native, known = received.Known, player }));
-                if (!Key(clear, true) || Key(clear, false) || TabTargetService.Lock != 0)
+                var caster = StandaloneSpellCatalog.Owner ?? throw new InvalidDataException("Missing installed caster.");
+                var targetSnapshot = new SpellbookSnapshot();
+                if (caster.HasTargetOwner != null || !SpellbookNative.FillSnapshot(targetSnapshot) || targetSnapshot.Target.Valid)
+                    throw new InvalidDataException("An unbound spellbook borrowed the live lock.");
+                caster.HasTargetOwner = input => input.PlayerOid == player && RustHost.TabTargetStats().Ready != 0;
+                if (!SpellbookNative.FillSnapshot(targetSnapshot) || targetSnapshot.Target.Oid != currentDoor.Id ||
+                    targetSnapshot.Target.Kind != SpellTargetKind.Door ||
+                    !SpellbookNative.FillSnapshot(targetSnapshot, player) || targetSnapshot.Target.Kind != SpellTargetKind.Self ||
+                    !SpellbookNative.FillSnapshot(targetSnapshot) || targetSnapshot.Target.Oid != currentDoor.Id)
+                    throw new InvalidDataException("Lost the CX lock or the latched spell target.");
+                if (reentry)
+                {
+                    using var frame = new TargetFrameCheck.DoorFrame(log, area, _area.Objects[1], () => _highlight);
+                    LockedFrame(1, 4);
+                    frame.CheckDraw();
+                    frame.Close();
+                    present();
+                    frame.CheckHidden();
+                    Console.WriteLine("CX target window close=owned lock=cleared grab=released");
+                }
+                else if (!Key(clear, true) || Key(clear, false) || TabTargetService.Lock != 0)
                     throw new InvalidDataException("Could not release CX world click.");
+                if (caster.Lock != 0 || !SpellbookNative.FillSnapshot(targetSnapshot) || targetSnapshot.Target.Valid)
+                    throw new InvalidDataException("The spellbook retained a cleared lock between input updates.");
+                caster.HasTargetOwner = null;
+                Console.WriteLine("CX target spell current=lock latch=self owner=required release=immediate");
                 _area.Count = 4;
                 var friend = Identity(3);
+                if (!TabTarget.Range.Enforce("50"))
+                    throw new InvalidDataException("The installed selection range was refused.");
+                // Frame all three disclosed candidates. Feed Shift at press only.
+                DbCamera.SetPosition(camera, _area.Objects[2].Pos + Vector3.UnitZ * 80);
+                TargetAreaInput.SetView(ref _area, camera, scene, player);
+                Cycle(Identity(2).Id);
+                Cycle(currentDoor.Id);
+                Cycle(Identity(2).Id, reverse: true);
+                Cycle(friend.Id, reverse: true);
+                int cameraLock = keys.Code(TabTarget.LockKey.V);
+                if (!Key(cameraLock, true) || Key(cameraLock, false) || !TabTargetService.LockedOn ||
+                    TabTargetService.Lock != friend.Id || !Key(cameraLock, true) || Key(cameraLock, false) ||
+                    TabTargetService.LockedOn || TabTargetService.Lock != friend.Id ||
+                    !Key(clear, true) || Key(clear, false) || TabTargetService.Lock != 0)
+                    throw new InvalidDataException("CX camera lock changed selection or failed to release.");
+                TabTarget.Range.Release();
+                LookAt(1);
+                Console.WriteLine("CX target selection tab=manual ally=quick focus=retired shift=reverse lock=toggle");
                 var joined = colours.GetProperty("party").Deserialize<uint[]>()!;
                 var dismissed = colours.GetProperty("retiredParty").Deserialize<uint[]>()!;
                 if (!joined.Contains(friend.Id) || dismissed.Contains(friend.Id) ||
@@ -720,7 +797,7 @@ internal static unsafe class MouseAimCheck
                 Console.WriteLine("CX target attack key=consumed refused=uncounted current=once repeat=quiet friendly=quiet empty=quiet");
                 TabTarget.AttackKey.Release();
                 Key(cast, true);
-                Open(9, true);
+                Open(13, true);
                 FollowAttack();
                 if (RustHost.TabTargetStats().Pending == 0)
                     throw new InvalidDataException("Missing Preview during lock retirement.");
@@ -742,6 +819,7 @@ internal static unsafe class MouseAimCheck
         finally
         {
             TabTargetService.ReleaseWindowKeys(keys);
+            TabTarget.Range.Release();
             TabTarget.Objects.Release();
             TabTarget.Filter.Release();
             TabTarget.AllyKey.Release();
@@ -753,7 +831,7 @@ internal static unsafe class MouseAimCheck
         var retired = RustHost.TabTargetStats();
         var stopped = new TargetMouseInput(_area.Objects[2].Id, _area.Objects[2].NativeLifetime, _area.Objects[2].KnownLifetime);
         if (_mouseError != null || _highlight != null || _mouse != null || _released != stopped || _off != stopped ||
-            retired.Ready != 0 || retired.Pending != 0 || retired.Lock != 0 || _fires != 2 ||
+            retired.Ready != 0 || retired.Pending != 0 || retired.Lock != 0 || _fires != 3 ||
             KnobFile.Writes != writes || MouseLookService.ActivateStandalone(generation, view, ref source))
             throw new InvalidDataException("CX retained a retired owner, action or key.");
         Console.WriteLine("CX target stop pending=retired lock=retired mouse=off highlight=released");
@@ -761,7 +839,7 @@ internal static unsafe class MouseAimCheck
         Console.WriteLine("CX target prompt spell=14 owner=exact tap=release repeat=held keyboard=blocked dialog=blocked inactive=retired stale=refused malformed=retired withdrawal=quiet focus=quiet cursor=once pending=retired");
     }
 
-    internal static void Run(DbId camera, DbId scene, Action present, HookService hooks, KeyNames.WindowKeys keys, bool reentry)
+    internal static void Run(DbId camera, DbId scene, Action present, HookService hooks, KeyNames.WindowKeys keys, bool reentry, ExtenderLog log)
     {
         var wizard = SpellSnapshotCheck.Wizard(out uint id, out _);
         uint player = wizard.PlayerOid;
@@ -843,10 +921,14 @@ internal static unsafe class MouseAimCheck
                             RustHost.TabTargetStats().Pending != 0)
                             throw new InvalidDataException("An unbound target consumed the installed door prompt.");
                         Console.WriteLine("CX target action spell=14 hover=door tab=unbound activation=refused fires=0");
-                        CheckArea(generation, view, keys, action, camera, scene, present, reentry);
+                        CheckArea(generation, view, keys, action, camera, scene, present, reentry, log);
                     }
                 }
-                finally { StandaloneSpellCatalog.Release(wizard); }
+                finally
+                {
+                    wizard.HasTargetOwner = null;
+                    StandaloneSpellCatalog.Release(wizard);
+                }
                 rows[1].Highlightable = 0;
                 Check(0);
                 rows[1].Highlightable = 1;
