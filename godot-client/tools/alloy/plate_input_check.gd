@@ -374,7 +374,7 @@ func _tab_feedback(current: Dictionary, actor: Dictionary) -> Dictionary:
 
 func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> void:
 	var catalog := Catalog.new()
-	if not catalog.mount_key(install.path_join("data/nwn_base.key"), install, 1):
+	if not catalog.mount_install(install):
 		check(false, "Mount original sound set catalog")
 		return
 	var bands := TwoDA.new().parse(catalog.get_resource("damagelevels", 2017).get_string_from_ascii())
@@ -390,6 +390,11 @@ func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> 
 		damage_bands.cells.append(cell)
 		damage_bands.refs.append(cell.to_int())
 		damage_bands.words.append(caption)
+	var reports := OS.get_environment("NWNANALOG_COMBAT_REPORTS")
+	if not reports.is_empty():
+		var received := preload("res://tools/alloy/combat_packet_check.gd").collect(reports, catalog, text)
+		check(received.size() == 2, "Original combat damage and scripted banner")
+		damage_bands.combat = received
 	var disclosure := OS.get_environment("NWNANALOG_PLATE_ACTOR")
 	if not disclosure.is_empty():
 		var capture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(disclosure))

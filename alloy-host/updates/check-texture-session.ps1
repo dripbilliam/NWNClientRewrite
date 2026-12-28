@@ -10,6 +10,7 @@ param(
     [switch]$CheckNuiChild,
     [switch]$CheckPlateInput,
     [string]$PlateActor,
+    [string]$CombatReports,
     [switch]$CheckMissingWaterNoise,
     [switch]$CheckMovies,
     [switch]$MenuOnly
@@ -100,6 +101,11 @@ $env:NWNANALOG_PLATE_ACTOR = $null
 if ($PlateActor) {
     if (!$CheckPlateInput) { throw 'The disclosed actor needs the installed plate inputs.' }
     $env:NWNANALOG_PLATE_ACTOR = (Resolve-Path -LiteralPath $PlateActor).Path
+}
+$env:NWNANALOG_COMBAT_REPORTS = $null
+if ($CombatReports) {
+    if (!$PlateActor) { throw 'Combat packet checks need the independent anchor disclosure.' }
+    $env:NWNANALOG_COMBAT_REPORTS = (Resolve-Path -LiteralPath $CombatReports).Path
 }
 $env:NWNANALOG_PLATE_TLK = $null
 $env:NWNANALOG_PLATE_RECEIPTS = $null
@@ -1029,6 +1035,9 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX combat window=UnderGui duplicate=refused hook=off face=([1-9]\d*)/[1-9]\d*/\1 release=clean$').Count -ne 2 -or
         (Select-String -LiteralPath $sessionLog -Pattern '\[combattext\] (draw fault|capture failed)' -Quiet)) {
         throw 'Missing CX combat text window or font lifetime checks.'
+    }
+    if ($CombatReports -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat packets damage=3 banner=94 serial=5 fonts=matched anchor=available gameObject=absent hook=off live=0').Count -ne 2) {
+        throw 'Missing original combat text receipts or anchor trial.'
     }
     if ($PlateActor -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX held Tab id=\d+ lifetime=\d+/\d+ word=2 pending=1 drawn=1 withdrawn=1$').Count -ne 2) {
         throw 'Missing held Tab feedback for the disclosed actor.'

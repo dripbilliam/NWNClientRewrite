@@ -142,6 +142,7 @@ internal static class NameplateWindowCheck
                 Math.Abs(shown.AnchorX - TextRig.ViewportW * .5f) > .5f || Math.Abs(shown.AnchorY - TextRig.ViewportH * .5f) > .5f)
                 throw new InvalidDataException($"Missing CX projection {shown.AnchorX},{shown.AnchorY}, world={shown.HasWorld}, alpha={shown.Alpha}, fade={shown.DistanceFade}, verts={verts}, {NameplateKnobs.G.Status!()}.");
             if (actor.Damage < 0) NameplateProbeCheck.Run(input, shown, present);
+            else CombatTextReceiptCheck.Original(actor, present);
             NameplateBandCheck.CheckDraw(actor, shown, window, present, verts);
             long draws = NameplateStatsCheck.Drawn(shown, actor.Portrait.Length == 0 ? 0 : 1);
             actor.Visible = false;
