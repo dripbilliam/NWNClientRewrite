@@ -821,6 +821,8 @@ foreach ($sessionLog in $log,$modelLog) {
     }
     if (@(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar viewport=640x360 active=False stock=False rects=0').Count -ne 4 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar grid 640x360 centre=320,180 vertices=[1-9][0-9]* released=True$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar group grip=live anchor=saved relayout=retained restore=matched commands=0 writes=0').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX quickbar binding focus lost=retained keys=refused reentry=').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX quickbar stock slot=[0-9]+ snap=matched released=True$').Count -ne 7 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory quickbar custom=False item=[0-9a-f]+ button=[0-9]+ policy=matched blocked=clean held=1 sticky=1$').Count -ne 4 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX inventory quickbar custom=True item=[0-9a-f]+ button=[0-9]+ policy=matched blocked=clean held=1 sticky=1$').Count -ne 4 -or

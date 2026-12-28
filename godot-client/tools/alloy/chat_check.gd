@@ -215,10 +215,15 @@ static func _overlap(check, world, visit: Dictionary, chat: Dictionary, field: V
 		var button: BaseButton = bar.buttons[slot]
 		if not button.is_visible_in_tree(): continue
 		var center := transform * button.get_global_transform_with_canvas() * (button.size * 0.5)
-		var pos := (field - (center - Vector2(hud.x, hud.y))) / travel
-		if not Rect2(Vector2.ZERO, Vector2.ONE).has_point(pos): continue
+		var origin := field - (center - Vector2(hud.x, hud.y))
+		if not Rect2(Vector2.ZERO, travel).has_point(origin): continue
 		index = int(slot)
-		bar.quickbar_position = pos
+		if bar.cx_window_service():
+			var error: String = ClassDB.class_call_static(&"NwnAlloy", &"cx_bar_open", int(visit.generation),
+					desktop.actor_id, bar.quickbar_id, origin.x, origin.y)
+			if not error.is_empty(): return error
+		else:
+			bar.quickbar_position = origin / travel
 		break
 	if index < 0: return "No reachable CX slot under the chat settings"
 	sample = await _sample(check, world, visit, false, 0, chat.view)

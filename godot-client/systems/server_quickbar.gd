@@ -59,6 +59,7 @@ var _placements: Dictionary = {}
 const CX_CUSTOM := 1
 const CX_HIDDEN := 2
 const CX_LOCK_SLOTS := 4
+const CX_WINDOW_SERVICE := 1 << 8
 
 func set_shortcut_preferences(hover_bind: bool, hidden_bindings: bool, placement: Vector2, positions: Dictionary) -> void:
 	quickbar_hover_bind = hover_bind
@@ -89,6 +90,9 @@ func apply_cx_flags(flags: int) -> void:
 	elif was_custom != custom or (not custom and locked != quickbar_lock_slots):
 		render(shown_page)
 	if quickbar_hidden: admit_shortcuts()
+
+func cx_window_service() -> bool:
+	return _cx_flags >= 0 and bool(_cx_flags & CX_WINDOW_SERVICE)
 
 func custom_quickbar() -> bool:
 	return _cx_flags >= 0 and bool(_cx_flags & CX_CUSTOM)

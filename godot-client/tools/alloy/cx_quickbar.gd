@@ -46,7 +46,8 @@ func _placement() -> Vector2:
 	return panel.quickbar_position
 
 func sync(epoch: int) -> String:
-	var saved := _placement()
+	# CX's window service reads its own placement, including each loose row.
+	var saved := Vector2(-1, -1) if panel.cx_window_service() else _placement()
 	if placement != saved:
 		var first := view < 0
 		generation = epoch
@@ -238,7 +239,7 @@ func input_event(event: InputEvent) -> void:
 		if not event.pressed or ui.chat.keyboard or panel.key_bindings.blocked(): return
 		var code := Bindings.physical(event)
 		if code <= 0: return
-		if not panel.quickbar_hidden or panel.quickbar_hidden_bindings:
+		if panel.cx_window_service() or not panel.quickbar_hidden or panel.quickbar_hidden_bindings:
 			var key := code | (KEY_MASK_META if event.meta_pressed else 0)
 			handled = ClassDB.class_call_static(BACKEND, &"cx_bar_key", generation, owner, view, key,
 				OS.get_keycode_string(key), int(code in [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META]),
@@ -271,6 +272,7 @@ func _receive() -> String:
 			"swap":
 				_submit_swap(int(event[1]), int(event[2]))
 			"move":
+				if panel.cx_window_service(): return "Unexpected desktop placement from the CX window service"
 				var rect: Variant = ClassDB.class_call_static(BACKEND, &"cx_bar_bounds", generation, owner, view, -1)
 				if not rect is Rect2: return str(rect)
 				var extent := Vector2(panel.get_window().size)
@@ -284,7 +286,8 @@ func _receive() -> String:
 # Other game commands ask CX whether this physical chord belongs to a slot.
 # The key event itself still reaches CX once through input_event.
 func shortcut(event: InputEventKey) -> int:
-	if not _current() or not panel.shortcut_input_admitted or (panel.quickbar_hidden and not panel.quickbar_hidden_bindings):
+	if not _current() or not panel.shortcut_input_admitted: return -1
+	if not panel.cx_window_service() and panel.quickbar_hidden and not panel.quickbar_hidden_bindings:
 		return -1
 	var code := Bindings.physical(event)
 	if code <= 0: return -1

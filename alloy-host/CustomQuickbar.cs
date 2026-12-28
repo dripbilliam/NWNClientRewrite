@@ -173,6 +173,9 @@ public static unsafe partial class LiveClient
             *flags = (QuickbarKnobs.Cx ? 1 : 0)
                 | (QuickbarKnobs.Enabled.V && QuickbarKnobs.Hidden.V ? 2 : 0)
                 | (QuickbarKnobs.Enabled.V && QuickbarKnobs.LockSlots.V ? 4 : 0)
+#if NWNANALOG_STANDALONE
+                | (1 << 8) // CX_WINDOW_SERVICE in server_quickbar.gd
+#endif
                 | (QuickbarKnobs.Enabled.V ? 8 | (QuickbarKnobs.Align.V << 4) : 0);
             return 0;
         }
@@ -198,6 +201,13 @@ public static unsafe partial class LiveClient
         {
             var area = QuickbarOwner(generation, owner);
             if (!QuickbarKnobs.Cx) throw new InvalidOperationException("CX quickbar not selected.");
+#if NWNANALOG_STANDALONE
+            if (x != -1 || y != -1)
+            {
+                area.PositionBarTrial(ActiveBar(generation, owner, view), (float)x, (float)y);
+                return 0;
+            }
+#endif
             area.OpenCustomBar(owner, view, (float)x, (float)y);
             return 0;
         }
@@ -487,19 +497,17 @@ internal sealed partial class CustomQuickbar : IDisposable
 
     internal void Focus(bool focused)
     {
+#if !NWNANALOG_STANDALONE
         if (Input.Focused && !focused)
         {
-            // Losing capture is not a drop. Let CX retire the pointer claim
-            // before reading the new button state, then publish on next draw.
             if (Input.Left || QuickbarService.StandaloneMoving || QuickbarService.SlotDragging)
                 Input.Active = false;
             else if (QuickbarService.StandaloneBinding)
-#if NWNANALOG_STANDALONE
-                QuickbarService.StandaloneStopBinding();
-#else
                 QuickbarService.StopBinding();
-#endif
         }
+#endif
+        // The window event reaches CX through UiInputService. The v18 bar
+        // keeps its view and keyboard owner across focus changes.
         Input.Focused = focused;
     }
 

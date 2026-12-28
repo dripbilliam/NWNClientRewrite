@@ -75,61 +75,6 @@ public static unsafe partial class LiveClient
     }
 }
 
-// The trial spans several real stock/custom view lifetimes. It never owns
-// bindings or server policy. Restore only the settings the exercise touches.
-internal sealed class QuickbarTrial : IDisposable
-{
-    private readonly (Knob Field, Action Restore)[] _saved = [
-        Save(QuickbarKnobs.Enabled), Save(QuickbarKnobs.Replace), Save(QuickbarKnobs.Rows),
-        Save(QuickbarKnobs.Arrange), Save(QuickbarKnobs.Size), Save(QuickbarKnobs.GapX), Save(QuickbarKnobs.GapY),
-        Save(QuickbarKnobs.Locked), Save(QuickbarKnobs.LockSlots), Save(QuickbarKnobs.Labels), Save(QuickbarKnobs.Hidden),
-        Save(QuickbarKnobs.Compass), Save(QuickbarKnobs.Placed), Save(QuickbarKnobs.X), Save(QuickbarKnobs.Y)
-    ];
-
-    private static (Knob, Action) Save<T>(Knob<T> knob)
-    {
-        var original = knob.Own;
-        return (knob, () =>
-        {
-            if (EqualityComparer<T>.Default.Equals(knob.Own, original)) return;
-            // If the server took control mid-trial, Set restores the user's
-            // underlying choice without overriding or releasing the hold.
-            if (knob.Enforced) knob.Set(original);
-            else knob.V = original;
-        });
-    }
-
-    internal void Apply(int banks, bool side, float size, float gap, bool locked, bool lockSlots,
-                        bool labels, bool hidden)
-    {
-        if (_saved.Any(entry => entry.Field.Enforced))
-            throw new InvalidOperationException("Cannot exercise a server-controlled layout.");
-        if (banks is < 0 or > QuickbarLayout.Sets || !float.IsFinite(size + gap) ||
-            size is < .5f or > 2f || gap is < 0 or > 12)
-            throw new InvalidDataException("Invalid CX quickbar fixture.");
-        QuickbarKnobs.Enabled.V = true;
-        QuickbarKnobs.Replace.V = banks != 0;
-        QuickbarKnobs.Rows.V = Math.Max(1, banks);
-        QuickbarKnobs.Arrange.V = side ? QuickbarKnobs.SideBySide : QuickbarKnobs.Stacked;
-        QuickbarKnobs.Size.V = size;
-        QuickbarKnobs.GapX.V = gap;
-        QuickbarKnobs.GapY.V = gap;
-        QuickbarKnobs.Locked.V = locked;
-        QuickbarKnobs.LockSlots.V = lockSlots;
-        QuickbarKnobs.Labels.V = labels;
-        QuickbarKnobs.Hidden.V = hidden;
-        QuickbarService.Relayout();
-        QuickbarService.LayoutChanged();
-    }
-
-    public void Dispose()
-    {
-        foreach (var entry in _saved) entry.Restore();
-        QuickbarService.Relayout();
-        QuickbarService.LayoutChanged();
-    }
-}
-
 internal sealed partial class LiveArea
 {
     private bool _checkedBarBinding;
@@ -144,6 +89,22 @@ internal sealed partial class LiveArea
         }
         catch { EndBarTrial(); throw; }
     }
+
+#if NWNANALOG_STANDALONE
+    // Only a private layout trial can place the locked group beneath another
+    // window for an overlap check. CX owns its real bounds and anchor.
+    internal void PositionBarTrial(CustomQuickbar bar, float x, float y)
+    {
+        var layout = QuickbarService.StandaloneLayout;
+        if (_barTrial == null || CustomBar != bar || !bar.Input.Active || !QuickbarService.CxShowing ||
+            QuickbarKnobs.Arrange.V == QuickbarKnobs.Loose || !QuickbarKnobs.Locked.V ||
+            !float.IsFinite(x + y) || x < 0 || y < 0 || layout.W <= 0 || layout.H <= 0 ||
+            x + layout.W > TextRig.ViewportW || y + layout.H > TextRig.ViewportH)
+            throw new InvalidOperationException("Invalid isolated quickbar placement.");
+        QuickbarKnobs.Placement.SavePosition(x, y, layout.W, layout.H, TextRig.ViewportW, TextRig.ViewportH);
+        QuickbarService.Relayout();
+    }
+#endif
 
     internal void EndBarTrial()
     {
@@ -190,7 +151,14 @@ internal sealed partial class LiveArea
 
     private void CheckCustomQuickbar(VkBackend vk, ExtenderLog log)
     {
+#if NWNANALOG_STANDALONE
+        var previousPosition = QuickbarTrial.Position();
+        var owner = QuickbarService.StandaloneInput;
+        if (!UiHostService.StandaloneActive || !TextRig.Ready || TextRig.Atlas == null ||
+            !Theme.IsNative || owner is not { Active: false })
+#else
         if (!UiHostService.StandaloneActive || !TextRig.Ready || !Theme.IsNative)
+#endif
             throw new InvalidOperationException("Missing CX UI, atlas or native theme.");
         var priorWindows = UiHost.Windows.Count;
         long baseline = Draw();
@@ -321,10 +289,29 @@ internal sealed partial class LiveArea
                 bar.Events.Count != 0 || !QuickbarKnobs.Keys[0].V.Contains(" Ctrl+J ", StringComparison.Ordinal) ||
                 QuickbarService.StandaloneShortcut('J', ctrl) != 1 || QuickbarService.StandaloneShortcut('B', 0) != -1)
                 throw new InvalidOperationException("CX did not save the selected chord in its own row.");
+#if NWNANALOG_STANDALONE
+            UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
+            bar.Focus(false);
+            if (!QuickbarService.StandaloneBinding || !UiHost.AnyKeyboardOwner ||
+                QuickbarService.StandaloneKey('J', "J", false, false, false, false))
+                throw new InvalidOperationException("CX binding lost focus ownership or took an unfocused key.");
+            bar.Focus(true);
+            QuickbarService.StandaloneStopBinding();
+            if (QuickbarService.StandaloneBinding || UiHost.AnyKeyboardOwner)
+                throw new InvalidOperationException("CX retained the binding keyboard.");
+#else
             QuickbarService.StopBinding();
+#endif
             bar.Input.Modifiers = 0;
             bar.ConfigureFixture(1, false, 1, 2, false, false, true, false);
             Draw();
+#if NWNANALOG_STANDALONE
+            QuickbarTrial.CheckGroupedMove(bar.Input, () => Draw());
+            var placed = QuickbarTrial.Position();
+            if (bar.Events.Count != 0)
+                throw new InvalidOperationException("Grouping produced a gameplay command.");
+            var (gripX, gripY) = QuickbarTrial.Grip(layout);
+#else
             int gripX = (int)(layout.X + 2), gripY = (int)(layout.Y + layout.H / 2);
             if (!UiHost.DispatchMouseButton(true, 1, gripX, gripY) || !QuickbarService.StandaloneMoving ||
                 !UiHost.DispatchMouseMotion(gripX + 20, gripY - 60) ||
@@ -334,18 +321,35 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException("Missing CX grouped movement.");
             gripX = (int)(layout.X + 2);
             gripY = (int)(layout.Y + layout.H / 2);
+#endif
             if (!UiHost.DispatchMouseButton(true, 1, gripX, gripY) || !QuickbarService.StandaloneMoving)
                 throw new InvalidOperationException("Missing grip before lost focus.");
+#if NWNANALOG_STANDALONE
+            UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
+#endif
             bar.Focus(false);
+#if NWNANALOG_STANDALONE
+            if (QuickbarService.StandaloneMoving || bar.Events.Count != 0 || !bar.Input.Active || UiHost.HasPointerGrab)
+#else
             if (QuickbarService.StandaloneMoving || bar.Events.Count != 0 || bar.Input.Active)
+#endif
                 throw new InvalidOperationException("CX kept a drag or committed movement after focus loss.");
             Draw();
             bar.Focus(true);
             Draw();
             if (!QuickbarService.CxShowing || QuickbarService.StandaloneMoving || bar.Bounds(1).Z <= 0)
                 throw new InvalidOperationException("CX did not resume after focus loss.");
+#if NWNANALOG_STANDALONE
+            if (UiHost.HasPointerGrab || QuickbarTrial.Position() != placed || (layout.X, layout.Y) != (placed.X, placed.Y))
+                throw new InvalidOperationException("Cancelled grip changed the saved quickbar.");
+#endif
             VerifyBoundPress();
             CloseCustomBar();
+#if NWNANALOG_STANDALONE
+            if (QuickbarTrial.Position() != previousPosition || owner.Active || QuickbarService.StandaloneInput != owner ||
+                UiHost.HasPointerGrab || UiHost.AnyKeyboardOwner)
+                throw new InvalidOperationException("Quickbar did not restore the profile and retire its view.");
+#endif
             if (QuickbarService.StandaloneShortcut('J', ctrl) != -1)
                 throw new InvalidOperationException("Retired CX shortcut remained active.");
             if (Settings.Loaded && !SpinWait.SpinUntil(() => KnobFile.Writes > writes &&

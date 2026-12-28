@@ -32,8 +32,9 @@ class LayoutTrial:
 		owner = area.controlled_id
 		bar = source.session.gameplay_ui.desktop.quickbar
 		flags = bar._cx_flags
-		position = bar.quickbar_position
-		positions = bar.quickbar_positions.duplicate()
+		if not bar.cx_window_service():
+			position = bar.quickbar_position
+			positions = bar.quickbar_positions.duplicate()
 
 	func _current() -> bool:
 		return check._same_visit(world, visit) and world.controlled_id == owner \
@@ -46,8 +47,9 @@ class LayoutTrial:
 			owner, banks, int(side), scale, int(locked), int(hidden), int(compass))
 		if issue.is_empty() and not active:
 			active = true
-			bar.quickbar_position = Vector2(-1, -1)
-			bar.quickbar_positions = {}
+			if not bar.cx_window_service():
+				bar.quickbar_position = Vector2(-1, -1)
+				bar.quickbar_positions = {}
 		return issue
 
 	func finish(issue: String) -> String:
@@ -55,8 +57,9 @@ class LayoutTrial:
 		# A retired player releases the trial with its own native party panel.
 		if not _current(): return issue if not issue.is_empty() else "Lost trial quickbar owner"
 		var result := select(-1)
-		bar.quickbar_position = position
-		bar.quickbar_positions = positions
+		if not bar.cx_window_service():
+			bar.quickbar_position = position
+			bar.quickbar_positions = positions
 		active = false
 		if not result.is_empty(): return "Quickbar profile release failed " + result + " " + issue
 		if not issue.is_empty(): return issue
@@ -528,6 +531,23 @@ static func _layouts(check, world, visit: Dictionary, trial: LayoutTrial) -> Str
 		if banks == 2 and issue.is_empty(): issue = await _compass(check, world, visit, "custom")
 		if banks == 1 and issue.is_empty(): issue = await _custom_inputs(check, world, visit)
 		if not issue.is_empty(): return issue
+	if bar.cx_window_service():
+		# Query the live chord owner without firing a gameplay action.
+		var key := InputEventKey.new()
+		key.physical_keycode = KEY_F1
+		key.keycode = KEY_F1
+		key.pressed = true
+		var slot: int = bar.cx_shortcut(key)
+		if slot < 0: return "Missing F1 in the isolated CX profile"
+		issue = trial.select(2, true, 0.85, false, true, true)
+		if not issue.is_empty(): return issue
+		for frame in 150:
+			await RenderingServer.frame_post_draw
+			if not check._same_visit(world, visit): return "Changed visit during hidden CX shortcut check"
+			if bar.quickbar_hidden and bar.shortcut_input_admitted and not bar.is_visible_in_tree(): break
+			if frame == 149: return "Hidden CX bar did not keep its input owner"
+		if bar.cx_shortcut(key) != slot: return "Hidden CX quickbar lost its shortcut"
+		visit.quickbar.hiddenShortcut = slot
 	var id := int(bar.quickbar_id)
 	issue = trial.select(0, false, 1.0, false, false, true)
 	if not issue.is_empty(): return issue

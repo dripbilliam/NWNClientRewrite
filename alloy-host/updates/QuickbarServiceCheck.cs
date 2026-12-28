@@ -3,6 +3,7 @@ using CX.Alloy.Db;
 using CX.Framework;
 using CX.Services.Quickbar;
 using CX.Ui;
+using NWNAnalog.AlloyHost;
 
 namespace NWNAnalog.Upgrade;
 
@@ -232,17 +233,44 @@ internal static class QuickbarServiceCheck
             var overlay = QuickbarService.ExtraFrames;
             if (!WindowSnap.GridShown || overlay.Length != 1 || overlay[0].Count <= 0)
                 throw new InvalidDataException($"Missing drag grid: shown={WindowSnap.GridShown} frames={overlay.Length}.");
-            UiHost.NotifyFocusLost();
+            UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
             present();
-            if (QuickbarService.StandaloneMoving || WindowSnap.GridShown || QuickbarService.ExtraFrames.Length != 0)
+            if (UiHost.HasPointerGrab || QuickbarService.StandaloneMoving || WindowSnap.GridShown || QuickbarService.ExtraFrames.Length != 0)
                 throw new InvalidDataException("Focus loss retained the mover or its grid.");
             Console.WriteLine($"CX quickbar grid {WindowSnap.VpW}x{WindowSnap.VpH} centre={WindowSnap.CentreX},{WindowSnap.CentreY} vertices={overlay[0].Count} released=True");
+            if (!reentry)
+            {
+                var original = QuickbarTrial.Position();
+                var origin = (layout.X, layout.Y);
+                int presses = Pressed.Count, swaps = Swaps.Count;
+                using (var profile = new QuickbarTrial())
+                {
+                    QuickbarTrial.CheckGroupedMove(view, present);
+                    var p = QuickbarTrial.Position();
+                    Console.WriteLine($"CX quickbar group saved={p.X},{p.Y} anchor={p.Anchor} offset={p.OffsetX},{p.OffsetY}");
+                }
+                view.MouseX = x;
+                view.MouseY = y;
+                present();
+                if (QuickbarTrial.Position() != original || (layout.X, layout.Y) != origin ||
+                    QuickbarService.SlotAt(x, y, false) != slot || KnobFile.Writes != writes ||
+                    Pressed.Count != presses || Swaps.Count != swaps || UiHost.HasPointerGrab)
+                    throw new InvalidDataException("Moving the quickbar changed its bindings, profile or ownership.");
+                Console.WriteLine("CX quickbar group grip=live anchor=saved relayout=retained restore=matched commands=0 writes=0");
+            }
             QuickbarService.StartBinding();
             if (!QuickbarService.StandaloneBinding || !UiHost.AnyKeyboardOwner)
                 throw new InvalidDataException("Quickbar could not acquire keyboard.");
             view.MouseX = x;
             view.MouseY = y;
             CheckBinding(view, slot, key, mods);
+            view.Focused = false;
+            UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
+            if (Escape() || Shortcut() || !QuickbarService.StandaloneBinding || !UiHost.AnyKeyboardOwner ||
+                !view.Active || UiHost.HasPointerGrab || Pressed.Count != 2)
+                throw new InvalidDataException("Unfocused bar lost its binding or consumed a key.");
+            view.Focused = true;
+            Console.WriteLine($"CX quickbar binding focus lost=retained keys=refused reentry={reentry}");
             view.Modal = true;
             if (Escape() || !QuickbarService.StandaloneBinding)
                 throw new InvalidDataException("Binding took another window's Escape.");
@@ -359,6 +387,13 @@ internal static class QuickbarServiceCheck
             view.GuiCovered = true;
             Sample(tx, ty, false);
             view.GuiCovered = false;
+            Lift();
+            UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
+            view.Focused = false;
+            Sample(tx, ty, false);
+            if (!view.Active || QuickbarService.SlotDragging || Swaps.Count != 0 || UiHost.HasPointerGrab)
+                throw new InvalidDataException("A lost-focus release dropped a quickbar slot.");
+            view.Focused = true;
             Lift();
             view.Active = false;
             Sample(tx, ty, false);
