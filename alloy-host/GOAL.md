@@ -1899,6 +1899,12 @@ Verified origin/perf/alloy-renderer at fd68430f676420b5206f6f71ed6e1fb45356d2e6 
 
 Self-approve only the existing #46 scope for these two reads on nwnanalog/update-v0186. Keep the optional world interface and access to the existing KeyNames parser and modifier test in managed/Services/Interact/InteractKeys.Bridge.cs. Permit only the two call sites in InteractInput.cs to supply their active world to those reads. Leave InteractCore.cs, the original engine world, registration, chord priority, consumption, Rust gates, classification, selection, queue, feedback and action decisions unchanged. No feedback lifetime hook in this exception.
 
+### 259. Carry forward only the #46 v0.18.6 standalone Interact feedback lifetime
+
+Verified origin/perf/alloy-renderer at f49672ed9b50ae49b1649865e34c2d24bbe2fd4c with matching standalone bundle 2bd57ea13acffa04fbd8d5b246df56865f501f70 before this exception. InteractFeedbackCheck exercised unchanged FeedbackLine.Register, a CX press refusal and the installed Vulkan presentation. Capturing the actual window and calling UiHost.Unregister removed it. Reopening immediately still drew the same 312 text vertices without another message. Repeating with public TextRig.ReleaseFace removed the measured 24px interact owner, yet reopening drew all 312 vertices and reacquired no face. Register still sees the previous held size. There is no public reset of the line, batch, timestamp or held size. The class is nonpartial and this data is private.
+
+Self-approve only the partial declaration of FeedbackLine on nwnanalog/update-v0186. Keep the standalone lifecycle in alloy-host/InteractFeedback.Bridge.cs. Permit calling unchanged Register, retaining and unregistering its exact window, unwinding failed registration and retiring the standalone line, batch, timestamp and held face on release. Preserve the original game startup, Show, sizing, timing, rendering, input, queue and all Interact decisions. No other service or source edits authorized by this exception.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

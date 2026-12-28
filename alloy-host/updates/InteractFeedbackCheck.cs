@@ -21,49 +21,58 @@ namespace NWNAnalog.Upgrade
 
     internal static class InteractFeedbackCheck
     {
-        internal static void Original(Action present)
+        internal static void Lifetime(Action present)
         {
-            if (Environment.GetEnvironmentVariable("NWNANALOG_INTERACT_TRIAL") != "1") return;
             if (!TextRig.Ready || !GameGate.InGame || !KnobFile.Holding)
-                throw new InvalidOperationException("Feedback trial needs an active private UI.");
+                throw new InvalidOperationException("Feedback check needs an active private UI.");
             var before = UiHost.Windows.ToArray();
-            Window Register()
+            void Retired()
             {
-                FeedbackLine.Register();
-                var created = UiHost.Windows.Except(before).Single();
-                if (created.Focusable || created.DrawContent?.Method.DeclaringType != typeof(FeedbackLine))
-                    throw new InvalidDataException("Missing original feedback registration.");
-                return created;
+                if (TextRig.InteractFaces().Length != 0 || !before.SequenceEqual(UiHost.Windows))
+                    throw new InvalidDataException("Interact feedback left a window or face behind.");
             }
-            if (TextRig.InteractFaces().Length != 0) throw new InvalidDataException("Previous Interact face.");
-            var first = Register();
-            int shown;
-            try
+
+            (Window Window, int Shown) Session()
             {
-                var world = InteractWorldDouble.Install();
+                FeedbackLine.RegisterStandalone();
                 try
                 {
-                    if (!world.Press('F')) throw new InvalidDataException("Missing CX press.");
-                    new InteractEngineWorld().ShowLine(world.Lines.Single());
-                }
-                finally { InteractWorldDouble.Restore(); }
-                shown = Vertices(first, present);
-            }
-            finally { UiHost.Unregister(first); }
-            if (shown <= 0 || !before.SequenceEqual(UiHost.Windows))
-                throw new InvalidDataException("Feedback was absent or its window did not retire.");
+                    var window = UiHost.Windows.Except(before).Single();
+                    if (window.Focusable || window.DrawContent == null || TextRig.InteractFaces().Single().Px <= 0)
+                        throw new InvalidDataException("Missing feedback registration.");
+                    bool refused = false;
+                    try { FeedbackLine.RegisterStandalone(); }
+                    catch (InvalidOperationException) { refused = true; }
+                    if (!refused || UiHost.Windows.Except(before).Single() != window)
+                        throw new InvalidDataException("Duplicate feedback admission.");
+                    if (Vertices(window, present) != 0)
+                        throw new InvalidDataException("CX replayed the last area's feedback.");
 
-            var face = TextRig.InteractFaces().Single();
-            TextRig.ReleaseFace(face.Typeface, face.Px, "interact");
-            if (TextRig.InteractFaces().Length != 0) throw new InvalidDataException("Public face release failed.");
-            var second = Register();
-            int reacquired = TextRig.InteractFaces().Length;
-            int retained;
-            try { retained = Vertices(second, present); }
-            finally { UiHost.Unregister(second); }
-            Console.WriteLine($"CX Interact feedback original shown={shown} retained={retained} windows={UiHost.Windows.Count - before.Length} face={face.Px} reacquired={reacquired}");
-            if (!before.SequenceEqual(UiHost.Windows) || retained != shown || reacquired != 0)
-                throw new InvalidDataException("Recheck original feedback retirement.");
+                    var world = InteractWorldDouble.Install();
+                    try
+                    {
+                        if (!world.Press('F')) throw new InvalidDataException("Missing CX press.");
+                        new InteractEngineWorld().ShowLine(world.Lines.Single());
+                    }
+                    finally { InteractWorldDouble.Restore(); }
+                    int shown = Vertices(window, present);
+                    if (shown <= 0) throw new InvalidDataException("Missing CX interaction feedback.");
+                    return (window, shown);
+                }
+                finally
+                {
+                    FeedbackLine.ReleaseStandalone();
+                    FeedbackLine.ReleaseStandalone();
+                    Retired();
+                }
+            }
+
+            Retired();
+            var first = Session();
+            var second = Session();
+            if (first.Window == second.Window || first.Window.DrawContent != null || second.Window.DrawContent != null)
+                throw new InvalidDataException("CX retained a retired feedback draw.");
+            Console.WriteLine($"CX Interact feedback live empty=0,0 duplicate=refused faces=reacquired release=clean shown={first.Shown},{second.Shown}");
         }
 
         private static int Vertices(Window window, Action present)

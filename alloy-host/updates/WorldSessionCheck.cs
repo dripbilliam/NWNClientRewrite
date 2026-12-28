@@ -738,7 +738,7 @@ internal static unsafe class WorldSessionCheck
                         log, hooks, inventory, PresentDialogFrame, area)));
                 LiveClient.CheckDialogPanel(registry, area =>
                     CX.Services.Dialog.DialogService.CheckWindow(log, hooks, reentry, PresentDialogFrame, area));
-                if (!reentry) InteractFeedbackCheck.Original(PresentDialogFrame);
+                InteractFeedbackCheck.Lifetime(PresentDialogFrame);
                 TargetFrameCheck.CheckArea(camera, scene, log, PresentDialogFrame);
                 MouseAimCheck.Run(camera, scene, PresentDialogFrame);
                 MouseFeedbackCheck.Run();
