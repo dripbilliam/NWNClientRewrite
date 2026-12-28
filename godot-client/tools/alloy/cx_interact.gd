@@ -301,9 +301,11 @@ func press(code: int, repeated: bool) -> bool:
 			and not ui.key_bindings.bindings_suspended() and not session.options_capture_active() \
 			and session.enhancement_actor_input_allowed()
 	var modal: bool = ui.modal_order.has_live_top() or not ui.presentation_admitted
+	var source := _source
 	var taken: Variant = ClassDB.class_call_static(BACKEND, &"cx_interact_key", generation, view,
 			code, 1, int(repeated), int(gameplay), int(ui.get_window().has_focus()),
 			int(ui.alloy_keyboard_mode(ui.get_viewport())), int(modal))
+	source.release_press()
 	if taken is int: return taken != 0
 	_failure = str(taken)
 	return true

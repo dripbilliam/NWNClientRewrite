@@ -35,6 +35,8 @@ static func _press(session, before: Dictionary, proof: Dictionary, previous: Dic
 	desktop.request.connect(observe)
 	_key(session.root, true)
 	var first: Variant = session._alloy_renderer.stats().get("interact")
+	var input = session.gameplay_ui.alloy_interact._source
+	var released: bool = is_instance_valid(input) and input._press_scope.is_empty() and input._press_targets.is_empty()
 	_key(session.root, true, true)
 	_key(session.root, false)
 	desktop.request.disconnect(observe)
@@ -63,7 +65,8 @@ static func _press(session, before: Dictionary, proof: Dictionary, previous: Dic
 			or not source.get("replicated", {}).get("nativeHighlightAdmission", false) \
 			or point.size() != 3 or absf(float(point[1]) - 29.0) > 0.11:
 		return "CX did not choose a disclosed front-row DensePerf brazier: " + str(target)
-	var input = session.gameplay_ui.alloy_interact._source
+	if not released or input._interaction_current() or input._interaction_type(target) != 0:
+		return "CX callback target remained eligible after the press"
 	var ids: PackedInt64Array = input.target_area_ids()
 	var player: Dictionary = input.target_object(desktop.actor_id)
 	var object: Dictionary = input.target_object(target)

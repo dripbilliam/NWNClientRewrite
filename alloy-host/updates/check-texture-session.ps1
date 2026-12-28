@@ -753,7 +753,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX Interact policy before-area=19 refused=escape,range corrected=true disconnect=restored writes=0').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX device departure first=area clears=1 sessionDelta=1 camera=released sender=released interact=restored').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX device departure first=disconnect clears=1 sessionDelta=1 camera=released sender=released interact=restored').Count -ne 1 -or
-        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX Interact photo active=refused keyboard=free').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX Interact photo active=refused keyboard=free chord=resolved owner=KeysFree').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX Interact gate gameplay=required focus=required typing=blocked edit=blocked modal=blocked owner=blocked suppress=blocked options=blocked hidden=live F9=once Mouse4=passed resumed=live').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target inputs camera=matched stale=refused keys=3 original=unavailable').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse actions rows=[1-9]\d* duplicate=[1-9]\d* hostile=[1-9]\d* ground=[1-9]\d* rejected=7$').Count -ne 2 -or

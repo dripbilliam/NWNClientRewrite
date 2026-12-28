@@ -375,7 +375,9 @@ public static unsafe partial class LiveClient
         private Exception? _failure;
 
         public KeyNames.WindowKeys? WindowKeys => Active?.Keys;
-        public bool KeysFree => _press != null && _press == Active;
+        private bool CurrentPress => _press != null && _press == Active;
+        bool IInteractPress.WindowAdmitted => CurrentPress;
+        public bool KeysFree => _engine.KeysFree;
         public Vector3 Player { get; private set; }
         public uint Crosshair => Input.Crosshair;
         public uint Lock => Input.Lock;
@@ -387,7 +389,7 @@ public static unsafe partial class LiveClient
             get
             {
                 if (_failure != null) throw new InvalidOperationException("CX Interact world read failed.", _failure);
-                return KeysFree ? _press! : throw new InvalidOperationException("Expired CX Interact press.");
+                return CurrentPress ? _press! : throw new InvalidOperationException("Expired CX Interact press.");
             }
         }
 

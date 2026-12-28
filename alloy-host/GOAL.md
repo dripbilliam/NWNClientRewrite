@@ -1923,6 +1923,12 @@ Verified origin/perf/alloy-renderer at 43c1a567d7ec3fad4fd1993645bc5440be0dd621 
 
 On nwnanalog/update-v0186 permit only an optional native press source in InteractEngineWorld, its declaration and shared input sites for Crosshair, Sees and RefreshQueue. Bind actual current and queued action fields, the live hovered object ID and the existing CX area walkmesh ray in a named press bridge. Keep eye height, button admission, action camera gate and queue bounds in the original CX methods. Release the borrowed press data on all exits. Preserve the original game path, hit query, lock, Rust selection, cancellation and server authority. No fabricated player, panel or area, no new targeting mode and no changes to the pristine checkout.
 
+### 263. Self-approved #46 v0.18.6 Interact keyboard admission
+
+Verified origin/perf/alloy-renderer at 6c9563c4b814d3728af4fc7f5ef59b07ab3e3894 and matching standalone bundle 6c8512321cc81fd580787029b2d57fd5ef593f7c before this exception. InteractKeyCheck.CheckWindow twice observed module=True world=True photo=False app=0 free=False with a press source and an admitted window chord. InteractEngineWorld.KeysFree reads the original app directly after its module and Photo Mode checks. No separate extension or current press input can reach the remaining original-game pointer reads. The host's own Photo Mode veto duplicates the Interact decision.
+
+On nwnanalog/update-v0186 permit one optional input read in InteractEngineWorld.KeysFree after the original module and Photo Mode checks. InteractPress.Bridge.cs may expose only whether this press is still active after actual actor, area and CX window admission. Keep press lifetime checking independent of refusal. Remove the host photo decision. Preserve original game pointers and checks for the game, Photo Mode, Rust gates, chord arbitration, key release, repeat and all action behavior.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

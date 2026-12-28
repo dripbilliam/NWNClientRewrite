@@ -10,7 +10,8 @@ namespace NWNAnalog.Upgrade;
 // Give CX's own test world the installed window key reader. Its existing
 // queue, object facts and action observations stay with the upstream suite.
 internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.WindowKeys keys,
-    IWindowKeymap? game = null, IReadOnlyList<QueuedAction>? queue = null) : IInteractWindow
+    IWindowKeymap? game = null, IReadOnlyList<QueuedAction>? queue = null,
+    InteractEngineWorld? engine = null) : IInteractWindow
 {
     public KeyNames.WindowKeys WindowKeys => keys;
     public Vector3 Player => world.Player;
@@ -18,7 +19,7 @@ internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.Windo
     public IReadOnlyList<QueuedAction> QueuedActions => queue ?? world.QueuedActions;
     public uint Crosshair => world.Crosshair;
     public uint Lock => world.Lock;
-    public bool KeysFree => world.KeysFree;
+    public bool KeysFree => engine?.KeysFree ?? world.KeysFree;
     public bool Sees(Vector3 from, Vector3 to) => world.Sees(from, to);
     public bool SoundExists(string resref) => world.SoundExists(resref);
     public string? GameKeyAction(int code) => game == null ? world.GameKeyAction(code) : GameKeymap.Action(code, game);
@@ -39,7 +40,9 @@ internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.Windo
         {
             InteractKnobs.DoorKey.Set("F9");
             InteractKnobs.Key.Set("Mouse4");
-            InteractInput.Use(new InteractKeyCheck(w, keys));
+            var press = new InteractPressCheck();
+            var engine = new InteractEngineWorld(press);
+            InteractInput.Use(new InteractKeyCheck(w, keys, engine: engine));
             if (f9 <= 0 || mouse != -4 || UiHost.ResolveChord(f9) != InteractInput.Chord ||
                 UiHost.ResolveChord(mouse) != InteractInput.Chord)
                 throw new InvalidDataException("Missing CX Interact shortcut owner.");
@@ -51,18 +54,29 @@ internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.Windo
                         (open ? InteractInput.Chord : null))
                         throw new InvalidDataException($"Unexpected Interact gate for {code}, open={open} photo={photo}.");
             }
+            Expect(true);
+            uint door = w.Door(1.5f);
+            void Refused()
+            {
+                if (engine.KeysFree || WindowInputs.FireInteract(f9, false) ||
+                    WindowInputs.FireInteract(mouse, false) || w.Acts.Count != 0 || w.Lines.Count != 0)
+                    throw new InvalidDataException("An ineligible Interact press fired.");
+                InteractInput.KeyUp(f9);
+                InteractInput.KeyUp(mouse);
+            }
+            Refused();
+            press.WindowAdmitted = true;
             if (photo)
             {
                 if (UiHost.AnyKeyboardOwner || UiHost.AnySuppressChords)
                     throw new InvalidDataException("A separate owner obscured the Photo Mode check.");
-                Expect(false);
-                Console.WriteLine("CX Interact photo active=refused keyboard=free");
+                Refused();
+                Console.WriteLine("CX Interact photo active=refused keyboard=free chord=resolved owner=KeysFree");
                 return;
             }
 
-            Expect(true);
-            var engine = new InteractEngineWorld(new InteractPressCheck());
-            Console.WriteLine($"CX Interact press gate module={GameGate.InModule} world={GameGate.InWorld} photo={photo} app={CX.Services.Camera.CameraService.App()} free={engine.KeysFree}");
+            if (!engine.KeysFree || new InteractEngineWorld().KeysFree)
+                throw new InvalidDataException("Unexpected standalone or unbound Interact gate.");
             Expect(false, gameplay: false);
             Expect(false, focus: false);
             Expect(false, typing: true);
@@ -89,7 +103,6 @@ internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.Windo
                 WindowInputs.PublishSession(true, hudHidden: true);
                 if (GameGate.InGame || !GameGate.InWorld) throw new InvalidDataException("Expected a hidden HUD.");
                 Expect(true);
-                uint door = w.Door(1.5f);
                 if (!WindowInputs.FireInteract(f9, false) || !WindowInputs.FireInteract(f9, true) ||
                     !w.Acts.SequenceEqual([door])) throw new InvalidDataException("Hidden HUD key or repeat.");
                 InteractInput.KeyUp(f9);

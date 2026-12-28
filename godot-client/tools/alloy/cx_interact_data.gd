@@ -220,9 +220,12 @@ func _interaction_thing(source: Dictionary, id: int, kind: int, visible: bool) -
 			lootable, int(usable), int(bool(state.get("hasTransition", false))), master, equipped_by, int(pending),
 			int(bool(state.get("isTrap", false))), int(visible)]
 
-func interaction_area() -> Array:
+func release_press() -> void:
 	_press_scope.clear()
 	_press_targets.clear()
+
+func interaction_area() -> Array:
+	release_press()
 	var scope := _interaction_scope()
 	if scope.is_empty(): return []
 	var position: Variant = session.world.motion.objects.get(session.world.controlled_id, {}).get("render")

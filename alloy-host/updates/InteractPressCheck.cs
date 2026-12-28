@@ -11,6 +11,7 @@ internal sealed class InteractPressCheck : IInteractPress
 {
     private QueuedAction[] _rows = [];
     public ReadOnlySpan<QueuedAction> Actions => _rows;
+    public bool WindowAdmitted { get; set; }
     public uint Hovered => throw new InvalidDataException("Inactive action camera read hover.");
     private (Vector3 From, Vector3 To)? _ray;
 

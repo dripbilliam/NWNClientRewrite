@@ -1,5 +1,4 @@
 using CX.Framework;
-using CX.Services.Camera;
 using CX.Services.Interact;
 using CX.Ui;
 
@@ -16,8 +15,7 @@ internal static partial class WindowInputs
             RustHost.UiWindowChordGateClear(focused, UiHost.AnyKeyboardOwner, UiHost.AnySuppressChords,
                 nuiEditing, typing, modal) == 0) return null;
 
-        var chord = UiHost.ResolveChord(code);
-        return chord == InteractInput.Chord && PhotoModeService.Active ? null : chord;
+        return UiHost.ResolveChord(code);
     }
 
     internal static bool FireInteract(int code, bool repeat)
