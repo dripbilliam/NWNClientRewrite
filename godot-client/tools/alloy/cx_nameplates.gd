@@ -355,6 +355,9 @@ func _deliver_withdrawals(submit: Callable) -> String:
 	_withdrawals.clear()
 	return ""
 
+func feedback_word() -> int:
+	return int(mouseover_feedback_enabled) | (int(_held) << 1)
+
 func sync_frame(world, generation: int, cutscene: bool, options_open: bool, has_lock_mouse: bool) -> String:
 	if not _failure.is_empty(): return _failure
 	if not is_instance_valid(_ui) or _ui.closed or _ui.generation != generation \
@@ -374,7 +377,7 @@ func sync_frame(world, generation: int, cutscene: bool, options_open: bool, has_
 
 	var active := []
 	var eye := [Vector3.ZERO]
-	var word := int(mouseover_feedback_enabled) | (int(_held) << 1)
+	var word := feedback_word()
 	var revision: int = _ui.text.revision
 	error = ClassDB.class_call_static(BACKEND, &"cx_plates_frame", generation, world.area_id, revision,
 			word, int(cutscene), int(options_open), active, eye)
