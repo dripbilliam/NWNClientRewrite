@@ -55,6 +55,14 @@ internal static class StartupCheck
 
         RustHost.RequireStandaloneRecords();
         Console.WriteLine("Standalone managed and native records available, no original executable selected.");
+        if (args is ["--water-original"])
+        {
+            bool ready = PartTable.Resolve();
+            Console.WriteLine($"CX water original resolved={ready} symbol={Native.Sym(SymbolMap.EnableBumpyWater)} bound={PartTable.BumpyWaterResolved} shiny={PartTable.BumpyWaterOn}");
+            if (ready || PartTable.BumpyWaterResolved || PartTable.BumpyWaterOn)
+                throw new InvalidDataException("Unexpected original-game part inputs in the standalone process.");
+            return;
+        }
         if (args is ["--material", var key])
         {
             MaterialInputCheck.Run(key, log);
