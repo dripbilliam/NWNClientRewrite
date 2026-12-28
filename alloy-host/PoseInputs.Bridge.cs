@@ -127,6 +127,19 @@ internal static unsafe class PoseInputs
     private static nint Creature(DbId id) =>
         Live(id) && (SceneDb.ObjFlags[id.Index] & ObjFlag.Creature) != 0 ? Facade.ObjectShell(id) : 0;
 
+    // Both the managed step and the Rust callbacks consult the live registry.
+    // It is removed before the corresponding native model is released.
+    private static nint ReadOwner(DbId id, out StandalonePoseActor actor)
+    {
+        actor = default;
+        if (_source == null || _failure != null || !Live(id)) return 0;
+        try { return _source.TryActor(id, out actor) ? Creature(actor.Owner) : 0; }
+        catch (Exception e) { _failure ??= e; return 0; }
+    }
+
+    internal static DbId RegisteredWearer(DbId id) =>
+        ReadOwner(id, out var actor) != 0 && actor.Owner != id ? actor.Owner : default;
+
     // No exception may cross a native callback. The host checks after animation.
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static byte ReadActor(nint shell, Actor* result)
@@ -135,8 +148,7 @@ internal static unsafe class PoseInputs
         try
         {
             var id = Facade.ObjectId(shell);
-            if (!Live(id) || !_source.TryActor(id, out var a)) return 0;
-            var owner = Creature(a.Owner);
+            var owner = ReadOwner(id, out var a);
             if (owner == 0) return 0;
             *result = new Actor {
                 Owner = owner, Appearance = a.Appearance, Animation = a.Animation,

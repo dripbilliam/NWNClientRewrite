@@ -52,6 +52,7 @@ internal sealed partial class LiveArea
                     {
                         if (churn && frames is >= 4 and < 36 && frames % 2 == 0) FreePieces(doors.Dequeue());
                         if (source.Walking) PoseBody(body, new(2, y += .032f, -.34f), Quaternion.Identity);
+                        source.FirstRead = default;
                         AnimateScene(world, .016f);
                         PoseInputs.Check();
                         var stats = RustHost.TakePoseCheck();
@@ -63,6 +64,9 @@ internal sealed partial class LiveArea
                             throw new InvalidDataException($"CX robe churn={churn} frame={frames} wearer={stats.Steps} " +
                                 $"followed={stats.Followed} garmentReads={source.GarmentReads} clip={clip} at={at}");
                         }
+                        if (frames is 1 or 5)
+                            Console.WriteLine($"CX robe input churn={churn} frame={frames} robeFirst={source.FirstRead == robe} " +
+                                $"behavior={DbAnim.Behavior(robe)} wearer={stats.Steps} followed={stats.Followed}");
                         matches += CheckGarmentPose(root, robe, frames);
                         KindCheck(stats.Steps == 1, "missing or repeated wearer pose");
                     }

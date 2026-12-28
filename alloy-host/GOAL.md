@@ -2019,6 +2019,12 @@ Verified origin/perf/alloy-renderer at 7114da92dbd371d28e3a0172e91e1092778beaec 
 
 On nwnanalog/update-v0186 allow only the movie initializer call site in cx_ffi/src/alloy/seam_assets.rs to use the existing scoped context bridge. Admit MovieRustService only in addition to the existing two services, with its trait implementation and tests in the standalone movie bridge. Preserve original pointer validation, callback installation, record checks, identified executable path and the native MovieRustService implementation. No change to the general service loader, executable identification, other services, original game or pristine checkout.
 
+### 278. Self-approved #62 v0.18.6 registered attachment pose input
+
+Verified origin/perf/alloy-renderer at d7e33f177f26497ae14b35b167ad887345d04af7 with matching isolated bundle 0392e21be19e43573e4f1c369ebd8ddd6e6e2623 before this exception. The native root-only type, AttachAt, SetSynchronizeAnimations and original play calls advanced installed pme0_robe005 pause1 to 0.01599. The project PoseInputs.Bridge.cs supplied the same registered owner for the elf and robe. CX counted one posed wearer, zero attachments posed and zero requests for the garment. Both existing callback pointers are behind the private DbAnim.PoseLayer(int) predicate, which reads only the object's own creature bit. A separate input bridge has no call before that decision. Setting the robe's creature type would introduce a second receiver owner. Calling the service outside the original step would bypass CX's queue and frame guard.
+
+Keep the registered wearer lookup in NWNAnalog PoseInputs.Bridge.cs using the existing source, active world, real live object IDs and actual creature owner. On nwnanalog/update-v0186 permit only the standalone condition at the PoseLayer call in managed/Alloy/Db/DbAnim.cs for an attached, non-grafted model with that distinct registered wearer while the native callbacks are armed. Keep the original creature gate, callbacks, order, clocks, Rust solver, attachment transforms, original game and pristine checkout unchanged. No wearer scheduling change is authorized here.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

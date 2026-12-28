@@ -39,6 +39,7 @@ internal static class PoseSessionCheck
         public DbId Player => root;
         public int CreatureCount => 1;
         public int Reads, PlayerReads, GarmentReads;
+        internal DbId FirstRead;
         internal bool Withdrawn, Walking, Reject, GarmentRetired;
         internal int Footfalls;
         internal Action<DbId>? OnLanding;
@@ -48,7 +49,11 @@ internal static class PoseSessionCheck
         public bool TryActor(DbId obj, out StandalonePoseActor actor)
         {
             Reads++;
-            if (!garment.IsNull && obj == garment) GarmentReads++;
+            if (!garment.IsNull)
+            {
+                if (FirstRead.IsNull && (obj == root || obj == garment)) FirstRead = obj;
+                if (obj == garment) GarmentReads++;
+            }
             if (Reject) throw new InvalidDataException("Actor input control.");
             actor = running
                 ? new(root, 16, 4, 2f, 3.375f, 1, false, true, 1000, 1000, 16, OnLanding == null ? 2 : 9, 9, 0)
