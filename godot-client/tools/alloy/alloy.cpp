@@ -415,7 +415,11 @@ struct Client {
                        WindowKeyDown,
 #endif
                        SpellWindowKey, SpellWindowName);
- int (*cx_spell_table)(int, int64_t, const char**, int, const int32_t*, int, const int32_t*, int, const int32_t*, int);
+ int (*cx_spell_table)(int, int64_t, const char**, int, const int32_t*, int, const int32_t*, int, const int32_t*, int
+#ifdef NWNANALOG_STANDALONE
+                       , int
+#endif
+                       );
  int (*cx_spell_player)(int, int64_t, const int32_t*, int, const int32_t*, int, int);
  int (*cx_spell_class)(int, int64_t, int, const char*, const int32_t*, int, const int32_t*, int, const int32_t*, int, const int32_t*, int, const int32_t*, int);
  int (*cx_spell_state)(int, int64_t, uint32_t, const float*, const int32_t*, int);
@@ -3486,7 +3490,7 @@ Method methods[] = {
  {Op::NoteClose, "note_close", "iii", {"generation", "view", "serial"}},
  {Op::CxSpellBegin, "cx_spell_begin", "ilousI", {"generation", "view", "owner", "player", "character", "keys"}},
 #ifdef NWNANALOG_STANDALONE
- {Op::CxSpellTable, "cx_spell_catalog", "ilaIII", {"generation", "view", "labels", "fields", "costs", "domains"}},
+ {Op::CxSpellTable, "cx_spell_catalog", "ilaIIIi", {"generation", "view", "labels", "fields", "costs", "domains", "class_rows"}},
 #else
  {Op::CxSpellTable, "cx_spell_table", "ilaIII", {"generation", "view", "labels", "fields", "costs", "domains"}},
 #endif
@@ -5153,7 +5157,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     labels[i] = storage[i].c_str();
    }
    rc = client.cx_spell_table(integers[0], signed64, labels.data(), static_cast<int>(size), data.indices(), data.count,
-                              costs.indices(), costs.count, domains.indices(), domains.count);
+                              costs.indices(), costs.count, domains.indices(), domains.count
+#ifdef NWNANALOG_STANDALONE
+                              , integers[6]
+#endif
+                              );
    break;
   }
   case Op::CxSpellPlayer: {

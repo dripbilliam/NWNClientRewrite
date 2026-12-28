@@ -763,6 +763,37 @@ async function guardReputation(session,disclose,targetFields) {
   return {...identity,kind:guard.objectType,position:{x,y:-z,z:y},prior,enemy,cleared};
 }
 
+// Disclose the installed player's pools through the same state owner that
+// receives known-list deltas, physical slot indices and remaining uses.
+function spellSource(actor, source, providers) {
+  const names = ['Str','Dex','Con','Int','Wis','Cha'];
+  const base = names.map(name => source[name]);
+  const current = names.map((_,i) => providers.abilityScore(actor,i));
+  const bonuses = names.map((_,i) => providers.abilityBonus(actor,i));
+  assert.ok([...base,...current,...bonuses,source.Race].every(Number.isInteger));
+  const classes = [];
+  let playerState = {};
+  for (const [position,cls] of source.ClassList.entries()) {
+    const pool = spellClassInfo(actor,position);
+    classes.push({id:cls.Class,level:cls.ClassLevel,school:cls.School ?? 255,
+      domains:[cls.Domain1 ?? 255,cls.Domain2 ?? 255]});
+    const added = [];
+    for (const [level,slots] of pool.memorized.entries()) {
+      for (let index=0;index<slots.length;index++) {
+        const row = memorizedSlotDetails(pool,level,index);
+        if (row) added.push({level,index,spell:row.id,metamagic:row.metamagic,domain:row.domain,ready:row.ready});
+      }
+    }
+    playerState = applyPlayerState(playerState,{
+      knownSpellChanges:[{position,added:pool.known.flat(),removed:[]}],
+      memorizedSlotCounts:[{position,levels:levels(level=>({level,count:pool.memorized[level].length}))}],
+      memorizedSpellChanges:[{position,added,removed:[]}],
+      spontaneousUses:[{position,levels:levels(level=>({level,count:pool.perDay[level]}))}]
+    });
+  }
+  return {replicated:{stats:{classes,racialType:source.Race}},clientAbilityCache:{base,current,bonuses},playerState};
+}
+
 async function snapshot(bic) {
   const resolver = await openLocalModule(install,path.join(install,'data/nwm/Chapter1.nwm'));
   const session = await new ModuleSession(resolver,{
@@ -818,7 +849,7 @@ async function snapshot(bic) {
   const door = session.currentArea.objects.map(id => session.registry.get(id)).find(o => o?.objectType === 10);
   assert.ok(door && door.areaId === actor.areaId);
   const [dx,dy,dz] = door.position;
-  const out = {facts,name:actor.name,doorId:door.id,
+  const out = {facts,spellSource:spellSource(actor,source,providers),name:actor.name,doorId:door.id,
     door:{type:door.objectType,overrideName:door.name,position:{x:dx,y:-dz,z:dy}}};
   if (bic === 'cleric.bic') {
     // Use the actor's restored buttons, which hold this session's object IDs.

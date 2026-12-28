@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CX.Services.Spellbook;
+using NWNAnalog.AlloyHost;
 
 namespace NWNAnalog.Upgrade;
 
@@ -42,6 +43,52 @@ internal static class SpellSnapshotCheck
         return input;
     }
 
+    // Compare the live class producer against independent server records before
+    // letting CX read the published data. The server fixture is never the input
+    // to the class walk being checked.
+    private static void ReceiveClasses(SpellbookInput input, int spells)
+    {
+        using var file = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")!));
+        var catalog = file.RootElement.GetProperty("spellClasses");
+        var rows = catalog.GetProperty("players").GetProperty(input.CharacterKey);
+        if (catalog.GetProperty("count").GetInt32() != input.NumClasses || rows.GetArrayLength() != input.Classes.Length)
+            throw new InvalidDataException("Lost rules or player class count.");
+        input.NumClasses = catalog.GetProperty("count").GetInt32();
+        for (int index = 0; index < input.Classes.Length; ++index)
+        {
+            var raw = rows[index];
+            int[] Words(string key) => raw.GetProperty(key).Deserialize<int[]>()!;
+            var fields = Words("fields");
+            var levels = Words("levels");
+            var slots = Words("slots");
+            SpellbookClassInput Read(int[] values, int[] prepared) => SpellbookClassSource.Read(spells,
+                raw.GetProperty("title").GetString()!, fields, Words("spells"), values, Words("known"), prepared);
+            var row = Read(levels, slots);
+            var expected = input.Classes[index];
+            if (row.ClassId != expected.ClassId || row.Name != expected.Name || row.Level != expected.Level ||
+                row.IsSpellCaster != expected.IsSpellCaster ||
+                row.IsSpellCaster != 0 && JsonSerializer.Serialize(row, Json) != JsonSerializer.Serialize(expected, Json))
+                throw new InvalidDataException($"Class input mismatch for {input.CharacterKey} index {index}.");
+            try
+            {
+                Read(levels[..^1], slots);
+                throw new InvalidDataException("Accepted a truncated class.");
+            }
+            catch (InvalidDataException e) when (e.Message == "Incomplete spell class.") { }
+            if (slots.Length > 0)
+            {
+                slots[1]++;
+                try
+                {
+                    Read(levels, slots);
+                    throw new InvalidDataException("Accepted reordered spell slots.");
+                }
+                catch (InvalidDataException e) when (e.Message == "Out-of-order spell slots.") { }
+            }
+            input.Classes[index] = row;
+        }
+    }
+
     internal static void Run(bool reentry, string[] labels, int[] fields)
     {
         string file = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")
@@ -53,6 +100,7 @@ internal static class SpellSnapshotCheck
         foreach (var player in data.RootElement.EnumerateArray())
         {
             var input = player.GetProperty("facts").Deserialize<SpellbookInput>(Json)!;
+            ReceiveClasses(input, fields.Length / 16);
             var self = new SpellbookTargetInput { Type = 5, OverrideName = player.GetProperty("name").GetString()!, Position = input.PlayerPos };
             uint doorId = player.GetProperty("doorId").GetUInt32();
             var door = player.GetProperty("door").Deserialize<SpellbookTargetInput>(Json)!;

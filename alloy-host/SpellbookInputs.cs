@@ -73,13 +73,17 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly]
     public static int CxSpellTable(int generation, long view, byte** text, int labels,
-        int* fields, int count, int* costs, int costCount, int* domains, int domainCount)
+        int* fields, int count, int* costs, int costCount, int* domains, int domainCount
+#if NWNANALOG_STANDALONE
+        , int classRows
+#endif
+        )
     {
         try
         {
             var session = Spellbook(generation, view);
 #if NWNANALOG_STANDALONE
-            if (text == null || labels <= 0 || fields == null || count < 16 || count % 16 != 0 ||
+            if (classRows is < 1 or > 256 || text == null || labels <= 0 || fields == null || count < 16 || count % 16 != 0 ||
                 labels != count / 16 * 5 || costs == null || costCount != 6 || domainCount < 0 ||
                 domainCount % 10 != 0 || domainCount > 2560 || domainCount > 0 && domains == null)
                 throw new InvalidDataException("Incomplete CX spell catalog.");
@@ -91,6 +95,7 @@ public static unsafe partial class LiveClient
             for (int i = 0; i < domainCount; i += 10)
                 rows.Add((byte)(i / 10), new ReadOnlySpan<uint>(domains + i, 10).ToArray());
             StandaloneSpellCatalog.PublishSession(session.Input, names, new ReadOnlySpan<int>(fields, count));
+            session.Input.NumClasses = classRows;
             session.Input.MetaCosts = meta;
             session.Input.Domains = rows;
 #else
@@ -160,48 +165,12 @@ public static unsafe partial class LiveClient
             var session = Spellbook(generation, view);
             var data = session.Input;
             if (index != session.ClassesReceived || (uint)index >= data.Classes.Length ||
-                fields == null || fieldCount != 10 || levelCount != 20 || levels == null ||
-                spellCount < 0 || spellCount > 0 && spells == null || fields[5] != 0 && spellCount != data.Spells.Length ||
-                knownCount < 0 || knownCount % 2 != 0 || knownCount > 0 && known == null ||
-                slotCount < 0 || slotCount % 6 != 0 || slotCount > 0 && slots == null)
-                throw new InvalidDataException($"Incomplete spell class {index}.");
-            var row = new SpellbookClassInput
-            {
-                ClassId = checked((byte)fields[0]), Level = checked((byte)fields[1]), Name = Text(name),
-                School = checked((byte)fields[2]), Domain1 = checked((byte)fields[3]), Domain2 = checked((byte)fields[4]),
-                IsSpellCaster = fields[5] != 0, MemorizesSpells = fields[6] != 0,
-                SpellbookRestricted = fields[7] != 0, PickDomains = fields[8] != 0, MinCastingLevel = fields[9],
-                SpellLevels = new byte[spellCount], SpellsPerDayLeft = new byte[10], MinAbilityMet = new bool[10],
-                Known = new uint[10][], Memorized = new SpellbookSlotInput?[10][]
-            };
-            for (int i = 0; i < spellCount; i++) row.SpellLevels[i] = checked((byte)spells[i]);
-            var ids = new List<uint>[10];
-            var memory = new List<SpellbookSlotInput?>[10];
-            for (int i = 0; i < 10; i++)
-            {
-                row.SpellsPerDayLeft[i] = checked((byte)levels[2*i]);
-                row.MinAbilityMet[i] = levels[2*i+1] != 0;
-                ids[i] = [];
-                memory[i] = [];
-            }
-            for (int k = 0; k < knownCount; k += 2)
-                ids[known[k]].Add(checked((uint)known[k+1]));
-            for (int k = 0; k < slotCount; k += 6)
-            {
-                var list = memory[slots[k]];
-                if (slots[k+1] != list.Count) throw new InvalidDataException("Out-of-order spell slots.");
-                list.Add(slots[k+2] == -1 ? null : new SpellbookSlotInput
-                {
-                    SpellId = checked((uint)slots[k+2]), MetaType = checked((byte)slots[k+3]),
-                    IsDomain = slots[k+4] != 0, Readied = slots[k+5] != 0
-                });
-            }
-            for (int i = 0; i < 10; i++)
-            {
-                row.Known[i] = ids[i].ToArray();
-                row.Memorized[i] = memory[i].ToArray();
-            }
-            data.Classes[index] = row;
+                fields == null || levels == null || spellCount > 0 && spells == null ||
+                knownCount > 0 && known == null || slotCount > 0 && slots == null)
+                throw new InvalidDataException("Incomplete spell class {index}.");
+            data.Classes[index] = SpellbookClassSource.Read(data.Spells.Length, Text(name),
+                new(fields, fieldCount), new(spells, spellCount), new(levels, levelCount),
+                new(known, knownCount), new(slots, slotCount));
             session.ClassesReceived++;
             return 0;
         }

@@ -8,6 +8,39 @@ const BarCheck = preload("res://tools/alloy/quickbar_spell_check.gd")
 const Bar = preload("res://tools/alloy/quickbar_icons.gd")
 const Data = preload("res://tools/alloy/cx_spell_data.gd")
 
+func _spell_classes(desktop, catalog, parser, players: Array) -> Dictionary:
+	var text = desktop.rules.text
+	desktop.ability_rules.rules = desktop.rules
+	desktop.spell_rules.rules = desktop.rules
+	desktop.spell_rules.abilities = desktop.ability_rules
+	var data := Data.new()
+	data.setup(desktop)
+	var packets := {}
+	for name in ["classes", "racialtypes", "ruleset"]:
+		text.publish_table(name, parser.parse(catalog.read_resource(name, 2017).get_string_from_ascii()))
+		if not parser.failure.is_empty(): return {}
+	var columns := Data.Columns.columns(text.tables.classes)
+	for player in players:
+		var actor: Dictionary = player.spellSource
+		for name in desktop.spell_rules.dependencies(actor):
+			if text.tables.has(name) or not catalog.has_resource(name, 2017): continue
+			text.publish_table(name, parser.parse(catalog.read_resource(name, 2017).get_string_from_ascii()))
+			if not parser.failure.is_empty(): return {}
+		var classes: Array = actor.replicated.stats.classes
+		var received := []
+		var receive := func(index, title, fields, spells, levels, known, slots) -> String:
+			if index != received.size(): return "Spell class index changed"
+			received.append({"title":title, "fields":fields, "spells":spells, "levels":levels, "known":known, "slots":slots})
+			return ""
+		for index in classes.size():
+			var book: Dictionary = actor.playerState.spellbooks[str(index)]
+			var error := data.publish_class(actor, index, classes[index], book, columns, receive)
+			if not error.is_empty():
+				push_error(error)
+				return {}
+		packets[player.facts.characterKey] = received
+	return {"count":text.tables.classes.orderedRows.size(), "players":packets}
+
 func _target_actions(desktop, labels: Array, count: int) -> Array:
 	if not ClassDB.class_has_method(&"NwnAlloy", &"cx_spell_catalog") or ClassDB.class_has_method(&"NwnAlloy", &"cx_spell_table"):
 		return []
@@ -152,8 +185,9 @@ func _read(install: String, path: String) -> bool:
 	var desktop := preload("res://systems/native_game_desktop.gd").new()
 	desktop.rules = rules
 	var actions := _target_actions(desktop, labels, count)
+	var classes := _spell_classes(desktop, catalog, parser, players)
 	desktop.free()
-	if actions.is_empty(): return false
+	if actions.is_empty() or classes.is_empty(): return false
 	var inventory_words := {}
 	for ref in preload("res://tools/alloy/cx_inventory.gd").WORDS:
 		var word: Dictionary = text.fetch_reference(ref)
@@ -161,7 +195,7 @@ func _read(install: String, path: String) -> bool:
 		inventory_words[str(ref)] = str(word.text)
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null: return false
-	file.store_string(JSON.stringify({"labels": labels, "fields": fields, "mouseActions": actions, "bar": bar, "featIcons": feat_icons, "inventoryWords": inventory_words,
+	file.store_string(JSON.stringify({"labels": labels, "fields": fields, "spellClasses": classes, "mouseActions": actions, "bar": bar, "featIcons": feat_icons, "inventoryWords": inventory_words,
 		"inventoryKeys": preload("res://tools/alloy/cx_inventory.gd").KEYS}))
 	file.close()
 	print("Installed CX spell rows ", count, " retained=15 current=16")

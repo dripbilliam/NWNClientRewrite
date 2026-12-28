@@ -84,7 +84,10 @@ func sync(generation: int, view: int, actor: Dictionary) -> String:
 	var feats: Variant = state.get("feats", [])
 	var extra: Variant = state.get("bonusFeats", [])
 	if not books is Dictionary or not feats is Array or not extra is Array: return "Malformed CX spellbook player pools"
+	var catalog := ClassDB.class_has_method(BACKEND, &"cx_spell_catalog")
+	var current: Variant = cache.get("current", abilities.get("current") if abilities is Dictionary else null)
 	var facts := [stats.classes, race, base, bonus, feats, extra, books]
+	if catalog: facts.append_array([current, cache.get("dex")])
 	if _revision == ui.text.revision and facts == _published:
 		ready = true
 		return ""
@@ -94,12 +97,15 @@ func sync(generation: int, view: int, actor: Dictionary) -> String:
 	for cls in stats.classes:
 		var caster := Columns.integer(tables.classes, int(cls.id), "SpellCaster", class_columns)
 		if not caster.ready or not caster.ok: return "Missing SpellCaster for class %d" % int(cls.id)
-		if int(caster.value) == 0 or _exempt(int(cls.id)): continue
+		if int(caster.value) == 0 or not catalog and _exempt(int(cls.id)): continue
+		if catalog:
+			if current == null: return ""
+			if not current is Array or current.size() != 6: return "Malformed CX spell gain abilities"
 		if base == null or race == null: return ""
 		if not Creature.integer(race, 65535): return "Malformed CX spellbook racial type"
 		if not base is Array or base.size() != 6 or not bonus is Array or cache.has("bonuses") and bonus.size() != 6:
 			return "Malformed CX spellbook casting abilities"
-		for component in base + bonus:
+		for component in base + bonus + (current if catalog else []):
 			if not (component is int or component is float) or not Creature.integer(component, 255) and not Creature.integer(-float(component), 128):
 				return "Invalid CX spellbook ability byte"
 		for source in stats.classes:
@@ -112,7 +118,9 @@ func sync(generation: int, view: int, actor: Dictionary) -> String:
 		error = _table(ui.text)
 		if not error.is_empty(): return error
 		_revision = ui.text.revision
-		_published.clear()
+	# The host starts a fresh class array. A failed refresh also invalidates
+	# the old receipt, even if the next player record matches it exactly.
+	_published.clear()
 	error = ClassDB.class_call_static(BACKEND, &"cx_spell_player", generation, view,
 			PackedInt32Array(feats), PackedInt32Array(extra), stats.classes.size())
 	if not error.is_empty(): return error
@@ -120,7 +128,7 @@ func sync(generation: int, view: int, actor: Dictionary) -> String:
 	for index in stats.classes.size():
 		var book: Variant = books.get(str(index), books.get(index, {}))
 		if not book is Dictionary: return "Malformed CX spellbook for class index %d" % index
-		error = _class_data(actor, index, stats.classes[index], book, class_columns)
+		error = publish_class(actor, index, stats.classes[index], book, class_columns, _send_class)
 		if not error.is_empty(): return "CX spellbook class index %d: %s" % [index, error]
 	_published = facts.duplicate(true)
 	ready = true
@@ -176,19 +184,25 @@ func _table(text) -> String:
 			if not spell.ready: return "Unresolved domain %d spell level %d" % [id, level]
 			domains.append(int(spell.value) if spell.ok else -1)
 	for bit in [1, 2, 4, 8, 16, 32]: costs.append(_desktop.rules.meta_cost(bit))
-	return ClassDB.class_call_static(BACKEND, &"cx_spell_catalog" if catalog else &"cx_spell_table", _generation, _view, labels, fields, costs, domains)
+	if catalog:
+		return ClassDB.class_call_static(BACKEND, &"cx_spell_catalog", _generation, _view,
+				labels, fields, costs, domains, text.tables.classes.orderedRows.size())
+	return ClassDB.class_call_static(BACKEND, &"cx_spell_table", _generation, _view, labels, fields, costs, domains)
 
 # The native minimum-ability getter exempts the same class enum as
 # src/spell_book.js spellMinAbilityMet, before looking at SpellCaster.
 static func _exempt(id: int) -> bool:
 	return id >= 11 and id <= 26
 
-func _class_data(actor: Dictionary, index: int, cls: Dictionary, book: Dictionary, lookup: Dictionary) -> String:
+func publish_class(actor: Dictionary, index: int, cls: Dictionary, book: Dictionary, lookup: Dictionary, send: Callable) -> String:
 	var text = _desktop.rules.text
 	var tables: Dictionary = text.tables
 	var id := int(cls.id)
 	var info := Classes.resolve(tables.classes, id, lookup)
-	for key in ["MemorizesSpells", "SpellbookRestricted", "PickDomains", "PickSchool", "MinCastingLevel"]:
+	var catalog := ClassDB.class_has_method(BACKEND, &"cx_spell_catalog")
+	var required := ["MemorizesSpells", "SpellbookRestricted", "PickDomains", "PickSchool"]
+	if not catalog: required.append("MinCastingLevel")
+	for key in required:
 		if info.unknown.has(key): return "Unresolved class field " + key
 	var row: Dictionary = info.fields
 	var caster := Columns.integer(tables.classes, id, "SpellCaster", lookup)
@@ -204,7 +218,8 @@ func _class_data(actor: Dictionary, index: int, cls: Dictionary, book: Dictionar
 			or not Creature.integer(domains[1], 255) or int(row.PickDomains) != 0 and not cls.has("domains"):
 		return "Missing or malformed received domains"
 	var fields := PackedInt32Array([id, int(cls.level), int(school), int(domains[0]), int(domains[1]), int(caster.value),
-			int(row.MemorizesSpells), int(row.SpellbookRestricted), int(row.PickDomains), int(row.MinCastingLevel)])
+			int(row.MemorizesSpells), int(row.SpellbookRestricted), int(row.PickDomains)])
+	if not catalog: fields.append(int(row.MinCastingLevel))
 	var spell_levels := PackedInt32Array()
 	var uses := PackedInt32Array()
 	var known := PackedInt32Array()
@@ -214,6 +229,10 @@ func _class_data(actor: Dictionary, index: int, cls: Dictionary, book: Dictionar
 		if not book.get(key, {}) is Dictionary: return "Invalid received " + key
 	if not book.get("known", []) is Array: return "Invalid received known list"
 	if int(caster.value) != 0:
+		if catalog:
+			var gain := Skills.table_name(tables.classes.orderedRows[id], "SpellGainTable")
+			if not gain.is_empty() and tables.get(gain, {}).get("orderedRows", []).is_empty():
+				return "Missing CX spell gain table " + gain
 		if not _exempt(id):
 			var ability := Classes.ABILITIES.find(row.SpellcastingAbil)
 			score = _desktop.spell_rules.casting_score(actor, ability)
@@ -245,6 +264,11 @@ func _class_data(actor: Dictionary, index: int, cls: Dictionary, book: Dictionar
 			return "Prepared count differs from received slots at level %d" % level
 		uses.append(int(left))
 		uses.append(int(_exempt(id) or score >= 0 and _desktop.spell_rules.casting_minimum_met(score, level)))
+		if catalog and int(caster.value) != 0:
+			var getter = _desktop.spell_rules
+			getter.errors.clear()
+			uses.append(getter.spell_gain(actor, index, level))
+			if not getter.errors.is_empty(): return str(getter.errors[0])
 		for slot in memory.size():
 			var value: Variant = memory[slot]
 			if value == null:
@@ -255,6 +279,10 @@ func _class_data(actor: Dictionary, index: int, cls: Dictionary, book: Dictionar
 					or not _bit(value.get("domain")) or not _bit(value.get("ready")):
 				return "Malformed prepared spell at level %d slot %d" % [level, slot]
 			slots.append_array(PackedInt32Array([level, slot, int(value.spell), int(value.metamagic), int(value.domain), int(value.ready)]))
+	return send.call(index, title, fields, spell_levels, uses, known, slots)
+
+func _send_class(index: int, title: String, fields: PackedInt32Array, spell_levels: PackedInt32Array,
+		uses: PackedInt32Array, known: PackedInt32Array, slots: PackedInt32Array) -> String:
 	return ClassDB.class_call_static(BACKEND, &"cx_spell_class", _generation, _view, index, title,
 			fields, spell_levels, uses, known, slots)
 
