@@ -111,7 +111,7 @@ internal static unsafe class MouseAimCheck
         Console.WriteLine("CX mouse hudCursor frames=10 beforeDraw=matched hidden=held focus=release options=release dialog=release cutscene=release visible=release stale=refused");
     }
 
-    internal static void Run(DbId camera, DbId scene, Action present)
+    internal static void Run(DbId camera, DbId scene, Action present, HookService hooks)
     {
         var wizard = SpellSnapshotCheck.Wizard(out uint id, out _);
         uint player = wizard.PlayerOid;
@@ -150,6 +150,13 @@ internal static unsafe class MouseAimCheck
         try
         {
             MouseLookService.BindWindowAim(generation, view, player, &Read);
+            // The stock service still needs the executable's object API even
+            // with the real action owner, aim reader and module active.
+            if (!RustHost.TargetFireReady || !RustHost.AimAssistReady ||
+                RustHost.TabTargetInit(hooks) || RustHost.TabTargetStats().Ready != 0 ||
+                TabTargetService.Lock != 0 || TabTargetService.Active)
+                throw new InvalidDataException("Unexpected original target admission with a standalone mouse.");
+            Console.WriteLine("CX target stock mouse=live aim=live tab=refused lock=0");
             CheckHud(generation, view, player, camera, present);
             if (!RustHost.AimAssistReady || RustHost.MouseLookReport().AssistReady != 1 ||
                 RustHost.cxrs_mouse_aim_bind(frames.RustHandle, generation, view, player, &Read) != 0)

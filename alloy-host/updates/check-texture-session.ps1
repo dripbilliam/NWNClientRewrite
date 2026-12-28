@@ -765,6 +765,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat completion reads=8 loss=1 order=reversed cycle=stable duplicates=collapsed hidden=excluded self=excluded tell=closed travel=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat keys enter=2 scalar=1 erase=2 copy=1 cut=1 paste=1 slash=2 cancel=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target stock mouse=refused assist=off tab=refused lock=0 callbacks=0').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target stock mouse=live aim=live tab=refused lock=0').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX Interact feedback live empty=0,0 duplicate=refused faces=reacquired release=clean shown=[1-9]\d*,[1-9]\d*$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX Interact policy before-area=19 refused=escape,range corrected=true disconnect=restored writes=0').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX device departure first=area clears=1 sessionDelta=1 camera=released sender=released interact=restored').Count -ne 1 -or
