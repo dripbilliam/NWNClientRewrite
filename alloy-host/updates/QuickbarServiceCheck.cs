@@ -84,21 +84,34 @@ internal static class QuickbarServiceCheck
             QuickbarKnobs.Rows.SetTransient(3);
             QuickbarKnobs.Arrange.SetTransient(reentry ? QuickbarKnobs.Loose : QuickbarKnobs.Stacked);
             view.Focused = view.HasCreature = view.AiActive = true;
+            if (QuickbarKnobs.Replace.Enforced || QuickbarKnobs.Hidden.Enforced)
+                throw new InvalidDataException("Cannot switch a server-controlled quickbar.");
+            QuickbarKnobs.Replace.SetTransient(false);
+            QuickbarTrial.CheckCompassSetting();
+            QuickbarKnobs.Hidden.SetTransient(true);
+            QuickbarTrial.CheckCompassSetting();
+            if (view.Active || UiHost.Windows.Any(QuickbarService.IsBar))
+                throw new InvalidDataException("Compass required an active custom view.");
+            QuickbarKnobs.Hidden.SetTransient(false);
+            QuickbarKnobs.Replace.SetTransient(true);
             bool compass = QuickbarKnobs.Compass.V;
             try
             {
                 QuickbarKnobs.Compass.SetTransient(false);
-                bool inactive = QuickbarService.StandaloneCompass();
+                if (QuickbarService.StandaloneCompass())
+                    throw new InvalidDataException("Compass hide lost before bar admission.");
                 view.Active = true;
                 present();
-                bool active = QuickbarService.StandaloneCompass();
-                Console.WriteLine($"CX compass original master={QuickbarKnobs.Enabled.V} preference={QuickbarKnobs.Compass.V} inactive={inactive} active={active} gameGui={GameGate.InGameGui}");
+                if (QuickbarService.StandaloneCompass())
+                    throw new InvalidDataException("Compass hide lost on the CX window tick.");
             }
             finally
             {
                 QuickbarKnobs.Compass.SetTransient(compass);
                 QuickbarService.StandaloneCompass();
             }
+            QuickbarTrial.CheckCompassSetting();
+            Console.WriteLine($"CX compass reentry={reentry} stock=live hidden=live custom=live master=stock held=honored released=restored");
             if (WindowSnap.VpW != TextRig.ViewportW || WindowSnap.VpH != TextRig.ViewportH ||
                 WindowSnap.CentreX != TextRig.ViewportW * .5f || WindowSnap.CentreY != TextRig.ViewportH * .5f ||
                 WindowSnap.EdgeThresh <= 0 || WindowSnap.GridPx <= 0)
@@ -548,6 +561,9 @@ internal static class QuickbarServiceCheck
         var input = _input ?? throw new InvalidDataException("No quickbar service.");
         QuickbarService.ReleaseStandalone();
         _input = null;
+        try { QuickbarService.StandaloneCompass(); throw new InvalidDataException("Detached compass accepted."); }
+        catch (InvalidOperationException e) when (e.Message == "No standalone quickbar.") { }
+        Console.WriteLine("CX compass detached=refused");
         try { input.Active = true; throw new InvalidDataException("Released input reactivated."); }
         catch (InvalidOperationException) { }
         try { QuickbarService.InstallStandalone(log, hooks, input); throw new InvalidDataException("Late registration accepted."); }

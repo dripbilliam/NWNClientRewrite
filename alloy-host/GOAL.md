@@ -2049,6 +2049,12 @@ Verified origin/perf/alloy-renderer at 2a80c7bf21bdc3fbe50be9d697033122ef4b5741 
 
 Allow only a partial declaration on managed/Ui/UiHostService.cs on nwnanalog/update-v0186, the active Vulkan window recorder at DrawGear's GL check and the application's synchronous Resume callback at ResumeFromOptions. Keep startup through the original Initialize. Keep access, actual per-window vertex observation, hover, catalog binding, release and the exact UiInputService.MenuWindowAt delegate in project bridge files. Preserve original game registration, all native gear and panel decisions, actual glyph baking, layout, drawing, press, release, routing and existing session gates. No simulated engine panel, hidden GL context, replacement hit test, Rust or pristine edits.
 
+### 283. Self-approved #39 v0.18.6 standalone compass destination
+
+Verified origin/perf/alloy-renderer at c40580526c8eef5c101a3715d7aab5055a0938c6 with matching isolated bundle d74abf908e986c243b9306ea7b520237f97a7e42 before this exception. QuickbarCompass.Bridge.cs invoked the original ApplyCompass and read its applied result, supplying no state override. In both installed catalogs on entry and reentry, Enabled was true and Compass was false. Before the custom view and again after a presented frame with the registered window the result remained true, with InGameGui zero. The method requires LiveGuiInGame before applying a change. It cannot reach a game GUI through the original app manager here. Waiting for the original window tick fails the same way and the stock HUD need not have a custom window at all.
+
+On nwnanalog/update-v0186 permit only conditional exclusion of the original GUI pointer requirement and the two original GUI notifications inside managed/Services/Quickbar/QuickbarService.cs ApplyCompass for the standalone target. Keep the one existing rule, edge check, assignment and Sleep reset. QuickbarCompass.Bridge.cs returns the applied state synchronously before HUD presentation. Keep the CX preference and server control authoritative, preserve the original game path and do not change any Rust code, generated views, pristine sources or other bar behavior.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
