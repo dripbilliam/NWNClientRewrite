@@ -64,6 +64,7 @@ internal static class ModuleSessionCheck
                 finally { TexRegistry.Release(image); }
             }
             finally { ModelCache.Release(model); }
+            Console.WriteLine($"CX original menu gear surface={RustHost.UiHostGearSurface} visible={CX.Ui.UiHostService.GearVisible} rect={CX.Ui.UiHostService.GearRect} atlas={CX.Ui.TextRig.Ready}");
             SettingsKeyCheck.Run(() => SettingsFrameCheck.Present(window, log),
                 () => SettingsFrameCheck.Present(window, log, missing: true),
                 () => SettingsFrameCheck.Present(window, log, peek: true));
