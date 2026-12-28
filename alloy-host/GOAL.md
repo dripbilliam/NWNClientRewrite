@@ -2133,6 +2133,12 @@ Verified origin/perf/alloy-renderer at 3233629af4402daf2910ed7b0fa4ad3604fd0d40 
 
 On nwnanalog/update-v0186 permit only a partial declaration and the two standalone source calls inside BandWords.Read, plus sharing the existing Rust damage row walk and column name with a separate band_bridge.rs module. Preserve executable access and the same managed read loop, Refresh, generation and PlateLayout. Use the existing CX column lookup, blank and integer readers, TLK image, reference split, lookup and engine text conversion. The project BandWords.Bridge.cs binds the actual physical table, active language, server overrides, publication and release. Permit only clearing stale captions on source withdrawal and teardown, with the original Stale signal on changes. No cache injection, new caption logic, invented game objects, damage estimation or independent resolver.
 
+### 297. Bind the scoped portrait catalog to the v0.18.6 nameplate window
+
+Verified origin/perf/alloy-renderer at 74ca08117d5fad3931d7bd5acf6744b47534308e and matching standalone bundle 672bd8f5cd8cb7de376da10a25b15c51b575c1df before this carry-forward of the #39 portrait approval. NameplatePortraitCheck wrapped the registered window with the existing ChatPortraits catalog and exercised a real medium portrait on the retained Wizard disclosure. The texture was resident at 64x128 on all four visits. The actual plate had its key and submitted 1554 vertices but the catalog held nothing and there was no portrait command. DrawPortraits exits on AurTex.Ready. The original ResolveTid then requires the unavailable _aurGet function. A project wrapper cannot supply either game resource. The existing TextRig.ResolvePortraitTid already reads the active catalog and accepts the medium key unchanged.
+
+Permit only the standalone readiness and texture input at the two calls in NameplateService.DrawPortraits on nwnanalog/update-v0186. Bind the existing ChatPortraits owner at window startup and release in project NameplateService.Bridge.cs. Keep the original executable reads, requested medium resref, visibility, draw order, geometry, sampler and rendering. No texture manager flags or pointers, new lookup rules, independent cache or changes to TextRig.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

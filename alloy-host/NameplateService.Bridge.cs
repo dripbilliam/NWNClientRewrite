@@ -9,6 +9,13 @@ namespace CX.Services.Nameplate;
 public sealed unsafe partial class NameplateService
 {
     internal static PlateInput? StandaloneInput { get; private set; }
+    internal static ChatPortraits? PlateArt { get; private set; }
+
+    private static void RequirePortraitSource()
+    {
+        if (PlateArt == null || TextRig.RecordingPortrait != PlateArt)
+            throw new InvalidOperationException("No active nameplate portrait catalog.");
+    }
     internal static bool StandaloneActive => StandaloneInput != null && _plates != null;
 
     // Initialize owns process-wide policy. Each area lends its UI, catalog and
@@ -30,6 +37,7 @@ public sealed unsafe partial class NameplateService
         {
             _chrome.Skin.Raw.BindCatalog(catalog);
             RegisterWindow();
+            PlateArt = new ChatPortraits(_plates!);
             // The first notes can arrive before the first Draw. ApplyMaster
             // clears the table on an edge, so take the initial edge here.
             ApplyMaster(NameplateKnobs.Enabled.V);
@@ -45,6 +53,9 @@ public sealed unsafe partial class NameplateService
         try
         {
             if (_plates != null) UiHost.Unregister(_plates);
+            PlateArt?.Dispose();
+            PlateArt = null;
+            if (_plates != null) _plates.DrawContent = null;
             _plates = null;
             NameplateKnobs.G.Status = null;
             ApplyMaster(false);

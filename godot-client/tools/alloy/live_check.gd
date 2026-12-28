@@ -534,7 +534,7 @@ static func _plate_sources(session_ui, world, registry, visit: Dictionary, frame
 			if word is String and not word.is_empty(): report.localized += 1
 		if report.localized == 0 or Source.damage_word(session_ui.text, bands.size()) != null:
 			return "Missing damage table or invalid row accepted " + str(report)
-	if str(actor.get("portraitRef", "")) in ["", "****"] and str(actor.get("portraitBase", "")) in ["", "****", "<null>"]:
+	if session_ui.desktop.rules.portrait(received, 3).is_empty():
 		return "Neither custom nor table portrait disclosed " + str(report)
 	var error := _check_plate_hook(world, actor, report)
 	if not error.is_empty(): return error

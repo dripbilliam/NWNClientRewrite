@@ -22,7 +22,7 @@ signal combat_received(scope: Array, witness: Array, line: PackedByteArray, font
 var _scope: Array = []
 var _revision := -1
 var _languages := {}
-var _band_inputs := false
+var _native_sources := false
 var _live := false
 var _withdrawals: Array[Array] = []
 var _held := false
@@ -40,7 +40,7 @@ var _failure := ""
 
 func setup(ui) -> void:
 	_ui = ui
-	_band_inputs = ClassDB.class_exists(BACKEND) and ClassDB.class_has_method(BACKEND, &"cx_plate_bands")
+	_native_sources = ClassDB.class_exists(BACKEND) and ClassDB.class_has_method(BACKEND, &"cx_plate_bands")
 	ui.speech_received.connect(_receive)
 	ui.quick_chat_received.connect(_quick_chat)
 	ui.speech_source_retired.connect(_withdraw)
@@ -177,6 +177,11 @@ func feedback_targets(ids: Array, hovered: int, held: bool, sweep: bool) -> void
 		_pointer = pointer
 	_held = held
 
+# Note and NoteBubble capture the portrait once. Keep a table-backed
+# receipt pending until the actual portrait publication has arrived.
+static func portrait_ready(facts: Dictionary, portrait: String, tables: Dictionary) -> bool:
+	return not portrait.is_empty() or not facts.has("portrait") or facts.portrait < 0 or tables.has("portraits")
+
 func _publish(id: int, eye: Vector3, submitted: Dictionary) -> String:
 	if submitted.has(id): return ""
 	var facts := Objects.object_facts(_ui, _world, id)
@@ -190,21 +195,20 @@ func _publish(id: int, eye: Vector3, submitted: Dictionary) -> String:
 	# The target frame caches its first complete metadata for this identity.
 	# Nameplate positions and combat feedback remain live during a table load.
 	var named: bool = facts.type != 5 or facts.has("first")
-	var portrait_ready: bool = not portrait.is_empty() or not facts.has("portrait") \
-			or facts.portrait < 0 or _ui.text.tables.has("portraits")
+	var ready := portrait_ready(facts, portrait, _ui.text.tables)
 	var error: String = ClassDB.class_call_static(BACKEND, &"cx_plate_object", _scope[1], id,
 			facts.nativeLifetime, facts.knownLifetime, facts.type, facts.position, int(facts.visible),
 			int(anchor != null), anchor if anchor != null else Vector3.ZERO, int(plated),
 			int(facts.get("attitude", 0)), int(facts.get("damage", -1)), int(facts.get("overrideMode", 0)),
 			facts.get("name", ""), facts.get("first", ""), facts.get("last", ""), facts.get("overrideName", ""),
-			facts.get("overrideText", ""), portrait, int(named and portrait_ready))
+			facts.get("overrideText", ""), portrait, int(named and ready))
 	if error.is_empty():
-		submitted[id] = {"witness":witness, "named":named}
+		submitted[id] = {"witness":witness, "named":named, "portrait_ready":not _native_sources or ready}
 	return error
 
 func _note_ready(submitted: Dictionary, witness: Array) -> bool:
 	var current: Dictionary = submitted.get(witness[0], {})
-	return current.get("witness") == witness and current.named
+	return current.get("witness") == witness and current.named and current.portrait_ready
 
 func _note(witness: Array) -> String:
 	return ClassDB.class_call_static(BACKEND, &"cx_plate_note", _scope[1], witness[0], witness[1], witness[2])
@@ -286,7 +290,8 @@ func _speaker_ready(event: Dictionary, eye: Vector3, submitted: Dictionary) -> b
 	if not _failure.is_empty() or event.scope != _scope: return false
 	var id: int = event.source.id
 	_failure = _publish(id, eye, submitted)
-	return _failure.is_empty() and submitted.get(id, {}).get("witness") == event.witness
+	var current: Dictionary = submitted.get(id, {})
+	return _failure.is_empty() and current.get("witness") == event.witness and current.portrait_ready
 
 # The original talk handler passes a different per-character factor on 11.
 static func per_char(channel: int) -> float:
@@ -353,13 +358,13 @@ func sync_frame(world, generation: int, cutscene: bool, options_open: bool, has_
 			word, int(cutscene), int(options_open), active, eye)
 	if not error.is_empty(): return error
 	if not eye[0] is Vector3 or not eye[0].is_finite(): return "Invalid CX nameplate camera position"
-	if _band_inputs:
+	if _native_sources:
 		error = _publish_language(_ui.text.base, false)
 		if not error.is_empty(): return error
 		error = _publish_language(_ui.text.custom, true)
 		if not error.is_empty(): return error
 	if not _live or _revision != revision:
-		if _band_inputs:
+		if _native_sources:
 			error = _publish_bands()
 			if not error.is_empty(): return error
 		else:

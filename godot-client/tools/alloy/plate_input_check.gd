@@ -324,6 +324,14 @@ func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> 
 		check(damage_bands.portrait == "po_el_m_06_m" and \
 				(catalog.has_resource(damage_bands.portrait, 3) or catalog.has_resource(damage_bands.portrait, 2033)),
 				"Disclosed Wizard medium portrait " + str(damage_bands.portrait))
+		check(Plates.portrait_ready(actor_facts.replicated, damage_bands.portrait, text.tables),
+				"Disclosed portrait available before table publication")
+	var portraits := TwoDA.new().parse(catalog.get_resource("portraits", 2017).get_string_from_ascii())
+	var by_row := {"portrait":0}
+	check(not Plates.portrait_ready(by_row, "", text.tables), "Keep table-backed portrait request pending")
+	text.publish_table("portraits", portraits)
+	check(Plates.portrait_ready(by_row, "", text.tables) and Plates.portrait_ready({}, "", {}),
+			"Release table-backed request after publication and admit portraitless receipts")
 	var actor: Dictionary = quick.speaker
 	var id := int(actor.id)
 	var voices := Voices.new()

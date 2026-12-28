@@ -157,6 +157,7 @@ internal static unsafe class NameplateBandCheck
         var before = CX.Ui.UiHost.Windows.ToArray();
         NameplateWindowCheck.Inactive();
         NameplateService.InstallStandalone(log, input);
+        var art = NameplatePortraitCheck.Art;
         try
         {
             var table = Environment.GetEnvironmentVariable("NWNANALOG_PLATE_RECEIPTS")!;
@@ -168,14 +169,22 @@ internal static unsafe class NameplateBandCheck
             who.Portrait = rows.Portrait ?? throw new InvalidDataException("Missing retained Wizard portrait.");
             var window = CX.Ui.UiHost.Windows.Except(before).Single();
             NameplateWindowCheck.CheckDisclosure(input, who, model, window, present);
+            NameplatePortraitCheck.Withdrawal(input, who, window, present);
         }
         finally { NameplateService.ReleaseStandalone(); }
         NameplateWindowCheck.Inactive();
+        NameplatePortraitCheck.Empty(art);
+        Console.WriteLine("CX plate portrait absent=quiet hidden=empty withdrawal=empty missing=failed replacement=exact release=clean");
     }
 
     internal static void CheckDraw(PlateObject actor, PlateTable.Entry shown, CX.Ui.Window window, Action present, int verts)
     {
-        if (actor.Damage < 0) return;
+        if (actor.Damage < 0)
+        {
+            NameplatePortraitCheck.Empty(NameplatePortraitCheck.Art);
+            return;
+        }
+        verts = NameplatePortraitCheck.Check(shown, window, present);
         if (shown.Damage != actor.Damage || !NameplateKnobs.HealthBand.V ||
             PlateLayout.BandText(BandWords.Current, shown.Damage) != "Uninjured" ||
             !NameplateKnobs.HealthBand.Enforce("0"))
@@ -186,7 +195,6 @@ internal static unsafe class NameplateBandCheck
         int restored = InteractFeedbackCheck.Vertices(window, present);
         if (plain <= 0 || plain >= verts || restored != verts || actor.Identity != shown.Identity)
             throw new InvalidDataException($"Damage submission {verts}/{plain}/{restored}.");
-        NameplatePortraitCheck.Check(shown, window, present);
         Console.WriteLine($"CX damage disclosure id={actor.Id} lifetime={actor.NativeLifetime}/{actor.KnownLifetime} level={shown.Damage} vertices={verts}/{plain}/{restored}");
     }
 

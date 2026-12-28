@@ -1028,6 +1028,11 @@ foreach ($sessionLog in $log,$modelLog) {
     if ($PlateActor -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX damage disclosure id=\d+ lifetime=\d+/\d+ level=0 vertices=([1-9]\d*)/[1-9]\d*/\1$').Count -ne 2) {
         throw 'Missing CX submissions for the disclosed damage byte.'
     }
+    if ($PlateActor -and (
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX plate portrait name=po_el_m_06_m resident=64x128 vertices=[1-9]\d* quads=1 sampler=texture disabled=empty restored=1$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX plate portrait absent=quiet hidden=empty withdrawal=empty missing=failed replacement=exact release=clean').Count -ne 2)) {
+        throw 'Missing CX nameplate portrait ownership or release.'
+    }
     if ($CheckPlateInput -and (
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX damage original installed=6 rust=-1 tlk=6409 generation=advanced captions=0').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX damage installed=6 physical=matched cache=retained override=colored restored=6 sparse=3 cap=256 withdrawal=empty truncated=refused republish=6').Count -ne 2)) {

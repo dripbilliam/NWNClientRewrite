@@ -77,10 +77,6 @@ static func object_facts(ui, world, id: int) -> Dictionary:
 		if name != null: facts.name = ui.text.name(name, id)
 	if state.has("portrait"):
 		facts.portrait = int(state.portrait)
-		var portraits: Array = ui.text.tables.get("portraits", {}).get("orderedRows", [])
-		if facts.portrait >= 0 and facts.portrait < portraits.size():
-			facts.portraitBase = Rules.cell(portraits[facts.portrait], "BaseResRef")
-	if state.has("portraitRef"): facts.portraitRef = state.portraitRef
 	var misc: Dictionary = state.get("light", {})
 	if misc.has("field264"): facts.field264 = misc.field264
 	if misc.has("field26c"): facts.field26c = int(misc.field26c)

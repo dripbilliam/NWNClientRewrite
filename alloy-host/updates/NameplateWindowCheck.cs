@@ -17,6 +17,7 @@ internal static class NameplateWindowCheck
     internal static void Inactive()
     {
         NameplateBandCheck.Empty();
+        if (NameplateService.PlateArt != null) throw new InvalidDataException("Active nameplate artwork after teardown.");
         if (NameplateService.StandaloneActive || NameplateService.StandaloneInput != null ||
             NameplateKnobs.G.Status != null || NameplateService.Suppressing || Advertised() != 0 ||
             RustHost.NameplateArmed() || RustHost.NameplateChatHooked())
@@ -142,6 +143,7 @@ internal static class NameplateWindowCheck
             actor.Visible = false;
             if (InteractFeedbackCheck.Vertices(window, present) != 0 || Entry() != first)
                 throw new InvalidDataException("Hidden object drew or lost its live feedback.");
+            NameplatePortraitCheck.Empty(NameplatePortraitCheck.Art);
             actor.Visible = true;
             DbCamera.SetPosition(input.Camera, actor.Position - Vector3.UnitZ * 6);
             if (InteractFeedbackCheck.Vertices(window, present) != 0 || Entry() != first)
