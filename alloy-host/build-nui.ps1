@@ -67,7 +67,7 @@ try {
     $exports = @(
         'nk_input_begin','nk_input_motion','nk_input_button','nk_input_end','nk_begin_titled','nk_end','nk_window_find',
         'nk_layout_space_begin','nk_layout_space_end','nk_layout_space_push',
-        'nk_layout_row_dynamic','nk_widget_bounds','nk_label','nk_label_wrap','nk_button_label',
+        'nk_layout_row_dynamic','nk_widget_bounds','nk_label','nk_button_label',
         'nk_input_scroll','nk_input_unicode','nk_input_key',
         'nk_window_is_closed','nk_window_close','nk_window_collapse','nk_window_get_bounds','nk_window_set_bounds',
         'nk_window_is_collapsed','nk_layout_row_template_begin','nk_layout_row_template_push_dynamic',

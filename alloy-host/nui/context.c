@@ -9,11 +9,19 @@
 #define NK_INCLUDE_DEFAULT_ALLOCATOR
 #define NK_INCLUDE_VERTEX_BUFFER_OUTPUT
 #define NK_INCLUDE_FONT_BAKING
+/* The converter must call this entry point to reach CX's glyph handler. */
+struct nk_draw_list;
+struct nk_user_font;
+struct nk_rect;
+struct nk_color;
+extern __declspec(noinline) void nk_draw_list_add_text(struct nk_draw_list *,
+    const struct nk_user_font *, struct nk_rect, const char *, int, float, struct nk_color);
 #define NK_IMPLEMENTATION
 #include "nuklear.h"
 
 #define API __declspec(dllexport)
 #include "NuiScrollbars.Bridge.h"
+#include "NuiColor.Bridge.h"
 
 /* Read the active panel after begin, including actual group/list deductions.
  * Scroll and clipping are applied by Nuklear when the widget consumes its box. */

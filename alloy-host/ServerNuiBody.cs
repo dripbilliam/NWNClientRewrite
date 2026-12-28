@@ -13,10 +13,6 @@ namespace NWNAnalog.AlloyHost;
 // same server elements supply the native Nuklear calls under CX traversal.
 internal sealed unsafe partial class ServerNuiBody : IDisposable
 {
-    [System.Runtime.InteropServices.DllImport(NuklearContext.Library)]
-    private static extern void nk_label_wrap(nint ctx,
-        [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPUTF8Str)] string text);
-
     private readonly ServerNuiWindow _window;
     private readonly Func<uint, string> _text;
     private readonly string _name;
@@ -254,10 +250,11 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
                         case "list": ListRows(ctx, element, id, active); break;
                         case "chart": Chart(ctx, element, id, index, active); break;
                         case "spacer": nk_spacer(ctx); break;
-                        case "label": case "text":
-                            if (_window.ErrorTitle != null && element.Equals(_window.Root))
-                                nk_label_wrap(ctx, RawString(element, "value"));
-                            else nk_label(ctx, Label(Member(element, "value"), index), TextLeft);
+                        case "text":
+                            NuiColorInput.Text(ctx, Label(Member(element, "value"), index));
+                            break;
+                        case "label":
+                            nk_label(ctx, Label(Member(element, "value"), index), TextLeft);
                             break;
                         case "button":
                             if (nk_button_label(ctx, Label(Member(element, "label"), index)) != 0 && active && id.Length != 0)

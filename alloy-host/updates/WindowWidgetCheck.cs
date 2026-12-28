@@ -23,6 +23,7 @@ internal static class WindowWidgetCheck
         using var owner = open();
         nint ctx = owner.Live.Context;
         WindowSolverCheck.Start(log, ctx);
+        WindowColorCheck.Start(log, owner.Live);
         string id = child.GetProperty("id").GetString()!;
         var layout = child.GetProperty("layout");
         long frames = NuiFlush.StandaloneFrames, commands = NuiFlush.StandaloneCommands;
