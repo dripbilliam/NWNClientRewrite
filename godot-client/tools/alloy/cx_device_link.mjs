@@ -11,9 +11,11 @@ export const isCxCommand=kind=>kind==='cx-property'||kind==='cx-contact'||kind==
 
 // ClientApi.SendAscii reserves exactly three bytes for p, major and minor.
 function asciiPacket({minor,ascii},contact){
+ // ServerPolicy.Emit owns the UI event contents. The action and separator
+ // can extend a full policy value beyond 64 KiB. The peer fragments the frame.
  if(minor!==(contact?70:72)||typeof ascii!=='string'||!ascii.length||
-    ascii.length>(contact?254:65535)||/[^\x20-\x7e]/.test(ascii)||
-    (contact&&!/^[^\s@;]+@[^\s@;]+$/.test(ascii)))throw Error('Invalid CX device message');
+    (contact?ascii.length>254||/[^\x20-\x7e]/.test(ascii)||!/^[^\s@;]+@[^\s@;]+$/.test(ascii)
+            :/[\0\r\n]|[^\x00-\x7f]/.test(ascii)))throw Error('Invalid CX device message');
  const bytes=Buffer.alloc(3+ascii.length);
  bytes.set([112,54,minor]);
  bytes.write(ascii,3,'ascii');

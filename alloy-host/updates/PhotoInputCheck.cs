@@ -7,6 +7,7 @@ using CX.Framework;
 using CX.Services.Camera;
 using CX.Ui;
 using CX.Services.Chat;
+using CX.Services.Hotkeys;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -345,6 +346,23 @@ internal sealed partial class LiveArea
                     RustHost.FreeCamStats() is { Armed: 1, Active: 0 } rebound && rebound.Entries == entries,
                     "rebind inherited a pointer, HUD change or new flight.");
                 tick(CameraService.Gate.Active);
+                HotkeyServerLinkService.StartStandalone(log, (_, _) => throw new InvalidDataException("Unexpected policy event."));
+                try
+                {
+                    Require(Send(1, down[1]) && PhotoWindow.TakeHud() == 0 && Send(3, 3) && reply.Captured == 1,
+                        "no active drag before server hold.");
+                    Require(HotkeyServerLinkService.ReceiveStandalone("P6Gphoto.enabled=0"u8), "server hold.");
+                    tick(CameraService.Gate.Active);
+                    Require(!Send(9) && !RustHost.FreeCamActive && PhotoWindow.TakeHud() == 1 &&
+                        reply.Warp == 1 && reply.WarpX == press[4] && reply.WarpY == press[5] &&
+                        reply.Captured == 0 && RustHost.PointerCaptureStats().Active == 0 &&
+                        !Send(9) && reply.Warp == 0, "server hold did not restore the drag once.");
+                    Require(HotkeyServerLinkService.ReceiveStandalone("P6Gphoto.enabled="u8) &&
+                        !PhotoMode.Enabled.Enforced, "server release.");
+                }
+                finally { HotkeyServerLinkService.StopStandalone(); }
+                tick(CameraService.Gate.Active);
+                Console.WriteLine("CX device held-drag capture=released origin=restored warp=once hud=restored");
                 CheckPanel();
                 NWNAnalog.Upgrade.InteractKeyCheck.CheckWindow(owner, photo: false);
                 tick(CameraService.Gate.Active);

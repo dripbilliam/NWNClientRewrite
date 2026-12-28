@@ -1,4 +1,7 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {NetworkMessageInflater} from '../../../electron/network_message_inflater.mjs';
+import {NetworkMessageAssembler,packetizeUncompressedMessage} from '../../../src/network_messages.js';
 import assert from 'node:assert/strict';
 import {EventEmitter,once} from 'node:events';
 import {NativeCommandPump} from '../native-command-pump.mjs';
@@ -191,6 +194,35 @@ test('CX Interact policy reaches the confirmed device unchanged before area admi
  await session.disconnect();
  assert.equal(retired(hold),false);
  assert.equal(privateFrames.length,3);
+});
+
+test('CX menu policy event survives the native transport unchanged',async()=>{
+ const {session,submit,receive,command,sent}=linkFixture();
+ await submit();
+ const opened=once(session,'message'),delivery=receive(confirmation);
+ await opened;
+ await command(enabled);await command(version);await command(complete);await delivery;
+ const inflater=new NetworkMessageInflater();
+ try{
+  const receipt=process.env.NWNANALOG_SPELL_PLAYERS;
+  const body=receipt?readFileSync(receipt+'.menu-event'):null;
+  const maximum='menu;row\t'+'x'.repeat(65536-6);
+  if(body)assert.ok(body.equals(Buffer.from(maximum,'ascii')),'Changed native CX menu output');
+  for(const ascii of ['menu;row\tid','menu;'+'x'.repeat(65534),body?body.toString('ascii'):maximum]){
+   const count=sent.length;
+   assert.equal(await command({...event,ascii}),true);
+   assert.equal(sent.length,count+1);
+   const assembler=new NetworkMessageAssembler();
+   for(const fragment of packetizeUncompressedMessage(sent.at(-1)))assembler.push(fragment);
+   const received=assembler.drain();
+   assert.equal(received.length,1);
+   assert.ok(Buffer.from(await inflater.decode(received[0].bytes)).equals(Buffer.from('p6H'+ascii,'ascii')));
+  }
+  const count=sent.length;
+  for(const ascii of ['','menu;\0','menu;\r','menu;\n','menu;é'])
+   await assert.rejects(command({...event,ascii}));
+  assert.equal(sent.length,count);
+ }finally{inflater.close();await session.disconnect();}
 });
 
 test('CX sky reports keep their four signed integer fields in order on the admitted connection',async()=>{

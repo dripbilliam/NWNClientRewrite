@@ -386,6 +386,11 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
 }
 
 $env:NWNANALOG_CHAT_FEEDBACK = $null
+function Test-AlloyMenuEvent {
+    & node --test --test-name-pattern="CX menu policy event" "$source/tools/alloy/cx_device_check.mjs"
+    if ($LASTEXITCODE) { throw 'CX menu event did not survive device transport.' }
+    [IO.File]::WriteAllBytes($menuReceipt, [byte[]]@())
+}
 function Test-AlloyTabAttack {
     & node "$source/tools/alloy/tab_attack_check.mjs" $env:NWNANALOG_SPELL_PLAYERS
     if ($LASTEXITCODE) { throw 'The CX attack did not reach the native packet with the current disclosure.' }
@@ -393,6 +398,8 @@ function Test-AlloyTabAttack {
     if ($LASTEXITCODE) { throw 'CX tracked-target cancellation failed on the local server.' }
 }
 
+$menuReceipt = "$env:NWNANALOG_SPELL_PLAYERS.menu-event"
+[IO.File]::WriteAllBytes($menuReceipt, [byte[]]@())
 $attackReceipt = "$env:NWNANALOG_SPELL_PLAYERS.tab-attack"
 $cancelReceipt = "$env:NWNANALOG_SPELL_PLAYERS.tab-cancel"
 [IO.File]::WriteAllText($cancelReceipt, '')
@@ -583,6 +590,7 @@ function Test-AlloyChatOutput {
 
 Test-AlloyChatOutput
 Test-AlloyTabAttack
+Test-AlloyMenuEvent
 [IO.File]::WriteAllText($cancelReceipt, '')
 [IO.File]::WriteAllText($attackReceipt, '')
 $env:NWNANALOG_CHAT_FEEDBACK = "$env:NWNANALOG_SPELL_PLAYERS.feedback"
@@ -654,6 +662,7 @@ if ($rc -or
 
 Test-AlloyChatOutput
 Test-AlloyTabAttack
+Test-AlloyMenuEvent
 
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-preparation
 if ($LASTEXITCODE) { throw 'CX spell preparation failed in the installed Chapter 1 server session.' }
@@ -839,6 +848,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse active mode=1 hold=relative walk=refused self=hidden alt=release,return focus=release middle=relative right=click,drag restore=once$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse hudCursor frames=10 beforeDraw=matched hidden=held focus=release options=release dialog=release cutscene=release visible=release stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX camera service active=1 gates=dialog,cutscene,clear,attached,lock mode=1 fov=53 release=clean thread=refused stale=refused$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX device held-drag capture=released origin=restored warp=once hud=restored').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo input keys=window remap=live layout=physical editing=guarded repeat=held drive=installed,modified wheel=roundtrip look=relative warp=once,close rebind=clean entries=retained focus=released stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo path panel=drawn points=2 samples=16 edit=replace,undo,redo walk=blocked,allowed,paused stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo editor pointer=owned escape=field paste=61 nudge=62 tab=57 focus=released chat=inactive$').Count -ne 1 -or

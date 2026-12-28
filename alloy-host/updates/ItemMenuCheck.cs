@@ -146,6 +146,25 @@ namespace NWNAnalog.Upgrade
                     if (!UiHost.DispatchMouseButton(false, 1, x, y))
                         throw new InvalidDataException("The popup missed the pick release.");
                     Closed("menu;inspect");
+
+                    // An opaque id can occupy the whole policy value apart from
+                    // the delimiter and label. The event also carries "menu;".
+                    string opaque = "row\t" + new string('x', ServerPolicy.MaxValueBytes - 6);
+                    ItemMenuService.OnPointer(120, 64);
+                    Send(Encoding.ASCII.GetBytes("P6Gmenu.open=pointer\nmenu.row.1=" + opaque + ";A"));
+                    present();
+                    if (menu.Rows().Single().Id != opaque || UiHost.HitTest(x, y) != window)
+                        throw new InvalidDataException("CX lost the full policy id.");
+                    Press();
+                    if (!UiHost.DispatchMouseButton(false, 1, x, y))
+                        throw new InvalidDataException("CX lost the opaque menu selection.");
+                    present();
+                    if (events.Count != 1 || events[0] != (ServerPolicy.EventMinor, "menu;" + opaque))
+                        throw new InvalidDataException("CX changed the menu event.");
+                    File.WriteAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS") + ".menu-event",
+                        Encoding.ASCII.GetBytes(events[0].Body));
+                    events.Clear();
+                    Closed(null);
                     Open();
                     Draw(window);
                     if (!UiHost.DispatchMouseButton(true, 1, 5, 5, captureOnly: true))
