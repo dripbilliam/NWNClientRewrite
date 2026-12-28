@@ -3,6 +3,7 @@ using CX.Alloy.Db;
 using CX.Framework;
 using CX.Services.Spellbook;
 using CX.Ui;
+using NWNAnalog.AlloyHost;
 
 namespace CX.Services.Spellbook
 {
@@ -49,7 +50,9 @@ namespace NWNAnalog.Upgrade
         private readonly bool _master, _quick, _open;
         private readonly List<(Window Window, Action Draw)> _callbacks = [];
         private int _draws, _bookIcons, _quickIcons, _skinDraws;
-        private bool _installed, _bound, _disposed;
+        private readonly string _shortcut;
+        private readonly SpellbookWindows _windows;
+        private bool _bound, _disposed;
 
         internal SpellWindowCheck(bool reentry, ExtenderLog log, HookService hooks)
         {
@@ -64,6 +67,14 @@ namespace NWNAnalog.Upgrade
             _input.DirectCast = _casts.Record;
             _input.Cursor = _casts.Target;
             _window = SpellbookService.CheckKeys(_bar);
+            _shortcut = SpellbookKnobs.QuickcastKey.V;
+            int bindings = 0;
+            _windows = new(_input, _window, () =>
+            {
+                if (!_bound) throw new InvalidOperationException("Read settings keys before the player.");
+                ++bindings;
+                return SpellbookService.CheckSettingsKeys(_window);
+            });
             _master = SpellbookKnobs.Enabled.V;
             _quick = SpellbookKnobs.QuickcastEnabled.V;
             _open = SpellbookKnobs.QcOpen.V;
@@ -94,17 +105,21 @@ namespace NWNAnalog.Upgrade
                 _input.Unmemorize = _preparation.Clear;
                 uint tab = _window.Tab;
                 _window.Tab = _window.Escape;
-                try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Duplicate spell key."); }
+                try { _windows.Activate(log, hooks); throw new Exception("Duplicate spell key."); }
                 catch (InvalidDataException) { }
                 finally { _window.Tab = tab; }
-                if (!SpellbookService.CheckRetired || !UiHost.Windows.SequenceEqual(_before))
+                if (!SpellbookService.CheckRetired || !UiHost.Windows.SequenceEqual(_before) ||
+                    _windows.Installed || KnobPanelService.StandalonePanel?.WindowInput != null || bindings != 1)
                     throw new InvalidDataException("A refused key set retained the spell service.");
                 SpellbookKnobs.Enabled.SetTransient(true);
                 SpellbookKnobs.QuickcastEnabled.SetTransient(true);
                 SpellbookKnobs.QcOpen.SetTransient(true);
+                SpellbookKnobs.QuickcastKey.SetTransient("Shift+F12");
                 _audio.Start();
-                SpellbookService.InstallStandalone(log, hooks, _input, _window);
-                _installed = true;
+                _windows.Activate(log, hooks);
+                _windows.Activate(log, hooks);
+                if (!_windows.Installed || bindings != 2) throw new InvalidDataException("Repeated spell admission.");
+                SpellbookService.CheckShortcut();
                 try { SpellbookService.InstallStandalone(log, hooks, _input, _window); throw new Exception("Duplicate spell window."); }
                 catch (InvalidOperationException) { }
                 var commands = CommandRegistry.Global.Commands
@@ -183,7 +198,7 @@ namespace NWNAnalog.Upgrade
             {
                 foreach (var (window, draw) in _callbacks) window.DrawContent = draw;
                 _callbacks.Clear();
-                if (_installed) SpellbookService.ReleaseStandalone(_input);
+                _windows.Dispose();
             }
             finally
             {
@@ -193,6 +208,7 @@ namespace NWNAnalog.Upgrade
                     try { _audio.Dispose(); }
                     finally
                     {
+                        SpellbookKnobs.QuickcastKey.SetTransient(_shortcut);
                         SpellbookKnobs.QcOpen.SetTransient(_open);
                         SpellbookKnobs.QuickcastEnabled.SetTransient(_quick);
                         SpellbookKnobs.Enabled.SetTransient(_master);

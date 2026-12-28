@@ -38,6 +38,9 @@ public static unsafe partial class LiveClient
         try
         {
             if (_spells != null || _ui == 0 || _area?.Generation != generation || !_area.InventoryOwner(player) ||
+#if NWNANALOG_STANDALONE
+                down == null ||
+#endif
                 view == 0 || target == null || windowKey == null || windowName == null ||
                 keys == null || count != 25 || string.IsNullOrWhiteSpace(Text(character)))
                 throw new InvalidOperationException("Invalid CX spellbook session.");
@@ -205,7 +208,9 @@ public static unsafe partial class LiveClient
             input.Clicks = state[9];
             session.StockSlot = state[10];
             session.Activate(_log!);
+#if !NWNANALOG_STANDALONE
             SpellbookService.SyncStandaloneInput();
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -314,9 +319,14 @@ internal sealed unsafe class SpellbookConnection : IDisposable
     internal readonly Queue<Request> Events = new();
     internal int ClassesReceived = -1, StockSlot = -1;
     internal string Paste = "";
+#if NWNANALOG_STANDALONE
+    private readonly SpellbookWindows _windows;
+    internal bool Installed => _windows.Installed;
+#else
     internal bool Installed { get; private set; }
-    private readonly delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> _lookup;
     private readonly KnobPanel.WindowKeys _settingsKeys;
+#endif
+    private readonly delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> _lookup;
 
     internal SpellbookConnection(int generation, long view, uint player, string character, ReadOnlySpan<uint> key,
         delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> lookup,
@@ -347,7 +357,9 @@ internal sealed unsafe class SpellbookConnection : IDisposable
                 return true;
             },
             Examine = spell => Events.Enqueue(new("examine", spell)),
+#if !NWNANALOG_STANDALONE
             Sound = name => Events.Enqueue(new("sound", Text: name))
+#endif
         };
         Window = new()
         {
@@ -360,11 +372,14 @@ internal sealed unsafe class SpellbookConnection : IDisposable
             CopyText = text => { Events.Enqueue(new("copy", Text: text)); return true; },
             PasteText = () => Paste
         };
-        _settingsKeys = source.Bind(Window, Window.Escape, Window.Return, Window.KpEnter,
 #if NWNANALOG_STANDALONE
-            down, () => Window.Focused,
-#endif
+        var controls = key[19..].ToArray();
+        _windows = new(Input, Window, () => source.Bind(Window, Window.Escape, Window.Return, Window.KpEnter,
+            down, () => Window.Focused, controls, () => Window.Modifiers));
+#else
+        _settingsKeys = source.Bind(Window, Window.Escape, Window.Return, Window.KpEnter,
             key[19..], () => Window.Modifiers);
+#endif
     }
 
     private int StockQuickSlot(int x, int y)
@@ -402,6 +417,9 @@ internal sealed unsafe class SpellbookConnection : IDisposable
 
     internal void Activate(ExtenderLog log)
     {
+#if NWNANALOG_STANDALONE
+        _windows.Activate(log, CX.Alloy.AlloyRenderer.PoseHooks);
+#else
         if (Installed) return;
         KnobPanelService.StandaloneKeys(_settingsKeys);
         try
@@ -414,6 +432,7 @@ internal sealed unsafe class SpellbookConnection : IDisposable
             KnobPanelService.StandaloneKeys(null);
             throw;
         }
+#endif
     }
 
     internal int Flags =>
@@ -441,19 +460,21 @@ internal sealed unsafe class SpellbookConnection : IDisposable
     {
         try
         {
+#if NWNANALOG_STANDALONE
+            _windows.Dispose();
+#else
             if (Installed)
             {
                 try { KnobPanelService.StandaloneKeys(null); }
-#if NWNANALOG_STANDALONE
-                finally { SpellbookService.ReleaseStandalone(Input); }
-#else
                 finally { SpellbookService.ReleaseStandalone(); }
-#endif
             }
+#endif
         }
         finally
         {
+#if !NWNANALOG_STANDALONE
             Installed = false;
+#endif
             Events.Clear();
 #if NWNANALOG_STANDALONE
             if (StandaloneSpellCatalog.Owner == Input) StandaloneSpellCatalog.Release(Input);

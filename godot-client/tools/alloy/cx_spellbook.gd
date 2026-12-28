@@ -196,7 +196,10 @@ func _dispatch(row: Array) -> String:
 	var spontaneous := int(row[6])
 	var slot := int(row[7])
 	match row[0]:
-		"sound": ui.gui_sound_requested.emit(row[9])
+		"sound":
+			if ClassDB.class_has_method(BACKEND, &"cx_spell_catalog"):
+				return "Unexpected legacy spell sound command"
+			ui.gui_sound_requested.emit(row[9])
 		"copy": DisplayServer.clipboard_set(row[9])
 		"examine":
 			ui.examine.present_spell(spell)

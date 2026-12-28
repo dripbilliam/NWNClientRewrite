@@ -1,4 +1,5 @@
 using CX.Ui;
+using CX.Framework;
 using System.Text.Json;
 
 namespace CX.Services.Spellbook;
@@ -33,6 +34,32 @@ public sealed partial class SpellbookService
             End = keys[11], F2 = keys[12], A = keys[13], C = keys[14], E = keys[15], Q = keys[16], V = keys[17], X = keys[18],
             CopyText = value => { copied = value; return true; }, PasteText = () => copied
         };
+    }
+
+    internal static KnobPanel.WindowKeys CheckSettingsKeys(SpellbookWindowInput window)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
+        var data = doc.RootElement;
+        var keys = data.GetProperty("spell_keys").Deserialize<uint[]>()!;
+        var codes = data.GetProperty("settings_codes").Deserialize<Dictionary<string, int>>()!;
+        var names = data.GetProperty("settings_names").Deserialize<Dictionary<int, string>>()!;
+        return new(window, keys[0], keys[1], keys[2], keys[19], keys[20], () => window.Modifiers,
+            () => window.Focused, _ => throw new InvalidDataException("Unexpected key poll in spell admission."),
+            new(keys[21], keys[22], keys[23], keys[24], name => codes.GetValueOrDefault(name),
+                key => names.GetValueOrDefault(key, "")));
+    }
+
+    internal static void CheckShortcut()
+    {
+        var keys = KnobPanelService.StandalonePanel?.WindowInput ?? throw new InvalidDataException("Lost player keys.");
+        KeyNames.ParseChord(SpellbookKnobs.QuickcastKey.V, out int code, out int mods, keys.Keys);
+        if (code != keys.F12 || code == 0) throw new InvalidDataException("Missing installed F12.");
+        WindowInput.Shift = true;
+        try
+        {
+            Console.WriteLine($"CX spell chord key={code} registered={_s.QcKeyCode} owns={UiHost.ResolveChord(code) == _chord} required={mods} window={WindowInput.Modifiers} mouse={SpellbookNative.GetModState()}");
+        }
+        finally { WindowInput.Shift = false; }
     }
 
     internal static void CheckWheelOpen()
