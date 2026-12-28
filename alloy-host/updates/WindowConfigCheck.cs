@@ -24,6 +24,7 @@ internal static class WindowConfigCheck
         if (!GuiPass.Screen(out int width, out int height) || data is not
             [var options, var debug, var licences, var selection, var pregame, var gameplay, var shiny])
             throw new InvalidDataException("Missing Game Options inputs.");
+        var waterEdits = new List<JsonElement[]>();
         var before = CX.Ui.UiHost.Windows.ToArray();
         var listener = NuiKnobs.Enabled.Changed;
         using var settings = JsonDocument.Parse(options);
@@ -213,6 +214,8 @@ internal static class WindowConfigCheck
         Detached();
         Console.WriteLine("CX config loan=shared server=1->3 edit=preserved stale=refused click=1 detached=true");
 
+        if (waterEdits.Count != 2) throw new InvalidDataException("Missing window edits.");
+        File.WriteAllBytes(Path.Combine(dir, "water-edits.json"), JsonSerializer.SerializeToUtf8Bytes(waterEdits));
         return menuPx;
 
         void Detached()
@@ -261,12 +264,13 @@ internal static class WindowConfigCheck
                 Draw();
                 Draw();
             }
-            void Expect(string id, string value)
+            JsonElement Expect(string id, string value)
             {
                 using var packet = JsonDocument.Parse(window.Next() ?? throw new InvalidDataException("Missing " + id));
                 if (packet.RootElement.GetProperty("id").GetString() != id ||
                     packet.RootElement.GetProperty("value").GetRawText() != value || window.Next() != null)
                     throw new InvalidDataException("Unexpected Game Options change " + id);
+                return packet.RootElement.Clone();
             }
 
             window.Accept(ctx, view, options);
@@ -303,8 +307,14 @@ internal static class WindowConfigCheck
             if (session.Connection < 0) Toggle("show_pregenerated", pregame, "false");
             else Toggle("client/block_gameplay_input_in_options", gameplay, "false");
             Toggle("stock_shiny_water", shiny, "true");
+            // Leave the second preview changed until Cancel. Both owners must
+            // return the actual NUI events, in order, to the settings draft.
+            Click("stock_shiny_water");
+            var preview = Expect("stock_shiny_water", "true");
+            window.Accept(ctx, view, shiny);
+            Draw();
             Click("@cancel");
-            Expect("@cancel", "null");
+            waterEdits.Add([preview, Expect("@cancel", "null")]);
 
             void Search(string id, Action? pending = null)
             {

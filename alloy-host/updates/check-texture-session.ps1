@@ -253,15 +253,26 @@ if ($LASTEXITCODE -or (Select-String -LiteralPath $noteLog -Pattern 'SCRIPT ERRO
     Get-Content -LiteralPath $noteLog -Tail 12
     throw "Failed installed editor inputs. See $noteLog"
 }
-$waterLog = Join-Path $fixture 'shiny-inputs.txt'
-& $godot --headless --audio-driver Dummy --path $source --no-header --quit-after 150 --script res://tools/alloy/shiny_water_options_check.gd 2>&1 |
-    Out-File -LiteralPath $waterLog -Encoding utf8
-$waterInputs = @(Select-String -LiteralPath $waterLog -Pattern '^CX Shiny Water inputs (.+)$')
-if ($LASTEXITCODE -or $waterInputs.Count -ne 1 -or (Select-String -LiteralPath $waterLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
-    !(Select-String -LiteralPath $waterLog -SimpleMatch 'Shiny Water options verified' -Quiet)) {
-    throw "Missing Shiny Water preference events. See $waterLog"
+function Test-AlloyWaterInputs([string]$waterLog, [string]$edits) {
+    $arguments = @()
+    if ($edits) { $arguments = @('--', $edits) }
+    & $godot --headless --audio-driver Dummy --path $source --no-header --quit-after 150 --script res://tools/alloy/shiny_water_options_check.gd @arguments 2>&1 |
+        Out-File -LiteralPath $waterLog -Encoding utf8
+    $waterInputs = @(Select-String -LiteralPath $waterLog -Pattern '^CX Shiny Water inputs (.+)$')
+    if ($LASTEXITCODE -or $waterInputs.Count -ne 1 -or (Select-String -LiteralPath $waterLog -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+        !(Select-String -LiteralPath $waterLog -SimpleMatch 'Shiny Water options verified' -Quiet)) {
+        throw "Missing Shiny Water preference events. See $waterLog"
+    }
+    $env:NWNANALOG_WATER_INPUTS = $waterInputs[0].Matches[0].Groups[1].Value
+    if ($edits -and !(Select-String -LiteralPath $waterLog -SimpleMatch 'CX water previews pregame=rolled-back server=rolled-back' -Quiet)) {
+        throw "Missing Shiny Water rollback. See $waterLog"
+    }
 }
-$env:NWNANALOG_WATER_INPUTS = $waterInputs[0].Matches[0].Groups[1].Value
+Test-AlloyWaterInputs (Join-Path $fixture 'shiny-inputs.txt')
+if ($CheckNuiChild) {
+    $waterEdits = Join-Path $nuiCheck 'water-edits.json'
+    [IO.File]::WriteAllText($waterEdits, '')
+}
 # Use the installed window's actual key names with the native policy receiver.
 $priorExits = $env:NWNANALOG_INTERACT_EXITS
 $priorInstall = $env:NWNANALOG_CATALOG_TEST_INSTALL
@@ -596,6 +607,11 @@ function Test-AlloyChatOutput {
 Test-AlloyChatOutput
 Test-AlloyTabAttack
 Test-AlloyDeviceEvents
+if ($CheckNuiChild) {
+    # Feed the actual draft preview and rollback into the next installed world.
+    Test-AlloyWaterInputs (Join-Path $fixture 'shiny-nui.txt') $waterEdits
+    [IO.File]::WriteAllText($waterEdits, '')
+}
 [IO.File]::WriteAllText($cancelReceipt, '')
 [IO.File]::WriteAllText($attackReceipt, '')
 $env:NWNANALOG_CHAT_FEEDBACK = "$env:NWNANALOG_SPELL_PLAYERS.feedback"
@@ -668,6 +684,7 @@ if ($rc -or
 Test-AlloyChatOutput
 Test-AlloyTabAttack
 Test-AlloyDeviceEvents
+if ($CheckNuiChild) { Test-AlloyWaterInputs (Join-Path $fixture 'shiny-nui-storm.txt') $waterEdits }
 
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS --verify-preparation
 if ($LASTEXITCODE) { throw 'CX spell preparation failed in the installed Chapter 1 server session.' }

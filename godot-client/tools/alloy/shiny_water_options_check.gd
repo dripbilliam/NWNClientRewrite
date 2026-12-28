@@ -55,6 +55,31 @@ func _run() -> void:
 	_check(not settings.stock_shiny_water and changes == [true, false] and saved.load(path) == OK
 			and saved.get_value("graphics.water", "shiny") == false, "Cancel changed the stored water state")
 	options._draft.open()
+	# The headless draft has no active OS window. Check the native button
+	# result and exercise the same draft cancellation used by Game Options.
+	var args := OS.get_cmdline_user_args()
+	if not args.is_empty():
+		var owners: Variant = JSON.parse_string(FileAccess.get_file_as_string(args[0]))
+		if not owners is Array or owners.size() != 2:
+			printerr("Missing pregame and server window actions")
+			quit(1)
+			return
+		for pair in owners:
+			if not pair is Array or pair.size() != 2 or not pair[0] is Dictionary or not pair[1] is Dictionary \
+					or pair[0].get("id") != "stock_shiny_water" or pair[0].get("value") != true \
+					or pair[1].get("id") != "@cancel" or pair[1].get("value", false) != null:
+				printerr("Invalid Shiny Water edit or cancellation")
+				quit(1)
+				return
+			changes.clear()
+			options._action(pair[0].id, pair[0].value)
+			_check(settings.stock_shiny_water and changes == [true], "Missing window water preview")
+			options._draft.request_cancel()
+			_check(not settings.stock_shiny_water and changes == [true, false] and settings.stock_edit_originals.is_empty()
+					and saved.load(path) == OK and saved.get_value("graphics.water", "shiny") == false,
+					"Window preview survived cancellation")
+			options._draft.open()
+		print("CX water previews pregame=rolled-back server=rolled-back")
 	options._action("stock_shiny_water", true)
 	options._action("@save", null)
 	_check(settings.stock_shiny_water and changes == [true, false, true], "Saving lost the live change")
