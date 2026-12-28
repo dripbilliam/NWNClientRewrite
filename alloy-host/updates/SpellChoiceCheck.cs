@@ -18,6 +18,32 @@ namespace CX.Services.Spellbook
 
     public sealed partial class SpellbookService
     {
+        internal static void CheckMouseRoute()
+        {
+            const int x = 320, y = 180;
+            const byte button = 4;
+            var input = WindowInput;
+            var under = new UiInputService.PointerUnder(false, false, false);
+            if (UiHost.HitTest(x, y) != null || UiHost.AnyKeyboardOwner || UiHost.AnySuppressChords ||
+                UiHost.HasPointerGrab || _s.Radial.Open)
+                throw new InvalidDataException($"Unexpected spell mouse owner at {x},{y}: {UiHost.HitTest(x, y)}.");
+            input.Shift = true;
+            try
+            {
+                var press = UiInputService.RoutePress(button, x, y, under);
+                if (press != UiInputService.PointerOutcome.Unclaimed ||
+                    !TryChordMouseDown(button, x, y, input.Modifiers) ||
+                    !_s.Radial.Open || UiHost.HitTest(x, y) != _s.RadialWin)
+                    throw new InvalidDataException($"Shift+Mouse4 failed to open the CX wheel at {press}.");
+                var motion = UiInputService.RouteMotion(x + 1, y, under);
+                var release = UiInputService.RouteRelease(button, x + 1, y, under);
+                Console.WriteLine($"CX spell gesture press={press} wheel={_s.Radial.Open} motion={motion} up={release}");
+            }
+            finally { input.Shift = false; }
+            if (!StandaloneKey(input.Escape) || _s.Radial.Open || UiHost.HasPointerGrab || UiHost.AnySuppressChords)
+                throw new InvalidDataException("CX wheel failed to retire after the mouse chord.");
+        }
+
         internal static void CheckChoice(SpellDropCheck bar, bool reentry, Action present, SeamRegistry registry)
         {
             var input = WindowInput;
@@ -103,7 +129,7 @@ namespace NWNAnalog.Upgrade
             player.Unmemorize = prepare.Clear;
             player.DirectCast = casts.Record;
             player.Cursor = casts.Target;
-            string shortcut = SpellbookKnobs.QuickcastKey.V;
+            string shortcut = SpellbookKnobs.QuickcastKey.V, wheel = SpellbookKnobs.RadialKey.V;
             bool enabled = SpellbookKnobs.Enabled.V, sound = SpellbookKnobs.Sounds.V;
             int writes = KnobFile.Writes;
             var before = UiHost.Windows.ToArray();
@@ -114,8 +140,10 @@ namespace NWNAnalog.Upgrade
                 SpellbookKnobs.Enabled.SetTransient(true);
                 SpellbookKnobs.Sounds.SetTransient(false);
                 SpellbookKnobs.QuickcastKey.SetTransient("Shift+F12");
+                SpellbookKnobs.RadialKey.SetTransient("Shift+Mouse4");
                 using var windows = new SpellbookWindows(player, input, () => SpellbookService.CheckSettingsKeys(input));
                 windows.Activate(log, hooks);
+                SpellbookService.CheckMouseRoute();
                 SpellbookService.ToggleSpellbook();
                 SpellbookService.CheckBuffKeys(present);
                 present();
@@ -130,6 +158,7 @@ namespace NWNAnalog.Upgrade
                 try { StandaloneSpellCatalog.Release(player); }
                 finally
                 {
+                    SpellbookKnobs.RadialKey.SetTransient(wheel);
                     SpellbookKnobs.QuickcastKey.SetTransient(shortcut);
                     SpellbookKnobs.Sounds.SetTransient(sound);
                     SpellbookKnobs.Enabled.SetTransient(enabled);

@@ -50,7 +50,7 @@ namespace NWNAnalog.Upgrade
         private readonly bool _master, _quick, _open;
         private readonly List<(Window Window, Action Draw)> _callbacks = [];
         private int _draws, _bookIcons, _quickIcons, _skinDraws;
-        private readonly string _shortcut;
+        private readonly string _shortcut, _radialShortcut;
         private readonly SpellbookWindows _windows;
         private bool _bound, _disposed;
 
@@ -68,6 +68,7 @@ namespace NWNAnalog.Upgrade
             _input.Cursor = _casts.Target;
             _window = SpellbookService.CheckKeys(_bar);
             _shortcut = SpellbookKnobs.QuickcastKey.V;
+            _radialShortcut = SpellbookKnobs.RadialKey.V;
             int bindings = 0;
             _windows = new(_input, _window, () =>
             {
@@ -115,6 +116,7 @@ namespace NWNAnalog.Upgrade
                 SpellbookKnobs.QuickcastEnabled.SetTransient(true);
                 SpellbookKnobs.QcOpen.SetTransient(true);
                 SpellbookKnobs.QuickcastKey.SetTransient("Shift+F12");
+                SpellbookKnobs.RadialKey.SetTransient("Shift+Mouse3");
                 _audio.Start();
                 _windows.Activate(log, hooks);
                 _windows.Activate(log, hooks);
@@ -146,7 +148,7 @@ namespace NWNAnalog.Upgrade
             if (frame == 0) SpellbookService.CheckWheelOpen();
             if (frame == 1)
             {
-                SpellbookService.CheckWheelKeys();
+                SpellbookService.CheckWheelKeys(_reentry);
                 AlloyHost.LiveArea.CheckSpellDrop(registry, _bar, _reentry, SpellbookService.CheckDrop);
                 SpellbookService.CheckPreparation(_preparation, _withdrawn, afterRedraw: false);
                 _contextSpell = SpellbookService.CheckContextOpen();
@@ -208,6 +210,7 @@ namespace NWNAnalog.Upgrade
                     try { _audio.Dispose(); }
                     finally
                     {
+                        SpellbookKnobs.RadialKey.SetTransient(_radialShortcut);
                         SpellbookKnobs.QuickcastKey.SetTransient(_shortcut);
                         SpellbookKnobs.QcOpen.SetTransient(_open);
                         SpellbookKnobs.QuickcastEnabled.SetTransient(_quick);

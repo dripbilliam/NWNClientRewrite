@@ -2079,6 +2079,12 @@ Verified origin/perf/alloy-renderer at 4d5890cb334e61e8d4a7a5b6df4ddc86b5959db8 
 
 Only the modifier input, Escape, Backspace and Delete comparisons and formatter input of SpellbookWindow.Buffs.cs may take the bound window on nwnanalog/update-v0186. Keep the active book identity and access to KeyNames' existing private window modifier overload in the separate project SpellbookCapture.Bridge.cs. Only the admitted book can use that reader. Preserve original SDL inputs on detached capture, CX capture state, formatting, conflict checks, storage, audio, keyboard release and the pristine checkout.
 
+### 288. Self-approved #39 v0.18.6 window modifiers on claimed spell mouse presses
+
+Verified origin/perf/alloy-renderer at 5ce34b6c6d511bbe8e63a73deaec079805fd6096 with matching isolated bundle 3c61b05b6e32e5a425bf6d8026e3a0915a1db82c before this exception. Both installed catalogs on entry and return had live player and window bindings, a parsed Shift+F12 and two successful keyboard toggles. With Shift still held the window supplied 3 while SpellbookNative.GetModState returned 0 on all four visits. That nonpartial getter reads only the generated original-game SDL symbol. Neither the window key reader nor TryChordMouseDown can supply the modifier to the claimed Quickcast and radial handlers, which read it internally. A separate bridge alone cannot bind that symbol or change this read.
+
+Limit the change on nwnanalog/update-v0186 to the standalone input of SpellbookNative.GetModState in SpellbookNative.cs, reading the admitted window's existing Modifiers from the project SpellbookWindow.Bridge.cs. Preserve the SDL input otherwise. No edits to generated code, either mouse handler, radial behavior, Rust self-cast decision, chord handling, or pristine sources.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

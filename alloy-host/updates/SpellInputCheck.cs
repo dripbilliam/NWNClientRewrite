@@ -101,6 +101,7 @@ public sealed partial class SpellbookService
             WindowKeyUp(keys.F12);
             Press(true, "fresh after release");
             WindowKeyUp(keys.F12);
+            if (SpellbookNative.GetModState() != mods) throw new InvalidDataException("Lost spell mouse modifiers.");
             Console.WriteLine($"CX spell chord toggle=both plain=quiet held=once focus=cleared gameplay=free key={code} registered={_s.QcKeyCode} owns={UiHost.ResolveChord(code) == _chord} required={mods} window={WindowInput.Modifiers} mouse={SpellbookNative.GetModState()}");
         }
         finally { WindowInput.Shift = false; }
@@ -203,7 +204,7 @@ public sealed partial class SpellbookService
             throw new InvalidDataException("Missing selective CX radial window.");
     }
 
-    internal static void CheckWheelKeys()
+    internal static void CheckWheelKeys(bool mouseClose)
     {
         var wheel = _s.Radial;
         var popup = UiHostService.Windows(_s.RadialWin!.DrawBand);
@@ -231,9 +232,34 @@ public sealed partial class SpellbookService
         if (!StandaloneKey(input.F2) || !wheel.Renaming || !StandaloneKeyboard || !StandaloneTyping ||
             !StandaloneText("Test") || !StandaloneKey(input.Backspace) ||
             !StandaloneKey(input.Escape) || wheel.Renaming || !wheel.Open || StandaloneTyping ||
-            StandaloneText("lost") || !StandaloneKey(input.Escape) || wheel.Open ||
-            UiHost.AnySuppressChords || UiHost.AnyKeyboardOwner)
+            StandaloneText("lost") || UiHost.AnyKeyboardOwner)
             throw new InvalidDataException("Spell wheel rename or keyboard release failed.");
+        if (mouseClose)
+        {
+            void Press(bool shift)
+            {
+                input.Shift = shift;
+                try
+                {
+                    if (UiHost.HitTest(320, 180) != _s.RadialWin ||
+                        !UiHost.DispatchMouseButton(true, 3, 320, 180))
+                        throw new InvalidDataException("CX wheel lost right press.");
+                    UiHost.DispatchMouseButton(false, 3, 320, 180);
+                    if (UiHost.HasPointerGrab) throw new InvalidDataException("CX wheel kept the grab.");
+                }
+                finally { input.Shift = false; }
+            }
+            Press(false);
+            if (!wheel.Open || !_s.CtxMenu.Open || !StandaloneKey(input.Escape) || _s.CtxMenu.Open || !wheel.Open)
+                throw new InvalidDataException("Plain right press lost the CX page menu.");
+            Press(true);
+            if (wheel.Open || _s.CtxMenu.Open || SpellbookNative.GetModState() != 0)
+                throw new InvalidDataException("Shift+Mouse3 failed to toggle the CX wheel.");
+            Console.WriteLine("CX spell mouse plain=menu shift=closed released=clean");
+        }
+        else if (!StandaloneKey(input.Escape)) throw new InvalidDataException("Wheel lost Escape.");
+        if (wheel.Open || UiHost.AnySuppressChords || UiHost.AnyKeyboardOwner)
+            throw new InvalidDataException("Spell wheel retained input.");
         Console.WriteLine($"CX spell wheel commands={popup.CmdN} scroll=restored tab=both movement=free rename=cancel closed=clean");
     }
 
