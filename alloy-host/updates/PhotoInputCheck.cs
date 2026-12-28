@@ -286,8 +286,10 @@ internal sealed partial class LiveArea
                     !Send(1, layout[0], symbol: layout[1], editing: layout[2]) &&
                     !RustHost.FreeCamActive && !Send(1, layout[1], symbol: layout[0]) &&
                     !RustHost.FreeCamActive && toggle.Enforce("F12"), "typed or transposed toggle.");
-                Require(Send(1, down[1]) && RustHost.PhotoPanelShown && PhotoWindow.TakeHud() == 0,
-                    "F12 did not activate the toolset.");
+                CheckMouseLook(camera, generation, view, player, owner, mouse, present, log, () =>
+                    Require(Send(1, down[1]) && RustHost.PhotoPanelShown && PhotoWindow.TakeHud() == 0,
+                        "F12 did not activate the toolset."));
+                Require(!Send(9) && reply.Warp == 0 && reply.Captured == 0, "action capture leaked into Photo Mode.");
                 Require(Send(1, down[1], true) && RustHost.FreeCamActive, "repeat toggled off.");
                 int tab = owner.Code("Tab");
                 Require(Send(1, tab) && !RustHost.PhotoPanelShown && Send(1, tab, true) && !RustHost.PhotoPanelShown &&

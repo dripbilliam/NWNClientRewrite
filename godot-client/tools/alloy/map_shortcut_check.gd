@@ -107,6 +107,9 @@ func _write_inputs(catalog, editor, ui) -> void:
 	motion.screen_relative = Vector2(11, -4)
 	mouse.append(_mouse_fields(motion))
 	mouse.append(_mouse_fields(null, Look.LOST))
+	motion.screen_relative = Vector2(0.25, -0.25)
+	var fractional := _mouse_fields(motion)
+	_check(fractional[6] == 0 and fractional[7] == 0 and motion.screen_relative != Vector2.ZERO, "Missing fractional pointer motion")
 	var digits := PackedInt32Array()
 	for digit in [KEY_0, KEY_1, KEY_2]:
 		var press := InputEventKey.new()
@@ -129,7 +132,7 @@ func _write_inputs(catalog, editor, ui) -> void:
 	preload("res://tools/alloy/photo_fields.gd").append(layout, photo_key, 0, bindings)
 	bindings.retire()
 	_check(layout[4] == 1 and not bindings.blocked(), "Photo Mode missed binding capture")
-	var inputs := {"photo_key":photo, "photo_layout":[Bindings.physical(photo_key),layout[1],layout[4]], "dialog_digits":digits, "peek_observed":observed, "mouse_window":mouse, "settings_codes":codes, "settings_names":names, "settings_find":find, "settings_slash":slash, "font":font, "txi":metrics.get_string_from_ascii(), "single":PackedInt32Array(table.single),
+	var inputs := {"photo_key":photo, "photo_layout":[Bindings.physical(photo_key),layout[1],layout[4]], "dialog_digits":digits, "peek_observed":observed, "mouse_window":mouse, "mouse_fractional":fractional, "settings_codes":codes, "settings_names":names, "settings_find":find, "settings_slash":slash, "font":font, "txi":metrics.get_string_from_ascii(), "single":PackedInt32Array(table.single),
 			"settings_keys":preload("res://tools/alloy/pre_main_keys.gd").KEYS,
 			"spell_keys":preload("res://tools/alloy/cx_spellbook.gd").KEYS,
 			"debug_keys":preload("res://tools/alloy/cx_debug_selector.gd").INPUT_KEYS,

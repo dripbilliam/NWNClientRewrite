@@ -388,10 +388,10 @@ func run(root: String, scratch: String) -> bool:
 			var closed := cursor.close()
 			if not check(closed.is_empty(), "CX cursor release " + closed): return false
 			if result is String and result.is_empty():
-				if not check(transitions.size() == 20, "Unexpected CX window visibility " + str(transitions)): return false
+				if not check(transitions.size() == 24, "Unexpected CX window visibility " + str(transitions)): return false
 				for index in transitions.size():
 					if not check(transitions[index] == (index % 2 == 0), "Unpaired cursor visibility"): return false
-				print("CX window visibility hides=10 restores=10 released=true")
+				print("CX window visibility hides=12 restores=12 released=true")
 		else:
 			result = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
 		if not physical.is_empty():

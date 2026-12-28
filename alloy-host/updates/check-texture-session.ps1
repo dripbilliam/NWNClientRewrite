@@ -827,6 +827,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse pointer walk=allowed self=visible door=visible hidden=live owner=checked stale=refused released=2$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse capture windows=2 idle=clean retired=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse window streams=2 events=32 idle=forward cursor=matched invalid=refused stale=refused$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse active mode=1 hold=relative walk=refused self=hidden alt=release,return focus=release middle=relative right=click,drag restore=once$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse hudCursor frames=10 beforeDraw=matched hidden=held focus=release options=release dialog=release cutscene=release visible=release stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX camera service active=1 gates=dialog,cutscene,clear,attached,lock mode=1 fov=53 release=clean thread=refused stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo input keys=window remap=live layout=physical editing=guarded repeat=held drive=installed,modified wheel=roundtrip look=relative warp=once,close focus=released stale=refused$').Count -ne 2 -or
@@ -865,7 +866,7 @@ foreach ($sessionLog in $log,$modelLog) {
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX card model name=plc_x0_jar request=popup image=6 reused=live toggle=restored area=clean version=9').Count -ne 2) -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX card model login=[01] modelview=9 master=once setting=once itemicons=independent$').Count -ne 2) -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX icon look helmet=identical armor=dyed default=installed malformed=refused palette=recovered reuse=exact').Count -ne 1 -or
-        @(Select-String -LiteralPath $sessionLog -Pattern '^CX window visibility hides=10 restores=10 released=true$').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX window visibility hides=12 restores=12 released=true$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse window concurrent reports=64 admissions=64 releases=64$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse requests packets=13 cancellation=cleared stale=refused thread=checked retired=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX mouse feedback sessions=2 labels=13 malformed=refused unchanged=1$').Count -ne 2 -or
