@@ -1797,6 +1797,12 @@ Verified a9c08ad09d5e6f1d35b32e1f2d71c8652f2089f8 on origin/perf/alloy-renderer 
 
 Self-approved only a partial declaration and standalone state lifetime, shared policy initialization and capability registration with an installation input, and the native texture input to the existing icon draw in ItemMenuService.cs on nwnanalog/update-v0186. Keep the connection, popup and resource lifetimes in project ItemMenu.Bridge.cs. Use NewWindow and Close, the existing recorder's master notification and ServerWindowTextures for the icons CX paints. Retire the face, declaration, holds and grab when hidden. Preserve the server policy through suspension and release it on disconnect. Keep the original game path, cascade, menu rules, geometry, colors, command emission and shaders. No key changes here.
 
+### 242. Carry the #56 server item menu navigation input to v0.18.6
+
+Verified origin/perf/alloy-renderer at 21168db1fa79a1e60dfe60e1925bfcbdae116947 with matching bundle 4eb985796f8a67ff5c864a678184f893cb0a1203. In both installed sessions the test supplied the real inventory window codes to the popup's own CascadeMenu.WindowKeys. While the CX popup was modal and hovered on the enabled Inspect row, UiHost.DispatchKeyPumpSwallow refused Escape 4194305, Enter 4194309 and keypad Enter 4194310. All left the menu open with no event. The mouse still picked the same row. ItemMenuService.OnKey calls the static CascadeMenu.Takes before Menu.Key, so that gate still checks only the executable's SDL codes. A separate bridge can bind the instance but cannot change that gate. Sending substitute codes or handling the keys in the host would bypass CX.
+
+Apply the previously approved physical key input scope after this new trial and checkpoint. Allow only the standalone key predicate at ItemMenuService.OnKey on nwnanalog/update-v0186 to use the existing per-instance TakesNavigation. Project ItemMenu.Bridge.cs binds the same window source and validated inputs as the radial menu via CascadeMenu.Bridge.cs. Keep the original executable path, Rust comparison, key dispatch, hover and activation, event emission and unrelated shortcuts unchanged. No key translation or other CX changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

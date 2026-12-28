@@ -69,11 +69,7 @@ public sealed unsafe partial class RadialService
         ArgumentException.ThrowIfNullOrEmpty(identity);
         if (!Enum.IsDefined(kind) || kind is RootKind.Unknown or RootKind.ChatWindow)
             throw new ArgumentOutOfRangeException(nameof(kind));
-        var keys = new CascadeMenu.NavigationKeys(checked((uint)_windowKey("Enter")),
-            checked((uint)_windowKey("Kp Enter")), checked((uint)_windowKey("Escape")));
-        if (keys.Enter == 0 || keys.KeypadEnter == 0 || keys.Escape == 0 ||
-            keys.Enter == keys.KeypadEnter || keys.Enter == keys.Escape || keys.KeypadEnter == keys.Escape)
-            throw new InvalidOperationException("Invalid CX menu keys.");
+        var keys = CascadeMenu.NavigationKeys.FromWindow(_windowKey);
         var root = new StandaloneRoot(kind, target, title, identity, x, y, new RadialMenuSource(slots, trade), MenuSelfInput.Current);
         _root = root;
         try

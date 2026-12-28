@@ -31,9 +31,6 @@ namespace CX.Services.NuiItems
     internal static partial class ItemMenuService
     {
         internal static (GlyphAtlas? Atlas, float Asked) FaceObservation => (_s.Atlas, _s.FaceAsked);
-
-        // Exercise the existing per-menu API before changing the stock key gate.
-        internal static void CheckWindowInput(CascadeMenu.NavigationKeys keys) => Menu.WindowKeys = keys;
     }
 }
 
@@ -133,12 +130,17 @@ namespace NWNAnalog.Upgrade
                         File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")!));
                     var keys = input.RootElement.GetProperty("inventoryKeys");
                     var actualKeys = new CascadeMenu.NavigationKeys(keys[1].GetUInt32(), keys[6].GetUInt32(), keys[0].GetUInt32());
-                    ItemMenuService.CheckWindowInput(actualKeys);
                     foreach (uint key in new[] { actualKeys.Escape, actualKeys.Enter, actualKeys.KeypadEnter })
+                    {
                         if (!UiHost.DispatchMouseMotion(x, y, captureOnly: true) ||
-                            UiHost.DispatchKeyPumpSwallow(key, 0) || !ItemMenuService.IsOpen || events.Count != 0)
-                            throw new InvalidDataException($"Review current menu navigation for {key}.");
-                    Console.WriteLine($"CX menu keys bound={actualKeys.Escape},{actualKeys.Enter},{actualKeys.KeypadEnter} pump=refused events=none");
+                            UiHost.DispatchKeyPumpSwallow(keys[5].GetUInt32(), 0) || events.Count != 0 ||
+                            !UiHost.DispatchKeyPumpSwallow(key, 0))
+                            throw new InvalidDataException($"Incorrect modal key dispatch for {key}.");
+                        Closed(key == actualKeys.Escape ? "menu;" : "menu;inspect");
+                        Open();
+                        Draw(window);
+                    }
+                    Console.WriteLine($"CX menu keys bound={actualKeys.Escape},{actualKeys.Enter},{actualKeys.KeypadEnter} dismiss=1 picks=2 unrelated=passed");
                     if (UiHost.DispatchMouseButton(false, 3, x, y, captureOnly: true))
                         throw new InvalidDataException("The popup took the opening NUI release.");
                     Press();
@@ -187,6 +189,11 @@ namespace NWNAnalog.Upgrade
                     {
                         if (!TextRig.SetFont(font)) throw new InvalidDataException("Unable to restore the UI face.");
                     }
+                    Draw(resumed);
+                    if (!UiHost.DispatchKeyPumpSwallow(actualKeys.Escape, 0))
+                        throw new InvalidDataException("The restored popup lost its navigation input.");
+                    Closed("menu;");
+                    Open();
                     Draw(resumed);
                     Press();
                 }

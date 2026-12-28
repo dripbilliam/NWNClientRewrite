@@ -234,7 +234,8 @@ func menu_input(event: InputEventKey, key: int) -> bool:
 	return _menu_down(event, key)
 
 func _menu_down(event: InputEventKey, key: int) -> bool:
-	if not event.pressed or key not in [KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER]: return false
+	# The open CX menu decides which physical keys it consumes.
+	if not event.pressed: return false
 	if event.echo: return _menu_keys.has(key)
 	var mods := int(event.shift_pressed) | (int(event.ctrl_pressed) << 1) | (int(event.alt_pressed) << 2)
 	if not _menu_key(key, mods): return false

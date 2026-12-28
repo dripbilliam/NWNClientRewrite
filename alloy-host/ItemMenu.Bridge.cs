@@ -1,6 +1,7 @@
 #if NWNANALOG_STANDALONE
 using CX.Alloy;
 using CX.Framework;
+using CX.Services.Quickbar;
 using CX.Services.Radial;
 using CX.Ui;
 using NWNAnalog.AlloyHost;
@@ -50,6 +51,9 @@ internal static partial class ItemMenuService
         if (!ItemArtwork.Standalone || !GuiPass.Capturing || !TextRig.Ready)
             throw new InvalidOperationException("Missing NUI item menu catalog or UI.");
         if (_s.Window != null) return;
+        var windowKey = QuickbarService.StandaloneInput?.WindowKey ??
+            throw new InvalidOperationException("Missing NUI menu window keys.");
+        Menu.WindowKeys = CascadeMenu.NavigationKeys.FromWindow(windowKey);
         _s.Window = NewWindow();
         var draw = _s.Window.DrawContent!;
         _s.Window.DrawContent = () =>
