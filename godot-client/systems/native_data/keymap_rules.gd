@@ -32,12 +32,14 @@ static func atoi(text: String) -> int:
 		index+=1
 	return clampi(sign*result,-2147483648,2147483647)
 static func integer(table: Dictionary,action: int,column: String) -> Dictionary:
+	return integer_by_label(table,"Action"+str(action),column)
+static func integer_by_label(table: Dictionary,label: String,column: String) -> Dictionary:
 	# Original C2DA::GetRowIndex/GetINTEntry use first case-insensitive row and
 	# column matches. Preserve raw physical cells; do not change generic rows.
 	var row_index:=-1; var column_index:=-1
 	var labels: Array=table.get("rowLabels",[]); var columns: Array=table.get("columns",[])
 	for index in labels.size():
-		if str(labels[index]).to_lower()==("Action"+str(action)).to_lower(): row_index=index; break
+		if str(labels[index]).to_lower()==label.to_lower(): row_index=index; break
 	for index in columns.size():
 		if str(columns[index]).to_lower()==column.to_lower(): column_index=index; break
 	var found: bool=row_index>=0 and column_index>=0 and row_index<table.get("orderedCells",[]).size()

@@ -1911,6 +1911,12 @@ Verified origin/perf/alloy-renderer at cdc61a47e7ff2adf811c11bc77f3950da512a45f 
 
 Permit only the shared input sites of InteractEngineWorld.Refresh, Read and ReadTrigger in InteractService.cs on nwnanalog/update-v0186 to accept real disclosed scalar fields and borrowed polygon data, and the PlayerIdentity.PlayerOf roster walk to accept real player creature IDs. Keep the original type switch, filters, classifications, roster bound and decisions in CX. In tab_target.rs share only the existing dead_of AI flag predicate, with a separate Interact FFI bridge module and its declaration. Put raw access in named Interact bridge files. Retain original game reads and behavior, server disclosure, identity and lifetime checks. No changes to selection, actions, camera, target ranking, renderer, generated views or pristine source.
 
+### 261. Self-approved #46 v0.18.6 game binding inputs for CX conflict warnings
+
+Verified origin/perf/alloy-renderer at 8abb6d0b0b91f674ffceaae64abbc065f4c20ac4 and matching standalone bundle 3400a1123970ef9befed10aa5f0caa08447703f2 before this exception. The installed keymap exposed 51 rows and W (87) as binding 101, action 90, reference 52976, Drive Mode Forward Run. RawBindingProbe called the unchanged InteractEngineWorld.GameKeyAction on the same W and received null. GameKeymap.ActionOf without the original ExoInput returned zero. A separate probe with live-format key slots and description inputs failed CS1501 and Name failed CS0122. The SDL scancode reader, linked description nodes, rules table and TLK calls require the original process. The Rust drive reader also depends on that process and covers only drive actions. IInteractWorld alone leaves the duplicate scan in cx_interact_data.gd.
+
+Permit only GameKeymap.cs on nwnanalog/update-v0186 to share its existing Action, ActionOf and Name operations with the current window's real key slots, ordered full bindings and actions, table cell and localized text. Isolate input access and the two description sources in a named keymap bridge. Preserve the original game calls, slot and action limits, first match, walk limit, modifier handling, spelling, key conflict priority, settings and acceptance behavior. No manufactured game records, replacement lookup or changes to the original checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -222,6 +222,7 @@ internal static class StartupCheck
             finally { CX.Services.Interact.InteractWorldDouble.Restore(); }
             InteractKeyCheck.Run(interactWindow, log);
             InteractObjectCheck.Run();
+            new InteractKeymapCheck(notes.RootElement).Run(interactWindow);
             if (Environment.GetEnvironmentVariable("NWNANALOG_INTERACT_EXITS") is { Length: > 0 } exitPath)
                 InteractObjectCheck.Exits(exitPath);
             if (!new Checker(log).ExpectFlushed() || !door || !transition || !cycle || !kept || !priority || !remaining)

@@ -33,6 +33,8 @@ using SpellWindowName = int (*)(int64_t, int, char*, int);
 #ifdef NWNANALOG_STANDALONE
 using WindowKeyDown = int (*)(int64_t, int);
 #endif
+using InteractKeymap = int (*)(int64_t, int32_t*, int);
+using InteractCell = int (*)(int64_t, const char*, const char*, int32_t*);
 using InteractThing = int (*)(void*, uint32_t, int, const float*, const float*, int, const int64_t*, const uint32_t*, int);
 using InteractQueue = int (*)(void*, int, int, uint32_t);
 using InteractArea = int (*)(int64_t, float*, uint32_t*, void*, InteractThing, InteractQueue);
@@ -408,7 +410,8 @@ struct Client {
  int (*cx_spell_event)(int, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, int, int, int, float*, const char*));
  int (*cx_spell_end)(int, int64_t);
  int (*cx_interact_begin)(int, int64_t, uint32_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
-                          SpellWindowName, InteractArea, InteractCancel, InteractAct, InteractWalk, InteractSound, MouseArea, MouseActor, TabArea, InteractAct);
+                          SpellWindowName, InteractKeymap, InteractCell, InteractArea, InteractCancel, InteractAct,
+                          InteractWalk, InteractSound, MouseArea, MouseActor, TabArea, InteractAct);
  int (*cx_tab_key)(int, int64_t, const int*, int, int*, int64_t*);
  int (*cx_tab_click)(int, int64_t, uint32_t, int*);
  int (*cx_tab_state)(int, int64_t, int64_t*, int, float*);
@@ -1663,8 +1666,8 @@ int interact_window_name(int64_t view, int code, char* name, int capacity) noexc
  return key_label(interact_owner, "window_key_name", view, code, name, capacity);
 }
 
-int interact_game_action(int64_t view, int code, char* name, int capacity) noexcept {
- return key_label(interact_owner, "game_key_action", view, code, name, capacity);
+int interact_game_text(int64_t view, int ref, char* name, int capacity) noexcept {
+ return key_label(interact_owner, "game_key_text", view, ref, name, capacity);
 }
 
 int spell_target(int64_t view, uint32_t id, int* type, int* attitude, float* xyz, char* name, int capacity) noexcept {
@@ -2002,6 +2005,32 @@ struct PackedInput {
  ~PackedInput() { destructor(kind)(data); }
  PackedInput(const PackedInput&) = delete;
 };
+
+int interact_game_keys(int64_t view, int32_t* destination, int capacity) noexcept {
+ try {
+  if (capacity < 0 || (capacity && !destination) || !current_window_owner(interact_owner, view)) return -1;
+  Variant fields(*interact_owner, "game_key_inputs", nullptr, 0);
+  if (type_of(fields.data) != GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY) return -1;
+  PackedInput input(fields.data, as_indices);
+  if (input.count > 0 && input.count <= capacity)
+   std::memcpy(destination, input.indices(), sizeof(int32_t) * input.count);
+  return input.count;
+ } catch (...) { return -1; }
+}
+
+int interact_game_cell(int64_t view, const char* row, const char* column, int32_t* value) noexcept {
+ try {
+  if (!row || !column || !value || !current_window_owner(interact_owner, view)) return -1;
+  Variant label(row), field(column);
+  GDExtensionConstVariantPtr args[] = {label.data, field.data};
+  Variant cell(*interact_owner, "game_key_cell", args, 2);
+  if (type_of(cell.data) != GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY) return -1;
+  PackedInput input(cell.data, as_indices);
+  if (input.count != 2) return -1;
+  *value = input.indices()[1];
+  return input.indices()[0];
+ } catch (...) { return -1; }
+}
 
 #ifdef NWNANALOG_STANDALONE
 int menu_store_input(int64_t source, int32_t* destination, int capacity) noexcept {
@@ -5043,7 +5072,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    PackedInput keys(args[4], as_indices);
    interact_owner.emplace(args[2]);
    rc = client.cx_interact_begin(integers[0], signed64, object_ids[3], keys.indices(), keys.count,
-                                 interact_window_key, interact_window_name, interact_game_action, interact_area,
+                                 interact_window_key, interact_window_name, interact_game_text,
+                                 interact_game_keys, interact_game_cell, interact_area,
                                  interact_cancel, interact_act, interact_walk, interact_sound, mouse_area, mouse_actor, tab_area, interact_toggle_door);
    if (rc) interact_owner.reset();
    break;

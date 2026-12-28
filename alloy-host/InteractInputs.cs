@@ -29,7 +29,9 @@ public static unsafe partial class LiveClient
     public static int CxInteractBegin(int generation, long view, uint player, int* keys, int count,
         delegate* unmanaged<long, byte*, int> windowKey,
         delegate* unmanaged<long, int, byte*, int, int> windowName,
-        delegate* unmanaged<long, int, byte*, int, int> gameAction,
+        delegate* unmanaged<long, int, byte*, int, int> gameText,
+        delegate* unmanaged<long, int*, int, int> gameKeys,
+        delegate* unmanaged<long, byte*, byte*, int*, int> gameCell,
         delegate* unmanaged<long, float*, uint*, nint, nint, nint, int> area,
         delegate* unmanaged<long, int, int, int> cancel,
         delegate* unmanaged<long, uint, int> act,
@@ -45,12 +47,14 @@ public static unsafe partial class LiveClient
             RequireOwner();
             if (_interact?.Active != null || _ui == 0 || _resources == null || _area?.Generation != generation ||
                 !_area.InventoryOwner(player) || view == 0 || keys == null || count != 4 || windowKey == null ||
-                windowName == null || gameAction == null || area == null || cancel == null || act == null ||
+                windowName == null || gameText == null || gameKeys == null || gameCell == null ||
+                area == null || cancel == null || act == null ||
                 walk == null || sound == null || aimArea == null || mouseActor == null || tabArea == null || toggleDoor == null)
                 throw new InvalidOperationException("Invalid CX Interact admission.");
             var input = new InteractArea(generation, view, player)
             {
-                WindowKey = windowKey, WindowName = windowName, GameAction = gameAction,
+                WindowKey = windowKey, WindowName = windowName,
+                GameText = gameText, GameKeys = gameKeys, GameCell = gameCell,
                 Area = area, Cancel = cancel, Act = act, ToggleDoor = toggleDoor, Walk = walk, Sound = sound, AimArea = aimArea, MouseActor = mouseActor, TabArea = tabArea
             };
             var modifiers = new ReadOnlySpan<uint>(keys, count);
@@ -252,7 +256,7 @@ public static unsafe partial class LiveClient
         internal bool TargetKeysBound, MouseTargetBound;
 #endif
         internal delegate* unmanaged<long, byte*, int> WindowKey;
-        internal delegate* unmanaged<long, int, byte*, int, int> WindowName, GameAction;
+        internal delegate* unmanaged<long, int, byte*, int, int> WindowName;
         internal delegate* unmanaged<long, float*, uint*, nint, nint, nint, int> Area;
         internal delegate* unmanaged<long, int, int, int> Cancel;
         internal delegate* unmanaged<long, uint, int> Act, ToggleDoor;
@@ -498,8 +502,7 @@ public static unsafe partial class LiveClient
         public string? GameKeyAction(int code)
         {
             if (Active is not { } input) return null;
-            string action = input.Label(input.GameAction, code);
-            return action.Length == 0 ? null : action;
+            return GameKeymap.Action(code, input);
         }
 
         public bool SoundExists(string resref)

@@ -9,7 +9,7 @@ namespace NWNAnalog.Upgrade;
 
 // Give CX's own test world the installed window key reader. Its existing
 // queue, object facts and action observations stay with the upstream suite.
-internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.WindowKeys keys) : IInteractWindow
+internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.WindowKeys keys, IWindowKeymap? game = null) : IInteractWindow
 {
     public KeyNames.WindowKeys WindowKeys => keys;
     public Vector3 Player => world.Player;
@@ -20,7 +20,7 @@ internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.Windo
     public bool KeysFree => world.KeysFree;
     public bool Sees(Vector3 from, Vector3 to) => world.Sees(from, to);
     public bool SoundExists(string resref) => world.SoundExists(resref);
-    public string? GameKeyAction(int code) => world.GameKeyAction(code);
+    public string? GameKeyAction(int code) => game == null ? world.GameKeyAction(code) : GameKeymap.Action(code, game);
     public void CancelAction(ushort type, ushort group) => world.CancelAction(type, group);
     public void DefaultAction(uint id) => world.DefaultAction(id);
     public void ToggleDoor(uint id) => world.ToggleDoor(id);

@@ -14,16 +14,27 @@ var ui
 var _press_scope: Array = []
 var _press_targets: Dictionary = {}
 
-func game_key_action(code: int) -> String:
-	if code <= 0 or not is_instance_valid(ui) or ui.closed or not is_instance_valid(ui.key_bindings): return ""
-	var bindings = ui.key_bindings
-	if bindings.closed or not bindings.bindings_ready: return ""
-	for row: Dictionary in bindings.active.normal.rows:
-		# Only the full bare key matches. A modified binding keeps its high byte.
-		var key := int(row.binding)
-		if key >= 10 and key <= 105 and InteractKeys.native_key(key) == code:
-			return ui.text.raw({"strRef":int(row.strRef)}) if int(row.strRef) >= 0 else ""
-	return ""
+func _game_keys_ready() -> bool:
+	return is_instance_valid(ui) and not ui.closed and is_instance_valid(ui.key_bindings) \
+			and not ui.key_bindings.closed and ui.key_bindings.bindings_ready
+
+func game_key_inputs() -> PackedInt32Array:
+	var fields := PackedInt32Array()
+	if not _game_keys_ready(): return fields
+	for slot in 106:
+		fields.append(InteractKeys.native_key(slot))
+	for row: Dictionary in ui.key_bindings.active.normal.rows:
+		fields.append(int(row.binding))
+		fields.append(int(row.action))
+	return fields
+
+func game_key_cell(row: String, column: String) -> PackedInt32Array:
+	if not _game_keys_ready(): return PackedInt32Array()
+	var cell := InteractKeys.Rules.integer_by_label(ui.key_bindings.table, row, column)
+	return PackedInt32Array([int(cell.found), int(cell.value)])
+
+func game_key_text(ref: int) -> String:
+	return ui.text.raw({"strRef":ref}) if _game_keys_ready() else ""
 
 func _interaction_scope() -> Array:
 	if not is_instance_valid(session) or session.closing or not is_instance_valid(ui) or ui.closed \

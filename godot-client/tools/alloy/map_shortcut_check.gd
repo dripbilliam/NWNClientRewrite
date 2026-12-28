@@ -45,7 +45,8 @@ func _mouse_fields(event: InputEvent, kind := Look.SYNC) -> PackedInt32Array:
 
 # Optional input file for the offline host probe. Keep installed font data
 # local to the test, outside both checkouts.
-func _write_inputs(catalog, editor, bindings) -> void:
+func _write_inputs(catalog, editor, ui) -> void:
+	var bindings = ui.key_bindings
 	var path := ""
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--note-inputs="): path = arg.trim_prefix("--note-inputs=")
@@ -133,6 +134,21 @@ func _write_inputs(catalog, editor, bindings) -> void:
 			"spell_keys":preload("res://tools/alloy/cx_spellbook.gd").KEYS,
 			"debug_keys":preload("res://tools/alloy/cx_debug_selector.gd").INPUT_KEYS,
 			"keys":preload("res://tools/alloy/cx_note_input.gd").KEYS, "shift":KEY_MASK_SHIFT, "ctrl":KEY_MASK_CTRL}
+	var game := preload("res://tools/alloy/cx_interact_data.gd").new()
+	game.ui = ui
+	inputs.game_keys = game.game_key_inputs()
+	inputs.game_cells = {}
+	inputs.game_text = {}
+	for row: Dictionary in bindings.active.normal.rows:
+		var name := "Action" + str(int(row.action))
+		var cell := game.game_key_cell(name, "ActionStrRef")
+		inputs.game_cells[name] = cell
+		if cell[0] != 0 and cell[1] >= 0:
+			inputs.game_text[str(cell[1])] = game.game_key_text(cell[1])
+	_check(game.game_key_cell("Action90", "Missing") == PackedInt32Array([0, 0]), "Missing keymap cell resolved")
+	game.ui = null
+	_check(game.game_key_inputs().is_empty() and game.game_key_cell("Action90", "ActionStrRef").is_empty()
+			and game.game_key_text(52976).is_empty(), "Detached Interact keymap was readable")
 	_check(file.store_string(JSON.stringify(inputs)), "Could not write private note inputs")
 	file.close()
 
@@ -157,7 +173,7 @@ func _note(catalog, ui, desktop, panel) -> void:
 	_check(editor.layout_ready, "Map note controls unavailable " + editor.failure)
 	if editor.layout_ready:
 		_check(preload("res://tools/alloy/map_note_check.gd").inputs_only(skin), "Retained Godot map or note controls")
-		_write_inputs(catalog, editor, ui.key_bindings)
+		_write_inputs(catalog, editor, ui)
 		desktop.generation = 7
 		desktop.actor_id = 23
 		desktop.area_id = 41
@@ -317,6 +333,7 @@ func _run() -> void:
 	root.add_child(panel)
 	panel.setup("")
 	panel.request.connect(func(command): requests.append(command.kind))
+	_check(ui.text.base.open_file(install.path_join("lang/en/data/dialog.tlk")), "Missing installed key labels")
 	keys.install(Table.new().parse(catalog.read_resource("keymap", 2017).get_string_from_ascii()))
 	_check(keys.bindings_ready and not keys.blocked(), "Installed keymap unavailable")
 	_check(root.mode == Window.MODE_MINIMIZED, "Test requires a minimized headless window")
