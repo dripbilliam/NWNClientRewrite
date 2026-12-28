@@ -869,6 +869,32 @@ internal static unsafe class PreviewViewportCheck
                     Console.WriteLine($"CX lit appearance row={row} model={name} clip=ctaunt red={rowRed.Red} green={rowGreen.Green} opens={opened}");
                 }
 
+                // The window currently draws app:179. Ask CX for the same key
+                // through the shared model lookup used by cards and held images.
+                const string ownerError = "game object source is not bound";
+                expectedReason = ownerError;
+                expectedRefusal = "app:179";
+                try
+                {
+                    if (Show() != 0) throw new InvalidDataException("A card borrowed the window texture.");
+                    for (int i = 0; i < 8 && expectedRefusal != null; ++i)
+                    {
+                        Present(id);
+                        document!.Tick();
+                        if (Show() != 0)
+                            throw new InvalidDataException("The unbound owned view unexpectedly rendered.");
+                    }
+                    if (expectedRefusal != null || Resolve(widget!) != id || !slot.Rendered ||
+                        source.Opens != opened || !NuiModelTarget.AppearanceKnown(179))
+                        throw new InvalidDataException("Unable to isolate the model owner input.");
+                    Console.WriteLine("CX owned model original app=179 window=live shared=refused source=present");
+                }
+                finally
+                {
+                    NuiModelView.ReleaseAreaViews();
+                    expectedReason = "appearance row unavailable";
+                }
+
                 int epoch = ServerPolicy.Epoch;
                 var replacement = new InstalledAppearance(installedTable);
                 _appearance = replacement;
