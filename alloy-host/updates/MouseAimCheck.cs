@@ -1,8 +1,10 @@
 using System.Numerics;
+using System.Text.Json;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Services.Camera;
+using CX.Services.Spellbook;
 using NWNAnalog.AlloyHost;
 
 namespace NWNAnalog.Upgrade;
@@ -179,6 +181,23 @@ internal static unsafe class MouseAimCheck
                 rows[1] = new() { Id = id, Kind = door.Type, Pos = door.Position, Visible = 1, Highlightable = 1 };
                 _current = MouseAimInput.Read(camera, scene, player, rows, 2);
                 Check(id);
+                using var spells = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_SPELL_INPUTS")!));
+                var spell = spells.RootElement.GetProperty("mouseActions").EnumerateArray().First(p => p[0].GetInt32() == 14);
+                int[] values = spell[1].Deserialize<int[]>()!;
+                StandaloneSpellCatalog.Bind(wizard);
+                try
+                {
+                    fixed (int* pairs = values)
+                    {
+                        var action = MouseLookService.WindowAction.Borrow(1, player, id, door.Type,
+                            spell[0].GetInt32(), pairs, values.Length, wizard);
+                        if (MouseLookService.ActivateStandalone(generation, view, ref action) || _fires != 0 ||
+                            RustHost.TabTargetStats().Pending != 0)
+                            throw new InvalidDataException("An unbound target consumed the installed door prompt.");
+                        Console.WriteLine("CX target action spell=14 hover=door tab=unbound activation=refused fires=0");
+                    }
+                }
+                finally { StandaloneSpellCatalog.Release(wizard); }
                 rows[1].Highlightable = 0;
                 Check(0);
                 rows[1].Highlightable = 1;

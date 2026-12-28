@@ -57,6 +57,7 @@ static func _identity(session, owner, sample: Dictionary) -> bool:
 
 static func _cycle(check, world, visit: Dictionary, owner, proof: Dictionary, stage: String, prior: Dictionary) -> String:
 	var session = check.session
+	var bindings = session.world_input.key_bindings
 	var key := REVERSE if stage == "reverse" else TAB
 	var once := stage == "first" and is_same(visit, check.result.visits[0]) \
 			and OS.get_environment("NWNANALOG_ALLOY_CAMERA_TURN_CHECK") == "1"
@@ -64,45 +65,31 @@ static func _cycle(check, world, visit: Dictionary, owner, proof: Dictionary, st
 	var start := Vector2(state.yaw, state.pitch)
 	Drive._key(session.root, key, true)
 	var down := _sample(check, world, visit, owner)
-	var issue := ""
-	if down.is_empty() or down.tab.cycles != prior.tab.cycles + 1 or down.tab.presses != prior.tab.presses + 1 \
-			or down.tab.rows < 3 or down.tab.reads <= prior.tab.reads or down.tabLock <= 0 or down.tabLock == prior.tabLock:
-		issue = "CX did not cycle once on %s %s" % [stage, down]
-	elif stage != "reverse" and (not down.held or down.highlightKey != KEY_TAB):
-		issue = "Tab did not also reach world highlight action 97"
-	elif once and down.tab.aim != 1:
-		issue = "CX did not accept the configured rotate-once request"
-	elif stage == "first":
-		# Keep the first edge held past the real stock double-tap policy.
-		# The following press must not latch permanent highlighting.
-		var bindings = session.world_input.key_bindings
-		var threshold := int(bindings.TooltipPreferences.doubletap_ms)
-		var pressed := int(bindings.highlight_policy.previous)
-		for frame in 180:
-			await session.process_frame
-			if not _current(check, world, visit, owner):
-				issue = "Tab owner changed while held"
-				break
-			if ((Time.get_ticks_msec() - pressed) & 0xffffffff) <= threshold: continue
-			var held := _sample(check, world, visit, owner)
-			if held.is_empty() or not held.held or held.highlightKey != KEY_TAB or held.tabLock != down.tabLock \
-					or held.tab.cycles != down.tab.cycles:
-				issue = "Held Tab lost its CX selection or stock highlight"
-				break
-			if held.present > down.present and held.roots >= 2 and held.quads > 0 and _identity(session, owner, held):
-				proof.held = held
-				break
-		if issue.is_empty() and not proof.has("held"): issue = "No live native highlight while Tab was down"
 	Drive._key(session.root, key, false)
-	if not issue.is_empty(): return issue
+	if down.is_empty() or down.tab.cycles != prior.tab.cycles or down.tab.presses != prior.tab.presses + 1 \
+			or down.tabLock != prior.tabLock:
+		return "CX did not arm %s without cycling on press %s" % [stage, down]
+	if stage != "reverse" and (not down.held or down.highlightKey != KEY_TAB):
+		return "Tab did not also reach world highlight action 97"
 	var released := _sample(check, world, visit, owner)
-	if released.is_empty() or released.held or released.highlightKey != 0 or session.world_input.key_bindings.highlight_policy.held:
+	if released.is_empty() or released.held or released.highlightKey != 0 or bindings.highlight_policy.held:
 		return "Tab did not release stock highlighting"
-	for frame in (360 if once else 90):
+	if released.tab.cycles != prior.tab.cycles + 1 or released.tab.presses != down.tab.presses \
+			or released.tab.rows < 3 or released.tab.reads <= down.tab.reads \
+			or released.tabLock <= 0 or released.tabLock == prior.tabLock:
+		return "CX did not cycle once on %s release %s" % [stage, released]
+	if once and released.tab.aim != 1:
+		return "CX did not accept the configured rotate-once request"
+	# Separate short taps so stock action 97 does not latch a double-tap.
+	var last_edge := int(bindings.highlight_policy.previous)
+	var threshold := int(bindings.TooltipPreferences.doubletap_ms)
+	for frame in 360:
 		await session.process_frame
 		var sample := _sample(check, world, visit, owner)
-		if sample.is_empty() or sample.held or sample.tabLock != down.tabLock or sample.tab.cycles != down.tab.cycles:
+		if sample.is_empty() or sample.held or sample.tabLock != released.tabLock \
+				or sample.tab.cycles != released.tab.cycles or sample.tab.presses != released.tab.presses:
 			return "CX lost the %s lock after key release %s" % [stage, sample]
+		if stage != "reverse" and ((Time.get_ticks_msec() - last_edge) & 0xffffffff) <= threshold: continue
 		if sample.present < released.present + 2 or not session.registry.native_highlight.tab_members.is_empty(): continue
 		if sample.tab.colours <= prior.tab.colours or not _identity(session, owner, sample): continue
 		if not sample.ownsGlow or not sample.resident or sample.texture != "fxpa_dot02" or sample.quads <= 0: continue
@@ -110,14 +97,48 @@ static func _cycle(check, world, visit: Dictionary, owner, proof: Dictionary, st
 			if sample.tab.aim == 1: continue
 			var follow: Dictionary = session._alloy_renderer.stats().cameraFollow
 			var finish := Vector2(state.yaw, state.pitch)
-			if sample.tab.aim != 0 or sample.tab.presses != down.tab.presses or follow.gate != 0 \
+			if sample.tab.aim != 0 or follow.gate != 0 \
 					or follow.attached != world.controlled_id or start.is_equal_approx(finish):
 				return "CX turn did not move and settle on the original target without further input"
 			visit.cameraTurn = {"id":sample.tabLock, "from":[start.x,start.y], "to":[finish.x,finish.y],
-				"initial":down.tab.aim, "settled":sample.tab.aim, "solves":follow.solves}
+				"initial":released.tab.aim, "settled":sample.tab.aim, "solves":follow.solves}
 		proof[stage] = sample
 		return ""
 	return "No matching CX lock-channel highlight after %s" % stage
+
+static func _hold(check, world, visit: Dictionary, owner, proof: Dictionary, prior: Dictionary) -> String:
+	var session = check.session
+	var bindings = session.world_input.key_bindings
+	Drive._key(session.root, TAB, true)
+	var down := _sample(check, world, visit, owner)
+	# Exercise a hold beyond CX's 300 ms select window and the stock double-tap interval.
+	var until := Time.get_ticks_msec() + maxi(350, int(bindings.TooltipPreferences.doubletap_ms) + 1)
+	var issue := ""
+	if down.is_empty() or not down.held or down.highlightKey != KEY_TAB or down.tabLock != prior.tabLock \
+			or down.tab.presses != prior.tab.presses + 1 or down.tab.cycles != prior.tab.cycles:
+		issue = "Tab hold did not start with stock highlight and the first CX lock"
+	else:
+		while Time.get_ticks_msec() < mini(check.deadline - 500, until + 3000):
+			await session.process_frame
+			var held := _sample(check, world, visit, owner)
+			if held.is_empty() or not held.held or held.highlightKey != KEY_TAB or held.tabLock != prior.tabLock \
+					or held.tab.cycles != prior.tab.cycles or held.tab.presses != down.tab.presses:
+				issue = "Held Tab lost its CX selection or stock highlight"
+				break
+			if Time.get_ticks_msec() < until: continue
+			if held.present > down.present and held.roots >= 2 and held.quads > 0 and _identity(session, owner, held):
+				proof.held = held
+				break
+	Drive._key(session.root, TAB, false)
+	if not issue.is_empty(): return issue
+	if not proof.has("held"): return "No live native highlight while Tab was down"
+	var released := _sample(check, world, visit, owner)
+	if released.is_empty() or released.held or released.highlightKey != 0 or bindings.highlight_policy.held \
+			or released.tabLock != prior.tabLock or released.tab.cycles != prior.tab.cycles \
+			or released.tab.presses != down.tab.presses or not _identity(session, owner, released):
+		return "Releasing held Tab changed the CX lock or retained stock highlighting"
+	proof.holdReleased = released
+	return ""
 
 static func _exercise(check, world, visit: Dictionary, owner, proof: Dictionary) -> String:
 	var session = check.session
@@ -126,6 +147,10 @@ static func _exercise(check, world, visit: Dictionary, owner, proof: Dictionary)
 		var issue := await _cycle(check, world, visit, owner, proof, stage, prior)
 		if not issue.is_empty(): return issue
 		prior = proof[stage]
+		if stage == "first":
+			issue = await _hold(check, world, visit, owner, proof, prior)
+			if not issue.is_empty(): return issue
+			prior = proof.holdReleased
 	if prior.tabLock != proof.first.tabLock or prior.tab.native != proof.first.tab.native or prior.tab.known != proof.first.tab.known:
 		return "Shift+Tab did not return to the first disclosure"
 	for old in [check.result.visits[0].interact, check.result.visits[0].travel.interact]:

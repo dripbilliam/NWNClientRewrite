@@ -1935,6 +1935,12 @@ Verified origin/perf/alloy-renderer at 50c94a022a2bec6902a10790ef9cbe0e2d0ba269 
 
 On nwnanalog/update-v0186 self-approve only the partial declaration in managed/Alloy/Scene/PartTable.cs. Keep the bind and exact-owner release of the pinned live graphics.water.shiny setting in a named PartTable water bridge. Refuse null, duplicate and foreign ownership. Preserve Resolve and original startup, BumpyWaterResolved, BumpyWaterOn, recipe classification and reclassification, mist, water and fluid settings, passes and shaders. No other symbols, simulated engine services or changes to the pristine checkout.
 
+### 265. Carry forward only the #49 v0.18.6 native target frame callback registration
+
+Verified origin/perf/alloy-renderer at cce3e0283dba26a2b3bff43d793430ed4d20d99f and matching isolated bundle 22104b16754e01c134c2004377ddcc3996871c00 before this exception. TargetFrameCheck.Original ran TabTargetService.Initialize without a game executable. There was no target callback, lock or readiness. MouseAimCheck repeated RustHost.TabTargetInit on both installed visits with the actual Wizard, the mouse action owner and aim reader live. Both still refused. The original camera/tab_target.rs init at 1764 requires GetGameObject, executable classes, symbols and hooks before it registers the frame. A separate Rust crate linked to cx_host could read stats and lock but failed E0603 on on_frame_end and E0425 on window_present. No free-standing project binding can register the original private handler.
+
+On nwnanalog/update-v0186 self-approve only a child module declaration in rust/cx_host/src/services/camera/tab_target.rs. Keep the export and attachment to the real unsealed frame registry in tab_target/window_bridge.rs. Require the standalone build, existing aim registration and no duplicate. Register the unchanged private on_frame_end at the original PostPresent priority 61. Use the existing managed partial service and the live renderer's hooks. No replacement frame tick, readiness override, selection, input dispatch, state injection, executable hook, generated code or pristine source change. Area admission and any further necessary access require their own demonstrated scope.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

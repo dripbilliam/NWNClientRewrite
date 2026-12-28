@@ -55,6 +55,7 @@ internal sealed class RendererSession : IDisposable
         CameraWindow.Register();
         new CX.Services.Camera.PhotoModeService().Initialize(_log, Hooks);
         CX.Services.Camera.MouseLookService.RegisterWindowAim();
+        CX.Services.Camera.TabTargetService.RegisterWindow(_log, Hooks);
         if (RustHost.cxrs_mouse_hud_register(FrameRegistry.Global.RustHandle) != 1)
             throw new InvalidOperationException("CX refused native HUD cursor registration.");
     }
@@ -73,6 +74,8 @@ internal sealed class RendererSession : IDisposable
             throw new InvalidOperationException("CX requires the Photo Mode camera and panel callbacks.");
         if (frames.Names(FramePhase.PostPresent).Count(name => name == "AimAssist") != 1)
             throw new InvalidOperationException("CX requires exactly one native aim callback.");
+        if (frames.Names(FramePhase.PostPresent).Count(name => name == "TabTarget") != 1)
+            throw new InvalidOperationException("CX requires exactly one native target callback.");
         if (frames.Names(FramePhase.PostPresent).Count(name => name == "MouseLook.hudCursor") != 1)
             throw new InvalidOperationException("CX requires exactly one HUD cursor callback.");
     }

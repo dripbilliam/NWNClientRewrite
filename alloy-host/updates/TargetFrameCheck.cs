@@ -14,14 +14,21 @@ internal static class TargetFrameCheck
     internal static void Original(ExtenderLog log, HookService hooks)
     {
         var before = UiHost.Windows.ToArray();
+        var frames = FrameRegistry.Global;
+        var registered = frames.Names(FramePhase.PostPresent).ToArray();
+        if (registered.Count(n => n == "TabTarget") != 1 ||
+            Array.IndexOf(registered, "TabTarget") <= Array.IndexOf(registered, "AimAssist") ||
+            RustHost.cxrs_tab_target_window_register(frames.RustHandle) != 0)
+            throw new InvalidDataException("Wrong or duplicate native TabTarget registration.");
         bool mouse = RustHost.MouseLookInit(hooks);
         new TabTargetService().Initialize(log, hooks);
         var tab = RustHost.TabTargetStats();
         var look = RustHost.MouseLookReport();
         if (mouse || look.AssistReady != 0 || tab.Ready != 0 || tab.Lock != 0 ||
-            !UiHost.Windows.SequenceEqual(before) || FrameRegistry.Global.Names(FramePhase.PostPresent).Contains("TabTarget"))
+            !UiHost.Windows.SequenceEqual(before) || !frames.Names(FramePhase.PostPresent).SequenceEqual(registered))
             throw new InvalidDataException("Recheck CX target startup without the original game.");
         Console.WriteLine("CX target stock mouse=refused assist=off tab=refused lock=0 callbacks=0");
+        Console.WriteLine("CX target postPresent=1 afterAim=true duplicate=refused");
     }
 
     internal static unsafe void CheckArea(DbId camera, DbId scene, ExtenderLog log, Action present)

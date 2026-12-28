@@ -284,17 +284,13 @@ public static unsafe partial class LiveClient
             HitFeed.Logger(_log);
 #if !NWNANALOG_STANDALONE
             CX.Services.Camera.CameraService.RegisterStandalone(_log);
-#endif
             if (_ui != 0)
             {
-#if !NWNANALOG_STANDALONE
                 CX.Services.Camera.MouseLookService.RegisterStandaloneAim(_log);
-#endif
                 CX.Services.Camera.TabTargetService.RegisterStandalone(_log);
-#if !NWNANALOG_STANDALONE
                 CX.Services.Camera.FreeCameraService.RegisterStandalone(_log);
-#endif
             }
+#endif
             _vk = AlloyRenderer.StartHost(_log);
             if (RenderSnapshot.Fold == null) throw new InvalidOperationException("Missing CX snapshot fold.");
 #if !NWNANALOG_STANDALONE
