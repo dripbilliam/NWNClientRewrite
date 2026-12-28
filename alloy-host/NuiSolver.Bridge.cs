@@ -50,7 +50,7 @@ internal static unsafe class NuiSolverInput
     private static Exception? _noticeFailure;
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    private static void Report(byte* message, nuint length)
+    internal static void Report(byte* message, nuint length)
     {
         try { Notice.Show(_log, Encoding.UTF8.GetString(message, checked((int)length))); }
         catch (Exception error) { _noticeFailure = error; }

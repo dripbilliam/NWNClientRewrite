@@ -16,8 +16,17 @@ internal sealed class WindowSolverCheck
             _boxes[id] = box;
     }
 
-    internal static void Start(ExtenderLog log, nint ctx)
+    internal static unsafe void Start(ExtenderLog log, nint ctx)
     {
+        NuiSolverInput.Require(ctx);
+        using (var hooks = new HookService(log))
+        {
+            _ = (NuiKnobs.Enabled, NuiKnobs.Explain);
+            bool registered = RustHost.NuiLayoutErrorsInit(hooks,
+                (nuint)(delegate* unmanaged[Cdecl]<byte*, nuint, void>)&NuiSolverInput.Report);
+            RustHost.NuiLayoutErrorsStatus(out bool broken, out long explained, out long missed);
+            Console.WriteLine($"CX solver explanation original={registered} after={RustHost.NuiLayoutErrorsAfterOptimizePtr() != 0} explain={NuiKnobs.Explain.V} broken={broken} counts={explained},{missed}");
+        }
         if (NuiSolverInput.cxrs_nui_index_detach(ctx + 1) != 0 || RustHost.NuiSolverStatus().Off != 0)
             throw new InvalidDataException("Invalid solver registration.");
         RequireTracked(ctx, 0);
