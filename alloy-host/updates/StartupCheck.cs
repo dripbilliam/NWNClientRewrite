@@ -15,7 +15,7 @@ internal static class StartupCheck
     private static void Run(string[] args, Action? installed, Action<ExtenderLog, HookService>? inventory = null)
     {
         bool window = args is ["--window"] or ["--show-window"];
-        bool client = window || args is ["--session-textures"] or ["--texture", ..] or ["--material", _] or ["--profile"] or ["--device-only"] or ["--caster-original"];
+        bool client = window || args is ["--session-textures"] or ["--texture", ..] or ["--material", _] or ["--profile"] or ["--device-only"] or ["--caster-original"] or ["--nui-status-original"];
         string root = Directory.CreateTempSubdirectory("cx-startup-").FullName;
         string logs = NWNAnalog.AlloyHost.Program.ConfigureDirectories(profile: client ? Path.Combine(root, "settings") : null, dataRoot: root);
         ExtenderLog.MoveTo(logs);
@@ -69,8 +69,9 @@ internal static class StartupCheck
         if (args is ["--nui-status-original"])
         {
             // Isolated process only. The original initializer attempts game hooks.
+            Settings.Load(log);
             using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
-            _ = CX.Services.Nui.NuiKnobs.Enabled;
+            CX.Ui.UiCategory.Declare();
             var registry = CommandRegistry.Global;
             Console.WriteLine($"CX status gate={General.Commands.V} known={registry.Knows("/nui")}");
             if (!General.Commands.Enforce("1")) throw new InvalidDataException("Cannot open CX command gate.");
