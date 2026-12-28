@@ -2085,6 +2085,12 @@ Verified origin/perf/alloy-renderer at 5ce34b6c6d511bbe8e63a73deaec079805fd6096 
 
 Limit the change on nwnanalog/update-v0186 to the standalone input of SpellbookNative.GetModState in SpellbookNative.cs, reading the admitted window's existing Modifiers from the project SpellbookWindow.Bridge.cs. Preserve the SDL input otherwise. No edits to generated code, either mouse handler, radial behavior, Rust self-cast decision, chord handling, or pristine sources.
 
+### 289. Self-approved #39 v0.18.6 release of the engine hold for a successful spell shortcut
+
+Verified origin/perf/alloy-renderer at 8e068426c79a9c8ea040ff96692fc3bbbfe3e88c with matching isolated bundle 6f3f1be7b8ccf85a37b77b37d0344aa60557befc before this exception. On both visits to both installed catalogs a real unclaimed Shift+Mouse4 press reached TryChordMouseDown, opened the wheel and hit its CX window. The next motion and release both went to Engine. RoutePress records the button even for Unclaimed. UiInputService.CbMouseDown clears it after a successful spell chord, but is a private unmanaged callback requiring the original game's GUI and input probes. The nonpartial service exposes no separate single-button clear. Calling RouteRelease early would deliver a nonexistent release, and SwapEngineHeld would require the host to manipulate CX's private mask.
+
+Permit only a checked typed binding in the NWNAnalog SpellbookPointer.Bridge.cs file to the existing private static bool UiInputService.ClearEngineButton(byte) after CX takes the exact unclaimed spell shortcut. Preserve the original pointer outcome, current input owner, CX Rust gate, TryChordMouseDown, ranked gameplay dispatch for an unmatched press, genuine motion and release. No direct state access, duplicate button tracking, forced release, service or generated file edits, or CX checkout changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

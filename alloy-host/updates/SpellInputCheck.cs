@@ -242,9 +242,9 @@ public sealed partial class SpellbookService
                 try
                 {
                     if (UiHost.HitTest(320, 180) != _s.RadialWin ||
-                        !UiHost.DispatchMouseButton(true, 3, 320, 180))
+                        !NWNAnalog.AlloyHost.LiveClient.RouteHudPointer(null, 3, true, 320, 180, 0, false, false))
                         throw new InvalidDataException("CX wheel lost right press.");
-                    UiHost.DispatchMouseButton(false, 3, 320, 180);
+                    NWNAnalog.AlloyHost.LiveClient.RouteHudPointer(null, 3, false, 320, 180, 0, false, false);
                     if (UiHost.HasPointerGrab) throw new InvalidDataException("CX wheel kept the grab.");
                 }
                 finally { input.Shift = false; }

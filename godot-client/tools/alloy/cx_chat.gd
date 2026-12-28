@@ -1036,10 +1036,19 @@ func _input(event: InputEvent) -> void:
 			if dispatched & 1: get_viewport().set_input_as_handled()
 			return
 		var stock := down and not dialog_only and _stock_gui_hit(event.position, wheel != 0)
+		var spell_view := 0
+		var native_spells := ClassDB.class_has_method(BACKEND, &"cx_spell_catalog")
 		if is_instance_valid(spells):
-			_failure = spells.pointer_state(event, stock)
-			if not _failure.is_empty(): return
-		dispatched = _window_pointer(button, down, at, wheel, event, stock)
+			var owner_view: Variant = spells.pointer_state(event, stock)
+			if not owner_view is int:
+				_failure = str(owner_view)
+				return
+			spell_view = owner_view
+		if native_spells and spell_view != 0:
+			dispatched = ClassDB.class_call_static(BACKEND, &"cx_spell_pointer", generation, view,
+					button, int(down), at.x, at.y, wheel, int(event.shift_pressed), int(stock), spell_view)
+		else:
+			dispatched = _window_pointer(button, down, at, wheel, event, stock)
 		# UiHost gets first refusal. For a drag from our trade, CX picks
 		# the destination from the window position on the actual release.
 		if not voice_only and not dialog_only and dispatched is int and button == 1 and not down and get_viewport().gui_is_dragging() \
@@ -1047,9 +1056,12 @@ func _input(event: InputEvent) -> void:
 			if ui.barter.view.release_offer(event.position, bool(dispatched & 1) or blocks_pointer(event.position)):
 				dispatched |= 1
 		if dispatched is int and is_instance_valid(spells):
-			if not (dispatched & 1) and down and button > 0 and spells.mouse_chord(button, at):
+			# v0.18 reports CX's Unclaimed press separately from a stock or NUI hit.
+			var unclaimed: bool = bool(dispatched & 4) if native_spells \
+					else down and button > 0 and not (dispatched & 1)
+			if not native_spells and unclaimed and spells.legacy_mouse_chord(button, at):
 				dispatched |= 1
-			if not (dispatched & 1) and down and button > 0 and not stock \
+			if unclaimed and not (dispatched & 1) and not stock \
 					and ui.alloy_interact != null and not ui.blocks_pointer(event.position) and ui.alloy_interact.press(-button, false):
 				dispatched |= 1
 			_failure = spells.receive()

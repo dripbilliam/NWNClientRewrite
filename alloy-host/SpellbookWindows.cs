@@ -15,6 +15,7 @@ internal sealed class SpellbookWindows(SpellbookInput player, SpellbookWindowInp
     internal void Activate(ExtenderLog log, HookService hooks)
     {
         if (Installed) return;
+        SpellbookService.RequirePointerBinding();
         KnobPanelService.StandaloneKeys(bindKeys());
         try
         {

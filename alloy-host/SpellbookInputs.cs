@@ -248,9 +248,11 @@ public static unsafe partial class LiveClient
                     if (hit != null && (hit == KnobPanelService.StandaloneWindow || SpellbookService.OwnsStandaloneWindow(hit)))
                         *value = 1;
                     break;
+#if !NWNANALOG_STANDALONE
                 case 5: case 6: case 7: case 8: case 9:
                     if (SpellbookService.StandaloneMouseChord(command - 4, x, y)) *value = 1;
                     break;
+#endif
                 default: throw new ArgumentOutOfRangeException(nameof(command));
             }
             *value |= session.Flags;

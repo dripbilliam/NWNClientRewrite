@@ -1,6 +1,7 @@
 #if NWNANALOG_STANDALONE
 using CX.Framework;
 using CX.Services.Inventory;
+using CX.Services.Spellbook;
 using CX.Ui;
 
 namespace NWNAnalog.AlloyHost
@@ -9,6 +10,19 @@ namespace NWNAnalog.AlloyHost
     // event sources. CX owns hit order, grabs and release over other panels.
     internal static class HudPointer
     {
+        // Preserve CX's distinction between a press taken by stock UI and one
+        // that may still go to the current player's mouse shortcut.
+        internal static int Finish(UiInputService.PointerOutcome outcome, bool down, int button,
+            int x, int y, bool wantsKey, SpellbookWindowInput? spells)
+        {
+            int flags = wantsKey ? 2 : 0;
+            if (outcome == UiInputService.PointerOutcome.Taken) return flags | 1;
+            if (outcome != UiInputService.PointerOutcome.Unclaimed || !down || button <= 0) return flags;
+            if (spells != null && SpellbookService.UnclaimedMousePress(spells, checked((byte)button), x, y))
+                return flags | 1;
+            return flags | 4;
+        }
+
         internal static bool Revealed(InventoryInput input, int button, bool down, int x, int y, int wheel)
         {
             if (!input.HasPlayerRepository || !input.Revealed || input.Modal || !GameGate.InWorld || GameGate.InGame)
@@ -20,6 +34,10 @@ namespace NWNAnalog.AlloyHost
         }
 
         internal static bool Route(InventoryInput? input, int button, bool down, int x, int y, int wheel, bool nui, bool gui)
+            => RouteOutcome(input, button, down, x, y, wheel, nui, gui) == UiInputService.PointerOutcome.Taken;
+
+        internal static UiInputService.PointerOutcome RouteOutcome(InventoryInput? input,
+            int button, bool down, int x, int y, int wheel, bool nui, bool gui)
         {
             // A menu can receive the next press before a new inventory publication.
             if (nui || CX.Services.NuiItems.ItemMenuService.IsOpen)
@@ -39,7 +57,7 @@ namespace NWNAnalog.AlloyHost
             }
         }
 
-        private static bool Dispatch(InventoryInput? input, int button, bool down, int x, int y, int wheel, bool nui, bool gui)
+        private static UiInputService.PointerOutcome Dispatch(InventoryInput? input, int button, bool down, int x, int y, int wheel, bool nui, bool gui)
         {
             if (button is < 0 or > 5 || wheel is < -1 or > 1 || (button != 0 && wheel != 0))
                 throw new InvalidDataException("Invalid HUD pointer event.");
@@ -53,7 +71,7 @@ namespace NWNAnalog.AlloyHost
                 outcome = UiInputService.RoutePress((byte)button, x, y, under);
             }
             else outcome = UiInputService.RouteRelease((byte)button, x, y, under);
-            return outcome == UiInputService.PointerOutcome.Taken;
+            return outcome;
         }
     }
 }

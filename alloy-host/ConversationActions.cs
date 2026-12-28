@@ -52,11 +52,15 @@ public static unsafe partial class LiveClient
 
     internal static bool RouteHudPointer(CX.Services.Inventory.InventoryInput? input,
         int button, bool down, int x, int y, int wheel, bool nui, bool gui)
+        => HudOutcome(input, button, down, x, y, wheel, nui, gui) == CX.Ui.UiInputService.PointerOutcome.Taken;
+
+    internal static CX.Ui.UiInputService.PointerOutcome HudOutcome(CX.Services.Inventory.InventoryInput? input,
+        int button, bool down, int x, int y, int wheel, bool nui, bool gui)
     {
         var end = OpenDialogEnd();
-        bool taken = HudPointer.Route(input, button, down, x, y, wheel, nui, gui);
-        if (taken) FinishDialogEnd(end);
-        return taken;
+        var outcome = HudPointer.RouteOutcome(input, button, down, x, y, wheel, nui, gui);
+        if (outcome == CX.Ui.UiInputService.PointerOutcome.Taken) FinishDialogEnd(end);
+        return outcome;
     }
 
     internal static bool DialogKey(uint key, bool shift, bool ctrl, bool alt, bool foreground, bool chatOwnsKey,

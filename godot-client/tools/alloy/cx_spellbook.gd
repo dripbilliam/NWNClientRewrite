@@ -173,13 +173,14 @@ func key_input(event: InputEventKey, key: int, entered: String) -> bool:
 	if _failure.is_empty(): _failure = receive()
 	return bool(flags & 1) or keyboard or not _failure.is_empty()
 
-# Actual pointer dispatch is shared by all UiHost windows. Supply the current
-# state before that one dispatch and only offer a chord on an unclaimed press.
-func pointer_state(event: InputEventMouse, stock: bool) -> String:
-	if not installed or not _current(): return ""
-	return _state(event.position, event, stock)
+# A spell view is valid for this pointer dispatch only after its state was accepted.
+func pointer_state(event: InputEventMouse, stock: bool) -> Variant:
+	if not installed or not _current(): return 0
+	var issue := _state(event.position, event, stock)
+	if not issue.is_empty(): return issue
+	return view
 
-func mouse_chord(button: int, at: Vector2i) -> bool:
+func legacy_mouse_chord(button: int, at: Vector2i) -> bool:
 	return bool(window(4 + button, at) & 1)
 
 func receive() -> String:

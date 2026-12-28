@@ -291,12 +291,20 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int CxChatPointer(int generation, long view, int button, int down, int x, int y, int wheel, int shift, int stockGui, int* result)
+    public static int CxChatPointer(int generation, long view, int button, int down, int x, int y, int wheel, int shift, int stockGui,
+#if NWNANALOG_STANDALONE
+        long spellView,
+#endif
+        int* result)
     {
         try
         {
             var chat = Chat(generation, view);
             bool press = InputBit(down);
+#if NWNANALOG_STANDALONE
+            var spells = spellView == 0 ? null : Spellbook(generation, spellView);
+            if (spells is { Installed: false }) throw new InvalidOperationException("Inactive spellbook pointer.");
+#endif
             CX.Services.Camera.TabTargetFrame.StandalonePointer(x, y);
             bool hasPanel = DialogService.StandaloneStock && chat.Foreground == true;
             if (hasPanel && _area!.ConversationCaptured && wheel == 0 && (button == 0 || button == 1 && !press))
@@ -313,9 +321,9 @@ public static unsafe partial class LiveClient
                 if (ItemMenuService.IsOpen) ItemMenuService.OnPointer(x, y);
                 // CX's popup pass precedes focus changes and covered controls.
 #if NWNANALOG_STANDALONE
-                bool taken = RouteHudPointer(_area?.Inventory?.Input, button, press, x, y, wheel,
+                var popup = HudOutcome(_area?.Inventory?.Input, button, press, x, y, wheel,
                     chat.NuiCovers(x, y), InputBit(stockGui));
-                *result = (taken ? 1 : 0) | (ChatService.WantsKey ? 2 : 0);
+                *result = HudPointer.Finish(popup, press, button, x, y, ChatService.WantsKey, spells?.Window);
 #else
                 var under = new UiInputService.PointerUnder(chat.NuiCovers(x, y), InputBit(stockGui),
                     UiInputService.MenuWindowAt(x, y));
@@ -330,7 +338,8 @@ public static unsafe partial class LiveClient
             int row = hasPanel ? _area!.ConversationHit(x, y) : -2;
             bool stock = InputBit(stockGui) || row != -2 && press;
 #if NWNANALOG_STANDALONE
-            bool handled = RouteHudPointer(_area?.Inventory?.Input, button, press, x, y, wheel, chat.NuiCovers(x, y), stock);
+            var routed = HudOutcome(_area?.Inventory?.Input, button, press, x, y, wheel, chat.NuiCovers(x, y), stock);
+            bool handled = routed == UiInputService.PointerOutcome.Taken;
 #else
             bool handled = ChatService.StandalonePointer(button, press, x, y, wheel, InputBit(shift), stock);
 #endif
@@ -352,7 +361,12 @@ public static unsafe partial class LiveClient
                     handled = true;
                 }
             }
+#if NWNANALOG_STANDALONE
+            *result = HudPointer.Finish(handled ? UiInputService.PointerOutcome.Taken : routed,
+                press, button, x, y, ChatService.WantsKey, spells?.Window);
+#else
             *result = (handled ? 1 : 0) | (ChatService.WantsKey ? 2 : 0);
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }

@@ -23,23 +23,54 @@ namespace CX.Services.Spellbook
             const int x = 320, y = 180;
             const byte button = 4;
             var input = WindowInput;
-            var under = new UiInputService.PointerUnder(false, false, false);
             if (UiHost.HitTest(x, y) != null || UiHost.AnyKeyboardOwner || UiHost.AnySuppressChords ||
                 UiHost.HasPointerGrab || _s.Radial.Open)
                 throw new InvalidDataException($"Unexpected spell mouse owner at {x},{y}: {UiHost.HitTest(x, y)}.");
-            input.Shift = true;
+            int oldX = input.MouseX, oldY = input.MouseY;
+            input.MouseX = x;
+            input.MouseY = y;
+            void Decline(bool nui = false, bool gui = false, bool current = true)
+            {
+                var outcome = LiveClient.HudOutcome(null, button, true, x, y, 0, nui, gui);
+                int flags = HudPointer.Finish(outcome, true, button, x, y, false, current ? input : null);
+                var up = LiveClient.HudOutcome(null, button, false, x, y, 0, nui, gui);
+                if (_s.Radial.Open || flags != (nui || gui ? 0 : 4) || up != UiInputService.PointerOutcome.Engine ||
+                    HudPointer.Finish(up, false, button, x, y, false, input) != 0)
+                    throw new InvalidDataException($"Unexpected spell pointer receipt {outcome}/{up}.");
+            }
             try
             {
-                var press = UiInputService.RoutePress(button, x, y, under);
+                Decline();
+                input.Shift = true;
+                Decline(current: false);
+                Decline(nui: true);
+                Decline(gui: true);
+                input.Modal = true;
+                Decline();
+                input.Modal = false;
+                input.NuiEditing = true;
+                Decline();
+                input.NuiEditing = false;
+                input.KeyboardMode = true;
+                Decline();
+                input.KeyboardMode = false;
+                input.Focused = false;
+                Decline();
+                input.Focused = true;
+                var press = LiveClient.HudOutcome(null, button, true, x, y, 0, false, false);
                 if (press != UiInputService.PointerOutcome.Unclaimed ||
-                    !TryChordMouseDown(button, x, y, input.Modifiers) ||
-                    !_s.Radial.Open || UiHost.HitTest(x, y) != _s.RadialWin)
+                    HudPointer.Finish(press, true, button, x, y, false, input) != 1 || !_s.Radial.Open ||
+                    UiHost.HitTest(x, y) != _s.RadialWin)
                     throw new InvalidDataException($"Shift+Mouse4 failed to open the CX wheel at {press}.");
-                var motion = UiInputService.RouteMotion(x + 1, y, under);
-                var release = UiInputService.RouteRelease(button, x + 1, y, under);
-                Console.WriteLine($"CX spell gesture press={press} wheel={_s.Radial.Open} motion={motion} up={release}");
+                input.MouseX = x + 1;
+                var motion = LiveClient.HudOutcome(null, 0, false, x + 1, y, 0, false, false);
+                var release = LiveClient.HudOutcome(null, button, false, x + 1, y, 0, false, false);
+                if (!_s.Radial.Open || motion != UiInputService.PointerOutcome.Taken ||
+                    release != UiInputService.PointerOutcome.Taken || UiHost.HasPointerGrab)
+                    throw new InvalidDataException($"CX lost spell wheel motion or release {motion}/{release}.");
+                Console.WriteLine($"CX spell gesture press={press} wheel={_s.Radial.Open} motion={motion} up={release} protected=8");
             }
-            finally { input.Shift = false; }
+            finally { input.Shift = false; input.MouseX = oldX; input.MouseY = oldY; }
             if (!StandaloneKey(input.Escape) || _s.Radial.Open || UiHost.HasPointerGrab || UiHost.AnySuppressChords)
                 throw new InvalidDataException("CX wheel failed to retire after the mouse chord.");
         }

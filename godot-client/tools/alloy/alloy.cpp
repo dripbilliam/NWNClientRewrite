@@ -481,7 +481,11 @@ struct Client {
  int (*cx_chat_roster)(int, int64_t, uint32_t, const int32_t*, const char**, const char**, const int32_t*, const int32_t*, int);
  int (*cx_chat_speaker_line)(int, int64_t, uint32_t, int, uint32_t, const char*, const uint8_t*, int, const char*);
  int (*cx_chat_key)(int, int64_t, int, int, int, int, int, int, int, int, const char*, const char*, int*);
+#ifdef NWNANALOG_STANDALONE
+ int (*cx_chat_pointer)(int, int64_t, int, int, int, int, int, int, int, int64_t, int*);
+#else
  int (*cx_chat_pointer)(int, int64_t, int, int, int, int, int, int, int, int*);
+#endif
  int (*cx_options_press_lost)(int);
  int (*cx_options_pointer)(int, int, int, int, int, int, int, int, int*);
  int (*pre_main_pointer)(int, int, int, int, int, int, int, int, int, const char*, int*);
@@ -3557,6 +3561,9 @@ Method methods[] = {
  {Op::CxChatSpeakerLine, "cx_chat_speaker_line", "iluiusBs", {"generation", "view", "mask", "minor", "player", "portrait", "line", "account" }},
  {Op::CxChatKey, "cx_chat_key", "iliiiiiiiiss", {"generation", "view", "key", "shift", "ctrl", "alt", "modal", "cutscene", "typing", "targeting", "entered", "paste" }},
  {Op::CxChatPointer, "cx_chat_pointer", "iliiiiiii", {"generation", "view", "button", "down", "x", "y", "wheel", "shift", "stock_gui" }},
+#ifdef NWNANALOG_STANDALONE
+ {Op::CxChatPointer, "cx_spell_pointer", "iliiiiiiil", {"generation", "view", "button", "down", "x", "y", "wheel", "shift", "stock_gui", "spell_view" }},
+#endif
  {Op::CxOptionsPressLost, "cx_options_press_lost", "i", {"generation"}},
  {Op::CxOptionsPointer, "cx_options_pointer", "iiiiiiii", {"generation", "x", "y", "button", "pressed", "clicks", "wheel", "gui"}},
  {Op::CxChatHit, "cx_chat_hit", "ilii", {"generation", "view", "x", "y" }},
@@ -3851,6 +3858,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                       (method.op == Op::EffectButton && i == 5) ||
                       (method.op == Op::CxVoicePage && i == 2))) button_serial = number;
 #ifdef NWNANALOG_STANDALONE
+   else if (method.op == Op::CxChatPointer && i == 9)
+    lifetimes[0] = number;
    else if (method.op == Op::AdvanceWorldFollow && (i == 10 || i == 11))
     lifetimes[i - 10] = number;
    else if (method.op == Op::ReleaseWorldFollow && (i == 2 || i == 3))
@@ -5562,7 +5571,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CxChatPointer: {
    int handled{};
    rc = client.cx_chat_pointer(integers[0], signed64, integers[2], integers[3], integers[4], integers[5],
-                               integers[6], integers[7], integers[8], &handled);
+                               integers[6], integers[7], integers[8],
+#ifdef NWNANALOG_STANDALONE
+                               lifetimes[0],
+#endif
+                               &handled);
    if (!rc) result.emplace(static_cast<int64_t>(handled));
    break;
   }
