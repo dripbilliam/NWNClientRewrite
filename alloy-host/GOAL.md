@@ -2103,6 +2103,12 @@ Verified origin/perf/alloy-renderer at d9690b8a67861133381f469b63b67ce8b22e64f6 
 
 Narrow only the standalone halves of the previously approved 4.124 comparisons and three editor calls in SpellbookWindow.Key and SpellRadialWindow.Key on nwnanalog/update-v0186. Pass the actual instance to the project SpellbookWindow.Bridge.cs to identify the admitted book or wheel and select the existing TextInput overload. Detached instances keep their own original constants and original editor overloads. Leave capture, callbacks, navigation, storage, the self-check itself, original-game branches and pristine sources unchanged.
 
+### 292. Connect the v0.18.6 nameplate service to the active area
+
+Carry the explicit #39 nameplate startup and release approval forward after verifying origin/perf/alloy-renderer at d27d431e7d1271cb39e3840a9e4d5f43889a550f and the matching standalone bundle 36597b0642e871f9b0662af1ef6491308cc0e337. With the real hook manager and standalone records, the original Initialize left zero windows and no capability in both installed catalogs. The Rust host context requires the original build key before it can install the bubble and feedback hooks. NewWindow alone reached Draw and invalidated the caption generation on both first entries. Its separate hook readiness check still refused the service on all four visits. A separate file cannot supply those two checks or reach the private table, hit buffers and master edge in the sealed nonpartial service. Repeating Initialize would also register the same capability and change subscription again.
+
+On nwnanalog/update-v0186 allow only the NameplateService partial declaration, the bound source input at capability registration and Draw, and separation of the original window registration and status assignment from the executable hook block so both paths use them. Leave the original executable startup and Rust hook flags intact. Register the existing policy and options once. Keep the live camera, catalog and area admission, original ApplyMaster call before the first event, and release of that window, service state, skin and published hits in project NameplateService.Bridge.cs. This does not change the table, anchor selection, speech, captions, portrait lookup, input decisions or drawing.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using CX.Framework;
+using CX.Alloy.Db;
 using CX.Services.Chat;
 using CX.Services.Chat.Core;
 using CX.Services.Dialog;
@@ -11,7 +12,7 @@ namespace NWNAnalog.Upgrade;
 
 internal static unsafe class ChatWindowCheck
 {
-    internal static void Run(ExtenderLog log, HookService hooks, Action present, LiveArea area)
+    internal static void Run(ExtenderLog log, HookService hooks, Action present, LiveArea area, DbId camera, DbId scene)
     {
         using var notes = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
         var keys = notes.RootElement.GetProperty("keys").Deserialize<int[]>()!;
@@ -75,6 +76,7 @@ internal static unsafe class ChatWindowCheck
             ChatService.SetStandaloneForeground(true);
             // The first draw can publish its own CX skin notice through the live sink.
             present();
+            NameplateWindowCheck.Run(log, camera, scene, present);
             VoiceMenuCheck.Run(input, present);
             ChatClockCheck.Run(input, present);
             ChatIngestCheck.Run(input, present);
