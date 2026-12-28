@@ -752,6 +752,7 @@ internal static unsafe class WorldSessionCheck
                 // Complete the placement's follow lifetime before the server player takes the camera.
                 // These are full scene ticks. Run after the wind and frame-count checks.
                 LiveArea.CheckWorldFollow(camera, scene, placed);
+                NameplateWindowCheck.OriginalWindow(reentry, PresentDialogFrame);
                 var targetKeys = TargetFrameCheck.CheckArea(camera, scene, log, PresentDialogFrame);
                 MouseAimCheck.Run(camera, scene, PresentDialogFrame, hooks, targetKeys, reentry, log, registry);
                 MouseFeedbackCheck.Run();
