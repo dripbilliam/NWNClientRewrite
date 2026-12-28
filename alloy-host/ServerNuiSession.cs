@@ -6,6 +6,7 @@ using CX.Services.Cards;
 using CX.Services.Nui;
 using CX.Services.NuiItems;
 using CX.Services.Panels;
+using CX.Services.Quickbar;
 using ItemImage = CX.Services.Nui.NuiItemIcons.StandaloneImage;
 using CX.Ui;
 using static NWNAnalog.AlloyHost.Nuklear;
@@ -508,6 +509,15 @@ internal sealed unsafe partial class ServerNuiSession : IDisposable
         if (down && codepoint >= 32 && codepoint != 127 && (modifiers & 6) == 0)
             nk_input_unicode(ctx, (uint)codepoint);
         return editing;
+    }
+
+    internal bool DragEscape(int modifiers, bool modal, bool cutscene, bool typing)
+    {
+        var under = new UiInputService.EscUnder(modal, cutscene, Owner.Live.Context, Editing, typing);
+        int mods = QuickbarService.StandaloneModifiers((modifiers & 1) != 0, (modifiers & 2) != 0, (modifiers & 4) != 0);
+        // This is the separate drag Escape input, outside DispatchWindowKey.
+        // Ordinary Escape still belongs to the foreground keyboard route.
+        return ItemDragService.Dragging && UiInputService.PumpKeyDown(0x1B, mods, under);
     }
 
     internal void LendToConfig()

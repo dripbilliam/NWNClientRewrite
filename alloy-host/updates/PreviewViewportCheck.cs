@@ -424,6 +424,8 @@ internal static unsafe class PreviewViewportCheck
             float menuPx = 0;
             inputs.Icons.WithInputs(() => menuPx = WindowConfigCheck.Run(log, () => Present(), catalog,
                 artwork.Disclosed, () => inputs));
+            inputs.Icons.WithInputs(() => WindowResourceCheck.Run(log, () => Present(), catalog,
+                artwork.Disclosed, () => inputs));
             OpenOwner(3);
             var beforeHeld = CX.Ui.UiHost.Windows.ToArray();
             new HeldImageService().Initialize(log, hooks);

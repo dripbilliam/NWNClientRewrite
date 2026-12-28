@@ -203,6 +203,7 @@ $physical = @(Select-String -LiteralPath $sourceLog -Pattern '^CX physical sourc
 if ($physical.Count -ne 1) { throw 'No installed actor effect sequence.' }
 $env:NWNANALOG_CHECK_SOURCES = Join-Path $fixture 'preview-sources.json'
 $env:NWNANALOG_CHECK_CHILD = $null
+$env:NWNANALOG_NUI_MODULE = $null
 if ($CheckNuiChild) {
     $nuiCheck = Join-Path $root '.cache/alloy-host/nui56/isolated'
     [void][IO.Directory]::CreateDirectory($nuiCheck)
@@ -218,6 +219,7 @@ if ($CheckNuiChild) {
     if ($LASTEXITCODE) { throw 'Failed the installed NUI child input check.' }
     & node "$root/alloy-host/nui/check-session.mjs" (Join-Path $nuiCheck 'session.json')
     if ($LASTEXITCODE) { throw 'Failed the installed NUI session input check.' }
+    $env:NWNANALOG_NUI_MODULE = Join-Path $root 'runtime-logs/local-multiplayer-server/modules/GodotNui6.mod'
     $env:NWNANALOG_NUI_TLK_42 = node --input-type=module -e '
         import {pathToFileURL} from "node:url";
         import {readFileSync} from "node:fs";
@@ -307,6 +309,9 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             $draw
             '^CX config server editor=focused covered=quiet before-resume=quiet binding=unchanged$'
             '^CX config loan=shared server=1->3 edit=preserved stale=refused click=1 detached=true$'
+            $draw
+            '^CX JUI module=GodotNui6 resources=1 drag=retained replacement=cancelled escape=once drops=2$'
+            '^CX JUI click=once hidden=quiet resume=live close=local stale=refused detached=true$'
         }
         '^CX NUI capabilities owner=3 '
         $draw

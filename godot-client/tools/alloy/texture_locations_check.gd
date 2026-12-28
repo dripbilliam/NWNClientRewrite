@@ -323,6 +323,10 @@ func run(root: String, scratch: String) -> bool:
 		if not check(write(scratch.path_join("gui_open.wav"), catalog.read_resource("gui_close", 4)), "Cannot stage a WAV override"): return false
 		if not check(catalog.mount_directory(scratch, 5000000, [4]), "Cannot mount the WAV override"): return false
 	if session:
+		if not OS.get_environment("NWNANALOG_CHECK_CHILD").is_empty():
+			var module := OS.get_environment("NWNANALOG_NUI_MODULE")
+			if not check(not module.is_empty() and catalog.mount_erf(module, 4000000),
+					"Cannot mount NUI module " + catalog.failure): return false
 		var palettes := catalog.resource_names(6)
 		if not check(palettes.size() >= 2, "Missing installed PLT files"): return false
 		if not check(catalog.apply_resource_alias("S", 6, "locplt", palettes[0]) and

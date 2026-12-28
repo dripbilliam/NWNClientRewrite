@@ -186,12 +186,7 @@ public static unsafe partial class LiveClient
         try
         {
             if (consumed == null) throw new ArgumentNullException(nameof(consumed));
-            var session = Nui(connection);
-            var under = new UiInputService.EscUnder(InputBit(modal), InputBit(cutscene),
-                session.Owner.Live.Context, session.Editing, InputBit(typing));
-            int mods = QuickbarService.StandaloneModifiers((modifiers & 1) != 0, (modifiers & 2) != 0, (modifiers & 4) != 0);
-            // Ordinary Escape still belongs to the existing foreground keyboard route.
-            *consumed = ItemDragService.Dragging && UiInputService.PumpKeyDown(0x1B, mods, under) ? 1 : 0;
+            *consumed = Nui(connection).DragEscape(modifiers, InputBit(modal), InputBit(cutscene), InputBit(typing)) ? 1 : 0;
             return 0;
         }
         catch (Exception error) { return Fail(error); }
