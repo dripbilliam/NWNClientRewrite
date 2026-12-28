@@ -17,6 +17,7 @@ var ready_waypoint_target: Callable
 var predict: Callable
 var end_prediction: Callable
 var cx_drive_begin: Callable
+var cx_drive_wire: Callable
 var cx_hold_focus_release: Callable
 var cx_drive_end: Callable
 var cx_drive_stats: Dictionary={}
@@ -380,9 +381,6 @@ func _schedule_input(current: Dictionary,now_ms: float,step: Dictionary) -> bool
 			if not _input_scope_continues(current,stop_generation):return false
 			if predict.is_valid(): predict.call(int(current.id),flags,-1)
 	else:
-		# CX can leave the stock keys intact with camera steering disabled.
-		# In that case the wire field carries the creature's current bearing.
-		var heading:=int(step.tenths) if native_active else int(round(fposmod(atan2(forward.y,forward.x)*180.0/PI,360)*10))%3600
 		var position: Vector3=state.position
 		var sequence := -1
 		if reserve_stock_sequence.is_valid():
@@ -402,7 +400,24 @@ func _schedule_input(current: Dictionary,now_ms: float,step: Dictionary) -> bool
 			last_flags=flags; input_pending=false; preview_at=now
 			# Only a packet carrying the heading can advance CX's sent-heading latch.
 			return false
+		# A waypoint or local-only scheduled preview needs no wire conversion.
+		var preview_bearing: Variant = -1
 		if send_due or sequence < 0:
+			var heading: int
+			if native_active:
+				heading = step.tenths
+			elif step.get("legacy_wire", false):
+				# Only the explicitly selected v16 ABI lacks the wire call.
+				heading = int(round(fposmod(atan2(forward.y,forward.x)*180.0/PI,360)*10))%3600
+				if send_due: preview_bearing = heading
+			else:
+				if not cx_drive_wire.is_valid():
+					push_error("Camera drive lost its native bearing callback")
+					return false
+				var wire: Array = cx_drive_wire.call(forward)
+				if wire.is_empty(): return false
+				heading = wire[0]
+				if send_due: preview_bearing = Vector3(wire[1], wire[2], 0.0)
 			var command := {"operation":"drive","position":[position.x,position.y],"heading":heading,"flags":flags,"transmit":send_due}
 			if sequence >= 0: command.sequence = sequence
 			sent=request(current,command) and send_due
@@ -416,7 +431,7 @@ func _schedule_input(current: Dictionary,now_ms: float,step: Dictionary) -> bool
 		stats.preview_ticks+=1; moving=true
 		if predict.is_valid():
 			_preview_request_at=now
-			var result: Dictionary=predict.call(int(current.id),flags,heading if not native_active and send_due else -1)
+			var result: Dictionary=predict.call(int(current.id),flags,preview_bearing)
 			if not _input_scope_continues(current,stop_generation):return sent
 			if not result.is_empty() and not result.get("deferred",false):
 				stats.previews+=1

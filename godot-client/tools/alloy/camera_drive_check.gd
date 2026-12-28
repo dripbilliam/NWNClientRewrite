@@ -62,6 +62,7 @@ static func _lane(check, world, visit: Dictionary, keyboard, initial: Dictionary
 static func _held(check, world, visit: Dictionary, keyboard, initial: Dictionary, stage: String, row: Dictionary) -> String:
 	var session = check.session
 	var turning := stage == "turn"
+	var walking := stage == "walk"
 	var side := stage == "side"
 	var start: Dictionary = _current(check, world, visit, keyboard, initial)
 	if start.is_empty(): return "No current drive owner"
@@ -88,21 +89,25 @@ static func _held(check, world, visit: Dictionary, keyboard, initial: Dictionary
 	var view: Basis = session.camera.global_basis
 	var direction := -view.x if side else -view.z
 	var expected := Vector2(direction.x, -direction.z).normalized()
-	var slots := [0,0,1,0,0,0] if turning or side else [1,0,0,0,0,0]
+	# Walk is a separate held input. Press its own installed chord with
+	# all six direction slots up, including the forward run slot.
+	var slots := [0,0,1,0,0,0] if turning or side else [int(not walking),0,0,0,0,0]
 	Inputs._key(session.root, row.key, true)
 	row.keys = Array(keyboard.drive_keys())
-	if row.keys != slots or keyboard.drive_walk() != 0: return "Wrong mapped drive slots " + str(row)
+	row.walk = keyboard.drive_walk()
+	if row.keys != slots or row.walk != int(walking): return "Wrong mapped drive slots " + str(row)
 	for frame in 120:
 		await session.process_frame
 		var current := _current(check, world, visit, keyboard, initial)
 		if current.is_empty(): return "Changed drive owner with a held key"
-		if Array(keyboard.drive_keys()) != slots: return "Mapped drive key lost"
+		if Array(keyboard.drive_keys()) != slots or keyboard.drive_walk() != row.walk: return "Mapped drive key lost"
 		var active: Dictionary = keyboard.cx_drive_stats
 		row.active = active.duplicate()
 		if active.is_empty() or active == before: continue
 		if not active.live or active.mode != row.mode or active.why != (TURN_ONLY if turning else ACTIVE) \
 				or active.turnAxis != int(turning) or active.held != (not turning):
 			return "Wrong CX drive decision " + str(row)
+		if walking and (active.noForward or keyboard.last_flags != 1): return "Walk did not stay forward at walk speed"
 		if row.has("target"):
 			var lock := Target._sample(check, world, visit, session.gameplay_ui.alloy_interact, true)
 			if lock.is_empty() or lock.tabLock != row.target or lock.tab.aim != 2 or not active.noForward or keyboard.last_flags != 3:
@@ -146,6 +151,8 @@ static func _held(check, world, visit: Dictionary, keyboard, initial: Dictionary
 			if command.get("sequence") != row.sequence or command.requestId != row.sent or not command.get("transmit"): continue
 			if not row.has("target") and command.heading != active.tenths: continue
 			if not command.accepted or command.cxFacing < 0.99999: return "Sender did not carry CX facing"
+			if walking and command.flags != 1: return "Wrong transmitted walk flags"
+			row.sentFlags = command.flags
 			row.sentHeading = command.heading
 			var sent_heading := Vector2.RIGHT.rotated(deg_to_rad(command.heading * 0.1))
 			row.displacement = Vector2(delta.x, delta.y).dot(sent_heading)
@@ -303,8 +310,9 @@ static func run(check, world, visit: Dictionary) -> String:
 	var keys: Dictionary = keyboard.key_bindings.active.normal.values
 	var left := Bindings.native_chord(keys[92])
 	var run_key := Bindings.native_chord(keys[90])
-	if not left.key or not run_key.key or not Bindings.valid_chord(left) or not Bindings.valid_chord(run_key):
-		return "Missing mapped left or run key"
+	var walk_key := Bindings.native_chord(keys[89])
+	for chord in [left, run_key, walk_key]:
+		if not chord.key or not Bindings.valid_chord(chord): return "Missing mapped left, run or walk key"
 	var proof := {"player":initial.id, "lifetime":initial.state.lifetime, "success":false, "beforeRequest":keyboard.request_serial}
 	visit.cameraDrive = proof
 	var mode := int(session.active_camera_mode)
@@ -312,9 +320,9 @@ static func run(check, world, visit: Dictionary) -> String:
 	if not keyboard.require_focus or not session.root.has_focus() or not keyboard.enabled():
 		return "Expected normal keyboard focus for CX drive"
 	var issue := ""
-	for stage in ["turn", "forward", "side", "focus"]:
-		var row := {"key":left if stage in ["turn", "side"] else run_key,
-				"mode":0 if stage in ["turn", "forward"] else 2}
+	for stage in ["turn", "forward", "walk", "side", "focus"]:
+		var row := {"key":left if stage in ["turn", "side"] else (walk_key if stage == "walk" else run_key),
+				"mode":0 if stage in ["turn", "forward", "walk"] else 2}
 		proof[stage] = row
 		if stage in ["turn", "side"]: issue = await _mode(check, world, visit, keyboard, initial, row.mode)
 		if issue.is_empty(): issue = await _exercise(check, world, visit, keyboard, initial, stage, row)

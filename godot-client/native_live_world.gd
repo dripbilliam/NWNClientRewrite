@@ -1707,7 +1707,7 @@ func _install_drive_input() -> bool:
 	keyboard = Keyboard.new()
 	keyboard.context_query = keyboard_context
 	keyboard.transmit = send_drive_command
-	keyboard.predict = world.preview_drive
+	keyboard.predict = world.preview_drive.bind(true) if _alloy_renderer.area_clock_version == 18 else world.preview_drive
 	keyboard.end_prediction = world.end_drive
 	_alloy_renderer.bind_drive(keyboard)
 	if native_text_connection() != null: keyboard.reserve_stock_sequence = reserve_stock_move_sequence
@@ -1724,7 +1724,18 @@ func _install_drive_input() -> bool:
 func keyboard_context() -> Dictionary:
 	if loading_blocks_gameplay(): return {}
 	if closing or not is_instance_valid(world) or not world.ready_for_control(): return {}
-	return _keyboard_subject()
+	var current := _keyboard_subject()
+	if current.is_empty() or not is_instance_valid(_alloy_renderer): return {}
+	if _alloy_renderer.area_clock_version == 18:
+		var permitted: int = _alloy_renderer.drive_permitted(current)
+		if permitted < 0: return {}
+		current.drive_allowed = bool(permitted)
+	elif _alloy_renderer.area_clock_version == 16:
+		# The earlier build has no native permission export.
+		current.drive_allowed = bool(current.ai_flags & 2) and current.drive_enabled
+	else:
+		return {}
+	return current
 
 func _keyboard_subject() -> Dictionary:
 	if not world.motion.objects.has(world.controlled_id): return {}
@@ -1738,12 +1749,9 @@ func _keyboard_subject() -> Dictionary:
 	var position: Array=replicated.get("position",[])
 	if position.size()<3: return {}
 	var player_flags:=int(object.get("playerState",{}).get("playerFlags",0))
-	# Stock held drive tests the replicated creature drive bit and player
-	# control flag before interpreting a direction.
 	var ai_flags:=int(replicated.get("field8D4",0))
 	var drive_enabled:=bool(player_flags&0x800)
-	var drive_allowed:=bool(ai_flags&2) and drive_enabled
-	return {"identity":"%s/%s/%s"%[epoch,world.controlled_id,state.lifetime],"id":world.controlled_id,"state":state,"position":Vector3(position[0],position[1],position[2]),"object_type":int(object.get("objectType",0)),"ai_flags":ai_flags,"drive_enabled":drive_enabled,"drive_allowed":drive_allowed,"force_walk":bool(player_flags&0x80),"ready_waypoint_mode":int(replicated.get("field8D6",0)),"ready_waypoint_target_id":int(replicated.get("field8D8",0x7f000000))}
+	return {"identity":"%s/%s/%s"%[epoch,world.controlled_id,state.lifetime],"id":world.controlled_id,"state":state,"position":Vector3(position[0],position[1],position[2]),"object_type":int(object.get("objectType",0)),"ai_flags":ai_flags,"drive_enabled":drive_enabled,"force_walk":bool(player_flags&0x80),"ready_waypoint_mode":int(replicated.get("field8D6",0)),"ready_waypoint_target_id":int(replicated.get("field8D8",0x7f000000))}
 var stock_movement_sequence := StockMovementSequence.new()
 
 func stock_ready_waypoint_ground(actor_id: int, point: Vector3, previous_z: float) -> Variant:

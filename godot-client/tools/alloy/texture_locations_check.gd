@@ -409,6 +409,7 @@ func run(root: String, scratch: String) -> bool:
 		if not check(result is String and result.is_empty(), "Native texture session " + str(result)): return false
 		if not check(catalog.missing_stock.is_empty(), "Unresolved stock shader in world check"): return false
 		if not check_area_turns(): return false
+		if session and not check_drive_binding(): return false
 	if not check_cx(root, name, bif, catalog.resource_kind(name, DDS)): return false
 	if not check_cx(root, name, erf, old.resource_kind("loc_alias", DDS)): return false
 	if not check_cx(root, name, loc, catalog.resource_kind("loc_alias", DDS)): return false
@@ -419,6 +420,29 @@ func run(root: String, scratch: String) -> bool:
 	check(catalog.texture_location(name, DDS) == bif and catalog.bif_index_build_count() == built,
 		"Installed DDS index rebuilt after native reads")
 	return not failed
+
+func check_drive_binding() -> bool:
+	var rows: Variant = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("NWNANALOG_SPELL_PLAYERS")))
+	if not check(rows is Array, "Missing installed drive inputs"): return false
+	for row in rows:
+		if not row.has("cameraActor"): continue
+		var actor: Dictionary = row.cameraActor
+		var player: Dictionary = row.targetObjects[0]
+		if not check(actor.id == player.id, "Mismatched camera player"): return false
+		var flags := int(player.replicated.field8D4)
+		for enabled in [0, 1]:
+			var allowed: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_drive_permitted", int(actor.kind), flags, enabled)
+			if not check(allowed is int and allowed == enabled, "CX drive permission " + str(allowed)): return false
+		var invalid: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_drive_permitted", int(actor.kind), 65536, 1)
+		if not check(invalid is String and invalid.contains("Invalid drive permission"), "Invalid drive fields accepted"): return false
+		var source: Array = actor.orientation
+		var bearing: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_drive_wire", Vector3(source[0], source[1], source[2]))
+		if not check(bearing is Array and bearing.size() == 3 and bearing[0] is int and
+				bearing[1] is float and bearing[2] is float and Vector2(bearing[1], bearing[2]).is_equal_approx(Vector2(source[0], source[1])),
+				"Unexpected CX drive wire result " + str(bearing)): return false
+		print("CX drive binding player=", int(actor.id), " allowed=0,1 overflow=refused heading=", bearing[0])
+		return true
+	return check(false, "No installed camera player")
 
 func _initialize() -> void:
 	_run_checks.call_deferred()

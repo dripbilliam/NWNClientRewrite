@@ -157,7 +157,7 @@ func configure(viewport: Window) -> String:
 	for method in legacy_inputs if version == 18 else live_inputs:
 		if ClassDB.class_has_method(BACKEND, method): return "Conflicting Alloy lighting input " + str(method)
 	if version == 18:
-		for method in [&"cursor_open", &"cursor_software", &"cursor_close", &"release_world_follow"]:
+		for method in [&"cursor_open", &"cursor_software", &"cursor_close", &"release_world_follow", &"cx_drive_permitted", &"cx_drive_wire"]:
 			if not ClassDB.class_has_method(BACKEND, method): return "Alloy is missing " + str(method)
 		cursor_window = CursorWindow.new()
 		var cursor_error := cursor_window.open()
@@ -1542,6 +1542,22 @@ func bind_drive(keyboard) -> void:
 	keyboard.cx_drive_begin = _begin_drive
 	keyboard.cx_drive_end = _end_drive
 	keyboard.cx_hold_focus_release = hold_focus_release
+	if area_clock_version == 18: keyboard.cx_drive_wire = _drive_wire
+
+func drive_permitted(actor: Dictionary) -> int:
+	var reply: Variant = ClassDB.class_call_static(BACKEND, &"cx_drive_permitted",
+			actor.object_type, actor.ai_flags, int(actor.drive_enabled))
+	if reply is int and reply in [0, 1]: return reply
+	_accept(reply if reply is String and not reply.is_empty() else "Invalid CX drive permission")
+	return -1
+
+func _drive_wire(orientation: Vector3) -> Array:
+	var reply: Variant = ClassDB.class_call_static(BACKEND, &"cx_drive_wire", orientation)
+	if reply is Array and reply.size() == 3 and reply[0] is int and reply[0] >= 0 and reply[0] < 3600 \
+			and reply[1] is float and reply[2] is float and is_finite(reply[1]) and is_finite(reply[2]):
+		return reply
+	_accept(reply if reply is String and not reply.is_empty() else "Invalid CX drive bearing")
+	return []
 
 func _begin_drive(current: Dictionary, keys: PackedInt32Array, walk: int, changed: bool) -> Dictionary:
 	var session := get_tree()
@@ -1566,7 +1582,8 @@ func _begin_drive(current: Dictionary, keys: PackedInt32Array, walk: int, change
 	if reply[9] and DriveMotion.display_bearing_changed(current.state.orientation, direction):
 		world.motion.note_display_pose_changed(current.id)
 	return {"keys":PackedInt32Array(reply.slice(0,6)), "walk":reply[6], "changed":bool(reply[7]),
-			"abort":bool(reply[8]), "active":bool(reply[9]), "tenths":reply[10], "direction":direction}
+			"abort":bool(reply[8]), "active":bool(reply[9]), "tenths":reply[10], "direction":direction,
+			"legacy_wire":area_clock_version == 16}
 
 func _end_drive(current: Dictionary, sent: bool) -> Dictionary:
 	var ticket := _drive_ticket

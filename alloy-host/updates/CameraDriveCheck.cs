@@ -40,6 +40,19 @@ internal sealed partial class LiveArea
             var allowed = Preview(1, 1, 0, 4);
             if (denied.TurnLeft != 1 || allowed.TurnLeft != 1 || denied.Active != 0 || allowed.Active != 0)
                 throw new InvalidDataException("CX changed the stock drive-off slots.");
+            if (DriveWindow.Permitted(denied.CreatureType, denied.AiFlags, denied.DriveEnabled) ||
+                !DriveWindow.Permitted(allowed.CreatureType, allowed.AiFlags, allowed.DriveEnabled) ||
+                DriveWindow.Permitted(allowed.CreatureType, 0, 1) || DriveWindow.Permitted(9, flags, 1))
+                throw new InvalidDataException("CX drive permission disagreed with the creature inputs.");
+            if (DriveWindow.cxrs_drive_wire_direction(-1, out _) != 0 ||
+                DriveWindow.cxrs_drive_wire_direction(3600, out _) != 0)
+                throw new InvalidDataException("CX accepted a bearing outside the wire range.");
+            for (int value = 0; value < 3600; ++value)
+            {
+                if (DriveWindow.cxrs_drive_wire_direction(value, out var vector) != 1 ||
+                    DriveWindow.WireBearing(new Vector3(vector, 0), out var facing) != value || facing != vector)
+                    throw new InvalidDataException($"CX wire round trip failed at {value}.");
+            }
             Console.WriteLine($"CX stock drive permission off={denied.Why}/{allowed.Why} keys={denied.TurnLeft}/{allowed.TurnLeft} active={denied.Active}/{allowed.Active}");
             profile.Drive.Release();
             if (!profile.Drive.Enforce("1") || !profile.Face.Enforce("1") || !profile.SideRun.Enforce("0"))
@@ -55,6 +68,10 @@ internal sealed partial class LiveArea
                 side.ChaseSuppressed != 1 || side.ChaseWasIdle != 0 ||
                 idle.Abort != 0 || idle.TurnAxis != 0 || RustHost.CameraDriveStats().Held != 0)
                 throw new InvalidDataException($"CX drive lock={locked} turn={turn.TurnAxis}/{turn.Forward} side={side.StrafeLeft}/{side.Forward} abort={release.Abort}/{idle.Abort}.");
+            if (DriveWindow.WireBearing(side.Facing, out var xy) != side.Tenths ||
+                new Vector3(xy, 0) != side.Facing)
+                throw new InvalidDataException("CX sender disagreed with the active drive heading.");
+            Console.WriteLine($"CX drive wire locked={locked} permission=0,1 ai=denied kind=denied range=refused roundtrip=3600 side=matched");
             Console.WriteLine($"CX target drive locked={locked} turn={turn.TurnAxis} run={turn.Forward} strafe={side.StrafeLeft} abort={release.Abort} denied=8 preview=unsent");
         }
         finally

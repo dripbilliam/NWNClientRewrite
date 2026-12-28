@@ -376,12 +376,15 @@ static func border_disabled_from_network(area: Dictionary) -> Variant:
 	if value is bool:return value
 	if (value is int or value is float) and is_finite(float(value)) and (float(value)==0.0 or float(value)==1.0):return int(value)!=0
 	return null
-func preview_drive(id: int,flags: int,heading: int) -> Dictionary:
+# v18 supplies a permitted actor and CX's exact wire direction. Older callers
+# and offline movement recordings supply an integer bearing in tenths.
+func preview_drive(id: int,flags: int,heading: Variant,from_cx := false) -> Dictionary:
 	if id!=controlled_id or not ready_for_control() or not motion.objects.has(id): return {}
 	var began:=FrameProfile.begin()
 	var state: Dictionary=motion.objects[id]; var raw: Dictionary=desired[id].object.get("replicated",{})
 	var planner=preload("res://systems/native_data/drive_preview.gd")
-	if planner.blocked(int(raw.get("animation",0))) or raw.has("field8D4") and (int(raw.field8D4)&2)==0: return {}
+	if planner.blocked(int(raw.get("animation",0))): return {}
+	if not from_cx and raw.has("field8D4") and (int(raw.field8D4)&2)==0: return {}
 	if (flags&15)==0:
 		state.targetOrientation=planner.turn(state.orientation,flags)
 		return {"turn":true}
@@ -389,17 +392,18 @@ func preview_drive(id: int,flags: int,heading: int) -> Dictionary:
 	var query_began:=FrameProfile.begin()
 	var preview_plan: Dictionary={}
 	var clear: Callable
+	var update_facing: bool = heading is Vector3 if from_cx else heading >= 0
+	var facing: Vector3 = state.orientation
+	if update_facing: facing = heading if from_cx else planner.wire_facing(heading)
 	if drive_collision.has_method("query_preview"):
 		# Prepare against the planned heading without committing orientation before
 		# the original ready-query boundary. Authority queries stay unrestricted.
-		var planned_orientation: Vector3=planner.wire_facing(heading) if heading>=0 else state.orientation
-		preview_plan=planner.plan(state.position,planned_orientation,float(state.walkRate),float(state.runRate),flags)
+		preview_plan=planner.plan(state.position,facing,float(state.walkRate),float(state.runRate),flags)
 		clear=drive_collision.query_preview(id,state.position,preview_plan.target,state.render)
 	else:clear=drive_collision.query(id)
 	FrameProfile.finish("keyboard_preview_query",query_began)
 	if not clear.is_valid(): return {}
-	if heading>=0:
-		var facing: Vector3 = planner.wire_facing(heading)
+	if update_facing:
 		if Motion.display_bearing_changed(state.orientation, facing):
 			motion.note_display_pose_changed(id)
 		state.orientation = facing

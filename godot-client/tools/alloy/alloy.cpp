@@ -339,6 +339,8 @@ struct Client {
  int (*cx_drive_begin)(int, uint32_t, const int*, int, int*, float*);
  int (*cx_drive_end)(int, uint32_t, uint32_t, int, int*);
 #ifdef NWNANALOG_STANDALONE
+ int (*cx_drive_permitted)(int, int, int, int*);
+ int (*cx_drive_wire)(const float*, int*, float*);
  int (*release_world_follow)(int, uint32_t, int64_t, int64_t);
  int (*advance_world_follow)(int, double, int64_t, int, const float*, uint32_t, const float*, const int*, int, const float*, int, double, int64_t, int64_t, int*, float*);
 #else
@@ -811,6 +813,8 @@ void bind_client() {
  bind("UiAudio", api.ui_audio);
  bind("CursorWindow", api.cursor_window);
  bind("CursorSoftware", api.cursor_software);
+ bind("CxDrivePermitted", api.cx_drive_permitted);
+ bind("CxDriveWire", api.cx_drive_wire);
 #endif
 #ifdef NWNANALOG_TEXTURE_CHECK
  bind("CheckLightInput", api.effect_curves);
@@ -3130,7 +3134,7 @@ enum class Op {
  AreaPalette, AreaLights, AreaFog,
 #endif
 #ifdef NWNANALOG_STANDALONE
- CursorOpen, CursorSoftware, CursorClose, ReleaseWorldFollow,
+ CursorOpen, CursorSoftware, CursorClose, ReleaseWorldFollow, CxDrivePermitted, CxDriveWire,
 #endif
  PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiUpdate, NuiDebug, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
                 DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey, DirectorInput, DirectorTrial,
@@ -3414,6 +3418,8 @@ Method methods[] = {
  {Op::CxDriveEnd, "cx_drive_end", "iuui", {"generation", "player", "ticket", "sent"}},
 #ifdef NWNANALOG_STANDALONE
  {Op::AdvanceWorldFollow, "advance_world_follow", "iflivuvIFfll", {"generation", "delta", "controlled_id", "geometry", "focus", "attached", "orientation", "state", "controls", "fov", "nativeLifetime", "knownLifetime"}},
+ {Op::CxDrivePermitted, "cx_drive_permitted", "iii", {"kind", "flags", "enabled"}},
+ {Op::CxDriveWire, "cx_drive_wire", "v", {"orientation"}},
  {Op::ReleaseWorldFollow, "release_world_follow", "iull", {"generation", "controlled_id", "nativeLifetime", "knownLifetime"}},
 #else
  {Op::AdvanceWorldFollow, "advance_world_follow", "iflivuvIFf", {"generation", "delta", "controlled_id", "geometry", "focus", "attached", "orientation", "state", "controls", "fov"}},
@@ -3857,6 +3863,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
      method.op != Op::CursorPixels &&
 #ifdef NWNANALOG_STANDALONE
      method.op != Op::CursorOpen && method.op != Op::CursorSoftware && method.op != Op::CursorClose &&
+     method.op != Op::CxDrivePermitted && method.op != Op::CxDriveWire &&
 #endif
      method.op != Op::UiAudio) return "Isolated texture check only";
 #endif
@@ -4695,6 +4702,24 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
 #ifdef NWNANALOG_STANDALONE
+  case Op::CxDrivePermitted: {
+   int allowed = 0;
+   rc = client.cx_drive_permitted(integers[0], integers[1], integers[2], &allowed);
+   if (!rc) result.emplace(static_cast<int64_t>(allowed));
+   break;
+  }
+  case Op::CxDriveWire: {
+   float orientation[3], facing[2]{};
+   int tenths = 0;
+   as_vector3(orientation, const_cast<void*>(args[0]));
+   rc = client.cx_drive_wire(orientation, &tenths, facing);
+   if (!rc) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    result->append(Variant(static_cast<int64_t>(tenths)));
+    for (float x : facing) result->append(Variant(static_cast<double>(x)));
+   }
+   break;
+  }
   case Op::ReleaseWorldFollow:
    rc = client.release_world_follow(integers[0], object_ids[1], lifetimes[0], lifetimes[1]);
    break;
@@ -6611,7 +6636,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
   binding.arguments_metadata = metadata;
   if (method.op == Op::AreaClockVersion || method.op == Op::AreaLightTurn ||
 #ifdef NWNANALOG_STANDALONE
-       method.op == Op::AreaDayNight ||
+       method.op == Op::AreaDayNight || method.op == Op::CxDrivePermitted || method.op == Op::CxDriveWire ||
 #else
        method.op == Op::AreaPalette ||
 #endif

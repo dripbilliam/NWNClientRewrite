@@ -663,7 +663,7 @@ async function finish(reason){
    }
    if(driveTrial){
     const visit=value.alloy_live_check?.visits?.[1],proof=visit?.cameraDrive;
-    const stages=['forward','side','focus'];
+    const stages=['forward','walk','side','focus'];
     if(process.env.NWNANALOG_ALLOY_DRIVE_LOCK_CHECK==='1')stages.push('locked');
     if(process.env.NWNANALOG_ALLOY_DRIVE_FLIGHT_CHECK==='1')stages.push('flight');
     const sent=(report.driveSends??[]).filter(x=>x.connection===visit?.connection&&x.generation===visit?.epoch&&
@@ -672,8 +672,11 @@ async function finish(reason){
     report.driveVerified=proof?.success===true&&stops.length===stages.length&&
      !sent.some(x=>x.operation==='turn')&&stages.every((name,index)=>{
       const row=proof[name];
-      return row?.stops===1&&stops[index].requestId===row.stopRequest&&row.sent<row.stopRequest&&
-       sent.some(x=>x.operation==='drive'&&x.requestId===row.sent&&x.sequence===row.sequence&&x.heading===row.sentHeading);
+      const after=index===0?proof.beforeRequest:stops[index-1].requestId;
+      if(name==='walk'&&(row?.walk!==1||!Array.isArray(row.keys)||row.keys.length!==6||row.keys.some(key=>key!==0)||
+       sent.some(x=>x.operation==='drive'&&x.requestId>after&&x.requestId<row.stopRequest&&x.flags!==1)))return false;
+      return row?.stops===1&&stops[index].requestId===row.stopRequest&&after<row.sent&&row.sent<row.stopRequest&&
+       sent.some(x=>x.operation==='drive'&&x.requestId===row.sent&&x.sequence===row.sequence&&x.heading===row.sentHeading&&x.flags===row.sentFlags);
      });
     if(!report.driveVerified){
      report.success=false;
@@ -3864,7 +3867,7 @@ async function finish(reason){
    // In particular, a 6/33 stop has no movement sequence to observe later.
    if(driveTrial&&result.sent===true){
     (report.driveSends??=[]).push({connection:message.connection,generation:message.generation,actorId:message.actorId,
-     lifetime:message.lifetime,requestId:message.requestId,operation:message.operation,sequence:result.sequence,heading:message.heading});
+     lifetime:message.lifetime,requestId:message.requestId,operation:message.operation,sequence:result.sequence,heading:message.heading,flags:message.flags});
    }
    send({kind:'drive-ack',connection:message.connection,generation:message.generation,areaId:message.areaId,actorId:message.actorId,lifetime:message.lifetime,requestId:message.requestId,...result});
   }
