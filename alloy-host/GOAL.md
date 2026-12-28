@@ -2055,6 +2055,12 @@ Verified origin/perf/alloy-renderer at c40580526c8eef5c101a3715d7aab5055a0938c6 
 
 On nwnanalog/update-v0186 permit only conditional exclusion of the original GUI pointer requirement and the two original GUI notifications inside managed/Services/Quickbar/QuickbarService.cs ApplyCompass for the standalone target. Keep the one existing rule, edge check, assignment and Sleep reset. QuickbarCompass.Bridge.cs returns the applied state synchronously before HUD presentation. Keep the CX preference and server control authoritative, preserve the original game path and do not change any Rust code, generated views, pristine sources or other bar behavior.
 
+### 284. Self-approved #39 v0.18.6 standalone Quick Chat category access
+
+Verified origin/perf/alloy-renderer at 0244214fd4b07522722a3c3ad02812ff0bf32ca8 with matching isolated bundle da906acf485da8c38d33d940ac6b9a201df9afd6 before this exception. ChatVoice.cs supplied the installed QUICKCHAT.gff root and kept the original NewWindow, Observe, DrawContent and Panel.Select. On entry and return in both catalogs the owner had five children but LiveInternal was null. The original observer and two presented frames left the panel closed with no rows or vertices. UseSeams cannot supply Current or ChildList. The Rust hooks require the original executable. Calling Panel.Show with prefiltered rows would bypass CX. The private ThemedSkin and scaled face also have no public window release.
+
+On nwnanalog/update-v0186 limit managed/Services/Chat/VoiceMenu.cs to a partial declaration and raw category presence, identity and child field access at Observe and Rows. Keep the binding and release of input, existing catalog skin and held face in the project VoiceMenu.Bridge.cs. Use the installed child order, hotkey and localized text including missing translations. Keep CX in charge of the one observer, row filtering, opening and selection sounds, window draw, native Rust panel, hits, placement and selection. ChatVoice.cs registers the original window, routes the child index and revision, and retires only that window and its inputs. No simulated pointers, altered game hooks, Rust edits or changes to the original checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

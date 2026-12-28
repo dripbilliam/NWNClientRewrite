@@ -959,6 +959,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target source current=matched stale=5 metadata=3 zero=2 original=absent').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target names original=unavailable creature=matched placeable=matched override=bounded').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target frame admissions=2 duplicate=refused unlocked=hidden chat-grabs=preserved release=clean').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX voice root=5 combat=9 missing=8 indices=preserved stale=refused grab=retired').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat surfaces=2 text=owned focus=released travel=retained disconnect=clean').Count -ne 2 -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog server stock=(True|False) gates=5 closed=1 dialog=open binding=released$').Count -ne 4) -or
         ($DialogModule -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX dialog order stock=(True|False) top=(menu|bag|dialog) dialogFirst=(True|False) abort=1 other=unchanged$').Count -ne 12) -or

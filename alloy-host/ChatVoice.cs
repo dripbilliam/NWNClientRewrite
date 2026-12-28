@@ -28,12 +28,10 @@ internal sealed unsafe partial class ChatConnection
     {
         if (VoiceWindow != null) throw new InvalidOperationException("Quick Chat is already registered.");
 #if NWNANALOG_STANDALONE
-        if (!ChatService.StandaloneAreaActive || VoiceMenu.Panel.Select != null)
-            throw new InvalidOperationException("No free Quick Chat surface.");
-#endif
-        VoiceWindow = VoiceMenu.NewWindow();
-#if NWNANALOG_STANDALONE
+        VoiceWindow = VoiceMenu.BindVoiceInput(this);
         if (_checkVoice) ObserveVoiceDraw(VoiceWindow);
+#else
+        VoiceWindow = VoiceMenu.NewWindow();
 #endif
         VoiceMenu.Panel.Select = index => Events.Enqueue(("voice", index, _voiceRevision, "", ""));
     }
@@ -71,7 +69,7 @@ internal sealed unsafe partial class ChatConnection
 #if NWNANALOG_STANDALONE
             VoicePage = null;
             VoiceVertices = 0;
-            VoiceMenu.Reset();
+            VoiceMenu.ReleaseVoiceInput(this);
 #else
             VoiceMenu.ReleaseStandaloneCategory();
 #endif
