@@ -408,7 +408,7 @@ struct Client {
  int (*cx_spell_event)(int, int64_t, void*, void (*)(void*, const char*, uint32_t, uint32_t, int, int, int, int, int, float*, const char*));
  int (*cx_spell_end)(int, int64_t);
  int (*cx_interact_begin)(int, int64_t, uint32_t, const int32_t*, int, SpellWindowKey, SpellWindowName,
-                          SpellWindowName, InteractArea, InteractCancel, InteractAct, InteractWalk, InteractSound, MouseArea, MouseActor, TabArea);
+                          SpellWindowName, InteractArea, InteractCancel, InteractAct, InteractWalk, InteractSound, MouseArea, MouseActor, TabArea, InteractAct);
  int (*cx_tab_key)(int, int64_t, const int*, int, int*, int64_t*);
  int (*cx_tab_click)(int, int64_t, uint32_t, int*);
  int (*cx_tab_state)(int, int64_t, int64_t*, int, float*);
@@ -2418,12 +2418,20 @@ int interact_cancel(int64_t view, int type, int group) noexcept {
  } catch (...) { return -1; }
 }
 
-int interact_act(int64_t view, uint32_t id) noexcept {
+int interact_target(int64_t view, uint32_t id, const char* method) noexcept {
  try {
   if (!current_window_owner(interact_owner, view)) return -1;
   Variant target(static_cast<int64_t>(id));
-  return interact_result("default_action", target);
+  return interact_result(method, target);
  } catch (...) { return -1; }
+}
+
+int interact_act(int64_t view, uint32_t id) noexcept {
+ return interact_target(view, id, "default_action");
+}
+
+int interact_toggle_door(int64_t view, uint32_t id) noexcept {
+ return interact_target(view, id, "toggle_door");
 }
 
 int interact_walk(int64_t view, uint32_t id, float* point) noexcept {
@@ -5036,7 +5044,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    interact_owner.emplace(args[2]);
    rc = client.cx_interact_begin(integers[0], signed64, object_ids[3], keys.indices(), keys.count,
                                  interact_window_key, interact_window_name, interact_game_action, interact_area,
-                                 interact_cancel, interact_act, interact_walk, interact_sound, mouse_area, mouse_actor, tab_area);
+                                 interact_cancel, interact_act, interact_walk, interact_sound, mouse_area, mouse_actor, tab_area, interact_toggle_door);
    if (rc) interact_owner.reset();
    break;
   }

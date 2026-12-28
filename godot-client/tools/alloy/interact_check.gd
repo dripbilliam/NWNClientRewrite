@@ -1,7 +1,7 @@
 extends RefCounted
 
-# Isolated DensePerf rejoin. A fresh F9 while the first UseObject is live must
-# cycle to a different disclosed object and cancel the original server group.
+# A fresh F9 replaces the active UseObject group. With Cycle off CX
+# chooses the same nearest brazier again. A key echo never replaces it.
 const Scope = preload("res://tools/alloy/party_member_check.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const Objects = preload("res://systems/native_render/object_stream.gd")
@@ -86,7 +86,8 @@ static func _press(session, before: Dictionary, proof: Dictionary, previous: Dic
 		if first.cancellations != before.cancellations or not sent.is_empty():
 			return "CX cancelled a nonexistent action"
 		return ""
-	if target == int(previous.target): return "CX selected the already queued brazier twice"
+	if (target == int(previous.target)) == bool(before.cycle):
+		return "Unexpected replacement target for CX Cycle=%s, %s -> %s" % [before.cycle, previous.target, target]
 	if first.cancellations != before.cancellations + 1 or first.lastAction != USE_OBJECT \
 			or first.lastGroup != previous.group or sent.size() != 1:
 		return "Missing cancellation for queued group %s: %s" % [previous.group, sent]
@@ -185,14 +186,14 @@ static func run(check, world, visit: Dictionary) -> String:
 		if proof.waiting == "withdrawal":
 			if not actions.is_empty() or panel != null or not queue.rows.is_empty() \
 					or not queue.buttons.is_empty() or not queue.pending.is_empty(): continue
-			if stats.interact.actions != proof.baseline.actions + (1 if duplicate else 2) \
-					or stats.interact.cancellations != proof.baseline.cancellations + int(not duplicate) \
+			if stats.interact.actions != proof.baseline.actions + 2 \
+					or stats.interact.cancellations != proof.baseline.cancellations + 1 \
 					or stats.interact.rejected != proof.baseline.rejected:
 				return "Unexpected CX interaction after the replacement action"
 			proof.waiting = ""
 			proof.retired = true
 			proof.success = true
-			if duplicate: print("ALLOY live • CX kept the original queued action until retirement")
+			if duplicate: print("ALLOY live • CX cancelled the original group and reissued the same target")
 			else: print("ALLOY live • CX Interact selected two braziers and retired the cancelled server group")
 			return ""
 		if actions.is_empty():
@@ -225,20 +226,7 @@ static func run(check, world, visit: Dictionary) -> String:
 		entry.merge(proof.seen)
 		entry.merge({"view":panel.view, "scene":panel.scene, "presents":panel.presents, "button":button.button})
 		proof.erase("seen")
-		if proof.waiting == "first" and duplicate:
-			# A second physical keypress (no echo) with Cycle off. Keep the
-			# server group while CX checks the current queue a second time.
-			var previous: Dictionary = stats.interact
-			_key(session.root, true)
-			_key(session.root, false)
-			var pressed: Dictionary = renderer.stats().interact
-			if pressed.picks != previous.picks + 1 or pressed.queued != actions.size() or pressed.queued < 1 \
-					or pressed.actions != previous.actions or pressed.cancellations != previous.cancellations \
-					or pressed.walks != previous.walks or pressed.feedback != previous.feedback or pressed.rejected != previous.rejected:
-				return "CX duplicate action suppression failed " + str(pressed)
-			proof.duplicate = pressed
-			proof.waiting = "withdrawal"
-		elif proof.waiting == "first":
+		if proof.waiting == "first":
 			proof.waiting = "second"
 			var error := _press(session, stats.interact, proof.second, proof.first)
 			if not error.is_empty(): return error

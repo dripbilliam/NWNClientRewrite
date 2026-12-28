@@ -256,6 +256,14 @@ func default_action(id: int) -> bool:
 	var kind := _interaction_type(id)
 	return kind != 0 and session.world_action({"id":id, "entity":{"type":kind}})
 
+func toggle_door(id: int) -> bool:
+	# CX calls this only to close an open transition door. Its default
+	# click would walk through the exit. Use the direct door command.
+	if _interaction_type(id) != 10 or session.loading_blocks_gameplay() \
+			or not session._native_tab_admission(ui.desktop.objects[id]): return false
+	ui.desktop.command({"kind":"interact", "targetId":id, "action":"door.close"})
+	return true
+
 func walk_to(id: int, point: Vector3) -> bool:
 	var kind := _interaction_type(id)
 	if kind not in [7, 10] or not point.is_finite(): return false

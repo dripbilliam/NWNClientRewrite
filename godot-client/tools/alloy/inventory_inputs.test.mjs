@@ -8,7 +8,7 @@ import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
 import {groundItemModelPlan,itemDropSound} from '../../../src/item_model.js';
 import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPreparationClearRequest} from '../../../src/network_spell_input.js';
 import {quickbarAssignmentRequest} from '../../../src/network_quickbar.js';
-import {cancelActionRequest,dropItemRequest,examineRequest,inventoryPanelRequest,moveItemRequest,pickupItemRequest,splitItemRequest,walkToWaypointRequest} from '../../../src/network_player_requests.js';
+import {cancelActionRequest,doorActionRequest,dropItemRequest,examineRequest,inventoryPanelRequest,moveItemRequest,pickupItemRequest,splitItemRequest,walkToWaypointRequest} from '../../../src/network_player_requests.js';
 import {applyPlayerState} from '../../../src/network_player_state_store.js';
 import {characterSheetRequest,effectIconGuiRequest} from '../../../src/network_hud_input.js';
 import {NativeMessageReader,NativeMessageWriter} from '../../../src/native_message.js';
@@ -31,6 +31,23 @@ function harness(){
  const deliver=async message=>{peer.emit('message',message);await s.delivery;};
  return {s,peer,sent,deliver};
 }
+
+test('CX Door closes an open exit without moving, changing replicated state or using a retired area',async t=>{
+ const {s,sent}=harness(),id=0x80000024;
+ t.after(()=>s.disconnect());
+ const door={id,objectType:10,areaId:AREA,replicated:{doorOpenState:2,animation:51,hasTransition:true,position:[12,11,0]}};
+ s.world.registry.addObjectAtPos(id,door);
+ const request={areaId:AREA,areaGeneration:2,targetId:id,action:'door.close'};
+ await s.interact(request);
+ assert.deepEqual(sent,[[...doorActionRequest({targetId:id,action:22})]]);
+ assert.equal(s.movementSequences.size,0);
+ assert.equal(door.replicated.doorOpenState,2);
+ await assert.rejects(s.interact({...request,areaGeneration:1}));
+ await assert.rejects(s.interact({...request,targetId:PC}),/door target is unavailable/);
+ door.replicationRemoved=true;
+ await assert.rejects(s.interact(request),/target is unavailable/);
+ assert.equal(sent.length,1);
+});
 
 test('CX door walks keep their waypoint and target while a normal click uses the original door wrapper',async t=>{
  const {s,sent}=harness(),id=0x80000024;

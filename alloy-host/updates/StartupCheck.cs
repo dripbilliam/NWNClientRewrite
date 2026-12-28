@@ -175,6 +175,42 @@ internal static class StartupCheck
                 if (line.Contains("PhotoMode") || line.Contains("PhotoPanel")) Console.WriteLine(line);
             return;
         }
+        if (args is ["--interact-original", var keysPath])
+        {
+            using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
+            if (!KnobFile.Holding) throw new InvalidOperationException("Interact checks require the boot hold.");
+            bool door = CX.Services.Interact.DoorEdges.SelfCheck(log);
+            bool transition = CX.Services.Interact.TransitionEdges.SelfCheck(log);
+            bool cycle = CX.Services.Interact.ActivatableEdges.SelfCheck(log);
+            bool kept = CX.Services.Interact.InteractSettingsKept.SelfCheck(log);
+            Console.WriteLine($"CX Interact original door={door} transition={transition} cycle={cycle} settings={kept}");
+            using var notes = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(keysPath));
+            var codes = notes.RootElement.GetProperty("settings_codes");
+            var keys = notes.RootElement.GetProperty("settings_keys");
+            var interactWindow = new KeyNames.WindowKeys(keys[15].GetUInt32(), keys[16].GetUInt32(), keys[17].GetUInt32(),
+                keys[18].GetUInt32(), name => codes.GetProperty(name).GetInt32(),
+                keyCode => notes.RootElement.GetProperty("settings_names").GetProperty(keyCode.ToString()).GetString()!);
+            var world = CX.Services.Interact.InteractWorldDouble.Install();
+            try
+            {
+                CX.Services.Interact.InteractKnobs.DoorKey.Set("F9");
+                int doorCode = interactWindow.Code("F9");
+                uint target = world.Door(4f, open: true, leadsAway: true);
+                bool took = world.PressCode(doorCode);
+                bool direct = world.ToggledDoors.SequenceEqual([target]);
+                Console.WriteLine($"CX Interact F9 window={doorCode} original={KeyNames.Code("F9")} took={took} direct={direct}");
+                if (doorCode <= 0 || interactWindow.Name(doorCode) != "F9" || took || direct || world.Walks.Count != 0)
+                    throw new InvalidDataException("Recheck upstream Interact window key access.");
+                int ctrl = interactWindow.Code("Ctrl");
+                Console.WriteLine($"CX Interact Ctrl window={ctrl} originalModifier={KeyNames.IsModifier(ctrl)}");
+                if (ctrl != interactWindow.Ctrl || KeyNames.IsModifier(ctrl))
+                    throw new InvalidDataException("Recheck upstream modifier access.");
+            }
+            finally { CX.Services.Interact.InteractWorldDouble.Restore(); }
+            if (!new Checker(log).ExpectFlushed() || !door || !transition || !cycle || !kept)
+                throw new InvalidDataException("Original Interact self-check failed.");
+            return;
+        }
         if (args is ["--drive-original"])
         {
             using var owner = new NWNAnalog.AlloyHost.RendererSession(log);

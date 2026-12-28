@@ -37,7 +37,8 @@ public static unsafe partial class LiveClient
         delegate* unmanaged<long, byte*, int> sound,
         delegate* unmanaged<long, nint, int> aimArea,
         delegate* unmanaged<long, byte*, uint*, int> mouseActor,
-        delegate* unmanaged<long, uint, nint, float*, int> tabArea)
+        delegate* unmanaged<long, uint, nint, float*, int> tabArea,
+        delegate* unmanaged<long, uint, int> toggleDoor)
     {
         try
         {
@@ -45,12 +46,12 @@ public static unsafe partial class LiveClient
             if (_interact?.Active != null || _ui == 0 || _resources == null || _area?.Generation != generation ||
                 !_area.InventoryOwner(player) || view == 0 || keys == null || count != 4 || windowKey == null ||
                 windowName == null || gameAction == null || area == null || cancel == null || act == null ||
-                walk == null || sound == null || aimArea == null || mouseActor == null || tabArea == null)
+                walk == null || sound == null || aimArea == null || mouseActor == null || tabArea == null || toggleDoor == null)
                 throw new InvalidOperationException("Invalid CX Interact admission.");
             var input = new InteractArea(generation, view, player)
             {
                 WindowKey = windowKey, WindowName = windowName, GameAction = gameAction,
-                Area = area, Cancel = cancel, Act = act, Walk = walk, Sound = sound, AimArea = aimArea, MouseActor = mouseActor, TabArea = tabArea
+                Area = area, Cancel = cancel, Act = act, ToggleDoor = toggleDoor, Walk = walk, Sound = sound, AimArea = aimArea, MouseActor = mouseActor, TabArea = tabArea
             };
             var modifiers = new ReadOnlySpan<uint>(keys, count);
             input.Keys = new(modifiers[0], modifiers[1], modifiers[2], modifiers[3], input.Code, input.Name);
@@ -252,7 +253,7 @@ public static unsafe partial class LiveClient
         internal delegate* unmanaged<long, int, byte*, int, int> WindowName, GameAction;
         internal delegate* unmanaged<long, float*, uint*, nint, nint, nint, int> Area;
         internal delegate* unmanaged<long, int, int, int> Cancel;
-        internal delegate* unmanaged<long, uint, int> Act;
+        internal delegate* unmanaged<long, uint, int> Act, ToggleDoor;
         internal delegate* unmanaged<long, uint, float*, int> Walk;
         internal delegate* unmanaged<long, byte*, int> Sound;
 
@@ -284,7 +285,7 @@ public static unsafe partial class LiveClient
             return Encoding.UTF8.GetString(bytes[..(size - 1)]);
         }
 
-        internal int Presses, Picks, Things, Queued, Sees, Blocked, Cancellations, Actions, Walks, Feedback, Sounds;
+        internal int Presses, Picks, Things, Queued, Sees, Blocked, Cancellations, Actions, DoorToggles, Walks, Feedback, Sounds;
         internal int Rejected, Conversations, LastCode, LastAction = -1, LastGroup = -1;
         internal uint LastTarget = TypingSignal.ObjectInvalid, Crosshair = TypingSignal.ObjectInvalid, Lock = TypingSignal.ObjectInvalid;
         internal uint Hovered = TypingSignal.ObjectInvalid;
@@ -330,7 +331,7 @@ public static unsafe partial class LiveClient
             enabled = InteractKnobs.Enabled.V, cycle = InteractKnobs.Cycle.V, range = InteractKnobs.Range.V,
             keys = InteractKnobs.Keys.Select(k => k.V).ToArray(), presses = Presses, picks = Picks,
             things = Things, queued = Queued, sees = Sees, blocked = Blocked, cancellations = Cancellations,
-            actions = Actions, walks = Walks, feedback = Feedback, sounds = Sounds, rejected = Rejected,
+            actions = Actions, doorToggles = DoorToggles, walks = Walks, feedback = Feedback, sounds = Sounds, rejected = Rejected,
             conversations = Conversations, lastCode = LastCode, bound = InteractInput.Chord.WantsKey(LastCode),
             lastTarget = LastTarget, lastAction = LastAction, lastGroup = LastGroup, lastFeedback = LastFeedback,
             lastWalkPoint = LastWalkPoint,
@@ -529,7 +530,8 @@ public static unsafe partial class LiveClient
                 var input = Input;
                 if (_area is not { } area || area.Generation != input.Generation || !SceneDb.Scenes.Valid(area.Scene))
                     throw new InvalidOperationException("Retired CX Interact scene.");
-                var query = HitQuery.Ray(area.Scene, from + Vector3.UnitZ, to + Vector3.UnitZ, statics: false, ground: false);
+                var query = HitQuery.Ray(area.Scene, from + Vector3.UnitZ, to + Vector3.UnitZ, statics: false);
+                query.Ground = false;
                 query.Objects = false;
                 query.WalkMesh = true;
                 ++input.Sees;
@@ -568,6 +570,13 @@ public static unsafe partial class LiveClient
             var input = Input;
             input.LastTarget = id;
             if (input.Sent(input.Act(input.View, id))) ++input.Actions;
+        }
+
+        public void ToggleDoor(uint id)
+        {
+            var input = Input;
+            input.LastTarget = id;
+            if (input.Sent(input.ToggleDoor(input.View, id))) ++input.DoorToggles;
         }
 
         public void WalkTo(uint id, Vector3 point)
