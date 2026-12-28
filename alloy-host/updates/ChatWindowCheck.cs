@@ -75,6 +75,7 @@ internal static unsafe class ChatWindowCheck
             ChatService.SetStandaloneForeground(true);
             // The first draw can publish its own CX skin notice through the live sink.
             present();
+            VoiceMenuCheck.Run(input, present);
             ChatClockCheck.Run(input, present);
             ChatIngestCheck.Run(input, present);
             TargetFrameCheck.Run(log, present, () => ChatRosterCheck.Run(input, Check, present));

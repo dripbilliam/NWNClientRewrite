@@ -93,6 +93,7 @@ Copy-Item -LiteralPath "$source/tools/alloy/alloy.gdextension" -Destination "$pr
 # This isolated project includes only explicit script loads and has no global classes.
 [IO.File]::WriteAllText("$project/.godot/global_script_class_cache.cfg", "list=[]`n")
 $env:NWNANALOG_BARTER_RECEIPT = if ($BarterReceipt) { (Resolve-Path -LiteralPath $BarterReceipt).Path } else { $null }
+$env:NWNANALOG_ALLOY_VOICE_MENU_CHECK = '1'
 $env:NWNANALOG_SPELL_PLAYERS = Join-Path $fixture 'spell-players.json'
 & node "$source/tools/alloy/spell_snapshot_inputs.mjs" $game $env:NWNANALOG_SPELL_PLAYERS
 if ($LASTEXITCODE) { throw 'Installed Chapter 1 spell pools unavailable.' }

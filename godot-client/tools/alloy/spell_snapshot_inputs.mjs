@@ -9,6 +9,7 @@ import {RawCombatEvents} from '../raw-combat-events.cjs';
 import {EntityDisclosureLifetimes} from '../../../src/network_entity_lifetimes.js';
 import {feedbackInputs,castFeedbackInputs,feedbackQueue} from './mouse_feedback_inputs.mjs';
 import {ModuleSession} from '../../../src/module_session.js';
+import {parseGff} from '../../../src/gff.js';
 import {NetworkWorld} from '../../../src/network_world.js';
 import {NativeMessageReader, NativeMessageWriter} from '../../../src/native_message.js';
 import {readNetworkParty} from '../../../src/network_party.js';
@@ -773,6 +774,13 @@ async function snapshot(bic) {
   if (process.argv[4] === '--verify-chat') return inventoryRecords(session);
   if (process.argv[4] === '--verify-preparation') return verifyPreparation(session);
   if (process.argv[4] === '--verify-unequip') return menuTrade(session);
+  if (bic === 'wizard.bic' && !process.argv[4]) {
+    const root = parseGff(await resolver.getResource('quickchat',2037)).root.CategoryList;
+    const branch = root.find(row => row.Hotkey === 87).CategoryList;
+    const children = rows => Promise.all(rows.map(async ({Hotkey,Text}) =>
+      ({Hotkey,Text:await session.talkTable.getString(Text)})));
+    await fs.writeFile(output+'.voice',JSON.stringify([await children(root),await children(branch)]));
+  }
   const providers = session.spellBook.providers(actor);
   const classes = [];
   for (const [index,cls] of source.ClassList.entries()) {
