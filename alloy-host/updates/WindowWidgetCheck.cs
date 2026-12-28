@@ -21,6 +21,7 @@ internal static class WindowWidgetCheck
             throw new InvalidDataException("Inherited widget state.");
         var before = CX.Ui.UiHost.Windows.ToArray();
         using var owner = open();
+        WindowSolverCheck.Trial(log);
         nint ctx = owner.Live.Context;
         string id = child.GetProperty("id").GetString()!;
         var layout = child.GetProperty("layout");

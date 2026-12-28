@@ -1,6 +1,6 @@
 #Requires -Version 7.2
 # Build the native Nuklear and JSON inputs without an SDL or GL backend.
-param([Parameter(Mandatory)][string]$OutputDirectory)
+param([Parameter(Mandatory)][string]$OutputDirectory, [string]$CxRoot)
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) { throw 'Use x64 PowerShell on Windows.' }
 $root = Split-Path -Parent $PSScriptRoot
@@ -35,6 +35,25 @@ if (-not (Test-Path -LiteralPath $jsonHeader)) {
     }
 }
 if ((Get-FileHash -LiteralPath $jsonHeader).Hash -cne $jsonHash) { throw 'Unexpected NUI JSON header.' }
+# The stable CX solver hooks the real release Kiwi methods. Use the
+# unmodified CX exception frames only from the verified v0.18.6 source.
+if ($CxRoot) {
+    $thunk = Join-Path $CxRoot 'native/cxthunk.c'
+    if ((Get-FileHash -LiteralPath $thunk).Hash -cne 'DF980214480915B03920D03E93298271408962ADEAA6EEC9134482898884A9BC') {
+        throw 'Expected the v0.18.6 CX native thunks.'
+    }
+    $kiwiPin = 'f6996f7e0c29de121abf24e80745d3f2eba2c62e' # nucleic/kiwi 1.4.8
+    $kiwiDirectory = [IO.Directory]::CreateDirectory("$root/.cache/alloy-host/kiwi").FullName
+    $archive = "$kiwiDirectory/$kiwiPin.zip"
+    if (-not (Test-Path -LiteralPath $archive)) {
+        Invoke-WebRequest -Uri "https://codeload.github.com/nucleic/kiwi/zip/$kiwiPin" -OutFile $archive -TimeoutSec 60
+    }
+    if ((Get-FileHash -LiteralPath $archive).Hash -cne '91D6C6A6236B1ECF457E48A38459C457A1BCB759F588A909D26F5B76E91A4EE5') {
+        throw 'Unexpected Kiwi archive.'
+    }
+    [IO.Compression.ZipFile]::ExtractToDirectory($archive, $kiwiDirectory, $true)
+    $kiwi = "$kiwiDirectory/kiwi-$kiwiPin"
+}
 $target = [IO.Directory]::CreateDirectory($OutputDirectory).FullName
 $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
 $vs = & $vswhere -all -products '*' -property installationPath | Where-Object { Test-Path -LiteralPath "$_/VC/Tools/MSVC" } | Select-Object -First 1
@@ -74,7 +93,17 @@ try {
     ) | ForEach-Object { "/EXPORT:$_" }
     cl.exe /nologo /std:c++17 /EHsc /O2 /MT /DNDEBUG /c "/I$jsonDirectory" "$PSScriptRoot/nui/NuiJson.Bridge.cpp"
     if ($LASTEXITCODE) { throw 'Could not build the native NUI JSON input.' }
-    cl.exe /nologo /std:c17 /wd5287 /O2 /MT /DNDEBUG /LD "/I$obj" "$PSScriptRoot/nui/context.c" NuiJson.Bridge.obj /link /OUT:nwnnui.dll @exports
+    $solver = @()
+    if ($CxRoot) {
+        cl.exe /nologo /std:c17 /O2 /MT /DNDEBUG /c $thunk
+        if ($LASTEXITCODE) { throw 'Could not compile the native CX thunks.' }
+        # Keep all Kiwi calls out of line, including internal substitutions.
+        cl.exe /nologo /std:c++17 /EHs /O2 /Ob0 /MT /DNDEBUG /c "/I$kiwi" "$PSScriptRoot/nui/NuiSolver.Bridge.cpp"
+        if ($LASTEXITCODE) { throw 'Could not compile native Kiwi inputs.' }
+        $solver = @('NuiSolver.Bridge.obj', 'cxthunk.obj')
+        $exports += @('/EXPORT:cx_kiwi_set_cbs','/EXPORT:cx_kiwi_set_origs','/EXPORT:cx_optimize_thunk','/EXPORT:cx_optimize_set_orig')
+    }
+    cl.exe /nologo /std:c17 /wd5287 /O2 /MT /DNDEBUG /LD "/I$obj" "$PSScriptRoot/nui/context.c" NuiJson.Bridge.obj @solver /link /OUT:nwnnui.dll @exports
     if ($LASTEXITCODE) { throw 'Could not build nwnnui.dll.' }
     Copy-Item -LiteralPath "$obj/nwnnui.dll" -Destination $target -Force
 } finally {
