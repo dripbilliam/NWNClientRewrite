@@ -311,6 +311,9 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             '^CX config loan=shared server=1->3 edit=preserved stale=refused click=1 detached=true$'
             $draw
             '^CX JUI module=GodotNui6 resources=1 drag=retained replacement=cancelled escape=once drops=2$'
+            '^CX JUI deferred=3 bindings=17 unknown=0 artwork=2->0->2 toolbar=retired root=retired$'
+            '^Debug Nui disabled, enabled, CX policy, replace, detach, duplicate, reuse and release passed with no extra replies\.$'
+            '^CX JUI missing=refused events=0$'
             '^CX JUI click=once hidden=quiet resume=live close=local stale=refused detached=true$'
         }
         '^CX NUI capabilities owner=3 '

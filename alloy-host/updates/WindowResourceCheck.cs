@@ -29,7 +29,9 @@ internal static class WindowResourceCheck
         try
         {
             using var icons = new PlayerItemIcons([]);
-            using var session = new ServerNuiSession(log, _ => throw new InvalidDataException("Unexpected JUI text."),
+            using var session = new ServerNuiSession(log, reference =>
+                reference == 42 && Environment.GetEnvironmentVariable("NWNANALOG_NUI_TLK_42") is { Length: > 0 } label
+                    ? label : throw new InvalidDataException($"Missing installed NUI text {reference}."),
                 disclosed, looks, NuiItemIcons.LoadStandalone, null);
             var item = new HoverItemCheck();
             session.StartHeld(log, item.Subject, item.Item);
@@ -44,7 +46,7 @@ internal static class WindowResourceCheck
                 if (session.Owner.Queued != 0 || NuiFlush.StandaloneFrames != previous + 1)
                     throw new InvalidDataException("JUI submission lost the server queue.");
             }
-            void Expect(int token, int serial, string type, string element = "_window_")
+            void Expect(int token, long serial, string type, string element = "_window_")
             {
                 string raw = session.Next() ?? throw new InvalidDataException($"Missing {token}/{serial} {type}.");
                 using var json = JsonDocument.Parse(raw);
@@ -106,6 +108,10 @@ internal static class WindowResourceCheck
                 !ItemDragPolicy.Draggable("third")) throw new InvalidDataException("CX refused the drag policy.");
             Drag(first.X, first.Y);
             Receive(1);
+            session.Update(null);
+            if (session.Pending != 1 || session.Count != 1 || session.Resources != 0 ||
+                !ItemDragService.Dragging || catalog.StorageKind("godot_nui_jui", 2083) != 3)
+                throw new InvalidDataException("JUI opened without its module catalog or lost the source.");
             session.Drain(catalog);
             var grand = session.Find(12) ?? throw new InvalidDataException("Missing resource-backed NUI.");
             if (session.Count != 2 || session.Resources != 1 || grand.Document.Id != "grandchild" ||
@@ -176,6 +182,73 @@ internal static class WindowResourceCheck
             if (session.Count != 0 || session.Pending != 0 || session.Resources != 1 ||
                 session.Covers(next.X, next.Y) || NuiHitTest.TryGetCurrent(out _))
                 throw new InvalidDataException("Retired server UI retained input.");
+
+            // The server can send the root, initial binds and a replacement
+            // while the client waits for the next area's catalog.
+            session.ReleaseArea();
+            int applied = session.Applied;
+            if (session.PollBindDiagnostics(true) != 0) throw new InvalidDataException("Inherited bind diagnostics.");
+            Receive(6);
+            Receive(7);
+            Receive(8);
+            session.Update(null);
+            if (session.Pending != 3 || session.Applied != applied || session.Count != 0 || session.Next() != null)
+                throw new InvalidDataException("The outgoing area admitted incoming NUI.");
+            session.Update(catalog);
+            var root = session.Find(13) ?? throw new InvalidDataException("Missing root after admission.");
+            Expect(13, 4, "open");
+            using var initial = JsonDocument.Parse(frames[7]);
+            var binds = initial.RootElement.GetProperty("updates");
+            if (binds.GetArrayLength() != 17 || binds.EnumerateArray().Any(update =>
+                    !root.Document.HasDeclaredBind(update.GetProperty("bind").GetString()!)) ||
+                session.Pending != 0 || session.Applied != applied + 3 ||
+                root.Document.ReadBinding("names").GetArrayLength() != 2000 ||
+                session.PollBindDiagnostics(true) != 0 || session.PollBindDiagnostics(false) != 0)
+                throw new InvalidDataException("Missing or misidentified root bindings.");
+            Receive(9);
+            Frame();
+            var toolbar = session.Find(14) ?? throw new InvalidDataException("No server toolbar.");
+            Expect(14, 5, "open");
+            Place(toolbar, true);
+            Frame();
+            if (root.HeldImages != 1 || toolbar.HeldImages != 1)
+                throw new InvalidDataException($"Server artwork missing before area release {root.HeldImages}/{toolbar.HeldImages}.");
+            session.ReleaseArea();
+            session.Update(null);
+            if (session.Count != 2 || root.HeldImages != 0 || toolbar.HeldImages != 0 || session.EscapeContext != 0)
+                throw new InvalidDataException("Area release lost documents or retained artwork and input.");
+            Frame();
+            if (root.HeldImages != 1 || toolbar.HeldImages != 1)
+                throw new InvalidDataException($"Server artwork missing after area release {root.HeldImages}/{toolbar.HeldImages}.");
+            Receive(10);
+            Frame();
+            if (session.Count != 1 || toolbar.HeldImages != 0 || root.HeldImages != 1)
+                throw new InvalidDataException("Toolbar release disturbed the root.");
+            Receive(11);
+            Frame();
+            if (session.Count != 0 || root.HeldImages != 0) throw new InvalidDataException("Root retained its images.");
+            Clean(2);
+            Console.WriteLine("CX JUI deferred=3 bindings=17 unknown=0 artwork=2->0->2 toolbar=retired root=retired");
+            ServerNuiDiagnosticsCheck.Run(session, catalog, (token, serial) => Expect(token, serial, "open"));
+
+            // A missing JUI is a session failure. It cannot open a default
+            // document or deliver a delayed callback from the previous owner.
+            applied = session.Applied;
+            session.Receive(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                kind = "nui-create", major = 55, minor = 1, token = 12, nativeSerial = 5003,
+                id = "grandchild", format = 0, resref = "nwn_missing_jui"
+            }));
+            try
+            {
+                session.Update(catalog);
+                throw new InvalidDataException("Accepted missing JUI.");
+            }
+            catch (InvalidDataException e) when (e.Message == "Missing server JUI resource.") { }
+            if (session.Count != 0 || session.Applied != applied || session.Resources != 1)
+                throw new InvalidDataException("Invalid resource counted as admitted.");
+            Clean(2);
+            Console.WriteLine("CX JUI missing=refused events=0");
         }
         finally { HotkeyServerLinkService.StopStandalone(); }
         if (sent.Count != 2 || ServerPolicy.Send != null || ItemDragService.Dragging ||
