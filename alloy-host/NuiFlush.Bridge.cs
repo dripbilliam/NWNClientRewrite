@@ -120,7 +120,7 @@ internal static unsafe partial class NuiFlush
             throw new InvalidOperationException("A live item menu still owns this context.");
         if (CX.Services.Cards.CardService.Context == ctx)
             throw new InvalidOperationException("A live hover card service still owns this context.");
-        NuiWidgetInput.RequireIdle(ctx);
+        NuiWidgetInput.RequireRelease(ctx);
         CX.Services.Nui.CxWindows.StopStandalone(ctx);
         NuiWidgetInput.Stop(ctx);
         ClearOwner(ctx);

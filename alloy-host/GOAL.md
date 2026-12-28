@@ -1881,6 +1881,12 @@ Verified origin/perf/alloy-renderer at b243793111c240320f3ee1d0776d78119c1a06cf 
 
 Self-approve only a child module declaration and narrow native input lookups in rust/cx_host/src/services/nui/layout_errors.rs on nwnanalog/update-v0186. Keep standalone hook registration, queue ownership, actual group and element fields, variable addresses, JSON IDs, notification callback and release in separate layout_errors/error_bridge.rs and project bridges. Bind the real Kiwi createRow and after-optimize callback, the active window and its native exception message. Share CX's existing walk, proof, reporting, settings, throttling and counters. Do not change game behavior, generated layouts, solver decisions or diagnostic text. Preserve the pristine checkout.
 
+### 256. Bind #56 v0.18.6 CX inline color hooks to the active Nuklear queue
+
+Verified origin/perf/alloy-renderer at e8a34c84185e4f4eeeb039e8ffc3eb7aa1dbd837 with matching standalone bundle 4ef57c76148fc489c4937c7d304e6981b00b16d5 before this exception. On the installed secondary-display queue, even with the five native addresses exposed and colortokens enabled, RustHost.NuiColorInit declined without the game executable key. The actual font still measured 100.60403 for tagged Hi versus 14.154362 for Hi and the explicit CX Width call. The latter and Plan cannot register the private callbacks, trampoline slots and context in color.rs. Calling them separately at every site would duplicate CX's handling of edit regions, wrapped blocks, command offsets and glyph submission. With the installed table mapping 128 to U+20AC, direct Plan kept ffc8c8c8 instead of ff6c6f80. The game-only encoding lookup in codepoint_of cannot read the existing session input.
+
+Self-approve only a Windows child module declaration and one scoped codepoint input lookup in rust/cx_host/src/services/nui/color.rs on nwnanalog/update-v0186. Keep the native function, queue, session codepoint and release bindings in color/color_bridge.rs and the separate project bridges. Register CX's own width, edit, text block, clear and draw-list text callbacks on the actual Nuklear library. Leave recognition, mapping, measurement, wrapping state, per-piece placement, settings, clearing and original game behavior unchanged. No generated changes or edits to the pristine checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

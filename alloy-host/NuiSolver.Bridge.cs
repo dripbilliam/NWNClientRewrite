@@ -102,11 +102,16 @@ internal static unsafe class NuiSolverInput
         if (_owner != ctx || _hooks == null) throw new InvalidOperationException("Stale NUI solver owner.");
     }
 
-    internal static void Detach(nint ctx)
+    internal static void RequireEmpty(nint ctx)
     {
         Require(ctx);
         if (BindGroup != 0 && cxrs_nui_group_count(ctx) != 0)
             throw new InvalidOperationException("A native Kiwi solver still owns this queue.");
+    }
+
+    internal static void Detach(nint ctx)
+    {
+        RequireEmpty(ctx);
         _hooks!.Dispose();
         Release(ctx);
         _owner = 0;

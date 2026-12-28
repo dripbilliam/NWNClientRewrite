@@ -37,7 +37,12 @@ internal static unsafe class NuiWidgetInput
             try
             {
                 NuiScrollbarsInput.Attach(input.Context, log);
-                try { NuiSolverInput.Attach(input.Context, log); }
+                try
+                {
+                    NuiSolverInput.Attach(input.Context, log);
+                    try { NuiColorInput.Attach(input, log); }
+                    catch { NuiSolverInput.Detach(input.Context); throw; }
+                }
                 catch { NuiScrollbarsInput.Detach(input.Context); throw; }
             }
             catch { NuiPlacement.Detach(input.Context); throw; }
@@ -57,9 +62,16 @@ internal static unsafe class NuiWidgetInput
             throw new InvalidOperationException("Stale or busy widget queue.");
     }
 
-    internal static void Stop(nint ctx)
+    internal static void RequireRelease(nint ctx)
     {
         RequireIdle(ctx);
+        NuiSolverInput.RequireEmpty(ctx);
+    }
+
+    internal static void Stop(nint ctx)
+    {
+        RequireRelease(ctx);
+        NuiColorInput.Detach(ctx);
         NuiSolverInput.Detach(ctx);
         NuiScrollbarsInput.Detach(ctx);
         NuiPlacement.Detach(ctx);

@@ -251,8 +251,10 @@ internal sealed unsafe partial class ServerNuiBody : IDisposable
                         case "chart": Chart(ctx, element, id, index, active); break;
                         case "spacer": nk_spacer(ctx); break;
                         case "text":
+#if NWNANALOG_STANDALONE
                             NuiColorInput.Text(ctx, Label(Member(element, "value"), index));
                             break;
+#endif
                         case "label":
                             nk_label(ctx, Label(Member(element, "value"), index), TextLeft);
                             break;

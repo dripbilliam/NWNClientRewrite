@@ -23,7 +23,6 @@ internal static class WindowWidgetCheck
         using var owner = open();
         nint ctx = owner.Live.Context;
         WindowSolverCheck.Start(log, ctx);
-        WindowColorCheck.Start(log, owner.Live);
         string id = child.GetProperty("id").GetString()!;
         var layout = child.GetProperty("layout");
         long frames = NuiFlush.StandaloneFrames, commands = NuiFlush.StandaloneCommands;
@@ -158,9 +157,10 @@ internal static class WindowWidgetCheck
         CheckCallbacks(owner, present);
         CheckStack(owner, present);
         WindowScrollCheck.RejectDuplicate(log, ctx);
-        CheckHydration(ctx, path, width, height, present);
+        CheckHydration(owner.Live, path, width, height, present);
         owner.Dispose();
         WindowSolverCheck.Released(ctx);
+        WindowColorCheck.Released(ctx);
         if (NuiHapticsService.FeedbackOwner != 0 || NuiHapticsService.ReadFeedback() != default ||
             !before.SequenceEqual(CX.Ui.UiHost.Windows))
             throw new InvalidDataException("CX retained feedback after the child session.");
@@ -191,8 +191,9 @@ internal static class WindowWidgetCheck
         }
     }
 
-    private static void CheckHydration(nint ctx, string path, int width, int height, Action present)
+    private static void CheckHydration(NuklearContext.Inputs input, string path, int width, int height, Action present)
     {
+        nint ctx = input.Context;
         string session = Path.Combine(Path.GetDirectoryName(path)!, "session.json");
         var frames = JsonSerializer.Deserialize<string[]>(File.ReadAllBytes(session))!;
         using var create = JsonDocument.Parse(frames[6]);
@@ -292,6 +293,7 @@ internal static class WindowWidgetCheck
             throw new InvalidDataException("Loading feedback survived settlement.");
         solver.Check(body);
         solver.Rebind(ctx, body, width, height, frames[8], Draw, present);
+        WindowColorCheck.Run(input, body, path, frames[8], Draw, present);
         WindowScrollCheck.Run(ctx, body, width, height, present);
         using var destroy = JsonDocument.Parse(frames[11]);
         var removed = destroy.RootElement;

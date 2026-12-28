@@ -52,6 +52,7 @@ internal static unsafe class PreviewViewportCheck
         if (FrameRegistry.Global.Names(FramePhase.PrePresent).Count(name => name == "NuiFlush.record") != 1)
             throw new InvalidDataException("Window restart did not retain exactly one CX recorder.");
         Console.WriteLine("CX window restart retained one recorder.");
+        WindowColorCheck.Register(log);
         NuiModelView.Init(log, hooks);
         if (FrameRegistry.Global.Names(FramePhase.PrePresent).Contains("NuiModelView.frame") ||
             Capabilities.Collect(Product.Version).Any(p => p.Name == "cx_cap_modelview"))

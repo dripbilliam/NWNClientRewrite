@@ -274,6 +274,7 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             '^CX solver nested height='
             '^CX solver resize='
             '^CX solver layout error id=(image|row) disabled=plain explained=1 repeated=plain missed=0 recovered=True$'
+            '^CX color module=GodotNui6 codepage=live edit=literal label=colored disabled=raw wrap=carried$'
             '^CX solver list dynamic='
             '^CX scrollbar rows='
             '^CX scrollbar drag='
@@ -286,6 +287,7 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             '^CX hydration name-only '
             '^CX hydration ordinary '
             '^CX hydration oversized '
+            '^CX color detached=clean$'
             '^CX feedback detached='
             '^CX widget current='
         }

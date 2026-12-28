@@ -4,10 +4,14 @@ _Static_assert(offsetof(struct nk_user_font, userdata) == 0 &&
     offsetof(struct nk_user_font, height) == 8 &&
     offsetof(struct nk_user_font, width) == 16, "CX NUI font layout");
 
+/* MSVC otherwise folds this into a short conditional jump that the
+ * installed funchook cannot relocate. Keep just this boundary out of line. */
+#pragma optimize("", off)
 API __declspec(noinline) void nwn_nui_text(struct nk_context *ctx, const char *text, intptr_t length)
 {
     nk_text_wrap(ctx, text, (int)length);
 }
+#pragma optimize("", on)
 
 struct nwn_color_inputs {
     void (*width)(void);

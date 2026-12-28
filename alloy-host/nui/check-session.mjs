@@ -159,13 +159,22 @@ await destroy(14, 5);
 await destroy(13, 4);
 assert.equal(windows.size, 0);
 
-const bytes = Buffer.from(JSON.stringify(frames));
-try {
-    await writeFile(output, bytes, { flag:'wx' });
-} catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-    assert.ok((await lstat(output)).isFile() && (await readFile(output)).equals(bytes),
-        'Existing isolated NUI test input differs.');
+// Borrow a tagged string from the same module for a supplemental bind.
+const colored = chat.filter(op => literal(op)?.includes('GODOT_FLOAT_ACK'));
+assert.equal(colored.length, 1);
+const [{ pc, next }] = colored;
+const sample = entries.get(`godot_chat:${RESOURCE_TYPE.NCS}`).subarray(pc + 4, next);
+for (const [file, bytes] of [
+    [output, Buffer.from(JSON.stringify(frames))],
+    [path.join(path.dirname(output), 'color.bin'), sample],
+]) {
+    try {
+        await writeFile(file, bytes, { flag:'wx' });
+    } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        assert.ok((await lstat(file)).isFile() && (await readFile(file)).equals(bytes),
+            'Existing isolated NUI test input differs.');
+    }
 }
 console.log(JSON.stringify({ module:fixture.module, frames:frames.length, binds:updates.length,
     rows:columns.count, file:relative }));
