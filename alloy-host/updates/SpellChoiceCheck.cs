@@ -154,22 +154,40 @@ namespace NWNAnalog.Upgrade
             var book = new SpellbookWindow { Open = true };
             var wheel = new SpellRadialWindow();
             wheel.OpenAt(320, 180, 640, 360, character);
-            const int escape = 0x1B;
-            string Observe(Func<int, int, bool> key, Func<bool> open)
+            if (SpellbookService.EditorInput(wheel) != null || SpellbookService.EditorInput(book) != null)
+                throw new InvalidDataException("Detached spell windows borrowed the player's keys.");
+            if (active)
             {
-                try
-                {
-                    bool handled = key(escape, 0);
-                    return handled && !open() ? "closed" : "ignored";
-                }
-                catch (InvalidOperationException ex) when (ex.Message == "Spell window input has been released.")
-                {
-                    return "borrowed";
-                }
+                // Exercise the same New button as Spellbook.SelfCheck with the
+                // installed spell snapshot. Only observe the detached callback.
+                var face = TextRig.Atlas ?? throw new InvalidDataException("Missing installed spell font.");
+                book.Buffs = SpellbookService.StandaloneBook.Buffs;
+                string? created = null;
+                book.OnBuffNew = name => created = name;
+                book.Layout(640, 360, 1f);
+                book.ShowBuffTab(true);
+                book.Draw(SpellbookService.StandaloneSnapshot, [], null,
+                    new VertexBatch(face.SolidU, face.SolidV), new VertexBatch(face.SolidU, face.SolidV), face, face, []);
+                float x = book.X + book.W - 126, y = book.Y + 70;
+                if (!book.MouseButton(true, 1, x, y) || !book.MouseButton(false, 1, x, y) ||
+                    !book.HasOverlay || !book.WantsKeyboard)
+                    throw new InvalidDataException("Detached spell sequence editor did not open.");
+                book.Type("DungeonX");
+                book.Key((int)window.Backspace, 0);
+                book.Key((int)window.Return, 0);
+                if (!book.WantsKeyboard || created != null || !book.Key(8, 0) || !book.Key(13, 0) ||
+                    book.WantsKeyboard || created != "Dungeon")
+                    throw new InvalidDataException($"Detached spell editor lost SDL Backspace or Return ({created}).");
+                Console.WriteLine("CX spell detached sequence physical=ignored backspace=edited return=committed");
             }
-            string left = Observe(book.Key, () => book.Open);
-            string right = Observe(wheel.Key, () => wheel.Open);
-            Console.WriteLine($"CX spell detached active={active} windowEscape={window.Escape} book={left} radial={right}");
+            const int escape = 0x1B;
+            if (book.Key((int)window.Escape, 0) || !book.Open ||
+                wheel.Key((int)window.Escape, 0) || !wheel.Open ||
+                !wheel.Key(0x4000003B, 0) || !wheel.Renaming ||
+                !wheel.Key(8, 0) || !wheel.Key(escape, 0) || wheel.Renaming || !wheel.Open ||
+                !wheel.Key(escape, 0) || wheel.Open || !book.Key(escape, 0) || book.Open)
+                throw new InvalidDataException($"Detached CX spell inputs borrowed a physical window at active={active}.");
+            Console.WriteLine($"CX spell detached active={active} windowEscape={window.Escape} physical=ignored rename=cancel book=closed radial=closed");
         }
 
         internal static void Run(ExtenderLog log, HookService hooks, SeamRegistry registry, bool reentry, Action present, Action<Action?> capture)
@@ -199,10 +217,10 @@ namespace NWNAnalog.Upgrade
                 SpellbookKnobs.RadialKey.SetTransient("Shift+Mouse4");
                 using var windows = new SpellbookWindows(player, input, () => SpellbookService.CheckSettingsKeys(input));
                 windows.Activate(log, hooks);
-                CheckDetached(input, player.CharacterKey, true);
                 SpellbookService.CheckMouseRoute();
                 SpellbookService.ToggleSpellbook();
                 SpellbookService.CheckBuffKeys(present);
+                CheckDetached(input, player.CharacterKey, true);
                 present();
                 SpellbookService.CheckChoice(bar, reentry, present, registry);
                 RustHost.SpellUnpackId(bar.Requests.Single().Packed, out ushort spell, out _, out _, out _, out _);

@@ -2097,6 +2097,12 @@ Verified origin/perf/alloy-renderer at 9251d975cba373e9a62600b55757a686cf635215 
 
 Allow the separate NWNAnalog SpellbookDiagnostics.Bridge.cs to expose only those current service objects and snapshot for existing status and checks. Observe the four public Window.DrawContent callbacks in the lifetime of the admitted service, preserving each real call exactly once and counting only actual recorded output. Restore callbacks and retire counts on release including failed admission. Use existing project-held spell artwork, resident-only registry reads, SpellbookNative.GetSpellInfo and UiHost.HitTest. No acquisition for a diagnostic, duplicate snapshot, inferred window state, drawing changes, original CX edits or new standalone CX patch.
 
+### 291. Self-approved #39 v0.18.6 scope the existing spell editor bindings to their own windows
+
+Verified origin/perf/alloy-renderer at d9690b8a67861133381f469b63b67ce8b22e64f6 with matching isolated bundle 6f3f1be7b8ccf85a37b77b37d0344aa60557befc before this exception. The installed player admitted a physical Escape of 4194305. A separate open book and wheel like those created inside Spellbook.SelfCheck both ignored their own SDL Escape of 27 on entry and return. Both threw the released-window error without the player. The project CaptureInput binding is scoped to the actual book, but 4.124 reads WindowInput before that callback and independently in the wheel. The static getter cannot identify the caller. These separate windows send keys directly, outside UiHost. Changing a caller, fabricating an SDL window, translating key codes or replacing the self-check would not supply the correct native inputs.
+
+Narrow only the standalone halves of the previously approved 4.124 comparisons and three editor calls in SpellbookWindow.Key and SpellRadialWindow.Key on nwnanalog/update-v0186. Pass the actual instance to the project SpellbookWindow.Bridge.cs to identify the admitted book or wheel and select the existing TextInput overload. Detached instances keep their own original constants and original editor overloads. Leave capture, callbacks, navigation, storage, the self-check itself, original-game branches and pristine sources unchanged.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

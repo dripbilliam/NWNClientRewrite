@@ -23,6 +23,7 @@ internal sealed partial class LiveArea
                 throw new InvalidDataException("Duplicate streaming registration.");
 
             long deadline = Environment.TickCount64 + 20000;
+            int paced = 0;
             do
             {
                 present();
@@ -30,6 +31,14 @@ internal sealed partial class LiveArea
                 TexRegistry.CheckCatalogAccess();
                 if (witness.enabled != enabled || !witness.admitted || witness.requested == 0)
                     throw new InvalidDataException("Missing CX streaming admission, policy or installed portraits.");
+                // A warm catalog can drain before the native bar would show.
+                // Space the first few test frames with outstanding portrait work
+                // on both visits. CX still owns time, uploads and visibility.
+                if (paced < 4 && witness.held > 0 && TexRegistry.InFlight > 0)
+                {
+                    ++paced;
+                    System.Threading.Thread.Sleep(100);
+                }
                 if (Environment.TickCount64 > deadline)
                     throw new TimeoutException("Streaming did not settle. " + System.Text.Json.JsonSerializer.Serialize(witness));
             }

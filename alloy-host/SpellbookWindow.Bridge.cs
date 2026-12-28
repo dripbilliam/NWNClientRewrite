@@ -60,6 +60,17 @@ public sealed partial class SpellbookService
     internal static SpellbookWindowInput WindowInput => _windowInput ??
         throw new InvalidOperationException("Spell window input has been released.");
 
+    // Self-check windows use their own SDL keys, even during player admission.
+    internal static SpellbookWindowInput? EditorInput(SpellbookWindow book) =>
+        ReferenceEquals(book, _s.Book) ? WindowInput : null;
+    internal static SpellbookWindowInput? EditorInput(SpellRadialWindow wheel) =>
+        ReferenceEquals(wheel, _s.Radial) ? WindowInput : null;
+
+    internal static bool EditorKey(TextInput field, uint key, int mods, out bool changed,
+        SpellbookWindowInput? input) => input == null
+            ? field.Key(key, mods, out changed)
+            : field.Key(key, mods, out changed, input);
+
     // The stock panel provides the current CX scene hit on release. Only
     // QuickbarNative decides whether that hit can receive an assignment.
     internal static SpellbookWindowInput? QuickbarWindow =>

@@ -8,6 +8,11 @@ const QUICKCAST := 16
 const RADIAL := 32
 const KEYS := 2
 
+# In v0.18.6 the wheel and context menu suppress shortcuts while leaving
+# gameplay keys available. Only an active editor claims the keyboard.
+static func _popup_keys() -> int:
+	return 0 if ClassDB.class_has_method(&"NwnAlloy", &"cx_spell_catalog") else KEYS
+
 static func _exclusive(desktop) -> bool:
 	for field in ["book", "book_frame", "quickcast", "preparation", "preparation_check_at", "book_class",
 			"book_level", "book_meta", "family_path", "family_domain", "book_search_rows", "book_search_source",
@@ -50,6 +55,11 @@ static func _sample(run, world, visit: Dictionary, cx, label: String, flags: int
 			return "Unexpected spellbook state during %s flags=%d pending=%d draws=%s" % [label, panel.flags, panel.events, panel.draws]
 		if (flags & KEYS) and not cx.ui.key_bindings.blocked():
 			return "Gameplay keyboard still active during " + label
+		if (flags & (MENU | RADIAL)) and _popup_keys() == 0:
+			if not state.get("interact") is Dictionary or not state.interact.get("mouse") is Dictionary:
+				return "Missing CX keyboard and shortcut state during " + label
+			if state.interact.mouse.keyboard or not state.interact.mouse.suppressed or cx.ui.key_bindings.blocked():
+				return "CX spell popup lost shortcut suppression or blocked gameplay keys during " + label
 		if not panel.draws is Array or panel.draws.size() != 4: return "Missing CX spell draw evidence"
 		if drawing >= 0:
 			var classes: Array = cx.desktop.actor().replicated.stats.classes
@@ -125,7 +135,7 @@ static func _row(menu: Dictionary, tag: String) -> Dictionary:
 
 static func _menu(run, world, visit: Dictionary, cx, point: Dictionary, label: String, owner: int) -> String:
 	if not _click(cx, point, MOUSE_BUTTON_RIGHT): return "CX missed the spell icon at " + label
-	var issue := await _sample(run, world, visit, cx, label, owner | MENU | KEYS, 0 if owner == BOOK else 1)
+	var issue := await _sample(run, world, visit, cx, label, owner | MENU | _popup_keys(), 0 if owner == BOOK else 1)
 	if not issue.is_empty(): return issue
 	var menu: Variant = visit.spellbook.last.check.menu
 	if not menu is Dictionary or menu.depth != 1 or menu.vertices <= 0 or _row(menu, "self").is_empty():
@@ -465,9 +475,12 @@ static func _edit_keys(run, world, visit: Dictionary, cx) -> String:
 	if not issue.is_empty(): return issue
 	var hover: int = proof.last.check.menu.hover
 	Keyboard._key(root, KEY_DOWN)
-	issue = await _sample(run, world, visit, cx, "arrowDown", BOOK | KEYS | MENU, 0)
+	issue = await _sample(run, world, visit, cx, "arrowDown", BOOK | MENU | _popup_keys(), 0)
 	if not issue.is_empty(): return issue
-	if proof.last.check.menu.hover < 0 or proof.last.check.menu.hover == hover: return "Arrow key did not move the CX spell menu"
+	if _popup_keys() == 0:
+		if proof.last.check.menu.hover != hover: return "CX spell menu took the gameplay arrow key"
+	elif proof.last.check.menu.hover < 0 or proof.last.check.menu.hover == hover:
+		return "Arrow key did not move the CX spell menu"
 	Keyboard._key(root, KEY_ESCAPE)
 	return await _sample(run, world, visit, cx, "arrowClosed", BOOK, 0)
 
@@ -487,7 +500,7 @@ static func _hotkeys(run, world, visit: Dictionary, cx) -> String:
 	issue = await _sample(run, world, visit, cx, "chordQuickcastClosed", 0)
 	if not issue.is_empty(): return issue
 	Keyboard._key(root, KEY_K, 0, true)
-	issue = await _sample(run, world, visit, cx, "chordWheel", RADIAL | KEYS, 2)
+	issue = await _sample(run, world, visit, cx, "chordWheel", RADIAL | _popup_keys(), 2)
 	if not issue.is_empty(): return issue
 	Keyboard._key(root, KEY_K, 0, true)
 	return await _sample(run, world, visit, cx, "chordWheelClosed", 0)
@@ -736,7 +749,7 @@ static func _exercise(run, world, visit: Dictionary, cx) -> String:
 	var center := (root.get_visible_rect().size * 0.5).floor()
 	issue = await _command(run, world, visit, cx, "/srad")
 	if not issue.is_empty(): return issue
-	issue = await _sample(run, world, visit, cx, "wheel", RADIAL | KEYS, 2)
+	issue = await _sample(run, world, visit, cx, "wheel", RADIAL | _popup_keys(), 2)
 	if not issue.is_empty(): return issue
 	if not cx.blocks_pointer(center): return "Open spell wheel missed the native pointer"
 	Keyboard._key(root, KEY_ESCAPE)
@@ -750,7 +763,7 @@ static func _exercise(run, world, visit: Dictionary, cx) -> String:
 	# their independent grabs without changing either preference.
 	cx.window(cx.QUICKCAST)
 	cx.window(cx.RADIAL, Vector2i(root.get_final_transform() * center))
-	if cx.window(0) != (QUICKCAST | RADIAL | KEYS): return "Could not open wheel over Quickcast"
+	if cx.window(0) != (QUICKCAST | RADIAL | _popup_keys()): return "Could not open wheel over Quickcast"
 	Keyboard._key(root, KEY_ESCAPE)
 	issue = await _sample(run, world, visit, cx, "wheelOverQuickcastClosed", QUICKCAST, 1)
 	if not issue.is_empty(): return issue
