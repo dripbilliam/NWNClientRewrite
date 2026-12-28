@@ -10,13 +10,14 @@ internal sealed class ConfigSession : IDisposable
     private readonly NuklearContext _owner;
     private readonly ServerNuiSession? _server;
     private bool _closed, _shown;
-    internal ConfigWindow Window { get; } = new();
+    internal ConfigWindow Window { get; }
     internal int PreMainView { get; }
     internal long Connection { get; }
     internal nint Context => !_closed ? _owner.Live.Context : throw new ObjectDisposedException(nameof(ConfigSession));
 
-    internal ConfigSession(int view, ExtenderLog log)
+    internal ConfigSession(int view, ExtenderLog log, ConfigWindow window)
     {
+        Window = window;
         PreMainView = view;
         Connection = -1;
         _owner = NuklearContext.FromEmbeddedFont(log);
@@ -28,8 +29,9 @@ internal sealed class ConfigSession : IDisposable
         catch { _owner.Dispose(); throw; }
     }
 
-    internal ConfigSession(long connection, ServerNuiSession server)
+    internal ConfigSession(long connection, ServerNuiSession server, ConfigWindow window)
     {
+        Window = window;
         Connection = connection;
         _server = server;
         server.LendToConfig();
@@ -62,43 +64,5 @@ internal sealed class ConfigSession : IDisposable
             if (_server != null) _server.ReturnFromConfig();
             else _owner.Dispose();
         }
-    }
-}
-
-public static unsafe partial class LiveClient
-{
-    internal static ConfigSession? _config;
-
-    internal static void OpenConfig(int preMainView, long connection)
-    {
-        RequireOwner();
-        if (_config != null || _ui == 0 || _loading != null)
-            throw new InvalidOperationException("Invalid Game Options admission.");
-        SuspendDebug();
-        if (preMainView > 0)
-        {
-            var menu = RequirePreMain(preMainView);
-            if (connection != -1 || menu.Multiplayer || _nui != null)
-                throw new InvalidOperationException("Stale pregame Game Options owner.");
-            menu.CutHint();
-            _preMainShown = false;
-            _config = new ConfigSession(preMainView, _log!);
-        }
-        else
-        {
-            var session = Nui(connection);
-            if (preMainView != 0 || _area is not { Ready: true })
-                throw new InvalidOperationException("Stale in-game Game Options owner.");
-            _config = new ConfigSession(connection, session);
-        }
-    }
-
-    internal static void CloseConfig()
-    {
-        if (_config == null) return;
-        RequireOwner();
-        var config = _config;
-        _config = null;
-        config.Dispose();
     }
 }

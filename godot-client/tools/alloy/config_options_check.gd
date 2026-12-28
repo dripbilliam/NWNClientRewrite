@@ -68,6 +68,31 @@ func _check_old_settings(folder: String) -> void:
 	_expect(not owner.large_dialog_font, "Current font must precede the retired chat preference")
 	owner.free()
 
+func _native_inputs(panel: Config, path: String) -> void:
+	var options := panel._data()
+	panel._action("log_debug_nui", true)
+	var changed := panel._data()
+	panel._action("log_debug_nui", false)
+	panel._action("@licences", null)
+	var notices := panel._data()
+	panel._action("@notice", 0)
+	var selected := panel._data()
+	panel._action("@back", null)
+	panel._action("show_pregenerated", false)
+	var pregame := panel._data()
+	panel._action("show_pregenerated", true)
+	panel._action("client/block_gameplay_input_in_options", false)
+	var gameplay := panel._data()
+	panel._action("client/block_gameplay_input_in_options", true)
+	panel._action("stock_shiny_water", true)
+	var water := panel._data()
+	panel._action("stock_shiny_water", false)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	_expect(file != null, "Cannot write local NUI inputs")
+	if file != null:
+		file.store_string(JSON.stringify([options, changed, notices, selected, pregame, gameplay, water]))
+		file.close()
+
 func _run() -> void:
 	var scratch := DirAccess.create_temp("alloy-local-options")
 	if scratch == null:
@@ -113,6 +138,8 @@ func _run() -> void:
 	var owner := _settings(path, layout, false)
 	owner.set_stock_grass_available(true)
 	owner.set_log_debug_nui_available(true)
+	owner.character_preferences = Settings.CharacterPreferences.new()
+	owner.character_preferences.open_file(path)
 	var panel := Config.new()
 	root.add_child(panel)
 	panel.setup(owner, layout)
@@ -124,6 +151,9 @@ func _run() -> void:
 			and "native_config" not in owner and not owner.has_method("configure")
 			and owner.find_children("*", "CanvasItem", true, false).is_empty(), "Legacy window or construction path still present")
 	var snapshot := FileAccess.get_file_as_bytes(path)
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--nui-config="):
+			_native_inputs(panel, argument.trim_prefix("--nui-config="))
 	var fields := {}
 	var settings: Dictionary = JSON.parse_string(panel._data())
 	for row: Dictionary in settings.fields:

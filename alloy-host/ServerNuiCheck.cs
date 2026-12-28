@@ -20,7 +20,7 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
-    internal static ServerNuiProbe? NuiTrialProbe => _nui?.Probe;
+    internal static ServerNuiProbe? NuiTrialProbe => (ServerNuiProbe?)_nui?.Probe;
 
     [System.Runtime.InteropServices.UnmanagedCallersOnly]
     public static int CheckServerNui(byte* jui, byte* key, byte* child, byte* label)
@@ -61,7 +61,7 @@ internal sealed partial class LiveArea
 
 // Read-only observations for the one-player local fixture. The viewport sends
 // normal input. No access to the action handlers or the outbound queue.
-internal sealed class ServerNuiProbe
+internal sealed class ServerNuiProbe : IServerNuiProbe
 {
     private readonly Dictionary<string, object> _points = new();
     private bool _opened, _watched;
@@ -73,8 +73,8 @@ internal sealed class ServerNuiProbe
     private int _sampleRow = -1;
     private bool _inspectChange;
     private bool? _modelOnPolicyChange;
-    internal int ModelWheels;
-    internal long? PressStarted;
+    public int ModelWheels { get; set; }
+    public long? PressStarted { get; set; }
 
     // Keep the CX write separate from its later KeepShown opacity decision.
     private readonly Dictionary<DbId, List<int>> _effectWrites = new();
@@ -761,7 +761,7 @@ internal sealed class ServerNuiProbe
             baseItem = source?.BaseItem, freshOwner };
     }
 
-    internal void ObserveItem(string name, int width, int height, bool known)
+    public void ObserveItem(string name, int width, int height, bool known)
     {
         if (!known)
         {
@@ -866,7 +866,7 @@ internal sealed class ServerNuiProbe
         _itemHeight = height;
     }
 
-    internal void Begin()
+    public void Begin()
     {
         _before = LiveArea.NuiTrialDraws();
         _actorRect = default;
@@ -874,7 +874,7 @@ internal sealed class ServerNuiProbe
         _inspectChange = false;
         _matchingSource = false;
     }
-    internal void Observe(string id, int row, Bounds b)
+    public void Observe(string id, int row, Bounds b)
     {
         if (id == "model_pic" && _modelOnPolicyChange == null && _modelUses > 0 && _watched &&
             ServerPolicy.Str("nui.root.background", "") == "1")
@@ -965,7 +965,7 @@ internal sealed class ServerNuiProbe
 #endif
     }
 
-    internal void ReadBindings(IEnumerable<ServerNuiBody> windows)
+    public void ReadBindings(IEnumerable<ServerNuiBody> windows)
     {
         foreach (var body in windows)
         {

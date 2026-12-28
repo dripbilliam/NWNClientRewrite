@@ -421,6 +421,9 @@ internal static unsafe class PreviewViewportCheck
             CheckModelPointer(slot);
             inputs.Icons.WithInputs(() => WindowWidgetCheck.Run(log, () => Present(),
                 () => NuklearContext.FromServer(log, artwork.Disclosed, () => inputs), ItemInputs.Helmet, inputs.Icons));
+            float menuPx = 0;
+            inputs.Icons.WithInputs(() => menuPx = WindowConfigCheck.Run(log, () => Present(), catalog,
+                artwork.Disclosed, () => inputs));
             OpenOwner(3);
             var beforeHeld = CX.Ui.UiHost.Windows.ToArray();
             new HeldImageService().Initialize(log, hooks);
@@ -1624,7 +1627,7 @@ internal static unsafe class PreviewViewportCheck
             camera = Facade.CameraId(slot.Doll.Camera);
             model = Facade.ObjectId(slot.Doll.Model);
             ItemMenuCheck.Skin(log);
-            ItemMenuCheck.Popup(log, document!.Context, () => Present());
+            ItemMenuCheck.Popup(log, document!.Context, () => Present(), menuPx);
             ReleaseOwner();
             Console.WriteLine($"CX window recorder commands={commands} frames=5 rebound=1 atlas released after each owner");
             Console.WriteLine("CX model light binds reached the installed preview through three document owners.");

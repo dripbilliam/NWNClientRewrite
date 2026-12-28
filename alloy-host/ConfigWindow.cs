@@ -9,7 +9,7 @@ namespace NWNAnalog.AlloyHost;
 // The local game settings are not a server JsonWindow. Like the original
 // ConfigWindow, they publish widgets into the one active Nuklear context.
 // Only the settings owner can accept changes, restore a draft or write it.
-internal sealed unsafe partial class ConfigWindow
+internal sealed unsafe partial class ConfigWindow(Action<ConfigWindow, nint>? drawDirector)
 {
     private sealed record Choice(string Label, JsonElement Value);
     private sealed record Field(string Id, string Page, string Label, string Kind, JsonElement Value,
@@ -352,13 +352,7 @@ internal sealed unsafe partial class ConfigWindow
         if (Button(ctx, "@scenery", "Inspect scenery")) Send("@scenery");
         if (Button(ctx, "@export", "Export", data.CanExport)) Send("@export", data.Revision);
         if (Button(ctx, "@cancel", "Close")) Send("@cancel");
-        nk_layout_row_dynamic(ctx, 28, 3);
-        nk_label(ctx, LiveClient.DirectorStatus, TextLeft);
-        if (Button(ctx, "@snapshot", "Snapshot area", LiveClient.CanCapture))
-            LiveClient.ControlDirector("snapshot");
-        bool taking = LiveClient.DirectorActive;
-        if (Button(ctx, "@take", taking ? "Stop" : "Record take", taking || LiveClient.CanCapture))
-            LiveClient.ControlDirector(taking ? "stop" : "take");
+        (drawDirector ?? throw new InvalidOperationException("Missing director inputs."))(this, ctx);
     }
 
     internal void Draw(nint ctx, int width, int height)

@@ -89,7 +89,7 @@ namespace NWNAnalog.Upgrade
             Console.WriteLine($"CX menu source skin={skin.Length} font={font} ttf={data.Length} px={px} native=matched sources=game,server,loose missing=refused declaration=released");
         }
 
-        internal static void Popup(ExtenderLog log, nint context, Action present)
+        internal static void Popup(ExtenderLog log, nint context, Action present, float size)
         {
             var before = UiHost.Windows.ToArray();
             var events = new List<(byte Minor, string Body)>();
@@ -97,7 +97,6 @@ namespace NWNAnalog.Upgrade
             const int x = 128, y = 74;
             const string face = NuiSkinFontLoad.FaceName;
             var master = NuiKnobs.Enabled.Changed;
-            float size = 0;
             if (!NuiFlush.OwnsStandalone(context) || !TextRig.Ready || ItemArtwork.Standalone ||
                 UiHost.HasPointerGrab || ServerWindowTextures.HasWindowImages(context))
                 throw new InvalidDataException("Unexpected menu input owners.");
@@ -251,7 +250,11 @@ namespace NWNAnalog.Upgrade
                     try { present(); }
                     finally { window.DrawContent = original; }
                     var observed = ItemMenuService.FaceObservation;
+                    // An earlier server window can already have made and
+                    // released the first request on this very same sheet.
                     if (size == 0) size = observed.Asked;
+                    if (observed.Asked != 0 && size != observed.Asked)
+                        throw new InvalidDataException($"Menu font request changed from {size} to {observed.Asked}.");
                     // CX borrows a still-baked face after a close until the next rebake.
                     // Once the sheet changes, the menu must request its current face again.
                     bool requested = observed.Asked != 0;

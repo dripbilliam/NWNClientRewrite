@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using static NWNAnalog.AlloyHost.Nuklear;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -125,5 +126,56 @@ public static unsafe partial class LiveClient
             return 0;
         }
         catch (Exception ex) { return Fail(ex); }
+    }
+
+    internal static ConfigSession? _config;
+
+    internal static void OpenConfig(int preMainView, long connection)
+    {
+        RequireOwner();
+        if (_config != null || _ui == 0 || _loading != null)
+            throw new InvalidOperationException("Invalid Game Options admission.");
+        SuspendDebug();
+        if (preMainView > 0)
+        {
+            var menu = RequirePreMain(preMainView);
+            if (connection != -1 || menu.Multiplayer || _nui != null)
+                throw new InvalidOperationException("Stale pregame Game Options owner.");
+            menu.CutHint();
+            _preMainShown = false;
+            _config = new ConfigSession(preMainView, _log!, new());
+        }
+        else
+        {
+            var session = Nui(connection);
+            if (preMainView != 0 || _area is not { Ready: true })
+                throw new InvalidOperationException("Stale in-game Game Options owner.");
+            _config = new ConfigSession(connection, session, new());
+        }
+    }
+
+    internal static void CloseConfig()
+    {
+        if (_config == null) return;
+        RequireOwner();
+        var config = _config;
+        _config = null;
+        config.Dispose();
+    }
+}
+
+internal sealed unsafe partial class ConfigWindow
+{
+    internal ConfigWindow() : this(DrawDirector) { }
+
+    private static void DrawDirector(ConfigWindow window, nint ctx)
+    {
+        nk_layout_row_dynamic(ctx, 28, 3);
+        nk_label(ctx, LiveClient.DirectorStatus, TextLeft);
+        if (window.Button(ctx, "@snapshot", "Snapshot area", LiveClient.CanCapture))
+            LiveClient.ControlDirector("snapshot");
+        bool taking = LiveClient.DirectorActive;
+        if (window.Button(ctx, "@take", taking ? "Stop" : "Record take", taking || LiveClient.CanCapture))
+            LiveClient.ControlDirector(taking ? "stop" : "take");
     }
 }

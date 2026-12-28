@@ -5,20 +5,43 @@ using CX.Framework;
 using CX.Services.Cards;
 using CX.Services.Nui;
 using CX.Services.NuiItems;
+using CX.Services.Panels;
+using ItemImage = CX.Services.Nui.NuiItemIcons.StandaloneImage;
 using CX.Ui;
 using static NWNAnalog.AlloyHost.Nuklear;
 
 namespace NWNAnalog.AlloyHost;
 
+// Both observers belong to the host. The connection can run without the
+// private trial or the debug window, including while Options has the queue.
+internal interface IServerNuiProbe
+{
+    int ModelWheels { get; set; }
+    long? PressStarted { get; set; }
+    void ReadBindings(IEnumerable<ServerNuiBody> windows);
+    void Begin();
+    void Observe(string id, int row, Bounds bounds);
+    void ObserveItem(string name, int width, int height, bool known);
+}
+
+internal interface IServerNuiDebug
+{
+    void Suspend();
+    void BeginFrame(nint ctx, bool shared);
+    void Draw(nint ctx, int width, int height);
+}
+
 // Lifetime is the accepted connection. The catalog can change on area entry.
 // No borrowed resource or engine pointers are stored with the server JSON.
-internal sealed unsafe class ServerNuiSession : IDisposable
+internal sealed unsafe partial class ServerNuiSession : IDisposable
 {
     private readonly NuklearContext _owner;
     private readonly Dictionary<int, ServerNuiBody> _windows = [];
     private readonly Queue<(int Token, long Serial, string Body, bool Close)> _outbound = [];
     private readonly Queue<byte[]> _incoming = [];
     private readonly Func<uint, string> _text;
+    private readonly Func<nint, string, ItemImage?, ItemImage?> _loadImage;
+    private readonly Action<bool>? _sweepIcons;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private long _lastSerial;
 #if NWNANALOG_STANDALONE
@@ -65,9 +88,9 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         if (_heldSession) ItemMenuService.OnPointer(x, y);
     }
 
-    internal void StartHeld(ExtenderLog log)
+    internal void StartHeld(ExtenderLog log, Func<uint, PanelSubject> subject, Func<uint, bool> icon)
     {
-        HeldImageService.StartStandalone(_owner.Live.Context, log, () => _windowPointer, LiveArea.LoadNuiImage);
+        HeldImageService.StartStandalone(_owner.Live.Context, log, () => _windowPointer, _loadImage.Invoke);
         try
         {
             ItemMenuService.StartStandalone(_owner.Live.Context, log);
@@ -80,7 +103,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                 bool baked;
                 try
                 {
-                    CardService.StartStandalone(_owner.Live.Context, log, LiveClient.NuiCardSubject, LiveArea.NuiCardIcon);
+                    CardService.StartStandalone(_owner.Live.Context, log, subject, icon);
                     started = true;
                 }
                 finally { baked = TextRig.EndBatch(); }
@@ -113,7 +136,9 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     internal object TrialDocuments() => _windows.Values.Select(body => body.Document)
         .OrderBy(doc => doc.Token).Select(doc => new { token = doc.Token, id = doc.Id, serial = doc.Serial }).ToArray();
     internal int Pending => _incoming.Count;
-    internal bool Editing => !_lent && _windows.Values.Any(body => body.Editing);
+    // A covered window can still remember its last focused field. The
+    // server can take keys again only once its window has been submitted.
+    internal bool Editing => _visible && !_lent && _windows.Values.Any(body => body.Editing);
 #if NWNANALOG_STANDALONE
     internal nint EscapeContext
     {
@@ -129,14 +154,17 @@ internal sealed unsafe class ServerNuiSession : IDisposable
     }
 #endif
     internal int Submitted { get; private set; }
-    internal ServerNuiProbe? Probe { get; init; }
+    internal IServerNuiProbe? Probe { get; init; }
     internal int Resources { get; private set; }
     internal int Applied { get; private set; }
 
     internal ServerNuiSession(ExtenderLog log, Func<uint, string> text, Func<uint, bool> disclosed,
-        Func<NuiItemIcons.ILookInput>? looks = null)
+        Func<NuiItemIcons.ILookInput>? looks, Func<nint, string, ItemImage?, ItemImage?> loadImage,
+        Action<bool>? sweepIcons)
     {
         _text = text;
+        _loadImage = loadImage;
+        _sweepIcons = sweepIcons;
         _owner = NuklearContext.FromServer(log, disclosed, looks);
         try { nk_input_begin(_owner.Live.Context); }
         catch { _owner.Dispose(); throw; }
@@ -262,7 +290,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
                 try
                 {
                     if (_debugUpdates != null) window.SetBindDiagnostics(true);
-                    _windows.Add(token, new ServerNuiBody(window, _text, NextElement, LiveArea.LoadNuiImage) { Retired = RetireInput });
+                    _windows.Add(token, new ServerNuiBody(window, _text, NextElement, _loadImage) { Retired = RetireInput });
                 }
                 catch { window.Dispose(); throw; }
                 _lastSerial = serial;
@@ -329,7 +357,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         Probe?.ReadBindings(_windows.Values);
     }
 
-    internal void QueueWindows(int width, int height, bool visible = true, DebugSelector? debug = null)
+    internal void QueueWindows(int width, int height, bool visible = true, IServerNuiDebug? debug = null)
     {
         if (_lent) throw new InvalidOperationException("Server windows queued during Game Options.");
         if (!visible) { debug?.Suspend(); Suspend(); return; }
@@ -382,7 +410,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
             nk_input_begin(ctx);
             // Hit probes between submissions use the latest pointer location.
             nk_input_motion(ctx, _mouseX, _mouseY);
-            LiveClient.FrameArea?.SweepNuiEquipmentIcons();
+            _sweepIcons?.Invoke(false);
         }
     }
 
@@ -514,7 +542,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
 #if NWNANALOG_STANDALONE
         NuiModelView.ReleaseAreaViews();
 #endif
-        LiveClient.FrameArea?.SweepNuiEquipmentIcons(release: true);
+        _sweepIcons?.Invoke(true);
     }
 
     internal void ReleaseArea()
@@ -559,7 +587,7 @@ internal sealed unsafe class ServerNuiSession : IDisposable
         }
         finally
         {
-            LiveClient.FrameArea?.SweepNuiEquipmentIcons(release: true);
+            _sweepIcons?.Invoke(true);
             _windows.Clear();
             _incoming.Clear();
             _debugUpdates = null;

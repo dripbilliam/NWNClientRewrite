@@ -177,7 +177,7 @@ internal sealed unsafe partial class DebugSelector(int view = 1)
         ClearPassword();
     }
 
-    internal void BeginFrame(nint ctx, bool shared = false)
+    public void BeginFrame(nint ctx, bool shared = false)
     {
         _context = ctx;
         _release = null;
@@ -200,7 +200,7 @@ internal sealed unsafe partial class DebugSelector(int view = 1)
         }
     }
 
-    internal void Suspend()
+    public void Suspend()
     {
         CancelInput();
         if (_cancel && _context != 0) nwn_nui_cancel_pointer(_context, _mx, _my);

@@ -1,12 +1,23 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Alloy;
+using CX.Framework;
 using CX.Services.Nui;
 using CX.Services.NuiItems;
 using CX.Services.Quickbar;
 using CX.Ui;
 
 namespace NWNAnalog.AlloyHost;
+
+internal sealed unsafe partial class ServerNuiSession
+{
+    internal ServerNuiSession(ExtenderLog log, Func<uint, string> text, Func<uint, bool> disclosed,
+        Func<NuiItemIcons.ILookInput>? looks = null)
+        : this(log, text, disclosed, looks, LiveArea.LoadNuiImage,
+            static release => LiveClient.FrameArea?.SweepNuiEquipmentIcons(release)) { }
+
+    internal void StartHeld(ExtenderLog log) => StartHeld(log, LiveClient.NuiCardSubject, LiveArea.NuiCardIcon);
+}
 
 public static unsafe partial class LiveClient
 {
@@ -57,7 +68,7 @@ public static unsafe partial class LiveClient
         windows = _nui.Count, documents = _nui.Probe == null ? null : _nui.TrialDocuments(),
         messages = _nui.Applied, pending = _nui.Pending, jui = _nui.Resources,
         submitted = _nui.Submitted, live = NuiFlush.StandaloneLive, widgets = NuiService.Activity.Drawn,
-        commands = NuiFlush.StandaloneCommands, probe = _nui.Probe?.Receipt()
+        commands = NuiFlush.StandaloneCommands, probe = NuiTrialProbe?.Receipt()
     };
 
     [UnmanagedCallersOnly]

@@ -206,6 +206,13 @@ $env:NWNANALOG_CHECK_CHILD = $null
 if ($CheckNuiChild) {
     $nuiCheck = Join-Path $root '.cache/alloy-host/nui56/isolated'
     [void][IO.Directory]::CreateDirectory($nuiCheck)
+    $configInputs = Join-Path $nuiCheck 'config.json'
+    & $godot --headless --audio-driver Dummy --path $source --no-header --quit-after 600 --script res://tools/alloy/config_options_check.gd -- "--nui-config=$configInputs" 2>&1 |
+        Out-File -FilePath "$fixture/config-options.log" -Encoding utf8
+    if ($LASTEXITCODE -or !(Test-Path -LiteralPath $configInputs) -or
+        !(Select-String -LiteralPath "$fixture/config-options.log" -Pattern '^Local settings verified [1-9]\d* declarations, cancel, stale identity, reject and commit$' -Quiet)) {
+        throw 'Failed the local NUI settings transaction.'
+    }
     $env:NWNANALOG_CHECK_CHILD = Join-Path $nuiCheck 'child.json'
     & node "$root/alloy-host/nui/check-child.mjs" $env:NWNANALOG_CHECK_CHILD
     if ($LASTEXITCODE) { throw 'Failed the installed NUI child input check.' }
@@ -295,6 +302,11 @@ function Test-NuiRecorderOrder([string]$Path, [bool]$WithChild) {
             '^CX status detached=unhooked command=single$'
             '^CX feedback detached='
             '^CX widget current='
+            $draw
+            '^CX config pregame fields=[1-9]\d* notices=[1-9]\d* edit=local cover=clean detached=true$'
+            $draw
+            '^CX config server editor=focused covered=quiet before-resume=quiet binding=unchanged$'
+            '^CX config loan=shared server=1->3 edit=preserved stale=refused click=1 detached=true$'
         }
         '^CX NUI capabilities owner=3 '
         $draw

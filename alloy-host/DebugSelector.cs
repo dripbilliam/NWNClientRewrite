@@ -3,7 +3,7 @@ using static NWNAnalog.AlloyHost.Nuklear;
 namespace NWNAnalog.AlloyHost;
 
 // This nonmodal local window shares the caller's input cycle and CX flush.
-internal sealed unsafe partial class DebugSelector
+internal sealed unsafe partial class DebugSelector : IServerNuiDebug
 {
     private const string DebugWindow = "DebugSelector";
     internal Nuklear.Bounds Rect { get; private set; }
@@ -149,7 +149,7 @@ internal sealed unsafe partial class DebugSelector
         }
     }
 
-    internal void Draw(nint ctx, int width, int height)
+    public void Draw(nint ctx, int width, int height)
     {
         Widgets.Clear();
         if (ctx == 0 || width <= 0 || height <= 0) throw new InvalidOperationException("Invalid debug window frame.");
