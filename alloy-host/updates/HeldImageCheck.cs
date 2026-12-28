@@ -16,31 +16,86 @@ internal static class HeldImageCheck
     {
         if (ItemArtwork.Standalone || NuiFlush.StandaloneLive || Held.HoldsCursor)
             throw new InvalidDataException("Held login inherited a visible area.");
-        var properties = new List<(string Name, int Value)>();
-        HotkeyServerLinkService.StartStandalone(log, (_, _) => throw new InvalidDataException("Unexpected held event."));
-        try
+        var listener = NuiKnobs.HeldImage.Changed;
+        var history = new List<(string Name, int Value)>();
+        for (int visit = 0; visit < 2; visit++)
         {
-            using var owner = NuklearContext.FromServer(log, disclosed, looks);
-            var context = owner.Live.Context;
-            Held.StartStandalone(context, log, static () => throw new InvalidDataException("Hidden pointer."), NuiItemIcons.LoadStandalone);
+            var properties = new List<(string Name, int Value)>();
+            HotkeyServerLinkService.StartStandalone(log, (_, _) => throw new InvalidDataException("Unexpected held event."));
             try
             {
-                owner.InstallDrag(log);
-                HotkeyHandshakeService.AcceptStandalone((name, value) => properties.Add((name, value)), (_, _) => { });
-                if (properties.Count(p => p == ("cx_cap_drag", 1)) != 1 ||
-                    properties.Count(p => p == ("cx_cap_itemicon", 1)) != 1 ||
-                    properties.Count(p => p == ("cx_cap_lookicon", 1)) != 1 ||
-                    properties.Any(p => p.Name is "cx_cap_heldpick" or "cx_cap_heldimage"))
-                    throw new InvalidDataException("Unexpected original held properties.");
-                Console.WriteLine("CX held login accepted=1 drag=1 item=1 look=1 hidden=1 pick=absent image=absent");
+                using var owner = NuklearContext.FromServer(log, disclosed, looks);
+                var context = owner.Live.Context;
+                CheckInstalled(false);
+                Held.StartStandalone(context, log, static () => throw new InvalidDataException("Hidden pointer."), NuiItemIcons.LoadStandalone);
+                try
+                {
+                    owner.InstallDrag(log);
+                    CheckInstalled(true);
+                    if (visit == 0)
+                    {
+                        int reached = 0;
+                        Reject(() => HotkeyHandshakeService.AcceptStandalone((name, _) =>
+                        {
+                            if (name != "cx_cap_heldimage") return;
+                            reached++;
+                            throw new IOException("Refused held announcement.");
+                        }, (_, _) => { }));
+                        Capabilities.Refresh();
+                        if (reached != 1)
+                            throw new InvalidDataException("Failed held login retained the sender.");
+                    }
+                    HotkeyHandshakeService.AcceptStandalone((name, value) => properties.Add((name, value)), (_, _) => { });
+                    if (properties.Count(p => p == ("cx_cap_itemicon", 1)) != 1 ||
+                        properties.Count(p => p == ("cx_cap_lookicon", 1)) != 1)
+                        throw new InvalidDataException("Admission lost the item providers.");
+                    Check(2, 3, 1);
+                    Send("P6Gnui.heldimage=0"u8, 0, 0, 1);
+                    Send("P6Gnui.heldimage="u8, 2, 3, 1);
+                    Send("P6Gnui.enabled=0"u8, 0, 0, 0);
+                    Send("P6Gnui.enabled="u8, 2, 3, 1);
+                    Send("P6Gnui.heldimage=0"u8, 0, 0, 1);
+                    HotkeyHandshakeService.StopStandalone();
+                    if (!HotkeyServerLinkService.ReceiveStandalone("P6Gnui.heldimage="u8) ||
+                        !NuiKnobs.HeldImage.V || properties.Count != 0 || history.Count != 0)
+                        throw new InvalidDataException("Retired login still received held properties.");
+                    history = properties;
+                }
+                finally
+                {
+                    try { HotkeyHandshakeService.StopStandalone(); }
+                    finally { Held.StopStandalone(context); }
+                }
+                CheckInstalled(false);
+                if (NuiKnobs.HeldImage.Changed != listener)
+                    throw new InvalidDataException("Held setting listener survived retirement.");
             }
-            finally
+            finally { HotkeyServerLinkService.StopStandalone(); }
+
+            void Send(ReadOnlySpan<byte> input, int pick, int image, int drag)
             {
-                try { HotkeyHandshakeService.StopStandalone(); }
-                finally { Held.StopStandalone(context); }
+                if (!HotkeyServerLinkService.ReceiveStandalone(input)) throw new InvalidDataException("Held setting refused.");
+                Check(pick, image, drag);
+            }
+
+            void Check(int pick, int image, int drag)
+            {
+                var held = properties.Where(p => p.Name is "cx_cap_heldpick" or "cx_cap_heldimage").ToArray();
+                var drags = properties.Where(p => p.Name == "cx_cap_drag").Select(p => p.Value);
+                if (!held.SequenceEqual([("cx_cap_heldpick", pick), ("cx_cap_heldimage", image)]) ||
+                    !drags.SequenceEqual([drag]))
+                    throw new InvalidDataException($"Held admission {visit} received {string.Join(", ", held)} drag={string.Join(',', drags)}.");
+                properties.Clear();
             }
         }
-        finally { HotkeyServerLinkService.StopStandalone(); }
+        Console.WriteLine("CX held login accepted=2 pick=2 image=3 drag=1 hidden=live setting=once master=once failure=recovered disconnect=silent");
+    }
+
+    private static void CheckInstalled(bool installed)
+    {
+        var list = Capabilities.Collect(Product.Version).Where(p => p.Name is "cx_cap_heldpick" or "cx_cap_heldimage");
+        if (!list.SequenceEqual(installed ? [("cx_cap_heldpick", 2), ("cx_cap_heldimage", 3)] : Array.Empty<(string, int)>()))
+            throw new InvalidDataException("Incorrect held service availability.");
     }
 
     internal static void Run(nint context, ExtenderLog log, Action present)
@@ -99,19 +154,19 @@ internal static class HeldImageCheck
                 ServerPolicy.Set(Held.Key, "is_light");
                 Expect(HeldKind.Resref, "is_light");
                 Held.HideStandalone(context);
+                CheckInstalled(true);
                 if (ServerWindowTextures.HasWindowImages(context) || Held.StandaloneRead.Active ||
                     Held.StandaloneRead.X != x || Held.StandaloneRead.Y != y || Held.StandaloneRead.Vertices != 0 ||
                     !before.SequenceEqual(UiHost.Windows)) throw new InvalidDataException("Hold survived suspension.");
                 Held.ShowStandalone(context);
                 Expect(HeldKind.Resref, "is_light");
-                if (Capabilities.Collect(Product.Version).Any(p => p.Name is "cx_cap_heldimage" or "cx_cap_heldpick"))
-                    throw new InvalidDataException("Unregistered held announcements.");
+                CheckInstalled(true);
                 ServerPolicy.Set(Held.Key, "missing_iv_39");
                 Expect(HeldKind.Resref, "missing_iv_39", 0);
                 Expect(HeldKind.Resref, "missing_iv_39", 0);
                 ServerPolicy.Set(Held.Key, "is_light");
                 Expect(HeldKind.Resref, "is_light");
-                Console.WriteLine("CX held image plain=6 pointer=live cursor=default,none undisclosed=empty model=6 release=clean resume=live absent=empty,recovered caps=none");
+                Console.WriteLine("CX held image plain=6 pointer=live cursor=default,none undisclosed=empty model=6 release=clean resume=live absent=empty,recovered caps=2,3");
             }
             finally { Held.HideStandalone(context); }
         }

@@ -58,6 +58,7 @@ public sealed unsafe partial class HeldImageService
         }
     }
 
+    private static bool _announcementsRegistered;
     private static Inputs? _inputs;
     private static Inputs Session => _inputs ?? throw new InvalidOperationException("No held-image session.");
     internal static bool OwnsStandalone(nint context) => _inputs?.Context == context;
@@ -72,7 +73,18 @@ public sealed unsafe partial class HeldImageService
         if (_inputs != null || _s.Ready || !NuiFlush.StandaloneLive || !NuiFlush.OwnsStandalone(context))
             throw new InvalidOperationException("Missing or busy held-image session.");
         _inputs = new(context, pointer, lookup);
-        try { Prepare(log); }
+        try
+        {
+            Prepare(log);
+            if (!_announcementsRegistered)
+            {
+                // The connection is ready at login. The window belongs to a visible area.
+                RegisterCapabilities(static () => _inputs is { } input &&
+                    NuiFlush.StandaloneLive && NuiFlush.OwnsStandalone(input.Context));
+                _announcementsRegistered = true;
+            }
+            NuiKnobs.HeldImage.Changed += Capabilities.Refresh;
+        }
         catch { StopStandalone(context); throw; }
     }
 
@@ -103,6 +115,7 @@ public sealed unsafe partial class HeldImageService
         try { HideStandalone(context); }
         finally
         {
+            NuiKnobs.HeldImage.Changed -= Capabilities.Refresh;
             _inputs = null;
             _s = new HeldState { DragOwns = _s.DragOwns };
             ServerPolicy.Unhandle(HeldPicks.Prefix);

@@ -794,9 +794,9 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX model original spot=True wheel=True camera=.+ drag=False after=.+ sdl=False$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX model input wheel=live drag=.+ limit=.+ outside=tracked release=button,cancel,replace,close foreign=refused error=clean$').Count -ne 1 -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held press child=third visits=2 pending=live confirmed=live expired=clean drag=once cancel=clean').Count -ne 1) -or
-        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held login accepted=1 drag=1 item=1 look=1 hidden=1 pick=absent image=absent').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held login accepted=2 pick=2 image=3 drag=1 hidden=live setting=once master=once failure=recovered disconnect=silent').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held artwork item=6 withdrawn=0 readmitted=6 policy=unchanged look=6').Count -ne 1 -or
-        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held image plain=6 pointer=live cursor=default,none undisclosed=empty model=6 release=clean resume=live absent=empty,recovered caps=none').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held image plain=6 pointer=live cursor=default,none undisclosed=empty model=6 release=clean resume=live absent=empty,recovered caps=2,3').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held size original source=64x64 pointer=unknown cells=2x2 size=64x64').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX held original owner=live hits=armed icons=item,look sdl=absent radial=unavailable window=none caps=none').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX owned model original app=179 window=live shared=refused source=present').Count -ne 1 -or
