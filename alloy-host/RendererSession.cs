@@ -44,6 +44,7 @@ internal sealed class RendererSession : IDisposable
         if (!_policyRegistered)
         {
             CX.Services.Nui.CxWindows.Init(_log, Hooks);
+            CX.Services.Nui.NuiWindowPlace.Init(_log, Hooks);
             _policyRegistered = true;
         }
         if (RustHost.NuiCxArmed) throw new InvalidOperationException("Unexpected original NUI window hooks.");

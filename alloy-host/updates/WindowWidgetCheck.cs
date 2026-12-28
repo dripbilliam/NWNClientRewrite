@@ -60,6 +60,25 @@ internal static class WindowWidgetCheck
                 NuiFlush.StandaloneFrames - frames != 7 || NuiFlush.StandaloneCommands <= commands || owner.Queued != 0)
                 throw new InvalidDataException("Session did not publish the rendered child button.");
 
+            string windowName = "JsonWindow::" + id;
+            if (!NuiKnobs.Enabled.V || !NuiKnobs.Snap.V || !NuiKnobs.FitScreen.V)
+                throw new InvalidDataException("Missing CX window placement settings.");
+            Span<NuiSnapRect> rectangles = stackalloc NuiSnapRect[64];
+            var childWindow = new CX.Engine.NkWindow(nk_window_find(ctx, windowName));
+            if (childWindow.IsNull) throw new InvalidDataException("Missing child window for placement.");
+            var b = childWindow.Bounds;
+            var normal = new Bounds { X = b[0], Y = b[1], W = b[2], H = b[3] };
+            int count = RustHost.NuiPlaceRects(rectangles);
+            nk_window_set_bounds(ctx, windowName, new Bounds { W = width + 40, H = height + 30 });
+            Queue(x, y, false);
+            Queue(x, y, false);
+            if (nk_window_find(ctx, windowName) != childWindow.Ptr)
+                throw new InvalidDataException("The live placement window changed.");
+            Console.WriteLine($"CX placement original child={normal.W}x{normal.H} rects={count} screen={width}x{height} " +
+                $"before={width + 40}x{height + 30} after={b[2]}x{b[3]} active={RustHost.NuiPlacePlacing}");
+            nk_window_set_bounds(ctx, windowName, normal);
+            Queue(x, y, false);
+
             WindowFeedbackCheck.Run(ctx, x, y, fold =>
             {
                 nk_window_collapse(ctx, "JsonWindow::" + id, fold ? 0 : 1);

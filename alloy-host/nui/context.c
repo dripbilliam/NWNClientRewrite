@@ -178,6 +178,23 @@ API const int *nwn_nui_layout_checked(size_t bytes)
 /* Layout read by CX's widget and hit services, independent of any one context. */
 _Static_assert(NK_LAYOUT_STATIC_FREE == 6, "NUI static free layout");
 _Static_assert(NK_COMMAND_IMAGE == 17, "CX image command");
+/* Separate fields for CX's server-window placement pass. Current is the
+ * window being built. Active is the focused one, which can be different. */
+API const int *nwn_nui_placement_layout(size_t count)
+{
+    static const int fields[] = {
+        offsetof(struct nk_context, active),
+        offsetof(struct nk_context, input.mouse.buttons[NK_BUTTON_LEFT].down),
+        offsetof(struct nk_context, input.mouse.buttons[NK_BUTTON_LEFT].clicked_pos),
+        offsetof(struct nk_context, input.mouse.delta)
+    };
+    _Static_assert(sizeof(((struct nk_mouse_button *)0)->down) == 4, "CX left button");
+    _Static_assert(sizeof(struct nk_vec2) == 8, "CX mouse position");
+    _Static_assert(NK_WINDOW_MOVABLE == 2 && NK_WINDOW_SCALABLE == 4, "CX placement flags");
+    _Static_assert(NK_WINDOW_MINIMIZED == (1u << 15), "CX collapsed header");
+    return count == sizeof(fields) / sizeof(fields[0]) ? fields : NULL;
+}
+
 API const int *nwn_nui_widget_layout(size_t count)
 {
     static const int fields[] = {
