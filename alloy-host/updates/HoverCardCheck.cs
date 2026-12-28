@@ -82,6 +82,8 @@ internal static class HoverCardCheck
                     throw new InvalidDataException("Refused card retained artwork.");
                 Declare();
                 Draw(context, window, hover);
+                if (Environment.GetEnvironmentVariable("NWNANALOG_CHECK_CARD_ITEM") == "1")
+                    new HoverItemCheck().Control(context, window, hover, publisher);
             }
             finally
             {
