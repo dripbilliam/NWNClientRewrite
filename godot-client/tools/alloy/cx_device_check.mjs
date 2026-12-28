@@ -172,6 +172,27 @@ test('CX announcements precede module-ready, with exact device properties, optio
  await session.disconnect();
 });
 
+test('CX Interact policy reaches the confirmed device unchanged before area admission',async()=>{
+ const {session,submit,receive,command,privateFrames}=linkFixture();
+ const hold=frame(71,...Buffer.from('interact.doorkey=F9\ninteract.cycle=1'));
+ const release=frame(71,...Buffer.from('interact.*='));
+ await submit();
+ await receive(hold);
+ assert.deepEqual(privateFrames,[]);
+ const opened=once(session,'message'),delivery=receive(confirmation,hold,release);
+ await opened;
+ await command(enabled);await command(version);await command(complete);await delivery;
+ assert.equal(session.moduleReadySent,undefined);
+ assert.equal(privateFrames[0].kind,'cx-device-open');
+ assert.deepEqual(privateFrames.slice(1),[hold,release].map(bytes=>({
+  kind:'cx-device',data:Buffer.from(bytes).toString('base64')
+ })));
+ const retired=session.nativeCxDevice;
+ await session.disconnect();
+ assert.equal(retired(hold),false);
+ assert.equal(privateFrames.length,3);
+});
+
 test('CX sky reports keep their four signed integer fields in order on the admitted connection',async()=>{
  const {session,submit,receive,command,sent}=linkFixture();
  await submit();

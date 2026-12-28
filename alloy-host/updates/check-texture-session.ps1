@@ -243,6 +243,12 @@ if ($LASTEXITCODE -or (Select-String -LiteralPath $noteLog -Pattern 'SCRIPT ERRO
     Get-Content -LiteralPath $noteLog -Tail 12
     throw "Failed installed editor inputs. See $noteLog"
 }
+# Use the installed window's actual key names with the native policy receiver.
+try {
+    $env:CX_SELFCHECK = '1'
+    & "$tools/dotnet.exe" "$bin/NWNAnalog.AlloyHost.dll" --interact-original $env:NWNANALOG_NOTE_INPUTS
+    if ($LASTEXITCODE) { throw 'CX Interact window and policy checks failed.' }
+} finally { $env:CX_SELFCHECK = $beforeChecks }
 $env:NWNANALOG_DIALOG_PAGES = $null
 if ($DialogModule) {
     $env:NWNANALOG_DIALOG_PAGES = Join-Path $fixture 'dialog-pages.json'
@@ -721,6 +727,9 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat keys enter=2 scalar=1 erase=2 copy=1 cut=1 paste=1 slash=2 cancel=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target stock mouse=refused assist=off tab=refused lock=0 callbacks=0').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX Interact feedback live empty=0,0 duplicate=refused faces=reacquired release=clean shown=[1-9]\d*,[1-9]\d*$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX Interact policy before-area=19 refused=escape,range corrected=true disconnect=restored writes=0').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX device departure first=area clears=1 sessionDelta=1 camera=released sender=released interact=restored').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX device departure first=disconnect clears=1 sessionDelta=1 camera=released sender=released interact=restored').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX Interact photo active=refused keyboard=free').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX Interact gate gameplay=required focus=required typing=blocked edit=blocked modal=blocked owner=blocked suppress=blocked options=blocked hidden=live F9=once Mouse4=passed resumed=live').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX target inputs camera=matched stale=refused keys=3 original=unavailable').Count -ne 2 -or

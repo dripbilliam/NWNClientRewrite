@@ -1,6 +1,7 @@
 using System.Numerics;
 using CX.Framework;
 using CX.Services.Interact;
+using CX.Services.Hotkeys;
 using CX.Ui;
 using NWNAnalog.AlloyHost;
 
@@ -99,16 +100,76 @@ internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.Windo
         finally { InteractWorldDouble.Restore(); }
     }
 
-    internal static void Run(KeyNames.WindowKeys window)
+    // At character acceptance the renderer is running but no area or Interact
+    // world exists. Looking up by name first avoids initializing the group here.
+    internal static void BeforeArea(ExtenderLog log)
+    {
+        const string key = "interact.doorkey";
+        if (KnobGroup.Find(key) is not Knob<string> door || door.Enforced ||
+            ServerPolicy.Count != 0 || ServerPolicy.Send != null || !KnobFile.Holding)
+            throw new InvalidDataException("Interact not ready for pre-area policy.");
+        int writes = KnobFile.Writes, session = ServerPolicy.Session;
+        var knobs = InteractKnobs.G.Knobs.ToArray();
+        var stored = knobs.Select(k => k.FormatStored()).ToArray();
+        HotkeyServerLinkService.StartStandalone(log, (_, _) => throw new InvalidDataException("Unexpected UI event."));
+        try
+        {
+            if (!HotkeyServerLinkService.ReceiveStandalone("""
+                P6Ginteract.doorkey=F9
+                interact.enabled=1
+                interact.key=Mouse4
+                interact.transitionkey=F7
+                interact.lootkey=F6
+                interact.pickupkey=F8
+                interact.talkkey=F5
+                interact.activatablekey=F4
+                interact.transition=0
+                interact.loot=0
+                interact.pickup=0
+                interact.door=0
+                interact.talk=0
+                interact.activatable=0
+                interact.range=1.5
+                interact.cycle=1
+                interact.feedbacktext=0
+                interact.feedbacksound=1
+                interact.sound=gui_select
+                """u8) || knobs.Length != 19 || ServerPolicy.Count != knobs.Length ||
+                knobs.Any(k => !k.Enforced || ServerPolicy.TryGet(k.Key, out _)) ||
+                !stored.SequenceEqual(knobs.Select(k => k.FormatStored())) || door.V != "F9" ||
+                InteractKnobs.Range.V != 1.5f || !InteractKnobs.Cycle.V || InteractKnobs.FeedbackText.V ||
+                InteractKnobs.Sound.V != "gui_select" || UiHost.ResolveChord(-4) == InteractInput.Chord)
+                throw new InvalidDataException("Missing pre-area Interact policy or premature chord.");
+            if (!HotkeyServerLinkService.ReceiveStandalone("P6Ginteract.doorkey=Escape\ninteract.range=999"u8) ||
+                door.V != "F9" || InteractKnobs.Range.V != 1.5f || !PolicyRefusals.All().Any(r => r.Key == key))
+                throw new InvalidDataException("A refused policy displaced an accepted Interact value.");
+            if (!HotkeyServerLinkService.ReceiveStandalone("P6Ginteract.doorkey=Ctrl\ninteract.range=4"u8) ||
+                door.V != "Ctrl" || InteractKnobs.Range.V != 4f || PolicyRefusals.All().Any(r => r.Key == key))
+                throw new InvalidDataException("Interact did not accept a policy correction.");
+        }
+        finally { HotkeyServerLinkService.StopStandalone(); }
+        if (knobs.Any(k => k.Enforced) || ServerPolicy.Count != 0 || ServerPolicy.Session != session + 1 ||
+            ServerPolicy.Send != null || KnobFile.Writes != writes || !stored.SequenceEqual(knobs.Select(k => k.Format())))
+            throw new InvalidDataException("Early Interact policy survived disconnect.");
+        Console.WriteLine("CX Interact policy before-area=19 refused=escape,range corrected=true disconnect=restored writes=0");
+    }
+
+    internal static void Run(KeyNames.WindowKeys window, ExtenderLog log)
     {
         int writes = KnobFile.Writes;
         if (!KnobFile.Holding || InteractKnobs.G.Knobs.Any(k => k.Enforced))
             throw new InvalidDataException("Expected untouched Interact settings.");
         int f9 = window.Code("F9"), ctrl = window.Code("Ctrl");
+        static void Receive(ReadOnlySpan<byte> bytes)
+        {
+            if (!HotkeyServerLinkService.ReceiveStandalone(bytes))
+                throw new InvalidDataException("Missing interaction policy envelope.");
+        }
         bool retired = false;
         var w = InteractWorldDouble.Install();
         try
         {
+            HotkeyServerLinkService.StartStandalone(log, (_, _) => throw new InvalidDataException("Unexpected UI event."));
             var source = new InteractKeyCheck(w, window with { Key = name =>
                 retired ? throw new InvalidDataException("Retired key reader.") : window.Key(name) });
             InteractKnobs.DoorKey.Set("F9");
@@ -127,24 +188,39 @@ internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.Windo
                 throw new InvalidDataException("Wrong close, queue order or key echo.");
             InteractInput.KeyUp(f9);
 
-            if (!InteractKnobs.DoorKey.Enforce("Ctrl") || w.PressCode(f9) ||
+            Receive("P6Ginteract.doorkey=Ctrl"u8);
+            Receive("P6Ginteract.doorkey=Mouse1"u8);
+            if (ServerPolicy.Count != 1 || !InteractKnobs.DoorKey.Enforced || InteractKnobs.DoorKey.Own != "F9" ||
+                InteractKnobs.DoorKey.V != "Ctrl" || !PolicyRefusals.All().Any(r => r.Key == "interact.doorkey") ||
+                w.PressCode(f9) ||
                 UiHost.ResolveChord(ctrl) != InteractInput.Chord || w.PressCode(ctrl) ||
                 !w.ToggledDoors.SequenceEqual([door, door]) || w.Cancelled.Count != 3)
                 throw new InvalidDataException("Server modifier did not act and pass through.");
             InteractInput.KeyUp(ctrl);
-            InteractKnobs.DoorKey.Release();
-            if (UiHost.ResolveChord(f9) != InteractInput.Chord || w.PressCode(ctrl))
+            Receive("P6Ginteract.doorkey="u8);
+            if (ServerPolicy.Count != 0 || InteractKnobs.DoorKey.Enforced ||
+                UiHost.ResolveChord(f9) != InteractInput.Chord || w.PressCode(ctrl))
                 throw new InvalidDataException("Door binding did not return after release.");
-            if (!InteractKnobs.Cycle.Enforce("1") || !w.PressCode(f9) ||
+            Receive("P6Ginteract.cycle=1"u8);
+            if (!InteractKnobs.Cycle.Enforced || !InteractKnobs.Cycle.V || !w.PressCode(f9) ||
                 w.ToggledDoors.Count != 2 || w.Cancelled.Count != 3 || w.Lines.Count != 0)
                 throw new InvalidDataException("Cycle failed to suppress the sole queued target.");
             InteractInput.KeyUp(f9);
-            InteractKnobs.Cycle.Release();
+            Receive("P6Ginteract.*="u8);
+            if (ServerPolicy.Count != 0 || InteractKnobs.Cycle.Enforced)
+                throw new InvalidDataException("Missing wildcard release.");
             w.Change(door, t => { t.Open = false; return t; });
             if (!w.PressCode(f9) || w.ToggledDoors.Count != 2 || w.Acts.Count != 3 ||
                 w.QueuedActions[^1].ActionType != InteractCore.AqOpenDoor || w.Walks.Count != 0)
                 throw new InvalidDataException("Closed door did not receive the default action.");
             InteractInput.KeyUp(f9);
+            Receive("P6Ginteract.doorkey=Ctrl"u8);
+            if (UiHost.ResolveChord(ctrl) != InteractInput.Chord)
+                throw new InvalidDataException("Missing held key before disconnect.");
+            HotkeyServerLinkService.StopStandalone();
+            if (ServerPolicy.Send != null || ServerPolicy.Count != 0 || InteractKnobs.DoorKey.Enforced ||
+                UiHost.ResolveChord(f9) != InteractInput.Chord || UiHost.ResolveChord(ctrl) == InteractInput.Chord)
+                throw new InvalidDataException("Disconnect did not restore the player's key.");
             if (InteractInput.Use(null) != source) throw new InvalidDataException("Lost Interact owner.");
             retired = true;
             InteractKnobs.DoorKey.Set("F7");
@@ -153,11 +229,10 @@ internal sealed class InteractKeyCheck(InteractWorldDouble world, KeyNames.Windo
         }
         finally
         {
-            InteractKnobs.DoorKey.Release();
-            InteractKnobs.Cycle.Release();
-            InteractWorldDouble.Restore();
+            try { HotkeyServerLinkService.StopStandalone(); }
+            finally { InteractWorldDouble.Restore(); }
         }
         if (KnobFile.Writes != writes) throw new InvalidDataException("Interaction checks wrote preferences.");
-        Console.WriteLine("CX Interact window F9=close,open order=reverse move=retained echo=quiet Ctrl=passed cycle=quiet retired=true");
+        Console.WriteLine("CX Interact window F9=close,open order=reverse move=retained echo=quiet Ctrl=passed cycle=quiet retired=true receiver=held Mouse1=refused wildcard=released disconnect=F9");
     }
 }

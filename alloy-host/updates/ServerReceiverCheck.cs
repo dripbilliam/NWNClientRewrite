@@ -2,6 +2,7 @@ using CX.Framework;
 using NWNAnalog.AlloyHost;
 using CX.Services.Camera;
 using CX.Services.Hotkeys;
+using CX.Services.Interact;
 
 namespace NWNAnalog.Upgrade;
 
@@ -60,6 +61,8 @@ internal static class ServerReceiverCheck
     {
         int serial = ServerPolicy.Session;
         int clears = 0;
+        var key = InteractKnobs.DoorKey;
+        string own = key.Own;
         void Cleared() => ++clears;
         if (!GameGate.InModule || ServerPolicy.Count != 0)
             throw new InvalidDataException("CX departure requires a live area without existing holds.");
@@ -67,21 +70,23 @@ internal static class ServerReceiverCheck
         ServerPolicy.OnClear(Cleared);
         try
         {
-            if (!HotkeyServerLinkService.ReceiveStandalone("P6Gfree.enabled=0"u8) || !PhotoMode.Enabled.Enforced)
+            if (!HotkeyServerLinkService.ReceiveStandalone("P6Gfree.enabled=0\ninteract.doorkey=F9"u8) ||
+                !PhotoMode.Enabled.Enforced || !key.Enforced || key.V != "F9" || key.Own != own)
                 throw new InvalidDataException("CX missing restriction before area retirement.");
             if (closeFirst)
             {
                 HotkeyServerLinkService.StopStandalone();
-                if (clears != 1 || PhotoMode.Enabled.Enforced || ServerPolicy.Send != null)
+                if (clears != 1 || PhotoMode.Enabled.Enforced || key.Enforced || key.V != own || ServerPolicy.Send != null)
                     throw new InvalidDataException("CX delayed disconnect cleanup.");
             }
             retire();
             if (GameGate.InModule || clears != (closeFirst ? 1 : 0) || ServerPolicy.Session != serial + clears ||
-                PhotoMode.Enabled.Enforced == closeFirst || (ServerPolicy.Send != null) == closeFirst)
+                PhotoMode.Enabled.Enforced == closeFirst || (ServerPolicy.Send != null) == closeFirst ||
+                key.Enforced == closeFirst || key.V != (closeFirst ? own : "F9"))
                 throw new InvalidDataException($"CX policy lifetime at area exit closeFirst={closeFirst} clears={clears}.");
             if (!closeFirst && (!HotkeyServerLinkService.ReceiveStandalone("P6Gfree.enabled="u8) ||
-                PhotoMode.Enabled.Enforced || !HotkeyServerLinkService.ReceiveStandalone("P6Gphoto.enabled=0"u8) ||
-                !PhotoMode.Enabled.Enforced))
+                PhotoMode.Enabled.Enforced || !HotkeyServerLinkService.ReceiveStandalone("P6Gphoto.enabled=0\ninteract.doorkey=F7"u8) ||
+                !PhotoMode.Enabled.Enforced || !key.Enforced || key.V != "F7" || key.Own != own))
                 throw new InvalidDataException("CX receiver was lost between areas.");
         }
         finally
@@ -90,9 +95,9 @@ internal static class ServerReceiverCheck
             finally { ServerPolicy.RemoveOnClear(Cleared); }
         }
         if (PhotoMode.Enabled.Enforced || ServerPolicy.Send != null || ServerPolicy.Count != 0 ||
-            ServerPolicy.Session != serial + 1 || clears != 1)
+            ServerPolicy.Session != serial + 1 || clears != 1 || key.Enforced || key.V != own)
             throw new InvalidDataException("CX policy was not retired exactly once.");
-        Console.WriteLine($"CX device departure first={(closeFirst ? "disconnect" : "area")} clears=1 sessionDelta=1 camera=released sender=released");
+        Console.WriteLine($"CX device departure first={(closeFirst ? "disconnect" : "area")} clears=1 sessionDelta=1 camera=released sender=released interact=restored");
     }
 
     internal static void Run(ExtenderLog log, HookService hooks)

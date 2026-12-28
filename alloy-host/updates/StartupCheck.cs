@@ -184,7 +184,19 @@ internal static class StartupCheck
             bool cycle = CX.Services.Interact.ActivatableEdges.SelfCheck(log);
             bool priority = CX.Services.Interact.ChordWinner.SelfCheck(log);
             bool kept = CX.Services.Interact.InteractSettingsKept.SelfCheck(log);
-            Console.WriteLine($"CX Interact original door={door} transition={transition} cycle={cycle} settings={kept} priority={priority}");
+            bool remaining = CX.Services.Interact.DoorApprovedExamples.SelfCheck(log) &
+                CX.Services.Interact.FeedbackApprovedExamples.SelfCheck(log) &
+                CX.Services.Interact.FeedbackEdges.SelfCheck(log) &
+                CX.Services.Interact.LootApprovedExamples.SelfCheck(log) &
+                CX.Services.Interact.LootEdges.SelfCheck(log) &
+                CX.Services.Interact.PickUpApprovedExamples.SelfCheck(log) &
+                CX.Services.Interact.PickUpEdges.SelfCheck(log) &
+                CX.Services.Interact.TargetApprovedExamples.SelfCheck(log) &
+                CX.Services.Interact.TargetEdges.SelfCheck(log) &
+                CX.Services.Interact.TalkEdges.SelfCheck(log) &
+                CX.Services.Interact.TalkApprovedExamples.SelfCheck(log) &
+                CX.Services.Interact.TransitionApprovedExamples.SelfCheck(log);
+            Console.WriteLine($"CX Interact original door={door} transition={transition} cycle={cycle} settings={kept} priority={priority} remaining={remaining}");
             using var notes = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(keysPath));
             var codes = notes.RootElement.GetProperty("settings_codes");
             var keys = notes.RootElement.GetProperty("settings_keys");
@@ -208,8 +220,8 @@ internal static class StartupCheck
                     throw new InvalidDataException("Recheck upstream modifier access.");
             }
             finally { CX.Services.Interact.InteractWorldDouble.Restore(); }
-            InteractKeyCheck.Run(interactWindow);
-            if (!new Checker(log).ExpectFlushed() || !door || !transition || !cycle || !kept || !priority)
+            InteractKeyCheck.Run(interactWindow, log);
+            if (!new Checker(log).ExpectFlushed() || !door || !transition || !cycle || !kept || !priority || !remaining)
                 throw new InvalidDataException("Original Interact self-check failed.");
             return;
         }
@@ -353,6 +365,7 @@ internal static class StartupCheck
             try
             {
                 session.Initialize();
+                if (args is ["--session-textures"]) InteractKeyCheck.BeforeArea(log);
                 if (!withClock) throw new InvalidDataException("Clockless startup accepted");
             }
             catch (InvalidOperationException e) when (!withClock && e.Message == "CX declined the standalone renderer inputs.")

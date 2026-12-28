@@ -49,6 +49,9 @@ internal sealed class RendererSession : IDisposable
             _policyRegistered = true;
         }
         if (RustHost.NuiCxArmed) throw new InvalidOperationException("Unexpected original NUI window hooks.");
+        // The accepted character can receive policy before the first area.
+        // ServerPolicy binds only groups already declared by CX.
+        _ = CX.Services.Interact.InteractKnobs.G;
         CameraWindow.Register();
         new CX.Services.Camera.PhotoModeService().Initialize(_log, Hooks);
         CX.Services.Camera.MouseLookService.RegisterWindowAim();
