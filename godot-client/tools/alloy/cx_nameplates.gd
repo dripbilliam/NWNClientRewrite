@@ -41,12 +41,16 @@ func setup(ui) -> void:
 	ui.speech_received.connect(_receive)
 	ui.quick_chat_received.connect(_quick_chat)
 	ui.speech_source_retired.connect(_withdraw)
+	if is_instance_valid(ui.key_bindings) and ClassDB.class_exists(BACKEND) and ClassDB.class_has_method(BACKEND, &"cx_plate_hilite"):
+		ui.key_bindings.area_highlight_applied.connect(_highlight)
 
 func close() -> void:
 	if is_instance_valid(_ui):
 		_ui.speech_received.disconnect(_receive)
 		_ui.quick_chat_received.disconnect(_quick_chat)
 		_ui.speech_source_retired.disconnect(_withdraw)
+		if is_instance_valid(_ui.key_bindings) and _ui.key_bindings.area_highlight_applied.is_connected(_highlight):
+			_ui.key_bindings.area_highlight_applied.disconnect(_highlight)
 	_ui = null
 	_world = null
 	_speech.clear()
@@ -78,6 +82,12 @@ func _receive(current: Dictionary, receipt: Dictionary) -> void:
 
 func _quick_chat(current: Dictionary, metadata: Dictionary, body: String, raw: PackedByteArray) -> void:
 	if _failure.is_empty(): _failure = _speech.quick_chat(current, metadata, body, raw)
+
+func _highlight(enabled: bool) -> void:
+	if _failure.is_empty(): _failure = _speech.highlight(_ui.overhead_context(), enabled)
+
+func _submit_highlight(enabled: bool) -> String:
+	return ClassDB.class_call_static(BACKEND, &"cx_plate_hilite", _scope[1], int(enabled))
 
 func _withdraw(current: Dictionary, witness: Array) -> void:
 	_speech.withdraw(current, witness)
@@ -274,12 +284,15 @@ func _speaker_ready(event: Dictionary, eye: Vector3, submitted: Dictionary) -> b
 	_failure = _publish(id, eye, submitted)
 	return _failure.is_empty() and submitted.get(id, {}).get("witness") == event.witness
 
+# The original talk handler passes a different per-character factor on 11.
+static func per_char(channel: int) -> float:
+	return 0.75 if channel == 11 else 1.0
+
 func _line(event: Dictionary, channel: int, raw: PackedByteArray, forced: float, age: int) -> String:
-	# The original talk handler passes a different per-character factor on 11.
 	# CX applies its own duration, channel and caption rules to this call.
 	return ClassDB.class_call_static(BACKEND, &"cx_plate_line", _scope[1], event.source.id,
 			event.source.nativeLifetime, event.source.knownLifetime, channel, raw,
-			0.75 if channel == 11 else 1.0, forced, age)
+			per_char(channel), forced, age)
 
 func sync_frame(world, generation: int, cutscene: bool, options_open: bool, has_lock_mouse: bool) -> String:
 	if not _failure.is_empty(): return _failure
@@ -329,7 +342,7 @@ func sync_frame(world, generation: int, cutscene: bool, options_open: bool, has_
 	if not error.is_empty(): return error
 	error = _deliver_combat(eye[0], submitted)
 	if not error.is_empty(): return error
-	error = _speech.deliver(current, _ui.text, _line, _speaker_ready.bind(eye[0], submitted))
+	error = _speech.deliver(current, _ui.text, _line, _speaker_ready.bind(eye[0], submitted), _submit_highlight)
 	if not error.is_empty(): return error
 	if not _failure.is_empty(): return _failure
 

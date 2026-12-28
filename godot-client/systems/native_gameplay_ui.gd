@@ -268,6 +268,8 @@ func set_gui_suspended(value: bool) -> void:
 func set_playing_options_active(value: bool) -> void:
 	if closed or value==playing_options_active: return
 	playing_options_active=value
+	if value and is_instance_valid(key_bindings) and key_bindings.area_highlight_applied.has_connections():
+		key_bindings.clear_highlight()
 	apply_gameplay_visibility()
 func apply_gameplay_visibility() -> void:
 	var value:=presentation_admitted and not playing_options_active and not gui_suspended

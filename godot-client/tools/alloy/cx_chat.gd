@@ -722,6 +722,8 @@ func _outgoing(event: Array) -> String:
 	if event[0] == "typing":
 		if event[1] not in [1, 2]: return "Unexpected CX chat focus event"
 		keyboard = event[1] == 1
+		if keyboard and is_instance_valid(ui.key_bindings) and ui.key_bindings.area_highlight_applied.has_connections():
+			ui.key_bindings.clear_highlight()
 		ui.desktop.command({"kind":"native-panel", "panel":"chat-focus", "open":keyboard, "mode":event[2]})
 		return ""
 	if event[0] == "reply":

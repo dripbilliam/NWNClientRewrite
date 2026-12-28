@@ -1017,6 +1017,11 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX spell audio released, disabled UI and book exercised, no managed replacement$').Count -ne 2) {
         throw 'Missing CX area UI sound playback or release.'
     }
+    if ($CheckPlateInput -and (
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX speech original lines=77 sources=2 banked=0 hook=off tell=0 received=e8a8ff$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX speech delivered tell=e8a8ff quick=peer\+self channel=filtered tlk=12/9[.,]5625 release=ordered blank=exact expired=quiet withdrawal=exact$').Count -ne 2)) {
+        throw 'Missing CX speech input, native timing or dismissal checks.'
+    }
     foreach ($reentry in 'False','True') {
         if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX spell prepare reentry=$reentry forget=1 click=1 loadout=1 refused=2 released=True$").Count -ne 1) {
             throw 'Missing CX preparation request or release.'

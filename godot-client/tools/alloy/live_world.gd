@@ -157,7 +157,7 @@ func configure(viewport: Window) -> String:
 	for method in legacy_inputs if version == 18 else live_inputs:
 		if ClassDB.class_has_method(BACKEND, method): return "Conflicting Alloy lighting input " + str(method)
 	if version == 18:
-		for method in [&"cursor_open", &"cursor_software", &"cursor_close", &"release_world_follow", &"cx_drive_permitted", &"cx_drive_wire"]:
+		for method in [&"cursor_open", &"cursor_software", &"cursor_close", &"release_world_follow", &"cx_drive_permitted", &"cx_drive_wire", &"cx_plate_hilite"]:
 			if not ClassDB.class_has_method(BACKEND, method): return "Alloy is missing " + str(method)
 		cursor_window = CursorWindow.new()
 		var cursor_error := cursor_window.open()

@@ -139,6 +139,20 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
+#if NWNANALOG_STANDALONE
+    [UnmanagedCallersOnly]
+    public static int CxPlateHilite(int generation, int on)
+    {
+        try
+        {
+            Plates(generation);
+            NameplateService.AreaHighlight(InputBit(on));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+#endif
+
     [UnmanagedCallersOnly]
     public static int CxPlateLine(int generation, uint id, long nativeLifetime, long knownLifetime, int channel,
         byte* line, int length, double perChar, double forced, long ageMs)
@@ -152,7 +166,11 @@ public static unsafe partial class LiveClient
             if (length < 0 || length > 0 && line == null || channel is < -1 or > 255 || ageMs < 0 ||
                 !float.IsFinite((float)perChar) || !float.IsFinite((float)forced))
                 throw new InvalidDataException("Invalid CX speech input.");
+#if NWNANALOG_STANDALONE
+            NameplateService.BubbleStandalone(id, new ReadOnlySpan<byte>(line, length),
+#else
             NameplateService.BubbleStandalone(id, System.Text.Encoding.Latin1.GetString(new ReadOnlySpan<byte>(line, length)),
+#endif
                 channel, (float)perChar, (float)forced, ageMs);
             return 0;
         }

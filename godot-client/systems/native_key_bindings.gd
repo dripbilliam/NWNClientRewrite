@@ -8,6 +8,7 @@ signal edited
 signal cancel_requested
 signal screen_capture_requested
 signal highlight_changed(enabled: bool)
+signal area_highlight_applied(enabled: bool)
 signal highlight_refresh_requested
 const Rules=preload("res://systems/native_data/keymap_rules.gd")
 const Highlight=preload("res://systems/native_data/tooltip_highlight.gd")
@@ -53,6 +54,8 @@ func apply_highlight(value: int) -> void:
 	if is_instance_valid(viewport) and viewport.has_meta("native_tooltip_router"):
 		var router: Object=viewport.get_meta("native_tooltip_router").get_ref()
 		if is_instance_valid(router) and not router.closed: router.instant_mode(highlighted)
+	# The area also receives a clear when focus changes with Tab already up.
+	area_highlight_applied.emit(highlighted)
 	if highlighted!=previous: highlight_changed.emit(highlighted)
 	set_process(highlight_policy.held!=0)
 func set_highlight_suppressed(suppressed: bool) -> void:

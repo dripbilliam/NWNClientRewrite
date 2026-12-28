@@ -46,6 +46,7 @@ func withdraw(current: Dictionary, witness: Array) -> void:
 	if not admitted.ready: return
 	var scope := [admitted.connection, admitted.generation, admitted.areaId]
 	for index in range(_pending.size() - 1, -1, -1):
+		if _pending[index].has("highlight"): continue
 		var event: Dictionary = _pending[index].event
 		if event.scope == scope and event.witness == witness:
 			_pending.remove_at(index)
@@ -68,9 +69,19 @@ func quick_chat(current: Dictionary, metadata: Dictionary, body: String, raw: Pa
 	# The SSF sender supplies a fixed second and has no chat channel.
 	return _enqueue({"event":event, "channel":-1, "bytes":raw, "forced":1.0})
 
+# Preserve area input order between receipts. Only CX decides whether
+# an area event dismisses a pending or already visible bubble.
+func highlight(current: Dictionary, enabled: bool) -> String:
+	var scope := Scope.context(current.get("connection"), current.get("generation"), current.get("areaId"))
+	if not scope.ready: return ""
+	_enter([scope.connection, scope.generation, scope.areaId])
+	if _pending.size() >= 512: return "Pending CX speech receipts exhausted"
+	_pending.append({"event":{"scope":_scope}, "highlight":enabled})
+	return ""
+
 func _enqueue(line: Dictionary) -> String:
 	for pending in _pending:
-		if pending.event.serial == line.event.serial and pending.event.scope == line.event.scope: return ""
+		if not pending.has("highlight") and pending.event.serial == line.event.serial and pending.event.scope == line.event.scope: return ""
 	if _pending.size() >= 512: return "Pending CX speech receipts exhausted"
 	line.received = Time.get_ticks_msec()
 	_pending.append(line)
@@ -95,14 +106,25 @@ func _resolve(line: Dictionary, text, current: Dictionary) -> Dictionary:
 
 # submit receives the original scoped event and only the input to CX's
 # popup call. It returns an error string on failure. No caption is retained.
-func deliver(current: Dictionary, text, submit: Callable, source_ready := Callable()) -> String:
+func deliver(current: Dictionary, text, submit: Callable, source_ready := Callable(), submit_highlight := Callable()) -> String:
 	var scope := Scope.context(current.get("connection"), current.get("generation"), current.get("areaId"))
 	if not scope.ready: return ""
 	_enter([scope.connection, scope.generation, scope.areaId])
 	var waiting: Array[Dictionary] = []
 	var deferred := {}
 	var revision := _revision
-	for line in _pending:
+	for index in _pending.size():
+		var line := _pending[index]
+		if line.has("highlight"):
+			# An area input is ordered against every speaker. Keep it and
+			# the rest of this batch until earlier receipts resolve or retire.
+			if not waiting.is_empty():
+				waiting.append_array(_pending.slice(index))
+				break
+			if not submit_highlight.is_valid(): return "CX speech highlight receiver unavailable"
+			var failure: String = submit_highlight.call(line.highlight)
+			if not failure.is_empty() or _revision != revision: return failure
+			continue
 		var event: Dictionary = line.event
 		var id: int = event.source.id
 		if int(event.serial) <= int(_delivered.get(id, 0)): continue

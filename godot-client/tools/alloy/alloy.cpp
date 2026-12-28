@@ -470,6 +470,9 @@ struct Client {
  int (*cx_plate_word)(int, int, const char*);
  int (*cx_plate_object)(int, uint32_t, int64_t, int64_t, int, const float*, int, int, const float*, int, int, int, int,
                         const char*, const char*, const char*, const char*, const char*, const char*, int);
+#ifdef NWNANALOG_STANDALONE
+ int (*cx_plate_hilite)(int, int);
+#endif
  int (*cx_plate_line)(int, uint32_t, int64_t, int64_t, int, const uint8_t*, int, double, double, int64_t);
  int (*cx_combat_text)(int, uint32_t, int64_t, int64_t, const uint8_t*, int, const char*, const float*);
  int (*cx_plate_note)(int, uint32_t, int64_t, int64_t);
@@ -1128,6 +1131,9 @@ void bind_client() {
  bind("CxPlatesFrame", api.cx_plates_frame);
  bind("CxPlateWord", api.cx_plate_word);
  bind("CxPlateObject", api.cx_plate_object);
+#ifdef NWNANALOG_STANDALONE
+ bind("CxPlateHilite", api.cx_plate_hilite);
+#endif
  bind("CxPlateLine", api.cx_plate_line);
  bind("CxCombatText", api.cx_combat_text);
  bind("CxPlateNote", api.cx_plate_note);
@@ -3163,6 +3169,9 @@ enum class Op {
                 CxInteractBegin, CxInteractKey, CxTabKey, CxTabClick, CxTabState,
                 CxMouseRequest, CxMouseActivate, CxMouseWindow, CxMouseWalk, CxMouseHide, CxMouseDialogCamera, CxInteractUp, CxInteractEnd, CxInteractClose,
                 CxDialogEntry, CxDialogReplies, CxDialogReject, CxDialogHit, CxDialogEvent, CxDialogClose,
+#ifdef NWNANALOG_STANDALONE
+                CxPlateHilite,
+#endif
                 CxPlatesFrame, CxPlateWord, CxPlateObject, CxPlateLine, CxCombatText, CxPlateNote, CxPlateWithdraw, CxPlateSpeakers,
                 CxChatBegin, CxChatState, CxVoicePage, CxChatRoster, CxChatSpeakerLine, CxChatKey, CxChatPointer, CxOptionsPointer, CxOptionsPressLost, CxChatHit, CxChatBounds, CxChatTell, CxChatEvent, CxChatClose,
                 CxMenuOpen, CxMenuEvent, CxMenuClose, CxMenuHit,
@@ -3549,6 +3558,9 @@ Method methods[] = {
  {Op::CxPlatesFrame, "cx_plates_frame", "iuliiiaa", {"generation", "area", "revision", "feedback_word", "cutscene", "options_open", "active", "eye"}},
  {Op::CxPlateWord, "cx_plate_word", "iis", {"generation", "row", "word"}},
  {Op::CxPlateObject, "cx_plate_object", "iulliviiviiiissssssi", {"generation", "id", "native_lifetime", "known_lifetime", "kind", "position", "visible", "has_anchor", "anchor", "plated", "attitude", "damage", "mode", "name", "first", "last", "override_name", "override_text", "portrait", "metadata_ready"}},
+#ifdef NWNANALOG_STANDALONE
+ {Op::CxPlateHilite, "cx_plate_hilite", "ii", {"generation", "on"}},
+#endif
  {Op::CxPlateLine, "cx_plate_line", "iulliBffl", {"generation", "id", "native_lifetime", "known_lifetime", "channel", "line", "per_char", "forced", "age_ms"}},
  {Op::CxCombatText, "cx_combat_text", "iullBsv", {"generation", "id", "native_lifetime", "known_lifetime", "line", "font", "colour"}},
  {Op::CxPlateNote, "cx_plate_note", "iull", {"generation", "id", "native_lifetime", "known_lifetime"}},
@@ -5469,6 +5481,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                                text[4].c_str(), text[5].c_str(), integers[19]);
    break;
   }
+#ifdef NWNANALOG_STANDALONE
+  case Op::CxPlateHilite:
+   rc = client.cx_plate_hilite(integers[0], integers[1]);
+   break;
+#endif
   case Op::CxPlateLine: {
    Variant line(args[5]);
    const auto length = Variant(line, "size", nullptr, 0).integer();

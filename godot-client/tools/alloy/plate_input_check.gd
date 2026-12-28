@@ -1,6 +1,7 @@
 extends SceneTree
 # Original NWN speech packets through the production decoder and host. This
 # checks CX inputs, without claiming a service, frame or UI has run.
+const Plates = preload("res://tools/alloy/cx_nameplates.gd")
 const Speech = preload("res://tools/alloy/cx_plate_speech.gd")
 const Text = preload("res://systems/native_data/talk_text.gd")
 const Receipt = preload("res://systems/native_data/ordinary_speech_text_receipt.gd")
@@ -25,7 +26,8 @@ var native_receipts: Array[Dictionary] = []
 func _retain_delivered() -> void:
 	for line in delivered:
 		native_receipts.append({"channel":line.channel, "age":line.age, "forced":line.forced,
-				"source":line.event.source, "serial":line.event.serial, "raw":Marshalls.raw_to_base64(line.bytes)})
+				"perChar":Plates.per_char(line.channel), "source":line.event.source,
+				"serial":line.event.serial, "raw":Marshalls.raw_to_base64(line.bytes)})
 
 func check(ok: bool, label: String) -> void:
 	checks += 1
@@ -242,7 +244,56 @@ func exercise(fixture: Dictionary, install: String) -> void:
 	_retain_delivered()
 	speech.clear()
 	delivered.clear()
+	_highlight_order(current, tell, following)
 	exercise_quick(fixture.quick, current, install)
+
+func _highlight_order(current: Dictionary, tell: Dictionary, following: Dictionary) -> void:
+	var keys := preload("res://systems/native_key_bindings.gd").new()
+	root.add_child(keys)
+	var seen := []
+	var edge := func(enabled: bool): check(speech.highlight(current, enabled).is_empty(), "Receive area highlight")
+	keys.area_highlight_applied.connect(edge)
+	keys.highlight_key = KEY_TAB
+	keys.apply_highlight(keys.highlight_policy.key(true, Time.get_ticks_msec(), 200))
+	submit(tell, current)
+	var up := InputEventKey.new()
+	up.physical_keycode = KEY_TAB
+	keys._input(up)
+	submit(following, current)
+	keys.set_gameplay_shortcuts_suspended(true)
+	keys.set_gameplay_shortcuts_suspended(false)
+	var emit_line := func(event: Dictionary, _ch: int, _bytes: PackedByteArray, _forced: float, _age: int) -> String:
+		seen.append(event.serial)
+		return ""
+	var emit_edge := func(on: bool) -> String:
+		seen.append("on" if on else "off")
+		return ""
+	check(speech.deliver(current, text, emit_line, Callable(), emit_edge).is_empty() and \
+			seen == ["on", int(tell.nativeTextEvent.serial), "off", int(following.nativeTextEvent.serial), "off"],
+			"Tab release and shortcut capture retained between receipts " + str(seen))
+	var count := seen.size()
+	check(speech.deliver(current, text, emit_line, Callable(), emit_edge).is_empty() and seen.size() == count,
+			"No repeated release from the next idle frame")
+	speech.clear()
+	seen.clear()
+	submit(tell, current)
+	keys.clear_highlight()
+	submit(following, current)
+	var absent := func(_event: Dictionary) -> bool: return false
+	check(speech.deliver(current, text, emit_line, absent, emit_edge).is_empty() and seen.is_empty(),
+			"Keep release behind the first receipt until its source is available")
+	check(speech.deliver(current, text, emit_line, Callable(), emit_edge).is_empty() and \
+			seen == [int(tell.nativeTextEvent.serial), "off", int(following.nativeTextEvent.serial)],
+			"First source admitted after release, preserve order " + str(seen))
+	count = seen.size()
+	keys.clear_highlight()
+	var next := current.duplicate()
+	next.generation += 1
+	check(speech.deliver(next, text, emit_line, Callable(), emit_edge).is_empty() and seen.size() == count,
+			"No late highlight event crossed areas")
+	keys.area_highlight_applied.disconnect(edge)
+	keys.free()
+	speech.clear()
 
 func exercise_quick(quick: Dictionary, current: Dictionary, install: String) -> void:
 	var catalog := Catalog.new()
