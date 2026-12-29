@@ -54,6 +54,16 @@ static func _middle(window: Window, down: bool) -> void:
 	event.button_mask = MOUSE_BUTTON_MASK_MIDDLE if down else 0
 	window.push_input(event, true)
 
+static func _dialog_check(session, owner, proof: Dictionary, stage: String, suppressed: bool) -> String:
+	if session._alloy_renderer.area_clock_version != 18: return ""
+	# The controller receives this callback on its first actual dialogue message.
+	var opening: bool = session._suppress_dialog_camera(1)
+	var closing: bool = session._suppress_dialog_camera(2)
+	if not owner._failure.is_empty() or opening != suppressed or closing:
+		return "Unexpected CX dialogue camera decision during " + stage + " " + owner._failure
+	proof.dialogue[stage] = [opening, closing]
+	return ""
+
 static func _capture_checks(check, world, visit: Dictionary, owner, proof: Dictionary) -> String:
 	var session = check.session
 	var window: Window = session.root
@@ -61,6 +71,28 @@ static func _capture_checks(check, world, visit: Dictionary, owner, proof: Dicti
 	var initial := _state(session, owner)
 	if not _captured(session, owner, initial) or not initial.mouse.inGame or not initial.mouse.inWorld \
 			or initial.mouse.actions <= proof.before.mouse.actions: return "CX did not own the first action capture"
+
+	var dialog_issue := _dialog_check(session, owner, proof, "captured", true)
+	if not dialog_issue.is_empty(): return dialog_issue
+	# A delayed focus event from either retired area must leave this capture alone.
+	if session._alloy_renderer.area_clock_version == 18:
+		const Mouse = preload("res://tools/alloy/cx_mouse_look.gd")
+		var lost_fields := Mouse.window_fields(Mouse.LOST, 0, null, window.get_final_transform(),
+				Vector2.ZERO, window.size, false, true, false, 0)
+		var first: Dictionary = check.result.visits[0]
+		for prior: Dictionary in [first.interact, first.travel.interact]:
+			if int(prior.view) == owner.view: return "Reused CX mouse window"
+			var lost_reply: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_mouse_window",
+					int(prior.generation), int(prior.view), lost_fields)
+			var dialog_reply: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_mouse_dialog_camera",
+					int(prior.generation), int(prior.view), 1)
+			if not lost_reply is String or not lost_reply.contains("Stale mouse input owner") \
+					or not dialog_reply is String or not dialog_reply.contains("Stale dialogue camera owner"):
+				return "Retired CX window accepted mouse or dialogue camera input"
+			var current := _state(session, owner)
+			if not _captured(session, owner, current) or current.mouseEvents != initial.mouseEvents:
+				return "Stale focus loss changed current CX capture"
+			proof.retiredWindows.append(prior.view)
 
 	# Confirm a player intersection before exercising the same ray with CX self hiding.
 	var actor: Node3D = world.instances.get(world.controlled_id)
@@ -86,10 +118,12 @@ static func _capture_checks(check, world, visit: Dictionary, owner, proof: Dicti
 	var alt := {"key":KEY_ALT, "modifiers":0}
 	Drive._key(window, alt, true)
 	var cursor := _state(session, owner)
+	dialog_issue = _dialog_check(session, owner, proof, "Alt", true)
 	var freed: bool = not cursor.is_empty() and not cursor.mouseHeld and not cursor.mouse.crosshair \
 			and cursor.mouse.allowed and not owner.mouse.action and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED \
 			and owner.pointer_walk_allowed() and not owner.hide_pick(proof.selfPick)
 	Drive._key(window, alt, false)
+	if not dialog_issue.is_empty(): return dialog_issue
 	var resumed := _state(session, owner)
 	if not freed or not _captured(session, owner, resumed) or resumed.mouse.actions != gated.mouse.actions + 1:
 		return "Alt did not release and reacquire CX action capture"
@@ -337,7 +371,11 @@ static func run(check, world, visit: Dictionary) -> String:
 			break
 	if binding.is_empty(): return "No Examine action in the live quickbar menu"
 	var proof := {"before":before, "changes":[], "requests":[], "examineView":{}}
+	proof.dialogue = {}
+	proof.retiredWindows = []
 	visit.mouseTarget = proof
+	var dialog_issue := _dialog_check(session, owner, proof, "idle", false)
+	if not dialog_issue.is_empty(): return dialog_issue
 	var changed := func(active: bool): proof.changes.append(active)
 	var sent := func(message: Dictionary):
 		if message.get("kind") == "examine": proof.requests.append(message.duplicate(true))
@@ -361,5 +399,7 @@ static func run(check, world, visit: Dictionary) -> String:
 	if not issue.is_empty(): return issue
 	issue = await preload("res://tools/alloy/mouse_drag_check.gd").run(check, world, visit, owner, proof)
 	if not issue.is_empty(): return issue
+	dialog_issue = _dialog_check(session, owner, proof, "released", false)
+	if not dialog_issue.is_empty(): return dialog_issue
 	proof.success = true
 	return ""
