@@ -64,7 +64,8 @@ public sealed unsafe partial class AlloyRenderer
         if (!Skinning) throw new InvalidOperationException("Alloy requires ownskin for the standalone world.");
 #endif
         var vk = AlloyDevice.Vulkan(log) ?? throw new InvalidOperationException("Alloy refused the Vulkan device.");
-        if (vk.Faults != 0) throw new InvalidOperationException("Alloy could not start Vulkan cleanly.");
+        if (vk.Faults != 0)
+            throw new InvalidOperationException($"Alloy Vulkan startup faults={vk.Faults}, last={vk.LastFault}");
         FramePump.Available = true;
 #if !NWNANALOG_STANDALONE
         SeamDraw.Install(log);
@@ -94,11 +95,12 @@ public sealed unsafe partial class AlloyRenderer
             throw new InvalidOperationException($"CX frame startup refused. Registry sealed={FrameRegistry.Global.Sealed}, " +
                 $"world pass={SeamDraw.Pass != null}, scene draw={DbFeed.Draw != null}, clock={FrameDelta.Ready} " +
                 $"({FrameDelta.Missing}).");
-        // CX starts its embedded-only shader worker on the first target.
-        // Finish it before attaching any thread-bound session catalog.
         PresentTarget.Ensure(640, 360);
         if (AlloyGate.Failed) throw new InvalidOperationException(AlloyGate.CapabilityReason);
+#if !NWNANALOG_STANDALONE
+        // v0.16.x needs an explicit join. v0.18.6 waits inside SlotPrograms.Warm.
         JoinPrewarmCold(vk);
+#endif
         return vk;
     }
 

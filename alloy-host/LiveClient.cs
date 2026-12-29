@@ -277,6 +277,9 @@ public static unsafe partial class LiveClient
                                    message.StartsWith("VulkanFrame: [vkpipe]", StringComparison.Ordinal))) return;
                 file.WriteLine(message);
             } };
+#if NWNANALOG_STANDALONE
+            RustHost.Attach(_log);
+#endif
             if (profile != null)
             {
                 Settings.Load(_log);
@@ -284,6 +287,10 @@ public static unsafe partial class LiveClient
             }
             // A normal window inherits both shadow settings from the CX profile.
             if (offscreenCheck || shadowLights != -1) ConfigureShadows(shadowLights);
+#if NWNANALOG_STANDALONE
+            // CX binds the resource chain and shader sizes after the startup knobs settle.
+            ShaderResource.Attach();
+#endif
             RegisterLightConsumption(FrameRegistry.Global);
             RegisterObjectFactory(FrameRegistry.Global, _log);
             HitTest.Log = _log;

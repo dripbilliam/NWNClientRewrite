@@ -432,8 +432,7 @@ internal static class SceneProbe
         int slot = -1;
         try
         {
-            delegate* unmanaged<byte*, nint> makeScene = &SceneFns.OnNewCAurScene;
-            fixed (byte* name = "sceneWorldNWNAnalog"u8) worldShell = makeScene(name);
+            fixed (byte* name = "sceneWorldNWNAnalog"u8) worldShell = SceneFactories.Scene(name);
             scene = Facade.SceneId(worldShell);
             Require(!scene.IsNull, "scene allocation");
             SceneDb.SceneIsWorld[scene.Index] = true;

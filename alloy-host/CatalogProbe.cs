@@ -47,6 +47,11 @@ public static unsafe partial class LiveClient
                     throw new InvalidDataException("Unexpected data for a missing resource.");
                 CheckTextureFiles(source);
                 var log = new ExtenderLog();
+#if NWNANALOG_STANDALONE
+                // The headless catalog call has no renderer startup to attach the native shader chain.
+                RustHost.Attach(log);
+                ShaderResource.Attach();
+#endif
                 ModelCache.Attach(log);
                 MeshArena.Attach(log);
                 TileBuild.Attach(log);

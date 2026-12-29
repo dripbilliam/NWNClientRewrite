@@ -15,35 +15,48 @@
     <Alloy>$(Cx)/managed/Alloy</Alloy>
     <CxAtlas>$(MSBuildThisFileDirectory)../.cache/alloy-host/native/cxatlas.dll</CxAtlas>
     <CxFsr>$(MSBuildThisFileDirectory)../.cache/alloy-host/native/cxfsr.dll</CxFsr>
-    <CxFunchook>$(MSBuildThisFileDirectory)../.cache/alloy-host/native/funchook-win/funchook.dll</CxFunchook>
+    <StandaloneCx>$([System.String]::Copy(';$(DefineConstants);').Contains(';NWNANALOG_STANDALONE;'))</StandaloneCx>
+    <NuGetLockFilePath Condition="'$(StandaloneCx)' == 'true'">$(MSBuildThisFileDirectory)updates/packages.v0.18.6.lock.json</NuGetLockFilePath>
     <CxRs>$(MSBuildThisFileDirectory)../.cache/alloy-host/native/cxrs.dll</CxRs>
   </PropertyGroup>
 
-  <Import Project="updates/CxVersion.props"
-          Condition="$([System.String]::Copy(';$(DefineConstants);').Contains(';NWNANALOG_STANDALONE;'))" />
+  <Import Project="updates/CxVersion.props" Condition="'$(StandaloneCx)' == 'true'" />
 
   <!-- Same assembly as the upstream internals. Do not initialize the NWN extender. -->
   <ItemGroup>
     <Compile Include="*.cs" />
     <Compile Include="$(Cx)/tools/mdlcheck/KeyBif.cs" />
     <Compile Include="$(Cx)/managed/**/*.cs" Exclude="$(Cx)/managed/obj/**;$(Cx)/managed/bin/**" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(StandaloneCx)' == 'true'">
+    <!-- The stable Rust library includes FSR and owns the shader sources. -->
+    <None Include="$(NativeFolder)/cxatlas.dll;$(NativeFolder)/cxmeshopt.dll;$(NativeFolder)/funchook-win/funchook.dll"
+          CopyToOutputDirectory="Always" Link="%(Filename)%(Extension)" />
+    <None Include="$(RustLibrary)" CopyToOutputDirectory="Always" Link="cxrs.dll" />
+    <None Include="$(RuntimeFolder)/shaderc_shared.dll;$(RuntimeFolder)/vma.dll" CopyToOutputDirectory="Always" Link="%(Filename)%(Extension)" />
+    <None Include="$(NuiLibrary)" CopyToOutputDirectory="Always" Link="nwnnui.dll" />
+    <EmbeddedResource Include="$(Cx)/managed/Framework/Builds/*.tsv" LogicalName="builds/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(Alloy)/Golden/Fixtures/ShaderOracle.tsv" LogicalName="golden/ShaderOracle" />
+    <EmbeddedResource Include="$(Alloy)/Golden/Fixtures/UniformOracle.tsv" LogicalName="golden/UniformOracle" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(StandaloneCx)' != 'true'">
     <PackageReference Include="Vortice.Vulkan" Version="3.3.0" />
     <PackageReference Include="Vortice.ShaderCompiler" Version="1.9.0" />
     <PackageReference Include="Vortice.VulkanMemoryAllocator" Version="1.8.0" />
     <None Include="$(CxAtlas)" Link="cxatlas.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(CxFsr)" Link="cxfsr.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(MSBuildThisFileDirectory)../.cache/alloy-host/native/nwnnui.dll" Link="nwnnui.dll" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(CxFunchook)" Link="funchook.dll" CopyToOutputDirectory="PreserveNewest"
-          Condition="$([System.String]::Copy(';$(DefineConstants);').Contains(';NWNANALOG_STANDALONE;'))" />
     <None Include="$(CxRs)" Link="cxrs.dll" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="$(Cx)/managed/Framework/Builds/8193.37-17.tsv" LogicalName="layout/8193.37-17.tsv" WithCulture="false" />
+    <EmbeddedResource Include="$(Alloy)/Shaders/*.glsl" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="$(Cx)/managed/Framework/Builds/8193.37-17.tsv" LogicalName="layout/8193.37-17.tsv" WithCulture="false" />
     <EmbeddedResource Include="$(Cx)/third_party/dejavu/DejaVuSans.ttf" LogicalName="DejaVuSans" />
     <EmbeddedResource Include="$(Cx)/third_party/dejavu/DejaVuSans-*.ttf" LogicalName="%(Filename)" WithCulture="false" />
     <EmbeddedResource Include="$(Cx)/third_party/dejavu/LICENSE.txt" LogicalName="DejaVuSans.LICENSE.txt" WithCulture="false" />
-    <EmbeddedResource Include="$(Alloy)/Shaders/*.glsl" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(Alloy)/Pass/SmaaArea.bin" LogicalName="SmaaArea" />
     <EmbeddedResource Include="$(Alloy)/Pass/SmaaSearch.bin" LogicalName="SmaaSearch" />
     <EmbeddedResource Include="$(Alloy)/ChartFixture.bin.gz" LogicalName="ChartFixture" WithCulture="false" />

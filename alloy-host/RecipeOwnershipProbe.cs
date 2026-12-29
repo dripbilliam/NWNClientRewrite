@@ -102,6 +102,11 @@ internal static unsafe partial class TexRegistry
                 Require(job.Id == pixel && job.Resref == bitmap && CurrentImage(pixel, job.Revision), "worker owner");
             Require(job.Kind == TexKind.Plain && job.Why == null && job.Bytes == 4 && job.Data != null &&
                     new ReadOnlySpan<byte>(job.Data, 4).SequenceEqual(new byte[] { 140, 70, 30, 255 }), "worker pixels");
+#if NWNANALOG_STANDALONE
+            Require(!job.Loc.IsNull && job.Loc.ResType == TgaResType, "CX worker used the winning TGA location");
+#else
+            ++reads; // v0.16.x asks the host for one encoded raster.
+#endif
             Require(InFlight == 1, "CX retains the decode until eviction");
 
             Drop(ref first);
@@ -115,8 +120,8 @@ internal static unsafe partial class TexRegistry
                     References(pixel) == 0 && StateOf(pixel) == TexState.Idle && Forget(bitmap) && !Valid(pixel),
                     "eviction releases the last texture reference");
             Require(ModelCache.OverReleases == over && DrawRecipe.RetiredInUse == orphaned &&
-                    _acquires == acquired + 1 && catalog.RasterReads == reads + 1 && _uploads == uploaded,
-                    "one catalog read, no duplicate pins, uploads or premature eviction");
+                    _acquires == acquired + 1 && catalog.RasterReads == reads && _uploads == uploaded,
+                    "one worker job, expected host reads, no duplicate pins, uploads or premature eviction");
         }
         finally
         {

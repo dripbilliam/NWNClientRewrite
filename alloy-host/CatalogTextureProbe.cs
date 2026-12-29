@@ -1,5 +1,35 @@
 namespace CX.Alloy.Db;
 
+#if NWNANALOG_STANDALONE
+// Reject just one native input in the headless catalog check. SessionCatalog
+// must latch the failure before CX can reach another table or file.
+internal sealed unsafe partial class SessionCatalog
+{
+    [ThreadStatic] internal static int RejectedLookups;
+
+    internal SessionCatalog RejectTextureLookup(bool table)
+    {
+        RejectedLookups = 0;
+        return table ? new SessionCatalog(_read, &RejectTable, _locate, _file)
+                     : new SessionCatalog(_read, _kind, _locate, &RejectFile);
+    }
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly]
+    private static int RejectTable(byte* name, int type)
+    {
+        ++RejectedLookups;
+        return -1;
+    }
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly]
+    private static int RejectFile(byte* name, int type, TextureFile* file, byte* path, int capacity)
+    {
+        ++RejectedLookups;
+        return -1;
+    }
+}
+#endif
+
 internal static unsafe partial class TexRegistry
 {
     // Observe the production worker's result in place before any upload.
@@ -43,7 +73,7 @@ internal static unsafe partial class TexRegistry
             CheckRecipeOwners();
             CheckCatalogTexture("auditgrid", malformed: false);
             lock (_gate)
-                if (_pool.Any(j => j.CatalogBytes != null || j.Pixels != null || j.Ripple != null))
+                if (_pool.Any(HasCatalogPayload))
                     throw new InvalidOperationException("Recycled catalog job kept its payload.");
         }
         finally
@@ -150,10 +180,17 @@ internal static unsafe partial class TexRegistry
             if (Valid(id)) throw new InvalidOperationException("A retired texture retained its old ID.");
         lock (_gate)
             foreach (Job job in _pool)
-                if (job.CatalogBytes != null || job.Data != null || job.Pixels != null || job.Ripple != null)
+                if (HasCatalogPayload(job))
                     throw new InvalidOperationException("CX retained a retired texture payload.");
     }
 
+    private static bool HasCatalogPayload(Job job) =>
+#if !NWNANALOG_STANDALONE
+        job.CatalogBytes != null ||
+#endif
+        job.Data != null || job.Pixels != null || job.Ripple != null;
+
+#if !NWNANALOG_STANDALONE
     private sealed class BrokenSource(IResourceSource source, bool failLookup) : IResourceSource
     {
         internal int Attempts;
@@ -171,12 +208,18 @@ internal static unsafe partial class TexRegistry
         }
     }
 
+#endif
+
     private static void CheckCatalogFailure()
     {
         var source = SessionSource ?? throw new InvalidOperationException("No test catalog.");
         foreach (bool lookup in new[] { true, false })
         {
+#if NWNANALOG_STANDALONE
+            using var broken = ((SessionCatalog)source).RejectTextureLookup(lookup);
+#else
             var broken = new BrokenSource(source, lookup);
+#endif
             SessionSource = broken;
             TexId id = default;
             try
@@ -187,8 +230,15 @@ internal static unsafe partial class TexRegistry
                     OwnersReady();
                     throw new InvalidOperationException("Catalog I/O error accepted as a miss.");
                 }
+#if NWNANALOG_STANDALONE
+                catch (InvalidDataException error) when (error.InnerException is InvalidDataException cause &&
+                    cause.Message.StartsWith(lookup ? "Cannot query auditpixel:" : "Cannot locate auditpixel:", StringComparison.Ordinal)) { }
+                int attempts = SessionCatalog.RejectedLookups;
+#else
                 catch (InvalidDataException error) when (error.InnerException is IOException) { }
-                if (broken.Attempts != 1 || !Valid(id) || !Final(id) || TryDrawable(id, out _, out _))
+                int attempts = broken.Attempts;
+#endif
+                if (attempts != 1 || !Valid(id) || !Final(id) || TryDrawable(id, out _, out _))
                     throw new InvalidOperationException("CX lost the failing reference or tried another resource.");
             }
             finally
@@ -267,8 +317,16 @@ internal static unsafe partial class TexRegistry
             lock (_lock)
                 if (job.Id != id || job.Resref != name || !CurrentImage(id, job.Revision))
                     throw new InvalidDataException($"Stale CX texture result for {name}.");
+#if NWNANALOG_STANDALONE
+            // CX workers own their physical source location and the decoded payload.
+            if (job.Loc.IsNull)
+                throw new InvalidOperationException($"Missing CX worker location for {name}.");
+            ushort sourceType = job.Loc.ResType;
+#else
             if (job.CatalogBytes != null)
                 throw new InvalidOperationException("The decoder retained the encoded catalog buffer.");
+            int sourceType = job.CatalogType;
+#endif
             if (name == "nwa_pltprobe")
             {
                 if (job.Kind != TexKind.Plt || job.Why != null || job.Data == null || job.W != 1 || job.H != 1 ||
@@ -285,7 +343,7 @@ internal static unsafe partial class TexRegistry
             {
                 // This cycle has no TGA. CX must try its one-byte DDS and
                 // report a decode failure, distinct from a missing resource.
-                if (job.CatalogType != 2033 || !job.Cycle || job.Fps != 5 || job.GridX != 2 || job.GridY != 1 ||
+                if (sourceType != DdsResType || !job.Cycle || job.Fps != 5 || job.GridX != 2 || job.GridY != 1 ||
                     job.Why != "shorter than any header" || job.Data != null || job.Bytes != 0)
                     throw new InvalidDataException($"CX did not reject the cycle's short DDS: {job.Why}.");
                 return;
