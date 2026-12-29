@@ -104,6 +104,49 @@ function Invoke-IntegratedHostCheck([string]$Name, [string[]]$Proof) {
     Write-Output "$Name passed"
 }
 
+function Invoke-ModelCompilerCheck {
+    $trial = Join-Path $run ('model-compiler-' + [guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($trial)
+    function Invoke-CompileProcess([string]$Name, [int]$Expected, [string[]]$Options) {
+        $log = Join-Path $trial "$Name.txt"
+        $info = [Diagnostics.ProcessStartInfo]::new($godot)
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+        $info.RedirectStandardOutput = $info.RedirectStandardError = $true
+        $info.Environment['NWNANALOG_ALLOY_PROFILE'] = Join-Path $trial 'settings'
+        foreach ($arg in @('--headless', '--audio-driver', 'Dummy', '--path', $project, '--no-header',
+                '--log-file', "$log.godot", '--script', 'res://tools/alloy/compile_models.gd', '--',
+                "--install=$game") + $Options) {
+            $info.ArgumentList.Add($arg)
+        }
+        # CX writes both streams. Wait for the actual runtime, including its shutdown.
+        $child = [Diagnostics.Process]::Start($info)
+        try {
+            $stdout = $child.StandardOutput.ReadToEndAsync()
+            $stderr = $child.StandardError.ReadToEndAsync()
+            $child.WaitForExit()
+            [IO.File]::WriteAllText($log, ($stdout.Result + [Environment]::NewLine + $stderr.Result))
+            if ($child.ExitCode -ne $Expected -or
+                (Select-String -LiteralPath $log, "$log.godot" -Pattern 'SCRIPT ERROR:|Unhandled exception|leaked at exit|^ERROR: BUG:|in use exist at exit' -Quiet)) {
+                throw "Unexpected CX compiler exit or shutdown. See $log"
+            }
+        } finally { $child.Dispose() }
+    }
+    Invoke-CompileProcess 'explicit' 0 @('--compile-model', 'plc_x0_jar', '--compile-out', "$trial/explicit")
+    Invoke-CompileProcess 'profile' 0 @('--compile-model=plc_x0_jar.mdl')
+    Invoke-CompileProcess 'missing' 1 @('--compile-model', 'cx_absent_mdl', '--compile-out', "$trial/missing")
+    Invoke-CompileProcess 'no-plan' 2 @()
+    if ((Get-FileHash "$trial/explicit/plc_x0_jar.mdl").Hash -ne
+            (Get-FileHash "$trial/settings/modelcompiler/plc_x0_jar.mdl").Hash -or
+        (Test-Path "$trial/missing/cx_absent_mdl.mdl") -or
+        !(Select-String -LiteralPath "$trial/missing.txt" -SimpleMatch 'cx_absent_mdl' -Quiet) -or
+        !(Select-String -LiteralPath "$trial/no-plan.txt" -SimpleMatch 'CX did not receive a headless model compile request' -Quiet)) {
+        throw "CX model compiler results did not match the installed and refused inputs. See $trial"
+    }
+    Write-Output 'CX model compiler passed explicit, profile, missing resource and no-plan checks.'
+}
+
 function Invoke-InstalledPreview([string]$Mode, [string[]]$Proof, [string[]]$Options = @()) {
     $log = Join-Path $run "preview-$Mode.txt"
     & $dotnet "$bin/NWNAnalog.AlloyHost.dll" "--check-$Mode" $Key @Options *> $log
@@ -196,6 +239,7 @@ try {
         'CX compiler used the profile alias, refused an absent chat receiver and released the directory.',
         'CX recording notice verified', 'CX loading notice wrapped', 'Alloy model churn verified', 'Alloy catalog inputs verified')
     $env:NWNANALOG_ALLOY_RECORDING_NOTICE = $null
+    Invoke-ModelCompilerCheck
     if ($CatalogOnly) { return }
     foreach ($option in '--check-scene', '--check-weather') {
         & $dotnet "$bin/NWNAnalog.AlloyHost.dll" $option *> "$run/$option.txt"

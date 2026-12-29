@@ -42,6 +42,9 @@ func _compile() -> void:
 		_fail("This client does not expose the CX model compiler.")
 		return
 	OS.set_environment("NWNANALOG_ALLOY_COMPILER", "1")
-	var failure: Variant = ClassDB.class_call_static(&"NwnAlloy", &"compile_catalog", mounted.catalog)
-	# Only admission failures return here. CX exits the headless process.
-	_fail(str(failure))
+	var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"compile_catalog", mounted.catalog)
+	OS.unset_environment("NWNANALOG_ALLOY_COMPILER")
+	if result is int:
+		quit(result)
+	else:
+		_fail(str(result))

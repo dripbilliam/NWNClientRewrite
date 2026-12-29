@@ -10,7 +10,7 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 **28 December 2026 · Phase 1, entry #41, renderer startup.** The [function inventory](CX-FUNCTIONS.txt) records 29 verified entries, 33 awaiting dependencies and one in progress. Several entries depend on the same startup path, so these counts do not estimate time remaining.
 
-1. **Finish native integration on v0.18.6.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. Two consecutive local DensePerf runs passed entry, travel, disconnect, rejoin and shutdown. Two focused tests confirmed that CX can submit the covered loading panel early and still present it exactly once. The installed grass test passed with both one-piece and modular characters through all three areas. The isolated server UI test passed all 11 outbound updates. Repeat the travel variant after separating two pointer positions into successive CX frames. CX read the 32,872 model names and passed loaded and batch compilation checks. CX wrote identical files through explicit and profile paths. Finish clean command-line shutdown and verify the compiler in the connected chat window. Revisit every affected entry in order and verify native ownership and teardown. This includes picking, environment and shadows, triggers, GUI, cameras, interaction and scene lifetimes.
+1. **Finish native integration on v0.18.6.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. Two consecutive local DensePerf runs passed entry, travel, disconnect, rejoin and shutdown. Two focused tests confirmed that CX can submit the covered loading panel early and still present it exactly once. The installed grass test passed with both one-piece and modular characters through all three areas. The isolated server UI test passed all 11 outbound updates. Repeat the travel variant after separating two pointer positions into successive CX frames. CX read the 32,872 model names and passed loaded and batch compilation checks. CX wrote identical files through explicit and profile paths. The compiler now exits cleanly on both success and failure. Verify its command and response path through the connected CX chat window. Revisit every affected entry in order and verify native ownership and teardown. This includes picking, environment and shadows, triggers, GUI, cameras, interaction and scene lifetimes.
 2. **Resume functional checks at #39.** Recheck results invalidated by the update. Verify gameplay, travel, disconnect and rejoin with the server. Resolve missing inputs, content and reported usability issues, including the translucent settings panel.
 3. **Measure performance.** Investigate the walking slowdowns with matched Alloy measurements after the functional checks pass. Verify that improvements preserve gameplay and rendering.
 
@@ -49,6 +49,19 @@ From the project root, with the isolated sources and dependencies ready, supply 
 ```
 
 The first script builds the pristine Rust control. The second builds the standalone runtime and exercises the installed game content. Add `-CheckWindowWorld` for a functional window run on a secondary display with the staged DensePerf module. Only `-InstallClient` publishes the tested host and extension into this checkout. It excludes test profiles, logs and shader caches. The last command verifies the client without launching it. The ordinary graphical launcher repeats that verification. If a source, bundle, runtime file or extension changed, rebuild and repeat the checks before launch. The separate NUI fixture has its own build path.
+
+### Compile models with CX
+
+After installing the checked v0.18.6 client, open PowerShell in the project root. Set `$install` to the absolute installation path. This starts a separate headless session and writes one model to a new output directory.
+
+```powershell
+$runtime = Get-Content ./godot-client/tools/alloy/gui-runtime.json -Raw | ConvertFrom-Json
+$executable = Join-Path (Resolve-Path ./godot-client) $runtime.relative
+$output = Join-Path $PWD (New-Guid).ToString()
+& $executable --headless --audio-driver Dummy --path ./godot-client --script res://tools/alloy/compile_models.gd -- "--install=$install" --compile-model plc_x0_jar --compile-out $output | Out-Host
+```
+
+Use `--sources=<absolute JSON path>` in place of `--install` to supply the client's session resource descriptor, including any selected archives. CX parses the compiler flags and chooses the models. For batch compilation, `--compile-all-ascii` and `--compile-all` can write many files. Use a separate output directory. The two loaded-model modes operate on the current resident cache, which starts empty in a dedicated process.
 
 ## Historical v0.16.5 build at project 8958ca73
 

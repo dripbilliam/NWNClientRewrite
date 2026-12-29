@@ -263,7 +263,7 @@ struct Client {
 #else
  int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, NamesFn);
 #ifdef NWNANALOG_STANDALONE
- decltype(check_catalog) compile_catalog;
+ int (*compile_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, NamesFn, int*);
 #endif
 #endif
  int (*grass_options)(int, int, double, double, double, double, int);
@@ -970,7 +970,7 @@ void bind_client() {
  bind("ReloadModels", api.reload_models);
  bind("CheckCatalogWithCatalogNames", api.check_catalog);
 #ifdef NWNANALOG_STANDALONE
- bind("CompileCatalog", api.compile_catalog);
+ bind("CompileCatalogWithExitCode", api.compile_catalog);
 #endif
  bind("GrassOptions", api.grass_options);
  bind("GrassMaterial", api.grass_material);
@@ -4509,11 +4509,14 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
 #if defined(NWNANALOG_STANDALONE) && !defined(NWNANALOG_TEXTURE_CHECK)
-  case Op::CompileCatalog:
+  case Op::CompileCatalog: {
    if (started || catalog) return "The CX model compiler requires its own session";
    invocation.bind(args[0]);
-   rc = client.compile_catalog(read_resource, resource_kind, locate_resource, texture_file, resource_names);
+   int exit_code = 0;
+   rc = client.compile_catalog(read_resource, resource_kind, locate_resource, texture_file, resource_names, &exit_code);
+   if (!rc) result.emplace(static_cast<int64_t>(exit_code));
    break;
+  }
 #endif
   case Op::CheckCatalog:
    invocation.bind(args[0]);

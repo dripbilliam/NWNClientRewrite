@@ -43,6 +43,37 @@ namespace NWNAnalog.AlloyHost
     }
 }
 
+namespace CX.Alloy
+{
+    internal static class ModelCompilerExit
+    {
+        [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+        private static extern byte cxrs_model_compiler_cli_start();
+
+        [ThreadStatic] private static Action<int>? _complete;
+
+        internal static bool ReturnToHost(int code)
+        {
+            if (_complete == null) return false;
+            _complete(code);
+            return true;
+        }
+
+        internal static int Run()
+        {
+            if (_complete != null) throw new InvalidOperationException("Nested CX compiler startup.");
+            int? result = null;
+            _complete = code => result = code;
+            try
+            {
+                cxrs_model_compiler_cli_start();
+                return result ?? throw new InvalidOperationException("CX did not complete the requested compile plan.");
+            }
+            finally { _complete = null; }
+        }
+    }
+}
+
 namespace CX.Services.Chat
 {
     public sealed unsafe partial class ChatService

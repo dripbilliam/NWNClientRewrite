@@ -953,6 +953,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat module hours=3 early=3 drawn=3 midnight=retained stale=refused invalid=2 history=stable').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat incoming installed=2 dm=2 bytes=1 clipped=1 rejected=5 stale=refused borrowed=released').Count -ne 2 -or
         ($CheckNuiChild -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX status chat gate=honored reply=local sent=0$').Count -ne 2) -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX model console verified syntax, installed model, two local replies and no server send.').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat outgoing sends=11 focus=30 channels=6 tells=5 suppressed=4 echo=bytes identity=retained prefill=3 feedback=3').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX chat portrait image=po_hu_m_28_t medium=[1-9]\d*x[1-9]\d* clipped=1 hit=matched$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat portrait click current=1 offline=0 prefill=2 messages=0').Count -ne 2 -or
