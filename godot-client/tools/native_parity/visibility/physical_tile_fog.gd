@@ -2,7 +2,6 @@ extends RefCounted
 # Isolated physical TileData+c4/c8 reducer. The scene resolver owns TileData
 # identity and Part associations; existing visual owners own shader endpoints.
 # No Nodes, clock, camera, world store or production activation lives here.
-const Math=preload("res://systems/native_render/native_tile_fog.gd")
 const MAX_TILES:=65536
 const MAX_ENDPOINTS:=262144
 var _scope: Array=[]
@@ -18,7 +17,9 @@ func _issue(reason: String) -> Dictionary:
 	stats.unavailable+=1
 	if _issues.size()<32 and not _issues.has(reason):_issues.append(reason)
 	return {"available":false,"reason":reason}
-static func _token(value: Variant) -> bool:return Math.integer(value,1,4294967295)
+static func _f32(value: float) -> float:return Color(value,0,0,0).r
+static func _token(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(float(value)) and value>=1 and value<=4294967295 and float(value)==floor(float(value))
 static func _life(value: Variant) -> bool:
 	if not value is Array or value.is_empty() or value.size()>8:return false
 	for member in value:
@@ -129,13 +130,13 @@ func advance_collected(tokens: Variant,delta: float) -> Dictionary:
 	if not _current() or not is_finite(delta):return _issue("physical-fog-collection-time-unavailable")
 	for token in tokens:
 		if not _token(token) or not _tiles.has(int(token)):return _issue("physical-fog-collected-token-unavailable")
-	var step:=Math.f(Math.f(delta)*4.0)
+	var step:=_f32(_f32(delta)*4.0)
 	var changed: Dictionary={}
 	for token in tokens:
 		var tile: Dictionary=_tiles[int(token)]
 		stats.callbacks+=1
 		if tile.factor<1.0 and not tile.fogged:
-			var next:=Math.f(float(tile.factor)+step)
+			var next:=_f32(float(tile.factor)+step)
 			tile.factor=1.0 if next>1.0 else next
 			changed[int(token)]=true;stats.factor_changes+=1
 	# Preserve duplicate native callbacks in the reducer, but publish each

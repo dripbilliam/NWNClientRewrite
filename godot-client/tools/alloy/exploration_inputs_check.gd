@@ -40,8 +40,8 @@ func _expect(receipt: Dictionary, gated: bool, published: bool) -> bool:
 	var state := _visibility.snapshot()
 	if not _check(state.pending == 0 and state.tile_count == receipt.states.size()
 			and state.fog_available == published and world.terrain.alloy_exploration_bound == published
-			and _visibility._fog == null and not world.terrain.tile_published.is_connected(_visibility._tile_signal)
-			and not state.issues.has("native-draw-collected-tile-owner-unavailable/fog-kept-at-default1"),
+			and "_fog" not in _visibility and not _visibility.has_method("_tile_signal")
+			and not FileAccess.file_exists("res://systems/native_render/native_tile_fog.gd"),
 			"wrong exploration owner for " + receipt.label + " " + str(state.issues)): return false
 	for index in state.tile_count:
 		var explored := int(receipt.states[index])

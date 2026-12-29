@@ -7,7 +7,6 @@ const MotionFrameProfile=preload("res://systems/native_render/frame_profile.gd")
 const Bridge=preload("res://systems/native_render/native_scene_visibility_bridge.gd")
 const SessionClock = preload("res://systems/native_client_clock_runtime.gd")
 const LocalFields=preload("res://systems/native_render/native_creature_visibility_fields.gd")
-const Fog=preload("res://systems/native_render/native_tile_fog.gd")
 const Lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const Scope=preload("res://systems/native_render/native_scene_visibility.gd")
 const MAX_EVENTS:=512
@@ -18,7 +17,6 @@ var _connection:=-1
 var _closed:=true
 var _fields
 var _bridge
-var _fog
 var _alloy_fog_error := ""
 var _scope: Dictionary={}
 var _area_scope: Array=[]
@@ -113,8 +111,7 @@ func _retire_world() -> void:
 		var client:=_live_client()
 		if client!=null and is_instance_valid(retired_world) and client.has_method("native_tab_reveal_scope_retired"):
 			client.call("native_tab_reveal_scope_retired",retired_world)
-	if _fog!=null:_fog.close()
-	_bridge=null;_fog=null;_world=null;_scope={};_references.clear()
+	_bridge=null;_world=null;_scope={};_references.clear()
 	_alloy_fog_error = ""
 
 func lifecycle(event: Dictionary) -> Dictionary:
@@ -244,21 +241,19 @@ func publish_alloy_exploration(world: Node, generation: int) -> String:
 
 func _tile_fog(event: Dictionary) -> bool:
 	var world := _world_current()
-	if is_instance_valid(world) and world.get_meta(&"alloy_world_output", false):
-		if not _scope_current(_scope, world) or not _alloy_fog_error.is_empty(): return false
-		var terrain = world.get("terrain")
-		# apply_operation stores the new value in _states after this callback.
-		if not is_instance_valid(terrain) or not terrain.alloy_exploration_bound: return true
-		if terrain.closed or terrain._alloy_generation != _scope.area_generation: return false
-		_alloy_fog_error = ClassDB.class_call_static(&"NwnAlloy", &"set_fogged_by_war",
-			_scope.area_generation, int(event.tile_index), int(event.fogged))
-		return _alloy_fog_error.is_empty()
-	if _fog==null:_issue("native-draw-collected-tile-owner-unavailable/fog-kept-at-default1");return false
-	return _fog.receive(event)
+	if not is_instance_valid(world) or not world.get_meta(&"alloy_world_output", false): return false
+	if not _scope_current(_scope, world) or not _alloy_fog_error.is_empty(): return false
+	var terrain = world.get("terrain")
+	# apply_operation stores the new value in _states after this callback.
+	if not is_instance_valid(terrain) or not terrain.alloy_exploration_bound: return true
+	if terrain.closed or terrain._alloy_generation != _scope.area_generation: return false
+	_alloy_fog_error = ClassDB.class_call_static(&"NwnAlloy", &"set_fogged_by_war",
+		_scope.area_generation, int(event.tile_index), int(event.fogged))
+	return _alloy_fog_error.is_empty()
 
 func _fog_available() -> bool:
 	var world := _world_current()
-	if not is_instance_valid(world) or not world.get_meta(&"alloy_world_output", false): return _fog != null
+	if not is_instance_valid(world) or not world.get_meta(&"alloy_world_output", false): return false
 	var terrain = world.get("terrain")
 	return is_instance_valid(terrain) and terrain.alloy_exploration_bound and _alloy_fog_error.is_empty()
 
@@ -321,8 +316,6 @@ func _removed_signal(id: int) -> void:
 	# fade/local fields if the canonical received entity is still present.
 	var world:=_world_current()
 	if world!=null and not world.get("desired").has(id) and _references.has(id):_bridge.remove(id,_references[id]);_references.erase(id)
-func _tile_signal(index: int,instance: Variant) -> void:
-	if _fog!=null and instance is Node3D:_fog.model_ready(index,instance)
 func _motion_signal(rows: Array,emitter: WeakRef) -> void:
 	# Sparse logical positions from the existing native simulation writer.
 	# Bind the exact weak emitter: an earlier synchronous listener can replace
@@ -416,15 +409,10 @@ func accepted_world(data: Dictionary) -> Dictionary:
 		var bound: Dictionary=_bridge.configure(world,scope,{"width":_width,"height":_height,"flags":_flags,"states":_states},bridge_ports)
 		if not bound.available:_bridge.close();_bridge=null;return bound
 		_scope = _bridge._scope
-		if not world.get_meta(&"alloy_world_output", false):
-			_issue("native-draw-collected-tile-owner-unavailable/fog-kept-at-default1")
 		_link(world,"instance_ready",_ready_signal);_link(world,"instance_state_changed",_state_signal);_link(world,"instance_removed",_removed_signal)
 		_link(world.get("effects"),"native_reveal_written",_programmed_reveal_written)
 		var motion: Variant=world.get("motion")
 		if is_instance_valid(motion) and motion.has_method("position_change_is_current"):_link(motion,"positions_changed",_motion_signal.bind(weakref(motion)))
-		var terrain: Variant=world.get("terrain")
-		if is_instance_valid(terrain) and not world.get_meta(&"alloy_world_output", false):
-			_link(terrain,"tile_published",_tile_signal)
 		stats.area_bindings+=1
 	var objects: Variant=data.get("objects")
 	if not objects is Array:return _issue("accepted-native-object-boundary-unavailable")

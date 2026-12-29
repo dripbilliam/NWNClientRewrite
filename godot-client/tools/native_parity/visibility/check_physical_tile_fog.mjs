@@ -12,7 +12,6 @@ const out=path.join(projectRoot,'.cache/native-presentation-parity/root',label),
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const files=[
  'tools/native_parity/visibility/physical_tile_fog.gd',
- 'systems/native_render/native_tile_fog.gd',
  'tests/native_physical_tile_fog_test.gd',
  'tests/native_physical_tile_fog_oracle_test.gd',
 ];
