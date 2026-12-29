@@ -3205,6 +3205,19 @@ func _process(_delta: float) -> void:
 			if current.surfaceVisible or int(current.poseOwners) != 0 or int(current.generation) != -1 or int(current.retired) != expected_retired:
 				_fail("Previous area was not retired")
 				return
+			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_CHAT_CHECK") == "1":
+				# A later chat begin can close an old view. Observe both owners before rejoin.
+				var menu_state: Dictionary = renderer.stats()
+				if current.get("chat", false) != null or menu_state.get("chat", false) != null:
+					_fail("Missing CX chat release at area retirement or menu return")
+					return
+				if not result.has("item_visit") and not result.has("school_visit"):
+					var last_visit: Dictionary = result.visits.back()
+					var departed: Dictionary = last_visit.get("travel", last_visit)
+					if not departed.has("chatInput") or departed.retired + 1 != current.retired:
+						_fail("CX chat release did not match the departing visit")
+						return
+					departed.chatInput.releasedAt = int(current.retired)
 			if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_DEVICE_CHECK") == "1":
 				var device: Dictionary = current.device
 				if device.connection != -1 or device.properties or device.received or device.held or device.enforced:

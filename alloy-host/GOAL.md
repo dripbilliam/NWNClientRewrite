@@ -2325,6 +2325,12 @@ Verified origin/main at 9d689277b45cf1f0e82c7b254bb7c507102db0cd with matching s
 
 I approve only the existing project-owned ChatPortraits.Bridge.cs recorder to retain the current native frame number and the first and ending vertex offsets of its existing callback. Expose the main chat recorder through ChatService.Bridge.cs using the existing choice of chat band. Intersect the diagnostic counts in ChatInputs.cs with that recorded range in its own layer and frame. Forget the range on release. Verify the live check refuses a missing skin at each visit. No new draw, changes to rendering, host-generated artwork, geometry, input, registration, texture ownership or changes to either CX checkout.
 
+### 329. Verify the six #39 chat channel labels on v0.18.6
+
+The earlier chat approval covers the six channel names from the active TLK, including server overrides. Under standalone CX 4fef6aec the installed check tlk39native attached the same NWNAnalog ChatConnection.ChannelLabel reader as the live client. All six direct reads matched installed data. On entry and after area replacement FilterChannel.Editable made zero calls and returned the six numbers 66751 through 66756. The settings tab and notification title both ask FilterChannel for the words.
+
+The project reader alone cannot supply the private FilterChannel.Word call. It calls Native.TlkText directly. Neither nonpartial class exposes an input for it. The original function needs the executable's CTlkTable global, GetSimpleString and ExoString destructor. Supplying invented engine objects or replacing the general text reader is outside scope. The proposed standalone change is limited to binding that one lookup to the existing chat session on the separate branch. All owner access belongs in the project chat bridge. Preserve the original executable path, channel mapping, filters, notification decisions, settings and drawing.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

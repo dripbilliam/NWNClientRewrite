@@ -12,10 +12,12 @@ namespace NWNAnalog.AlloyHost
         internal ChatConnection() { }
 
         internal ChatConnection(long view, delegate* unmanaged<long, uint*, float*, nint,
-            delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> area)
+            delegate* unmanaged<nint, uint, int, byte*, float*, int>, int> area,
+            delegate* unmanaged<long, uint, byte*, int, int> label)
         {
             View = view;
             _area = area;
+            _label = label;
         }
 
         internal int CompletionReads => _areaReads;
@@ -35,13 +37,50 @@ namespace NWNAnalog.Upgrade
         internal readonly ChatConnection Input;
         private int Visit;
         private int Calls;
+        private readonly string[] Labels;
+        private int LabelCalls;
 
         internal ChatCompletionCheck()
         {
-            _areas = _players.RootElement.EnumerateArray().Single(row => row.TryGetProperty("chatAreas", out _))
-                .GetProperty("chatAreas");
+            var player = _players.RootElement.EnumerateArray().Single(row => row.TryGetProperty("chatAreas", out _));
+            _areas = player.GetProperty("chatAreas");
+            Labels = player.GetProperty("chatChannelLabels").Deserialize<string[]>()!;
             _lease = GCHandle.Alloc(this);
-            Input = new ChatConnection((long)GCHandle.ToIntPtr(_lease), &Read) { Focused = true };
+            Input = new ChatConnection((long)GCHandle.ToIntPtr(_lease), &Read, &ReadLabel) { Focused = true };
+        }
+
+        [UnmanagedCallersOnly]
+        private static int ReadLabel(long view, uint strref, byte* buffer, int capacity)
+        {
+            try
+            {
+                var source = (ChatCompletionCheck)GCHandle.FromIntPtr((nint)view).Target!;
+                ++source.LabelCalls;
+                var label = source.Labels[strref - 66751];
+                int length = Encoding.UTF8.GetByteCount(label);
+                if (length <= capacity) Encoding.UTF8.GetBytes(label.AsSpan(), new Span<byte>(buffer, capacity));
+                return length;
+            }
+            catch { return -1; }
+        }
+
+        internal void CheckChannelLabels()
+        {
+            if (Labels.Length != 6 || Labels.Any(string.IsNullOrEmpty))
+                throw new InvalidDataException("Missing installed chat channel labels.");
+            int before = LabelCalls;
+            var rows = FilterChannel.Editable();
+            int calls = LabelCalls - before;
+            int installed = 0, numbers = 0;
+            for (uint i = 0; i < Labels.Length; ++i)
+            {
+                uint strref = 66751 + i;
+                if (rows.Any(r => r.Label == Labels[i])) ++installed;
+                if (rows.Any(r => r.Label == strref.ToString(System.Globalization.CultureInfo.InvariantCulture))) ++numbers;
+                if (Input.ChannelLabel(strref) != Labels[i])
+                    throw new InvalidDataException("The chat callback missed installed TLK data.");
+            }
+            Console.WriteLine($"CX chat channel probe direct=6 editable={installed} numeric={numbers} callbacks={calls}");
         }
 
         [UnmanagedCallersOnly]

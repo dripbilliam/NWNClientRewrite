@@ -93,6 +93,7 @@ internal static unsafe class ChatWindowCheck
             ChatService.SetStandaloneForeground(true);
             present();
             ChatService.CheckChatProbe();
+            completion.CheckChannelLabels();
             CombatTextWindowCheck.Run(log, camera, present, () =>
                 NameplateWindowCheck.Run(log, camera, scene, present, input, Check));
             VoiceMenuCheck.Run(input, present, (uint)keys[2], (uint)keys[6]);
@@ -256,6 +257,7 @@ internal static unsafe class ChatWindowCheck
             ChatService.BeginStandaloneArea();
             present();
             ChatService.CheckChatProbe();
+            completion.CheckChannelLabels();
             ChatService.Open();
             if (!ChatService.WantsKey || ChatService.LineCount != retained)
                 throw new InvalidDataException("CX lost the active connection on area return.");

@@ -898,6 +898,7 @@ async function snapshot(bic) {
     const roster = await chatRosterInputs(session.player.areaId);
     out.chatRoster = roster.snapshots;
     out.targetParty = roster.targetParty;
+    out.chatChannelLabels = await Promise.all(Array.from({length:6},(_,i)=>session.talkTable.getString(66751+i)));
     out.chatAreas = await chatAreaInputs(session);
     out.chatSpeech = await chatSpeechInputs(session, out.chatAreas[1]);
     out.chatSpeech.delayed = roster.line;

@@ -477,8 +477,6 @@ internal sealed unsafe partial class ChatConnection
     : ChatService.IStandaloneInput, ChatService.IStandaloneFacts
 #endif
 {
-    private readonly delegate* unmanaged<long, uint, byte*, int, int> _label;
-    private int _labels;
     private readonly delegate* unmanaged<long, uint, byte*, int, int> _nuiLabel;
     private readonly delegate* unmanaged<long, uint, NuiWorldItemInput*, byte*, int, int*, int*, int> _worldItem;
     internal int Delivered;
@@ -562,26 +560,7 @@ internal sealed unsafe partial class ChatConnection
         return result == 1;
     }
 
-    public string ChannelLabel(uint strref)
-    {
-        if (strref is < 66751 or > 66756) throw new ArgumentOutOfRangeException(nameof(strref));
-        _labels |= 1 << (int)(strref - 66751);
-        return ReadLabel(_label, strref);
-    }
-
     internal string NuiLabel(uint strref) => ReadLabel(_nuiLabel, strref);
-
-    private string ReadLabel(delegate* unmanaged<long, uint, byte*, int, int> read, uint strref)
-    {
-        byte* local = stackalloc byte[128];
-        int length = read(View, strref, local, 128);
-        if (length < 0) throw new InvalidOperationException("Lost the active language table.");
-        if (length <= 128) return Encoding.UTF8.GetString(local, length);
-        byte[] data = new byte[length];
-        fixed (byte* p = data)
-            if (read(View, strref, p, length) != length) throw new InvalidOperationException("Language table changed during read.");
-        return Encoding.UTF8.GetString(data);
-    }
 
     public bool NuiCovers(float x, float y) => LiveClient.NuiCovers(x, y);
 

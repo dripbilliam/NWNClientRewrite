@@ -687,6 +687,10 @@ test('functional Alloy visits require full gameplay checks and cannot satisfy a 
  const withChat=functionalCheck();
  const chatVisit=(view)=>({view,cancelled:true,godotArt:false,quickbarBlocked:true,quickbarRestored:true,sent:0,
   focusEvents:2,length:1,textCommands:1,skinCommands:1,delivered:2,lines:2,staleRejected:true,unsupportedKey:true,completion:[22,21,12]});
+ withChat.visits[0].chat={active:true,view:11};
+ withChat.visits[0].travel.chat={active:true,view:11};
+ withChat.visits[1].chat={active:true,view:21};
+ withChat.final.chat=null;
  withChat.visits[0].chatInput=chatVisit(11);
  withChat.visits[0].travel.chatInput=chatVisit(11);
  withChat.visits[1].chatInput={...chatVisit(21),tell:{sent:1,lines:1,portraits:1}};
@@ -694,6 +698,8 @@ test('functional Alloy visits require full gameplay checks and cannot satisfy a 
  withChat.visits[0].chatInput.channelLabels=63;
  withChat.visits[0].chatInput.settingsCancelled=true;
  withChat.visits[0].travel.chatInput.travelReleased=true;
+ withChat.visits[0].travel.chatInput.releasedAt=2;
+ withChat.visits[1].chatInput.releasedAt=3;
  const chatAccepted=(check,echoes=1)=>receipt({alloy_live_check:check},true,{selfTell:{echoes}},true,false,false,true,true).success;
  assert.equal(chatAccepted(withChat),true);
  const savedBar=structuredClone(withChat);
@@ -719,7 +725,11 @@ test('functional Alloy visits require full gameplay checks and cannot satisfy a 
   barSamples(missingSkin)[i].chatInput.skinCommands=0;
   assert.equal(chatAccepted(missingSkin),false,`Missing native chat skin at visit ${i}`);
  }
- for(const change of [c=>delete c.visits[0].travel.chatInput,c=>c.visits[1].chatInput.view=11,
+ for(const change of [c=>delete c.visits[0].travel.chatInput,c=>c.visits[1].chatInput.view=c.visits[1].chat.view=11,
+  c=>c.visits[0].chat.active=false,c=>c.visits[0].travel.chat.view=19,c=>delete c.visits[1].chat,
+  c=>delete c.visits[0].travel.chatInput.releasedAt,c=>c.visits[0].travel.chatInput.releasedAt=3,
+  c=>delete c.visits[1].chatInput.releasedAt,c=>c.visits[1].chatInput.releasedAt=2,
+  c=>c.final.chat={active:false,view:21},c=>delete c.final.chat,
   c=>c.visits[0].chatInput.godotArt=true,c=>c.visits[0].chatInput.staleRejected=false,
   c=>c.visits[0].chatInput.channelLabels=31,c=>c.visits[0].chatInput.settingsCancelled=false,
   c=>c.visits[0].travel.chatInput.completion[1]=0,

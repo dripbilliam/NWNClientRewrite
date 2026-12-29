@@ -1363,9 +1363,11 @@ async function finish(reason){
      if(!c?.custom||c.key!==74||!c.ctrl||c.slot!==1||c.requests!==0||p?.rows!==2||p.slots!==24||
         p.side!==false||!p.locked||!p.compass||!Number.isInteger(v.quickbar.restoredFlags)||(v.quickbar.restoredFlags&7)!==5)return false;
     }
-    return c?.cancelled===true&&c.godotArt===false&&c.quickbarBlocked&&c.quickbarRestored&&c.sent===0&&
+    return Number.isSafeInteger(c?.view)&&c.view!==0&&v.chat?.active===true&&v.chat.view===c.view&&
+     c.cancelled===true&&c.godotArt===false&&c.quickbarBlocked&&c.quickbarRestored&&c.sent===0&&
      c.staleRejected&&c.unsupportedKey&&c.completion?.[0]>0&&c.completion[1]>0&&c.completion[2]>1&&c.focusEvents===2&&c.length===1&&c.textCommands>0&&c.skinCommands>0&&c.delivered>0&&c.lines>=c.delivered;
    })&&first.chatInput.channelLabels===63&&first.chatInput.settingsCancelled&&first.chatInput.travelTyping&&first.travel.chatInput.travelReleased&&first.chatInput.view===first.travel.chatInput.view&&first.chatInput.view!==visits[1].chatInput.view&&
+    first.travel.chatInput.releasedAt===first.travel.retired+1&&visits[1].chatInput.releasedAt===visits[1].retired+1&&last?.chat===null&&
     (!selfTellCheck||report.selfTell?.echoes>0&&visits[1].chatInput.tell?.sent===1&&visits[1].chatInput.tell?.lines>0&&visits[1].chatInput.tell.portraits>0);
    const rejoined=visits?.[1],queue=rejoined?.actionQueueCheck,sends=report.alloyActionQueueSends;
    const queueComplete=process.env.NWNANALOG_ALLOY_ACTION_QUEUE_CHECK!=='1'||(
