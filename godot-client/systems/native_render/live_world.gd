@@ -1873,8 +1873,12 @@ func present_whirlwind_cue(row: Dictionary) -> void:
 			point = [position.x,-position.z,position.y]
 		if point is Array and point.size() == 3:
 			effects.world_audio.one_shot("cb_whirlwind",point,0,13,750,0)
+	# The sound belongs to the action. A queued caption belongs only to
+	# the disclosure that received it, even if the actor proxy survived.
+	var known: Variant = row.get("sourceKnownLifetime")
+	if not preload("res://systems/native_data/overhead_speech_anchor.gd").matches_witness(source, [id, row.lifetime, known]): return
 	whirlwind_feedback.emit({"kind":"whirlwind-feedback","sourceId":id,
-		"sourceLifetime":int(row.lifetime),"sourceKnownLifetime":source.get("clientKnownLifetime"),
+		"sourceLifetime":int(row.lifetime),"sourceKnownLifetime":known,
 		"improved":row.improved},generation)
 
 func _process(delta: float) -> void:

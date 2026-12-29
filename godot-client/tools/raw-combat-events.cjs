@@ -18,8 +18,13 @@ class RawCombatEvents {
    if(targetLifetime!==null)events.push({action:'whirlwind-reaction',id:record.targetId,lifetime:targetLifetime,
     sourceId:message.sourceId,sourceLifetime,record:{...record},ageMs:0});
   }
-  if(sourceLifetime!==null)events.push({action:'whirlwind-cue',id:message.sourceId,lifetime:sourceLifetime,
-   improved:message.improved,ageMs:0});
+  if(sourceLifetime!==null){
+   // Capture the caption's disclosure before a delayed frame can see the
+   // same canonical actor again after a delete and a new admission.
+   const sourceKnownLifetime=world.entityDisclosures?.token(world.registry.get(message.sourceId))??null;
+   events.push({action:'whirlwind-cue',id:message.sourceId,lifetime:sourceLifetime,
+    sourceKnownLifetime,improved:message.improved,ageMs:0});
+  }
   return this.envelope(world,generation,connection,events);
  }
  frame(world,generation,connection){

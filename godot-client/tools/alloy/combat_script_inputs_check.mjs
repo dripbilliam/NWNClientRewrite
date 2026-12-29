@@ -4,12 +4,13 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
+import {noticeReceipts,whirlwindReceipts} from './combat_text_fixture.mjs';
 import {receivedScriptFloatingFixture} from '../native-script-floating-received-fixture.mjs';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const install = path.resolve(process.argv[2] ?? path.join(project, '../../FullDecomp/NwnRootInstall'));
 
-test('CC11 scripted 93/94 receipts reach the scoped combat input without any legacy widget members', () => {
+test('Combat notices, CC11 and Whirlwind reach the correct disclosure without legacy widget members', () => {
   // The fixture authors packets from the original receiver traces. It uses
   // the production decoder, host dispatch and disclosure owner.
   const main = receivedScriptFloatingFixture({disclosure:'redisclosed'});
@@ -26,7 +27,7 @@ test('CC11 scripted 93/94 receipts reach the scoped combat input without any leg
   const work = fs.mkdtempSync(path.join(root, 'cx39-script-'));
   const inputs = path.join(work, 'inputs.json');
   const report = path.join(work, 'result.json');
-  fs.writeFileSync(inputs, JSON.stringify({main, missing, detached}), {flag:'wx'});
+  fs.writeFileSync(inputs, JSON.stringify({main, missing, detached, whirlwind:whirlwindReceipts(), notices:noticeReceipts()}), {flag:'wx'});
   const client = path.join(project, '.tools/Godot_v4.7.2-stable_win64_console.exe');
   const run = spawnSync(client, ['--headless', '--path', project, '--log-file', path.join(work, 'engine.log'),
     '--script', 'res://tools/alloy/combat_script_inputs_check.gd', '--', '--install='+install,

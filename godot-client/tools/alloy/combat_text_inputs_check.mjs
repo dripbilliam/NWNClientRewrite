@@ -1,43 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {NativeMessageWriter} from '../../../src/native_message.js';
-import {decodeServerGameMessage} from '../../../src/network_game_messages.js';
-import {NetworkWorld} from '../../../src/network_world.js';
-import {NativeTextEventScope} from '../native-text-event-scope.cjs';
-import {RawCombatEvents} from '../raw-combat-events.cjs';
-
-const build={number:8193,revision:37,postfix:17};
-const pc=0xffffffff,other=0x80000005,areaId=0x80000001;
-const generation=4,connection=11;
-
-function receive(major,minor,write){
- const w=new NativeMessageWriter(1);
- w.create(64,pc,1);
- w.setPrefix(Uint8Array.of(80,major,minor));
- write(w);
- return decodeServerGameMessage(w.getWriteMessage().data,{clientBuild:build,serverBuild:build});
-}
-
-function fixture(){
- const world=new NetworkWorld(),identities=new RawCombatEvents(),events=new NativeTextEventScope(identities);
- world.areaId=areaId;
- const add=id=>{
-  const packet=receive(5,1,w=>{
-   w.writeByte(65);w.writeByte(5);w.writeObjectIdClient(id);
-   for(const value of [1,2,0,1,0,0])w.writeFloat(value);
-   w.writeWord(0);w.writeInt(0);w.writeInt(0);
-  });
-  assert.equal(packet.complete,true);
-  world.apply(packet);
- };
- const capture=message=>events.floatyTargets(world,message,generation,connection);
- const reference=id=>{
-  const actor=world.registry.get(id);
-  const row=world.entityDisclosures.transportRow(actor,identities.object(actor));
-  return {id,objectType:row.objectType,areaId:row.areaId,nativeLifetime:row.nativeLifetime,knownLifetime:row.clientKnownLifetime};
- };
- return {world,events,add,capture,reference};
-}
+import {fixture,receive,pc,other,areaId,generation,connection} from './combat_text_fixture.mjs';
 
 function damage(){
  // Same CC3 shape as the solo GodotFeedback1 command. The damage source

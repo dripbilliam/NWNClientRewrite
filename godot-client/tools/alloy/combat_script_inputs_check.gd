@@ -181,6 +181,78 @@ func echo_only(source: Dictionary, frame: Dictionary) -> void:
 	ui.close()
 	ui.free()
 
+func notices(source: Dictionary) -> void:
+	var ui = make_ui(source, source.objects[0])
+	ui._update_disclosures(source.objects.slice(1), [])
+	load_text(ui)
+	var feedback := preload("res://systems/native_data/combat_feedback.gd").new()
+	feedback.text = ui.text
+	feedback.combat_text = ui.alloy_plates.combat_feedback
+	for sample in source.cases:
+		var before := notes.size()
+		var message: Dictionary = sample.frame.message
+		feedback.format(message)
+		check(notes.size() - before == sample.recipients.size(), "CC%d notice count" % message.minor)
+		for index in mini(sample.recipients.size(), notes.size() - before):
+			var id := int(sample.recipients[index])
+			var row: Dictionary = notes[before + index]
+			check(row.witness == Plates.Anchor.witness(ui.overhead_source(id))
+					and row.scope == [int(source.scope.connection), ui.generation, ui.area_id]
+					and row.line.size() > 0 and row.font == "" and row.colour == Vector3.ONE,
+					"CC%d ordered recipient %d" % [message.minor, id])
+	check(notes.size() == 9 and ui.alloy_plates.pending_combat_inputs() == 9, "All CC6, CC9 and CC12 captions queued once")
+	ui._update_disclosures([], [int(source.objects[3].id)])
+	check(ui.alloy_plates.pending_combat_inputs() == 7, "Withdraw only the two counterspeller captions")
+	ui._update_disclosures([], [int(source.objects[2].id)])
+	check(ui.alloy_plates.pending_combat_inputs() == 2, "Withdraw the caster and skill captions")
+	ui._update_disclosures([], [int(source.objects[0].id)])
+	check(ui.alloy_plates.pending_combat_inputs() == 0, "Withdraw the two special attacks")
+	ui.close()
+	ui.free()
+
+func whirlwind(source: Dictionary) -> void:
+	var ui = make_ui(source, source.first)
+	load_text(ui)
+	var catalog := preload("res://systems/native_data/resource_catalog.gd").new()
+	check(catalog.mount_install(install), "Installed ability catalog")
+	var feat := preload("res://systems/native_data/two_da.gd").new().parse(catalog.get_resource("feat", 2017).get_string_from_ascii())
+	ui.text.publish_table("feat", feat)
+	var feedback := preload("res://systems/native_data/combat_feedback.gd").new()
+	feedback.text = ui.text
+	feedback.combat_text = ui.alloy_plates.combat_feedback
+	var world := preload("res://systems/native_render/live_world_pending_appearances.gd").new()
+	world.generation = ui.generation
+	world.area_id = ui.area_id
+	root.add_child(world)
+	var id := int(source.first.id)
+	var delivered := []
+	world.combat.engine.whirlwind_cue.connect(func(row: Dictionary): delivered.append(row.get("sourceKnownLifetime")))
+	world.whirlwind_feedback.connect(func(message: Dictionary, epoch: int):
+		check(epoch == ui.generation, "Whirlwind was presented to the current area")
+		feedback.format(message))
+	var present := func(frame: Dictionary, actor: Dictionary):
+		world.desired[id] = {"object":actor}
+		world.receive_combat(frame)
+		world.combat.update(0.0, world.desired)
+	present.call(source.current, source.first)
+	check(notes.size() == 1 and notes[0].witness == Plates.Anchor.witness(source.first)
+			and notes[0].font == "" and notes[0].line.size() > 0, "Current Whirlwind banner")
+	ui._update_disclosures([], [id])
+	check(ui.alloy_plates.pending_combat_inputs() == 0, "Whirlwind withdrawal")
+	ui._update_disclosures([source.second], [])
+	present.call(source.late, source.second)
+	check(notes.size() == 1 and ui.alloy_plates.pending_combat_inputs() == 0, "Delayed Whirlwind must not acquire the new disclosure")
+	present.call(source.fresh, source.second)
+	check(notes.size() == 2 and notes.back().witness == Plates.Anchor.witness(source.second)
+			and notes.back().line == notes[0].line, "New Whirlwind on the renewed disclosure")
+	check(delivered == [source.first.clientKnownLifetime, source.first.clientKnownLifetime, source.second.clientKnownLifetime],
+			"All three actions retain their disclosure through the presentation queue")
+	world.desired.clear()
+	world.close()
+	world.free()
+	ui.close()
+	ui.free()
+
 func _initialize() -> void:
 	run.call_deferred()
 
@@ -195,6 +267,8 @@ func run() -> void:
 		quit(2)
 		return
 	var fixture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(args["--fixture"]))
+	notices(fixture.notices)
+	whirlwind(fixture.whirlwind)
 	ordered(fixture.main)
 	before_tick(fixture.main)
 	retirement(fixture.main)
@@ -202,6 +276,6 @@ func run() -> void:
 	echo_only(fixture.main, fixture.detached.messages[8])
 	var out := FileAccess.open(report, FileAccess.WRITE)
 	out.store_string(JSON.stringify(counts.merged({"success":failures.is_empty(), "checks":checks,
-			"failures":failures, "scope":"CC11 receiver-trace codec inputs and installed TLK. No live server or CX rendering."})) + "\n")
+			"failures":failures, "scope":"CC11 receiver traces, CC6/9/12 and Whirlwind writer bytes, controlled disclosures and installed TLK. No live server or CX rendering."})) + "\n")
 	out.close()
 	quit(0 if failures.is_empty() else 1)
