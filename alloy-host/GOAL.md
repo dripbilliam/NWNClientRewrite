@@ -2343,6 +2343,14 @@ The proposed scope is to use that existing reader with the actual root channels 
 
 I verified `origin/main` at `d66490604499ed3d00c026e26e3f5978a44883a7` with matching standalone bundle `147b58a5f74d4f5fbcadc71520b550eec2e90d8d`. Under section 4 I approve only the extension of §99's existing standalone sample binding and release to the type 10 root input described above. Keep access in project `DoorVisual.Bridge.cs`, use the existing native channel owner and original setter, and retain the unbound control. Leave both CX trees unchanged.
 
+### 331. Verify the #33 dynamic placeable root in CX picking on v0.18.6
+
+The dynamic type 9 placement reaches HitQuery.Pick through WorldPick and HitTest.TestPart. CX DbXform composes the part matrices using ObjectBridge.ObjectVisualAdjust. NWNAnalog instead folded the instantaneous root channels into the placement and a second Godot matrix in object_stream.gd. It discarded timed transforms. Drive collision reads the replicated PWK placement. The static ClientArea record is separate. Neither requires a precomposed visual pose.
+
+On project 79d89e5c, matching standalone 147b58a5, the installed door_picking_check in pick33control reached the actual dynamic plc_a08 chest, ID 742. DoorOwnerCheck verified its kind via Gob slot 33 and submitted a 90 degree rotation and 3.5 m lift through slot 28 with no reader. Slot 29 returned the same 640 bytes. In live-45840 both original LerpFloat functions were absent and VisualXform.Adjust returned the original position (7, 5, 0) and orientation. The §330 bridge also refused this chest as a door. §99's reader covers effect shells and §330 added only dynamic doors. The original declaration alone cannot reach the Rust adjustment.
+
+The proposed scope is to share the existing standalone sample registration and release with the dynamic type 9 root using a project placement bridge, validating each actual owner kind. Bind only the authoritative channels on admission or change, keep the placement raw, release before rollback or withdrawal and restore identity on reset. Use CX's composed output for dependent gameplay queries. No change to either CX tree, game startup, physics, visibility rules, Rust, pick decisions or shaders.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
