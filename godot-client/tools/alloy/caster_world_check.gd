@@ -58,6 +58,14 @@ func _observe(stage: int) -> bool:
 			and lights._attached.get(JAR_ID, false) == (stage != 2) and not lights.has_method("install_light")
 			and _world.find_children("*", "Light3D", true, false).is_empty(),
 			"caster light owners " + str(state)): return false
+	if stage == 0 and _world.generation != GENERATION:
+		var before: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
+		var stale: String = ClassDB.class_call_static(BACKEND, &"check_caster_world", GENERATION, stage)
+		var after: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
+		if not _check(stale.contains("inactive area %d" % GENERATION) and before.generation == _world.generation
+				and not before.shadows.gatherActive and before.shadows.staged == 0
+				and before.shadows == after.shadows and before.frames == after.frames,
+				"stale caster submission changed the new area " + stale): return false
 	return _ok(ClassDB.class_call_static(BACKEND, &"check_caster_world", _world.generation, stage))
 
 func _visit() -> void:
@@ -103,6 +111,8 @@ func _run() -> void:
 		var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
 		_check(stats.generation == -1 and stats.props == 0 and stats.placeableLights == 0
 				and stats.shadows.boundsWaits == 0 and not stats.shadows.warming
+				and not stats.shadows.gatherActive and stats.shadows.staged == 0 and stats.shadows.casters == 0
+				and stats.shadows.movingPages == 0 and stats.shadows.queuedViews == 0 and stats.shadows.bakedViews == 0
 				and stats.presents == 0 and stats.faults == 0 and stats.textureReferences == 0
 				and stats.modelRetirement.remaining == 0 and stats.modelRetirement.held.is_empty(),
 				"caster retirement " + str(stats))

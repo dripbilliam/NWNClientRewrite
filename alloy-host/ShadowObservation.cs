@@ -160,6 +160,10 @@ public sealed unsafe partial class CasterPass
             }
         }
 
+        // CX retains staging buffers on the device. Its release marker also
+        // distinguishes a dropped list from a valid empty gather.
+        private static bool AreaStaged => _active && _liveGen != -1 && _gStaged;
+
         internal static object Stats(bool profile) => new
         {
             requested = _slots, warming = _warming, boundsWaits = BoundsWaits, localLights = _locals, boundMaps = _bound,
@@ -167,7 +171,7 @@ public sealed unsafe partial class CasterPass
             framesWithDepartures = _framesWithDepartures, peakDeparting = _peakDeparting,
             cascades = CascadesFresh ? CascadeCount : 0, sunFrames = _sunFrames, sunViews = _sunViews,
             movingPages = _pages, casters = _gStaged ? _liveCount : 0,
-            gatherActive = _gStaged && CasterGatherVk.Active, staged = _gStaged ? _gDrawN : 0,
+            gatherActive = AreaStaged && CasterGatherVk.Active, staged = AreaStaged ? _gDrawN : 0,
             dispatches = !_active ? 0 : CasterGather.LayerDispatches - _dispatchStart,
             indirectCalls = !_active ? 0 : _mdiCalls - _drawStart,
             queuedViews = _queued, bakedViews = !_active ? 0 : _vk.Baked,
@@ -177,8 +181,9 @@ public sealed unsafe partial class CasterPass
 
         internal static void EndArea()
         {
-            if (CubeCount != 0 || CascadeCount != 0 || _vk.Queued != 0 || AlloyRenderer.PosedByShadow)
-                throw new InvalidOperationException("CX retained shadow views after module exit.");
+            if (_liveGen != -1 || _liveCount != 0 || CubeCount != 0 || CascadeCount != 0 ||
+                _vk.Queued != 0 || AlloyRenderer.PosedByShadow)
+                throw new InvalidOperationException("CX retained a caster list or shadow views after module exit.");
             ClearGrassReceipt();
             _active = _warming = _hadBounds = false;
             BoundsWaits = 0;

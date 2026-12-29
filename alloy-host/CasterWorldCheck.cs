@@ -22,6 +22,13 @@ public static unsafe partial class LiveClient
                 if (_area != null || _resources != null || GameGate.InModule || vk.HostFrameHeld ||
                     CasterPass.CubeCount != 0 || CasterPass.CascadeCount != 0)
                     throw new InvalidOperationException("CX retained a caster world across module exit.");
+#if NWNANALOG_STANDALONE
+                var retired = RustHost.CasterSnapshot();
+                if (retired.FrameSeq != CasterPass.ShadowObservation.Frame || retired.Armed == 0 ||
+                    retired.CascadeStamp != -1 || retired.CubeStamp != -1 || retired.CoverStamp != -1 ||
+                    CasterPass.CoverFresh || CasterPass.CascadesFresh || CasterPass.CubesFresh || CasterPass.LastViews != 0)
+                    throw new InvalidOperationException("CX retained caster stamps or views after module exit.");
+#endif
             }
             else CurrentArea(generation, 742).CheckCasterWorld(vk, _log!, stage);
             return 0;

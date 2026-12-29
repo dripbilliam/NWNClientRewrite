@@ -3117,6 +3117,8 @@ func _process(_delta: float) -> void:
 					or current.shadows.boundMaps != 0 or current.shadows.currentBound != 0 or current.shadows.departing != 0 \
 					or current.shadows.framesAtBudget != 0 or current.shadows.framesWithDepartures != 0 \
 					or current.shadows.warming or current.shadows.boundsWaits != 0 \
+					or current.shadows.gatherActive or current.shadows.staged or current.shadows.casters \
+					or current.shadows.movingPages or current.shadows.queuedViews or current.shadows.bakedViews \
 					or current.shadows.cascades != 0 or current.shadows.sunFrames != 0 or current.shadows.sunViews != 0:
 				_fail("Alloy retained lights from the previous visit")
 				return
