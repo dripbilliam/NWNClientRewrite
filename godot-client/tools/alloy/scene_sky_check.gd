@@ -88,6 +88,12 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, replace: b
 	if not _check(not invalid.is_empty(), "absent physical sky row accepted") or not _inspect_sky(generation, row, true):
 		return false
 	if not _publish_sky(room, clock, row, true): return false
+	# Start a crossing so a failed replacement must preserve both domes,
+	# their blend and the same horizon owner. A successful one resets the blend.
+	var crossing: String = ClassDB.class_call_static(BACKEND, &"sky_alpha", generation, 0.25, 1)
+	if not _check(crossing.is_empty(), "start sky crossing " + crossing) or not _inspect_sky(generation, row, true): return false
+	var live: Dictionary = _stats().skyAlpha
+	if not _check(live.blend == 0.25 and live.roles.size() == 3, "missing sky crossing"): return false
 	# Reject the last model of another real row after the first three have
 	# been supplied. No replacement may be visible to the scene on failure.
 	var storm: Array = SLOTS[2]
@@ -96,6 +102,7 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, replace: b
 	if not _check(missing.contains(MISSING), "missing night model was not refused by name: " + missing) \
 			or not _inspect_sky(generation, row, true):
 		return false
+	if not _check(_stats().skyAlpha == live, "failed sky row disturbed the crossing"): return false
 	# Row 6 references the same installed MDL from all four physical slots.
 	return _publish_sky(room, clock, 2, false) and _publish_sky(room, clock, 2, true) \
 		and _publish_sky(room, clock, 6, true) \

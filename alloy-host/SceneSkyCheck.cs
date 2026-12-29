@@ -52,10 +52,18 @@ internal sealed partial class LiveArea
         int count = DbSky.Roles(Scene, roles);
         if (SceneDb.SceneSkyOff[Scene.Index] ? count != 0 : count == 0 || roles[count - 1].Obj != fade)
             throw new InvalidDataException("Wrong CX horizon role on submitted view.");
+        // DbSky reports both physical domes throughout a crossing. The engine
+        // program draws one opaque dome. Both policies must submit the horizon last.
+#if NWNANALOG_STANDALONE
+        bool engine = SkyEngine.On;
+#else
+        bool engine = false;
+#endif
         int records = 0;
         for (int i = 0; i < count; ++i)
         {
             var role = roles[i];
+            if (engine && i == 1 && count == 3) continue;
             int obj = role.Obj.Index, first = SceneDb.ObjPartFirst[obj], before = records;
             for (int p = first; p < first + SceneDb.ObjPartCount[obj]; ++p)
             {
@@ -65,14 +73,14 @@ internal sealed partial class LiveArea
                 int draw = Array.IndexOf(AlloyRenderer._dSlot, slot, 0, AlloyRenderer._drawN);
                 if (draw < 0 || !MeshArena.Draw(DrawRecipe.Range(recipe), 0, out int vertex, out nint offset, out int indices, out _) ||
                     AlloyRenderer._dCount[draw] != indices || AlloyRenderer._dBase[draw] != vertex ||
-                    AlloyRenderer._dOff[draw] != offset || AlloyRenderer._dData[slot].Alpha != (role.Obj == fade ? 1f : role.Alpha))
+                    AlloyRenderer._dOff[draw] != offset || AlloyRenderer._dData[slot].Alpha != (engine || role.Obj == fade ? 1f : role.Alpha))
                     throw new InvalidDataException($"Wrong CX sky record {slot} for role {i}, part {p}.");
             }
             if (before == records) throw new InvalidDataException($"No CX geometry submitted for sky role {i}.");
         }
         if (Array.IndexOf(AlloyRenderer._dSlot, AlloyRenderer._recOwnCap + records, 0, AlloyRenderer._drawN) >= 0)
             throw new InvalidDataException("Extra CX sky record.");
-        log.Info($"Submitted CX sky {Generation} roles={count} records={records} ordinary=0 off={SceneDb.SceneSkyOff[Scene.Index]}");
+        log.Info($"Submitted CX sky {Generation} roles={count} records={records} ordinary=0 off={SceneDb.SceneSkyOff[Scene.Index]} engine={engine}");
     }
 
     private object[] InspectSkyRoles()

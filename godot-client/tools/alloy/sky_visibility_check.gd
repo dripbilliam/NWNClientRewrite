@@ -54,6 +54,10 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: 
 		if not _check(error.is_empty(), "CX environment view " + error): return false
 		var stats := _stats()
 		if not _submitted_roles(stats.skyAlpha.roles, exterior, frame): return false
+		if exterior and frame == 4:
+			var engine := "--sky-engine" in OS.get_cmdline_user_args()
+			if not _check(stats.skyAlpha.get("engine", false) == engine, "unexpected CX sky policy"): return false
+			print("CX horizon crossing ", generation, " engine=", engine)
 		var sky: Dictionary = stats.lighting.skyVisibility
 		# The first sky view needs the same previous colour bounds as the
 		# sun pass. Inspect every cold submission before running all five

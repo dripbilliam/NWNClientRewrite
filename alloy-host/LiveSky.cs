@@ -38,6 +38,9 @@ internal sealed partial class LiveArea
     private float _skyInputAlpha;
     internal object SkyAlphaStats(bool inspectRoles) => new
     {
+#if NWNANALOG_STANDALONE
+        engine = inspectRoles && CX.Alloy.SkyEngine.On,
+#endif
         requests = _skyAlphaRequests, applied = _skyAlphaApplied,
         inputMode = _skyInputMode, inputAlpha = _skyInputAlpha,
         current = SceneDb.SceneSkyCur[Scene.Index], desired = SceneDb.SceneSkyDesired[Scene.Index],

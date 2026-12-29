@@ -91,6 +91,13 @@ foreach ($relative in $files) {
 function Invoke-IntegratedHostCheck([string]$Name, [string[]]$Proof, [string[]]$Options = @()) {
     $log = Join-Path $run "$Name.txt"
     $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = [guid]::NewGuid().ToString('N')
+    if ($Options -contains '--sky-engine') {
+        $profileDir = Join-Path $bin "host-data/profile-checks/$env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID"
+        if (Test-Path -LiteralPath $profileDir) { throw 'Expected a new offscreen profile.' }
+        [void][IO.Directory]::CreateDirectory($profileDir)
+        [IO.File]::WriteAllLines("$profileDir/cx.cfg", @('sky.engine=on'))
+        $log = Join-Path $run "$Name-engine.txt"
+    }
     & $godot --headless --audio-driver Dummy --path $project --no-header --log-file "$log.godot" `
         --script "res://tools/alloy/$Name.gd" @Options 2>&1 | Out-File -LiteralPath $log -Encoding utf8
     $status = $LASTEXITCODE
@@ -267,7 +274,10 @@ try {
     Invoke-IntegratedHostCheck 'weather_delivery_check' @('Chapter 1 weather delivery verified across three areas and 16 commands before audio')
     Invoke-IntegratedHostCheck 'scene_sky_check' @('CX rejected missing skyfade1 without retaining a sky', 'Alloy scene sky inputs verified')
     Invoke-IntegratedHostCheck 'sky_alpha_check' @('32 applied slot 44 calls across two exteriors and zero indoors')
-    Invoke-IntegratedHostCheck 'sky_visibility_check' @('Alloy client sky recovery verified', 'Alloy sky visibility verified')
+    Invoke-IntegratedHostCheck 'sky_visibility_check' @('Alloy client sky recovery verified',
+        'CX horizon crossing 81 engine=false', 'CX horizon crossing 83 engine=false', 'Alloy sky visibility verified')
+    Invoke-IntegratedHostCheck 'sky_visibility_check' @('Alloy client sky recovery verified',
+        'CX horizon crossing 81 engine=true', 'CX horizon crossing 83 engine=true', 'Alloy sky visibility verified') @('--', '--sky-engine')
     Invoke-IntegratedHostCheck 'weather_inputs_check' @('35 game requests, 12 native views and three clean retirements')
     if ($CheckWindowWorld) { Invoke-HostWindowCheck }
     if ($InstallClient) { & "$PSScriptRoot/client-build.ps1" -Stage $run -VerifiedInputs $verifiedInputs }
