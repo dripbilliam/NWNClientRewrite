@@ -8,7 +8,7 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 ## What remains
 
-**29 December 2026 · Phase 1, release verification.** All 63 entries in the [function inventory](CX-FUNCTIONS.txt) now carry native verification. The remaining update work is to confirm the v0.18.6 evidence for entries that still cite earlier builds, in inventory order. Phase 2 resumes at #39.
+**29 December 2026 · Phase 1, release verification.** The [function inventory](CX-FUNCTIONS.txt) tracks 63 entries. The v0.18.6 checks for #18 now cover ceiling and floor hatches. They also exposed a separate duplicate transform on dynamic placeables, which reopens #33. Finish the remaining release checks in inventory order before resuming Phase 2 at #39.
 
 1. **Verify the v0.18.6 update.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. Both private DensePerf runs passed with streaming on and off. Across six area entries CX handled inventory tooltips, search, page changes, drag cancellation and Examine. The 16-slot preview and equipment restoration checks also passed. The two final connections are documented below. Recheck earlier results against the new pin in inventory order.
 2. **Resume functional checks at #39.** Verify gameplay, travel, disconnect and rejoin with the server. Resolve missing inputs, content and reported usability issues, including the translucent settings panel. Keep the exit timeout, a pending texture receipt on rejoin and a lost quickbar hover in the reliability checks.
