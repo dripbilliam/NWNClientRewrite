@@ -12,7 +12,12 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
-	var path := OS.get_cmdline_user_args()[0]
+	var args := OS.get_cmdline_user_args()
+	if args.size() != 1 or not FileAccess.file_exists(args[0]) or not FileAccess.file_exists(args[0] + ".target-colours"):
+		push_error("Pass the installed spell-players.json and its target colours to the glow writer check")
+		quit(1)
+		return
+	var path := args[0]
 	var inputs: Array = JSON.parse_string(FileAccess.get_file_as_string(path))
 	var colours: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path + ".target-colours"))
 	for player: Dictionary in inputs:

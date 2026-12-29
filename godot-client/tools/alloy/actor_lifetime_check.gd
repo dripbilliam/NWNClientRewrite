@@ -156,7 +156,9 @@ func _late_updates() -> bool:
 	var results := [
 		ClassDB.class_call_static(BACKEND, &"place", old, 103, "plc_x0_jar", 9),
 		ClassDB.class_call_static(BACKEND, &"pose", old, 103, 0, 0, 0, 0, 0, 0, 1, 1),
-		ClassDB.class_call_static(BACKEND, &"highlight", old, 103, 1, 1, 0, 0, PackedInt32Array([0,1,0,0,0]), PackedInt32Array([0,1,0,0,0])),
+		ClassDB.class_call_static(BACKEND, &"highlight", old, 103, 1,
+				PackedVector3Array([Vector3.ZERO,Vector3.RIGHT,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO]),
+				PackedInt32Array([0,1,0,0,0]), PackedInt32Array([0,1,0,0,0])),
 		ClassDB.class_call_static(BACKEND, &"light", old, 103, 1, 0, 0, 3, 1, 0, 0),
 		ClassDB.class_call_static(BACKEND, &"unlight", old, 103),
 		ClassDB.class_call_static(BACKEND, &"remove", old, 103),
@@ -243,6 +245,29 @@ func _exercise(actor: Actor, other: Actor, duplicate: Actor) -> bool:
 	return _admit(actor, REST, "", 2)
 
 # Reuse the offscreen two-tile area, installed catalog and day lighting.
+# Sample the installed module header before checking the same placement ID
+# across scene generations. The shared motion fixture has two physical tiles.
+func _actor_clock(stream: AreaStream, generation: int) -> String:
+	var path := OS.get_environment("NWNANALOG_WINDOW_AREAS")
+	if not FileAccess.file_exists(path): return "Missing DensePerf area headers"
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var visit: Dictionary = data.areas[generation - AREA.generation]
+	if data.moduleName != "DensePerf.mod" or visit.area.tileset != stream.definition.tileset_name:
+		return "Unexpected DensePerf actor lighting header"
+	var room := preload("res://systems/native_render/live_world.gd").new()
+	room.set_meta(&"alloy_world_output", true)
+	room.set_meta(&"alloy_area_clock", 18)
+	room.generation = generation
+	room.terrain = stream
+	var clock := preload("res://systems/area_environment.gd").new()
+	room.add_child(clock)
+	clock.configure({}, room)
+	clock.source = {"fields":visit.area.fields}
+	var error := sample_network_light(room, clock, visit.area)
+	room.terrain = null
+	room.free()
+	return error
+
 func _publish_motion(stream: AreaStream, generation: int) -> bool:
 	for i in 3:
 		var error := stream.publish_alloy_tiles(generation)
@@ -250,7 +275,7 @@ func _publish_motion(stream: AreaStream, generation: int) -> bool:
 		if stream.alloy_tiles_ready: break
 	if not _check(stream.alloy_tiles_ready and stream.instances.is_empty() and stream.requests.is_empty()
 			and stream.assets.serial == 0, "expected two CX tiles without Godot terrain work"): return false
-	var clock := _publish_day(generation)
+	var clock := _actor_clock(stream, generation)
 	if not _check(clock.is_empty(), "environment " + clock): return false
 	var actor := wearer(WEARER)
 	var other := wearer(NEIGHBOR)

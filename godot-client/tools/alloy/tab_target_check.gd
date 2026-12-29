@@ -40,8 +40,15 @@ static func _sample(check, world, visit: Dictionary, owner, tracking := false) -
 			or receipt[5] != cx.tab.known or not Vector3(receipt[6], receipt[7], receipt[8]).is_finite(): return {}
 	if has_mouse and (not receipt[9] is int or not receipt[10] is int or not receipt[11] is int \
 			or receipt[9] != receipt[3] or receipt[10] != receipt[4] or receipt[11] != receipt[5]): return {}
+	# Match the actual owner submitted by LiveWorld to the CX lock callback.
+	# A different highlighted object can also account for the frame's quads.
+	var channels: Array = renderer._highlight_inputs.get(int(cx.tabLock), [])
+	var lock_input: bool = channels.size() == 4 and channels[3] == 1 \
+			and channels[1][4] == 1 and channels[2][4] == 1 \
+			and channels[0][4].is_equal_approx(Vector3(receipt[6], receipt[7], receipt[8]))
+	var tab_input: bool = lock_input and channels[1][2] == 1 and channels[2][2] == 1
 	var input = session.world_input
-	return {"view":cx.view, "generation":cx.generation, "player":cx.player, "tabReady":cx.tabReady,
+	return {"lockInput":lock_input, "tabOverlap":tab_input, "view":cx.view, "generation":cx.generation, "player":cx.player, "tabReady":cx.tabReady,
 		"lockMouse":receipt.slice(9) if has_mouse else [],
 		"tabActive":cx.tabActive, "tabLock":cx.tabLock, "tab":cx.tab, "present":state.presents,
 		"held":input.tab, "highlightKey":input.key_bindings.highlight_key, "hover":input.presented_hover,
@@ -97,6 +104,7 @@ static func _cycle(check, world, visit: Dictionary, owner, proof: Dictionary, st
 		if sample.present < released.present + 2 or not session.registry.native_highlight.tab_members.is_empty(): continue
 		if sample.tab.colours <= prior.tab.colours or not _identity(session, owner, sample): continue
 		if not sample.ownsGlow or not sample.resident or sample.texture != "fxpa_dot02" or sample.quads <= 0: continue
+		if not sample.lockInput or sample.tabOverlap: continue
 		if once:
 			if sample.tab.aim == 1: continue
 			var follow: Dictionary = session._alloy_renderer.stats().cameraFollow
@@ -139,7 +147,8 @@ static func _hold(check, world, visit: Dictionary, owner, proof: Dictionary, pri
 				issue = "Held Tab lost its CX selection or stock highlight"
 				break
 			if Time.get_ticks_msec() < until: continue
-			if held.present > down.present and held.roots >= 2 and held.quads > 0 and _identity(session, owner, held):
+			if held.present > down.present and held.roots >= 2 and held.quads > 0 and held.tabOverlap \
+					and _identity(session, owner, held):
 				if not held.lockMouse.is_empty():
 					var plates = session.gameplay_ui.alloy_plates
 					if plates._lock_mouse != held.lockMouse or plates._lock_view != owner.view: continue
@@ -189,6 +198,8 @@ static func _exercise(check, world, visit: Dictionary, owner, proof: Dictionary)
 				or sample.tab.clears != prior.tab.clears + 1 or sample.tab.presses != prior.tab.presses + 1 \
 				or sample.tab.cycles != prior.tab.cycles: return "Backspace failed to clear exactly once %s" % [sample]
 		if sample.present < prior.present + 2 or sample.tab.hilite != 0 or sample.tab.native != 0 or sample.tab.known != 0: continue
+		var submitted: Array = session._alloy_renderer._highlight_inputs.get(int(prior.tabLock), [])
+		if not submitted.is_empty() and submitted[1][4] != 0: continue
 		if sample.hover != prior.tabLock and session._alloy_renderer.owns_glow(int(prior.tabLock)): continue
 		if not sample.lockMouse.is_empty() and not session.gameplay_ui.alloy_plates._lock_mouse.is_empty(): continue
 		proof.clear = sample

@@ -187,6 +187,10 @@ func _sample_area_light(room: Node, clock: Node, area: Dictionary) -> bool:
 static func sample_area_light(room: Node, clock: Node, area: Dictionary) -> String:
 	if area.fields["8"] != room.terrain.definition.area.Flags or area.fields.e0 != clock.source.fields.e0:
 		return "area header does not match the installed scene"
+	return sample_network_light(room, clock, area)
+
+# A raw tile packet has no ARE root. Its lighting comes from ClientArea.
+static func sample_network_light(room: Node, clock: Node, area: Dictionary) -> String:
 	if room.is_inside_tree():
 		# LiveWorld acquired its light owner on entry and already bound the area.
 		if room.area_id != area.id or not is_instance_valid(room.focus_lighting):

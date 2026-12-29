@@ -264,6 +264,7 @@ if ($WindowWorld) {
 if ($TilePixels -or $ModelLifetime) {
     $project = Join-Path $root 'godot-client'
     & "$project/tools/alloy/ensure-alloy.ps1"
+    $oldAreas = $env:NWNANALOG_WINDOW_AREAS
     $oldInstall, $oldCheck = $env:NWNANALOG_CATALOG_TEST_INSTALL, $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK
     try {
         $env:NWNANALOG_CATALOG_TEST_INSTALL = Split-Path -Parent (Split-Path -Parent $keyPath)
@@ -284,6 +285,10 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'blind_lights_check' 'Alloy installed blackout ownership verified'
             Invoke-AlloyClientCheck 'program_texture_check' 'CX actor texture ownership verified' @('--','--skins')
             Invoke-AlloyClientCheck 'program_texture_check' 'CX actor texture ownership verified' @('--','--skins','--model-template=packed') '-packed'
+            $actorModule = Join-Path $out 'denseperf/modules/DensePerf.mod'
+            $env:NWNANALOG_WINDOW_AREAS = Join-Path $out 'actor_areas.json'
+            & node "$project/tools/alloy/weather_inputs.mjs" --install $env:NWNANALOG_CATALOG_TEST_INSTALL --dense $actorModule --output $env:NWNANALOG_WINDOW_AREAS
+            if ($LASTEXITCODE) { throw 'Failed to read the DensePerf actor lighting headers.' }
             $checks += 'object_identity_check', 'session_motion_check', 'actor_lifetime_check'
         }
         foreach ($name in $checks) {
@@ -348,7 +353,10 @@ if ($TilePixels -or $ModelLifetime) {
             }
             Invoke-AlloyClientCheck 'terrain_physics_check' 'Alloy physical terrain verified with Chapter 1 ramp and landing'
             Invoke-AlloyClientCheck 'terrain_physics_check' 'Alloy physical terrain verified with Chapter 1 ramp and landing' @('--', '--model-template=packed') '-packed'
-            Invoke-AlloyClientCheck 'prop_pixels_check' 'Alloy installed prop pixels verified'
+            Invoke-AlloyClientCheck 'glow_scene_check' 'CX installed door trap, hover, Tab, stale request and withdrawal verified'
+            if (!(Select-String -LiteralPath "$out/glow_scene_check.log" -SimpleMatch 'Alloy installed prop pixels verified' -Quiet)) {
+                throw 'Missing the installed prop checks after highlight withdrawal.'
+            }
             Invoke-AlloyClientCheck 'prop_light_pixels_check' 'Alloy installed prop light pixels verified'
             Invoke-AlloyClientCheck 'caster_world_check' 'Alloy installed caster world verified'
             $oldCasterProfile, $oldSelfCheck = $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID, $env:CX_SELFCHECK
@@ -401,6 +409,7 @@ if ($TilePixels -or $ModelLifetime) {
             Compare-ProceduralPlayback
         }
     } finally {
+        $env:NWNANALOG_WINDOW_AREAS = $oldAreas
         $env:NWNANALOG_CATALOG_TEST_INSTALL, $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = $oldInstall, $oldCheck
     }
 }
