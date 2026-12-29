@@ -53,6 +53,7 @@ internal static unsafe class WorldSessionCheck
     {
         TextRig.Init(log);
         if (!TextRig.Ready) throw new InvalidDataException("Missing native font atlas for the loading cover.");
+        if (!reentry) GuiNoticeCheck.Run(log);
         LiveClient.BindSceneObjects();
         var registry = new SeamRegistry { Owner = nameof(SceneProvider) };
         new SceneProvider().Register(registry);

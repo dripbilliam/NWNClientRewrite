@@ -533,7 +533,7 @@ internal static class StartupCheck
                     finally { session.Dispose(); }
                 }
             }
-            if (window) FrameInputCheck.Released();
+            if (window || args is ["--session-textures"]) FrameInputCheck.Released();
         }
         FrameInputCheck.Released();
         if (client) FrameInputCheck.ReopenSameSize();

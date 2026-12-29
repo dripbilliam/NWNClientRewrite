@@ -795,6 +795,12 @@ if ($CheckNuiChild) {
     }
 }
 foreach ($sessionLog in $log,$modelLog) {
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX cold notice unsized=refused deviceSubmits=[1-9]\d* presented=1 frame=unchanged gui vk: 0 submits, 1 draws$').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'GuiPassVk: LIVE -- Vulkan draws the GUI').Count -ne 1 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX released frame rect 0x0, scale 1, target 0x0').Count -ne 1 -or
+        (Select-String -LiteralPath $sessionLog -SimpleMatch 'REFUSED UpdateBuffer: stale buffer' -Quiet)) {
+        throw "Missing cold GUI draw, normal flush or window release in $sessionLog."
+    }
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX player LOD controlled=stable attachment=separate return=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX character shared=isolated jar=static,dynamic,static lod=matched foreign=refused retired=clean$').Count -ne 2) {
         throw "Missing CX character designation or carried light evidence in $sessionLog."

@@ -40,6 +40,16 @@ internal static unsafe partial class WindowInputs
     internal static bool HasWorldCommands(CX.Graphics.Rhi.VkBackend vk, long submitsBefore) =>
         vk.HostFrameHeld || vk.Submits > submitsBefore;
 
+    // Since v0.18.6 GuiPassVk.TakeNow allocates its own uniform arena on
+    // the first notice, even when no menu or world frame has run.
+    internal static void RequireAreaGui(CX.Graphics.Rhi.VkBackend vk)
+    {
+        if (AlloyGate.Failed) throw new InvalidOperationException(AlloyGate.CapabilityReason);
+        if (!_guiBound || !GuiPass.HasWindowInput || !GuiPass.Armed ||
+            !vk.OnOwnThread || vk.Faults != 0 || vk.HostFrameHeld)
+            throw new InvalidOperationException("CX GUI startup failed before world admission.");
+    }
+
     internal static void InstallMovies(CX.Framework.ExtenderLog log, CX.Framework.HookService hooks)
     {
         if (!_guiBound || _rect == null) throw new InvalidOperationException("Missing CX movie surface.");
