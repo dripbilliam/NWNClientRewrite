@@ -11,6 +11,27 @@ static func exit_id(targets, current: Dictionary) -> int:
 	if not is_instance_valid(target) or target.bound_generation(id) != current.generation: return -1
 	return id if targets.registry.trigger_bounds(id) is AABB else -1
 
+# Use the normal hover callback on the native exit pick. A held pointer
+# must keep its colour and a blocked pointer must release its opacity.
+static func exit_hover(targets, hit: Dictionary, present: Callable, read: Callable) -> Array:
+	var id := int(hit.get("id", -1))
+	if not present.is_valid() or not read.is_valid() or not targets.instances.has(id): return []
+	var owner = targets.instances[id]
+	var samples := []
+	for blocked in [false, false, true]:
+		present.call(hit, blocked)
+		var current: Dictionary = read.call()
+		if not current.transitionSource is Dictionary or targets.instances.get(id) != owner \
+				or owner.bound_generation(id) != current.generation: return []
+		var source: Dictionary = current.transitionSource
+		if source.scene != current.worldScene or source.entries.size() != 1: return []
+		var entry: Dictionary = source.entries[0]
+		var rgba := Color(entry.r, entry.g, entry.b, entry.alpha)
+		if entry.id != id or entry.scene != current.worldScene or rgba != owner.highlight_params() \
+				or rgba.a != (0.0 if blocked else 0.25): return []
+		samples.append([rgba.r, rgba.g, rgba.b, rgba.a])
+	return samples if samples[0] == samples[1] else []
+
 static func pick(session, world) -> int:
 	var registry = session.registry
 	var camera: Camera3D = session.camera

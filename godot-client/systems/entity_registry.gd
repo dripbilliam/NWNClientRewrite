@@ -50,7 +50,11 @@ func configure_live_highlights(enabled: bool,glow: bool,colors: Dictionary=Highl
 	for role: String in colors:
 		hilite_palette[role]=HighlightPalette.color(colors[role])
 	_ensure_native_highlight()
-	set_hilite_channel_colors(channel_colors.get(HighlightPalette.HOVER),channel_colors.get(HighlightPalette.TAB))
+	apply_hilite_channel_colors(channel_colors)
+
+func apply_hilite_channel_colors(colors: Dictionary) -> void:
+	set_hilite_channel_colors(colors.get(HighlightPalette.HOVER), colors.get(HighlightPalette.TAB))
+	set_hilite_transition_color(colors.get(HighlightPalette.TRANSITION))
 
 func set_effect_highlight(id: int,instance: Node3D,value: Variant) -> bool:
 	if not is_instance_valid(instance) or native_owners.get(id)!=instance or native_highlight==null:return false

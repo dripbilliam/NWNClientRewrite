@@ -3029,6 +3029,13 @@ func _process(_delta: float) -> void:
 				if hit.get("id", -1) != id or hit.get("entity", {}).get("destination") != destination:
 					_fail("CX did not hit the live exit %s at %s (got %s)" % [id, point, hit.get("id", -1)])
 					return
+				if renderer.functional_check:
+					var samples := DenseTarget.exit_hover(session.transition_targets, hit,
+							session.world_input.hover_presentation, renderer.stats)
+					if samples.is_empty():
+						_fail("CX exit hover did not follow the current disclosure")
+						return
+					result.visits[0].exitHover = samples
 				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_INTERACT_CHECK") == "1":
 					_advance("CX transition", 45)
 					var issue: String = await preload("res://tools/alloy/interact_check.gd").transition(self, session.world, result.visits[0], id)

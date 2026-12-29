@@ -1,7 +1,12 @@
 extends "res://tools/alloy/dense_terrain_inputs_check.gd"
 
+const Settings := preload("res://systems/native_render_settings.gd")
+const Actions := preload("res://systems/native_data/stock_option_actions.gd")
+var _settings: Settings
+var _setters: Dictionary
+
 const Targets := preload("res://systems/native_render/transition_targets.gd")
-const EARLY_COLOUR := Color(0.75, 0.125, 0.5)
+const EARLY_COLOUR := Color("#bf2080")
 var _exits: Dictionary
 var _receipts: Dictionary
 var _trap_receipts: Dictionary
@@ -436,13 +441,16 @@ func _floor_trap(grid: World, area: String, picks: Registry, targets: Targets, e
 	if not _colour(id, Color(1,0,0,0.25), "disclosed trap") \
 			or not _highlight_state(id, true, absf(hostile.replicated.field40c), true, "trap signed height") \
 			or (not _creation_only and not _trigger_view("hostile trap", true)): return false
-	var changed := Color(0.875,0.125,0.375)
-	grid.trap_presentation.set_color("hostile", changed)
+	_setters.hilite_channel_color_transition.call("#20bf80")
+	if not _colour(id, Color(1,0,0,0.25), "exit preference changed a trap"): return false
+	_setters.hilite_channel_color_transition.call("")
+	var changed := Color.html("#df2060")
+	_setters.trap_color_hostile.call("#df2060")
 	# Repeating the same disclosure cannot consume a preference change.
 	if not _expect(not targets.receive([hostile], [], true) and targets.instances.get(id) == owner,
 			"unchanged trap replaced geometry") or not _colour(id, Color(1,0,0,0.25), "unchanged disclosure"): return false
-	var custom := Color(0.5,0.75,0.125)
-	grid.trap_presentation.set_color("friendly", custom)
+	var custom := Color.html("#80bf20")
+	_setters.trap_color_friendly.call("#80bf20")
 	targets.receive([friendly], [], true)
 	if not _expect(targets.instances.get(id) == owner, "reaction replaced trap geometry") \
 			or not _colour(id, Color(custom,0.25), "friendly trap") \
@@ -506,7 +514,7 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	current.set_hovered(true)
 	if not _colour(id, Color(EARLY_COLOUR,0.25), "replacement hover"): return
 	current.set_hovered(false)
-	picks.set_hilite_transition_color(null)
+	_setters.hilite_channel_color_transition.call("")
 	if not _colour(id, Color(0,0,1,0), "unhovered reset") or not _check_raw_params(grid.generation, id): return
 	# End above the walkmesh. The only possible hit is the live exit.
 	var travel_ray := PackedVector3Array([Vector3(50.25,20.25,1),Vector3(50.25,20.25,0.025)])
@@ -556,6 +564,8 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	var hover := preload("res://systems/native_render/world_hover_presentation.gd").new()
 	grid.add_child(hover)
 	hover.configure(grid,picks)
+	var samples := preload("res://tools/dense_target.gd").exit_hover(targets, selected, hover.select, _trigger_stats)
+	if not _expect(samples.size() == 3, "CX exit hover did not reach the native owner"): return
 	hover.select({"id":id},false)
 	if not _colour(id, Color(0,0,1,0.25), "first hover") or not _trigger_view("hover", true): return
 	hover.select({"id":id},false)
@@ -582,16 +592,17 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 				or not _colour(id, Color(0,0,1,0.25), label, bool(flags[0]), bool(flags[1])) \
 				or not _trigger_view(label, false): return
 	if not _expect(_highlight(grid.generation, id, 1, row.replicated.field40c, 1).is_empty(), "restore hover flags"): return
-	var preference := Color(0.125, 0.75, 0.5)
-	picks.set_hilite_transition_color(preference)
-	var recoloured: Dictionary = _trigger_stats().transitionSource
-	_expect(recoloured.entries.size() == 1 and recoloured.entries[0].id == id
-			and recoloured.entries[0].r == preference.r and recoloured.entries[0].g == preference.g
-			and recoloured.entries[0].b == preference.b and recoloured.entries[0].alpha == 0.25,
-			area + " missing CX transition preference")
+	var preference := Color.html("#20bf80")
+	_setters.hilite_channel_color_transition.call("#20bf80")
+	_setters.hilite_channel_color_transition.call("bad-colour")
+	if not _colour(id, Color(preference,0.25), area + " CX transition preference"): return
+	if not _expect(targets.instances.get(id) == current and picks.hilite_transition_color() == preference,
+			"transition colour edit replaced the exit or accepted an invalid colour"): return
+	print("DensePerf trigger preference ", grid.generation, " ", _trigger_stats().transitionSource.entries[0])
 	_expect(_cx_only(targets.instances[id]), "Godot preference created a highlight")
 	if not _trigger_view("preference", true): return
-	picks.set_hilite_transition_color(null)
+	_settings.cancel_stock_edit()
+	_settings.begin_stock_edit()
 	if not _colour(id, Color(0,0,1,0.25), "cleared preference") or not _trigger_view("default", true): return
 	hover.select({"id":id},true)
 	_expect(hover.surface_hover == null, "blocked hover retained")
@@ -676,7 +687,17 @@ func _run() -> void:
 			var pending: Dictionary = _trap_receipts[area].hostile
 			_expect(targets.receive([pending]) and not picks.entities.has(int(pending.id)), "early trap")
 			_expect(targets.receive([]) and targets.instances.is_empty(), "pending trap survived full snapshot")
-			picks.set_hilite_transition_color(EARLY_COLOUR)
+			_settings = Settings.new()
+			grid.add_child(_settings)
+			var prefix := "user://exit-%s-%d" % [OS.get_process_id(), generation]
+			_settings.setup(prefix + ".cfg", prefix + "-layout.cfg")
+			_setters = Actions.register(_settings, Actions.defaults_for(_settings))
+			_settings.begin_stock_edit()
+			_setters.hilite_channel_color_transition.call("#bf2080")
+			picks.configure_live_highlights(_settings.hilite_enabled, _settings.hilite_glow,
+					_settings.hilite_colors, _settings.hilite_channel_palette())
+			_settings.hilite_channel_colors_changed.connect(picks.apply_hilite_channel_colors)
+			_settings.trap_color_changed.connect(grid.trap_presentation.set_color)
 			_early_receipt(targets, picks, _receipts[area])
 			_expect("native_bodies" not in picks and picks.parts.is_empty() and picks.entity_nodes.is_empty()
 					and picks.pointer_segment(null, Vector2.ZERO).is_empty() and picks.pick(null, Vector2.ZERO).is_empty(),
@@ -698,6 +719,8 @@ func _run() -> void:
 			_expect(not _params(generation, int(_receipts[area].id), 1, 0, 0, 0.25).is_empty(), "retired colour")
 			targets.close()
 			_expect(not picks.entities.has(int(_receipts[area].id)), "travel target survived scene")
+			_settings.cancel_stock_edit()
+			_setters.clear()
 			grid.close()
 			grid.free()
 		_expect(_bound_visits == 3 and (not _creation_only or _scene_revokes == 1), "incomplete trigger visits")

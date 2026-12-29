@@ -180,7 +180,7 @@ public static unsafe partial class LiveClient
                 coverRead = CasterPass.ShadowObservation.HasCoverRead,
                 coverPending = CasterPass.ShadowObservation.CoverPending,
                 transitionCount = DbTriggers.Count,
-                transitionSource = _ui == 0 && area != null ? new
+                transitionSource = area != null && (_ui == 0 || (_modelCheck != null && _timing == null)) ? new
                 {
                     scene = area.Scene.Value, facade = SceneDb.SceneFacade[area.Scene.Index] != 0,
                     create = CX.Engine.EngineFn.AurPartTriggerCreate != null,

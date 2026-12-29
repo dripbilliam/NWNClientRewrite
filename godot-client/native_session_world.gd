@@ -744,15 +744,8 @@ func native_hilite_colors() -> Dictionary:
 func native_hilite_channel_palette() -> Dictionary:
 	return render_settings.hilite_channel_palette() if is_instance_valid(render_settings) else {}
 
-func configure_world_highlights() -> void:
-	super.configure_world_highlights()
-	if is_instance_valid(render_settings):
-		registry.set_hilite_transition_color(native_hilite_channel_palette().get(Registry.HighlightPalette.TRANSITION))
-
 func apply_hilite_channel_colors(colors: Dictionary) -> void:
-	if not is_instance_valid(registry): return
-	registry.set_hilite_channel_colors(colors.get(Registry.HighlightPalette.HOVER), colors.get(Registry.HighlightPalette.TAB))
-	registry.set_hilite_transition_color(colors.get(Registry.HighlightPalette.TRANSITION))
+	if is_instance_valid(registry): registry.apply_hilite_channel_colors(colors)
 
 func native_can_click_self() -> bool:
 	return is_instance_valid(render_settings) and render_settings.can_click_self
