@@ -218,6 +218,7 @@ try {
         & $dotnet "$run/bin/StartupCheck.dll" --material (Resolve-Path -LiteralPath $Key).Path
         if ($LASTEXITCODE) { throw 'Installed CX material check failed' }
         & "$PSScriptRoot/check-texture-session.ps1" -BuildRoot $stage -Key $Key -RustLibrary $built -CheckNuiChild:$CheckNuiChild -CheckMovies:$CheckMovies
+        & "$PSScriptRoot/check-host.ps1" -BuildRoot $stage -Key $Key -RustLibrary $built -NuiLibrary $nui
     } else {
         Write-Output 'Installed material and texture session checks skipped. Supply -Key with nwn_base.key to run it.'
     }

@@ -1,13 +1,14 @@
 #Requires -Version 7.2
 # The native extension depends on the SDK headers, not a managed rebuild.
-param([switch]$CheckOnly)
+param([switch]$CheckOnly, [string]$StandaloneOutput)
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) { throw 'Use x64 PowerShell on Windows.' }
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $dotnet = Join-Path (Split-Path $project -Parent) '.cache/alloy-toolchain/dotnet'
 $headers = Join-Path $dotnet 'packs/Microsoft.NETCore.App.Host.win-x64/10.0.16/runtimes/win-x64/native'
 $api = Join-Path $project '.tools/extension-api'
-$cache = Join-Path $project '.cache/alloy'
+$cache = if ($StandaloneOutput) { [IO.Path]::GetFullPath($StandaloneOutput) } else { Join-Path $project '.cache/alloy' }
+$defines = @(if ($StandaloneOutput) { '/DNWNANALOG_STANDALONE' })
 $binary = Join-Path $cache 'alloy.dll'
 $manifest = Join-Path $cache 'alloy-build.json'
 function Get-AlloyDigest([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
@@ -32,13 +33,13 @@ foreach ($path in $pins.Keys) {
     }
 }
 $sources = [ordered]@{}
-foreach ($file in 'alloy.cpp', 'texture_file.bridge.inl', 'alloy.gdextension', 'ensure-alloy.ps1') {
+foreach ($file in 'alloy.cpp', 'texture_file.bridge.inl', 'ui_audio.bridge.inl', 'alloy.gdextension', 'ensure-alloy.ps1') {
     $sources[$file] = Get-AlloyDigest (Join-Path $PSScriptRoot $file)
 }
 if ((Test-Path -LiteralPath $binary) -and (Test-Path -LiteralPath $manifest)) {
     try {
         $saved = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json -AsHashtable
-        $ready = $saved.binarySha256 -eq (Get-AlloyDigest $binary)
+        $ready = $saved.standalone -eq [bool]$StandaloneOutput -and $saved.binarySha256 -eq (Get-AlloyDigest $binary)
         foreach ($file in $sources.Keys) {
             if ($saved.sources[$file] -ne $sources[$file]) { $ready = $false }
         }
@@ -68,13 +69,13 @@ Push-Location -LiteralPath $stage
 try {
     $env:INCLUDE = @("$tools/include", "$($include.FullName)/ucrt", "$($include.FullName)/um", "$($include.FullName)/shared") -join ';'
     $env:LIB = @("$tools/lib/x64", "$sdk/Lib/$($include.Name)/ucrt/x64", "$sdk/Lib/$($include.Name)/um/x64") -join ';'
-    & $compiler /nologo /O2 /EHsc /W4 /WX /std:c++17 /MD /LD /I $api /I $headers "$PSScriptRoot/alloy.cpp" /Fe:alloy.dll /link /INCREMENTAL:NO
+    & $compiler /nologo @defines /O2 /EHsc /W4 /WX /std:c++17 /MD /LD /I $api /I $headers "$PSScriptRoot/alloy.cpp" /Fe:alloy.dll /link /INCREMENTAL:NO
     if ($LASTEXITCODE) { throw 'Alloy extension build failed.' }
     foreach ($file in $sources.Keys) {
         if ($sources[$file] -ne (Get-AlloyDigest (Join-Path $PSScriptRoot $file))) { throw "Changed while building $file" }
     }
     Copy-Item -LiteralPath "$stage/alloy.dll" -Destination $binary -Force
-    @{ compiler = $version; sdk = $include.Name; sources = $sources; binarySha256 = Get-AlloyDigest $binary } |
+    @{ standalone = [bool]$StandaloneOutput; compiler = $version; sdk = $include.Name; sources = $sources; binarySha256 = Get-AlloyDigest $binary } |
         ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifest -Encoding utf8
 } finally {
     $env:INCLUDE, $env:LIB = $oldInclude, $oldLib

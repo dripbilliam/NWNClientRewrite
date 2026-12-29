@@ -21,9 +21,21 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: 
 	var exterior := (flags & 1) == 0
 	if not _check(exterior == (_visits != 1), "unexpected installed area flags"): return false
 	var generation := room.generation
-	var error: String = ClassDB.class_call_static(BACKEND, &"area_lights", generation, flags, 0, 1,
-			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
-	if not _check(error.is_empty(), "area lights " + error): return false
+	var error := ""
+	if room.get_meta(&"alloy_area_clock") == 18:
+		var path := OS.get_environment("NWNANALOG_WEATHER_INPUTS")
+		if not _check(FileAccess.file_exists(path), "missing Chapter 1 ClientArea packets"): return false
+		var receipts: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if not _check(receipts.moduleName == "Chapter1.nwm" and receipts.areas.size() == 3,
+				"wrong sky input module"): return false
+		var visit: Dictionary = receipts.areas[_visits]
+		if not _check(visit.name == (OUTDOOR if exterior else INDOOR) and visit.generation == _visits + 1,
+				"wrong sky visit"): return false
+		if not _sample_area_light(room, clock, visit.area): return false
+	else:
+		error = ClassDB.class_call_static(BACKEND, &"area_lights", generation, flags, 0, 1,
+				0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
+		if not _check(error.is_empty(), "area lights " + error): return false
 	# Area lights add a scene owner. Establish the stable non-sky count
 	# after installing that owner and before the first sky toggle.
 	if not _publish_sky(room, clock, row, true): return false

@@ -11,6 +11,8 @@ var _retired := 0
 var _views := 0
 var _rain := 0
 var _snow := 0
+var _cx_clock := false
+var _scripted_rain := 0
 
 func _record(row: int, percent: float) -> int:
 	samples.append([row,percent])
@@ -34,7 +36,7 @@ func _reject_weather(generation: int, row: int, percent: float) -> bool:
 func _placed(generation: int) -> String:
 	return ClassDB.class_call_static(BACKEND,&"weather_placed",generation)
 
-func _begin_weather(room: LiveWorld, area: Dictionary) -> bool:
+func _begin_weather(room: LiveWorld, clock: AreaEnvironment, area: Dictionary) -> bool:
 	_generation = room.generation
 	_sets = 0
 	_presenter = Presenter.new()
@@ -55,6 +57,9 @@ func _begin_weather(room: LiveWorld, area: Dictionary) -> bool:
 			"invalid commands changed weather"): return false
 	var flags := int(area.fields["8"])
 	if not _check(flags == int(room.terrain.definition.area.Flags), "weather area flags"): return false
+	_cx_clock = room.get_meta(&"alloy_area_clock") == 18
+	if _cx_clock:
+		return _sample_area_light(room, clock, area)
 	var error: String = ClassDB.class_call_static(BACKEND,&"area_lights",_generation,flags,0,1,
 			0.35,0.35,0.35,0.65,0.65,0.65,0.65,0.45,1.0,1.0,1.0,2.0)
 	return _check(error.is_empty(), "weather lighting " + error)
@@ -78,8 +83,10 @@ func _weather_view(row: int, interior: bool) -> bool:
 	if not _check(wx.type == row and wx.kind == ["None","Rain","Snow"][row] and wx.sets == _sets
 			and wx.density == (0 if row == 0 else 1) and wx.enabled and wx.placed and not wx.awaitingPlacement
 			and stats.faults == 0 and stats.presents == 0, "weather after frame " + str(wx)): return false
-	# The original Weather.Describe() includes the precipitation count set
-	# by StageVk. A dry or interior frame must clear the previous count.
+	# CX v0.18.6 allows scripted precipitation on interior maps. Check both
+	# the idle interior and the explicit rain request in Weather.Surface.
+	var cover: Dictionary = stats.lighting.rainCover
+	if not _check(cover.interior == interior, "wrong CX area flag " + str(cover)): return false
 	var description := str(wx.description)
 	if not _check(" count " in description and " drips " in description, "missing weather count " + description): return false
 	var count := description.get_slice(" count ",1).get_slice(" ",0).to_int()
@@ -87,7 +94,12 @@ func _weather_view(row: int, interior: bool) -> bool:
 		if not _check(count > 0 and wx.veil > 0.0, "outdoor weather never staged " + description): return false
 		if row == 1: _rain += 1
 		else: _snow += 1
-	elif not _check(count == 0 and wx.veil == 0.0, "dry or interior weather staged " + description): return false
+	elif row != 0 and _cx_clock:
+		if not _check(row == 1 and count > 0 and wx.veil > 0.0 and cover.wanted,
+				"scripted interior rain missing " + description): return false
+		_scripted_rain += 1
+	elif not _check(count == 0 and wx.veil == 0.0 and (not interior or not cover.wanted),
+			"unexpected precipitation or interior cover " + description): return false
 	_views += 1
 	print("CX weather view ",_generation," ",description)
 	return true
@@ -104,7 +116,7 @@ func _indoor_weather(room: LiveWorld, clock: AreaEnvironment) -> bool:
 		if not _check(_presenter._fault.is_empty() and captured.kind == "None" and captured.sets == _sets
 				and captured.type == step[2] and clock.weather.current == step[2],
 				"unclassified feedback " + str(captured)): return false
-	# Use raw native inputs to distinguish capture from the interior draw gate.
+	# Use raw native inputs to distinguish emitter suppression from CX staging.
 	# The unclassified byte is not silenced. Stock rain is.
 	for args in [[255,125.0,255,"None",1.0],[1,-25.0,0,"Rain",0.0],[1,100.0,0,"Rain",1.0]]:
 		var result: Array[int] = [-1]
@@ -123,7 +135,7 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, sky: int, _replace: 
 	if not _check(visit.name == (INDOOR if n == 1 else OUTDOOR) and visit.generation == n + 1,
 			"mismatched campaign area"): return false
 	room.area_id = int(area.id)
-	if not _publish_sky(room,clock,sky,true) or not _begin_weather(room,area): return false
+	if not _publish_sky(room,clock,sky,true) or not _begin_weather(room,clock,area): return false
 	if not _check(not clock.receive_alloy_weather(room, generation - 1, area.weather)
 			and not clock.receive_alloy_weather(room, generation, {"type":256,"enabled":true})
 			and not clock.receive_alloy_weather(room, generation, {"type":1,"enabled":2})
@@ -178,7 +190,8 @@ func _initialize() -> void:
 	if _check(receipts.moduleName == "Chapter1.nwm" and visits.size() == 3 and DisplayServer.get_name() == "headless"
 			and not install.is_empty() and OS.get_environment("NWNANALOG_ALLOY_OFFSCREEN_CHECK") == "1", "installed inputs"):
 		_run_sky(install)
-	if not _failed and _check(_finished and total == 35 and _views == 12 and _rain == 3 and _snow == 2 and _retired == 3,
+	if not _failed and _check(_finished and total == 35 and _views == 12 and _rain == 3 and _snow == 2 and _retired == 3
+			and _scripted_rain == int(_cx_clock),
 			"incomplete weather input check " + str([total,_views,_rain,_snow,_retired])):
 		print("Alloy weather inputs verified, 35 game requests, 12 native views and three clean retirements")
 	quit(1 if _failed else 0)

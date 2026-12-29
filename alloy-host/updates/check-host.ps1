@@ -1,0 +1,134 @@
+#Requires -Version 7.2
+# Use the production executable and extension in an isolated application root.
+# check-startup supplies the Rust and Kiwi builds it made for this checkout.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$BuildRoot,
+    [Parameter(Mandatory)][string]$Key,
+    [Parameter(Mandatory)][string]$RustLibrary,
+    [Parameter(Mandatory)][string]$NuiLibrary
+)
+$ErrorActionPreference = 'Stop'
+$hostDir = Split-Path -Parent $PSScriptRoot
+$root = Split-Path -Parent $hostDir
+$stage = (Resolve-Path -LiteralPath $BuildRoot).Path
+if (!$IsWindows -or $stage -eq $root) { throw 'Expected an isolated Windows build.' }
+$work = Join-Path $stage 'references/cx-standalone-pose'
+$native = Join-Path $stage '.cache/alloy-host/native'
+$bundle = Join-Path $PSScriptRoot 'v0.18.6.bundle'
+$tip = git -C $work rev-parse HEAD
+if ($LASTEXITCODE -or (git -C $work status --porcelain) -or
+    (git -C $work bundle list-heads $bundle) -cne "$tip refs/heads/nwnanalog/update-v0186") {
+    throw 'The CX checkout must be clean and match the standalone bundle.'
+}
+git -C $work merge-base --is-ancestor d5083fdb8aa0116b9e72f11ae6988de428d88d2f $tip
+if ($LASTEXITCODE) { throw 'Expected CX v0.18.6 ancestry.' }
+$source = Join-Path $root 'godot-client'
+$tools = Join-Path $root '.cache/alloy-toolchain'
+$dotnet = Join-Path $tools 'dotnet/dotnet.exe'
+$run = Join-Path $stage '.cache/host-session'
+$project = Join-Path $run 'godot-client'
+$bin = Join-Path $run '.cache/alloy-host/bin/NWNAnalog.AlloyHost/release_win-x64'
+$extension = Join-Path $project '.cache/alloy'
+$game = Split-Path -Parent (Split-Path -Parent (Resolve-Path -LiteralPath $Key).Path)
+if ((Resolve-Path -LiteralPath "$game/data/nwn_base.key").Path -ne (Resolve-Path -LiteralPath $Key).Path) {
+    throw 'Expected the installed base game KEY.'
+}
+[void][IO.Directory]::CreateDirectory($run)
+$runtime = Get-Content -LiteralPath "$source/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
+$godot = Join-Path $source $runtime.relative
+if ((Get-FileHash -LiteralPath $godot).Hash -ne $runtime.sha256) { throw 'Unexpected Alloy UI runtime.' }
+
+# Keep the v0.16.x lock file and all live binaries out of this build.
+$buildLog = Join-Path $run 'build.txt'
+& $dotnet build "$hostDir/NWNAnalog.AlloyHost.csproj" -c Release -o $bin -m:1 `
+    "-p:BaseIntermediateOutputPath=$run/obj/" "-p:Cx=$work" "-p:NativeFolder=$native" `
+    "-p:RuntimeFolder=$native/runtime" "-p:RustLibrary=$RustLibrary" "-p:NuiLibrary=$NuiLibrary" `
+    "-p:DefineConstants=WINDOWS%3BNWNANALOG_STANDALONE" "-p:RestoreSources=$tools/nuget" `
+    -p:RestoreLockedMode=true -p:NuGetAudit=false -p:UseSharedCompilation=false -v:minimal *> $buildLog
+if ($LASTEXITCODE) { Get-Content $buildLog -Tail 14; throw 'Full host build failed.' }
+$inputs = @{
+    'cxrs.dll' = $RustLibrary
+    'cxatlas.dll' = "$native/cxatlas.dll"
+    'cxmeshopt.dll' = "$native/cxmeshopt.dll"
+    'funchook.dll' = "$native/funchook-win/funchook.dll"
+    'nwnnui.dll' = $NuiLibrary
+    'vma.dll' = "$native/runtime/vma.dll"
+    'shaderc_shared.dll' = "$native/runtime/shaderc_shared.dll"
+}
+foreach ($name in $inputs.Keys) {
+    if ((Get-FileHash -LiteralPath $inputs[$name]).Hash -ne (Get-FileHash -LiteralPath "$bin/$name").Hash) {
+        throw "Unexpected native dependency $name"
+    }
+}
+Write-Output "Full host CX $tip, Rust $((Get-FileHash -LiteralPath $RustLibrary).Hash)"
+& "$source/tools/alloy/ensure-alloy.ps1" -StandaloneOutput $extension
+& "$source/tools/alloy/ensure-alloy.ps1" -StandaloneOutput $extension -CheckOnly
+
+# The extension locates hostfxr relative to its own directory.
+foreach ($dir in 'host/fxr/10.0.16', 'shared/Microsoft.NETCore.App/10.0.16') {
+    $dest = "$run/.cache/alloy-toolchain/dotnet/$dir"
+    [void][IO.Directory]::CreateDirectory($dest)
+    Get-ChildItem -LiteralPath "$tools/dotnet/$dir" -File | Copy-Item -Destination $dest -Force
+}
+$files = git -C $source ls-files -- '*.gd' '*.gdextension' '*.tres' '*.tscn' 'project.godot' 'tools/alloy/*.json' 'systems/*.json' 'data/*'
+if ($LASTEXITCODE -or !$files) { throw 'Missing tracked client inputs.' }
+foreach ($relative in $files) {
+    $dest = Join-Path $project $relative
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+    [IO.File]::Copy((Join-Path $source $relative), $dest, $true)
+}
+[void][IO.Directory]::CreateDirectory("$project/.godot")
+[IO.File]::WriteAllText("$project/.godot/global_script_class_cache.cfg", "list=[]`n")
+
+function Invoke-IntegratedHostCheck([string]$Name, [string[]]$Proof) {
+    $log = Join-Path $run "$Name.txt"
+    $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = [guid]::NewGuid().ToString('N')
+    & $godot --headless --audio-driver Dummy --path $project --no-header --log-file "$log.godot" `
+        --script "res://tools/alloy/$Name.gd" 2>&1 | Out-File -LiteralPath $log -Encoding utf8
+    $status = $LASTEXITCODE
+    if ($status -or (Select-String -LiteralPath $log -Pattern 'SCRIPT ERROR:|^ERROR:|Unhandled exception' -Quiet)) {
+        Get-Content -LiteralPath $log -Tail 12
+        throw "$Name failed with exit code $status"
+    }
+    foreach ($line in $Proof) {
+        if (!(Select-String -LiteralPath $log -SimpleMatch $line -Quiet)) { throw "Missing $Name evidence for $line" }
+    }
+    Write-Output "$Name passed"
+}
+
+$before = [Environment]::GetEnvironmentVariables()
+try {
+    $env:APPDATA = "$run/profile/app"
+    $env:LOCALAPPDATA = "$run/profile/local"
+    $env:USERPROFILE = "$run/profile"
+    foreach ($dir in $env:APPDATA, $env:LOCALAPPDATA) { [void][IO.Directory]::CreateDirectory($dir) }
+    $env:NWNANALOG_CATALOG_TEST_INSTALL = $game
+    $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = '1'
+    # check-startup runs CX's two deliberate copy refusals on their own device.
+    $env:CX_SELFCHECK = $null
+    foreach ($option in '--check-scene', '--check-weather') {
+        & $dotnet "$bin/NWNAnalog.AlloyHost.dll" $option *> "$run/$option.txt"
+        if ($LASTEXITCODE) { throw "Full host $option failed." }
+    }
+    Invoke-IntegratedHostCheck 'startup_ownership_check' @(
+        'Alloy rejected both startup attempts and released ownership', 'Alloy startup ownership verified')
+    $env:NWNANALOG_ALLOY_RECORDING_NOTICE = '1'
+    Invoke-IntegratedHostCheck 'catalog_inputs_test' @(
+        'Alloy installed catalog placements verified', 'Alloy palette, material and shader read failures and recovery verified',
+        'CX recording notice verified', 'CX loading notice wrapped', 'Alloy model churn verified', 'Alloy catalog inputs verified')
+    $env:NWNANALOG_ALLOY_RECORDING_NOTICE = $null
+    $env:NWNANALOG_WEATHER_INPUTS = Join-Path $run 'weather_inputs.json'
+    & node "$source/tools/alloy/weather_inputs.mjs" --install $game --output $env:NWNANALOG_WEATHER_INPUTS
+    if ($LASTEXITCODE) { throw 'Failed to produce Chapter 1 area packets.' }
+    Invoke-IntegratedHostCheck 'weather_delivery_check' @('Chapter 1 weather delivery verified across three areas and 16 commands before audio')
+    Invoke-IntegratedHostCheck 'scene_sky_check' @('CX rejected missing skyfade1 without retaining a sky', 'Alloy scene sky inputs verified')
+    Invoke-IntegratedHostCheck 'sky_alpha_check' @('32 applied slot 44 calls across two exteriors and zero indoors')
+    Invoke-IntegratedHostCheck 'sky_visibility_check' @('Alloy client sky recovery verified', 'Alloy sky visibility verified')
+    Invoke-IntegratedHostCheck 'weather_inputs_check' @('35 game requests, 12 native views and three clean retirements')
+} finally {
+    foreach ($key in [Environment]::GetEnvironmentVariables().Keys) {
+        if (!$before.ContainsKey($key)) { [Environment]::SetEnvironmentVariable($key, $null) }
+    }
+    foreach ($key in $before.Keys) { [Environment]::SetEnvironmentVariable($key, $before[$key]) }
+}
