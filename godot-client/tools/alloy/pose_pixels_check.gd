@@ -11,6 +11,17 @@ func _ok(error: String) -> bool:
 func _pose_tile(_index: int) -> String:
 	return "ttr01_p03_01"
 
+func _adopt_wizard_pair() -> bool:
+	_world.catalog = _catalog
+	var other := _creature(WIZARD_ID)
+	other.id = TRANSFER_ID
+	other.nativeLifetime = TRANSFER_ID
+	other.clientKnownLifetime = TRANSFER_ID
+	other.replicated.position = [15,5,0]
+	if not await _adopt(other): return false
+	_world.receive_delta([], [], WIZARD_ID)
+	return true
+
 func _open_pose() -> bool:
 	if not GDExtensionManager.is_extension_loaded(Presenter.EXTENSION):
 		if not _check(GDExtensionManager.load_extension(Presenter.EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
@@ -65,6 +76,9 @@ func _finish_pose(expected: int, removed: String, marker: String) -> void:
 	if not _failed:
 		_check(_samples == expected and _presenter.actor_count() == 0, "incomplete pose run or missing removal")
 		_ok(ClassDB.class_call_static(BACKEND, &"check_pose", 0, removed, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+	_retire_pose(marker)
+
+func _retire_pose(marker: String) -> void:
 	if _presenter._owner_id != 0: _presenter.retire(_world)
 	else: _ok(ClassDB.class_call_static(BACKEND, &"retire"))
 	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))

@@ -1,8 +1,7 @@
-extends "res://tools/alloy/blind_lights_check.gd"
+extends "res://tools/alloy/pose_pixels_check.gd"
 
 # Two installed wizards along the same finite native segment. Exercise
 # disclosure in the CX query, including a hidden nearer owner.
-var _picked := false
 
 func _ready_actor(id: int, source: Dictionary, instance: Node3D) -> void:
 	_registry.bind_alloy_pointer(func(_camera: Camera3D, pixel: Vector2):
@@ -20,7 +19,16 @@ func _sequence() -> void:
 		await process_frame
 	if not _check(surface.ready(),"installed surfacemat.2da " + str(surface.stats.errors)): return
 	_registry.register_walkmesh(surface)
-	await super._sequence()
+	if not await _adopt_wizard_pair() or not _open_pose(): return
+	if not _check(_presenter._sync_actors(_world, 0.0), "actor admission " + _presenter._fault): return
+	if not _check(_check_picks(), "incomplete actor pick sequence"): return
+	_samples += 1
+
+func _pose_removed() -> void:
+	if _presenter == null: return
+	if not _failed and _check(_samples == 1 and _presenter.actor_count() == 0, "actor removal"):
+		_cast([WIZARD_ID,TRANSFER_ID], Vector3(1,5,1), Vector3(19,5,1), -2, "withdrawn")
+	_retire_pose("CX installed actor picks verified")
 
 func _cast(ids: Array, start: Vector3, end: Vector3, expected: int, label: String) -> bool:
 	var result := [Vector3.INF,-2]
@@ -29,9 +37,7 @@ func _cast(ids: Array, start: Vector3, end: Vector3, expected: int, label: Strin
 	if expected == -2: return _check(error == "miss" and result == [Vector3.INF,-2], "unexpected hit " + label)
 	return _check(error.is_empty() and result[1] == expected and result[0].is_finite(), "wrong CX owner " + label)
 
-func _expect(selected: int, count: int) -> bool:
-	if not super._expect(selected,count): return false
-	if _picked: return true
+func _check_picks() -> bool:
 	if not _ok(ClassDB.class_call_static(BACKEND,&"camera",GENERATION,10.0,5.0,17.0,
 			1.0,0.0,0.0,0.0,60.0,0)): return false
 	var a := Vector3(1,5,1)
@@ -51,6 +57,8 @@ func _expect(selected: int, count: int) -> bool:
 	var behind := _registry.pick_from_segment(segment,WIZARD_ID)
 	if not _check(nearest.get("id") == WIZARD_ID and behind.get("id") == TRANSFER_ID and _registry.stats.target_colliders == 0,
 			"gameplay registry selection " + str([nearest,behind])): return false
-	_picked = true
-	print("CX installed actor picks verified")
-	return true
+	_world.receive_delta([], [WIZARD_ID], TRANSFER_ID)
+	if not _check(_presenter._sync_actors(_world, 0.0), "withdraw nearer wizard " + _presenter._fault): return false
+	if not _cast([TRANSFER_ID,WIZARD_ID],a,b,TRANSFER_ID,"withdrawn nearer wizard"): return false
+	return _check(_registry.pick_from_segment(segment,-1).get("id") == TRANSFER_ID,
+			"registry retained withdrawn owner")

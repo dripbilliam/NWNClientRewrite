@@ -154,14 +154,7 @@ func _vision(focus, visual: int) -> bool:
 			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0))
 
 func _sequence() -> void:
-	_world.catalog = _catalog
-	var other := _creature(WIZARD_ID)
-	other.id = TRANSFER_ID
-	other.nativeLifetime = TRANSFER_ID
-	other.clientKnownLifetime = TRANSFER_ID
-	other.replicated.position = [15,5,0]
-	if not await _adopt(other): return
-	_world.receive_delta([], [], WIZARD_ID)
+	if not await _adopt_wizard_pair(): return
 	_fx = Effects.new()
 	_world.effects = _fx
 	_world.add_child(_fx)
