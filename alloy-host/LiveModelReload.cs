@@ -9,7 +9,8 @@ namespace NWNAnalog.AlloyHost;
 public static unsafe partial class LiveClient
 {
     [UnmanagedCallersOnly]
-    public static int ReloadModels(int generation, byte** keys, int count)
+    public static int ReloadModels(int generation, byte** keys, int count, byte** materials, int materialCount,
+        byte** textures, int textureCount)
     {
         bool applied = false;
         try
@@ -19,16 +20,23 @@ public static unsafe partial class LiveClient
             if (_area.Generation != generation)
                 throw new InvalidOperationException("Model edit targets a stale area.");
             if (!_area.Ready) return 3;
-            if (count <= 0 || keys == null) throw new ArgumentException("Missing model keys.");
-            var names = new string[count];
-            for (int i = 0; i < count; i++)
+            static string[] ReadKeys(byte** input, int size)
             {
-                string name = Text(keys[i]);
-                if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Empty model key.");
-                names[i] = name;
+                if (size < 0 || (size > 0 && input == null)) throw new ArgumentException("Missing reload keys.");
+                var result = new string[size];
+                for (int i = 0; i < size; i++)
+                {
+                    string name = Text(input[i]);
+                    if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Empty reload key.");
+                    result[i] = name;
+                }
+                return result;
             }
-            _area.ReloadModels(names, out applied);
-            _log!.Info($"CX model reload {generation} [{string.Join(", ", names)}] {_area.ModelReload}");
+            if (count == 0 && materialCount == 0) throw new ArgumentException("Missing model or material keys.");
+            var models = ReadKeys(keys, count);
+            var mtrs = ReadKeys(materials, materialCount);
+            _area.ReloadModels(models, mtrs, ReadKeys(textures, textureCount), out applied);
+            _log!.Info($"CX model reload {generation} [{string.Join(", ", models)}] MTR [{string.Join(", ", mtrs)}] {_area.ModelReload}");
             return 0;
         }
         catch (Exception error)
@@ -47,12 +55,16 @@ internal sealed partial class LiveArea
     internal object ModelReload => new { calls = _reloads, swapped = _swaps, tiles = _tileSwaps,
         statics = _staticSwaps, walkmeshes = _walkSwaps, children = _tileReferences.Values.Sum(list => list.Count) };
 
-    internal void ReloadModels(IReadOnlyCollection<string> keys, out bool applied)
+    internal void ReloadModels(IReadOnlyCollection<string> keys, IReadOnlyCollection<string> materials,
+        string[] textures, out bool applied)
     {
         applied = false;
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!ReferenceEquals(ModelCache.Source, _resources) || !SceneDb.Scenes.Valid(Scene))
             throw new InvalidOperationException("No active model catalog.");
+
+        if (textures.Any(name => !materials.Contains(name, StringComparer.OrdinalIgnoreCase)))
+            throw new ArgumentException("A shared texture reset must name a changed material.");
 
         // Observe the records themselves. The service's total also includes
         // dynamic objects, add-ins and dependents of the edited resource.
@@ -96,8 +108,25 @@ internal sealed partial class LiveArea
             };
             // CX probes and invalidates the source, expands dependencies,
             // replaces live owners and invalidates downstream records.
-            swapped = ModelHotReload.Reload(keys);
-            applied = swapped != 0;
+            if (materials.Count != 0)
+            {
+                // Process the changed catalog names before CX probes for tangent upgrades.
+                // A server visual alias can change both types under the same resref.
+                // Keep its texture and storm notifications in this same CX reset batch.
+                if (textures.Length != 0)
+                {
+                    OwnedTextures.InvalidateWarm(textures);
+#if NWNANALOG_STANDALONE
+                    foreach (string name in textures) AreaLightInputs.ResetTexture(name);
+#endif
+                }
+                TexRegistry.QueueResetMany(materials);
+                TexLoad.InvalidateLoose();
+                TexRegistry.FlushResets();
+                applied = true;
+            }
+            swapped = ModelHotReload.Reload(keys, materials);
+            applied |= swapped != 0;
             if (acquired.Count != 0 || (applied && _tileReferences.Count != 0))
                 RefreshCellReferences();
         }

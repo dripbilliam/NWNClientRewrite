@@ -1522,19 +1522,24 @@ func apply_server_resource_override(message: Dictionary) -> void:
 	var action := "S" if message.operation == "set" else "C"
 	var source := str(message.source)
 	var type := int(message.resourceType)
-	var reload_model := type in [2002, 2016] and is_instance_valid(_alloy_renderer) and is_instance_valid(world)
-	var previous: String = catalog.resolve_resource_alias(source, type) if reload_model else ""
+	# The server visual alias also changes the material binding for this resref.
+	var reload_type := 2072 if type == Catalog.VISUAL_ALIAS_TYPE else type
+	var reload_model := reload_type in [2002, 2016, 2072] and is_instance_valid(_alloy_renderer) and is_instance_valid(world)
+	var previous: String = catalog.resolve_resource_alias(source, reload_type) if reload_model else ""
 	var revision: int = catalog.resource_alias_revision
 	if not catalog.apply_resource_alias(action, type, source, str(message.replacement) if action == "S" else ""):
 		return
+	var changed_model: bool = reload_model and previous != catalog.resolve_resource_alias(source, reload_type)
+	var shared_texture := false
 	if revision != catalog.resource_alias_revision and is_instance_valid(world) and not world.closed and not world.retiring \
 			and world.generation == epoch and world.catalog == catalog and world.get_meta(&"alloy_area_clock", 0) == 18 \
 			and is_instance_valid(world.effects):
-		world.effects.queue_texture_override(source, type)
-	if reload_model and previous != catalog.resolve_resource_alias(source, type):
+		shared_texture = changed_model and type == Catalog.VISUAL_ALIAS_TYPE
+		if not shared_texture: world.effects.queue_texture_override(source, type)
+	if changed_model:
 		# Alias changes apply even when local directory watching is disabled.
 		_ensure_development_assets()
-		development_assets.reload_alloy_alias(catalog, world, source.to_lower(), type)
+		development_assets.reload_alloy_alias(catalog, world, source.to_lower(), reload_type, shared_texture)
 
 func run_optional_live_probe(path: String) -> void:
 	var script := load(path) as GDScript if ResourceLoader.exists(path) else null

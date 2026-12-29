@@ -88,11 +88,11 @@ foreach ($relative in $files) {
 [void][IO.Directory]::CreateDirectory("$project/.godot")
 [IO.File]::WriteAllText("$project/.godot/global_script_class_cache.cfg", "list=[]`n")
 
-function Invoke-IntegratedHostCheck([string]$Name, [string[]]$Proof) {
+function Invoke-IntegratedHostCheck([string]$Name, [string[]]$Proof, [string[]]$Options = @()) {
     $log = Join-Path $run "$Name.txt"
     $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = [guid]::NewGuid().ToString('N')
     & $godot --headless --audio-driver Dummy --path $project --no-header --log-file "$log.godot" `
-        --script "res://tools/alloy/$Name.gd" 2>&1 | Out-File -LiteralPath $log -Encoding utf8
+        --script "res://tools/alloy/$Name.gd" @Options 2>&1 | Out-File -LiteralPath $log -Encoding utf8
     $status = $LASTEXITCODE
     if ($status -or (Select-String -LiteralPath $log -Pattern 'SCRIPT ERROR:|^ERROR:|Unhandled exception' -Quiet)) {
         Get-Content -LiteralPath $log -Tail 12
@@ -253,6 +253,8 @@ try {
     Invoke-IntegratedHostCheck 'startup_ownership_check' @(
         'Alloy rejected both startup attempts and released ownership', 'Alloy startup ownership verified')
 
+    Invoke-IntegratedHostCheck 'model_reload_check' @(
+        'CX material-only model reload verified', 'CX material edits retired') @('--', '--material')
     Invoke-IntegratedHostCheck 'caster_world_check' @(
         'Alloy client caster recovery verified', 'Alloy installed caster world verified')
     $env:NWNANALOG_WEATHER_INPUTS = Join-Path $run 'environment_inputs.json'

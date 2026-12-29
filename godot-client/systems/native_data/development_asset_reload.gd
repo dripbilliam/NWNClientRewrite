@@ -9,7 +9,9 @@ const MaterialRecipe = preload("res://systems/native_data/programmed_material_re
 const EnhancedMaterialSource = preload("res://systems/native_data/enhanced_material_source.gd")
 const TextureController = preload("res://systems/native_data/native_texture_controller.gd")
 const Types = {"tga":3, "dds":2033, "ktx":2073, "mdl":2002, "wok":2016, "mtr":2072, "txi":2022, "ttf":2074}
-const ModelTypes = [2002, 2016]
+# The CX model reload entry takes direct model keys and changed material names.
+const MATERIAL := 2072
+const ModelTypes = [2002, 2016, MATERIAL]
 const Rasters = [3, 2033, 2073]
 const RASTER_EXTENSIONS = ["tga", "dds", "ktx"]
 const FONT_OWNERS := &"native_development_font_owners"
@@ -218,7 +220,7 @@ static func _prepare_file(base: String, row: Dictionary, prior: Dictionary, base
 		if alloy_model:
 			# The selected installed bytes will be probed by CX after removal.
 			var sources: Array[String] = baseline.resource_alias_sources(name, type)
-			if not sources.is_empty() and not baseline.has_resource(sources[0], type):
+			if type != MATERIAL and not sources.is_empty() and not baseline.has_resource(sources[0], type):
 				result.error = "The file was deleted and no replacement is available."
 			return result
 		if not baseline.has_resource(name, type):
@@ -249,7 +251,7 @@ static func _prepare_file(base: String, row: Dictionary, prior: Dictionary, base
 		digest.start(HashingContext.HASH_SHA256)
 		digest.update(bytes)
 		result.entry = {"bytes":bytes, "identity":digest.finish().hex_encode()}
-		if type == 2072: result.entry.material_inputs = _material_inputs(bytes)
+		if type == MATERIAL and not alloy_model: result.entry.material_inputs = _material_inputs(bytes)
 	return result
 
 static func _validate_raster_removals(output: Array[Dictionary], prior: Dictionary, baseline, decoder: Node) -> void:
@@ -292,7 +294,8 @@ static func _validate_material_inputs(output: Array[Dictionary], prior: Dictiona
 		if not row.error.is_empty(): continue
 		if row.entry.is_empty(): proposed.erase(row.key)
 		else: proposed[row.key] = row.entry
-		if row.type == 2072: pending_materials.append(row)
+		if row.type == MATERIAL and (row.entry.has("material_inputs") or row.has("fallback_material_inputs")):
+			pending_materials.append(row)
 	if pending_materials.is_empty(): return
 	var candidate = baseline.development_candidate(proposed)
 	var checked: Dictionary = {}
@@ -536,20 +539,22 @@ func _can_admit(key: String, old_size: int, new_size: int) -> bool:
 static func _model_key(name: String, type: int) -> String:
 	return name + ".wok" if type == 2016 else name
 
-func reload_alloy_alias(source, target_world: Node, name: String, type: int) -> void:
+func reload_alloy_alias(source, target_world: Node, name: String, type: int, shared_texture := false) -> void:
 	if not alloy_output or type not in ModelTypes: return
 	if catalog != source:
 		close()
 		catalog = source
 	set_world(target_world)
 	if not _has_live_world(): return
-	_alloy_alias_keys[_model_key(name, type)] = true
+	var key := name + ":" + str(type)
+	_alloy_alias_keys[key] = {"name":name, "type":type,
+			"texture":shared_texture or _alloy_alias_keys.get(key, {}).get("texture", false)}
 	set_process(true)
 
-func _reload_models(keys: Array[String]) -> String:
+func _reload_models(keys: Array[String], materials: Array[String] = [], textures: Array[String] = []) -> String:
 	if not ClassDB.class_has_method(&"NwnAlloy", &"reload_models"):
 		return "Missing Alloy model reload binding."
-	var result: String = ClassDB.class_call_static(&"NwnAlloy", &"reload_models", world.generation, keys)
+	var result: String = ClassDB.class_call_static(&"NwnAlloy", &"reload_models", world.generation, keys, materials, textures)
 	if result.is_empty() or result.begins_with("applied_with_error "):
 		alloy_models_reloaded.emit(world)
 	return result
@@ -573,7 +578,14 @@ func _refresh_alloy_models() -> void:
 		if not sources.is_empty() and (was_visible or \
 				catalog.location(sources[0], edit.type).get("layer", {}).get("kind") == "development"):
 			for name in sources: keys.append(_model_key(name, edit.type))
-		var error := "" if keys.is_empty() else _reload_models(keys)
+		var error := ""
+		if not keys.is_empty():
+			if edit.type == MATERIAL:
+				var textures: Array[String] = []
+				for name in keys:
+					if _alloy_alias_keys.get(name + ":" + str(MATERIAL), {}).get("texture", false): textures.append(name)
+				error = _reload_models([], keys, textures)
+			else: error = _reload_models(keys)
 		# CX may have replaced the live root before a child failed to load.
 		# Keep the catalog consistent with the published root in that case.
 		var applied := error.begins_with("applied_with_error ")
@@ -584,7 +596,8 @@ func _refresh_alloy_models() -> void:
 			if entries.has(key): resident_bytes -= entries[key].bytes.size()
 			if not edit.entry.is_empty(): resident_bytes += edit.entry.bytes.size()
 			entries = proposed
-			for name in keys: _alloy_alias_keys.erase(name)
+			if not keys.is_empty():
+				for name in sources: _alloy_alias_keys.erase(name + ":" + str(edit.type))
 			if applied:
 				failure = "Alloy applied %s with errors. " % key + error.trim_prefix("applied_with_error ")
 			else:
@@ -593,8 +606,13 @@ func _refresh_alloy_models() -> void:
 		if failure.is_empty(): failure = "Alloy reload failed. Restored the previous catalog entry for " + key + ". " + error
 	if _alloy_edits.is_empty() and not _alloy_alias_keys.is_empty():
 		var keys: Array[String] = []
-		keys.assign(_alloy_alias_keys.keys())
-		var error := _reload_models(keys)
+		var materials: Array[String] = []
+		var textures: Array[String] = []
+		for change: Dictionary in _alloy_alias_keys.values():
+			if change.type == MATERIAL: materials.append(change.name)
+			else: keys.append(_model_key(change.name, change.type))
+			if change.texture: textures.append(change.name)
+		var error := _reload_models(keys, materials, textures)
 		if error != "area_pending":
 			_alloy_alias_keys.clear()
 			if not error.is_empty():

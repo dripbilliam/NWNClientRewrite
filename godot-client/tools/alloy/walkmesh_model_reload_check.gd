@@ -11,7 +11,7 @@ func _floor_at(generation: int, mask: int, height: float) -> bool:
 	return _expect(result.is_empty() and absf(p[0].z-height) < 0.001, "reloaded walkmesh " + str([result,p,height]))
 
 func _replace(generation: int, keys: Array, tiles: int, walks: int) -> bool:
-	var error: String = ClassDB.class_call_static(Output.BACKEND, &"reload_models", generation, keys)
+	var error: String = ClassDB.class_call_static(Output.BACKEND, &"reload_models", generation, keys, [], [])
 	if not _expect(error.is_empty(), "CX model replacement " + error): return false
 	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(Output.BACKEND, &"stats"))
 	return _expect(stats.modelReload.tiles == tiles and stats.modelReload.walkmeshes == walks

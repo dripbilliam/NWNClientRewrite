@@ -123,6 +123,47 @@ func _missing_child_edit(nested: PackedByteArray) -> bool:
 	return _check(_world.refreshes == 0 and _terrain.assets.serial == 0
 			and _watch.presentation.is_empty() and _watch.queued_refresh.is_empty(), "legacy child reload")
 
+const MATERIAL := "ttr01_grass02"
+const MTR := MATERIAL + ".mtr"
+
+func _material_result(calls: int, tiles: int) -> bool:
+	var check: String = ClassDB.class_call_static(BACKEND, &"check_static_count", GENERATION, 0, 0)
+	if not _check(check.is_empty(), "material reload residency " + check): return false
+	var current: Dictionary = _stats().modelReload
+	print("CX material edit ", current)
+	return _check(current.calls == calls and current.tiles == tiles and current.swapped == tiles
+			and current.children == 0 and current.walkmeshes == 0 and current.statics == 0
+			and _world.refreshes == 0 and _watch.presentation.is_empty() and _watch.queued_refresh.is_empty()
+			and _watch._alloy_alias_keys.is_empty(), "unexpected material reload " + str(current))
+
+func _material_edits() -> bool:
+	# The installed TTR01_G01_01 cells use the same grass texture without an MTR.
+	if not _check(_catalog.has_resource(MATERIAL, 2033) and not _catalog.has_resource(MATERIAL, 2072),
+			"unexpected installed grass material"): return false
+	for bad in [[GENERATION - 1, [MATERIAL]], [GENERATION, [""]], [GENERATION, [7]]]:
+		var rejected: String = ClassDB.class_call_static(BACKEND, &"reload_models", bad[0], [], bad[1], [])
+		if not _check(not rejected.is_empty() and rejected != "area_pending", "accepted stale or invalid material"): return false
+	var mismatch: String = ClassDB.class_call_static(BACKEND, &"reload_models", GENERATION, [], [MATERIAL], ["other"])
+	if not _check(mismatch.contains("changed material"), "unrelated texture reset accepted " + mismatch): return false
+	var simple := "renderhint none\n".to_ascii_buffer()
+	var tangent := "renderhint normaltangents\n".to_ascii_buffer()
+	if not await _edit(MTR, simple) or not _material_result(1, 0): return false
+	if not await _edit(MTR, tangent) or not _material_result(2, 2): return false
+	if not await _edit(MTR, tangent + "\n".to_ascii_buffer()) or not _material_result(3, 2): return false
+	# Redirect another live surface to the same file. Only its changed logical
+	# resref should reach CX. Exercise the server visual alias as well as MTR.
+	for change in [["S",Catalog.VISUAL_ALIAS_TYPE,4], ["C",2072,5]]:
+		var source := "ttr01_stone06"
+		if not _check(_catalog.apply_resource_alias(change[0], change[1], source, MATERIAL), "grass alias"): return false
+		_watch.reload_alloy_alias(_catalog, _world, source, 2072, change[1] == Catalog.VISUAL_ALIAS_TYPE)
+		if not await _settle() or not _material_result(change[2], 4): return false
+	if not _catalog.apply_resource_alias("C", Catalog.VISUAL_ALIAS_TYPE, "ttr01_stone06"): return false
+	if not await _edit(MTR, PackedByteArray()) or not _material_result(6, 4): return false
+	if not _check(_watch.resident_bytes == 0 and _watch.entries.is_empty() and not _catalog.has_resource(MATERIAL, 2072),
+			"deleted material remained in the catalog"): return false
+	print("CX material-only model reload verified")
+	return true
+
 func _exercise() -> bool:
 	var ramp := _catalog.get_resource("ttr01_a02_01", 2002)
 	var replacement_wok := _catalog.get_resource("ttr01_a02_01", 2016)
@@ -134,7 +175,7 @@ func _exercise() -> bool:
 	_watch.alloy_output = true
 	_watch.configure(_catalog, _world, _folder, "", [MDL])
 	if not await _settle(true): return false
-	var pending: String = ClassDB.class_call_static(BACKEND, &"reload_models", GENERATION, [TILE])
+	var pending: String = ClassDB.class_call_static(BACKEND, &"reload_models", GENERATION, [TILE], [], [])
 	if not _check(pending == "area_pending" and _watch.last_status.begins_with("Queued")
 			and _watch._alloy_edits.size() == 1 and _watch.entries.is_empty() and _watch.resident_bytes == 0
 			and _catalog.get_resource(TILE, 2002) == _original, "pre-grid edit escaped " + _watch.last_status): return false
@@ -144,9 +185,10 @@ func _exercise() -> bool:
 		if _terrain.alloy_tiles_ready: break
 	if not _check(_terrain.alloy_tiles_ready, "unfinished terrain grid"): return false
 	if not await _result(false): return false
-	var stale: String = ClassDB.class_call_static(BACKEND, &"reload_models", GENERATION - 1, [TILE])
+	var stale: String = ClassDB.class_call_static(BACKEND, &"reload_models", GENERATION - 1, [TILE], [], [])
 	if not _check(stale.contains("stale area"), "stale reload " + stale): return false
 	if not _verify(0, 0, 0, _original, _original_wok): return false
+	if "--material" in OS.get_cmdline_user_args(): return await _material_edits()
 	if not await _edit(MDL, ramp): return false
 	if not _verify(1, 0, 0, ramp, _original_wok): return false
 	if not await _edit(MDL, corrupt, false): return false
@@ -223,7 +265,7 @@ func _run_reload() -> void:
 				_check(retired.get("tiles") == 0 and retired.get("textureReferences") == 0 and models.get("before", 0) > 0
 					and models.before == models.evicted and models.remaining == 0 and models.indexed == 0 and models.held == [],
 					"reload owners survived retirement " + str(models))
-				error = ClassDB.class_call_static(BACKEND, &"reload_models", GENERATION, [TILE])
+				error = ClassDB.class_call_static(BACKEND, &"reload_models", GENERATION, [TILE], [], [])
 				_check(error == "area_pending", "retired area accepted reload " + error)
 		_call(&"shutdown")
 	_watch.free()
@@ -231,11 +273,12 @@ func _run_reload() -> void:
 	_world.free()
 	_terrain.free()
 	if created:
-		for filename in [MDL, WOK]:
+		for filename in [MDL, WOK, MTR]:
 			var path := _folder.path_join(filename)
 			if FileAccess.file_exists(path): _check(DirAccess.remove_absolute(path) == OK, "remove " + filename)
 		_check(DirAccess.remove_absolute(_folder) == OK, "remove isolated dev directory")
 	if not _failed and _check(_finished, "incomplete model reload sequence"):
-		if _missing_child: print("Alloy missing child reload reported and retired")
+		if "--material" in OS.get_cmdline_user_args(): print("CX material edits retired")
+		elif _missing_child: print("Alloy missing child reload reported and retired")
 		else: print("Alloy model reload verified, two installed tiles, 8 MDL and 4 WOK replacements, four nested references released")
 	quit(1 if _failed else 0)

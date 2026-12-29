@@ -13,9 +13,9 @@ func _publish_statics(stream: AreaStream, generation: int, rows: Array, original
 	if not _check(count == 4, "expected four full wagons"): return false
 	count += EXTERIOR.size()
 	for invalid in [[],[""],[7],["missing_prop_404"]]:
-		var failure: String = ClassDB.class_call_static(BACKEND, &"reload_models", generation, invalid)
+		var failure: String = ClassDB.class_call_static(BACKEND, &"reload_models", generation, invalid, [], [])
 		if not _check(not failure.is_empty() and failure != "area_pending","invalid reload admitted"): return false
-	var stale: String = ClassDB.class_call_static(BACKEND, &"reload_models", generation-1, ["plc_g01"])
+	var stale: String = ClassDB.class_call_static(BACKEND, &"reload_models", generation-1, ["plc_g01"], [], [])
 	if not _check(not stale.is_empty() and stale != "area_pending" and _stats().modelReload.calls == 0, "stale edit"): return false
 	# Server aliases also reach CX without a selected development folder.
 	var updates_owner := preload("res://systems/native_data/development_asset_reload.gd").new()
@@ -35,7 +35,7 @@ func _publish_statics(stream: AreaStream, generation: int, rows: Array, original
 			# Two installed fx_ref occurrences per owner. Only the child
 			# is edited here. CX discovers interior and exterior static trees.
 			if not _check(updates.children == count * 2, "missing reference owners " + str(updates)): return false
-			var error: String = ClassDB.class_call_static(BACKEND, &"reload_models", generation, ["fx_ref"])
+			var error: String = ClassDB.class_call_static(BACKEND, &"reload_models", generation, ["fx_ref"], [], [])
 			if not _check(error.is_empty(), "referenced model reload " + error): return false
 			n += 1
 			updates = _stats().modelReload
@@ -52,7 +52,7 @@ func _publish_statics(stream: AreaStream, generation: int, rows: Array, original
 		keys.append(name)
 		cells += stream.definition.models[name].size()
 		if catalog.has_resource(name, 2016): keys.append(name + ".wok")
-	var changed: String = ClassDB.class_call_static(BACKEND, &"reload_models", generation, keys)
+	var changed: String = ClassDB.class_call_static(BACKEND, &"reload_models", generation, keys, [], [])
 	if not _check(changed.is_empty(), "live cell models " + changed): return false
 	var swaps: Dictionary = _stats().modelReload
 	if not _check(swaps.tiles == cells and swaps.statics == n * count and swaps.calls == n + 1,

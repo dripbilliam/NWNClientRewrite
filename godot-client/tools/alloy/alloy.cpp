@@ -257,7 +257,7 @@ struct Client {
  int (*pre_browser_text)(int, int, char*, int, int*);
  decltype(pre_main_close) pre_browser_close;
  int (*open_area)(int, int, int, double, int, ReadFn, KindFn, LocateFn, TextureFileFn, NamesFn);
- int (*reload_models)(int, const char* const*, int);
+ int (*reload_models)(int, const char* const*, int, const char* const*, int, const char* const*, int);
 #ifdef NWNANALOG_TEXTURE_CHECK
  int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, NamesFn, int64_t, ItemSlots, MenuStore, SelfAction, void*, InventorySink);
 #else
@@ -3392,7 +3392,7 @@ Method methods[] = {
  {Op::PreBrowserText, "pre_browser_text", "ii", {"view", "slot"}},
  {Op::PreBrowserClose, "pre_browser_close", "i", {"view"}},
  {Op::BeginArea, "begin_area", "iiifio", {"generation", "width", "height", "transition", "profile", "catalog"}},
- {Op::ReloadModels, "reload_models", "ia", {"generation", "keys"}},
+ {Op::ReloadModels, "reload_models", "iaaa", {"generation", "keys", "materials", "textures"}},
 #ifdef NWNANALOG_TEXTURE_CHECK
  {Op::CheckCatalog, "check_catalog_menu", "oo", {"catalog", "menu"}},
 #else
@@ -4493,19 +4493,25 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::ReloadModels: {
    if (!catalog) return "area_pending";
-   Variant keys(args[1]);
-   const auto n = Variant(keys, "size", nullptr, 0).integer();
-   if (n < 0 || n > INT32_MAX) return "Invalid Alloy model key count";
-   // Preserve the source names and keep their UTF-8 storage stable until the call returns.
-   std::vector<std::string> names(static_cast<size_t>(n));
-   std::vector<const char*> pointers(static_cast<size_t>(n));
-   for (int i = 0; i < n; ++i) {
-    Variant key(keys, i);
-    if (type_of(key.data) != GDEXTENSION_VARIANT_TYPE_STRING) return "Expected string Alloy model keys";
-    names[i] = Text(key.data).bytes();
-    pointers[i] = names[i].c_str();
+   // Preserve the lists of resrefs and their UTF-8 storage through the synchronous call.
+   std::vector<std::string> names[3];
+   std::vector<const char*> pointers[3];
+   for (int list = 0; list < 3; ++list) {
+    Variant keys(args[1 + list]);
+    const auto n = Variant(keys, "size", nullptr, 0).integer();
+    if (n < 0 || n > INT32_MAX) return "Invalid Alloy reload key count";
+    names[list].resize(static_cast<size_t>(n));
+    pointers[list].resize(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+     Variant key(keys, i);
+     if (type_of(key.data) != GDEXTENSION_VARIANT_TYPE_STRING) return "Expected string Alloy reload keys";
+     names[list][i] = Text(key.data).bytes();
+     pointers[list][i] = names[list][i].c_str();
+    }
    }
-   rc = client.reload_models(integers[0], pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n));
+   rc = client.reload_models(integers[0], pointers[0].data(), static_cast<int>(pointers[0].size()),
+                             pointers[1].data(), static_cast<int>(pointers[1].size()),
+                             pointers[2].data(), static_cast<int>(pointers[2].size()));
    break;
   }
 #if defined(NWNANALOG_STANDALONE) && !defined(NWNANALOG_TEXTURE_CHECK)
