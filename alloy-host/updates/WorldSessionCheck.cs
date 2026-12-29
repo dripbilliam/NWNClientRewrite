@@ -347,6 +347,7 @@ internal static unsafe class WorldSessionCheck
             if (!SceneDb.Objects.Valid(placed) || ModelCache.RefsOf(model) == 0)
                 throw new InvalidDataException("CX rejected the placed model.");
             Console.WriteLine($"CX placed {model.Name} parts={SceneDb.ObjPartCount[placed.Index]}");
+            if (groundClick != null) ModelReloadCheck.Run(source, scene, world, placed, create, groundClick);
             glow.Start(log, scene, world, placed);
             SceneDb.CamFollow[camera.Index] = placed;
             if (drive == null) WindSessionCheck.Camera(camera);

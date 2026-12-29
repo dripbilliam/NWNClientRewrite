@@ -815,6 +815,9 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX ground click mask=[0-9a-f]+ surface=\d+ face=\d+ below=True excluded=miss short=miss outside=miss plane=0 tile=retired scene=retired$').Count -ne 2) {
         throw "Missing ground click or retired walkmesh checks in $sessionLog."
     }
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX model reload swaps=\d+ tile=ttr01_g01_01 static=plc_x0_jar mobile=.+ gate=disabled old=unheld rejected=quiet ground=retained$').Count -ne 2) {
+        throw "Missing installed model reload or subtree restoration in $sessionLog."
+    }
     if ($env:NWNANALOG_CHECK_PRISMS) {
         $exitIds = Get-Content -Raw -LiteralPath $env:NWNANALOG_CHECK_PRISMS | ConvertFrom-Json
         $seen = @(Select-String -LiteralPath $sessionLog -Pattern '^CX trigger id=(\d+) outline=4 faces=2 rejected=7 duplicate=quiet readd=owned revoke=clean rust=clean$' |

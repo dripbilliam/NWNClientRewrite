@@ -33,6 +33,13 @@ internal sealed class GroundClickCheck
             throw new InvalidDataException("Unexpected floor outside the walk mask or segment.");
     }
 
+    internal void Reloaded()
+    {
+        if (!GroundClick.Cast(_scene, _from, _to, _walk, out var hit) ||
+            hit.Obj != _hit.Obj || hit.Surface != _hit.Surface || hit.Face != _hit.Face || hit.Point != _hit.Point)
+            throw new InvalidDataException("The reloaded walkmesh lost the installed ground hit.");
+    }
+
     internal void WithoutTile()
     {
         long plane = HitTest.GroundHits;
