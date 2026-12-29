@@ -175,10 +175,30 @@ static func run(check, world, visit: Dictionary) -> String:
 		return await _self_tell(check, world, visit, closed)
 	return ""
 
+static func gear_center(chat: Dictionary, version: int) -> Vector2:
+	if version == 18:
+		var rect: Array = chat.gearRect
+		return (Vector2(rect[0], rect[1]) + Vector2(rect[2], rect[3])) * 0.5
+	# The pinned 0.16 baseline reports a square at the end of its tab row.
+	return Vector2(chat.x + chat.w - chat.gear / 2, chat.y + chat.gear / 2)
+
 static func _settings(check, world, visit: Dictionary, chat: Dictionary) -> String:
 	var session = check.session
 	var window: Window = session.root
-	_click(window, Vector2(chat.x + chat.w - chat.gear / 2, chat.y + chat.gear / 2))
+	# Let CX update the header before using its current gear bounds.
+	var version: int = session._alloy_renderer.area_clock_version
+	var transform := window.get_final_transform().affine_inverse()
+	var hover := InputEventMouseMotion.new()
+	hover.position = transform * gear_center(chat, version)
+	hover.global_position = hover.position
+	window.push_input(hover, true)
+	var shown := await _sample(check, world, visit, false, 0, chat.view)
+	if shown.is_empty(): return "Chat retired before gear press"
+	var gear := gear_center(shown, version)
+	visit.chatInput.gear = [gear.x, gear.y]
+	if session.gameplay_ui.chat._stock_gui_hit(transform * gear, false):
+		return "A stock control covers the CX chat gear"
+	_click(window, gear)
 	var opened := await _sample(check, world, visit, false, 0, chat.view)
 	if opened.is_empty() or opened.panel == null: return "CX settings did not open on the gear"
 	var rect: Array = opened.panel

@@ -43,7 +43,7 @@ static func _close_under_chat(check, world, visit: Dictionary, state: Dictionary
 	var chat: Dictionary = state.chat
 	var window: Window = session.root
 	var transform := window.get_final_transform().affine_inverse()
-	var gear := transform * Vector2(chat.x + chat.w - chat.gear / 2, chat.y + chat.gear / 2)
+	var gear := transform * preload("res://tools/alloy/chat_check.gd").gear_center(chat, session._alloy_renderer.area_clock_version)
 	var before: Vector2 = panel.position
 	var center := button.get_global_transform_with_canvas() * (button.size * 0.5)
 	panel.position += (gear - center).round()

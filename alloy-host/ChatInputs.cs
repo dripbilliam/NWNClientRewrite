@@ -571,6 +571,14 @@ internal sealed unsafe partial class ChatConnection
         foreach (var window in UiHost.Windows)
             if (ChatService.OwnsStandaloneWindow(window) && window.EscArea?.Invoke() is { } box)
                 panel = [box.X, box.Y, box.W, box.H];
+#if NWNANALOG_STANDALONE
+        float[]? gearRect = null;
+        if (main != null && ChatService.StandaloneAreaActive)
+        {
+            main.GearRect(out float left, out float top, out float right, out float bottom);
+            gearRect = [left, top, right, bottom];
+        }
+#endif
         var (textCommands, skinCommands, portraits) = ChatDrawCounts.Read(main);
         return new
         {
@@ -580,7 +588,13 @@ internal sealed unsafe partial class ChatConnection
             stockPresses = StockPresses, stockWheels = StockWheels, stockConsumed = StockConsumed,
             active = ChatService.StandaloneAreaActive, keyboard = ChatService.WantsKey,
             editing = ChatService.IsTyping, length = ChatService.Edit.Length,
-            panel, gear = ChatWindow.GearW, foreground = !CX.Framework.DesktopNotify.Background,
+            panel,
+#if NWNANALOG_STANDALONE
+            gearRect,
+#else
+            gear = ChatWindow.GearW,
+#endif
+            foreground = !CX.Framework.DesktopNotify.Background,
             voice = VoiceStats(),
             pending = Events.Count, x = main?.X, y = main?.Y, w = main?.W, h = main?.H
         };
