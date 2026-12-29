@@ -180,9 +180,15 @@ internal sealed partial class LiveArea
         foreach (var obj in _props.Values)
         {
             if (!SceneDb.HitObjStatic[obj.Index]) FreeProp(obj);
+            else
+            {
+                // The scene owns the placement, but the extra animation
+                // source must be released while its Gob is still valid.
+                DbAnim.RemoveAddInAnimations(obj);
 #if !NWNANALOG_STANDALONE
-            else _placeables.Remove(obj);
+                _placeables.Remove(obj);
 #endif
+            }
         }
         _staticProgramOwners.Clear();
         _props.Clear();
