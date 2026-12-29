@@ -2333,6 +2333,14 @@ The project reader alone cannot supply the private FilterChannel.Word call. It c
 
 I verified `origin/main` at `a34495dc72e10395bc66fc6805b1267338152367` and the matching standalone bundle `4fef6aec342987ac6c8c1df2f6b5a72df79b2746` before approving the following change. The installed check repeated the result eight times across two catalogs. I approve only a standalone binding at the existing `FilterChannel.Word` call on `nwnanalog/update-v0186`. The separate NWNAnalog `ChatService.Bridge.cs` supplies access to the active chat connection's existing six-word reader. Its lifetime ends at area release and disconnect. Keep `Native.TlkText` unchanged for the original game. Preserve channel selection, tab and filter logic, notification decisions, settings, input, UI drawing, and the pristine checkout.
 
+### 330. Verify #18 door placement and visual transforms on v0.18.6
+
+The type 10 creation record and update mask 0x100000 carry visualTransform. The client supplies only the raw door placement. CX DoorFade.LocalBounds uses that raw position and orientation. HitTest needs the adjusted PartWorld. Baking the visual offset into the placement would move the fade test and duplicate CX composition.
+
+In installed door_picking_check f9da2a9a on project c783796e and unchanged standalone 147b58a5, live-51852, the project supplied a 90 degree rotation and 3.5 metre lift through the installed t_door01 shell's original Gob slot 28. Slot 29 returned every one of the 640 bytes. Both LerpFloatRefresh and LerpFloatLerped were absent. VisualXform.Adjust left the position at (4, 5, 0). The separate effect reader is restricted to effect owners by §99. An effect serial cannot identify a gameplay door.
+
+The proposed scope is to use that existing reader with the actual root channels of a disclosed dynamic door, through a separate NWNAnalog door bridge. Bind on admission or changed declaration, restore identity on reset, and release before withdrawal or rollback. No CX edits, new hook, computed pose, change to the fade or picking rules, or change to the original executable.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
