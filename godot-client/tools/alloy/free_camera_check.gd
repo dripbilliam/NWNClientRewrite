@@ -187,7 +187,7 @@ static func _native_look(session, renderer, proof: Dictionary, center: Vector2) 
 static func _require_pointer() -> bool:
 	return OS.get_environment("NWNANALOG_ALLOY_FLIGHT_POINTER") == "1"
 
-static func _windows_pointer(window: Window, pos: Vector2, held: bool) -> bool:
+static func _windows_pointer(window: Window, pos: Vector2, held: bool, waiting := false) -> bool:
 	if not window.has_focus() or window.current_screen == DisplayServer.get_primary_screen(): return false
 	var hwnd := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, window.get_window_id())
 	var pixel := Vector2i((window.get_final_transform() * pos).floor())
@@ -196,8 +196,31 @@ static func _windows_pointer(window: Window, pos: Vector2, held: bool) -> bool:
 	var code := OS.execute("py.exe", ["-3.12", probe, str(hwnd), str(OS.get_process_id()),
 			str(int(held)), str(pixel.x), str(pixel.y)], out, true)
 	if code == 0 and "".join(out).strip_edges() == ("Captured" if held else "Free"): return true
-	push_error("Windows pointer check failed ", out)
+	if not waiting: push_error("Windows pointer check failed ", out)
 	return false
+
+# Do not disturb earlier tooltip or loading checks to position the mouse.
+# Let the operator place it once the flight camera owns this exact visit.
+static func _wait_for_pointer(check, world, visit: Dictionary, initial: Dictionary, proof: Dictionary) -> String:
+	var window: Window = check.session.root
+	var until := mini(check.deadline - 500, Time.get_ticks_msec() + 15000)
+	var issue := "Missing focused camera pointer"
+	proof.awaitingPointer = true
+	check._record()
+	while Time.get_ticks_msec() < until:
+		await check.session.process_frame
+		if not _current(check, world, visit, initial) or not initial.renderer.free_active():
+			issue = "Lost camera ownership during pointer placement"
+			break
+		var pos := window.get_mouse_position()
+		if not window.has_focus() or not window.get_visible_rect().has_point(pos): continue
+		if _windows_pointer(window, pos, false, true):
+			issue = ""
+			break
+		await check.session.create_timer(0.2).timeout
+	proof.erase("awaitingPointer")
+	if not check.session.closing: check._record()
+	return issue
 
 static func _pointer(session, renderer, proof: Dictionary) -> String:
 	var window: Window = session.root
@@ -558,6 +581,8 @@ static func run(check, world, visit: Dictionary) -> String:
 	issue = await _enter(check, world, visit, initial, proof)
 	if not issue.is_empty(): return issue
 	issue = await _observe(check, world, visit, initial, proof, "entry")
+	if issue.is_empty() and _require_pointer():
+		issue = await _wait_for_pointer(check, world, visit, initial, proof)
 	if issue.is_empty(): issue = _pointer(session, initial.renderer, proof)
 	if issue.is_empty() and initial.renderer.area_clock_version == 18 and proof.has("interruptions"):
 		issue = await _editor(check, world, visit, initial, proof)
