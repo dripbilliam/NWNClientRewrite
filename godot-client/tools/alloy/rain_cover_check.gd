@@ -10,27 +10,14 @@ var _cover: Dictionary = {}
 func _probe(generation: int, p: Vector3) -> String:
 	return ClassDB.class_call_static(BACKEND, &"check_cover_open",generation,p.x,p.y,p.z)
 
-func _light(clock: AreaEnvironment, gen: int, dusk: bool) -> bool:
-	var area: Dictionary = _areas[_visits].area
-	var fields: Dictionary = area.fields
-	# Use the ordinary ClientArea receiver and the same gameplay camera input as live entry.
-	if not is_instance_valid(clock.camera):
-		clock.camera = Camera3D.new()
-		clock.add_child(clock.camera)
-	if not _check(clock.receive({"revision":2 if dusk else 1, "state":{"fields":fields, "elapsed":60.0,
-			"minutesPerHour":2.0, "time":{"timeOfDay":4 if dusk else 0}}}), "Chapter 1 area lighting"): return false
-	if not _check(not clock.sample.is_empty() and (not dusk or clock.sample.shadow == 0.0),
-			"missing CX area palette"): return false
-	var ambient: Array = clock.sample.ambient
-	var diffuse: Array = clock.sample.diffuse
-	var direction := clock.area_to_light()
-	var night: bool = clock.sample.isNight
-	var error: String = ClassDB.class_call_static(BACKEND, &"area_lights",gen,int(fields["8"]),int(night),
-			int(fields.a8 if night else fields.c8),ambient[0],ambient[1],ambient[2],diffuse[0],diffuse[1],diffuse[2],
-			direction.x,direction.y,direction.z,1.0,1.0,2.0)
-	return _check(error.is_empty(), "cover area lighting " + error)
+func _dusk(room: LiveWorld, clock: AreaEnvironment) -> bool:
+	if not _check(clock.receive({"revision":2, "state":{"fields":_areas[_visits].area.fields, "elapsed":60.0,
+			"minutesPerHour":2.0, "time":{"timeOfDay":4,"transition":0}}}), "Chapter 1 dusk"): return false
+	var error := clock.sample_cx_lighting(room, room.generation, 0.05)
+	return _check(error.is_empty() and not clock.sample.is_empty() and clock.sample.shadow == 0.0,
+			"CX dusk lighting " + error + " " + str(clock.sample))
 
-func _view(gen: int, x: float, interior := false, dark := false) -> bool:
+func _view(gen: int, x: float, interior := false, dark := false, wet := true) -> bool:
 	var error: String = ClassDB.class_call_static(BACKEND, &"camera",gen,x,15.0,16.0,1.0,0.0,0.0,0.0,45.0,0)
 	if error.is_empty(): error = ClassDB.class_call_static(BACKEND, &"check_environment_frame",gen)
 	if not _check(error.is_empty(), "cover submission " + error): return false
@@ -38,11 +25,12 @@ func _view(gen: int, x: float, interior := false, dark := false) -> bool:
 	var lighting: Dictionary = stats.lighting
 	_cover = lighting.rainCover
 	if not _check(stats.faults == 0 and stats.presents == 0 and _cover.focus and _cover.x == x
-			and _cover.layer == 4 and _cover.interior == interior and _cover.wanted != interior
-			and stats.coverFit != interior and _cover.fresh != interior, "cover frame " + str(_cover)): return false
-	if interior:
+			and _cover.layer == 4 and _cover.interior == interior and _cover.wanted == wet
+			and stats.coverFit == wet and _cover.fresh == wet, "cover frame " + str(_cover)): return false
+	if not wet:
 		return _check(not stats.coverRead and not stats.coverPending and _probe(gen,UNDER).is_empty(),
-				"interior inherited outdoor depth")
+				"dry area inherited cover depth")
+	if interior: return true
 	if dark:
 		return _check(lighting.sun and not lighting.sunShadows and lighting.diffuseR == 0 and _cover.cascades == 0,
 				"sun cascades during dusk " + str(_cover))
@@ -66,17 +54,23 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: 
 			and int(_areas[_visits].area.fields["8"]) == flags and interior == (_visits == 1)
 			and not initial.coverFit and not initial.coverRead and not initial.coverFresh
 			and _probe(gen,UNDER).is_empty() and not _probe(gen-1,UNDER).is_empty(), "inherited cover"): return false
-	if not _light(clock,gen,false) or not _publish_sky(room,clock,row,true): return false
+	if not _sample_area_light(room,clock,_areas[_visits].area) or not _publish_sky(room,clock,row,true): return false
+	if not _view(gen,9.0,interior,false,false): return false
+	var dry := _cover
 	var current: Array[int] = [-1]
 	var error: String = ClassDB.class_call_static(BACKEND, &"weather_placed",gen)
 	if error.is_empty(): error = ClassDB.class_call_static(BACKEND, &"area_weather",gen,1,100.0,current)
 	if not _check(error.is_empty() and current[0] == 0, "rain " + error): return false
 	var start: Dictionary = initial.lighting.rainCover
+	if not _check(dry.bakes == start.bakes and dry.held == start.held, "unexpected dry cover work"): return false
 	if not _view(gen,9.0,interior): return false
+	if not _check(_cover.bakes > start.bakes and _cover.centreX == 9.0,"missing initial wet bake"): return false
 	if interior:
-		if not _check(_cover.bakes == start.bakes and _cover.held == start.held, "interior cover ran"): return false
+		# Scripted weather drives cover independently of the sun flag.
+		var wet := _cover
+		if not _view(gen,9.0,true): return false
+		if not _check(_cover.held == wet.held+1 and _stats().coverRead, "missing indoor cover read"): return false
 	else:
-		if not _check(_cover.bakes > start.bakes and _cover.centreX == 9.0,"missing initial exterior bake"): return false
 		# Newly enrolled terrain can spend 180 frames in CX's dynamic set.
 		# Only ordinary frame submissions drive admission and the readback.
 		for tick in 240:
@@ -87,7 +81,7 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: 
 		if not _view(gen,10.0) or not _exposure(gen): return false
 		if not _check(_cover.bakes == first.bakes and _cover.held == first.held+1 and _cover.centreX == 9.0,
 				"small focus change discarded cover"): return false
-		if not _light(clock,gen,true) or not _view(gen,10.0,false,true): return false
+		if not _dusk(room,clock) or not _view(gen,10.0,false,true): return false
 		var previous := _cover
 		if not _view(gen,28.0,false,true): return false
 		if not _check(_cover.bakes == previous.bakes+1 and _cover.centreX == 28.0 and _cover.centreY == 15.0,
