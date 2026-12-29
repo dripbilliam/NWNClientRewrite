@@ -2217,6 +2217,12 @@ Verified origin/perf/alloy-renderer at ca33396ccf92e6f471bb94f54061737334a0b0f5 
 
 I approve only approval 15 highlight access in NWNAnalog alloy-host/DbTriggers.Highlight.Bridge.cs through the existing partial declaration. Require an absent game setter slot and a current #30 entry. Pass its real registered key, on, signed height and half to the unchanged OnSetHighlight using CX's generated AurPartTriggerSetHighlightFn. Keep all validation of the network fields in the existing producer and LiveTriggers. CX and Rust own the state and calculation. No new CX source edits, original game calls, color changes or drawing changes.
 
+### 311. Standalone trigger color and alpha access for #32
+
+Verified origin/perf/alloy-renderer at 4d1a0f101c7d3b5b775c594c78b077b2e85c685d with matching isolated bundle 3289359a48d8a5930913664a80316457d3622223 before this exception. DbTriggersService could not chain AurPartTriggerSetHighlightParams in the installed standalone process. The additional ordinary host caller using the generated function pointer type failed CS0122 at OnSetParams. Assigning Entry.Colour directly would replace CX's own operation. The earlier in-file helper is unnecessary with the partial declaration from #30.
+
+I approve only approval 15 color access through NWNAnalog alloy-host/DbTriggers.Params.Bridge.cs. Require the game slot to be absent, resolve the registered key for the current scene and object, then pass the RGB address and alpha synchronously to the original OnSetParams through AurPartTriggerSetHighlightParamsFn. The last two ABI positions are read only by the absent game chain and stay at default. No in-file CX changes, new native exports, manual enrollment, shader changes or drawing decisions.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

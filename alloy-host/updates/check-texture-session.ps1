@@ -825,6 +825,13 @@ foreach ($sessionLog in $log,$modelLog) {
         if (($highlighted -join ',') -ne "$a,$b,$a,$a") {
             throw "Missing native trigger highlight or withdrawal in $sessionLog."
         }
+        $colors = @(Select-String -LiteralPath $sessionLog -Pattern '^CX trigger params id=(\d+) default=blue hover=held preference=changed reset=blue blocked=clear enrolled=4 drawn=4 suppressed=([1-9]\d*) retired=quiet$' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value })
+        if (($colors -join ',') -ne "$a,$b,$a,$a" -or
+            !(Select-String -LiteralPath $sessionLog -SimpleMatch 'TriggerHighlight: the Vulkan area-transition highlight is LIVE -- 1 trigger(s), 4 outline point(s)' -Quiet) -or
+            (Select-String -LiteralPath $sessionLog -SimpleMatch 'TriggerHighlight: the Vulkan area-transition highlight NOT DRAWN' -Quiet)) {
+            throw "Missing native trigger colors or draw in $sessionLog."
+        }
     }
     $expectedMaps = @(
         "^CX tileset source='tdc01__ref01' texture=\d+ label='tex tdc01__ref01' stable=True on, tdc01__ref01, 1 area adopts$"

@@ -12,6 +12,7 @@ internal sealed unsafe class TriggerAdmissionCheck
     private readonly uint _id;
     private readonly DbTriggers.Entry _entry;
     private readonly long _version;
+    private readonly TriggerParamsCheck _params;
 
     internal static TriggerAdmissionCheck? Begin(DbId scene, DbId gui, bool second)
     {
@@ -70,8 +71,10 @@ internal sealed unsafe class TriggerAdmissionCheck
             DbTriggers.SetStandaloneHighlight(scene, _id, 1, height, 1))
             throw new InvalidDataException("Invalid exit inputs or accepted highlight before admission.");
 
+        _params = new TriggerParamsCheck(polygon, scene, _id);
         var first = Admit();
         Highlight(first, 1, height, 1, 0);
+        _params.Initial(first, gui, foreign);
         if (DbTriggers.SetStandaloneHighlight(gui, _id, 0, 9, 0) ||
             DbTriggers.SetStandaloneHighlight(scene, foreign, 0, 9, 0) ||
             DbTriggers.SetStandaloneHighlight(scene, 0, 0, 9, 0) ||
@@ -89,6 +92,7 @@ internal sealed unsafe class TriggerAdmissionCheck
             throw new InvalidDataException("CX accepted a withdrawn trigger highlight.");
         _entry = Admit();
         Highlight(_entry, 1, restoredHeight, 1, 0);
+        _params.Restored(_entry);
         Array.Clear(points);
         Array.Clear(order);
     }
@@ -101,6 +105,10 @@ internal sealed unsafe class TriggerAdmissionCheck
             DbTriggers.Version != before || DbTriggers.Count != 1 || DbTriggers.At(0) != entry)
             throw new InvalidDataException("CX trigger highlight or admission identity changed unexpectedly.");
     }
+
+    internal void BeforeFrame(int frame) => _params.BeforeFrame(_entry, frame);
+    internal void Presented(int frame) => _params.Presented(frame);
+    internal void Complete() => _params.Complete(_id);
 
     internal void BeforeRevoke()
     {
@@ -115,6 +123,7 @@ internal sealed unsafe class TriggerAdmissionCheck
     {
         if (DbTriggers.Count != 0 || DbTriggers.Version != version || RustHost.P17DbTriggerRemove(entry.Ptr))
             throw new InvalidDataException("A managed or Rust trigger survived removal.");
+        TriggerParamsCheck.Retired(entry);
         GC.KeepAlive(entry);
     }
 

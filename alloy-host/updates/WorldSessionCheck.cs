@@ -429,6 +429,7 @@ internal static unsafe class WorldSessionCheck
             for (int frame = 0; frame < 360; ++frame)
             {
                 water?.BeforeFrame();
+                trigger?.BeforeFrame(frame);
                 bool departingStrike = drive == "walk" && verifiedGrass;
                 WaitForCatalog();
                 Console.WriteLine("CX ready to draw: " + TexRegistry.Note());
@@ -620,6 +621,7 @@ internal static unsafe class WorldSessionCheck
                 frames.Run(FramePhase.PostPresent);
                 environment.Observe();
                 glow.Presented(frame);
+                trigger?.Presented(frame);
                 water?.Presented(frame);
                 if (frame == 0) EmitterSessionCheck.Check(brazier);
                 WindSessionCheck.Presented(frame, scene, camera);
@@ -700,6 +702,7 @@ internal static unsafe class WorldSessionCheck
             }
             environment.Presented();
             water?.Complete();
+            trigger?.Complete();
             if (!verifiedGrass) throw new InvalidDataException("The grass submission check never completed.");
             if (drive != null && (!driveSent || !driveReleased || !releasedOnFirstPresent))
                 throw new InvalidDataException($"CX missed the current {drive} input.");

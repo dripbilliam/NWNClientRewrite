@@ -29,6 +29,11 @@ class Target extends Node3D:
 		_highlight_color = color
 		params_changed.emit()
 
+	func highlight_params() -> Color:
+		var color: Color = _highlight_color if _highlight_color is Color else Color.BLUE
+		color.a = 0.25 if not floor_trap.is_empty() or _hovered else 0.0
+		return color
+
 	func set_hovered(hovered: bool) -> void:
 		if _hovered == hovered: return
 		_hovered = hovered
@@ -42,10 +47,9 @@ static func _highlight_enabled(replicated: Dictionary) -> bool:
 	return not flags is Array or flags.is_empty() or bool(flags[0])
 
 static func _params(generation: int, id: int, target: Target) -> String:
-	var trap := not target.floor_trap.is_empty()
-	var color: Color = target._highlight_color if target._highlight_color is Color else Color.BLUE
+	var color := target.highlight_params()
 	return ClassDB.class_call_static(&"NwnAlloy", &"trigger_params", generation, id,
-		color.r, color.g, color.b, 0.25 if trap or target._hovered else 0.0)
+		color.r, color.g, color.b, color.a)
 
 func _params_changed(id: int, target: Target) -> void:
 	if closed or _alloy_generation < 0 or instances.get(id) != target or target.is_queued_for_deletion(): return

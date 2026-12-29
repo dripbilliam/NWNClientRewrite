@@ -8,6 +8,49 @@ const INPUTS := "res://../.cache/alloy-host/"
 func _initialize() -> void:
 	quit(0 if _run() else 1)
 
+# Use the pending owner's production inputs without binding a renderer here.
+func _exit_params(receipts: Dictionary) -> Dictionary:
+	var world := preload("res://systems/native_render/live_world_pending_appearances.gd").new()
+	var picks := Registry.new()
+	var targets := preload("res://systems/native_render/transition_targets.gd").new()
+	var hover := preload("res://systems/native_render/world_hover_presentation.gd").new()
+	world.add_child(picks)
+	world.add_child(targets)
+	world.add_child(hover)
+	world.area_id = int(receipts.initial.areaId)
+	targets.configure(picks, world.area_id)
+	hover.configure(world, picks)
+	var result := {}
+	var id := int(receipts.initial.id)
+	if targets.receive([receipts.initial]) and targets.instances.has(id):
+		var target = targets.instances[id]
+		var geometry: Dictionary = target.pending_geometry
+		var points := []
+		for vertex: Vector3 in geometry.vertices:
+			points.append([vertex.x, vertex.y, vertex.z])
+		var values := [_rgba(target.highlight_params())]
+		hover.select({"id":id}, false)
+		values.append(_rgba(target.highlight_params()))
+		hover.select({"id":id}, false)
+		values.append(_rgba(target.highlight_params()))
+		picks.set_hilite_transition_color(Color(0.125, 0.75, 0.5))
+		values.append(_rgba(target.highlight_params()))
+		picks.set_hilite_transition_color(null)
+		values.append(_rgba(target.highlight_params()))
+		hover.select({"id":id}, true)
+		values.append(_rgba(target.highlight_params()))
+		if targets.receive([receipts.withdrawn], [], true) and not picks.native_owners.has(id) \
+				and targets.receive([receipts.restored], [], true) and targets.instances.has(id):
+			values.append(_rgba(targets.instances[id].highlight_params()))
+			result = {"points":points, "indices":Array(geometry.indices), "params":values}
+	hover.clear_surface()
+	targets.close()
+	world.free()
+	return result
+
+static func _rgba(color: Color) -> Array:
+	return [color.r, color.g, color.b, color.a]
+
 func _run() -> bool:
 	var path := OS.get_environment("NWNANALOG_INTERACT_EXITS")
 	if path.is_empty() or DisplayServer.get_name() != "headless": return false
@@ -16,17 +59,14 @@ func _run() -> bool:
 	var rows := {}
 	var source := Source.new()
 	for area in ["dense_a", "dense_b"]:
-		var geometry := preload("res://systems/native_data/transition_surface.gd").world_geometry(exits[area].initial)
-		if geometry.is_empty(): return false
-		var points := []
-		for vertex: Vector3 in geometry.vertices:
-			points.append([vertex.x, vertex.y, vertex.z])
-		rows[area] = {"prism":{"points":points, "indices":Array(geometry.indices),
-			"height":exits[area].initial.replicated.field40c,
-			"withdrawn":exits[area].withdrawn.replicated.interactionFlags,
-			"restored":exits[area].restored.replicated.interactionFlags,
-			"restoredHeight":exits[area].restored.replicated.field40c,
-			"signedControl":traps[area].hostile.replicated.field40c}}
+		var prism := _exit_params(exits[area])
+		if prism.is_empty(): return false
+		prism.height = exits[area].initial.replicated.field40c
+		prism.withdrawn = exits[area].withdrawn.replicated.interactionFlags
+		prism.restored = exits[area].restored.replicated.interactionFlags
+		prism.restoredHeight = exits[area].restored.replicated.field40c
+		prism.signedControl = traps[area].hostile.replicated.field40c
+		rows[area] = {"prism":prism}
 		for state in ["initial", "withdrawn", "restored", "hostile", "friendly"]:
 			var owner: Dictionary = exits[area].get(state, traps[area].get(state))
 			var row := source._interaction_thing(owner, int(owner.id), int(owner.objectType), false)
