@@ -253,6 +253,10 @@ try {
     Invoke-IntegratedHostCheck 'startup_ownership_check' @(
         'Alloy rejected both startup attempts and released ownership', 'Alloy startup ownership verified')
 
+    $env:NWNANALOG_WEATHER_INPUTS = Join-Path $run 'environment_inputs.json'
+    & node "$source/tools/alloy/weather_inputs.mjs" --install $game --environment --output $env:NWNANALOG_WEATHER_INPUTS
+    if ($LASTEXITCODE) { throw 'Failed to produce Chapter 1 tileset area packets.' }
+    Invoke-IntegratedHostCheck 'env_map_inputs_check' @('Alloy environment input activation verified')
     $env:NWNANALOG_WEATHER_INPUTS = Join-Path $run 'weather_inputs.json'
     & node "$source/tools/alloy/weather_inputs.mjs" --install $game --output $env:NWNANALOG_WEATHER_INPUTS
     if ($LASTEXITCODE) { throw 'Failed to produce Chapter 1 area packets.' }

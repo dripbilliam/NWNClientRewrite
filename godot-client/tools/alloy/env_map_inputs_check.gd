@@ -61,6 +61,26 @@ func _visit_set(catalog: Catalog, lights: Dictionary, name: String, generation: 
 			"SET still active after retirement " + str(retired.environmentMap)) \
 		and _reject_environment(generation, INDOOR_MAP, "retired SET")
 
+func _sample_environment_light(room: LiveWorld, name: String) -> bool:
+	var path := OS.get_environment("NWNANALOG_WEATHER_INPUTS")
+	if not _check(FileAccess.file_exists(path), "missing Chapter 1 environment packets"): return false
+	var packets: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not _check(packets.moduleName == "Chapter1.nwm" and packets.areas.size() == 3,
+			"wrong environment module"): return false
+	var definition: Dictionary = room.terrain.definition
+	for visit in packets.areas:
+		if visit.name != name: continue
+		if not _check(visit.area.resRef == name and visit.area.tileset == definition.tileset_name
+				and visit.area.width == definition.width and visit.area.height == definition.height,
+				"wrong ClientArea for " + name): return false
+		var clock := preload("res://systems/area_environment.gd").new()
+		room.add_child(clock)
+		clock.configure({}, room)
+		# These three AREs omit SkyBox. The received header owns that value.
+		clock.source = {"fields":visit.area.fields}
+		return _sample_area_light(room, clock, visit.area)
+	return _check(false, "no ClientArea for " + name)
+
 func _frame(generation: int) -> String:
 	var error: String = ClassDB.class_call_static(BACKEND, &"check_environment_frame", generation)
 	if not _check(error.is_empty(), "environment view " + error): return ""
@@ -91,9 +111,13 @@ func _exercise(stream: AreaStream, name: String, generation: int) -> bool:
 			and not room.has_method("_sync_material_screen_probe") and not room.has_method("_material_reflection_focus")
 			and stream.assets.serial == 0 and stream.instances.is_empty() and stream.requests.is_empty(),
 			"Godot environment or terrain work"): return false
-	error = ClassDB.class_call_static(BACKEND, &"area_lights", generation, int(stream.definition.area.Flags), 0, 0,
-			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
-	if not _check(error.is_empty(), "installed area lights " + error): return false
+	room.set_meta(&"alloy_area_clock", ClassDB.class_call_static(BACKEND, &"area_clock_version"))
+	if room.get_meta(&"alloy_area_clock") == 18:
+		if not _sample_environment_light(room, name): return false
+	else:
+		error = ClassDB.class_call_static(BACKEND, &"area_lights", generation, int(stream.definition.area.Flags), 0, 0,
+				0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
+		if not _check(error.is_empty(), "installed area lights " + error): return false
 	# CX takes the requested texture on the first view. A failed load can
 	# only be observed on a subsequent view once the worker result lands.
 	var state := _frame(generation)

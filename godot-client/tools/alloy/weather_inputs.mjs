@@ -13,7 +13,7 @@ import {decodeServerGameMessage} from '../../../src/network_game_messages.js';
 import {NetworkWorld} from '../../../src/network_world.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const {values} = parseArgs({options:{install:{type:'string'},output:{type:'string'},lightning:{type:'boolean'},dense:{type:'string'},'area-b':{type:'boolean'}}});
+const {values} = parseArgs({options:{install:{type:'string'},output:{type:'string'},lightning:{type:'boolean'},environment:{type:'boolean'},dense:{type:'string'},'area-b':{type:'boolean'}}});
 const install = path.resolve(values.install ?? process.env.NWNANALOG_CATALOG_TEST_INSTALL ?? path.resolve(root,'../FullDecomp/NwnRootInstall'));
 const cache = path.join(root,'.cache');
 const output = path.resolve(root,values.output ?? '.cache/alloy-host/weather_inputs.json');
@@ -112,7 +112,12 @@ async function weatherEdge(visit,type,on) {
 }
 
 let areas;
-if (values.dense) {
+if (values.environment) {
+  assert.ok(!values.dense && !values.lightning);
+  // Each installed ARE supplies its own ClientArea header. The environment
+  // check varies only the dungeon SET in isolated client catalogs.
+  areas = [await enter('map_m1q5j',121),await enter('map_m1q4q',122),await enter('townhouse1',123)];
+} else if (values.dense) {
   // Window checks use the unaltered module headers. Keep the Chapter 1
   // weather commands out of these packets.
   const [first,next] = values['area-b'] ? ['dense_b','dense_a'] : ['dense_a','dense_b'];

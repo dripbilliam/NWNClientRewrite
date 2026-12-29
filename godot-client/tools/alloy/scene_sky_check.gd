@@ -103,23 +103,6 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, replace: b
 		and _publish_sky(room, clock, 0, true) and _publish_sky(room, clock, row, false) \
 		and _publish_sky(room, clock, row, true)
 
-# Use the installed ClientArea packet and the normal area clock for lighting.
-# The sky sequence supplies its own physical slot changes after admission.
-func _sample_area_light(room: LiveWorld, clock: AreaEnvironment, area: Dictionary) -> bool:
-	if not _check(area.fields["8"] == room.terrain.definition.area.Flags and area.fields.e0 == clock.source.fields.e0,
-			"area header does not match the installed scene"): return false
-	room.area_id = int(area.id)
-	room.focus_lighting = preload("res://systems/native_render/focus_lighting.gd").new()
-	room.add_child(room.focus_lighting)
-	room.focus_lighting.configure(room)
-	clock.camera = Camera3D.new()
-	room.add_child(clock.camera)
-	if not _check(clock.receive({"revision":1, "state":{"fields":area.fields,
-			"time":{"timeOfDay":1, "transition":0}, "minutesPerHour":1, "elapsed":0}}),
-			"CX area header rejected"): return false
-	var error := clock.sample_cx_lighting(room, room.generation, 0.05)
-	return _check(error.is_empty(), "CX area clock " + error)
-
 func _open_sky(room: LiveWorld, stream: AreaStream, row: int, replace: bool) -> bool:
 	var generation := room.generation
 	var error: String = ClassDB.class_call_static(BACKEND, &"grass_options", generation, 0, 900.0, 225.0, 0.0, 0.0, 0)

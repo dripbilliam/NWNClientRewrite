@@ -2273,6 +2273,13 @@ func _process(_delta: float) -> void:
 					or not Vector3(lighting.windX, lighting.windY, lighting.windZ).is_equal_approx(Vector3(wind[0], wind[1], wind[2])):
 				_fail("Shader clock, area flags or wind are stale")
 				return
+			# Both DensePerf areas use the installed TTR01 SET. Each area
+			# edge must adopt it even on the same connection and on rejoin.
+			var env_map: String = session.world.terrain.definition.tileset.env_map
+			var expected_map := "on, %s, %d area adopts" % [env_map, int(current.retired) + 1]
+			if env_map.to_lower() != "ttr01__ref01" or expected_map.nocasecmp_to(current.environmentMap) != 0:
+				_fail("DensePerf SET %s disagrees with CX %s" % [env_map, current.environmentMap])
+				return
 			current.startWorldMs = _start_world_ms
 			current.environmentVerified = true
 			var shadows: Dictionary = current.shadows
@@ -3069,6 +3076,9 @@ func _process(_delta: float) -> void:
 			var current: Dictionary = renderer.retired_stats()
 			if current.is_empty() or current.get("transparent_bg", true) or not session.root.transparent_bg:
 				_fail("No confirmed handoff from the retired world to CX pre_main")
+				return
+			if current.environmentMap != "NONE (unarmed)":
+				_fail("CX retained the area environment map on disconnect")
 				return
 			var retired_stream: Dictionary = current.streaming
 			if current.textures != 0 or current.textureReferences != 0 or retired_stream.inFlight != 0 \
