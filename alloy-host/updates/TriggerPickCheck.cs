@@ -68,19 +68,60 @@ internal static unsafe class TriggerPickCheck
         if (!DbTriggers.AddStandalone(scene, upper, points, indices))
             throw new InvalidDataException("Missing controlled overlap.");
 
-        long Pick(Vector3 start, Vector3 end, ulong mask)
+        var ignored = new ulong[(SceneDb.Objects.High + 63) >> 6];
+        Array.Fill(ignored, ulong.MaxValue);
+        DbAnim.Settle();
+
+        long Pick(Vector3 start, Vector3 end, uint[]? eligible, ulong? mask = Trigger)
         {
             var query = WorldPick.Create(scene, start, end, mask);
-            var ignored = new ulong[(SceneDb.Objects.High + 63) >> 6];
-            Array.Fill(ignored, ulong.MaxValue);
-            query.IgnoreBits = ignored;
-            DbAnim.Settle();
-            return HitTest.Cast(in query, out var hit) ? hit.Trigger : 0;
+            if (eligible == null) query.IgnoreBits = ignored;
+            else WorldPick.BindOwners(ref query, ignored, eligible);
+            if (!HitTest.Cast(in query, out var hit)) return 0;
+            float z = hit.Trigger == id ? .05f : .55f;
+            if (hit.Kind != HitKind.Static || hit.Surface != HitQuery.TriggerSurface || !hit.Obj.IsNull ||
+                hit.Face != -1 || hit.Part != -1 || hit.Trigger != id && hit.Trigger != upper ||
+                Vector3.DistanceSquared(hit.Point, start with { Z = z }) > 1e-9f)
+                throw new InvalidDataException($"Unexpected CX pick {hit.Trigger} at {hit.Point}.");
+            return hit.Trigger;
         }
 
-        long forward = Pick(a, b, Trigger), reverse = Pick(b, a, Trigger), masked = Pick(a, b, 0);
+        // Unrestricted CX picks still hit the closer prism in either direction.
+        long forward = Pick(a, b, null), reverse = Pick(b, a, null), masked = Pick(a, b, null, 0);
         Console.WriteLine($"CX original pick ignore=all down={forward} up={reverse} maskOff={masked} needDown={id} needUp={upper}");
         if (forward != upper || reverse != id || masked != 0)
             throw new InvalidDataException("Original trigger query behavior changed.");
+
+        if (Pick(a, b, [id, upper]) != upper || Pick(b, a, [upper, id]) != id ||
+            Pick(a, b, [id]) != id || Pick(b, a, [upper]) != upper ||
+            Pick(a, b, []) != 0 || Pick(b, a, [uint.MaxValue]) != 0 ||
+            Pick(a, b, [id], 0) != 0 || Pick(a, b, [upper], null) != 0 ||
+            Pick(a, b, null) != upper || Pick(b, a, null) != id)
+            throw new InvalidDataException("CX did not select the nearest eligible trigger.");
+
+        if (!DbTriggers.RemoveStandalone(scene, upper) ||
+            Pick(a, b, [upper]) != 0 || Pick(a, b, [upper, id]) != id ||
+            Pick(a with { X = 48 }, b with { X = 48 }, [id]) != id ||
+            Pick(a with { X = 47.99f }, b with { X = 47.99f }, [id]) != 0 ||
+            Pick(a, b with { Z = .1f }, [id]) != 0 ||
+            !DbTriggers.RemoveStandalone(scene, id) || Pick(a, b, [id]) != 0)
+            throw new InvalidDataException("Trigger edge, segment length or withdrawal changed.");
+        Console.WriteLine($"CX trigger pick id={id} overlap={upper} directions=both excluded=farther empty=miss " +
+            "foreign=miss masked=miss sight=miss edge=hit short=miss outside=miss retired=quiet");
+    }
+
+    internal static void AfterPresentation(DbTriggers.Entry entry)
+    {
+        uint id = (uint)entry.Payload;
+        var ignored = new ulong[(SceneDb.Objects.High + 63) >> 6];
+        Array.Fill(ignored, ulong.MaxValue);
+        DbAnim.Settle();
+        var query = WorldPick.Create(entry.Scene, new(50.25f, 20.25f, 1), new(50.25f, 20.25f, .025f), Trigger);
+        WorldPick.BindOwners(ref query, ignored, [id]);
+        if (!HitTest.Cast(in query, out var hit) || hit.Trigger != id || hit.Surface != HitQuery.TriggerSurface)
+            throw new InvalidDataException("CX did not pick the registered exit in the submitted world.");
+        WorldPick.BindOwners(ref query, ignored, []);
+        if (HitTest.Cast(in query, out _)) throw new InvalidDataException("Excluded trigger remained pickable.");
+        Console.WriteLine($"CX trigger submitted pick id={id} surface={hit.Surface} excluded=miss");
     }
 }

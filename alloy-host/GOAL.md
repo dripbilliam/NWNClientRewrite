@@ -2223,6 +2223,12 @@ Verified origin/perf/alloy-renderer at 4d1a0f101c7d3b5b775c594c78b077b2e85c685d 
 
 I approve only approval 15 color access through NWNAnalog alloy-host/DbTriggers.Params.Bridge.cs. Require the game slot to be absent, resolve the registered key for the current scene and object, then pass the RGB address and alpha synchronously to the original OnSetParams through AurPartTriggerSetHighlightParamsFn. The last two ABI positions are read only by the absent game chain and stay at default. No in-file CX changes, new native exports, manual enrollment, shader changes or drawing decisions.
 
+### 312. Bind trigger eligibility to the current #33 pick
+
+Verified origin/perf/alloy-renderer at ae35b733965fa7b521765b1e3567f78e9e893ad0 with matching CX bundle 3289359a48d8a5930913664a80316457d3622223 before this exception. The --trigger-picks trial issued HitQuery.Pick with all object slots ignored in CX worlds using both installed exits and the controlled raised copies. The closer payload still won from both directions. Bit 30 off lost both. Ignore and IgnoreBits apply to object slots. DbTriggers.Cast tests the separate list and shortens the segment before returning, so rejecting the winner loses the farther eligible transition. Removing and reinserting live prisms would corrupt their lifetime. An external partial HitQuery trial failed CS0260 at HitTest.cs line 16. A bridge alone cannot provide a query field or reach the loop before the box test. The former zero-key check no longer identifies a registered trigger. Do not store ambient filter state.
+
+I approve carrying the earlier eligible-ID input forward only by making HitQuery partial in managed/Alloy/Db/HitTest.cs and adding one standalone-only eligibility guard to DbTriggers.Cast before its box test in managed/Alloy/Db/DbTriggers.cs on nwnanalog/update-v0186. Keep the nullable IDs and membership check in NWNAnalog alloy-host/HitQuery.Triggers.Bridge.cs. Null preserves the original query. An explicit empty set admits no triggers. Keep original surface masks, cast order, intersections, hit records and Rust implementation. No other CX edits or changes to the pristine checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

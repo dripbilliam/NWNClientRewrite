@@ -108,7 +108,11 @@ internal sealed unsafe class TriggerAdmissionCheck
 
     internal void BeforeFrame(int frame) => _params.BeforeFrame(_entry, frame);
     internal void Presented(int frame) => _params.Presented(frame);
-    internal void Complete() => _params.Complete(_id);
+    internal void Complete()
+    {
+        _params.Complete(_id);
+        TriggerPickCheck.AfterPresentation(_entry);
+    }
 
     internal void BeforeRevoke()
     {

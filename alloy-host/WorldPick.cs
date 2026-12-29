@@ -19,4 +19,11 @@ internal static class WorldPick
         query.Ground = false;
         return query;
     }
+
+    internal static void BindOwners(ref HitQuery query, ulong[] ignored, ReadOnlySpan<uint> eligible)
+    {
+        query.IgnoreBits = ignored;
+        if ((query.SurfaceMask & (1UL << HitQuery.TriggerSurface)) != 0)
+            query.StandaloneTriggerIds = eligible.ToArray();
+    }
 }

@@ -347,6 +347,10 @@ try {
     $env:CX_SELFCHECK = '1'
     & "$tools/dotnet.exe" "$bin/NWNAnalog.AlloyHost.dll" --trigger-original
     if ($LASTEXITCODE) { throw 'Unexpected original trigger source.' }
+    if ($env:NWNANALOG_CHECK_PRISMS) {
+        & "$tools/dotnet.exe" "$bin/NWNAnalog.AlloyHost.dll" --trigger-picks $env:NWNANALOG_CHECK_PRISMS
+        if ($LASTEXITCODE) { throw 'Failed native transition picks.' }
+    }
     & "$tools/dotnet.exe" "$bin/NWNAnalog.AlloyHost.dll" --water-original
     if ($LASTEXITCODE) { throw 'Unexpected original water input.' }
     $interactQueue = Join-Path $fixture 'interact-queue.json'
@@ -831,6 +835,11 @@ foreach ($sessionLog in $log,$modelLog) {
             !(Select-String -LiteralPath $sessionLog -SimpleMatch 'TriggerHighlight: the Vulkan area-transition highlight is LIVE -- 1 trigger(s), 4 outline point(s)' -Quiet) -or
             (Select-String -LiteralPath $sessionLog -SimpleMatch 'TriggerHighlight: the Vulkan area-transition highlight NOT DRAWN' -Quiet)) {
             throw "Missing native trigger colors or draw in $sessionLog."
+        }
+        $picks = @(Select-String -LiteralPath $sessionLog -Pattern '^CX trigger submitted pick id=(\d+) surface=30 excluded=miss$' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value })
+        if (($picks -join ',') -ne "$a,$b,$a,$a") {
+            throw "Missing submitted world trigger pick in $sessionLog."
         }
     }
     $expectedMaps = @(

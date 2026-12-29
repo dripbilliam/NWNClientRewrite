@@ -1,21 +1,17 @@
 <Project>
-  <Import Project="VulkanCheck.csproj" />
+  <Import Project="VulkanCheck.csproj" Condition="'$(LayoutCase)' == 'original'" />
+  <!-- Check the same standalone declarations and native bridges that startup builds. -->
+  <Import Project="StartupCheck.csproj" Condition="'$(LayoutCase)' != 'original'" />
   <PropertyGroup>
     <StartupObject>NWNAnalog.Upgrade.LayoutCheck</StartupObject>
-    <DefineConstants Condition="'$(LayoutCase)' != 'original'">$(DefineConstants);NWNANALOG_STANDALONE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="LayoutCheck.cs" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(LayoutCase)' != 'original'">
-    <Compile Include="../ParticleLayout.cs;../NuklearLayout.Bridge.cs" />
-    <Compile Include="../WeatherGround.Bridge.cs;../GrassAtlas.Bridge.cs" />
-    <Compile Include="../LoadingDrive.Bridge.cs;../LoadingCover.Bridge.cs;../LoadingBar.Bridge.cs;../ControlAnimation.cs;../AreaAcknowledgement.Bridge.cs" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Remove="$(Cx)/managed/Framework/Builds/*.tsv" Condition="'$(LayoutCase)' == 'missing' Or '$(LayoutCase)' == 'malformed'" />
     <EmbeddedResource Include="$(Fixture)" LogicalName="builds/8193.37-17.tsv" Condition="'$(LayoutCase)' == 'malformed'" />
     <EmbeddedResource Include="$(Fixture)" LogicalName="builds/duplicate.tsv" Condition="'$(LayoutCase)' == 'ambiguous'" />
-    <None Include="$(NuiLibrary)" CopyToOutputDirectory="Always" Link="nwnnui.dll" />
+    <None Condition="'$(LayoutCase)' == 'original'" Include="$(NuiLibrary)" CopyToOutputDirectory="Always" Link="nwnnui.dll" />
   </ItemGroup>
 </Project>
