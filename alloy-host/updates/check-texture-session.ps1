@@ -807,6 +807,31 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX ground click mask=[0-9a-f]+ surface=\d+ face=\d+ below=True excluded=miss short=miss outside=miss plane=0 tile=retired scene=retired$').Count -ne 2) {
         throw "Missing ground click or retired walkmesh checks in $sessionLog."
     }
+    $expectedMaps = @(
+        "^CX tileset source='tdc01__ref01' texture=\d+ label='tex tdc01__ref01' stable=True on, tdc01__ref01, 1 area adopts$"
+        "^CX tileset source='tin01__ref01' texture=\d+ label='tex tin01__ref01' stable=True on, tin01__ref01, 2 area adopts$"
+    )
+    if ($sessionLog -eq $modelLog) {
+        $expectedMaps += @(
+            "^CX tileset source='' texture=0 label='' stable=True on, chrome1 \(fallback\) NOT RESOLVED, 3 area adopts, 1 fallbacks, 1 FAILURES$"
+            "^CX tileset source='absent_map_025' texture=0 label='' stable=True on, chrome1 \(fallback\) NOT RESOLVED, 4 area adopts, 2 fallbacks, 2 FAILURES$"
+        )
+    } else {
+        $expectedMaps += @(
+            "^CX tileset source='' texture=\d+ label='tex chrome1' stable=True on, chrome1 \(fallback\), 3 area adopts, 1 fallbacks$"
+            "^CX tileset source='absent_map_025' texture=\d+ label='tex chrome1' stable=True on, chrome1 \(fallback\), 4 area adopts, 2 fallbacks$"
+        )
+    }
+    foreach ($binding in $expectedMaps) {
+        if (@(Select-String -LiteralPath $sessionLog -Pattern $binding).Count -ne 1) {
+            throw "Missing CX tileset binding $binding in $sessionLog."
+        }
+    }
+    foreach ($cancelled in 'False','True') {
+        if (@(Select-String -LiteralPath $sessionLog -Pattern "^CX tileset cancelled=$cancelled released=True frame=unchanged$").Count -ne 4) {
+            throw "Missing CX tileset retirement cancelled=$cancelled in $sessionLog."
+        }
+    }
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX player LOD controlled=stable attachment=separate return=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX character shared=isolated jar=static,dynamic,static lod=matched foreign=refused retired=clean$').Count -ne 2) {
         throw "Missing CX character designation or carried light evidence in $sessionLog."

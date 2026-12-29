@@ -374,10 +374,26 @@ func run(root: String, scratch: String) -> bool:
 			if curves.size() != 6 or curves.any(func(ref: WeakRef) -> bool: return ref.get_ref() == null): return false
 		var result: Variant
 		if ClassDB.class_has_method(&"NwnAlloy", &"check_catalog_menu"):
+			var definition := preload("res://systems/native_data/area_definition.gd").new()
+			var maps: Array[String] = []
+			for set_name in ["tdc01", "tin01"]:
+				var bytes: PackedByteArray = catalog.get_resource(set_name, 2013)
+				var tileset := definition.parse_set(definition.Binary.new(bytes).text(0, bytes.size()))
+				if not check(definition.failure.is_empty() and tileset.env_map.to_lower() == set_name + "__ref01"
+						and catalog.raster_type(tileset.env_map) != 0, "Missing SET environment " + set_name): return false
+				maps.append(tileset.env_map)
+			if not check(catalog.raster_type("absent_map_025") == 0 and catalog.raster_type("chrome1") != 0,
+					"Unexpected SET control resources"): return false
 			var surfaces := preload("res://systems/native_data/two_da.gd").new()
 			var materials := surfaces.parse(catalog.get_resource("surfacemat", 2017).get_string_from_ascii())
 			var walk: Variant = preload("res://systems/native_render/stock_dm_scene_pick.gd").walk_mask(materials)
 			if not check(surfaces.failure.is_empty() and walk is int and walk != 0, "Missing installed Walk mask"): return false
+			# Isolated second catalog. Keep both installed maps and hide only the fallback.
+			if custom_weather:
+				for kind in Catalog.RASTER_FORMAT_ORDER:
+					if not check(catalog.apply_resource_alias("S", kind, "chrome1", "absent_map_025"),
+							"Cannot hide the SET fallback"): return false
+				if not check(catalog.raster_type("chrome1") == 0, "SET fallback still present"): return false
 			var portraits := preload("res://tools/alloy/stream_portraits.gd").installed(catalog)
 			if not check(portraits.size() == 1024, "Missing installed streaming portraits"): return false
 			var actions = preload("res://tools/alloy/menu_action_check.gd").new()
@@ -390,8 +406,12 @@ func run(root: String, scratch: String) -> bool:
 			if not check(cursor.open().is_empty(), "Cannot attach the CX cursor window"): return false
 			OS.set_environment("NWNANALOG_TARGET_VIEW", str(target_source.get_instance_id()))
 			OS.set_environment("NWNANALOG_STREAM_PORTRAITS", ",".join(portraits))
+			OS.set_environment("NWNANALOG_CHECK_ENV_MAPS", JSON.stringify(maps))
+			OS.set_environment("NWNANALOG_CHECK_NO_CHROME", "1" if custom_weather else "0")
 			OS.set_environment("NWNANALOG_CHECK_WALK_MASK", str(walk))
 			result = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog_menu", catalog, actions)
+			OS.unset_environment("NWNANALOG_CHECK_NO_CHROME")
+			OS.unset_environment("NWNANALOG_CHECK_ENV_MAPS")
 			OS.unset_environment("NWNANALOG_CHECK_WALK_MASK")
 			OS.unset_environment("NWNANALOG_STREAM_PORTRAITS")
 			OS.unset_environment("NWNANALOG_TARGET_VIEW")

@@ -736,8 +736,8 @@ public static unsafe partial class LiveClient
             _area = null;
             try
             {
-                ReleasePointer();
-                AlloyEnvMap.DisconnectStandalone();
+                try { ReleasePointer(); }
+                finally { AlloyEnvMap.DisconnectStandalone(); }
                 // Release the outgoing bitmap font while its registry and source are live.
                 TextAtlas.ContentEdge();
                 // The module retires before the session catalog. Drop CX's

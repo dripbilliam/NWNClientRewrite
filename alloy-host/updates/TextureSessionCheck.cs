@@ -285,6 +285,7 @@ public static unsafe partial class LiveClient
             acquired.Any(TexRegistry.Valid) ||
             TexRegistry.LocatePalette(PltPalettes.Default[0], 3, out _, out string? why) || why == null)
             throw new InvalidDataException("Texture session release failed");
+        Upgrade.TilesetEnvironmentCheck.Detached();
         Upgrade.NoiseSessionCheck.Reopen(noise, source, _nextFiles ?? throw new InvalidOperationException());
         TexRegistry.RequireRetiredTable();
         if (ShaderResource.ChainUp || ShaderResource.FreshLooseOverride != null ||

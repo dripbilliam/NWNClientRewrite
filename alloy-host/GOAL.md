@@ -2193,6 +2193,12 @@ Verified origin/perf/alloy-renderer at 4a9aa7eb5c2209e799999450a8c17689534a661a 
 
 On nwnanalog/update-v0186 permit only one standalone observation immediately after CombatTextService.EmitSlot, passing the actual slot and cumulative float count. Keep all accounting, frame and area lifetime, comparison with the recorded batch, and existing diagnostic output in the separate project CombatTextStats.Bridge.cs and project lifecycle and capture bindings. No in-file table change. Preserve the executable, original callback, capture and policy, queue, ordering, placement, text, glyphs, batch and draws.
 
+### 307. Feed the installed tileset environment map and end its hold for #25
+
+Verified origin/perf/alloy-renderer at fc352fecf28353ff842a6d15ac1f6102e7d12593 and its matching isolated CX bundle at 3a2948077d2510fb9cfc16d01358cb78ead41228 before this exception. Both installed v0.18.6 sessions reached AlloyEnvMap.Install and stood down at the CNWTileSet layout requirement (no-codeview). The live SET reader already supplies GENERAL.EnvMap. The game-only hook needs an actual tileset manager and object to call the accessor. Revoke and ModuleUnloaded mark the request dirty and cannot supply the name or end its hold before catalog retirement. A separate access trial compiled with the host sources failed CS0122 on Want, Hold and _armed. A separate partial bridge trial failed CS0260 at managed/Alloy/Scene/AlloyEnvMap.cs line 15. Supplying a texture ID would skip CX acquisition and fallback.
+
+I approve only adding partial to that declaration on nwnanalog/update-v0186. Carry forward items 10 and 11 in NWNAnalog alloy-host/AlloyEnvMap.Bridge.cs alone. Guard the original slot, attached catalog and buffers, arm standalone input and pass the bounded 17-byte CResRef to Want. On disconnect disarm standalone input, clear its area names and latches and call Hold to drop the current texture before catalog release. Keep the original hook, startup, frame, Rust resref and choice operations, refusal, registry, shaders and pristine checkout unchanged.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

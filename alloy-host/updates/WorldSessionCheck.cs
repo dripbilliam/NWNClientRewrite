@@ -303,6 +303,7 @@ internal static unsafe class WorldSessionCheck
         nint world = Facade.Mint(FacadeKind.Scene, scene);
         nint view = 0;
         bool watchedStorm = false;
+        var environment = new TilesetEnvironmentCheck(reentry, drive);
         GroundClickCheck? groundClick = null;
         SpellWindowCheck? spells = null;
         var water = !leaveDuringHold && drive == null ? new WaterSessionCheck() : null;
@@ -326,6 +327,7 @@ internal static unsafe class WorldSessionCheck
             Grass.Style.Set(reentry ? Grass.StyleBlades : Grass.StyleTextures);
             WeatherSessionCheck.Begin(reentry);
             water?.Open();
+            environment.Supply();
             PlaceGrassTile(scene, world);
             if (drive == null && !leaveDuringHold) groundClick = new GroundClickCheck(scene);
             PoseSessionCheck.Ground(scene, world);
@@ -610,6 +612,7 @@ internal static unsafe class WorldSessionCheck
                 if (!Beams.ProjectionDetached) throw new InvalidDataException("Projection survived a world draw.");
                 int staged = Beams.CheckStaged - stagedBefore;
                 frames.Run(FramePhase.PostPresent);
+                environment.Observe();
                 glow.Presented(frame);
                 water?.Presented(frame);
                 if (frame == 0) EmitterSessionCheck.Check(brazier);
@@ -689,6 +692,7 @@ internal static unsafe class WorldSessionCheck
                 }
                 if (frame > 4) Thread.Sleep(8);
             }
+            environment.Presented();
             water?.Complete();
             if (!verifiedGrass) throw new InvalidDataException("The grass submission check never completed.");
             if (drive != null && (!driveSent || !driveReleased || !releasedOnFirstPresent))
@@ -883,6 +887,7 @@ internal static unsafe class WorldSessionCheck
             if (world != 0) Facade.Retire(world);
             try { groundClick?.WithoutTile(); }
             finally { DbScene.Destroy(scene); }
+            environment.Release(leaveDuringHold);
             groundClick?.Released();
             if (!sun.IsNull) InstalledDayNightCheck.RejectNonWorld(lights, scene);
             GrassField.RequireNoGrassResult();
