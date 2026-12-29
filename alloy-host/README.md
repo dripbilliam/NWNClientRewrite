@@ -8,13 +8,15 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 ## What remains
 
-**29 December 2026 · Phase 1, release verification.** All 63 entries in the [function inventory](CX-FUNCTIONS.txt) now carry native verification. Nineteen rows are unchanged since the v0.16.5 checkpoint. Confirm the applicable v0.18.6 results by ID before resuming Phase 2 at #39.
+**29 December 2026 · Phase 1, release verification.** All 63 entries in the [function inventory](CX-FUNCTIONS.txt) now carry native verification. The remaining update work is to confirm the v0.18.6 evidence for entries that still cite earlier builds, in inventory order. Phase 2 resumes at #39.
 
 1. **Verify the v0.18.6 update.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. Both private DensePerf runs passed with streaming on and off. Across six area entries CX handled inventory tooltips, search, page changes, drag cancellation and Examine. The 16-slot preview and equipment restoration checks also passed. The two final connections are documented below. Recheck earlier results against the new pin in inventory order.
 2. **Resume functional checks at #39.** Verify gameplay, travel, disconnect and rejoin with the server. Resolve missing inputs, content and reported usability issues, including the translucent settings panel. Keep the exit timeout, a pending texture receipt on rejoin and a lost quickbar hover in the reliability checks.
 3. **Measure performance.** Investigate the walking slowdowns with matched Alloy measurements after the functional checks pass. Verify that improvements preserve gameplay and rendering.
 
 See [the full phase order](GOAL.md#2-mandatory-phase-order) and [the final acceptance criteria](GOAL.md#20-final-completion-conditions). The [baseline notes below](#direct-integration-status) describe earlier builds.
+
+**Camera cuts.** CX decides when a camera mode change resets the picture history. A mode change withdrawn before the next camera solve keeps that history. The two installed catalogs also verified that playback resets history on a jump to the recorded path and keeps it on the next smooth frame.
 
 ### Final Phase 1 connections on 29 December
 
