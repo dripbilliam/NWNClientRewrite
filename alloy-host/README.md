@@ -22,7 +22,7 @@ See [the full phase order](GOAL.md#2-mandatory-phase-order) and [the final accep
 
 | Entry | Evidence | Remaining connection |
 | --- | --- | --- |
-| #39 GUI scale | At 125%, CX received 125% at the viewport and both portrait hit tests passed. Font baking and GUI animation each read 100%. | Carry forward the approved window scale input for both consumers, preserving CX's original scale and pixel calculations. |
+| #39 GUI scale | At 125%, CX now reads 125% at the viewport and in animation. Both portrait hit tests passed. Font baking still read 100%. | Connect the existing window scale to the font reader and verify CX's pixel grid across scale changes and release. |
 | #39 chat | Live chat produced text and zero skin commands on all six entries. The first native probe refused the skin. | Bind the actual chat skin to its resource catalog and release it on area and session teardown. |
 | #53 camera | The camera controls ran. The photo panel's own skin lacked the catalog. The physical right-button capture condition was never met. | Supply the photo panel's catalog, verify release and recheck capture and restore with the pointer inside the test window. |
 

@@ -47,7 +47,8 @@ internal static unsafe class FrameInputCheck
             SeamFrame.Viewport(out float x, out float y, out float w, out float h);
             Console.WriteLine($"CX viewport {w}x{h} scale {SeamFrame.GuiScale} views {RenderSnapshot.Building.ViewCount}");
             if (RenderSnapshot.Building.ViewCount != 1 || x != 0 || y != 0 || w != width || h != height ||
-                SeamFrame.ScreenW != width || SeamFrame.ScreenH != height || SeamFrame.GuiScale != scale)
+                SeamFrame.ScreenW != width || SeamFrame.ScreenH != height || SeamFrame.GuiScale != scale ||
+                DbAnim.GuiScaleNow() != scale)
                 throw new InvalidDataException("Incorrect first-view window inputs.");
 
             WindowInputs.PublishViewport(1.25f, .025f);
@@ -55,7 +56,8 @@ internal static unsafe class FrameInputCheck
             var frame = RenderSnapshot.Publish();
             try
             {
-                if (frame.ViewCount != 2 || SeamFrame.GuiScale != scale || ReferenceEquals(frame, RenderSnapshot.Building))
+                if (frame.ViewCount != 2 || SeamFrame.GuiScale != scale || DbAnim.GuiScaleNow() != scale ||
+                    ReferenceEquals(frame, RenderSnapshot.Building))
                     throw new InvalidDataException("The window was sampled again inside one snapshot.");
                 for (int i = 0; i < frame.ViewCount; ++i)
                 {
@@ -136,7 +138,8 @@ internal static unsafe class FrameInputCheck
     {
         SeamFrame.Viewport(out float x, out float y, out float w, out float h);
         Console.WriteLine($"CX released frame rect {w}x{h}, scale {SeamFrame.GuiScale}, target {PresentTarget.Width}x{PresentTarget.Height}");
-        if (x != 0 || y != 0 || w != 0 || h != 0 || SeamFrame.ScreenW != 0 || SeamFrame.ScreenH != 0 || SeamFrame.GuiScale != 1)
+        if (x != 0 || y != 0 || w != 0 || h != 0 || SeamFrame.ScreenW != 0 || SeamFrame.ScreenH != 0 || SeamFrame.GuiScale != 1 ||
+            DbAnim.GuiScaleNow() != 1)
             throw new InvalidOperationException("Frame inputs were retained.");
         if (GuiPass.Armed || GuiPass.Capturing || GuiPass.Screen(out _, out _) || GuiPassVk.Stats().Length != 0)
             throw new InvalidOperationException("CX retained GUI inputs or device resources.");

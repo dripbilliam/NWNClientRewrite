@@ -2295,6 +2295,12 @@ Verified origin/main at 62b5d7f80dbf8d0dc7d1f596db7006a1c1b9b0f6 with matching s
 
 I approve only calling the original tooltip Cut method for a matching uint key during WithdrawStandaloneItem in the project-owned InventoryWithdrawal.Bridge.cs partial. Keep CX in charge of hover, delays, composing, caching and drawing. Preserve unrelated keys, same-membership caption updates, merchant hover, input routing and both window lifetimes. No edit to upstream files, the separate standalone checkout or the pristine checkout.
 
+### 324. Bind the latched window scale for #39 GUI animation
+
+Verified origin/main at 6195fb479ac75d54ceba8e92f4e8b97b70d4803d with matching standalone bundle 7e246fc4f0fcfa26beef12651eeca320f964397b before authorizing this exception. The earlier approved scale input reached SeamFrame.Latch and GuiUpscale in the main run 1798571170259. At the same 125% viewport, both portrait queries were correct but DbAnim.GuiScaleNow returned 1. The original DbAnim.Behavior.cs reads EngineFn.GetGuiScale once and caches the absent original process symbol. Repeatedly publishing the window input cannot populate that separate reader. TestGuiScale is for off-device tests. The old standalone client consumed SeamFrame.GuiScale so all views of a snapshot shared the first latch.
+
+I approve only the GUI animation input in the project-owned DbAnimScale.Bridge.cs partial. Bind the existing GetGuiScaleFn slot to read the active CX latch on successful window admission, reject an existing reader and restore the prior lookup state on verified owner release in SeamFrame.Bridge.cs. Keep the old in-file animation change removed. Preserve original resolution, self-checks, animation, transforms and calculations. This does not authorize changing font access, generated symbols or either CX checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

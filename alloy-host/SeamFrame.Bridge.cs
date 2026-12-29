@@ -38,6 +38,7 @@ internal static unsafe partial class SeamFrame
             throw new ArgumentException("Missing CX viewport or GUI scale source.");
         if (_resolved || _viewport != null || _screenW != null || _screenH != null || _guiScale != null)
             throw new InvalidOperationException("CX window inputs already have an owner.");
+        DbAnim.BindWindowScale();
         _viewport = rect;
         _screenW = rect + 2;
         _screenH = rect + 3;
@@ -49,6 +50,7 @@ internal static unsafe partial class SeamFrame
     {
         if (rect == null || _viewport != rect || _resolved)
             throw new InvalidOperationException("Wrong CX window owner.");
+        DbAnim.ReleaseWindowScale();
         _viewport = _screenW = _screenH = null;
         _panelRect = null;
         _guiScale = null;
