@@ -636,7 +636,7 @@ static func check_multiplayer(session) -> String:
 	return ""
 
 # Stats contain glyph presence only. Never put the editable text into a receipt.
-static func _browser_panel(session, dialog, nested: bool, labels: Array) -> Dictionary:
+static func _browser_panel(session, dialog, nested: bool, labels: Array, before: Dictionary = {}) -> Dictionary:
 	if not is_instance_valid(dialog) or dialog is CanvasItem \
 			or not dialog.find_children("*", "CanvasItem", true, false).is_empty() \
 			or not await session.await_browser_dialog(dialog): return {}
@@ -650,6 +650,11 @@ static func _browser_panel(session, dialog, nested: bool, labels: Array) -> Dict
 		if state.mainGate or state.inModule or state.faults != 0 or not state.surfaceAligned or not state.surfaceVisible \
 				or not panel is Dictionary or panel.view != view or panel.role != dialog.role: return {}
 		if panel.issued <= 0 or panel.scene <= 0 or panel.camera <= 0 or panel.panel <= 0 or panel.pending: continue
+		# A Godot draw can finish while CX is still waiting for texture uploads.
+		# Count the presentations of the same native panel after an edit.
+		if not before.is_empty():
+			if panel.view != before.view or panel.panel != before.panel: return {}
+			if panel.presents < before.presents + 2: continue
 		var drawn := []
 		for control in panel.controls:
 			if control.drawn: drawn.append(int(control.slot))
@@ -903,21 +908,23 @@ static func check_direct(session, from_list: bool) -> String:
 	if not dialog.address().is_empty(): return "CX address backspace failed"
 	if not session.probe_direct_click("passwordeditbox"): return "CX password focus failed"
 	Keyboard._key(window,KEY_Z,122)
-	await RenderingServer.frame_post_draw
-	await RenderingServer.frame_post_draw
-	var edit: Dictionary = session._alloy_renderer.stats().preBrowser
+	var edit := await _browser_panel(session, dialog, false, [], panel)
+	if edit.is_empty(): return "Direct Connect did not present the active editor"
+	# Only report control state. Keep the field value and glyph count private.
 	if edit.focus != 4 or not edit.masked or not edit.controls[4].drawn:
-		return "CX password font or edit admission failed"
+		return "CX password font or edit admission failed list=%s view=%d/%d presents=%d/%d focus=%d masked=%s visible=%s drawn=%s" % [
+			from_list, view, edit.view, panel.presents, edit.presents, edit.focus, edit.masked,
+			edit.controls[4].visible, edit.controls[4].drawn]
 	Keyboard._key(window,KEY_TAB)
-	await RenderingServer.frame_post_draw
-	await RenderingServer.frame_post_draw
-	var next: Dictionary = session._alloy_renderer.stats().preBrowser
+	var next := await _browser_panel(session, dialog, false, [], edit)
+	if next.is_empty(): return "Direct Connect did not present the tab change"
 	if next.focus != 3 or not next.controls[4].drawn or not next.masked: return "CX password glyph or field navigation failed"
 	# Release on a different control, with no submission.
 	Pointer._button(window, dialog.bounds("cancelbutton").get_center(), true)
 	Pointer._button(window, dialog.bounds("xbutton").get_center(), false)
 	if not dialog.is_visible_in_tree() or dialog.view != view: return "Direct Connect accepted an unmatched release"
 	var proof := {"view":view,"role":panel.role,"hits":5,"issued":panel.issued,"masked":next.masked,"glyphs":next.controls[4].drawn,
+		"presents":[panel.presents,edit.presents,next.presents],
 		"fields":true,"legacyIdle":true,"cancelled":true}
 	session.report.pre_main_check["listDirect" if from_list else "direct"] = proof
 	return ""
