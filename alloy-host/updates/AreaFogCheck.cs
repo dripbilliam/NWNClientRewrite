@@ -2,6 +2,7 @@ using System.Numerics;
 using CX.Alloy;
 using CX.Framework;
 using CX.Alloy.Db;
+using CX.Alloy.Seam;
 using NWNAnalog.AlloyHost;
 
 namespace NWNAnalog.Upgrade;
@@ -101,6 +102,18 @@ internal static class AreaFogCheck
             snapshot.ViewCount != 2 || snapshot.Views[1].World || !float.IsFinite(world.Far) ||
             SceneDb.CamRenderFar[camera.Index] != world.Far)
             throw new InvalidDataException($"Incorrect CX world fog path={fog.Path} amount={fog.Amount} area={source.FogAmount} far={world.Far}");
+        if (frame is >= 0 and < 4)
+        {
+            // Query the same published camera while the fog bank changes.
+            // CX owns both the rendered far plane and the pick endpoints.
+            GuiUpscale.Ask(camera, world.X, world.Y, world.W, world.H, SeamFrame.GuiScale, out var up);
+            if (!DbCamera.PickSegment(camera, world.X + world.W / 2, world.Y + world.H / 2,
+                    world.X, world.Y, world.W, world.H, in up, out var from, out var to) ||
+                !(MathF.Abs(Vector3.Distance(world.CamPos, from) - world.Near) < .001f) ||
+                !(MathF.Abs(Vector3.Distance(world.CamPos, to) - world.Far) < .001f))
+                throw new InvalidDataException($"CX pick missed the published clip distances in phase {frame}.");
+            Console.WriteLine($"CX fog pick phase={frame} clip={SceneDb.CamFar[camera.Index]} rendered={world.Far} endpoints=matched");
+        }
         if (frame is >= 0 and < 4)
             Console.WriteLine($"CX area fold phase={frame} path={fog.Path} amount={fog.Amount} authored={source.FogAmount} range={fog.Start}/{fog.End} far={world.Far} mixed=True interior={h.Interior} see={h.SkySee} light={h.SkyLight}");
         if (frame == 1)
