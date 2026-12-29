@@ -25,13 +25,14 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
-    // Negative control immediately before withdrawal. Submit a raised hatch
+    // Negative control immediately before withdrawal. Submit a raised prop
     // through the original Gob setter without a game-owned channel reader.
-    private static unsafe void CheckUnboundDoor(ExtenderLog log, DbId door)
+    private static unsafe void CheckUnboundPlacement(ExtenderLog log, DbId door, int kind)
     {
         nint shell = Facade.ObjectShell(door);
-        if (shell == 0 || Facade.ObjectId(shell) != door || VisualXform.Size != 640)
-            throw new InvalidOperationException("Missing door visual declaration.");
+        if (shell == 0 || Facade.ObjectId(shell) != door || VisualXform.Size != 640 ||
+            ((delegate* unmanaged<nint, int>)GobSlot(shell, 33))(shell) != kind || SceneDb.HitObjStatic[door.Index])
+            throw new InvalidOperationException("Missing dynamic placement visual declaration.");
         var get = (delegate* unmanaged<nint, nint>)GobSlot(shell, 29);
         var set = (delegate* unmanaged<nint, nint, void>)GobSlot(shell, 28);
         byte* data = stackalloc byte[VisualXform.Size];
@@ -47,11 +48,11 @@ internal sealed partial class LiveArea
         VisualXform.Adjust(shell, ref p, ref q, ref s, out _);
         bool stored = new ReadOnlySpan<byte>((void*)get(shell), VisualXform.Size)
             .SequenceEqual(new ReadOnlySpan<byte>(data, VisualXform.Size));
-        log.Info($"CX door unbound setter stored={stored} raw={SceneDb.ObjPos[door.Index]} adjusted={p} " +
+        log.Info($"CX {(kind == 10 ? "door" : "placeable")} unbound setter stored={stored} raw={SceneDb.ObjPos[door.Index]} adjusted={p} " +
             $"refresh={EngineFn.LerpFloatRefresh != null} sample={EngineFn.LerpFloatLerped != null}");
         if (!stored || EngineFn.LerpFloatRefresh != null || EngineFn.LerpFloatLerped != null ||
             p != SceneDb.ObjPos[door.Index] || q != SceneDb.ObjRot[door.Index])
-            throw new InvalidOperationException("Unexpected unbound door input. Recheck native sampler availability.");
+            throw new InvalidOperationException("Unexpected unbound placement input. Recheck native sampler availability.");
     }
 
     private DbId _checkedDoor;
@@ -73,6 +74,11 @@ internal sealed partial class LiveArea
             DbScene.Members(Scene).IndexOf(door) < 0 || SceneDb.ObjScene[door.Index] != Scene ||
             !SceneDb.SceneIsWorld[Scene.Index] || !SceneDb.ObjVisible[door.Index])
             throw new InvalidDataException($"Missing visible door {id} on {stage}.");
+        if (stage == "unbound chest")
+        {
+            CheckUnboundPlacement(log, door, 9);
+            return;
+        }
         if (_checkedDoor.IsNull) _checkedDoor = door;
         int o = door.Index, first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
         var model = SceneDb.ObjModel[o] ?? throw new InvalidDataException("Door without model.");
@@ -85,7 +91,7 @@ internal sealed partial class LiveArea
             !CX.Alloy.DoorFade.LocalBounds(o, out var low, out var high, out var raw, out var rawRot) ||
             !float.IsFinite((high - low).LengthSquared()) || low == high)
             throw new InvalidDataException($"Invalid native door {id} at {stage}.");
-        if (stage == "unbound") CheckUnboundDoor(log, door);
+        if (stage == "unbound") CheckUnboundPlacement(log, door, 10);
         if (stage is "ceiling" or "floor hatch" or "upright")
         {
             float lift = stage switch { "ceiling" => 3.5f, "floor hatch" => .1f, _ => 0f };

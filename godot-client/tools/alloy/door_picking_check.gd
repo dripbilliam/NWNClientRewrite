@@ -168,6 +168,7 @@ func _exercise() -> void:
 	if "--retire-hatch" in OS.get_cmdline_user_args():
 		print("Active CX ceiling hatch left bound for area retirement")
 		return
+	if not _ok(ClassDB.class_call_static(BACKEND, &"check_door_owner", GENERATION, CHEST_ID, "unbound chest")): return
 	_world.receive_delta([], [DOOR_ID, CHEST_ID], -1)
 	if not _sync_picks(): return
 	var result := [Vector3.ONE, 888]
