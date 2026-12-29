@@ -77,6 +77,9 @@ internal static class StartupCheck
             Console.WriteLine($"CX trigger original renderer={Renderer.On} chained={chained} create={create} zero={zero} live={DbTriggers.Count}");
             if (!Renderer.On || chained || create || zero || DbTriggers.Count != 0)
                 throw new InvalidOperationException("Unexpected original trigger source in the standalone process.");
+            if (!RustHost.StartWindowTriggers(owner.Hooks) || EngineLayout.KeyOk || DbTriggers.Count != 0)
+                throw new InvalidOperationException("Standalone trigger registry startup failed.");
+            Console.WriteLine("CX trigger standalone initialized without a game key or entries.");
             return;
         }
         if (args is ["--water-original"])

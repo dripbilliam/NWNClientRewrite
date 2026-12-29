@@ -170,8 +170,8 @@ try {
         if ($LASTEXITCODE) { throw "CX pose release failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib host::services::pose_bridge::tests
         if ($LASTEXITCODE) { throw "CX pose startup failed for $selection" }
-        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib host::services::shadow_bridge::tests
-        if ($LASTEXITCODE) { throw "CX shadow context check failed for $selection" }
+        & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib host::services::shadow_bridge:: -- --test-threads=1
+        if ($LASTEXITCODE) { throw "CX shadow and trigger context check failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::window_keys_bridge::tests -- --test-threads=1
         if ($LASTEXITCODE) { throw "CX window key lifetime failed for $selection" }
         & $cargo test --manifest-path $manifest --frozen --target $target -p cx_ffi --lib ui::session_bridge::tests

@@ -2205,6 +2205,12 @@ Verified origin/perf/alloy-renderer at 5d5199dc8fd4f0b670d9dfc00ade3fac9e9fa4e1 
 
 I approve only making managed/Alloy/Db/DbTriggers.cs partial on nwnanalog/update-v0186 and separating its existing copy, bounds and publication into one shared CX operation. Accept flat game vertices or indices into the supplied native outline. Preserve the game path and reject a refused standalone Rust registration before publishing the entry, version or counters. No second publisher. Keep item 14 input, validation and removal in NWNAnalog alloy-host/DbTriggers.Admission.Bridge.cs using the actual world, object ID as payload and stable address of the owned outline for the Rust key. Use existing Rust service startup, Remove and SceneRevoke. No change to Rust, game hook behavior, setter logic, selection, hit tests, shaders or pristine checkout.
 
+### 309. Start the native DbTriggersRustService for #30
+
+Verified origin/perf/alloy-renderer at d65085c01e001177942fabe9b276ff12682e10b8 with matching isolated bundle fda3481f40edf520c57947cbe830e20fd8fee9ac before this exception. The installed startup failed at RustHost.P17DbTriggerInit. The isolated --trigger-original run confirmed nonzero hook and frame handles, an unsealed registry, complete standalone record layouts, no executable build key and a false initializer result. The original cx_ffi/src/alloy/db.rs export reaches init_single_service, which requires a matching executable. A separate Rust caller failed E0603 on the private shadow_bridge module. Its typed service context does not currently admit DbTriggersRustService. The public insert would allocate storage lazily without initializing the service. Do not impersonate a game build, omit startup or change the general loader.
+
+I approve one native module for the original DbTriggersRustService in the isolated standalone bridge only. Register trigger_bridge in the existing standalone-only host/services/shadow_bridge.rs. Use the real HookManager, FrameHost and existing complete standalone record checks, reject invalid inputs and confirm native arming. Bind its startup from NWNAnalog. Leave the original CX files, registry operations, executable checks, service implementation, selectors and pristine checkout unchanged.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
