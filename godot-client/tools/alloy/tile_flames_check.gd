@@ -34,6 +34,11 @@ func _dungeon(stream: AreaStream, generation: int) -> bool:
 	if not _observe(generation, 3, 1, 1) or not _observe(generation, 5, 5, 5): return false
 	# Change one slot, repeat, detach the first, clear both and reacquire.
 	for pair in [[13,1], [13,1], [0,1], [0,0], [15,2]]:
+		if pair == [15,2]:
+			# Reacquire on a hidden tile so default reveal cannot satisfy this check.
+			error = ClassDB.class_call_static(BACKEND, &"set_fogged_by_war", generation, 3, 1)
+			if not _check(error.is_empty(), "hide before flame reacquisition " + error): return false
+			if not _call(&"check_exploration", generation, 3, 1, 0): return false
 		error = stream.apply_tile_light_changes([{"x":0,"y":1,"source1":pair[0],"source2":pair[1]}])
 		if not _check(error.is_empty() and tile.source_lights == pair and tile.main_lights == main,
 				"source-only change " + str(pair) + " " + error): return false

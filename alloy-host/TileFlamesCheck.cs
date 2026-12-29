@@ -25,6 +25,33 @@ public static unsafe partial class LiveClient
                 throw new InvalidDataException($"Unexpected flame slots {generation}/{index}: {a.Value}, {b.Value}.");
             Inspect(a, first);
             Inspect(b, second);
+            if (SceneDb.TileFogged[tile] && !a.IsNull && !b.IsNull)
+            {
+                // A hidden tile distinguishes the native release value from
+                // the value published on the newly attached flame parts.
+                var point = SceneDb.TilePos[tile];
+                CheckParts(a, 0f);
+                CheckParts(b, 0f);
+                try
+                {
+                    TileBuild.SetTileFlames(area.Scene, point, default, default);
+                    CheckParts(a, 1f);
+                    CheckParts(b, 1f);
+                }
+                finally { TileBuild.SetTileFlames(area.Scene, point, a, b); }
+                CheckParts(a, 0f);
+                CheckParts(b, 0f);
+                _log!.Info($"CX flame parts {generation}/{index} hidden=0 detached=1 restored=0.");
+            }
+
+            static void CheckParts(DbId flame, float reveal)
+            {
+                int firstPart = SceneDb.ObjPartFirst[flame.Index], count = SceneDb.ObjPartCount[flame.Index];
+                if (count <= 0) throw new InvalidDataException("Empty flame tree.");
+                for (int p = firstPart; p < firstPart + count; p++)
+                    if (SceneDb.PartReveal[p] != reveal || SceneDb.PartFade[p] != 1f)
+                        throw new InvalidDataException($"Unexpected CX flame part {p} reveal={SceneDb.PartReveal[p]} fade={SceneDb.PartFade[p]}.");
+            }
 
             void Inspect(DbId id, int clip)
             {
