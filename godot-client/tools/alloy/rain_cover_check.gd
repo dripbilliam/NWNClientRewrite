@@ -94,6 +94,12 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: 
 				"dark focus move did not replace cover"): return false
 		if not _view(gen,28.0,false,true) or not _exposure(gen): return false
 		if not _check(_cover.held == previous.held+1, "dark cover never held"): return false
+		# A completed read can still be the prior map. Move entirely past the
+		# stonework and back so an old fit cannot satisfy both observations.
+		if not _view(gen,160.0,false,true) or not _view(gen,160.0,false,true): return false
+		if not _check(_cover.centreX == 160.0 and _stats().coverRead and not _stats().coverPending
+				and _probe(gen,UNDER).is_empty(), "stale shelter after moving past the roof"): return false
+		if not _view(gen,9.0,false,true) or not _view(gen,9.0,false,true) or not _exposure(gen): return false
 	print("CX cover ",gen," ",_cover," sheltered ",_probe(gen,UNDER)," exposed ",_probe(gen,OPEN).is_empty())
 	_visits += 1
 	return true
