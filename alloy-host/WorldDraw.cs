@@ -109,9 +109,9 @@ public sealed unsafe partial class AlloyRenderer
         int width = hidden ? 640 : 960, height = hidden ? 360 : 540, frames = hidden ? 3 : 120;
         using var resources = new CX.MdlCheck.KeyBif(keyPath);
         var log = new ExtenderLog { Tap = Console.Error.WriteLine };
+        var vk = StartHost(log);
         try
         {
-            var vk = StartHost(log);
             using var model = new InstalledScene(resources, resref, log);
             TexRegistry.StartPreview(model);
             if (hidden)
@@ -171,7 +171,11 @@ public sealed unsafe partial class AlloyRenderer
 
     internal static void ClosePreview()
     {
-        try { TexRegistry.EndPreview(); }
+        try
+        {
+            // A failed catalog bind must not retire another owner's source.
+            if (TexRegistry.SessionSource is InstalledScene) TexRegistry.EndPreview();
+        }
         finally { CloseDevice(); }
     }
 
@@ -319,9 +323,9 @@ internal static partial class GpuGolden
         const int w = 640, h = 360;
         using var resources = new CX.MdlCheck.KeyBif(keyPath);
         var log = new ExtenderLog { Tap = Console.Error.WriteLine };
+        var vk = AlloyRenderer.StartHost(log);
         try
         {
-            var vk = AlloyRenderer.StartHost(log);
             using var model = new InstalledScene(resources, resref, log);
             TexRegistry.StartPreview(model);
             // Alloy's post stack resolves to the screen owned by the device.

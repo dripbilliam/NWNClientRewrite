@@ -17,6 +17,22 @@ internal static partial class Program
 
         try
         {
+#if NWNANALOG_STANDALONE
+            if (args[0] is "--check-viewport" or "--check-present" or "--show" or "--check-draw" or "--check-stream")
+            {
+                // These installed scenes submit real views. Run the diagnostic copy
+                // refusals separately in check-startup, before the zero-fault client.
+                var profile = Path.Combine(Path.GetDirectoryName(typeof(Program).Assembly.Location)!,
+                    "host-data", "profile-checks", Guid.NewGuid().ToString("N"));
+                ConfigureDirectories(profile: profile);
+                var log = new ExtenderLog { Tap = Console.Error.WriteLine };
+                RustHost.Attach(log);
+                Settings.Load(log);
+                KnobGroup.Log = log;
+                ShaderResource.Attach();
+            }
+            else
+#endif
             if (args[0] != "--check-quickbar-profile") ConfigureDirectories();
             Console.WriteLine(args[0] switch
             {

@@ -23,9 +23,9 @@ internal static class ViewportCheck
     {
         var log = new ExtenderLog { Tap = Console.Error.WriteLine };
         using var resources = new CX.MdlCheck.KeyBif(key);
+        var vk = AlloyRenderer.StartHost(log);
         try
         {
-            var vk = AlloyRenderer.StartHost(log);
             CheckClockOwnership();
             using var world = new InstalledScene(resources, "plc_x0_jar", log);
             TexRegistry.StartPreview(world);
