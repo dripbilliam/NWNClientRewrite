@@ -2289,6 +2289,12 @@ Verified origin/perf/alloy-renderer at 18cb7a97bfad711bc293c8a7335eddef6a47992c 
 
 I approve only verus_keep_ghost annotations on those four existing standalone helper declarations in rust/cx_core/src/ui/widgets.rs and knob_panel.rs on nwnanalog/update-v0186, with proof-only input facts and contracts in the corresponding three named bridge files. Verify the native result bounds, editing priority, modifier mask and capture state for the shared paths and keep the stock entry guarantees intact. No change to executable behavior, no assumed results, no weaker original preconditions or postconditions and no change to the pristine release.
 
+### 323. End the withdrawn inventory item tooltip lifetime for #39
+
+Verified origin/main at 62b5d7f80dbf8d0dc7d1f596db7006a1c1b9b0f6 with matching standalone bundle 7e246fc4f0fcfa26beef12651eeca320f964397b before authorizing this exception. On stable v0.18.6 the NWNAnalog inventory producer already removes the old membership and publishes the replacement before the next pointer event. The original reader and native caption composer return the new data. In the two panel runs 1798543801077 and 1798545048745 the first subsequent motion on the same slot still missed the new read in both the player and associate windows. InventoryWindow.HoverTip returns early for the retained numeric key and store state. Replacing input rows cannot retire the private tooltip. SuppressItemTip would also reject the first legitimate hover, and closing the entire window would discard unrelated interactions. The existing press, drag and last-click exceptions do not retire the tooltip.
+
+I approve only calling the original tooltip Cut method for a matching uint key during WithdrawStandaloneItem in the project-owned InventoryWithdrawal.Bridge.cs partial. Keep CX in charge of hover, delays, composing, caching and drawing. Preserve unrelated keys, same-membership caption updates, merchant hover, input routing and both window lifetimes. No edit to upstream files, the separate standalone checkout or the pristine checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -269,6 +269,14 @@ internal sealed partial class LiveArea
             UiHost.DispatchMouseMotion(hit.X, hit.Y);
             if (reads.Count != 1 || reads[0] != original.Name)
                 throw new InvalidOperationException($"Missing native hover on {item} at {hit} ({reads.Count} reads).");
+            // Caption changes update the native reader without ending this membership.
+            input.Items[item] = original with { OverrideMode = 1, OverrideText = "Rune"u8.ToArray() };
+            if (read(item) != "Rune") throw new InvalidOperationException("Missing updated caption.");
+            UiHost.DispatchMouseMotion(hit.X, hit.Y);
+            input.Items[item] = original;
+            if (read(item) != original.Name) throw new InvalidOperationException("Caption did not clear.");
+            UiHost.DispatchMouseMotion(hit.X, hit.Y);
+            if (reads.Count != 1) throw new InvalidOperationException("Caption update reset the native hover.");
             inv.RemoveItem(item == 42 ? 43u : 42u);
             UiHost.DispatchMouseMotion(hit.X, hit.Y);
             if (reads.Count != 1) throw new InvalidOperationException("Unrelated withdrawal reset the hovered item.");

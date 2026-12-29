@@ -22,12 +22,11 @@ See [the full phase order](GOAL.md#2-mandatory-phase-order) and [the final accep
 
 | Entry | Evidence | Remaining connection |
 | --- | --- | --- |
-| #39 inventory | Both inventory windows kept the old tooltip after removal and reuse of the same ID between frames. Direct reads already return the new item. | Retire the exact active tooltip during withdrawal and verify the first subsequent hover in both windows. |
 | #39 GUI scale | At 125%, CX received 125% at the viewport and both portrait hit tests passed. Font baking and GUI animation each read 100%. | Carry forward the approved window scale input for both consumers, preserving CX's original scale and pixel calculations. |
 | #39 chat | Live chat produced text and zero skin commands on all six entries. The first native probe refused the skin. | Bind the actual chat skin to its resource catalog and release it on area and session teardown. |
 | #53 camera | The camera controls ran. The photo panel's own skin lacked the catalog. The physical right-button capture condition was never met. | Supply the photo panel's catalog, verify release and recheck capture and restore with the pointer inside the test window. |
 
-The last private checks were `i39on6d8fcb9769` and `i39off8ab934d771`. Each loaded 1,024 requested assets, travelled, disconnected and rejoined. The two runs ended with no public connections, engine errors, Unicode warnings or reported leaks. Both catalogs also passed the Quick Chat ownership and dialog rollback tests twice. All 40 inventory input tests passed, including server caption changes and a late update after deletion. The offscreen panel test `1798545048745` remains red for the active hover and scale inputs described above. See [entry #39 in the inventory](CX-FUNCTIONS.txt#L40) for the source paths and test evidence.
+The last private checks were `i39on6d8fcb9769` and `i39off8ab934d771`. Each loaded 1,024 requested assets, travelled, disconnected and rejoined. The two runs ended with no public connections, engine errors, Unicode warnings or reported leaks. Both catalogs also passed the Quick Chat ownership and dialog rollback tests twice. All 40 inventory input tests passed, including server caption changes and a late update after deletion. In offscreen run `1798571170259`, both windows read the replacement tooltip on the first motion after an item ID was reused. Changes and clears during the same item lifetime kept CX's normal hover cache intact. The panel run stopped at GUI scale and also reported a teardown failure after the interruption. See [entry #39 in the inventory](CX-FUNCTIONS.txt#L40) for the source paths and test evidence.
 
 ## Deferred visual issues on v0.18.6
 
