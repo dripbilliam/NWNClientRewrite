@@ -2,9 +2,14 @@
 # one disposable server, client catalog and CX profile for this run only.
 [CmdletBinding()]
 param([ValidatePattern('^[a-z0-9-]{1,16}$')][string]$Tag=[guid]::NewGuid().ToString('N').Substring(0,12),
-      [switch]$Preview,[switch]$Camera,[switch]$Turn,[switch]$Flight)
+      [switch]$Preview,[switch]$Camera,[switch]$Turn,[switch]$Flight,[switch]$RequirePointer)
 $ErrorActionPreference='Stop'
 if($Flight -and ($Preview -or $Camera -or $Turn)){throw 'Use -Flight separately from -Preview, -Camera and -Turn.'}
+if($RequirePointer){
+ if(!$Flight){throw 'Use -RequirePointer only with -Flight'}
+ . ./godot-client/tools/native-window-screen.ps1
+ if((Get-NativeSecondaryScreen) -lt 0 -or (Get-Process nwmain -ErrorAction SilentlyContinue)){throw 'Need an idle secondary display for pointer capture'}
+}
 $r="alloy-join-functional-gui39interact46gear39state46-$Tag"
 if($Tag -cnotmatch '^[a-z0-9-]{1,16}$' -or !(Test-Path 'godot-client/tools/alloy/interact46/module.mjs')){throw 'Expected project root and lowercase trial tag'}
 if(Get-NetUDPEndpoint -LocalPort 5135 -ErrorAction SilentlyContinue){throw 'Occupied 5135 preserved'}
@@ -14,6 +19,7 @@ if((Test-Path $log) -or (Test-Path "godot-client/reports/$r.native.json") -or (T
 $trialEnv=@{
  NWNANALOG_ALLOY_SELF_PROFILE=$profileDir
  NWNANALOG_ALLOY_HUD_CHECK='0'
+ NWNANALOG_ALLOY_FLIGHT_POINTER=$(if($RequirePointer){'1'}else{'0'})
  NWNANALOG_ALLOY_FUNCTIONAL_CHECK='1'
  NWNANALOG_ALLOY_SELF_CHECK='1'
  NWNANALOG_ALLOY_TAB_TARGET_CHECK=$(if($Flight){'0'}else{'1'})
@@ -127,6 +133,13 @@ if($Flight){
  if(!$alloy.success -or !$alloy.functional_only -or $alloy.visits.Count -ne 2 -or
     $last.freeCamera.interruptions.success -isnot [bool] -or !$last.freeCamera.interruptions.success){
   throw 'Missing free camera server interruption evidence'
+ }
+ if($RequirePointer){
+  $proof=$last.freeCamera
+  foreach($seen in $proof.pointer,$proof.windowsCapture,$proof.interruptions.dragRestored,$proof.interruptions.windowsRestored){
+   if($seen -isnot [bool] -or !$seen){throw 'Missing Windows capture, right-button release or server attachment restoration'}
+  }
+  "Verified Windows pointer capture and both releases"
  }
  "Passed $r with $($received -join ', ')"
  return

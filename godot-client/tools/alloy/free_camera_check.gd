@@ -182,6 +182,23 @@ static func _native_look(session, renderer, proof: Dictionary, center: Vector2) 
 	proof.nativeLook = {"yaw":look[15],"before":held[15],"released":true,"origin":[pixel.x,pixel.y]}
 	return ""
 
+# Only the explicit foreground -Flight -RequirePointer trial makes these
+# synchronous observations. Never infer OS capture from Input.mouse_mode.
+static func _require_pointer() -> bool:
+	return OS.get_environment("NWNANALOG_ALLOY_FLIGHT_POINTER") == "1"
+
+static func _windows_pointer(window: Window, pos: Vector2, held: bool) -> bool:
+	if not window.has_focus() or window.current_screen == DisplayServer.get_primary_screen(): return false
+	var hwnd := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, window.get_window_id())
+	var pixel := Vector2i((window.get_final_transform() * pos).floor())
+	var probe := ProjectSettings.globalize_path("res://tools/alloy/interact46/flight-pointer.py")
+	var out := []
+	var code := OS.execute("py.exe", ["-3.12", probe, str(hwnd), str(OS.get_process_id()),
+			str(int(held)), str(pixel.x), str(pixel.y)], out, true)
+	if code == 0 and "".join(out).strip_edges() == ("Captured" if held else "Free"): return true
+	push_error("Windows pointer check failed ", out)
+	return false
+
 static func _pointer(session, renderer, proof: Dictionary) -> String:
 	var window: Window = session.root
 	var region := window.get_visible_rect()
@@ -201,16 +218,22 @@ static func _pointer(session, renderer, proof: Dictionary) -> String:
 	proof.pointer = false
 	var pos := window.get_mouse_position()
 	if not window.has_focus() or not region.has_point(pos) or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		return ""
+		return "Missing focused camera pointer" if _require_pointer() else ""
+	if _require_pointer() and not _windows_pointer(window, pos, false): return "Invalid Windows look origin"
 	var mode := Input.mouse_mode
 	var yaw: float = renderer._free_camera.yaw
 	_button(window, pos, MOUSE_BUTTON_RIGHT, true)
 	var held: bool = renderer._free_camera.looking and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var captured := held and _require_pointer() and _windows_pointer(window, pos, true)
 	if held:
 		_button(window, pos, MOUSE_BUTTON_MIDDLE, true)
 		_motion(window, pos, Vector2(18.0, 3.0))
 	_button(window, pos, MOUSE_BUTTON_RIGHT, false)
+	var released := _require_pointer() and _windows_pointer(window, pos, false)
 	if held: _button(window, pos, MOUSE_BUTTON_MIDDLE, false)
+	if _require_pointer():
+		if not captured or not released: return "Missing Windows right-button capture or release"
+		proof.windowsCapture = true
 	if not held or renderer._free_camera.looking or Input.mouse_mode != mode or is_equal_approx(yaw, renderer._free_camera.yaw):
 		return "CX free look did not own and release the pointer"
 	proof.pointer = true
@@ -326,14 +349,20 @@ static func _interrupt(check, world, visit: Dictionary, proof: Dictionary) -> St
 		var prior := Input.mouse_mode
 		var drag: bool = command == "-watch53" and initial.renderer.area_clock_version == 18 \
 				and window.has_focus() and window.get_visible_rect().has_point(pos) and prior != Input.MOUSE_MODE_CAPTURED
+		var observe := command == "-watch53" and _require_pointer()
+		if observe and (not drag or not _windows_pointer(window, pos, false)): return "Invalid Windows attachment origin"
 		if drag:
 			_button(window, pos, MOUSE_BUTTON_RIGHT, true)
-			if not initial.renderer._free_camera.looking:
+			if not initial.renderer._free_camera.looking or (observe and not _windows_pointer(window, pos, true)):
 				_button(window, pos, MOUSE_BUTTON_RIGHT, false)
 				return "No native capture before server attachment"
 		issue = await _server(check, world, visit, proof, command)
 		if drag:
 			var restored := Input.mouse_mode == prior and window.has_focus() and window.get_mouse_position().distance_to(pos) < 2.0
+			# The server must have released the pointer before we send button-up.
+			if observe:
+				proof.windowsRestored = _windows_pointer(window, pos, false)
+				restored = restored and proof.windowsRestored
 			_button(window, pos, MOUSE_BUTTON_RIGHT, false)
 			if issue.is_empty() and not restored: return "Server attachment did not restore the pointer"
 			proof.dragRestored = restored
