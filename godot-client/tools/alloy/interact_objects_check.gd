@@ -16,7 +16,12 @@ func _run() -> bool:
 	var rows := {}
 	var source := Source.new()
 	for area in ["dense_a", "dense_b"]:
-		rows[area] = {}
+		var geometry := preload("res://systems/native_data/transition_surface.gd").world_geometry(exits[area].initial)
+		if geometry.is_empty(): return false
+		var points := []
+		for vertex: Vector3 in geometry.vertices:
+			points.append([vertex.x, vertex.y, vertex.z])
+		rows[area] = {"prism":{"points":points, "indices":Array(geometry.indices)}}
 		for state in ["initial", "withdrawn", "restored", "hostile", "friendly"]:
 			var owner: Dictionary = exits[area].get(state, traps[area].get(state))
 			var row := source._interaction_thing(owner, int(owner.id), int(owner.objectType), false)

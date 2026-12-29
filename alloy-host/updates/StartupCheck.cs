@@ -68,6 +68,11 @@ internal static class StartupCheck
             bool chained = !ExtenderLog.TailHas("DbTriggers: a trigger hook did not chain");
             bool create;
             unsafe { create = CX.Engine.EngineFn.AurPartTriggerCreate != null; }
+            bool hosts = owner.Hooks.RustHandle != 0 && FrameRegistry.Global.RustHandle != 0 && !FrameRegistry.Global.Sealed;
+            bool initialized = RustHost.P17DbTriggerInit(owner.Hooks);
+            Console.WriteLine($"CX trigger hosts={hosts} key={EngineLayout.KeyOk} originalInit={initialized}");
+            if (!hosts || EngineLayout.KeyOk || initialized)
+                throw new InvalidOperationException("Unexpected standalone trigger service context.");
             bool zero = RustHost.P17DbTriggerUpsert(0, 6, false);
             Console.WriteLine($"CX trigger original renderer={Renderer.On} chained={chained} create={create} zero={zero} live={DbTriggers.Count}");
             if (!Renderer.On || chained || create || zero || DbTriggers.Count != 0)

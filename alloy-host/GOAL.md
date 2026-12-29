@@ -2199,6 +2199,12 @@ Verified origin/perf/alloy-renderer at fc352fecf28353ff842a6d15ac1f6102e7d12593 
 
 I approve only adding partial to that declaration on nwnanalog/update-v0186. Carry forward items 10 and 11 in NWNAnalog alloy-host/AlloyEnvMap.Bridge.cs alone. Guard the original slot, attached catalog and buffers, arm standalone input and pass the bounded 17-byte CResRef to Want. On disconnect disarm standalone input, clear its area names and latches and call Hold to drop the current texture before catalog release. Keep the original hook, startup, frame, Rust resref and choice operations, refusal, registry, shaders and pristine checkout unchanged.
 
+### 308. Share native trigger admission and release for #30
+
+Verified origin/perf/alloy-renderer at 5d5199dc8fd4f0b670d9dfc00ade3fac9e9fa4e1 with matching CX bundle edc718d2ac81cd81a9208cb81077e6904ed73726 before this exception. With Renderer.On true, the isolated original DbTriggersService could not chain AurPartTriggerCreate or the other four game exports. No PartTrigger object exists from which Add could read Tris, Points or Payload. A standalone access trial against the host sources failed CS0122 for Add and Find. A separate partial declaration failed CS0260 at DbTriggers.cs line 21. A declaration change alone cannot feed Add without fabricating a PartTrigger. AddForCheck creates a synthetic identity, lacks the outline and skips ordinary publication. The prior standalone zero key failed the real Rust upsert. The existing gameplay producer has the actual indexed world polygon. CX has no callable admission of that data.
+
+I approve only making managed/Alloy/Db/DbTriggers.cs partial on nwnanalog/update-v0186 and separating its existing copy, bounds and publication into one shared CX operation. Accept flat game vertices or indices into the supplied native outline. Preserve the game path and reject a refused standalone Rust registration before publishing the entry, version or counters. No second publisher. Keep item 14 input, validation and removal in NWNAnalog alloy-host/DbTriggers.Admission.Bridge.cs using the actual world, object ID as payload and stable address of the owned outline for the Rust key. Use existing Rust service startup, Remove and SceneRevoke. No change to Rust, game hook behavior, setter logic, selection, hit tests, shaders or pristine checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

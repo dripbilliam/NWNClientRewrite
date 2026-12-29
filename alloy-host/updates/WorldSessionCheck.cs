@@ -306,6 +306,7 @@ internal static unsafe class WorldSessionCheck
         nint view = 0;
         bool watchedStorm = false;
         var environment = new TilesetEnvironmentCheck(reentry, drive);
+        TriggerAdmissionCheck? trigger = null;
         GroundClickCheck? groundClick = null;
         SpellWindowCheck? spells = null;
         var water = !leaveDuringHold && drive == null ? new WaterSessionCheck() : null;
@@ -330,6 +331,7 @@ internal static unsafe class WorldSessionCheck
             WeatherSessionCheck.Begin(reentry);
             water?.Open();
             environment.Supply();
+            if (!leaveDuringHold) trigger = TriggerAdmissionCheck.Begin(scene, gui, reentry && drive == null);
             PlaceGrassTile(scene, world);
             if (drive == null && !leaveDuringHold) groundClick = new GroundClickCheck(scene);
             PoseSessionCheck.Ground(scene, world);
@@ -889,10 +891,15 @@ internal static unsafe class WorldSessionCheck
             LiveClient.RetireUntiledPlacements(scene);
             if (SceneDb.Tiles.Live != 0) throw new InvalidDataException("Grass terrain survived scene retirement.");
             if (world != 0) Facade.Retire(world);
-            try { groundClick?.WithoutTile(); }
+            try
+            {
+                groundClick?.WithoutTile();
+                trigger?.BeforeRevoke();
+            }
             finally { DbScene.Destroy(scene); }
             environment.Release(leaveDuringHold);
             groundClick?.Released();
+            trigger?.Released();
             if (!sun.IsNull) InstalledDayNightCheck.RejectNonWorld(lights, scene);
             GrassField.RequireNoGrassResult();
         }

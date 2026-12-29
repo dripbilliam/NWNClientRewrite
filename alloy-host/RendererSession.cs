@@ -32,6 +32,8 @@ internal sealed class RendererSession : IDisposable
         if (!AlloyRenderer.Skinning)
             throw new InvalidOperationException("Alloy requires ownskin for the standalone world.");
         new SceneInputs().Initialize(_log, Hooks);
+        if (!RustHost.P17DbTriggerInit(Hooks))
+            throw new InvalidOperationException("CX refused the native trigger registry.");
         WindowInputs.BindFrame();
         if (!Shadows.Enabled.Boot || Shadows.Stage.Boot < 4 || !Shadows.Gather.V ||
             !CasterPass.InitializeArena(_log, Hooks))

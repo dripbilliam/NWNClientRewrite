@@ -325,6 +325,7 @@ if ($CheckNuiChild) {
     [IO.File]::WriteAllText($waterEdits, '')
 }
 # Use the installed window's actual key names with the native policy receiver.
+$env:NWNANALOG_CHECK_PRISMS = $null
 $priorExits = $env:NWNANALOG_INTERACT_EXITS
 $priorInstall = $env:NWNANALOG_CATALOG_TEST_INSTALL
 try {
@@ -341,6 +342,7 @@ try {
             !(Select-String -LiteralPath $exitLog -SimpleMatch 'CX Interact DensePerf exit rows=10 reveal=hidden,shown' -Quiet)) {
             throw "Failed Interact input delivery. See $exitLog"
         }
+        $env:NWNANALOG_CHECK_PRISMS = $env:NWNANALOG_INTERACT_EXITS
     } else { Write-Output 'DensePerf Interact exits skipped. No local module installed.' }
     $env:CX_SELFCHECK = '1'
     & "$tools/dotnet.exe" "$bin/NWNAnalog.AlloyHost.dll" --trigger-original
@@ -808,6 +810,16 @@ foreach ($sessionLog in $log,$modelLog) {
     }
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX ground click mask=[0-9a-f]+ surface=\d+ face=\d+ below=True excluded=miss short=miss outside=miss plane=0 tile=retired scene=retired$').Count -ne 2) {
         throw "Missing ground click or retired walkmesh checks in $sessionLog."
+    }
+    if ($env:NWNANALOG_CHECK_PRISMS) {
+        $exitIds = Get-Content -Raw -LiteralPath $env:NWNANALOG_CHECK_PRISMS | ConvertFrom-Json
+        $seen = @(Select-String -LiteralPath $sessionLog -Pattern '^CX trigger id=(\d+) outline=4 faces=2 rejected=7 duplicate=quiet readd=owned revoke=clean rust=clean$' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value })
+        $a = $exitIds.dense_a.initial[0]
+        $b = $exitIds.dense_b.initial[0]
+        if ($a -eq $b -or ($seen -join ',') -ne "$a,$b,$a,$a") {
+            throw "Missing DensePerf trigger admission or release in $sessionLog."
+        }
     }
     $expectedMaps = @(
         "^CX tileset source='tdc01__ref01' texture=\d+ label='tex tdc01__ref01' stable=True on, tdc01__ref01, 1 area adopts$"
