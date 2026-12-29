@@ -88,7 +88,9 @@ func _sequence() -> void:
 			"Inspector lost the playing CX add-in outside the rig library"): return
 	# A normal gameplay request for a shared name must select the installed
 	# add-in's actual AnimDef even though the gameplay rig has a base clip.
-	if not _check(model.has("stock_body_owner"), "body playback owner missing"): return
+	if not _check(rigs.alloy_actor_bound(WIZARD_ID) and model.get("alloy_piece") == 0
+			and model.get("play_animation") is Callable and model.play_animation.is_valid(),
+			"missing CX body playback binding"): return
 	rigs.set_playback(WIZARD_ID, 57, 1.0, true)
 	if not _check(rigs.request_moving_melee(WIZARD_ID, "2hparrys"), "overlay dispatch refused"): return
 	if not _inspect("a_gnome", "2hparrys", 1) or not _inspect("a_gnome", "pausetrd", 1): return
@@ -124,7 +126,10 @@ func _remove_sources(rigs, model: Dictionary) -> bool:
 	if not _ok(ClassDB.class_call_static(BACKEND, &"advance_world_scene", GENERATION, 0.016, WIZARD_ID, 2, 0.0, 0.0, 0.0)): return false
 	if not _inspect("a_gnome", "pausetrd", 1): return false
 	if not _query("pausetrd",4.0,0,true) or not _query("2hparrys",-1.0): return false
-	model.stock_body_owner.cancel()
+	# Stop through the bound game's playback path. CX releases the active
+	# add-in clip and the next lookup must reach the original model.
+	rigs._stop_model_playback(model)
+	if not _ok(rigs.alloy_error) or not _check(model.clip == "", "CX base run did not stop"): return false
 	if not _query("pausetrd",2.83333): return false
 	if not _ok(rigs.alloy_error) or not _inspect("a_ba", "pausetrd", 0): return false
 	if not _ok(ClassDB.class_call_static(BACKEND, &"remove_add_in_animations", GENERATION, PROP, 0)): return false
