@@ -13,7 +13,14 @@ internal sealed partial class LiveArea
     // Keep only this area's observations and only in an isolated functional run.
     private readonly StreamingBarCheck? _streamCheck =
         Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1"
-            ? new(Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_DM_CHECK") == "1") : null;
+            ? new(UsesTrialPortraits()) : null;
+
+    private static bool UsesTrialPortraits() =>
+        Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_DM_CHECK") == "1" ||
+        (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_CHAT_CHECK") == "1" &&
+         !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_CHAT_DESKTOP")) &&
+         Environment.GetEnvironmentVariable("NWNANALOG_STREAM_TRIAL") is "on" or "off");
+
     internal object? StreamingBarEvidence => _streamCheck;
     internal void ObserveStreamingBar(Window window) => _streamCheck?.Observe(window);
 
