@@ -28,7 +28,7 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
-    // Observe only. EmitterSim decides when an object is born, pooled and destroyed.
+    // EmitterSim decides when an object is born, pooled and destroyed.
     private sealed class ChunkSample(DbId owner)
     {
         internal readonly DbId Owner = owner;
@@ -117,6 +117,7 @@ internal sealed partial class LiveArea
             if (sample.Objects.Count != 6 || sample.Objects.Any(x =>
                 !SceneDb.Objects.Valid(x.Id) || !SceneDb.ObjScene[x.Id.Index].IsNull))
                 throw new InvalidDataException("The chest lost its detached pool between bursts.");
+            CheckChunkScene(log, sample.Objects[0].Id, sample.Objects[0].Model);
             return;
         }
         float scale = step == 4 ? 1.25f : 1.5f;
@@ -177,6 +178,36 @@ internal sealed partial class LiveArea
         if (SeamBridge.Refused != sample.BridgeRefusals)
             throw new InvalidDataException("CX refused an object service during debris creation or pooling.");
         log.Info($"Chest {Generation} step {step} initialized, moved and pooled {admitted} CX debris objects, scale={scale}, total spawns={counts.Spawned - sample.Counts.Spawned}.");
+    }
+
+    // Explosion reuses a child through InitChunk. Exercise the registered
+    // scene-only callback separately, between bursts, without advancing a
+    // particle or changing the emitter pool.
+    private void CheckChunkScene(ExtenderLog log, DbId child, ModelDef model)
+    {
+        var join = DbInputs.ChunkScene ?? throw new InvalidDataException("Missing chunk scene callback.");
+        var shell = Facade.ObjectShell(child);
+        float scale = SceneDb.ObjScale[child.Index];
+        int refs = ModelCache.RefsOf(model);
+        void Check(bool attached)
+        {
+            if (!SceneDb.Objects.Valid(child) || Facade.ObjectShell(child) != shell || shell == 0 ||
+                SceneDb.ObjScene[child.Index] != (attached ? Scene : default) ||
+                Facade.SceneWord(shell) != (attached ? SceneDb.SceneFacade[Scene.Index] : 0) ||
+                (DbScene.Members(Scene).IndexOf(child) >= 0) != attached ||
+                SceneDb.ObjScale[child.Index] != scale || SceneDb.ObjModel[child.Index] != model ||
+                refs <= 0 || ModelCache.RefsOf(model) != refs)
+                throw new InvalidDataException($"Invalid CX scene membership or lifetime for {child.Value}, attached={attached}.");
+        }
+        Check(false);
+        try
+        {
+            join(child, Scene);
+            Check(true);
+        }
+        finally { join(child, default); }
+        Check(false);
+        log.Info($"Chest {Generation} scene callback rejoined and detached {model.Name} without a new spawn or scale change.");
     }
 
     // Called after CX reset, before disposing any scene or evicting any model.
