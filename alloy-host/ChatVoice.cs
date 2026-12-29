@@ -24,6 +24,26 @@ internal sealed unsafe partial class ChatConnection
     }
 #endif
 
+    // Voice and dialog startup share the chat area. Revoke the new compiler
+    // receiver if either one fails, keeping any previously live area intact.
+    internal void AdmitChatArea(uint escape, uint copy, Action<ChatConnection, uint, uint> startDialog)
+    {
+        bool newArea = !ChatService.StandaloneAreaActive;
+        bool newVoice = VoiceWindow == null;
+        if (newArea) ChatService.BeginStandaloneArea();
+        try
+        {
+            if (newVoice) InstallVoice();
+            startDialog(this, escape, copy);
+        }
+        catch
+        {
+            try { if (newVoice) ReleaseVoice(); }
+            finally { if (newArea) ChatService.ReleaseStandaloneArea(); }
+            throw;
+        }
+    }
+
     internal void InstallVoice()
     {
         if (VoiceWindow != null) throw new InvalidOperationException("Quick Chat is already registered.");

@@ -61,6 +61,21 @@ internal static unsafe class ChatWindowCheck
                 throw new InvalidDataException("Chat retained a partial registration.");
             ChatService.InstallStandalone(log, hooks, input, keys);
             RefuseRetired();
+            var registered = UiHost.Windows.ToArray();
+            try
+            {
+                // Refuse repeated dialog keys after CX has attached the chat and voice owners.
+                input.AdmitChatArea((uint)keys[2], (uint)keys[2], (chat, escape, copy) =>
+                    DialogService.AttachWindow(log, hooks, escape, copy, LiveClient.PublishDialogReply,
+                        chat.CopyDialogText, area.ConversationArea, observe: false));
+                throw new InvalidDataException("CX accepted repeated dialog bindings.");
+            }
+            catch (ArgumentException e) when (e.Message == "Invalid dialog bindings.") { }
+            if (!ChatService.StandaloneActive || ChatService.StandaloneAreaActive || input.VoiceWindow != null ||
+                !registered.SequenceEqual(UiHost.Windows) || RustHost.ChatRunConsole("compilemodel"))
+                throw new InvalidDataException("Failed chat admission retained the compiler receiver or a voice window.");
+            RefuseRetired();
+            Console.WriteLine("CX rejected the compiler after failed dialog admission and retained the chat session.");
             ChatService.BeginStandaloneArea();
             try
             {

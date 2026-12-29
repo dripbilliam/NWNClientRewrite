@@ -115,6 +115,7 @@ public static unsafe partial class LiveClient
                 sizeof(NuiWorldItemInput) != 104 || sizeof(NuiEffectSourceInput) != 88 || sizeof(NuiProgramInput) != 72)
                 throw new InvalidOperationException("Invalid chat session or keyboard.");
             if (_chat != null && _chat.View != view) ReleaseChat();
+            bool newSession = _chat == null;
             if (_chat == null)
             {
                 _chat = new ChatConnection(view, nuiLabel, area, label, lookRow, lookIcon, lookWorld, appearance,
@@ -132,9 +133,12 @@ public static unsafe partial class LiveClient
                 }
                 catch { ReleaseChat(); throw; }
             }
-            if (!ChatService.StandaloneAreaActive) ChatService.BeginStandaloneArea();
-            if (_chat.VoiceWindow == null) _chat.InstallVoice();
-            StartDialog(_chat, (uint)keys[2], (uint)keys[6]);
+            try { _chat.AdmitChatArea((uint)keys[2], (uint)keys[6], StartDialog); }
+            catch
+            {
+                if (newSession) ReleaseChat();
+                throw;
+            }
             return 0;
         }
         catch (Exception error) { return Fail(error); }
