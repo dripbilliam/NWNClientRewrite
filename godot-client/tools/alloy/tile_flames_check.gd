@@ -38,7 +38,8 @@ func _dungeon(stream: AreaStream, generation: int) -> bool:
 			# Reacquire on a hidden tile so default reveal cannot satisfy this check.
 			error = ClassDB.class_call_static(BACKEND, &"set_fogged_by_war", generation, 3, 1)
 			if not _check(error.is_empty(), "hide before flame reacquisition " + error): return false
-			if not _call(&"check_exploration", generation, 3, 1, 0): return false
+			error = ClassDB.class_call_static(BACKEND, &"check_exploration", generation, 3, 1, 0)
+			if not _check(error.is_empty(), "hidden tile state " + error): return false
 		error = stream.apply_tile_light_changes([{"x":0,"y":1,"source1":pair[0],"source2":pair[1]}])
 		if not _check(error.is_empty() and tile.source_lights == pair and tile.main_lights == main,
 				"source-only change " + str(pair) + " " + error): return false
@@ -111,7 +112,8 @@ func _run_flames(install: String) -> void:
 		if not _check(GDExtensionManager.load_extension(EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
 				"load Alloy extension"): return
 	for method in [&"start_offscreen_check", &"begin_area", &"grass_options", &"grass_material", &"place_tile",
-			&"set_tile_flames", &"check_tile_flames", &"stats", &"retire", &"shutdown"]:
+			&"set_tile_flames", &"check_tile_flames", &"set_fogged_by_war", &"check_exploration",
+			&"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
 	if not _start_offscreen(0): return
 	var verified := _visit(catalog, lights, DUNGEON, 121) and _visit(catalog, lights, SINGLE, 122) \
