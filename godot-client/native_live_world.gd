@@ -2033,6 +2033,15 @@ func dispatch_ground_waypoint(command: Dictionary, show_marker: bool = true) -> 
 	if not state.is_empty() and command.has("sequence"): state.driveSequence = command.sequence
 	return true
 
+func transition_walk_point(id: int, entity: Dictionary) -> Array:
+	if not is_instance_valid(world) or not is_instance_valid(transition_targets) \
+			or transition_targets.get_parent() != world or world.generation != epoch \
+			or transition_targets.area_id != world.area_id or not world.ready_for_control(): return []
+	var actor: int = world.controlled_id
+	var player: Variant = world.motion.objects.get(actor, {}).get("render")
+	if not player is Vector3: return []
+	return transition_targets.walk_point(epoch, id, entity, actor, player)
+
 func world_action(hit: Dictionary, from_pointer := false) -> bool:
 	if loading_blocks_gameplay(): return false
 	var desktop=gameplay_ui.desktop if is_instance_valid(gameplay_ui) else null
@@ -2068,8 +2077,8 @@ func world_action(hit: Dictionary, from_pointer := false) -> bool:
 		base.merge({"kind":"interact","targetId":id,"action":action})
 	elif id>=0 and kind==6: base.merge({"kind":"pickup","targetId":id})
 	elif id>=0 and kind==7:
-		var destination: Variant=hit.get("entity",{}).get("destination")
-		if not destination is Array or destination.size()!=3: return false
+		var destination := transition_walk_point(id, hit.entity)
+		if destination.is_empty(): return false
 		base.merge({"kind":"interact","action":"trigger.transition","targetId":id,"position":destination,"run":click_runs(hit)})
 	elif hit.has("position"):
 		var position: Vector3=hit.position

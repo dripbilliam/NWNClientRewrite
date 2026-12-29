@@ -6,6 +6,7 @@ var _settings: Settings
 var _setters: Dictionary
 
 const Targets := preload("res://systems/native_render/transition_targets.gd")
+const WALK_PLAYER := preload("res://tools/alloy/creature_gameplay_check.gd").WIZARD_ID
 const EARLY_COLOUR := Color("#bf2080")
 var _exits: Dictionary
 var _receipts: Dictionary
@@ -60,6 +61,20 @@ func _shifted(row: Dictionary) -> Dictionary:
 		point[2] += 0.25
 	return moved
 
+func _walk_points(targets: Targets, picks: Registry, id: int) -> bool:
+	if not _expect(picks.entities.has(id) and picks.native_owners.get(id) == targets.instances.get(id),
+			"missing admitted travel owner"): return false
+	var entity: Dictionary = picks.entities[id]
+	# The same exit is approached from the west and north. The indexed
+	# surface is at 0.05, but the received walk outline is at zero.
+	for sample in [[Vector3(47,20,1), [48.5,20.0,0.0]], [Vector3(50,22.5,1), [50.0,20.5,0.0]],
+			[Vector3(49.25,19.75,1.5), [49.25,19.75,1.5]]]:
+		var point := targets.walk_point(_cx_generation, id, entity, WALK_PLAYER, sample[0])
+		if not _expect(point == sample[1], "CX walk from %s returned %s" % [sample[0],point]): return false
+	var stale := 91 if _cx_generation == 93 else _cx_generation - 1
+	return _expect(targets.walk_point(stale, id, entity, WALK_PLAYER, Vector3(47,20,1)).is_empty(),
+			"stale generation returned a walk point")
+
 func _replace_broken(targets: Targets, picks: Registry, row: Dictionary, bound: bool) -> bool:
 	# The same bad packet may arrive while waiting for CX or after admission.
 	var id := int(row.id)
@@ -68,6 +83,7 @@ func _replace_broken(targets: Targets, picks: Registry, row: Dictionary, bound: 
 	broken.replicated.vertices[1][2] = NAN
 	_expect(Targets.Surface.world_geometry(broken).is_empty(), "nonfinite trigger")
 	var previous: Targets.Target = targets.instances[id]
+	var prior_entity: Dictionary = picks.entities[id]
 	var invalid_before := int(targets.stats.invalid)
 	if not _expect(targets.receive([broken], [], true) and int(targets.stats.invalid) == invalid_before + 1
 			and previous.is_queued_for_deletion() and previous.bound_generation(id) == -1
@@ -75,12 +91,16 @@ func _replace_broken(targets: Targets, picks: Registry, row: Dictionary, bound: 
 			and not picks.entities.has(id) and not picks.native_owners.has(id),
 			"malformed replacement retained travel ownership"): return false
 	if bound and not _empty_triggers("malformed replacement retained native geometry"): return false
+	if bound and not _expect(targets.walk_point(_cx_generation, id, prior_entity, WALK_PLAYER, Vector3(47,20,1)).is_empty(),
+			"withdrawn exit returned a walk point"): return false
 	if not _expect(targets.receive([row], [], true) and targets.instances.has(id)
 			and targets.instances[id] != previous and picks.native_owners.get(id) == targets.instances[id]
-			and picks.entities.has(id) and picks.entities[id].destination == geometry.destination,
+			and picks.entities.has(id) and not is_same(prior_entity, picks.entities[id]),
 			"corrected replacement lost travel ownership"): return false
 	var pending: Dictionary = targets.instances[id].pending_geometry
 	if not bound: return _expect(pending == geometry, "corrected polygon missing before scene creation")
+	if not _expect(targets.walk_point(_cx_generation, id, prior_entity, WALK_PLAYER, Vector3(47,20,1)).is_empty(),
+			"reused exit ID accepted the prior entity"): return false
 	return _expect(pending.is_empty(), "admitted polygon still staged") and _registered(id, "corrected replacement")
 
 func _early_receipt(targets: Targets, picks: Registry, row: Dictionary) -> void:
@@ -227,10 +247,15 @@ func _creation_updates(targets: Targets, picks: Registry, row: Dictionary, gener
 	_expect(not targets.receive([row], [], true) and targets.instances.get(id) == owner, "repeat replaced owner")
 	_highlight_updates(targets, picks, row, generation)
 	var moved := _shifted(row)
-	_expect(targets.receive([moved], [], true) and picks.entities[id].destination == Targets.Surface.world_geometry(moved).destination,
-			"live replacement lost destination")
+	if not _expect(targets.receive([moved], [], true) and picks.entities.has(id)
+			and picks.native_owners.get(id) == targets.instances[id], "live replacement lost owner"): return
 	_registered(id, "live replacement", Vector3(3,0,0.25))
+	var entity: Dictionary = picks.entities[id]
+	var point := targets.walk_point(generation, id, entity, WALK_PLAYER, Vector3(50,20,1))
+	_expect(point == [51.5,20.0,0.25], "moved exit lost raw walk height " + str(point))
 	_expect(targets.receive([], [id], true) and not picks.entities.has(id), "live removal")
+	_expect(targets.walk_point(generation, id, entity, WALK_PLAYER, Vector3(50,20,1)).is_empty(),
+			"removed exit returned a walk point")
 	if not _empty_triggers("live removal"): return
 	_expect(not _remove_trigger(generation, id).is_empty(), "second release accepted")
 	if not _empty_triggers("duplicate removal"): return
@@ -338,7 +363,8 @@ func _travel_actions(targets: Targets, picks: Registry, id: int, present: bool) 
 	_expect(box is AABB and box.position.is_equal_approx(Vector3(48,0.05,-21))
 			and box.end.is_equal_approx(Vector3(52,0.05,-19)), "CX transition bounds " + str(box))
 	_expect(id in picks.eligible_ids() and picks.native_owners.get(id) == targets.instances[id]
-			and not picks.entities[id].destination.is_empty(), "CX travel owner or destination " + str(id))
+			and picks.entities[id].id == id and targets.instances[id].bound_generation(id) == _cx_generation,
+			"CX travel owner " + str(id))
 	_expect(picks.label_position(id).is_equal_approx(Vector3(50,0.3,-20)) and not picks.has_method("nameplate_position"),
 			"transition bounds without a parallel nameplate projection")
 	_no_pick_proxy(targets,picks,id)
@@ -364,7 +390,7 @@ func _travel_pick(picks: Registry, ray: PackedVector3Array, excluded: int, expec
 	else:
 		_expect(not picks.alloy_ground_pending and hit.get("id") == expected
 				and hit.position.is_equal_approx(Vector3(ray[0].x,height,-ray[0].y))
-				and hit.entity.destination == picks.entities[expected].destination, detail)
+				and is_same(hit.entity, picks.entities[expected]), detail)
 
 func _transition_picks(targets: Targets, picks: Registry, row: Dictionary, ray: PackedVector3Array) -> void:
 	var id := int(row.id)
@@ -409,8 +435,12 @@ func _transition_picks(targets: Targets, picks: Registry, row: Dictionary, ray: 
 	_travel_pick(picks,reverse,id,other,"reverse nearer excluded",0.55)
 	var owner: Targets.Target = targets.instances[other]
 	var original: Dictionary = picks.entities[other]
+	var raised_walk := targets.walk_point(_cx_generation, other, original, WALK_PLAYER, Vector3(47,20,1))
+	_expect(raised_walk == [48.5,20.0,0.5], "overlapping exit lost raw walk height " + str(raised_walk))
 	var blocked := original.merged({"eligible":false,"tab_only":true},true)
 	_expect(picks.register_native(other,blocked,owner) and not picks._owner_pickable(other), "disable nearer travel")
+	_expect(targets.walk_point(_cx_generation, other, blocked, WALK_PLAYER, Vector3(47,20,1)).is_empty(),
+			"ineligible owner returned a walk point")
 	_travel_pick(picks,ray,-1,id,"ineligible nearer owner")
 	_travel_pick(picks,ray,id,-1,"all ineligible or excluded")
 	_expect(picks.register_native(other,original,owner) and picks._owner_pickable(other), "restore nearer travel")
@@ -493,13 +523,12 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	var id := int(row.id)
 	var geometry := Targets.Surface.world_geometry(row)
 	_expect(geometry.vertices.size() == 4 and geometry.indices.size() == 6
-			and geometry.vertices[0].is_equal_approx(Vector3(48,19,0.05))
-			and geometry.destination[2] == 0, "wrong native trigger vertices or destination")
+			and geometry.vertices[0].is_equal_approx(Vector3(48,19,0.05)), "wrong native trigger vertices")
 	var closed := row.duplicate(true)
 	closed.replicated.vertices.append(closed.replicated.vertices[0])
 	_expect(Targets.Surface.world_geometry(closed) == geometry, "closed trigger outline")
 	if not _creation_only and not _bind_receipt(targets, row, grid.generation): return
-	_expect(picks.entities.has(id) and picks.entities[id].destination == geometry.destination, "lost travel destination")
+	if not _walk_points(targets, picks, id): return
 	if not _expect(targets.instances.has(id) and _cx_only(targets.instances[id])
 			and targets.find_children("*", "VisualInstance3D", true, false).is_empty(), "Godot trigger mesh"): return
 	# A preference can already be active at bind, including after rollback.
@@ -543,8 +572,8 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	await physics_frame
 	var ray := PackedVector3Array([Vector3(50,20,1), Vector3(50,20,-1)])
 	var selected := picks.pick_from_segment(ray, -1)
-	_expect(selected.get("id") == id and selected.get("entity", {}).get("destination") == geometry.destination,
-			area + " transition destination not selectable " + str(selected))
+	_expect(selected.get("id") == id and is_same(selected.get("entity"), picks.entities[id]),
+			area + " transition owner not selectable " + str(selected))
 	_expect(picks.pick_from_segment(ray, id).get("id", -1) != id, "excluded trigger remained selectable")
 	_transition_picks(targets,picks,row,travel_ray)
 	var state := _trigger_stats()

@@ -1547,13 +1547,11 @@ export class NetworkGameSession extends EventEmitter {
    if(target.objectType!==10||state===null||state===0||!target.replicated?.hasTransition)throw new Error('Native door transition is unavailable');
   }
   if(action==='trigger.transition'||action==='door.transition'&&position!==null){
-   // The Interact service supplies the actual targeted walk point for both.
-   // Legacy frontend approach geometry is optional, not a protocol startup
-   // dependency. Native frontends will supply their native-selected approach
-   // through the separate input adapter; this fallback preserves old behavior.
+   // Native commands carry CX's exact walk point and the controlled actor's
+   // sequence together. Only the independent browser client lacks that input.
    if(action==='trigger.transition'&&(target.objectType!==7||!target.replicated?.hasTransition||target.replicated?.isTrap))throw Error('Native transition trigger is unavailable');
    let destination=position;
-   if(destination===null){const {networkTriggerSurface}=await import('../src/network_trigger.js');destination=networkTriggerSurface(target)?.destination;}
+   if(destination===null&&!this.stockMovementSequence){const {networkTriggerSurface}=await import('../src/network_trigger.js');destination=networkTriggerSurface(target)?.destination;}
    if(!Array.isArray(destination)||destination.length!==3||!destination.every(Number.isFinite))throw Error('Native transition trigger approach is unavailable');
    // Client click1406f02c0 copies the non-trap trigger ID at1406f0660,
    // passes it at1406f0cf3 to ground input1406f3650, and its waypoint sender

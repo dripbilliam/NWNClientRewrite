@@ -184,8 +184,34 @@ func receive(rows: Array,removed: Array=[],delta: bool=false) -> bool:
 		var raw_name: Variant=replicated.get("name",{})
 		var name:=str(raw_name.get("text","Area transition")) if raw_name is Dictionary else "Area transition"
 		objects[id] = object
-		registry.register_native(id,{"id":id,"name":name,"type":7,"eligible":true,"color":"#55ddff","destination":geometry.destination},target)
+		registry.register_native(id,{"id":id,"name":name,"type":7,"eligible":true,"color":"#55ddff"},target)
 	return int(stats.registered)+int(stats.removed)!=previous
+
+# Resolve against the actual target that was hit. An ID can be reused
+# while a pointer event from its previous owner is still queued.
+func walk_point(generation: int, id: int, entity: Dictionary, player_id: int, player: Vector3) -> Array:
+	if closed or generation < 0 or generation != _alloy_generation or not player.is_finite() \
+			or player_id < 0 or player_id > 0xffffffff or not is_instance_valid(registry) \
+			or not is_same(registry.entities.get(id), entity) or not registry._owner_pickable(id): return []
+	var target: Target = instances.get(id)
+	if not is_instance_valid(target) or target.bound_generation(id) != generation \
+			or registry.native_owners.get(id) != target: return []
+	var object: Dictionary = objects.get(id, {})
+	if not Policy.eligible(object, area_id): return []
+	var state: Dictionary = object.replicated
+	var outline := Surface.interaction_outline(state)
+	if outline.is_empty(): return []
+	var position := preload("res://systems/native_render/object_stream.gd").nwn_position(object)
+	var origin := outline[0] if position.is_empty() else Vector3(position[0], position[1], position[2])
+	var result: Array[Vector3] = [Vector3.INF]
+	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"trigger_walk_point", generation, id,
+			player_id, player, origin, outline, int(bool(state.get("hasTransition", false))),
+			int(bool(state.get("isTrap", false))), result)
+	if not error.is_empty():
+		alloy_failed.emit(error)
+		return []
+	return [result[0].x, result[0].y, result[0].z]
+
 func close() -> void:
 	if closed: return
 	closed=true

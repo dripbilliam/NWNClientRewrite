@@ -185,17 +185,11 @@ func _interaction_thing(source: Dictionary, id: int, kind: int, visible: bool) -
 	else:
 		var point := InteractObjects.nwn_position(source)
 		if kind == 7:
-			var vertices: Array = state.get("vertices", [])
-			for vertex in vertices:
-				if not vertex is Array or vertex.size() != 3: return []
-				var p := Vector3(vertex[0], vertex[1], vertex[2])
-				if not p.is_finite(): return []
-				outline.append(p)
+			outline = preload("res://systems/native_data/transition_surface.gd").interaction_outline(state)
+			if outline.is_empty(): return []
 			# Transition creation can carry only the polygon. CX measures and
 			# walks on the outline itself, never a reconstructed center.
-			if point.is_empty():
-				if outline.is_empty(): return []
-				position = outline[0]
+			if point.is_empty(): position = outline[0]
 		elif point.is_empty(): return []
 		if not point.is_empty(): position = Vector3(point[0], point[1], point[2])
 	if not position.is_finite(): return []

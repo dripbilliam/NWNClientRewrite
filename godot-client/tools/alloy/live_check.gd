@@ -3021,10 +3021,10 @@ func _process(_delta: float) -> void:
 			if not is_instance_valid(session.transition_targets): return
 			for id in session.transition_targets.objects:
 				var entity: Dictionary = session.registry.entities.get(id, {})
-				if int(entity.get("type", -1)) != 7 or not entity.get("destination") is Array: continue
-				# The exit can be off camera. Cast through its supplied approach
-				# point in native world coordinates and dispatch the real CX hit.
-				var destination: Array = entity.destination
+				if int(entity.get("type", -1)) != 7: continue
+				# Probe through CX's current walk point even for an off-camera exit.
+				# The server receipt must match the point used by the real click.
+				var destination: Array = session.transition_walk_point(id, entity)
 				if not session.registry.alloy_pointer_bound or destination.size() != 3:
 					_fail("Missing Alloy transition picker or approach point")
 					return
@@ -3032,7 +3032,7 @@ func _process(_delta: float) -> void:
 				var segment := PackedVector3Array([point + Vector3(0, 0, 1), point + Vector3(0, 0, 0.025)])
 				var hit: Dictionary = session.registry.pick_from_segment(segment, -1)
 				if session.registry.alloy_ground_pending: return
-				if hit.get("id", -1) != id or hit.get("entity", {}).get("destination") != destination:
+				if hit.get("id", -1) != id or not is_same(hit.get("entity"), entity):
 					_fail("CX did not hit the live exit %s at %s (got %s)" % [id, point, hit.get("id", -1)])
 					return
 				if renderer.functional_check:
@@ -3049,7 +3049,7 @@ func _process(_delta: float) -> void:
 					if not issue.is_empty():
 						_fail(issue)
 						return
-					result.visits[0].pointerDestination = destination
+					result.visits[0].pointerDestination = result.visits[0].interactTransition.pointerPoint
 					destination = result.visits[0].interactTransition.lastWalkPoint
 				else:
 					var before := int(session.report.get("pointer_commands", 0))

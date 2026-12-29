@@ -20,13 +20,16 @@ import {NativeCommandPump} from '../native-command-pump.mjs';
 import {RawCombatEvents} from '../raw-combat-events.cjs';
 
 const AREA=0x80000001,PC=0xffffffff;
-function harness(){
+function harness(stockMovementSequence=false){
  const peer=new EventEmitter(),sent=[];
  peer.sendGameMessage=async packet=>{sent.push([...packet]);};
  peer.disconnect=async()=>{};
- const s=new NetworkGameSession({peer,identity:{dispose(){}},build:{build:{number:8193,revision:37,postfix:17},dispose(){}},resources:{},decodeMessage:m=>m});
+ const s=new NetworkGameSession({peer,stockMovementSequence,identity:{dispose(){}},build:{build:{number:8193,revision:37,postfix:17},dispose(){}},resources:{},decodeMessage:m=>m});
  s.world.localObjectId=PC;s.world.areaId=AREA;
- s.world.registry.addObjectAtPos(PC,{id:PC,objectType:5,areaId:AREA,replicated:{}});
+ if(stockMovementSequence){
+  s.world.bindNativeClockConnection(1);
+  s.world.applyObjectUpdates([{action:'create',id:PC,objectType:5,state:{position:[47,20,0]}}],{complete:true});
+ }else s.world.registry.addObjectAtPos(PC,{id:PC,objectType:5,areaId:AREA,replicated:{}});
  s.phase='playing';s.areaReadySent=true;s.areaGeneration=2;
  const deliver=async message=>{peer.emit('message',message);await s.delivery;};
  return {s,peer,sent,deliver};
@@ -47,6 +50,29 @@ test('CX Door closes an open exit without moving, changing replicated state or u
  door.replicationRemoved=true;
  await assert.rejects(s.interact(request),/target is unavailable/);
  assert.equal(sent.length,1);
+});
+
+test('native trigger walks require the CX point and keep its target, height and sequence',async t=>{
+ const {s,sent}=harness(true),id=0x80000025;
+ t.after(()=>s.disconnect());
+ const exit={id,objectType:7,areaId:AREA,replicated:{hasTransition:true,isTrap:false,
+  vertices:[[48,19,.25],[52,19,.25],[52,21,.25],[48,21,.25]]}};
+ s.world.registry.addObjectAtPos(id,exit);
+ const owner=s.world.nativeClockOwnerTransport(s.world.registry.get(PC));
+ const request={areaId:AREA,areaGeneration:2,targetId:id,action:'trigger.transition',
+  sequence:17,sequenceOwner:owner,run:true};
+ await assert.rejects(s.interact(request),/approach/);
+ await assert.rejects(s.interact({...request,position:[48.5,20,NaN]}),/approach/);
+ const position=[48.5,20,.25];
+ await assert.rejects(s.interact({...request,position,sequenceOwner:null}),/controlled creature/);
+ assert.equal(sent.length,0);
+ await s.interact({...request,position});
+ assert.deepEqual(sent,[[...walkToWaypointRequest({areaId:AREA,position,targetId:id,sequence:17,
+  run:true,clientPath:false,fractional:0})]]);
+ exit.replicationRemoved=true;
+ await assert.rejects(s.interact({...request,position}),/unavailable/);
+ assert.equal(sent.length,1);
+ assert.equal(s.world.areaId,AREA);
 });
 
 test('CX door walks keep their waypoint and target while a normal click uses the original door wrapper',async t=>{

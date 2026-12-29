@@ -120,12 +120,18 @@ static func transition(check, world, visit: Dictionary, target: int) -> String:
 		if context.is_empty(): continue
 		var at: Vector3 = context.position
 		if Vector2(at.x, at.y).distance_to(Vector2(50, 22.5)) > 0.4: continue
+		var pointer: Array = session.transition_walk_point(target, session.registry.entities.get(target, {}))
+		if pointer.size() != 3: return "Missing CX pointer exit for controlled actor"
 		var before: Dictionary = session._alloy_renderer.stats().interact
 		preload("res://tools/alloy/chat_check.gd")._key(session.root, KEY_F7)
 		var after: Dictionary = session._alloy_renderer.stats().interact
 		if after.walks != before.walks + 1 or after.lastTarget != target or not after.lastWalkPoint is Array \
 				or after.rejected != before.rejected or after.actions != before.actions:
 			return "CX did not walk into the live exit " + str([at, after, session.gameplay_ui.alloy_interact._failure])
+		if after.lastWalkPoint.size() != 3 or not Vector3(pointer[0], pointer[1], pointer[2]).is_equal_approx(
+				Vector3(after.lastWalkPoint[0], after.lastWalkPoint[1], after.lastWalkPoint[2])):
+			return "F7 and pointer disagree at the same CX exit " + str([pointer, after.lastWalkPoint])
+		after.pointerPoint = pointer
 		visit.interactTransition = after
 		return ""
 	return "CX transition interrupted"

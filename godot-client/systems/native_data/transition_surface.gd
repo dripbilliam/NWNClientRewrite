@@ -1,23 +1,28 @@
 extends RefCounted
-# Original client7b1670 receives world-space vertices, raises Z by0.05;
-#86f940 derives the center from these vertices. Never guess from a visual model.
-# Keep the wire polygon in native world space. The same triangle indices
-# used for the travel destination are available at trigger creation.
+
+# Interact receives the original world positions. Only the indexed
+# trigger surface uses the client's 0.05 height offset.
+static func interaction_outline(state: Dictionary) -> PackedVector3Array:
+	var source: Variant = state.get("vertices")
+	if not source is Array or source.size() < 3 or source.size() > 255: return PackedVector3Array()
+	var outline := PackedVector3Array()
+	for point in source:
+		if not point is Array or point.size() != 3 or not point.all(func(v): return (v is int or v is float) and is_finite(float(v))):
+			return PackedVector3Array()
+		var p := Vector3(point[0], point[1], point[2])
+		if not p.is_finite(): return PackedVector3Array()
+		outline.append(p)
+	return outline
+
 static func world_geometry(object: Dictionary) -> Dictionary:
-	var source: Variant=object.get("replicated",{}).get("vertices")
-	if not source is Array or source.size()<3 or source.size()>255: return {}
-	var points: Array=source.duplicate()
-	if points.size()>3 and points[0]==points[-1]: points.pop_back()
-	var polygon:=PackedVector2Array(); var vertices:=PackedVector3Array()
-	for point in points:
-		if not point is Array or point.size()!=3 or not point.all(func(v):return (v is int or v is float) and is_finite(float(v))): return {}
-		polygon.append(Vector2(point[0],point[1])); vertices.append(Vector3(point[0],point[1],point[2]+0.05))
-	var indices:=Geometry2D.triangulate_polygon(polygon)
+	var vertices := interaction_outline(object.get("replicated", {}))
+	if vertices.is_empty(): return {}
+	if vertices.size() > 3 and vertices[0] == vertices[-1]: vertices.resize(vertices.size() - 1)
+	var polygon := PackedVector2Array()
+	for i in vertices.size():
+		var point := vertices[i]
+		polygon.append(Vector2(point.x, point.y))
+		vertices[i] = Vector3(point.x, point.y, point.z + 0.05)
+	var indices := Geometry2D.triangulate_polygon(polygon)
 	if indices.is_empty(): return {}
-	var area:=-1.0; var destination: Array=[]
-	for offset in range(0,indices.size(),3):
-		var a: int=indices[offset]; var b: int=indices[offset+1]; var c: int=indices[offset+2]
-		var size:=absf((polygon[b]-polygon[a]).cross(polygon[c]-polygon[a]))
-		if size>area:
-			area=size; destination=[(points[a][0]+points[b][0]+points[c][0])/3.0,(points[a][1]+points[b][1]+points[c][1])/3.0,(points[a][2]+points[b][2]+points[c][2])/3.0]
-	return {"vertices":vertices,"indices":indices,"destination":destination} if area>0 else {}
+	return {"vertices":vertices, "indices":indices}

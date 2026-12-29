@@ -324,6 +324,7 @@ struct Client {
  int (*trigger_remove)(int, int64_t);
  int (*trigger_highlight)(int, int64_t, int, double, int);
  int (*trigger_bounds)(int, int64_t, float*);
+ int (*trigger_walk_point)(int, uint32_t, uint32_t, const float*, const float*, const float*, int, int, int, float*);
  int (*nameplate_hook)(int, int64_t, int, float*);
  int (*trigger_params)(int, int64_t, double, double, double, double);
  int (*actor)(int, int64_t);
@@ -1024,6 +1025,7 @@ void bind_client() {
  bind("TriggerHighlight", api.trigger_highlight);
  bind("TriggerParams", api.trigger_params);
  bind("TriggerBounds", api.trigger_bounds);
+ bind("TriggerWalkPoint", api.trigger_walk_point);
  bind("NameplateHook", api.nameplate_hook);
  bind("Actor", api.actor);
  bind("Item", api.item);
@@ -3254,7 +3256,7 @@ enum class Op {
                 SheetDescription, SheetDetailMetrics, SheetDetailSpan, SheetDetailScroll,
                 SheetBounds, SheetWindow, SheetPick, SheetClose,
                 HudTextInputs, MapPanel, MapBounds, SoftwarePointer, MapDrag, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
-                TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, DesktopNotices, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
+                TriggerHighlight, TriggerParams, TriggerBounds, TriggerWalkPoint, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, DesktopNotices, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 EffectModel, EffectPrefetch, CheckEffectPixels, EffectCurves, EffectPose, EffectReference, EffectPlay, EffectInfo, EffectPart, EffectSetPart, EffectColour, EquipmentColour, EffectAdvance, EffectFades,
                 EffectResetTextures,
@@ -3459,6 +3461,7 @@ Method methods[] = {
  {Op::Remove, "remove", "iu", {"generation", "id"}},
  {Op::TriggerCreate, "trigger_create", "iuVI", {"generation", "id", "vertices", "indices"}},
  {Op::TriggerBounds, "trigger_bounds", "iua", {"generation", "id", "result"}},
+ {Op::TriggerWalkPoint, "trigger_walk_point", "iuuvvViia", {"generation", "id", "player_id", "player", "position", "vertices", "transition", "trap", "result"}},
  {Op::NameplateHook, "nameplate_hook", "iuia", {"generation", "id", "kind", "output"}},
  {Op::TriggerRemove, "trigger_remove", "iu", {"generation", "id"}},
  {Op::TriggerHighlight, "trigger_highlight", "iuifi", {"generation", "id", "on", "height", "half"}},
@@ -5023,6 +5026,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.check_camera_cut(integers[0], integers[1]);
    break;
   case Op::TriggerBounds:
+  case Op::TriggerWalkPoint:
   case Op::FocusLighting:
   case Op::NameplateHook:
   case Op::MapToScreen:
@@ -5052,6 +5056,14 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    int64_t picked = -2;
    if (bounds) {
     rc = client.trigger_bounds(integers[0], id, xyz);
+   } else if (method.op == Op::TriggerWalkPoint) {
+    float player[3], position[3];
+    as_vector3(player, const_cast<void*>(args[3]));
+    as_vector3(position, const_cast<void*>(args[4]));
+    PackedInput vertices(args[5], as_vertices);
+    const auto* outline = vertices.count ? static_cast<const float*>(vertex_at(vertices.data, 0)) : nullptr;
+    rc = client.trigger_walk_point(integers[0], object_ids[1], object_ids[2], player, position, outline,
+                                   vertices.count, integers[6], integers[7], xyz);
    } else if (method.op == Op::FocusLighting) {
     rc = client.focus_lighting(integers[0], id, integers[2], xyz);
    } else if (method.op == Op::NameplateHook) {
