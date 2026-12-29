@@ -368,6 +368,7 @@ func press(code: int, repeated: bool) -> bool:
 	var taken: Variant = ClassDB.class_call_static(BACKEND, &"cx_interact_key", generation, view,
 			code, 1, int(repeated), int(gameplay), int(ui.get_window().has_focus()),
 			int(ui.alloy_keyboard_mode(ui.get_viewport())), int(modal))
+	if taken is int and source == _source and _current(): source.finish_press()
 	source.release_press()
 	if taken is int: return taken != 0
 	_failure = str(taken)

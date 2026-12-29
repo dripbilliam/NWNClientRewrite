@@ -4,6 +4,7 @@ extends Node
 const Target = preload("res://systems/native_data/spell_target_input.gd")
 const Rules = preload("res://systems/native_data/game_ui_rules.gd")
 const Descriptor = preload("res://systems/native_data/spell_targeting_descriptor.gd")
+const CameraLifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const Presenter = preload("res://tools/alloy/live_world.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
 const MapCheck = preload("res://tools/alloy/live_map_check.gd")
@@ -2219,7 +2220,11 @@ func _process(_delta: float) -> void:
 				return
 			_last_camera_present = present
 			var follow: Dictionary = current.get("cameraFollow", {})
-			if follow.get("generation") != session.epoch or follow.get("controlled") != session.world.controlled_id \
+			var player_id: int = session.world.controlled_id
+			var disclosed: Dictionary = session.gameplay_ui.text.objects.get(player_id, {})
+			if follow.get("generation") != session.epoch or follow.get("controlled") != player_id \
+					or disclosed.is_empty() or not CameraLifetime.matches(disclosed, follow.get("identity")) \
+					or follow.get("lifetime") != session.world.motion.objects.get(player_id, {}).get("lifetime") \
 					or follow.get("attached") != session._follow_subject_id() or follow.get("solves", 0) <= 0 \
 					or follow.get("mode") != session.controller.follow_state.state.mode \
 					or (current.get("interact") is Dictionary and current.interact.cameraMode != follow.mode) \

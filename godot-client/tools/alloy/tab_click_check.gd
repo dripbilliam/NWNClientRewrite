@@ -304,6 +304,10 @@ static func run(check, world, visit: Dictionary) -> String:
 		var next_serial := int(desktop.actor().playerState.get("actionQueueNextSerial", 0))
 		Keys._key(window, KEY_F9)
 		var used: Dictionary = session._alloy_renderer.stats().interact
+		var source = owner._source
+		if not is_instance_valid(source) or not source._accepted_action.is_null() or source._accepted_id != source.INTERACT_INVALID \
+				or not source._press_scope.is_empty() or not source._press_targets.is_empty():
+			return "CX Interact retained a command or its target after the F9 press"
 		proof.commands = int(session.report.get("pointer_commands", 0))
 		if not _pressed(refused, used, KEY_F9, target.id) or used.actions != refused.actions + 1 \
 				or used.lastTarget != target.id or used.feedback != refused.feedback or proof.commands != before.pointerCommands + 1:

@@ -135,6 +135,10 @@ internal sealed partial class LiveArea
                     throw new InvalidDataException("Accepted out-of-order or invalid camera input.");
 
                 Tick(CameraService.Gate.Active);
+                var active = RustHost.CameraReport();
+                string expected = "[knobs] " + CameraService.Report(active.Mode, active.OffsetOn != 0);
+                if (KnobSurface.Report().Split('\n').Single(line => line.StartsWith("[knobs] camera:", StringComparison.Ordinal)) != expected)
+                    throw new InvalidDataException("CX camera diagnostics differ from the active follow.");
                 if (b.Yaw != 20 || b.YawImpulse != 0 || DbCamera.ViewAngleOf(camera) != 53 ||
                     DbCamera.PosOf(camera) == start || RustHost.CameraReport().OffsetOn == 0 || input.CameraFlags == 0)
                     throw new InvalidDataException($"CX camera profile not applied, yaw={b.Yaw}, fov={DbCamera.ViewAngleOf(camera)}, offset={RustHost.CameraReport().OffsetOn}, flags={input.CameraFlags}.");

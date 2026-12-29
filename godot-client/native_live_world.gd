@@ -1991,7 +1991,7 @@ func dispatch_pointer_waypoint(command: Dictionary, hit: Dictionary) -> bool:
 		return true
 	return dispatch_ground_waypoint(command,show_marker)
 
-func dispatch_ground_waypoint(command: Dictionary, show_marker: bool = true) -> bool:
+func dispatch_ground_waypoint(command: Dictionary, show_marker: bool = true, after_press := Callable()) -> bool:
 	var point: Vector3 = MovementMotion.vector(command.position)
 	# Stock 0x1406f36c6 displays real ground hits before duplicate and
 	# clearance checks. A marker alone does not confirm a sent waypoint.
@@ -2009,6 +2009,12 @@ func dispatch_ground_waypoint(command: Dictionary, show_marker: bool = true) -> 
 			return false
 
 	if not stamp_stock_movement(command): return false
+	if not after_press.is_null():
+		return after_press.call(_send_ground_waypoint.bind(command, point, actor_id, state, collision, local_collision))
+	_send_ground_waypoint(command, point, actor_id, state, collision, local_collision)
+	return true
+
+func _send_ground_waypoint(command: Dictionary, point: Vector3, actor_id: int, state: Dictionary, collision, local_collision: bool) -> void:
 	if is_instance_valid(keyboard): keyboard.stop()
 	if local_collision:
 		var source: Dictionary = world.desired.get(actor_id,{}).get("object",{})
@@ -2031,7 +2037,6 @@ func dispatch_ground_waypoint(command: Dictionary, show_marker: bool = true) -> 
 	last_ground_click_xy = Vector2(point.x,point.y)
 	last_ground_click_ms = ground_click_ticks_ms()
 	if not state.is_empty() and command.has("sequence"): state.driveSequence = command.sequence
-	return true
 
 func transition_walk_point(id: int, entity: Dictionary) -> Array:
 	if not is_instance_valid(world) or not is_instance_valid(transition_targets) \
@@ -2042,7 +2047,7 @@ func transition_walk_point(id: int, entity: Dictionary) -> Array:
 	if not player is Vector3: return []
 	return transition_targets.walk_point(epoch, id, entity, actor, player)
 
-func world_action(hit: Dictionary, from_pointer := false) -> bool:
+func world_action(hit: Dictionary, from_pointer := false, after_press := Callable()) -> bool:
 	if loading_blocks_gameplay(): return false
 	var desktop=gameplay_ui.desktop if is_instance_valid(gameplay_ui) else null
 	if is_instance_valid(desktop) and desktop.world_click(hit): return false
@@ -2089,9 +2094,14 @@ func world_action(hit: Dictionary, from_pointer := false) -> bool:
 	base.actorId = world.controlled_id
 	if base.get("action","") == "trigger.transition":
 		return dispatch_pointer_waypoint(base,hit)
-	if is_instance_valid(keyboard): keyboard.stop()
-	report.pointer_commands=int(report.get("pointer_commands",0))+1; send(base)
+	if not after_press.is_null(): return after_press.call(_send_world_action.bind(base))
+	_send_world_action(base)
 	return true
+
+func _send_world_action(base: Dictionary) -> void:
+	if is_instance_valid(keyboard): keyboard.stop()
+	report.pointer_commands = int(report.get("pointer_commands", 0)) + 1
+	send(base)
 func click_runs(hit: Dictionary) -> bool:
 	return bool(hit.get("double_click",false)) or invert_shift_walk==bool(hit.get("shift_pressed",false))
 func probe_walk(message: Dictionary) -> void:

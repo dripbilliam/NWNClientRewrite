@@ -13,6 +13,8 @@ var session
 var ui
 var _press_scope: Array = []
 var _press_targets: Dictionary = {}
+var _accepted_action := Callable()
+var _accepted_id := INTERACT_INVALID
 var _tab_panel_id := 0
 var _tab_panel_view := -1
 var _tab_button_count := 0
@@ -227,7 +229,23 @@ func _interaction_thing(source: Dictionary, id: int, kind: int, visible: bool) -
 			lootable, int(usable), int(bool(state.get("hasTransition", false))), master, equipped_by, int(pending),
 			int(bool(state.get("isTrap", false))), int(visible)]
 
+# A movement stop may call CX again. Accept only a fully checked command
+# during Interact and send it synchronously once CX returns to this press.
+func _accept_action(send: Callable, id: int) -> bool:
+	if not _accepted_action.is_null() or not send.is_valid(): return false
+	_accepted_action = send
+	_accepted_id = id
+	return true
+
+func finish_press() -> void:
+	if not _accepted_action.is_valid() or _interaction_type(_accepted_id) == 0: return
+	var send := _accepted_action
+	_accepted_action = Callable()
+	send.call()
+
 func release_press() -> void:
+	_accepted_action = Callable()
+	_accepted_id = INTERACT_INVALID
 	_press_scope.clear()
 	_press_targets.clear()
 
@@ -291,7 +309,7 @@ func cancel_action(action_type: int, group: int) -> bool:
 
 func default_action(id: int) -> bool:
 	var kind := _interaction_type(id)
-	return kind != 0 and session.world_action({"id":id, "entity":{"type":kind}})
+	return kind != 0 and session.world_action({"id":id, "entity":{"type":kind}}, false, _accept_action.bind(id))
 
 func toggle_door(id: int) -> bool:
 	# CX calls this only to close an open transition door. Its default
@@ -384,7 +402,7 @@ func walk_to(id: int, point: Vector3) -> bool:
 	return session.dispatch_ground_waypoint({"kind":"interact", "generation":session.epoch,
 			"areaId":session.world.area_id, "actorId":session.world.controlled_id, "targetId":id,
 			"action":"trigger.transition" if kind == 7 else "door.transition",
-			"position":[point.x, point.y, point.z], "run":session.click_runs({})})
+			"position":[point.x, point.y, point.z], "run":session.click_runs({})}, true, _accept_action.bind(id))
 
 func play_sound(resref: String) -> bool:
 	if resref.is_empty() or not _interaction_current() or not is_instance_valid(session.world.effects) \

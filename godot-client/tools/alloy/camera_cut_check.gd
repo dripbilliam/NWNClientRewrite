@@ -77,6 +77,8 @@ func _publish(stage: String, cut: bool, gate := -1) -> bool:
 	var same: bool = _previous_follow.get("controlled") == world.controlled_id and _previous_follow.get("attached") == id
 	var solves: int = _previous_follow.solves + 1 if same else 1
 	if not _require(current.generation == epoch and current.controlled == world.controlled_id and current.attached == id
+			and CameraLifetime.matches(world.desired[world.controlled_id].object, current.identity)
+			and current.lifetime == world.motion.objects[world.controlled_id].lifetime
 			and current.solves == solves and current.mode == state.mode and current.eye == state.position
 			and (current.gate == gate if gate >= 0 else current.gate in [0, 9])
 			and not controller._alloy_cut_pending and controller.follow_valid(subject.position)

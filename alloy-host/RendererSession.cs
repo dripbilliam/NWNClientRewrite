@@ -47,6 +47,7 @@ internal sealed class RendererSession : IDisposable
         // Only the bound server context can arm it in this application.
         if (!_policyRegistered)
         {
+            KnobSurface.Register();
             NuiStatus.Register();
             CX.Services.Nui.CxWindows.Init(_log, Hooks);
             CX.Services.Nui.NuiWindowPlace.Init(_log, Hooks);
@@ -58,7 +59,7 @@ internal sealed class RendererSession : IDisposable
         // The accepted character can receive policy before the first area.
         // ServerPolicy binds only groups already declared by CX.
         _ = CX.Services.Interact.InteractKnobs.G;
-        CameraWindow.Register();
+        CameraWindow.Register(_log, Hooks);
         new CX.Services.Camera.PhotoModeService().Initialize(_log, Hooks);
         CX.Services.Camera.MouseLookService.RegisterWindowAim();
         CX.Services.Camera.TabTargetService.RegisterWindow(_log, Hooks);

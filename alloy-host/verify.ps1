@@ -229,13 +229,15 @@ if ($WindowWorld) {
                 & node "$project/tools/alloy/weather_inputs.mjs" --install $env:NWNANALOG_CATALOG_TEST_INSTALL --dense $terrainModule --output $env:NWNANALOG_WINDOW_AREAS
                 if ($LASTEXITCODE) { throw 'Failed to read the DensePerf terrain lighting headers.' }
                 Invoke-AlloyClientCheck 'shiny_water_options_check' 'Shiny Water options verified'
-                $oldWaterProfile, $oldSelfCheck = $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID, $env:CX_SELFCHECK
+                $oldWorldProfile, $oldSelfCheck = $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID, $env:CX_SELFCHECK
                 try {
                     $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = [guid]::NewGuid().ToString('N')
                     $env:CX_SELFCHECK = $null
                     Invoke-AlloyClientCheck 'water_noise_check' 'Alloy water noise ownership verified'
+                    $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = [guid]::NewGuid().ToString('N')
+                    Invoke-AlloyClientCheck 'camera_cut_check' 'Alloy camera cuts verified across two area lifetimes'
                 } finally {
-                    $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID, $env:CX_SELFCHECK = $oldWaterProfile, $oldSelfCheck
+                    $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID, $env:CX_SELFCHECK = $oldWorldProfile, $oldSelfCheck
                 }
                 Invoke-AlloyClientCheck 'startup_ownership_check' 'Alloy startup ownership verified'
                 Invoke-AlloyClientCheck 'grass_inputs_check' 'Alloy DensePerf grass atlas ownership verified'

@@ -40,11 +40,26 @@ internal static unsafe class CameraWindow
     private static bool _pending;
     internal static int StandaloneSolves { get; private set; }
 
-    internal static void Register()
+    private static bool _reportRegistered;
+
+    internal static void Register(ExtenderLog log, HookService hooks)
     {
-        CameraKnobs.Declare();
+        // CX declares the settings, configures its callbacks and runs its
+        // guarded checks. Without nwmain it returns before binding a camera.
+        new CameraService().Initialize(log, hooks);
         if (sizeof(Inputs) != 88 || cxrs_camera_window_register(FrameRegistry.Global.RustHandle) != 1)
             throw new InvalidOperationException("CX refused the native camera service.");
+
+        // Notes live for the process. Fetch the current mode on every report.
+        if (!_reportRegistered)
+        {
+            KnobSurface.Note(static () =>
+            {
+                var report = RustHost.CameraReport();
+                return CameraService.Report(report.Mode, report.OffsetOn != 0);
+            });
+            _reportRegistered = true;
+        }
     }
 
     internal static void StartStandalone(DbId camera)
@@ -54,7 +69,6 @@ internal static unsafe class CameraWindow
             WorldShaderInputs.CameraOwner is not { } owner || owner.Id != camera)
             throw new InvalidOperationException("No available CX camera service for this world.");
         var follow = WindowFollow.StandaloneFollow(camera);
-        CameraBridge.Configure();
         if (cxrs_camera_window_bind(follow.Ptr, SceneDb.CamFacade[camera.Index],
                 new CAurBehavior(follow.Ptr).Target.Ptr, camera.Value) != 1)
             throw new InvalidOperationException("CX refused the window follow camera.");
