@@ -50,6 +50,47 @@ public sealed unsafe partial class ChatService
         Console.WriteLine($"CX chat portrait image={image} medium={width}x{height} clipped=1 hit=matched");
     }
 
+    internal static void CheckAreaArtReleased()
+    {
+        if (_session?.WindowSkin != null || _session?.ArtCatalog != null || TextRig.RecordingPortrait != null)
+            throw new InvalidDataException("Retired area retained a chat art owner.");
+        _settings.Panel.CheckReleasedImages();
+    }
+
+    internal static void CheckChatProbe()
+    {
+        if (!Render.ChatSkin.Native || _session?.WindowSkin is not { Armed: true } skin ||
+            ChatCatalog(skin) != null)
+            throw new InvalidDataException("Missing native chat skin or catalog available outside the owner draw.");
+    }
+
+    private static Skin CheckChatArt(Action present)
+    {
+        CheckChatProbe();
+        var band = MainWindow!.AboveNui ? _session!.Above! : _uiWindow!;
+        var draw = band.DrawContent!;
+        var skin = _session!.WindowSkin!;
+        int frames = 0;
+        // Only count commands emitted by the original chat window itself.
+        band.DrawContent = () =>
+        {
+            var stream = UiHostService.Windows(band.DrawBand);
+            int first = stream.CmdN;
+            draw();
+            uint frame = skin.CheckResidentFrame(false);
+            for (int i = first; i < stream.CmdN; ++i)
+            {
+                var cmd = stream.Cmds[i];
+                if (cmd.Kind == UiDrawKind.Skin && cmd.Tex == frame && cmd.Count > 0) frames++;
+            }
+        };
+        try { present(); }
+        finally { band.DrawContent = draw; }
+        if (frames == 0) throw new InvalidDataException("No native frame command from the chat window.");
+        Console.WriteLine($"CX chat native frame draws={frames} catalog=owned");
+        return skin;
+    }
+
     internal static Action CheckPortraitLifetime(ChatConnection input, Action present)
     {
         var art = ActivePortraits();
@@ -57,12 +98,15 @@ public sealed unsafe partial class ChatService
         AppendStandalone(input, "area"u8, 1, 8, 0xfffffffe, "po_hu_m_28_t"u8);
         AppendStandalone(input, "unavailable"u8, 1, 8, 0xfffffffe, "zz_no_chat_33"u8);
         present();
-        present();
+        var skin = CheckChatArt(present);
         var owned = art.Held(installed);
         if (owned.IsNull || TextRig.ResolveSized(owned, out _, out _) == 0 || !TexRegistry.Final(art.Held(missing)))
             throw new InvalidDataException("The chat catalog mixed up the missing and installed portraits.");
         return () =>
         {
+            CheckAreaArtReleased();
+            if (!skin.ReleasedForCheck) throw new InvalidDataException("Chat retained its native frame.");
+            Console.WriteLine($"CX chat skin release=clean cachedLook={Render.ChatSkin.Native}");
             if (!art.Held(installed).IsNull || !art.Held(missing).IsNull || TextRig.RecordingPortrait != null ||
                 TexRegistry.StateOf(owned) is not (TexState.Idle or TexState.Free))
                 throw new InvalidDataException($"Released chat surface retained a portrait: {TexRegistry.StateOf(owned)}.");

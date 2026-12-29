@@ -29,13 +29,11 @@ public sealed partial class Skin
         return false;
     }
 
-    internal int CheckImages(UiDrawList stream, KnobPanel panel, bool clipped)
+    internal uint CheckResidentFrame(bool clipped)
     {
         if (!Armed || !ReferenceEquals(_catalog, TexRegistry.TextureFiles) ||
             _partsHeld == null || _partsHeld.Length != NativeChrome.Count)
-            throw new InvalidDataException($"Missing settings artwork {Missing}.");
-        int draws = 0;
-        bool frame = false, close = false;
+            throw new InvalidDataException($"Missing native artwork {Missing}.");
         for (int i = 0; i < _partsHeld.Length; i++)
         {
             TexId id = _partsHeld[i];
@@ -44,6 +42,14 @@ public sealed partial class Skin
                 !string.Equals(TexRegistry.ResrefOf(id), _res[i], StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Lost native {_res[i]} clip={clipped} part={i} id={id.Value} state={TexRegistry.StateOf(id)} res={TexRegistry.ResrefOf(id)} live={tex} used={_tid[i]} size={_w[i]}x{_h[i]} resident={VkTextures.Resident(tex)}.");
         }
+        return unchecked((uint)_tid[NativeChrome.Frame]);
+    }
+
+    internal int CheckImages(UiDrawList stream, KnobPanel panel, bool clipped)
+    {
+        uint frameId = CheckResidentFrame(clipped);
+        int draws = 0;
+        bool frame = false, close = false;
         foreach (ref readonly var cmd in stream.Cmds.AsSpan(0, stream.CmdN))
         {
             if (cmd.Kind != UiDrawKind.Skin || cmd.Clip != clipped) continue;
@@ -51,7 +57,7 @@ public sealed partial class Skin
                 (clipped && (cmd.Cw <= 0 || cmd.Ch <= 0)))
                 throw new InvalidDataException("Invalid CX settings draw.");
             draws++;
-            frame |= cmd.Tex == unchecked((uint)_tid[NativeChrome.Frame]) && CoversPanel(stream, cmd, panel);
+            frame |= cmd.Tex == frameId && CoversPanel(stream, cmd, panel);
             close |= cmd.Tex == unchecked((uint)_tid[NativeChrome.Close]);
         }
         if (draws == 0 || !clipped && !(frame && close))

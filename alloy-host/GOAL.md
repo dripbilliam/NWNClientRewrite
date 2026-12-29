@@ -2307,6 +2307,12 @@ Verified origin/main at 28aab5cbf48f069808bd2ebf912dc26d77a528be with matching s
 
 I approve only a conditional raw input at managed/Alloy/Db/TextFontBake.cs in GuiScale on nwnanalog/update-v0186. The separately named project bridge SeamFrame.Bridge.cs may expose the existing CX latch for the lifetime of the bound window only. Keep the original engine expression when unbound and in original builds. Keep FollowScale, the Rust P19TailsTextBakeGuiScale calculation, TextObjects.SetGuiToPixel, font refresh decisions and release intact. No generated, shader, Rust, pristine or original-game changes.
 
+### 326. Connect the #39 chat window skin to its own area catalog
+
+Verified origin/main at 8a9594a29b5ffdc8cda87d5d76e21715efbc68ee with matching standalone bundle 4fef6aec342987ac6c8c1df2f6b5a72df79b2746 before authorizing this exception. The earlier chat artwork approval covers the actual chat portraits and window art. With installed data and both portrait bands already bound, session.txt:1477,3787 and storm-model.txt:1478,3789 refused the native ui parts on the first draw of each admission. Earlier live checks recorded two text commands and no skin commands on all six entries. ChatService.OnFrame calls ChatSkin.Probe before the original DrawArt. The private shared Skin cannot be bound via Begin, which returns null until Arm succeeds. NativeChrome.NewSkin would create a different owner. The existing project CatalogHas hook is reached during Arm, but its only late binding is the FPS readout. Calling BindCatalog there would also invalidate the just-latched probe epoch. The separate settings panel can draw inside that same window and must keep its own two skin owners.
+
+I approve only the existing project-owned Skin.Catalog.Bridge.cs and ChatService.Bridge.cs for the admitted primary chat draw to claim the actual shared Skin, guarded by its current recording owner and area catalog. Use the existing KnobPanel artwork binding for chat settings. Rearm the original probe at admission and release only these recorded owners with chat portraits on rollback, travel and disconnect. Do not change Theme, the native verdict, policy, names, geometry, draw order, FPS ownership or other windows. No edits to either CX checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

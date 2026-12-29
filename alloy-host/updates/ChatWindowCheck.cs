@@ -75,6 +75,7 @@ internal static unsafe class ChatWindowCheck
                 !registered.SequenceEqual(UiHost.Windows) || RustHost.ChatRunConsole("compilemodel"))
                 throw new InvalidDataException("Failed chat admission retained the compiler receiver or a voice window.");
             RefuseRetired();
+            ChatService.CheckAreaArtReleased();
             Console.WriteLine("CX rejected the compiler after failed dialog admission and retained the chat session.");
             ChatService.BeginStandaloneArea();
             try
@@ -90,8 +91,8 @@ internal static unsafe class ChatWindowCheck
             ChatService.SetStandaloneForeground(false);
             if (Key(0) || ChatService.WantsKey) throw new InvalidDataException("Background chat took a key.");
             ChatService.SetStandaloneForeground(true);
-            // The first draw can publish its own CX skin notice through the live sink.
             present();
+            ChatService.CheckChatProbe();
             CombatTextWindowCheck.Run(log, camera, present, () =>
                 NameplateWindowCheck.Run(log, camera, scene, present, input, Check));
             VoiceMenuCheck.Run(input, present, (uint)keys[2], (uint)keys[6]);
@@ -254,6 +255,7 @@ internal static unsafe class ChatWindowCheck
                 throw new InvalidDataException("Chat travel did not keep only the backlog.");
             ChatService.BeginStandaloneArea();
             present();
+            ChatService.CheckChatProbe();
             ChatService.Open();
             if (!ChatService.WantsKey || ChatService.LineCount != retained)
                 throw new InvalidDataException("CX lost the active connection on area return.");

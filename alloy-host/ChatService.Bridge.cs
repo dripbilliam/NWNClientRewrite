@@ -22,8 +22,15 @@ public sealed unsafe partial class ChatService
         internal Window? Above;
         internal ChatPortraits? BelowArt, AboveArt;
 
-        internal void ReleasePortraits()
+        internal Skin? WindowSkin;
+        internal TexRegistry.ITextureFiles? ArtCatalog;
+
+        internal void ReleaseAreaArt()
         {
+            WindowSkin?.ReleaseStandalone();
+            WindowSkin = null;
+            if (ArtCatalog != null) _settings.Panel.ReleaseStandaloneArt();
+            ArtCatalog = null;
             BelowArt?.Dispose();
             AboveArt?.Dispose();
             BelowArt = AboveArt = null;
@@ -80,6 +87,20 @@ public sealed unsafe partial class ChatService
         catch { ReleaseStandalone(); throw; }
     }
 
+    // The private shared skin first becomes available inside Arm on the lower
+    // chat surface. The upper surface draws the already-probed look.
+    internal static TexRegistry.ITextureFiles? ChatCatalog(Skin skin)
+    {
+        if (_session is not { Area: true, BelowArt: { } owner } session ||
+            !ReferenceEquals(TextRig.RecordingPortrait, owner)) return null;
+        if (session.ArtCatalog == null || !ReferenceEquals(session.ArtCatalog, TexRegistry.TextureFiles))
+            throw new InvalidOperationException("Chat lost its area catalog.");
+        if (session.WindowSkin != null && !ReferenceEquals(session.WindowSkin, skin))
+            throw new InvalidOperationException("Unexpected second chat skin.");
+        session.WindowSkin = skin;
+        return session.ArtCatalog;
+    }
+
     internal static void BeginStandaloneArea()
     {
         if (_session is not { Area: false } session || !GameGate.InModule || TexRegistry.TextureFiles == null)
@@ -87,12 +108,15 @@ public sealed unsafe partial class ChatService
         DirtyAll();
         try
         {
+            session.ArtCatalog = TexRegistry.TextureFiles;
+            _settings.Panel.BindStandaloneArt();
+            ChatSkin.Rearm();
             session.BelowArt = new ChatPortraits(_uiWindow!);
             session.AboveArt = new ChatPortraits(session.Above!);
             BindModelConsole(true);
             session.Area = true;
         }
-        catch { session.ReleasePortraits(); throw; }
+        catch { session.ReleaseAreaArt(); throw; }
     }
 
     internal static void SetStandaloneForeground(bool focused)
@@ -119,7 +143,7 @@ public sealed unsafe partial class ChatService
         // belongs to the old area and cannot be delivered on the next one.
         session.Input.Events.Clear();
         session.Input.SetRoster(uint.MaxValue, []);
-        session.ReleasePortraits();
+        session.ReleaseAreaArt();
         session.Area = false;
         ReleaseAreaFrames();
     }
@@ -137,7 +161,7 @@ public sealed unsafe partial class ChatService
             if (session.Area) BindModelConsole(false);
             session.Input.Events.Clear();
             session.Input.SetRoster(uint.MaxValue, []);
-            session.ReleasePortraits();
+            session.ReleaseAreaArt();
             UiHost.RemoveChordConsumer(session.Slash);
             if (_uiWindow != null) UiHost.Unregister(_uiWindow);
             if (session.Above != null) UiHost.Unregister(session.Above);

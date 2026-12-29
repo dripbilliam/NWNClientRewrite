@@ -960,6 +960,8 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX chat portrait image=po_hu_m_28_t medium=[1-9]\d*x[1-9]\d* clipped=1 hit=matched$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat portrait click current=1 offline=0 prefill=2 messages=0').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat portrait missing=absent release=clean').Count -ne 4 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX chat native frame draws=[1-9]\d* catalog=owned$').Count -ne 4 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat skin release=clean').Count -ne 4 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat party invite=2 accept=1 suppressed=4 cancel=clean feedback=3').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX delayed speaker old=7 live=57 replacement=isolated rejected=clean').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX chat roster snapshots=8 player0=valid control=2 plate=peer guest=unselected duplicate=atomic delete=clean').Count -ne 2 -or
