@@ -38,12 +38,18 @@ internal sealed partial class LiveArea
             {
                 RequireChildSlot(owner);
                 _create(owner, part, name);
-                if (!SceneDb.Objects.Valid(SceneDb.PartRefObj[part]))
-                    _error ??= new InvalidDataException($"Missing CX reference {name} on {model.Name}.");
+                var child = SceneDb.PartRefObj[part];
+                if (!SceneDb.Objects.Valid(child))
+                    throw new InvalidDataException($"Missing CX reference {name} on {model.Name}.");
                 // Reload reuses its root. Validate each new subtree once and
                 // let CX continue with the other owners in the same batch.
-                else if (_reload && _parents.Count == 1)
-                    RequireActorModel(SceneDb.PartRefObj[part]);
+                if (_reload && _parents.Count == 1) RequireActorModel(child);
+
+                // The game requests the referenced model's default on admission.
+                // CX reports a length even when the resolved clip has no run yet.
+                if (DbAnim.GetAnimation(child, "default", out _, out float length) == 0 && length >= 0 &&
+                    !RequestAnimation(child, "default", 1f, 0, 0))
+                    throw new InvalidDataException($"CX refused the default animation of reference {name}.");
             }
             catch (InvalidDataException error) { _error ??= error; }
             finally { _parents.Remove(model); }

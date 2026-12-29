@@ -20,17 +20,31 @@ internal static class ObjectReferencePixels
         int baseline = DbInputs.LightCount;
         area.Place(id, "auditstand", 9);
         area.Pose(id, new(5, 3, 2), Quaternion.Identity, 1);
-        var root = ObjectReferenceCheck.Find(area.Scene, "auditstand");
-        var panel = Reference(root, "panel");
-        var lamp = Reference(panel, "marker");
-        int mesh = DbAnim.PartByName(panel, "floor");
-        int bulb = DbAnim.PartByName(lamp, "AuroraLight01");
-        Require(mesh >= 0 && bulb >= 0 && area.PropCount == 1, "expected a single game object with panel and light");
-        Capture("before", 5, 4);
-        Capture("after", 10, 6);
-        area.Pose(id, new(15, 3, 2), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI), 1);
-        Capture("moved", 0, 14);
-        area.Remove(id);
+        DbId root, panel, lamp;
+        int mesh, bulb;
+        try
+        {
+            root = ObjectReferenceCheck.Find(area.Scene, "auditstand");
+            panel = Reference(root, "panel");
+            lamp = Reference(panel, "marker");
+            mesh = DbAnim.PartByName(panel, "floor");
+            bulb = DbAnim.PartByName(lamp, "AuroraLight01");
+            Require(mesh >= 0 && bulb >= 0 && area.PropCount == 1, "expected a single game object with panel and light");
+            Require(DbAnim.GetAnimation(panel, "default", out float start, out float duration) != 0 &&
+                    duration == 1f, $"reference run on admission, time={start} length={duration}");
+#if NWNANALOG_STANDALONE
+            Require(start == RustHost.P18DbAnimPlayInitTime(1f, duration, 0f), "unexpected native start time");
+#endif
+            Require(DbAnim.GetAnimation(root, "default", out float parentTime, out float parentLength) == 0 &&
+                    parentTime == -1f && parentLength == -1f, "unanimated parent acquired a child clip");
+            Capture("before", 5, 4);
+            Capture("after", 10, 6);
+            area.Pose(id, new(15, 3, 2), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI), 1);
+            Capture("moved", 0, 14);
+        }
+        finally { area.Remove(id); }
+        Require(DbAnim.GetAnimation(panel, "default", out float retiredTime, out float retiredLength) == 0 &&
+                retiredTime == -1f && retiredLength == -1f, "retired child retained an animation");
         Capture("retired", 0, -1);
         Require(area.PropCount == 0 && !SceneDb.Objects.Valid(root) && !SceneDb.Objects.Valid(panel) &&
             !SceneDb.Objects.Valid(lamp) && DbInputs.LightCount == baseline, "recursive removal");
