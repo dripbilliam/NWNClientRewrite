@@ -2247,6 +2247,12 @@ Verified origin/perf/alloy-renderer at 9e3800b39b37255f6f0d144646c7ee843ebd3155 
 
 I approve only the earlier standalone viewport input for the v0.18.6 client. Bind and release NWNAnalog's existing WindowInputs.PanelRect with its real viewport in alloy-host/SeamFrame.Bridge.cs and WindowSurface.cs. On nwnanalog/update-v0186 only, let managed/Alloy/Seam/GuiUpscale.cs accept this native camera input where the original executable and shell are absent. Keep binding and field access separate. Preserve CX camera and scene validation, original game operation, scale-one behavior, world and perspective handling, Rust panel offsets, projection, picking, text, animation and drawing. No fabricated handles, input correction, scale override, shader changes or edits to the pristine checkout.
 
+### 316. Observe the native grass walkmesh registrations for #41
+
+Verified origin/perf/alloy-renderer at f28ef29d3afd895f4c29f50d0ef377db905411ba and matching bundle 0300fc5af88916a646a52e30cb0755fc04dcc96b before this exception. Live 5135 trial 1798515173330 returned 840 registrations for 100 DensePerf tiles. GrassField.EnrolDb now admits both walkmeshes and eligible border visuals. The total cannot establish whether the required walkmeshes were registered. Calling MeshDefHas again could count candidates the native registry never admitted. A read-only external probe compiled against this release failed CS0117 for GrassField.AabbEnrolled and CS0122 for GrassField._bg.
+
+I approve only moving the existing read of _bg.AabbEnrolled in the isolated grass check into a named read-only project bridge, alloy-host/GrassRegistration.Bridge.cs, shared by the check and the host report. Keep the original total. Verify both native counters during use and retirement. No private writes, alternate enumeration, new enrollment decisions, changes to grass behavior, or edits to any CX file.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

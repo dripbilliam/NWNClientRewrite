@@ -239,6 +239,7 @@ public static unsafe partial class LiveClient
                 if (plt ? !TexRegistry.PltExists(name) || source.FileLocation(name, 6).Kind != kind
                         : TexLoad.CatalogRaster(source, name) != 2033 || source.FileLocation(name, 2033).Kind != kind)
                     throw new InvalidDataException($"Unexpected file for {name}");
+                int before = plt ? source.PltLocations : source.RasterLocations;
                 var id = TexRegistry.Acquire(name, request, priority: false);
                 acquired.Add(id);
                 try
@@ -259,6 +260,8 @@ public static unsafe partial class LiveClient
                         Thread.Sleep(1);
                     }
                     TexRegistry.CheckCatalogAccess();
+                    if ((plt ? source.PltLocations : source.RasterLocations) <= before)
+                        throw new InvalidDataException($"CX did not request a file location for {name}");
                     if (!TexRegistry.TryResident(id, out uint texture, out var handle) || handle == 0 ||
                         !VkTextures.Resident(texture) || !device.DescOf(VkTextures.Image((int)texture), out var desc) ||
                         desc.W == 0 || desc.H == 0 || TexRegistry.SourceChanged(id, name, request) ||

@@ -89,6 +89,7 @@ internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposab
         bytes = Interlocked.Read(ref _bytes), models = ModelReads, walkmeshes = WalkmeshReads,
         workerParses = Volatile.Read(ref _modelParses), residentModels = Mdl.ModelCache.Resident,
         rasters = _rasters, plts = _plts, materials = _materials, txis = _txis,
+        rasterLocations = RasterLocations, pltLocations = PltLocations,
         materialRequests = MaterialRequests, shaderRequests = ShaderRequests
     };
 

@@ -86,6 +86,9 @@ namespace CX.Alloy
                 scale = Grass.Density.V / Grass.Density.Default,
                 wind = Grass.Wind.V, parting = Grass.Push.V > 0, drawn = _hostDraws,
                 enrolled = _dbListN,
+#if NWNANALOG_STANDALONE
+                aabbEnrolled = WalkmeshRegistrations,
+#endif
                 faces = _faceCount, resident = _bladesResident, patches = f.Patches, ground = f.Patches > 0 && ground,
                 cards = f.Slots, near = f.BladeNear, far = f.BladeFar, frames = _frames,
                 procedural = Grass.Style.V == Grass.StyleBlades, gain = Grass.Density.V,

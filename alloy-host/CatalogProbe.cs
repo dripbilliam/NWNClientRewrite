@@ -93,7 +93,10 @@ public static unsafe partial class LiveClient
                         throw new InvalidDataException("CX failed to resolve and cache the installed oldf_head material.");
                 }
                 CheckCombatTextLifetime();
+                int rastersBefore = source.RasterLocations, pltsBefore = source.PltLocations;
                 TexRegistry.CheckCatalogTextures();
+                if (source.RasterLocations <= rastersBefore || source.PltLocations <= pltsBefore)
+                    throw new InvalidDataException("CX did not receive both raster and PLT locations.");
                 source.InstallModels();
                 RegisterObjectFactory(FrameRegistry.Global, new ExtenderLog());
                 if (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_RECORDING_NOTICE") == "1")

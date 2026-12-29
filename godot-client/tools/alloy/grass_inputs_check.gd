@@ -1,10 +1,10 @@
-extends "res://tools/alloy/tile_pixels_check.gd"
+extends "res://tools/alloy/scene_sky_check.gd"
 
 # Use the staged module and installed SET. Check native catalog inputs before
 # starting the renderer, then require real CX draws on two area boundaries.
-const LiveWorld := preload("res://systems/native_render/live_world.gd")
 const Grass := preload("res://systems/native_data/grass_options.gd")
-const AREAS := ["dense_a", "dense_b", "dense_a"]
+const ROUTE := ["dense_a", "dense_b", "dense_a"]
+const REVERSE_ROUTE := ["dense_b", "dense_a", "dense_b"]
 enum Visit { NORMAL, EARLY, MISSING }
 
 func _options(generation: int, mode: int) -> String:
@@ -51,7 +51,7 @@ func _draw_grass(generation: int, mode: int, visit: Visit) -> bool:
 					"first grass read " + str(g))
 		if mode == Grass.DISABLED:
 			return _check(not g.active and g.patches == 0 and g.drawn == draws_before, "grass disabled " + str(g))
-		if not g.active or g.enrolled != 100 or g.ready != 1 or g.patches <= 0: continue
+		if not g.active or g.aabbEnrolled != 100 or g.enrolled != 100 or g.ready != 1 or g.patches <= 0: continue
 		if not _check(not _options(generation - 1, Grass.DISABLED).is_empty(), "stale active options"): return false
 		if not _check(_stats().grass.mode == mode, "stale options changed active grass"): return false
 		if g.pending or g.drawn <= draws_before: continue
@@ -147,7 +147,9 @@ func _parting(generation: int, catalog: Catalog, appearance: int, gear_only := f
 	else: print("CX grass parting verified with five actors, range exit, return and withdrawal")
 	return true
 
-func _publish_grass(stream: AreaStream, generation: int, visit: Visit) -> bool:
+func _publish_grass(room: LiveWorld, header: Dictionary, visit: Visit) -> bool:
+	var stream: AreaStream = room.terrain
+	var generation := room.generation
 	var m: Dictionary = stream.definition.grass_materials[3]
 	# Slot 4 is free, so a stale or late receipt cannot fail as a duplicate.
 	if not _check(not _material(generation - 1, 4, m).is_empty(), "accepted stale material"): return false
@@ -165,9 +167,12 @@ func _publish_grass(stream: AreaStream, generation: int, visit: Visit) -> bool:
 			and "stock_grass_source_requested" not in stream and "retain_development_tile_grass_sources" not in stream
 			and stream.assets.serial == 0 and stream.instances.is_empty() and stream.requests.is_empty(),
 			"Godot prepared terrain resources in Alloy mode"): return false
-	error = ClassDB.class_call_static(BACKEND, &"area_lights", generation, int(stream.definition.area.Flags), 0, 1,
-			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
-	if not _check(error.is_empty(), "grass area lights " + error): return false
+	var clock := AreaEnvironment.new()
+	room.add_child(clock)
+	clock.configure({}, room)
+	clock.set_process(false)
+	clock.source = {"fields":{"e0":header.fields.e0}}
+	if not _sample_area_light(room, clock, header): return false
 	if visit != Visit.NORMAL: return _draw_grass(generation, Grass.FULL, visit)
 	for mode in [Grass.FULL, Grass.FAST, Grass.DISABLED, Grass.FULL]:
 		if not _draw_grass(generation, mode, visit): return false
@@ -175,13 +180,16 @@ func _publish_grass(stream: AreaStream, generation: int, visit: Visit) -> bool:
 	if not _parting(generation, stream.assets.catalog, ActorCheck.HUMAN): return false
 	return _parting(generation, stream.assets.catalog, ActorCheck.HUMAN, true)
 
-func _visit_grass(catalog: Catalog, lights: Dictionary, data: Dictionary, generation: int, visit: Visit = Visit.NORMAL) -> bool:
+func _visit_grass(catalog: Catalog, lights: Dictionary, data: Dictionary, header: Dictionary,
+		generation: int, visit: Visit = Visit.NORMAL) -> bool:
 	var room := LiveWorld.new()
 	if not _check("stock_grass_world" not in room and "stock_grass_source_requested" not in room
 			and not room.has_method("grass_parting_roots"), "Godot still owns grass or character selection"):
 		room.free()
 		return false
 	room.set_meta(&"alloy_world_output", true)
+	room.set_meta(&"alloy_area_clock", ClassDB.class_call_static(BACKEND, &"area_clock_version"))
+	room.area_id = int(header.id)
 	room.generation = generation
 	room.catalog = catalog
 	var stream := AreaStream.new()
@@ -195,7 +203,7 @@ func _visit_grass(catalog: Catalog, lights: Dictionary, data: Dictionary, genera
 	var error := stream.begin_alloy_area(generation, false, true)
 	var ok := false
 	if visit == Visit.MISSING and not error.is_empty(): ok = _atlas_refused(error)
-	elif _check(error.is_empty(), "grass area " + error): ok = _publish_grass(stream, generation, visit)
+	elif _check(error.is_empty(), "grass area " + error): ok = _publish_grass(room, header, visit)
 	if _call(&"retire"):
 		var retired := _stats()
 		if stream.alloy_tiles_ready: _check_scene_retirement(retired)
@@ -203,7 +211,7 @@ func _visit_grass(catalog: Catalog, lights: Dictionary, data: Dictionary, genera
 		_check(retired.generation == -1 and retired.textureReferences == 0 and retired.streaming.inFlight == 0
 				and retired.streaming.receipts == 0 and retired.faults == 0, "grass scene still resident")
 		_check(g.materials == 0 and g.held == 0 and not g.pending and g.ready == 0 and g.classified == 0
-				and not g.active and g.enrolled == 0 and g.faces == 0 and g.resident == 0 and g.patches == 0,
+				and not g.active and g.enrolled == 0 and g.aabbEnrolled == 0 and g.faces == 0 and g.resident == 0 and g.patches == 0,
 				"grass survived area retirement " + str(g))
 		_check(not _options(generation, Grass.FULL).is_empty(), "accepted stale grass options")
 		_check(not _material(generation, 3, data.grass_materials[3]).is_empty(), "accepted retired material")
@@ -216,11 +224,23 @@ func _grass_catalog(install: String) -> bool:
 	if not _check(catalog.mount_install(install) and catalog.mount_erf(path, 4000000), catalog.failure): return false
 	catalog.build_resource_index()
 	var areas: Array[Dictionary] = []
-	for name in AREAS:
+	var path_to_packets := OS.get_environment("NWNANALOG_WINDOW_AREAS")
+	if not _check(FileAccess.file_exists(path_to_packets), "DensePerf ClientArea messages required"): return false
+	var packets: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path_to_packets))
+	if not _check(packets.moduleName == "DensePerf.mod" and packets.areas.size() == 3,
+			"wrong DensePerf grass area sequence"): return false
+	var route := REVERSE_ROUTE if packets.areas[0].name == "dense_b" else ROUTE
+	for i in route.size():
+		var name: String = route[i]
+		var packet: Dictionary = packets.areas[i]
+		var header: Dictionary = packet.area
 		var parser := Definition.new()
 		var data := parser.load_original(catalog.fork(), name, true)
 		if not _check(not data.is_empty() and data.tiles.size() == 100 and data.tileset_name == "ttr01"
 				and data.grass_materials.keys() == [3], "DensePerf grass " + name + " " + parser.failure): return false
+		if not _check(packet.name == name and packet.generation == i + 1 and header.resRef == name
+				and header.width == data.width and header.height == data.height and header.tileset == data.tileset_name
+				and header.fields["8"] == data.area.Flags, "grass area header mismatch"): return false
 		var material: Dictionary = data.grass_materials[3]
 		var kind: int = catalog.raster_type(material.texture)
 		if not _check(kind in [3, 2033] and material.height > 0 and material.density > 0, "atlas " + str(material)): return false
@@ -241,11 +261,11 @@ func _grass_catalog(install: String) -> bool:
 		if not _check(GDExtensionManager.load_extension(EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
 				"load Alloy extension"): return false
 	if not _start_offscreen(0): return false
-	var ok := _visit_grass(catalog, lights, areas[0], 89, Visit.EARLY)
-	if ok: ok = _visit_grass(missing, lights, areas[0], 90, Visit.MISSING)
+	var ok := _visit_grass(catalog, lights, areas[0], packets.areas[0].area, 89, Visit.EARLY)
+	if ok: ok = _visit_grass(missing, lights, areas[0], packets.areas[0].area, 90, Visit.MISSING)
 	for i in areas.size():
 		if not ok: break
-		ok = _visit_grass(catalog, lights, areas[i], 91 + i)
+		ok = _visit_grass(catalog, lights, areas[i], packets.areas[i].area, 91 + i)
 	return _call(&"shutdown") and ok
 
 func _initialize() -> void:

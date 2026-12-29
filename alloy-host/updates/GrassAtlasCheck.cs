@@ -100,7 +100,7 @@ namespace CX.Alloy
             Console.WriteLine($"CX grass submission blades={blades} card={matched} classified={classified} " +
                 $"kinds={_cls[3].Kinds} near={frame.BladeNear} far={frame.BladeFar} patches={frame.Patches} " +
                 $"faces={_faceCount} ground={ground} atlas={_vkg.Tids[3]}");
-            if (_bg.AabbEnrolled == 0 || _faceCount == 0 || _hostDraws == 0 || frame.Patches == 0 ||
+            if (WalkmeshRegistrations == 0 || WalkmeshRegistrations > _dbListN || _faceCount == 0 || _hostDraws == 0 || frame.Patches == 0 ||
                 !_vkg.Live[3] || _vkg.Tids[3] != tid || _refused != 0 || _dbOverflow != 0)
                 throw new InvalidDataException("Missing CX grass submission for the installed surface.");
             if (blades ? !classified || _cls[3].Kinds == 0 || frame.BladeNear + frame.BladeFar == 0 : !matched)
@@ -120,7 +120,7 @@ namespace CX.Alloy
 
         internal static void RequireNoGrassResult()
         {
-            if (_cls[3].Done || _gr.M >= 0 || _standalone != null || _dbListN != 0 || _faceCount != 0 ||
+            if (_cls[3].Done || _gr.M >= 0 || _standalone != null || _dbListN != 0 || WalkmeshRegistrations != 0 || _faceCount != 0 ||
                 _bladesResident != 0 || VkLast(out _).Patches != 0)
                 throw new InvalidDataException("A departed scene left grass data or a completed read.");
         }

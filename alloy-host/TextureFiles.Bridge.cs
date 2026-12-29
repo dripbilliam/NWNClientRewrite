@@ -23,6 +23,8 @@ internal sealed unsafe partial class SessionCatalog
     private delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> _file;
     private byte[]? _path;
     internal int ShaderLocations { get; private set; }
+    internal int RasterLocations { get; private set; }
+    internal int PltLocations { get; private set; }
 
     internal TexLocation FileLocation(string name, ushort type)
     {
@@ -37,8 +39,12 @@ internal sealed unsafe partial class SessionCatalog
         if (length == 0) return default;
         if (length < 0 || length >= _path.Length || file.Type != type || file.Kind is < 1 or > 255)
             throw new InvalidDataException($"Cannot locate {name}:{type} in the active catalog.");
-        return new TexLocation((byte)file.Kind, file.Table, Encoding.UTF8.GetString(_path, 0, length),
+        var location = new TexLocation((byte)file.Kind, file.Table, Encoding.UTF8.GetString(_path, 0, length),
             file.Offset, file.Stored, file.Plain, file.Compressed != 0, type);
+        // Successful location deliveries, including rechecks. CX owns the file reads.
+        if (type is 3 or 2033) ++RasterLocations;
+        if (type == 6) ++PltLocations;
+        return location;
     }
 
 #if NWNANALOG_STANDALONE

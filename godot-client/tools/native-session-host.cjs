@@ -1016,7 +1016,8 @@ async function finish(reason){
      m.view>m.prior_view&&m.view>=0&&m.tiles===m.explored&&m.tiles>0&&m.tiles<=100&&m.presents>=2&&
      m.scope[0]===visit.generation&&m.scope[1]===visit.area_id&&m.scope[2]===visit.controlled.id;
    };
-   const grassRendered=(g,tiles)=>g?.active===true&&g.enrolled===tiles&&g.materials===1&&g.ready===g.materials&&
+   const grassRendered=(g,tiles)=>g?.active===true&&g.aabbEnrolled===tiles&&
+    Number.isSafeInteger(g.enrolled)&&g.enrolled>g.aabbEnrolled&&g.materials===1&&g.ready===g.materials&&
     g.casters===true&&g.castLive===true&&Number.isSafeInteger(g.cascadeMask)&&g.cascadeMask>0&&g.cascadeMask<=15&&
     Number.isSafeInteger(g.sampledMask)&&g.sampledMask>0&&g.sampledMask<=15&&(g.sampledMask&g.cascadeMask)!==0&&
     Number.isSafeInteger(g.reuseFrames)&&g.reuseFrames>=0&&
@@ -1036,7 +1037,7 @@ async function finish(reason){
    };
    // castLive is CX's once-per-device log flag and survives area changes.
    const grassReleased=g=>g?.active===false&&g.casters===false&&g.ground===false&&g.pending===false&&g.cascadeMask===0&&g.sampledMask===0&&g.reuseFrames===0&&
-    [g.materials,g.held,g.ready,g.classified,g.enrolled,g.faces,g.patches,g.resident,g.drawn,g.cards,g.near,g.far].every(n=>n===0);
+    [g.materials,g.held,g.ready,g.classified,g.enrolled,g.aabbEnrolled,g.faces,g.patches,g.resident,g.drawn,g.cards,g.near,g.far].every(n=>n===0);
    // The functional trial uses CX's selected post scale. The matched
    // measurements still require a one-to-one world and display target.
    const renderSize=visit=>functionalOnly

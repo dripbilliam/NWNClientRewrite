@@ -2354,7 +2354,9 @@ func _process(_delta: float) -> void:
 			current.grassRefreshWait = int(current.frames) - _grass_refresh_start
 			if grass.cascadeMask == 0 and grass.castLive and grass.sampledMask > 0 and current.grassRefreshWait < 3:
 				return
-			if not grass.active or grass.enrolled != current.tiles or grass.patches <= 0 or grass.ready != grass.materials \
+			# Both DensePerf areas have a playable walkmesh per tile and a visual border.
+			if not grass.active or grass.aabbEnrolled != current.tiles or grass.enrolled <= grass.aabbEnrolled \
+					or grass.patches <= 0 or grass.ready != grass.materials \
 					or grass.mode != 2 or not is_equal_approx(grass.scale, 1.0) \
 					or not is_equal_approx(grass.wind, 1.0) or not grass.parting \
 					or grass.materials != session.world.terrain.definition.grass_materials.size() \
@@ -2371,14 +2373,17 @@ func _process(_delta: float) -> void:
 				return
 			var streaming: Variant = current.get("streaming")
 			if not streaming is Dictionary or streaming.get("uploads", 0) < current.get("textures", 0) \
+					or streaming.get("residentBytes", 0) <= 0 or current.textures <= current.plt \
 					or streaming.get("uploads", 0) <= 0 or streaming.get("loadingTicks", -1) < 0 \
 					or streaming.get("failed", -1) != 0 or streaming.get("inFlight", -1) != 0 or streaming.get("receipts", -1) != 0:
 				_fail("CX texture queue did not finish cleanly • " + str(streaming))
 				return
 			var catalog: Variant = current.get("catalog")
 			if not catalog is Dictionary or catalog.get("models",0) <= 0 or catalog.get("bytes",0) <= 0 \
-					or catalog.get("plts",0) <= 0 or catalog.get("rasters",0) <= 0 or catalog.get("materialRequests",0) <= 0:
-				_fail("Missing native session catalog reads")
+					or catalog.get("pltLocations",0) <= 0 or catalog.get("rasterLocations",0) <= 0 \
+					or catalog.get("materialRequests",0) <= 0:
+				result.failed_catalog = catalog
+				_fail("Missing native session catalog reads or texture locations")
 				return
 			var expected_parses := int(catalog.models) + int(catalog.get("walkmeshes", 0))
 			if int(catalog.get("residentModels", 0)) <= 0 or int(catalog.get("workerParses", -1)) != expected_parses:
@@ -3092,7 +3097,7 @@ func _process(_delta: float) -> void:
 			# scene data, atlas reads and per-area cascade receipts must retire.
 			var grass: Dictionary = current.grass
 			if grass.active or grass.materials or grass.held or grass.pending or grass.ready or grass.classified \
-					or grass.enrolled or grass.drawn or grass.patches or grass.faces or grass.resident or grass.cards \
+					or grass.enrolled or grass.aabbEnrolled or grass.drawn or grass.patches or grass.faces or grass.resident or grass.cards \
 					or grass.near or grass.far or grass.ground or grass.casters or grass.cascadeMask \
 					or grass.sampledMask or grass.reuseFrames:
 				result.retired_grass = current.grass
