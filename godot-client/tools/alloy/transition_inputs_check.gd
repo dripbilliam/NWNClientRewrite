@@ -174,6 +174,8 @@ func _creation_grid(terrain: Terrain, targets: Targets, row: Dictionary, generat
 	var state := _trigger_stats()
 	if not _expect(error.is_empty() and terrain.alloy_tiles_ready and state.tiles == 100 and state.presents == 0,
 			"DensePerf terrain after trigger admission " + error): return false
+	var disclosed := preload("res://tools/dense_target.gd").exit_id(targets, state)
+	if not _expect(disclosed == int(row.id), "CX exit differs from current disclosure"): return false
 	print("DensePerf native trigger ", generation, " before and after 100 tiles ", state.transitionSource)
 	return _highlight_state(int(row.id), true, 0.0, true, "after terrain publication")
 

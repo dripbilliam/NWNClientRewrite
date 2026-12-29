@@ -1,5 +1,16 @@
 extends RefCounted
-## Loopback DensePerf checks use the normal HUD occlusion and physics pick.
+## Loopback DensePerf checks use the normal input and CX selection paths.
+
+# Each DensePerf area has one disclosed exit. Check its real bound ID
+# through CX independently of the approach click, including on rejoin.
+static func exit_id(targets, current: Dictionary) -> int:
+	if not is_instance_valid(targets) or targets.closed or targets.objects.size() != 1 \
+			or targets.instances.size() != current.transitionCount: return -1
+	var id := int(targets.objects.keys()[0])
+	var target = targets.instances.get(id)
+	if not is_instance_valid(target) or target.bound_generation(id) != current.generation: return -1
+	return id if targets.registry.trigger_bounds(id) is AABB else -1
+
 static func pick(session, world) -> int:
 	var registry = session.registry
 	var camera: Camera3D = session.camera

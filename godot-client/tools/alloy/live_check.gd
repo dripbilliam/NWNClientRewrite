@@ -2255,6 +2255,10 @@ func _process(_delta: float) -> void:
 			if not _dense_lights(current):
 				_fail("CX lost a DensePerf lamp or the wizard's equipped light")
 				return
+			current.exitId = DenseTarget.exit_id(session.transition_targets, current)
+			if current.exitId < 0:
+				_fail("DensePerf exit missing from the current CX scene")
+				return
 			current.entryPresented = session.loading_screen.epoch == session.epoch and session.loading_screen.milestones.get("presented", false)
 			current.fogVerified = true
 			current.cameraChecks = _shadow_samples
@@ -3076,6 +3080,9 @@ func _process(_delta: float) -> void:
 			var current: Dictionary = renderer.retired_stats()
 			if current.is_empty() or current.get("transparent_bg", true) or not session.root.transparent_bg:
 				_fail("No confirmed handoff from the retired world to CX pre_main")
+				return
+			if current.transitionCount != 0:
+				_fail("CX retained an area trigger on disconnect")
 				return
 			if current.environmentMap != "NONE (unarmed)":
 				_fail("CX retained the area environment map on disconnect")
