@@ -2283,6 +2283,12 @@ Verified origin/perf/alloy-renderer at 531e3466f35fc0c97f308eb4001c39f3c1492773 
 
 I approve only verifier declarations under verus_keep_ghost for TextKeys, SettingsKeys, CaptureKeys and their original SDL values in text_keys_bridge.rs, settings_keys_bridge.rs and capture_keys_bridge.rs on nwnanalog/update-v0186. First check the bridge files alone. Preserve the existing data layout, values, original contracts and execution. No assumed function results, new runtime path, input conversion, upstream source change or change to the pristine checkout.
 
+### 322. Verify the four existing #39 standalone Rust key functions with the original contracts
+
+Verified origin/perf/alloy-renderer at 18cb7a97bfad711bc293c8a7335eddef6a47992c with matching bundle 71d5b4b603fad1283c66520359c036eb5aba5a94 before authorizing this exception. The §321 bridge-only run resolved the eight type and default references. Verus still refused exactly text_key_classify_with, edit_key_dispatch_with, mod_bit_of_with and key_capture_on_key_with because their declarations have no verifier attributes. The verifier suggested assuming the functions. That would leave the bodies unproved. Neither the NWNAnalog caller nor a separate Rust declaration can add a verification contract to an existing function body. The six focused Cargo runs passed all 25 tests but cannot restore those proofs.
+
+I approve only verus_keep_ghost annotations on those four existing standalone helper declarations in rust/cx_core/src/ui/widgets.rs and knob_panel.rs on nwnanalog/update-v0186, with proof-only input facts and contracts in the corresponding three named bridge files. Verify the native result bounds, editing priority, modifier mask and capture state for the shared paths and keep the stock entry guarantees intact. No change to executable behavior, no assumed results, no weaker original preconditions or postconditions and no change to the pristine release.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
