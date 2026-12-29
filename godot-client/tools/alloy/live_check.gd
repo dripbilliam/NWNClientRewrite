@@ -160,6 +160,23 @@ func _ready() -> void:
 		_fail("Item shortcuts require an untimed functional check")
 		return
 	result.screen = session.root.current_screen
+	# The private chat run must verify the actual game HWND before any menu
+	# activation. The launcher cannot vouch for every child in the process tree.
+	if str(session.args.report).get_file().begins_with("alloy-join-functional-gui39notice-desk39") \
+			or OS.has_environment("NWNANALOG_ALLOY_CHAT_DESKTOP"):
+		if not result.functional_only or result.endpoint != "127.0.0.1:5135" \
+				or OS.get_environment("NWNANALOG_ALLOY_CHAT_CHECK") != "1" \
+				or result.screen < 0 or result.screen == DisplayServer.get_primary_screen():
+			_fail("Expected a private untimed chat check on a secondary display")
+			return
+		var hwnd := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, session.root.get_window_id())
+		var guard := ProjectSettings.globalize_path("res://tools/alloy/check-chat-desktop.py")
+		var proof := []
+		if OS.execute("py.exe", ["-3.12", guard, "--window", str(hwnd), str(OS.get_process_id())], proof, true) != 0 \
+				or "".join(proof).strip_edges() != "Verified non-input chat desktop":
+			_fail("Chat trial did not establish a separate non-input desktop")
+			return
+		result.isolatedChatDesktop = true
 	if result.functional_only and OS.get_environment("NWNANALOG_ALLOY_DM_CHECK") == "1" \
 			and OS.get_environment("NWNANALOG_MOUSE_TRIAL") == "1":
 		result.rootCanvas = {}
@@ -2520,11 +2537,13 @@ func _process(_delta: float) -> void:
 					if not issue.is_empty():
 						_fail(issue)
 						return
-				if renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_DM_CHECK") == "1":
+				var dm_check: bool = renderer.functional_check and OS.get_environment("NWNANALOG_ALLOY_DM_CHECK") == "1"
+				if dm_check or result.get("isolatedChatDesktop", false):
 					var bar_trial := OS.get_environment("NWNANALOG_STREAM_TRIAL")
 					if bar_trial in ["on", "off"]:
 						_advance("streaming portraits", 45)
 						if not await _stream_portraits(current, bar_trial == "on"): return
+				if dm_check:
 					if OS.get_environment("NWNANALOG_MOUSE_TRIAL") == "1":
 						_advance("CX mouse overlay", 30)
 						if not await _pointer_trial(current): return

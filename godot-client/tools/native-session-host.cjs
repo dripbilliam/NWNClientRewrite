@@ -4225,7 +4225,8 @@ async function finish(reason){
  if(startupFeatureCheck)nativeArgs.push('--startup-feature-check=true');
  if(menuExitCheck)nativeArgs.push('--menu-exit-check=true');
  if(!headless&&nativeScreen!==undefined)nativeArgs.unshift('--screen',nativeScreen);
- if(serverNuiModelFixture||(connectTrial&&process.env.NWNANALOG_ALLOY_INFORMATION_CHECK==='1'))nativeArgs.unshift('--audio-driver','Dummy');
+ if(serverNuiModelFixture||(connectTrial&&process.env.NWNANALOG_ALLOY_INFORMATION_CHECK==='1')||
+    (chatTrial&&process.env.NWNANALOG_ALLOY_CHAT_DESKTOP))nativeArgs.unshift('--audio-driver','Dummy');
  if(loginTrial){
   const prefs=path.join(startup.settingsDirectory,'profile-menu.cfg');
   await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled=false\n[graphics.movies.intro]\nenabled=false\n',{flag:'wx'});
