@@ -104,7 +104,9 @@ public static unsafe partial class LiveClient
         try
         {
             CameraArea(generation);
-            if (current == null || (uint)row > byte.MaxValue || !float.IsFinite((float)percent))
+            // Do not turn finite double overflow into a zero-duration weather sample.
+            if (current == null || (uint)row > byte.MaxValue ||
+                (!float.IsFinite((float)percent) && !double.IsPositiveInfinity(percent)))
                 throw new ArgumentException("Invalid area weather input.");
             if (Weather.Tileset.Length == 0)
                 throw new InvalidOperationException("Missing area weather tileset.");

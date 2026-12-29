@@ -278,7 +278,8 @@ try {
         'CX horizon crossing 81 engine=false', 'CX horizon crossing 83 engine=false', 'Alloy sky visibility verified')
     Invoke-IntegratedHostCheck 'sky_visibility_check' @('Alloy client sky recovery verified',
         'CX horizon crossing 81 engine=true', 'CX horizon crossing 83 engine=true', 'Alloy sky visibility verified') @('--', '--sky-engine')
-    Invoke-IntegratedHostCheck 'weather_inputs_check' @('35 game requests, 12 native views and three clean retirements')
+    Invoke-IntegratedHostCheck 'weather_inputs_check' @('CX zero FadeTime receiver verified',
+        '35 game requests, 12 native views and three clean retirements')
     if ($CheckWindowWorld) { Invoke-HostWindowCheck }
     if ($InstallClient) { & "$PSScriptRoot/client-build.ps1" -Stage $run -VerifiedInputs $verifiedInputs }
 } finally {

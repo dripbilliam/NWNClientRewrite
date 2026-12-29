@@ -3910,7 +3910,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    text[strings++] = Text(args[i]).bytes();
   } else if (kind == GDEXTENSION_VARIANT_TYPE_FLOAT) {
    as_double(&numbers[i], value);
-   if (!std::isfinite(numbers[i])) return "Nonfinite Alloy argument";
+   // A zero weather FadeTime produces +infinity before the stop endpoint.
+   // Only this density belongs to CX's native percentage normalizer.
+   if (!std::isfinite(numbers[i]) && !(method.op == Op::AreaWeather && i == 2 && numbers[i] > 0))
+    return "Nonfinite Alloy argument";
   } else {
    int64_t number;
    as_int(&number, value);

@@ -166,7 +166,7 @@ public static unsafe partial class LiveClient
                 effectModels = area?.EffectCount ?? 0, effectVisible = area?.VisibleEffectCount ?? 0, effectListeners = area?.EffectListenerCount ?? 0,
                 effectCurves = area?.EffectCurveCount ?? 0, inventory = area?.InventoryStats(),
                 mapPanel = area?.MapStats, mapNote = area?.NoteStats, modelReload = area?.ModelReload,
-                weather = _ui == 0 ? area?.WeatherStats : null,
+                weather = _ui == 0 || (_modelCheck != null && _timing == null) ? area?.WeatherStats : null,
                 skyAlpha = area?.SkyAlphaStats(_ui == 0),
                 retainedShells = _ui == 0 ? new
                 {

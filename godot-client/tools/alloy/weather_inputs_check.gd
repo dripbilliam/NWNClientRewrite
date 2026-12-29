@@ -48,7 +48,7 @@ func _begin_weather(room: LiveWorld, clock: AreaEnvironment, area: Dictionary) -
 			and wx.tileset == room.terrain.definition.tileset_name, "weather startup " + str(wx)): return false
 	if not _reject_weather(_generation-1,1,35.0) or not _reject_weather(_generation,256,50.0) \
 			or not _reject_weather(_generation,-1,50.0) or not _reject_weather(_generation,1,NAN): return false
-	if not _reject_weather(_generation,1,1e100): return false
+	if not _reject_weather(_generation,1,1e100) or not _reject_weather(_generation,1,-INF): return false
 	for stamp in [_generation-1, _generation]:
 		var repeated: String = ClassDB.class_call_static(BACKEND,&"weather_tileset",stamp,wx.tileset)
 		if not _check(not repeated.is_empty(), "accepted stale or repeated weather tileset"): return false
@@ -104,6 +104,26 @@ func _weather_view(row: int, interior: bool) -> bool:
 	print("CX weather view ",_generation," ",description)
 	return true
 
+func _zero_fade(room: LiveWorld, clock: AreaEnvironment) -> bool:
+	# An extra unclassified row has a zero FadeTime. The original down-ramp
+	# emits positive infinity before its finite endpoint. CX owns normalization.
+	if not _check(clock.weather_fades.get("7") == 0, "missing zero FadeTime row"): return false
+	for step in [[true,6.0,7,1.0],[false,3.0,7,0.0],[false,3.0,0,0.0]]:
+		if not _check(clock.receive_alloy_weather(room,_generation,{"type":7,"enabled":step[0]}),
+				"weather change with custom duration"): return false
+		var captured := []
+		var error := clock.advance_alloy_weather(room, _generation, step[1], func(row: int, pct: float):
+			captured.append(pct)
+			return _presenter._request_weather(row, pct))
+		_sets += 1
+		var wx: Dictionary = _stats().weather
+		if not _check(error.is_empty() and _presenter._fault.is_empty() and wx.sets == _sets
+				and wx.type == step[2] and clock.weather.current == step[2] and wx.density == step[3]
+				and captured.size() == 1 and captured[0] == (100.0 if step[0] else INF if step[2] else 0.0),
+				"custom FadeTime " + str([step,captured,error,_presenter._fault,wx])): return false
+	print("CX zero FadeTime receiver verified")
+	return true
+
 func _indoor_weather(room: LiveWorld, clock: AreaEnvironment) -> bool:
 	# Unlike rain and snow, an unclassified row remains the actual current
 	# emitter byte for the next request. Exercise that feedback via gameplay.
@@ -141,6 +161,13 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, sky: int, _replace: 
 			and not clock.receive_alloy_weather(room, generation, {"type":1,"enabled":2})
 			and not clock.has_method("receive_cx_weather") and not clock.has_method("receive_weather")
 			and clock.weather.remaining == 0, "invalid owner or weather type admitted"): return false
+	if _cx_clock and n == 1:
+		var table: PackedByteArray = room.catalog.get_resource("weathertypes", 2017)
+		if not _check(not table.is_empty(), "missing installed weather table"): return false
+		var extended := table.get_string_from_ascii().strip_edges() + "\n"
+		for row in range(3,7): extended += "%d **** **** **** **** ****\n" % row
+		extended += "7 ZeroFade **** **** **** 0\n"
+		room.catalog.install_development_entries({"weathertypes:2017":{"identity":"zero-fade", "bytes":extended.to_ascii_buffer()}})
 	var events := [area.weather]
 	for receipt in visit.changes:
 		if not _check(receipt.major == 4 and receipt.minor == 4 and receipt.kind == "area-weather", "packet"): return false
@@ -174,6 +201,9 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, sky: int, _replace: 
 				and not room.has_meta(&"native_particle_stream_group"), "Godot weather state ran in Alloy"): return false
 	if not _check(not clock.advance_alloy_weather(room, generation - 1, 1.0, _record).is_empty()
 			and _stats().presents == 0, "stale area or presentation"): return false
+	if _cx_clock and n == 1:
+		room.catalog.install_development_entries({})
+		if not _zero_fade(room, clock): return false
 	if n == 1 and not _indoor_weather(room,clock): return false
 	print("Weather inputs ", visit.name, " events=",events.size()," current CX row=",clock.weather.current)
 	return true

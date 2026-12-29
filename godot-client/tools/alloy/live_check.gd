@@ -2284,6 +2284,12 @@ func _process(_delta: float) -> void:
 			if env_map.to_lower() != "ttr01__ref01" or expected_map.nocasecmp_to(current.environmentMap) != 0:
 				_fail("DensePerf SET %s disagrees with CX %s" % [env_map, current.environmentMap])
 				return
+			if OS.get_environment("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1":
+				var weather: Variant = current.get("weather")
+				if not weather is Dictionary or not weather.placed or weather.awaitingPlacement or weather.sets < 1 \
+						or str(weather.tileset).nocasecmp_to(session.world.terrain.definition.tileset_name) != 0:
+					_fail("Missing CX weather receipt for the current area " + str(weather))
+					return
 			current.startWorldMs = _start_world_ms
 			current.environmentVerified = true
 			var shadows: Dictionary = current.shadows
@@ -3101,6 +3107,9 @@ func _process(_delta: float) -> void:
 				return
 			if current.get("spells") != null:
 				_fail("The retired CX spellbook is still bound")
+				return
+			if current.get("weather") != null:
+				_fail("The retired CX weather source is still bound")
 				return
 			if current.get("interact") != null or current.interactSession:
 				_fail("The retired CX interaction source is still bound")
