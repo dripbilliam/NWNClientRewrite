@@ -71,6 +71,7 @@ internal static unsafe class WorldSessionCheck
             foreach (var afterBuild in registry.AfterBuild) afterBuild();
             if (!reentry) PreviewLightCheck.CheckViewport(log, registry);
             if (!reentry) LiveArea.CheckInstalledEditor();
+            CasterPass.ShadowObservation.BeginArea();
             var refusals = LightmapBake.LoadRefusals;
             LightmapBake.BeginAreaLoad();
             LightmapBake.FinishAreaLoad(false);
@@ -195,6 +196,7 @@ internal static unsafe class WorldSessionCheck
                         GameGate.InModule || seq != AlloyRenderer.FrameSeq)
                         throw new InvalidDataException("CX must retire one module without advancing the frame.");
                 });
+                CasterPass.ShadowObservation.EndArea();
                 DbFeed.FoldFrame();
                 BeamSessionCheck.Retired();
                 LightmapBake.ReleaseIdle();
@@ -211,7 +213,7 @@ internal static unsafe class WorldSessionCheck
                     $"views={CasterPass.LastViews} sun={CasterPass.CascadeCount} cubes={CasterPass.CubeCount}");
                 if (retired.FrameSeq != casting.FrameSeq || retired.Armed == 0 ||
                     retired.CascadeStamp != -1 || retired.CubeStamp != -1 || retired.CoverStamp != -1 ||
-                    CasterPass.CoverFresh || CasterPass.CascadesFresh || CasterPass.LastViews != 0 ||
+                    CasterPass.CoverFresh || CasterPass.CascadesFresh || CasterPass.CubesFresh || CasterPass.LastViews != 0 ||
                     CasterPass.CascadeCount != 0 || CasterPass.CubeCount != 0)
                     throw new InvalidDataException("CX retained shadow views or stepped a pass after module exit.");
             }
@@ -497,6 +499,7 @@ internal static unsafe class WorldSessionCheck
                 // First view is a non-simulating preview. Subsequent world +
                 // loading view pairs must step exactly once between them.
                 bool simulate = frame != 0 && particlePhase != 3;
+                CasterPass.ShadowObservation.BeforeView();
                 if (simulate) EmitterSim.BeginHostStep(scene, .016f);
                 var snapshot = RenderSnapshot.Building;
                 try
@@ -532,6 +535,7 @@ internal static unsafe class WorldSessionCheck
                     if (weatherPhase is 1 or 3 || departingStrike) WeatherSessionCheck.ReleaseFlash();
                     if (mute && weatherPhase == 4) StormAudioCheck.ReleaseMute();
                 }
+                CasterPass.ShadowObservation.VerifyRecorded(camera);
                 if (EmitterSim.ObservedFrame != simBefore + (simulate ? 1 : 0))
                     throw new InvalidDataException("Unexpected native emitter simulation count.");
                 if (LoadingDrive.Current != null) throw new InvalidDataException("CX retained a previous input frame.");

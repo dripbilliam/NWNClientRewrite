@@ -30,7 +30,11 @@ public sealed unsafe partial class CasterPass
         {
             if (!_armed || _active || CubeCount != 0 || CascadeCount != 0)
                 throw new InvalidOperationException("CX caster service is unavailable or retained a previous area.");
+#if NWNANALOG_STANDALONE
+            _slots = _cubeLights - Framework.RustHost.P18PassLightCasterDrainReserve(_fadeFrames, _fadeSlots, _cubeLights);
+#else
             _slots = Math.Max(0, _cubeLights - (_fadeFrames > 0 ? _fadeSlots : 0));
+#endif
             _active = true;
             _warming = true;
         }
@@ -61,13 +65,18 @@ public sealed unsafe partial class CasterPass
                     GrassMask |= 1 << _qLayer[k];
             _locals = FrameInputs.LocalLightCount;
             _bound = _pages = _departing = 0;
+            // BindLightCubes publishes one slot per row, including fading lights.
+            // Several rows may refer to a single cube.
+            int assigned = 0;
             ulong seen = 0;
             for (int i = 0; i < FrameInputs.LightCount; ++i)
             {
                 int slot = FrameInputs.AreaLightSlot[i];
-                if (slot < 0) continue;
-                if (slot >= _cubeLights || CubeSlotOf(FrameInputs.AreaLightId[i]) != slot)
+                if (slot == -1) continue;
+                if (!CubesFresh || (uint)slot >= (uint)CubeCount || slot >= _cubeLights ||
+                    FrameInputs.AreaLightId[i] == 0 || CubeLightId[slot] != FrameInputs.AreaLightId[i])
                     throw new InvalidOperationException("CX assigned a stale local shadow map.");
+                ++assigned;
                 ulong bit = 1UL << slot;
                 if ((seen & bit) != 0) continue;
                 seen |= bit;
@@ -75,6 +84,8 @@ public sealed unsafe partial class CasterPass
                 if (PreviousKeys[slot] == CubeLightId[slot] && _cubeFade[slot] < PreviousFade[slot]) ++_departing;
                 if (CubeDynPage[slot] > 0) ++_pages;
             }
+            if (assigned != FrameInputs.LightsWithCube)
+                throw new InvalidOperationException("CX shadow bindings disagree with the published light count.");
         }
 
         internal static int GrassMask { get; private set; }

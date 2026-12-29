@@ -149,12 +149,13 @@ internal sealed partial class LiveArea
             if (!DbInputs.Light(k, out var light) || !light.Enabled ||
                 (light.Obj != _props[743u] && light.Obj != _props[744u] && light.Obj != _lamps[744u])) continue;
             for (int i = 0; i < FrameInputs.LiveLightCount; i++)
-                if (FrameInputs.AreaLightId[i] == light.Id && FrameInputs.AreaLightSlot[i] >= 0 &&
-                    FrameInputs.AreaLightSlot[i] == CasterPass.CubeSlotOf(light.Id))
-                {
-                    log.Info($"CX chest slot={slot} light={light.Id} cube={FrameInputs.AreaLightSlot[i]}");
-                    return;
-                }
+            {
+                if (light.Id == 0 || FrameInputs.AreaLightId[i] != light.Id) continue;
+                int cube = FrameInputs.AreaLightSlot[i];
+                if ((uint)cube >= (uint)CasterPass.CubeCount || CasterPass.CubeLightId[cube] != light.Id) continue;
+                log.Info($"CX chest slot={slot} light={light.Id} cube={cube}");
+                return;
+            }
         }
         throw new InvalidOperationException("No installed light bound to its current CX cube.");
     }
