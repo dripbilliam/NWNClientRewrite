@@ -1029,6 +1029,7 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX camera service active=1 gates=dialog,cutscene,clear,attached,lock mode=1 fov=53 release=clean thread=refused stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX device held-drag capture=released origin=restored warp=once hud=restored').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo input keys=window remap=live layout=physical editing=guarded repeat=held drive=installed,modified wheel=roundtrip look=relative warp=once,close rebind=clean entries=retained focus=released stale=refused$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo cut jump=\S+ reset=consumed steady=clear$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo path panel=drawn points=2 samples=16 edit=replace,undo,redo walk=blocked,allowed,paused stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo editor pointer=owned escape=field paste=61 nudge=62 tab=57 focus=released chat=inactive$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo subject idle=true evicted=true recipes=retired$').Count -ne 2 -or

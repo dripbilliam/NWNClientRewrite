@@ -144,11 +144,9 @@ func enable_follow(mode: int, position: Vector3, height: float = 1.0, remembered
 	clear_binding_keys()
 
 func set_follow_mode(mode: int) -> bool:
-	if follow_state == null: return false
-	var previous_mode: int = follow_state.state.mode
-	if not follow_state.set_mode(mode): return false
-	if previous_mode != mode: notify_camera_cut()
-	return true
+	# CX compares modes at solve time. A change withdrawn before that
+	# solve never reached the camera and must not revoke its history.
+	return follow_state != null and follow_state.set_mode(mode)
 
 func set_preferred_limit(key: String,value: float) -> void:
 	preferred_limits[key]=value

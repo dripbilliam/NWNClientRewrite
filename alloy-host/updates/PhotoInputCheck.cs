@@ -248,11 +248,22 @@ internal sealed partial class LiveArea
                 {
                     Require(!PhotoMode.Walk.Enforced && !drive.Enforced && drive.Enforce("1") &&
                         PhotoMode.Walk.Enforce("0"), "playback settings.");
-                    Require(Tap("P") && Timeline().State == 1, "playback key.");
+                    // Drain unrelated resets in this isolated fixture. Only the scene
+                    // walk should signal the jump back to the recorded track.
+                    var beforePlay = DbCamera.PosOf(camera);
+                    CX.Alloy.Fsr.TakeReset();
+                    Require(Tap("P") && Timeline().State == 1 && !CX.Alloy.Fsr.TakeReset(), "playback key.");
                     Drive(10);
                     Require(PhotoMode.Walk.Enforce("1"), "walk setting.");
                     Drive(0);
                     tick(CameraService.Gate.Active);
+                    var onTrack = DbCamera.PosOf(camera);
+                    float jump = Vector3.Distance(beforePlay, onTrack);
+                    Require(jump > 0 && CX.Alloy.Fsr.TakeReset() && !CX.Alloy.Fsr.TakeReset(),
+                        $"no distinct history reset on the {jump} m playback jump.");
+                    tick(CameraService.Gate.Active);
+                    Require(Timeline().State == 1 && !CX.Alloy.Fsr.TakeReset(), "smooth playback reset history.");
+                    Console.WriteLine($"CX photo cut jump={jump} reset=consumed steady=clear");
                     Require(Tap("P") && Timeline().State != 1, "pause key.");
                     Drive(10);
                 }

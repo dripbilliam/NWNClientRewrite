@@ -60,7 +60,7 @@ func _advance() -> bool:
 	return _require(_alloy_renderer._advance_follow(self, world, STEP, world.controlled_id, GEOMETRY,
 			motion.render, _requested_fov), "CX follow " + _alloy_renderer._fault)
 
-func _publish(stage: String, cut: bool, gate := -1) -> bool:
+func _publish(stage: String, cut: bool, gate := -1, native_cut := false) -> bool:
 	for id in world.instances:
 		var instance: CameraActor = world.instances[id]
 		var motion: Dictionary = world.motion.objects[id]
@@ -92,7 +92,7 @@ func _publish(stage: String, cut: bool, gate := -1) -> bool:
 	# requests its own history reset even without a new backend cut.
 	var resumed: bool = same and _previous_follow.gate == 5 and current.gate == 0
 	_previous_follow = current
-	if not _history(int(cut or resumed), stage) or not _history(0, stage + " consume once"): return false
+	if not _history(int(cut or resumed or native_cut), stage) or not _history(0, stage + " consume once"): return false
 	_samples += 1
 	return true
 
@@ -214,11 +214,14 @@ func _exercise(start: Vector3) -> bool:
 	if not _publish("orbit", false) or not _require(old_yaw != controller.follow_state.state.yaw, "orbit ignored"): return false
 	set_camera_mode(2)
 	if not _refused(epoch - 1, 45.0, "stale follow") or not _refused(epoch, 180.0, "invalid FOV"): return false
-	if not _history(0, "rejection reset history") or not _publish("accepted mode", true): return false
+	if not _history(0, "rejection reset history") or not _publish("accepted mode", false, 0, true): return false
 	set_camera_mode(2)
 	if not _publish("same mode", false): return false
 	set_camera_mode(1)
-	if not _publish("return to follow", true): return false
+	if not _publish("return to follow", false, 0, true): return false
+	set_camera_mode(2)
+	set_camera_mode(1)
+	if not _publish("withdrawn mode", false, 0): return false
 	# Active CX camera modes own their FOV. This offscreen run uses the
 	# unmodified Top-down mode, whose default is 45 degrees.
 	for angle in [65.0, 45.0]:
