@@ -84,6 +84,22 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: 
 				and stats.skyView.contains(", %d baked," % _rendered)
 				and stats.faults == 0 and stats.presents == 0, "sky map ownership " + str(sky)): return false
 		frame += 1
+	if room.get_meta(&"alloy_area_clock") == 18:
+		# Complete the crossing through the production frame path using this
+		# visit's ClientArea header and the clock sampled by CX above.
+		var before: Dictionary = _stats().skyAlpha
+		error = clock.publish_alloy_environment(room, generation)
+		if not _check(error.is_empty(), "sky clock dispatch " + error): return false
+		var settled: Dictionary = _stats().skyAlpha
+		if exterior:
+			if not _check(settled.applied == before.applied + 1 and settled.requests == settled.applied
+					and settled.current == 1 and settled.blend == 0 and settled.inputMode == 1 and settled.inputAlpha == 1
+					and settled.roles.size() == 2 and settled.roles[0].mode == 1 and settled.roles[0].alpha == 1
+					and settled.roles[1].mode == -1, "day clock did not settle the CX sky " + str(settled)): return false
+		elif not _check(settled == before and settled.requests == 0, "indoor sky dispatch"): return false
+		error = clock.publish_alloy_environment(room, generation)
+		if not _check(error.is_empty() and _stats().skyAlpha == settled, "repeated sky clock dispatch " + error): return false
+		print("CX sky clock verified ", generation, " applied ", settled.applied)
 	_visits += 1
 	return true
 
