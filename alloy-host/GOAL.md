@@ -2211,6 +2211,12 @@ Verified origin/perf/alloy-renderer at d65085c01e001177942fabe9b276ff12682e10b8 
 
 I approve one native module for the original DbTriggersRustService in the isolated standalone bridge only. Register trigger_bridge in the existing standalone-only host/services/shadow_bridge.rs. Use the real HookManager, FrameHost and existing complete standalone record checks, reject invalid inputs and confirm native arming. Bind its startup from NWNAnalog. Leave the original CX files, registry operations, executable checks, service implementation, selectors and pristine checkout unchanged.
 
+### 310. Standalone trigger highlight access for #31
+
+Verified origin/perf/alloy-renderer at ca33396ccf92e6f471bb94f54061737334a0b0f5 with matching isolated bundle 3289359a48d8a5930913664a80316457d3622223 before this exception. In the installed standalone process the original DbTriggersService found no AurPartTriggerSetHighlight export. An ordinary caller taking the address of DbTriggers.OnSetHighlight failed CS0122. The Rust-only API does not update the managed state. The previous standalone helper does not call the new Rust registry. Neither route reaches the complete owner.
+
+I approve only approval 15 highlight access in NWNAnalog alloy-host/DbTriggers.Highlight.Bridge.cs through the existing partial declaration. Require an absent game setter slot and a current #30 entry. Pass its real registered key, on, signed height and half to the unchanged OnSetHighlight using CX's generated AurPartTriggerSetHighlightFn. Keep all validation of the network fields in the existing producer and LiveTriggers. CX and Rust own the state and calculation. No new CX source edits, original game calls, color changes or drawing changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

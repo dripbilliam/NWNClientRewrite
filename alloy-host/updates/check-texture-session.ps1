@@ -820,6 +820,11 @@ foreach ($sessionLog in $log,$modelLog) {
         if ($a -eq $b -or ($seen -join ',') -ne "$a,$b,$a,$a") {
             throw "Missing DensePerf trigger admission or release in $sessionLog."
         }
+        $highlighted = @(Select-String -LiteralPath $sessionLog -Pattern '^CX trigger highlight id=(\d+) authored=0 signed=-2/2 half=independent foreign=quiet restored=on retired=quiet$' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value })
+        if (($highlighted -join ',') -ne "$a,$b,$a,$a") {
+            throw "Missing native trigger highlight or withdrawal in $sessionLog."
+        }
     }
     $expectedMaps = @(
         "^CX tileset source='tdc01__ref01' texture=\d+ label='tex tdc01__ref01' stable=True on, tdc01__ref01, 1 area adopts$"

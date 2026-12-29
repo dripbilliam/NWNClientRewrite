@@ -21,7 +21,12 @@ func _run() -> bool:
 		var points := []
 		for vertex: Vector3 in geometry.vertices:
 			points.append([vertex.x, vertex.y, vertex.z])
-		rows[area] = {"prism":{"points":points, "indices":Array(geometry.indices)}}
+		rows[area] = {"prism":{"points":points, "indices":Array(geometry.indices),
+			"height":exits[area].initial.replicated.field40c,
+			"withdrawn":exits[area].withdrawn.replicated.interactionFlags,
+			"restored":exits[area].restored.replicated.interactionFlags,
+			"restoredHeight":exits[area].restored.replicated.field40c,
+			"signedControl":traps[area].hostile.replicated.field40c}}
 		for state in ["initial", "withdrawn", "restored", "hostile", "friendly"]:
 			var owner: Dictionary = exits[area].get(state, traps[area].get(state))
 			var row := source._interaction_thing(owner, int(owner.id), int(owner.objectType), false)
