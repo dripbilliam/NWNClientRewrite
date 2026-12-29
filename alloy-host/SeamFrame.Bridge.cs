@@ -10,6 +10,8 @@ internal static unsafe partial class SeamFrame
 {
     private static Func<DbId, float, DbCamera.ViewUpscale>? _panelRect;
 
+    internal static float? WindowGuiScale => _panelRect == null ? null : GuiScale;
+
     internal static DbCamera.ViewUpscale WindowPanel(DbId camera, DbId scene, float scale)
     {
         if (_panelRect == null || !SceneDb.Scenes.Valid(scene) || SceneDb.SceneIsWorld[scene.Index])

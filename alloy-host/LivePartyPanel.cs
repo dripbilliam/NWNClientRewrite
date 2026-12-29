@@ -710,16 +710,23 @@ internal sealed partial class LiveArea
             if (bytes[0] != 128 || Native.Codepoint(bytes[0]) != '€' || PanelTextString(bytes) != text)
                 throw new InvalidDataException("HUD input and baked code page disagree.");
             int logicalW = (int)(screenW / scale), logicalH = (int)(screenH / scale);
+            float initialGrid = TextObjects.GuiToPixel;
+            int initialGeneration = TextObjects.GridGen;
             PlacePartyPanel(logicalW - width, 0, width, logicalH);
             try
             {
                 TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40, guiScale: scale);
+                // GuiScale publishes the grid itself. Check the frame before reading it again.
+                int generation = TextObjects.GridGen;
+                if (generation == initialGeneration || TextObjects.GuiToPixel == initialGrid)
+                    throw new InvalidDataException("CX did not publish the scaled text grid during the frame.");
                 var box = PartyBounds("pb_portrait");
                 int px = (int)((logicalW - width + box.X + box.Z / 2) * scale);
                 int py = (int)((logicalH - box.Y - box.W / 2) * scale);
                 float fontScale = TextFontBake.GuiScale(), animationScale = DbAnim.GuiScaleNow();
                 string center = PickPartyModel(px, py), outside = PickPartyModel((int)((logicalW - width) * scale) - 1, py);
                 if (SeamFrame.GuiScale != scale || fontScale != scale || animationScale != scale ||
+                    TextObjects.GridGen != generation ||
                     center != "pb_portrait" || outside != "")
                     throw new InvalidDataException($"CX HUD expected {scale}, seam={SeamFrame.GuiScale}, font={fontScale}, animation={animationScale}, portrait={center}, outside={outside}.");
                 log.Info($"CX HUD scale {scale}, native portrait hit {px},{py}, CP1252 byte 128 verified.");
@@ -729,6 +736,8 @@ internal sealed partial class LiveArea
                 PlacePartyPanel(x, y, width, height);
                 TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
             }
+            if (TextObjects.GuiToPixel != initialGrid || SeamFrame.GuiScale != 1 || DbAnim.GuiScaleNow() != 1)
+                throw new InvalidDataException("CX did not restore the original grid after the scale change.");
         }
 
         void CheckPartyFont(int baseline)

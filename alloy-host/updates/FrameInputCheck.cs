@@ -48,7 +48,7 @@ internal static unsafe class FrameInputCheck
             Console.WriteLine($"CX viewport {w}x{h} scale {SeamFrame.GuiScale} views {RenderSnapshot.Building.ViewCount}");
             if (RenderSnapshot.Building.ViewCount != 1 || x != 0 || y != 0 || w != width || h != height ||
                 SeamFrame.ScreenW != width || SeamFrame.ScreenH != height || SeamFrame.GuiScale != scale ||
-                DbAnim.GuiScaleNow() != scale)
+                DbAnim.GuiScaleNow() != scale || TextFontBake.GuiScale() != scale)
                 throw new InvalidDataException("Incorrect first-view window inputs.");
 
             WindowInputs.PublishViewport(1.25f, .025f);
@@ -57,7 +57,7 @@ internal static unsafe class FrameInputCheck
             try
             {
                 if (frame.ViewCount != 2 || SeamFrame.GuiScale != scale || DbAnim.GuiScaleNow() != scale ||
-                    ReferenceEquals(frame, RenderSnapshot.Building))
+                    TextFontBake.GuiScale() != scale || ReferenceEquals(frame, RenderSnapshot.Building))
                     throw new InvalidDataException("The window was sampled again inside one snapshot.");
                 for (int i = 0; i < frame.ViewCount; ++i)
                 {
@@ -128,6 +128,18 @@ internal static unsafe class FrameInputCheck
             PresentTarget.Ensure(640, 360);
             if (!ReferenceEquals(vk, AlloyDevice.VulkanMade) || vk.Faults != 0)
                 throw new InvalidOperationException("Repeated Ensure replaced or faulted the device.");
+            // The previous release queried DbAnim without an owner. A cached miss must
+            // still allow the next window to supply its own scale.
+            WindowInputs.Attach();
+            try
+            {
+                WindowInputs.BindFrame();
+                WindowInputs.PublishViewport(1.25f, .025f);
+                SeamFrame.Latch();
+                if (DbAnim.GuiScaleNow() != 1.25f || TextFontBake.GuiScale() != 1.25f)
+                    throw new InvalidDataException("Reopened window lost its GUI scale.");
+            }
+            finally { WindowInputs.DetachWindow(); }
             Console.WriteLine($"CX reopened target {PresentTarget.Width}x{PresentTarget.Height}, faults={vk.Faults}");
         }
         finally { RendererSession.ReleaseDevice(); }
@@ -139,7 +151,7 @@ internal static unsafe class FrameInputCheck
         SeamFrame.Viewport(out float x, out float y, out float w, out float h);
         Console.WriteLine($"CX released frame rect {w}x{h}, scale {SeamFrame.GuiScale}, target {PresentTarget.Width}x{PresentTarget.Height}");
         if (x != 0 || y != 0 || w != 0 || h != 0 || SeamFrame.ScreenW != 0 || SeamFrame.ScreenH != 0 || SeamFrame.GuiScale != 1 ||
-            DbAnim.GuiScaleNow() != 1)
+            DbAnim.GuiScaleNow() != 1 || SeamFrame.WindowGuiScale != null)
             throw new InvalidOperationException("Frame inputs were retained.");
         if (GuiPass.Armed || GuiPass.Capturing || GuiPass.Screen(out _, out _) || GuiPassVk.Stats().Length != 0)
             throw new InvalidOperationException("CX retained GUI inputs or device resources.");

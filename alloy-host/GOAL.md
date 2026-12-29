@@ -2301,6 +2301,12 @@ Verified origin/main at 6195fb479ac75d54ceba8e92f4e8b97b70d4803d with matching s
 
 I approve only the GUI animation input in the project-owned DbAnimScale.Bridge.cs partial. Bind the existing GetGuiScaleFn slot to read the active CX latch on successful window admission, reject an existing reader and restore the prior lookup state on verified owner release in SeamFrame.Bridge.cs. Keep the old in-file animation change removed. Preserve original resolution, self-checks, animation, transforms and calculations. This does not authorize changing font access, generated symbols or either CX checkout.
 
+### 325. Supply the #39 font baker with the same latched window scale
+
+Verified origin/main at 28aab5cbf48f069808bd2ebf912dc26d77a528be with matching standalone bundle 7e246fc4f0fcfa26beef12651eeca320f964397b before authorizing this exception. The user approved the actual window scale input for font baking. In offscreen run 1798571356202, SeamFrame and the separate DbAnim bridge both reached 1.25, but TextFontBake.GuiScale still read 1. Its public method refused a raw scale argument (WindowFontScaleProbe.cs, CS1501). A separate partial declaration compiled alongside the original TextFontBake.cs failed at line 12 (CS0260). No scale reader field exists there. Views.g.cs:5383-5387 and 5535 cache the original process symbol resolved through SymbolMap.GetGuiScale. The Rust platform image lookup searches the main executable, so exporting a function from the extension cannot supply it. A same-name EngineFn shim would shadow unrelated engine functions. Directly setting the grid would bypass CX and be overwritten by FollowScale.
+
+I approve only a conditional raw input at managed/Alloy/Db/TextFontBake.cs in GuiScale on nwnanalog/update-v0186. The separately named project bridge SeamFrame.Bridge.cs may expose the existing CX latch for the lifetime of the bound window only. Keep the original engine expression when unbound and in original builds. Keep FollowScale, the Rust P19TailsTextBakeGuiScale calculation, TextObjects.SetGuiToPixel, font refresh decisions and release intact. No generated, shader, Rust, pristine or original-game changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
