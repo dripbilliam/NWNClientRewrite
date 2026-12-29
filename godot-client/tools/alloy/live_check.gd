@@ -3105,6 +3105,10 @@ func _process(_delta: float) -> void:
 					or retired_stream.receipts != 0 or retired_stream.residentBytes != 0 or retired_stream.idleBytes != 0:
 				_fail("CX texture owners, jobs or bytes survived disconnect " + str(retired_stream))
 				return
+			if current.get("partyPanel") != null or current.get("quickbar") != null \
+					or current.get("optionsPanel") != null or current.get("desktopNotices") != null:
+				_fail("CX still has a HUD panel after area retirement")
+				return
 			if current.get("spells") != null:
 				_fail("The retired CX spellbook is still bound")
 				return

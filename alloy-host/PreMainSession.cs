@@ -583,5 +583,11 @@ public static unsafe partial class LiveClient
             }
             finally { DropCatalog(); }
         }
+#if NWNANALOG_STANDALONE
+        // Check the actual owners after release. Page-scoped receipts are already gone.
+        if (_preMainKeys != null || KnobPanelService.StandalonePanel?.WindowInput != null ||
+            KnobPanelService.IsOpen || UiHost.HasPointerGrab)
+            throw new InvalidOperationException("CX retained pregame input after the menu closed.");
+#endif
     }
 }

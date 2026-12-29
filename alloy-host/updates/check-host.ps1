@@ -260,6 +260,14 @@ try {
     Invoke-IntegratedHostCheck 'startup_ownership_check' @(
         'Alloy rejected both startup attempts and released ownership', 'Alloy startup ownership verified')
 
+    Invoke-IntegratedHostCheck 'creation_bindings_check' @('Alloy bindings verified across 17 creation and 9 level-up panels, refusal, reopening and teardown')
+    Invoke-IntegratedHostCheck 'party_lifetime_check' @('Alloy party lifetime PASS')
+    Invoke-IntegratedHostCheck 'inventory_scope_check' @('CX_INVENTORY_SCOPE_OK')
+    Invoke-IntegratedHostCheck 'menu_input_check' @('failures []')
+    Invoke-IntegratedHostCheck 'spellbook_options_check' @('Spellbook options ownership verified')
+    Invoke-IntegratedHostCheck 'hud_strip_inputs_check' @('HUD strip inputs verified (CPU only)')
+    Invoke-IntegratedHostCheck 'information_scope_test' @('"success":true')
+
     Invoke-IntegratedHostCheck 'model_reload_check' @(
         'CX material-only model reload verified', 'CX material edits retired') @('--', '--material')
     Invoke-IntegratedHostCheck 'caster_world_check' @(
