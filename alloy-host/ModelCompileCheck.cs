@@ -8,6 +8,33 @@ namespace NWNAnalog.AlloyHost;
 
 internal static class ModelCompileCheck
 {
+    internal static void FreshBatch(SessionCatalog source, ulong bodyHash)
+    {
+        if (!ModelFeed.TryParseFresh("auditbody", true, out var body, out _, out string? why) ||
+            body == null || body.ContentHash != bodyHash || !body.FromAscii)
+            throw new InvalidDataException($"CX missed the selected loose alias. {why}");
+        if (source.HasFixture("plc_x0_jar", 2002)) return;
+        // Compile only the small replacement catalog created by the test.
+        var names = ResLocate.OfType(2002);
+        if (names.Count is 0 or > 64 || names.Any(n => !n.StartsWith("audit", StringComparison.Ordinal)))
+            throw new InvalidDataException("Unexpected batch input outside the isolated catalog.");
+        var directory = Directory.CreateTempSubdirectory("NWNAnalog-batch-");
+        try
+        {
+            foreach (bool ascii in new[] { true, false })
+            {
+                string output = Path.Combine(directory.FullName, ascii ? "ascii" : "all");
+                string summary = ModelCompile.CompileAllVisible(ascii, output, false, out bool ok);
+                if (!ok || !File.Exists(Path.Combine(output, "auditfirst.mdl")) ||
+                    !File.Exists(Path.Combine(output, "auditbase.mdl")) || File.Exists(Path.Combine(output, "auditbad.mdl")) ||
+                    ModelCache.Resident != 0 || !ReferenceEquals(ModelCache.Source, source))
+                    throw new InvalidDataException($"CX batch compilation failed. {summary}");
+            }
+            Console.WriteLine($"CX compiled both visible selections from {names.Count} resources with an empty cache.");
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     internal static void Installed(SessionCatalog source, ModelDef model)
     {
         int reads = source.ModelReads, refs = ModelCache.RefsOf(model), count = ModelCache.Resident;
@@ -37,9 +64,34 @@ internal static class ModelCompileCheck
                 throw new InvalidDataException("Missing model name, archive or unexpected resource.");
             Console.WriteLine($"Model catalog names={names.Count} located={model.Name} kind={location.Kind}");
             var visible = ResLocate.OfType(2002);
-            bool fresh = ModelFeed.TryParseFresh(model.Name, false, out _, out _, out string? reason);
-            Console.WriteLine($"CX model inputs visible={visible.Count} fresh={fresh} reason={reason} " +
-                $"directory={ModelCompile.ResolveDir() != null} console={RustHost.ChatRunConsole("compilemodel")}");
+            if (!visible.SequenceEqual(names)) throw new InvalidDataException("CX received a different model catalog.");
+            if (!ModelFeed.TryParseFresh(model.Name, false, out var fresh, out _, out string? reason) ||
+                fresh == null || fresh.ContentHash != model.ContentHash || ReferenceEquals(fresh, model))
+                throw new InvalidDataException($"CX could not read the original placed model outside the cache. {reason}");
+            if (ModelFeed.TryParseFresh(model.Name, true, out _, out bool skipped, out _) || !skipped ||
+                ModelFeed.TryParseFresh("cx_absent_mdl", false, out _, out _, out _))
+                throw new InvalidDataException("CX did not distinguish binary and missing resources.");
+            var ascii = Path.Combine(output, "ascii");
+            var loaded = Path.Combine(output, "loaded");
+            ModelCompile.CompileLoaded(true, ascii);
+            ModelCompile.CompileLoaded(false, loaded);
+            if (File.Exists(Path.Combine(ascii, model.Name + ".mdl")) ||
+                !File.Exists(Path.Combine(loaded, model.Name + ".mdl")) ||
+                !File.Exists(Path.Combine(ascii, "auditbase.mdl")) ||
+                reads != source.ModelReads || refs != ModelCache.RefsOf(model) || count != ModelCache.Resident)
+                throw new InvalidDataException("Wrong CX compiled selection or ownership.");
+            Console.WriteLine($"CX model inputs visible={visible.Count} fresh={fresh.Nodes.Length} binarySkipped={skipped}");
+            var log = new ExtenderLog();
+            var data = Path.Combine(output, "data");
+            Program.ConfigureDirectories(dataRoot: data);
+            UserFolders.Removal?.Join();
+            using var hooks = new HookService(log);
+            ModelCompile.Attach(log);
+            ModelCompile.Install(log, hooks);
+            string alias = Path.Combine(data, "modelcompiler");
+            if (EngineLink.AliasPath("MODELCOMPILER") != alias) throw new InvalidDataException("Wrong profile alias.");
+            Console.WriteLine($"CX model entry directory={ModelCompile.ResolveDir() == alias} " +
+                $"console={RustHost.ChatRunConsole("compilemodel")}");
         }
         finally { directory.Delete(recursive: true); }
     }

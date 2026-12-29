@@ -192,6 +192,7 @@ try {
     Invoke-IntegratedHostCheck 'catalog_inputs_test' @(
         'Alloy installed catalog placements verified', 'Alloy palette, material and shader read failures and recovery verified',
         'CX compiled and reparsed plc_x0_jar nodes=14 refs=2 with two refusals.',
+        'fresh=14 binarySkipped=True', 'CX compiled both visible selections from',
         'CX recording notice verified', 'CX loading notice wrapped', 'Alloy model churn verified', 'Alloy catalog inputs verified')
     $env:NWNANALOG_ALLOY_RECORDING_NOTICE = $null
     if ($CatalogOnly) { return }

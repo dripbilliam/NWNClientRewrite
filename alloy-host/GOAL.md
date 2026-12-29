@@ -2259,6 +2259,12 @@ Verified origin/perf/alloy-renderer at 6598453fc5afc7e16c44a78d9530a187c89a058b 
 
 I approve only carrying §4.40 to this version. Keep the native visible graft observation in the project-owned alloy-host/GrassGraft.Bridge.cs. On nwnanalog/update-v0186 only, permit one standalone condition at the empty-root rejection in managed/Alloy/Pass/GrassField.Push.cs for an otherwise eligible creature with a visible, directly attached body graft with valid CX geometry in this scene. Keep bare rigs, weapon-only attachments and reference models excluded. Preserve original game behavior, attachment and hit data, grid, culling, displacement, shaders and lifetime. No edits to the pristine checkout.
 
+### 318. Bind the standalone model compiler to the session catalog for #41 on v0.18.6
+
+Verified origin/perf/alloy-renderer at 7f06351d288611deacd4b7c44777b54c210e7dfe and matching CX bundle 0cf1091a0710ff4c2145d87f914c6e7af0a0b111 before this exception. The unchanged single-model API compiled and reopened a placed jar through ModelCache. NWNAnalog then supplied real enumeration through model_catalog.bridge.inl and ModelCatalog.Bridge.cs, and real locations through TextureFiles.Bridge.cs. The installed run returned 32,872 names and the BIF location yet ResLocate.OfType(2002) returned zero and ModelFeed.TryParseFresh failed for the same model with unresolved game globals. OfType only accepts the original resource manager and its string list. TryParseFresh insists on the private ModelFeed.Source and Token. The worker token from the session IModelSource cannot supply that synchronous operation. No native callback for these inputs exists. Making a game resource manager, populating the cache for every model or copying the parse path would violate the goal.
+
+I approve only the paired catalog inputs to the standalone batch and fresh model read path. On nwnanalog/update-v0186 only, allow one model-type input in managed/Alloy/ResLocate.cs and a partial declaration and input site in managed/Alloy/ModelFeed.cs for the real location of the current session model. Keep the private token binding in a separate project-owned bridge. Retain the original parser, material sync hint, binary filter, model and supermodel decisions, worker cache, serializer and file writer. Other resource types and original game behavior stay unchanged. No changes to the pristine checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

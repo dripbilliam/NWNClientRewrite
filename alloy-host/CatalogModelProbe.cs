@@ -103,6 +103,9 @@ internal static class CatalogModelProbe
         // Compare the original winning bytes with the CX worker's content identity.
         var bytes = source.ReadFixture(Body, 2002) ?? throw new InvalidDataException("Missing fixture MDL.");
         ulong hash = MdlParser.ContentHash(bytes);
+#if NWNANALOG_STANDALONE
+        ModelCompileCheck.FreshBatch(source, hash);
+#endif
         var seen = new HashSet<ModelDef>();
         ModelDef Cached(string name)
         {

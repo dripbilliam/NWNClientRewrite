@@ -5,6 +5,10 @@ namespace CX.Alloy.Db;
 
 internal sealed unsafe partial class SessionCatalog
 {
+    internal static SessionCatalog? CompilerSource =>
+        Mdl.ModelCache.Source is SessionCatalog catalog && ReferenceEquals(catalog, TexRegistry.SessionSource)
+            ? catalog : null;
+
     private delegate* unmanaged<int, nint, delegate* unmanaged<nint, byte*, int, int>, int> _names;
 
     // ResourceCatalog owns enumeration and precedence. Borrow its names only for

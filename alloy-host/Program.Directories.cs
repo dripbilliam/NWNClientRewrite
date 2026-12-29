@@ -16,6 +16,9 @@ internal static partial class Program
         {
             "LOGS" => logs,
             "CACHE" => cache,
+#if NWNANALOG_STANDALONE
+            "MODELCOMPILER" => Path.Combine(profile ?? data, "modelcompiler"),
+#endif
             _ => null
         };
         if (profile != null)
