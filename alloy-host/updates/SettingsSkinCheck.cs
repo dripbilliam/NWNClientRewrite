@@ -37,13 +37,15 @@ public sealed partial class Skin
         band.DrawContent = () =>
         {
             var stream = UiHostService.Windows(band.DrawBand);
-            int first = stream.CmdN;
+            int first = stream.VertN / VertexBatch.Floats;
+            int start = Math.Max(0, stream.CmdN - 1);
             draw();
             uint frame = CheckResidentFrame(false);
-            for (int i = first; i < stream.CmdN; ++i)
+            for (int i = start; i < stream.CmdN; ++i)
             {
                 var cmd = stream.Cmds[i];
-                if (cmd.Kind == UiDrawKind.Skin && cmd.Tex == frame && cmd.Count > 0) frames++;
+                if (cmd.Kind == UiDrawKind.Skin && cmd.Tex == frame && cmd.Count > 0 &&
+                    cmd.First + cmd.Count > first) frames++;
             }
         };
         try { present(); }

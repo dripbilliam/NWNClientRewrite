@@ -2319,6 +2319,12 @@ Verified origin/main at 2dc06e2eca37b053a3851ccd3fd538b5f00a8f2d with matching s
 
 I approve only a project-owned PhotoPanel partial in PhotoWindow.Bridge.cs exposing the actual S.Skin.Raw for its existing BindCatalog and ReleaseStandalone calls. Bind the current area catalog during validated PhotoWindow.Sync, release a new binding on refused admission, and release it on successful StopStandalone. Preserve wrong-camera and stale-player refusal. Keep the binding across Tab visibility changes within a camera lifetime. Keep CX in charge of visibility, the theme, probe, module edge, draws, editor, input, timeline, capture and release decisions. No CX source edit or generated changes.
 
+### 328. Attribute #39 live chat evidence to the actual CX recorder
+
+Verified origin/main at 9d689277b45cf1f0e82c7b254bb7c507102db0cd with matching standalone bundle 4fef6aec342987ac6c8c1df2f6b5a72df79b2746 before authorizing this exception. The two original private GUI trials i39on6d8fcb9769 and i39off8ab934d771 recorded two text commands and no skin commands on each of six visits. The opt-in live chat check requires a positive count at all three visits. I traced that count through ChatConnection.Stats and the unmodified v0.18.6 UiHost.DrawFrame and UiDrawList.Add. Stats used any vertex in the chat rectangle from any window. Constraining it to the native layer alone would still admit another window on that layer. UiCmd contains no window identity. The native batcher can also extend a preceding command, so comparing command counts before and after the draw loses merged vertices. The installed catalog checks can wrap a single draw to observe a particular frame texture, but the live report is read after the draw has returned.
+
+I approve only the existing project-owned ChatPortraits.Bridge.cs recorder to retain the current native frame number and the first and ending vertex offsets of its existing callback. Expose the main chat recorder through ChatService.Bridge.cs using the existing choice of chat band. Intersect the diagnostic counts in ChatInputs.cs with that recorded range in its own layer and frame. Forget the range on release. Verify the live check refuses a missing skin at each visit. No new draw, changes to rendering, host-generated artwork, geometry, input, registration, texture ownership or changes to either CX checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

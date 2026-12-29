@@ -42,6 +42,7 @@ public sealed unsafe partial class ChatService
     private static Session? _session;
     internal static bool StandaloneActive => _session != null;
     internal static bool StandaloneAreaActive => _session?.Area == true;
+    internal static ChatPortraits? MainRecorder => MainWindow?.AboveNui == true ? _session?.AboveArt : _session?.BelowArt;
     internal static bool OwnsStandaloneWindow(Window? w) =>
         w != null && _session is { } session && (w == _uiWindow || w == session.Above);
 

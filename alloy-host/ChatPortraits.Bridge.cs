@@ -12,6 +12,19 @@ internal sealed class ChatPortraits : PortraitCatalog, IDisposable
     private readonly Action _draw;
     private readonly HashSet<string> _sampled = new(StringComparer.OrdinalIgnoreCase);
 
+    // The live report runs after CX has batched all windows on the layer.
+    // A command can span two windows, so use vertex offsets.
+    private int _frame, _first, _end;
+
+    internal bool TryGetRange(UiLayer layer, out int first, out int end)
+    {
+        first = _first;
+        end = _end;
+        // A loading panel can reset the stream without running DrawFrame.
+        return first < end && _frame == UiHost.DrawFrameNo && _window.DrawBand == layer &&
+            end <= UiHostService.Windows(layer).VertN / VertexBatch.Floats;
+    }
+
     internal ChatPortraits(Window window)
     {
         _window = window;
@@ -24,8 +37,17 @@ internal sealed class ChatPortraits : PortraitCatalog, IDisposable
     private void Record()
     {
         if (TextRig.RecordingPortrait != null) throw new InvalidOperationException("Nested portrait draw.");
+        _first = _end = 0;
+        var stream = UiHostService.Windows(_window.DrawBand);
+        int first = stream.VertN / VertexBatch.Floats;
         TextRig.RecordingPortrait = this;
-        try { _draw(); }
+        try
+        {
+            _draw();
+            _first = first;
+            _end = stream.VertN / VertexBatch.Floats;
+            _frame = UiHost.DrawFrameNo;
+        }
         finally
         {
             TextRig.RecordingPortrait = null;
@@ -42,6 +64,7 @@ internal sealed class ChatPortraits : PortraitCatalog, IDisposable
 
     public void Dispose()
     {
+        _frame = _first = _end = 0;
         _window.DrawContent = _draw;
         ReleaseImages();
     }

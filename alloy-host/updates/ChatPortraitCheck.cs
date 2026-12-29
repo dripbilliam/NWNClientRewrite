@@ -71,6 +71,26 @@ public sealed unsafe partial class ChatService
         var skin = _session!.WindowSkin!;
         int frames = skin.CountFrameDraws(band, present);
         if (frames == 0) throw new InvalidDataException("No native frame command from the chat window.");
+        var recorder = ActivePortraits();
+        var layer = band.DrawBand;
+        if (!recorder.TryGetRange(layer, out int first, out int end) ||
+            UiHost.Layers.Any(other => other != layer && recorder.TryGetRange(other, out _, out _)))
+            throw new InvalidDataException("Chat reported a missing or foreign draw band.");
+        var stream = UiHostService.Windows(layer);
+        uint frame = skin.CheckResidentFrame(false);
+        int owned = 0;
+        for (int i = 0; i < stream.CmdN; ++i)
+        {
+            var cmd = stream.Cmds[i];
+            if (cmd.Kind == UiDrawKind.Skin && cmd.Tex == frame && cmd.First < end && cmd.First + cmd.Count > first)
+                owned++;
+        }
+        if (owned != frames || first < 0 || end > stream.VertN / VertexBatch.Floats)
+            throw new InvalidDataException($"Chat draw range contains {owned} frame commands, expected {frames}.");
+        var report = ChatDrawCounts.Read(MainWindow);
+        if (report.Text <= 0 || report.Skin <= 0)
+            throw new InvalidDataException($"Chat report missed native commands {report}.");
+        Console.WriteLine($"CX chat draw range frames={owned} foreign=refused text={report.Text} skin={report.Skin}");
         Console.WriteLine($"CX chat native frame draws={frames} catalog=owned");
         return skin;
     }
@@ -89,6 +109,9 @@ public sealed unsafe partial class ChatService
         return () =>
         {
             CheckAreaArtReleased();
+            if (MainRecorder != null || ChatDrawCounts.Read(MainWindow) != default ||
+                UiHost.Layers.Any(layer => art.TryGetRange(layer, out _, out _)))
+                throw new InvalidDataException("Retired chat kept its live draw counts.");
             if (!skin.ReleasedForCheck) throw new InvalidDataException("Chat retained its native frame.");
             Console.WriteLine($"CX chat skin release=clean cachedLook={Render.ChatSkin.Native}");
             if (!art.Held(installed).IsNull || !art.Held(missing).IsNull || TextRig.RecordingPortrait != null ||
@@ -103,7 +126,7 @@ public sealed unsafe partial class ChatService
         var active = _session ?? throw new InvalidOperationException("No active chat.");
         if (active.BelowArt == null || active.AboveArt == null || TextRig.RecordingPortrait != null)
             throw new InvalidDataException("Missing or still recording a CX portrait band.");
-        return MainWindow!.AboveNui ? active.AboveArt : active.BelowArt;
+        return MainRecorder ?? throw new InvalidDataException("Missing main chat recorder.");
     }
 }
 #endif

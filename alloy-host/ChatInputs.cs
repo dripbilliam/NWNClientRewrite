@@ -592,29 +592,7 @@ internal sealed unsafe partial class ChatConnection
         foreach (var window in UiHost.Windows)
             if (ChatService.OwnsStandaloneWindow(window) && window.EscArea?.Invoke() is { } box)
                 panel = [box.X, box.Y, box.W, box.H];
-        int textCommands = 0, skinCommands = 0, portraits = 0;
-        if (main != null && ChatService.StandaloneAreaActive)
-        {
-            foreach (var layer in UiHost.Layers)
-            {
-                var list = UiHostService.Windows(layer);
-                for (int i = 0; i < list.CmdN; i++)
-                {
-                    var cmd = list.Cmds[i];
-                    if (cmd.Kind is not (UiDrawKind.Text or UiDrawKind.Skin or UiDrawKind.Portrait)) continue;
-                    for (int j = cmd.First; j < cmd.First + cmd.Count; j++)
-                    {
-                        int offset = j * VertexBatch.Floats;
-                        float x = list.Verts[offset] + cmd.OffX, y = list.Verts[offset + 1] + cmd.OffY;
-                        if (x < main.X || y < main.Y || x >= main.X + main.W || y >= main.Y + main.H) continue;
-                        if (cmd.Kind == UiDrawKind.Text) ++textCommands;
-                        else if (cmd.Kind == UiDrawKind.Skin) ++skinCommands;
-                        else ++portraits;
-                        break;
-                    }
-                }
-            }
-        }
+        var (textCommands, skinCommands, portraits) = ChatDrawCounts.Read(main);
         return new
         {
             view = View, delivered = Delivered, lines = ChatService.LineCount, roster = _players.Count,

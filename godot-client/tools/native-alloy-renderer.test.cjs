@@ -217,7 +217,8 @@ test('Every graphical launch prepares Alloy and prefers a secondary display',()=
  assert.match(join,/\[switch\]\$AlloyLiveCheck\b/);
  assert.match(join,/if\(-not \$Headless\)\{\s*if\(-not \$serverNuiTrial\)\{\s*& \(Join-Path \$nativeRoot 'alloy-host\/updates\/client-build\.ps1'\)\s*\}\s*\$nativeStart\.ArgumentList\.Add\('--alloy-renderer'\)/);
  assert.match(join,/if\(\$AlloyLiveCheck\)\{[\s\S]*?\$Server -cne '127\.0\.0\.1:5123'[\s\S]*?\$denseOwners\.Count -ne 1[\s\S]*?Loading Module: DensePerf/);
- assert.match(join,/if\(\$AlloyLiveCheck\)\{\s*\$nativeStart\.ArgumentList\.Add\('--alloy-live-trial'\)/);
+ const liveLaunch=join.match(/if\(\$AlloyLiveCheck\)\{\s*if\(\$policyTrial -and \$nativeSecondaryScreen -lt 0\)\{throw '[^']+'\}\s*if\(\$preludeTrial -and \$nativeSecondaryScreen -lt 0\)\{throw '[^']+'\}\s*\$nativeStart\.ArgumentList\.Add\('--alloy-live-trial'\)\s*\}/);
+ assert.ok(liveLaunch,'Private trials enforce their display checks before the live flag');
  assert.match(join,/if\(\$nativeSecondaryScreen-ge0\).*'--native-screen='/);
  assert.match(host,/alloyLiveTrial\)policy\.allowed\.delete\('127\.0\.0\.1:5121'\)/);
  assert.match(host,/if\(!loginTrial&&\(localCheck\|\|menuCheck\|\|alloyLiveTrial\)\)nativeArgs\.push\('--lobby-preferences='/);
@@ -358,6 +359,7 @@ function receipt(overrides={},active=true,hostState={},functional=false,display=
  const arg=k=>k==='native-shadow-lights'?shadowOverride:undefined;
  const renderConfiguration=require('./native-render-configuration.cjs').resolveNativeRenderConfiguration({arg});
  runInNewContext(renderer[0]+'\n'+live[0],{process:{env},require,chatTrial,barProfileTrial,traceHudTravel,
+  loginTrial54:false,preludeTrial:false,barterFixture:false,
   flightTrial:false,driveTrial:false,serverNuiFixture:false,combatTextFixture:false,conversationFixture:false,
   levelClassTrial:false,levelSchoolTrial:false,levelStockTrial:false,levelSubmitTrial:false,
   voiceMenuTrial:false,inspectorTrial,optionsGearTrial:false,connectTrial:false,selfTellCheck,playersFixture:false,journalFixture:false,storeFixture:false,
@@ -712,6 +714,11 @@ test('functional Alloy visits require full gameplay checks and cannot satisfy a 
   }
  }
  assert.equal(chatAccepted(withChat,0),false);
+ for(let i=0;i<3;i++){
+  const missingSkin=structuredClone(withChat);
+  barSamples(missingSkin)[i].chatInput.skinCommands=0;
+  assert.equal(chatAccepted(missingSkin),false,`Missing native chat skin at visit ${i}`);
+ }
  for(const change of [c=>delete c.visits[0].travel.chatInput,c=>c.visits[1].chatInput.view=11,
   c=>c.visits[0].chatInput.godotArt=true,c=>c.visits[0].chatInput.staleRejected=false,
   c=>c.visits[0].chatInput.channelLabels=31,c=>c.visits[0].chatInput.settingsCancelled=false,
