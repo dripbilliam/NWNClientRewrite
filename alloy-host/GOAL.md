@@ -2253,6 +2253,12 @@ Verified origin/perf/alloy-renderer at f28ef29d3afd895f4c29f50d0ef377db905411ba 
 
 I approve only moving the existing read of _bg.AabbEnrolled in the isolated grass check into a named read-only project bridge, alloy-host/GrassRegistration.Bridge.cs, shared by the check and the host report. Keep the original total. Verify both native counters during use and retirement. No private writes, alternate enumeration, new enrollment decisions, changes to grass behavior, or edits to any CX file.
 
+### 317. Supply visible body grafts to standalone grass on v0.18.6 for #41
+
+Verified origin/perf/alloy-renderer at 6598453fc5afc7e16c44a78d9530a187c89a058b and matching CX bundle 0300fc5af88916a646a52e30cb0755fc04dcc96b before this exception. The installed DensePerf control reproduced §4.40 with normal actor admission. Five single-model ogres registered 5, 4, 5 and 0 across movement and withdrawal. Five pmh0 skeletons with fifteen installed body grafts each registered zero. HitBounds.Refresh keeps per-object bounds. Both paths in WalkPushers use the private VisitPusherObject which skips attachments and returns on empty root bounds before using the creature position. Neither Gob.Append nor an external reader of SceneDb.Pieces can supply this local test. No callback is offered there. Giving a skeleton invented hit geometry would change collision.
+
+I approve only carrying §4.40 to this version. Keep the native visible graft observation in the project-owned alloy-host/GrassGraft.Bridge.cs. On nwnanalog/update-v0186 only, permit one standalone condition at the empty-root rejection in managed/Alloy/Pass/GrassField.Push.cs for an otherwise eligible creature with a visible, directly attached body graft with valid CX geometry in this scene. Keep bare rigs, weapon-only attachments and reference models excluded. Preserve original game behavior, attachment and hit data, grid, culling, displacement, shaders and lifetime. No edits to the pristine checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

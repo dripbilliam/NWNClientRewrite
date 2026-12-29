@@ -124,6 +124,9 @@ function Invoke-HostWindowCheck {
     $options = @(if ($AreaBFirst) { '--area-b' })
     & node "$source/tools/alloy/weather_inputs.mjs" --install $game --dense $module --output $env:NWNANALOG_WINDOW_AREAS @options
     if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $module).Hash -ne $hash) { throw 'Invalid DensePerf area inputs.' }
+    Invoke-IntegratedHostCheck 'grass_inputs_check' @(
+        'DensePerf grass atlas refusal', 'CX grass parting verified with five actors',
+        'CX ignored the reused actor ID with only a weapon attached', 'Alloy DensePerf grass atlas ownership verified')
 
     & "$source/tools/ensure-particle-kernel.ps1"
     $kernel = "$source/.cache/native-kernel/nwn-particle-kernel.dll"

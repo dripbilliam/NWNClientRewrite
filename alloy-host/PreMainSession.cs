@@ -227,6 +227,9 @@ public static unsafe partial class LiveClient
         int frames = AlloyRenderer.FrameSeq;
         long presents = vk.Presents;
         if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX panel frame.");
+#if NWNANALOG_STANDALONE
+        long submits = vk.Submits;
+#endif
         FrameRegistry.Global.Run(FramePhase.PrePresent);
         // GUI batches are held until present. CX's movie pass submits its
         // own list in DrawPending, which also drains the held GUI list.
@@ -235,13 +238,25 @@ public static unsafe partial class LiveClient
             : vk.HostFrameHeld;
         sample?.Append();
 #if NWNANALOG_STANDALONE
+        // During loading CX may already have queued the held panel ahead
+        // of its immediate bake caption, as it does for a covered world.
+        bool submittedLoading = !ready && previousMovieDraws == null && LoadingActive &&
+            WindowInputs.HasWorldCommands(vk, submits);
+        ready |= submittedLoading;
         // An initial or resizing frame can still be on CX's spare until Present.
         if (!ready || vk.ScreenNow.IsNull || GameGate.AtMainMenu != main || GameGate.InModule != inModule ||
 #else
         if (!ready || !vk.AcquiredHostImage || GameGate.AtMainMenu != main || GameGate.InModule != inModule ||
 #endif
             !ScreenOwner.Present(_window!.Handle) || AlloyGate.Failed || vk.Presents != presents + 1 || vk.Faults != 0)
-            throw new InvalidOperationException($"Alloy panel present failed. {GuiPass.Stats()} {AlloyGate.CapabilityReason}");
+            throw new InvalidOperationException($"Alloy panel present failed. ready={ready} held={vk.HostFrameHeld} " +
+                $"loading={LoadingActive} menu={GameGate.AtMainMenu}/{main} module={GameGate.InModule}/{inModule} " +
+                $"presents={vk.Presents - presents} faults={vk.Faults} {GuiPass.Stats()} {AlloyGate.CapabilityReason}");
+#if NWNANALOG_STANDALONE
+        if (submittedLoading && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1")
+            _file?.WriteLine($"CX loading panel presented after immediate submission. owner={_loadingOwner} epoch={_loadingEpoch} " +
+                $"submits={vk.Submits - submits} presents={vk.Presents - presents} faults={vk.Faults}");
+#endif
         return frames;
     }
 
