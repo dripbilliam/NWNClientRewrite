@@ -68,24 +68,8 @@ public sealed unsafe partial class ChatService
     {
         CheckChatProbe();
         var band = MainWindow!.AboveNui ? _session!.Above! : _uiWindow!;
-        var draw = band.DrawContent!;
         var skin = _session!.WindowSkin!;
-        int frames = 0;
-        // Only count commands emitted by the original chat window itself.
-        band.DrawContent = () =>
-        {
-            var stream = UiHostService.Windows(band.DrawBand);
-            int first = stream.CmdN;
-            draw();
-            uint frame = skin.CheckResidentFrame(false);
-            for (int i = first; i < stream.CmdN; ++i)
-            {
-                var cmd = stream.Cmds[i];
-                if (cmd.Kind == UiDrawKind.Skin && cmd.Tex == frame && cmd.Count > 0) frames++;
-            }
-        };
-        try { present(); }
-        finally { band.DrawContent = draw; }
+        int frames = skin.CountFrameDraws(band, present);
         if (frames == 0) throw new InvalidDataException("No native frame command from the chat window.");
         Console.WriteLine($"CX chat native frame draws={frames} catalog=owned");
         return skin;

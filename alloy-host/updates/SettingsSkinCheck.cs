@@ -29,6 +29,28 @@ public sealed partial class Skin
         return false;
     }
 
+    internal int CountFrameDraws(Window band, Action present)
+    {
+        var draw = band.DrawContent!;
+        int frames = 0;
+        // Only count commands emitted by the original window itself.
+        band.DrawContent = () =>
+        {
+            var stream = UiHostService.Windows(band.DrawBand);
+            int first = stream.CmdN;
+            draw();
+            uint frame = CheckResidentFrame(false);
+            for (int i = first; i < stream.CmdN; ++i)
+            {
+                var cmd = stream.Cmds[i];
+                if (cmd.Kind == UiDrawKind.Skin && cmd.Tex == frame && cmd.Count > 0) frames++;
+            }
+        };
+        try { present(); }
+        finally { band.DrawContent = draw; }
+        return frames;
+    }
+
     internal uint CheckResidentFrame(bool clipped)
     {
         if (!Armed || !ReferenceEquals(_catalog, TexRegistry.TextureFiles) ||

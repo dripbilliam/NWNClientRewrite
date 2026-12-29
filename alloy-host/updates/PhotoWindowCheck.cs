@@ -28,7 +28,27 @@ internal sealed partial class LiveArea
         try
         {
             Check(General.Commands.Enforce("1") && PhotoMode.Fov.Enforce("63") && drive.Enforce("1"), "settings.");
+            // The native flight bridge rejects a malformed HUD bit before taking
+            // the camera. Only a new binding should be unwound on this refusal.
+            void RejectHud()
+            {
+                var invalid = input;
+                invalid.HudVisible = 2;
+                try
+                {
+                    PhotoWindow.Sync(camera, invalid);
+                    throw new InvalidDataException("Photo Mode accepted an invalid HUD bit.");
+                }
+                catch (InvalidOperationException e) when (e.Message == "CX refused the active Photo Mode camera inputs.") { }
+            }
+            RejectHud();
+            Check(PhotoWindow.Camera.IsNull && PhotoPanel.WindowSkin.ReleasedForCheck &&
+                RustHost.FreeCamStats().Armed == 0, "refused startup retained a skin or camera.");
             PhotoWindow.Sync(camera, input);
+            RejectHud();
+            Check(PhotoWindow.Matches(camera, input.Controlled) && !PhotoPanel.WindowSkin.ReleasedForCheck,
+                "refused update released the admitted camera skin.");
+            Console.WriteLine("CX photo catalog admission=rolled-back refresh=retained");
             var start = RustHost.FreeCamStats();
             Check(start.Armed == 1 && start.Active == 0 && commands.TryDispatch("/pm somebody hello", out var reply) &&
                 reply?.Contains("nothing was sent") == true && !RustHost.FreeCamActive, "private message safety.");

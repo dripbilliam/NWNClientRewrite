@@ -191,12 +191,6 @@ function Invoke-HostWindowCheck {
         'DensePerf grass atlas refusal', 'CX grass parting verified with five actors',
         'CX ignored the reused actor ID with only a weapon attached', 'Alloy DensePerf grass atlas ownership verified')
 
-    & "$source/tools/ensure-particle-kernel.ps1"
-    $kernel = "$source/.cache/native-kernel/nwn-particle-kernel.dll"
-    if ((Get-FileHash -LiteralPath $kernel).Hash -ne $runtime.nativeKernelSha256) { throw 'Unexpected native kernel.' }
-    $dest = Join-Path $project '.cache/native-kernel'
-    [void][IO.Directory]::CreateDirectory($dest)
-    Copy-Item -LiteralPath $kernel, "$source/.cache/native-kernel/build-manifest.json" -Destination $dest -Force
     $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = $null
     $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = $null
     $id = [guid]::NewGuid().ToString('N')
@@ -258,6 +252,15 @@ try {
     $env:NWNANALOG_ALLOY_RECORDING_NOTICE = $null
     Invoke-ModelCompilerCheck
     if ($CatalogOnly) { return }
+
+    # The headless program_texture_check loads this extension before any window test.
+    & "$source/tools/ensure-particle-kernel.ps1"
+    $kernel = "$source/.cache/native-kernel/nwn-particle-kernel.dll"
+    if ((Get-FileHash -LiteralPath $kernel).Hash -ne $runtime.nativeKernelSha256) { throw 'Unexpected native kernel.' }
+    $dest = Join-Path $project '.cache/native-kernel'
+    [void][IO.Directory]::CreateDirectory($dest)
+    Copy-Item -LiteralPath $kernel, "$source/.cache/native-kernel/build-manifest.json" -Destination $dest -Force
+
     foreach ($option in '--check-scene', '--check-weather') {
         & $dotnet "$bin/NWNAnalog.AlloyHost.dll" $option *> "$run/$option.txt"
         if ($LASTEXITCODE) { throw "Full host $option failed." }

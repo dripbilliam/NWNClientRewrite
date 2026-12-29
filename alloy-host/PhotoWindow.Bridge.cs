@@ -4,6 +4,15 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Framework;
+using CX.Services.Camera;
+
+namespace CX.Services.Camera
+{
+    internal static unsafe partial class PhotoPanel
+    {
+        internal static CX.Ui.Skin WindowSkin => S.Skin.Raw;
+    }
+}
 
 namespace CX.Framework
 {
@@ -93,8 +102,20 @@ namespace NWNAnalog.AlloyHost
             ref var world = ref CameraWindow.StandaloneInputs(camera);
             if (sizeof(Inputs) != 64 || sizeof(View) != 52 || world.WorldCamera != camera.Value || input.Camera != world.WorldCamera ||
                 input.Controlled != world.Controlled || input.CreatureType != world.CreatureType ||
-                CameraWindow.StandaloneSolves == 0 || cxrs_photo_window_sync(in input, &SetHud, &ReadView) != 1)
+                CameraWindow.StandaloneSolves == 0)
                 throw new InvalidOperationException("CX refused the active Photo Mode camera inputs.");
+            PhotoPanel.WindowSkin.BindCatalog(TexRegistry.TextureFiles ??
+                throw new InvalidOperationException("Missing Photo Mode catalog."));
+            try
+            {
+                if (cxrs_photo_window_sync(in input, &SetHud, &ReadView) != 1)
+                    throw new InvalidOperationException("CX refused the active Photo Mode camera inputs.");
+            }
+            catch
+            {
+                if (_camera.IsNull) PhotoPanel.WindowSkin.ReleaseStandalone();
+                throw;
+            }
             // The prior HUD can consume its final release until the next
             // successful admission. Never deliver it to the next window.
             if (_camera.IsNull) _hud = -1;
@@ -113,6 +134,7 @@ namespace NWNAnalog.AlloyHost
                 throw new InvalidOperationException("CX refused Photo Mode release.");
             _camera = default;
             _controlled = 0;
+            PhotoPanel.WindowSkin.ReleaseStandalone();
             return new() { Warp = warp[0], WarpX = warp[1], WarpY = warp[2] };
         }
     }

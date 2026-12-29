@@ -1031,6 +1031,9 @@ foreach ($sessionLog in $log,$modelLog) {
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo path panel=drawn points=2 samples=16 edit=replace,undo,redo walk=blocked,allowed,paused stale=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo editor pointer=owned escape=field paste=61 nudge=62 tab=57 focus=released chat=inactive$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo subject idle=true evicted=true recipes=retired$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo frame shown=[1-9]\d* restored=[1-9]\d* hidden=resident camera=refused stale=refused$').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX photo skin release=clean').Count -ne 2 -or
+        @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX photo catalog admission=rolled-back refresh=retained').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo reentry retained=2 playing=false clear=accepted$').Count -ne 1 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX photo commands=both motion=scene walk=1 drive=blocked server=clamped combat=refused,exit fov=restored hud=preserved rebind=clean thread=refused$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX camera drive keys=6 walk=1 turn=scene abort=held gated=dialog preview=unsent interrupted=cleared pending=retired thread=refused invalid=unchanged off=stock$').Count -ne 2 -or

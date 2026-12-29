@@ -8,7 +8,7 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 ## What remains
 
-**29 December 2026 · Phase 1, entry #53, camera controls and photo panel.** The [function inventory](CX-FUNCTIONS.txt) records 61 verified entries, #39 connected and awaiting live verification and #53 in progress. Several entries depend on the same startup path, so these counts do not estimate time remaining.
+**29 December 2026 · Phase 1, live GUI and camera verification.** The [function inventory](CX-FUNCTIONS.txt) records 61 verified entries. Entries #39 and #53 are connected and await live verification. Several entries depend on the same startup path, so these counts do not estimate time remaining.
 
 1. **Finish native integration on v0.18.6.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. Both private DensePerf runs passed with streaming on and off. Across six area entries CX handled inventory tooltips, search, page changes, drag cancellation and Examine. The 16-slot preview and equipment restoration checks also passed. The remaining #39 and #53 checks are listed below. One trigger click previously timed out and remains a travel reliability case. Revisit every affected entry in order and verify native ownership and teardown. This includes picking, environment and shadows, triggers, GUI, cameras, interaction and scene lifetimes.
 2. **Resume functional checks at #39.** Recheck results invalidated by the update. Verify gameplay, travel, disconnect and rejoin with the server. Resolve missing inputs, content and reported usability issues, including the translucent settings panel.
@@ -18,12 +18,12 @@ See [the full phase order](GOAL.md#2-mandatory-phase-order) and [the final accep
 
 ### Phase 1 dependencies on 29 December
 
-`main` now contains the 200 earlier Alloy commits and the tested v0.18.6 update at `2dfae72e`, including standalone CX `7e246fc4`. Write project changes only on `main`. Before each new exception, verify the checkpoint on `origin/main` and its matching standalone bundle as specified in [section 4](GOAL.md#4-alloy-is-immutable).
+`main` now contains the 200 earlier Alloy commits and the tested v0.18.6 update at `2dfae72e`, including standalone CX `7e246fc4` at that checkpoint. The current [bundle](updates/v0.18.6.bundle) pins standalone CX `4fef6aec` for the native font scale input. Write project changes only on `main`. Before each new exception, verify the checkpoint on `origin/main` and its matching standalone bundle as specified in [section 4](GOAL.md#4-alloy-is-immutable).
 
 | Entry | Evidence | Remaining connection |
 | --- | --- | --- |
 | #39 chat | The original six live visits produced no skin commands. With the catalog connected, both installed catalogs passed. Eight focused samples each captured two native chat frame commands and clean release. | Repeat the live checks with streaming on and off, including travel and rejoin. |
-| #53 camera | The camera controls ran. The photo panel's own skin lacked the catalog. The physical right-button capture condition was never met. | Supply the photo panel's catalog, verify release and recheck capture and restore with the pointer inside the test window. |
+| #53 camera | Four camera admissions across two installed catalogs passed. CX drew the photo panel from the catalog, restored it after Tab and released the skin on teardown. Refused admission and refresh preserved the expected camera ownership. | Repeat the live check with the pointer already inside the focused secondary window. Verify actual right-button capture and cursor restoration. |
 
 The last private checks were `i39on6d8fcb9769` and `i39off8ab934d771`. Each loaded 1,024 requested assets, travelled, disconnected and rejoined. The two runs ended with no public connections, engine errors, Unicode warnings or reported leaks. Both catalogs also passed the Quick Chat ownership and dialog rollback tests twice. All 40 inventory input tests passed, including server caption changes and a late update after deletion. In offscreen run `1798571170259`, both windows read the replacement tooltip on the first motion after an item ID was reused. Changes and clears during the same item lifetime kept CX's normal hover cache intact. In `1798571806000` the viewport, animation and font scale all reached 125%. CX changed and restored its text grid, and the party panel passed through release. The full tile and panel trial `1798572846742` passed after restoring the referenced child's default playback request. All 70 models, including 14 merchant models, were evicted with no surviving references. See [entry #39 in the inventory](CX-FUNCTIONS.txt#L40) for the source paths and test evidence.
 
@@ -53,7 +53,7 @@ The playback test uses a [running wizard](../.cache/alloy-host/playback-run-30.p
 
 ## Build the v0.18.6 client
 
-Work from an isolated Windows x64 checkout of `perf/alloy-renderer` with PowerShell 7.2 or newer. Keep project `8958ca73` and its v0.16.5 build in a separate checkout. The build root contains a clean `references/cx` at `d5083fdb8aa0116b9e72f11ae6988de428d88d2f` and an independent `references/cx-standalone-pose` on `nwnanalog/update-v0186` matching [the standalone bundle](updates/v0.18.6.bundle). The GPU control and standalone checks use the project's pinned local toolchain, including Rust 1.95, .NET 10, MSVC, the Windows SDK and the native GUI runtime.
+Work from `main` on Windows x64 with PowerShell 7.2 or newer. Use an isolated build directory. Keep project `8958ca73` and its v0.16.5 build in a separate checkout. The build root contains a clean `references/cx` at `d5083fdb8aa0116b9e72f11ae6988de428d88d2f` and an independent `references/cx-standalone-pose` on `nwnanalog/update-v0186` matching [the standalone bundle](updates/v0.18.6.bundle). The GPU control and standalone checks use the project's pinned local toolchain, including Rust 1.95, .NET 10, MSVC, the Windows SDK and the native GUI runtime.
 
 From the project root, with the isolated sources and dependencies ready, supply the installed game directory in `$install`. The default build root is `.cache/cx18`. Pass the same `-BuildRoot` to both scripts if using another location.
 

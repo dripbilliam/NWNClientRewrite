@@ -162,16 +162,30 @@ internal sealed partial class LiveArea
             try
             {
                 WindowInputs.PublishSession(true, hudHidden: true);
-                present();
-                Require(!GameGate.InGame && GameGate.InWorld && Drawn(),
+                var skin = PhotoPanel.WindowSkin;
+                int shown = skin.CountFrameDraws(panel, present);
+                Require(shown > 0 && !GameGate.InGame && GameGate.InWorld && Drawn(),
                     $"missing panel {panel.W}x{panel.H}, hit={Hit()}, vertices={UiHostService.Windows(panel.DrawBand).VertN}.");
+                uint frame = skin.CheckResidentFrame(false);
                 Require(Tap("Tab"), "hide panel.");
                 present();
                 Require(!Hit() && !RustHost.PhotoPanelShown, "hidden panel picked.");
+                Require(skin.CheckResidentFrame(false) == frame, "hidden panel released its frame.");
                 NWNAnalog.Upgrade.InteractKeyCheck.CheckWindow(owner, photo: true);
                 Require(Tap("Tab"), "restore panel.");
-                present();
-                Require(Drawn(), "show panel.");
+                int restored = skin.CountFrameDraws(panel, present);
+                Require(restored > 0 && Drawn() && skin.CheckResidentFrame(false) == frame, "show panel.");
+                try
+                {
+                    PhotoWindow.StopStandalone(default);
+                    throw new InvalidDataException("Photo Mode accepted release from the wrong camera.");
+                }
+                catch (InvalidOperationException e) when (e.Message == "CX refused Photo Mode release.") { }
+                Require(PhotoWindow.Matches(camera, player) && RustHost.FreeCamActive &&
+                    skin.CheckResidentFrame(false) == frame, "wrong camera retired photo artwork.");
+                Require(PhotoWindow.Close(camera, player ^ 1).Warp == 0 && PhotoWindow.Matches(camera, player) &&
+                    skin.CheckResidentFrame(false) == frame, "stale player retired photo artwork.");
+                Console.WriteLine($"CX photo frame shown={shown} restored={restored} hidden=resident camera=refused stale=refused");
                 Console.WriteLine("CX photo panel shown=drawn hide=unpicked restored=drawn");
                 if (!reentry) CheckEditor(panel);
                 // CX keeps edits across visits and stops playback on leave.
@@ -374,6 +388,8 @@ internal sealed partial class LiveArea
                 toggle.Release();
                 PhotoKeys.Release(owner);
             }
+            Require(PhotoPanel.WindowSkin.ReleasedForCheck, "retired photo window retained its skin.");
+            Console.WriteLine("CX photo skin release=clean");
             Require(PhotoInput.cxrs_photo_window_event(camera.Value, player, ref reply, null, 0) == -1,
                 "retired camera accepted input.");
         }

@@ -2313,6 +2313,12 @@ Verified origin/main at 8a9594a29b5ffdc8cda87d5d76e21715efbc68ee with matching s
 
 I approve only the existing project-owned Skin.Catalog.Bridge.cs and ChatService.Bridge.cs for the admitted primary chat draw to claim the actual shared Skin, guarded by its current recording owner and area catalog. Use the existing KnobPanel artwork binding for chat settings. Rearm the original probe at admission and release only these recorded owners with chat portraits on rollback, travel and disconnect. Do not change Theme, the native verdict, policy, names, geometry, draw order, FPS ownership or other windows. No edits to either CX checkout.
 
+### 327. Bind the #53 Photo Mode panel to its admitted camera catalog
+
+Verified origin/main at 2dc06e2eca37b053a3851ccd3fd538b5f00a8f2d with matching standalone bundle 4fef6aec342987ac6c8c1df2f6b5a72df79b2746 before authorizing this exception. After the #39 chat connection the installed session and storm-model logs still show a refused ui skin immediately before all four photo panel checks at session.txt:2429,4737 and storm-model.txt:2431,4740. Live checks 8112 and 41888 had the same refusal while other owners resolved art. Camera inputs, registration, rendering and catalog publication alone left this window without a catalog. PhotoPanel.Attach registers a Window whose Draw calls its private S.Skin.Begin. That Window exposes no reference to the actual ThemedSkin.Raw. Neither the FPS nor the chat draw owns this skin. Binding a newly created skin would affect another instance. Identifying and intercepting a registered draw by its delegate type would require replacing a callback to infer the same ownership that the existing partial can access directly.
+
+I approve only a project-owned PhotoPanel partial in PhotoWindow.Bridge.cs exposing the actual S.Skin.Raw for its existing BindCatalog and ReleaseStandalone calls. Bind the current area catalog during validated PhotoWindow.Sync, release a new binding on refused admission, and release it on successful StopStandalone. Preserve wrong-camera and stale-player refusal. Keep the binding across Tab visibility changes within a camera lifetime. Keep CX in charge of visibility, the theme, probe, module edge, draws, editor, input, timeline, capture and release decisions. No CX source edit or generated changes.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
