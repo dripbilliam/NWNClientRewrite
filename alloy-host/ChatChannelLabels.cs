@@ -11,8 +11,9 @@ internal sealed unsafe partial class ChatConnection
     {
         if (strref is < 66751 or > 66756) throw new ArgumentOutOfRangeException(nameof(strref));
         if (_label == null) throw new InvalidOperationException("Missing chat language table.");
+        string text = ReadLabel(_label, strref);
         _labels |= 1 << (int)(strref - 66751);
-        return ReadLabel(_label, strref);
+        return text;
     }
 
     private string ReadLabel(delegate* unmanaged<long, uint, byte*, int, int> read, uint strref)

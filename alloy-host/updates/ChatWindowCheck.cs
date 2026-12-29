@@ -38,6 +38,7 @@ internal static unsafe class ChatWindowCheck
         }
         void RefuseRetired()
         {
+            completion.CheckChannelRelease();
             ChatClockCheck.RefuseRetired(input);
             ChatIngestCheck.RefuseRetired(input);
             try { ChatService.OpenWindowTell(input, "Missing", true); throw new InvalidDataException("Retired chat opened."); }

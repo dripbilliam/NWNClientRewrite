@@ -85,7 +85,9 @@ def run(streaming):
     run_name = "alloy-join-functional-gui39notice-desk39" + uuid.uuid4().hex[:12]
     profile = root.parent / ".cache" / "alloy-host" / "trial-profiles" / run_name
     profile.mkdir(parents=True, exist_ok=False)
-    (profile / "cx.cfg").write_text("post.scale=1\nui.streaming=" + ("1" if streaming == "On" else "0") + "\n", encoding="utf-8")
+    # v0.18.6 defaults to cycling channels. This trial exercises CX name completion.
+    config = "post.scale=1\nchat.tab=1\nui.streaming=" + ("1" if streaming == "On" else "0") + "\n"
+    (profile / "cx.cfg").write_text(config, encoding="utf-8")
     log = root / "reports" / (run_name + ".desktop.log")
     log.parent.mkdir(exist_ok=True)
     desktop = "NWNAnalogChat" + uuid.uuid4().hex

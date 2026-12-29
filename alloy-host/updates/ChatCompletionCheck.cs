@@ -21,6 +21,7 @@ namespace NWNAnalog.AlloyHost
         }
 
         internal int CompletionReads => _areaReads;
+        internal int ChannelReads => _labels;
     }
 }
 
@@ -70,17 +71,36 @@ namespace NWNAnalog.Upgrade
                 throw new InvalidDataException("Missing installed chat channel labels.");
             int before = LabelCalls;
             var rows = FilterChannel.Editable();
-            int calls = LabelCalls - before;
-            int installed = 0, numbers = 0;
-            for (uint i = 0; i < Labels.Length; ++i)
+            if (LabelCalls != before + 6 || Input.ChannelReads != 63)
+                throw new InvalidDataException("CX did not request all six live chat words.");
+            // Expected channel bits in TLK order, including the nonconsecutive Party and DM flags.
+            ReadOnlySpan<uint> bits = [4, 8, 2, 1, 64, 1024];
+            for (int i = 0; i < Labels.Length; ++i)
             {
-                uint strref = 66751 + i;
-                if (rows.Any(r => r.Label == Labels[i])) ++installed;
-                if (rows.Any(r => r.Label == strref.ToString(System.Globalization.CultureInfo.InvariantCulture))) ++numbers;
-                if (Input.ChannelLabel(strref) != Labels[i])
-                    throw new InvalidDataException("The chat callback missed installed TLK data.");
+                uint bit = bits[i];
+                if (rows.Single(r => r.Bit == bit).Label != Labels[i] || FilterChannel.Label(bit) != Labels[i])
+                    throw new InvalidDataException("CX settings and notification channel words disagree with the TLK.");
             }
-            Console.WriteLine($"CX chat channel probe direct=6 editable={installed} numeric={numbers} callbacks={calls}");
+            // Supply another installed word through the same reader for one lookup.
+            string prior = Labels[0];
+            try
+            {
+                Labels[0] = Labels[1];
+                if (prior == Labels[0] || FilterChannel.Label(bits[0]) != Labels[0])
+                    throw new InvalidDataException("CX retained the old channel word.");
+            }
+            finally { Labels[0] = prior; }
+            if (FilterChannel.Label(bits[0]) != prior)
+                throw new InvalidDataException("CX did not restore the base channel word.");
+            Console.WriteLine("CX chat channels settings=6 notifications=6 mask=63 replacement=read restored=clean");
+        }
+
+        internal void CheckChannelRelease()
+        {
+            int before = LabelCalls;
+            try { FilterChannel.Editable(); }
+            catch (InvalidOperationException e) when (e.Message == "Retired chat language table." && before == LabelCalls) { return; }
+            throw new InvalidDataException("The chat reader survived its area.");
         }
 
         [UnmanagedCallersOnly]
