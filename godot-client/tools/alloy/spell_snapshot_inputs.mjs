@@ -852,10 +852,10 @@ async function snapshot(bic) {
   const out = {facts,spellSource:spellSource(actor,source,providers),name:actor.name,doorId:door.id,
     door:{type:door.objectType,overrideName:door.name,position:{x:dx,y:-dz,z:dy}}};
   // The two installed actors have separate registries and disclosures.
-  async function nameFields(id) {
+  async function nameFields(id, data = source) {
     const field = async loc => loc?.entries?.[0]?.text ??
       (!loc || loc.strRef === 0xffffffff ? '' : await session.talkTable.getString(loc.strRef));
-    const fields = {first:await field(source.FirstName),last:await field(source.LastName)};
+    const fields = {first:await field(data.FirstName),last:await field(data.LastName)};
     assert.ok(fields.first || fields.last);
     const {stageNativeActorName} = await import('../../../src/network_actor_name_state.js');
     const actorRecord = {id,objectType:5};
@@ -979,6 +979,10 @@ async function snapshot(bic) {
     out.targetPlaceable = {...disclose(placeable),...observed};
     out.targetMember = await portraitMember(session,disclose,targetFields,disclosures);
     out.targetGuard = await guardReputation(session,disclose,targetFields);
+    const guard = creatureRoot(session.registry.get(out.targetGuard.id));
+    assert.ok(Number.isInteger(guard.PortraitId) && guard.PortraitId < 0xfffe);
+    out.targetGuard.portrait = guard.PortraitId;
+    out.targetGuard.names = await nameFields(out.targetGuard.id, guard);
     if (process.argv[4] === '--verify-tab-cancel') return verifyTabCancel(session,out);
   }
   console.log('Installed CX player',bic,classes.map(c => [c.name,c.memorized.flat().length,c.known.flat().length]));

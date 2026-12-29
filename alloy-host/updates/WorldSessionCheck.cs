@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
@@ -775,7 +776,11 @@ internal static unsafe class WorldSessionCheck
                 // These are full scene ticks. Run after the wind and frame-count checks.
                 LiveArea.CheckWorldFollow(camera, scene, placed);
                 var targetKeys = TargetFrameCheck.CheckArea(camera, scene, log, PresentDialogFrame);
-                MouseAimCheck.Run(camera, scene, PresentDialogFrame, hooks, targetKeys, reentry, log, registry);
+                // The locked creature frame consumes names before the chat window opens.
+                using var language = JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("NWNANALOG_NOTE_INPUTS")!));
+                WindowInputs.SetCodepage(language.RootElement.GetProperty("single").Deserialize<int[]>()!);
+                try { MouseAimCheck.Run(camera, scene, PresentDialogFrame, hooks, targetKeys, reentry, log, registry); }
+                finally { WindowInputs.ReleaseLanguage(); }
                 MouseFeedbackCheck.Run();
                 GearSessionCheck.Options(PresentDialogFrame);
                 LiveClient.CheckDialogPanel(registry, area => ChatWindowCheck.Run(log, hooks, PresentDialogFrame, area, camera, scene));

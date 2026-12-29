@@ -33,6 +33,9 @@ $owned=$null
 try {
 $testRoot=Join-Path (Get-Location).Path "runtime-logs/interact-trials/$r"
 if(Test-Path -LiteralPath $testRoot){throw 'Expected fresh isolated run'}
+foreach($key in $trialEnv.Keys){[Environment]::SetEnvironmentVariable($key,$trialEnv[$key],'Process')}
+$exe = & ./scripts/dense-server-path.ps1 -Root (Get-Location).Path -RendererTrial
+if((Get-FileHash $exe).Hash -ne '98951511AE7D06A251355F12D4F3E4B96269A2414FA3058E641AFD70098690F6'){throw 'Unexpected server version'}
 $moduleArgs=@("--run=$r")
 $moduleHash='FCF8ECABB6781E99067AC6F6F700A09E3DC497D69B238A684720405B8090C718'
 if($Camera){
@@ -57,9 +60,6 @@ accept-relayed-connections = false
 [server.login.player-dm]
 enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $testRoot 'settings.tml') -Encoding utf8
-$exe = [IO.Path]::GetFullPath((Join-Path (Get-Location).Path '../FullDecomp/NwnRootInstall/bin/win32/nwserver.exe'))
-if((Get-FileHash $exe).Hash -ne '98951511AE7D06A251355F12D4F3E4B96269A2414FA3058E641AFD70098690F6'){throw 'Unexpected server version'}
-foreach($key in $trialEnv.Keys){[Environment]::SetEnvironmentVariable($key,$trialEnv[$key],'Process')}
 $serverArgs=@('-userdirectory',('"' + $testRoot + '"'),'-port','5135','-publicserver','0','-servername','"DensePerf Interact Trial"','-maxclients','1','-servervault','0','-autosaveinterval','0','-module','DensePerf')
 $owned=Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList $serverArgs -WindowStyle Hidden -PassThru
 $receipt=Join-Path $testRoot 'launch.json'
@@ -145,6 +145,11 @@ if($Camera){
     $first.areaGeneration -ne $last.epoch -or $second.areaGeneration -ne $last.epoch){throw 'Camera commands did not match CX subject and lifetime'}
 }
 $click=$last.tabClick
+if(!$last.tabTarget.success -or !$last.tabTarget.held.tabOverlap -or !$last.tabTarget.held.lockInput -or
+   !$last.tabFrame.success -or !$last.tabFrame.named -or !$last.tabFrame.portraitDrawn -or
+   $last.tabFrame.id -ne $last.tabCast.id -or !$last.tabCamera.success){
+ throw 'Missing target lock overlap, portrait, frame release or camera evidence'
+}
 if(!$alloy.success -or !$alloy.functional_only -or $last.tabCast.cast -ne $(if($Preview){2}else{1}) -or
    !$click.success -or !$click.withdrawn -or !$click.locks[0].refused -or $click.locks[1].locked -or
    $click.usability.Count -ne 2 -or $click.usability[0].eligible -or !$click.usability[1].eligible -or

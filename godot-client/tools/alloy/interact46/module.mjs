@@ -37,7 +37,9 @@ for (const area of ['a', 'b']) {
   entries.set(key, writeGff('GIT ', git));
 }
 
-const catalog = await openServerResourceContext({install:path.resolve(root, '../FullDecomp/NwnRootInstall')});
+const trial = process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK === '1' && process.env.NWNANALOG_CATALOG_TEST_INSTALL;
+if (trial) assert.ok(path.isAbsolute(trial), 'Expected an absolute trial installation directory');
+const catalog = await openServerResourceContext({install:trial || path.resolve(root, '../FullDecomp/NwnRootInstall')});
 const api = parseScriptApi(decodeResourceText(await catalog.getResource('nwscript', 2009)));
 const script = new OracleScript(api);
 const op = (call, ...args) => ({call, args});

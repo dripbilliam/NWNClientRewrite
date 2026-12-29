@@ -78,6 +78,29 @@ func _name_fields(packet: Dictionary, area_id: int, actor: Dictionary, destinati
 	print("CX target fields constructor=withheld publication=kept whitespace=raw stale=refused")
 	return true
 
+func _guard_fields(guard: Dictionary, area_id: int, path: String, install: String) -> bool:
+	if not _name_fields(guard.names, area_id, guard, path + ".guard-name"): return false
+	var catalog := preload("res://systems/native_data/resource_catalog.gd").new()
+	if not catalog.mount_install(install): return false
+	var table := preload("res://systems/native_data/two_da.gd").new()
+	var rules := preload("res://systems/native_data/game_ui_rules.gd").new()
+	rules.text = Gameplay.TextOwner.new()
+	rules.text.publish_table("portraits", table.parse(catalog.get_resource("portraits", 2017).get_string_from_ascii()))
+	var portrait := rules.portrait({"replicated":{"portrait":guard.portrait}}, 3)
+	if portrait.is_empty() or not (catalog.has_resource(portrait, 3) or catalog.has_resource(portrait, 2033)): return false
+	var header: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path + ".guard-name"))[0]
+	header.portrait = portrait
+	header.id = int(guard.id)
+	header.area = area_id
+	header.native = int(guard.nativeLifetime)
+	header.known = int(guard.clientKnownLifetime)
+	var output := FileAccess.open(path + ".guard", FileAccess.WRITE)
+	if output == null: return false
+	output.store_string(JSON.stringify(header))
+	output.close()
+	print("CX target guard portrait ", portrait)
+	return true
+
 func _initialize() -> void:
 	var path := OS.get_cmdline_user_args()[0]
 	var inputs: Array = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -88,6 +111,10 @@ func _initialize() -> void:
 		if player.has("targetObjects"):
 			if colours_received or not _target_colours(player, path) or not _name_fields(
 					player.plateNames, int(player.targetMember.queue.withdrawn.playerAreaId), player.cameraActor, path + ".plate"):
+				quit(1)
+				return
+			if not _guard_fields(player.targetGuard, int(player.targetMember.queue.withdrawn.playerAreaId),
+					path, OS.get_cmdline_user_args()[1]):
 				quit(1)
 				return
 			colours_received = true

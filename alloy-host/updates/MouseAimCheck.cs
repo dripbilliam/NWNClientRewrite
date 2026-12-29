@@ -611,7 +611,7 @@ internal static unsafe class MouseAimCheck
                 Cycle(source.Hovered);
                 var currentDoor = Identity(1);
                 uint area = queue.GetProperty("withdrawn").GetProperty("playerAreaId").GetUInt32();
-                using (var frame = new TargetFrameCheck.DoorFrame(log, area, _area.Objects[1], () => _highlight))
+                using (var frame = new TargetFrameCheck.LockFrame(log, area, _area.Objects[1], () => _highlight))
                 {
                     LockedFrame(1, 4);
                     LockedFrame(1, 4);
@@ -698,7 +698,7 @@ internal static unsafe class MouseAimCheck
                     throw new InvalidDataException("Lost the CX lock or the latched spell target.");
                 if (reentry)
                 {
-                    using var frame = new TargetFrameCheck.DoorFrame(log, area, _area.Objects[1], () => _highlight);
+                    using var frame = new TargetFrameCheck.LockFrame(log, area, _area.Objects[1], () => _highlight);
                     LockedFrame(1, 4);
                     frame.CheckDraw();
                     frame.Close();
@@ -828,13 +828,18 @@ internal static unsafe class MouseAimCheck
                     RustHost.TabTargetStats().AttackKeys != attacks + 2 || TabTargetService.Lock != guardId.Id)
                     throw new InvalidDataException($"Wrong CX hostile attack {_attackCalls}, {_attack}, lock {TabTargetService.Lock}.");
                 LockedFrame(3, 0);
-                offs = _offs;
-                releases = _releases;
-                Guard("cleared");
-                present();
-                Released(guardId, offs, releases);
-                present();
-                Released(guardId, offs, releases);
+                using (var frame = new TargetFrameCheck.LockFrame(log, area, _area.Objects[3], () => _highlight))
+                {
+                    frame.CheckPortrait(() => LockedFrame(3, 0));
+                    offs = _offs;
+                    releases = _releases;
+                    Guard("cleared");
+                    present();
+                    Released(guardId, offs, releases);
+                    present();
+                    Released(guardId, offs, releases);
+                    frame.CheckHidden();
+                }
                 if (!Key(attack, true) || Key(attack, false) || _attackCalls != 3 || TabTargetService.Lock != 0 ||
                     _queueReads != 2 || _queueCalls != 1 || _queueError != null ||
                     RustHost.TabTargetStats().QueueCancels != cancellations + (reentry ? 1 : 0))

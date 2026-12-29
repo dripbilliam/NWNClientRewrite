@@ -253,26 +253,42 @@ internal static class TargetFrameCheck
 
     // A real target may become undisclosed before the next PostPresent clears
     // the lock. The UI must release its hit immediately in that interval.
-    internal sealed class DoorFrame : IDisposable
+    internal sealed class LockFrame : IDisposable
     {
         private readonly PlateInput _plates;
-        private readonly PlateObject _door;
+        private readonly PlateObject _subject;
         private readonly Func<TargetMouseInput?> _highlight;
         private readonly Window _window;
         private readonly Window[] _before;
         private float _x, _y;
 
-        internal DoorFrame(ExtenderLog log, uint area, TabTargetService.WindowObject row,
+        internal LockFrame(ExtenderLog log, uint area, TabTargetService.WindowObject row,
             Func<TargetMouseInput?> highlight)
         {
             _before = UiHost.Windows.ToArray();
             _plates = new PlateInput { Area = area };
-            _door = new PlateObject
+            _subject = new PlateObject
             {
                 Id = row.Id, Type = checked((byte)row.Kind), Area = area, Position = row.Pos,
                 Visible = row.Visible != 0, NativeLifetime = row.NativeLifetime, KnownLifetime = row.KnownLifetime
             };
-            _plates.Objects.Add(row.Id, _door);
+            if (row.Kind == TabTargetCore.TypeCreature)
+            {
+                var path = Environment.GetEnvironmentVariable("NWNANALOG_SPELL_PLAYERS")! + ".guard";
+                using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+                var fields = doc.RootElement;
+                if (fields.GetProperty("area").GetUInt32() != area || fields.GetProperty("id").GetUInt32() != row.Id ||
+                    fields.GetProperty("native").GetInt64() != row.NativeLifetime ||
+                    fields.GetProperty("known").GetInt64() != row.KnownLifetime)
+                    throw new InvalidDataException("Target metadata describes a different guard.");
+                _subject.Attitude = checked((byte)row.Attitude);
+                _subject.First = ChatConnection.ByteText(fields.GetProperty("first").GetString()!);
+                _subject.Last = ChatConnection.ByteText(fields.GetProperty("last").GetString()!);
+                _subject.Portrait = fields.GetProperty("portrait").GetString()!;
+                if (RustHost.NameplateCreatureName(_subject).Length == 0 || _subject.Portrait.Length == 0)
+                    throw new InvalidDataException("Missing guard name or portrait.");
+            }
+            _plates.Objects.Add(row.Id, _subject);
             _highlight = highlight;
             TabTargetFrame.InstallStandalone(log, Read);
             _window = TabTargetFrame.StandaloneWindow!;
@@ -281,7 +297,7 @@ internal static class TargetFrameCheck
         private PlateObject? Read(uint id)
         {
             if (_highlight() is not { } exact || exact.Id != id) return null;
-            return TargetDisclosure.Borrow(_plates, id, exact.Native, exact.Known, _door.Identity);
+            return TargetDisclosure.Borrow(_plates, id, exact.Native, exact.Known, _subject.Identity);
         }
 
         internal void CheckDraw()
@@ -289,10 +305,39 @@ internal static class TargetFrameCheck
             var rect = TabTargetFrame.StandaloneRects;
             _x = rect.CloseX + rect.CloseSize * 0.5f;
             _y = rect.CloseY + rect.CloseSize * 0.5f;
-            if (TabTargetFrame.StandaloneIdentity != _door.Identity || !TabTargetFrame.StandaloneNamed ||
+            if (TabTargetFrame.StandaloneIdentity != _subject.Identity || !TabTargetFrame.StandaloneNamed ||
                 TabTargetFrame.StandaloneVertices <= 0 || !rect.CloseContains(_x, _y) ||
                 UiHost.HitTest(_x, _y) != _window)
-                throw new InvalidDataException($"CX door frame identity {TabTargetFrame.StandaloneIdentity}, vertices {TabTargetFrame.StandaloneVertices}, hit {UiHost.HitTest(_x, _y) == _window}.");
+                throw new InvalidDataException($"CX target frame identity {TabTargetFrame.StandaloneIdentity}, vertices {TabTargetFrame.StandaloneVertices}, hit {UiHost.HitTest(_x, _y) == _window}.");
+        }
+
+        internal void CheckPortrait(Action present)
+        {
+            for (int attempt = 0; attempt < 24; ++attempt)
+            {
+                present();
+                CheckDraw();
+                var rect = TabTargetFrame.StandaloneRects;
+                if (!rect.HasPortrait || !TabTargetFrame.StandalonePortrait)
+                    throw new InvalidDataException("CX omitted the locked guard portrait.");
+                var list = UiHostService.Windows(_window.DrawBand);
+                int quads = 0;
+                for (int i = 0; i < list.CmdN; ++i)
+                {
+                    var cmd = list.Cmds[i];
+                    if (cmd.Kind != UiDrawKind.Portrait || cmd.Tex == 0 || cmd.Count != 6) continue;
+                    int vertex = cmd.First * VertexBatch.Floats;
+                    if (list.Verts[vertex] + cmd.OffX == rect.PortraitX &&
+                        list.Verts[vertex + 1] + cmd.OffY == rect.PortraitY) ++quads;
+                }
+                if (quads > 1) throw new InvalidDataException("Duplicate locked guard portrait.");
+                if (quads == 1)
+                {
+                    Console.WriteLine($"CX target guard={_subject.Id} portrait={_subject.Portrait} quads=1 name=present hit=current");
+                    return;
+                }
+            }
+            throw new InvalidDataException("No resident portrait at the locked guard frame.");
         }
 
         private static bool Route(int button, bool down, int x, int y)
@@ -322,7 +367,7 @@ internal static class TargetFrameCheck
 
         internal void Withdraw()
         {
-            if (!_plates.Objects.Remove(_door.Id) || TabTargetService.Lock != _door.Id ||
+            if (!_plates.Objects.Remove(_subject.Id) || TabTargetService.Lock != _subject.Id ||
                 UiHost.HitTest(_x, _y) == _window)
                 throw new InvalidDataException("CX retained the withdrawn door hit before PostPresent.");
         }
@@ -331,7 +376,7 @@ internal static class TargetFrameCheck
         {
             if (TabTargetFrame.StandaloneVertices != 0 || TabTargetFrame.StandaloneIdentity != default ||
                 TabTargetFrame.Dragging || UiHost.HasPointerGrab || UiHost.HitTest(_x, _y) == _window)
-                throw new InvalidDataException("CX retained a frame after door withdrawal.");
+                throw new InvalidDataException("CX retained a frame after losing the target.");
         }
 
         public void Dispose()
