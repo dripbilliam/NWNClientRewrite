@@ -9,6 +9,8 @@ var _ids: Array[int] = []
 var _reports_binding := false
 
 func _released() -> bool:
+	if not _ids.is_empty() and not _check(not _shiny(420 + _ids.size(), 1).is_empty(),
+			"accepted a retired Shiny Water owner"): return false
 	var state := _stats()
 	var noise: Dictionary = state.waterNoise
 	return _check((not _reports_binding or not noise.shinyBound) and not noise.shiny and not noise.asked and noise.id == 0 and noise.image == 0 and not noise.resident
@@ -30,9 +32,28 @@ func _exercise(stream: AreaStream, name: String, generation: int) -> bool:
 		if not error.is_empty() or stream.alloy_tiles_ready: break
 		error = stream.publish_alloy_tiles(generation)
 	if not _check(error.is_empty() and stream.alloy_tiles_ready, "river grid " + error): return false
-	error = ClassDB.class_call_static(BACKEND, &"area_lights", generation, int(area.area.Flags), 0, 0,
-			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
-	if not _check(error.is_empty(), "river light " + error): return false
+	if _reports_binding:
+		var path := OS.get_environment("NWNANALOG_WINDOW_AREAS")
+		if not _check(FileAccess.file_exists(path), "missing DensePerf ClientArea packets"): return false
+		var packets: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+		var index := generation - 421
+		if not _check(packets.moduleName == "DensePerf.mod" and packets.areas.size() == 3 and index in [0, 1, 2],
+				"wrong river sequence"): return false
+		var visit: Dictionary = packets.areas[index]
+		if not _check(visit.generation == index + 1 and visit.name == name and visit.area.resRef == name
+				and visit.area.tileset == area.tileset_name and visit.area.width == area.width and visit.area.height == area.height,
+				"river area differs from ClientArea"): return false
+		var room := stream.get_parent() as LiveWorld
+		room.set_meta(&"alloy_area_clock", 18)
+		var clock := preload("res://systems/area_environment.gd").new()
+		room.add_child(clock)
+		clock.configure({}, room)
+		clock.source = {"fields":visit.area.fields}
+		if not _sample_area_light(room, clock, visit.area): return false
+	else:
+		error = ClassDB.class_call_static(BACKEND, &"area_lights", generation, int(area.area.Flags), 0, 0,
+				0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
+		if not _check(error.is_empty(), "river light " + error): return false
 	var initial := _stats()
 	var draws := int(initial.waterNoise.draws)
 	var image := 0

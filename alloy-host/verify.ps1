@@ -220,11 +220,23 @@ if ($WindowWorld) {
         $log = Join-Path $out 'window_world_check.log'
         if ($StagedDensePerf) {
             $oldTerrainCheck = $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK
+            $oldTerrainAreas = $env:NWNANALOG_WINDOW_AREAS
             try {
                 $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = '1'
                 Invoke-AlloyClientCheck 'dense_terrain_inputs_check' 'DensePerf physical terrain samples collected'
+                $env:NWNANALOG_WINDOW_AREAS = Join-Path $out 'terrain_areas.json'
+                $terrainModule = Join-Path $out 'denseperf/modules/DensePerf.mod'
+                & node "$project/tools/alloy/weather_inputs.mjs" --install $env:NWNANALOG_CATALOG_TEST_INSTALL --dense $terrainModule --output $env:NWNANALOG_WINDOW_AREAS
+                if ($LASTEXITCODE) { throw 'Failed to read the DensePerf terrain lighting headers.' }
                 Invoke-AlloyClientCheck 'shiny_water_options_check' 'Shiny Water options verified'
-                Invoke-AlloyClientCheck 'water_noise_check' 'Alloy water noise ownership verified'
+                $oldWaterProfile, $oldSelfCheck = $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID, $env:CX_SELFCHECK
+                try {
+                    $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = [guid]::NewGuid().ToString('N')
+                    $env:CX_SELFCHECK = $null
+                    Invoke-AlloyClientCheck 'water_noise_check' 'Alloy water noise ownership verified'
+                } finally {
+                    $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID, $env:CX_SELFCHECK = $oldWaterProfile, $oldSelfCheck
+                }
                 Invoke-AlloyClientCheck 'startup_ownership_check' 'Alloy startup ownership verified'
                 Invoke-AlloyClientCheck 'grass_inputs_check' 'Alloy DensePerf grass atlas ownership verified'
                 & node "$project/tools/alloy/transition_inputs.mjs"
@@ -232,7 +244,10 @@ if ($WindowWorld) {
                 Invoke-AlloyClientCheck 'pick_segment_check' 'Alloy pointer segments verified across two DensePerf area lifetimes'
                 Invoke-AlloyClientCheck 'transition_inputs_check' 'DensePerf trigger creation verified (creation-only)' @('--','--creation-only') '-creation'
                 Invoke-AlloyClientCheck 'transition_inputs_check' 'DensePerf trigger creation verified' @() '-full'
-            } finally { $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = $oldTerrainCheck }
+            } finally {
+                $env:NWNANALOG_WINDOW_AREAS = $oldTerrainAreas
+                $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = $oldTerrainCheck
+            }
             Push-Location $root
             try {
                 node scripts/verify-dense-terrain.mjs --client
