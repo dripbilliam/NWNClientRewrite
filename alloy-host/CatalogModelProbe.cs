@@ -56,6 +56,9 @@ internal static class CatalogModelProbe
         Owners(area, jar, 2);
         Require(jar.Nodes.Length == 14 && source.ModelReads == start + 1, "shared jar from installed archive");
 
+#if NWNANALOG_STANDALONE
+        ModelCompileCheck.Installed(source, jar);
+#endif
         area.Light(20, true, Vector3.UnitZ, Vector3.One);
         var lamp = ModelCache.FindModel("fx_placeable01") ?? throw new InvalidDataException("Missing installed light.");
         seen.Add(lamp);

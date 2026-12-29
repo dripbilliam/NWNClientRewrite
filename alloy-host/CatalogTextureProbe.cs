@@ -10,8 +10,8 @@ internal sealed unsafe partial class SessionCatalog
     internal SessionCatalog RejectTextureLookup(bool table)
     {
         RejectedLookups = 0;
-        return table ? new SessionCatalog(_read, &RejectTable, _locate, _file)
-                     : new SessionCatalog(_read, _kind, _locate, &RejectFile);
+        return table ? new SessionCatalog(_read, &RejectTable, _locate, _file, _names)
+                     : new SessionCatalog(_read, _kind, _locate, &RejectFile, _names);
     }
 
     [System.Runtime.InteropServices.UnmanagedCallersOnly]

@@ -77,10 +77,11 @@ public static unsafe partial class LiveClient
     private static SessionCatalog? _testFiles, _nextFiles;
 
     [UnmanagedCallersOnly]
-    public static int CheckTextureSession(delegate* unmanaged<byte*, int, byte**, int> read,
+    public static int CheckTextureSessionWithCatalogNames(delegate* unmanaged<byte*, int, byte**, int> read,
         delegate* unmanaged<byte*, int, int> kind,
         delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate,
         delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> file,
+        delegate* unmanaged<int, nint, delegate* unmanaged<nint, byte*, int, int>, int> enumerate,
         long menuOwner, delegate* unmanaged<long, int, nint,
             delegate* unmanaged<nint, int, byte*, byte*, byte*, int, byte*, long, int, int, int, int, int, int, int>, int> slots,
         delegate* unmanaged<long, int*, int, int> store,
@@ -99,14 +100,14 @@ public static unsafe partial class LiveClient
                     var names = Upgrade.MenuPinCheck.Run(Upgrade.MenuActionCheck.Source, self, store);
                     for (int owner = 1; owner <= 2; ++owner)
                     {
-                        using var files = new SessionCatalog(read, kind, locate, file);
+                        using var files = new SessionCatalog(read, kind, locate, file, enumerate);
                         CX.Services.Radial.RadialService.CheckTradeFrames(files, names, owner);
                     }
                     if (TexRegistry.SessionSource != null || AlloyDevice.VulkanMade != null)
                         throw new InvalidDataException("Menu-only checks retained a catalog or started Vulkan.");
                 }, (log, hooks) =>
                 {
-                    using var files = new SessionCatalog(read, kind, locate, file);
+                    using var files = new SessionCatalog(read, kind, locate, file, enumerate);
                     TexRegistry.SessionSource = files;
                     try
                     {
@@ -120,8 +121,8 @@ public static unsafe partial class LiveClient
                 });
                 return 0;
             }
-            using var source = new SessionCatalog(read, kind, locate, file);
-            using var next = new SessionCatalog(read, kind, locate, file);
+            using var source = new SessionCatalog(read, kind, locate, file, enumerate);
+            using var next = new SessionCatalog(read, kind, locate, file, enumerate);
             _testFiles = source;
             _nextFiles = next;
             Upgrade.InventoryFrameCheck.Publish = queue =>

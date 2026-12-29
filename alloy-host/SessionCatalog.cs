@@ -19,12 +19,15 @@ internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposab
 
     internal SessionCatalog(delegate* unmanaged<byte*, int, byte**, int> read, delegate* unmanaged<byte*, int, int> kind,
                             delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate,
-                            delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> file)
+                            delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> file,
+                            delegate* unmanaged<int, nint, delegate* unmanaged<nint, byte*, int, int>, int> names)
     {
         if (read == null) throw new ArgumentNullException(nameof(read));
         if (kind == null) throw new ArgumentNullException(nameof(kind));
         if (locate == null) throw new ArgumentNullException(nameof(locate));
         if (file == null) throw new ArgumentNullException(nameof(file));
+        if (names == null) throw new ArgumentNullException(nameof(names));
+        _names = names;
         _file = file;
         _read = read;
         _kind = kind;
@@ -99,6 +102,7 @@ internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposab
         _kind = null;
         _locate = null;
         _file = null;
+        _names = null;
         _path = null;
     }
 }

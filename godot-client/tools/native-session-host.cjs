@@ -2408,7 +2408,7 @@ async function finish(reason){
    if(file.endsWith('.gd')&&!sourceFiles.includes('tools/alloy/'+file))sourceFiles.push('tools/alloy/'+file);
   }
   const host='../alloy-host',bin='../.cache/alloy-host/bin/NWNAnalog.AlloyHost/release_win-x64';
-  sourceFiles.push(host+'/nui/context.c','tools/alloy/texture_file.bridge.inl','tools/alloy/ui_audio.bridge.inl');
+  sourceFiles.push(host+'/nui/context.c','tools/alloy/texture_file.bridge.inl','tools/alloy/model_catalog.bridge.inl','tools/alloy/ui_audio.bridge.inl');
   sourceFiles.push('.cache/alloy/alloy-build.json','../.cache/alloy-host/client-v0.18.6.json',
    host+'/updates/client-build.ps1',host+'/updates/check-host.ps1',host+'/updates/CxVersion.props',
    host+'/updates/packages.v0.18.6.lock.json',host+'/updates/v0.18.6.bundle');

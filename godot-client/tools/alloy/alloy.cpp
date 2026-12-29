@@ -146,6 +146,8 @@ struct TextureFile {
  int stored, plain, compressed, res_type;
 };
 static_assert(sizeof(TextureFile) == 32);
+using NameSink = int (*)(void*, const char*, int);
+using NamesFn = int (*)(int, void*, NameSink);
 using TextureFileFn = int (*)(const char*, int, TextureFile*, char*, int);
 using CompleteRead = void (*)(void*, const uint8_t*, int, const char*);
 using LocateFn = int64_t (*)(const char*, int, void*, CompleteRead);
@@ -225,7 +227,7 @@ struct Client {
  int (*startup_close)();
  int (*movie_draw)(int, int, double, double, int, int, int, int, const uint8_t*, int);
  int (*movie_close)();
- int (*pre_main_open)(int, ReadFn, KindFn, LocateFn, TextureFileFn, int);
+ int (*pre_main_open)(int, ReadFn, KindFn, LocateFn, TextureFileFn, NamesFn, int);
  int (*pre_main_select)(int, int, int);
  int (*pre_keys_open)(int, int);
  int (*pre_video_open)(int, int);
@@ -254,12 +256,12 @@ struct Client {
  int (*pre_browser_pointer)(int, int, int, const char*);
  int (*pre_browser_text)(int, int, char*, int, int*);
  decltype(pre_main_close) pre_browser_close;
- int (*open_area)(int, int, int, double, int, ReadFn, KindFn, LocateFn, TextureFileFn);
+ int (*open_area)(int, int, int, double, int, ReadFn, KindFn, LocateFn, TextureFileFn, NamesFn);
  int (*reload_models)(int, const char* const*, int);
 #ifdef NWNANALOG_TEXTURE_CHECK
- int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, int64_t, ItemSlots, MenuStore, SelfAction, void*, InventorySink);
+ int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, NamesFn, int64_t, ItemSlots, MenuStore, SelfAction, void*, InventorySink);
 #else
- int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn);
+ int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, NamesFn);
 #endif
  int (*grass_options)(int, int, double, double, double, double, int);
  int (*grass_material)(int, int, const char*, double, double, double, double, double,
@@ -840,7 +842,7 @@ void bind_client() {
 #endif
 #ifdef NWNANALOG_TEXTURE_CHECK
  bind("CheckLightInput", api.effect_curves);
- bind("CheckTextureSession", api.check_catalog);
+ bind("CheckTextureSessionWithCatalogNames", api.check_catalog);
  bind("TextureSessionError", api.last_error);
 #else
  bind("StartWindow", api.start_window);
@@ -903,7 +905,7 @@ void bind_client() {
  bind("StartupClose", api.startup_close);
  bind("MovieDraw", api.movie_draw);
  bind("MovieClose", api.movie_close);
- bind("PreMainOpenWithFiles", api.pre_main_open);
+ bind("PreMainOpenWithCatalogNames", api.pre_main_open);
  bind("PreMainSelect", api.pre_main_select);
  bind("PreKeysOpen", api.pre_keys_open);
  bind("PreVideoOpen", api.pre_video_open);
@@ -961,9 +963,9 @@ void bind_client() {
  bind("PreBrowserPointer", api.pre_browser_pointer);
  bind("PreBrowserText", api.pre_browser_text);
  bind("PreBrowserClose", api.pre_browser_close);
- bind("OpenAreaWithFiles", api.open_area);
+ bind("OpenAreaWithCatalogNames", api.open_area);
  bind("ReloadModels", api.reload_models);
- bind("CheckCatalogWithFiles", api.check_catalog);
+ bind("CheckCatalogWithCatalogNames", api.check_catalog);
  bind("GrassOptions", api.grass_options);
  bind("GrassMaterial", api.grass_material);
 #ifdef NWNANALOG_STANDALONE
@@ -3104,13 +3106,12 @@ int actor_run(void* context, const char* clip, int flags, float rate, float time
  } catch (...) { return 0; }
 }
 
-template<class R = int, class F> R with_catalog(const char* name, F fn) noexcept {
+template<class R = int, class F> R with_catalog_access(const char* name, F fn) noexcept {
  if (GetCurrentThreadId() != owner_thread || !active || !catalog || active->reading ||
      !active->failure.empty() || !name || !*name) return -1;
  active->reading = true;
  try {
-  Variant resource(name);
-  R result = fn(resource);
+  R result = fn();
   active->reading = false;
   return result;
  } catch (const std::exception& ex) {
@@ -3118,6 +3119,13 @@ template<class R = int, class F> R with_catalog(const char* name, F fn) noexcept
  } catch (...) {}
  active->reading = false;
  return -1;
+}
+
+template<class R = int, class F> R with_catalog(const char* name, F fn) noexcept {
+ return with_catalog_access<R>(name, [&]() {
+  Variant resource(name);
+  return fn(resource);
+ });
 }
 
 int read_resource(const char* name, int type_id, const uint8_t** data) noexcept {
@@ -3165,6 +3173,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 }
 
 #include "texture_file.bridge.inl"
+#include "model_catalog.bridge.inl"
 
 enum class Op {
  AreaClockVersion, AreaLightTurn,
@@ -4245,7 +4254,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PreMainOpenWithFiles:
    invocation.bind(args[1]);
    catalog->pre_main = true;
-   rc = client.pre_main_open(integers[0], read_resource, resource_kind, locate_resource, texture_file, integers[2]);
+   rc = client.pre_main_open(integers[0], read_resource, resource_kind, locate_resource, texture_file, resource_names, integers[2]);
    if (!rc) {
     // If a callback failed despite admission, unwind the admitted view before
     // dropping its source. A rejected close leaves the binding for shutdown.
@@ -4467,7 +4476,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::BeginArea:
    invocation.bind(args[5]);
    rc = client.open_area(integers[0], integers[1], integers[2], numbers[3], integers[4],
-                         read_resource, resource_kind, locate_resource, texture_file);
+                         read_resource, resource_kind, locate_resource, texture_file, resource_names);
    if (!rc && invocation.failure.empty()) invocation.drop_catalog = false;
    break;
   case Op::ReloadModels: {
@@ -4494,7 +4503,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    {
     Variant events(GDEXTENSION_VARIANT_TYPE_ARRAY);
     menu_owner.emplace(args[1]);
-    rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file,
+    rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file, resource_names,
         static_cast<int64_t>(object_id(args[1])), item_slots, menu_store_input, self_action,
         &events, append_inventory_event);
     menu_owner.reset();
@@ -4505,7 +4514,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     }
    }
 #else
-   rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file);
+   rc = client.check_catalog(read_resource, resource_kind, locate_resource, texture_file, resource_names);
 #endif
    break;
   case Op::GrassOptions:

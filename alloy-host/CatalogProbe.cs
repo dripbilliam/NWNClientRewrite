@@ -10,10 +10,11 @@ public static unsafe partial class LiveClient
 {
     // Exercise the same native callbacks without starting a window or a GPU.
     [UnmanagedCallersOnly]
-    public static int CheckCatalogWithFiles(delegate* unmanaged<byte*, int, byte**, int> read,
+    public static int CheckCatalogWithCatalogNames(delegate* unmanaged<byte*, int, byte**, int> read,
                                    delegate* unmanaged<byte*, int, int> kind,
                                    delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate,
-                                   delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> file)
+                                   delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> file,
+                                   delegate* unmanaged<int, nint, delegate* unmanaged<nint, byte*, int, int>, int> names)
     {
         try
         {
@@ -22,7 +23,7 @@ public static unsafe partial class LiveClient
             // The same library root as StartWindow. MeshArena's CPU allocations
             // use the staged VMA library even when there is no Vulkan device.
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
-            using var source = new SessionCatalog(read, kind, locate, file);
+            using var source = new SessionCatalog(read, kind, locate, file, names);
             byte[]? model = source.ReadFixture("auditmdl", 2002);
             if (model == null || !model.AsSpan().SequenceEqual(new byte[] { 0, 1, 127, 128, 255 }))
                 throw new InvalidDataException("Wrong catalog model or alias.");

@@ -351,10 +351,11 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int OpenAreaWithFiles(int generation, int width, int height, double transition,
+    public static int OpenAreaWithCatalogNames(int generation, int width, int height, double transition,
                                int profile, delegate* unmanaged<byte*, int, byte**, int> read, delegate* unmanaged<byte*, int, int> kind,
                                delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate,
-                               delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> file)
+                               delegate* unmanaged<byte*, int, TextureFile*, byte*, int, int> file,
+                               delegate* unmanaged<int, nint, delegate* unmanaged<nint, byte*, int, int>, int> names)
     {
         bool claimed = false;
         try
@@ -364,7 +365,7 @@ public static unsafe partial class LiveClient
             if (profile is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(profile));
             _modelCheck = profile == 1 || _ui == 0 || Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1"
                 ? new ModelLifetimeCheck() : null;
-            var catalog = new SessionCatalog(read, kind, locate, file)
+            var catalog = new SessionCatalog(read, kind, locate, file, names)
             {
                 ObserveParsedModel = _modelCheck == null ? null : _modelCheck.Observe
             };

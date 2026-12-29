@@ -9,8 +9,12 @@ param(
     [Parameter(Mandatory)][string]$NuiLibrary,
     [switch]$InstallClient,
     [switch]$CheckWindowWorld,
-    [switch]$AreaBFirst
+    [switch]$AreaBFirst,
+    [switch]$CatalogOnly
 )
+if ($CatalogOnly -and ($InstallClient -or $CheckWindowWorld -or $AreaBFirst)) {
+    throw 'A headless catalog check cannot install or launch the client.'
+}
 $ErrorActionPreference = 'Stop'
 $hostDir = Split-Path -Parent $PSScriptRoot
 $root = Split-Path -Parent $hostDir
@@ -184,6 +188,13 @@ try {
     $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK = '1'
     # check-startup runs CX's two deliberate copy refusals on their own device.
     $env:CX_SELFCHECK = $null
+    $env:NWNANALOG_ALLOY_RECORDING_NOTICE = '1'
+    Invoke-IntegratedHostCheck 'catalog_inputs_test' @(
+        'Alloy installed catalog placements verified', 'Alloy palette, material and shader read failures and recovery verified',
+        'CX compiled and reparsed plc_x0_jar nodes=14 refs=2 with two refusals.',
+        'CX recording notice verified', 'CX loading notice wrapped', 'Alloy model churn verified', 'Alloy catalog inputs verified')
+    $env:NWNANALOG_ALLOY_RECORDING_NOTICE = $null
+    if ($CatalogOnly) { return }
     foreach ($option in '--check-scene', '--check-weather') {
         & $dotnet "$bin/NWNAnalog.AlloyHost.dll" $option *> "$run/$option.txt"
         if ($LASTEXITCODE) { throw "Full host $option failed." }
@@ -195,11 +206,7 @@ try {
         'Particle preference {"enabled":true', 'Alloy Vulkan plc_i05.mdl', 'pixels different from background')
     Invoke-IntegratedHostCheck 'startup_ownership_check' @(
         'Alloy rejected both startup attempts and released ownership', 'Alloy startup ownership verified')
-    $env:NWNANALOG_ALLOY_RECORDING_NOTICE = '1'
-    Invoke-IntegratedHostCheck 'catalog_inputs_test' @(
-        'Alloy installed catalog placements verified', 'Alloy palette, material and shader read failures and recovery verified',
-        'CX recording notice verified', 'CX loading notice wrapped', 'Alloy model churn verified', 'Alloy catalog inputs verified')
-    $env:NWNANALOG_ALLOY_RECORDING_NOTICE = $null
+
     $env:NWNANALOG_WEATHER_INPUTS = Join-Path $run 'weather_inputs.json'
     & node "$source/tools/alloy/weather_inputs.mjs" --install $game --output $env:NWNANALOG_WEATHER_INPUTS
     if ($LASTEXITCODE) { throw 'Failed to produce Chapter 1 area packets.' }

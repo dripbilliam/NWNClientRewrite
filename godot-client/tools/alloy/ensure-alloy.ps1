@@ -33,7 +33,7 @@ foreach ($path in $pins.Keys) {
     }
 }
 $sources = [ordered]@{}
-foreach ($file in 'alloy.cpp', 'texture_file.bridge.inl', 'ui_audio.bridge.inl', 'alloy.gdextension', 'ensure-alloy.ps1') {
+foreach ($file in 'alloy.cpp', 'texture_file.bridge.inl', 'model_catalog.bridge.inl', 'ui_audio.bridge.inl', 'alloy.gdextension', 'ensure-alloy.ps1') {
     $sources[$file] = Get-AlloyDigest (Join-Path $PSScriptRoot $file)
 }
 if ((Test-Path -LiteralPath $binary) -and (Test-Path -LiteralPath $manifest)) {
