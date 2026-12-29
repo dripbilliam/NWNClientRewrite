@@ -6,6 +6,16 @@ The backend creates and updates Alloy records directly. If Alloy cannot start or
 
 Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three phases](GOAL.md#2-mandatory-phase-order) for sequence and [the completion requirements](GOAL.md#19-phase-1-completion-conditions) for acceptance. [The handoff ledger](HANDOFF.md) contains historical results. The live world uses the area’s session catalog. The standalone preview alone opens a KEY file explicitly.
 
+## What remains
+
+**28 December 2026 · Phase 1, entry #41, renderer startup.** The [function inventory](CX-FUNCTIONS.txt) records 29 verified entries, 33 awaiting dependencies and one in progress. Several entries depend on the same startup path, so these counts do not estimate time remaining.
+
+1. **Finish native integration on v0.18.6.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. DensePerf accepted the first area, then CX rejected TabTarget setup before gameplay began. Finish the live checks, the model compiler connection and the separate NUI launch path. Revisit every affected entry in order and verify native ownership and teardown. This includes picking, environment and shadows, triggers, GUI, cameras, interaction and scene lifetimes.
+2. **Resume functional checks at #39.** Recheck results invalidated by the update. Verify gameplay, travel, disconnect and rejoin with the server. Resolve missing inputs, content and reported usability issues, including the translucent settings panel.
+3. **Measure performance.** Investigate the walking slowdowns with matched Alloy measurements after the functional checks pass. Verify that improvements preserve gameplay and rendering.
+
+See [the full phase order](GOAL.md#2-mandatory-phase-order) and [the final acceptance criteria](GOAL.md#20-final-completion-conditions). The [baseline notes below](#direct-integration-status) describe earlier builds.
+
 ## Direct integration status
 
 The project builds CX from the pinned sources and the approved standalone bundle. Its managed host runs in the client process through the GDExtension. Server authority and disclosure rules stay in effect across menu, world and area changes.

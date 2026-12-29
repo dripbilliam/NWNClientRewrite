@@ -2241,6 +2241,12 @@ Verified origin/perf/alloy-renderer at 66850dcca425126a2b059b3cdfc71601b72379f0 
 
 I approve only the prior three-allocation exception on nwnanalog/update-v0186. Route the three alias arguments of G0, G1 and G2 in managed/Alloy/AlloyRenderer.VkColour.cs through the separate managed/Alloy/AlloyRenderer.GBuffer.Bridge.cs. A standalone build supplies no alias for these three allocations. The game retains the original lanes. Keep creation, failed allocation retries, resizing, memory ownership, G3, all other aliases, passes, shaders and Rust validation intact. No pristine checkout edits.
 
+### 315. Restore the standalone panel viewport input for #41
+
+Verified origin/perf/alloy-renderer at 9e3800b39b37255f6f0d144646c7ee843ebd3155 and the matching CX bundle e73ccd444959224bd18f4724bc1eed57d91ef154 before this exception. On the isolated 5135 launcher the Multiplayer center at 110% returned slot 1 instead of 2 on three successive presentations. Both the window transform and SeamFrame reported 1.1. RenderSnapshot and the hit ray share GuiUpscale.Ask. The original implementation needs the game executable's CameraUpscaleViewport and camera shell. Neither exists in the native client. The Rust panel service provides offsets for known panels in a module and cannot supply a window scale. The separate GuiInput.Bridge.cs probe produced CS1501 on the three-argument binding, CS1739 on Ask and CS0117 on SeamFrame.PanelRect. A host-only change to the click would leave drawing and input on different camera transforms.
+
+I approve only the earlier standalone viewport input for the v0.18.6 client. Bind and release NWNAnalog's existing WindowInputs.PanelRect with its real viewport in alloy-host/SeamFrame.Bridge.cs and WindowSurface.cs. On nwnanalog/update-v0186 only, let managed/Alloy/Seam/GuiUpscale.cs accept this native camera input where the original executable and shell are absent. Keep binding and field access separate. Preserve CX camera and scene validation, original game operation, scale-one behavior, world and perspective handling, Rust panel offsets, projection, picking, text, animation and drawing. No fabricated handles, input correction, scale override, shader changes or edits to the pristine checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

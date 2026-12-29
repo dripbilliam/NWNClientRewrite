@@ -70,7 +70,7 @@ internal static unsafe partial class WindowInputs
     internal static void BindFrame()
     {
         int[] rect = _rect ?? throw new InvalidOperationException("Missing window inputs.");
-        fixed (int* p = rect) SeamFrame.BindStandalone(p, &ReadGuiScale);
+        fixed (int* p = rect) SeamFrame.BindStandalone(p, &ReadGuiScale, PanelRect);
         _frameBound = true;
     }
 #endif
