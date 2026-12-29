@@ -61,6 +61,11 @@ internal static class StartupCheck
 
         RustHost.RequireStandaloneRecords();
         Console.WriteLine("Standalone managed and native records available, no original executable selected.");
+        if (args is ["--trigger-picks", var exits])
+        {
+            TriggerPickCheck.Run(exits, log);
+            return;
+        }
         if (args is ["--trigger-original"])
         {
             using var owner = new NWNAnalog.AlloyHost.RendererSession(log);

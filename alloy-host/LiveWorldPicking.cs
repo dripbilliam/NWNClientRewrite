@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
-using CX.Alloy.Seam;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -35,15 +34,7 @@ public static unsafe partial class LiveClient
             if (pickMask.HasValue && (_ui == 0 ? !area.HasSubmittedCamera : !area.CameraPresented || _window?.Aligned != true))
                 return 3;
             if (a == b) return 2;
-            HitQuery query;
-            if (pickMask is ulong mask)
-            {
-                query = HitQuery.Pick(area.Scene, a, b);
-                query.SurfaceMask = mask;
-                query.BoxExpand = SeamHit.BoxMargin;
-                query.Ground = false;
-            }
-            else query = HitQuery.Ray(area.Scene, a, b, statics: true, ground: false);
+            HitQuery query = WorldPick.Create(area.Scene, a, b, pickMask);
             if (!area.CastWorld(query, new ReadOnlySpan<uint>(eligible, count),
                     out HitResult hit, out long owner))
                 return 2;
