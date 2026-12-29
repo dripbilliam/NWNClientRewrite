@@ -181,19 +181,27 @@ func _call(method: StringName) -> bool:
 
 # Use the installed ClientArea packet and the normal area clock for lighting.
 func _sample_area_light(room: Node, clock: Node, area: Dictionary) -> bool:
-	if not _check(area.fields["8"] == room.terrain.definition.area.Flags and area.fields.e0 == clock.source.fields.e0,
-			"area header does not match the installed scene"): return false
-	room.area_id = int(area.id)
-	room.focus_lighting = preload("res://systems/native_render/focus_lighting.gd").new()
-	room.add_child(room.focus_lighting)
-	room.focus_lighting.configure(room)
+	var error := sample_area_light(room, clock, area)
+	return _check(error.is_empty(), "CX area clock " + error)
+
+static func sample_area_light(room: Node, clock: Node, area: Dictionary) -> String:
+	if area.fields["8"] != room.terrain.definition.area.Flags or area.fields.e0 != clock.source.fields.e0:
+		return "area header does not match the installed scene"
+	if room.is_inside_tree():
+		# LiveWorld acquired its light owner on entry and already bound the area.
+		if room.area_id != area.id or not is_instance_valid(room.focus_lighting):
+			return "missing live area lighting owner"
+	else:
+		room.area_id = int(area.id)
+		room.focus_lighting = preload("res://systems/native_render/focus_lighting.gd").new()
+		room.add_child(room.focus_lighting)
+		room.focus_lighting.configure(room)
 	clock.camera = Camera3D.new()
 	room.add_child(clock.camera)
-	if not _check(clock.receive({"revision":1, "state":{"fields":area.fields,
-			"time":{"timeOfDay":1, "transition":0}, "minutesPerHour":1, "elapsed":0}}),
-			"CX area header rejected"): return false
-	var error: String = clock.sample_cx_lighting(room, room.generation, 0.05)
-	return _check(error.is_empty(), "CX area clock " + error)
+	if not clock.receive({"revision":1, "state":{"fields":area.fields,
+			"time":{"timeOfDay":1, "transition":0}, "minutesPerHour":1, "elapsed":0}}):
+		return "CX area header rejected"
+	return clock.sample_cx_lighting(room, room.generation, 0.05)
 
 func _check_scene_retirement(retired: Dictionary) -> void:
 	var scene: Dictionary = retired.get("modelRetirement", {}).get("scene", {})

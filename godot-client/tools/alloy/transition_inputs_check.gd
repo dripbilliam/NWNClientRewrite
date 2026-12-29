@@ -262,10 +262,10 @@ func _creation_updates(targets: Targets, picks: Registry, row: Dictionary, gener
 func _params(generation: int, id: int, r: float, g: float, b: float, alpha: float) -> String:
 	return ClassDB.class_call_static(Output.BACKEND, &"trigger_params", generation, id, r, g, b, alpha)
 
-func _colour(id: int, expected: Color, label: String) -> bool:
+func _colour(id: int, expected: Color, label: String, active := true, half := true) -> bool:
 	if not _registered(id, label): return false
 	var entry: Dictionary = _trigger_stats().transitionSource.entries[0]
-	return _expect(entry.active and entry.half and Color(entry.r, entry.g, entry.b, entry.alpha) == expected,
+	return _expect(entry.active == active and entry.half == half and Color(entry.r, entry.g, entry.b, entry.alpha) == expected,
 			label + " expected " + str(expected) + " received " + str(entry))
 
 func _check_raw_params(generation: int, id: int) -> bool:
@@ -458,6 +458,28 @@ func _floor_trap(grid: World, area: String, picks: Registry, targets: Targets, e
 			"trap ID could not become an exit again"): return false
 	return _colour(id, Color(0,0,1,0), "exit replaced trap") and (_creation_only or _trigger_view("exit restored", false))
 
+func _sample_trigger_light(grid: World, name: String) -> bool:
+	var path := OS.get_environment("NWNANALOG_WINDOW_AREAS")
+	if not _expect(FileAccess.file_exists(path), "missing DensePerf ClientArea packets"): return false
+	var packets: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var index := grid.generation - 91
+	if not _expect(packets.moduleName == "DensePerf.mod" and packets.areas.size() == 3 and index in [0, 1, 2],
+			"wrong DensePerf trigger sequence"): return false
+	var visit: Dictionary = packets.areas[index]
+	var definition: Dictionary = grid.terrain.definition
+	if not _expect(visit.generation == index + 1 and visit.name == name and visit.area.resRef == name
+			and visit.area.id == grid.area_id and visit.area.tileset == definition.tileset_name
+			and visit.area.width == definition.width and visit.area.height == definition.height,
+			"ClientArea differs from the disclosed exit area"): return false
+	grid.set_meta(&"alloy_area_clock", 18)
+	var clock := preload("res://systems/area_environment.gd").new()
+	grid.add_child(clock)
+	clock.set_process(false)
+	clock.configure({}, grid)
+	clock.source = {"fields":visit.area.fields}
+	var error := preload("res://tools/alloy/tile_pixels_check.gd").sample_area_light(grid, clock, visit.area)
+	return _expect(error.is_empty(), "trigger area clock " + error)
+
 func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targets) -> void:
 	var row: Dictionary = _receipts[area]
 	var id := int(row.id)
@@ -502,10 +524,13 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 		print("DensePerf trap palette confirmed ", grid.generation, " id=", id)
 		_creation_updates(targets, picks, row, grid.generation)
 		return
-	var lights: String = ClassDB.class_call_static(Output.BACKEND, &"area_lights", grid.generation,
-			int(grid.terrain.definition.area.Flags), 0, 0,
-			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
-	if not _expect(lights.is_empty(), "installed transition area lights " + lights): return
+	if ClassDB.class_call_static(Output.BACKEND, &"area_clock_version") == 18:
+		if not _sample_trigger_light(grid, area): return
+	else:
+		var lights: String = ClassDB.class_call_static(Output.BACKEND, &"area_lights", grid.generation,
+				int(grid.terrain.definition.area.Flags), 0, 0,
+				0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
+		if not _expect(lights.is_empty(), "installed transition area lights " + lights): return
 	await physics_frame
 	await physics_frame
 	var ray := PackedVector3Array([Vector3(50,20,1), Vector3(50,20,-1)])
@@ -548,6 +573,15 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	_expect(live.entries.size() == 1 and live.entries[0].r == 0 and live.entries[0].g == 0
 			and live.entries[0].b == 1 and live.entries[0].alpha == 0.25,
 			area + " missing CX hover colour")
+	# Keep the actual hover and positive opacity intact. CX requires both
+	# highlight flags independently before enrolling the outline.
+	for flags in [[0, 1, "highlight off"], [1, 0, "half off"]]:
+		var label: String = flags[2]
+		if not _expect(_highlight(grid.generation, id, flags[0], -2.0, flags[1]).is_empty(), label) \
+				or not _highlight_state(id, bool(flags[0]), 2.0, bool(flags[1]), label) \
+				or not _colour(id, Color(0,0,1,0.25), label, bool(flags[0]), bool(flags[1])) \
+				or not _trigger_view(label, false): return
+	if not _expect(_highlight(grid.generation, id, 1, row.replicated.field40c, 1).is_empty(), "restore hover flags"): return
 	var preference := Color(0.125, 0.75, 0.5)
 	picks.set_hilite_transition_color(preference)
 	var recoloured: Dictionary = _trigger_stats().transitionSource
@@ -669,7 +703,7 @@ func _run() -> void:
 		_expect(_bound_visits == 3 and (not _creation_only or _scene_revokes == 1), "incomplete trigger visits")
 		_expect(_pick_visits == 3, "incomplete native transition pick visits")
 		if not _creation_only:
-			_expect(_lit_views == 24 and _unlit_views == 18, "incomplete native transition submissions")
+			_expect(_lit_views == 24 and _unlit_views == 24, "incomplete native transition submissions")
 		pool.clear()
 		_shutdown_cx()
 	for reason in _failures: push_error(reason)

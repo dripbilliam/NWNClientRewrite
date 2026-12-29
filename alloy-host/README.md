@@ -8,9 +8,9 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 ## What remains
 
-**29 December 2026 · Phase 1, entry #31, trigger highlighting.** The [function inventory](CX-FUNCTIONS.txt) records 34 verified entries, 28 awaiting dependencies and one in progress. Several entries depend on the same startup path, so these counts do not estimate time remaining.
+**29 December 2026 · Phase 1, entry #32, trigger colour and opacity.** The [function inventory](CX-FUNCTIONS.txt) records 35 verified entries, 27 awaiting dependencies and one in progress. Several entries depend on the same startup path, so these counts do not estimate time remaining.
 
-1. **Finish native integration on v0.18.6.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. Two consecutive local DensePerf runs passed entry, travel, disconnect, rejoin and shutdown before the model compiler update. CX now handles the compiler commands and releases the catalog on success and failure. CX ground picking passed both installed Chapter 1 checks and two DensePerf area lifetimes. CX adopted the tileset environment map on each area change and released it on disconnect. Installed tests verified seven Chapter 1 environment visits, shadow ownership through movement and removal, and both DensePerf exit IDs on departure and return. Repeat the live server checks on the updated build when the user game is closed. The isolated server UI passed all 11 outbound updates. Its travel variant still needs the separated pointer events checked under #56. Revisit every affected entry in order and verify native ownership and teardown. This includes picking, environment and shadows, triggers, GUI, cameras, interaction and scene lifetimes.
+1. **Finish native integration on v0.18.6.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. Two consecutive local DensePerf runs passed entry, travel, disconnect, rejoin and shutdown before the model compiler update. CX now handles the compiler commands and releases the catalog on success and failure. CX ground picking passed both installed Chapter 1 checks and two DensePerf area lifetimes. CX adopted the tileset environment map on each area change and released it on disconnect. Installed tests verified seven Chapter 1 environment visits, shadow ownership through movement and removal, and both DensePerf exit IDs on departure and return. CX drew 24 of 48 trigger views and suppressed the other 24 as requested. Repeat the live server checks on the updated build when the user game is closed. The isolated server UI passed all 11 outbound updates. Its travel variant still needs the separated pointer events checked under #56. Revisit every affected entry in order and verify native ownership and teardown. This includes picking, environment and shadows, triggers, GUI, cameras, interaction and scene lifetimes.
 2. **Resume functional checks at #39.** Recheck results invalidated by the update. Verify gameplay, travel, disconnect and rejoin with the server. Resolve missing inputs, content and reported usability issues, including the translucent settings panel.
 3. **Measure performance.** Investigate the walking slowdowns with matched Alloy measurements after the functional checks pass. Verify that improvements preserve gameplay and rendering.
 
@@ -49,6 +49,29 @@ From the project root, with the isolated sources and dependencies ready, supply 
 ```
 
 The first script builds the pristine Rust control. The second builds the standalone runtime and exercises the installed game content. Add `-CheckWindowWorld` for a functional window run on a secondary display with the staged DensePerf module. Only `-InstallClient` publishes the tested host and extension into this checkout. It excludes test profiles, logs and shader caches. The last command verifies the client without launching it. The ordinary graphical launcher repeats that verification. If a source, bundle, runtime file or extension changed, rebuild and repeat the checks before launch. The separate NUI fixture has its own build path.
+
+### Check DensePerf triggers
+
+The headless trigger check uses the installed client, the staged `.cache/alloy-host/denseperf/modules/DensePerf.mod` and the same forward sequence of ClientArea messages as the window check. Run from the project root in a separate PowerShell session with `$install` set as above.
+
+```powershell
+$env:NWNANALOG_CATALOG_TEST_INSTALL = $install
+$env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK = '1'
+$env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = '1'
+$env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = [guid]::NewGuid().ToString('N')
+$env:CX_SELFCHECK = $null
+$env:NWNANALOG_WINDOW_AREAS = Join-Path $PWD '.cache/alloy-host/trigger_areas.json'
+$module = Join-Path $PWD '.cache/alloy-host/denseperf/modules/DensePerf.mod'
+$runtime = Get-Content ./godot-client/tools/alloy/gui-runtime.json -Raw | ConvertFrom-Json
+$executable = Join-Path (Resolve-Path ./godot-client) $runtime.relative
+node ./godot-client/tools/alloy/transition_inputs.mjs
+if ($LASTEXITCODE) { throw 'Failed to decode DensePerf exits.' }
+node ./godot-client/tools/alloy/weather_inputs.mjs --install $install --dense $module --output $env:NWNANALOG_WINDOW_AREAS
+if ($LASTEXITCODE) { throw 'Missing DensePerf area packets.' }
+& $executable --headless --audio-driver Dummy --path ./godot-client --script res://tools/alloy/transition_inputs_check.gd
+```
+
+Append `-- --creation-only` to the last command for pre-camera admission and scene revocation. The full check verifies both highlight flags, hover, withdrawal and return over three area visits.
 
 ### Compile models with CX
 
