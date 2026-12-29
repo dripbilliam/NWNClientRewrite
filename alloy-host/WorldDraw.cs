@@ -108,7 +108,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         int width = hidden ? 640 : 960, height = hidden ? 360 : 540, frames = hidden ? 3 : 120;
         using var resources = new CX.MdlCheck.KeyBif(keyPath);
-        var log = new ExtenderLog { Tap = Console.Error.WriteLine };
+        var log = new ExtenderLog { Tap = Program.PreviewLog };
         var vk = StartHost(log);
         try
         {
@@ -322,7 +322,7 @@ internal static partial class GpuGolden
     {
         const int w = 640, h = 360;
         using var resources = new CX.MdlCheck.KeyBif(keyPath);
-        var log = new ExtenderLog { Tap = Console.Error.WriteLine };
+        var log = new ExtenderLog { Tap = Program.PreviewLog };
         var vk = AlloyRenderer.StartHost(log);
         try
         {

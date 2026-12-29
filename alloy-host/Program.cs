@@ -5,6 +5,20 @@ namespace NWNAnalog.AlloyHost;
 
 internal static partial class Program
 {
+    internal static bool FrameMeasurement(string message) =>
+        message.StartsWith("CasterPass: [casters]", StringComparison.Ordinal) ||
+        message.StartsWith("AlloyRenderer: [alloy] ", StringComparison.Ordinal) ||
+        message.StartsWith("VulkanFrame: [slow]", StringComparison.Ordinal) ||
+        message.StartsWith("VulkanFrame: [vkgpu]", StringComparison.Ordinal) ||
+        message.StartsWith("VulkanFrame: [vkpass]", StringComparison.Ordinal) ||
+        message.StartsWith("VulkanFrame: [vkpipe]", StringComparison.Ordinal);
+
+    internal static void PreviewLog(string message)
+    {
+        if (FrameMeasurement(message) && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1") return;
+        Console.Error.WriteLine(message);
+    }
+
     private static int Main(string[] args)
     {
         if (args is not (["--check-quickbar-profile"] or ["--check-local-windows"] or ["--check-nui-inputs", _, _, _] or ["--check-map-focus", _] or ["--check-inventory-focus"] or ["--check-server-link"] or ["--check-weather"] or ["--check-scene"] or ["--check-vision-clips", _] or ["--check-raster"] or ["--check-raster", _] or
@@ -25,7 +39,7 @@ internal static partial class Program
                 var profile = Path.Combine(Path.GetDirectoryName(typeof(Program).Assembly.Location)!,
                     "host-data", "profile-checks", Guid.NewGuid().ToString("N"));
                 ConfigureDirectories(profile: profile);
-                var log = new ExtenderLog { Tap = Console.Error.WriteLine };
+                var log = new ExtenderLog { Tap = PreviewLog };
                 RustHost.Attach(log);
                 Settings.Load(log);
                 KnobGroup.Log = log;

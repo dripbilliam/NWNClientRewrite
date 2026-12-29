@@ -2235,6 +2235,12 @@ Verified origin/perf/alloy-renderer at f159f7d6b9af2da5e0dec616197c6c73803417bc 
 
 I approve only a read-only NWNAnalog bridge in alloy-host/InstalledTextureFiles.Bridge.cs for the v0.18.6 InstalledScene preview. Bind the existing KeyBif name index, path list and original Table(int) lookup for the single mounted KEY. Pass its physical path, offset, size and type through TexRegistry.ITextureFiles. No mutation, new parser, texture selection, decoding, worker changes, live catalog changes or edits to any CX file. The native registry must handle all requests, failures and retirement.
 
+### 314. Carry forward the three standalone G-buffer allocations for #41
+
+Verified origin/perf/alloy-renderer at 66850dcca425126a2b059b3cdfc71601b72379f0 with matching bundle 1d7112749cdf07e950dd638c290e6288f1ae7c84 before this exception. The original v0.18.6 allocation path passed the 48-lamp window and the lit jar, but the installed dry plc_i05 streaming control emitted three unread writes at SSR before the first emitter step and another three at OIT. In a frame without lighting work CX deliberately returns idle from the deferred pass. Rust records an attachment write even for a discarded store. A dummy light, resetting alias state, switching off effects or ignoring a refusal would change behavior. The private VkSceneTargets drops previous targets on resize and invokes the local Made with fixed lane names. The separate Targets.Bridge.cs trial returned CS1739 on both VkEnsure and VkSceneTargets and CS0103 on Made. No caller or public setting can supply these three arguments.
+
+I approve only the prior three-allocation exception on nwnanalog/update-v0186. Route the three alias arguments of G0, G1 and G2 in managed/Alloy/AlloyRenderer.VkColour.cs through the separate managed/Alloy/AlloyRenderer.GBuffer.Bridge.cs. A standalone build supplies no alias for these three allocations. The game retains the original lanes. Keep creation, failed allocation retries, resizing, memory ownership, G3, all other aliases, passes, shaders and Rust validation intact. No pristine checkout edits.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

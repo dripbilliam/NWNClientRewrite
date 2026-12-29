@@ -276,12 +276,7 @@ public static unsafe partial class LiveClient
             bool functional = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1";
             _log = new ExtenderLog { Tap = message =>
             {
-                if (functional && (message.StartsWith("CasterPass: [casters]", StringComparison.Ordinal) ||
-                                   message.StartsWith("AlloyRenderer: [alloy] ", StringComparison.Ordinal) ||
-                                   message.StartsWith("VulkanFrame: [slow]", StringComparison.Ordinal) ||
-                                   message.StartsWith("VulkanFrame: [vkgpu]", StringComparison.Ordinal) ||
-                                   message.StartsWith("VulkanFrame: [vkpass]", StringComparison.Ordinal) ||
-                                   message.StartsWith("VulkanFrame: [vkpipe]", StringComparison.Ordinal))) return;
+                if (functional && Program.FrameMeasurement(message)) return;
                 file.WriteLine(message);
             } };
 #if NWNANALOG_STANDALONE

@@ -21,7 +21,7 @@ internal static class ViewportCheck
 
     internal static string Run(string key)
     {
-        var log = new ExtenderLog { Tap = Console.Error.WriteLine };
+        var log = new ExtenderLog { Tap = Program.PreviewLog };
         using var resources = new CX.MdlCheck.KeyBif(key);
         var vk = AlloyRenderer.StartHost(log);
         try
@@ -60,6 +60,15 @@ internal static class ViewportCheck
                     throw new InvalidOperationException("The world view lost its clock or active module.");
                 if (!vk.WaitSubmitted()) throw new InvalidOperationException("No submitted view.");
                 FrameRegistry.Global.Run(FramePhase.PostPresent);
+#if NWNANALOG_STANDALONE
+                // The native allocation report names shared images by lane.
+                // Each standalone G-buffer must have its own allocation.
+                var allocations = vk.Largest(256);
+                foreach (var name in new[] { "vk g-buffer 0", "vk g-buffer 1", "vk g-buffer 2" })
+                    if (!allocations.Any(a => a.Name == name && a.Bytes > 0))
+                        throw new InvalidOperationException($"No separate {name} allocation at {w}x{h}.");
+                log.Info($"CX reported three separate G-buffer allocations at {w}x{h}.");
+#endif
                 SeamFrame.Viewport(out var left, out var bottom, out var vw, out var vh);
                 ref readonly var view = ref AlloyCamera.WorldView;
                 DbCamera.Rect(world.Camera, left, bottom, vw, vh, SeamFrame.GuiScale,

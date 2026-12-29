@@ -99,6 +99,19 @@ function Invoke-IntegratedHostCheck([string]$Name, [string[]]$Proof) {
     Write-Output "$Name passed"
 }
 
+function Invoke-InstalledPreview([string]$Mode, [string[]]$Proof, [string[]]$Options = @()) {
+    $log = Join-Path $run "preview-$Mode.txt"
+    & $dotnet "$bin/NWNAnalog.AlloyHost.dll" "--check-$Mode" $Key @Options *> $log
+    if ($LASTEXITCODE -or (Select-String -LiteralPath $log -Pattern 'VkBackend: REFUSED|Unhandled exception' -Quiet)) {
+        Get-Content -LiteralPath $log -Tail 10
+        throw "Installed $Mode failed. See $log"
+    }
+    foreach ($line in $Proof + @('VkBackend: disposed')) {
+        if (!(Select-String -LiteralPath $log -SimpleMatch $line -Quiet)) { throw "Missing $Mode evidence for $line" }
+    }
+    Write-Output "Installed $Mode passed"
+}
+
 # Run only the installed-content window fixture. A network session is checked separately.
 function Invoke-HostWindowCheck {
     $module = Join-Path $root '.cache/alloy-host/denseperf/modules/DensePerf.mod'
@@ -131,6 +144,7 @@ function Invoke-HostWindowCheck {
     if ($screen -lt 0 -or (Get-Process nwmain -ErrorAction SilentlyContinue)) {
         throw 'Defer the window fixture until a secondary monitor is available and the game is closed.'
     }
+    Invoke-InstalledPreview present @('3 presents on secondary display', '0 skipped')
     & $godot --screen $screen --windowed --resolution 1280x800 --path $project --audio-driver Dummy `
         --log-file $log --max-fps 48 --quit-after 5600 --script res://tools/alloy/window_world_check.gd `
         -- --dense --crowd --staged-dense @options 2>&1 | Out-File -LiteralPath "$log.console" -Encoding utf8
@@ -169,6 +183,11 @@ try {
         & $dotnet "$bin/NWNAnalog.AlloyHost.dll" $option *> "$run/$option.txt"
         if ($LASTEXITCODE) { throw "Full host $option failed." }
     }
+    Invoke-InstalledPreview viewport @('CX reported three separate G-buffer allocations at 640x360.',
+        'CX reported three separate G-buffer allocations at 800x600.', 'CX viewport verified across two target changes')
+    Invoke-InstalledPreview draw @('Alloy Vulkan plc_x0_jar.mdl', 'pixels different from background') @('plc_x0_jar')
+    Invoke-InstalledPreview stream @('First-use particle test.', 'Particle preference {"enabled":false',
+        'Particle preference {"enabled":true', 'Alloy Vulkan plc_i05.mdl', 'pixels different from background')
     Invoke-IntegratedHostCheck 'startup_ownership_check' @(
         'Alloy rejected both startup attempts and released ownership', 'Alloy startup ownership verified')
     $env:NWNANALOG_ALLOY_RECORDING_NOTICE = '1'
