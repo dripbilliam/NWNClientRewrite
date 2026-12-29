@@ -31,6 +31,14 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: 
 		var visit: Dictionary = receipts.areas[_visits]
 		if not _check(visit.name == (OUTDOOR if exterior else INDOOR) and visit.generation == _visits + 1,
 				"wrong sky visit"): return false
+		# The same exterior returns with its installed Edge2DA strips. CX
+		# retains the area extent and adds its own border pad to SkyMath.Fit.
+		if _visits == 2:
+			room.border_disabled = LiveWorld.border_disabled_from_network(visit.area)
+			error = room.terrain.publish_alloy_borders(generation, room.tile_borders_enabled, room.border_disabled)
+			if not _check(error.is_empty(), "sky border input " + error): return false
+			error = ClassDB.class_call_static(BACKEND, &"check_borders", generation, 180, 5)
+			if not _check(error.is_empty(), "sky border grid " + error): return false
 		if not _sample_area_light(room, clock, visit.area): return false
 	else:
 		error = ClassDB.class_call_static(BACKEND, &"area_lights", generation, flags, 0, 1,
