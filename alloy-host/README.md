@@ -8,7 +8,7 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 ## What remains
 
-**29 December 2026 · Phase 1, entry #39, GUI pass integration.** The [function inventory](CX-FUNCTIONS.txt) records 61 verified entries, one blocked and one awaiting a dependency. Several entries depend on the same startup path, so these counts do not estimate time remaining.
+**29 December 2026 · Phase 1, entry #39, GUI pass integration.** The [function inventory](CX-FUNCTIONS.txt) records 61 verified entries, #39 in progress and #53 awaiting a dependency. Several entries depend on the same startup path, so these counts do not estimate time remaining.
 
 1. **Finish native integration on v0.18.6.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. Both private DensePerf runs passed with streaming on and off. Across six area entries CX handled inventory tooltips, search, page changes, drag cancellation and Examine. The 16-slot preview and equipment restoration checks also passed. The remaining #39 and #53 dependencies are listed below. One trigger click previously timed out and remains a travel reliability case. Revisit every affected entry in order and verify native ownership and teardown. This includes picking, environment and shadows, triggers, GUI, cameras, interaction and scene lifetimes.
 2. **Resume functional checks at #39.** Recheck results invalidated by the update. Verify gameplay, travel, disconnect and rejoin with the server. Resolve missing inputs, content and reported usability issues, including the translucent settings panel.
@@ -18,7 +18,7 @@ See [the full phase order](GOAL.md#2-mandatory-phase-order) and [the final accep
 
 ### Phase 1 dependencies on 29 December
 
-The project on `origin/main` is at `181d2fe7` and carries standalone CX `b2028ac2`. The isolated v0.18.6 client uses standalone CX `7e246fc4`. The old branch contains 200 commits beyond main. The local integration backup preserves the pending work and the 34 original local changes separately. Section 4 requires the project checkpoint and the exact standalone bundle to be verified on `origin/main` before further exceptions.
+`main` now contains the 200 earlier Alloy commits and the tested v0.18.6 update at `2dfae72e`, including standalone CX `7e246fc4`. Write project changes only on `main`. Before each new exception, verify the checkpoint on `origin/main` and its matching standalone bundle as specified in [section 4](GOAL.md#4-alloy-is-immutable).
 
 | Entry | Evidence | Remaining connection |
 | --- | --- | --- |
