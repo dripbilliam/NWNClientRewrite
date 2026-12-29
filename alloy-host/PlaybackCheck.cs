@@ -43,11 +43,17 @@ internal sealed partial class LiveArea
     // the authored-clip control. These knobs are local to that test process.
     private static void IsolateAuthoredClips()
     {
+        _ = AnimKnobs.G;
         foreach (string key in new[] { "footik", "stride", "footsteps", "syncattach", "lookbody",
-                                       "diagonal", "pivot", "blend", "mass", "follow", "aim" })
-            ((Knob<bool>)KnobGroup.Find("anim." + key)!).V = false;
+#if !NWNANALOG_STANDALONE
+                                       "blend", // Only the v0.16 pose service has this correction.
+#endif
+                                       "diagonal", "pivot", "mass", "follow", "aim" })
+            (KnobGroup.Find("anim." + key) as Knob<bool> ??
+                throw new InvalidOperationException($"Missing animation toggle anim.{key}.")).V = false;
         foreach (string key in new[] { "lean", "hitreact" })
-            ((Knob<float>)KnobGroup.Find("anim." + key)!).V = 0f;
+            (KnobGroup.Find("anim." + key) as Knob<float> ??
+                throw new InvalidOperationException($"Missing animation slider anim.{key}.")).V = 0f;
     }
 
     // Observations only. Re-read the slots after every advance, since removing a

@@ -96,6 +96,7 @@ internal sealed partial class LiveArea
 #if !NWNANALOG_STANDALONE
             _placeables.Remove(obj);
 #endif
+            _staticProgramOwners.Remove(obj);
             _props.Remove(id);
         }
     }

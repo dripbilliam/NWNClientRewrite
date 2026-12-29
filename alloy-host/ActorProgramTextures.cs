@@ -11,17 +11,18 @@ internal sealed class ActorProgramTextures
     private readonly HashSet<DbId> _pending = new();
     internal IReadOnlySet<DbId> Pending => _pending;
 
-    internal void Replace(DbId obj, string resref)
+    internal int Replace(DbId obj, string resref)
     {
         if (!SceneDb.Objects.Valid(obj)) throw new InvalidOperationException("Retired programmed texture owner.");
         if (string.IsNullOrWhiteSpace(resref) || resref.AsSpan().IndexOfAny('.', '/', '\\') >= 0)
             throw new InvalidDataException("Invalid programmed texture.");
         // CX traverses the grafts of the original Gob itself. A material
         // may reserve slot zero, so only CX can decide which parts change.
-        if (DbAnim.Grafted(obj.Index)) return;
+        if (DbAnim.Grafted(obj.Index)) return 0;
         int count = ObjectTex.Replace(obj, null, resref);
         TexRegistry.CheckCatalogAccess();
         if (count > 0) _pending.Add(obj);
+        return count;
     }
 
     internal static void Restore(DbId obj, string appearance, bool plt)

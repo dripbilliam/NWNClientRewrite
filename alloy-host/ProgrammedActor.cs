@@ -14,7 +14,7 @@ public static unsafe partial class LiveClient
         {
             var area = CurrentArea(generation, id);
             var obj = area.AnimationOwner((uint)id, index);
-            area.ProgramTextures.Replace(obj, Text(name));
+            area.ReplaceWorldTexture(obj, Text(name));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -27,7 +27,7 @@ public static unsafe partial class LiveClient
         {
             var area = CurrentArea(generation, id);
             var obj = area.AnimationOwner((uint)id, index);
-            ActorProgramTextures.Restore(obj, Text(bitmap), Flag(isPlt));
+            area.RestoreWorldTexture(obj, Text(bitmap), Flag(isPlt));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -48,6 +48,22 @@ public static unsafe partial class LiveClient
 internal sealed partial class LiveArea
 {
     internal readonly ActorProgramTextures ProgramTextures = new();
+
+    // A static Gob outlives its gameplay disclosure. Remember only which
+    // disclosures owe CX a restore, never a texture, material or slot.
+    private readonly HashSet<DbId> _staticProgramOwners = new();
+
+    internal void ReplaceWorldTexture(DbId obj, string name)
+    {
+        if (ProgramTextures.Replace(obj, name) > 0 && SceneDb.HitObjStatic[obj.Index])
+            _staticProgramOwners.Add(obj);
+    }
+
+    internal void RestoreWorldTexture(DbId obj, string bitmap, bool isPlt)
+    {
+        ActorProgramTextures.Restore(obj, bitmap, isPlt);
+        _staticProgramOwners.Remove(obj);
+    }
 
     // ChunkModel keeps matching attachment points from the retiring body.
     // CX takes world positions and retains the replacement's own orientation.

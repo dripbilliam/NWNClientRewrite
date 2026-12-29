@@ -9,6 +9,18 @@ const ICE := 465
 
 const CHEST := 742
 const DOOR := 741
+const SCENERY := 743
+
+func _ready_actor(id: int, source: Dictionary, instance: Node3D) -> void:
+	if id != SCENERY:
+		super._ready_actor(id, source, instance)
+		return
+	# A ClientArea placement can carry a server effect without being a selection target.
+	var eligible := Interaction.eligible(source, _world.area_id)
+	_registry.register_native(id, {"id":id, "type":source.objectType, "eligible":eligible}, instance)
+	_check(source.has("staticState") and not eligible and not _registry._owner_pickable(id)
+			and not _registry.native_owners.has(id) and not _registry.native_bounds.has(id)
+			and instance.find_children("*", "CollisionObject3D", true, false).is_empty(), "Static chest became selectable")
 
 func _prepare_pose_world(generation: int, area_id: int = AREA_ID) -> void:
 	super._prepare_pose_world(generation, area_id)
@@ -21,9 +33,21 @@ func _props() -> bool:
 				"doorOpenState":0, "animation":22}},
 		{"id":CHEST, "objectType":9, "areaId":AREA_ID, "nativeLifetime":2, "clientKnownLifetime":2,
 			"replicated":{"position":[7,5,0], "orientation":[0,1,0], "appearance":7, "field264":true, "animation":76}}]
+	if not await _admit_props(rows): return false
+	for id in [DOOR, CHEST]:
+		var instance = _world.instances[id]
+		instance.set_process(false)
+		instance.rigs.set_process(false)
+		instance.rigs._update(0.0)
+	return true
+
+func _admit_props(rows: Array) -> bool:
 	_world.receive_delta(rows, [], WIZARD_ID)
 	var stream := World.Objects.new()
-	var keys := {DOOR:_world.desired[DOOR].key, CHEST:_world.desired[CHEST].key}
+	var keys := {}
+	for row: Dictionary in rows:
+		if not _check(_world.desired.has(row.id), "Missing gameplay disclosure " + str(row.id)): return false
+		keys[row.id] = _world.desired[row.id].key
 	stream.publication_keys = keys
 	stream.admission_parent = _world
 	stream.entry_publication_allowed = _world.can_publish_entry_object.bind(-1)
@@ -38,14 +62,8 @@ func _props() -> bool:
 		_world._profile_process(0.0)
 		if _world.batches.is_empty(): break
 		await process_frame
-	if not _check(_world.instances.has_all([DOOR, CHEST]) and _world.stats.errors.is_empty(),
-			"Door/chest admission " + str(_world.stats.errors)): return false
-	for id in [DOOR, CHEST]:
-		var instance = _world.instances[id]
-		instance.set_process(false)
-		instance.rigs.set_process(false)
-		instance.rigs._update(0.0)
-	return true
+	return _check(_world.instances.has_all(keys.keys()) and _world.stats.errors.is_empty(),
+			"Door/chest admission " + str(_world.stats.errors))
 
 func _event(id: int, visual: int, action: String, stale := false) -> bool:
 	var source: Dictionary = _world.desired[id].object
@@ -97,6 +115,33 @@ func _populate() -> bool:
 	_world.receive_delta([], [], WIZARD_ID)
 	return await _props()
 
+# ClientArea keeps this placement when its gameplay disclosure ends.
+# Reuse the installed chest model with a separate static owner.
+func _retained_scenery() -> bool:
+	var model: String = _world.instances[CHEST].get_meta(World.Objects.MODEL_RESREF_META)
+	if not _ok(ClassDB.class_call_static(BACKEND, &"place_static", GENERATION, SCENERY, model,
+			8.0, 5.0, 0.0, 0.0, 0.0, 0.0, 1.0)): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"check_program_texture", GENERATION, SCENERY, "")): return false
+	for disclosure in [3, 4, 5]:
+		var row := {"id":SCENERY, "objectType":9, "areaId":AREA_ID, "nativeLifetime":3, "clientKnownLifetime":disclosure,
+				"staticState":{"id":SCENERY, "appearance":7, "position":[8,5,0], "orientation":[0,1,0]}}
+		if not await _admit_props([row]): return false
+		if not _check(_presenter._sync_props(_world) and _presenter.owns_prop(SCENERY, _world.instances[SCENERY])
+				and _fx.active_actor_texture(SCENERY).is_empty(), "Static chest inherited a program " + _presenter._fault): return false
+		if not _ok(ClassDB.class_call_static(BACKEND, &"check_program_texture", GENERATION, SCENERY, "")): return false
+		if disclosure == 3:
+			if not _event(SCENERY, PETRIFY, "A") or not _ok(ClassDB.class_call_static(BACKEND,
+					&"check_program_texture", GENERATION, SCENERY, "vdu_tex_stone")): return false
+		elif disclosure == 4:
+			# Withdraw the second program before its first presentation.
+			if not _event(SCENERY, ICE, "A"): return false
+		_world.receive_delta([], [SCENERY], WIZARD_ID)
+		if not _check(_presenter._sync_props(_world) and not _world.instances.has(SCENERY),
+				"Withdraw static chest " + _presenter._fault): return false
+		_fx.advance(0.016)
+		if not _ok(ClassDB.class_call_static(BACKEND, &"check_program_texture", GENERATION, SCENERY, "")): return false
+	return _expect(CHEST)
+
 func _sequence() -> void:
 	if not await _populate(): return
 	_fx = Effects.new()
@@ -110,6 +155,7 @@ func _sequence() -> void:
 	if not _check(_fx.tables_ready(), "Installed visualeffects, progfx and appearance tables"): return
 	if not _open_pose() or not _check(_presenter._sync_props(_world) and _presenter._sync_actors(_world, 0.0), _presenter._fault): return
 	if not _expect(WIZARD_ID) or not _expect(TRANSFER_ID): return
+	if not _expect(CHEST) or not await _retained_scenery(): return
 	if not _event(WIZARD_ID, PETRIFY, "A") or not _expect(WIZARD_ID, "vdu_tex_stone"): return
 	if not _expect(TRANSFER_ID) or not _event(WIZARD_ID, PETRIFY, "D", true) or not _expect(WIZARD_ID, "vdu_tex_stone"): return
 	if not _event(WIZARD_ID, ICE, "A") or not _expect(WIZARD_ID, "vdu_tex_ice"): return

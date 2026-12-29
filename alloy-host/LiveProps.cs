@@ -152,7 +152,12 @@ internal sealed partial class LiveArea
         ClearHighlight(obj);
         // A gameplay instance can be withdrawn or replaced while the
         // terrain cell keeps its original ClientArea placement.
-        if (SceneDb.HitObjStatic[obj.Index]) { ReleaseEffectAnchor(obj); return; }
+        if (SceneDb.HitObjStatic[obj.Index])
+        {
+            if (_staticProgramOwners.Contains(obj)) RestoreWorldTexture(obj, "", false);
+            ReleaseEffectAnchor(obj);
+            return;
+        }
         _props.Remove(id);
         FreeProp(obj);
     }
@@ -179,6 +184,7 @@ internal sealed partial class LiveArea
             else _placeables.Remove(obj);
 #endif
         }
+        _staticProgramOwners.Clear();
         _props.Clear();
     }
 }
