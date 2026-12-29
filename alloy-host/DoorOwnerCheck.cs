@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
+using CX.Alloy.Seam;
+using CX.Engine;
 using CX.Framework;
 
 namespace NWNAnalog.AlloyHost;
@@ -23,6 +25,35 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
+    // Negative control immediately before withdrawal. Submit a raised hatch
+    // through the original Gob setter without a game-owned channel reader.
+    private static unsafe void CheckUnboundDoor(ExtenderLog log, DbId door)
+    {
+        nint shell = Facade.ObjectShell(door);
+        if (shell == 0 || Facade.ObjectId(shell) != door || VisualXform.Size != 640)
+            throw new InvalidOperationException("Missing door visual declaration.");
+        var get = (delegate* unmanaged<nint, nint>)GobSlot(shell, 29);
+        var set = (delegate* unmanaged<nint, nint, void>)GobSlot(shell, 28);
+        byte* data = stackalloc byte[VisualXform.Size];
+        new ReadOnlySpan<byte>((void*)get(shell), VisualXform.Size).CopyTo(new Span<byte>(data, VisualXform.Size));
+        var pitch = new LerpFloat((nint)data + 4 * VisualXform.Stride);
+        var lift = new LerpFloat((nint)data + 8 * VisualXform.Stride);
+        pitch.Value = pitch.From = 90;
+        lift.Value = lift.From = 3.5f;
+        set(shell, (nint)data);
+        var p = SceneDb.ObjPos[door.Index];
+        var q = SceneDb.ObjRot[door.Index];
+        float s = SceneDb.ObjScale[door.Index];
+        VisualXform.Adjust(shell, ref p, ref q, ref s, out _);
+        bool stored = new ReadOnlySpan<byte>((void*)get(shell), VisualXform.Size)
+            .SequenceEqual(new ReadOnlySpan<byte>(data, VisualXform.Size));
+        log.Info($"CX door unbound setter stored={stored} raw={SceneDb.ObjPos[door.Index]} adjusted={p} " +
+            $"refresh={EngineFn.LerpFloatRefresh != null} sample={EngineFn.LerpFloatLerped != null}");
+        if (!stored || EngineFn.LerpFloatRefresh != null || EngineFn.LerpFloatLerped != null ||
+            p != SceneDb.ObjPos[door.Index] || q != SceneDb.ObjRot[door.Index])
+            throw new InvalidOperationException("Unexpected unbound door input. Recheck native sampler availability.");
+    }
+
     private DbId _checkedDoor;
 
     internal void CheckDoorOwner(ExtenderLog log, uint id, string stage)
@@ -53,6 +84,7 @@ internal sealed partial class LiveArea
             !CX.Alloy.DoorFade.LocalBounds(o, out var low, out var high, out _, out _) ||
             !float.IsFinite((high - low).LengthSquared()) || low == high)
             throw new InvalidDataException($"Invalid native door {id} at {stage}.");
+        if (stage == "unbound") CheckUnboundDoor(log, door);
         float expected = stage switch
         {
             "closed" or "recovered" => 1f,

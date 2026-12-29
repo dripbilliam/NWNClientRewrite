@@ -112,6 +112,7 @@ func _picks() -> void:
 
 func _exercise() -> void:
 	var eligible := [DOOR_ID, CHEST_ID]
+	if not _ok(ClassDB.class_call_static(BACKEND, &"check_door_owner", GENERATION, DOOR_ID, "unbound")): return
 	if not _check(_door_model.set_presentation_draw_enabled(false), "conceal door"): return
 	if not _sync_picks() or not _target(eligible, CHEST_ID, "retired door in eligibility list"): return
 	if not _check(_door_model.set_presentation_draw_enabled(true), "readmit door"): return
