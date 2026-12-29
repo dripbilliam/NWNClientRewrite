@@ -68,53 +68,67 @@ static func collect(folder: String, catalog, text) -> Array:
 	owner.free()
 	return result
 
-# Replay the original CC3 through the current producer in its own disclosure
-# scope. No fields from the other reports identify this creature.
-static func damage_receipt(wire: Dictionary, catalog, text) -> Dictionary:
-	var frame: Dictionary = wire.frame
-	var row: Dictionary = wire.row
-	var targets: Dictionary = frame.message.nativeFloatyTargets
+# Keep independent captures in their own disclosure scope. An attack
+# and its following damage can route to different objects in that scope.
+static func gameplay_receipts(wires: Array, catalog, text) -> Array:
+	const Creature = preload("res://systems/native_data/creature_appearance.gd")
+	const Props = preload("res://systems/native_render/object_stream.gd")
 	var tables := {}
 	for name in preload("res://systems/native_render/creature_stream.gd").ACTOR_RULE_TABLES:
 		tables[name] = TwoDA.new().parse(catalog.get_resource(name, 2017).get_string_from_ascii())
-	var appearance := preload("res://systems/native_data/creature_appearance.gd").new()
-	var plan := appearance.plan(row, tables)
-	if plan.is_empty(): return {}
-	var pieces := preload("res://systems/native_data/creature_appearance.gd").body_pieces(plan)
-	if pieces.is_empty(): return {}
-	var model := preload("res://systems/native_data/creature_appearance.gd").available_model(pieces[0], catalog)
-	if model.is_empty(): return {}
+	var models := {}
+	for wire in wires:
+		var row: Dictionary = wire.row
+		var model := ""
+		if row.objectType == 5:
+			var plan := Creature.new().plan(row, tables)
+			if plan.is_empty(): return []
+			var pieces := Creature.body_pieces(plan)
+			if pieces.is_empty(): return []
+			model = Creature.available_model(pieces[0], catalog)
+		elif row.objectType == 9:
+			var props := TwoDA.new().parse(catalog.get_resource("placeables", 2017).get_string_from_ascii())
+			model = Props.appearance_model(Props.appearance_row(props, int(row.replicated.appearance)))
+		if model.is_empty() or not catalog.has_resource(model, 2002): return []
+		models[int(row.id)] = model
 
+	var targets: Dictionary = wires[0].frame.message.nativeFloatyTargets
 	var observed := []
 	var ui := preload("res://systems/native_gameplay_ui.gd").new()
-	ui.generation = int(frame.generation)
-	ui.area_id = int(row.areaId)
+	ui.generation = int(wires[0].frame.generation)
+	ui.area_id = int(wires[0].row.areaId)
 	ui.native_connection_query = func(): return targets.connection
 	ui.alloy_party = true
 	var previous: Dictionary = text.objects
 	text.objects = {}
 	ui.text = text
-	ui._update_disclosures([row], [])
 	var plates := Plates.new()
 	plates.setup(ui)
 	plates.combat_received.connect(func(scope: Array, who: Array, line: PackedByteArray, font: String, colour: Vector3):
-		if scope != [int(targets.connection), ui.generation, ui.area_id] \
-				or who != Plates.Anchor.witness(ui.overhead_source(int(row.id))): return
+		var row: Dictionary = ui.overhead_source(who[0])
+		if scope != [int(targets.connection), ui.generation, ui.area_id] or who != Plates.Anchor.witness(row): return
 		var note := _note(who[0], line, font, colour)
 		note.witness = who
 		note.area = ui.area_id
 		note.type = int(row.objectType)
 		note.position = row.replicated.position
-		note.model = model
+		note.model = models[who[0]]
 		observed.append(note))
 	var feedback := Feedback.new()
 	feedback.text = text
 	feedback.combat_text = plates.combat_feedback
-	feedback.format(frame.message)
-	var queued := plates.pending_combat_inputs()
-	ui._update_disclosures([], [int(row.id)])
-	var retained := plates.pending_combat_inputs()
+	for wire in wires:
+		ui._update_disclosures([wire.row], [])
+		feedback.format(wire.frame.message)
+		if observed.size() != plates.pending_combat_inputs() or observed.is_empty() or observed.back().id != wire.row.id:
+			observed.clear()
+			break
+	var remaining := wires.size()
+	for index in range(wires.size() - 1, -1, -1):
+		ui._update_disclosures([], [int(wires[index].row.id)])
+		remaining -= 1
+		if plates.pending_combat_inputs() != remaining: observed.clear()
 	plates.close()
 	ui.free()
 	text.objects = previous
-	return observed[0] if observed.size() == 1 and queued == 1 and retained == 0 else {}
+	return observed if observed.size() == wires.size() else []

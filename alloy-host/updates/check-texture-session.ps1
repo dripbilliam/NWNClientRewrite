@@ -12,6 +12,7 @@ param(
     [string]$PlateActor,
     [string]$CombatReports,
     [string]$CombatWire,
+    [string]$AttackWire,
     [switch]$CheckMissingWaterNoise,
     [switch]$CheckMovies,
     [switch]$MenuOnly
@@ -102,6 +103,11 @@ $env:NWNANALOG_PLATE_ACTOR = $null
 if ($PlateActor) {
     if (!$CheckPlateInput) { throw 'The disclosed actor needs the installed plate inputs.' }
     $env:NWNANALOG_PLATE_ACTOR = (Resolve-Path -LiteralPath $PlateActor).Path
+}
+$env:NWNANALOG_ATTACK_WIRE = $null
+if ($AttackWire) {
+    if (!$CombatReports) { throw 'Attack packet checks need the combat tables and packet inputs.' }
+    $env:NWNANALOG_ATTACK_WIRE = (Resolve-Path -LiteralPath $AttackWire).Path
 }
 $env:NWNANALOG_COMBAT_WIRE = $null
 if ($CombatWire) {
@@ -1055,6 +1061,9 @@ foreach ($sessionLog in $log,$modelLog) {
     if (($CombatReports -and @(Select-String -LiteralPath $sessionLog -SimpleMatch 'CX combat stats banner=6 withdrawn=5 expired=1 duplicates=refused').Count -ne 2) -or
         ($CombatWire -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX combat stats pending=1 hidden=quiet single=[1-9]\d* stacked=[1-9]\d* rows=2 withdrawn=3$').Count -ne 2)) {
         throw 'Missing combat slot and batch diagnostic checks.'
+    }
+    if ($AttackWire -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX combat attack packets=28/31/36 banner=[1-9]\d* damage=[1-9]\d* chest=withdrawn attacker=retained$').Count -ne 2) {
+        throw 'Missing mixed attack and placeable damage checks.'
     }
     if ($CombatWire -and @(Select-String -LiteralPath $sessionLog -Pattern '^CX combat damage packet=191 vertices=[1-9]\d* stale=2 retired=quiet hidden=quiet missing=quiet behind=quiet restored=1 withdrawn=1$').Count -ne 2) {
         throw 'Missing isolated original CC3 projection and exact retirement.'

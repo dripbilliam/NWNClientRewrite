@@ -246,7 +246,7 @@ func exercise(fixture: Dictionary, install: String) -> void:
 	speech.clear()
 	delivered.clear()
 	_highlight_order(current, tell, following)
-	exercise_quick(fixture.quick, current, install, fixture.get("combat", {}))
+	exercise_quick(fixture.quick, current, install, fixture.get("combat", {}), fixture.get("attack", []))
 
 func _highlight_order(current: Dictionary, tell: Dictionary, following: Dictionary) -> void:
 	var keys := preload("res://systems/native_key_bindings.gd").new()
@@ -372,7 +372,7 @@ func _tab_feedback(current: Dictionary, actor: Dictionary) -> Dictionary:
 	ui.free()
 	return receipt
 
-func exercise_quick(quick: Dictionary, current: Dictionary, install: String, wire: Dictionary) -> void:
+func exercise_quick(quick: Dictionary, current: Dictionary, install: String, wire: Dictionary, attack: Array) -> void:
 	var catalog := Catalog.new()
 	if not catalog.mount_install(install):
 		check(false, "Mount original sound set catalog")
@@ -396,9 +396,13 @@ func exercise_quick(quick: Dictionary, current: Dictionary, install: String, wir
 		check(received.size() == 2, "Original combat damage and scripted banner")
 		damage_bands.combat = received
 		if not wire.is_empty():
-			var actual := preload("res://tools/alloy/combat_packet_check.gd").damage_receipt(wire, catalog, text)
-			check(not actual.is_empty(), "Original CC3 through current host and disclosed actor")
-			damage_bands.damageReceipt = actual
+			var actual := preload("res://tools/alloy/combat_packet_check.gd").gameplay_receipts([wire], catalog, text)
+			check(actual.size() == 1, "Original CC3 through current host and disclosed actor")
+			if actual.size() == 1: damage_bands.damageReceipt = actual[0]
+		if not attack.is_empty():
+			var pair := preload("res://tools/alloy/combat_packet_check.gd").gameplay_receipts(attack, catalog, text)
+			check(pair.size() == 2 and pair[0].type == 5 and pair[1].type == 9, "Original CC5 source and CC3 placeable")
+			damage_bands.attackReceipts = pair
 	var disclosure := OS.get_environment("NWNANALOG_PLATE_ACTOR")
 	if not disclosure.is_empty():
 		var capture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(disclosure))

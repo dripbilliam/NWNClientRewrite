@@ -323,14 +323,7 @@ internal sealed partial class LiveArea
         if (!SceneDb.Objects.Valid(root) || SceneDb.ObjScene[root.Index] != Scene ||
             SceneDb.ObjModel[root.Index] is not { } model)
             throw new InvalidDataException($"Stale CX nameplate model for {id}.");
-        string hook = kind == NameplateNative.TypeCreature ? "HeadConjure" :
-            (model.Name.Length > 4 ? model.Name[4..] : "") + "_head_hit";
-        int node = model.Find(hook);
-        if (node < 0) return true;
-        Vector3 point = DbAnim.ModelRestPosition(model, node);
-        if (!float.IsFinite(point.LengthSquared()))
-            throw new InvalidDataException($"Invalid {hook} rest position on {model.Name}.");
-        rest = point;
+        rest = PlateModelHook.Rest(model, kind);
         return true;
     }
 }

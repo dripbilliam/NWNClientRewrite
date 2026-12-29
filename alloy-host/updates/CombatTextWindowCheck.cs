@@ -117,6 +117,7 @@ internal static class CombatTextWindowCheck
                 CombatTextReceiptCheck.Damage(log, camera, present);
             }
             finally { CombatTextService.ReleaseStandalone(); }
+            CombatTextReceiptCheck.Attack(log, camera, present);
             if (!UiHost.Windows.SequenceEqual(before) || CombatTextKnobs.G.Status != null ||
                 TextRig.Asks(CombatTextKnobs.Text.Typeface.V, original))
                 throw new InvalidDataException("Combat text reentry retained the window or face.");

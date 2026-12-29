@@ -299,36 +299,114 @@ internal static class CombatTextReceiptCheck
         var model = ModelCache.Acquire(modelName) ?? throw new InvalidDataException("Missing combat model.");
         try
         {
-            int head = model.Find("HeadConjure");
-            if (head < 0) throw new InvalidDataException("Missing combat model head.");
-            source.Anchor = source.Position + DbAnim.ModelRestPosition(model, head);
+            var point = PlateModelHook.Rest(model, source.Type)
+                ?? throw new InvalidDataException($"No combat hook on {modelName}.");
+            source.Anchor = source.Position + point;
         }
         finally { ModelCache.Release(model); }
     }
 
-    private sealed record DamageSource(uint Id, byte[] Line, string Font, float[] Rgb, long[] Witness,
+    private sealed record Subject(uint Id, byte[] Line, string Font, float[] Rgb, long[] Witness,
         uint Area, byte Type, float[] Position, string Model);
 
-    internal static void Damage(ExtenderLog log, DbId camera, Action present)
+    private static PlateObject Disclosed(Subject note)
     {
-        if (Environment.GetEnvironmentVariable("NWNANALOG_COMBAT_WIRE") is not { Length: > 0 }) return;
-        string path = Environment.GetEnvironmentVariable("NWNANALOG_PLATE_RECEIPTS")!;
-        using var data = JsonDocument.Parse(File.ReadAllBytes(path + ".bands"));
-        var note = data.RootElement.GetProperty("damageReceipt").Deserialize<DamageSource>(JsonSerializerOptions.Web)!;
-        if (note.Id != uint.MaxValue || note.Area != 2147483685 || note.Type != 5 || note.Model != "pme0" ||
-            note.Witness is not [uint.MaxValue, > 0, > 0] || note.Position.Length != 3 ||
-            !note.Position.All(float.IsFinite) || !note.Rgb.SequenceEqual(new float[] { 1, 1, 1 }) ||
-            !note.Line.AsSpan().SequenceEqual(Convert.FromBase64String("PGP/ZgE+MTwvYz4=")) ||
-            note.Font != "fnt_floaty_smal" || !CombatTextNative.IsDamageFont(note.Font))
-            throw new InvalidDataException("Unexpected current damage receipt.");
+        if (note.Witness.Length != 3 || note.Witness[0] != note.Id || note.Witness[1] <= 0 ||
+            note.Witness[2] <= 0 || note.Position.Length != 3 || !note.Position.All(float.IsFinite) ||
+            !note.Rgb.SequenceEqual(new float[] { 1, 1, 1 }))
+            throw new InvalidDataException("Invalid scoped combat input.");
         var source = new PlateObject
         {
             Area = note.Area, Type = note.Type, Id = note.Id, Visible = true,
             NativeLifetime = note.Witness[1], KnownLifetime = note.Witness[2],
             Position = new(note.Position[0], note.Position[1], note.Position[2])
         };
-        var key = source.Identity;
         Head(source, note.Model);
+        return source;
+    }
+
+    private static bool CaptureNote(PlateObject source, Subject note)
+        => CombatTextService.CaptureStandalone(source, note.Line, Encoding.Latin1.GetBytes(note.Font),
+            new Vec3 { X = note.Rgb[0], Y = note.Rgb[1], Z = note.Rgb[2] });
+
+    internal static void Attack(ExtenderLog log, DbId camera, Action present)
+    {
+        if (Environment.GetEnvironmentVariable("NWNANALOG_ATTACK_WIRE") is not { Length: > 0 }) return;
+        string path = Environment.GetEnvironmentVariable("NWNANALOG_PLATE_RECEIPTS")!;
+        using var data = JsonDocument.Parse(File.ReadAllBytes(path + ".bands"));
+        var notes = data.RootElement.GetProperty("attackReceipts").Deserialize<Subject[]>(JsonSerializerOptions.Web)!;
+        if (notes is not [{ Id: uint.MaxValue, Type: 5, Model: "pmh0", Font: "", Area: 2147483649 },
+            { Id: 2147483666, Type: 9, Model: "plc_a08", Font: "fnt_floaty_smal", Area: 2147483649 }] ||
+            Encoding.Latin1.GetString(notes[0].Line) != "*Critical Hit!*" ||
+            !notes[1].Line.AsSpan().SequenceEqual(Convert.FromBase64String("PGP/ZgE+MjQ8L2M+")))
+            throw new InvalidDataException("Unexpected received CC5 or placeable damage.");
+        var attacker = Disclosed(notes[0]);
+        var chest = Disclosed(notes[1]);
+        var input = new PlateInput { Camera = camera, Area = attacker.Area };
+        input.Objects.Add(attacker.Id, attacker);
+        input.Objects.Add(chest.Id, chest);
+        var pos = DbCamera.PosOf(camera);
+        var rot = DbCamera.RotOf(camera);
+        NameplateWindowCheck.Inactive();
+        CombatTextStatsCheck.Detached();
+        CombatTextService.InstallStandalone(log);
+        try
+        {
+            CombatTextStatsCheck.Begin();
+            var window = CX.Ui.UiHost.Windows.Single(w => w.DrawContent?.Method.DeclaringType == typeof(CombatTextService));
+            int Draw() => InteractFeedbackCheck.Vertices(window, present);
+            NameplateService.InstallStandalone(log, input);
+            try
+            {
+                DbCamera.SetOrientation(camera, System.Numerics.Quaternion.Identity);
+                DbCamera.SetPosition(camera, attacker.Anchor!.Value + System.Numerics.Vector3.UnitZ * 10);
+                present();
+                Live(0);
+                var point = chest.Anchor;
+                chest.Anchor = null;
+                if (CaptureNote(chest, notes[1])) throw new InvalidDataException("Admitted chest without bubble input.");
+                chest.Anchor = point;
+                if (!CaptureNote(attacker, notes[0]) || !CaptureNote(chest, notes[1]) ||
+                    CombatTextService.StandalonePendingCount != 2)
+                    throw new InvalidDataException("Missing original attack or following damage.");
+                int combined = Draw();
+                Live(2);
+                int banner = CombatTextStatsCheck.Attack(attacker.Identity, chest.Identity, combined);
+                var key = chest.Identity;
+                if (CombatTextService.WithdrawStandalone(key.Id, key.NativeLifetime, key.KnownLifetime) != 1 ||
+                    !input.Objects.Remove(key.Id) || CaptureNote(chest, notes[1]))
+                    throw new InvalidDataException("The removed chest kept its combat receipt.");
+                int remaining = Draw();
+                Live(1);
+                if (remaining != banner || CombatTextService.StandaloneIds() is not [uint.MaxValue])
+                    throw new InvalidDataException("Withdrawal of the chest changed the attacker's banner.");
+                CombatTextStatsCheck.Attack(attacker.Identity, null, remaining);
+                Console.WriteLine($"CX combat attack packets=28/31/36 banner={banner} damage={combined - banner} chest=withdrawn attacker=retained");
+            }
+            finally { NameplateService.ReleaseStandalone(); }
+        }
+        finally
+        {
+            DbCamera.SetPosition(camera, pos);
+            DbCamera.SetOrientation(camera, rot);
+            CombatTextService.ReleaseStandalone();
+        }
+        CombatTextStatsCheck.Detached();
+        NameplateWindowCheck.Inactive();
+    }
+
+    internal static void Damage(ExtenderLog log, DbId camera, Action present)
+    {
+        if (Environment.GetEnvironmentVariable("NWNANALOG_COMBAT_WIRE") is not { Length: > 0 }) return;
+        string path = Environment.GetEnvironmentVariable("NWNANALOG_PLATE_RECEIPTS")!;
+        using var data = JsonDocument.Parse(File.ReadAllBytes(path + ".bands"));
+        var note = data.RootElement.GetProperty("damageReceipt").Deserialize<Subject>(JsonSerializerOptions.Web)!;
+        if (note.Id != uint.MaxValue || note.Area != 2147483685 || note.Type != 5 || note.Model != "pme0" ||
+            !note.Line.AsSpan().SequenceEqual(Convert.FromBase64String("PGP/ZgE+MTwvYz4=")) ||
+            note.Font != "fnt_floaty_smal" || !CombatTextNative.IsDamageFont(note.Font))
+            throw new InvalidDataException("Unexpected current damage receipt.");
+        var source = Disclosed(note);
+        var key = source.Identity;
         var anchor = source.Anchor!.Value;
         var input = new PlateInput { Camera = camera, Area = source.Area };
         input.Objects.Add(source.Id, source);
@@ -358,8 +436,7 @@ internal static class CombatTextReceiptCheck
             if (life.Enforced || !life.Enforce("6000")) throw new InvalidDataException("No damage duration hold.");
             try
             {
-                var colour = new Vec3 { X = note.Rgb[0], Y = note.Rgb[1], Z = note.Rgb[2] };
-                bool Capture() => CombatTextService.CaptureStandalone(source, note.Line, Encoding.Latin1.GetBytes(note.Font), colour);
+                bool Capture() => CaptureNote(source, note);
                 if (!Capture() || CombatTextService.StandalonePendingCount != 1)
                     throw new InvalidDataException("Missing CC3 capture.");
                 CombatTextStatsCheck.Check(key, FloatyKind.Damage, 1, 0, 0, 0, pending: 1, submitted: 0);

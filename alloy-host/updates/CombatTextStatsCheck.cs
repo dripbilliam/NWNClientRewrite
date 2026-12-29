@@ -39,6 +39,30 @@ internal static class CombatTextStatsCheck
         return sample;
     }
 
+    internal static int Attack(PlateIdentity attacker, PlateIdentity? chest, int recorded)
+    {
+        var sample = Read();
+        var rows = sample.GetProperty("rows");
+        int banner = sample.GetProperty("bannerVertices").GetInt32();
+        int damage = sample.GetProperty("damageVertices").GetInt32();
+        bool Matches(int index, PlateIdentity key, FloatyKind kind, int count)
+        {
+            var row = rows[index];
+            return row.GetProperty("vertices").GetInt32() == count && row.GetProperty("stack").GetInt32() == 0 &&
+                row.GetProperty("kind").GetString() == kind.ToString() && row.GetProperty("id").GetUInt32() == key.Id &&
+                row.GetProperty("nativeLifetime").GetInt64() == key.NativeLifetime &&
+                row.GetProperty("knownLifetime").GetInt64() == key.KnownLifetime;
+        }
+        if (sample.GetProperty("damage").GetInt64() != 1 || sample.GetProperty("banners").GetInt64() != 1 ||
+            sample.GetProperty("pending").GetInt32() != 0 || sample.GetProperty("expired").GetInt64() != 0 ||
+            sample.GetProperty("withdrawn").GetInt64() != (chest.HasValue ? 0 : 1) ||
+            rows.GetArrayLength() != (chest.HasValue ? 2 : 1) || banner + damage != recorded || banner <= 0 ||
+            !Matches(0, attacker, FloatyKind.Banner, banner) ||
+            (chest is { } key ? damage <= 0 || !Matches(1, key, FloatyKind.Damage, damage) : damage != 0))
+            throw new InvalidDataException($"Attack and damage went to unexpected slots {sample}.");
+        return banner;
+    }
+
     internal static long Check(PlateIdentity key, FloatyKind kind, int accepted, int withdrawn,
         int live, int vertices, int pending = 0, int expired = 0, int submitted = -1)
     {
