@@ -125,7 +125,16 @@ func _hatch_step(stage: String, start: Vector3, end: Vector3) -> bool:
 	if not _ok(ClassDB.class_call_static(BACKEND, &"advance_world_scene", GENERATION,
 			0.15, -1, 2, 7.0, 5.0, 0.5)): return false
 	if not _ok(ClassDB.class_call_static(BACKEND, &"check_door_owner", GENERATION, DOOR_ID, stage)): return false
-	if not _target([DOOR_ID,CHEST_ID], CHEST_ID, stage + " cleared standing leaf"): return false
+	# The chest ray is only 25 cm above the floor hatch. Use a segment
+	# between the two hatch levels to test removal of the upright leaf.
+	var result := [Vector3.ZERO, -1]
+	var status := _pick([DOOR_ID], result, GENERATION, Vector3(1,5,1.5), Vector3(9,5,1.5))
+	if not _check(status == "miss", stage + " retained upright geometry " + str(result)): return false
+	if stage == "ceiling":
+		if not _target([DOOR_ID,CHEST_ID], CHEST_ID, "chest under raised door"): return false
+	else:
+		status = _pick([DOOR_ID], result, GENERATION, Vector3(4.35,5,2), Vector3(4.35,5,5))
+		if not _check(status == "miss", "stale ceiling pick " + str(result)): return false
 	return _target([DOOR_ID], DOOR_ID, stage, start, end)
 
 func _hatch() -> bool:
@@ -134,6 +143,7 @@ func _hatch() -> bool:
 	_world.receive_delta([raised], [], -1)
 	if not _check(_door_model.set_presentation_draw_enabled(true), "readmit door"): return false
 	if not _hatch_step("ceiling", Vector3(4.35,5,2), Vector3(4.35,5,5)): return false
+	if "--retire-hatch" in OS.get_cmdline_user_args(): return true
 	var inputs := Presenter.DoorInputs.model_input(raised.replicated.visualTransform.entries[0].value.channels, Callable())
 	if not _check(inputs != null, "hatch test channels"): return false
 	for rejected in [[GENERATION-1, DOOR_ID], [GENERATION, CHEST_ID]]:
@@ -150,10 +160,14 @@ func _hatch() -> bool:
 
 func _exercise() -> void:
 	var eligible := [DOOR_ID, CHEST_ID]
+	if not _target([DOOR_ID], DOOR_ID, "upright leaf", Vector3(1,5,1.5), Vector3(9,5,1.5)): return
 	if not _ok(ClassDB.class_call_static(BACKEND, &"check_door_owner", GENERATION, DOOR_ID, "unbound")): return
 	if not _check(_door_model.set_presentation_draw_enabled(false), "conceal door"): return
 	if not _sync_picks() or not _target(eligible, CHEST_ID, "retired door in eligibility list"): return
 	if not _hatch(): return
+	if "--retire-hatch" in OS.get_cmdline_user_args():
+		print("Active CX ceiling hatch left bound for area retirement")
+		return
 	_world.receive_delta([], [DOOR_ID, CHEST_ID], -1)
 	if not _sync_picks(): return
 	var result := [Vector3.ONE, 888]
