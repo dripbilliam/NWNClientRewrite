@@ -1757,7 +1757,6 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 	if publish_transform or not creature:
 		var position: Vector3
 		var rotation: float
-		var visual := Transform3D.IDENTITY
 		if creature:
 			# Forward the existing movement owner's change notification. A small
 			# accepted correction can be below the gameplay pivot's epsilon.
@@ -1777,30 +1776,17 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 			elif native and int(object.objectType) in [9, 10] and not object.has("staticState"):
 				pose = Objects.pose(object, true)
 				wanted.model_pose = pose.get("model", {})
-				visual = pose.get("visual", Transform3D.IDENTITY)
 			else:
 				pose = object_pose(object)
-				if int(object.objectType) == 9:
-					visual = Objects.placeable_visual_pose(state.get("visualTransform"))
 			if pose.is_empty():return
 			position = pose.position
 			rotation = float(pose.rotation)
 			stats.static_pose_evaluations += 1
 		stats.pose_evaluations += 1
-		var has_visual_pose := not creature and int(object.objectType) == 9 and instance.has_meta("native_placeable_visual_pose")
 		var moved := not instance.position.is_equal_approx(position)
 		if creature and movement.erase("display_snapped") and moved and get_meta("alloy_world_output", false):
 			instance.set_meta(&"alloy_camera_snap", true)
-		if visual != Transform3D.IDENTITY or has_visual_pose:
-			var rendered := Transform3D(Basis(Vector3.UP, rotation), position) * visual
-			if not instance.transform.is_equal_approx(rendered):
-				instance.transform = rendered
-				stats.pose_updates += 1
-			if visual == Transform3D.IDENTITY:
-				instance.remove_meta("native_placeable_visual_pose")
-			elif not has_visual_pose:
-				instance.set_meta("native_placeable_visual_pose", true)
-		elif moved or not is_equal_approx(instance.rotation.y, rotation):
+		if moved or not is_equal_approx(instance.rotation.y, rotation):
 			instance.position = position
 			instance.rotation.y = rotation
 			stats.pose_updates += 1

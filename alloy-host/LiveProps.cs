@@ -101,7 +101,7 @@ internal sealed partial class LiveArea
             if (!initial && SceneDb.ObjPos[o] == position && SceneDb.ObjRot[o] == turn &&
                 SceneDb.ObjScale[o] == scale)
             {
-                if (_doorVisuals.ContainsKey(obj)) DbAnim.ComposeFor(obj);
+                if (_placementVisuals.ContainsKey(obj)) DbAnim.ComposeFor(obj);
                 return;
             }
             nint shell = Facade.ObjectShell(obj);
@@ -171,7 +171,7 @@ internal sealed partial class LiveArea
         ReleaseEffectAnchor(obj);
         if (_followTarget == obj) ReleaseCameraFollow();
         _unposed.Remove(obj);
-        if (_doorVisuals.Remove(obj, out var curves)) curves.Dispose();
+        if (_placementVisuals.Remove(obj, out var curves)) curves.Dispose();
         ClearViewLights(obj);
 #if !NWNANALOG_STANDALONE
         _placeables.Remove(obj);
@@ -195,6 +195,8 @@ internal sealed partial class LiveArea
 #endif
             }
         }
+        if (_placementVisuals.Count != 0)
+            throw new InvalidOperationException("Visual curve owners survived placement retirement.");
         _staticProgramOwners.Clear();
         _props.Clear();
     }

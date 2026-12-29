@@ -1240,6 +1240,7 @@ func _camera_target_hidden(id: int, object: Dictionary) -> bool:
 	if object.get("objectType") == 9 and not object.has("staticState"):
 		var pose: Variant = world.desired[id].get("model_pose")
 		if pose is Dictionary and (pose.is_empty() or pose.get("scale") == 0): return true
+		if is_instance_valid(_alloy_renderer) and _alloy_renderer.placeable_collapsed(id, instance): return true
 	return false
 
 func _follow_subject_id() -> int:

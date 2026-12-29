@@ -2351,6 +2351,8 @@ On project 79d89e5c, matching standalone 147b58a5, the installed door_picking_ch
 
 The proposed scope is to share the existing standalone sample registration and release with the dynamic type 9 root using a project placement bridge, validating each actual owner kind. Bind only the authoritative channels on admission or change, keep the placement raw, release before rollback or withdrawal and restore identity on reset. Use CX's composed output for dependent gameplay queries. No change to either CX tree, game startup, physics, visibility rules, Rust, pick decisions or shaders.
 
+After verifying `origin/main` at `8f23cdeb3f4eb5a6e5a2074180d7292ef1628b16` with its matching standalone bundle `147b58a5f74d4f5fbcadc71520b550eec2e90d8d`, I approve only the §99 sample binding and release for the dynamic type 9 root described above. Share §330's door binding in project `PlacementVisual.Bridge.cs` with the separate type check for each owner. Keep both unbound controls, the original CX composition and hit test, the authoritatively positioned PWK and the separate static placement path. No new CX modification.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

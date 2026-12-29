@@ -64,7 +64,7 @@ internal sealed partial class LiveArea
         if (stage == "removed")
         {
             if (_checkedDoor.IsNull || SceneDb.Objects.Valid(_checkedDoor) || _props.ContainsKey(id) ||
-                DbScene.Members(Scene).IndexOf(_checkedDoor) >= 0 || _doorVisuals.ContainsKey(_checkedDoor))
+                DbScene.Members(Scene).IndexOf(_checkedDoor) >= 0 || _placementVisuals.ContainsKey(_checkedDoor))
                 throw new InvalidDataException("Retired door still in the scene.");
             log.Info($"CX door {_checkedDoor.Value} retired");
             _checkedDoor = default;
@@ -96,7 +96,7 @@ internal sealed partial class LiveArea
         {
             float lift = stage switch { "ceiling" => 3.5f, "floor hatch" => .1f, _ => 0f };
             var world = SceneDb.ObjWorld[o];
-            if (!_doorVisuals.TryGetValue(door, out var owner) || _doorVisuals.Count != 1 ||
+            if (!_placementVisuals.TryGetValue(door, out var owner) || _placementVisuals.Count != _props.Count ||
                 raw != new System.Numerics.Vector3(4, 5, 0) || raw != SceneDb.ObjPos[o] ||
                 MathF.Abs(rawRot.W) != 1 || MathF.Abs(world.Translation.Z - lift) > .0001f ||
                 MathF.Abs(world.M33 - (lift == 0 ? 1 : 0)) > .0001f || alpha != 1)

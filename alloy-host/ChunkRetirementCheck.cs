@@ -130,7 +130,8 @@ internal sealed partial class LiveArea
                 throw new InvalidDataException("Unexpected chunk or missing CX model reference.");
             var child = SceneDb.Objects.IdAt(i);
             if (SceneDb.ObjScene[i] != Scene || DbScene.Members(Scene).IndexOf(child) < 0 ||
-                SceneDb.ObjScale[owner.Index] != scale || SceneDb.ObjScale[i] != SceneDb.ObjScale[owner.Index] ||
+                SceneDb.ObjScale[owner.Index] != 1f || EmitterSim.PlacedScale(owner.Index) != scale ||
+                SceneDb.ObjScale[i] != scale ||
                 SceneDb.ObjSeamScaleMode[i] != 0 || Facade.ObjectShell(child) == 0 ||
                 SceneDb.ObjPartCount[i] <= 0 ||
                 !PartShell.Resolve(new CX.Engine.Gob(Facade.ObjectShell(child)).PartTree.Ptr, out var partOwner, out var part) ||

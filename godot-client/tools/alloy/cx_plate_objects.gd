@@ -102,10 +102,13 @@ static func world_anchor(facts: Dictionary, world, eye: Vector3) -> Variant:
 	if facts.type in [7, 10]: height = 2.1
 	if height == null or not is_finite(height): return null
 	var head: Vector3 = facts.position + Vector3(0, 0, height)
-	if facts.type == 9:
-		var pose: Dictionary = world.desired[facts.id].get("model_pose", {})
-		if not pose.is_empty():
-			head = pose.point + pose.turn * Vector3(0, 0, height * pose.scale)
+	if facts.type == 9 and not world.desired[facts.id].object.has("staticState"):
+		var point: Array[Vector3] = [Vector3.ZERO]
+		var status: String = ClassDB.class_call_static(&"NwnAlloy", &"placeable_point", world.generation,
+				facts.id, float(height), point)
+		if status in ["model_pending","collapsed"]: return null
+		if not status.is_empty(): return status
+		head = point[0]
 	if not head.is_finite(): return null
 	var lifted := Height.lift(Vector3(head.x, head.z, -head.y), Vector3(eye.x, eye.z, -eye.y))
 	return Vector3(lifted.x, -lifted.z, lifted.y) if lifted.is_finite() else null

@@ -310,10 +310,9 @@ static func pose(object: Dictionary, include_model: bool = false) -> Dictionary:
 	var yaw := placement_yaw(state.get("orientation", fixed.get("orientation")))
 	var result := {"position":Vector3(position[0],position[2],-position[1]), "rotation":yaw}
 	if not include_model: return result
-	# Resolve the NWN root once, before any scene nodes or camera transforms.
-	# Root offsets are local to the placement. Door poses omit placeable channels.
+	# Collision and CX admission both start at the received node.
+	# CX owns the separate root channels, including running curves.
 	result.model = model_placement(position, yaw)
-	result.visual = placeable_visual_pose(state.get("visualTransform"), result.model) if int(object.objectType) == 9 else Transform3D.IDENTITY
 	return result
 
 static func placement_yaw(orientation: Variant) -> float:
@@ -321,49 +320,6 @@ static func placement_yaw(orientation: Variant) -> float:
 	if vector is Array and vector.size()>=2: return -atan2(float(vector[0]),float(vector[1]))
 	if orientation is Dictionary: return deg_to_rad(float(orientation.get("yaw",0)))
 	return 0.0
-
-# The original NWN channels of the instantaneous root visual transform.
-static func placeable_visual_channels(input: Variant) -> Array:
-	if not input is Dictionary:
-		return []
-	var leaf: Variant = input.get("legacy")
-	if leaf == null:
-		for entry in input.get("entries", []):
-			if entry is Dictionary and entry.get("key") == 0:
-				leaf = entry.get("value")
-				break
-	if not leaf is Dictionary or leaf.get("identity", false):
-		return []
-	var channels: Variant = leaf.get("channels")
-	if not channels is Array or channels.size() != 10:
-		return []
-	# Root scale is uniform. Channel 9 controls animation playback.
-	for index in [0, 3, 4, 5, 6, 7, 8]:
-		var channel: Variant = channels[index]
-		if not channel is Dictionary or channel.get("duration", 0) != 0:
-			return []
-		var value: Variant = channel.get("value")
-		if not (value is int or value is float) or not is_finite(float(value)):
-			return []
-	return channels
-
-# Compose the root model visual transform below the received object placement.
-static func placeable_visual_pose(input: Variant, model: Dictionary = {}) -> Transform3D:
-	var channels := placeable_visual_channels(input)
-	if channels.is_empty(): return Transform3D.IDENTITY
-	var local := Vector3(channels[6].value, channels[7].value, channels[8].value)
-	var q := Quaternion(NWN_UP, deg_to_rad(float(channels[3].value))) \
-		* Quaternion(Vector3.RIGHT, deg_to_rad(float(channels[4].value))) \
-		* Quaternion(Vector3.UP, deg_to_rad(float(channels[5].value)))
-	var size := float(channels[0].value)
-	if not model.is_empty():
-		model.point += model.turn * local
-		model.turn *= q
-		model.scale = size
-	# Gameplay collision and picking use the same local transform in Y-up.
-	var visual := Transform3D(Basis(Quaternion(q.x, q.z, -q.y, q.w)).scaled(Vector3.ONE * size),
-		Vector3(local.x, local.z, -local.y))
-	return visual if visual.is_finite() else Transform3D.IDENTITY
 
 static func appearance_row(table: Dictionary, index: int) -> Dictionary:
 	var rows: Array=table.get("orderedRows",[])
@@ -788,10 +744,6 @@ func _profile_process(_delta: float) -> void:
 				if not placeable:
 					instance.set_meta(ALLOY_STATIC_REFERENCES, true)
 				if placement.get("body_bag",false): instance.set_meta("native_body_bag",true)
-				var visual := placeable_visual_pose(publication_state(placement).get("visualTransform"))
-				if visual != Transform3D.IDENTITY:
-					instance.transform = instance.transform * visual
-					instance.set_meta("native_placeable_visual_pose", true)
 			phase_began=Timing.begin()
 			if is_instance_valid(admission_parent): instance.hide(); admission_parent.add_child(instance)
 			else: add_child(instance)

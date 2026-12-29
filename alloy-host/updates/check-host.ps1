@@ -283,6 +283,7 @@ try {
     Invoke-IntegratedHostCheck 'program_texture_check' @('CX actor texture ownership verified', 'Installed actor pose gameplay verified') @('--', '--skins')
     Invoke-IntegratedHostCheck 'door_picking_check' @(
         'CX door fade and pick threshold verified',
+        'CX placeable raw PWK, timed picks, reset and release verified',
         'CX door raw fade, ceiling and floor hatch picks, owner refusals and reset verified',
         'Alloy installed door and chest picks verified', 'Installed door and chest gameplay verified')
     Invoke-IntegratedHostCheck 'party_lifetime_check' @('Alloy party lifetime PASS')

@@ -221,16 +221,16 @@ func _check_placement() -> bool:
 	var source := {"objectType":9, "staticState":{"position":[10,20,3], "orientation":{"yaw":90}},
 		"replicated":{"visualTransform":{"legacy":{"channels":channels}}}}
 	var pose := Objects.pose(source, true)
-	if not pose.model.point.is_equal_approx(Vector3(8,21,7)) or pose.model.scale != 1.5: return false
-	var basis := Basis(Vector3.UP, deg_to_rad(30)) * Basis(Vector3.RIGHT, deg_to_rad(40)) * Basis(Vector3.FORWARD, deg_to_rad(50))
-	var expected := Transform3D(basis.scaled(Vector3.ONE * 1.5), Vector3(1,4,-2))
-	if not pose.visual.is_equal_approx(expected): return false
-	var q: Quaternion = pose.model.turn
-	if not Basis(Quaternion(q.x,q.z,-q.y,q.w)).is_equal_approx(Basis(Vector3.UP,PI/2) * basis): return false
-	source.objectType = 10
+	if pose.model.point != Vector3(10,20,3) or pose.model.scale != 1.0 or pose.has("visual"): return false
+	if not pose.model.turn.is_equal_approx(Quaternion(Vector3(0,0,1), PI/2)): return false
+	source.erase("staticState")
 	source.replicated.position = [9,12,3]
-	var door := Objects.pose(source, true)
-	return door.model.point == Vector3(9,12,3) and door.model.scale == 1.0 and door.visual == Transform3D.IDENTITY
+	for kind in [9,10]:
+		source.objectType = kind
+		var raw := Objects.pose(source, true)
+		if raw.model.point != Vector3(9,12,3) or raw.model.scale != 1.0 or raw.model.turn != Quaternion.IDENTITY or raw.has("visual"): return false
+		if preload("res://systems/native_data/effect_transform.gd").root_channels(source.replicated.visualTransform) != channels: return false
+	return true
 
 func _check_item_slots() -> bool:
 	# The backend supplies the named palette and dye rows. The authored

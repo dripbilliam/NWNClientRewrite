@@ -195,6 +195,7 @@ func _publish(id: int, eye: Vector3, submitted: Dictionary) -> String:
 	var witness := [id, facts.nativeLifetime, facts.knownLifetime]
 	var plated: bool = _pointer == witness or _lock_mouse == witness or _tab.get(id) == witness
 	var anchor: Variant = Objects.world_anchor(facts, _world, eye)
+	if anchor is String: return anchor
 	var portrait: String = _ui.desktop.rules.portrait(_ui.text.objects[id], 3)
 	# The target frame caches its first complete metadata for this identity.
 	# Nameplate positions and combat feedback remain live during a table load.
