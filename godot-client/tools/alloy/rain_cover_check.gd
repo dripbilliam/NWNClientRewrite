@@ -56,19 +56,15 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: 
 			and _probe(gen,UNDER).is_empty() and not _probe(gen-1,UNDER).is_empty(), "inherited cover"): return false
 	if not _sample_area_light(room,clock,_areas[_visits].area) or not _publish_sky(room,clock,row,true): return false
 	if not _view(gen,9.0,interior,false,false): return false
+	# On a cold Vulkan device CX can publish the caster bounds after
+	# enrollment. Observe the host's bounded warm-up on dry submissions.
+	while _stats().shadows.warming:
+		if not _view(gen,9.0,interior,false,false): return false
 	var dry := _cover
 	var current: Array[int] = [-1]
 	var error: String = ClassDB.class_call_static(BACKEND, &"weather_placed",gen)
 	if error.is_empty(): error = ClassDB.class_call_static(BACKEND, &"area_weather",gen,1,100.0,current)
 	if not _check(error.is_empty() and current[0] == 0, "rain " + error): return false
-	if "--trace-cover" in OS.get_cmdline_user_args():
-		for tick in 6:
-			var step: String = ClassDB.class_call_static(BACKEND,&"check_environment_frame",gen)
-			if not _check(step.is_empty(), step): return false
-			var sample := _stats()
-			print("CX cover observation ",gen," ",tick," ",sample.lighting.rainCover," read ",sample.coverRead,
-					" pending ",sample.coverPending," sun ",sample.lighting.sun," diffuse ",sample.lighting.diffuseR)
-			if tick == 0: print("CX caster submission ",sample.shadows)
 	var start: Dictionary = initial.lighting.rainCover
 	if not _check(dry.bakes == start.bakes and dry.held == start.held, "unexpected dry cover work"): return false
 	if not _view(gen,9.0,interior): return false
