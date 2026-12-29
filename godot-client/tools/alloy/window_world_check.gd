@@ -6,6 +6,9 @@ const BACKEND := Presenter.BACKEND
 const Terrain := preload("res://tools/alloy/window_terrain.gd")
 const Props := preload("res://tools/alloy/window_placeables.gd")
 const Retirement := preload("res://systems/native_render/world_retirement.gd")
+const AreaEnvironment := preload("res://systems/area_environment.gd")
+var _clock: AreaEnvironment
+var _header := {}
 const LightPolicy := preload("res://systems/native_render/native_light_policy.gd")
 const STOCK_FOV := 45.0
 var _presenter: Presenter
@@ -45,7 +48,14 @@ func _run() -> void:
 		push_error("The window check requires a graphical Alloy session")
 		quit(1)
 		return
+	root.set_flag(Window.FLAG_NO_FOCUS, true)
 	root.title = "NWNAnalog Alloy window check"
+	# The terrain and actors need their area header before _open_window.
+	if not GDExtensionManager.is_extension_loaded(Presenter.EXTENSION):
+		if not _check(GDExtensionManager.load_extension(Presenter.EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
+				"load Alloy extension"):
+			quit(1)
+			return
 	if "--dense" in OS.get_cmdline_user_args():
 		_area = "dense_b" if "--area-b" in OS.get_cmdline_user_args() else "dense_a"
 		_start = Vector3(50,40,0)
@@ -62,6 +72,19 @@ func _ok(error: String) -> bool:
 	return _check(error.is_empty(), error)
 
 func _load_population() -> bool:
+	if ClassDB.class_call_static(BACKEND, &"area_clock_version") == 18:
+		var packet_path := OS.get_environment("NWNANALOG_WINDOW_AREAS")
+		if not _check(not _area.is_empty() and FileAccess.file_exists(packet_path),
+				"CX window check requires --dense and its ClientArea messages"): return false
+		var packets: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(packet_path))
+		var index: int = _world.generation - GENERATION
+		if not _check(packets.moduleName == "DensePerf.mod" and packets.areas.size() == 3 and index in [0, 1, 2],
+				"wrong DensePerf area packet sequence"): return false
+		var visit: Dictionary = packets.areas[index]
+		if not _check(visit.name == _area and visit.generation == index + 1, "wrong DensePerf visit"): return false
+		_header = visit.area
+		_world.area_id = int(_header.id)
+		_world.set_meta(&"alloy_area_clock", 18)
 	if not _area.is_empty() and not _ok(await Terrain.prepare(self, _world, _catalog, _area)): return false
 	if not await super._load_population(): return false
 	var focus = _world.focus_lighting
@@ -110,11 +133,26 @@ func _open_area() -> bool:
 	if not _check(_world.surface.ready(), "window walkmesh " + str(_world.surface.stats.errors)): return false
 	_presenter.bind_camera(_camera, _registry, _world)
 	_registry.register_walkmesh(_world.surface)
-	var curve := LightPolicy.DEFAULT_CURVE
-	if not _ok(ClassDB.class_call_static(BACKEND, &"area_lights", generation, 0, 0, 1,
-			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.5, -0.45, 1.0, curve.x, curve.y, curve.z)): return false
-	if not _ok(ClassDB.class_call_static(BACKEND, &"area_fog", generation, 0.0, 0.0, 0.0, 0.0, 40.0, 60.0, 0.5, 80.0)): return false
-	if not _ok(ClassDB.class_call_static(BACKEND, &"tile_time", generation, 1, 1, 0, 0.0, 60.0)): return false
+	if _presenter.area_clock_version == 18:
+		var definition: Dictionary = _world.terrain.definition
+		if not _check(_header.resRef == _area and _header.tileset == definition.tileset_name
+				and _header.width == definition.width and _header.height == definition.height
+				and _header.fields["8"] == definition.area.Flags, "DensePerf header mismatch"): return false
+		_clock = AreaEnvironment.new()
+		_world.add_child(_clock)
+		_clock.configure({}, _world)
+		_clock.set_process(false)
+		_clock.camera = _camera
+		_clock.controller = controller
+		if not _check(_clock.receive({"revision":1, "state":{"fields":_header.fields,
+				"time":{"timeOfDay":1, "transition":0}, "minutesPerHour":1, "elapsed":0}}),
+				"CX area header rejected"): return false
+	else:
+		var curve := LightPolicy.DEFAULT_CURVE
+		if not _ok(ClassDB.class_call_static(BACKEND, &"area_lights", generation, 0, 0, 1,
+				0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.5, -0.45, 1.0, curve.x, curve.y, curve.z)): return false
+		if not _ok(ClassDB.class_call_static(BACKEND, &"area_fog", generation, 0.0, 0.0, 0.0, 0.0, 40.0, 60.0, 0.5, 80.0)): return false
+		if not _ok(ClassDB.class_call_static(BACKEND, &"tile_time", generation, 1, 1, 0, 0.0, 60.0)): return false
 	_world.catalog = _catalog
 	_world.placeable_lights = preload("res://systems/native_render/placeable_lights.gd").new()
 	_world.placeable_lights.world = _world
@@ -127,6 +165,10 @@ func _open_area() -> bool:
 func _frame() -> bool:
 	var dt := minf(root.get_process_delta_time(), 0.05)
 	_step_motion(dt)
+	if is_instance_valid(_clock):
+		_clock.advance(dt)
+		if not _ok(_clock.sample_cx_lighting(_world, _world.generation, dt)): return false
+		if not _ok(_clock.publish_alloy_environment(_world, _world.generation)): return false
 	var motion: Dictionary = _world.motion.objects[WIZARD_ID]
 	var previous := int(_presenter._follow_receipt.solves) if _presenter._follow_ready else 0
 	controller.follow_frame(_actor, dt, 1.0, {}, {})
@@ -206,9 +248,8 @@ func _hold(stage: String, mode: Window.Mode, screen: int) -> bool:
 			ready = ready and (shown or held) and root.current_screen == screen and state.surfaceVisible and state.surfaceAligned \
 				and _presenter.world_presented(_world, _world.generation) \
 				and root.transparent and root.transparent_bg and root.disable_3d and _hud.is_visible_in_tree() \
-				and Vector2i(state.width, state.height) == root.size and Vector2i(state.renderWidth, state.renderHeight) == root.size \
-				and Vector2i(state.screenW, state.screenH) == root.size and is_equal_approx(state.guiScale, root.content_scale_factor) \
-				and Vector2i(state.swapWidth, state.swapHeight) == root.size and state.draws > 0 \
+				and Presenter.window_sizes_match(state, root.size) and state.draws > 0 \
+				and is_equal_approx(state.guiScale, root.content_scale_factor) \
 				and (mode != Window.MODE_FULLSCREEN or root.size == DisplayServer.screen_get_size(screen))
 		if not hidden and not _area.is_empty():
 			var shadows: Dictionary = state.shadows

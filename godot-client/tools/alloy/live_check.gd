@@ -4,6 +4,7 @@ extends Node
 const Target = preload("res://systems/native_data/spell_target_input.gd")
 const Rules = preload("res://systems/native_data/game_ui_rules.gd")
 const Descriptor = preload("res://systems/native_data/spell_targeting_descriptor.gd")
+const Presenter = preload("res://tools/alloy/live_world.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
 const MapCheck = preload("res://tools/alloy/live_map_check.gd")
 const PartyMemberCheck = preload("res://tools/alloy/party_member_check.gd")
@@ -1011,9 +1012,8 @@ func _run_window_changes(visit: Dictionary) -> bool:
 					break
 				continue
 			if not state.surfaceAligned or not state.surfaceVisible or not window.transparent_bg \
-					or window.current_screen != screen or window.mode != mode or window.size.x != state.width \
-					or window.size.y != state.height or state.renderWidth != state.width or state.renderHeight != state.height \
-					or state.swapWidth != state.width or state.swapHeight != state.height \
+					or window.current_screen != screen or window.mode != mode \
+					or not Presenter.window_sizes_match(state, window.size) \
 					or not _point_shadows_at_budget(state, session.native_point_shadow_limit()) \
 					or (stage == "fullscreen" and window.size != DisplayServer.screen_get_size(screen)) \
 					or (stage == "move" and window.position == pos) or (stage == "maximize" and window.size == size) \
@@ -2102,8 +2102,8 @@ func _process(_delta: float) -> void:
 					or not session.root.transparent_bg or not is_instance_valid(session.gameplay_ui):
 				_fail("The normal UI is not active over the Alloy view")
 				return
-			if int(current.renderWidth) != int(current.width) or int(current.renderHeight) != int(current.height):
-				_fail("The internal scene resolution differs from the game viewport")
+			if not Presenter.window_sizes_match(current, session.root.size):
+				_fail("Unexpected CX render, screen or swapchain extent")
 				return
 			# DensePerf authors 80 placements with 48 enabled light objects.
 			if int(current.props) != 80 or int(current.placeableLights) != 48: return

@@ -6,7 +6,9 @@ param(
     [Parameter(Mandatory)][string]$BuildRoot,
     [Parameter(Mandatory)][string]$Key,
     [Parameter(Mandatory)][string]$RustLibrary,
-    [Parameter(Mandatory)][string]$NuiLibrary
+    [Parameter(Mandatory)][string]$NuiLibrary,
+    [switch]$CheckWindowWorld,
+    [switch]$AreaBFirst
 )
 $ErrorActionPreference = 'Stop'
 $hostDir = Split-Path -Parent $PSScriptRoot
@@ -97,6 +99,61 @@ function Invoke-IntegratedHostCheck([string]$Name, [string[]]$Proof) {
     Write-Output "$Name passed"
 }
 
+# Run only the installed-content window fixture. A network session is checked separately.
+function Invoke-HostWindowCheck {
+    $module = Join-Path $root '.cache/alloy-host/denseperf/modules/DensePerf.mod'
+    $hash = (Get-FileHash -LiteralPath $module).Hash
+    $moduleDir = Join-Path $run '.cache/alloy-host/denseperf/modules'
+    [void][IO.Directory]::CreateDirectory($moduleDir)
+    Copy-Item -LiteralPath $module -Destination $moduleDir -Force
+    $env:NWNANALOG_WINDOW_AREAS = Join-Path $run 'window_area.json'
+    $options = @(if ($AreaBFirst) { '--area-b' })
+    & node "$source/tools/alloy/weather_inputs.mjs" --install $game --dense $module --output $env:NWNANALOG_WINDOW_AREAS @options
+    if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $module).Hash -ne $hash) { throw 'Invalid DensePerf area inputs.' }
+
+    & "$source/tools/ensure-particle-kernel.ps1"
+    $kernel = "$source/.cache/native-kernel/nwn-particle-kernel.dll"
+    if ((Get-FileHash -LiteralPath $kernel).Hash -ne $runtime.nativeKernelSha256) { throw 'Unexpected native kernel.' }
+    $dest = Join-Path $project '.cache/native-kernel'
+    [void][IO.Directory]::CreateDirectory($dest)
+    Copy-Item -LiteralPath $kernel, "$source/.cache/native-kernel/build-manifest.json" -Destination $dest -Force
+    $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = $null
+    $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = $null
+    $id = [guid]::NewGuid().ToString('N')
+    $env:NWNANALOG_ALLOY_PROFILE = Join-Path $run "profile/window-$id"
+    $log = Join-Path $run "window-$id.log"
+    # A recycled process ID can overwrite a previous live log.
+    $previous = @{}
+    Get-ChildItem -LiteralPath "$bin/host-data/logs" -Filter 'live-*.log' |
+        ForEach-Object { $previous[$_.Name] = $_.LastWriteTimeUtc }
+    . "$source/tools/native-window-screen.ps1"
+    $screen = Get-NativeSecondaryScreen
+    if ($screen -lt 0 -or (Get-Process nwmain -ErrorAction SilentlyContinue)) {
+        throw 'Defer the window fixture until a secondary monitor is available and the game is closed.'
+    }
+    & $godot --screen $screen --windowed --resolution 1280x800 --path $project --audio-driver Dummy `
+        --log-file $log --max-fps 48 --quit-after 5600 --script res://tools/alloy/window_world_check.gd `
+        -- --dense --crowd --staged-dense @options 2>&1 | Out-File -LiteralPath "$log.console" -Encoding utf8
+    if ($LASTEXITCODE -or (Select-String -LiteralPath $log, "$log.console" -Pattern 'SCRIPT ERROR:|^ERROR:|Unhandled exception' -Quiet) -or
+        !(Select-String -LiteralPath $log -Pattern "^ALLOY staged terrain $hash$" -Quiet) -or
+        @(Select-String -LiteralPath $log -Pattern '^ALLOY first reveal verified ').Count -ne 3 -or
+        @(Select-String -LiteralPath $log -Pattern '^ALLOY window verified ').Count -ne 9 -or
+        !(Select-String -LiteralPath $log -Pattern '^ALLOY window check passed, .*HUD clicks=7$' -Quiet)) {
+        throw "Integrated window check failed. See $log"
+    }
+    $logs = @(Get-ChildItem -LiteralPath "$bin/host-data/logs" -Filter 'live-*.log' |
+        Where-Object { $_.LastWriteTimeUtc -ne $previous[$_.Name] })
+    if ($logs.Count -ne 1) { throw 'Expected one new CX host log.' }
+    $lines = Get-Content -LiteralPath $logs[0].FullName
+    if (!($lines -match 'world pass is LIVE \(Rust\) for the G-buffer pass') -or
+        @($lines -match 'model retirement before source release: .* 0 remaining,').Count -ne 3 -or
+        @($lines -match 'VkBackend: disposed').Count -ne 1 -or
+        ($lines -match 'VulkanFrame: \[(slow|vkgpu|vkpipe|vkpass)\]|CasterPass: \[casters\]|AlloyRenderer: \[alloy\] ')) {
+        throw "CX window evidence failed. See $($logs[0].FullName)"
+    }
+    Write-Output "Window check passed. See $log and $($logs[0].FullName)"
+}
+
 $before = [Environment]::GetEnvironmentVariables()
 try {
     $env:APPDATA = "$run/profile/app"
@@ -105,6 +162,7 @@ try {
     foreach ($dir in $env:APPDATA, $env:LOCALAPPDATA) { [void][IO.Directory]::CreateDirectory($dir) }
     $env:NWNANALOG_CATALOG_TEST_INSTALL = $game
     $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = '1'
+    $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK = '1'
     # check-startup runs CX's two deliberate copy refusals on their own device.
     $env:CX_SELFCHECK = $null
     foreach ($option in '--check-scene', '--check-weather') {
@@ -126,6 +184,7 @@ try {
     Invoke-IntegratedHostCheck 'sky_alpha_check' @('32 applied slot 44 calls across two exteriors and zero indoors')
     Invoke-IntegratedHostCheck 'sky_visibility_check' @('Alloy client sky recovery verified', 'Alloy sky visibility verified')
     Invoke-IntegratedHostCheck 'weather_inputs_check' @('35 game requests, 12 native views and three clean retirements')
+    if ($CheckWindowWorld) { Invoke-HostWindowCheck }
 } finally {
     foreach ($key in [Environment]::GetEnvironmentVariables().Keys) {
         if (!$before.ContainsKey($key)) { [Environment]::SetEnvironmentVariable($key, $null) }

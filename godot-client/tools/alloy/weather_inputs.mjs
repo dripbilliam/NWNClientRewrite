@@ -13,15 +13,22 @@ import {decodeServerGameMessage} from '../../../src/network_game_messages.js';
 import {NetworkWorld} from '../../../src/network_world.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const {values} = parseArgs({options:{install:{type:'string'},output:{type:'string'},lightning:{type:'boolean'}}});
+const {values} = parseArgs({options:{install:{type:'string'},output:{type:'string'},lightning:{type:'boolean'},dense:{type:'string'},'area-b':{type:'boolean'}}});
 const install = path.resolve(values.install ?? process.env.NWNANALOG_CATALOG_TEST_INSTALL ?? path.resolve(root,'../FullDecomp/NwnRootInstall'));
 const cache = path.join(root,'.cache');
 const output = path.resolve(root,values.output ?? '.cache/alloy-host/weather_inputs.json');
 const relative = path.relative(cache,output);
 assert.ok(!relative.startsWith('..') && !path.isAbsolute(relative) && relative.endsWith('.json'), 'Output must be a JSON file in .cache');
 
-const moduleName = 'Chapter1.nwm', outdoor = 'map_m1q3p001', indoor = 'pensmithy1';
-const resolver = await openLocalModule(install,path.join(install,'data/nwm',moduleName));
+const outdoor = 'map_m1q3p001', indoor = 'pensmithy1';
+const modulePath = values.dense ? path.resolve(values.dense) : path.join(install,'data/nwm/Chapter1.nwm');
+const moduleName = path.basename(modulePath);
+if (values['area-b']) assert.ok(values.dense,'--area-b requires --dense');
+if (values.dense) {
+  assert.equal(moduleName,'DensePerf.mod');
+  assert.ok(!values.lightning);
+}
+const resolver = await openLocalModule(install,modulePath);
 const events = [];
 const session = await new ModuleSession(resolver,{
   runStartupScripts:false,runNativeAI:false,serverPvpSetting:0,
@@ -104,17 +111,27 @@ async function weatherEdge(visit,type,on) {
   visit.changes.push(message);
 }
 
-const first = await enter(outdoor,1);
-assert.deepEqual(first.area.weather,{type:0,enabled:0});
-for (const [type,on] of [[1,1],[1,0],[2,1],[2,0],[1,1]]) await weatherEdge(first,type,on);
-const inside = await enter(indoor,2);
-assert.deepEqual(inside.area.weather,{type:0,enabled:0});
-const back = await enter(outdoor,3);
-assert.equal(back.area.id,first.area.id);
-assert.deepEqual(back.area.weather,{type:1,enabled:1});
-for (const [type,on] of [[1,0],[2,1],[2,0]]) await weatherEdge(back,type,on);
-const areas = [first,inside,back];
-assert.deepEqual(areas.map(v => v.area.fields['8'] & 1),[0,1,0]);
+let areas;
+if (values.dense) {
+  // Window checks use the unaltered module headers. Keep the Chapter 1
+  // weather commands out of these packets.
+  const [first,next] = values['area-b'] ? ['dense_b','dense_a'] : ['dense_a','dense_b'];
+  areas = [await enter(first,1),await enter(next,2),await enter(first,3)];
+  assert.equal(areas[0].area.id,areas[2].area.id);
+  assert.notEqual(areas[0].area.id,areas[1].area.id);
+} else {
+  const first = await enter(outdoor,1);
+  assert.deepEqual(first.area.weather,{type:0,enabled:0});
+  for (const [type,on] of [[1,1],[1,0],[2,1],[2,0],[1,1]]) await weatherEdge(first,type,on);
+  const inside = await enter(indoor,2);
+  assert.deepEqual(inside.area.weather,{type:0,enabled:0});
+  const back = await enter(outdoor,3);
+  assert.equal(back.area.id,first.area.id);
+  assert.deepEqual(back.area.weather,{type:1,enabled:1});
+  for (const [type,on] of [[1,0],[2,1],[2,0]]) await weatherEdge(back,type,on);
+  areas = [first,inside,back];
+  assert.deepEqual(areas.map(v => v.area.fields['8'] & 1),[0,1,0]);
+}
 await fs.mkdir(path.dirname(output),{recursive:true});
 await fs.writeFile(output,JSON.stringify({moduleName,areas})+'\n');
 for (const visit of areas) console.log(visit.generation,visit.name,visit.area.weather,visit.changes.map(c => c.weather));

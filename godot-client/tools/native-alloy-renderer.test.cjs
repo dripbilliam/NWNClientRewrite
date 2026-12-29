@@ -297,7 +297,8 @@ function completeCheck(){
   sizeX:4,sizeY:0,range:10,x:42,y:39,z:0,r:1,g:0,b:0,a:1};
  const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
   worldScene:11+retired,glow:{scene:11+retired,rejectedOwners:2},
-  width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:100,
+  width:1280,height:800,screenW:1280,screenH:800,swapWidth:1280,swapHeight:800,
+  renderWidth:1280,renderHeight:800,targetRenderWidth:1280,targetRenderHeight:800,tiles:100,
   entryPresented:true,surfaceVisible:true,surfaceAligned:true,poseArmed:true,poseOwners:140,
   map:{success:true,marker:true,view:1,prior_view:0,tiles:3,explored:3,presents:4,
    scope:retired===1?[2,2147483780,21]:[1,2147483649,21]},
@@ -648,6 +649,18 @@ test('functional Alloy visits require full gameplay checks and cannot satisfy a 
  const accepts=(check,enabled=true)=>receipt({alloy_live_check:check},true,{},enabled).success;
  assert.equal(accepts(functionalCheck()),true);
  assert.equal(accepts(functionalCheck(),false),false);
+ const scaled=functionalCheck();
+ for(const scene of [scaled.visits[0],scaled.visits[0].travel,scaled.visits[1]]){
+  Object.assign(scene,{renderWidth:1152,targetRenderWidth:1152,renderHeight:720,targetRenderHeight:720});
+ }
+ assert.equal(accepts(scaled),true);
+ for(const fault of [{screenW:1152},{screenH:720},{swapWidth:1152},{swapHeight:720},
+  {renderHeight:800},{targetRenderWidth:1280},{targetRenderHeight:undefined},
+  {renderWidth:0,targetRenderWidth:0},{renderHeight:1.5,targetRenderHeight:1.5}]){
+  const changed=structuredClone(scaled);
+  Object.assign(changed.visits[0].travel,fault);
+  assert.equal(accepts(changed),false);
+ }
  const noInventory=receipt({alloy_live_check:functionalCheck()},true,{},true,false,false,false,false,true);
  assert.equal(noInventory.success,false);
  assert.equal(noInventory.alloyBackpackCheck.stage,'entry');

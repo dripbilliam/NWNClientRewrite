@@ -259,6 +259,13 @@ func _pick_pixel(generation: int, screen: Vector2, viewport_transform: Transform
 	if reply == "view_pending" or not _accept(reply): return PackedVector3Array()
 	return PackedVector3Array(endpoints)
 
+static func window_sizes_match(state: Dictionary, size: Vector2i) -> bool:
+	return state.width == size.x and state.height == size.y \
+		and state.screenW == size.x and state.screenH == size.y \
+		and state.swapWidth == size.x and state.swapHeight == size.y \
+		and state.renderWidth > 0 and state.renderHeight > 0 \
+		and state.renderWidth == state.targetRenderWidth and state.renderHeight == state.targetRenderHeight
+
 func stats() -> Dictionary:
 	var value := _read_stats(&"stats")
 	if _follow_ready and _follow_receipt.get("generation") == _generation:

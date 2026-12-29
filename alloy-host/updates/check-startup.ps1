@@ -7,10 +7,12 @@ param(
     [string]$Key,
     [switch]$CheckNuiChild,
     [switch]$CheckMovies,
+    [switch]$CheckWindowWorld,
     [switch]$Fetch
 )
 
 $ErrorActionPreference = 'Stop'
+if ($CheckWindowWorld -and !$Key) { throw 'The installed window check requires -Key.' }
 if ($CheckMovies -and !$Key) { throw 'The installed movie check requires -Key.' }
 if ($CheckNuiChild -and !$Key) { throw 'The installed NUI child check requires -Key.' }
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -218,7 +220,7 @@ try {
         & $dotnet "$run/bin/StartupCheck.dll" --material (Resolve-Path -LiteralPath $Key).Path
         if ($LASTEXITCODE) { throw 'Installed CX material check failed' }
         & "$PSScriptRoot/check-texture-session.ps1" -BuildRoot $stage -Key $Key -RustLibrary $built -CheckNuiChild:$CheckNuiChild -CheckMovies:$CheckMovies
-        & "$PSScriptRoot/check-host.ps1" -BuildRoot $stage -Key $Key -RustLibrary $built -NuiLibrary $nui
+        & "$PSScriptRoot/check-host.ps1" -BuildRoot $stage -Key $Key -RustLibrary $built -NuiLibrary $nui -CheckWindowWorld:$CheckWindowWorld
     } else {
         Write-Output 'Installed material and texture session checks skipped. Supply -Key with nwn_base.key to run it.'
     }

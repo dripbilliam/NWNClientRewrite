@@ -108,9 +108,19 @@ internal static unsafe partial class TexRegistry
         var held = Acquire("auditpixel", TexKind.Plain, priority: true);
         try
         {
-            if (!Valid(held) || held == previous || !RequestSampler(held, !Clamps(held), null, null) ||
-                ModuleEdge().Detached != 1 || !Valid(held) || InFlight != 1)
-                throw new InvalidOperationException("Expected one detached texture with a pending decode.");
+            if (!Valid(held) || held == previous)
+                throw new InvalidOperationException($"Expected a fresh auditpixel slot, old={previous}, new={held}.");
+            // The worker can apply auditpixel.txi (clamp 1) between a read and a
+            // request. Establish an explicit override first, even if it matches
+            // the file. The second request must change it and queue a sampler.
+            RequestSampler(held, true, null, null);
+            if (!Clamps(held) || !RequestSampler(held, false, null, null) || Clamps(held))
+                throw new InvalidOperationException($"Sampler change refused for {held}.");
+            var edge = ModuleEdge();
+            int pending = InFlight;
+            if (edge.Detached != 1 || !Valid(held) || pending != 1)
+                throw new InvalidOperationException($"Expected one detached texture with a pending decode. " +
+                    $"Held={held} valid={Valid(held)} state={StateOf(held)} edge={edge} pending={pending} fast={FastInFlight}.");
             try
             {
                 NWNAnalog.AlloyHost.TextureRetirement.Complete();

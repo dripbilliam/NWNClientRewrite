@@ -1037,13 +1037,20 @@ async function finish(reason){
    // castLive is CX's once-per-device log flag and survives area changes.
    const grassReleased=g=>g?.active===false&&g.casters===false&&g.ground===false&&g.pending===false&&g.cascadeMask===0&&g.sampledMask===0&&g.reuseFrames===0&&
     [g.materials,g.held,g.ready,g.classified,g.enrolled,g.faces,g.patches,g.resident,g.drawn,g.cards,g.near,g.far].every(n=>n===0);
+   // The functional trial uses CX's selected post scale. The matched
+   // measurements still require a one-to-one world and display target.
+   const renderSize=visit=>functionalOnly
+    ? visit.screenW===visit.width&&visit.screenH===visit.height&&visit.swapWidth===visit.width&&visit.swapHeight===visit.height&&
+     Number.isSafeInteger(visit.renderWidth)&&visit.renderWidth>0&&visit.renderWidth===visit.targetRenderWidth&&
+     Number.isSafeInteger(visit.renderHeight)&&visit.renderHeight>0&&visit.renderHeight===visit.targetRenderHeight
+    : visit.renderWidth===visit.width&&visit.renderHeight===visit.height;
    const rendered=(visit,index)=>visit?.faults===0&&nativeMode(visit)&&visit.skipped===0&&visit.retired===index&&particles(visit.particles)&&mapped(visit)&&
     grassRendered(visit.grass,visit.tiles)&&Number.isSafeInteger(visit.grassRefreshWait)&&
     visit.grassRefreshWait>=0&&visit.grassRefreshWait<=3&&visit.grass.reuseFrames>=visit.grassRefreshWait&&
     ['connection','generation','area_id','tiles','width','height','draws','frames','props','propParts','actors','pieces','actorParts','plt'].every(k=>Number.isSafeInteger(visit[k])&&visit[k]>0)&&
     visit.entryPresented===true&&visit.surfaceVisible===true&&visit.surfaceAligned===true&&
     visit.poseArmed===true&&visit.poseOwners===visit.pieces&&
-    visit.tiles===100&&visit.props===80&&visit.renderWidth===visit.width&&visit.renderHeight===visit.height&&lighting(visit)&&
+    visit.tiles===100&&visit.props===80&&renderSize(visit)&&lighting(visit)&&
     visit.player===true&&visit.playingActors>0&&visit.controlled?.pieces>0&&visit.actorVerified===true&&
     Number.isFinite(visit.controlled.scale)&&visit.controlled.scale>0&&visit.controlled.opacity>0&&visit.controlled.opacity<=1&&
     Number.isFinite(visit.controlled.opacity)&&visit.controlled.hitAlpha===visit.controlled.opacity&&visit.actors===visit.publishedActors&&visit.actors>1&&visit.pieces>=visit.actors&&

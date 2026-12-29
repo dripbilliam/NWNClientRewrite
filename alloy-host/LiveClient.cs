@@ -30,7 +30,7 @@ public static unsafe partial class LiveClient
     private static SecondaryWindow? _window;
     private static MenuSettingsCheck? _menuSettingsCheck;
     private static LiveTiming? _timing;
-    private static int _width, _height, _frames, _retired;
+    private static int _frames, _retired;
     private static long _areaStart;
     private static double _pendingDelta, _textureWorkMs;
 
@@ -102,6 +102,8 @@ public static unsafe partial class LiveClient
         {
             var area = _area;
             var textures = TexRegistry.CountOwners();
+            int width = _vk == null ? 0 : PresentTarget.Width;
+            int height = _vk == null ? 0 : PresentTarget.Height;
 #if NWNANALOG_STANDALONE
             var window = _vk?.ReadWindowFacts() ?? default;
             var nameplateIds = _observePlates ? CX.Services.Nameplate.NameplateService.StandaloneIds() : null;
@@ -221,12 +223,15 @@ public static unsafe partial class LiveClient
                 screenW = CX.Alloy.Seam.SeamFrame.ScreenW, screenH = CX.Alloy.Seam.SeamFrame.ScreenH,
                 guiScale = CX.Alloy.Seam.SeamFrame.GuiScale,
                 renderWidth = AlloyRenderer.RenderWidth, renderHeight = AlloyRenderer.RenderHeight,
+                // The world target is sized by CX. The screen and swapchain stay at display size.
+                targetRenderWidth = width > 0 ? PostChain.RenderSize(width) : 0,
+                targetRenderHeight = height > 0 ? PostChain.RenderSize(height) : 0,
 #if NWNANALOG_STANDALONE
                 swapWidth = window.Width, swapHeight = window.Height,
 #else
                 swapWidth = _vk?.HostSwapWidth ?? 0, swapHeight = _vk?.HostSwapHeight ?? 0,
 #endif
-                textures = textures.Textures, textureReferences = textures.References, width = _width, height = _height
+                textures = textures.Textures, textureReferences = textures.References, width, height
             }));
         }
         catch (Exception error) { Fail(error); return 0; }
@@ -268,10 +273,12 @@ public static unsafe partial class LiveClient
             // CX emits periodic Vulkan measurements even without a profiler.
             // Keep diagnostics, but do not record samples in functional runs.
             var file = _file;
-            bool functional = !offscreenCheck && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1";
+            bool functional = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1";
             _log = new ExtenderLog { Tap = message =>
             {
                 if (functional && (message.StartsWith("CasterPass: [casters]", StringComparison.Ordinal) ||
+                                   message.StartsWith("AlloyRenderer: [alloy] ", StringComparison.Ordinal) ||
+                                   message.StartsWith("VulkanFrame: [slow]", StringComparison.Ordinal) ||
                                    message.StartsWith("VulkanFrame: [vkgpu]", StringComparison.Ordinal) ||
                                    message.StartsWith("VulkanFrame: [vkpass]", StringComparison.Ordinal) ||
                                    message.StartsWith("VulkanFrame: [vkpipe]", StringComparison.Ordinal))) return;
@@ -630,13 +637,8 @@ public static unsafe partial class LiveClient
 
     private static void EnsureTarget(int width, int height)
     {
-        if (width != _width || height != _height)
-        {
-            PresentTarget.Ensure(width, height);
-            if (AlloyGate.Failed) throw new InvalidOperationException(AlloyGate.CapabilityReason);
-            _width = width;
-            _height = height;
-        }
+        PresentTarget.Ensure(width, height);
+        if (AlloyGate.Failed) throw new InvalidOperationException(AlloyGate.CapabilityReason);
     }
 
     private static void ReleaseArea()
