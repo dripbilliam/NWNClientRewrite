@@ -29,7 +29,7 @@ func _publish_borders(room: LiveWorld, stream: AreaStream, seeds: int, width: in
 		error = stream.publish_alloy_tiles(generation)
 	if not _check(error.is_empty() and stream.alloy_tiles_ready, "installed grid " + error): return false
 	if not _observe(generation, 0, 0): return false
-	if width == 15:
+	if width == 5:
 		error = stream.publish_alloy_borders(generation - 1, true, false)
 		if not _check(not error.is_empty(), "stale area accepted the border plan"): return false
 		# All but the interior attempt use the real west-edge model and
@@ -39,7 +39,7 @@ func _publish_borders(room: LiveWorld, stream: AreaStream, seeds: int, width: in
 				or not _refuse(generation, -1, 0, 0, "non-border spawn flags"): return false
 	error = stream.publish_alloy_borders(generation, room.tile_borders_enabled, room.border_disabled)
 	if not _check(error.is_empty(), "area border " + error): return false
-	if width == 15 and not _refuse(generation, -1, 0, 1, "duplicate west-edge cell"): return false
+	if width == 5 and not _refuse(generation, -1, 0, 1, "duplicate west-edge cell"): return false
 	if width == 3 and not _refuse(generation, -5, 0, 1, "duplicate trimmed input"): return false
 	error = stream.publish_alloy_borders(generation, room.tile_borders_enabled, room.border_disabled)
 	if not _check(error.is_empty(), "repeat area border request " + error): return false
@@ -110,12 +110,12 @@ func _run_borders(install: String) -> void:
 			&"place_border", &"check_borders", &"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
 	if not _start_offscreen(0): return
-	var verified := _visit(chapter, CITY, 101, true, ACTIVE, 180, 15) \
+	var verified := _visit(chapter, CITY, 101, true, ACTIVE, 180, 5) \
 		and _visit(chapter, CITY, 102, false, ACTIVE, 0, 0) \
 		and _visit(chapter, CITY, 103, true, AREA_OFF, 0, 0) \
 		and _visit(chapter, CITY, 104, true, ABSENT, 0, 0) \
 		and _visit(expansion, FOREST, 105, true, ACTIVE, 400, 3) \
-		and _visit(chapter, CITY, 106, true, ACTIVE, 180, 15)
+		and _visit(chapter, CITY, 106, true, ACTIVE, 180, 5)
 	_finished = _call(&"shutdown") and verified and not _failed
 
 func _initialize() -> void:

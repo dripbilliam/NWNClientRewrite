@@ -49,9 +49,15 @@ internal sealed partial class LiveArea
                 {
                     // A deliberately trimmed input and a placement refusal
                     // share CX's -1 return. Never compute the trim ourselves.
+#if NWNANALOG_STANDALONE
+                    var grid = TileBuild.SnapshotGridState();
+                    if (grid.Ring < edge && CX.Framework.RustHost.P17DbTilePastRing(x, y, grid.GridW, grid.GridH, grid.Ring))
+                        return default;
+#else
                     if (TileBuild.SnapshotGridState().Ring < edge && TileBuild.HeightTransition > 0 &&
                         SceneDb.Tiles.Live < SceneDb.MaxTiles - 1 && SceneDb.Objects.Live < SceneDb.MaxObjects - 1)
                         return default;
+#endif
                     throw new InvalidDataException($"CX refused border {name} at ({x},{y}).");
                 }
                 if (TileBuild.At(Scene, x, y) != tile || !SceneDb.TileIsBorder[tile] ||

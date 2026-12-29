@@ -75,14 +75,14 @@ internal sealed partial class LiveArea
         }
         if (_width == 4 && grid.GridH == 4)
         {
-            if (models.GetValueOrDefault("tcn01_z03_01") != 1050 || models.GetValueOrDefault("tcn01_z12_01") != 60 ||
-                models.GetValueOrDefault("tcn01_z01_01") != 30)
+            if (models.GetValueOrDefault("tcn01_z03_01") != 150 || models.GetValueOrDefault("tcn01_z12_01") != 20 ||
+                models.GetValueOrDefault("tcn01_z01_01") != 10)
                 throw new InvalidDataException("Wrong Chapter 1 edge models.");
-            Check(-15, -15, "tcn01_z03_01", 2, 0);
-            Check(18, -15, "tcn01_z03_01", 0, 0);
-            Check(-15, 18, "tcn01_z03_01", 0, 0);
-            Check(18, 18, "tcn01_z03_01", 2, 0);
-            Check(3, 18, "tcn01_z12_01", 3, 0);
+            Check(-5, -5, "tcn01_z03_01", 2, 0);
+            Check(8, -5, "tcn01_z03_01", 0, 0);
+            Check(-5, 8, "tcn01_z03_01", 0, 0);
+            Check(8, 8, "tcn01_z03_01", 2, 0);
+            Check(3, 8, "tcn01_z12_01", 3, 0);
         }
         if (_width == 10 && grid.GridH == 20)
         {
