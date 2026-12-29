@@ -140,6 +140,28 @@ func _remove_sources(rigs, model: Dictionary) -> bool:
 	if not _ok(ClassDB.class_call_static(BACKEND, &"remove", GENERATION, PROP)): return false
 	return _inspect("a_gnome", "", 2) and _load_source("a_gnome") and _load_source("a_dwarf", 1)
 
+func _retire_static_sources() -> bool:
+	# Two sibling placements in the first cell and a separate owner in the
+	# next one. A gameplay withdrawal keeps the terrain placement alive.
+	const CELL := 800
+	const NEIGHBOR := 802
+	for id in range(CELL, NEIGHBOR + 1):
+		if not _ok(ClassDB.class_call_static(BACKEND, &"place_static", GENERATION, id, "plc_g01",
+				15.0 if id == NEIGHBOR else 5.0, 6.0 if id == CELL + 1 else 5.0,
+				0.0, 0.0, 0.0, 0.0, 1.0)): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"load_add_in_animations", GENERATION, CELL, 0, "a_gnome")): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"load_add_in_animations", GENERATION, NEIGHBOR, 0, "a_dwarf")): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"remove", GENERATION, CELL)): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"check_add_in", GENERATION, CELL, 0, "a_gnome", "plparrys", 0)): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"check_static_cell", GENERATION)): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"place_tile", GENERATION, 0, _pose_tile(0), 0, 0,
+			0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "", 0, 0, 0)): return false
+	var stale: String = ClassDB.class_call_static(BACKEND, &"remove_add_in_animations", GENERATION, CELL, 0)
+	if not _check(not stale.is_empty(), "retired static accepted source removal"): return false
+	if not _inspect("a_gnome", "", 2): return false
+	# Leave the surviving source for whole-area retirement.
+	return _ok(ClassDB.class_call_static(BACKEND, &"check_add_in", GENERATION, NEIGHBOR, 0, "a_dwarf", "standup", 0))
+
 func _pose_removed() -> void:
 	if _presenter == null: return
 	if not _failed:
@@ -151,6 +173,7 @@ func _pose_removed() -> void:
 		_check(not stale.is_empty(), "add-in accepted after actor retirement")
 		stale = ClassDB.class_call_static(BACKEND, &"remove_add_in_animations", GENERATION, WIZARD_ID, 0)
 		_check(not stale.is_empty(), "source removal accepted after actor retirement")
+		if not _failed: _check(_retire_static_sources(), "static add-in lifetime")
 	_presenter.retire(_world)
 	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
 	_check(stats.get("generation") == -1 and stats.actors == 0 and stats.pieces == 0
