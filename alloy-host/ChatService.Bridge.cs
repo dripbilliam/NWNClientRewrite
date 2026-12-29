@@ -89,6 +89,7 @@ public sealed unsafe partial class ChatService
         {
             session.BelowArt = new ChatPortraits(_uiWindow!);
             session.AboveArt = new ChatPortraits(session.Above!);
+            BindModelConsole(true);
             session.Area = true;
         }
         catch { session.ReleasePortraits(); throw; }
@@ -112,6 +113,7 @@ public sealed unsafe partial class ChatService
     internal static void ReleaseStandaloneArea()
     {
         if (_session is not { Area: true } session) return;
+        BindModelConsole(false);
         StandaloneFocusLost();
         // The normal window close drains first. Once detached, anything left
         // belongs to the old area and cannot be delivered on the next one.
@@ -132,6 +134,7 @@ public sealed unsafe partial class ChatService
         }
         finally
         {
+            if (session.Area) BindModelConsole(false);
             session.Input.Events.Clear();
             session.Input.SetRoster(uint.MaxValue, []);
             session.ReleasePortraits();

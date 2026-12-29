@@ -12,6 +12,7 @@ internal sealed class RendererSession : IDisposable
     private static bool _policyRegistered;
     private readonly ExtenderLog _log;
     private HookService? _hooks;
+    private ModelCompilerBinding? _compiler;
     internal HookService Hooks => _hooks ?? throw new ObjectDisposedException(nameof(RendererSession));
 
     internal RendererSession(ExtenderLog log)
@@ -31,6 +32,7 @@ internal sealed class RendererSession : IDisposable
             throw new InvalidOperationException("CX declined the standalone renderer inputs.");
         if (!AlloyRenderer.Skinning)
             throw new InvalidOperationException("Alloy requires ownskin for the standalone world.");
+        _compiler = new ModelCompilerBinding();
         new SceneInputs().Initialize(_log, Hooks);
         if (!RustHost.StartWindowTriggers(Hooks))
             throw new InvalidOperationException("CX refused the native trigger registry.");
@@ -96,8 +98,13 @@ internal sealed class RendererSession : IDisposable
 
     public void Dispose()
     {
-        _hooks?.Dispose();
-        _hooks = null;
+        try { _compiler?.Dispose(); }
+        finally
+        {
+            _compiler = null;
+            _hooks?.Dispose();
+            _hooks = null;
+        }
     }
 }
 #endif

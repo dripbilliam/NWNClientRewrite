@@ -4,6 +4,7 @@ using CX.Framework;
 using CX.Alloy.Db;
 using CX.Services.Chat;
 using CX.Services.Chat.Core;
+using CX.Services.Chat.Render;
 using CX.Services.Dialog;
 using CX.Ui;
 using NWNAnalog.AlloyHost;
@@ -83,6 +84,29 @@ internal static unsafe class ChatWindowCheck
             ChatIngestCheck.Run(input, present);
             TargetFrameCheck.Run(log, present, () => ChatRosterCheck.Run(input, Check, present));
             ChatSendCheck.Run(input, Check);
+            // Exercise the actual chat parser, Rust interpreter and area receiver.
+            // These local commands must produce no gameplay send.
+            void Compile(string command, string expected)
+            {
+                int count = ChatService.LineCount;
+                int sent = input.Sent;
+                Check(0, "");
+                Check(8, command, command);
+                Check(0, "");
+                ChatSendCheck.Edge(input, true);
+                ChatSendCheck.Edge(input, false);
+                present();
+                if (input.Sent != sent || input.Events.Count != 0 || ChatService.LineCount != count + 1 ||
+                    !WindowRenderer.RingScratch(count + 1).Take(count + 1)
+                        .Any(line => line?.Channel == 0x10000000 && line.RawText.TrimEnd() == expected))
+                    throw new InvalidDataException("Missing isolated CX model compiler reply.");
+            }
+            Compile("##compilemodel", "**Console**: Syntax: compilemodel <name>");
+            Compile("##compilemodel plc_x0_jar", "**Console**: Successfully compiled model plc_x0_jar.");
+            string compiled = Path.Combine(EngineLink.AliasPath("MODELCOMPILER")!, "plc_x0_jar.mdl");
+            if (!File.Exists(compiled) || RustHost.ChatRunConsole("unknown_local_command"))
+                throw new InvalidDataException("Wrong CX compiler output or command ownership.");
+            Console.WriteLine("CX model console verified syntax, installed model, two local replies and no server send.");
             WindowStatusCheck.Chat(input, Check, present);
             int existing = ChatService.LineCount;
             ChatService.EchoLocal("Chat input");
@@ -205,6 +229,8 @@ internal static unsafe class ChatWindowCheck
             retained = ChatService.LineCount;
             int beforeTravel = input.FocusEvents;
             ChatService.ReleaseStandaloneArea();
+            if (RustHost.ChatRunConsole("compilemodel"))
+                throw new InvalidDataException("Retired chat area accepted a compiler command.");
             released();
             if (input.FocusEvents != beforeTravel + 1 || input.Events.Count != 0 || TypingSignal.Focused)
                 throw new InvalidDataException("An area left a typing request for its replacement.");

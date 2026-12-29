@@ -90,8 +90,18 @@ internal static class ModelCompileCheck
             ModelCompile.Install(log, hooks);
             string alias = Path.Combine(data, "modelcompiler");
             if (EngineLink.AliasPath("MODELCOMPILER") != alias) throw new InvalidDataException("Wrong profile alias.");
-            Console.WriteLine($"CX model entry directory={ModelCompile.ResolveDir() == alias} " +
-                $"console={RustHost.ChatRunConsole("compilemodel")}");
+            using (var binding = new ModelCompilerBinding())
+            {
+                string reply = ModelCompile.CompileSingle(model.Name, null, out bool wrote);
+                string resultFile = Path.Combine(alias, model.Name + ".mdl");
+                if (!wrote || !File.Exists(resultFile) || !File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(resultFile)))
+                    throw new InvalidDataException($"CX default compiler output mismatch. {reply}");
+                if (RustHost.ChatRunConsole("compilemodel"))
+                    throw new InvalidDataException("A compiler reply was routed without an active chat area.");
+            }
+            if (ModelCompile.ResolveDir() != null)
+                throw new InvalidDataException("CX retained the standalone compiler output directory.");
+            Console.WriteLine("CX compiler used the profile alias, refused an absent chat receiver and released the directory.");
         }
         finally { directory.Delete(recursive: true); }
     }

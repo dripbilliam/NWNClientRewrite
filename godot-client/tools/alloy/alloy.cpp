@@ -262,6 +262,9 @@ struct Client {
  int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, NamesFn, int64_t, ItemSlots, MenuStore, SelfAction, void*, InventorySink);
 #else
  int (*check_catalog)(ReadFn, KindFn, LocateFn, TextureFileFn, NamesFn);
+#ifdef NWNANALOG_STANDALONE
+ decltype(check_catalog) compile_catalog;
+#endif
 #endif
  int (*grass_options)(int, int, double, double, double, double, int);
  int (*grass_material)(int, int, const char*, double, double, double, double, double,
@@ -966,6 +969,9 @@ void bind_client() {
  bind("OpenAreaWithCatalogNames", api.open_area);
  bind("ReloadModels", api.reload_models);
  bind("CheckCatalogWithCatalogNames", api.check_catalog);
+#ifdef NWNANALOG_STANDALONE
+ bind("CompileCatalog", api.compile_catalog);
+#endif
  bind("GrassOptions", api.grass_options);
  bind("GrassMaterial", api.grass_material);
 #ifdef NWNANALOG_STANDALONE
@@ -3176,6 +3182,9 @@ int resource_kind(const char* name, int type_id) noexcept {
 #include "model_catalog.bridge.inl"
 
 enum class Op {
+#if defined(NWNANALOG_STANDALONE) && !defined(NWNANALOG_TEXTURE_CHECK)
+ CompileCatalog,
+#endif
  AreaClockVersion, AreaLightTurn,
 #ifdef NWNANALOG_STANDALONE
  AreaDayNight, AreaFogRange, WeatherModels, StormAudio, UiAudio,
@@ -3388,6 +3397,9 @@ Method methods[] = {
  {Op::CheckCatalog, "check_catalog_menu", "oo", {"catalog", "menu"}},
 #else
  {Op::CheckCatalog, "check_catalog", "o", {"catalog"}},
+#ifdef NWNANALOG_STANDALONE
+ {Op::CompileCatalog, "compile_catalog", "o", {"catalog"}},
+#endif
 #endif
  {Op::GrassOptions, "grass_options", "iiffffi", {"generation", "mode", "far_squared", "near_squared", "density_scale", "wind_scale", "parting"}},
  {Op::GrassMaterial, "grass_material", "iisffffffffffff", {"generation", "index", "texture", "density", "height",
@@ -4496,6 +4508,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.reload_models(integers[0], pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n));
    break;
   }
+#if defined(NWNANALOG_STANDALONE) && !defined(NWNANALOG_TEXTURE_CHECK)
+  case Op::CompileCatalog:
+   if (started || catalog) return "The CX model compiler requires its own session";
+   invocation.bind(args[0]);
+   rc = client.compile_catalog(read_resource, resource_kind, locate_resource, texture_file, resource_names);
+   break;
+#endif
   case Op::CheckCatalog:
    invocation.bind(args[0]);
 #ifdef NWNANALOG_TEXTURE_CHECK
