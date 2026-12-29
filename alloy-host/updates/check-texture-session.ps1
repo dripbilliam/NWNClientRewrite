@@ -343,6 +343,8 @@ try {
         }
     } else { Write-Output 'DensePerf Interact exits skipped. No local module installed.' }
     $env:CX_SELFCHECK = '1'
+    & "$tools/dotnet.exe" "$bin/NWNAnalog.AlloyHost.dll" --trigger-original
+    if ($LASTEXITCODE) { throw 'Unexpected original trigger source.' }
     & "$tools/dotnet.exe" "$bin/NWNAnalog.AlloyHost.dll" --water-original
     if ($LASTEXITCODE) { throw 'Unexpected original water input.' }
     $interactQueue = Join-Path $fixture 'interact-queue.json'

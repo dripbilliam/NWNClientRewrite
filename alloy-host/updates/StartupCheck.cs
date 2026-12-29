@@ -61,6 +61,19 @@ internal static class StartupCheck
 
         RustHost.RequireStandaloneRecords();
         Console.WriteLine("Standalone managed and native records available, no original executable selected.");
+        if (args is ["--trigger-original"])
+        {
+            using var owner = new NWNAnalog.AlloyHost.RendererSession(log);
+            new DbTriggersService().Initialize(log, owner.Hooks);
+            bool chained = !ExtenderLog.TailHas("DbTriggers: a trigger hook did not chain");
+            bool create;
+            unsafe { create = CX.Engine.EngineFn.AurPartTriggerCreate != null; }
+            bool zero = RustHost.P17DbTriggerUpsert(0, 6, false);
+            Console.WriteLine($"CX trigger original renderer={Renderer.On} chained={chained} create={create} zero={zero} live={DbTriggers.Count}");
+            if (!Renderer.On || chained || create || zero || DbTriggers.Count != 0)
+                throw new InvalidOperationException("Unexpected original trigger source in the standalone process.");
+            return;
+        }
         if (args is ["--water-original"])
         {
             bool ready = PartTable.Resolve();
