@@ -99,7 +99,11 @@ internal sealed partial class LiveArea
             int o = obj.Index;
             var turn = Quaternion.Normalize(rotation);
             if (!initial && SceneDb.ObjPos[o] == position && SceneDb.ObjRot[o] == turn &&
-                SceneDb.ObjScale[o] == scale) return;
+                SceneDb.ObjScale[o] == scale)
+            {
+                if (_doorVisuals.ContainsKey(obj)) DbAnim.ComposeFor(obj);
+                return;
+            }
             nint shell = Facade.ObjectShell(obj);
             if (shell == 0) throw new InvalidOperationException($"Lost CX placement {id}.");
             if ((initial || SceneDb.ObjScale[o] != scale) && ObjectSlots.ApplyScale(obj, shell, scale, 0) == 0)
@@ -167,6 +171,7 @@ internal sealed partial class LiveArea
         ReleaseEffectAnchor(obj);
         if (_followTarget == obj) ReleaseCameraFollow();
         _unposed.Remove(obj);
+        if (_doorVisuals.Remove(obj, out var curves)) curves.Dispose();
         ClearViewLights(obj);
 #if !NWNANALOG_STANDALONE
         _placeables.Remove(obj);

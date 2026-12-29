@@ -110,13 +110,50 @@ func _picks() -> void:
 	status = _pick([], result, GENERATION, top, bottom, 0)
 	_check(status == "miss" and result == [Vector3.ONE, 888], "masked terrain " + status)
 
+func _hatch_input(lift: float) -> Dictionary:
+	var row := _door(false)
+	var channels := []
+	# The installed t_door01 faces X. Turn the standing leaf onto the
+	# horizontal plane, leaving the gameplay position at (4,5,0).
+	for value in [1.0,1.0,1.0,0.0,0.0,90.0,0.0,0.0,lift,1.0]:
+		channels.append({"value":value})
+	row.replicated.visualTransform = {"keys":[0], "entries":[{"key":0, "value":{"channels":channels}}]}
+	return row
+
+func _hatch_step(stage: String, start: Vector3, end: Vector3) -> bool:
+	if not _sync_picks(): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"advance_world_scene", GENERATION,
+			0.15, -1, 2, 7.0, 5.0, 0.5)): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"check_door_owner", GENERATION, DOOR_ID, stage)): return false
+	if not _target([DOOR_ID,CHEST_ID], CHEST_ID, stage + " cleared standing leaf"): return false
+	return _target([DOOR_ID], DOOR_ID, stage, start, end)
+
+func _hatch() -> bool:
+	if not _ok(ClassDB.class_call_static(BACKEND, &"check_door_owner", GENERATION, DOOR_ID, "removed")): return false
+	var raised := _hatch_input(3.5)
+	_world.receive_delta([raised], [], -1)
+	if not _check(_door_model.set_presentation_draw_enabled(true), "readmit door"): return false
+	if not _hatch_step("ceiling", Vector3(4.35,5,2), Vector3(4.35,5,5)): return false
+	var inputs := Presenter.DoorInputs.model_input(raised.replicated.visualTransform.entries[0].value.channels, Callable())
+	if not _check(inputs != null, "hatch test channels"): return false
+	for rejected in [[GENERATION-1, DOOR_ID], [GENERATION, CHEST_ID]]:
+		var error: String = ClassDB.class_call_static(BACKEND, &"door_visual", rejected[0], rejected[1], inputs[0], inputs[1])
+		if not _check(not error.is_empty(), "stale or wrong door visual owner accepted"): return false
+	_world.receive_delta([_hatch_input(0.1)], [], -1)
+	if not _hatch_step("floor hatch", Vector3(4.35,5,2), Vector3(4.35,5,-1)): return false
+	_world.receive_delta([_door(false)], [], -1)
+	if not _sync_picks() or not _ok(ClassDB.class_call_static(BACKEND, &"check_door_owner",
+			GENERATION, DOOR_ID, "upright")): return false
+	if not _target([DOOR_ID,CHEST_ID], DOOR_ID, "identity reset"): return false
+	print("CX door raw fade, ceiling and floor hatch picks, owner refusals and reset verified")
+	return true
+
 func _exercise() -> void:
 	var eligible := [DOOR_ID, CHEST_ID]
 	if not _ok(ClassDB.class_call_static(BACKEND, &"check_door_owner", GENERATION, DOOR_ID, "unbound")): return
 	if not _check(_door_model.set_presentation_draw_enabled(false), "conceal door"): return
 	if not _sync_picks() or not _target(eligible, CHEST_ID, "retired door in eligibility list"): return
-	if not _check(_door_model.set_presentation_draw_enabled(true), "readmit door"): return
-	if not _sync_picks() or not _target(eligible, DOOR_ID, "readmitted door"): return
+	if not _hatch(): return
 	_world.receive_delta([], [DOOR_ID, CHEST_ID], -1)
 	if not _sync_picks(): return
 	var result := [Vector3.ONE, 888]
@@ -124,4 +161,5 @@ func _exercise() -> void:
 	if not _check(status == "miss" and result == [Vector3.ONE, 888] and _presenter.prop_count() == 0,
 			"retired owners " + status + str(result)): return
 	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
+	if not _ok(ClassDB.class_call_static(BACKEND, &"check_door_owner", GENERATION, DOOR_ID, "removed")): return
 	if _check(stats.presents == 0, "unexpected presentation"): print("Alloy installed door and chest picks verified")

@@ -281,6 +281,10 @@ try {
     Invoke-IntegratedHostCheck 'creature_pixels_check' $crowdProof @('--', '--crowd', '--skins', '--authored')
     Invoke-IntegratedHostCheck 'equipment_pixels_check' @('Alloy equipment pixels verified', 'Installed equipment gameplay verified')
     Invoke-IntegratedHostCheck 'program_texture_check' @('CX actor texture ownership verified', 'Installed actor pose gameplay verified') @('--', '--skins')
+    Invoke-IntegratedHostCheck 'door_picking_check' @(
+        'CX door fade and pick threshold verified',
+        'CX door raw fade, ceiling and floor hatch picks, owner refusals and reset verified',
+        'Alloy installed door and chest picks verified', 'Installed door and chest gameplay verified')
     Invoke-IntegratedHostCheck 'party_lifetime_check' @('Alloy party lifetime PASS')
     Invoke-IntegratedHostCheck 'inventory_scope_check' @('CX_INVENTORY_SCOPE_OK')
     Invoke-IntegratedHostCheck 'menu_input_check' @('failures []')

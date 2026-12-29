@@ -21,6 +21,7 @@ const Tooltip := preload("res://systems/native_data/item_tooltip.gd")
 const PARTY_ACTION_ORDER := ["map", "inventory", "journal", "character", "options", "spells", "rest", "pvp"]
 const Bearing := preload("res://systems/native_data/party_locator.gd")
 const TextEncoding = preload("res://systems/native_data/native_text_encoding.gd")
+const DoorInputs = preload("res://systems/native_data/effect_transform.gd")
 const TextInputs = preload("res://tools/alloy/cx_note_input.gd")
 const QuickbarPanel := preload("res://tools/alloy/quickbar_panel.gd")
 const MapPanel := preload("res://tools/alloy/map_panel.gd")
@@ -62,6 +63,7 @@ var _root: Window
 # Coalesce publication, placement and gameplay draw changes until the frame.
 # A full snapshot finishes installing its poses after its state signals.
 var _prop_dirty: Dictionary[int, bool] = {}
+var _door_declarations: Dictionary[int, PackedByteArray] = {}
 var _placed: Dictionary[int, int] = {}
 # A withdrawn CX parent can be readmitted with the same node and network ID.
 var placement_revision := 0
@@ -88,7 +90,7 @@ func configure(viewport: Window) -> String:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"device_open", &"device_receive", &"device_event", &"device_close",
 			&"nui_receive", &"nui_event", &"nui_update", &"nui_debug", &"nui_pointer", &"nui_key",
-			&"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_material", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"action_marker", &"place", &"pose", &"remove",
+			&"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_material", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"action_marker", &"place", &"pose", &"door_visual", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"actor_wind", &"area_wind",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"particle_options", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
@@ -1245,6 +1247,7 @@ func _unplace(id: int) -> bool:
 	if not _accept(ClassDB.class_call_static(BACKEND, &"remove", _generation, id)): return false
 	_highlight_inputs.erase(id)
 	_placed.erase(id)
+	_door_declarations.erase(id)
 	placement_revision += 1
 	return true
 
@@ -1796,6 +1799,24 @@ func _publish_program_texture(world, id: int, model: Node3D, restore: bool, text
 			if not _accept(ClassDB.class_call_static(BACKEND, &"replace_actor_texture", _generation, id, index, texture)): return false
 	return true
 
+# Send the received key-zero declaration separately from the raw node. A
+# duplicate state packet must not restart a live door's curve clocks.
+func _bind_door_visual(id: int, object: Dictionary) -> String:
+	var channels: Variant = DoorInputs.root_channels(object.get("replicated", {}).get("visualTransform"))
+	if channels == null: return "Invalid door visual transform for " + str(id)
+	if channels.is_empty() and not _door_declarations.has(id): return ""
+	var source := {"legacy":{"identity":true} if channels.is_empty() else {"channels":channels}}
+	var declared: Variant = DoorInputs.declaration(source)
+	if declared == null: return "Invalid door visual declaration for " + str(id)
+	if _door_declarations.get(id) == declared[2]: return ""
+	var world := instance_from_id(_owner_id)
+	if not is_instance_valid(world): return "Missing door world for " + str(id)
+	var curves := DoorInputs.curves(source, Callable(world, &"_actor_visual_timer"))
+	if curves == null: return "Missing door visual channels or clock for " + str(id)
+	var error: String = ClassDB.class_call_static(BACKEND, &"door_visual", _generation, id, declared[2], curves)
+	if error.is_empty(): _door_declarations[id] = declared[2]
+	return error
+
 func _publish_prop(id: int, wanted: Dictionary, instance: Node3D) -> bool:
 	# The ClientArea list already populated CX before this gameplay
 	# instance arrived. Retain identity for interaction and lamp ownership.
@@ -1826,10 +1847,19 @@ func _publish_prop(id: int, wanted: Dictionary, instance: Node3D) -> bool:
 		var resref := str(instance.get_meta(Objects.MODEL_RESREF_META, ""))
 		if resref.is_empty(): return _accept("No appearance model for object " + str(id))
 		if not _accept(ClassDB.class_call_static(BACKEND, &"place", _generation, id, resref, int(wanted.object.objectType))): return false
+	if int(wanted.object.objectType) == 10:
+		var failure := _bind_door_visual(id, wanted.object)
+		if not failure.is_empty():
+			if initial:
+				var rollback: String = ClassDB.class_call_static(BACKEND, &"remove", _generation, id)
+				if not rollback.is_empty(): failure += "\nDoor rollback failed — " + rollback
+			return _accept(failure)
 	# LiveArea.Pose destroys a rejected first placement. Publish the owner
 	# only when the native pose has committed.
 	if not _accept(ClassDB.class_call_static(BACKEND, &"pose", _generation, id,
-			point.x, point.y, point.z, turn.x, turn.y, turn.z, turn.w, scale)): return false
+			point.x, point.y, point.z, turn.x, turn.y, turn.z, turn.w, scale)):
+		if initial: _door_declarations.erase(id)
+		return false
 	if initial:
 		if instance is AnimatedModel:
 			# The gameplay rig already selected the authoritative clip, flags
@@ -1838,6 +1868,7 @@ func _publish_prop(id: int, wanted: Dictionary, instance: Node3D) -> bool:
 			if not error.is_empty():
 				instance.rigs.unbind_alloy_models(_generation, id)
 				var rollback: String = ClassDB.class_call_static(BACKEND, &"remove", _generation, id)
+				_door_declarations.erase(id)
 				if not rollback.is_empty(): error += "\nProp rollback failed — " + rollback
 				return _accept(error)
 		_placed[id] = instance.get_instance_id()
@@ -2440,6 +2471,7 @@ func retire(owner: Node = null) -> void:
 	_placeable_lights = null
 	for id in _placed: _unbind_prop(id)
 	_placed.clear()
+	_door_declarations.clear()
 	_highlight_inputs.clear()
 	_area_wind_signature.clear()
 	_view_lights.clear()

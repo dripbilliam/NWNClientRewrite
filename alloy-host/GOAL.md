@@ -2341,6 +2341,8 @@ In installed door_picking_check f9da2a9a on project c783796e and unchanged stand
 
 The proposed scope is to use that existing reader with the actual root channels of a disclosed dynamic door, through a separate NWNAnalog door bridge. Bind on admission or changed declaration, restore identity on reset, and release before withdrawal or rollback. No CX edits, new hook, computed pose, change to the fade or picking rules, or change to the original executable.
 
+I verified `origin/main` at `d66490604499ed3d00c026e26e3f5978a44883a7` with matching standalone bundle `147b58a5f74d4f5fbcadc71520b550eec2e90d8d`. Under section 4 I approve only the extension of §99's existing standalone sample binding and release to the type 10 root input described above. Keep access in project `DoorVisual.Bridge.cs`, use the existing native channel owner and original setter, and retain the unbound control. Leave both CX trees unchanged.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -318,6 +318,7 @@ struct Client {
  int (*check_static_scenery)(int, int64_t, const char*, double, double, double, double, double, double, double);
  int (*check_static_count)(int, int, int);
  int (*check_static_cell)(int);
+ int (*door_visual)(int, int64_t, const uint8_t*, void*, int(*)(void*,int,float*), int(*)(void*));
  int (*pose)(int, int64_t, double, double, double, double, double, double, double, double);
  int (*remove)(int, int64_t);
  int (*trigger_create)(int, int64_t, const float*, int, const int32_t*, int);
@@ -1019,6 +1020,7 @@ void bind_client() {
  bind("CheckStaticCount", api.check_static_count);
  bind("CheckStaticCell", api.check_static_cell);
  bind("Pose", api.pose);
+ bind("DoorVisual", api.door_visual);
  bind("Remove", api.remove);
  bind("TriggerCreate", api.trigger_create);
  bind("TriggerRemove", api.trigger_remove);
@@ -3199,7 +3201,7 @@ enum class Op {
  PrimaryModel, CursorPixels, Start, DeviceOpen, DeviceReceive, DeviceEvent, DeviceClose, NuiReceive, NuiEvent, NuiPointer, NuiUpdate, NuiDebug, NuiWindowPointer, NuiCursor, NuiEscape, NuiEditing, NuiMenuKey, NuiKey,
                 DebugSync, DebugEvent, DebugClose, DebugPointer, DebugKey, DirectorInput, DirectorTrial,
                 ConfigOpen, ConfigSync, ConfigEvent, ConfigClose, ConfigPointer, ConfigKey, ConfigFlags, ConfigBounds,
-                CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, ParticleOptions, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, FocusLighting, CheckBlindLights, ActionMarker, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
+                CheckServerNui, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, ShinyWater, ParticleOptions, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, FocusLighting, CheckBlindLights, ActionMarker, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, DoorVisual, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
                 CxSpellBegin, CxSpellTable, CxSpellPlayer, CxSpellClass, CxSpellState, CxSpellKey, CxSpellWindow, CxSpellEvent, CxSpellEnd,
 #ifdef NWNANALOG_STANDALONE
@@ -3457,6 +3459,7 @@ Method methods[] = {
  {Op::CheckStaticCount, "check_static_count", "iii", {"generation", "statics", "dynamic"}},
  {Op::Place, "place", "iusi", {"generation", "id", "resref", "kind"}},
  {Op::ActionMarker, "action_marker", "ilsufff", {"generation", "serial", "model", "target", "x", "y", "z"}},
+ {Op::DoorVisual, "door_visual", "iuBo", {"generation", "id", "declaration", "curves"}},
  {Op::Pose, "pose", "iuffffffff", {"generation", "id", "x", "y", "z", "qx", "qy", "qz", "qw", "scale"}},
  {Op::Remove, "remove", "iu", {"generation", "id"}},
  {Op::TriggerCreate, "trigger_create", "iuVI", {"generation", "id", "vertices", "indices"}},
@@ -4876,12 +4879,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) actor_events.erase(it);
    break;
   }
+  case Op::DoorVisual:
   case Op::EffectCurves: {
    Variant data(args[2]);
-   if (Variant(data, "size", nullptr, 0).integer() != 640) return "Invalid effect transform declaration";
+   if (Variant(data, "size", nullptr, 0).integer() != 640) return "Invalid visual transform declaration";
    PackedBytes storage(data);
    auto curves = std::make_unique<Variant>(args[3]);
-   rc = client.effect_curves(integers[0], integers[1], byte_at(storage.data, 0), curves.get(), nui_curve_sample, nui_curve_release);
+   rc = method.op == Op::DoorVisual
+        ? client.door_visual(integers[0], id, byte_at(storage.data, 0), curves.get(), nui_curve_sample, nui_curve_release)
+        : client.effect_curves(integers[0], integers[1], byte_at(storage.data, 0), curves.get(), nui_curve_sample, nui_curve_release);
    if (!rc) curves.release();
    break;
   }

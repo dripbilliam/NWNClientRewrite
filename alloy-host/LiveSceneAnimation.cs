@@ -64,6 +64,7 @@ internal sealed partial class LiveArea
     private void StepScene(nint scene, float delta)
     {
         AnimateScene(scene, delta);
+        foreach (var curves in _doorVisuals.Values) curves.RequireValid();
         CheckActorEvents();
     }
 
