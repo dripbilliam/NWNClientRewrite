@@ -2229,6 +2229,12 @@ Verified origin/perf/alloy-renderer at ae35b733965fa7b521765b1e3567f78e9e893ad0 
 
 I approve carrying the earlier eligible-ID input forward only by making HitQuery partial in managed/Alloy/Db/HitTest.cs and adding one standalone-only eligibility guard to DbTriggers.Cast before its box test in managed/Alloy/Db/DbTriggers.cs on nwnanalog/update-v0186. Keep the nullable IDs and membership check in NWNAnalog alloy-host/HitQuery.Triggers.Bridge.cs. Null preserves the original query. An explicit empty set admits no triggers. Keep original surface masks, cast order, intersections, hit records and Rust implementation. No other CX edits or changes to the pristine checkout.
 
+### 313. Expose the installed preview archive location for #41
+
+Verified origin/perf/alloy-renderer at f159f7d6b9af2da5e0dec616197c6c73803417bc and the matching CX bundle 1d7112749cdf07e950dd638c290e6288f1ae7c84 before this exception. The unmodified client-profile viewport control reached Vulkan and refused all seven default palettes. InstalledScene supplies the bytes, but TexRegistry.LocatePalette requires the real physical location for the worker. The CLI opens a single explicit KEY. It has neither the live ResourceCatalog callback nor the original executable globals required by ResLocate.Attach. The native resource index exports a Godot extension initializer only. A public bridge compiled with the release KeyBif failed CS1061 for Bif and Offset on its resource rows and CS0122 for _byName, _bifNames and Table(int). Reading the whole image or duplicating the archive parser would bypass the native location and read path.
+
+I approve only a read-only NWNAnalog bridge in alloy-host/InstalledTextureFiles.Bridge.cs for the v0.18.6 InstalledScene preview. Bind the existing KeyBif name index, path list and original Table(int) lookup for the single mounted KEY. Pass its physical path, offset, size and type through TexRegistry.ITextureFiles. No mutation, new parser, texture selection, decoding, worker changes, live catalog changes or edits to any CX file. The native registry must handle all requests, failures and retirement.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

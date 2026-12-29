@@ -11,7 +11,7 @@ namespace NWNAnalog.AlloyHost;
 
 /// <summary>Owns one installed placeable, its Alloy world scene and a bounds-framed camera.
 /// The host owns the frame loop, including the dirty fold following disposal.</summary>
-internal sealed class InstalledScene : IDisposable, IResourceSource
+internal sealed partial class InstalledScene : IDisposable, IResourceSource
 {
     private KeyBif Resources { get; }
 
