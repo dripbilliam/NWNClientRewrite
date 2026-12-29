@@ -24,7 +24,7 @@ if ($RendererTrial) {
     $denseName = 'DensePerf Renderer Trial'
 }
 $denseHome = [IO.Path]::GetFullPath((Join-Path $denseRoot "runtime-logs/$denseProfile"))
-$denseExecutable = [IO.Path]::GetFullPath((Join-Path $denseRoot '../FullDecomp/NwnRootInstall/bin/win32/nwserver.exe'))
+$denseExecutable = & "$PSScriptRoot/dense-server-path.ps1" -Root $denseRoot -RendererTrial:$RendererTrial
 $denseReceipt = Join-Path $denseHome 'launch.json'
 function Get-ShowcaseEndpoint {
     foreach ($line in (netstat.exe -ano -p udp)) {

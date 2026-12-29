@@ -151,7 +151,7 @@ if($AlloyLiveCheck){
  }
  # Verify the existing fixture without starting or stopping any process.
  $denseHome=Join-Path $nativeRoot 'runtime-logs/dense-performance-server'
- $denseServer=[IO.Path]::GetFullPath((Join-Path $nativeRoot '../FullDecomp/NwnRootInstall/bin/win32/nwserver.exe'))
+ $denseServer=& "$nativeRoot/scripts/dense-server-path.ps1" -Root $nativeRoot -RendererTrial:$isolatedTrial
  $profilePattern='(?i)(?:^|\s)-userdirectory\s+"('+[regex]::Escape($denseHome)+'(?:\\launch-[a-f0-9]{32})?)"(?=\s|$)'
  $densePort=5123
  if($isolatedTrial){

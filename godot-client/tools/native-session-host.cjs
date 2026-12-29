@@ -2432,7 +2432,8 @@ async function finish(reason){
  if(localCheck){const pinDirectory=async directory=>{for(const entry of await fs.readdir(directory,{withFileTypes:true})){const file=path.join(directory,entry.name);if(entry.isSymbolicLink())throw Error('Linked protocol source cannot be pinned');if(entry.isDirectory())await pinDirectory(file);else if(/\.(?:js|mjs|cjs)$/.test(entry.name)){const relative=path.relative(project,file).replaceAll('\\','/');if(!sourceFiles.includes(relative))sourceFiles.push(relative);}}};for(const directory of ['src','electron'])await pinDirectory(path.join(root,directory));}
  report.sourceSha256={};for(const file of sourceFiles)report.sourceSha256[file]=crypto.createHash('sha256').update(await fs.readFile(trialSource(file))).digest('hex');
  }
- const trialInstall=process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1'&&(loginTrial||alloyLiveTrial)
+ const privateRendererTrial=alloyLiveTrial&&localOnly&&arg('server')==='127.0.0.1:5135'&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1';
+ const trialInstall=privateRendererTrial||(loginTrial&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1')
   ?process.env.NWNANALOG_CATALOG_TEST_INSTALL:undefined;
  const install=portableData?startup.install:(trialInstall||path.resolve(root,'../FullDecomp/NwnRootInstall')),userDirectory=startup.userDirectory;
  if(!path.isAbsolute(install)||!path.isAbsolute(userDirectory))throw Error('Invalid game or Documents folder');
@@ -3049,7 +3050,7 @@ async function finish(reason){
  const noticeTrial=alloyLiveTrial&&process.argv.includes('--server=127.0.0.1:5135')&&
   run.startsWith('alloy-join-functional-gui39notice-')&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1';
  const hudHome=levelStockTrial?startup.settingsDirectory:
-  levelClassTrial||noticeTrial||barProfileTrial||optionsGearTrial||sheetTrial||spellActionTrial||
+  levelClassTrial||noticeTrial||barProfileTrial||optionsGearTrial||sheetTrial||spellActionTrial||(privateRendererTrial&&trialInstall)||
   (alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ITEM_CHECK==='1')?await fs.mkdtemp(path.join(project,'reports',run+'.hud-')):null;
  const browserPath=path.join(hudHome??(loginTrial?startup.settingsDirectory:preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory),'native-server-browser.json');
  if(preMainTrial){

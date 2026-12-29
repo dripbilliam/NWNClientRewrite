@@ -1900,10 +1900,35 @@ func _process(_delta: float) -> void:
 				if not await _pointer_trial(result.menuPointer, true): return
 				_advance("local tools", 30)
 				if not await _tools_trial(menu.pregame): return
+			if renderer.functional_check and result.visits.is_empty():
+				var snapshot: Dictionary = renderer.stats()
+				var frame = menu.pregame.main
+				var panel: Dictionary = snapshot.preMain
+				if not result.has("startupPicks"): result.startupPicks = []
+				var samples: Array = result.startupPicks
+				if not samples.is_empty() and samples.back().view != panel.view:
+					_fail("Startup panel retired during the Multiplayer pick check")
+					return
+				if samples.is_empty() or samples.back().presents != panel.presents:
+					var point: Vector2 = frame.bounds("multibutton").get_center()
+					var logical: Transform2D = session.root.get_final_transform()
+					var pixel: Vector2i = renderer._pointer_pixel(point, logical, session.root.size)
+					samples.append({"presents":panel.presents,"view":panel.view,"x":panel.x,"y":panel.y,
+						"pixel":str(pixel),"point":str(point),"nativeScale":snapshot.get("guiScale"),
+						"scale":session.root.content_scale_factor,"window":str(session.root.size),
+						"transform":str(logical),"hit":frame.pick(point)})
+				if samples.size() < 3: return
+				if samples.any(func(s): return s.hit != frame.tags.find("multibutton")):
+					_fail("Native Multiplayer pick missed its button at startup")
+					return
 			prior_view = browser.view_id
 			profile_submitted = false
 			_advance("multiplayer")
 			if not session.probe_pre_main_click(menu.pregame, "multibutton"):
+				var menu_state: Variant = renderer.stats().preMain
+				if menu_state is Dictionary:
+					result.menu_presents = menu_state.presents
+					result.menu_issued = menu_state.issued
 				_fail("The presented CX pre_main Multiplayer button did not own the click")
 				return
 		"multiplayer":

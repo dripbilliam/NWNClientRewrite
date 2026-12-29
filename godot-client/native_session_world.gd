@@ -1920,12 +1920,17 @@ func probe_pre_main_click(page,tag: String) -> bool:
 	if page==server_browser: frame=page.entry_menu
 	elif render_menu.pregame==page: frame=page.options if page.page=="options" else page.main
 	else: return false
-	if not is_instance_valid(frame) or frame.get_script()!=preload("res://tools/alloy/cx_pre_main.gd") or not frame.button_admitted(tag): return false
+	if not is_instance_valid(frame) or frame.get_script()!=preload("res://tools/alloy/cx_pre_main.gd"): return false
+	var trial := {"tag":tag, "view":frame.view, "admitted":frame.button_admitted(tag)}
+	report["menu_probe_click"] = trial
+	if not trial.admitted: return false
 	var box: Rect2=frame.bounds(tag)
 	if not box.has_area() or not box.is_finite(): return false
 	var point:=box.get_center()
 	var hit: int=frame.pick(point)
-	if hit<0 or hit!=frame.tags.find(tag): return false
+	trial.hit = hit
+	trial.expected = frame.tags.find(tag)
+	if hit<0 or hit!=trial.expected: return false
 	var admitted: int=frame.view
 	for down in [true,false]:
 		var event:=InputEventMouseButton.new()
@@ -1935,6 +1940,9 @@ func probe_pre_main_click(page,tag: String) -> bool:
 		event.button_mask=MOUSE_BUTTON_MASK_LEFT if down else 0
 		event.pressed=down
 		root.push_input(event,true)
+		if down and is_instance_valid(frame):
+			trial.pressed = frame.pressed
+			trial.captured = frame.has_pointer_capture()
 		if down and (not is_instance_valid(frame) or frame.view!=admitted or not frame.button_admitted(tag) \
 				or frame.pressed!=hit or not frame.has_pointer_capture()): return false
 	return true
