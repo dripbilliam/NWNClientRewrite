@@ -2277,6 +2277,12 @@ Verified origin/perf/alloy-renderer at 7751fb3203fe323665d75565ecc645eab9bb7205 
 
 I approve only one conditional handoff immediately before Environment.Exit in managed/Alloy/ModelCompile.cs on nwnanalog/update-v0186. Keep the receiving scope inside a separate project-owned model compiler bridge. Only the dedicated standalone CLI call on its admitting thread may accept the original exit code after the original flush and return to the application for release and exit. Preserve the original process exit otherwise. No change to arguments, compilation, native callbacks, results, game startup or the pristine checkout.
 
+### 321. Expose the existing #39 key bridge inputs to the v0.18.6 Rust verifier
+
+Verified origin/perf/alloy-renderer at 531e3466f35fc0c97f308eb4001c39f3c1492773 and its matching standalone bundle d7ed89183f5471656f79b53dce587dcd19406115 against clean d5083fdb before this change. Verus 0.2026.11.29.f823b28 with the crate's Rust 2024 edition verified 384 obligations across ui::widgets and ui::knob_panel on the pristine release. The standalone crate stopped at twelve diagnostics. Its §114–116 bridge types, SDL defaults and four shared key functions are invisible to the original contracts. A verifier-only attempt using --no-external-by-default stopped on 45 errors, including unrelated trait implementations in content_pool and draw_recipe. NWNAnalog key delivery already passes installed field and shortcut checks. It cannot expose Rust declarations to the verifier.
+
+I approve only verifier declarations under verus_keep_ghost for TextKeys, SettingsKeys, CaptureKeys and their original SDL values in text_keys_bridge.rs, settings_keys_bridge.rs and capture_keys_bridge.rs on nwnanalog/update-v0186. First check the bridge files alone. Preserve the existing data layout, values, original contracts and execution. No assumed function results, new runtime path, input conversion, upstream source change or change to the pristine checkout.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
