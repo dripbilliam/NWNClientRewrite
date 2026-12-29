@@ -2074,11 +2074,13 @@ func _process(_delta: float) -> void:
 					or OS.get_environment("NWNANALOG_ALLOY_MOUSE_TARGET_CHECK") == "1" \
 					or OS.get_environment("NWNANALOG_ALLOY_FREE_CAMERA_CHECK") == "1" \
 					or OS.get_environment("NWNANALOG_ALLOY_CAMERA_DRIVE_CHECK") == "1" \
-					or OS.get_environment("NWNANALOG_ALLOY_TAB_TARGET_CHECK") == "1"):
+					or OS.get_environment("NWNANALOG_ALLOY_TAB_TARGET_CHECK") == "1" \
+					or result.get("isolatedChatDesktop", false)):
 				if not result.has("hudFocus"):
-					var focused: bool = session.root.has_focus()
-					result.hudFocus = {"requested":not focused, "admitted":[]}
-					if not focused:
+					# The isolated chat run must keep the menu's private window focus.
+					var request: bool = not session.root.has_focus() and not result.get("isolatedChatDesktop", false)
+					result.hudFocus = {"requested":request, "admitted":[]}
+					if request:
 						session.root.unfocusable = false
 						session.root.grab_focus()
 				var chat = session.gameplay_ui.chat

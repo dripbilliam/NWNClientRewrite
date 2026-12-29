@@ -2,12 +2,12 @@
 import argparse
 import ctypes as c
 from ctypes import wintypes as w
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import uuid
 
 user = c.WinDLL("user32", use_last_error=True)
@@ -55,6 +55,18 @@ def verify(window):
         if not thread or owner.value != pid or desktop_name(user.GetThreadDesktop(thread)) != expected:
             raise RuntimeError("The session window is outside the test desktop")
     print("Verified non-input chat desktop")
+
+
+def verify_report(report, streaming):
+    if not (report.get("success") and report.get("functional_only") and report.get("isolatedChatDesktop")):
+        raise RuntimeError("Missing successful isolated chat check")
+    enabled = streaming == "On"
+    bar = report["visits"][0].get("streamingResult", {})
+    if not (bar.get("admitted") and bar.get("enabled") is enabled and bar.get("cleared") is enabled
+            and bar.get("requested", 0) >= 128 and bar.get("resident") == bar["requested"]
+            and bar.get("held") == 0 and (bar["busyVertices"] > 0) == enabled
+            and (bar["completeVertices"] > 0) == enabled):
+        raise RuntimeError(f"Incomplete streaming {streaming} result")
 
 
 def run(streaming):
@@ -112,6 +124,8 @@ def run(streaming):
               "foreground unchanged", foreground == win32gui.GetForegroundWindow())
         if status:
             raise RuntimeError(f"Chat trial failed with exit {status}. See {log}")
+        path = log.with_name(run_name + ".native.alloy.json")
+        verify_report(json.loads(path.read_text(encoding="utf-8-sig")), streaming)
     finally:
         if handle:
             user.CloseDesktop(handle)
