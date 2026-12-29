@@ -164,8 +164,7 @@ func _ready() -> void:
 	# activation. The launcher cannot vouch for every child in the process tree.
 	if str(session.args.report).get_file().begins_with("alloy-join-functional-gui39notice-desk39") \
 			or OS.has_environment("NWNANALOG_ALLOY_CHAT_DESKTOP"):
-		if not result.functional_only or result.endpoint != "127.0.0.1:5135" \
-				or OS.get_environment("NWNANALOG_ALLOY_CHAT_CHECK") != "1" \
+		if not result.functional_only or OS.get_environment("NWNANALOG_ALLOY_CHAT_CHECK") != "1" \
 				or result.screen < 0 or result.screen == DisplayServer.get_primary_screen():
 			_fail("Expected a private untimed chat check on a secondary display")
 			return
@@ -1974,6 +1973,9 @@ func _process(_delta: float) -> void:
 				return
 			# The ordinary browser already received the launcher-selected endpoint.
 			var address: String = browser.direct_dialog.address()
+			if result.get("isolatedChatDesktop", false) and address != "127.0.0.1:5135":
+				_fail("Chat trial requires the private DensePerf endpoint")
+				return
 			if address not in ENDPOINTS or address != result.get("endpoint", address):
 				_fail("Expected the selected local DensePerf address")
 				return
