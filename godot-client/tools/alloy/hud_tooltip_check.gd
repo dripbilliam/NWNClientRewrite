@@ -2,7 +2,7 @@ extends RefCounted
 
 ## Use the ordinary viewport, router delay and live inventory receipts.
 ## The enclosing live visit owns the deadline and cancellation.
-const Projection := preload("res://systems/native_data/gui_projection.gd")
+const GuiPoint := preload("res://systems/native_data/gui_projection.gd")
 const Tips := preload("res://tools/alloy/party_tooltip_check.gd")
 const MapLayout := preload("res://systems/native_data/area_map_layout.gd")
 const Caption := preload("res://systems/native_data/popup_caption_state.gd")
@@ -191,7 +191,7 @@ static func action_menus(check, world, visit: Dictionary, target: int) -> String
 					var box: AABB = session.registry.bounds[target]
 					var fraction: float = [0.0, 0.25, -0.25, 0.4, -0.4][attempt % 5]
 					var aim := box.get_center() + Vector3.UP * box.size.y * fraction
-					point = Projection.world_point(session.camera, aim, true)
+					point = GuiPoint.world_point(session.camera, aim, true)
 					var covered: bool = not point.is_finite() or not window.get_visible_rect().has_point(point) or session.world_input._pointer_surface_blocked(point)
 					hit = {} if covered else session.registry.pick(session.camera, point)
 					if hit.get("id", -1) == target and session.registry.target_reveal_admitted(target, owner): break
