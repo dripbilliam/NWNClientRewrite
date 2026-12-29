@@ -74,8 +74,6 @@ internal sealed partial class LiveArea
         if (source == 0 || Facade.ObjectId(source) != owner || Facade.SceneWord(source) != SceneDb.SceneFacade[Scene.Index] ||
             new CX.Engine.Gob(source).ScaleBase != SceneDb.ObjScale[owner.Index])
             throw new InvalidDataException("Missing or stale CX emitter owner scale or scene.");
-        if (step == 0) _chunkSample = new(owner);
-        var sample = _chunkSample!;
         string clip = step is 0 or 3 ? "close" : "die";
         if (DbAnim.CurrentAnimation(owner) != clip)
             throw new InvalidDataException($"Expected CX {clip}, got {DbAnim.CurrentAnimation(owner)}.");
@@ -83,6 +81,16 @@ internal sealed partial class LiveArea
         var focus = new Vector3(7, 5, 1);
         SetLighting(0, false, false, new(.35f), new(.65f), new(.65f, .45f, 1), new(1, 1, 2));
         SetFog(Vector3.Zero, 0, 40, 60, .5f, 80);
+        // SetLighting creates the area's gidy_sun through the same object
+        // factory. Count its live root before either chest emitter fires.
+        if (step == 0)
+        {
+            if (!PartShell.Resolve(new CX.Engine.Gob(source).PartTree.Ptr, out var chest, out var root) ||
+                chest != owner || root != SceneDb.ObjPartFirst[owner.Index])
+                throw new InvalidDataException("Missing CX chest root before detonation.");
+            _chunkSample = new(owner);
+        }
+        var sample = _chunkSample!;
         SceneDb.SceneFocus[Scene.Index] = focus;
         PresentTarget.Ensure(640, 360);
         void Advance()
@@ -123,7 +131,9 @@ internal sealed partial class LiveArea
             if (SceneDb.ObjScene[i] != Scene || DbScene.Members(Scene).IndexOf(child) < 0 ||
                 SceneDb.ObjScale[owner.Index] != scale || SceneDb.ObjScale[i] != SceneDb.ObjScale[owner.Index] ||
                 SceneDb.ObjSeamScaleMode[i] != 0 || Facade.ObjectShell(child) == 0 ||
-                SceneDb.ObjPartCount[i] <= 0 || new CX.Engine.Gob(Facade.ObjectShell(child)).PartTree.Ptr == 0)
+                SceneDb.ObjPartCount[i] <= 0 ||
+                !PartShell.Resolve(new CX.Engine.Gob(Facade.ObjectShell(child)).PartTree.Ptr, out var partOwner, out var part) ||
+                partOwner != child || part != SceneDb.ObjPartFirst[i])
                 throw new InvalidDataException($"Unexpected chunk admission {model.Name}, scale={SceneDb.ObjScale[i]}, owner={SceneDb.ObjScale[owner.Index]}.");
             var gob = new CX.Engine.Gob(Facade.ObjectShell(child));
             if (gob.ScaleChannels[0] != scale || gob.ScaleChannels[1] != 1f || gob.ScaleBase != scale)
@@ -177,9 +187,12 @@ internal sealed partial class LiveArea
             if (SceneDb.Objects.LiveAt(i) &&
                 SceneDb.ObjModel[i]?.Name is "plc_chunk_w01" or "plc_chunk_w02")
                 throw new InvalidDataException($"Live debris record {i} after cleanup of {Generation}.");
-        if (!EmitterSim.ChunkQueueIdle || PartShell.Alive != sample.Parts ||
+        // Explicit removal also retires the chest root. On reset the
+        // chest is still alive until the area is disposed below the check.
+        long expectedParts = reset ? sample.Parts : sample.Parts - 1;
+        if (!EmitterSim.ChunkQueueIdle || PartShell.Alive != expectedParts ||
             DbInputs.ChunkDestroy != ObjectSlots.DestroyRecord)
-            throw new InvalidDataException($"Retained part shell or invalid destruction queue for {Generation}.");
+            throw new InvalidDataException($"Invalid debris cleanup for {Generation}, reset={reset}, live parts={PartShell.Alive}, expected={expectedParts}, idle={EmitterSim.ChunkQueueIdle}.");
         if (SeamBridge.Refused != sample.BridgeRefusals)
             throw new InvalidDataException($"CX refused an object service during cleanup of {Generation}.");
         // A failed birth must leave both real definitions unowned even before
