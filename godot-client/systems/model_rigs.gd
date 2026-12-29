@@ -1086,10 +1086,10 @@ func end_look(id: int) -> void:
 
 func clear_attack_overlays(id: int) -> void:
 	var entry: Dictionary = entities.get(id, {})
-	if not stock_creature_pose or not entry.get("creature_playback", false):
+	var bound := alloy_actor_bound(id)
+	if (not bound and not stock_creature_pose) or not entry.get("creature_playback", false):
 		return
 	var primary: CreatureBodyPlayback = entry.models[0].get("stock_body_owner")
-	var bound := _actor_events_bound and id == _alloy_object
 	if not bound and (primary == null or not primary.active):
 		return
 	# The stock overlay query requires a positive primary Gob phase. The
@@ -1133,10 +1133,10 @@ func clear_attack_overlays(id: int) -> void:
 
 func request_moving_melee(id: int, name: String) -> bool:
 	var entry: Dictionary = entities.get(id, {})
-	if not stock_creature_pose or not entry.get("creature_playback", false):
+	var bound := alloy_actor_bound(id)
+	if (not bound and not stock_creature_pose) or not entry.get("creature_playback", false):
 		return false
 	var primary: CreatureBodyPlayback = entry.models[0].get("stock_body_owner")
-	var bound := _actor_events_bound and id == _alloy_object
 	if not bound and (primary == null or primary.failed):
 		return false
 	if name.is_empty():
@@ -1253,7 +1253,8 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 	var bound := _alloy_generation >= 0 and id == _alloy_object
 	# CX models can resolve add-ins even when they have no Godot player.
 	var animated: Array = entry.animated_models if not bound and entry.has("animated_models") else range(entry.models.size())
-	var parts: bool = stock_creature_pose and entry.get("creature_playback", false)
+	# CX handles creature requests independently of the optional pose storage.
+	var parts: bool = (alloy_actor_bound(id) or stock_creature_pose) and entry.get("creature_playback", false)
 	var followers: bool = parts and (animated.size() > 1 or (animated.size() == 1 and animated[0] != 0))
 	if followers:
 		_play_garments(id, entry, animated, animation, name, garment_speed, loop, start_time, restart, immediate)
@@ -1280,7 +1281,7 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 			# A missing clip on a follower leaves that Gob's current run intact.
 			continue
 		var rate := _body_playback_speed(entry, model, animation, speed)
-		if stock_creature_pose and entry.get("creature_playback", false):
+		if parts:
 			# The independent Wield and wing/tail players keep their own owners.
 			if model.get("part_source", {}).get("body_playback_rate", model.get("event_source", false)):
 				var previous_serial := int(model.get("play_serial", 0))
