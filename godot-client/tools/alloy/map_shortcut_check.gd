@@ -137,6 +137,12 @@ func _write_inputs(catalog, editor, ui) -> void:
 			"spell_keys":preload("res://tools/alloy/cx_spellbook.gd").KEYS,
 			"debug_keys":preload("res://tools/alloy/cx_debug_selector.gd").INPUT_KEYS,
 			"keys":preload("res://tools/alloy/cx_note_input.gd").KEYS, "shift":KEY_MASK_SHIFT, "ctrl":KEY_MASK_CTRL}
+	var menu := preload("res://systems/native_pregame_menu.gd").new()
+	menu.wanted = true
+	menu.button_audio_failure = "gui_open"
+	inputs.pre_main = {"tag":preload("res://tools/alloy/cx_pre_main.gd").TAGS[0],
+			"description":menu.UNAVAILABLE, "notice":menu.startup_indicator().text}
+	menu.free()
 	var game := preload("res://tools/alloy/cx_interact_data.gd").new()
 	game.ui = ui
 	inputs.game_keys = game.game_key_inputs()

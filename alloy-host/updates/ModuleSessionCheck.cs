@@ -66,6 +66,7 @@ internal static class ModuleSessionCheck
             }
             finally { ModelCache.Release(model); }
             GearSessionCheck.Check();
+            PreMainHintCheck.Run(source, window);
             SettingsKeyCheck.Run(() => SettingsFrameCheck.Present(window, log),
                 () => SettingsFrameCheck.Present(window, log, missing: true),
                 () => SettingsFrameCheck.Present(window, log, peek: true));

@@ -801,6 +801,9 @@ foreach ($sessionLog in $log,$modelLog) {
         (Select-String -LiteralPath $sessionLog -SimpleMatch 'REFUSED UpdateBuffer: stale buffer' -Quiet)) {
         throw "Missing cold GUI draw, normal flush or window release in $sessionLog."
     }
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX pregame hint control=NewButton skin=before-text vertices=[1-9]\d* notice=separate cut=clean withdrawn=quiet released=clean$').Count -ne 1) {
+        throw "Missing CX pregame popup artwork, foreground or lifetime in $sessionLog."
+    }
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX player LOD controlled=stable attachment=separate return=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX character shared=isolated jar=static,dynamic,static lod=matched foreign=refused retired=clean$').Count -ne 2) {
         throw "Missing CX character designation or carried light evidence in $sessionLog."

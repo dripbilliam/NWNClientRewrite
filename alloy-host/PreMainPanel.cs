@@ -37,10 +37,7 @@ internal sealed partial class LiveArea
         private DbId _scene, _camera, _panel;
         private Vector4 _extent;
         private int _enabled, _presents, _issued;
-        private readonly Tooltip _hint = new();
-        private Window? _hintWindow;
-        private VertexBatch? _hintBatch;
-        private int _hintVertices, _noticeVertices;
+        private readonly PreMainHint _hint;
         private bool _placed, _requested, _disposed;
 
         internal int View { get; }
@@ -72,10 +69,7 @@ internal sealed partial class LiveArea
             {
                 Create();
                 RequireActive();
-                _hintWindow = new Window(0, 0, 0, 0)
-                {
-                    Focusable = false, HitTestOverride = static (_, _) => false, DrawOver = DrawHint
-                };
+                _hint = new PreMainHint(catalog, multiplayer, () => _requested || _keysRequested);
             }
             catch { Dispose(); throw; }
         }
@@ -252,48 +246,18 @@ internal sealed partial class LiveArea
             return caption >= _buttons.Length ? _buttons.Length : caption;
         }
 
-        internal void CutHint() => _hint.Cut();
+        internal void CutHint() => _hint.Tip.Cut();
 
         internal void PointHint(int slot, int x, int y, string description)
         {
             if (Options && description.Length > 0 && _keys?.KeyRowIdentity(slot) is { } row)
-                _hint.Hover(row, description, x, y, y);
+                _hint.Tip.Hover(row, description, x, y, y);
             else if (!Options && (uint)slot < _buttons.Length && (_enabled & (1 << slot)) == 0 && description.Length > 0)
-                _hint.Hover(_tags[slot], description, x, y, y);
-            else _hint.Leave();
+                _hint.Tip.Hover(_tags[slot], description, x, y, y);
+            else _hint.Tip.Leave();
         }
 
-        internal string StartupNotice { get; set; } = "";
-
-        private void DrawHint()
-        {
-            _hintVertices = _noticeVertices = 0;
-            bool active = Multiplayer ? !GameGate.AtMainMenu && !GameGate.InModule : GameGate.AtMainMenu;
-            if ((!_requested && !_keysRequested) || !active || KnobPanelService.IsOpen)
-            {
-                _hint.Cut();
-                return;
-            }
-            if (TextRig.Atlas is not { } face || !TextRig.Ready) return;
-            var batch = _hintBatch ??= new VertexBatch(face.SolidU, face.SolidV);
-            batch.Reset(face.SolidU, face.SolidV);
-            // A missing button sound is nonfatal. The menu stays interactive.
-            if (StartupNotice.Length > 0)
-                UiText.Draw(batch, face, StartupNotice, 24, 24 + face.Ascent, PanelChrome.Tx,
-                    Math.Max(1, TextRig.ViewportW - 48));
-            int noticeVertices = batch.VertexCount;
-            _hint.Draw(batch, face, face.Ascent, PanelChrome.C(PanelChrome.ListBg), PanelChrome.Tx,
-                TextRig.ViewportW, TextRig.ViewportH);
-            int vertices = batch.VertexCount;
-            if (vertices == 0) return;
-            var layer = UiHostService.Windows(UiLayer.Popup);
-            int before = layer.VertN;
-            TextRig.DrawBatch(batch.AsSpan(), vertices);
-            // A startup message shares this batch, even during the tooltip dwell.
-            if (layer.VertN - before != vertices * VertexBatch.Floats) return;
-            _noticeVertices = noticeVertices;
-            _hintVertices = vertices - noticeVertices;
-        }
+        internal string StartupNotice { set => _hint.StartupNotice = value; }
 
         internal void RequestKeys(int view)
         {
@@ -371,7 +335,7 @@ internal sealed partial class LiveArea
                     model = SceneDb.ObjModel[_panel.Index]?.Name, recipe = Recipe(_panel),
                     x = SceneDb.CamViewX[_camera.Index], y = SceneDb.CamViewY[_camera.Index],
                     presents = _presents, issued = _issued, enabledMask = _enabled,
-                    hint = _hint.Hovering, hintVertices = _hintVertices, noticeVertices = _noticeVertices,
+                    hint = _hint.Tip.Hovering, hintVertices = _hint.HintVertices, noticeVertices = _hint.NoticeVertices,
                     keys = _keys?.KeysStats, video = _video?.VideoStats,
                     controls = _buttons.Select((button, slot) =>
                     {
@@ -408,10 +372,7 @@ internal sealed partial class LiveArea
             _placed = _requested = _keysRequested = false;
             _keys?.ReleaseKeys();
             _video?.ReleaseVideo();
-            _hint.Cut();
-            if (_hintWindow != null) UiHost.Unregister(_hintWindow);
-            _hintWindow = null;
-            _hintBatch = null;
+            _hint?.Dispose();
             foreach (DbId label in _labels)
                 if (SceneDb.Objects.Valid(label)) TextObjects.Destroy(label);
             foreach (DbId button in _buttons)
