@@ -170,19 +170,8 @@ func _admit_population(rows: Array) -> bool:
 
 func _pick() -> void:
 	# actor_picking_check.gd exercises the positive CX ray once submitted.
-	if _registry.alloy_pointer_bound:
-		_verify_alloy_selection(_actor, "wizard")
-		_check(_registry.pointer_segment(null, Vector2.ZERO).is_empty(), "ray before camera publication")
-		return
-	var camera := Camera3D.new()
-	root.add_child(camera)
-	await physics_frame
-	await physics_frame
-	var point := _actor.global_position + Vector3.UP * 0.9
-	camera.global_position = point + Vector3(0, 0.3, 3)
-	camera.look_at(point, Vector3.UP)
-	_check(_registry.pick(camera, camera.unproject_position(point)).get("id") == WIZARD_ID, "wizard selection ray")
-	camera.free()
+	_verify_alloy_selection(_actor, "wizard")
+	_check(_registry.pointer_segment(null, Vector2.ZERO).is_empty(), "ray before camera publication")
 
 func _exercise() -> void:
 	var hand := _actor.physical_part("rhand")

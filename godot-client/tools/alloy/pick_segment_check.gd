@@ -195,6 +195,10 @@ func _check_consumer(owners, middle: PackedVector3Array) -> bool:
 func _visit(area: Dictionary, start: Vector3) -> bool:
 	if not super._visit(area,start): return false
 	camera.remove_meta(&"alloy_map_to_screen")
+	var point := camera.global_position - camera.global_basis.z * 3.0
+	if not _require(not ScreenPosition.world_point(camera, point).is_finite()
+			and not ScreenPosition.world_point(camera, point, true).is_finite(),
+			"unbound camera projected after retirement"): return false
 	return _require(not _raw(epoch,400,300,[Vector3.ZERO, Vector3.ZERO]).is_empty() and not _map_raw(epoch,Vector3.ZERO,[Vector3.ZERO]).is_empty(), "retired camera accepted")
 
 func _finish_camera_check() -> void:

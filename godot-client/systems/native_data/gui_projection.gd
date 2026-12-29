@@ -5,16 +5,13 @@ extends RefCounted
 # This adapts the current Godot UI viewport; original GUI-scale remapping is a
 # separate camera/viewport policy, not inferred from a text message.
 const F=preload("res://systems/native_render/particle_math.gd")
-# Physical projection belongs to the startup-selected world camera. A bound
-# camera stays bound through area changes, including when its owner expires.
+# During admission or retirement there may be no presented CX camera.
 static func world_point(camera: Camera3D, point: Vector3, front_only := false) -> Vector2:
-	if not point.is_finite(): return Vector2.INF
-	if camera.has_meta(&"alloy_map_to_screen"):
-		var project: Callable = camera.get_meta(&"alloy_map_to_screen")
-		if not project.is_valid(): return Vector2.INF
-		return project.call(camera, Vector3(point.x, -point.z, point.y), front_only)
-	if front_only and camera.is_position_behind(point): return Vector2.INF
-	return camera.unproject_position(point)
+	if not is_instance_valid(camera) or not point.is_finite() or not camera.has_meta(&"alloy_map_to_screen"):
+		return Vector2.INF
+	var project: Callable = camera.get_meta(&"alloy_map_to_screen")
+	if not project.is_valid(): return Vector2.INF
+	return project.call(camera, Vector3(point.x, -point.z, point.y), front_only)
 
 static func screen_down(point: Vector2,height: float) -> Dictionary:
 	var screen: Variant=screen_point(point,height)

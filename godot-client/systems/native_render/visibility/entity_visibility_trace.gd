@@ -1,6 +1,7 @@
 extends RefCounted
 # Explicit cold observation of existing owners, not another entity registry.
 # SOURCE ONLY: no parser/test/engine execution has validated this helper yet.
+const Projection := preload("res://systems/native_data/gui_projection.gd")
 const MAX_ENTITIES:=64
 const MAX_MESHES:=512
 const MAX_BATCHES:=16
@@ -92,7 +93,10 @@ static func mesh_view(mesh: MeshInstance3D,actor: Node,camera: Camera3D) -> Dict
 	if mesh.is_inside_tree() and mesh.global_transform.is_finite():
 		var world_box: AABB=mesh.global_transform*local
 		result.bounds.world=box(world_box)
-		result.bounds.camera_center_behind=camera.is_position_behind(world_box.get_center()) if is_instance_valid(camera) and camera.is_inside_tree() else null
+		var center := world_box.get_center()
+		result.bounds.camera_center_behind = null
+		if Projection.world_point(camera, center).is_finite():
+			result.bounds.camera_center_behind = not Projection.world_point(camera, center, true).is_finite()
 	return result
 static func rig_view(actor: Node,id: int) -> Dictionary:
 	var rig: Variant=property(actor,"rigs")
