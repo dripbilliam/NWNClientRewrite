@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string]$Key,
     [Parameter(Mandatory)][string]$RustLibrary,
     [Parameter(Mandatory)][string]$NuiLibrary,
+    [switch]$InstallClient,
     [switch]$CheckWindowWorld,
     [switch]$AreaBFirst
 )
@@ -168,6 +169,7 @@ function Invoke-HostWindowCheck {
     Write-Output "Window check passed. See $log and $($logs[0].FullName)"
 }
 
+if ($InstallClient) { $verifiedInputs = & "$PSScriptRoot/client-build.ps1" -Stage $run }
 $before = [Environment]::GetEnvironmentVariables()
 try {
     $env:APPDATA = "$run/profile/app"
@@ -204,6 +206,7 @@ try {
     Invoke-IntegratedHostCheck 'sky_visibility_check' @('Alloy client sky recovery verified', 'Alloy sky visibility verified')
     Invoke-IntegratedHostCheck 'weather_inputs_check' @('35 game requests, 12 native views and three clean retirements')
     if ($CheckWindowWorld) { Invoke-HostWindowCheck }
+    if ($InstallClient) { & "$PSScriptRoot/client-build.ps1" -Stage $run -VerifiedInputs $verifiedInputs }
 } finally {
     foreach ($key in [Environment]::GetEnvironmentVariables().Keys) {
         if (!$before.ContainsKey($key)) { [Environment]::SetEnvironmentVariable($key, $null) }

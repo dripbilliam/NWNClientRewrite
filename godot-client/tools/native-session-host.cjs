@@ -2407,7 +2407,10 @@ async function finish(reason){
    if(file.endsWith('.gd')&&!sourceFiles.includes('tools/alloy/'+file))sourceFiles.push('tools/alloy/'+file);
   }
   const host='../alloy-host',bin='../.cache/alloy-host/bin/NWNAnalog.AlloyHost/release_win-x64';
-  sourceFiles.push(host+'/nui/context.c');
+  sourceFiles.push(host+'/nui/context.c','tools/alloy/texture_file.bridge.inl','tools/alloy/ui_audio.bridge.inl');
+  if(!serverNuiFixture)sourceFiles.push('.cache/alloy/alloy-build.json','../.cache/alloy-host/client-v0.18.6.json',
+   host+'/updates/client-build.ps1',host+'/updates/check-host.ps1',host+'/updates/CxVersion.props',
+   host+'/updates/packages.v0.18.6.lock.json',host+'/updates/v0.18.6.bundle');
   if(serverNuiFixture)sourceFiles.push('tools/alloy/stage-nui-check.ps1');
   for(const dir of [host,bin]){
    for(const entry of await fs.readdir(path.join(dir===bin?launchProject:project,dir),{withFileTypes:true})){
@@ -2429,7 +2432,9 @@ async function finish(reason){
  if(localCheck){const pinDirectory=async directory=>{for(const entry of await fs.readdir(directory,{withFileTypes:true})){const file=path.join(directory,entry.name);if(entry.isSymbolicLink())throw Error('Linked protocol source cannot be pinned');if(entry.isDirectory())await pinDirectory(file);else if(/\.(?:js|mjs|cjs)$/.test(entry.name)){const relative=path.relative(project,file).replaceAll('\\','/');if(!sourceFiles.includes(relative))sourceFiles.push(relative);}}};for(const directory of ['src','electron'])await pinDirectory(path.join(root,directory));}
  report.sourceSha256={};for(const file of sourceFiles)report.sourceSha256[file]=crypto.createHash('sha256').update(await fs.readFile(trialSource(file))).digest('hex');
  }
- const install=portableData?startup.install:path.resolve(root,'../FullDecomp/NwnRootInstall'),userDirectory=startup.userDirectory;
+ const trialInstall=process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1'&&(loginTrial||alloyLiveTrial)
+  ?process.env.NWNANALOG_CATALOG_TEST_INSTALL:undefined;
+ const install=portableData?startup.install:(trialInstall||path.resolve(root,'../FullDecomp/NwnRootInstall')),userDirectory=startup.userDirectory;
  if(!path.isAbsolute(install)||!path.isAbsolute(userDirectory))throw Error('Invalid game or Documents folder');
  let activeLanguage='en',legacyCodepage=0;
  const selectedServer=arg('server')?parseAllowedServer(arg('server')):null;

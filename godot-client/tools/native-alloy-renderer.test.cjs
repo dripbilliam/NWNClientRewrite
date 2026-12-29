@@ -215,7 +215,7 @@ test('the retired creation wizard cannot run and the separate vault reconnect gu
 test('Every graphical launch prepares Alloy and prefers a secondary display',()=>{
  assert.match(join,/\[switch\]\$AlloyRenderer\b/);
  assert.match(join,/\[switch\]\$AlloyLiveCheck\b/);
- assert.match(join,/if\(-not \$Headless\)\{\s*if\(-not \$serverNuiTrial\)\{\s*& \(Join-Path \$nativeRoot 'alloy-host\/build\.ps1'\)\s*& \(Join-Path \$PSScriptRoot 'tools\/alloy\/ensure-alloy\.ps1'\)\s*\}\s*\$nativeStart\.ArgumentList\.Add\('--alloy-renderer'\)/);
+ assert.match(join,/if\(-not \$Headless\)\{\s*if\(-not \$serverNuiTrial\)\{\s*& \(Join-Path \$nativeRoot 'alloy-host\/updates\/client-build\.ps1'\)\s*\}\s*\$nativeStart\.ArgumentList\.Add\('--alloy-renderer'\)/);
  assert.match(join,/if\(\$AlloyLiveCheck\)\{[\s\S]*?\$Server -cne '127\.0\.0\.1:5123'[\s\S]*?\$denseOwners\.Count -ne 1[\s\S]*?Loading Module: DensePerf/);
  assert.match(join,/if\(\$AlloyLiveCheck\)\{\s*\$nativeStart\.ArgumentList\.Add\('--alloy-live-trial'\)/);
  assert.match(join,/if\(\$nativeSecondaryScreen-ge0\).*'--native-screen='/);

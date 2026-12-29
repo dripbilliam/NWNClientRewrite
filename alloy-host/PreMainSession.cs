@@ -152,6 +152,11 @@ public static unsafe partial class LiveClient
             try
             {
                 AttachCatalog(_resources);
+#if NWNANALOG_STANDALONE
+                // Startup and movie frames can hold failed texture requests from
+                // before the first catalog. CX re-resolves live names on its next tick.
+                TexRegistry.QueueResetAllLive();
+#endif
                 if (role == 0)
                 {
 #if !NWNANALOG_STANDALONE

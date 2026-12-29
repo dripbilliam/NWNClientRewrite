@@ -315,8 +315,7 @@ if(-not$Headless){
 }
 if(-not $Headless){
  if(-not $serverNuiTrial){
-  & (Join-Path $nativeRoot 'alloy-host/build.ps1')
-  & (Join-Path $PSScriptRoot 'tools/alloy/ensure-alloy.ps1')
+  & (Join-Path $nativeRoot 'alloy-host/updates/client-build.ps1')
  }
  $nativeStart.ArgumentList.Add('--alloy-renderer')
 }

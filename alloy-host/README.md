@@ -4,7 +4,7 @@ Every graphical launch uses NWNCX:EE Alloy. CX owns the render database, camera 
 
 The backend creates and updates Alloy records directly. If Alloy cannot start or present the scene, the client reports the failure. There is no second renderer.
 
-See [the handoff ledger](HANDOFF.md) for the active topic, tests and unresolved inventory. The live world uses the area’s session catalog. The standalone preview alone opens a KEY file explicitly.
+Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three phases](GOAL.md#2-mandatory-phase-order) for sequence and [the completion requirements](GOAL.md#19-phase-1-completion-conditions) for acceptance. [The handoff ledger](HANDOFF.md) contains historical results. The live world uses the area’s session catalog. The standalone preview alone opens a KEY file explicitly.
 
 ## Direct integration status
 
@@ -26,7 +26,21 @@ The movement check exercises the installed actors through offscreen Alloy. Inspe
 
 The playback test uses a [running wizard](../.cache/alloy-host/playback-run-30.png) and a [moving strike](../.cache/alloy-host/playback-strike-30.png) at the same gait phase. Compare the [uninterrupted windup](../.cache/alloy-host/playback-strike-12.png) with [withdrawal](../.cache/alloy-host/playback-hidden-11.png), [reappearance](../.cache/alloy-host/playback-late-1.png) and [the resumed strike](../.cache/alloy-host/playback-continued-18.png). Both cameras follow the same path so CX has the same reflection history. Under the approved exception for item 23, only a new matching run receives its existing time, blend and transition duration. CX advances existing actors once per gameplay update even if the window or textures delay presentation.
 
-## Build
+## Build the v0.18.6 client
+
+Work from an isolated Windows x64 checkout of `perf/alloy-renderer` with PowerShell 7.2 or newer. Keep project `8958ca73` and its v0.16.5 build in a separate checkout. The build root contains a clean `references/cx` at `d5083fdb8aa0116b9e72f11ae6988de428d88d2f` and an independent `references/cx-standalone-pose` on `nwnanalog/update-v0186` matching [the standalone bundle](updates/v0.18.6.bundle). The GPU control and standalone checks use the project's pinned local toolchain, including Rust 1.95, .NET 10, MSVC, the Windows SDK and the native GUI runtime.
+
+From the project root, with the isolated sources and dependencies ready, supply the installed game directory in `$install`. The default build root is `.cache/cx18`. Pass the same `-BuildRoot` to both scripts if using another location.
+
+```powershell
+./alloy-host/updates/build-vulkan.ps1
+./alloy-host/updates/check-startup.ps1 -Key "$install/data/nwn_base.key" -InstallClient
+./alloy-host/updates/client-build.ps1
+```
+
+The first script builds the pristine Rust control. The second builds the standalone runtime and exercises the installed game content. Add `-CheckWindowWorld` for a functional window run on a secondary display with the staged DensePerf module. Only `-InstallClient` publishes the tested host and extension into this checkout. It excludes test profiles, logs and shader caches. The last command verifies the client without launching it. The ordinary graphical launcher repeats that verification. If a source, bundle, runtime file or extension changed, rebuild and repeat the checks before launch. The separate NUI fixture has its own build path.
+
+## Historical v0.16.5 build at project 8958ca73
 
 Use Windows x64, PowerShell 7.2 or newer, Git for Windows, Python 3.12 with the Windows launcher, MSVC x64 C++ build tools and a Windows SDK. The runtime checks need an Alloy-capable Vulkan driver. From the repository root, use the existing local CX checkout. On a new machine without that checkout, fetch the pinned revision once.
 
