@@ -29,18 +29,8 @@ public static unsafe partial class LiveClient
                 return 3;
             if (a == b) return 2;
 
-            HitFeed.Sync();
-            var query = HitQuery.Ray(area.Scene, a, b, statics: false, ground: false);
-            query.Objects = false;
-            query.SurfaceMask = unchecked((ulong)surfaceMask) & HitQuery.NoTriggers;
-            bool found = HitTest.Cast(in query, out var hit);
-            if (_ui == 0 && HitTest.Casts <= 4)
-                _log!.Info($"CX ground mask={query.SurfaceMask:x} world={SceneDb.SceneIsWorld[area.Scene.Index]} cells={HitTest.CellVisits} objects={HitTest.ObjTests} parts={HitTest.PartTests} faces={HitTest.FaceTests} {HitFeed.Stats()}");
-            if (!found) return 2;
-            if (hit.Kind != HitKind.Static || hit.Part < 0 || hit.Face < 0 ||
-                !SceneDb.Objects.Valid(hit.Obj) || SceneDb.ObjScene[hit.Obj.Index] != area.Scene ||
-                !float.IsFinite(hit.Point.LengthSquared()))
-                throw new InvalidOperationException("Unexpected CX walkmesh result.");
+            if (!GroundClick.Cast(area.Scene, a, b, surfaceMask, out var hit, _ui == 0 ? _log : null))
+                return 2;
             hit.Point.CopyTo(new Span<float>(point, 3));
             return 0;
         }

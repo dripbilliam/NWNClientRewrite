@@ -804,6 +804,9 @@ foreach ($sessionLog in $log,$modelLog) {
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX pregame hint control=NewButton skin=before-text vertices=[1-9]\d* notice=separate cut=clean withdrawn=quiet released=clean$').Count -ne 1) {
         throw "Missing CX pregame popup artwork, foreground or lifetime in $sessionLog."
     }
+    if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX ground click mask=[0-9a-f]+ surface=\d+ face=\d+ below=True excluded=miss short=miss outside=miss plane=0 tile=retired scene=retired$').Count -ne 2) {
+        throw "Missing ground click or retired walkmesh checks in $sessionLog."
+    }
     if (@(Select-String -LiteralPath $sessionLog -Pattern '^CX player LOD controlled=stable attachment=separate return=clean$').Count -ne 2 -or
         @(Select-String -LiteralPath $sessionLog -Pattern '^CX character shared=isolated jar=static,dynamic,static lod=matched foreign=refused retired=clean$').Count -ne 2) {
         throw "Missing CX character designation or carried light evidence in $sessionLog."

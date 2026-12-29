@@ -374,6 +374,10 @@ func run(root: String, scratch: String) -> bool:
 			if curves.size() != 6 or curves.any(func(ref: WeakRef) -> bool: return ref.get_ref() == null): return false
 		var result: Variant
 		if ClassDB.class_has_method(&"NwnAlloy", &"check_catalog_menu"):
+			var surfaces := preload("res://systems/native_data/two_da.gd").new()
+			var materials := surfaces.parse(catalog.get_resource("surfacemat", 2017).get_string_from_ascii())
+			var walk: Variant = preload("res://systems/native_render/stock_dm_scene_pick.gd").walk_mask(materials)
+			if not check(surfaces.failure.is_empty() and walk is int and walk != 0, "Missing installed Walk mask"): return false
 			var portraits := preload("res://tools/alloy/stream_portraits.gd").installed(catalog)
 			if not check(portraits.size() == 1024, "Missing installed streaming portraits"): return false
 			var actions = preload("res://tools/alloy/menu_action_check.gd").new()
@@ -386,7 +390,9 @@ func run(root: String, scratch: String) -> bool:
 			if not check(cursor.open().is_empty(), "Cannot attach the CX cursor window"): return false
 			OS.set_environment("NWNANALOG_TARGET_VIEW", str(target_source.get_instance_id()))
 			OS.set_environment("NWNANALOG_STREAM_PORTRAITS", ",".join(portraits))
+			OS.set_environment("NWNANALOG_CHECK_WALK_MASK", str(walk))
 			result = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog_menu", catalog, actions)
+			OS.unset_environment("NWNANALOG_CHECK_WALK_MASK")
 			OS.unset_environment("NWNANALOG_STREAM_PORTRAITS")
 			OS.unset_environment("NWNANALOG_TARGET_VIEW")
 			var closed := cursor.close()
