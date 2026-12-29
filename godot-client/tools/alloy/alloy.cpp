@@ -189,7 +189,8 @@ struct Client {
  int (*config_key)(int, int, int, int, int, int*);
  int (*config_flags)(int, int*);
  int (*config_bounds)(int, const char*, float*);
- int (*check_server_nui)(const char*, const char*, const char*, const char*);
+ int (*check_server_nui)(const char*, const char*, const char*, const char*, int64_t,
+                         int (*)(int64_t, const char*), int (*)(int64_t, int, char*, int));
  int (*start_offscreen_check)(int);
  int (*primary_model)(const char*, const uint8_t*, int, char*, int);
  int (*cursor_pixels)(const uint8_t*, int, uint8_t*, int, int*, int*);
@@ -1659,6 +1660,12 @@ int key_label(std::optional<Variant>& owner, const char* method, int64_t view, i
   Variant label(*owner, method, args, 1);
   return window_text(label, name, capacity);
  } catch (...) { return -1; }
+}
+
+int64_t hud_window_owner(GDExtensionConstVariantPtr keys) {
+ const auto id = object_id(keys);
+ auto source = object_from_id(id);
+ return source && cast_object(source, class_tag(Name("RefCounted").data)) ? static_cast<int64_t>(id) : 0;
 }
 
 int hud_window_key(int64_t owner, const char* name) noexcept {
@@ -3273,7 +3280,7 @@ Method methods[] = {
  {Op::ConfigKey, "config_key", "iiiii", {"view", "key", "down", "unicode", "modifiers"}},
  {Op::ConfigFlags, "config_flags", "i", {"view"}},
  {Op::ConfigBounds, "config_bounds", "is", {"view", "field"}},
- {Op::CheckServerNui, "check_server_nui", "ssss", {"jui", "key", "child", "label"}},
+ {Op::CheckServerNui, "check_server_nui", "sssso", {"jui", "key", "child", "label", "window_keys"}},
  {Op::StartOffscreenCheck, "start_offscreen_check", "i", {"shadow_lights"}},
  {Op::PrimaryModel, "primary_model", "os", {"catalog", "resref"}},
  {Op::CursorPixels, "cursor_pixels", "B", {"tga"}},
@@ -4072,10 +4079,16 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) result.emplace(static_cast<int64_t>(consumed));
    break;
   }
-  case Op::CheckServerNui:
-   if (started) return "Server NUI check requires an inactive Alloy renderer";
-   rc = client.check_server_nui(text[0].c_str(), text[1].c_str(), text[2].c_str(), text[3].c_str());
+  case Op::CheckServerNui: {
+   if (started || hud_key_source) return "Server NUI check requires an inactive Alloy renderer";
+   const auto owner = hud_window_owner(args[4]);
+   if (!owner) return "Missing HUD window key source";
+   hud_key_source.emplace(args[4]);
+   struct ReleaseKeys { ~ReleaseKeys() { hud_key_source.reset(); } } release;
+   rc = client.check_server_nui(text[0].c_str(), text[1].c_str(), text[2].c_str(), text[3].c_str(),
+                                owner, hud_window_key, hud_window_name);
    break;
+  }
   case Op::StartOffscreenCheck:
    rc = client.start_offscreen_check(integers[0]);
    if (!rc) started = true;
@@ -5065,9 +5078,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::HudTextInputs: {
    PackedInput points(args[0], as_indices), keys(args[1], as_indices);
-   auto source = object_from_id(object_id(args[4]));
-   if (!source || !cast_object(source, class_tag(Name("RefCounted").data))) return "Missing HUD window key source";
-   const auto owner = static_cast<int64_t>(object_id(args[4]));
+   const auto owner = hud_window_owner(args[4]);
+   if (!owner) return "Missing HUD window key source";
    if (hud_key_source && !current_window_owner(hud_key_source, owner)) return "HUD key owner changed within a window";
    rc = client.hud_text_inputs(points.indices(), points.count, keys.indices(), keys.count, integers[2], integers[3],
                                owner, hud_window_key, hud_window_name);

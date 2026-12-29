@@ -17,4 +17,4 @@ func _run() -> String:
 	if args.size() != 3: return "Expected the JUI, installation key and child input"
 	if not OS.has_environment("NWNANALOG_NUI_TLK_42"): return "Missing installed TLK 42"
 	return ClassDB.class_call_static(&"NwnAlloy", &"check_server_nui", args[0], args[1], args[2],
-		OS.get_environment("NWNANALOG_NUI_TLK_42"))
+		OS.get_environment("NWNANALOG_NUI_TLK_42"), preload("res://tools/alloy/pre_main_keys.gd").WindowSource.new())

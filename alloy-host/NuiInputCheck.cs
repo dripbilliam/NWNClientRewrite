@@ -21,6 +21,7 @@ internal sealed partial class LiveArea
     internal static void CheckNuiSubmission(VkBackend vk, InstalledScene scene, NuklearContext owner, bool populated)
     {
         var before = GuiTotals();
+        long listed = NuiTrialDraws().Draws;
         long frames = NuiFlush.StandaloneFrames, commands = NuiFlush.StandaloneCommands;
         nuint queued = owner.Queued;
         if (!NuiFlush.StandaloneLive || !VkTextures.Resident(owner.Atlas) ||
@@ -37,15 +38,23 @@ internal sealed partial class LiveArea
         long recorded = NuiFlush.StandaloneCommands - commands;
         int layers = NuiFlush.StandaloneLayers;
         long draws = after.Draws - before.Draws, submits = after.Submits - before.Submits;
+        // The native module also runs UiHost. Its draw bands (including
+        // window shadows) reach the same Vulkan pass outside GuiCapture.
+        long captured = NuiTrialDraws().Draws - listed;
+        int windows = 0;
+#if NWNANALOG_STANDALONE
+        if (LiveClient.HasGuiRuntime)
+            foreach (var band in CX.Ui.UiHost.Layers) windows += CX.Ui.UiHostService.Windows(band).CmdN;
+#endif
         Console.WriteLine($"NUI frame queue={queued}->{owner.Queued} commands={recorded} layers={layers} " +
-            $"guiDraws={draws} submits={submits} atlasBytes={VkTextures.Bytes(owner.Atlas)}");
-        // This preview has only a world view and the native JUI. Every GUI
-        // draw must belong to the supplied queue, including on its empty turn.
+            $"guiDraws={draws} submits={submits} atlasBytes={VkTextures.Bytes(owner.Atlas)} captured={captured} windows={windows}");
         if (!NuiFlush.StandaloneLive || NuiFlush.StandaloneFrames != frames + 1 ||
             (populated ? layers <= 0 || recorded < layers : layers != 0 || recorded != 0) ||
-            submits != 1 || draws != recorded || owner.Queued != 0 || !VkTextures.Resident(owner.Atlas) ||
+            submits != 1 || captured != recorded || draws != recorded + windows ||
+            owner.Queued != 0 || !VkTextures.Resident(owner.Atlas) ||
             GuiCapture.LayerN != 0 || GuiCapture.DrawN != 0 || AlloyGate.Failed || vk.Faults != 0)
-            throw new InvalidOperationException($"NUI recording or submission failed. {NuiFlush.Stats()} {GuiPassVk.Stats()}");
+            throw new InvalidOperationException($"NUI recording or submission failed. captured={captured} commands={recorded} " +
+                $"windows={windows} draws={draws} submits={submits} {NuiFlush.Stats()} {GuiPassVk.Stats()}");
     }
 }
 
@@ -385,7 +394,7 @@ internal static class NuiInputCheck
         int policyRuns = 0;
         var log = new ExtenderLog { Tap = line => {
             if (line.Contains("NuiWindows: 'grandchild' background ", StringComparison.Ordinal)) policyRuns++;
-            Console.Error.WriteLine(line);
+            Program.PreviewLog(line);
         } };
         try
         {
@@ -416,7 +425,14 @@ internal static class NuiInputCheck
                     if (name == "cx_cap_policy") announcements.Add(value);
                     if (name == "cx_cap_nuirender") render.Add(value);
                 });
+#if NWNANALOG_STANDALONE
+                // Window style decisions now come from Rust on the submitting thread.
+                var previous = RustHost.RedirectThread(log);
+                try { VerifyOwners(vk, scene, jui, child, first, second); }
+                finally { RustHost.RedirectThread(previous); }
+#else
                 VerifyOwners(vk, scene, jui, child, first, second);
+#endif
             }
             finally { Capabilities.DisconnectStandalone(); }
             if (!render.SequenceEqual(new[] { 1, 0, 1, 0 }))

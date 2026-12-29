@@ -23,15 +23,24 @@ public static unsafe partial class LiveClient
     internal static ServerNuiProbe? NuiTrialProbe => (ServerNuiProbe?)_nui?.Probe;
 
     [System.Runtime.InteropServices.UnmanagedCallersOnly]
-    public static int CheckServerNui(byte* jui, byte* key, byte* child, byte* label)
+    public static int CheckServerNui(byte* jui, byte* key, byte* child, byte* label, long owner,
+        delegate* unmanaged<long, byte*, int> windowKey, delegate* unmanaged<long, int, byte*, int, int> windowName)
     {
         try
         {
             if (_owner != 0 || _vk != null || Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_OFFSCREEN_CHECK") != "1")
                 throw new InvalidOperationException("Expected an isolated native UI test process.");
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
+#if NWNANALOG_STANDALONE
+            Program.ConfigureInstalledPreview();
+#else
             Program.ConfigureDirectories();
-            NuiInputCheck.Run(Text(jui), Text(key), Text(child), Text(label));
+#endif
+            if (owner == 0 || windowKey == null || windowName == null || WindowInputs.HudKeys != null)
+                throw new InvalidOperationException("Expected the private NUI window key source.");
+            WindowInputs.HudKeys = new SettingsKeySource(owner, windowKey, windowName);
+            try { NuiInputCheck.Run(Text(jui), Text(key), Text(child), Text(label)); }
+            finally { WindowInputs.HudKeys = null; }
             return 0;
         }
         catch (Exception error) { return Fail(error); }

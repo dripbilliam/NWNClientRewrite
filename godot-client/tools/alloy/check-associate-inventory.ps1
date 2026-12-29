@@ -112,7 +112,10 @@ if($ServerNui){
 if(-not $PSBoundParameters.ContainsKey('Run')){$Run='alloy-join-functional-gui39'+$prefix+[guid]::NewGuid().ToString('N').Substring(0,10)}
 if($Run -cnotmatch '^alloy-join-functional-gui39[a-z0-9-]{1,48}$'){throw 'Use a unique lowercase HUD check run name.'}
 $trial=Join-Path $root "runtime-logs/$folder/$Run"
-$server=[IO.Path]::GetFullPath((Join-Path $root '../FullDecomp/NwnRootInstall/bin/win32/nwserver.exe'))
+$install = if ($ServerNui -and $env:NWNANALOG_CATALOG_TEST_INSTALL) {
+ [IO.Path]::GetFullPath($env:NWNANALOG_CATALOG_TEST_INSTALL)
+} else { [IO.Path]::GetFullPath((Join-Path $root '../FullDecomp/NwnRootInstall')) }
+$server=Join-Path $install 'bin/win32/nwserver.exe'
 if(Get-NetUDPEndpoint -LocalPort 5135 -ErrorAction SilentlyContinue){throw 'UDP 5135 is occupied. Existing server preserved.'}
 if((Get-FileHash -LiteralPath $server).Hash -ne '98951511AE7D06A251355F12D4F3E4B96269A2414FA3058E641AFD70098690F6' -or
    (Get-FileHash -LiteralPath $fixture).Hash -ne $hash){

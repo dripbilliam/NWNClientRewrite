@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openServerResourceContext } from '../../../electron/server_resource_context.mjs';
 import { OracleScript } from '../../../scripts/native-oracle-data.mjs';
@@ -791,32 +792,33 @@ export async function generateNuiItemFixture(bytes, withLook = false, withModel 
   assert.equal(typeof withLook, 'boolean');
   assert.equal(typeof withModel, 'boolean');
   assert.ok(!withModel || withLook, 'The model fixture requires the original look and item images');
+  const cx = process.env.NWNANALOG_CX_TEST_ROOT || fileURLToPath(new URL('../../../references/cx/', import.meta.url));
   let swordLook, missingSword, shieldLook, effects;
   if (withLook) {
-    const ladder = new URL('../../../references/cx/tools/live/ladder/cxnui.nss', import.meta.url);
+    const ladder = join(cx, 'tools/live/ladder/cxnui.nss');
     const source = await readFile(ladder, 'utf8');
     const match = /^const string SWORD_LOOK = "([0-9a-f]{96})";$/m.exec(source);
     assert.ok(match && source.includes('JsonString("@look:" + SWORD_LOOK)'), 'Missing CX ladder sword image');
     swordLook = '@look:' + match[1];
   }
   if (withModel) {
-    const hostile = new URL('../../../references/cx/tools/live/showcase/hostile.policy', import.meta.url);
+    const hostile = join(cx, 'tools/live/showcase/hostile.policy');
     const match = /^model\.miss\.target=(item:@look:[0-9a-f]{96})$/m.exec(await readFile(hostile, 'utf8'));
     assert.ok(match && match[1] !== 'item:' + swordLook, 'Missing CX showcase unavailable item model');
     missingSword = match[1];
-    const wear = new URL('../../../references/cx/tools/live/ladder/model-wear.policy', import.meta.url);
+    const wear = join(cx, 'tools/live/ladder/model-wear.policy');
     const shield = /^model\.me\.wear=(@look:[0-9a-f]{96})$/m.exec(await readFile(wear, 'utf8'));
     assert.ok(shield, 'Missing CX ladder shield preview');
     shieldLook = shield[1];
-    const policy = new URL('../../../references/cx/tools/live/ladder/model-vfx.policy', import.meta.url);
+    const policy = join(cx, 'tools/live/ladder/model-vfx.policy');
     const rows = /^model\.me\.vfx=([\d,:]+)$/m.exec(await readFile(policy, 'utf8'));
     assert.ok(rows, 'Missing CX ladder effect list');
     effects = rows[1];
-    const mirror = new URL('../../../references/cx/tools/live/ladder/model-vfx-all.policy', import.meta.url);
+    const mirror = join(cx, 'tools/live/ladder/model-vfx-all.policy');
     assert.match(await readFile(mirror, 'utf8'), /^model\.me\.vfx=all$/m);
     assert.equal(effects, '147,408');
   }
-  const install = fileURLToPath(new URL('../../../../FullDecomp/NwnRootInstall', import.meta.url));
+  const install = process.env.NWNANALOG_CATALOG_TEST_INSTALL || fileURLToPath(new URL('../../../../FullDecomp/NwnRootInstall', import.meta.url));
   const catalog = await openServerResourceContext({ install });
   const header = decodeResourceText(await catalog.getResource('nwscript', 2009));
   const api = parseScriptApi(header);

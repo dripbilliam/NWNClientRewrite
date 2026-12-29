@@ -392,13 +392,18 @@ internal static unsafe class WorldSessionCheck
             if (drive != null)
             {
                 WaitForCatalog();
-                long before = vk.Presents;
+                long before = vk.Presents, panelSubmits = vk.Submits;
+                if (WindowInputs.HasWorldCommands(vk, panelSubmits))
+                    throw new InvalidDataException("Loading-only view inherited work from a previous frame.");
                 var barShell = Facade.ObjectShell(bar);
                 ((delegate* unmanaged<nint, void>)CameraSlots.Table[3])(guiView);
                 LoadingBarBinding.Request(bar, barShell, panel, "ls_load", replaced, default);
                 frames.Run(FramePhase.PrePresent);
                 RustHost.LoadBarState(out bool covering, out bool skip, out _);
+                long queued = vk.Submits - panelSubmits;
+                bool held = vk.HostFrameHeld;
                 if (!covering || !skip || !LightmapBake.Held || LoadingBarBinding.PanelWait() != true ||
+                    !WindowInputs.HasWorldCommands(vk, panelSubmits) || vk.ScreenNow.IsNull ||
                     DbGui.LastIssued <= 0 || !TexRegistry.Resident(artwork) ||
                     !ScreenOwner.Present(window.Handle))
                     throw new InvalidDataException($"Missing panel before {drive} covering={covering} skip={skip} held={LightmapBake.Held}.");
@@ -408,7 +413,7 @@ internal static unsafe class WorldSessionCheck
                     !window.Poll() || !LightmapBake.Held || LoadingBarBinding.PanelWait() != null)
                     throw new InvalidDataException($"Lost loading presentation before {drive}.");
                 coverObserved = true;
-                Console.WriteLine($"CX loading panel presented before {drive} with hold active");
+                Console.WriteLine($"CX loading panel presented before {drive} with hold active, held={held} queued={queued} presents={vk.Presents - before}");
                 // The movement gust belongs to the first world presentation.
                 // The preceding panel is a full CX frame with its own clock.
                 PoseSessionCheck.Exercise(log, hooks, registry, scene, gui, world);

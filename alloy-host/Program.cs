@@ -19,6 +19,22 @@ internal static partial class Program
         Console.Error.WriteLine(message);
     }
 
+#if NWNANALOG_STANDALONE
+    internal static void ConfigureInstalledPreview()
+    {
+        // These installed scenes submit real views. Run the diagnostic copy
+        // refusals separately in check-startup, before the zero-fault client.
+        var profile = Path.Combine(Path.GetDirectoryName(typeof(Program).Assembly.Location)!,
+            "host-data", "profile-checks", Guid.NewGuid().ToString("N"));
+        ConfigureDirectories(profile: profile);
+        var log = new ExtenderLog { Tap = PreviewLog };
+        RustHost.Attach(log);
+        Settings.Load(log);
+        KnobGroup.Log = log;
+        ShaderResource.Attach();
+    }
+#endif
+
     private static int Main(string[] args)
     {
         if (args is not (["--check-quickbar-profile"] or ["--check-local-windows"] or ["--check-nui-inputs", _, _, _] or ["--check-map-focus", _] or ["--check-inventory-focus"] or ["--check-server-link"] or ["--check-weather"] or ["--check-scene"] or ["--check-vision-clips", _] or ["--check-raster"] or ["--check-raster", _] or
@@ -32,19 +48,8 @@ internal static partial class Program
         try
         {
 #if NWNANALOG_STANDALONE
-            if (args[0] is "--check-viewport" or "--check-present" or "--show" or "--check-draw" or "--check-stream")
-            {
-                // These installed scenes submit real views. Run the diagnostic copy
-                // refusals separately in check-startup, before the zero-fault client.
-                var profile = Path.Combine(Path.GetDirectoryName(typeof(Program).Assembly.Location)!,
-                    "host-data", "profile-checks", Guid.NewGuid().ToString("N"));
-                ConfigureDirectories(profile: profile);
-                var log = new ExtenderLog { Tap = PreviewLog };
-                RustHost.Attach(log);
-                Settings.Load(log);
-                KnobGroup.Log = log;
-                ShaderResource.Attach();
-            }
+            if (args[0] is "--check-viewport" or "--check-present" or "--show" or "--check-draw" or "--check-stream" or "--check-nui-inputs")
+                ConfigureInstalledPreview();
             else
 #endif
             if (args[0] != "--check-quickbar-profile") ConfigureDirectories();

@@ -1011,6 +1011,13 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		if not result.modelInput.spot or probe.modelWheels != 1:
 			_fail("CX did not route the wheel to the jar image")
 			return
+		# CX delivers one pointer position per input frame. Finish the release
+		# before sending the wheel at the neighboring image.
+		_submitted = native.submitted
+		_advance("wheel beside model", 15)
+		return
+	if step == "wheel beside model":
+		if native.submitted <= _submitted: return
 		var portrait: Dictionary = points.model_portrait
 		_at = session.root.get_final_transform().affine_inverse() * Vector2(portrait.x, portrait.y)
 		if not ui.nui._pointer(ui.nui._pixel(_at), -2, false, 1):
@@ -1023,6 +1030,8 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		if native.submitted <= _submitted: return
 		result.modelInput.released = probe.jarEye
 		result.modelInput.neighbor = probe.hovered
+		result.modelInput.neighborSpot = probe.jarSpot
+		result.modelInput.neighborWheels = probe.modelWheels
 		if probe.hovered != "model_portrait" or probe.jarSpot or probe.modelWheels != 1:
 			_fail("CX routed a neighboring image to the jar")
 			return
