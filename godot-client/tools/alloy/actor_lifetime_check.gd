@@ -247,24 +247,23 @@ func _exercise(actor: Actor, other: Actor, duplicate: Actor) -> bool:
 # Reuse the offscreen two-tile area, installed catalog and day lighting.
 # Sample the installed module header before checking the same placement ID
 # across scene generations. The shared motion fixture has two physical tiles.
-func _actor_clock(stream: AreaStream, generation: int) -> String:
+static func sample_actor_clock(tileset: String, generation: int, visit_index: int) -> String:
 	var path := OS.get_environment("NWNANALOG_WINDOW_AREAS")
 	if not FileAccess.file_exists(path): return "Missing DensePerf area headers"
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
-	var visit: Dictionary = data.areas[generation - AREA.generation]
-	if data.moduleName != "DensePerf.mod" or visit.area.tileset != stream.definition.tileset_name:
+	if visit_index < 0 or visit_index >= data.areas.size(): return "Missing DensePerf actor visit"
+	var visit: Dictionary = data.areas[visit_index]
+	if data.moduleName != "DensePerf.mod" or visit.area.tileset != tileset:
 		return "Unexpected DensePerf actor lighting header"
 	var room := preload("res://systems/native_render/live_world.gd").new()
 	room.set_meta(&"alloy_world_output", true)
 	room.set_meta(&"alloy_area_clock", 18)
 	room.generation = generation
-	room.terrain = stream
 	var clock := preload("res://systems/area_environment.gd").new()
 	room.add_child(clock)
 	clock.configure({}, room)
 	clock.source = {"fields":visit.area.fields}
 	var error := sample_network_light(room, clock, visit.area)
-	room.terrain = null
 	room.free()
 	return error
 
@@ -275,7 +274,7 @@ func _publish_motion(stream: AreaStream, generation: int) -> bool:
 		if stream.alloy_tiles_ready: break
 	if not _check(stream.alloy_tiles_ready and stream.instances.is_empty() and stream.requests.is_empty()
 			and stream.assets.serial == 0, "expected two CX tiles without Godot terrain work"): return false
-	var clock := _actor_clock(stream, generation)
+	var clock := sample_actor_clock(stream.definition.tileset_name, generation, generation - AREA.generation)
 	if not _check(clock.is_empty(), "environment " + clock): return false
 	var actor := wearer(WEARER)
 	var other := wearer(NEIGHBOR)

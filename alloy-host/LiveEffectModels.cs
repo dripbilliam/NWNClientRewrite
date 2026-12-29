@@ -19,7 +19,7 @@ internal sealed partial class LiveArea
         return obj;
     }
 
-    internal unsafe void EffectModel(int serial, string model)
+    internal void EffectModel(int serial, string model)
     {
         if (serial <= 0) throw new ArgumentOutOfRangeException(nameof(serial));
         if (model.Length == 0)
@@ -35,14 +35,9 @@ internal sealed partial class LiveArea
         if (_effectModels.ContainsKey(serial) || string.IsNullOrWhiteSpace(model) ||
             model.AsSpan().IndexOfAny('.', '/', '\\') >= 0 || model.Contains('\0'))
             throw new InvalidDataException($"Invalid or duplicate effect model {serial} ({model}).");
-        nint shell;
-        fixed (byte* key = Encoding.UTF8.GetBytes(model + "\0")) shell = LiveClient.NewAurObject((nint)key, 0, 0);
-        if (shell == 0) throw new InvalidDataException($"CX refused effect {model}.mdl.");
-        DbId obj = Facade.ObjectId(shell);
-        if (!SceneDb.Objects.Valid(obj)) throw new InvalidDataException($"Invalid CX effect {model}.mdl.");
+        DbId obj = NewModelObject(model);
         try
         {
-            RequireActorModel(obj);
             ListenEffect(serial, obj);
             _effectModels.Add(serial, obj);
         }

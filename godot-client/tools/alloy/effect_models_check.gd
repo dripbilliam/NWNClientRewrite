@@ -20,9 +20,10 @@ func _shield() -> bool:
 	if not _effect_owners(1): return false
 	var stale: String = ClassDB.class_call_static(BACKEND, &"effect_model", GENERATION - 1, EFFECT, "")
 	if not _check(not stale.is_empty(), "old area removed a current effect"): return false
-	# The area lighting must exist before check_environment_frame supplies its fog.
-	if not _ok(ClassDB.class_call_static(BACKEND, &"area_lights", GENERATION, 0, 0, 1,
-			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)): return false
+	# Use the installed ttr01 header and CX day/night clock before the first fog update.
+	var lighting := preload("res://tools/alloy/actor_lifetime_check.gd").sample_actor_clock(
+			_pose_tile(0).get_slice("_", 0), GENERATION, 0)
+	if not _ok(lighting): return false
 	for shown in [1, 0, 1]:
 		if not _ok(ClassDB.class_call_static(BACKEND, &"camera", GENERATION, 5.0, 5.0, 16.0,
 				1.0, 0.0, 0.0, 0.0, 45.0, 0)): return false

@@ -62,34 +62,11 @@ internal sealed partial class LiveArea
     private readonly HashSet<DbId> _unposed = new();
     internal int PropCount => _props.Count;
 
-    // Acquire only after reserving the object. From the assignment onward,
-    // ObjectSlots.DestroyRecord owns the release, including an unbuilt tree.
-    private static DbId AllocateModelObject(string name)
-    {
-        DbId obj = SceneDb.Objects.Alloc();
-        if (obj.IsNull) throw new InvalidOperationException($"Alloy cannot allocate {name}.mdl.");
-        try
-        {
-            int o = obj.Index;
-            DbFeed.InitObject(o);
-            SceneDb.ObjKindOf[o] = ObjKind.Model;
-            SceneDb.SetAttachTo(o, default);
-            SceneDb.SetAttachPart(o, -1);
-            AcquireObjectModels(o, name);
-            return obj;
-        }
-        catch
-        {
-            SceneDb.Objects.Free(obj);
-            throw;
-        }
-    }
-
     internal void Place(uint id, string resref, int kind)
     {
         if (kind is not (9 or 10) || string.IsNullOrWhiteSpace(resref) || _props.ContainsKey(id) || _actors.ContainsKey(id))
             throw new InvalidDataException($"Invalid or duplicate placement {id}, type {kind}, model '{resref}'.");
-        var obj = AllocateModelObject(resref);
+        var obj = NewModelObject(resref);
         try
         {
 #if NWNANALOG_STANDALONE
@@ -123,29 +100,12 @@ internal sealed partial class LiveArea
             var turn = Quaternion.Normalize(rotation);
             if (!initial && SceneDb.ObjPos[o] == position && SceneDb.ObjRot[o] == turn &&
                 SceneDb.ObjScale[o] == scale) return;
-            // CX reads the emitter owner's adjusted scale through its object
-            // shell. A bare scene record always reports unit scale there.
             nint shell = Facade.ObjectShell(obj);
-#if NWNANALOG_STANDALONE
             if (shell == 0) throw new InvalidOperationException($"Lost CX placement {id}.");
-#else
-            if (shell == 0 && scale != 1f)
-            {
-                shell = Facade.Mint(FacadeKind.Object, obj);
-                if (shell == 0) throw new InvalidOperationException($"CX could not bind scaled placement {id}.");
-                ObjectFns.SeedShell(shell);
-                if (!initial) Facade.SetSceneWord(shell, SceneDb.SceneFacade[Scene.Index]);
-            }
-#endif
             if ((initial || SceneDb.ObjScale[o] != scale) && ObjectSlots.ApplyScale(obj, shell, scale, 0) == 0)
                 throw new InvalidDataException($"CX refused the scale of placement {id}.");
             Facade.SetXform(obj, shell, position, turn);
-            if (initial)
-            {
-                if (shell == 0) DbScene.JoinNew(Scene, obj);
-                else ObjectSlots.JoinScene(obj, shell, Scene, SceneDb.SceneFacade[Scene.Index]);
-                BuildObjectTree(obj);
-            }
+            if (initial) ObjectSlots.JoinScene(obj, shell, Scene, SceneDb.SceneFacade[Scene.Index]);
             DbAnim.ComposeFor(obj);
             if (initial) _unposed.Remove(obj);
         }

@@ -93,6 +93,9 @@ internal sealed partial class LiveArea
         }
         foreach (var (id, obj) in _props)
         {
+            nint shell = Facade.ObjectShell(obj);
+            PropCheck(shell != 0 && Facade.ObjectId(shell) == obj && new CX.Engine.Gob(shell).PartTree.Ptr != 0,
+                $"Missing CX factory tree for {id} on {stage}");
             string? clip = DbAnim.CurrentAnimation(obj);
             DbAnim.GetAnimation(obj, clip, out float t, out float len);
             int p = DbAnim.PartByName(obj, id == 741 ? "mesh05" : "mesh06");

@@ -99,6 +99,7 @@ public static unsafe partial class LiveClient
                 if (source.RasterLocations <= rastersBefore || source.PltLocations <= pltsBefore)
                     throw new InvalidDataException("CX did not receive both raster and PLT locations.");
                 source.InstallModels();
+                CX.Alloy.Seam.ObjectFns.ResourcePresent = source.HasModel;
                 RegisterObjectFactory(FrameRegistry.Global, new ExtenderLog());
                 if (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_RECORDING_NOTICE") == "1")
                 {
@@ -136,6 +137,7 @@ public static unsafe partial class LiveClient
                 }
                 finally
                 {
+                    CX.Alloy.Seam.ObjectFns.ResourcePresent = ModelFeed.Present;
                     if (ReferenceEquals(ModelCache.Source, source)) ModelCache.SetSource(null);
                 }
             }

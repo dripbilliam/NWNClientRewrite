@@ -13,10 +13,6 @@ func _ready_actor(id: int, source: Dictionary, instance: Node3D) -> void:
 		return
 	super._ready_actor(id, source, instance)
 
-func _prepare_pose_world(generation: int, area_id: int = AREA_ID) -> void:
-	super._prepare_pose_world(generation, area_id)
-	_world.pool.cooperative_templates = not OS.get_cmdline_user_args().has("--model-template=packed")
-
 func _hook(installed: bool) -> bool:
 	var point: Array[Vector3] = [Vector3.INF]
 	var status: String = ClassDB.class_call_static(BACKEND, &"nameplate_hook", GENERATION, WIZARD_ID, 5, point)

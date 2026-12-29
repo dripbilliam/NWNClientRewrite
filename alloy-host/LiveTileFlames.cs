@@ -27,16 +27,12 @@ internal sealed partial class LiveArea
 {
     // CNWCTile::SetSourceLightColor stores the received byte unchanged.
     // A nonzero byte names an animation in fx_flame01, not a LightColor row.
-    private static DbId NewSourceLight(int source)
+    private DbId NewSourceLight(int source)
     {
         if (source == 0) return default;
-        var obj = AllocateModelObject("fx_flame01");
+        var obj = NewModelObject("fx_flame01");
         try
         {
-            SceneDb.ObjScale[obj.Index] = 1f;
-            SceneDb.ObjPos[obj.Index] = Vector3.Zero;
-            SceneDb.ObjRot[obj.Index] = Quaternion.Identity;
-            BuildObjectTree(obj);
             // The original setter requests even absent clips (e.g. 255).
             // It still hands the object to CX after its initial Animate call.
             DbAnim.PlayAnimation(obj, source.ToString(CultureInfo.InvariantCulture), 1f, 0, 0f);

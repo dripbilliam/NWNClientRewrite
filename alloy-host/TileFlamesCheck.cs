@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
+using CX.Alloy.Seam;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -32,6 +33,9 @@ public static unsafe partial class LiveClient
                     DbScene.Members(area.Scene).IndexOf(id) < 0 || !SceneDb.ObjVisible[id.Index] ||
                     !string.Equals(SceneDb.ObjModel[id.Index]?.Name, "fx_flame01", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"Invalid tile flame {generation}/{index} clip {clip}.");
+                nint shell = Facade.ObjectShell(id);
+                if (shell == 0 || Facade.ObjectId(shell) != id || new CX.Engine.Gob(shell).PartTree.Ptr == 0)
+                    throw new InvalidDataException($"Missing CX flame factory tree for {id.Value}.");
                 var pose = SceneDb.ObjPos[id.Index];
                 if (SceneDb.ObjWorld[id.Index].Translation != pose || !float.IsFinite(pose.LengthSquared()) ||
                     pose == SceneDb.TilePos[tile] || !float.IsFinite(SceneDb.ObjRot[id.Index].LengthSquared()))

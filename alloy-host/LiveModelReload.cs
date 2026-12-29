@@ -76,22 +76,11 @@ internal sealed partial class LiveArea
 
         var acquired = new List<ModelDef>();
         var resolve = PartTree.ResolveModel;
-        var spawn = PartTree.OnReference;
+        using var references = new ReferenceAdmission(reload: true);
         int swapped;
         Exception? referenceError = null;
         try
         {
-            // CX can ask for a child after releasing the old parts but before
-            // transferring the root hold. As on first placement, report a
-            // failed lookup only once CX has finished publishing the tree.
-            PartTree.OnReference = (owner, part, name) =>
-            {
-                try { CreateObjectReference(owner, part, name); }
-                catch (Exception e) when (e is InvalidDataException or InvalidOperationException)
-                {
-                    referenceError ??= e;
-                }
-            };
             PartTree.ResolveModel = name =>
             {
                 try
@@ -133,7 +122,6 @@ internal sealed partial class LiveArea
         finally
         {
             PartTree.ResolveModel = resolve;
-            PartTree.OnReference = spawn;
             foreach (var child in acquired) ModelCache.Release(child);
         }
 
@@ -170,6 +158,7 @@ internal sealed partial class LiveArea
         _staticSwaps += statics;
         _walkSwaps += walks;
         TexRegistry.CheckCatalogAccess();
+        references.Check();
         if (referenceError != null)
             throw new InvalidDataException($"Incomplete model reference during reload. {referenceError.Message}", referenceError);
     }

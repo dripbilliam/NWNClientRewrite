@@ -1,80 +1,87 @@
-using System.Numerics;
+using System.Text;
 using CX.Alloy.Db;
+using CX.Alloy.Mdl;
 using CX.Alloy.Seam;
 
 namespace NWNAnalog.AlloyHost;
 
 internal sealed partial class LiveArea
 {
-    // The standalone host owns game objects. PartTree supplies the real part
-    // handle and name for each reference, including references in grafts.
-    private static void BuildObjectTree(DbId obj)
+    // The registered seam builds each referenced model before attaching it.
+    // Validate the active catalog ancestry here, while an invalid back-edge
+    // can still be refused. Do not throw through the unmanaged factory.
+    private sealed class ReferenceAdmission : IDisposable
     {
-        var prior = PartTree.OnReference;
-        PartTree.OnReference = CreateObjectReference;
-        try { BuildModelParts(obj); }
-        finally { PartTree.OnReference = prior; }
-    }
+        private readonly Action<DbId, int, string> _create = PartTree.OnReference
+            ?? throw new InvalidOperationException("CX object references are not registered.");
+        private readonly HashSet<ModelDef> _parents = new(ReferenceEqualityComparer.Instance);
+        private readonly bool _reload;
+        private InvalidDataException? _error;
 
-    private static void BuildModelParts(DbId current)
-    {
-        int o = current.Index;
-        var def = SceneDb.ObjModel[o]!;
-        var levels = new PartTree.TreeOptions {
-            Lod1 = SceneDb.ObjSeamLodModel1[o], Lod2 = SceneDb.ObjSeamLodModel2[o]
-        };
-        if (!PartTree.Build(current, def, levels))
-            throw new InvalidOperationException($"Alloy could not build {def.Name}.mdl.");
-        ObjectSlots.NoteSkinned(current);
-        DbAnim.ObjectCreated(current);
-        if (levels.Lod1 != null)
+        internal ReferenceAdmission(bool reload = false)
         {
-            DbAnim.SetLodModels(current, levels.Lod1, levels.Lod2);
-            DbAnim.SetLodDistances(current, SceneDb.ObjSeamLodDist1[o], SceneDb.ObjSeamLodDist2[o]);
+            _reload = reload;
+            PartTree.OnReference = Admit;
         }
-        // Seed each model, including grafts and nested references, once.
-        // CX folds posed bounds later and applies the model's pick gates.
-        HitFeed.NoteObject(current);
-    }
 
-    private static void CreateObjectReference(DbId owner, int part, string name)
-    {
-        // Only the current ancestry can be a cycle. Sibling references
-        // to one MDL each need their own animation and attachment.
-        RequireChildSlot(owner);
-        var child = AllocateModelObject(name);
-        int depth = 0;
-        for (var up = owner; SceneDb.Objects.Valid(up); up = SceneDb.ObjAttachTo[up.Index])
+        public void Dispose() => PartTree.OnReference = _create;
+
+        private void Admit(DbId owner, int part, string name)
         {
-            if (++depth >= SceneDb.PieceWalkCap ||
-                ReferenceEquals(SceneDb.ObjModel[child.Index], SceneDb.ObjModel[up.Index]))
+            var model = SceneDb.PartModel[part];
+            if (model == null || _parents.Count >= SceneDb.PieceWalkCap - 1 || !_parents.Add(model))
             {
-                DestroyModelObject(child);
-                throw new InvalidDataException($"Cyclic or over-depth object reference to {name}.mdl.");
+                _error ??= new InvalidDataException($"Cyclic or over-depth object reference to {name}.mdl.");
+                return;
             }
+            try
+            {
+                RequireChildSlot(owner);
+                _create(owner, part, name);
+                if (!SceneDb.Objects.Valid(SceneDb.PartRefObj[part]))
+                    _error ??= new InvalidDataException($"Missing CX reference {name} on {model.Name}.");
+                // Reload reuses its root. Validate each new subtree once and
+                // let CX continue with the other owners in the same batch.
+                else if (_reload && _parents.Count == 1)
+                    RequireActorModel(SceneDb.PartRefObj[part]);
+            }
+            catch (InvalidDataException error) { _error ??= error; }
+            finally { _parents.Remove(model); }
         }
-        if (!SceneDb.PieceLink(owner, child))
+
+        internal void Check()
         {
-            DestroyModelObject(child);
-            throw new InvalidDataException($"Cannot own referenced model {name}.mdl.");
+            if (_error != null) throw _error;
         }
-        // From here on, DestroyRecord on the parent unwinds even a
-        // partially built subtree. No server identity is minted.
-        int i = child.Index;
-        SceneDb.PartRefObj[part] = child;
-        SceneDb.ObjPos[i] = Vector3.Zero;
-        SceneDb.ObjRot[i] = Quaternion.Identity;
-        SceneDb.ObjScale[i] = 1;
-        SceneDb.ObjSeamFlags[i] = (uint)(SeamFlag.Shadows | SeamFlag.InView |
-            SeamFlag.Animate | SeamFlag.PropagateHighlight | SeamFlag.Composed);
-        SceneDb.SetAttachTo(i, owner);
-        SceneDb.SetAttachPart(i, part);
-        DbScene.JoinNew(SceneDb.ObjScene[owner.Index], child);
-        BuildModelParts(child);
-        // The game starts a referenced model's own default clip when
-        // present. CX resolves inherited clips and advances the run.
-        DbAnim.GetAnimation(child, "default", out _, out float length);
-        if (length >= 0) PlayClip(child, "default", 1f, 0, 0);
-        SceneDb.Touch(child, Dirty.Created | Dirty.Tree | Dirty.Xform);
+    }
+
+    private unsafe DbId NewModelObject(string name)
+    {
+        if (LiveClient.NewAurObject == null) throw new InvalidOperationException("Missing CX object factory.");
+        if (name.Contains('\0')) throw new InvalidDataException("Invalid model resref.");
+        using var references = new ReferenceAdmission();
+        nint shell;
+        fixed (byte* key = Encoding.UTF8.GetBytes(name + "\0"))
+            shell = LiveClient.NewAurObject((nint)key, 0, 0);
+        if (shell == 0) throw new InvalidDataException($"CX refused {name}.mdl.");
+        var obj = Facade.ObjectId(shell);
+        if (!SceneDb.Objects.Valid(obj)) throw new InvalidDataException($"Invalid CX object for {name}.mdl.");
+        try
+        {
+            // These are world objects even if admission fails, a source
+            // light has no anchor, or an effect is never shown. Let CX own
+            // the complete tree in this area during validation. Release
+            // membership until the pose or tile slot actually places it.
+            ObjectSlots.JoinScene(obj, shell, Scene, RequireSceneFacade());
+            references.Check();
+            RequireActorModel(obj);
+            ObjectSlots.JoinScene(obj, shell, default, 0);
+            return obj;
+        }
+        catch
+        {
+            DestroyModelObject(obj);
+            throw;
+        }
     }
 }

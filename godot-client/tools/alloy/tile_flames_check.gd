@@ -77,12 +77,14 @@ func _visit(catalog: Catalog, lights: Dictionary, name: String, generation: int)
 	stream.definition = area
 	stream.light_table = lights
 	var verified := false
+	var shells: Dictionary = _stats().retainedShells
 	var error := stream.begin_alloy_area(generation, false, true)
 	if _check(error.is_empty(), "begin " + name + " " + error):
 		verified = _exercise(stream, name, generation)
 		if _call(&"retire"):
 			var retired := _stats()
 			_check_scene_retirement(retired)
+			_check(retired.retainedShells == shells, "retained flame shells in " + name)
 			_check(retired.generation == -1 and retired.tiles == 0 and retired.presents == 0
 					and retired.textureReferences == 0 and retired.modelRetirement.remaining == 0
 					and retired.modelRetirement.held == [], "flame survived retirement " + name)

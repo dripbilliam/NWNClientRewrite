@@ -29,7 +29,7 @@ internal static class AuthoredLodCheck
         int o = obj.Index, first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
         ModelDef?[] models = [SceneDb.ObjModel[o], SceneDb.ObjSeamLodModel1[o], SceneDb.ObjSeamLodModel2[o]];
         Require(SceneDb.ObjLodShown[o] == 0 && SceneDb.ObjSeamLodDist1[o] == (names.Length > 1 ? 6.5f : 99999f) &&
-                SceneDb.ObjSeamLodDist2[o] == (names.Length > 2 ? 23f : 99999f), $"Distances on {names[0]}.");
+                SceneDb.ObjSeamLodDist2[o] == (names.Length > 1 ? 23f : 99999f), $"Distances on {names[0]}.");
         int offset = 0;
         for (int level = 0; level < models.Length; ++level)
         {
@@ -86,19 +86,20 @@ internal static class AuthoredLodCheck
             Inspect(right, Primary, Near, Far);
             Shared(1);
 
-            // Keep the other consumer live while a missing middle level and
-            // a corrupt final level each unwind their partial acquisitions.
-            foreach (string invalid in new[] { "auditlodmiss", "auditlodbad" })
+            // CX keeps the authored distances and promotes the last usable
+            // level if the middle one is absent. Neither case loses the peer.
+            foreach (var (name, remaining) in new[] { ("auditlodmiss", Far), ("auditlodbad", Near) })
             {
-                try { Place(1, invalid); }
-                catch (InvalidDataException)
-                {
-                    area.PrepareProps();
-                    Require(area.PropCount == 1 && SceneDb.Objects.Live == baseline + 1, $"Partial placement of {invalid}.");
-                    Shared(1);
-                    continue;
-                }
-                throw new InvalidOperationException($"Alloy accepted invalid alternate in {invalid}.lod.");
+                Place(1, name);
+                Inspect(Find(area, Primary, right), Primary, remaining);
+                Owners(Primary, 2);
+                Owners(Near, remaining == Near ? 2 : 1);
+                Owners(Far, remaining == Far ? 2 : 1);
+                area.Remove(1);
+                area.PrepareProps();
+                Require(area.PropCount == 1 && SceneDb.Objects.Live == baseline + 1, $"Retirement of {name}.");
+                Inspect(right, Primary, Near, Far);
+                Shared(1);
             }
             Place(1, "auditlodone");
             Inspect(Find(area, Primary, right), Primary);
@@ -161,6 +162,6 @@ internal static class AuthoredLodCheck
         MeshArena.FrameEdgeForCheck();
         Require(ReferenceEquals(ModelCache.Source, source) && ModelCache.Resident == 0 &&
                 ModelCache.OverReleases == over && seen.All(m => !ModelCache.Holds(m)), "Catalog retirement.");
-        Console.WriteLine("Alloy authored LOD verified. Level 0 selection, shared tiers, grafts, references and rollback.");
+        Console.WriteLine("Alloy authored LOD verified. Level 0 selection, shared tiers, missing and unreadable alternates, grafts, references and rollback.");
     }
 }

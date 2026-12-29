@@ -120,7 +120,8 @@ endwalkmeshgeom
 		"auditobjmid.mdl":_model("auditobjmid", "null", 1, [["tip", "0 2 0", "auditobjleaf"]]),
 		"auditobjleaf.mdl":_model("auditobjleaf"),
 		"auditobjbad.mdl":_model("auditobjbad", "null", 1,
-				[["good", "0 0 0", "auditobjmid"], ["bad", "0 0 1", "auditobjgone"]]),
+				[["good", "0 0 0", "auditobjmid"], ["bad", "0 0 1", "auditobjgone"],
+				["later", "0 0 2", "auditobjmid"]]),
 		"auditobjcycle.mdl":_model("auditobjcycle", "null", 1, [["again", "1 0 0", "auditobjcycle"]]),
 		"auditobjlamp.mdl":_model("auditobjlamp", "null", 1, [["socket", "0 0 2", "fx_placeable01"]]),
 		# No auditlod.mdl exists. The companion selects the actual primary.

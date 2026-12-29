@@ -1,6 +1,7 @@
 using System.Numerics;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
+using CX.Alloy.Seam;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -33,6 +34,7 @@ internal static class ObjectReferenceCheck
         foreach (var piece in SceneDb.Pieces(owner)) if (piece == child) ++links;
         int o = child.Index;
         Require(SceneDb.Objects.Valid(child) && links == 1 && SceneDb.ObjAttachTo[o] == owner &&
+                Facade.ObjectShell(child) != 0 && ObjectSlots.Has(child, SeamFlag.Composed) &&
                 SceneDb.ObjAttachPart[o] == p && SceneDb.ObjScene[o] == SceneDb.ObjScene[owner.Index] &&
                 SceneDb.ObjModel[o]?.Name == name && !DbAnim.Grafted(o), $"Invalid {anchor} → {name} ownership.");
         At(child, SceneDb.PartWorld[p].Translation);
@@ -86,13 +88,21 @@ internal static class ObjectReferenceCheck
             }
             foreach (string invalid in new[] { "auditobjbad", "auditobjcycle" })
             {
+                var priorShells = (SeamShell.Held, SeamShell.Unmarked, PartShell.Held);
+                long created = ObjectFns.RefChildren;
                 Reject(() => { area.Place(1, invalid, 9); area.Pose(1, Moved, Turn, 1); }, invalid);
+                Require(priorShells == (SeamShell.Held, SeamShell.Unmarked, PartShell.Held),
+                        "Rejected world reference retained an object or part shell.");
+                if (invalid == "auditobjbad")
+                    Require(ObjectFns.RefChildren - created == 4, "Missing reference suppressed a valid sibling.");
                 Empty();
             }
 
             for (int pass = 0; pass < 2; ++pass)
             {
+                long created = ObjectFns.RefChildren;
                 area.Place(1, Root, 9 + pass);
+                Require(ObjectFns.RefChildren - created == 4, "CX did not create all four references on placement.");
                 area.Pose(1, Vector3.Zero, Quaternion.Identity, 1);
                 DbAnim.Settle();
                 Restored();
@@ -107,6 +117,20 @@ internal static class ObjectReferenceCheck
                 area.Pose(1, Moved, Turn, 1);
                 DbAnim.Settle();
                 At(left, new(8, 21, 3)); At(right, new(8, 19, 3));
+                if (pass == 0)
+                {
+                    created = ObjectFns.RefChildren;
+                    area.ReloadModels([Root], [], [], out bool applied);
+                    DbAnim.Settle();
+                    Restored();
+                    Require(applied && ObjectFns.RefChildren - created == 4 && Find(area.Scene, Root) == root &&
+                            !SceneDb.Objects.Valid(a) && !SceneDb.Objects.Valid(b) &&
+                            !SceneDb.Objects.Valid(left) && !SceneDb.Objects.Valid(right),
+                            "Reload failed to replace the four reference instances on the same owner.");
+                    At(Child(Child(root, "port", Mid), "tip", Leaf), new(8, 21, 3));
+                    At(Child(Child(root, "starboard", Mid), "tip", Leaf), new(8, 19, 3));
+                    Owners(Root, 1); Owners(Mid, 2); Owners(Leaf, 2);
+                }
                 area.Remove(1);
                 Empty();
             }
@@ -166,6 +190,7 @@ internal static class ObjectReferenceCheck
 
             if (source.HasFixture("vim_raychain", 2002))
             {
+                long created = ObjectFns.RefChildren;
                 area.Place(3, "vim_raychain", 9);
                 area.Pose(3, Moved, Turn, 1);
                 area.Place(4, "auditobjlamp", 9);
@@ -180,6 +205,7 @@ internal static class ObjectReferenceCheck
                 area.Pose(4, Moved, Turn, 1);
                 DbAnim.Settle();
                 At(lamp, new(10, 20, 5));
+                Require(ObjectFns.RefChildren - created >= 2, "Expected factory-owned installed arrow and lamp.");
                 Owners("fx_arrow", 1); Owners("fx_placeable01", 1);
             }
             // Retire an intact nested graph through normal area disposal.
@@ -194,6 +220,6 @@ internal static class ObjectReferenceCheck
         MeshArena.FrameEdgeForCheck();
         Require(ReferenceEquals(ModelCache.Source, source) && ModelCache.Resident == 0 &&
                 ModelCache.OverReleases == over && seen.All(m => !ModelCache.Holds(m)), "Catalog retirement.");
-        Console.WriteLine("Alloy object references verified. Nested poses, sibling instances, grafts, explicit equipment parents and rollback.");
+        Console.WriteLine("Alloy object references verified. CX factory children, nested poses, sibling instances, grafts, explicit equipment parents and rollback.");
     }
 }

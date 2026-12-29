@@ -146,7 +146,7 @@ func _prepare_pose_world(generation: int, area_id: int = AREA_ID) -> void:
 	_world.area_id = area_id
 	_world.generation = generation
 	_world.set_meta(&"alloy_world_output", true)
-	_world.pool.cooperative_templates = true
+	_world.pool.cooperative_templates = not OS.get_cmdline_user_args().has("--model-template=packed")
 	root.add_child(_registry)
 	root.add_child(_world)
 	_world.set_process(false)

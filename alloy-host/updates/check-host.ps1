@@ -244,6 +244,7 @@ try {
         'CX compiled and reparsed plc_x0_jar nodes=14 refs=2 with two refusals.',
         'fresh=14 binarySkipped=True', 'CX compiled both visible selections from',
         'CX compiler used the profile alias, refused an absent chat receiver and released the directory.',
+        'Alloy object references verified. CX factory children', 'Alloy authored LOD verified.',
         'CX recording notice verified', 'CX loading notice wrapped', 'Alloy model churn verified', 'Alloy catalog inputs verified')
     $env:NWNANALOG_ALLOY_RECORDING_NOTICE = $null
     Invoke-ModelCompilerCheck
