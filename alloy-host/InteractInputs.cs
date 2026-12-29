@@ -83,6 +83,9 @@ public static unsafe partial class LiveClient
             {
                 StartMouseLook(input);
 #if NWNANALOG_STANDALONE
+                if (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1")
+                    _file?.WriteLine($"CX Interact admission generation={generation}, ready={_area.Ready}, loading={LoadingActive}, " +
+                        $"hud={_area.HudVisible}, options={_area.OptionsActive}, module={GameGate.InModule}, world={GameGate.InWorld}, game={GameGate.InGame}");
                 PhotoKeys.Bind(input.Keys);
                 TabTargetService.BindWindowKeys(input.Keys);
                 input.TargetKeysBound = true;

@@ -21,7 +21,14 @@ public static unsafe partial class LiveClient
             RequireOwner();
             if (_ui == 0 || _area is not { } area || area.Generation != generation)
                 throw new InvalidOperationException("Stale party panel session.");
+#if NWNANALOG_STANDALONE
+            bool wasVisible = area.HudVisible;
+#endif
             area.UpdatePartyPanel(owner, x, y, width, height, Text(portrait), Text(clip), (float)sample);
+#if NWNANALOG_STANDALONE
+            // Interact can bind in the same input turn, before the next draw.
+            if (area.HudVisible != wasVisible) WindowInputs.PublishArea(area);
+#endif
             return 0;
         }
         catch (Exception error) { return Fail(error); }
