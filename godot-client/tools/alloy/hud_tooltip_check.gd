@@ -510,13 +510,29 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 				result.firstPage = inv.page
 				var at := Vector2(hits.Cell.x, hits.Cell.y)
 				Tips._move(window, window.get_final_transform().affine_inverse() * at)
+				# Read the delivered event before the next window poll publishes the desktop pointer.
+				var delivered: Dictionary = check.session._alloy_renderer.stats().inventory
+				result.motion = delivered.get("itemHover")
 			"CX item tooltip":
 				if not inv.open or not Tips._godot_clear(ui.inventory.item_tooltips): return "Inventory tooltip conflict"
+				var hovered: Variant = result.motion if result.motion is Dictionary else inv.get("itemHover")
+				if hovered is Dictionary and hovered.item == result.hits.Cell.item:
+					result.hovered = hovered
+					if not hovered.disclosed: return "CX hovered a withdrawn inventory item"
+					var received: Dictionary = ui.inventory.objects[int(hovered.item)].item
+					result.overrideMode = int(received.get("field2b8", 0))
+					if result.overrideMode == 0 and hovered.nameLength > 0 and hovered.tipLength == 0:
+						return "CX received an empty tooltip for a named inventory item " + str(hovered)
 				if inv.tips <= 0: continue
+				if ClassDB.class_has_integer_constant(&"NwnAlloy", &"CX_INVENTORY_WORN") and (
+						not result.has("hovered") or result.hovered.gameReader or not result.hovered.tipLength > 0):
+					return "Tooltip draw without the selected CX item input " + str(result)
 				result.vertices = inv.tips
 				result.waiting = "CX focus"
 				preload("res://tools/alloy/chat_check.gd")._key(window, KEY_F, 0, true)
-				if not cx.keyboard: return "CX did not accept Ctrl+F"
+				var after_focus: Dictionary = check.session._alloy_renderer.stats().inventory
+				result.ctrlF = {"native": after_focus.keyboard, "received": cx.keyboard}
+				if not cx.keyboard or not after_focus.keyboard: return "CX did not accept Ctrl+F " + str(result.ctrlF)
 			"CX focus":
 				if not inv.keyboard or not ui.key_bindings.blocked(): return "CX search does not own the keyboard"
 				result.initialSearch = inv.search

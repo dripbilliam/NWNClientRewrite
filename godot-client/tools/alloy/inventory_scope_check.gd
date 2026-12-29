@@ -358,8 +358,30 @@ func _trade() -> void:
 	desktop.free()
 	trade.free()
 
+func _check_item_text() -> void:
+	const Codec = preload("res://systems/native_data/native_text_encoding.gd")
+	const Inputs = preload("res://tools/alloy/cx_inventory.gd")
+	var previous := Codec.legacy_codepage
+	var bytes := PackedByteArray([60, 99, 153, 129, 255, 62, 192, 60, 47, 99, 62])
+	var literal: String = Codec.decode(bytes, 0, true).text
+	for cp in [1250, 1251, 1252]:
+		Codec.legacy_codepage = cp
+		var localized: String = Codec.decode(bytes, 0, true, true).text
+		var row := Inputs._item_text(ui.text, {"name":{"text":literal}, "field2b8":2, "field2c0":literal}, ACTOR)
+		_check(row.get("name") == localized and row.get("field2b8") == 2 and
+				Marshalls.base64_to_raw(row.nameBytes) == bytes and Marshalls.base64_to_raw(row.field2c0) == bytes,
+				"CP%d lost literal inventory text or RGB bytes" % cp)
+		ui.text.overrides[123] = localized
+		row = Inputs._item_text(ui.text, {"name":{"strRef":123}}, ACTOR)
+		ui.text.overrides.erase(123)
+		_check(row.get("name") == localized and Marshalls.base64_to_raw(row.nameBytes) == bytes and
+				row.get("field2c0") == "", "CP%d lost TLK name bytes or empty override" % cp)
+	_check(Inputs._item_text(ui.text, {}, ACTOR).get("nameBytes") == "", "Empty item name gained bytes")
+	Codec.legacy_codepage = previous
+
 func _run() -> void:
 	_bind()
+	_check_item_text()
 	var actor := {"id":ACTOR,"objectType":5,"nativeLifetime":7,"clientKnownLifetime":8}
 	var item := _item(ITEM, "R", ACTOR)
 	var raw := {"inventories":[["R",{"entries":[{"id":ITEM,"x":2,"y":1}]}]]}

@@ -60,9 +60,37 @@ internal sealed partial class LiveArea
             inv.Menu = owner;
             Open(owner.Slots(0));
             Frame();
+#if NWNANALOG_STANDALONE
+            // Only the painter may acquire the icon. Observe its asynchronous admission on real frames.
+            bool Drawn()
+            {
+                uint icon = (uint)MenuIcons.StandaloneTid("ir_examine");
+                if (icon == 0) return false;
+                var popup = UiHostService.Windows(UiLayer.Popup);
+                for (int i = 0; i < popup.CmdN; ++i)
+                {
+                    var cmd = popup.Cmds[i];
+                    if (cmd.Kind == UiDrawKind.Icon && cmd.Tex == icon && cmd.Count >= 6 && cmd.Alpha > 0f) return true;
+                }
+                return false;
+            }
+            for (int frame = 1; frame <= 8; ++frame)
+            {
+                if (!RadialService.StandaloneOpen || RadialService.StandaloneItemId != id || RadialService.StandaloneDepth != 1)
+                    throw new InvalidOperationException($"Lost helm menu on frame {frame}, open={RadialService.StandaloneOpen}, item={RadialService.StandaloneItemId}, depth={RadialService.StandaloneDepth}.");
+                if (Drawn())
+                {
+                    log.Info($"CX helm Examine submitted on frame {frame}.");
+                    break;
+                }
+                if (frame == 8) throw new InvalidOperationException("CX Examine icon held but never submitted.");
+                Frame();
+            }
+#else
             if (!RadialService.StandaloneOpen || RadialService.StandaloneItemId != id ||
                 RadialService.StandaloneDepth != 1 || MenuIcons.StandaloneTid("ir_examine") == 0)
                 throw new InvalidOperationException("No CX helm cascade or resident Examine action.");
+#endif
             var menu = RadialService.StandaloneMenu;
             var level = menu.Level(0);
             int row = Array.FindIndex(level.Items, r => r.Tag is int index && index == 0 && !r.Disabled);

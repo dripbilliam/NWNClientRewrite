@@ -45,11 +45,14 @@ static func _enter(check, world, visit: Dictionary, initial: Dictionary, proof: 
 	var enter := command(renderer)
 	for i in enter.length():
 		Chat._key(window, enter.to_upper().unicode_at(i) as Key, enter.unicode_at(i))
-	var draft := await Chat._sample(check, world, visit, true, enter.length(), chat.view)
+	# Camera admission depends on the live CX editor and exact local command.
+	# The chat artwork check is separate. No message can leave this editor
+	# until LiveFreeCamera has checked the current draft and registration.
+	renderer._free_window(renderer.FREE_POLL)
+	var draft: Dictionary = renderer.stats().chat
 	if not _current(check, world, visit, initial, attacking): return "Free camera owner changed before command"
-	# localEntry reads CommandRegistry.Knows and compares the live Edit.Text
-	# while typing. Do not submit unknown commands or a different draft.
-	if draft.is_empty() or draft.sent != chat.sent or not window.has_focus() or not ui.chat.keyboard \
+	if not draft.active or draft.view != chat.view or not draft.editing or not draft.keyboard \
+			or draft.length != enter.length() or draft.sent != chat.sent or not window.has_focus() or not ui.chat.keyboard \
 			or not initial.keyboard.key_bindings.blocked() or initial.keyboard.drive_keys().has(1) \
 			or not renderer._free_camera.get("localEntry", false):
 		if ui.chat.keyboard: Chat._key(window, KEY_ESCAPE)
@@ -356,6 +359,147 @@ static func _interrupt(check, world, visit: Dictionary, proof: Dictionary) -> St
 	proof.success = true
 	return ""
 
+# The isolated Wizard can change control without changing areas. A follow
+# attachment alone would still have the same controlled creature.
+static func _transfer(check, world, visit: Dictionary, previous: Dictionary, expected: int, entries: int) -> Dictionary:
+	var session = check.session
+	var renderer = session._alloy_renderer
+	var limit := mini(check.deadline - 500, Time.get_ticks_msec() + 10000)
+	while Time.get_ticks_msec() < limit:
+		await RenderingServer.frame_post_draw
+		if not check.is_processing() or session.closing or session.session_connection != visit.connection \
+				or session.world != world or world.closed or world.retiring or session._alloy_renderer != renderer \
+				or session.epoch != visit.epoch or world.generation != visit.epoch or world.area_id != visit.area_id:
+			return {}
+		if world.controlled_id not in [-1, previous.player, expected]: return {}
+		if world.controlled_id != expected or not renderer._follow_ready: continue
+		var camera: Dictionary = renderer._follow_receipt
+		var flight: Dictionary = renderer._free_camera
+		if camera.generation != visit.epoch or camera.controlled != expected or camera.attached != expected \
+				or not flight.get("armed", false) or flight.controlled != expected: continue
+		var facts: Dictionary = session.alloy_free_camera_inputs(visit.connection, visit.epoch, expected, camera.lifetime)
+		if facts.is_empty(): continue
+		if not session.alloy_free_camera_inputs(visit.connection, visit.epoch, previous.player, previous.lifetime).is_empty() \
+				or flight.active or flight.looking or flight.entries != entries or renderer._free_previous_mode >= 0 \
+				or facts.hudOff or not session.gameplay_ui.presentation_enabled: return {}
+		var owner = session.gameplay_ui.alloy_interact
+		if not is_instance_valid(owner) or not flight.view or flight.view != owner.view: continue
+		if flight.view == previous.get("view", 0): return {}
+		return {"player":expected, "lifetime":camera.lifetime, "entries":flight.entries, "view":flight.view}
+	return {}
+
+static func _possess(check, world, visit: Dictionary, proof: Dictionary) -> String:
+	var session = check.session
+	var desktop = session.gameplay_ui.desktop
+	if not Scope._scope(check, session, world, visit) or desktop.state.get("players", []).size() != 1 \
+			or desktop.actor_id != proof.player or not desktop.target.is_empty() or not desktop.feat_context().familiar.is_empty():
+		return "Expected the lone Wizard before summoning a familiar"
+	var ctx: Dictionary = desktop.feat_rules.context(desktop.actor(), desktop.actor_id)
+	var summon: Dictionary = desktop.feat_rules.leaf(ctx, 303)
+	if summon.get("action") != "feat.use" or summon.disabled or not world.instances.has(desktop.actor_id):
+		return "No available Summon Familiar on the installed Wizard " + str(summon)
+	var row := {"owner":proof.player, "success":false}
+	proof.possession = row
+	desktop.use_radial_feat(desktop.FeatRadial.binding(303), world.instances[desktop.actor_id].global_position)
+	var limit := mini(check.deadline - 500, Time.get_ticks_msec() + 15000)
+	var familiar := -1
+	while Time.get_ticks_msec() < limit:
+		await RenderingServer.frame_post_draw
+		if not Scope._scope(check, session, world, visit) or desktop != session.gameplay_ui.desktop:
+			return "Lost the Wizard during summon"
+		var id := int(desktop.actor().get("familiarId", -1))
+		var actor: Dictionary = desktop.objects.get(id, {})
+		var data: Dictionary = actor.get("replicated", {})
+		if actor.get("objectType") == 5 and not actor.get("replicationRemoved", false) and data.get("field908") == 3 \
+				and data.get("master") == proof.player and world.instances.has(id):
+			row.familiar = id
+			# The previous server attack and the summon can still be resolving.
+			# Wait for the actual non-combat bit and the same live input owner.
+			var live: Dictionary = session.alloy_free_camera_inputs(visit.connection, visit.epoch, proof.player, proof.lifetime)
+			var owner: Dictionary = session.keyboard_context()
+			row.combat = live.get("combat", -1)
+			row.controlled = owner.get("id", -1)
+			if row.combat == 0 and row.controlled == proof.player and owner.drive_allowed:
+				familiar = id
+				break
+	if not row.has("familiar"): return "Server did not disclose the Wizard's familiar"
+	if familiar < 0: return "Wizard did not return to an eligible camera state " + str(row)
+	var initial := _initial(session)
+	var facts: Dictionary = session.alloy_free_camera_inputs(visit.connection, visit.epoch, proof.player, proof.lifetime)
+	var before := _source(initial, facts)
+	var issue := await _enter(check, world, visit, initial, before)
+	if not issue.is_empty(): return issue
+	issue = await _observe(check, world, visit, initial, before, "entry")
+	if not issue.is_empty(): return issue
+	if desktop.feat_context().familiar.get("id") != familiar: return "Familiar withdrawn before possession"
+	row.entry = before.entry.entries
+	desktop.activate({"type":38})
+	var prior := {"player":proof.player, "lifetime":proof.lifetime, "view":before.entry.view}
+	row.held = await _transfer(check, world, visit, prior, familiar, row.entry)
+	if row.held.is_empty(): return "CX did not release flight to the familiar " + str(world.controlled_id)
+	desktop = session.gameplay_ui.desktop
+	var role: Dictionary = desktop.creature_radial.self_role(desktop.actor(), {"partyOwnerPresent":is_instance_valid(desktop.party)})
+	if not role.available: return "Unpossess action unavailable " + str(role)
+	var leave: Dictionary = role.entry
+	if leave.get("action") != "world-associate" or leave.command != -13 or leave.targetId != familiar:
+		return "No server-disclosed unpossess action " + str(role)
+	desktop.command({"kind":"native-associate", "targetId":leave.targetId, "command":leave.command})
+	row.back = await _transfer(check, world, visit, row.held, proof.player, row.entry)
+	if row.back.is_empty() or not Scope._scope(check, session, world, visit): return "No Wizard follow after unpossess"
+	row.success = true
+	return ""
+
+# The private 1280x800 profile reports its CX panel at (868,128).
+# Click the installed field, then let CX own selection, edit and commit.
+static func _editor(check, world, visit: Dictionary, initial: Dictionary, proof: Dictionary) -> String:
+	var session = check.session
+	var window: Window = session.root
+	var renderer = initial.renderer
+	var chat = session.gameplay_ui.chat
+	if window.size != Vector2i(1280, 800): return "Unexpected private Photo Mode viewport"
+	var pos := window.get_final_transform().affine_inverse() * Vector2(1188, 245)
+	var values := []
+	for value in [61, 63]:
+		if not window.has_focus() or not renderer.free_active(): return "No active Photo Mode for editor"
+		var presented: int = renderer.stats().presents
+		_motion(window, pos, Vector2.ZERO)
+		_button(window, pos, MOUSE_BUTTON_LEFT, true)
+		var pressed := window.is_input_handled()
+		for frame in 12:
+			await RenderingServer.frame_post_draw
+			if not _current(check, world, visit, initial): return "Lost editor owner during field press"
+			if renderer.stats().presents > presented: break
+		_button(window, pos, MOUSE_BUTTON_LEFT, false)
+		var released := window.is_input_handled()
+		renderer._free_window(renderer.FREE_POLL)
+		if not renderer._free_camera.field or not window.has_focus() or chat.keyboard:
+			return "CX Photo Mode field did not acquire the keyboard " + str([value, pressed, released,
+					renderer.stats().presents - presented, window.has_focus(), chat.keyboard, renderer._free_camera])
+		Chat._key(window, KEY_A, 0, true)
+		if value == 61:
+			# Supply only this trial's paste payload at the window boundary.
+			# Never read or replace the user's desktop clipboard.
+			var used: Variant = chat._window_key(Chat._probe(KEY_V, true), KEY_V, "", "61", false)
+			if used is not int or used != 1 or not chat._receive().is_empty():
+				return "Photo Mode did not consume the private paste"
+		else:
+			Chat._key(window, KEY_6, "6".unicode_at(0))
+			Chat._key(window, KEY_3, "3".unicode_at(0))
+		Chat._key(window, KEY_ENTER)
+		for frame in 30:
+			await RenderingServer.frame_post_draw
+			if not _current(check, world, visit, initial) or not renderer.free_active() or chat.keyboard \
+					or session.keyboard.request_serial != proof.request:
+				return "Photo Mode editor released input to gameplay"
+			if renderer._free_camera.field or not is_equal_approx(renderer._free_camera.fov, float(value)): continue
+			if is_equal_approx(renderer._follow_receipt.fov, float(value)) and is_equal_approx(session.camera.fov, float(value)):
+				values.append(value)
+				break
+		if values.is_empty() or values.back() != value:
+			return "CX lens did not apply the edit " + str([value, renderer._free_camera, renderer._follow_receipt.fov])
+	proof.lens = values
+	return ""
+
 static func run(check, world, visit: Dictionary) -> String:
 	var session = check.session
 	if not Scope._scope(check, session, world, visit) or check.result.visits.size() != 2 \
@@ -386,6 +530,8 @@ static func run(check, world, visit: Dictionary) -> String:
 	if not issue.is_empty(): return issue
 	issue = await _observe(check, world, visit, initial, proof, "entry")
 	if issue.is_empty(): issue = _pointer(session, initial.renderer, proof)
+	if issue.is_empty() and initial.renderer.area_clock_version == 18 and proof.has("interruptions"):
+		issue = await _editor(check, world, visit, initial, proof)
 	var controls := {"flight":[run_key], "roll":[{"key":KEY_Z,"modifiers":0}],
 			"leash":[{"key":KEY_SHIFT,"modifiers":0},{"key":KEY_SPACE,"modifiers":Bindings.SHIFT}]}
 	for stage in ["flight", "roll", "leash"]:
@@ -418,5 +564,8 @@ static func run(check, world, visit: Dictionary) -> String:
 			return "Server leash did not take priority over the separate profile"
 		issue = await _interrupt(check, world, visit, proof.interruptions)
 		if not issue.is_empty(): return issue
+		if initial.renderer.area_clock_version == 18:
+			issue = await _possess(check, world, visit, proof)
+			if not issue.is_empty(): return issue
 	proof.success = true
 	return ""

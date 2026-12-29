@@ -72,6 +72,9 @@ internal sealed partial class LiveArea
             SetFog(Vector3.Zero, 0, 60, 85, .25f, 100);
             PresentTarget.Ensure(640, 360);
             _observedBodies = _actors.Values.SelectMany(body => body.Pieces).ToArray();
+#if NWNANALOG_STANDALONE
+            RustHost.TakePoseCheck();
+#endif
         }
         byte[] View(Vector3 focus, Vector3 direction, float distance)
         {
@@ -163,7 +166,19 @@ internal sealed partial class LiveArea
             if (frame == 40)
             {
                 log.Info($"23A walk terminal t={t} pose={origin} travel={_handTravel} blade={blade} idleBlade={_idleBlade}");
-                Check(Math.Abs(t - (_authoredCrowd ? .6391042f : .47171605f)) < .001f && Math.Abs(origin.Y - 5.896599f) < .001f &&
+                // The v0.18.6 stride solver takes the clip's reach into account.
+                // Keep the two native walk traces separate from the authored control.
+#if NWNANALOG_STANDALONE
+                const float paced = .5305302f;
+                var pose = RustHost.TakePoseCheck();
+                log.Info($"Creature pose steps={pose.Steps} strided={pose.Strided} authored={_authoredCrowd}");
+                Check(RustHost.AnimPoseArmed() && (_authoredCrowd
+                    ? pose is { Steps: 0, Strided: 0 }
+                    : pose is { Steps: > 0, Strided: > 0 }), "native stride ownership");
+#else
+                const float paced = .47171605f;
+#endif
+                Check(Math.Abs(t - (_authoredCrowd ? .6391042f : paced)) < .001f && Math.Abs(origin.Y - 5.896599f) < .001f &&
                     _handTravel > .15f, "walk clock, path or hand motion");
                 Check(blade > _idleBlade + 100, $"no visible sword swing ({_idleBlade} to {blade})");
             }

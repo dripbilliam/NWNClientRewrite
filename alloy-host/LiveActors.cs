@@ -13,6 +13,8 @@ internal sealed partial class LiveArea
         internal uint ActorId { get; init; }
         internal bool AdmissionOpen;
         internal int AdmissionModel = -1, NextSeed = -1;
+        // Only retain an admitted resource name when an empty item slot used it.
+        internal Dictionary<DbId, string>? ItemPalettes;
         internal bool CollectingRuns;
         internal CX.Services.Anim.StandalonePoseActor Motion;
     }
@@ -127,7 +129,9 @@ internal sealed partial class LiveArea
         Body body = BodyOf(id);
         if (body.Posed || body.Pieces.Count == 0 || body.Dyed || string.IsNullOrWhiteSpace(bitmap))
             throw new InvalidDataException($"Invalid item palette request for {id}.");
-        ItemPaletteSlots(body.Pieces[^1], bitmap);
+        var piece = body.Pieces[^1];
+        if (ItemPaletteSlots(piece, bitmap) > 0)
+            (body.ItemPalettes ??= new())[piece] = bitmap;
     }
 
     internal void Dye(uint id, ReadOnlySpan<int> rows)

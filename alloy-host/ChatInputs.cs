@@ -342,7 +342,23 @@ public static unsafe partial class LiveClient
             int row = hasPanel ? _area!.ConversationHit(x, y) : -2;
             bool stock = InputBit(stockGui) || row != -2 && press;
 #if NWNANALOG_STANDALONE
-            var routed = HudOutcome(_area?.Inventory?.Input, button, press, x, y, wheel, chat.NuiCovers(x, y), stock);
+            if (press && button == 1 && _nui != null) DrainNuiPointer(_nui);
+            bool overNui = chat.NuiCovers(x, y);
+            if (press && button > 0 && overNui && _nui!.LayoutPending)
+            {
+                *result = 1 | (ChatService.WantsKey ? 2 : 0);
+                return 0;
+            }
+            var routed = HudOutcome(_area?.Inventory?.Input, button, press, x, y, wheel, overNui, stock);
+            if (press && button is >= 1 and <= 3 && overNui && routed == UiInputService.PointerOutcome.Engine)
+            {
+                // CX accepted this NUI press after testing modal capture. Deliver
+                // the Nuklear edge once and let the window keep its real release.
+                if (!_nui!.Pointer(x, y, button - 1, true, 0, hudPress: true))
+                    throw new InvalidOperationException("Server window lost the routed NUI press.");
+                *result = 1 | 8 | (ChatService.WantsKey ? 2 : 0);
+                return 0;
+            }
             bool handled = routed == UiInputService.PointerOutcome.Taken;
 #else
             bool handled = ChatService.StandalonePointer(button, press, x, y, wheel, InputBit(shift), stock);

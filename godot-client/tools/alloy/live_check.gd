@@ -2400,6 +2400,13 @@ func _process(_delta: float) -> void:
 					or streaming.get("failed", -1) != 0 or streaming.get("inFlight", -1) != 0 or streaming.get("receipts", -1) != 0:
 				_fail("CX texture queue did not finish cleanly • " + str(streaming))
 				return
+			var streaming_setting := OS.get_environment("NWNANALOG_STREAM_TRIAL")
+			if renderer.functional_check and streaming_setting in ["on", "off"]:
+				var bar: Variant = current.get("streamingBar")
+				if not bar is Dictionary or not bar.admitted or bar.enabled != (streaming_setting == "on") \
+						or bar.held != 0 or bar.requested != 0 or bar.resident != 0:
+					_fail("The live CX streaming bar did not start with the current policy and fresh area")
+					return
 			var catalog: Variant = current.get("catalog")
 			if not catalog is Dictionary or catalog.get("models",0) <= 0 or catalog.get("bytes",0) <= 0 \
 					or catalog.get("pltLocations",0) <= 0 or catalog.get("rasterLocations",0) <= 0 \
@@ -2611,6 +2618,10 @@ func _process(_delta: float) -> void:
 					_advance("CX Interact", 75)
 					var issue: String = await preload("res://tools/alloy/interact_check.gd").run(self, session.world, current)
 					if session.closing or not is_processing(): return
+					if issue.is_empty() and OS.get_environment("NWNANALOG_ALLOY_INTERACT_PICKUP_CHECK") == "1":
+						_advance("CX Interact pickup", 90)
+						issue = await preload("res://tools/alloy/interact_pickup_check.gd").run(self, session.world, current)
+						if session.closing or not is_processing(): return
 					if not issue.is_empty():
 						_fail(issue)
 						return
@@ -3105,6 +3116,9 @@ func _process(_delta: float) -> void:
 			if current.environmentMap != "NONE (unarmed)":
 				_fail("CX retained the area environment map on disconnect")
 				return
+			if current.get("streamingBar") != null:
+				_fail("The previous area kept its CX streaming observation")
+				return
 			var retired_stream: Dictionary = current.streaming
 			if current.textures != 0 or current.textureReferences != 0 or retired_stream.inFlight != 0 \
 					or retired_stream.receipts != 0 or retired_stream.residentBytes != 0 or retired_stream.idleBytes != 0:
@@ -3176,9 +3190,18 @@ func _process(_delta: float) -> void:
 				if result.visits.size() < 2 and OS.get_environment("NWNANALOG_ALLOY_POLICY_CHECK") != "":
 					var path := OS.get_environment("NWNANALOG_ALLOY_RELAY_READY")
 					if not path.is_empty():
-						if not FileAccess.file_exists(path): return
-						var ready: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-						if not ready is Dictionary or ready.get("admission") != 2: return
+						# The supervisor removes the old receipt before opening
+						# the second relay. A new file can still be empty here.
+						var receipt_file := FileAccess.open(path, FileAccess.READ)
+						if receipt_file == null: return
+						var line := receipt_file.get_as_text()
+						receipt_file.close()
+						if not line.ends_with("\n"): return
+						var parsed := JSON.new()
+						if parsed.parse(line) != OK or not parsed.data is Dictionary or parsed.data.get("endpoint") != "127.0.0.1:5135":
+							_fail("Invalid private policy relay receipt")
+							return
+						if parsed.data.get("admission") != 2: return
 			if not combat_trial and result.visits.size() < 2:
 				_advance("main menu")
 				return

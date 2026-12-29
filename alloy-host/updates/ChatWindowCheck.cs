@@ -94,7 +94,7 @@ internal static unsafe class ChatWindowCheck
             present();
             CombatTextWindowCheck.Run(log, camera, present, () =>
                 NameplateWindowCheck.Run(log, camera, scene, present, input, Check));
-            VoiceMenuCheck.Run(input, present);
+            VoiceMenuCheck.Run(input, present, (uint)keys[2], (uint)keys[6]);
             ChatClockCheck.Run(input, present);
             ChatIngestCheck.Run(input, present);
             TargetFrameCheck.Run(log, present, () => ChatRosterCheck.Run(input, Check, present));

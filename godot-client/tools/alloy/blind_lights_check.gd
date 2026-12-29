@@ -7,6 +7,7 @@ const BLACKOUT := 5
 const LIGHT := "fx_light_clr"
 var _fx: Effects
 var _serial := 0
+var _sequence_complete := false
 
 func _loop(id: int, action: String, stale: bool = false, paired: bool = false, visual: int = BLACKOUT) -> void:
 	var source: Dictionary = _world.desired[id].object
@@ -84,13 +85,50 @@ func _expect(selected: int, count: int) -> bool:
 	return _check(not cover.interior and not cover.wanted and not cover.fresh and cover.bakes == 0 and cover.held == 0,
 			"unexpected dry cover " + str(cover))
 
+# Use the received DensePerf header and the same area clock as the client.
+# Only the two light levels vary in this fixed exterior. The offscreen
+# host independently checks the scene fog and its fold during blackout.
+var _room_clock: Node
+var _room_fields: Dictionary
+var _clock_revision := 0
+
+func _room_light(dim: bool) -> bool:
+	if _presenter.area_clock_version == 16:
+		var ambient := 0.01 if dim else 0.35
+		var diffuse := 0.01 if dim else 0.65
+		if not _ok(ClassDB.class_call_static(BACKEND, &"area_lights", GENERATION, 0, 0, 0,
+				ambient, ambient, ambient, diffuse, diffuse, diffuse, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)): return false
+		return _ok(ClassDB.class_call_static(BACKEND, &"area_fog", GENERATION, 0.25, 0.375, 0.5,
+				0.5, 40.0, 60.0, 0.5, 80.0))
+	if _room_clock == null:
+		var path := OS.get_environment("NWNANALOG_WINDOW_AREAS")
+		if not _check(FileAccess.file_exists(path), "missing DensePerf lighting headers"): return false
+		var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if not _check(data.moduleName == "DensePerf.mod" and not data.areas.is_empty()
+				and data.areas[0].area.tileset == "ttr01", "wrong exterior inputs"): return false
+		_room_fields = data.areas[0].area.fields.duplicate()
+		_room_fields["98"] = 0x030303
+		_room_fields["9c"] = 0x030303
+		_room_fields.b8 = 0x595959
+		_room_fields.bc = 0xa6a6a6
+		_room_fields.d8 = 1
+		_world.set_meta(&"alloy_area_clock", _presenter.area_clock_version)
+		_room_clock = preload("res://systems/area_environment.gd").new()
+		_world.add_child(_room_clock)
+		_room_clock.set_process(false)
+		_room_clock.configure({}, _world)
+		_room_clock.camera = Camera3D.new()
+		_room_clock.add_child(_room_clock.camera)
+	_clock_revision += 1
+	if not _check(_room_clock.receive({"revision":_clock_revision, "state":{"fields":_room_fields,
+			"time":{"timeOfDay":2 if dim else 1, "transition":0}, "minutesPerHour":1, "elapsed":0}}),
+			"vision room clock refused"): return false
+	return _ok(_room_clock.sample_cx_lighting(_world, GENERATION, 0.05))
+
 func _vision(focus, visual: int) -> bool:
+	if not _room_light(true): return false
 	# Exercise low-light vision and the installed darkness program separately.
 	var actor = _world.instances[WIZARD_ID]
-	if not _ok(ClassDB.class_call_static(BACKEND, &"area_lights", GENERATION, 0, 0, 0,
-			0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)): return false
-	if not _ok(ClassDB.class_call_static(BACKEND, &"area_fog", GENERATION, 0.25, 0.375, 0.5,
-			0.5, 40.0, 60.0, 0.5, 80.0)): return false
 	var first := 0
 	var second := 0
 	var observed_contribution := false
@@ -150,8 +188,7 @@ func _vision(focus, visual: int) -> bool:
 	if not _check(refused_foreign, "Missing vision source refusal"): return false
 	print("CX transformed vision ", visual, " scale and ownership verified, foreign source rejected")
 	print("CX vision ", visual, " owners ", first, " and ", second, " released, light contribution ", observed_contribution)
-	return _ok(ClassDB.class_call_static(BACKEND, &"area_lights", GENERATION, 0, 0, 0,
-			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0))
+	return _room_light(false)
 
 func _sequence() -> void:
 	if not await _adopt_wizard_pair(): return
@@ -183,7 +220,9 @@ func _sequence() -> void:
 			"Godot selector remained connected"): return
 	if not _check(not focus.has_method("input_registry_snapshot") and "_input_registry" not in focus,
 			"Godot light registry remained connected"): return
-	if not _open_pose() or not _expect(0, 0) or not _vision(focus, 243) or not _vision(focus, 247): return
+	if not _open_pose(): return
+	_presenter.area_clock_version = ClassDB.class_call_static(BACKEND, &"area_clock_version")
+	if not _room_light(false) or not _expect(0, 0) or not _vision(focus, 243) or not _vision(focus, 247): return
 	# Sample the restored bright area before testing the separate blackout selector.
 	focus.view_gate(_world.instances[WIZARD_ID])
 	if not _expect(0, 0) or not _presenter._sample_presented_focus(_world, GENERATION, WIZARD_ID): return
@@ -242,7 +281,7 @@ func _sequence() -> void:
 	_world.receive_delta([], [], TRANSFER_ID)
 	_fx.advance(0.016)
 	# Withdraw both actors with the second loop still live.
-	_expect(second, 1)
+	_sequence_complete = _expect(second, 1)
 
 func _pose_removed() -> void:
 	if _presenter == null: return
@@ -260,4 +299,5 @@ func _pose_removed() -> void:
 			and stats.modelRetirement.held.is_empty(), "blind light retirement " + str(stats))
 	_ok(ClassDB.class_call_static(BACKEND, &"shutdown"))
 	_presenter.free()
-	if not _failed: print("Alloy installed blackout ownership verified")
+	if not _failed and _check(_sequence_complete, "incomplete vision or blackout sequence"):
+		print("Alloy installed blackout ownership verified")

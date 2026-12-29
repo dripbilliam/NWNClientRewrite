@@ -6,6 +6,7 @@ const BACKEND := &"NwnAlloy"
 const INVALID := 0x7f000000
 const Icons := preload("res://tools/alloy/quickbar_icons.gd")
 const Items := preload("res://systems/native_data/item_icon.gd")
+const WireText := preload("res://systems/native_data/native_text_encoding.gd")
 const WornSlots := preload("res://systems/native_data/worn_slots.gd")
 const Character := preload("res://systems/native_data/character_record_values.gd")
 const WORDS := [3731, 7260, 6685, 6759, 6758, 6757, 1518, 123, 335, 1520, 2220, 67, 553]
@@ -240,6 +241,20 @@ func _stats(actor: Dictionary) -> String:
 static func _packed(id: int) -> int:
 	return id - 0x100000000 if id > 0x7fffffff else id
 
+# Literal server names arrive as wire bytes projected through decodeGffText.
+# Resolve TLK references normally. CX needs the display name for search and
+# the original engine bytes (including colour payloads) for the tooltip.
+static func _item_text(text, item: Dictionary, owner: int) -> Dictionary:
+	var source: Variant = item.get("name", {})
+	if source is Dictionary and source.has("text"):
+		source = WireText.display_transport_text(source.text)
+	var label: String = text.resolve(source, owner)
+	var encoded := WireText.encode(label, 0, true, true)
+	var raw := WireText.encode(item.get("field2c0", ""), 0)
+	if not encoded.ready or not raw.ready: return {}
+	return {"name":label, "nameBytes":"" if encoded.bytes.is_empty() else Marshalls.raw_to_base64(encoded.bytes),
+			"field2b8":int(item.get("field2b8", 0)), "field2c0":"" if raw.bytes.is_empty() else Marshalls.raw_to_base64(raw.bytes)}
+
 func _item(id: int, source: Dictionary, cell: Dictionary, possessor: int, gender: int) -> String:
 	if not source.get("item") is Dictionary or source.get("id") != id or source.get("objectType") != 6:
 		return "Invalid CX inventory object %d" % id
@@ -248,7 +263,7 @@ func _item(id: int, source: Dictionary, cell: Dictionary, possessor: int, gender
 		return "Incomplete received inventory data for %d" % id
 	var identity := [source.get("nativeLifetime"), source.get("clientKnownLifetime"), source.get("inventoryAdmission")]
 	var key := [identity, item, possessor, cell.get("channel"), cell.get("x"), cell.get("y"), gender, ui.text.revision,
-			inventory._action_cell(id)]
+			inventory._action_cell(id), item.get("field2b8", 0), item.get("field2c0", "")]
 	var previous: Array = _published.get(id, [])
 	if previous == key: return ""
 	var error := ""
@@ -265,12 +280,19 @@ func _item(id: int, source: Dictionary, cell: Dictionary, possessor: int, gender
 	# inventory appearance record has no colour bytes on simple/composite items.
 	var models := PackedInt32Array(item.get("parts", []))
 	var colors := PackedInt32Array(item.get("colors", []))
+	var name: String
+	if ClassDB.class_has_integer_constant(BACKEND, &"CX_INVENTORY_WORN"):
+		var fields := _item_text(ui.text, item, player)
+		if fields.is_empty(): return "Invalid item text bytes for %d" % id
+		name = JSON.stringify(fields)
+	else:
+		name = ui.text.resolve(item.get("name", {}), player)
 	error = ClassDB.class_call_static(BACKEND, &"cx_inv_item", generation, player, view, id, possessor,
 			int(cell.get("x", -1)), int(cell.get("y", -1)), int(item.baseItem),
 			int(item.get("stackSize", item.get("field454", 1))), int(item.get("ghost", false)),
 			int(item.canUse), int(item.identified), int(cell.get("channel") in ["C", "c"]),
 			Items.number(base.get("EquipableSlots")) & 0xffffffff, Items.number(base.get("Stacking")) & 0xffff,
-			int(Items.number(base.get("Container")) != 0), properties, ui.text.resolve(item.get("name", {}), player),
+			int(Items.number(base.get("Container")) != 0), properties, name,
 			int(item.get("gender", gender)), models, colors)
 	if error.is_empty(): _published[id] = key
 	return error

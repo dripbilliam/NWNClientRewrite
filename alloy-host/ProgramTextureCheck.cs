@@ -55,6 +55,7 @@ internal sealed partial class LiveArea
             throw new InvalidDataException("Expected an offscreen CX actor draw.");
         List<string> sample = new();
         int matched = 0, grafts = 0, separate = 0;
+        bool helmet = false;
         foreach (var obj in pieces)
         {
             int o = obj.Index;
@@ -64,6 +65,13 @@ internal sealed partial class LiveArea
                 if (SceneDb.PartMeshDef[p] is not { Render: true }) continue;
                 var tex = SceneDb.PartTex(p, 0);
                 var name = TexRegistry.ResrefOf(tex);
+                if (SceneDb.ObjSeamModelName[o] == "helm_006")
+                {
+                    helmet = true;
+                    string wanted = expected.Length == 0 ? "helm_003" : expected;
+                    if (name != wanted || !TexRegistry.Resident(tex))
+                        throw new InvalidDataException($"Equipped helmet on {id} has {name}, expected {wanted}.");
+                }
                 sample.Add($"{SceneDb.ObjSeamModelName[o]}/{p - SceneDb.ObjPartFirst[o]} {name} {SceneDb.PartMtr[p]?.Name}");
                 if (expected.Length == 0 || !expected.Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
                 if (tex.IsNull || SceneDb.PartTexId[p * PartSlots.Slots] != (int)tex.Value ||
@@ -80,8 +88,9 @@ internal sealed partial class LiveArea
             else if (!first.SequenceEqual(sample))
                 throw new InvalidDataException($"Actor {id} appearance changed. Lost {string.Join(", ", first.Except(sample).Take(4))}. Gained {string.Join(", ", sample.Except(first).Take(4))}.");
         }
-        else if (matched == 0 || (pieces.Count == 15 && (grafts != 10 || separate != 4)))
+        else if (matched == 0 || (pieces.Count == 15 &&
+                 (helmet ? (grafts != 9 || separate != 5) : (grafts != 10 || separate != 4))))
             throw new InvalidDataException($"CX program texture {expected} on {id} matched {matched}, grafts {grafts}, separate {separate}.");
-        log.Info($"Programmed texture {id} '{expected}' matches={matched} grafts={grafts} separate={separate} pieces={pieces.Count}");
+        log.Info($"Programmed texture {id} '{expected}' matches={matched} grafts={grafts} separate={separate} pieces={pieces.Count} helmet={helmet}");
     }
 }

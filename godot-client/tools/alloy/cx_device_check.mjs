@@ -104,11 +104,11 @@ const complete={kind:'cx-login-complete'};
 const contact={kind:'cx-contact',minor:70,ascii:'test@example.invalid'};
 const event={kind:'cx-ui-event',minor:72,ascii:'menu;'};
 
-function linkFixture(timeoutMs){
+function linkFixture(timeoutMs,propertySent){
  const f=fixture(),{session}=f,connection=3,privateFrames=[],receipts=[];
  session.peer.host='192.0.2.31';
  session.peer.port=5135;
- const link=createCxDeviceLink({timeoutMs,receipts,current:(owner,id)=>owner===session&&id===connection&&!session.closed&&session.phase!=='transferring',
+ const link=createCxDeviceLink({timeoutMs,receipts,propertySent,current:(owner,id)=>owner===session&&id===connection&&!session.closed&&session.phase!=='transferring',
   send:(id,value)=>{assert.equal(id,connection);privateFrames.push(value);}});
  link.attach(session,connection);
  const command=async data=>{
@@ -133,7 +133,9 @@ function checkProperty(packet,{name,value}){
 }
 
 test('CX announcements precede module-ready, with exact device properties, optional contact and live withdrawal',async()=>{
- const {session,submit,receive,link,connection,sent,command,privateFrames,receipts}=linkFixture();
+ const observed=[];
+ const {session,submit,receive,link,connection,sent,command,privateFrames,receipts}=
+  linkFixture(undefined,(id,login,name,value)=>observed.push({id,login,name,value}));
  await submit();
  assert.equal(await command(enabled),false);
  const opened=once(session,'message');
@@ -171,6 +173,8 @@ test('CX announcements precede module-ready, with exact device properties, optio
  assert.equal(session.nativeCxLogin,null);
  await command({...capability,value:0});checkProperty(sent[5],{...capability,value:0});
  await command(event);assert.deepEqual(sent[6],Uint8Array.of(112,54,72,...Buffer.from(event.ascii)));
+ assert.deepEqual(observed,[enabled,version,capability,{...capability,value:0}].map(({name,value},i)=>
+  ({id:connection,login:i<3,name,value})));
  await receive(confirmation);
  assert.equal(privateFrames.length,1);
  await session.disconnect();

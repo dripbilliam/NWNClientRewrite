@@ -17,6 +17,10 @@ static func _key(window: Window, down: bool, repeated := false) -> void:
 	event.echo = repeated
 	window.push_input(event, true)
 
+static func _released(input) -> bool:
+	return is_instance_valid(input) and input._press_scope.is_empty() and input._press_targets.is_empty() \
+			and input._accepted_action.is_null() and input._accepted_id == INVALID
+
 static func _press(session, before: Dictionary, proof: Dictionary, previous: Dictionary) -> String:
 	var desktop = session.gameplay_ui.desktop
 	var queue: Array = desktop.actor().playerState.get("actionQueue", [])
@@ -29,19 +33,27 @@ static func _press(session, before: Dictionary, proof: Dictionary, previous: Dic
 		if pointer.presented_hover != subject.id or pointer.last_hit.get("id") != subject.id:
 			return "Real creature hit did not reach the ordinary hover owner"
 		hovered = subject.id
+	var player_at_press: Vector3 = session.world.motion.objects[session.world.controlled_id].render
 	var sent: Array[Dictionary] = []
+	var commands := int(session.report.get("pointer_commands", 0))
 	var observe := func(command: Dictionary):
-		if command.get("kind") == "native-cancel-action": sent.append(command.duplicate())
+		if command.get("kind") == "native-cancel-action":
+			proof.commandsAtCancel = int(session.report.get("pointer_commands", 0))
+			sent.append(command.duplicate())
 	desktop.request.connect(observe)
 	_key(session.root, true)
 	var first: Variant = session._alloy_renderer.stats().get("interact")
 	var input = session.gameplay_ui.alloy_interact._source
-	var released: bool = is_instance_valid(input) and input._press_scope.is_empty() and input._press_targets.is_empty()
+	var released := _released(input)
+	proof.commandsAtReturn = int(session.report.get("pointer_commands", 0))
 	_key(session.root, true, true)
 	_key(session.root, false)
 	desktop.request.disconnect(observe)
 	var after: Variant = session._alloy_renderer.stats().get("interact")
 	if not first is Dictionary or not after is Dictionary: return "Lost CX Interact while pressing F9"
+	if proof.commandsAtReturn != commands + 1 or int(session.report.get("pointer_commands", 0)) != commands + 1 \
+			or not _released(input):
+		return "F9 did not finish exactly one command before echo and release"
 	proof.input = after
 	if hovered != INVALID and (not first.mouseActive or after.mouseEvents < before.mouseEvents + 3 or after.mouseHeld):
 		return "CX missed the physical key sequence or captured during ordinary input " + str([before, after])
@@ -61,10 +73,14 @@ static func _press(session, before: Dictionary, proof: Dictionary, previous: Dic
 	var target := int(first.lastTarget)
 	var source: Dictionary = desktop.objects.get(target, {})
 	var point := Objects.nwn_position(source)
+	# The second row at y=33.2 is also within reach from y=23.5. CX
+	# can choose it when a moving creature blocks the nearer line of sight.
+	var fields: Dictionary = source.get("replicated", {})
 	if source.get("objectType") != 9 or source.get("areaId") != desktop.area_id \
-			or not source.get("replicated", {}).get("nativeHighlightAdmission", false) \
-			or point.size() != 3 or absf(float(point[1]) - 29.0) > 0.11:
-		return "CX did not choose a disclosed front-row DensePerf brazier: " + str(target)
+			or fields.get("appearance") != 57 or not fields.get("nativeHighlightAdmission", false) \
+			or point.size() != 3 or player_at_press.distance_to(Vector3(point[0], point[1], point[2])) > before.range:
+		return "CX chose an invalid DensePerf brazier " + str([target, point, player_at_press, before.range])
+	proof.playerPosition = [player_at_press.x, player_at_press.y, player_at_press.z]
 	if not released or input._interaction_current() or input._interaction_type(target) != 0:
 		return "CX callback target remained eligible after the press"
 	var ids: PackedInt64Array = input.target_area_ids()
@@ -91,6 +107,8 @@ static func _press(session, before: Dictionary, proof: Dictionary, previous: Dic
 		return ""
 	if (target == int(previous.target)) == bool(before.cycle):
 		return "Unexpected replacement target for CX Cycle=%s, %s -> %s" % [before.cycle, previous.target, target]
+	if proof.get("commandsAtCancel") != commands:
+		return "Replacement action preceded cancellation of the active group"
 	if first.cancellations != before.cancellations + 1 or first.lastAction != USE_OBJECT \
 			or first.lastGroup != previous.group or sent.size() != 1:
 		return "Missing cancellation for queued group %s: %s" % [previous.group, sent]
@@ -123,8 +141,11 @@ static func transition(check, world, visit: Dictionary, target: int) -> String:
 		var pointer: Array = session.transition_walk_point(target, session.registry.entities.get(target, {}))
 		if pointer.size() != 3: return "Missing CX pointer exit for controlled actor"
 		var before: Dictionary = session._alloy_renderer.stats().interact
+		var commands := int(session.report.get("pointer_commands", 0))
 		preload("res://tools/alloy/chat_check.gd")._key(session.root, KEY_F7)
 		var after: Dictionary = session._alloy_renderer.stats().interact
+		if int(session.report.get("pointer_commands", 0)) != commands + 1 or not _released(session.gameplay_ui.alloy_interact._source):
+			return "F7 did not finish exactly one exit command before release"
 		if after.walks != before.walks + 1 or after.lastTarget != target or not after.lastWalkPoint is Array \
 				or after.rejected != before.rejected or after.actions != before.actions:
 			return "CX did not walk into the live exit " + str([at, after, session.gameplay_ui.alloy_interact._failure])

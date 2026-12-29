@@ -26,8 +26,7 @@ public static unsafe partial class LiveClient
         try
         {
             var area = CurrentArea(generation, id);
-            var obj = area.AnimationOwner((uint)id, index);
-            area.RestoreWorldTexture(obj, Text(bitmap), Flag(isPlt));
+            area.RestoreActorTexture((uint)id, index, Text(bitmap), Flag(isPlt));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -59,9 +58,15 @@ internal sealed partial class LiveArea
             _staticProgramOwners.Add(obj);
     }
 
-    internal void RestoreWorldTexture(DbId obj, string bitmap, bool isPlt)
+    internal void RestoreActorTexture(uint id, int index, string bitmap, bool isPlt)
     {
-        ActorProgramTextures.Restore(obj, bitmap, isPlt);
+        var obj = AnimationOwner(id, index, out var body);
+        RestoreWorldTexture(obj, bitmap, isPlt, body?.ItemPalettes?.GetValueOrDefault(obj));
+    }
+
+    internal void RestoreWorldTexture(DbId obj, string bitmap, bool isPlt, string? itemPalette = null)
+    {
+        ActorProgramTextures.Restore(obj, bitmap, isPlt, itemPalette);
         _staticProgramOwners.Remove(obj);
     }
 

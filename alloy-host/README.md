@@ -8,13 +8,30 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 ## What remains
 
-**29 December 2026 · Phase 1, entry #40, native object glow.** The [function inventory](CX-FUNCTIONS.txt) records 46 verified entries, 16 awaiting dependencies and one in progress. Several entries depend on the same startup path, so these counts do not estimate time remaining.
+**29 December 2026 · Phase 1, entry #39, GUI pass integration.** The [function inventory](CX-FUNCTIONS.txt) records 61 verified entries, one blocked and one awaiting a dependency. Several entries depend on the same startup path, so these counts do not estimate time remaining.
 
-1. **Finish native integration on v0.18.6.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. The updated client passed live DensePerf entry, travel, rejoin and shutdown on display 2. CX turned toward the selected target, tracked it and released it. The server switched the camera to a brazier and back to the player. Recheck the lock and Tab highlight together under #40 using this run. Verify F7 travel, F9 cycling, cancellation and the linked campaign door under #46. The first Tab casting mode passed. Run Preview under #49 and the separate mouse capture and dialogue checks under #50. Verify the stone and ice previews during server UI travel under #48 and #56. The single-area UI run passed all 11 outbound updates. Revisit every affected entry in order and verify native ownership and teardown. This includes picking, environment and shadows, triggers, GUI, cameras, interaction and scene lifetimes.
+1. **Finish native integration on v0.18.6.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. Both private DensePerf runs passed with streaming on and off. Across six area entries CX handled inventory tooltips, search, page changes, drag cancellation and Examine. The 16-slot preview and equipment restoration checks also passed. The remaining #39 and #53 dependencies are listed below. One trigger click previously timed out and remains a travel reliability case. Revisit every affected entry in order and verify native ownership and teardown. This includes picking, environment and shadows, triggers, GUI, cameras, interaction and scene lifetimes.
 2. **Resume functional checks at #39.** Recheck results invalidated by the update. Verify gameplay, travel, disconnect and rejoin with the server. Resolve missing inputs, content and reported usability issues, including the translucent settings panel.
 3. **Measure performance.** Investigate the walking slowdowns with matched Alloy measurements after the functional checks pass. Verify that improvements preserve gameplay and rendering.
 
 See [the full phase order](GOAL.md#2-mandatory-phase-order) and [the final acceptance criteria](GOAL.md#20-final-completion-conditions). The [baseline notes below](#direct-integration-status) describe earlier builds.
+
+### Phase 1 dependencies on 29 December
+
+The project on `origin/main` is at `181d2fe7` and carries standalone CX `b2028ac2`. The isolated v0.18.6 client uses standalone CX `7e246fc4`. The old branch contains 200 commits beyond main. The local integration backup preserves the pending work and the 34 original local changes separately. Section 4 requires the project checkpoint and the exact standalone bundle to be verified on `origin/main` before further exceptions.
+
+| Entry | Evidence | Remaining connection |
+| --- | --- | --- |
+| #39 inventory | Both inventory windows kept the old tooltip after removal and reuse of the same ID between frames. Direct reads already return the new item. | Retire the exact active tooltip during withdrawal and verify the first subsequent hover in both windows. |
+| #39 GUI scale | At 125%, CX received 125% at the viewport and both portrait hit tests passed. Font baking and GUI animation each read 100%. | Carry forward the approved window scale input for both consumers, preserving CX's original scale and pixel calculations. |
+| #39 chat | Live chat produced text and zero skin commands on all six entries. The first native probe refused the skin. | Bind the actual chat skin to its resource catalog and release it on area and session teardown. |
+| #53 camera | The camera controls ran. The photo panel's own skin lacked the catalog. The physical right-button capture condition was never met. | Supply the photo panel's catalog, verify release and recheck capture and restore with the pointer inside the test window. |
+
+The last private checks were `i39on6d8fcb9769` and `i39off8ab934d771`. Each loaded 1,024 requested assets, travelled, disconnected and rejoined. The two runs ended with no public connections, engine errors, Unicode warnings or reported leaks. Both catalogs also passed the Quick Chat ownership and dialog rollback tests twice. All 40 inventory input tests passed, including server caption changes and a late update after deletion. The offscreen panel test `1798545048745` remains red for the active hover and scale inputs described above. See [entry #39 in the inventory](CX-FUNCTIONS.txt#L40) for the source paths and test evidence.
+
+## Deferred visual issues on v0.18.6
+
+- **Moving strike, #23 and #62.** In `playback_pixels_check --procedural --churn` (1798539956037), the matched-phase blade assertion stopped the draw check at sample 159. The comparison assumes identical run phases 80 ticks apart. CX reports different phases with its current stride. Both 207-sample gameplay runs passed, including all 16 door removals, combat callbacks and release. Recheck the comparison in Phase 2. The assertion remains in place.
 
 ## Direct integration status
 

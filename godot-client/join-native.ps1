@@ -89,6 +89,13 @@ if($AlloyLiveCheck){
  $denseAllowed=@('LocalOnly','Server','Run','ShadowLights','DetailedProfiling')
  $denseAllowed+=@('AlloyLiveCheck','AlloyRenderer','StockWindowBackground')
  $isolatedTrial = $AlloyLiveCheck -and $Server -ceq '127.0.0.1:5135'
+ $preludeTrial = $env:NWNANALOG_ALLOY_PRELUDE_CHECK -ceq '1'
+ if($preludeTrial -and (-not $isolatedTrial -or $Run -cnotmatch '^alloy-join-functional-prelude46-[a-z0-9-]{1,16}$' -or
+    $ShadowLights -ne 4 -or $DetailedProfiling -ne 'off' -or $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or
+    $env:NWNANALOG_ALLOY_SELF_PROFILE -ne (Join-Path $nativeRoot ".cache/alloy-host/trial-profiles/$Run") -or
+    $env:NWNANALOG_ALLOY_SELF_CHECK -cne '1' -or (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
+      $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_SELF_CHECK','NWNANALOG_ALLOY_PRELUDE_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'
+    }))){throw 'Use the private Prelude interaction check separately.'}
  $interactTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_INTERACT_STATE_CHECK -ceq '1'
  $cameraAttachTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK -ceq '1'
  $flightTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_FLIGHT_STATE_CHECK -ceq '1'
@@ -140,7 +147,7 @@ if($AlloyLiveCheck){
     (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
       $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_NUI_CHECK','NWNANALOG_ALLOY_NUI_ITEM_CHECK','NWNANALOG_ALLOY_NUI_LOOK_CHECK','NWNANALOG_ALLOY_NUI_MODEL_CHECK','NWNANALOG_ALLOY_NUI_TRAVEL_CHECK','NWNANALOG_ALLOY_SELF_CHECK'
     }))){throw 'The server NUI check requires its own solo visit and private CX profile.'}
- $trialModule = if($serverNuiTrial){'GodotNui6'}elseif($combatTextTrial){'GodotFeedback1'}elseif($playersTrial){'GodotPlayers8'}elseif($journalModule){'GodotJournal2'}elseif($effectTrial){'GodotBuffs1'}elseif($associateTrial){'GodotQuick3'}else{'DensePerf'}
+ $trialModule = if($preludeTrial){'Prelude'}elseif($serverNuiTrial){'GodotNui6'}elseif($combatTextTrial){'GodotFeedback1'}elseif($playersTrial){'GodotPlayers8'}elseif($journalModule){'GodotJournal2'}elseif($effectTrial){'GodotBuffs1'}elseif($associateTrial){'GodotQuick3'}else{'DensePerf'}
  if(($associateTrial -or $effectTrial -or $journalModule -or $playersTrial -or $combatTextTrial -or $serverNuiTrial) -and (-not $isolatedTrial -or $env:NWNANALOG_ALLOY_HUD_CHECK -cne '1' -or
     $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or $Run -cnotmatch '^alloy-join-functional-gui39[a-z0-9-]{1,48}$' -or
     $ShadowLights -ne 4 -or $DetailedProfiling -ne 'off')){
@@ -150,6 +157,19 @@ if($AlloyLiveCheck){
   throw 'AlloyLiveCheck requires -LocalOnly -Server 127.0.0.1:5123 or the isolated 127.0.0.1:5135 with optional -ShadowLights, -Run, -StockWindowBackground and -DetailedProfiling.'
  }
  # Verify the existing fixture without starting or stopping any process.
+ $policyTrial = $env:NWNANALOG_ALLOY_POLICY_CHECK -or $env:NWNANALOG_ALLOY_RELAY_READY
+ if($policyTrial){
+  if(!$isolatedTrial -or $env:NWNANALOG_ALLOY_POLICY_CHECK -cnotin 'retain','release' -or
+     $env:NWNANALOG_ALLOY_DEVICE_CHECK -cne '1' -or $env:NWNANALOG_ALLOY_SELF_CHECK -cne '1' -or
+     $env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK -cne '1' -or $env:NWNANALOG_ALLOY_PLAYERS_PEER -or
+     $ShadowLights -ne 4 -or $DetailedProfiling -ne 'off' -or
+     $Run -cnotmatch '^alloy-join-functional-gui39policy54-[a-f0-9]{12}$' -or
+     $env:NWNANALOG_ALLOY_SELF_PROFILE -ne (Join-Path $nativeRoot ".cache/alloy-host/trial-profiles/$Run") -or
+     (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
+      $_.Value -ceq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_DEVICE_CHECK','NWNANALOG_ALLOY_SELF_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'
+     })){throw 'Use the private Policy54 device trial separately.'}
+  & (Join-Path $PSScriptRoot 'tools/alloy/policy54/check-relay.ps1') -Project $nativeRoot -Mode $env:NWNANALOG_ALLOY_POLICY_CHECK
+ }else{
  $denseHome=Join-Path $nativeRoot 'runtime-logs/dense-performance-server'
  $denseServer=& "$nativeRoot/scripts/dense-server-path.ps1" -Root $nativeRoot -RendererTrial:$isolatedTrial
  $profilePattern='(?i)(?:^|\s)-userdirectory\s+"('+[regex]::Escape($denseHome)+'(?:\\launch-[a-f0-9]{32})?)"(?=\s|$)'
@@ -158,7 +178,7 @@ if($AlloyLiveCheck){
   $densePort=5135
   $trialHome=Join-Path $nativeRoot 'runtime-logs/dense-performance-renderer-trial'
   if($dmPopupTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/dm-creator-trials/$Run"}
-  if($interactTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/interact-trials/$Run"}
+  if($interactTrial -or $preludeTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/interact-trials/$Run"}
   if($combatTextTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/combat-text-trials/$Run"}
   if($serverNuiTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/nui-trials/$Run"}
   if($associateTrial){$trialHome=Join-Path $nativeRoot "runtime-logs/associate-inventory-trials/$Run"}
@@ -197,7 +217,17 @@ if($AlloyLiveCheck){
    throw "The isolated $trialModule renderer trial process does not match its launch receipt."
   }
  }
- if($associateTrial -or $effectTrial -or $journalModule -or $playersTrial -or $combatTextTrial -or $interactTrial -or $serverNuiTrial){
+ if($preludeTrial){
+  $gameRoot = [IO.Path]::GetFullPath((Join-Path (Split-Path $denseServer) '../..'))
+  if($gameRoot -ne [IO.Path]::GetFullPath($env:NWNANALOG_CATALOG_TEST_INSTALL) -or
+     (Get-FileHash (Join-Path $gameRoot 'data/nwm/Prelude.nwm')).Hash -ne '3DAAE6B779197CD71A202D87A06BD9C5B2362D3957067490562EA32740D5ADB8' -or
+     $denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)' -or
+     $denseOwners[0].CommandLine -notmatch '(?:^|\s)-servervault\s+0(?:\s|$)' -or
+     (Test-Path (Join-Path $activeHome 'modules/Prelude.mod')) -or (Test-Path (Join-Path $activeHome 'client/nwm/Prelude.nwm')) -or
+     -not (Select-String -LiteralPath (Join-Path $activeHome 'logs/nwengineLog.txt') -Pattern 'Loading Module: Prelude(?:\s|$)' -Quiet)){
+   throw 'Expected the original installed Prelude and a solo private server.'
+  }
+ }elseif($associateTrial -or $effectTrial -or $journalModule -or $playersTrial -or $combatTextTrial -or $interactTrial -or $serverNuiTrial){
   if($serverNuiTrial){
    if($denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)'){throw 'Expected the isolated solo NUI trial.'}
    foreach($name in 'override/godot_nui_jui.jui','client/override/godot_nui_jui.jui'){
@@ -249,6 +279,7 @@ if($AlloyLiveCheck){
      -not (Select-String -LiteralPath (Join-Path $activeHome 'logs/nwengineLog.txt') -Pattern 'Loading Module: DensePerf(?:\s|$)' -Quiet)){
    throw 'The local server did not load the expected DensePerf module.'
   }
+ }
  }
 }
 if($DirectHandoffCheck-or$ScriptFloatingCheck-or$ScriptFloatingVisual){
@@ -309,6 +340,8 @@ if(-not$Headless){
   $nativeSecondaryScreen=-1
  }
  if($AlloyLiveCheck){
+  if($policyTrial -and $nativeSecondaryScreen -lt 0){throw 'The private Policy54 test requires a secondary display.'}
+  if($preludeTrial -and $nativeSecondaryScreen -lt 0){throw 'The isolated Prelude test requires a secondary display.'}
   $nativeStart.ArgumentList.Add('--alloy-live-trial')
  }
  if($nativeSecondaryScreen-ge0){$nativeStart.ArgumentList.Add('--native-screen='+$nativeSecondaryScreen)}

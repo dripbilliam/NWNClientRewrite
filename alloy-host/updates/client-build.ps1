@@ -14,7 +14,7 @@ $ensure = Join-Path $client 'tools/alloy/ensure-alloy.ps1'
 $files = @{
     $release = @('NWNAnalog.AlloyHost.dll','NWNAnalog.AlloyHost.exe','NWNAnalog.AlloyHost.pdb',
         'NWNAnalog.AlloyHost.deps.json','NWNAnalog.AlloyHost.runtimeconfig.json',
-        'cxrs.dll','cxatlas.dll','cxmeshopt.dll','funchook.dll','nwnnui.dll','vma.dll','shaderc_shared.dll')
+        'nwn_inventory_tooltip.dll','cxrs.dll','cxatlas.dll','cxmeshopt.dll','funchook.dll','nwnnui.dll','vma.dll','shaderc_shared.dll')
     $extension = @('alloy.dll','alloy-build.json')
 }
 
@@ -33,7 +33,8 @@ function Get-ClientHashes([string]$Base) {
         $result[$_.Name] = (Get-FileHash -LiteralPath $_.FullName).Hash
     }
     foreach ($name in 'NWNAnalog.AlloyHost.csproj','build-nui.ps1','updates/check-host.ps1','updates/client-build.ps1',
-                        'updates/CxVersion.props','updates/packages.v0.18.6.lock.json','updates/v0.18.6.bundle') {
+                        'updates/build-inventory-tooltip.ps1','updates/InventoryTooltip.Bridge.rs',
+                        '../godot-client/tools/alloy/cx_inventory.gd','updates/CxVersion.props','updates/packages.v0.18.6.lock.json','updates/v0.18.6.bundle') {
         $result[$name] = (Get-FileHash -LiteralPath "$hostDir/$name").Hash
     }
     Get-ChildItem -LiteralPath "$hostDir/nui" -File | Where-Object { $_.Extension -in '.h','.c','.cpp' } |

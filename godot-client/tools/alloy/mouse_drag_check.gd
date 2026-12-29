@@ -9,15 +9,24 @@ const Project = preload("res://systems/native_data/gui_projection.gd")
 const Hud = preload("res://tools/alloy/hud_tooltip_check.gd")
 
 static func _current(check, world, visit: Dictionary, owner, view: int) -> bool:
+	return _ownership_error(check, world, visit, owner, view).is_empty()
+
+static func _ownership_error(check, world, visit: Dictionary, owner, view: int) -> String:
 	var session = check.session
-	return Scope._scope(check, session, world, visit) and session.root.has_focus() \
-			and is_instance_valid(session.gameplay_ui) and session.gameplay_ui.presentation_enabled \
-			and session.gameplay_ui.desktop.state.get("players", []).size() == 1 \
-			and session.gameplay_ui.alloy_interact == owner and owner._current() \
-			and owner.view == view and owner.generation == visit.epoch and owner._failure.is_empty() \
-			and session.world_input.alloy_mouse == owner.mouse and session.controller.alloy_mouse == owner.mouse \
-			and session.controller.follow_state != null and session.registry.alloy_pointer_bound \
-			and not session._alloy_renderer.free_active()
+	if not Scope._scope(check, session, world, visit): return "visit retired"
+	if not session.root.has_focus(): return "window lost focus"
+	var ui = session.gameplay_ui
+	if not is_instance_valid(ui) or not ui.presentation_enabled: return "HUD not presented"
+	if ui.desktop.state.get("players", []).size() != 1: return "player count changed"
+	if ui.alloy_interact != owner or not owner._current(): return "actor changed"
+	if owner.view != view or owner.generation != visit.epoch: return "interaction view changed"
+	if not owner._failure.is_empty(): return owner._failure
+	if session.world_input.alloy_mouse != owner.mouse: return "world input detached"
+	if session.controller.alloy_mouse != owner.mouse: return "camera input detached"
+	if session.controller.follow_state == null: return "follow camera detached"
+	if not session.registry.alloy_pointer_bound: return "pointer detached"
+	if session._alloy_renderer.free_active(): return "free camera activated"
+	return ""
 
 static func _idle(session, world) -> bool:
 	var ui = session.gameplay_ui
@@ -179,7 +188,8 @@ static func run(check, world, visit: Dictionary, owner, proof: Dictionary) -> St
 	# Cancellation can retire the queue before the last movement arrives.
 	for frame in 300:
 		await RenderingServer.frame_post_draw
-		if not _current(check, world, visit, owner, view): return "Lost mouse ownership waiting for an idle player"
+		var lost := _ownership_error(check, world, visit, owner, view)
+		if not lost.is_empty(): return "Waiting for an idle player • " + lost
 		var renderer = session._alloy_renderer
 		if renderer.frame_count <= admitted: continue
 		admitted = renderer.frame_count

@@ -85,6 +85,16 @@ internal sealed class ServerNuiProbe : IServerNuiProbe
     public int ModelWheels { get; set; }
     public long? PressStarted { get; set; }
 
+    // Frame stops reading the pointer as soon as a pickup expires.
+    // Retain the input CX consumed, independent of later OS motion.
+    private (int X, int Y, bool Window) _heldPointer;
+    private int _heldReads;
+    public void ObserveHeldPointer(int x, int y, bool window)
+    {
+        _heldPointer = (x, y, window);
+        ++_heldReads;
+    }
+
     // Keep the CX write separate from its later KeepShown opacity decision.
     private readonly Dictionary<DbId, List<int>> _effectWrites = new();
     private readonly Dictionary<DbId, float[]> _shifted = new();
@@ -1296,9 +1306,12 @@ internal sealed class ServerNuiProbe : IServerNuiProbe
         string swordTarget = ServerPolicy.Str("model.sword.target", "");
         uint groundId = _groundIcon != null && ImageNames.TryItem(_groundIcon, out uint groundServer)
             ? groundServer | ImageNames.ServerIdBit : NuiModelDoll.InvalidId;
+        var groundSource = groundId == NuiModelDoll.InvalidId ? null : LiveClient.NuiItemAppearance(groundId);
+        NuiItemIcons.IKnownItem? nativeGround = groundSource;
         var carry = HeldImageService.StandaloneRead;
         // Measure confirmation expiry on the same clock as HeldImageService.
         var held = new { sincePress = Environment.TickCount64 - PressStarted,
+            reads = _heldReads, window = _heldPointer.Window, inputX = _heldPointer.X, inputY = _heldPointer.Y,
             active = carry.Active, pending = carry.Pending, kind = carry.Kind.ToString(), name = carry.Name,
             cursor = HeldImageService.HoldsCursor ? HeldImageService.HeldCursor : -1, x = carry.X, y = carry.Y, vertices = carry.Vertices };
         var drag = new { active = CX.Services.NuiItems.ItemDragService.Dragging,
@@ -1317,6 +1330,11 @@ internal sealed class ServerNuiProbe : IServerNuiProbe
                 registered = ItemArtwork.Standalone ? groundId != NuiModelDoll.InvalidId &&
                     ItemArtwork.FindStandaloneItem(groundId) != null : (bool?)null,
                 empty = _groundEmpty,
+                baseItem = groundSource?.BaseItem, modelWords = groundSource?.Models.Length,
+                colorBytes = groundSource?.Colors.Length, nativeWords = nativeGround?.Models.Length,
+                nativeColors = nativeGround?.Colors.Length,
+                refused = PolicyRefusals.All().FirstOrDefault(e => e.Kind == RefusalKind.Model &&
+                    e.Key == "model.sword.target")?.Reason,
                 uses = _groundUses, iconUses = _groundIconUses, width = _groundWidth, height = _groundHeight,
                 parts = swordParts, texture = swordTexture, retired = _retiredSwordPieces },
             actor = ActorReceipt(_player, "missing_sword", 48), npc = ActorReceipt(_npc, "absent", 32),
@@ -1396,7 +1414,7 @@ internal static class ServerNuiCheck
             session.Pointer(x, y, -2, false, 0);
             Step();
             if (!NuiHitTest.TryGet(out var hit) || !hit.Token().SequenceEqual("third"u8) ||
-                !session.Pointer(x, y, Left, true, 0))
+                session.LayoutPending || !session.Pointer(x, y, Left, true, 0))
                 throw new InvalidOperationException("No real drag owner.");
             session.Pointer(x + 12, y, -2, false, 0);
             if (!CX.Services.NuiItems.ItemDragService.Dragging)
@@ -1408,7 +1426,8 @@ internal static class ServerNuiCheck
             Receive(2);
             Receive(3);
             session.Drain(catalog);
-            if (CX.Services.NuiItems.ItemDragService.Dragging || session.Find(11)?.Document.Serial != 3)
+            if (CX.Services.NuiItems.ItemDragService.Dragging || session.Find(11)?.Document.Serial != 3 ||
+                !session.LayoutPending || !session.Covers(x, y))
                 throw new InvalidOperationException("Replacement inherited a drag.");
             session.Pointer(x, y, Left, false, 0);
             Console.WriteLine("NUI drag lifetime: unrelated JUI retained, withdrawn source cancelled before reused token release.");

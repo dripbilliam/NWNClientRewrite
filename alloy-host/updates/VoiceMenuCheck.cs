@@ -43,7 +43,7 @@ internal static class VoiceMenuCheck
         throw new InvalidDataException("Quick Chat accepted an old revision.");
     }
 
-    internal static void Run(ChatConnection input, Action present)
+    internal static void Run(ChatConnection input, Action present, uint escape, uint copy)
     {
         var pages = Installed();
         var before = UiHost.Windows.ToArray();
@@ -73,19 +73,27 @@ internal static class VoiceMenuCheck
                 throw new InvalidDataException("Missing installed Quick Chat pages or stale input.");
             ChatKnobs.Voice.SetTransient(ChatKnobs.VoiceOverlay);
             input.InstallVoice();
+            var owner = input.VoiceWindow ?? throw new InvalidDataException("Quick Chat window missing.");
+            var windows = UiHost.Windows.ToArray();
+            var select = p.Select;
+            var second = new ChatConnection();
             try
             {
-                new ChatConnection().InstallVoice();
+                second.AdmitChatArea(escape, copy, (_, _, _) =>
+                    throw new InvalidDataException("Dialog admission ran after a rejected Quick Chat registration."));
                 throw new InvalidDataException("A second voice connection took the active window.");
             }
             catch (InvalidOperationException e) when (e.Message == "Missing or occupied voice menu catalog.") { }
-            if (!UiHost.Windows.Contains(input.VoiceWindow!))
-                throw new InvalidDataException("Quick Chat window missing.");
+            if (!ChatService.StandaloneAreaActive || second.VoiceWindow != null || second.Events.Count != 0 ||
+                !ReferenceEquals(input.VoiceWindow, owner) || !UiHost.Windows.Contains(owner) ||
+                !windows.SequenceEqual(UiHost.Windows) || select == null || !ReferenceEquals(select, p.Select))
+                throw new InvalidDataException("Failed Quick Chat admission changed the active area or window.");
             Page(1, pages[0], 5);
             Select(input, Array.FindIndex(pages[0], e => e.Hotkey == 'W'), 1);
             Page(2, pages[1], 9);
             int heal = Array.FindIndex(pages[1], e => e.Hotkey == 'D');
             Select(input, heal, 2);
+            Console.WriteLine("CX rejected duplicate Quick Chat before dialog and retained the active area, window and W/D selections.");
 
             // A lost translation must leave the following child's original index intact.
             var missing = pages[1].ToArray();

@@ -128,6 +128,11 @@ func _playback_removed() -> void:
 
 func _load() -> bool:
 	root.disable_3d = true
+	# Door churn exercises actor admission with the same native gameplay
+	# services that are loaded before the live world creates its rigs.
+	var kernel := preload("res://systems/native_render/particle_kernel.gd")
+	if not _check(kernel.enabled() and kernel.available()
+			and ClassDB.class_has_method(&"NwnModelPoseStorage", &"dispatch"), "native gameplay storage unavailable"): return false
 	var loaded := await super._load()
 	if loaded: _playback_tick("initial", 0.0)
 	return loaded
@@ -165,10 +170,15 @@ func _ticks(stage: String, frames: int) -> void:
 			if _actor.rigs._actor_events_bound:
 				for index in [0, _robe]:
 					var rows := _native_runs(index)
+					# Rust stride_scale acts on both simultaneous runs. Assert
+					# the applied rates agree with the two original requests.
+					var rate := 1.0
+					if _procedural and rows.size() == 2:
+						rate = float(rows[1][2]) / 1.2
 					if not _check(rows.size() == 2 and rows[0][0] == STRIKE and rows[0][1] == 9
 							and rows[1][0] == "run" and rows[1][1] == 0 and is_equal_approx(rows[0][5], 0.25)
-							and absf(rows[0][2] - 1.0) < (0.009 if _procedural else 0.0001)
-							and absf(rows[0][3] - (frame + 1) * STEP) < (0.021 if _procedural else 0.0001),
+							and absf(rows[0][2] - rate) < 0.0001
+							and absf(rows[0][3] - minf(1.0, (frame + 1) * STEP * rate)) < (0.021 if _procedural else 0.0001),
 							"CX strike phase " + str([index,frame,rows])): return
 			else:
 				for member in _members:
@@ -180,7 +190,7 @@ func _ticks(stage: String, frames: int) -> void:
 			_check(sword != null and sword.global_position.distance_to(hand.global_position) < 0.01,
 				"detached sword during " + stage)
 
-func _base(clip: String, speed: float, phase: float) -> int:
+func _base(clip: String, speed: float, phase: float, paced_phase := 0.0) -> int:
 	if _failed: return -1
 	var state: Dictionary = _actor.rigs.playback_state(WIZARD_ID, 0)
 	print("Wizard playback ", state, " rate ", speed, " cues ", _cues.size(), " pivot ", _actor.global_position)
@@ -193,14 +203,17 @@ func _base(clip: String, speed: float, phase: float) -> int:
 					current = row
 					break
 			if not _check(not current.is_empty() and current[0] == clip, "missing base " + str([index,clip,rows])): return -1
-			var difference: float = current[3] - phase
-			if clip == "run": difference = wrapf(difference, -0.4, 0.4)
-			# The stock stride service adjusts the rate on the running path.
-			# A synchronized garment may clamp a wrapped phase to one step.
+			# The clip request retains the game rate. CX v0.18.6 changes
+			# playback for this installed gait, including the robe.
 			var paced := _procedural and clip == "run"
-			_check(absf(current[2] - speed) < (0.009 if paced else 0.0001)
+			var expected_rate := 1.393273 if paced else speed
+			var expected_phase := paced_phase if paced else phase
+			var difference: float = current[3] - expected_phase
+			if clip == "run": difference = wrapf(difference, -0.4, 0.4)
+			var request: Dictionary = _actor.rigs.entities[WIZARD_ID].models[index]
+			_check(is_equal_approx(request.speed, speed) and absf(current[2] - expected_rate) < (0.009 if paced else 0.0001)
 				and absf(difference) < (0.021 if paced else 0.0001),
-				"CX base " + str([index,clip,speed,phase,rows]))
+				"CX base " + str([index, clip, request.speed, expected_rate, expected_phase, rows]))
 		return state.serial
 	for member in _members:
 		var error: float = member.time - phase
@@ -221,7 +234,8 @@ func _exercise() -> void:
 			and _actor.physical_part("rhand") != null, "wizard robe and sword"): return
 	for index in [0, _robe]:
 		var member: Variant = models[index].get("stock_body_owner")
-		if not _check(member != null, "missing installed playback owner"): return
+		if not _check(member != null, "missing installed playback owner " + str([index, _actor.rigs.stock_creature_pose,
+				_actor.rigs.entities[WIZARD_ID].get("creature_playback"), models[index].get("stock_body_rejected")])): return
 		if _actor.rigs._actor_events_bound:
 			var rows := _native_runs(index)
 			if not _check(rows.size() == 1 and rows[0][0] == "pause1", "initial CX body and robe " + str(rows)): return
@@ -243,8 +257,8 @@ func _exercise() -> void:
 	_check(_base("pause1", 1.0, 0.2) != walk and _cues.size() == 4, "interrupted walk still live")
 	if _failed: return
 
-	# At 1.2x the .8 s run cycles every 40 ticks. Strike ticks therefore
-	# sample the same base phases as their counterparts in this lead-in.
+	# The authored control cycles every 40 ticks. The procedural
+	# control uses the same received path and CX's native stride.
 	_cues.clear()
 	# A received constant-rate path at 4.29 m/s uses the elf's installed
 	# RUNDIST of 2.86 m per cycle. Stock gait selection owns the clock.
@@ -256,7 +270,7 @@ func _exercise() -> void:
 		"initial":_world.desired[WIZARD_ID].object.replicated.merged(changes,true)}], accepted)
 	if not _check(accepted.size() == 1 and mirrored.size() == 1, "running path admission"): return
 	_ticks("run", 80)
-	var run := _base("run", 1.2, 0.0)
+	var run := _base("run", 1.2, 0.0, 0.269976)
 	if not _check(_cues.size() == 8 and _cues.count([WIZARD_ID,"snd_footstep",run]) == 8,
 			"two running cycles"): return
 	_before_strike()
@@ -269,11 +283,11 @@ func _exercise() -> void:
 		"records":[{"type":1,"duration":1000,"ranged":0,"targetId":0x7f000000,
 			"result":0,"damage":0,"reaction":0,"weaponAttackType":1}]}]})
 	_ticks("strike", 60)
-	_check(_base("run", 1.2, 0.4) == run, "moving strike restarted run")
-	# The authored .25 s transition and final Done callback outlive the
-	# last sample at 1.0 s. Let them retire before checking both owners.
+	_check(_base("run", 1.2, 0.4, 0.063248) == run, "moving strike restarted run")
+	# Allow the .25 s transition and final Done callback to retire
+	# before checking both owners.
 	_ticks("recover", 18)
-	_check(_base("run", 1.2, 0.76) == run, "strike recovery restarted run")
+	_check(_base("run", 1.2, 0.76, 0.48123) == run, "strike recovery restarted run")
 	if _actor.rigs._actor_events_bound:
 		for index in [0, _robe]:
 			var rows := _native_runs(index)
@@ -282,9 +296,12 @@ func _exercise() -> void:
 	else:
 		for member in _members:
 			_check(not member.overlay_active, "finished strike survived recovery")
-	# The run contributes six footstep cues. a_ba's 1hslasho has three
-	# authored copies of each key, delivered only once per primary key.
-	_check(_cues.size() == 18 and _cues.count([WIZARD_ID,"snd_footstep",run]) == 9, "layered footsteps")
+	# The installed run has paired footfalls at .366667 and .766667.
+	# Across strike and recovery the paced run crosses five pairs, the
+	# authored control three. The overlay supplies three of each cue.
+	var steps := 13 if _procedural else 9
+	_check(_cues.size() == steps + 9 and _cues.count([WIZARD_ID,"snd_footstep",run]) == steps,
+			"layered footsteps " + str(_cues))
 	for cue in ["blur_start", "hit", "blur_end"]:
 		_check(_cues.count([WIZARD_ID,cue,run]) == 3, "layered " + cue)
 	_check(combat.stats.delivered == 1 and combat.engine.failures.is_empty()

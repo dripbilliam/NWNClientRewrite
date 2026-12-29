@@ -856,9 +856,9 @@ func _main_frame(session, delta: float) -> void:
 		if not _accept(notice.admit()): return
 	var covered: bool = (entry and (dialog != null or _entry_covered(session, page))) or (page != null and is_instance_valid(session.login_profiles) and session.login_profiles.visible)
 	if covered: page.cancel_input()
-	if shown and not _accept(page.sync()): return
-	if dialog != null and not _accept(dialog.sync()): return
-	if notice != null and not _accept(notice.sync()): return
+	if shown and not _sync_main_surface(page): return
+	if dialog != null and not _sync_main_surface(dialog): return
+	if notice != null and not _sync_main_surface(notice): return
 	var keys_view := 0
 	var video_view := 0
 	if active != null:
@@ -874,11 +874,8 @@ func _main_frame(session, delta: float) -> void:
 	var reply: Variant = ClassDB.class_call_static(BACKEND, &"pre_main_draw", _main_view, size.x, size.y,
 		delta, _root.content_scale_factor, int(shown), keys_view, video_view, int(covered), maxi(0, _dialog_view), maxi(0, _notice_view),
 		int(splash_active), splash.alpha if splash_active else 0.0, indicator.get("text", ""))
-	_main_presenting = false
-	if _main_lost_view >= 0:
-		var lost := _main_lost_view
-		_main_lost_view = -1
-		if lost == _main_view: pre_main_press_lost()
+	_finish_main_call()
+	if not _fault.is_empty(): return
 	if reply == "textures_pending" and _menu_pixels_current() and (_main_page == null or _main_page.presented == shown) \
 			and (active == null or active.presented) and (_login_view < 0 or _login.presented) \
 			and (dialog == null or dialog.presented or notice != null and notice.presented or _login_view >= 0): return
@@ -905,9 +902,24 @@ func _main_frame(session, delta: float) -> void:
 	if active != null: active.on_presented()
 	if splash_active: startup_presented.emit(splash, _main_view, shown)
 
-# Win32 can report focus changes synchronously during surface placement.
+# Win32 can report focus loss during list placement as well as presentation.
+# Cancel local capture immediately. Deliver the CX release once the managed
+# call returns and only if the same menu still owns the press.
 var _main_presenting := false
 var _main_lost_view := -1
+
+func _sync_main_surface(surface) -> bool:
+	_main_presenting = true
+	var reply: Variant = surface.sync()
+	_finish_main_call()
+	return _fault.is_empty() and _accept(reply)
+
+func _finish_main_call() -> void:
+	_main_presenting = false
+	if _main_lost_view >= 0:
+		var lost := _main_lost_view
+		_main_lost_view = -1
+		if lost == _main_view: pre_main_press_lost()
 
 func pre_main_press_lost() -> void:
 	if _loading_owner:
@@ -965,7 +977,11 @@ func pre_main_input(event: InputEvent) -> bool:
 		_accept(used)
 		return true
 	if not event is InputEventMouse: return false
-	if _main_page.has_pointer_capture(): return _main_page.pointer(event, _main_page.pick(event.position))
+	# The pregame page keeps its drag, but its press went through CX.
+	# Pair the left release there before a stock action can replace the page.
+	var releasing: bool = event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed
+	if _main_page.has_pointer_capture() and not releasing:
+		return _main_page.pointer(event, _main_page.pick(event.position))
 	var button := 0
 	var wheel := 0
 	var down := false
@@ -983,7 +999,7 @@ func pre_main_input(event: InputEvent) -> bool:
 			_: return false
 	var active = null if entry else _active_main_child(ui)
 	var child: bool = is_instance_valid(_main_child) and _main_child == active and active.presented
-	if child and _main_child.has_pointer_capture():
+	if child and _main_child.has_pointer_capture() and not releasing:
 		return _main_child.pointer(event, button, down, wheel, _main_child.pick(event.position))
 	if not entry and not _accept(MenuKeys.state(_main_view, _root, event)): return true
 	var hit: int = _main_child.pick(event.position) if child else _main_page.pick(event.position)
@@ -1536,7 +1552,8 @@ func _free_window(kind: int, event: InputEvent = null, code := 0, wheel := 0) ->
 		if is_instance_valid(session.controller): session.controller.cancel_manual_input()
 		if is_instance_valid(ui) and ui.alloy_interact != null: ui.alloy_interact.release_mouse()
 	_free_camera = {"controlled":id, "view":view, "armed":bool(out[1]), "active":bool(out[2]), "leashed":bool(out[3]), "entries":out[4],
-			"leashHits":out[5], "looking":bool(out[7]), "localEntry":bool(int(out[11]) & 1), "position":out.slice(12,15),
+			"leashHits":out[5], "looking":bool(out[7]), "localEntry":bool(int(out[11]) & 1),
+			"field":bool(int(out[11]) & 2), "position":out.slice(12,15),
 			"yaw":out[15], "pitch":out[16], "roll":out[17], "fov":out[18], "leash":out[19],
 			"speed":out[20], "limit":out[21]}
 	if out[6] >= 0 and is_instance_valid(ui) and not ui.closed:
@@ -2864,13 +2881,16 @@ func options_pointer(event: InputEventMouse, button: int, down: bool, wheel: int
 	if not menu.native_frame.presented: return false
 	var frame = menu.native_frame
 	var hit: int = frame.pick(event.position)
-	if frame.confirming or frame.has_pointer_capture():
+	# As on the pregame page, keep drags local and pair the same physical
+	# left release in CX before the parent opens a child or leaves Options.
+	var parent_release: bool = button == 1 and not down and frame.has_pointer_capture()
+	if frame.confirming or (frame.has_pointer_capture() and not parent_release):
 		return frame.pointer(event, hit, button, down)
 	if _options_ticket.is_empty() or not _options_parent(menu) or not is_same(menu.modal_lease.ticket, _options_ticket):
 		return false
 	# Only the parent that received CX's press can deliver its release.
 	var order = menu.modal_order
-	if button == 1 and not down and not order.has_pointer_owner(self): return false
+	if button == 1 and not down and not parent_release and not order.has_pointer_owner(self): return false
 	var pixel := Vector2i((_root.get_final_transform() * event.position).floor())
 	var flags: Variant = ClassDB.class_call_static(BACKEND, &"cx_options_pointer", _generation, pixel.x, pixel.y,
 		button, int(down), 2 if event is InputEventMouseButton and event.double_click else 1, wheel,
@@ -2878,7 +2898,9 @@ func options_pointer(event: InputEventMouse, button: int, down: bool, wheel: int
 	if not flags is int:
 		_accept(flags)
 		return true
-	if button == 1:
+	if parent_release:
+		if flags & 1: frame.cancel_input()
+	elif button == 1:
 		if not down:
 			order.release_pointer(self)
 		elif flags & 1:

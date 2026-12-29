@@ -228,12 +228,19 @@ func _exercise() -> void:
 		if bound:
 			# CreatureCheck reads CX's moving hand and all three weapon attachments.
 			# The retired gameplay rig must stay idle even as the wearer moves.
-			var body: Dictionary = _actor.rigs.entities[WIZARD_ID].models[0]
-			if not _check(_actor.rigs.alloy_actor_bound(WIZARD_ID)
-					and initial.is_equal_approx(_actor.to_local(hand.global_position))
-					and body.stock_body_owner._gob.runsE0.is_empty()
-					and (not is_instance_valid(body.player) or not body.player.is_playing()),
-					"lost native ownership or advanced the gameplay rig at " + str(frame)): return
+			if not _check(_actor.rigs.alloy_actor_bound(WIZARD_ID), "lost CX actor binding at " + str(frame)): return
+			var current := _actor.to_local(hand.global_position)
+			if not _check(initial.is_equal_approx(current),
+					"gameplay hand moved at %d from %s to %s" % [frame, initial, current]): return
+			for piece: Dictionary in _actor.rigs.entities[WIZARD_ID].models:
+				if not _check(piece.play_animation.is_valid(), "missing CX clip callback at " + str(frame)): return
+				# An indexed clip can bind directly, with no pre-admission run queue.
+				if piece.has("stock_body_owner") and not _check(piece.stock_body_owner._gob.runsE0.is_empty(),
+						"gameplay body still has runs at " + str(frame)): return
+				if piece.has("native_owner") and not _check(piece.native_owner.gob.runsE0.is_empty()
+						and piece.native_owner.events.is_empty(), "gameplay piece still active at " + str(frame)): return
+				if not _check(not is_instance_valid(piece.get("player")) or not piece.player.is_playing(),
+						"gameplay animation player is running at " + str(frame)): return
 	_check(_actor.global_position.distance_to(origin) > 0.5, "walk path did not advance")
 	for index in _actor.equipment_models[16]:
 		var root_part: Node3D = _actor.rigs.node_for(WIZARD_ID, index, "root")

@@ -22,7 +22,7 @@ function asciiPacket({minor,ascii},contact){
  return bytes;
 }
 
-export function createCxDeviceLink({current,send,timeoutMs=15000,receipts}){
+export function createCxDeviceLink({current,send,timeoutMs=15000,receipts,propertySent}){
  // Commands can wait behind peer sends. A fresh login on the same peer
  // must not inherit queued work from a previous character admission.
  const queued=new WeakMap();
@@ -140,6 +140,8 @@ export function createCxDeviceLink({current,send,timeoutMs=15000,receipts}){
   if(message.name==='CX_ENABLED')admission.enabled=true;
   if(message.name==='cx_version')admission.version=true;
   if(message.kind==='cx-contact')admission.contact=true;
+  if(propertySent&&message.kind==='cx-property'&&live(owner,message.connection))
+   propertySent(message.connection,!!admission.settle,message.name,message.value);
  }
  return {attach,retire,admit,owns,dispatch};
 }

@@ -10,7 +10,8 @@ namespace CX.Services.Inventory
     internal readonly record struct InventoryItem(
         uint Possessor, int RepoX, int RepoY, int BaseItem, int StackSize, bool Ghost, bool Usable,
         bool Identified, bool InContainer, int InvSlotWidth, int InvSlotHeight, uint EquipSlots,
-        int Stacking, bool Container, ushort[] ActiveProperties, string Name);
+        int Stacking, bool Container, ushort[] ActiveProperties, string Name,
+        int OverrideMode = 0, byte[]? OverrideText = null, byte[]? TooltipName = null);
 
     internal sealed partial class InventoryInput
     {

@@ -609,10 +609,13 @@ internal sealed partial class LiveArea
                 CheckMapNote(vk, log);
                 CheckBarSwitch(vk, log);
                 CheckCustomQuickbar(vk, log);
-                CheckInventory(vk, log, keys, words, wordCount);
+                // Finish the independent panel checks and lifetime assertions before reporting stale hovers.
+                var failures = new List<string>();
+                CheckInventory(vk, log, keys, words, wordCount, failures);
                 CheckSettingsBackground();
                 CheckCompass(vk, log, screenW);
                 CheckHudInputs();
+                if (failures.Count != 0) throw new InvalidOperationException(string.Join(" ", failures));
             }
             if (step == 2)
             {
@@ -714,9 +717,11 @@ internal sealed partial class LiveArea
                 var box = PartyBounds("pb_portrait");
                 int px = (int)((logicalW - width + box.X + box.Z / 2) * scale);
                 int py = (int)((logicalH - box.Y - box.W / 2) * scale);
-                if (SeamFrame.GuiScale != scale || TextFontBake.GuiScale() != scale || DbAnim.GuiScaleNow() != scale ||
-                    PickPartyModel(px, py) != "pb_portrait" || PickPartyModel((int)((logicalW - width) * scale) - 1, py) != "")
-                    throw new InvalidDataException("Scaled CX panel, animation, font or portrait hit mismatch.");
+                float fontScale = TextFontBake.GuiScale(), animationScale = DbAnim.GuiScaleNow();
+                string center = PickPartyModel(px, py), outside = PickPartyModel((int)((logicalW - width) * scale) - 1, py);
+                if (SeamFrame.GuiScale != scale || fontScale != scale || animationScale != scale ||
+                    center != "pb_portrait" || outside != "")
+                    throw new InvalidDataException($"CX HUD expected {scale}, seam={SeamFrame.GuiScale}, font={fontScale}, animation={animationScale}, portrait={center}, outside={outside}.");
                 log.Info($"CX HUD scale {scale}, native portrait hit {px},{py}, CP1252 byte 128 verified.");
             }
             finally

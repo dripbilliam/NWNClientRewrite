@@ -138,6 +138,12 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
+    private static void DrainNuiPointer(ServerNuiSession session)
+    {
+        if (session.Pending != 0 && CanDrainNui(session) && _resources != null)
+            session.Drain(_resources);
+    }
+
     [UnmanagedCallersOnly]
     public static int NuiPointer(long connection, int x, int y, int button, int down, int scroll, int* covered)
     {
@@ -145,8 +151,7 @@ public static unsafe partial class LiveClient
         {
             if (covered == null) throw new ArgumentNullException(nameof(covered));
             var session = Nui(connection);
-            if (button == Nuklear.Left && session.Pending != 0 && CanDrainNui(session) && _resources != null)
-                session.Drain(_resources);
+            if (button == Nuklear.Left) DrainNuiPointer(session);
             *covered = session.Pointer(x, y, button, InputBit(down), scroll) ? 1 : 0;
             return 0;
         }

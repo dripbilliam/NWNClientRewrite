@@ -113,9 +113,48 @@ const trialFilter=v=>v?.module==='DensePerf'&&v.hideEmpty===true&&v.hideFull===t
 const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
 const traceHudTravel=alloyLiveTrial&&process.argv.includes('--server=127.0.0.1:5135')&&
  process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1'&&process.env.NWNANALOG_ALLOY_HUD_CHECK==='1';
+// The private Policy54 lab observes only successful property sends.
+// Keep message contents out of the session report, including contact data.
+const loginTrial54=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_DEVICE_CHECK==='1'&&
+ process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1'&&process.argv.includes('--server=127.0.0.1:5135')&&
+ ['retain','release'].includes(process.env.NWNANALOG_ALLOY_POLICY_CHECK);
+const admissions54=new Map();
+function propertySent54(connection,login,name,value){
+ let row=admissions54.get(connection);
+ if(!row){
+  row={login:0,updates:0,valid:true,edges:[],refresh:0};
+  admissions54.set(connection,row);
+ }
+ if(login){
+  if(row.updates||!row.login&&(name!=='CX_ENABLED'||value!==1)||
+     row.login===1&&(name!=='cx_version'||value!==18006)||name==='cx_cap_nameplate')row.valid=false;
+  row.login++;
+ }else{
+  if(name==='cx_version'){
+   if(value!==18006)row.valid=false;
+   row.refresh++;
+  }
+  if(name==='cx_cap_nameplate')row.edges.push(value);
+  row.updates++;
+ }
+}
+function verifyHandshakes54(visits,logins){
+ if(admissions54.size!==2||visits?.length!==2||logins?.length!==2)return false;
+ return visits.every((visit,i)=>{
+  const row=admissions54.get(visit.connection),login=logins[i];
+  if(!row?.valid||!row.login||login?.connection!==visit.connection||login.result!=='sent'||login.stage!=='complete')return false;
+  // Area admission refreshes nameplates. Travel first withdraws the old
+  // area, then restores the capability for the new one on the same login.
+  const expected=i===0?[1,0,1]:[1];
+  const count=(i===0?visit.travel:visit)?.device?.properties;
+  return row.refresh===expected.length&&row.edges.length===expected.length&&
+   expected.every((v,n)=>row.edges[n]===v)&&row.login+row.updates===count;
+ });
+}
 const driveTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CAMERA_DRIVE_CHECK==='1';
 if(driveTrial&&(process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||!process.argv.includes('--server=127.0.0.1:5135')))
  throw Error('Drive verification requires the isolated functional trial');
+const preludeTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_PRELUDE_CHECK==='1';
 const interactTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_INTERACT_STATE_CHECK==='1';
 const cameraAttachTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CAMERA_ATTACH_CHECK==='1';
 const flightTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_FLIGHT_STATE_CHECK==='1';
@@ -647,6 +686,15 @@ async function finish(reason){
    if(!report.preMainVerified){report.success=false;report.failure??='Incomplete CX pregame presentation, input or retirement';}
   }
   if(alloyLiveTrial){
+   if(loginTrial54){
+    report.handshakeVerified=verifyHandshakes54(value.alloy_live_check?.visits,report.cxLogins);
+    report.handshakes=[...admissions54.values()].map(row=>({loginCount:row.login,updates:row.updates,
+     refreshes:row.refresh,bindings:row.edges.filter(x=>x===1).length,withdrawals:row.edges.filter(x=>x===0).length}));
+    if(!report.handshakeVerified){
+     report.success=false;
+     report.failure??='Incomplete Policy54 CX handshake, withdrawal or re-admission';
+    }
+   }
    if(flightTrial&&(report.interactRequests!==5||value.alloy_live_check?.functional_only!==true||
       value.alloy_live_check?.visits?.[1]?.freeCamera?.interruptions?.success!==true)){
     report.success=false;
@@ -674,7 +722,21 @@ async function finish(reason){
      report.failure??='Incomplete isolated CX movement sends or releases';
     }
    }
-   if(playersFixture){
+   if(preludeTrial){
+    const check=value.alloy_live_check,proof=check?.door,events=report.prelude.actions,last=check?.final;
+    report.preludeVerified=Boolean(check?.kind==='prelude'&&check.endpoint==='127.0.0.1:5135'&&check.functional_only&&
+     check.success&&proof?.opened&&proof.dialogues?.length===2&&proof.dialogues.every(row=>row.choices>=0)&&
+     proof.closed&&proof.reopened&&proof.arrived&&proof.generation!==proof.nextGeneration&&
+     proof.area!==proof.nextArea&&events.map(e=>e.action).join(',')==='door.close,door.open,door.transition'&&
+     events.every(e=>e.id===proof.id&&e.generation===proof.generation&&e.area===proof.area)&&
+     Number.isInteger(events[2].sequence)&&events[2].position?.length===3&&
+     events[2].position.every((x,i)=>Number.isFinite(x)&&Math.abs(x-proof.point[i])<1e-4)&&
+     proof.retiredOnArrival===1&&last?.retired===2&&last.faults===0&&last.actors===0&&last.textures===0&&
+     last.textureReferences===0&&last.interact==null&&last.interactSession===false&&
+     !report.failure&&!value.failure&&value.success&&value.clean_exit&&value.protocol_finish_ack&&
+     value.workers_remaining===0&&report.nativeExit===0&&!report.forcedNativeStop);
+    if(!report.preludeVerified){report.success=false;report.failure??='Prelude door interaction or release incomplete';}
+   }else if(playersFixture){
     report.alloyPlayersCheck=value.alloy_live_check??null;
     report.playersVerified=require('./alloy/players_receipts.cjs').verifyPlayers(report,value);
      if(barterFixture)report.barterVerified=report.playersVerified;
@@ -2237,7 +2299,8 @@ async function finish(reason){
   if(serverNuiItemFixture)Object.assign(report,{serverNuiItemFixture,serverNuiItemModuleSha256:hash});
   if(serverNuiLookFixture)report.serverNuiLookFixture=true;
   if(serverNuiModelFixture)report.serverNuiModelFixture=true;
-   if(serverNuiTravel)report.serverNuiTravel=true;
+  if(serverNuiTravel)report.serverNuiTravel=true;
+  if(serverNuiTravel && process.env.NWNANALOG_NUI_TRIAL_READOUT==='1')report.serverNuiReadoutTrial=true;
   if(serverNuiModelFixture && process.env.NWNANALOG_NUI_TRIAL_FOCUS==='1')report.serverNuiFocusTrial=true;
   if(playersFixture){
    if(playersPeer&&!barterPeerKey)throw Error('Missing isolated test participant');
@@ -2258,6 +2321,27 @@ async function finish(reason){
    associateReader=(await import('../../src/native_message.js')).NativeMessageReader;
    report.associateWire=[];
   }
+ }
+ if(preludeTrial){
+  if(!/^alloy-join-functional-prelude46-[a-z0-9-]{1,16}$/.test(run)||!process.argv.includes('--server=127.0.0.1:5135')||
+     process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1'||process.env.NWNANALOG_ALLOY_SELF_CHECK!=='1'||
+     path.resolve(process.env.NWNANALOG_ALLOY_SELF_PROFILE??'')!==path.join(root,'.cache','alloy-host','trial-profiles',run)||
+     Object.keys(process.env).some(k=>k.startsWith('NWNANALOG_ALLOY_')&&k.endsWith('_CHECK')&&process.env[k]==='1'&&
+      !['NWNANALOG_ALLOY_PRELUDE_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_SELF_CHECK'].includes(k)))
+   throw Error('Expected the isolated Prelude trial');
+  const moduleFile=path.join(process.env.NWNANALOG_CATALOG_TEST_INSTALL,'data','nwm','Prelude.nwm');
+  const bytes=await fs.readFile(moduleFile);
+  if(crypto.createHash('sha256').update(bytes).digest('hex')!=='3daae6b779197cd71a202d87a06bd9c5b2362d3957067490562ea32740d5adb8')
+   throw Error('Expected the installed Prelude');
+  const {parseErf}=await import('../../src/resource_archive.js'),{parseGff}=await import('../../src/gff.js');
+  const module=parseErf(bytes),entry=parseGff(module.entries.get('module:2014')).root.Mod_Entry_Area;
+  const links=parseGff(module.entries.get(entry+':2023')).root['Door List'].filter(row=>row.LinkedTo);
+  if(links.length!==1)throw Error('Expected one authored Prelude exit');
+  report.prelude={entry,x:links[0].X,y:links[0].Y,actions:[]};
+  const client=path.join(root,'runtime-logs','interact-trials',run,'client');
+  if(await fs.realpath(client)!==client||(await fs.readdir(client)).length)throw Error('Expected a fresh Prelude client');
+  startup.userDirectory=startup.settingsDirectory=client;
+  startup.settings={...startup.settings,modsDirectory:path.join(client,'workshop'),disabledMods:[]};
  }
  if(interactTrial){
   if(!/^alloy-join-functional-gui39interact46gear39state46-[a-z0-9-]{1,16}$/.test(run)||hudFixture||chatTrial||
@@ -2334,7 +2418,8 @@ async function finish(reason){
  const {createCxDeviceLink,isCxCommand}=await import('./alloy/cx_device_link.mjs');
  if(alloyRenderer){
   report.cxLogins=[];
-  cxDevice=createCxDeviceLink({current:cxDeviceOwner,send:sendForConnection,receipts:report.cxLogins});
+  cxDevice=createCxDeviceLink({current:cxDeviceOwner,send:sendForConnection,receipts:report.cxLogins,
+   propertySent:loginTrial54?propertySent54:undefined});
  }
  const {guiPanelEventForHost,guiPanelHeaderForHost}=await import('../../src/network_gui_panel_access.js');
  const {playerRosterHeader}=await import('../../src/network_player_roster.js');
@@ -2434,7 +2519,7 @@ async function finish(reason){
  report.sourceSha256={};for(const file of sourceFiles)report.sourceSha256[file]=crypto.createHash('sha256').update(await fs.readFile(trialSource(file))).digest('hex');
  }
  const privateRendererTrial=alloyLiveTrial&&localOnly&&arg('server')==='127.0.0.1:5135'&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1';
- const trialInstall=privateRendererTrial||(loginTrial&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1')
+ const trialInstall=privateRendererTrial||movieTrial||(loginTrial&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1')
   ?process.env.NWNANALOG_CATALOG_TEST_INSTALL:undefined;
  const install=portableData?startup.install:(trialInstall||path.resolve(root,'../FullDecomp/NwnRootInstall')),userDirectory=startup.userDirectory;
  if(!path.isAbsolute(install)||!path.isAbsolute(userDirectory))throw Error('Invalid game or Documents folder');
@@ -3885,6 +3970,14 @@ async function finish(reason){
     const reply=await session.interact({...scope,targetId:message.targetId,action:message.action,position:message.position??null,run:typeof message.run==='boolean'?message.run:true,
      sequence:message.sequence,sequenceOwner:message.sequenceOwner,clientPath:message.clientPath,fractional:message.fractional});
     if(exit)exit.sent=reply?.sent===true;
+    if(preludeTrial&&message.action.startsWith('door.')){
+     const door=session.world.registry.get(message.targetId),p=door?.replicated?.position,proof=report.prelude;
+     if(reply?.sent!==true||session.world.registry.get(session.world.areaId)?.state?.resRef!==proof.entry||
+        door?.areaId!==session.world.areaId||door?.objectType!==10||!door?.replicated?.hasTransition||
+        !p||!(Math.hypot(p[0]-proof.x,p[1]-proof.y)<0.1))throw Error('Expected the original disclosed Prelude exit');
+     proof.actions.push({action:message.action,id:door.id,generation:session.areaGeneration,area:door.areaId,
+        position:message.position??null,sequence:message.sequence??null});
+    }
    }else await session.itemAction({...scope,itemId:message.targetId,operation:'pickup'});
   }
   else if(message.kind==='examine'){
@@ -4148,6 +4241,13 @@ async function finish(reason){
   const splash=['click','full'].includes(process.env.NWNANALOG_ALLOY_SPLASH_CHECK);
   await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled='+splash+'\n[graphics.movies.intro]\nenabled=false\n[game.character-generation]\nshow-pregenerated=false\n',{flag:'wx'});
   nativeArgs.push('--render-preferences='+prefs);
+ }
+ if(driveTrial){
+  // The installed keymap leaves Walk unbound. Exercise its own slot on
+  // the disposable layout, using K (unused in the DensePerf keymap).
+  if(!hudHome||path.dirname(hudHome)!==path.join(project,'reports')||!path.basename(hudHome).startsWith(run+'.hud-'))
+   throw Error('Camera drive needs a fresh private HUD layout');
+  await fs.writeFile(path.join(hudHome,'hud-layout.cfg'),'[Keymapping]\nAction89=89\n',{flag:'wx'});
  }
  if(hudHome){
   // Isolate chooser preferences and layout even with the active archives.

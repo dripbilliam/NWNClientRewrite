@@ -111,7 +111,13 @@ func _populate() -> bool:
 	other.nativeLifetime = TRANSFER_ID
 	other.clientKnownLifetime = TRANSFER_ID
 	other.replicated.position = [15,5,0]
+	other.appearance.equipment.append({"slot":1, "item":{"baseItem":17, "modelType":1,
+			"parts":[6], "colors":[10,20,30,40,50,60]}})
 	if not await _adopt(other): return false
+	var pieces: Array = _world.alloy_creature_models[TRANSFER_ID]
+	var primary: Array = _world.instances[TRANSFER_ID].renderer_alpha_primary_models
+	if not _check(primary.any(func(i): return pieces[i].get("itemPalette") == "helm_006"),
+			"Missing equipped helmet palette on the second wizard"): return false
 	_world.receive_delta([], [], WIZARD_ID)
 	return await _props()
 
@@ -161,7 +167,9 @@ func _sequence() -> void:
 	if not _event(WIZARD_ID, ICE, "A") or not _expect(WIZARD_ID, "vdu_tex_ice"): return
 	if not _event(WIZARD_ID, ICE, "D") or not _expect(WIZARD_ID, "vdu_tex_stone"): return
 	if not _event(WIZARD_ID, PETRIFY, "D") or not _expect(WIZARD_ID): return
-	var other_owners := [DOOR, CHEST]
+	# Withdraw before presentation as well as after the visible ice pass.
+	if not _event(TRANSFER_ID, PETRIFY, "A") or not _event(TRANSFER_ID, PETRIFY, "D") or not _expect(TRANSFER_ID): return
+	var other_owners := [DOOR, CHEST, TRANSFER_ID]
 	if "--skins" in OS.get_cmdline_user_args(): other_owners.append_array([SATYR, FIXED_ROBE])
 	if not _check(_world.instances.has_all(other_owners), "Missing programmed texture test owner"): return
 	for id in other_owners:

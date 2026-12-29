@@ -702,6 +702,54 @@ test('actual Host spell commands cannot migrate to a replacement controlled crea
  assert.equal(replies.length,0);
 });
 
+test('inventory publishes same-item caption changes, clears and a clean replacement from server messages',async t=>{
+ const {s,sent,deliver}=harness(),id=0x80000033;
+ t.after(()=>s.disconnect());
+ const world=s.world;
+ world.cxInventory=true;
+ const add={action:'inventory',channel:'R',operation:'A',id,x:4,y:0,item:{baseItem:1,name:{text:'Sword'}}};
+ const receive=record=>deliver({kind:'object-updates',complete:true,records:[record]});
+ const caption=async(mode,bytes)=>{
+  const writer=new NativeMessageWriter(1);
+  writer.create(64,0xffffffff,1);
+  writer.setPrefix(Uint8Array.of(80,24,5));
+  writer.writeObjectIdClient(id);
+  writer.writeInt(mode);
+  writer.writeStringBytes(Uint8Array.from(bytes));
+  const message=decodeServerGameMessage(writer.getWriteMessage().data,{clientBuild:{number:8193,revision:37,postfix:17}});
+  assert.equal(message.kind,'item-text-bubble-override');
+  assert.equal(message.itemId,id);
+  await deliver(message);
+ };
+ await receive(add);
+ const row=world.registry.get(id), admission=row.inventoryAdmission;
+ assert.ok(admission!=null);
+ const inputs=row.item;
+ world.takeRawWorldObjectChanges();
+ for(const [mode,bytes,text] of [
+  [1,[60,99,153,129,255,62,88,60,47,99,62],'<c\u2122\u0081\u00ff>X</c>'],
+  [3,[88],'X'],[0,[],'']
+ ]){
+  await caption(mode,bytes);
+  assert.deepEqual([...world.takeRawWorldObjectChanges()],[id]);
+  assert.equal(row.inventoryAdmission,admission);
+  assert.equal(row.item,inputs);
+  assert.equal(inputs.field2b8,mode);
+  assert.equal(inputs.field2c0,text);
+ }
+ await receive({action:'delete',objectType:6,id,remove:1});
+ world.takeRawWorldObjectChanges();
+ await caption(1,[88]);
+ assert.deepEqual([...world.takeRawWorldObjectChanges()],[]);
+ await receive(add);
+ const fresh=world.registry.get(id);
+ assert.notEqual(fresh.inventoryAdmission,admission);
+ assert.notEqual(fresh.item,inputs);
+ assert.equal(fresh.item.field2b8,undefined);
+ assert.equal(fresh.item.field2c0,undefined);
+ assert.equal(sent.length,0);
+});
+
 test('CX owns the away and return requests, including repeated replies to the same cell',async()=>{
  const h=harness(),s=h.s,scope={areaId:AREA,areaGeneration:2};
  s.world.cxInventory=true;

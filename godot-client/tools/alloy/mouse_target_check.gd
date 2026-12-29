@@ -281,36 +281,35 @@ static func _exercise(check, world, visit: Dictionary, owner, binding: Dictionar
 		var id := int(hit.get("id", -1))
 		var source: Dictionary = desktop.objects.get(id, {})
 		if id > 0 and id != world.controlled_id and id == pointer.presented_hover and pointer.last_hit.get("id") == id \
-				and int(source.get("objectType", 0)) in [5, 9] and world.alloy_placement_current(id, world.instances.get(id)):
+				and int(source.get("objectType", 0)) == 5 and world.alloy_placement_current(id, world.instances.get(id)):
 			var state := _state(session, owner)
 			if state.is_empty() or not state.mouseHeld: return "Lost live CX action camera"
 			if state.aimReads <= before.aimReads or state.aimCount <= 0: continue
 			proof.held = state
 			proof.target = id
-			proof.kind = "creature" if source.objectType == 5 else "placeable"
+			proof.kind = "creature"
 			target = id
 			break
 		# Sweep using normal relative motion when the crosshair is on the
 		# ground. A projected candidate alone cannot prove a pick.
 		if frame % 10 == 9: _motion(window, 48.0)
-	if target < 0: return "No matching presented hover and current CX crosshair hit"
+	if target < 0: return "No live creature under the presented hover and CX crosshair"
 	var witness := Lifetime.token(desktop.objects[target])
 	var instance = world.instances[target]
 	# A placeable key over a real creature must be refused by CX. The
 	# nearby braziers would otherwise provide valid default actions.
-	if proof.kind == "creature":
-		var held: Dictionary = proof.held
-		if not held.enabled or held.keys[6] != "F9": return "Expected the isolated CX activatable binding"
-		var commands := int(session.report.get("pointer_commands", 0))
-		Keys._key(window, KEY_F9)
-		var after := _state(session, owner)
-		proof.pointed = after
-		if after.is_empty() or not after.bound or after.lastCode != KEY_F9 or after.picks != held.picks + 1 \
-				or not after.actionHeld or after.hovered != target or after.crosshair != target \
-				or after.feedback != held.feedback + 1 or after.lastFeedback != "You can't do that with your target." \
-				or after.actions != held.actions or after.walks != held.walks or after.cancellations != held.cancellations \
-				or int(session.report.get("pointer_commands", 0)) != commands:
-			return "CX activatable input ignored the live creature crosshair"
+	var held: Dictionary = proof.held
+	if not held.enabled or held.keys[6] != "F9": return "Expected the isolated CX activatable binding"
+	var commands := int(session.report.get("pointer_commands", 0))
+	Keys._key(window, KEY_F9)
+	var after := _state(session, owner)
+	proof.pointed = after
+	if after.is_empty() or not after.bound or after.lastCode != KEY_F9 or after.picks != held.picks + 1 \
+			or not after.actionHeld or after.hovered != target or after.crosshair != target \
+			or after.feedback != held.feedback + 1 or after.lastFeedback != "You can't do that with your target." \
+			or after.actions != held.actions or after.walks != held.walks or after.cancellations != held.cancellations \
+			or int(session.report.get("pointer_commands", 0)) != commands:
+		return "CX activatable input ignored the live creature crosshair"
 	var examined: int = ui.stats.examines
 	desktop.activate(binding)
 	for frame in 300:

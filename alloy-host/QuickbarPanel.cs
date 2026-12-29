@@ -308,7 +308,9 @@ internal sealed partial class LiveArea
     private void CheckQuickbar(VkBackend vk, ExtenderLog log)
     {
         const string font = "ttf fnt_default 14";
-        const long owner = 0x80000042;
+        long owner = _partyOwner;
+        if (!HasPlayerPanel(owner))
+            throw new InvalidOperationException("Quickbar test requires an admitted party panel.");
         if (!GuiPass.Screen(out int width, out int height) || height < 100)
             throw new InvalidOperationException("Quickbar requires an active GUI screen.");
         // Live areas already hold this catalog for the lifetime of the HUD.

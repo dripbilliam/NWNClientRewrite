@@ -25,7 +25,7 @@ internal sealed class ActorProgramTextures
         return count;
     }
 
-    internal static void Restore(DbId obj, string appearance, bool plt)
+    internal static void Restore(DbId obj, string appearance, bool plt, string? itemPalette = null)
     {
         if (!SceneDb.Objects.Valid(obj)) throw new InvalidOperationException("Retired programmed texture owner.");
         if (plt && string.IsNullOrWhiteSpace(appearance))
@@ -34,6 +34,7 @@ internal sealed class ActorProgramTextures
         // appearance inputs in admission order, including graft bitmaps.
         if (!DbAnim.Grafted(obj.Index)) ObjectTex.Restore(obj);
         if (appearance.Length != 0) LiveArea.ApplyBitmap(obj, appearance, plt);
+        if (!string.IsNullOrEmpty(itemPalette)) LiveArea.ItemPaletteSlots(obj, itemPalette);
         TexRegistry.CheckCatalogAccess();
     }
 

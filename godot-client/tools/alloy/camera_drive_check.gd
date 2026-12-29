@@ -311,6 +311,8 @@ static func run(check, world, visit: Dictionary) -> String:
 	var left := Bindings.native_chord(keys[92])
 	var run_key := Bindings.native_chord(keys[90])
 	var walk_key := Bindings.native_chord(keys[89])
+	if walk_key.key != KEY_K or walk_key.modifiers != 0:
+		return "Walk did not read the private trial layout"
 	for chord in [left, run_key, walk_key]:
 		if not chord.key or not Bindings.valid_chord(chord): return "Missing mapped left, run or walk key"
 	var proof := {"player":initial.id, "lifetime":initial.state.lifetime, "success":false, "beforeRequest":keyboard.request_serial}

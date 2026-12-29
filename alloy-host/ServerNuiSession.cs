@@ -19,6 +19,7 @@ internal interface IServerNuiProbe
 {
     int ModelWheels { get; set; }
     long? PressStarted { get; set; }
+    void ObserveHeldPointer(int x, int y, bool window);
     void ReadBindings(IEnumerable<ServerNuiBody> windows);
     void Begin();
     void Observe(string id, int row, Bounds bounds);
@@ -81,17 +82,23 @@ internal sealed unsafe partial class ServerNuiSession : IDisposable
     }
     private (int X, int Y) _windowPointer;
     private int _windowModifiers;
+    private bool _fromWindow;
     internal void WindowPointer(int x, int y, int? modifiers = null)
     {
         if (_lent) return;
         _windowPointer = (x, y);
+        _fromWindow = modifiers.HasValue;
         if (modifiers.HasValue) _windowModifiers = modifiers.Value;
         if (_heldSession) ItemMenuService.OnPointer(x, y);
     }
 
     internal void StartHeld(ExtenderLog log, Func<uint, PanelSubject> subject, Func<uint, bool> icon)
     {
-        HeldImageService.StartStandalone(_owner.Live.Context, log, () => _windowPointer, _loadImage.Invoke);
+        HeldImageService.StartStandalone(_owner.Live.Context, log, () =>
+        {
+            Probe?.ObserveHeldPointer(_windowPointer.X, _windowPointer.Y, _fromWindow);
+            return _windowPointer;
+        }, _loadImage.Invoke);
         try
         {
             ItemMenuService.StartStandalone(_owner.Live.Context, log);
@@ -415,6 +422,10 @@ internal sealed unsafe partial class ServerNuiSession : IDisposable
         }
     }
 
+    // The last drawn bounds still cover the world while the server replaces
+    // the layout. No press may use a hit from that previous generation.
+    internal bool LayoutPending => _layoutChanged;
+
     internal bool Covers(int x, int y)
     {
         if (_closed || !_visible || _windows.Count == 0) return false;
@@ -425,7 +436,7 @@ internal sealed unsafe partial class ServerNuiSession : IDisposable
         finally { if (probe) nk_input_motion(input.Context, _mouseX, _mouseY); }
     }
 
-    internal bool Pointer(int x, int y, int button, bool down, int scroll)
+    internal bool Pointer(int x, int y, int button, bool down, int scroll, bool hudPress = false)
     {
         if (button is < -3 or > 3) throw new ArgumentOutOfRangeException(nameof(button));
         if (_lent) return false;
@@ -480,12 +491,17 @@ internal sealed unsafe partial class ServerNuiSession : IDisposable
                 {
                     if (NuiHitTest.TryGet(out var hit))
                         (_pressedWindow, _pressedElement) = (hit.Window, hit.Element);
-                    HeldImageService.OnPress();
-                    ItemDragService.OnPress(x, y);
+                    // RoutePress already offered the physical HUD press to CX.
+                    if (!hudPress)
+                    {
+                        HeldImageService.OnPress();
+                        ItemDragService.OnPress(x, y);
+                    }
                 }
+                // Only this overload lends the actual window and its mouse reader.
                 NuiModelView.OnPress(ctx, ReadPointer);
 #if NWNANALOG_STANDALONE
-                NuiHapticsService.OnPress(x, y);
+                if (!hudPress) NuiHapticsService.OnPress(x, y);
 #endif
             }
             _edges.Enqueue(new(x, y, button, down));

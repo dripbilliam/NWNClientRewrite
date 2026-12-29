@@ -112,6 +112,12 @@ internal static class SpellbookCheck
             KnobPanelService.StandaloneWindow is not { } window || KnobPanelService.StandaloneVertices <= 0)
             return false;
         var stream = UiHostService.Windows(window.DrawBand);
+#if NWNANALOG_STANDALONE
+        // Compare the submitted skin against the tint CX actually requests for its settings frame.
+        float frameAlpha = CX.Framework.RustHost.UiChromeRgbaToFloats(NativeChrome.White(panel.BgAlpha)).A;
+#else
+        const float frameAlpha = 1f;
+#endif
         const int stride = VertexBatch.Floats;
         for (int i = 0; i < stream.CmdN; i++)
         {
@@ -125,7 +131,7 @@ internal static class SpellbookCheck
                     Math.Abs(p[a + 1] + cmd.OffY - panel.Y) > 5 || Math.Abs(p[b + 1] + cmd.OffY - panel.Y - panel.H) > 5)
                     continue;
                 int j = 0;
-                while (j < 6 && p[a + (j + 1) * stride - 1] == 1f) j++;
+                while (j < 6 && p[a + (j + 1) * stride - 1] == frameAlpha) j++;
                 if (j == 6) return true;
             }
         }

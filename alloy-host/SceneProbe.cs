@@ -232,6 +232,10 @@ internal static class SceneProbe
         const string name = "nwa_pltprobe";
         Expect(LiveArea.ItemPaletteSlots(obj, name) == 1 && SceneDb.PartTexId[diffuse] == (int)held.Value,
                "empty diffuse");
+        ActorProgramTextures.Restore(obj, "", false);
+        Expect(SceneDb.PartTexId[diffuse] == 0, "CX cleared the item override");
+        ActorProgramTextures.Restore(obj, "", false, name);
+        Expect(SceneDb.PartTexId[diffuse] == (int)held.Value, "restored admitted item palette");
         CX.Alloy.Seam.ObjectTex.Free(obj);
         mesh.Textures[0] = "authored";
         Expect(LiveArea.ItemPaletteSlots(obj, name) == 0 && SceneDb.PartTexId[diffuse] == 0,

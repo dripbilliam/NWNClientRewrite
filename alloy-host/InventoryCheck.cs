@@ -110,6 +110,7 @@ internal sealed partial class LiveArea
         window.BagView(out int firstPage, out int lastPage);
         List<object> icons = new();
         List<object>? moveCells = null;
+        object? itemHover = null;
         if (window.Open && !inv.Associate && associate == null &&
             (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_ASSOCIATE_CHECK") == "1" ||
              Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_STORE_CHECK") == "1" &&
@@ -134,6 +135,21 @@ internal sealed partial class LiveArea
         }
         if (window.Open && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_HUD_CHECK") == "1")
         {
+#if NWNANALOG_STANDALONE
+            if (inv.Input.CursorPixel is { } point && window.TryGetHoveredItem(point.X, point.Y,
+                out uint hovered, out _, out _, out _, out _))
+            {
+                var read = window.TipOf ?? window.NameOf;
+                itemHover = new
+                {
+                    item = hovered, x = point.X, y = point.Y,
+                    disclosed = inv.Input.Items.ContainsKey(hovered),
+                    nameLength = inv.Input.ItemName(hovered).Length,
+                    gameReader = window.TipOf == InventoryNative.ItemTooltip,
+                    tipLength = read?.Invoke(hovered)?.Length
+                };
+            }
+#endif
             foreach (var layer in UiHost.Layers)
             {
                 var stream = UiHostService.Windows(layer);
@@ -171,7 +187,7 @@ internal sealed partial class LiveArea
             skinMissing = inv.Associate ? InventoryService.AssociateSkinMissing : InventoryService.StandaloneSkinMissing,
 #endif
             keyboard = InventoryService.StandaloneKeyboard, search = window.Search.Length,
-            tips = window.Open ? window.TipBatch?.VertexCount ?? 0 : 0,
+            itemHover, tips = window.Open ? window.TipBatch?.VertexCount ?? 0 : 0,
             storeDrag = inv.Input.StoreDrag is (uint itemId, int w, int h) && w > 0 ? new { itemId, w, h } : null,
             icons, moveCells, menu = inv.Associate ? null : ItemMenuStats(), owners = IconOwners.Count, commands = inv.Events.Count
         };
@@ -230,7 +246,50 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException("CX retained the helm grab.");
     }
 
-    private void CheckAssociateInventory(VkBackend vk, InventoryConnection primary, int[] keys)
+#if NWNANALOG_STANDALONE
+    private static bool CheckItemHoverLifetime(InventoryConnection inv, uint item, Action restoreIcon)
+    {
+        var input = inv.Input;
+        var window = inv.Window;
+        var read = window.TipOf ?? throw new InvalidOperationException("Missing inventory tooltip reader.");
+        int slot = Array.IndexOf(input.Equipped, item);
+        var hit = FindInventoryHit(window, InvHitKind.Slot, (x, y) =>
+            window.HitTest(x, y).Index == slot && (inv.Associate ?
+                InventoryService.AssociateHit(x, y) : InventoryService.StandaloneHit(x, y)));
+        var original = input.Items[item];
+        var reads = new List<string>();
+        window.TipOf = id =>
+        {
+            var value = read(id);
+            if (id == item) reads.Add(value);
+            return value;
+        };
+        try
+        {
+            UiHost.DispatchMouseMotion(hit.X, hit.Y);
+            if (reads.Count != 1 || reads[0] != original.Name)
+                throw new InvalidOperationException($"Missing native hover on {item} at {hit} ({reads.Count} reads).");
+            inv.RemoveItem(item == 42 ? 43u : 42u);
+            UiHost.DispatchMouseMotion(hit.X, hit.Y);
+            if (reads.Count != 1) throw new InvalidOperationException("Unrelated withdrawal reset the hovered item.");
+            // The two disclosures can arrive between frames, before another pointer event.
+            inv.RemoveItem(item);
+            restoreIcon();
+            input.Items[item] = original with { Name = "Replacement", TooltipName = "Replacement"u8.ToArray() };
+            input.Equipped[slot] = item;
+            input.EquipmentChanged();
+            UiHost.DispatchMouseMotion(hit.X, hit.Y);
+            return reads.Count == 2 && reads[1] == "Replacement";
+        }
+        finally
+        {
+            window.TipOf = read;
+            input.Items[item] = original;
+        }
+    }
+#endif
+
+    private void CheckAssociateInventory(VkBackend vk, InventoryConnection primary, int[] keys, List<string> failures)
     {
         const uint owner = 77, item = 43;
         int windows = UiHost.Windows.Count;
@@ -247,6 +306,27 @@ internal sealed partial class LiveArea
                 ["iwswls_b_011", "iwswls_m_011", "iwswls_t_011"], []);
             input.Items[item] = new InventoryItem(owner, -1, -1, 1, 1, false, true, true, false,
                 1, 4, 16, 1, false, [], "Sword");
+#if NWNANALOG_STANDALONE
+            var sword = input.Items[item] = input.Items[item] with { TooltipName = "Sword"u8.ToArray() };
+            var read = window.TipOf ?? throw new InvalidOperationException("Missing associate tooltip reader.");
+            try
+            {
+                string[] expected = ["Sword", "Rune", "Rune Sword", "Sword Rune"];
+                for (int mode = 0; mode < expected.Length; ++mode)
+                {
+                    input.Items[item] = sword with { OverrideMode = mode, OverrideText = " Rune "u8.ToArray() };
+                    if (read(item) != expected[mode] || window.NameOf?.Invoke(item) != "Sword" ||
+                        primary.Window.TipOf?.Invoke(item) != "" || read(42) != "")
+                        throw new InvalidOperationException($"Incorrect CX tooltip mode {mode} or inventory owner.");
+                }
+                byte[] raw = [60, 99, 129, 144, 157, 62, 88, 60, 47, 99, 62];
+                input.Items[item] = sword with { OverrideMode = 1, OverrideText = raw };
+                var decoded = ColorTokens.DecodeEngineText(read(item));
+                if (ColorTokens.At(decoded, 0, out bool open, out uint rgb) != 6 || !open || rgb != 0x81909d)
+                    throw new InvalidOperationException("CX inventory lost the server colour bytes.");
+            }
+            finally { input.Items[item] = sword; }
+#endif
             input.Equipped[Array.FindIndex(InventoryModel.Slots, s => s.Mask == 16)] = item;
             input.EquipmentChanged();
             InventoryService.SetAssociateVisible(true, false);
@@ -262,7 +342,19 @@ internal sealed partial class LiveArea
                 !primary.Window.Model.Equipped.Any(it => it.Oid == 42) || primary.Window.Model.Equipped.Any(it => it.Oid == item) ||
                 other.Events.Any(e => e.Kind != "SelectPanel") || !other.Events.Any(e => e.X == window.Page))
                 throw new InvalidOperationException("CX inventory owner, read-only or equipment isolation failed.");
+#if NWNANALOG_STANDALONE
+            bool otherRead = CheckItemHoverLifetime(other, item, () =>
+                other.Icons.Set(item, IconKind.Composite, 1, 4, true,
+                    ["iwswls_b_011", "iwswls_m_011", "iwswls_t_011"], []));
+#endif
             InventoryService.SetAssociateVisible(false, true);
+#if NWNANALOG_STANDALONE
+            bool ownRead = CheckItemHoverLifetime(primary, 42, () =>
+                primary.Icons.Set(42, IconKind.Layered, 2, 2, true, ["ihelm_001"],
+                    [0,256,770,771,1028,1029,1286,1287,1536,1536]));
+            if (!ownRead || !otherRead)
+                failures.Add($"Same-ID hover readmission failed, fresh player={ownRead}, associate={otherRead}.");
+#endif
             if (window.Open || other.Events.Count(e => e.Kind == "Status" && e.X == 0) != 1)
                 throw new InvalidOperationException("CX associate close notification missing.");
         }
@@ -373,6 +465,12 @@ internal sealed partial class LiveArea
                           select (sx, sy)).First();
             var capture = InventoryStock(primary.Owner, stock);
             if (capture.View != publication) throw new InvalidOperationException("Missing store selection.");
+            // Drawing the shop can also advance CX's outstanding backpack page request.
+            var paging = primary.Events.Skip(before).Where(e => e.Kind != "HoverItem").ToArray();
+            if (paging.Any(e => e.Kind != "SelectPanel" || e.X < 0 || e.X >= InventoryModel.Pages) ||
+                (paging.Length != 0 && paging[^1].X != player.Page))
+                throw new InvalidOperationException("Unexpected inventory action during store presentation.");
+            before = primary.Events.Count;
             Pointer(1, false, free.X, free.Y, stockDrag: capture);
             input.ReleaseStock();
             Expect("Buy", stock, before);
@@ -450,7 +548,15 @@ internal sealed partial class LiveArea
             input.Gold = 100;
             if (InventoryService.StandaloneKeyboard || UiHost.HasPointerGrab ||
                 !UiHost.DispatchMouseButton(true, 1, button.X, button.Y) ||
+#if NWNANALOG_STANDALONE
+                !UiHost.HasPointerGrab || !InventoryService.StandaloneKeyboard)
+                throw new InvalidOperationException($"CX gold press did not open its modal. {State(primary)}");
+            // OpenGold cancels gestures. UiHost releases the grab even if the button-up passes through.
+            UiHost.DispatchMouseButton(false, 1, button.X, button.Y);
+            if (!InventoryService.StandaloneKeyboard ||
+#else
                 !UiHost.DispatchMouseButton(false, 1, button.X, button.Y) || !InventoryService.StandaloneKeyboard ||
+#endif
                 InventoryService.StandaloneSearchFocused || UiHost.HasPointerGrab)
                 throw new InvalidOperationException($"CX gold prompt did not take input. {State(primary)}");
             var other = Disclose(22);
@@ -492,17 +598,31 @@ internal sealed partial class LiveArea
                 !UiHost.DispatchMouseMotion(title.X, movedY) || !UiHost.DispatchMouseButton(false, 1, title.X, movedY) ||
                 UiHost.HasPointerGrab || !InventoryService.StandaloneHit(source.X, source.Y))
                 throw new InvalidOperationException($"CX title move failed at {title} to y={movedY}. {State(primary)} {State(other)}");
-            var target = FindInventoryHit(player, InvHitKind.Cell, (x, y) =>
+            (int X, int Y) CoveredCell() => FindInventoryHit(player, InvHitKind.Cell, (x, y) =>
             {
                 var cell = player.HitTest(x, y);
                 return !player.Model.Blank(cell.Y / InventoryModel.Rows) && player.Model.ItemAt(cell.X, cell.Y) < 0 &&
                     cover.HitTest(x, y).Kind == InvHitKind.Cell && InventoryService.AssociateHit(x, y);
             });
+            var target = CoveredCell();
+#if NWNANALOG_STANDALONE
+            // UiHost raises the player window on press. Disclose the covering window
+            // during the drag so the release actually hits a read-only cell.
+            InventoryService.SetAssociateVisible(false, false);
+#endif
             int before = primary.Events.Count, alternate = other.Events.Count;
             if (!UiHost.DispatchMouseButton(true, 1, source.X, source.Y) || !UiHost.HasPointerGrab ||
                 !UiHost.DispatchMouseMotion(source.X + 16, source.Y) || !player.Dragging ||
                 !player.DragIcon(out var icon) || icon.Oid != helm)
                 throw new InvalidOperationException($"No CX helm drag at {source}. {State(primary)} {State(other)}");
+#if NWNANALOG_STANDALONE
+            InventoryService.SetAssociateVisible(true, false);
+            TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
+            if (other.Events.Skip(alternate).Any(e => e.Kind != "SelectPanel"))
+                throw new InvalidOperationException($"Unexpected associate request during disclosure. {State(other)}");
+            alternate = other.Events.Count;
+            target = CoveredCell();
+#endif
             UiHost.DispatchMouseMotion(target.X, target.Y);
             bool covered = InventoryService.AssociateHit(target.X, target.Y) && !InventoryService.StandaloneHit(target.X, target.Y);
             bool grabbed = UiHost.HasPointerGrab && player.Dragging && !cover.Dragging;
@@ -525,7 +645,7 @@ internal sealed partial class LiveArea
         if (failures.Count != 0) throw new InvalidOperationException(string.Join(" | ", failures));
     }
 
-    private unsafe void CheckInventory(VkBackend vk, ExtenderLog log, int[] keys, byte** words, int wordCount)
+    private unsafe void CheckInventory(VkBackend vk, ExtenderLog log, int[] keys, byte** words, int wordCount, List<string> failures)
     {
         int initial = UiHost.Windows.Count;
         var inv = LiveClient.AdmitPlayerInventory(this, ControlledId, 17, keys, words, wordCount);
@@ -541,6 +661,9 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException("A refused familiar activated the player inventory.");
 #if NWNANALOG_STANDALONE
             input.ControlFacts(0, 0);
+            var empty = new uint[input.ContainerGrid.Length];
+            Array.Fill(empty, InventoryModel.Invalid);
+            input.ReceiveContainer(InventoryModel.Invalid, -1, false, 0, "", 0, empty, -1);
 #else
             input.IsFamiliar = false;
 #endif
@@ -553,6 +676,9 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException("Invalid inventory replacement lost its prior icon.");
             input.Items[42] = new InventoryItem(input.PlayerId, -1, -1, 17, 1, false, true, true, false,
                 2, 2, 1, 1, false, [], "Helm");
+#if NWNANALOG_STANDALONE
+            input.Items[42] = input.Items[42] with { TooltipName = "Helm"u8.ToArray() };
+#endif
             input.Equipped[Array.FindIndex(InventoryModel.Slots, s => s.Mask == 1)] = 42;
             input.EquipmentChanged();
             if (!InventoryService.ToggleStandalone(true)) throw new InvalidOperationException("No CX inventory.");
@@ -570,7 +696,7 @@ internal sealed partial class LiveArea
             CloseCustomBar();
             if (!ItemArtwork.StandaloneItemCells(42, out _, out _))
                 throw new InvalidOperationException("Quickbar closure removed the player inventory icon.");
-            CheckAssociateInventory(vk, inv, keys);
+            CheckAssociateInventory(vk, inv, keys, failures);
             CheckInventoryRequests(vk, inv, log);
             CheckInventoryOverlap(vk, inv, keys);
             CheckItemMenuLifetime(vk, inv, log);
@@ -578,9 +704,15 @@ internal sealed partial class LiveArea
             var helm = input.Items[42];
             int slot = Array.IndexOf(input.Equipped, 42u);
             CheckWithdrawnDrag(vk, inv, window, true);
+#if NWNANALOG_STANDALONE
+            if (window.TipOf?.Invoke(42) != "") throw new InvalidOperationException("Tooltip retained a withdrawn item.");
+#endif
             inv.Icons.Set(42, IconKind.Layered, 2, 2, true, ["ihelm_001"],
                 [0,256,770,771,1028,1029,1286,1287,1536,1536]);
             input.Items[42] = helm;
+#if NWNANALOG_STANDALONE
+            if (window.TipOf?.Invoke(42) != helm.Name) throw new InvalidOperationException("Readmitted helm lost its name.");
+#endif
             input.Equipped[slot] = 42;
             input.EquipmentChanged();
             TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
@@ -602,6 +734,7 @@ internal sealed partial class LiveArea
         finally { EndInventory(); CloseCustomBar(); }
         if (UiHost.Windows.Count != initial || ItemArtwork.Standalone || IconOwners.Count != 0)
             throw new InvalidOperationException("Inventory leaked icon references or windows.");
-        log.Info("CX inventory verified: refusal, failed replacement, equipment, page request, separate read-only window, modal Escape, covered drop, press and drag withdrawal, close and both icon release orders.");
+        foreach (var failure in failures) log.Info(failure);
+        log.Info("CX inventory checks passed for refusal, failed replacement, equipment, page request, separate read-only window, modal Escape, covered drop, press and drag withdrawal, close and both icon release orders.");
     }
 }

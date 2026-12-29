@@ -163,8 +163,20 @@ static func _hold(check, world, visit: Dictionary, owner, proof: Dictionary, pri
 			or released.tabLock != prior.tabLock or released.tab.cycles != prior.tab.cycles \
 			or released.tab.presses != down.tab.presses or not _identity(session, owner, released):
 		return "Releasing held Tab changed the CX lock or retained stock highlighting"
-	proof.holdReleased = released
-	return ""
+	# The key edge precedes the next submission. Check that the same
+	# disclosure keeps its lock while the held Tab channel disappears.
+	for frame in 60:
+		await session.process_frame
+		var next := _sample(check, world, visit, owner)
+		if next.is_empty() or next.held or next.highlightKey != 0 or next.tabLock != released.tabLock \
+				or next.tab.native != released.tab.native or next.tab.known != released.tab.known \
+				or next.tab.presses != released.tab.presses or next.tab.cycles != released.tab.cycles:
+			return "The locked disclosure changed before the Tab release reached CX"
+		if next.present <= released.present or next.tabOverlap or not next.lockInput: continue
+		if next.ownsGlow and next.resident and next.quads > 0 and _identity(session, owner, next):
+			proof.holdReleased = next
+			return ""
+	return "Releasing Tab did not restore the locked object's glow"
 
 static func _exercise(check, world, visit: Dictionary, owner, proof: Dictionary) -> String:
 	var session = check.session

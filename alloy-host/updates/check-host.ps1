@@ -54,7 +54,11 @@ $buildLog = Join-Path $run 'build.txt'
     "-p:DefineConstants=WINDOWS%3BNWNANALOG_STANDALONE" "-p:RestoreSources=$tools/nuget" `
     -p:RestoreLockedMode=true -p:NuGetAudit=false -p:UseSharedCompilation=false -v:minimal *> $buildLog
 if ($LASTEXITCODE) { Get-Content $buildLog -Tail 14; throw 'Full host build failed.' }
+& (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot/build-inventory-tooltip.ps1" -BuildRoot $stage -Output $native
+if ($LASTEXITCODE) { throw 'Inventory tooltip bridge build failed.' }
+Copy-Item -LiteralPath "$native/nwn_inventory_tooltip.dll" -Destination $bin -Force
 $inputs = @{
+    'nwn_inventory_tooltip.dll' = "$native/nwn_inventory_tooltip.dll"
     'cxrs.dll' = $RustLibrary
     'cxatlas.dll' = "$native/cxatlas.dll"
     'cxmeshopt.dll' = "$native/cxmeshopt.dll"
@@ -90,6 +94,7 @@ foreach ($relative in $files) {
 
 function Invoke-IntegratedHostCheck([string]$Name, [string[]]$Proof, [string[]]$Options = @()) {
     $log = Join-Path $run "$Name.txt"
+    if ($Options -contains '--authored') { $log = Join-Path $run "$Name-authored.txt" }
     $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = [guid]::NewGuid().ToString('N')
     if ($Options -contains '--sky-engine') {
         $profileDir = Join-Path $bin "host-data/profile-checks/$env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID"
@@ -178,6 +183,10 @@ function Invoke-HostWindowCheck {
     $options = @(if ($AreaBFirst) { '--area-b' })
     & node "$source/tools/alloy/weather_inputs.mjs" --install $game --dense $module --output $env:NWNANALOG_WINDOW_AREAS @options
     if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $module).Hash -ne $hash) { throw 'Invalid DensePerf area inputs.' }
+    Invoke-IntegratedHostCheck 'blind_lights_check' @(
+        'CX transformed vision 243 scale and ownership verified, foreign source rejected',
+        'CX transformed vision 247 scale and ownership verified, foreign source rejected',
+        'Alloy installed blackout ownership verified')
     Invoke-IntegratedHostCheck 'grass_inputs_check' @(
         'DensePerf grass atlas refusal', 'CX grass parting verified with five actors',
         'CX ignored the reused actor ID with only a weapon attached', 'Alloy DensePerf grass atlas ownership verified')
@@ -262,6 +271,13 @@ try {
         'Alloy rejected both startup attempts and released ownership', 'Alloy startup ownership verified')
 
     Invoke-IntegratedHostCheck 'creation_bindings_check' @('Alloy bindings verified across 17 creation and 9 level-up panels, refusal, reopening and teardown')
+    Invoke-IntegratedHostCheck 'wardrobe_pixels_check' @('Alloy remote equipment arrival verified', 'Installed equipment gameplay verified')
+    $crowdProof = @('Refused last weapon part after robe admission and rolled back',
+        'Alloy installed creature pixels verified', 'Installed creature gameplay verified')
+    Invoke-IntegratedHostCheck 'creature_pixels_check' $crowdProof @('--', '--crowd', '--skins')
+    Invoke-IntegratedHostCheck 'creature_pixels_check' $crowdProof @('--', '--crowd', '--skins', '--authored')
+    Invoke-IntegratedHostCheck 'equipment_pixels_check' @('Alloy equipment pixels verified', 'Installed equipment gameplay verified')
+    Invoke-IntegratedHostCheck 'program_texture_check' @('CX actor texture ownership verified', 'Installed actor pose gameplay verified') @('--', '--skins')
     Invoke-IntegratedHostCheck 'party_lifetime_check' @('Alloy party lifetime PASS')
     Invoke-IntegratedHostCheck 'inventory_scope_check' @('CX_INVENTORY_SCOPE_OK')
     Invoke-IntegratedHostCheck 'menu_input_check' @('failures []')

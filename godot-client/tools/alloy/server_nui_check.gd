@@ -355,6 +355,21 @@ static func _mirror_lights(actor: Dictionary, rows: Array, index: int, previous:
 				if light.shell == released.shell: return false
 	return true
 
+func _held_pointer(ui, held: Dictionary, phase: String) -> bool:
+	# The hit stays at the injected press. A focused window can supply
+	# newer positions until CX stops reading the pointer on release.
+	if not held.has_all(["window", "reads", "inputX", "inputY"]) or not held.window is bool:
+		_fail("Missing held pointer input at " + phase)
+		return false
+	if _focused_trial and (not session.root.has_focus() or ui.nui._lost or not held.window): return false
+	if held.reads <= 0 or held.x != held.inputX or held.y != held.inputY:
+		_fail("CX held pointer differs from the consumed input at " + phase)
+		return false
+	if held.window:
+		if not result.has("windowPixels"): result.windowPixels = {}
+		result.windowPixels[phase] = [held.inputX, held.inputY]
+	return true
+
 # Do not release the first press until the pending image was drawn. Later
 # receipts must be confirmed by the server, even when the image is unchanged.
 func _held_ready(ui, probe: Dictionary, phase: String) -> bool:
@@ -383,15 +398,8 @@ func _held_ready(ui, probe: Dictionary, phase: String) -> bool:
 			if probe.modelSlots != 8 or probe.portraitTexture != 0: return false
 		"clear armor":
 			if probe.modelSlots != 7 or probe.portraitTexture != 0: return false
-	# A focused client publishes the live window pointer on every pump even
-	# when a different widget handled the motion. The hit remains the press.
-	if _focused_trial:
-		if not session.root.has_focus() or ui.nui._lost: return false
-		var pixel: Vector2i = ui.nui._pixel(session.root.get_mouse_position())
-		if pixel != Vector2i(held.x, held.y): return false
-		if not result.has("windowPixels"): result.windowPixels = {}
-		result.windowPixels[phase] = [pixel.x, pixel.y]
-	elif pending and (held.x != _held_pixel.x or held.y != _held_pixel.y): return false
+	if not _held_pointer(ui, held, phase): return false
+	if pending and not held.window and (held.x != _held_pixel.x or held.y != _held_pixel.y): return false
 	match kind:
 		"None":
 			if held.name != "": return false
@@ -425,8 +433,12 @@ const MENU_IDS := {"clear effects":"inspect", "bad effect":"away", "release shie
 	"mirror":"enter", "add shield":"keypad", "add glow":"withdraw"}
 
 func _menu_pointer(ui, point: Vector2i, button: int, down: bool, wheel := 0) -> bool:
+	var hit: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_chat_hit", ui.chat.generation,
+			ui.chat.view, point.x, point.y)
 	var value: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_chat_pointer", ui.chat.generation,
 			ui.chat.view, button, int(down), point.x, point.y, wheel, 0, 0)
+	result.popupDispatch = {"x":point.x, "y":point.y, "hit":hit, "flags":value,
+		"button":button, "down":down, "wheel":wheel, "focused":ui.chat._focused}
 	if not value is int:
 		_fail("Menu pointer dispatch failed " + str(value))
 		return false
@@ -478,8 +490,12 @@ func _menu_trial(ui, native: Dictionary, id: String) -> bool:
 	var second := Vector2i(menu.x, roundi(lerpf(menu.top, menu.bottom, 0.75)))
 	_submitted = native.submitted
 	if id == "inspect" and not result.has("menuFocusReleased"):
-		if not _menu_pointer(ui, first, 0, false) or not _menu_pointer(ui, first, 1, true):
-			_fail("Failed to start a menu press")
+		var moved := _menu_pointer(ui, first, 0, false)
+		result.menuFocusMotion = result.popupDispatch
+		var pressed := _menu_pointer(ui, first, 1, true)
+		result.menuFocusPress = result.popupDispatch
+		if not moved or not pressed:
+			_fail("CX popup motion=%s press=%s" % [moved, pressed])
 			return false
 		ui.nui._pointer(first, -3, false)
 		var detached: Variant = ClassDB.class_call_static(&"NwnAlloy", &"cx_chat_hit", ui.chat.generation,
@@ -513,6 +529,9 @@ func _menu_trial(ui, native: Dictionary, id: String) -> bool:
 				return false
 			_menu_pointer(ui, outside, 1, false)
 		"escape", "enter", "keypad":
+			if _focused_trial and (not session.root.has_focus() or not ui.chat._focused):
+				_fail("Focused menu test lost window or HUD focus before " + id)
+				return false
 			if not _menu_pointer(ui, first, 0, false):
 				_fail("Menu did not take hover before " + id)
 				return false
@@ -590,12 +609,8 @@ func _drag_trial(ui, native: Dictionary) -> void:
 				_advance("item drag travel", 10)
 		"item drag travel":
 			if probe.hovered != target or not probe.drag.active or not probe.held.active or probe.held.vertices <= 0: return
-			var position := end
-			if _focused_trial:
-				if not session.root.has_focus() or ui.nui._lost: return
-				position = ui.nui._pixel(session.root.get_mouse_position())
-				result.windowPixels["drag " + gesture] = [position.x, position.y]
-			if probe.held.pending or probe.held.cursor != 25 or Vector2i(probe.held.x, probe.held.y) != position:
+			if not _held_pointer(ui, probe.held, "drag " + gesture): return
+			if probe.held.pending or probe.held.cursor != 25 or (not probe.held.window and Vector2i(probe.held.x, probe.held.y) != end):
 				_fail("Wrong carried image position or state")
 				return
 			result.dragCarry[gesture] = {"from":source, "to":probe.hovered, "image":probe.held.duplicate(true)}
@@ -627,6 +642,12 @@ func _edit_click(point: Dictionary) -> void:
 		click.global_position = pos
 		click.pressed = down
 		session.root.push_input(click, true)
+		if down and session._alloy_renderer.area_clock_version == 18:
+			var nui = session.gameplay_ui.nui
+			if nui._buttons.get(0) != nui.Press.HUD:
+				_fail("CX missed the editor press or delivered it outside the HUD")
+				return
+			result.editorHudPresses = result.get("editorHudPresses", 0) + 1
 
 func _edit_trial(ui, native: Dictionary) -> void:
 	var probe: Dictionary = native.probe
@@ -952,7 +973,9 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		if not probe.cards.attached or probe.cards.looks != 1: return
 		result.resumed = native
 		if _travel_trial:
-			result.visits.append(_visit_sample(session.world, session._alloy_renderer.stats()))
+			var current: Dictionary = session._alloy_renderer.stats()
+			if not _readout_ready(current): return
+			result.visits.append(_visit_sample(session.world, current))
 			_advance("trigger", 20)
 			return
 		_advance("disconnect")
@@ -1067,7 +1090,12 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 		return
 	if step == "revisit jar":
 		if native.submitted <= _submitted or probe.hovered != "model_pic": return
-		if not ui.nui._pointer(ui.nui._pixel(_at), 0, true):
+		if _focused_trial and session._alloy_renderer.area_clock_version == 18:
+			MenuPointer._button(session.root, _at, true)
+			if ui.nui._buttons.get(0) != ui.nui.Press.HUD:
+				_fail("The active HUD did not forward the model press")
+				return
+		elif not ui.nui._pointer(ui.nui._pixel(_at), 0, true):
 			_fail("Lost jar before second press")
 			return
 		ui.nui._pointer(ui.nui._pixel(_at) - Vector2i(15, 0), -2, false)
@@ -1077,7 +1105,15 @@ func _interact(ui, native: Dictionary, inventory: Variant) -> void:
 	if step == "cancel model":
 		if native.submitted <= _submitted: return
 		result.modelInput.beforeCancel = probe.jarEye
-		ui.nui._pointer(ui.nui._pixel(_at), -3, false)
+		if _focused_trial and session._alloy_renderer.area_clock_version == 18:
+			# The next viewport motion has no mouse buttons held.
+			MenuPointer.Tips._move(session.root, _at)
+			if ui.nui._buttons.has(0) or not ui.nui._failure.is_empty():
+				_fail("The HUD kept a cancelled model press")
+				return
+			result.modelInput.hudCancelled = true
+		else:
+			ui.nui._pointer(ui.nui._pixel(_at), -3, false)
 		ui.nui._pointer(ui.nui._pixel(_at) - Vector2i(70, 0), -2, false)
 		_submitted = native.submitted
 		_advance("after cancel", 15)
@@ -1605,6 +1641,10 @@ func _finish_nui() -> void:
 			or not current.device.pingRetired or current.device.readout != null or current.faults != 0:
 		_fail("The live server NUI visit retained a session or area owner")
 		return
+	if _readout_trial:
+		if not result.has("readoutReleases"): result.readoutReleases = []
+		result.readoutReleases.append({"retired":current.device.pingRetired,
+			"readout":current.device.readout, "connection":current.device.connection})
 	if _travel_trial and result.visits.size() == 2:
 		result.firstRelease = {"retired":state.retired, "faults":state.faults, "nui":current.nui, "connection":current.device.connection}
 		_advance("main menu")

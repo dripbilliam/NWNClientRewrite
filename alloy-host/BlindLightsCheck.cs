@@ -153,12 +153,13 @@ internal sealed partial class LiveArea
                 throw new InvalidDataException($"Blackout {effect} changed physical owner.");
         }
         Vector3 fog = new(.25f, .375f, .5f);
+        if (!_lighting.HaveArea)
+            throw new InvalidOperationException("Missing vision area light input.");
         if (!_lighting.HaveAreaScene)
         {
-            SetLighting(0, false, false, new(.35f), new(.65f), new(.65f, .45f, 1), new(1, 1, 2));
             SetFog(fog, .5f, 40, 60, .5f, 80);
-            PresentTarget.Ensure(640, 360);
         }
+        PresentTarget.Ensure(640, 360);
         Vector3 focus = new(10, 5, 1);
         SceneDb.SceneFocus[Scene.Index] = focus;
         float dt = .1f;

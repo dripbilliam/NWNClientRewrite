@@ -119,8 +119,13 @@ func _continuous(state: Dictionary) -> bool:
 
 func poll(ui) -> void:
 	if not failure.is_empty() or data.released or not is_instance_valid(ui): return
+	if not ui.failure.is_empty():
+		failure = ui.failure
+		return
 	if _movie == null:
-		if not is_instance_valid(ui.startup_movies): return
+		if not is_instance_valid(ui.startup_movies):
+			failure = "Missing installed startup movie sources or decoder"
+			return
 		_movie = ui.startup_movies
 		_worker = _movie.child_pid
 		_movie.clip_changed.connect(_changed)

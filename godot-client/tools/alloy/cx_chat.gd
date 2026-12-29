@@ -1015,6 +1015,10 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if not in_dialog and not keyboard and is_instance_valid(spells) and spells.key_input(event, key, entered):
+			# The shared UiHost walk may have just focused or closed an inventory window.
+			# Drain its receipt without dispatching the key a second time.
+			if is_instance_valid(inventory) and inventory.generation == generation:
+				_failure = inventory.receive()
 			get_viewport().set_input_as_handled()
 			return
 		if not in_dialog and not keyboard and is_instance_valid(inventory) and inventory.key_input(key, event.shift_pressed,
@@ -1058,6 +1062,9 @@ func _input(event: InputEvent) -> void:
 					button, int(down), at.x, at.y, wheel, int(event.shift_pressed), int(stock), spell_view)
 		else:
 			dispatched = _window_pointer(button, down, at, wheel, event, stock)
+		# The native HUD already delivered this press to the server window.
+		if dispatched is int and dispatched & 8:
+			ui.nui.capture_press(event, at, true)
 		# UiHost gets first refusal. For a drag from our trade, CX picks
 		# the destination from the window position on the actual release.
 		if not voice_only and not dialog_only and dispatched is int and button == 1 and not down and get_viewport().gui_is_dragging() \

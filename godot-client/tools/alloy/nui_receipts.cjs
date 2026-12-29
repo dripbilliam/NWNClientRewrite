@@ -961,8 +961,10 @@ function verifyAudio(audio, mirror) {
 // Original CX draws the pickup before a server confirmation. Both model
 // cases use the same held key. Only the portrait's window binding changes.
 function followsPointer(trial, phase, image, hit) {
- if (!Number.isSafeInteger(image.x) || !Number.isSafeInteger(image.y)) return false;
- if (trial.editor) return isDeepStrictEqual(trial.windowPixels?.[phase], [image.x,image.y]);
+ if (!Number.isSafeInteger(image.x) || !Number.isSafeInteger(image.y) || !positive(image.reads) ||
+     image.inputX !== image.x || image.inputY !== image.y || typeof image.window !== 'boolean') return false;
+ if (trial.editor || image.window)
+  return image.window && isDeepStrictEqual(trial.windowPixels?.[phase], [image.x,image.y]);
  return image.x === Math.trunc(hit.x) && image.y === Math.trunc(hit.y);
 }
 
@@ -1065,6 +1067,13 @@ function verifyVisits(report, trial, p) {
        v.transport?.connection === v.connection && v.transport.native_only === true &&
        v.transport.closed === false && v.transport.pending === 0;
      })) return false;
+ if (report.serverNuiReadoutTrial) {
+  // Keep only CX's draw, live reply and ownership facts. No timing samples.
+  if (!visits.every(v => v.device.pingRetired === false &&
+      isDeepStrictEqual(v.device.readout,{bound:true,drawn:true,worker:true,reply:true})) ||
+      !isDeepStrictEqual(trial.readoutReleases,[
+       {retired:true,readout:null,connection:-1},{retired:true,readout:null,connection:-1}])) return false;
+ }
  const [a,b,c] = visits, docs = crossing.documents;
  if (!Array.isArray(docs) || docs.length !== 4 || new Set(docs.map(doc => doc.token)).size !== 4 ||
      new Set(docs.map(doc => doc.id)).size !== 4 || !docs.every(doc => positive(doc.token) &&
@@ -1142,7 +1151,8 @@ function verify(report, value) {
  const p = report.serverNuiProof, trial = value?.alloy_live_check, last = trial?.final, area = report.areas?.[0];
  if (report.serverNuiModelFixture) {
   if (report.serverNuiFocusTrial) {
-   if (!isDeepStrictEqual(p?.editEvents,['focus','blur']) || typeof p.editorWrite !== 'string' ||
+   if ((p?.versionMessage?.value === 18006 && (trial?.editorHudPresses !== 2 || trial?.modelInput?.hudCancelled !== true)) ||
+       !isDeepStrictEqual(p?.editEvents,['focus','blur']) || typeof p.editorWrite !== 'string' ||
        p.editorWrite.length !== 13 || p.editorWrite.replace('w','') !== 'Native draft' || p.editorEcho !== p.editorWrite ||
        !isDeepStrictEqual(trial?.editor,{focused:true, binding:90, down:false, blocked:true, captured:true,
         moved:false, released:true, restored:true, escape:true, enter:true, keypad:true})) return false;
@@ -1192,6 +1202,9 @@ function verify(report, value) {
       !p.groundDisclosed || !p.groundDeleted || !p.groundWithdrawn || !p.swordRestored ||
       !groundBinds(ground) || !groundBinds(withdrawn) || ground.bound !== true || ground.iconBound !== true ||
       ground.registered !== true || ground.empty !== false || withdrawn.registered !== false || withdrawn.empty !== true ||
+      ground.baseItem !== 1 || ground.modelWords !== 3 || ground.colorBytes !== 0 || ground.refused != null ||
+      ground.nativeWords !== 19 || ground.nativeColors !== 6 ||
+      withdrawn.nativeWords != null || withdrawn.nativeColors != null ||
       !positive(ground.uses) || !positive(ground.iconUses) || ground.width !== 32 || ground.height !== 128 ||
       !Array.isArray(ground.parts) || ground.parts.length !== parts.length || !parts.every((part,i) => ground.parts[i] === part) ||
       !positive(ground.texture) || ground.retired !== 3 ||

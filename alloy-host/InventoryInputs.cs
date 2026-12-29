@@ -44,6 +44,7 @@ internal sealed partial class LiveArea
             input.Status = connection.Events.Status;
             input.SelectPanel = connection.Events.SelectPanel;
             InventoryService.AttachAssociate(input, keys);
+            connection.AttachItemText();
             return AssociateInventory = connection;
         }
         catch
@@ -64,6 +65,9 @@ internal sealed partial class LiveArea
     internal void EndAssociateInventory()
     {
         if (AssociateInventory == null) return;
+#if NWNANALOG_STANDALONE
+        AssociateInventory.ReleaseItemText();
+#endif
         try { InventoryService.ReleaseAssociate(); }
         finally
         {
@@ -80,6 +84,9 @@ internal sealed partial class LiveArea
     {
         EndAssociateInventory();
         if (Inventory == null) return;
+#if NWNANALOG_STANDALONE
+        Inventory.ReleaseItemText();
+#endif
         try { Inventory.CloseMenu(); InventoryService.ResetStandalone(); }
         finally
         {
@@ -295,6 +302,7 @@ public static unsafe partial class LiveClient
             for (int i = 0; i < ids.Length; ++i) inv.Words.Add(ids[i], Text(words[i]));
 #if NWNANALOG_STANDALONE
             InventoryService.AttachStandalone(inv.Input, keys);
+            inv.AttachItemText();
 #else
             SetInventoryKeys(inv.Input, keys);
 #endif
@@ -467,9 +475,17 @@ public static unsafe partial class LiveClient
                 throw new InvalidDataException($"Incomplete CX inventory item {item}.");
             var active = new ushort[propertiesCount];
             for (int n = 0; n < active.Length; ++n) active[n] = checked((ushort)properties[n]);
+#if NWNANALOG_STANDALONE
+            var fields = InventoryConnection.ItemText(Text(name));
+#endif
             var record = new InventoryItem(possessor, repoX, repoY, baseItem, stack,
                 InputBit(ghost), InputBit(usable), InputBit(identified), InputBit(inContainer),
-                width, height, slotMask, stacking, InputBit(container), active, Text(name));
+                width, height, slotMask, stacking, InputBit(container), active,
+#if NWNANALOG_STANDALONE
+                fields.Name, fields.Mode, fields.Text, fields.NameBytes);
+#else
+                Text(name));
+#endif
             inv.SetAppearance(item, baseItem, gender, new ReadOnlySpan<int>(models, modelCount), new ReadOnlySpan<int>(colors, colorCount));
             if (inv.Input.Items.TryGetValue(item, out var old) &&
                 (old.RepoX != repoX || old.RepoY != repoY || old.Possessor != possessor ||

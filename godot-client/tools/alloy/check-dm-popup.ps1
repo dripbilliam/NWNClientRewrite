@@ -15,7 +15,7 @@ $root = Split-Path $client -Parent
 $homePath = Join-Path $root "runtime-logs/dm-creator-trials/$Run"
 $profilePath = Join-Path $root ".cache/alloy-host/trial-profiles/$Run"
 $modulePath = Join-Path $homePath 'modules/DensePerf.mod'
-$exe = (Resolve-Path (Join-Path $root '../FullDecomp/NwnRootInstall/bin/win32/nwserver.exe')).Path
+$exe = & "$root/scripts/dense-server-path.ps1" -Root $root -RendererTrial
 if ($Run -cnotmatch '^alloy-join-functional-gui39notice-dm-[a-z0-9]{1,24}$' -or
     (Test-Path -LiteralPath $homePath) -or (Test-Path -LiteralPath $profilePath) -or
     (Get-ChildItem -LiteralPath (Join-Path $client 'reports') -Filter "$Run.*")){throw 'Choose a fresh trial name.'}

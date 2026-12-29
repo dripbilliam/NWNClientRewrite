@@ -35,6 +35,7 @@ var _failure := ""
 var _before_device: Array[PackedByteArray] = []
 var _received := 0
 var _sent := 0
+enum Press { OUTSIDE, DIRECT, HUD, CANCELLED }
 var _buttons := {}
 var _keys := {}
 var _menu_keys := {}
@@ -169,25 +170,50 @@ func blocks_pointer(point: Vector2) -> bool:
 
 func held_motion(event: InputEventMouseMotion) -> bool:
 	if not _buttons.get(0, false) or not _attached(): return false
-	if _lost or not _interactive() or not get_window().has_focus() or not (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+	if not (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+		# The window reported that the left button is already up. Drop
+		# the old gesture before releasing CX's hold, without a widget click.
+		_release_inputs()
+		if _buttons.erase(0): _release_hud(event, 0)
+	elif _buttons[0] == Press.CANCELLED:
+		return false
+	elif _lost or not _interactive() or not get_window().has_focus():
 		_release_inputs()
 	else:
 		_pointer(_pixel(event.position), -2, false)
 	return true
 
+func capture_press(event: InputEventMouseButton, pixel: Vector2i, routed: bool) -> bool:
+	var button: int = BUTTONS[event.button_index]
+	var covered := routed or _pointer(pixel, button, true)
+	_buttons[button] = Press.HUD if routed else (Press.DIRECT if covered else Press.OUTSIDE)
+	if button == 0 and event.double_click:
+		_pointer(pixel, 3, true)
+		_buttons[3] = _buttons[button]
+	return covered
+
 func pointer_release(event: InputEventMouseButton) -> bool:
 	if event.pressed or not _attached(): return false
 	var button: int = BUTTONS.get(event.button_index, -1)
 	if not _buttons.has(button): return false
-	var captured: bool = _buttons[button]
-	if _lost or not _interactive() or not get_window().has_focus():
-		_release_inputs()
-		return captured
+	var captured: bool = _buttons[button] != Press.OUTSIDE
+	if _lost or not _interactive() or not get_window().has_focus(): _release_inputs()
+	if not _buttons.has(button): return captured
+	var source: int = _buttons[button]
 	_buttons.erase(button)
-	var pixel := _pixel(event.position)
-	if button == 0 and _buttons.erase(3): _pointer(pixel, 3, false)
-	_pointer(pixel, button, false)
+	if source != Press.CANCELLED:
+		var pixel := _pixel(event.position)
+		if button == 0 and _buttons.erase(3): _pointer(pixel, 3, false)
+		_pointer(pixel, button, false)
+	# Match CX's mouse-up order. The window drops its drag first, then
+	# UiInputService releases the button that it routed to this window.
+	if source in [Press.HUD, Press.CANCELLED]: _release_hud(event, button)
 	return captured
+
+func _release_hud(event: InputEventMouse, button: int) -> void:
+	if not is_instance_valid(_ui.chat) or not _ui.chat._attached(): return
+	var flags: Variant = _ui.chat._window_pointer(button + 1, false, _pixel(event.position), 0, event, false)
+	if not flags is int: _fail(flags)
 
 func _input(event: InputEvent) -> void:
 	if not event is InputEventMouse or get_viewport().is_input_handled(): return
@@ -206,13 +232,9 @@ func _input(event: InputEvent) -> void:
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			covered = _pointer(pixel, -2, false, 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
 		elif BUTTONS.has(event.button_index):
-			var button: int = BUTTONS[event.button_index]
-			covered = _pointer(pixel, button, true)
-			_buttons[button] = covered
-			if button == 0 and event.double_click:
-				_pointer(pixel, 3, true)
-				_buttons[3] = covered
-	if covered or (not _buttons.is_empty() and _buttons.values().has(true)): get_viewport().set_input_as_handled()
+			covered = capture_press(event, pixel, false)
+	if covered or _buttons.values().has(Press.HUD) or _buttons.values().has(Press.DIRECT):
+		get_viewport().set_input_as_handled()
 
 func _key(key: int, down: bool, unicode: int, modifiers: int) -> bool:
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"nui_key", _connection, key, int(down), unicode, modifiers)
@@ -293,12 +315,19 @@ func _notification(what: int) -> void:
 
 func _release_inputs() -> void:
 	if not _attached(): return
+	var focus_lost := _lost or not get_window().has_focus()
 	_lost = false
 	# Revoke the gesture without generating a user release or a click.
 	_pointer(_pixel(get_viewport().get_mouse_position()), -3, false)
 	_keys.clear()
 	_menu_keys.clear()
-	_buttons.clear()
+	# Actual focus loss resets CX's pointer state. A modal merely hides
+	# the controls. Keep their matching button-up with the old press.
+	for button in _buttons.keys():
+		if not focus_lost and button < 3 and _buttons[button] in [Press.HUD, Press.CANCELLED]:
+			_buttons[button] = Press.CANCELLED
+		else:
+			_buttons.erase(button)
 
 func snapshot() -> Dictionary:
 	return {"native_only": true, "connection": _connection, "pending": _before_device.size(),

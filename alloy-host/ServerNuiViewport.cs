@@ -500,10 +500,7 @@ internal sealed partial class LiveArea
             {
                 if (_primary.Count == 0) ActorProgramTextures.Restore(_model, "", false);
                 else foreach (var target in _primary)
-                {
-                    ActorProgramTextures.Restore(target.Piece, target.Bitmap, target.IsPlt);
-                    if (target.ItemPalette.Length != 0) ItemPaletteSlots(target.Piece, target.ItemPalette);
-                }
+                    ActorProgramTextures.Restore(target.Piece, target.Bitmap, target.IsPlt, target.ItemPalette);
                 _textureProgram = false;
             }
             if (_frozen) SetFrozen(false);
