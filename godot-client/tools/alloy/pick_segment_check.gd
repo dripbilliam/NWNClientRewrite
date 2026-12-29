@@ -16,7 +16,8 @@ func _check_click(owners) -> bool:
 	root.add_child(pointer)
 	pointer.set_physics_process(false)
 	pointer.camera = camera
-	pointer.hud = preload("res://tools/native_parity/ground_pointer_check.gd").HudFixture.new()
+	pointer.hud = preload("res://systems/native_hud.gd").new()
+	pointer.add_child(pointer.hud)
 	pointer.registry = owners
 	pointer.action = world_action
 	pointer.selected = SUBJECT

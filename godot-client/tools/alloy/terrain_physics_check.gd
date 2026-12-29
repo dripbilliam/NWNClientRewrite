@@ -144,7 +144,8 @@ func _check_ground_click(picks: Registry, camera: Camera3D, surface: Surface) ->
 	root.add_child(pointer)
 	pointer.set_physics_process(false)
 	pointer.camera = camera
-	pointer.hud = preload("res://tools/native_parity/ground_pointer_check.gd").HudFixture.new()
+	pointer.hud = preload("res://systems/native_hud.gd").new()
+	pointer.add_child(pointer.hud)
 	pointer.registry = picks
 	pointer.action = func(hit: Dictionary): actions.append(hit)
 	pointer.ground_miss = func(_point: Vector2, ray: PackedVector3Array):

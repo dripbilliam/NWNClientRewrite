@@ -2111,7 +2111,7 @@ func probe_walk(message: Dictionary) -> void:
 			await physics_frame
 			if closing or epoch != generation or world != probe_world: return
 			hit = registry.pick(camera,preload("res://systems/native_data/gui_projection.gd").world_point(camera,point))
-	report.pointer_probe={"terrain_hit":int(hit.get("id",-2))==-1,"hit_id":int(hit.get("id",-2)),"error":hit.position.distance_to(point) if hit.has("position") else INF,"runtime_geometry_reads":registry.stats.runtime_geometry_reads,"colliders":registry.stats.colliders,"source":"Native CPU-decoded original mesh shapes through physics ray and normal world-action callback"}
+	report.pointer_probe={"terrain_hit":int(hit.get("id",-2))==-1,"hit_id":int(hit.get("id",-2)),"error":hit.position.distance_to(point) if hit.has("position") else INF,"runtime_geometry_reads":registry.stats.runtime_geometry_reads,"colliders":registry.stats.colliders,"source":"CX HitTest.Cast via pick_world and the normal world-action callback"}
 	if hit.is_empty() or int(hit.get("id",-2))!=-1 or float(report.pointer_probe.error)>0.25: camera.global_transform=previous_camera; fail("Native pointer probe did not hit the requested ground"); return
 	var dispatched := world_action(hit)
 	camera.global_transform = previous_camera
