@@ -32,6 +32,7 @@ static func valid_token(value: Variant) -> bool:
 	if not value is Array or value.size()!=2:return false
 	return not Reveal.scope_value({"connection_epoch":1,"area_generation":1,"area_id":1,"controlled_id":1,"controlled_lifetime":value}).is_empty()
 static func uint(value: Variant,maximum: int=4294967295) -> bool:
+	if value is int and value <= 9007199254740991: return value >= 0 and value <= maximum
 	return (value is int or value is float) and is_finite(float(value)) and value>=0 and value<=maximum and value==floor(float(value))
 func _record(id: int,token: Array) -> Dictionary:
 	if token.size()!=2 or not _current() or not _records.has(id) or _records[id].lifetime!=token:return {}

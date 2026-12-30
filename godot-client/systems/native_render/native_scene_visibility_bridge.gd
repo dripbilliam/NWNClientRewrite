@@ -478,16 +478,30 @@ func _tile_fog(event: Dictionary) -> bool:
 	if result!=true:_unavailable("native-tile-fog-operation-unavailable");return false
 	stats.fog_publications+=1;return true
 
+func _motion_scope_current(world: Node, checked_scope: Callable) -> bool:
+	# _current validates the desired controlled row and calls the runtime's
+	# guard for the connection, world identity and UI controlled row.
+	return _scope_current_is_pure and _checked_scope.is_valid() and _checked_scope == checked_scope \
+		and _owner != null and _owner.get_script() == Reveal and _owner._stock_tile_grid and _current() == world
+
+func _observe_checked_motion(source: Dictionary, point: Vector3, world: Node) -> bool:
+	var receipt := _observe(source, point, "position", true, world)
+	return receipt.has(&"_quiet_motion")
+
 func observe(source: Dictionary,position_native: Variant,reason: String,motion_position: bool=false) -> Dictionary:
+	return _observe(source, position_native, reason, motion_position, null)
+
+func _observe(source: Dictionary, position_native: Variant, reason: String, motion_position: bool, checked: Node) -> Dictionary:
 	if _closed or _owner==null:return _unavailable("visibility-bridge-not-configured")
 	var id: Variant=source.get("id")
 	if not _uint(id):return _unavailable("object-id-unavailable")
-	var world:=_current();var instance: Node3D=null
-	if world!=null and world.get("instances") is Dictionary:instance=world.get("instances").get(int(id))
+	var world := checked if checked != null else _current()
+	var instance: Node3D
+	if world!=null and world.get(&"instances") is Dictionary:instance=world.get(&"instances").get(int(id))
 	if instance != null and reason in ["create","area-entry"] and source.get("objectType") in [5,6,9,10]:
 		if not _installed_visual_current(world,int(id),instance): instance = null
 	if motion_position and world != null:
-		return _owner.observe_object(source,position_native,instance,reason,true,world)
+		return _owner.observe_object(source,position_native,instance,reason,true,world,checked != null)
 	return _owner.observe_object(source,position_native,instance,reason,motion_position)
 
 func can_seed_creature_departure(id: int, lifetime: Array, instance: Node3D) -> bool:

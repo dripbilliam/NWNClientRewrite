@@ -444,8 +444,12 @@ func _unindex(id: int, record: Dictionary) -> void:
 			if _buckets[key].is_empty(): _buckets.erase(key)
 	record.tiles.clear()
 
+# Only the internal synchronous movement caller accepts this immutable
+# receipt. Public observers retain the full query and event result.
+const QUIET_MOTION := {"available":true, "accepted":true, &"_quiet_motion":true}
+
 func observe_object(source: Dictionary, native_position: Variant, instance: Node3D = null, reason: String = "position",
-		motion_position: bool = false, checked_motion_world: Node = null) -> Dictionary:
+		motion_position: bool = false, checked_motion_world: Node = null, quiet_receipt: bool = false) -> Dictionary:
 	var typed_motion := motion_position and reason == "position" and native_position is Vector3
 	# Bridge just checked the world, connection and controlled lifetime. Only
 	# its pure stock-grid producer can reuse that check before any callbacks.
@@ -577,6 +581,10 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 		_immediate(id,record,revealed and kind == 6,not awaiting_visual)
 		_set_target(id,record,revealed)
 	if recheck and not _record_current(id,record): return _issue("object-retired-during-native-entry",id)
+	# A retained creature with no reveal transition reached here using only
+	# direct fields and the stock tile query. Any setter re-enables recheck.
+	if quiet_receipt and checked_motion_world != null and kind == 5 and not recheck:
+		return QUIET_MOTION
 	return {"available":true,"accepted":true,"id":id,"query":query,"reason":"native-existing-entry-boundary"}
 
 func stable_actor_shell(id: int, lifetime: Array, instance: Node3D) -> bool:

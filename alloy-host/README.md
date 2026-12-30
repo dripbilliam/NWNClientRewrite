@@ -96,6 +96,26 @@ For effects with no program, NWNAnalog can use a still-valid actor binding when 
 
 The [movement check](../godot-client/tools/alloy/motion_support_check.gd) exercises native path updates, nested callbacks, stale owners and revision changes at the terrain query boundaries. A separate four-way headless trial rotated the same 48 rows with 15 moving on an empty published BSP through 12 measured batches of 64 updates each. Median cost per update was 1.330 ms originally, 1.300 ms with only movement changes, 1.266 ms with only support changes and 1.249 ms with both. Each arm produced identical motion state, 12,480 notifications and 174,720 surface reads including warmup. The live trials show no measurable FPS gain for this step.
 
+The [position visibility check](../godot-client/tools/alloy/motion_visibility_check.gd) covers changes of connection, generation, movement owner and disclosure during delivery, along with tile crossings and nested movement. The stock session now shares the connection check only across consecutive positions with no intervening callback. A separate alternating headless comparison used 16 moving actors and 12 measured batches of 64 updates per arm. Median update time fell from 0.556 to 0.405 ms. Including warmup, both arms produced identical owner snapshots and movement state for 13,312 position observations each. Connection reads fell from 26,637 to 845.
+
+In the outdoor 48-walker trials the original code in `4ef0e4a1a8` gave 64.19 FPS (15.58 ms per frame, 172 of 1,927 intervals at least 18 ms). The two trials with shared visibility checks, `dcf0511ebe` and `b106fbca42`, gave 62.89 FPS (15.90 ms, 364 of 3,777). Movement averaged 1.404 ms on the control and 1.386 ms after the change. Resident counts varied with walking and average pose, actor and effect costs were higher on the two new runs. This pair shows no overall gain.
+
+**Live Load effect comparison.** The server classifies this area as an exterior, so CX runs the sun pass. The private module `c63b3b34` adds the Settings Hub's 48-tile Live Load room before the unchanged DensePerf A and B route. It retains 890 props and gives 32 walkers the original `live_fx_walk` spawn script. A fresh stock profile supplies the smoke plumes at appearance 15197. Both sessions used a maximized 3440×1369 native viewport, four active point maps and four sun cascades, with 33 actors, 556 posed pieces, 96 effect models and 130 effect entries throughout the measured windows. Both completed travel and rejoin, including five area retirements. All intervals were focused, with zero log losses or missing presentations.
+
+| Main revision and run suffix | Intervals | Seconds | FPS | ms/frame | ≥18 ms | Effect updates |
+|---|---:|---:|---:|---:|---:|---:|
+| `93fbf893`, `e7152af499` | 2,200 | 30.010 | 73.31 | 13.64 | 4 | 1.964 ms |
+| `9e7789f7`, `3e96e08ab4` | 2,377 | 30.022 | 79.17 | 12.63 | 7 | 1.126 ms |
+
+This pair shows an 8% throughput increase. Both worst intervals were below 20 ms. The original player session had a different map, an internal resolution of 3096×1232 and a 160 FPS cap. Its CX caster log reported up to 28 active point maps and no sun cascades. The private pairs alone cannot establish the improvement in that session.
+
+The additional light workload (`69a5af1e`) includes 92 more stock braziers near the room entrance. The trial still uses the server's exterior area flags and a native 3440×1369 viewport. This pair tests 28 active point maps with four sun cascades to match the player's point-light budget. All 33 actors, 556 posed pieces and 96 effect models remained present across the measured windows. The comparison alternated the control with shared checks twice.
+
+| Live Load with 140 lamps | Intervals | Seconds | FPS | ms/frame | ≥18 ms | Movement |
+|---|---:|---:|---:|---:|---:|---:|
+| Control, 81c6e2025e and 97eb6fbc51 | 4,481 | 60.047 | 74.62 | 13.40 | 9 | 1.332 ms |
+| Shared visibility checks, bb1d6c9798 and 05eb096510 | 4,547 | 60.049 | 75.72 | 13.21 | 10 | 1.181 ms |
+
 **What changed in #22.** In `p3-rigdiag-ee5d0e9cd`, about 47 repeated base animation requests per walking frame took 2.91 ms. Finding equipment and dispatching the requests before the main body took 1.53 ms. An actor’s piece indices and attachment scopes are fixed for a given binding. NWNAnalog indexes the existing part records at successful admission and releases those lists at withdrawal. The robe, cloak, wielded items, tail, wings and body still receive their requests in the original order. CX still resolves add-ins and clips and runs its live queue and synchronous callbacks. Repeating a request can change playback, so none are suppressed.
 
 In the follow-up diagnostic `p3-afterdiag-da4004ced`, 47.6 repeated requests per walking frame took 1.27 ms. The equipment portion fell to 0.11 ms and total pose input time fell from 4.95 to 3.24 ms. These diagnostic figures include extra timing calls. The comparison below excludes both instrumented runs.

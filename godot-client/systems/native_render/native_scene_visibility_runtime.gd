@@ -316,25 +316,54 @@ func _removed_signal(id: int) -> void:
 	# fade/local fields if the canonical received entity is still present.
 	var world:=_world_current()
 	if world!=null and not world.get("desired").has(id) and _references.has(id):_bridge.remove(id,_references[id]);_references.erase(id)
+func _motion_world(motion: Object) -> Node:
+	# A checked connection alone says nothing about custom emitters or getters.
+	# Use the session's exact field owners only. Custom ports keep every callback.
+	if _ports.get("scope_current_is_pure") != true or not _ports.get("motion_world") is Script \
+			or not _ports.get("motion_ui") is Script or not _ports.get("motion_text") is Script:
+		return null
+	if not is_instance_valid(motion) or motion.get_script() != preload("res://systems/network_motion.gd"):
+		return null
+	var world: Node = _world.get_ref() if _world != null else null
+	if not is_instance_valid(world) or world.get_script() != _ports.motion_world: return null
+	var client := _live_client()
+	var ui: Variant = client.get(&"gameplay_ui") if client != null else null
+	if not is_instance_valid(ui) or ui.get_script() != _ports.get("motion_ui"): return null
+	if not is_instance_valid(ui.text) or ui.text.get_script() != _ports.get("motion_text"): return null
+	if _bridge == null or _bridge.get_script() != Bridge or not _bridge._motion_scope_current(world, _checked_scope):
+		return null
+	return world
+
 func _motion_signal(rows: Array,emitter: WeakRef) -> void:
 	# Sparse logical positions from the existing native simulation writer.
 	# Bind the exact weak emitter: an earlier synchronous listener can replace
 	# the World/Motion owner or reenter its update before our callback runs.
 	var motion: Object=emitter.get_ref() if emitter!=null else null
+	# Borrow only across consecutive callback-free positions in this emission.
+	# Clear before examining each row so rejected rows require a fresh check.
+	var checked: Node
 	for value in rows:
-		var world:=_world_current()
-		if world==null or not _scope_current(_scope,world) or not is_instance_valid(motion) or world.get("motion")!=motion:return
+		var world := checked if checked != null else _motion_world(motion)
+		checked = null
+		var stock := world != null
+		if not stock:
+			world = _world_current()
+			if world == null or not _scope_current(_scope, world): return
+		if not is_instance_valid(motion) or world.get(&"motion") != motion: return
 		if not value is Dictionary or not LocalFields.uint(value.get("id")):continue
 		var id:=int(value.id);var source:=_known(id)
-		if not Lifetime.matches(source,_references.get(id)) or not world.get("desired").has(id):continue
+		if not Lifetime.matches(source,_references.get(id)) or not world.get(&"desired").has(id):continue
 		var point: Variant=value.get("native_position")
 		if not point is Vector3 or not point.is_finite():continue
 		# This guard belongs immediately before forwarding, inside emission.
 		# Retained, physically replaced and superseded outer rows are invalid.
-		if not motion.call("position_change_is_current",value):continue
+		if not motion.call(&"position_change_is_current",value):continue
 		var reveal_began:=MotionFrameProfile.begin()
 		if _bridge!=null and not source.is_empty():
-			_bridge.observe(source,point,"position",true)
+			if stock:
+				if _bridge._observe_checked_motion(source, point, world): checked = world
+			else:
+				_bridge.observe(source,point,"position",true)
 			stats.position_events+=1
 		MotionFrameProfile.finish("world_motion_visibility_observe_ms",reveal_began)
 func can_seed_creature_departure(id: int, instance: Node3D) -> bool:

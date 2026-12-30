@@ -7,6 +7,7 @@ const MAX_OPERATIONS := 131072
 const MAX_SAFE_SERIAL := 9007199254740991
 
 static func _integer(value: Variant, minimum: int, maximum: int) -> bool:
+	if value is int: return value >= minimum and value <= maximum
 	return (value is int or value is float) and is_finite(float(value)) and value >= minimum and value <= maximum and float(value) == floor(float(value))
 
 static func _flag(value: Variant) -> Variant:

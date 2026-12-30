@@ -497,7 +497,9 @@ func native_point_shadow_limit() -> int:
 
 func _configure_native_scene_visibility() -> void:
 	native_visibility_runtime = preload("res://systems/native_render/native_scene_visibility_runtime.gd").new()
-	native_visibility_runtime.configure(self, {"scope_current_is_pure": true})
+	# Only the stock world and UI store expose direct fields during motion.
+	native_visibility_runtime.configure(self, {"scope_current_is_pure":true,
+		"motion_world":World, "motion_ui":GameplayUi, "motion_text":GameplayUi.TextOwner})
 
 func native_scene_retiring(owner: Node3D) -> void:
 	if is_instance_valid(_alloy_renderer): _alloy_renderer.retire(owner)
