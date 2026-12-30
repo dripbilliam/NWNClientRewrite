@@ -120,7 +120,7 @@ func _state(point: Vector2, event: InputEventWithModifiers = null, covered := fa
 	if event is InputEventMouseButton and not event.pressed and frame.cx_bar == null and frame.alloy_pick.is_valid():
 		slot = frame.alloy_pick.call(point)
 	var modal: bool = _suspended or ui.playing_options_active or ui.modal_order.has_live_top() or ui.gui_suspended
-	var state := PackedInt32Array([int(get_window().has_focus()), int(modal), int(ui.chat.nui_covers(at.x, at.y)),
+	var state := PackedInt32Array([int(get_window().has_focus()), int(modal), int(is_instance_valid(ui.nui) and ui.nui.blocks_pointer(point)),
 		int(covered), int(event.shift_pressed if event != null else Input.is_key_pressed(KEY_SHIFT)),
 		int(event.ctrl_pressed if event != null else Input.is_key_pressed(KEY_CTRL)),
 		int(event.alt_pressed if event != null else Input.is_key_pressed(KEY_ALT)), at.x, at.y,

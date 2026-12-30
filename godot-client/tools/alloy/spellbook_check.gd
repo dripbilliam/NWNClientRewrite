@@ -507,6 +507,10 @@ static func _hotkeys(run, world, visit: Dictionary, cx) -> String:
 
 static func _settings_sample(run, world, visit: Dictionary, cx, label: String, quickcast: bool, typing := false) -> String:
 	var flags := KEYS | (QUICKCAST if quickcast else 0) | (4 if typing else 0)
+	# In v0.18.6 QuickcastEnabled gates DrawQuickcast and ToggleQuickcast.
+	# Turning it off retains the open bit but must submit no vertices.
+	if label == "preferenceOff" and ClassDB.class_has_method(&"NwnAlloy", &"cx_spell_catalog"):
+		flags |= QUICKCAST
 	var issue := await _sample(run, world, visit, cx, label, flags, 1 if quickcast else -1)
 	if not issue.is_empty(): return issue
 	var panel: Dictionary = visit.spellbook.last.check
@@ -627,21 +631,37 @@ static func _settings(run, world, visit: Dictionary, cx) -> String:
 	if not issue.is_empty(): return issue
 	if proof.last.check.settings.draft != "" or proof.last.check.settings.size != initial.size:
 		return "Escape committed the spellbook size edit"
-	# After reopening, CX can lay out the toggle below the clip. Scroll
-	# from the visible Size row, then require a fresh CX hit on the toggle.
-	if initial.toggle is Dictionary and not initial.toggle.hit:
-		if not _click(cx, initial.value, MOUSE_BUTTON_WHEEL_DOWN): return "Missed the CX settings list"
-		issue = await _settings_sample(run, world, visit, cx, "settingsScroll", true)
+	# A wheel step may leave the toggle below the clipped list. Use the
+	# live CX column and require progress and a fresh hit before clicking.
+	for turn in 16:
+		var settings: Dictionary = proof.last.check.settings
+		if not settings.toggle is Dictionary: return "Missing CX Quickcast setting"
+		if settings.toggle.hit: break
+		var column: Dictionary = settings.column
+		if not _click(cx, column, MOUSE_BUTTON_WHEEL_DOWN): return "Missed the CX settings list"
+		var label := "settingsScroll" if turn == 0 else "settingsScroll" + str(turn)
+		issue = await _settings_sample(run, world, visit, cx, label, true)
 		if not issue.is_empty(): return issue
+		if proof.last.check.settings.column.offset <= column.offset:
+			return "CX settings list stopped before Quickcast"
 	# Disable the open Quickcast through its real toggle, then restore it
 	# through a fresh hit in the same panel. No direct preference writes.
 	var last_toggle: Dictionary
+	var retained := ClassDB.class_has_method(&"NwnAlloy", &"cx_spell_catalog")
 	for label in ["preferenceOff", "preferenceOn"]:
 		var toggle: Variant = proof.last.check.settings.toggle
 		if not toggle is Dictionary or not toggle.hit or not _click(cx, toggle, MOUSE_BUTTON_LEFT):
 			return "CX missed the Quickcast setting during " + label
 		last_toggle = toggle
-		issue = await _settings_sample(run, world, visit, cx, label, false)
+		issue = await _settings_sample(run, world, visit, cx, label, retained and label == "preferenceOn")
+		if not issue.is_empty(): return issue
+		if retained and label == "preferenceOff" and not proof.last.check.points.is_empty():
+			return "Disabled Quickcast retained a drawn spell"
+	if retained:
+		if _light_points(proof.last).size() != 1: return "Quickcast did not resume drawing Light"
+		# Close through CX before the key and closed-window checks below.
+		cx.window(cx.QUICKCAST)
+		issue = await _settings_sample(run, world, visit, cx, "quickcastToggledClosed", false)
 		if not issue.is_empty(): return issue
 	var keys := OS.get_environment("NWNANALOG_ALLOY_SPELL_KEYS_CHECK") == "1"
 	if keys:
