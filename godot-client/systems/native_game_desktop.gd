@@ -462,8 +462,7 @@ func sync() -> void:
 		buffs.present(rules.effect_icons(effects))
 	if sheet.wanted: refresh_sheet(true)
 	if journal.wanted and changed("journal",[state.get("journal",{}),rules.text.revision,journal_frame.minutes_per_hour]): refresh_journal(journal.page)
-	if players.wanted and changed("players",[players_frame.rows(),current.get("replicated",{}).get("party",{}),
-			current.get("nativeLifetime"),current.get("clientKnownLifetime"),rules.text.revision]): refresh_players()
+	if players.wanted: refresh_players(false)
 	if area_map.wanted: refresh_map()
 func party_position(id: int) -> Variant:
 	var object: Dictionary=objects.get(id,{})
@@ -1130,9 +1129,16 @@ func refresh_journal(page: int=0) -> void:
 			row.description=owner_ui.text.resolve(description,actor_id)
 			entries.append(row)
 	journal.receive({"kind":"journal-view","viewId":serial,"page":page,"entries":entries,"loaded":data.get("loaded",false)})
-func refresh_players() -> void:
+func refresh_players(opening: bool = true) -> void:
+	var current := actor()
+	var entries: Array = players_frame.rows()
+	# An explicit open always creates a new input lifetime. Prime its signature
+	# too, so a token update cannot republish unchanged, unexpanded labels.
+	var updated := changed("players", [entries, current.get("replicated", {}).get("party", {}),
+		current.get("nativeLifetime"), current.get("clientKnownLifetime"), rules.text.raw_revision])
+	if not opening and not updated: return
 	serial+=1
-	players_frame.accept_players(serial,players_frame.rows())
+	players_frame.accept_players(serial,entries)
 func refresh_map(reopening: bool=false) -> void:
 	var area: Dictionary=state.get("area",{}); var exploration: Array=actor().get("playerState",{}).get("mapExploration",{}).get(str(area_id),[])
 	var area_changed:=changed("map-area",[area_id,area.get("width",0),area.get("height",0),area.get("tileset",""),area.get("tiles",[])])

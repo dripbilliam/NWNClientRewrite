@@ -131,7 +131,7 @@ func configure(viewport: Window) -> String:
 			&"effect_colour", &"effect_fades", &"equipment_colour",
 			&"invite_open", &"invite_bounds", &"invite_ref", &"invite_label", &"invite_window", &"invite_pick", &"invite_close",
 			&"pvp_open", &"pvp_bounds", &"pvp_ref", &"pvp_label", &"pvp_action", &"pvp_window", &"pvp_pick", &"pvp_close",
-			&"pvp_row", &"pvp_rows", &"pvp_span", &"pvp_scroll",
+			&"pvp_row", &"pvp_rows", &"pvp_row_boxes", &"pvp_span", &"pvp_scroll",
 			&"journal_note_open", &"journal_note_focus", &"journal_note_input", &"journal_note_pointer", &"journal_note_text", &"journal_note_metrics",
 			&"journal_label_ref", &"journal_label", &"journal_row", &"journal_rows", &"journal_span", &"journal_scroll",
 			&"journal_open", &"journal_bounds", &"journal_window", &"journal_pick", &"journal_close",

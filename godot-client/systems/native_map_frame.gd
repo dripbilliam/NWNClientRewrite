@@ -8,6 +8,7 @@ var alloy_retired_view: int=-1
 var alloy_pick: Callable
 var alloy_explored: Array=[]
 var alloy_pins: Dictionary={}
+var alloy_controls: Dictionary={}
 
 class PinSource extends BaseButton:
 	var owner_ref: WeakRef

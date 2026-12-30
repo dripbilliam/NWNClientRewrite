@@ -583,6 +583,7 @@ struct Client {
  int (*effect_close)(int, int64_t, int64_t);
  int (*pvp_open)(int, int, int64_t);
  int (*pvp_bounds)(int, int, int, float*);
+ int (*pvp_row_boxes)(int, int, int, float*);
  int (*pvp_ref)(int, int, int, int*);
  int (*pvp_label)(int, int, int, const char*);
  int (*pvp_action)(int, int, int, const char*, int);
@@ -1243,6 +1244,7 @@ void bind_client() {
  bind("EffectClose", api.effect_close);
  bind("PvpOpen", api.pvp_open);
  bind("PvpBounds", api.pvp_bounds);
+ bind("PvpRowBoxes", api.pvp_row_boxes);
  bind("PvpRef", api.pvp_ref);
  bind("PvpLabel", api.pvp_label);
  bind("PvpAction", api.pvp_action);
@@ -3239,7 +3241,7 @@ enum class Op {
                 QuickbarIcon, QuickbarItem,
                 ActionQueueArt, ActionQueueOpen, ActionQueueButton, ActionQueueBounds, ActionQueuePick, ActionQueueClose,
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
-                PvpOpen, PvpBounds, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
+                PvpOpen, PvpBounds, PvpRowBoxes, PvpRef, PvpLabel, PvpAction, PvpWindow, PvpPick, PvpClose, PvpRow, PvpRows, PvpSpan, PvpScroll,
                 DmTreeOpen, DmTreeBounds, DmTreeRef, DmTreeLabel, DmTreeWindow, DmTreePick, DmTreeClose,
                 DmTreeLine, DmTreeSelect, DmTreeSpan, DmTreeScroll, DmTreeMetrics,
                 InviteOpen, InviteBounds, InviteRef, InviteLabel, InviteWindow, InvitePick, InviteClose,
@@ -3705,6 +3707,7 @@ Method methods[] = {
  {Op::EffectClose, "effect_close", "iul", {"generation", "owner", "view"}},
  {Op::PvpOpen, "pvp_open", "iiu", {"generation", "view", "owner"}},
  {Op::PvpBounds, "pvp_bounds", "iii", {"generation", "view", "slot"}},
+ {Op::PvpRowBoxes, "pvp_row_boxes", "iia", {"generation", "view", "boxes"}},
  {Op::PvpRef, "pvp_ref", "iii", {"generation", "view", "slot"}},
  {Op::PvpLabel, "pvp_label", "iiis", {"generation", "view", "slot", "caption"}},
  {Op::PvpAction, "pvp_action", "iiisi", {"generation", "view", "slot", "icon", "enabled"}},
@@ -6304,6 +6307,25 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::PvpWindow:
    rc = client.pvp_window(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5]);
    break;
+  case Op::PvpRowBoxes: {
+   Variant output(args[2]);
+   const auto box_count = Variant(output, "size", nullptr, 0).integer();
+   if (box_count <= 0 || box_count > INT_MAX / 4 || box_count % 2 != 0 ||
+       booleanize(Variant(output, "is_read_only", nullptr, 0).data) ||
+       booleanize(Variant(output, "is_typed", nullptr, 0).data))
+    return "Expected two writable player control boxes per row";
+   static_assert(sizeof(std::array<float, 4>) == 4 * sizeof(float));
+   std::vector<std::array<float, 4>> boxes(static_cast<size_t>(box_count));
+   rc = client.pvp_row_boxes(integers[0], integers[1], static_cast<int>(box_count), boxes.front().data());
+   if (rc || !invocation.failure.empty()) break;
+   for (size_t i = 0; i < boxes.size(); ++i) {
+    Variant value(boxes[i]);
+    GDExtensionBool valid{}, oob{};
+    set_indexed(output.data, static_cast<int64_t>(i), value.data, &valid, &oob);
+    if (!valid || oob) return "Cannot write player control bounds";
+   }
+   break;
+  }
   case Op::PvpRow:
    rc = client.pvp_row(integers[0], integers[1], integers[2], object_ids[3], integers[4], integers[5],
                        integers[6], integers[7], text[0].c_str(), text[1].c_str(), text[2].c_str());

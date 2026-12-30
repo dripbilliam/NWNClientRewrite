@@ -109,6 +109,7 @@ static func release(ui, generation: int) -> String:
 	if not result.is_empty(): return result
 	skin.alloy_retired_view = skin.alloy_view
 	skin.alloy_view = -1
+	skin.alloy_controls.clear()
 	skin.alloy_explored = []
 	skin.alloy_pins.clear()
 	skin.layout_ready = false
@@ -148,6 +149,8 @@ static func sync(ui, world, generation: int, pixel: Callable) -> String:
 				target.resource, board.columns, board.rows, target.pixels)
 		if not result.is_empty(): return result
 		skin.alloy_view = view
+		# Zoom can replace the native scene while retaining the same view ID.
+		skin.alloy_controls.clear()
 		skin.alloy_explored = []
 		skin.alloy_pins.clear()
 		result = _publish_layout(skin, generation, view, target)
@@ -238,6 +241,9 @@ static func _publish_layout(skin, generation: int, view: int, target: Dictionary
 	return ""
 
 static func _controls(skin, generation: int, view: int) -> String:
+	# CX retains these frozen samples until the layout is replaced. Remember
+	# only accepted inputs, keyed by button model or numeric panbar axis.
+	var sent: Dictionary = skin.alloy_controls
 	for button: MapButton in skin.buttons.values():
 		var clip: String
 		match button.get_draw_mode():
@@ -246,13 +252,21 @@ static func _controls(skin, generation: int, view: int) -> String:
 			BaseButton.DRAW_PRESSED, BaseButton.DRAW_HOVER_PRESSED: clip = "down"
 			BaseButton.DRAW_DISABLED: clip = "disabled"
 			_: return "Unknown map control state for " + button.model
+		if sent.get(button.model) == clip: continue
+		sent.erase(button.model)
 		var result: String = ClassDB.class_call_static(BACKEND, &"map_button", generation, view, button.model, clip)
 		if not result.is_empty(): return result
+		sent[button.model] = clip
 	for bar in skin.bars:
+		var axis := int(bar.horizontal)
 		var pose: Array = bar.alloy_pose()
-		var result: String = ClassDB.class_call_static(BACKEND, &"map_bar", generation, view, int(bar.horizontal),
+		if sent.get(axis) == pose: continue
+		# SetMapBar can retire its object when the native call fails.
+		sent.erase(axis)
+		var result: String = ClassDB.class_call_static(BACKEND, &"map_bar", generation, view, axis,
 				pose[0], pose[1], pose[2])
 		if not result.is_empty(): return result
+		sent[axis] = pose
 	return skin.buttons.pinbutton.sync_drag(generation, view)
 
 static func _tiles(skin, definition: Dictionary, generation: int, view: int) -> String:

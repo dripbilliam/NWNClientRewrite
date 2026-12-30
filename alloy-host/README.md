@@ -90,6 +90,31 @@ We checked 24 complete ten-second windows and 17,444 focused intervals against t
 
 Two isolated experiments tested whether repeated dictionary reads explained the protocol stalls. Each process replayed synthetic inputs for 48 owners with 264,624 observations. A remote batch updated five actors. A controlled batch included the observer and its visibility map. We compared medians of 24 measured batches per build and input type, with 384 updates per batch. Combining owner lookups and retaining decimal IDs saved 0.23 µs per remote update and 1.56 µs per controlled update. Holding the table during the lifetime scan and refreshing it after every removal saved 2.36 and 2.23 µs respectively. Neither experiment changed the production receiver. The measurements cover only the receiver and exclude decoding, drawing and live callbacks.
 
+### December 30 Players and map updates
+
+The desktop now reads the roster once per dirty evaluation. Changes to custom
+text tokens leave the view and held actions intact when the unexpanded labels
+and player data are unchanged. A new view, party or actor lifetime, changed
+roster, raw text override or language change still refreshes the list.
+The map resends changed controls and resets its saved inputs on layout
+replacement or release. Pin dragging still runs on every update.
+
+`PlayersBounds.Bridge.cs` reads the current CX hit boxes together after
+scroll placement. It validates the owner, view and count before a single
+`HitFeed.Sync()`. Individual picks still use CX. Build the host and extension
+together for the new `pvp_row_boxes` binding.
+
+A 36-player headless fixture ran 2,400 updates per case per build against
+`15f0ae05`. Median update cost for an unrelated token fell from 361 to
+219 µs and unnecessary publications fell from 2,400 to zero. Character name
+changes fell from 357 to 224 µs with all 2,400 publications preserved. Identical
+dirty inputs stayed at 218 µs median, with p95 rising from 302 to 385 µs.
+These are desktop update costs. Both clients passed the live local Players
+test with one peer, including hover, selection, an unsent account Tell,
+attitude changes and withdrawal during a held Invite. The 306 row checks
+cover synthetic scrolling and stale inputs. Live multirow scrolling and
+the paired DensePerf comparison remain open. A user game interrupted timing.
+
 ### December 30 actor frame costs
 
 **Keep the current animation path.** A private change reduced the script work to look up clip names, check for replacements and decide when a pole overlay needs an owner check. It left every CX animation query and request in place. It saved 0.024 ms in the crowd pose stage, with no consistent FPS gain. Only the [additional clip-map cases](../godot-client/tools/alloy/pose_base_check.gd) are retained.

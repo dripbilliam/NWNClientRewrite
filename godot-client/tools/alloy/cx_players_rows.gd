@@ -3,6 +3,7 @@ extends "res://tools/alloy/cx_character_details.gd"
 ## attitude control hits, and the visible extent of the list.
 var _skin
 var _buttons: Array[HudButton] = []
+var _boxes := []
 var _pressed := -1
 var _hover := -1
 
@@ -57,19 +58,33 @@ func _begin_scroll(time: float) -> Variant:
 func _publish_scroll(time: float, offset: float, up: String, down: String) -> String:
 	return ClassDB.class_call_static(BACKEND, &"pvp_scroll", _generation, _view, time, offset, up, down)
 
+func _read_boxes(output: Array) -> String:
+	return ClassDB.class_call_static(BACKEND, &"pvp_row_boxes", _generation, _view, output)
+
 func sync() -> String:
 	var issue := super.sync()
-	if not issue.is_empty() or not body.visible: return issue
+	if not issue.is_empty() or not body.visible or _buttons.is_empty(): return issue
+	if not _current_rows(): return "Stale CX player rows"
+	if _boxes.size() != _buttons.size(): _boxes.resize(_buttons.size())
+	issue = _read_boxes(_boxes)
+	if not issue.is_empty(): return issue
 	var viewport := body.get_rect()
 	for i in _buttons.size():
 		var button := _buttons[i]
-		var rect: Variant = _bounds.call(button.slot)
-		if not rect is Rect2 or not rect.has_area(): return "Invalid native player control " + str(rect)
+		var rect: Variant = _boxes[i]
+		if not rect is Rect2 or not rect.is_finite() or not rect.has_area(): return "Invalid native player control " + str(rect)
 		button.position = rect.position - viewport.position
 		button.size = rect.size
 		button.visible = viewport.intersects(rect)
+		# A synchronous control notification may have retired this view.
+		if _view < 0 or _panel.view_id != _record: return "Retired CX player rows"
 		if i % 2 == 1: button.disabled = _panel.rows[i >> 1].member or not _skin.pending.is_empty()
+		if _view < 0: return "Retired CX player rows"
 	return ""
+
+func _current_rows() -> bool:
+	return _view >= 0 and is_instance_valid(_skin) and _skin.alloy_header.view == _view \
+			and _skin.alloy_header.current_record(_record) and _buttons.size() == _panel.rows.size() * 2
 
 func cancel_input() -> void:
 	super.cancel_input()
@@ -85,4 +100,5 @@ func close() -> void:
 	cancel_input()
 	super.close()
 	_buttons.clear()
+	_boxes.clear()
 	_skin = null

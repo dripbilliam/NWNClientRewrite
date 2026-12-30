@@ -297,16 +297,11 @@ internal sealed partial class LiveArea
             {
                 if (slot < 32 || (slot - 32) / 2 >= _pvpRows.Count)
                     throw new ArgumentOutOfRangeException(nameof(slot));
-                var row = _pvpRows[(slot - 32) / 2];
-                int o = ((slot & 1) == 0 ? row.Button : row.Attitude).Index;
                 HitFeed.Sync();
-                box = SheetBox(SceneDb.HitObjBMin[o], SceneDb.HitObjBMax[o]);
-                box.Y -= _pvpRowTop;
+                box = PvpControlBox(slot - 32);
             }
         }
-        box.X -= _pvpExtent.X;
-        box.Y -= _pvpExtent.Y;
-        return box;
+        return PvpLocalBox(box);
     }
 
     private int PickPvpRow(int x, int y, DbId hit, int part)

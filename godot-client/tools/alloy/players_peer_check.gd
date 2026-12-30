@@ -165,7 +165,8 @@ func _tell() -> bool:
 			var focused := window.has_focus() and bool(ui.chat._focused)
 			if chat.editing == focused and chat.keyboard == focused and ui.chat.keyboard == focused \
 					and skin.pending.is_empty() and chat.length > 0 and not driver.rows._buttons[1].disabled:
-				var draft := '/t "%s" ' % skin.panel.rows[0].label
+				var account := preload("res://systems/native_data/native_text_encoding.gd").display_transport_text(skin.panel.rows[0].account)
+				var draft := '/tp "%s" ' % account
 				if chat.length != draft.length():
 					error = "Unexpected CX Tell draft length " + str(chat.length)
 					return false

@@ -19,6 +19,7 @@ var diagnostics: Array=[]
 # Expanded text depends on tokens, raw TLK lookups and tables. Consumers of
 # physical rows or unexpanded labels can follow just their actual sources.
 var revision:=0
+var raw_revision:=0
 var family_revision:=0
 var tables_revision:=0
 var _table_revisions: Dictionary={}
@@ -44,6 +45,7 @@ func stock_spell_cell(id: int,column: String) -> Variant:
 func mark_changed() -> void:
 	revision+=1
 	family_revision=revision
+	raw_revision=revision
 func publish_token(id: int,value: String) -> void:
 	if id<0 or custom_tokens.get(id)==value:return
 	custom_tokens[id]=value
@@ -57,7 +59,9 @@ func publish_overrides(entries: Array) -> void:
 		set_native_override(ref,value)
 		changed=true
 		override_changed.emit(ref)
-	if changed:revision+=1
+	if changed:
+		revision+=1
+		raw_revision=revision
 func table_revision(name: String) -> int:
 	return _table_revisions.get(name,0)
 func publish_table(name: String,value: Dictionary) -> void:
