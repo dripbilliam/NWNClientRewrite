@@ -67,6 +67,51 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### December 30 effect clock measurements
+
+**The effect clock change reduced the cost of checking a model with no program.** In [the phase owner](../godot-client/systems/visual_phases.gd), a bound model can check the live array of three absent program IDs at once. This only applies to the original phase script. Derived readers keep their calls in order, including any change to a later slot. Other representations keep the original 16-bit conversions. The check never retains a previous frame's program list. The same clock, sound, model timers, retirement checks and CX renderer remain active.
+
+The [retained duration check](../godot-client/tools/alloy/retained_duration_check.gd) now changes the program list between ticks and inside a custom reader. It checks high bits, signed and packed values, active durations and restored bindings. A first draft failed the custom-reader check. The original and revised versions passed it, the 10 retained and 41 partial duration comparisons, and the alpha, lifecycle and sound callback tests.
+
+In four isolated runs per build, each run made 145,920 updates. The serialized clock, effect state and final sound position produced the same digest in all eight runs. Across the 72 timed batches per build and path, the median per lead check fell from 4.24 to 3.96 µs and the follower check from 6.77 to 6.57 µs. These are CPU measurements with rendering disabled.
+
+**Eight live walks.** We compared `eedcb1e5` with the revised scripts in two sets of four sessions. The changed build ran first and last in the first set. We reversed the order in the second. All runs used the uncapped 3440×1369 secondary display, four active point shadow maps, four sun cascades and a private loopback DensePerf server. We verified 3,102 files in each copy, allowing only the phase script and its test to differ.
+
+| Walking crowd | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Effect visuals |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Reference | 7,874 | 120.082 | 65.57 | 15.25 | 542 (6.88%) | 25.85 ms | 1.736 ms |
+| Revised | 7,946 | 120.078 | 66.17 | 15.11 | 482 (6.07%) | 28.36 ms | 1.704 ms |
+
+The reference averaged 47.96 actors, 95.87 active effect models and 144.31 effect entries. The revision averaged 48.00, 95.78 and 143.83 respectively. The first four walks measured 65.86 versus 65.63 FPS and the second four 65.28 versus 66.71. The effect stage took less time in both sets. Other costs and effect counts also varied, so the pooled difference cannot be attributed entirely to this change. Protocol work exceeded 2 ms at 102 of 109 saved peaks on the revised build but averaged 0.315 ms across all its intervals. The worst interval, frame 1090 of `fb4040d672`, included 11.429 ms after presentation.
+
+The reference sessions were `7b0b821656`, `c45943f16b`, `e7a3c52d8f` and `db13c3b555`. The revised sessions were `bfaa3da532`, `fb4040d672`, `8c3c2ec06b` and `2a94844270`.
+
+**Light control and installed client.** With 21 actors, 352 animated pieces and no active effect models, the reference (`7c48e0bdd3`, `a6b899ce58`) gave 70.66 FPS or 14.15 ms over 4,243 intervals. The revision (`728a9859b8`, `018409ece2`) gave 71.06 FPS or 14.07 ms over 4,270 intervals. Both had 33.14% of intervals at or above 18 ms. The installed launcher (`1f474abaae`) passed entry, travel, disconnect and rejoin. It ran at 77.05 FPS or 12.98 ms over 2,313 intervals, with 76 at or above 18 ms (3.29%). This stock route averaged 48.08 actors and no effect models.
+
+We checked 26,646 focused intervals across 39 complete ten-second windows directly against the Alloy logs. All 13 sessions recorded two visits. There were no lost records, merged updates or texture retries in these windows. Startup, loading, travel, menus and partial windows are excluded. The [earlier baseline comparison](#december-30-cumulative-verification) remains the direct test against the first logger build. The 2× target is still open.
+
+### December 30 UI queue measurements
+
+**The extra UI frame slot delayed the UI.** The faster light-scene result came with an estimated increase of 5.40–5.87 ms in the mean time from the game update marker to the end of the UI viewport on the GPU. The client keeps the original two slots. There is no change to the renderer, driver, graphics settings or player profile.
+
+The game and UI windows have distinct Vulkan devices. CX presents the world and Godot submits the transparent UI. In the pinned UI runtime, `frame_queue_size` sets the frame slots. `swapchain_image_count` requests a minimum number of presentation images. Device limits can change the image count. We varied one setting at a time in private copies on the 3440×1369 secondary screen. Each light walk held 21 actors, 352 animated pieces, zero active effect models, four point shadow maps and four sun cascades.
+
+The [reference walks](#december-30-cumulative-verification) on the updated client averaged 70.92 FPS with 33.15% of intervals taking at least 18 ms. A request for four images instead of three (`5b003e6b33`) gave 70.69 FPS and 469 slow intervals out of 1,414, or 33.17%. Three frame slots with the default image request (`3be57919ef`) gave 75.04 FPS and 554 slow intervals out of 2,252, or 24.60%. These single trials prompted the separate timing check below.
+
+**Time to finish the UI viewport.** Private probes paired the first tick marker, worker queue, UI draw and GPU timestamps by frame and presentation count. The two-slot and three-slot runs read back each measured viewport one and two draws later respectively. The tick marker comes from enqueueing the callback behind the previous UI draw. The viewport CPU start and end markers uniquely matched the original worker draw. Across 78 saved incidents, timing from the update's end to pre-draw agreed with Alloy's log within 0.008 ms.
+
+| UI slots and requested images | Focused intervals | Worker waits over 5 ms | Mean pre-draw to GPU end | Mean tick to GPU end | 95th percentile tick to GPU end |
+|---|---:|---:|---:|---:|---:|
+| 2 slots, 3 images, `735ba32622` | 2,149 | 711 | 19.46–19.70 ms | 33.19–33.43 ms | 42.25–42.49 ms |
+| 3 slots, 3 images, `d745fdef64` | 1,503 | 363 | 25.74–25.97 ms | 38.83–39.06 ms | 53.65–53.88 ms |
+| 2 slots, 2 images, `e236344038` | 2,139 | 709 | 19.54–19.78 ms | 33.34–33.58 ms | 42.51–42.75 ms |
+
+For each sample, we bounded the offset between CPU and GPU clocks over 64 adjacent draws. The viewport GPU start follows its CPU recording start, and GPU completion precedes the worker reading its timestamp. Assuming a stable offset across those 64 draws, all bounds intersected and the widest interval was under 0.252 ms. This measures UI work through the viewport end marker. It does not measure full input-to-display latency or the world window's display time.
+
+With two slots, 696 of 710 long waits with three more frames to observe recurred three frames later. With three slots, 346 of 362 recurred four frames later. Asking for just two presentation images left 709 of 2,139 intervals at or above 18 ms (33.15%). The viewport work itself averaged under 0.010 ms GPU time in all three runs. The different recurrence and readback delay tie the waits to frame buffering without identifying an individual blocking Vulkan call.
+
+**GPU clocks.** Two more private trials matched 116 device samples per route to three full ten-second windows each. The light route (`3730f559d9`, 2,135 focused intervals) measured 8.04 ms of main-thread CPU time in 14.06 ms per frame. The walking crowd (`e18f5ad914`, 1,988 focused intervals, 47.85 actors, 96 effect models) measured 15.04 ms in 15.10 ms. The GPU stayed in P0 at 2,842–2,850 MHz with mean utilization of 79.9% and 76.5% respectively. These device-wide readings at roughly 0.26-second intervals cannot resolve individual stalls. All diagnostic runs are excluded from the cumulative FPS comparison.
+
 ### December 30 cumulative verification
 
 **Crowded gameplay averaged 58.42 FPS on the reference and 65.31 FPS on the update.** That is a 1.118× speedup. The share of intervals taking at least 18 ms fell by 11.59 percentage points, or 62.4% relative to the reference. Twice the reference speed would be 116.83 FPS, or 8.56 ms per frame. The measured 15.31 ms leaves 6.75 ms to remove. This confirms an improvement on the controlled route. It does not establish a twofold gain or predict the exact FPS in a live multiplayer session.

@@ -9,9 +9,13 @@ var disposed := false
 var clock_host_position: Callable
 var clock_sound_position: Callable
 var passive_duration_id := -1
+var _direct_programs := false
 static var scalar_values:=preload("res://systems/native_data/scalar_representation.gd").configured()
 
 func _init(value: Dictionary, services: Dictionary) -> void:
+	# A derived phase can override _word and change a later slot.
+	var script: Script = get_script()
+	_direct_programs = script != null and script.get_base_script() == null
 	state = value
 	providers = services
 
@@ -184,10 +188,17 @@ func stop(requested: int = 1) -> void:
 func passive_duration(bound_model: bool = false) -> bool:
 	# A lasting model with no program stays at phase zero, even after
 	# impact. In that phase finishedF4 can retire the entry, unlike phase 2.
-	if passive_duration_id < 0 or state.retiringE8 or _word(1) != passive_duration_id: return false
+	if passive_duration_id < 0 or state.retiringE8: return false
+	# Only a bound model with no programs can prove all three sentinels
+	# together. Read the live list every time, retaining WORD conversion
+	# and the original lookup order for all other representations.
+	const EMPTY_PROGRAMS := [65535, 65535, 65535]
+	var programs: Variant = state.programsD0 if bound_model and _direct_programs and passive_duration_id == 65535 else null
+	var empty: bool = programs is Array and programs == EMPTY_PROGRAMS
+	if not empty and _word(1) != passive_duration_id: return false
 	if state.programPhaseFa != 2:
 		if not bound_model or state.programPhaseFa != 0 or passive_duration_id != 65535 \
-				or _word(0) != 65535 or _word(2) != 65535 or state.durationFc != 1 \
+				or (not empty and (_word(0) != 65535 or _word(2) != 65535)) or state.durationFc != 1 \
 				or not state.startedF0 or state.finishedF4 or state.closedEc: return false
 	var timers: Array = state.modelRemaining5c
 	return timers[0] == 0 and timers[1] == 0 and timers[2] == 0

@@ -17,6 +17,14 @@ class Inactive extends RefCounted:
 	func gore() -> int: return 2
 	func close() -> void: pass
 
+class ObservedPhase extends "res://systems/visual_phases.gd":
+	var slots: Array[int] = []
+
+	func _word(index: int) -> int:
+		slots.append(index)
+		if index == 1: state.programsD0 = [65535, 65535, 17]
+		return super._word(index)
+
 var failures := []
 var comparisons := 0
 
@@ -117,6 +125,32 @@ func _exercise(pair: Array) -> void:
 		state.modelRemaining5c[i] = 1
 		_declines(fx, "timer %d" % i)
 		state.modelRemaining5c[i] = 0
+	# Each slot is a WORD. The public effect row can replace the array
+	# between ticks or edit one program without changing the binding.
+	var phase = entry.runtime.phase
+	var original: Array = state.programsD0
+	state.programsD0 = [-1, 0x1ffff, 65535.0]
+	_check(phase.passive_duration(true) and not phase.passive_duration(), "bound low words")
+	for index in 3:
+		var prior: Variant = state.programsD0[index]
+		state.programsD0[index] = 0x1fffe
+		_declines(fx, "changed low word %d" % index)
+		state.programsD0[index] = prior
+	state.programsD0 = [1, -1, 2]
+	_check(not phase.passive_duration(true), "changed model-only programs")
+	state.programPhaseFa = 2
+	_check(phase.passive_duration(), "active duration only reads the middle word")
+	state.programsD0 = [1, 0x10001, 2]
+	_check(not phase.passive_duration(true), "changed duration program")
+	state.programPhaseFa = 0
+	state.programsD0 = original
+	_check(phase.passive_duration(true), "original duration restored")
+	state.programsD0 = PackedInt32Array([-1, -1, -1])
+	_check(phase.passive_duration(true), "packed word list")
+	state.programsD0 = original
+	var observed := ObservedPhase.new(state.duplicate(true), {})
+	observed.passive_duration_id = 65535
+	_check(not observed.passive_duration(true) and observed.slots == [1, 0, 2], "live overridden program reads")
 	var sound: Variant = state.sound118
 	state.sound118 = null
 	_declines(fx, "silent")
