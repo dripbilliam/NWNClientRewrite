@@ -1,4 +1,5 @@
 extends Node3D
+const DropTrace = preload("res://tools/alloy/frame_drop.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const Transfer = preload("res://systems/audio_stream_transfer.gd")
 const State = preload("res://systems/world_sound_state.gd")
@@ -319,7 +320,9 @@ func _observe(row: Dictionary,stage: String) -> void:
 	if not closed:client.command(event)
 
 func _process(_delta: float) -> void:
+	DropTrace.mark(DropTrace.WORLD_AUDIO, voices.size())
 	var began:=Timing.begin(); advance(); Timing.finish("callback_audio",began)
+	DropTrace.mark(DropTrace.AFTER_WORLD)
 func advance() -> void:
 	if closed:return
 	_listener()

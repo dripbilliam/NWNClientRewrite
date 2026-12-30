@@ -1881,6 +1881,7 @@ func _profile_process(delta: float) -> void:
 	if closed or retiring: return
 	var phase_began:=FrameProfile.begin()
 	motion.collect_diagnostics=FrameProfile.enabled
+	DropTrace.mark(DropTrace.MOTION)
 	motion.update(delta); stats.simulated_motion_frames+=1
 	FrameProfile.finish("world_motion_update_ms",phase_began)
 	if FrameProfile.enabled:
@@ -1901,6 +1902,7 @@ func _profile_process(delta: float) -> void:
 		FrameProfile.count("count_drive_display_updates", changed_display_xy.size())
 		drive_collision.sync_motion_ids(changed_display_xy)
 		FrameProfile.finish("drive_publish_motion", drive_publish_began)
+	DropTrace.mark(DropTrace.WORLD)
 	var priority_began:=FrameProfile.begin()
 	update_stream_priority()
 	FrameProfile.finish("world_stream_priority_ms",priority_began)
@@ -2071,6 +2073,7 @@ func _profile_process(delta: float) -> void:
 	var pose_updates_before:=int(stats.pose_updates) if FrameProfile.enabled else 0
 	var animation_changes_before:=int(stats.animation_changes) if FrameProfile.enabled else 0
 	var pose_input_began:=FrameProfile.begin()
+	DropTrace.mark(DropTrace.POSE_INPUTS)
 	apply_poses(false, true)
 	FrameProfile.finish("world_pose_inputs_ms",pose_input_began)
 	if FrameProfile.enabled:
@@ -2080,13 +2083,16 @@ func _profile_process(delta: float) -> void:
 		FrameProfile.count("count_pose_unchanged_transforms",pose_evaluations_this_frame-(int(stats.pose_updates)-pose_updates_before))
 		FrameProfile.count("count_pose_animation_changes",int(stats.animation_changes)-animation_changes_before)
 	var combat_began:=FrameProfile.begin()
+	DropTrace.mark(DropTrace.COMBAT)
 	combat.update(delta,desired)
 	FrameProfile.finish("world_combat_update_ms",combat_began)
 	var motion_finish_began:=FrameProfile.begin()
+	DropTrace.mark(DropTrace.FINISH_MOTION)
 	for id in motion.objects:
 		motion.objects[id].visualAnimation=combat.visual_animation(int(id),int(motion.objects[id].animation))
 		motion.finish_frame(id)
 	FrameProfile.finish("world_motion_finish_ms",motion_finish_began)
+	DropTrace.mark(DropTrace.WORLD)
 	FrameProfile.finish("world_poses",phase_began)
 	var readiness_began:=FrameProfile.begin()
 	if desired.has(controlled_id) and not stats.has("controlled_received_ms"): stats.controlled_received_ms=(Time.get_ticks_usec()-opened_at)/1000.0

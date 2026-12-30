@@ -71,10 +71,18 @@ internal static class FrameDropCheck
             Frame(2, 2, 3017);
             log.Begin(2, 3, true)!.Retry();
             Frame(2, 3, 3042);
-            Frame(3, 1, 4000);
-            Frame(3, 2, 4121);
-            Frame(3, 3, 4248);
-            Frame(3, 4, 4268);
+            Frame(4, 1, 3100);
+            for (int i = 1; i <= 1000; ++i)
+            {
+                log.Mark(FrameDropGap.Stage.Tick, 160);
+                log.Mark(FrameDropGap.Stage.EffectVisuals, 37);
+                log.Mark(FrameDropGap.Stage.AfterWorld);
+                Frame(4, i + 1, 3100 + i * 10 - (i % 2) * 2);
+            }
+            Frame(3, 1, 14000);
+            Frame(3, 2, 14121);
+            Frame(3, 3, 14248);
+            Frame(3, 4, 14268);
             // Shutdown must drain this last partial window.
         }
         panel.Close();
@@ -86,14 +94,20 @@ internal static class FrameDropCheck
         var drops = rows.Where(row => row.GetProperty("Kind").GetString() == "drop").ToArray();
         var coverage = rows.Where(row => row.GetProperty("Kind").GetString() == "coverage")
             .Select(row => row.GetProperty("Detail")).ToArray();
-        if (coverage.Length != 3 || coverage[0].GetProperty("all").GetProperty("intervals").GetInt32() != 3 ||
+        if (coverage.Length != 4 || coverage[0].GetProperty("all").GetProperty("intervals").GetInt32() != 3 ||
             coverage[0].GetProperty("all").GetProperty("spellReloads").GetInt32() != 1 ||
             coverage[0].GetProperty("focused").GetProperty("spellReloads").GetInt32() != 0 ||
             coverage[0].GetProperty("focused").GetProperty("customTokens").GetInt32() != 1 ||
             coverage[0].GetProperty("focused").GetProperty("slowFrames").GetInt32() != 1 ||
             coverage[1].GetProperty("all").GetProperty("customTokens").GetInt32() != 0 ||
-            coverage[2].GetProperty("all").GetProperty("atLeast100Ms").GetInt32() != 2 ||
-            coverage[2].GetProperty("all").GetProperty("worstMs").GetDouble() != 127)
+            coverage[2].GetProperty("focused").GetProperty("intervals").GetInt32() != 998 ||
+            coverage[2].GetProperty("all").GetProperty("elapsedMs").GetDouble() != 10000 ||
+            coverage[2].GetProperty("all").GetProperty("engineUpdates").GetInt32() != 1000 ||
+            coverage[2].GetProperty("all").GetProperty("meanEffectEntries").GetDouble() != 37 ||
+            coverage[2].GetProperty("all").GetProperty("slowFrames").GetInt32() != 0 ||
+            coverage[3].GetProperty("all").GetProperty("meanEffectEntries").GetDouble() != 0 ||
+            coverage[3].GetProperty("all").GetProperty("atLeast100Ms").GetInt32() != 2 ||
+            coverage[3].GetProperty("all").GetProperty("worstMs").GetDouble() != 127)
             throw new InvalidOperationException($"Incorrect exposure or focus boundaries: {trace}");
         if (rows.Count(row => row.GetProperty("Kind").GetString() == "gpuAverage") != 1 ||
             drops.Length != 3 || drops[0].GetProperty("SlowFrames").GetInt32() != 2 ||
@@ -143,6 +157,21 @@ internal static class FrameDropCheck
         if (sample.GetProperty("customTokens").GetInt32() != 0 || sample.GetProperty("tlkOverrides").GetInt32() != 0 ||
             sample.GetProperty("stagesMs").TryGetProperty("SpellReload", out _))
             throw new InvalidOperationException("Frame markers survived the presentation boundary.");
+
+        var totals = new long[(int)FrameDropGap.Stage.InDraw];
+        for (int i = 0; i < 2; ++i)
+        {
+            gap.Start(ms, 0, true);
+            gap.Move(FrameDropGap.Stage.AfterWorld, 2 * ms);
+            gap.Move(FrameDropGap.Stage.EffectEvents, 3 * ms);
+            if (i != 0) gap.Move(FrameDropGap.Stage.EffectVisuals, 4 * ms, 37);
+            gap.Move(FrameDropGap.Stage.AfterWorld, (4 + 2 * i) * ms);
+            gap.Move(FrameDropGap.Stage.InDraw, (5 + 2 * i) * ms);
+            gap.Accumulate(totals);
+        }
+        var means = FrameDropGap.StageTimes(totals, 2);
+        if (means["AfterWorld"] != 2 || means["EffectEvents"] != 1 || means["EffectVisuals"] != 1)
+            throw new InvalidOperationException("Incorrect stage attribution across early returns.");
     }
 }
 #endif

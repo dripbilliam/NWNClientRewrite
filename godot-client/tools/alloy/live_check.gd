@@ -454,6 +454,69 @@ func _same_visit(world, visit: Dictionary) -> bool:
 		and world.generation == visit.epoch and world.area_id == visit.area_id \
 		and world.controlled_id == int(visit.controlled.id)
 
+# Optional private trial. Keep the walkers and ordinary gameplay running
+# without polling renderer.stats each frame. The host log owns the timings.
+func _crowd_window(world, visit: Dictionary) -> bool:
+	var window: Window = session.root
+	var screen := window.current_screen
+	if result.functional_only or result.endpoint != "127.0.0.1:5135" or screen < 0 or screen != result.screen \
+			or screen == DisplayServer.get_primary_screen() or window.mode != Window.MODE_WINDOWED \
+			or session.native_point_shadow_limit() != 4 or not _same_visit(world, visit):
+		_fail("Expected private timed crowd check on a secondary window with four shadow maps")
+		return false
+	var original_size := window.size
+	var original_position := window.position
+	var renderer = session._alloy_renderer
+	var last := int(renderer.frame_count)
+	var issue := ""
+	var samples := []
+	_advance("crowd window", 60)
+	window.mode = Window.MODE_MAXIMIZED
+	# Three seconds for the swapchain change, then 36 seconds for at least
+	# two whole ten-second coverage windows free of resizing and loading.
+	for i in 13:
+		await get_tree().create_timer(3.0).timeout
+		if session.closing or not is_processing(): return false
+		if not _same_visit(world, visit) or session._alloy_renderer != renderer or not renderer.world_presented(world, visit.epoch) \
+				or window.current_screen != screen or screen == DisplayServer.get_primary_screen() or window.mode != Window.MODE_MAXIMIZED \
+				or renderer.frame_count <= last or (i > 0 and window.size != Vector2i(samples[0].width, samples[0].height)):
+			issue = "Crowd sample lost its world, presentations or secondary window"
+			break
+		last = int(renderer.frame_count)
+		# Keep full renderer inspection outside the measured intervals.
+		if i != 0 and i != 12: continue
+		var state: Dictionary = renderer.stats()
+		if state.is_empty() or state.generation != visit.generation or state.frames != state.presents \
+				or not state.surfaceAligned or not state.surfaceVisible or state.faults or state.skipped \
+				or not _point_shadows_at_budget(state, 4) or not Presenter.window_sizes_match(state, window.size) \
+				or Vector2i(state.renderWidth, state.renderHeight) != window.size:
+			issue = "Crowd sample lost the native viewport or shadow budget"
+			break
+		samples.append({"frame":state.frames, "actors":state.actors, "poseOwners":state.poseOwners,
+				"atBudget":state.shadows.framesAtBudget, "sun":state.shadows.sunFrames,
+				"effects":state.effectModels, "width":state.width, "height":state.height, "shadows":state.shadows.currentBound})
+	visit.crowdWindow = samples
+	if window.current_screen != screen or screen == DisplayServer.get_primary_screen():
+		_fail("Secondary display changed during the crowd sample")
+		return false
+	window.mode = Window.MODE_WINDOWED
+	window.size = original_size
+	window.position = original_position
+	await get_tree().create_timer(1.0).timeout
+	if session.closing or not is_processing(): return false
+	if not issue.is_empty():
+		_fail(issue)
+		return false
+	var elapsed := int(samples[1].frame - samples[0].frame)
+	if elapsed <= 0 or samples[1].atBudget - samples[0].atBudget != elapsed or samples[1].sun - samples[0].sun != elapsed:
+		_fail("Crowd sample did not maintain shadows for every frame")
+		return false
+	if not _same_visit(world, visit) or window.current_screen != screen or screen == DisplayServer.get_primary_screen() \
+			or window.mode != Window.MODE_WINDOWED or window.size != original_size or window.position != original_position:
+		_fail("Could not restore the secondary crowd window")
+		return false
+	return true
+
 func _check_highlight_style(outline: bool) -> bool:
 	var issue: String = ClassDB.class_call_static(&"NwnAlloy", &"check_highlight_style", session.epoch, int(outline))
 	if issue.is_empty(): return true
@@ -2563,6 +2626,8 @@ func _process(_delta: float) -> void:
 					if not session.closing and is_processing(): _fail(_phases.failure)
 					return
 				if session.closing or not is_processing(): return
+				if OS.get_environment("NWNANALOG_ALLOY_CROWD_SAMPLE") == "1":
+					if not await _crowd_window(session.world, result.visits[0]): return
 				_advance("idle", 30)
 				var idle := await _phases.idle()
 				if session.closing or not is_processing(): return

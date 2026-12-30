@@ -25,7 +25,7 @@ internal sealed class FrameDropLog : IDisposable
     private readonly FrameDropGap _gap = new();
     private long _gapCpu;
     private int _over100;
-    private Coverage _all, _focused;
+    private readonly Coverage _all = new(), _focused = new();
     private long _lastFrame;
     private DateTime _lastUtc;
     private Entry _worst;
@@ -97,14 +97,34 @@ internal sealed class FrameDropLog : IDisposable
 
     // Count even fast intervals so a run with no incidents still shows the
     // workload it exercised. Only the periodic summary allocates a record.
-    private struct Coverage
+    private sealed class Coverage
     {
         internal long Ticks;
         private long _worst;
         private int _count, _slow, _long, _tokens, _overrides, _catalogs, _reloads;
+        private readonly long[] _stages = new long[(int)FrameDropGap.Stage.InDraw];
+        private long _thread, _request, _present, _poses, _models, _entries, _voices, _actors;
+        private int _cpuSamples, _actorSamples, _multipleUpdates, _updates;
 
-        internal void Add(long ticks, FrameDropGap gap)
+        internal void Add(long ticks, FrameDropGap gap, long cpu, long request, long present, LiveArea? area)
         {
+            // ActorCount walks the body table to exclude world items. Sample
+            // it sparsely, keeping the per-frame counts constant time.
+            if (area != null && (_count & 63) == 0)
+            {
+                _actors += area.ActorCount;
+                ++_actorSamples;
+            }
+            _poses += area?.PoseOwners ?? 0;
+            _models += area?.EffectCount ?? 0;
+            _entries += gap.EffectEntries;
+            _voices += gap.Voices;
+            _updates += gap.Updates;
+            if (gap.Updates > 1) ++_multipleUpdates;
+            if (cpu >= 0) { _thread += cpu; ++_cpuSamples; }
+            _request += request;
+            _present += present;
+            gap.Accumulate(_stages);
             Ticks += ticks;
             _worst = Math.Max(_worst, ticks);
             ++_count;
@@ -116,11 +136,28 @@ internal sealed class FrameDropLog : IDisposable
             _reloads += gap.Reloads;
         }
 
-        internal readonly object Snapshot() => new
+        private double? Mean(long value) => _count == 0 ? null : Math.Round((double)value / _count, 3);
+        private double? MeanMs(long ticks) => _count == 0 ? null : Math.Round(ticks * 1000.0 / Stopwatch.Frequency / _count, 3);
+
+        internal object Snapshot() => new
         {
             intervals = _count, elapsedMs = Ms(Ticks), slowFrames = _slow, atLeast100Ms = _long, worstMs = Ms(_worst),
-            customTokens = _tokens, tlkOverrides = _overrides, spellCatalogs = _catalogs, spellReloads = _reloads
+            customTokens = _tokens, tlkOverrides = _overrides, spellCatalogs = _catalogs, spellReloads = _reloads,
+            engineUpdates = _updates, multipleUpdates = _multipleUpdates,
+            actorSamples = _actorSamples, meanActors = _actorSamples == 0 ? (double?)null : Math.Round((double)_actors / _actorSamples, 2),
+            meanPoseOwners = Mean(_poses), meanEffectModels = Mean(_models), meanEffectEntries = Mean(_entries), meanVoices = Mean(_voices),
+            meanThreadCpuMs = _cpuSamples == 0 ? (double?)null : Math.Round(_thread / (double)TimeSpan.TicksPerMillisecond / _cpuSamples, 3),
+            meanUiAndRequestMs = MeanMs(_request), meanPresentMs = MeanMs(_present),
+            meanStagesMs = FrameDropGap.StageTimes(_stages, _count)
         };
+
+        internal void Clear()
+        {
+            Array.Clear(_stages);
+            Ticks = _worst = _thread = _request = _present = _poses = _models = _entries = _voices = _actors = 0;
+            _count = _slow = _long = _tokens = _overrides = _catalogs = _reloads = 0;
+            _cpuSamples = _actorSamples = _multipleUpdates = _updates = 0;
+        }
     }
 
     private void FlushCoverage()
@@ -128,7 +165,8 @@ internal sealed class FrameDropLog : IDisposable
         if (_all.Ticks == 0) return;
         Enqueue(new(_lastUtc, _generation, _lastFrame, "coverage",
             new { all = _all.Snapshot(), focused = _focused.Snapshot() }));
-        _all = _focused = default;
+        _all.Clear();
+        _focused.Clear();
     }
 
     // Keep the pause counter on the same boundary as the interval. PostPresent
@@ -171,8 +209,10 @@ internal sealed class FrameDropLog : IDisposable
         {
             _lastFrame = frame;
             _lastUtc = utc;
-            _all.Add(gap, _gap);
-            if (focused == true && _gap.WasFocused) _focused.Add(gap, _gap);
+            long thread = _gap.ThreadTicks(cpu);
+            _all.Add(gap, _gap, thread, _present - _ui, end - _present, area);
+            if (focused == true && _gap.WasFocused)
+                _focused.Add(gap, _gap, thread, _present - _ui, end - _present, area);
             if (_all.Ticks >= 10 * Stopwatch.Frequency) FlushCoverage();
         }
         _gap.Start(end, cpu, focused);

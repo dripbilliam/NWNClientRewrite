@@ -1,4 +1,5 @@
 extends "res://systems/visual_world.gd"
+const DropTrace = preload("res://tools/alloy/frame_drop.gd")
 # Owns server effect records, phase selection and audio. The live CX area
 # owns every physical model and all of its geometry, motion and resources.
 const Assets=preload("res://systems/native_data/asset_service.gd")
@@ -1273,7 +1274,9 @@ func _reserve_area_visual(definition: Dictionary) -> int:
 	records[next_effect]={"actor":allocation.id,"privateToken":allocation.token,"lifetime":0,"area":true,"definition":definition,"record":{}}
 	return next_effect
 func _process(delta: float) -> void:
+	DropTrace.mark(DropTrace.EFFECT_EVENTS)
 	var began:=Timing.begin(); advance(delta); Timing.finish("callback_effects",began)
+	DropTrace.mark(DropTrace.AFTER_WORLD)
 func observe_source(id: int) -> void:
 	var source: Variant = world.desired.get(id)
 	if source != null:
@@ -1334,6 +1337,7 @@ func advance(delta: float) -> void:
 	creature_voices.advance()
 	Timing.finish("effect_creature_voice_ms",phase)
 	phase=Timing.begin()
+	DropTrace.mark(DropTrace.EFFECT_SOURCES)
 	controlled_id=world.controlled_id; pivots=world.instances; owner_scene.camera=get_viewport().get_camera_3d()
 	# Unresolved events can wait for a different character for many frames.
 	# They still need source observation, but do not invalidate a prepared
@@ -1371,6 +1375,7 @@ func advance(delta: float) -> void:
 			if not route(event): waiting.append(event)
 		queue=waiting
 	Timing.finish("effect_queue_ms",phase)
+	DropTrace.mark(DropTrace.EFFECT_RECORDS)
 	phase=Timing.begin()
 	var started:=0
 	const NO_RECORDS := []
@@ -1413,6 +1418,7 @@ func advance(delta: float) -> void:
 	Timing.finish("effect_records_ms",phase)
 	phase=Timing.begin()
 	if not _waiting_effect_resumes.is_empty(): _resume_bound_owners()
+	DropTrace.mark(DropTrace.EFFECT_VISUALS, entries.size())
 	super._process(delta)
 	Timing.finish("effect_visual_update_ms",phase)
 func _forget(id: int,reason: String) -> void:

@@ -1,4 +1,5 @@
 extends Node
+const DropTrace = preload("res://tools/alloy/frame_drop.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 
 const Core = preload("res://systems/area_environment_state.gd")
@@ -155,9 +156,11 @@ func receive(message: Dictionary) -> bool:
 	return _palette_error.is_empty()
 
 func _process(delta: float) -> void:
+	DropTrace.mark(DropTrace.AREA_ENVIRONMENT)
 	var began:=Timing.begin()
 	_profile_process(delta)
 	Timing.finish("callback_environment",began)
+	DropTrace.mark(DropTrace.AFTER_WORLD)
 func _profile_process(delta: float) -> void:
 	advance(delta)
 	if _area_directions.pending() and direction_calendar_source.is_valid():

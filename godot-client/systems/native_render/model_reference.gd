@@ -1,4 +1,5 @@
 extends Node3D
+const DropTrace = preload("res://tools/alloy/frame_drop.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 signal shadow_attachment_changed
 # Original PartReference owns an independent model. Packed templates keep only
@@ -57,9 +58,11 @@ func synchronize_reference_pose() -> void:
 	var rotation:=anchor.global_basis.orthonormalized().get_rotation_quaternion()
 	model68.global_transform=Transform3D(Basis(rotation),anchor.global_position)
 func _process(_delta: float) -> void:
+	DropTrace.mark(DropTrace.MODEL_REFERENCE)
 	var began:=Timing.begin()
 	_profile_process(_delta)
 	Timing.finish("callback_reference_poses",began)
+	DropTrace.mark(DropTrace.AFTER_WORLD)
 func _profile_process(_delta: float) -> void: synchronize_reference_pose()
 func snapshot() -> Dictionary:
 	return {"resource":original_header.get("model",""),"present":is_instance_valid(model68),"generation":generation,"revision":revision,"failure":failure,"reattachable":original_header.get("reattachable",0)}

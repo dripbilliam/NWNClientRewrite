@@ -1,4 +1,5 @@
 extends Node
+const DropTrace = preload("res://tools/alloy/frame_drop.gd")
 # Native private projectile ownership. Server packets decide spell, target,
 # result and travel time; this owner never computes damage or sends outcomes.
 const State=preload("res://systems/native_data/projectile_state.gd")
@@ -336,7 +337,9 @@ func destroy(s: Dictionary) -> void:
 	if is_instance_valid(s.auxiliaryModel): manager.release_model(s.auxiliaryModel)
 	s.auxiliaryModel=null; s.model=null; s.nodes.clear(); s.node=null; manager.client_dummies.remove(int(s.id)); stats.retired+=1
 func _process(delta: float) -> void:
+	DropTrace.mark(DropTrace.PROJECTILES)
 	var began:=Timing.begin(); advance(delta); Timing.finish("callback_projectiles",began)
+	DropTrace.mark(DropTrace.AFTER_WORLD)
 func advance(_delta: float) -> void:
 	if closed: return
 	prefetch_equipment()

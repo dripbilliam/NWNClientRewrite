@@ -14,6 +14,8 @@ internal sealed class FrameDropGap
         Presenter, Environment, Actors, Effects, Hud, BetweenTicks,
         Nui, Party, Actions, Inventory, Quickbar, Spellbook, SpellCatalog,
         SpellReload, SpellPlayer, Interaction, Map, Panels, CustomToken, TlkOverrides,
+        Motion, PoseInputs, Combat, FinishMotion, EffectEvents, EffectSources,
+        EffectRecords, EffectVisuals, Projectiles, WorldAudio, AreaEnvironment, ModelReference,
         AfterDraw, AfterPresent, InDraw
     }
 
@@ -27,6 +29,10 @@ internal sealed class FrameDropGap
     internal int Overrides { get; private set; }
     internal int Catalogs { get; private set; }
     internal int Reloads { get; private set; }
+    internal int Updates => _updates;
+    internal int EffectEntries { get; private set; }
+    internal int Voices { get; private set; }
+    internal long ThreadTicks(long cpu) => _cpu < 0 || cpu < _cpu ? -1 : cpu - _cpu;
 
     [DllImport("kernel32.dll")]
     private static extern nint GetCurrentThread();
@@ -47,6 +53,7 @@ internal sealed class FrameDropGap
         _foreground = foreground;
         _cpu = cpu;
         _updates = Tokens = Overrides = Catalogs = Reloads = 0;
+        EffectEntries = Voices = 0;
         _limit = -1;
     }
 
@@ -57,6 +64,8 @@ internal sealed class FrameDropGap
         if (next == Stage.TlkOverrides) { ++Overrides; return; }
         if (next == Stage.SpellCatalog) ++Catalogs;
         if (next == Stage.SpellReload) ++Reloads;
+        if (next == Stage.EffectVisuals) EffectEntries = Math.Max(0, limit);
+        if (next == Stage.WorldAudio) Voices = Math.Max(0, limit);
         if (_stage != Stage.InDraw) _ticks[(int)_stage] += now - _since;
         if (next == Stage.Tick)
         {
@@ -67,18 +76,29 @@ internal sealed class FrameDropGap
         _since = now;
     }
 
-    internal object Snapshot(long cpu, bool? foreground)
+    internal void Accumulate(long[] totals)
+    {
+        for (int i = 0; i < _ticks.Length; ++i) totals[i] += _ticks[i];
+    }
+
+    internal static Dictionary<string, double> StageTimes(long[] ticks, int intervals)
     {
         var stages = new Dictionary<string, double>();
-        for (int i = 0; i < _ticks.Length; ++i)
-            if (_ticks[i] > 0) stages[((Stage)i).ToString()] = Math.Round(_ticks[i] * 1000.0 / Stopwatch.Frequency, 3);
+        for (int i = 0; i < ticks.Length; ++i)
+            if (ticks[i] > 0) stages[((Stage)i).ToString()] = Math.Round(ticks[i] * 1000.0 / Stopwatch.Frequency / intervals, 3);
+        return stages;
+    }
+
+    internal object Snapshot(long cpu, bool? foreground)
+    {
         return new
         {
             previousFocused = _foreground, focused = foreground, engineUpdates = _updates,
             customTokens = Tokens, tlkOverrides = Overrides,
+            effectEntries = EffectEntries, voices = Voices,
             maxFps = _limit >= 0 ? _limit : (int?)null,
             threadCpuMs = _cpu < 0 || cpu < _cpu ? (double?)null : (cpu - _cpu) / (double)TimeSpan.TicksPerMillisecond,
-            stagesMs = stages
+            stagesMs = StageTimes(_ticks, 1)
         };
     }
 }
