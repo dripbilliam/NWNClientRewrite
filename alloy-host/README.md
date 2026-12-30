@@ -67,6 +67,25 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### December 30 sustained FPS after redraw changes
+
+**The crowded walk improved from 59.09 to 67.35 FPS (1.14×).** The fraction at or above 18 ms fell by 64.6% relative to the original. For this workload 2× means 118.18 FPS or 8.46 ms per frame. The update is still 6.39 ms over that budget. The lighter route improved from 70.56 to 93.49 FPS (1.33×). Its longest interval increased from 32.53 to 34.20 ms.
+
+This directly compares the [first sustained Alloy logger](https://github.com/dripbilliam/NWNClientRewrite/commit/93fbf8933fa4cb29fb36fa62a9e138297134719e) with [the updated client](https://github.com/dripbilliam/NWNClientRewrite/commit/be9e1ccb865ad2f9eb87407be83f57cda1ccd3a8). We verified 3,082 original and 3,105 updated files against those commits. Each route ran original, updated, updated, original in isolation at 3440×1369 with the normal processor count, uncapped, on the secondary monitor. Four point shadows and four sun cascades were active throughout. These are fresh runs of private walking routes. We did not replay the player's session.
+
+| Route | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Mean CPU on main thread |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Crowd, original | 3,548 | 60.043 | 59.09 | 16.92 | 518 (14.60%) | 27.12 ms | 16.77 ms |
+| Crowd, updated | 4,044 | 60.044 | 67.35 | 14.85 | 209 (5.17%) | 23.36 ms | 14.78 ms |
+| Light, original | 4,239 | 60.080 | 70.56 | 14.17 | 1,397 (32.96%) | 32.53 ms | 8.32 ms |
+| Light, updated | 5,613 | 60.040 | 93.49 | 10.70 | 55 (0.98%) | 34.20 ms | 8.06 ms |
+
+The crowd pairs measured 59.70 versus 67.64 and 58.49 versus 67.06 FPS. The original averaged 47.81 actors, 807.7 animated pieces and 95.91 active effect models. The update averaged 47.94 actors, 809.6 pieces and 95.78 models. The light walks held 21 actors, 352 pieces and zero active effect models. The two updated crowd walks had 4,848 CX presentations and 358 application draws. The two updated light walks had 6,699 presentations and 283 application draws.
+
+Crowd effect processing fell from 2.624 to 1.671 ms, pose inputs from 2.899 to 2.597 ms, motion from 1.574 to 1.267 ms and actor publication and scene advance from 2.168 to 2.074 ms. Protocol work averaged 0.313 ms in the update but took over 2 ms at 47 of 51 saved incident peaks. The single longest interval spent only 0.015 ms in protocol and 6.883 ms on UI and native requests. CX graphics averaged 11.06 ms over the updated crowd walks and overlaps the CPU work.
+
+We checked 24 complete ten-second windows and 17,444 focused intervals against the raw logs and the trial start and end times. No merged updates or lost records were reported. Each session passed travel, disconnect and rejoin. The [installed launcher check](#december-30-application-window-redraws) used a separate stock route. The crowd run suffixes were `0240e6e8b9`, `e697e20135`, `2372e83bb9`, `c26c98834f`. The light suffixes were `11d5cff48b`, `392316615a`, `a4a665855e`, `e85f6f0da2`.
+
 ### December 30 application window redraws
 
 **The light walk improved from 70.93 to 93.94 FPS.** Frames taking at least 18 ms fell from 33.07% to 0.73%. The effect-heavy crowd moved from 66.78 to 67.47 FPS. The order of the runs affected that smaller difference. The crowd still needs about 6.3 ms less per frame to reach the [original matched 2× target](#december-30-normal-processor-count).
