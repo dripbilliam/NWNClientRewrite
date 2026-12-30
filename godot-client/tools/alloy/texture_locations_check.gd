@@ -6,6 +6,15 @@ const SHD := 2069
 
 class ShaderCatalog extends Catalog:
 	var missing_stock: Dictionary = {}
+	var private_visits: Dictionary = {}
+
+	# The extension holds one catalog for both SessionCatalog owners. Each
+	# private visit looks up bindings in its own independently mounted fork.
+	func _binding(name: String, type: int) -> Dictionary:
+		if not private_visits.is_empty():
+			var visit: Variant = private_visits.get(OS.get_environment("NWNANALOG_CHECK_PRIVATE_VISIT"))
+			if visit != null: return visit._binding(name, type)
+		return super._binding(name, type)
 
 	func texture_location(name: String, type: int) -> Variant:
 		var location: Variant = super.texture_location(name, type)
@@ -275,6 +284,28 @@ func send_hand_inputs(catalog) -> bool:
 	OS.set_environment("NWNANALOG_CHECK_HANDS", JSON.stringify(hands))
 	return OS.has_environment("NWNANALOG_CHECK_HANDS")
 
+func mount_private_visits(catalog: ShaderCatalog, path: String) -> bool:
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not check(data is Dictionary and data.get("visits") is Array and data.visits.size() == 2,
+			"Expected two private NWSync visits"): return false
+	var prior := ""
+	for index in 2:
+		var input: Variant = data.visits[index]
+		if not check(input is Dictionary and input.get("nativeDirectory") == "" and input.get("helper") == "" and
+				input.get("hash") is String and input.hash != prior and input.get("cacheDirectory") is String and
+				input.get("storeDirectory") is String and input.storeDirectory.is_absolute_path(),
+				"Invalid private NWSync visit"): return false
+		var visit := catalog.fork()
+		if not check(visit.mount_nwsync(input.hash, input.cacheDirectory, "", "", 40000000, "", input.storeDirectory),
+				"Cannot mount private NWSync visit"): return false
+		var loc: Variant = visit.texture_location("gd_sync_icon", 3)
+		if not check(loc is Array and loc.size() == 10 and loc[0] == 5 and loc[2] == "gd_sync_icon" and
+				loc[7] == 3 and loc[8] == input.hash and str(loc[9]).simplify_path() == input.storeDirectory.simplify_path(),
+				"Missing private NWSync icon location"): return false
+		catalog.private_visits["A" if index == 0 else "B"] = visit
+		prior = input.hash
+	return true
+
 func mount_loading_art(catalog: ShaderCatalog, store: String) -> bool:
 	var manifest := OS.get_environment("NWNANALOG_CHECK_NWSYNC_MANIFEST")
 	var helper := OS.get_environment("NWNANALOG_CHECK_NWSYNC_HELPER")
@@ -418,6 +449,8 @@ func run(root: String, scratch: String) -> bool:
 			var store := OS.get_environment("NWNANALOG_CHECK_NWSYNC_ROOT")
 			var sync_art := not store.is_empty() and not custom_weather and OS.get_environment("NWNANALOG_CHECK_MISSING_NOISE") != "1"
 			if sync_art and not mount_loading_art(catalog, store): return false
+			var private_path := OS.get_environment("NWNANALOG_CHECK_PRIVATE_NWSYNC")
+			if not private_path.is_empty() and not mount_private_visits(catalog, private_path): return false
 			var target_source := preload("res://tools/alloy/cx_interact.gd").Source.new()
 			var cursor := preload("res://tools/alloy/cursor_window.gd").new()
 			var transitions: Array[bool] = []

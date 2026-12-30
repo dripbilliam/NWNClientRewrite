@@ -30,8 +30,8 @@ export async function decodeNWSyncBlob(input,{decompressZstd,maxBytes=MAX_RESOUR
 // Only verified, content-addressed bytes enter the private cache. Original
 // client databases are read-only. No server supplied names become file paths.
 export class NWSyncContent{
- constructor({directory,nativeDirectory=null,fetch:fetchResource=globalThis.fetch,readerFactory=dir=>new NWSyncReader(dir),onDiagnostic=()=>{},onProgress=()=>{},concurrency=4,runGeneralWork=null}={}){
-  if(!directory)throw new Error('NWSync cache directory is unavailable');if(!Number.isInteger(concurrency)||concurrency<1||concurrency>16)throw new Error('Invalid NWSync download concurrency');Object.assign(this,{directory,nativeDirectory,fetchResource,readerFactory,onDiagnostic,onProgress,concurrency,runGeneralWork});this.controller=new AbortController();this.manifests=new Map();this.manifestStorage=new Map();this.pendingBlobs=new Map();this.pendingStorage=new Set();this.ready=new Set();this.nativeBlobs=new Set();this.closed=false;this.downloadedBytes=0;
+ constructor({directory,nativeDirectory=null,nativeStores=null,fetch:fetchResource=globalThis.fetch,readerFactory=dir=>new NWSyncReader(dir),onDiagnostic=()=>{},onProgress=()=>{},concurrency=4,runGeneralWork=null}={}){
+  if(!directory)throw new Error('NWSync cache directory is unavailable');if(!Number.isInteger(concurrency)||concurrency<1||concurrency>16)throw new Error('Invalid NWSync download concurrency');Object.assign(this,{directory,nativeDirectory,nativeStores,fetchResource,readerFactory,onDiagnostic,onProgress,concurrency,runGeneralWork});this.controller=new AbortController();this.manifests=new Map();this.manifestStorage=new Map();this.pendingBlobs=new Map();this.pendingStorage=new Set();this.ready=new Set();this.nativeBlobs=new Set();this.closed=false;this.downloadedBytes=0;
  }
  reader(){if(!this.nativeReader||this.nativeReader.closed)this.nativeReader=this.readerFactory(this.nativeDirectory??this.directory);return this.nativeReader;}
  check(){if(this.closed)throw new Error('Server content loading was cancelled');}
@@ -106,23 +106,27 @@ export class NWSyncContent{
   // rather than opening every blob at admission. Demand still verifies header,
   // decompressed size and SHA1, repairing missing/corrupt files from the repo.
   const local=await this.localInventory();this.check();if(local.has(entry.hash)){this.ready.add(entry.hash);return;}
-  if(this.nativeDirectory&&!this.nativeReadFailed){
-   try{this.nativeInventory??=this.reader().inventory();const hashes=await this.nativeInventory;if(hashes.has(entry.hash)){this.nativeBlobs.add(entry.hash);this.ready.add(entry.hash);return;}}
-   catch{this.nativeReadFailed=true;this.diagnostic('network.nwsync-native-cache-failed','Installed NWSync resource inventory could not be read');}
-  }
+  const hashes=await this.installedHashes();
+  if(hashes?.has(entry.hash)){this.nativeBlobs.add(entry.hash);this.ready.add(entry.hash);return;}
   await this.blob(entry,url);
  }
- async blob(entry,url){
+ async installedHashes(){
+  if(!this.nativeDirectory||this.nativeReadFailed)return null;
+  try{this.nativeInventory??=this.reader().inventory();return await this.nativeInventory;}
+  catch{this.nativeReadFailed=true;this.diagnostic('network.nwsync-native-cache-failed','Installed NWSync resource inventory could not be read');return null;}
+ }
+ async blob(entry,url){return (await this.verifiedBlob(entry,url)).bytes;}
+ async verifiedBlob(entry,url){
   const {hash,size}=entry;if(!validHash(hash))throw new Error('Invalid NWSync content hash');
   if(this.pendingBlobs.has(hash))return this.pendingBlobs.get(hash);
   const work=(async()=>{
-   this.check();let bytes=null;const cached=await this.readCache(path.join('objects',hash),MAX_RESOURCE);if(cached){try{bytes=await this.decoded(cached);if(digest(bytes)!==hash||(size!==null&&bytes.length!==size))throw new Error('Cached content hash does not match');}catch{this.diagnostic('network.nwsync-cache-corrupt','Cached server content failed verification',{hash});bytes=null;}}
+   this.check();let bytes=null,source=null;const cached=await this.readCache(path.join('objects',hash),MAX_RESOURCE);if(cached){try{bytes=await this.decoded(cached);if(digest(bytes)!==hash||(size!==null&&bytes.length!==size))throw new Error('Cached content hash does not match');source=cached;}catch{this.diagnostic('network.nwsync-cache-corrupt','Cached server content failed verification',{hash});bytes=null;}}
    if(!bytes&&this.nativeDirectory&&!this.nativeReadFailed){
-    try{const encoded=await this.reader().blob(hash);if(encoded){const candidate=encoded.subarray(0,4).toString('ascii')==='NSYC'?await this.decoded(encoded):encoded;if(digest(candidate)!==hash||(size!==null&&candidate.length!==size))throw new Error('Installed content hash does not match');bytes=candidate;this.nativeBlobs.add(hash);}}
+    try{const encoded=await this.reader().blob(hash);if(encoded){const candidate=encoded.subarray(0,4).toString('ascii')==='NSYC'?await this.decoded(encoded):encoded;if(digest(candidate)!==hash||(size!==null&&candidate.length!==size))throw new Error('Installed content hash does not match');bytes=candidate;source=encoded;this.nativeBlobs.add(hash);}}
     catch{this.nativeReadFailed=true;this.diagnostic('network.nwsync-native-cache-failed','Installed NWSync content could not be read or verified');}
    }
-   if(!bytes){if(!url)throw new Error('Required NWSync content is not cached and no repository is available');const encoded=await this.download(url,`data/sha1/${hash.slice(0,2)}/${hash.slice(2,4)}/${hash}`,MAX_RESOURCE);bytes=await this.decoded(encoded);if(digest(bytes)!==hash||(size!==null&&bytes.length!==size))throw new Error('Downloaded NWSync content failed hash or size verification');await this.publishVerifiedBlob(hash,encoded);}
-   this.check();if(this.localHashes){const local=await this.localHashes;this.check();local.add(hash);}this.ready.add(hash);return bytes;
+   if(!bytes){if(!url)throw new Error('Required NWSync content is not cached and no repository is available');const encoded=await this.download(url,`data/sha1/${hash.slice(0,2)}/${hash.slice(2,4)}/${hash}`,MAX_RESOURCE);bytes=await this.decoded(encoded);if(digest(bytes)!==hash||(size!==null&&bytes.length!==size))throw new Error('Downloaded NWSync content failed hash or size verification');await this.publishVerifiedBlob(hash,encoded);source=encoded;}
+   this.check();if(this.localHashes){const local=await this.localHashes;this.check();local.add(hash);}this.ready.add(hash);return {bytes,encoded:source};
   })();this.pendingBlobs.set(hash,work);try{return await work;}finally{if(this.pendingBlobs.get(hash)===work)this.pendingBlobs.delete(hash);}
  }
  async findManifest(hash,{advertisement}={}){
@@ -137,9 +141,32 @@ export class NWSyncContent{
   if(!manifest&&this.nativeDirectory&&!this.nativeReadFailed){try{manifest=await this.reader().manifest(hash);}catch{this.nativeReadFailed=true;this.diagnostic('network.nwsync-native-cache-failed','Installed NWSync catalog could not be read');}}
   if(!manifest){if(!url)throw new Error('Required NWSync manifest is not cached and no repository is available');bytes=await this.download(url,`manifests/${hash}`,MAX_MANIFEST);if(digest(bytes)!==hash)throw new Error('Downloaded NWSync manifest failed hash verification');manifest=parseNWSyncManifest(bytes);await this.writeCache(path.join('manifests',hash),bytes);privateManifest=downloaded=true;}
   const entries=[...new Map(manifest.entries.map(e=>[e.hash,e])).values()];let cursor=0;this.progressState={phase:'server-content',manifest:hash,completed:0,total:entries.length};this.publishProgress(true);
-  let failed=false;const workers=await Promise.allSettled(Array.from({length:Math.min(this.concurrency,entries.length)},async()=>{while(!failed&&cursor<entries.length){const entry=entries[cursor++];try{await this.ensureBlob(entry,url);}catch(error){failed=true;throw error;}this.progressState.completed++;this.publishProgress();}}));const failure=workers.find(result=>result.status==='rejected');if(failure)throw failure.reason;this.check();this.publishProgress(true);
+  const receive=async store=>{
+   let failed=false;
+   const workers=await Promise.allSettled(Array.from({length:Math.min(this.concurrency,entries.length)},async()=>{
+    while(!failed&&cursor<entries.length){
+     const entry=entries[cursor++];
+     try{
+      if(store?.needs(entry.hash))await store.write(entry.hash,await this.verifiedBlob(entry,url));
+      else await this.ensureBlob(entry,url);
+     }catch(error){failed=true;throw error;}
+     this.progressState.completed++;this.publishProgress();
+    }
+   }));
+   const failure=workers.find(result=>result.status==='rejected');
+   if(failure)throw failure.reason;
+   this.check();
+  };
+  let storeDirectory='';
+  if(this.nativeStores){
+   // An installed manifest can reference a newly downloaded object. Only use
+   // the original directory when its shard inventory covers all file inputs.
+   const installed=privateManifest?null:await this.installedHashes();
+   storeDirectory=await this.nativeStores.publish(hash,manifest.entries,installed,receive,()=>this.check());
+  }else await receive(null);
+  this.publishProgress(true);
   this.manifestStorage.set(hash,{privateManifest,origin:storageOrigin(url),downloaded});
-  return{name:hash,entries:manifest.entries,catalog:manifest.catalog,hasResource:(name,type)=>manifest.catalog.has(`${name.toLowerCase()}:${type}`),getResource:async(name,type)=>{
+  return{name:hash,...(storeDirectory?{storeDirectory}:{}),entries:manifest.entries,catalog:manifest.catalog,hasResource:(name,type)=>manifest.catalog.has(`${name.toLowerCase()}:${type}`),getResource:async(name,type)=>{
    this.check();const entry=manifest.catalog.get(`${name.toLowerCase()}:${type}`);if(!entry)throw Object.assign(new Error('Resource is not in the selected NWSync manifest'),{code:'RESOURCE_NOT_FOUND'});const data=await this.blob(entry,url);return data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength);
   }};
  }

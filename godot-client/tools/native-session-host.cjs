@@ -348,7 +348,7 @@ if(creationCheck&&process.env.NWN_CREATION_APPLY_DIAGNOSTIC==='1'&&(!debuggerChe
 const creationApplyDiagnostic=creationCheck&&process.env.NWN_CREATION_APPLY_DIAGNOSTIC==='1'?new(require('./native-creation-apply-diagnostic.cjs').CreationApplyDiagnostic)(path.join(project,'reports',run+'.apply')):null;let creationStackWork=null,creationCpuWork=null;
 const worldRadialCapture=actionWorldRadialCheck?new(require('./native-world-radial-capture.cjs').NativeWorldRadialCapture)(path.join(project,'reports',run+'.first-raw-world.json')):null;
 let directPortal,directRawWire=null;
-let session,lobby,browser,server,socket,native,temporary,timer,ending=false,authenticated=false,setupSession=null,snapshotGeneration=-1;
+let session,lobby,browser,server,socket,native,temporary,nativeStores,timer,ending=false,authenticated=false,setupSession=null,snapshotGeneration=-1;
 const creatorAdmissions=new WeakMap();
 let catalogReady=false;
 let settingsBroker,loginProfiles,admissionStopped;
@@ -590,6 +590,17 @@ async function finish(reason){
  if(loadingRecording)report.loadingRecording=await loadingRecording.close({run,sourceSha256:report.sourceSha256,applicationCacheInitiallyEmpty:true,osAndDriverCacheCold:false});
  socket?.destroy();server?.close();
  if(temporary){
+  if(nativeStores){
+   try{
+    // CX can retain a shard handle until the worker process has exited.
+    if(native?.killed&&native.exitCode===null&&native.signalCode===null)
+     await new Promise(resolve=>native.once('exit',resolve));
+    if(native?.pid&&native.exitCode===null&&native.signalCode===null)
+     throw Error('Cannot retire the native NWSync store while the client is running');
+    await nativeStores.close();
+   }
+   catch(error){report.success=false;report.nwsyncStoreCleanup=error.message;}
+  }
   if(recordLoading&&native?.exitCode!==null){try{const owned=await fs.realpath(temporary),prepared=await fs.realpath(path.join(temporary,'prepared'));if(path.dirname(prepared)!==owned||path.basename(prepared)!=='prepared'||!path.basename(owned).startsWith('nwn-native-session-'))throw Error('Prepared cache ownership differs');await fs.rm(prepared,{recursive:true});report.recordingPreparedCacheRemoved=true;}catch(error){if(error.code!=='ENOENT')report.recordingPreparedCacheCleanup=error.message;}}
   await fs.unlink(path.join(temporary,'ticket.json')).catch(()=>{});await fs.rmdir(temporary).catch(()=>{});
  }
@@ -2580,7 +2591,7 @@ async function finish(reason){
  const sourceDescriptor=current=>{
   const archives=[],nwsync=[],seen=new Set(),groups=new Map();
   for(const entry of [...current.resourceResult.resolved].reverse()){
-   if(entry.kind==='nwsync'){nwsync.unshift({hash:entry.name,cacheDirectory,nativeDirectory,helper:path.join(root,'tooling/native/content-reader/nwn-content-reader.exe')});continue;}
+   if(entry.kind==='nwsync'){nwsync.unshift({hash:entry.name,cacheDirectory,nativeDirectory,storeDirectory:entry.resource.storeDirectory,helper:path.join(root,'tooling/native/content-reader/nwn-content-reader.exe')});continue;}
    if(!['nwm','hak'].includes(entry.kind))continue;
    if(typeof entry.resource!=='string')throw Error('This server archive has no native file-backed resource location');
    const key=path.resolve(entry.resource).toLowerCase();if(seen.has(key))continue;seen.add(key);
@@ -3018,7 +3029,7 @@ async function finish(reason){
     throw Error('NWSync transfer escaped the private DM session');
    options.reuseInstalledNWSync=false;
   }
-   const created=await createInstalledNetworkSession({...options,language:activeLanguage,legacyCodepage,gameObjectCacheBits,stockMovementSequence:true,signal,runGeneralWork:generalWork.available()?generalWork.run:null,onServerQueryDebugNetwork:networkApplicationJournal.observeServerQuery(connection,owned),onDiagnostic:d=>{if(report.diagnostics.length<128)report.diagnostics.push(d);sessionFailureJournal.record(d,connection);},persistCharacter:async message=>{
+   const created=await createInstalledNetworkSession({...options,nativeStores,language:activeLanguage,legacyCodepage,gameObjectCacheBits,stockMovementSequence:true,signal,runGeneralWork:generalWork.available()?generalWork.run:null,onServerQueryDebugNetwork:networkApplicationJournal.observeServerQuery(connection,owned),onDiagnostic:d=>{if(report.diagnostics.length<128)report.diagnostics.push(d);sessionFailureJournal.record(d,connection);},persistCharacter:async message=>{
     if(levelClassTrial){report.levelClassTrial.exports++;throw Error('Private Level Class cannot save character data');}
     // Trial exports never enter the vault. Only the two owned Wizard replies are admitted.
     if(macroTrial){
@@ -4119,6 +4130,10 @@ async function finish(reason){
    report.associateCommandRejected={kind:message.kind,operation:message.operation,request:message.requestId};
   if(actionCheck){report.commandErrors??=[];if(report.commandErrors.length>=32)report.commandErrors.shift();report.commandErrors.push({at:Date.now(),kind:message.kind,operation:message.operation,error:error.message});}if(['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:false,reason:error.message}});send({kind:'notice',generation:message.generation,text:error.message});lobby.error=error.message;lobby.emit();});
  const token=crypto.randomBytes(32).toString('hex');temporary=await fs.mkdtemp(path.join(os.tmpdir(),'nwn-native-session-'));
+ if(alloyRenderer){
+  const {NativeManifestStores}=await import('../../electron/nwsync_native_store.mjs');
+  nativeStores=new NativeManifestStores(temporary);
+ }
  server=net.createServer(client=>{
   if(socket){client.destroy();return;}
   socket=client;report.nativeSocketConnected=true;let buffered='';

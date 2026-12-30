@@ -158,7 +158,7 @@ func preparation_cache(): return prepared_store
 func decoded_cache(): return decoder_store
 func bif_index_build_count() -> int:
 	bif_store.mutex.lock(); var count := bif_store.builds; bif_store.mutex.unlock(); return count
-func mount_nwsync(manifest_hash: String, cache_directory: String, native_directory: String="", helper: String="", priority: int=40000000, raw_cache_directory: String="") -> bool:
+func mount_nwsync(manifest_hash: String, cache_directory: String, native_directory: String="", helper: String="", priority: int=40000000, raw_cache_directory: String="", store_directory: String="") -> bool:
 	failure=""
 	var store:=NWSync.new()
 	if not store.configure(cache_directory,native_directory,helper,raw_cache_directory): failure="Native NWSync store is unavailable"; return false
@@ -166,7 +166,8 @@ func mount_nwsync(manifest_hash: String, cache_directory: String, native_directo
 	if manifest.has("error"): failure=manifest.error; store.close(); return false
 	stats.nwsync_manifest_bytes+=int(manifest.get("installed_manifest_export_bytes",0))
 	stats.nwsync_manifest_generation_hits+=int(manifest.get("installed_manifest_generation_hit",false))
-	layers.append({"kind":"nwsync","priority":priority,"serial":layers.size(),"storage_class":5,"store":store,"entries":manifest.entries,"binding_identity":"nwsync:"+str(manifest.identity),"source_name":manifest_hash})
+	layers.append({"kind":"nwsync","priority":priority,"serial":layers.size(),"storage_class":5,"store":store,"entries":manifest.entries,"binding_identity":"nwsync:"+str(manifest.identity),"source_name":manifest_hash,
+		"store_directory":native_directory if store_directory.is_empty() else store_directory})
 	invalidate()
 	layers.sort_custom(func(a,b): return a.priority>b.priority or (a.priority==b.priority and a.serial<b.serial))
 	return true

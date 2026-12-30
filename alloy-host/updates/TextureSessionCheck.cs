@@ -203,6 +203,78 @@ public static unsafe partial class LiveClient
         finally { if (!copy.Image.IsNull) device.Destroy(copy.Image); }
     }
 
+    private static void WaitForCatalogUpload(TexId id)
+    {
+        long deadline = Environment.TickCount64 + 12000;
+        while (!TexRegistry.Resident(id) && !TexRegistry.Final(id))
+        {
+            TexRegistry.Drain();
+            TexRegistry.Tick();
+            if (Environment.TickCount64 >= deadline) throw new TimeoutException(TexRegistry.Note());
+            Thread.Sleep(1);
+        }
+        TexRegistry.CheckCatalogAccess();
+    }
+
+    private static TexId CheckPrivateIcon(SessionCatalog source, CX.Graphics.Rhi.VkBackend device, string visit, TexId previous)
+    {
+        const string key = "NWNANALOG_CHECK_PRIVATE_VISIT", name = "gd_sync_icon";
+        string? prior = Environment.GetEnvironmentVariable(key);
+        int reads = source.RasterReads, locations = source.RasterLocations;
+        TexId id = default;
+        uint texture = 0;
+        ulong handle = 0;
+        Environment.SetEnvironmentVariable(key, visit);
+        try
+        {
+            TexRegistry.SessionSource = source;
+            bool detached = false;
+            try
+            {
+                // The job must open the winning store through its own location callback.
+                id = TexRegistry.Acquire(name, TexKind.Plain, priority: false);
+                WaitForCatalogUpload(id);
+                if (id.IsNull || id == previous || (!previous.IsNull && id.Gen == previous.Gen) ||
+                    source.RasterLocations <= locations || source.RasterReads != reads ||
+                    !TexRegistry.TryResident(id, out texture, out handle) || handle == 0 ||
+                    !VkTextures.Resident(texture) || !device.DescOf(VkTextures.Image((int)texture), out var desc) ||
+                    desc.W != 16 || desc.H != 16 || !TexRegistry.TryMean(id, out var mean))
+                    throw new InvalidDataException($"Private NWSync {visit} failed to upload a fresh {name}. {TexRegistry.Note()}");
+                // The authored A and B TGAs have the same name and dimensions, with distinct solid colors.
+                var expected = visit == "A" ? new System.Numerics.Vector3(240, 170, 20) : new System.Numerics.Vector3(40, 100, 220);
+                if (System.Numerics.Vector3.Distance(mean * 255, expected) > 1 ||
+                    TexLoad.CatalogRaster(source, name) != 3 || source.FileLocation(name, 3).Kind != TexLoadRead.KindNwSync ||
+                    TexRegistry.SourceChanged(id, name, TexKind.Plain))
+                    throw new InvalidDataException($"Private NWSync {visit} loaded the wrong {name} image. Mean={mean}");
+                TexRegistry.CheckCatalogAccess();
+                detached = TexRegistry.ModuleEdge().Detached == 1;
+                if (!detached || !TexRegistry.TryResident(id, out var held, out var retained) ||
+                    held != texture || retained != handle)
+                    throw new InvalidDataException("CX lost the held private icon at module withdrawal.");
+            }
+            finally
+            {
+                if (!id.IsNull) TexRegistry.Release(id);
+                if (!detached) TexRegistry.ModuleEdge();
+                TextureRetirement.Complete();
+            }
+        }
+        finally
+        {
+            try { TexRegistry.SessionSource = null; }
+            finally { Environment.SetEnvironmentVariable(key, prior); }
+        }
+        if (TexRegistry.Valid(id) || VkTextures.Has(texture) || VkTextures.IndexOfHandle(handle) != 0 ||
+            TexRegistry.TextureFiles != null || source.RasterReads != reads)
+            throw new InvalidDataException("CX retained a withdrawn private icon or used a host raster read.");
+        bool answered = NwSyncReader.TryRead("gd_sync_icon"u8, 3, out var bytes, out _, out var status);
+        NativeMemory.Free(bytes);
+        if (answered || status != NwSyncReader.ReadStatus.Closed)
+            throw new InvalidDataException("CX retained the withdrawn private manifest.");
+        Console.WriteLine($"CX private NWSync {visit} {name} TGA 16x16 id={id.Value} resident=true detached=true retired=true closed=true");
+        return id;
+    }
+
     internal static void ExerciseTextureSession(ExtenderLog log, HookService hooks)
     {
         var source = _testFiles ?? throw new InvalidOperationException("Expected a live session");
@@ -254,15 +326,7 @@ public static unsafe partial class LiveClient
                     }
                     if (request == TexKind.Plt && !TexRegistry.EnsureResidentSync(id))
                         throw new InvalidDataException("Synchronous PLT load failed");
-                    long deadline = Environment.TickCount64 + 12000;
-                    while (!TexRegistry.Resident(id) && !TexRegistry.Final(id))
-                    {
-                        TexRegistry.Drain();
-                        TexRegistry.Tick();
-                        if (Environment.TickCount64 >= deadline) throw new TimeoutException(TexRegistry.Note());
-                        Thread.Sleep(1);
-                    }
-                    TexRegistry.CheckCatalogAccess();
+                    WaitForCatalogUpload(id);
                     if ((plt ? source.PltLocations : source.RasterLocations) <= before)
                         throw new InvalidDataException($"CX did not request a file location for {name}");
                     if (!TexRegistry.TryResident(id, out uint texture, out var handle) || handle == 0 ||
@@ -307,6 +371,11 @@ public static unsafe partial class LiveClient
         finally { TexRegistry.SessionSource = null; }
         TextureRetirement.Complete();
         Console.WriteLine("CX shadow reentry and retirement verified.");
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NWNANALOG_CHECK_PRIVATE_NWSYNC")))
+        {
+            var first = CheckPrivateIcon(source, device, "A", default);
+            CheckPrivateIcon(_nextFiles, device, "B", first);
+        }
         if (TexRegistry.InFlight != 0 || TexRegistry.FastInFlight != 0 || device.Faults != 0)
             throw new InvalidDataException("Catalog reopen did not settle.");
         Console.WriteLine("CX native catalog release verified.");
