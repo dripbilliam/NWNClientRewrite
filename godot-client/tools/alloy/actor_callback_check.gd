@@ -49,6 +49,7 @@ func _admit() -> bool:
 	if not _check(not duplicate.is_empty(), "accepted duplicate listener"): return false
 	var state := _stats()
 	var pieces: int = _world.alloy_creature_models[WIZARD_ID].size()
+	if not _check(rigs._bound_parts != null and rigs._bound_parts.body.has(0), "missing bound playback pieces"): return false
 	return _check(_raw.size() == before and pieces > 1 and state.actorEventOwners == pieces
 			and state.cxCallbacks >= _baseline + pieces
 			and rigs._alloy_generation == GENERATION and rigs._alloy_object == WIZARD_ID,
@@ -126,6 +127,7 @@ func _sequence() -> void:
 	if not _admit() or not _playback(): return
 	var first := _actor.get_instance_id()
 	var old_serial: int = _actor.rigs._binding_serial
+	var old_parts: WeakRef = weakref(_actor.rigs._bound_parts)
 	var replacement := _creature(WIZARD_ID)
 	replacement.nativeLifetime = SECOND_LIFETIME
 	replacement.clientKnownLifetime = SECOND_LIFETIME
@@ -133,9 +135,12 @@ func _sequence() -> void:
 	_actor = _world.instances[WIZARD_ID]
 	if not _check(_actor.get_instance_id() != first, "actor ID did not change lifetime") or not _admit(): return
 	var rigs = _actor.rigs
+	if not _check(old_parts.get_ref() == null, "previous lifetime retained its playback pieces"): return
+	var parts: WeakRef = weakref(rigs._bound_parts)
 	var stale: String = ClassDB.class_call_static(BACKEND, &"unbind_actor_events", GENERATION, WIZARD_ID, old_serial)
 	if not _check(old_serial != rigs._binding_serial and not stale.is_empty(), "stale listener removed replacement"): return
 	if not _ok(rigs.unbind_alloy_models(GENERATION - 1, WIZARD_ID)): return
+	if not _check(parts.get_ref() != null and parts.get_ref() == rigs._bound_parts, "stale withdrawal changed playback pieces"): return
 	if not _start_walk(): return
 	_interrupt = true
 	if not _step(0.2) or not _step(0.2) or not _step(0.05): return
@@ -148,6 +153,7 @@ func _sequence() -> void:
 			"explicit stop left CX runs " + str(cleared)): return
 	if not _ok(rigs.unbind_alloy_models(GENERATION, WIZARD_ID)): return
 	if not _ok(rigs.alloy_error): return
+	if not _check(parts.get_ref() == null, "playback pieces retained after unbind"): return
 	var unbound := _stats()
 	if not _check(unbound.actorEventOwners == 0 and unbound.actors == 1, "unsubscribe before destruction"): return
 	var count := _raw.size()

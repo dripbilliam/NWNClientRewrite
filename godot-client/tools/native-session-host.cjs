@@ -2531,7 +2531,9 @@ async function finish(reason){
  if(localCheck){const pinDirectory=async directory=>{for(const entry of await fs.readdir(directory,{withFileTypes:true})){const file=path.join(directory,entry.name);if(entry.isSymbolicLink())throw Error('Linked protocol source cannot be pinned');if(entry.isDirectory())await pinDirectory(file);else if(/\.(?:js|mjs|cjs)$/.test(entry.name)){const relative=path.relative(project,file).replaceAll('\\','/');if(!sourceFiles.includes(relative))sourceFiles.push(relative);}}};for(const directory of ['src','electron'])await pinDirectory(path.join(root,directory));}
  report.sourceSha256={};for(const file of sourceFiles)report.sourceSha256[file]=crypto.createHash('sha256').update(await fs.readFile(trialSource(file))).digest('hex');
  }
- const privateRendererTrial=alloyLiveTrial&&localOnly&&arg('server')==='127.0.0.1:5135'&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1';
+ // A private trial keeps its own install and preferences in both measurement modes.
+ const privateRendererTrial=alloyLiveTrial&&localOnly&&arg('server')==='127.0.0.1:5135';
+ const timedRendererTrial=privateRendererTrial&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1';
  const trialInstall=privateRendererTrial||movieTrial||(loginTrial&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1')
   ?process.env.NWNANALOG_CATALOG_TEST_INSTALL:undefined;
  const install=portableData?startup.install:(trialInstall||path.resolve(root,'../FullDecomp/NwnRootInstall')),userDirectory=startup.userDirectory;
@@ -2544,13 +2546,13 @@ async function finish(reason){
  const policy=nativeSessionEndpointPolicy({isolated:localOnly||localCheck||menuCheck||startupFeatureCheck,loopbackEndpoint});
  const developmentData=process.env.NWN_DEVELOPMENT_DATA;
  const trialProfile=path.join(root,'.cache','alloy-host','trial-profiles',run);
- if(barProfileTrial){
-  if(!/^alloy-join-functional-gui39bar-[a-f0-9]{12}$/.test(run))throw Error('Expected private bar trial name');
+ if(barProfileTrial||timedRendererTrial){
+  if(barProfileTrial&&!/^alloy-join-functional-gui39bar-[a-f0-9]{12}$/.test(run))throw Error('Expected private bar trial name');
   const parent=path.dirname(trialProfile);
   await fs.mkdir(parent,{recursive:true});
-  if(await fs.realpath(parent)!==path.join(await fs.realpath(root),'.cache','alloy-host','trial-profiles'))throw Error('Unexpected bar profile root');
+  if(await fs.realpath(parent)!==path.join(await fs.realpath(root),'.cache','alloy-host','trial-profiles'))throw Error('Unexpected private trial profile root');
   await fs.mkdir(trialProfile);
-  await fs.writeFile(path.join(trialProfile,'cx.cfg'),[
+  await fs.writeFile(path.join(trialProfile,'cx.cfg'),timedRendererTrial?'post.scale=1\n':[
    // DensePerf's acceptance run requires native scene resolution. CX defaults to 90%.
    'post.scale=1','quickbar.replace=true','quickbar.lockslots=true','quickbar.rows=2','quickbar.gapx=17','quickbar.gapy=4',
    'quickbar.compass=true','quickbar.keys=F1 Ctrl+J F3 F4 F5 F6 F7 F8 F9 F10 F11 F12',''
@@ -3149,7 +3151,7 @@ async function finish(reason){
  const noticeTrial=alloyLiveTrial&&process.argv.includes('--server=127.0.0.1:5135')&&
   run.startsWith('alloy-join-functional-gui39notice-')&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1';
  const hudHome=levelStockTrial?startup.settingsDirectory:
-  levelClassTrial||noticeTrial||barProfileTrial||optionsGearTrial||sheetTrial||spellActionTrial||(privateRendererTrial&&trialInstall)||
+  levelClassTrial||noticeTrial||barProfileTrial||optionsGearTrial||sheetTrial||spellActionTrial||privateRendererTrial||
   (alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ITEM_CHECK==='1')?await fs.mkdtemp(path.join(project,'reports',run+'.hud-')):null;
  const browserPath=path.join(hudHome??(loginTrial?startup.settingsDirectory:preMainTrial?path.join(root,'.cache','alloy-host','trial-profiles',run):startup.settingsDirectory),'native-server-browser.json');
  if(preMainTrial){
@@ -4270,7 +4272,8 @@ async function finish(reason){
  if(hudHome){
   // Isolate chooser preferences and layout even with the active archives.
   const prefs=path.join(hudHome,'hud-options.cfg');
-  await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled=false\n[graphics.movies.intro]\nenabled=false\n',{flag:'wx'});
+  const video=timedRendererTrial?'[graphics.video]\nvsync_mode="off"\n':'';
+  await fs.writeFile(prefs,'[graphics.intro.splash]\nenabled=false\n[graphics.movies.intro]\nenabled=false\n'+video,{flag:'wx'});
   nativeArgs.push('--render-preferences='+prefs,'--menu-layout='+path.join(hudHome,'hud-layout.cfg'));
  }
  if(journalModule||playersFixture||serverNuiFixture)nativeArgs.push('--menu-layout='+path.join(fixtureHome,'client','native-menu-layout.cfg'));

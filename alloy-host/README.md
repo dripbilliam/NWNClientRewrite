@@ -6,9 +6,11 @@ The backend creates and updates Alloy records directly. If Alloy cannot start or
 
 Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three phases](GOAL.md#2-mandatory-phase-order) for sequence and [the completion requirements](GOAL.md#19-phase-1-completion-conditions) for acceptance. [The handoff ledger](HANDOFF.md) contains historical results. The live world uses the area’s session catalog. The standalone preview alone opens a KEY file explicitly.
 
-## What remains
+<a id="what-remains"></a>
 
-**29 December 2026 · Phase 3, walking performance.** All 63 native entries in the [function inventory](CX-FUNCTIONS.txt) are verified on v0.18.6. Phase 2 passed the [focused output and gameplay checks](#focused-output-checks-on-v0186). Matched live measurements and any resulting backend changes remain open.
+## Integration status
+
+**29 December 2026 · All three phases complete.** The [function inventory](CX-FUNCTIONS.txt) records 63 verified native integrations. See the [functional checks](#focused-output-checks-on-v0186) and [matched measurements](#walking-measurements-on-v0186). The client uses the stable CX v0.18.6 renderer and native Rust. Godot still hosts the application, networking interface, gameplay state and input services. Only Alloy renders the client.
 
 **Loading screen on the main client.** The server accepted the character, then the client stopped because CX could not open its NWSync source. With [the installed store binding](SessionStore.Bridge.cs), CX loaded, presented and released `ls_arelith` on entry and `ls_loader` on readmission in the offline artSession39e run. The ordinary menu and browser also passed. These checks did not log in to an external server.
 
@@ -16,7 +18,7 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 1. **Updated to v0.18.6.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. Both private DensePerf runs passed with streaming on and off. Across six area entries CX handled inventory tooltips, search, page changes, drag cancellation and Examine. The 16-slot preview and equipment restoration checks also passed.
 2. **Functional checks passed.** The inventory, settings, animation, equipment, spell effects and live area changes passed. Repeated joins also cleared the earlier shutdown, texture and quickbar hover checks.
-3. **Measure performance.** Investigate the walking slowdowns with matched Alloy measurements after the functional checks pass. Verify that improvements preserve gameplay and rendering.
+3. **Walking performance measured.** Matched walking frames averaged 14.62 ms after the change, down from 15.39 ms. The slowest frames can still exceed 16.67 ms. See the coverage and camera-orbit result below.
 
 See [the full phase order](GOAL.md#2-mandatory-phase-order) and [the final acceptance criteria](GOAL.md#20-final-completion-conditions). The [baseline notes below](#direct-integration-status) describe earlier builds.
 
@@ -59,15 +61,38 @@ All seven installed pilot runs (`bladeG`) passed 207 frames each. The authored a
 
 The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with and without 16 animated door removals. Each pair must have identical 67-sample wrist traces. The old comparison of uninterrupted and returning actors by tick belongs to the v0.16.5 build. During the 12-tick withdrawal, gameplay continues at the requested rates and CX has no actor to pace. On v0.18.6 the returning slash starts at 0.200 seconds while the uninterrupted slash has reached 0.232 seconds. Comparing those two poses as if their clocks matched gave a peak wrist difference of 0.795 m.
 
+## Walking measurements on v0.18.6
+
+**What changed in #22.** In `p3-rigdiag-ee5d0e9cd`, about 47 repeated base animation requests per walking frame took 2.91 ms. Finding equipment and dispatching the requests before the main body took 1.53 ms. An actor’s piece indices and attachment scopes are fixed for a given binding. NWNAnalog indexes the existing part records at successful admission and releases those lists at withdrawal. The robe, cloak, wielded items, tail, wings and body still receive their requests in the original order. CX still resolves add-ins and clips and runs its live queue and synchronous callbacks. Repeating a request can change playback, so none are suppressed.
+
+In the follow-up diagnostic `p3-afterdiag-da4004ced`, 47.6 repeated requests per walking frame took 1.27 ms. The equipment portion fell to 0.11 ms and total pose input time fell from 4.95 to 3.24 ms. These diagnostic figures include extra timing calls. The comparison below excludes both instrumented runs.
+
+**Method.** Six private DensePerf sessions used the verified Windows x64 client at `87a7f08f`, CX v0.18.6 with native Rust `A6434245`, and the same trial settings. The only runtime difference between the groups was [the actor input change](../godot-client/systems/model_rigs.gd). The machine had an i7-13700KF and RTX 5070 Ti. Each session used screen 1 on a private desktop, 1280×800 output and scene, VSync off, Full grass at 1×, four point maps and four sun cascades. Detailed profiling was off. Each client travelled, rejoined and shut down with no engine errors, faults, public connections or retained texture references.
+
+The live check recorded each moving interval during the ground click. It also checked all presents during that window, including the wait for movement and settling. [compare_live.cjs](../godot-client/tools/alloy/compare_live.cjs) matched frames by instance count and active NPC paths. Each shared group contributes its smaller sample count, weighted across all its frames. The table gives mean, p95 and p99 in milliseconds. A lower value is better. Coverage is the matched count divided by each side’s full sample count.
+
+| Live interval | Before (ms) | After (ms) | Matched / before / after | Coverage before / after |
+| --- | ---: | ---: | ---: | ---: |
+| Standing | 15.64 / 19.11 / 24.20 | 14.11 / 17.52 / 19.40 | 148 / 360 / 360 | 41.1% / 41.1% |
+| Walking | 15.39 / 19.91 / 22.60 | 14.62 / 18.56 / 20.48 | 113 / 240 / 254 | 47.1% / 44.5% |
+| Camera orbit | 15.34 / 18.31 / 20.86 | 13.82 / 17.54 / 23.20 | 187 / 360 / 360 | 51.9% / 51.9% |
+| Busy movement | 15.65 / 19.08 / 21.35 | 14.07 / 17.59 / 19.82 | 202 / 445 / 484 | 45.4% / 41.7% |
+
+**Interpretation.** Matched walking time fell 5.1% on average and 6.8% at p95. Including every moving frame, the mean fell from 15.66 to 14.10 ms. The three full movement windows per build covered 384 and 434 presents respectively, including stationary intervals. The graphics queue averaged 3.41–3.50 ms per frame across those windows. There is still CPU work in animation requests, movement, publication and recording. Walking p95 exceeds the 16.67 ms budget for 60 FPS. Matched orbit p99 rose from 20.86 to 23.20 ms. Its full-sample p99 went from 20.86 to 20.92 ms. Crowd overlap and short windows limit the conclusions about rare stalls.
+
+**Reproduction.** The reports under the isolated checkout’s `godot-client/reports` use the prefix `alloy-live-p3-`. The trial order was `basea-cf7eb0861`, `baseb-6b9bd3acb`, `partsa-07bfd63c5`, `partsb-2b4d4116d`, `basec-55ce7965f`, `partsc-6aa5b56e3`. Pass the outer JSON reports to `compare_live.cjs --alloy-only` in alternating baseline and changed order. The earlier Alloy b64–b66 captures also used 1280×800, Full grass and four point shadows. Against the new runs, 64 equivalent walking frames matched (30.3% and 25.2%). Their means were 19.15 and 13.87 ms. Those captures predate the CX update, so the six current sessions provide the comparison for this change.
+
+**Functional rechecks.** The installed callback trial `5a5b0bc4` exercised an add-in, a new actor with the same network ID, synchronous reentry and stale unbind. Weak references proved that the old piece list retired and that the new one survived a stale withdrawal. Packed effects `7125ac95` and the shield, bow, dye and restoration in `de354747` passed. Lifetime trial `a86dbc5d` completed 36 swaps and rejected 44 stale requests. The launcher and comparison suites passed 44 tests.
+
 ## Direct integration status
 
 The project builds CX from the pinned sources and the approved standalone bundle. Its managed host runs in the client process through the GDExtension. Server authority and disclosure rules stay in effect across menu, world and area changes.
 
 The backend now supplies accepted animations, resolved actor materials, placements, changed lamps, the area light and fog, and the camera. Normal follow uses the NWN position and the complete scalar-first quaternion, including camera obstruction corrections. Detached mode has its own camera controls and uses their rolled view. The host sets DbCamera directly. Point shadows use the controlled actor's NWN motion position. A missing follow camera during entry delays the first draw until the player has been anchored. An invalid active view fails the session. Standalone startup reads CX’s own skinning setting under the approved exception. The installed crowd check now verifies skinned draw slots, bone motion and visible deformation. Earlier live measurements predate this correction. The client keeps gameplay bones, bounds, attachments and animation events for picking and simulation.
 
-This is incomplete. The client still builds Godot objects and uses its camera for gameplay and input. The area backend submits tiles and palettes. The presenter still checks world and entity lifetimes. Verify new features against actual CX output before counting them as complete. The b83 live check compared camera position, field of view and all three basis axes 366 times over three visits. It confirmed four point shadows, four sun cascades and no Godot directional light. The b81 performance comparison below predates this camera and environment change.
+**Historical client observations through b89.** These notes describe earlier builds with Godot gameplay objects and camera input. The area backend submits tiles and palettes. The presenter still checks world and entity lifetimes. Verify new features against actual CX output before counting them as complete. The b83 live check compared camera position, field of view and all three basis axes 366 times over three visits. It confirmed four point shadows, four sun cascades and no Godot directional light. The b81 performance comparison below predates this camera and environment change.
 
-The gameplay backend also passes the accepted look target, authored part names, angular limits and range to CX. DbAnim owns the rendered head turn and fade. In live check b89, CX reported two actors looking at a target in each of the entry, travel and rejoin samples. The 712, 282 and 280 accepted requests include repeated selections. The isolated scene check verifies that a named look starts and fades out. Live combat and spell effects still need verification.
+The gameplay backend also passes the accepted look target, authored part names, angular limits and range to CX. DbAnim owns the rendered head turn and fade. In live check b89, CX reported two actors looking at a target in each of the entry, travel and rejoin samples. The 712, 282 and 280 accepted requests include repeated selections. The isolated scene check verifies that a named look starts and fades out. The current combat and spell checks are documented above.
 
 The b88 comparison covers three runs per renderer before the head tracking change. At 1280×800 with four active point shadows, live walking averaged 68.6 FPS on Alloy and 73.3 on Godot. Matching instance and moving NPC counts left 44 equivalent walking frames per renderer, averaging 65.8 and 74.0 FPS respectively. The local report `godot-client/reports/alloy-live-compare-b88.html` includes percentiles and both client captures.
 
@@ -87,7 +112,7 @@ From the main project root, with `../FullDecomp/NwnRootInstall/data/nwn_base.key
 pwsh -File ./godot-client/join-native.ps1 -DetailedProfiling off
 ```
 
-The ordinary launcher resolves the game installation relative to the checkout. A nested test checkout looks under a different parent. The 29 December main installation passed the full host checks. The local shortcut `.cache/Play NWNAnalog.cmd` starts this command from the main checkout. In `alloy-menu33-cbed3f84b`, that shortcut reached the menu and server browser on a private secondary display with the normal game data path and exited with code 0.
+The ordinary launcher resolves the game installation relative to the checkout. A nested test checkout looks under a different parent. The 29 December main installation passed the full host checks. The local shortcut `.cache/Play NWNAnalog.cmd` starts this command from the main checkout. In `alloy-menu33-cbed3f84b` and the final `alloy-menu33-47e8472c7` run, that shortcut reached the menu and server browser on a private desktop on the secondary display with the normal game data path and exited with code 0.
 
 **Settings readability.** The ordinary launcher uses the stock `nui_windowh.tga` from the game archive. To keep a loose replacement for one session, use `-StockWindowBackground:$false`. CX controls the panel opacity under **Interface → Windows & HUD → Settings panel opacity**. Its default is 0.97. The separate **See-through while dragging** setting applies during slider changes.
 
@@ -327,6 +352,8 @@ Wait for the trial process to bind UDP 5135 and log `Loading Module: DensePerf` 
 ```powershell
 ./godot-client/join-native.ps1 -AlloyLiveCheck -LocalOnly -Server 127.0.0.1:5135 -ShadowLights 4 -DetailedProfiling off -Run alloy-isolated-check
 ```
+
+Use a fresh run name each time. With the functional check unset, the private trial creates its own CX profile with `post.scale=1` and its own video preferences with VSync off. This keeps the rendered scene at the output size. The private launcher and server in a nested worktree accept the same absolute `NWNANALOG_CATALOG_TEST_INSTALL` directory in either mode. The launcher verifies the local server’s executable, endpoint and module. A timed trial leaves the player’s settings alone. Never run it while another game is open.
 
 For gameplay verification, set `$env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK='1'` in the trial shell before launch. This disables host frame profiling and omits periodic GPU and caster measurements from the test log. CX still maintains its internal counters. Functional reports cannot satisfy a timing comparison. The live check requires every presented camera view to have four fresh sun cascades and the requested point-shadow count.
 

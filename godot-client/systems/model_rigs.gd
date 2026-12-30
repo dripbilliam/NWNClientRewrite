@@ -27,6 +27,32 @@ var _actor_events_bound := false
 var _binding_initial_runs := false
 var _alloy_failure: Callable
 
+# A bound rig has fixed piece indices until withdrawal. Index the source
+# attachments once, including pieces without a local player (CX add-ins).
+# Clip availability, playback requests and callbacks stay live.
+class PlaybackParts:
+	var body := []
+	var wield := []
+	var garments := false
+	var tail_or_wing := false
+	var by_scope := {18: [], 243: [], 253: [], 252: []}
+
+	func _init(models: Array) -> void:
+		for index in models.size():
+			var source: Dictionary = models[index].part_source
+			if source.get("compound_item_playback", false):
+				wield.append(index)
+			if not source.get("follow", true): continue
+			var scope := int(source.get("moving_melee_scope", -1))
+			if index != 0 and by_scope.has(scope):
+				by_scope[scope].append(index)
+			else:
+				body.append(index)
+		garments = not by_scope[18].is_empty() or not by_scope[243].is_empty()
+		tail_or_wing = not by_scope[253].is_empty() or not by_scope[252].is_empty()
+
+var _bound_parts: PlaybackParts
+
 # CX detected a touchdown in a clip with no authored footstep cue.
 func alloy_footfall(generation: int, id: int, binding: int) -> bool:
 	if not _actor_events_bound or generation != _alloy_generation or id != _alloy_object or binding != _binding_serial:
@@ -161,6 +187,8 @@ func bind_alloy_models(generation: int, id: int, pieces: int, failed: Callable =
 	if alloy_error.is_empty():
 		_alloy_failure = failed
 		if admitting_actor:
+			if entities[id].get("creature_playback", false):
+				_bound_parts = PlaybackParts.new(models)
 			# The initial snapshot is now owned by CX. No secondary run,
 			# player, authored event window or pose advances while admitted.
 			for model: Dictionary in models:
@@ -188,6 +216,7 @@ func unbind_alloy_models(generation: int, id: int, resume_gameplay := false) -> 
 					error = "Read retiring actor playback: " + str(runs)
 					break
 				snapshots.append(runs)
+	_bound_parts = null
 	_alloy_generation = -1
 	_alloy_object = -1
 	_alloy_failure = Callable()
@@ -819,24 +848,24 @@ func _auxiliary_clip(model: Dictionary, name: String) -> String:
 		return "default"
 	return ""
 
-func _play_garments(id: int, entry: Dictionary, animated: Array, animation: int, name: String,
+func _play_garments(id: int, entry: Dictionary, animated: Array, pieces: PlaybackParts, animation: int, name: String,
 		speed: float, loop: bool, start_time: float, restart: bool, immediate: bool) -> void:
 	if animation in SKIP_GARMENT_ANIMATIONS:
 		return
 	# Parts sends the robe (18), then the worn cloak (243), before Wield
 	# and the primary body. Their skip list and signed body rate are specific to garments.
 	for scope in [18, 243]:
-		for index in animated:
+		for index in pieces.by_scope[scope] if pieces != null else animated:
 			if index == 0: continue
 			var model: Dictionary = entry.models[index]
-			if not _follows_playback(model) or _playback_scope(model) != scope: continue
+			if pieces == null and (not _follows_playback(model) or _playback_scope(model) != scope): continue
 			var chosen := _auxiliary_clip(model, name)
 			if chosen.is_empty(): continue
 			var rate := _body_playback_speed(entry, model, animation, speed)
 			if rate == 0.0: rate = 1.0
 			if not _play_stock_body(id, index, animation, chosen, rate, loop, start_time, immediate):
 				_play(model, chosen, loop, rate, start_time, restart, true, immediate)
-			if not is_same(entities.get(id), entry): return
+			if not is_same(entities.get(id), entry) or (pieces != null and pieces != _bound_parts): return
 			if model.has("stock_body_owner"):
 				# Only the authoritative body forwards replacement cues.
 				model.stock_body_owner.replacement_weapon_completions.clear()
@@ -1205,16 +1234,16 @@ func _report_missing_clip(id: int, animation: int, name: String) -> void:
 	if not stats.missing_requested_clips.has(missing):
 		stats.missing_requested_clips.append(missing)
 
-func _play_tail_and_wing(id: int, entry: Dictionary, animated: Array, animation: int, name: String,
+func _play_tail_and_wing(id: int, entry: Dictionary, animated: Array, pieces: PlaybackParts, animation: int, name: String,
 		speed: float, loop: bool, start_time: float, restart: bool, immediate: bool) -> void:
 	# 0x14099a300 visits +1f0 (FD), then +1f8 (FC), then the primary.
 	# Each attachment keeps the incoming rate, even on a reversed gait.
 	var rate := 1.0 if speed == 0.0 else speed
 	for scope in [253, 252]:
-		for index in animated:
+		for index in pieces.by_scope[scope] if pieces != null else animated:
 			if index == 0: continue
 			var model: Dictionary = entry.models[index]
-			if not _follows_playback(model) or _playback_scope(model) != scope: continue
+			if pieces == null and (not _follows_playback(model) or _playback_scope(model) != scope): continue
 			var chosen := _auxiliary_clip(model, name)
 			if chosen.is_empty():
 				# Both lookups failed. Leave this player's prior run untouched.
@@ -1224,7 +1253,7 @@ func _play_tail_and_wing(id: int, entry: Dictionary, animated: Array, animation:
 				continue
 			model.erase("missing_tw_clip")
 			_play(model, chosen, loop, rate, start_time, restart, true, immediate)
-			if not is_same(entities.get(id), entry): return
+			if not is_same(entities.get(id), entry) or (pieces != null and pieces != _bound_parts): return
 
 func set_playback(id: int, animation: int, speed: float = 1.0, loop_override: Variant = null, restart: bool = false, side: int = -1, start_time: float = 0.0, immediate: bool = false) -> void:
 	_dispatch_playback(id, animation, speed, loop_override, restart, side, start_time, immediate, speed)
@@ -1251,30 +1280,37 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 		return
 	var loop: bool = entry.loop_map.get(str(animation), animation not in [5, 6, 7, 8, 9]) if loop_override == null else bool(loop_override)
 	var bound := _alloy_generation >= 0 and id == _alloy_object
-	# CX models can resolve add-ins even when they have no Godot player.
-	var animated: Array = entry.animated_models if not bound and entry.has("animated_models") else range(entry.models.size())
+	var pieces := _bound_parts if bound else null
+	var animated: Array
+	if pieces != null:
+		animated = pieces.body
+	elif not bound and entry.has("animated_models"):
+		animated = entry.animated_models
+	else:
+		animated = range(entry.models.size())
 	# CX handles creature requests independently of the optional pose storage.
 	var parts: bool = (alloy_actor_bound(id) or stock_creature_pose) and entry.get("creature_playback", false)
 	var followers: bool = parts and (animated.size() > 1 or (animated.size() == 1 and animated[0] != 0))
-	if followers:
-		_play_garments(id, entry, animated, animation, name, garment_speed, loop, start_time, restart, immediate)
-		if not is_same(entities.get(id), entry): return
+	if (pieces.garments if pieces != null else followers):
+		_play_garments(id, entry, animated, pieces, animation, name, garment_speed, loop, start_time, restart, immediate)
+		if not is_same(entities.get(id), entry) or (pieces != null and pieces != _bound_parts): return
 	# Stock Wield requests the selected clip on the separate item Gobs
 	# before the body. An absent item clip leaves its current run alone.
-	for model_index in animated if bound else entry.get("compound_item_models",[]):
-		if bound and not entry.models[model_index].part_source.get("compound_item_playback", false): continue
+	var items: Array = pieces.wield if pieces != null else (animated if bound else entry.get("compound_item_models", []))
+	for model_index in items:
+		if bound and pieces == null and not entry.models[model_index].part_source.get("compound_item_playback", false): continue
 		_play(entry.models[model_index], name, loop, speed, start_time, restart, true, immediate)
-	if followers:
-		_play_tail_and_wing(id, entry, animated, animation, name, speed, loop, start_time, restart, immediate)
-		if not is_same(entities.get(id), entry): return
+		if pieces != null and pieces != _bound_parts: return
+	if (pieces.tail_or_wing if pieces != null else followers):
+		_play_tail_and_wing(id, entry, animated, pieces, animation, name, speed, loop, start_time, restart, immediate)
+		if not is_same(entities.get(id), entry) or (pieces != null and pieces != _bound_parts): return
 	var replacement_completions: Variant = null
 	var replaced_serial := 0
 	for model_index in animated:
 		var model: Dictionary=entry.models[int(model_index)]
-		if not _follows_playback(model):
-			continue
-		if parts and model_index != 0 and _playback_scope(model) in [18, 243, 253, 252]:
-			continue
+		if pieces == null:
+			if not _follows_playback(model): continue
+			if parts and model_index != 0 and _playback_scope(model) in [18, 243, 253, 252]: continue
 		if not bound and not model.names.has(name) and _deferred_clip(model, name).is_empty():
 			if not model.names.is_empty():
 				_report_missing_clip(id, animation, name)
@@ -1286,7 +1322,7 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 			if model.get("part_source", {}).get("body_playback_rate", model.get("event_source", false)):
 				var previous_serial := int(model.get("play_serial", 0))
 				if _play_stock_body(id, int(model_index), animation, name, rate, loop, start_time, immediate):
-					if not is_same(entities.get(id), entry):
+					if not is_same(entities.get(id), entry) or (pieces != null and pieces != _bound_parts):
 						return
 					if _actor_events_bound and id == _alloy_object: continue
 					var owner: CreatureBodyPlayback = model.stock_body_owner
