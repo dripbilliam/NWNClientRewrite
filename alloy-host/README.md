@@ -67,6 +67,27 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### December 30 scenery updates
+
+**The world receiver spends less time on moving actors. The live walks show no clear FPS gain.** When no prepared metadata is active, only a placeable can contribute to the static scenery counts. The [world receiver](../godot-client/systems/native_render/live_world.gd) can give other types their usual zero contribution directly. It also avoids a progress scan when both the flags and reason are empty and avoids building a temporary record for an already stamped zero. It still removes any previous contribution for that ID, updates the streaming schedule and publishes the actual row. CX, movement, callback order and snapshot acknowledgments are unchanged.
+
+The [scenery test](../godot-client/tools/alloy/scenery_delta_check.gd) covers switching a single ID between an actor and a placeable, a malformed static record, clearing the unresolved reason, movement, scheduling, removal, a prepared full snapshot and a nested update during removal. It and the [session motion check](../godot-client/tools/alloy/session_motion_check.gd) passed on both versions. A separate experiment replacing the snapshot callback checks saved just 4 µs per group of eight. The old, untracked session test referenced a retired label and renderer dependencies. After adapting its setup in a private copy it exited with an access violation on the reference. We did not change the session checks or count this test as passing.
+
+**Data-only comparison.** Six runs compared the two versions in both orders. Each began with 48 synthetic actors and ran 21 batches of 360 four-row updates through the actual world receiver with no assets or rendering. We omitted the first batch from the timings. Across 60 timed batches per version, median time per update fell from 90.34 to 72.61 µs. All six runs produced the same digest of desired rows, counts, revisions, scheduling and retirement state. At one update per 13 frames this difference would save about 0.0014 ms per frame, assuming similar costs.
+
+**Crowded walk.** Four private DensePerf walks compared `93ea4625` to the revised world script. The revision ran first and last. We checked 3,102 files per copy and kept the uncapped 3440×1369 secondary display, four point shadow maps, four sun cascades and identical scene settings.
+
+| Walking crowd | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Protocol per frame |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Reference, `d1284d095c` and `b911e2e681` | 3,916 | 60.055 | 65.21 | 15.34 | 279 (7.12%) | 25.22 ms | 0.337 ms |
+| Revised, `b28149cff6` and `1bd22fd558` | 3,921 | 60.019 | 65.33 | 15.31 | 269 (6.86%) | 29.39 ms | 0.326 ms |
+
+The two reference walks averaged 47.80 actors and 95.78 active effect models. The revised walks averaged 47.92 actors and 95.79 models. The revision was slower in the first pair (63.92 versus 64.84 FPS) and faster in the second (66.74 versus 65.58 FPS). Protocol work exceeded 2 ms at 51 of 55 saved reference peaks and 53 of 56 revised peaks. The worst revised interval (`1bd22fd558`, frame 1031) included 14.223 ms between ticks, 0.016 ms of protocol work and no measured GC pause.
+
+**Light control and installed launcher.** With 21 actors, 352 animated pieces and no active effect models, the reference (`eea1f7db65`, `346354f650`) gave 70.90 FPS or 14.10 ms per frame. Of 4,258 intervals, 1,413 (33.18%) took at least 18 ms. The revision (`11dcaebeda`, `6ff3e2c705`) gave 70.60 FPS or 14.17 ms, with 1,404 of 4,239 (33.12%) at or above 18 ms. The [periodic UI wait](#december-30-ui-queue-measurements) remains. The installed launcher (`a57a8cfdd1`) averaged 75.15 FPS or 13.31 ms on the stock route with 48.03 actors and no active effect models. Of its 2,257 intervals, 149 (6.60%) reached 18 ms.
+
+We checked 18,591 focused intervals across 27 complete ten-second windows against the raw Alloy records. All nine sessions passed travel, disconnect and rejoin. There were no lost records, texture retries or combined updates in these windows. We excluded startup, menus, travel, loading and partial windows. The [direct comparison against the original logger](#december-30-baseline-recheck) remains the measure of cumulative progress toward 2×.
+
 ### December 30 baseline recheck
 
 **Crowded walking improved from 59.26 to 65.18 FPS (1.10×).** The slow-frame rate fell by 56.1% relative to the reference. Doubling this reference would require 118.52 FPS or 8.44 ms per frame. The measured 15.34 ms leaves 6.90 ms to remove.

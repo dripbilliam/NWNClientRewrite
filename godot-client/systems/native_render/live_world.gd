@@ -2574,6 +2574,10 @@ func pending_continuous_plan(inflight: Dictionary,before_control: bool,owner_slo
 		group.append(entry.object)
 	return plan
 func base_scenery_contribution(id: int,wanted: Dictionary) -> Dictionary:
+	# Only placeables can contribute to either static or unresolved counts.
+	# Keep prepared classifications authoritative during snapshot admission.
+	if _boundary_received_metadata.is_empty() and int(wanted.object.get("objectType",0))!=9:
+		return {"flags":0,"reason":""}
 	var prepared:=_received_row_metadata(wanted.object)
 	var classification: Dictionary=prepared.classification if not prepared.is_empty() else BaseScenery.classify(wanted.object,area_id);var flags:=0;var reason:=""
 	if classification.base:
@@ -2585,6 +2589,7 @@ func base_scenery_contribution(id: int,wanted: Dictionary) -> Dictionary:
 		if wanted.object.has("staticState"):flags|=1|64;reason=str(classification.reason)
 	return {"flags":flags,"reason":reason}
 func base_scenery_adjust(flags: int,reason: String,amount: int) -> void:
+	if flags==0 and reason.is_empty():return
 	for index in BASE_SCENERY_PROGRESS_FIELDS.size():
 		if flags&(1<<index):base_scenery_progress_counts[BASE_SCENERY_PROGRESS_FIELDS[index]]+=amount
 	if not reason.is_empty():
@@ -2605,7 +2610,7 @@ func base_stream_note_desired(id: int,wanted: Dictionary) -> void:
 		if not pose.is_empty():base_stream_schedule.update(id,str(wanted.key),pose.position)
 	else:base_stream_schedule.erase(id)
 func base_scenery_population_tag(wanted: Dictionary) -> Array:
-	if wanted.is_empty():return []
+	if wanted.is_empty() or wanted.get("base_progress_flags",-1)==0:return []
 	var contribution: Dictionary={"flags":wanted.base_progress_flags,"reason":wanted.base_progress_reason} if wanted.has("base_progress_flags") else base_scenery_contribution(int(wanted.object.id),wanted)
 	var flags:=int(contribution.flags)&(1|32|64)
 	return [flags,contribution.reason,str(wanted.key)] if flags!=0 else []
