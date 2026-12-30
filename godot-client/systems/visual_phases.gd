@@ -181,14 +181,16 @@ func stop(requested: int = 1) -> void:
 	if state.attached114:
 		_call("detach", [state])
 
-func passive_duration() -> bool:
-	# Native duration programs other than alpha and colour have no tick
-	# callback. Sound follows the owner separately. Keep timers and retirement live.
-	if passive_duration_id >= 0 and state.programPhaseFa == 2 \
-			and not state.retiringE8 and _word(1) == passive_duration_id:
-		var timers: Array = state.modelRemaining5c
-		return timers[0] == 0 and timers[1] == 0 and timers[2] == 0
-	return false
+func passive_duration(bound_model: bool = false) -> bool:
+	# A lasting model with no program stays at phase zero, even after
+	# impact. In that phase finishedF4 can retire the entry, unlike phase 2.
+	if passive_duration_id < 0 or state.retiringE8 or _word(1) != passive_duration_id: return false
+	if state.programPhaseFa != 2:
+		if not bound_model or state.programPhaseFa != 0 or passive_duration_id != 65535 \
+				or _word(0) != 65535 or _word(2) != 65535 or state.durationFc != 1 \
+				or not state.startedF0 or state.finishedF4 or state.closedEc: return false
+	var timers: Array = state.modelRemaining5c
+	return timers[0] == 0 and timers[1] == 0 and timers[2] == 0
 
 # Update140971a80..140971e10. Unsigned milliseconds and physical pointer alias
 # comparisons are retained, including callback-driven field replacement.

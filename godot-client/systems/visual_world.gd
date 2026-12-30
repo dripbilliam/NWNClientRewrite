@@ -337,7 +337,7 @@ func _advance_bound_duration(_entry: Dictionary, _delta: float) -> int:
 # whose last published status still matches every observable field.
 static func _duration_status_current(entry: Dictionary, state: Dictionary) -> bool:
 	var previous: Variant = entry.get("status_fields")
-	return previous != null and previous[0] == 2 and is_same(previous[1], state.finishedF4) \
+	return previous != null and is_same(previous[0], state.programPhaseFa) and is_same(previous[1], state.finishedF4) \
 		and is_same(previous[2], state.closedEc) and is_same(previous[3], state.attached114)
 
 func _passive_followers(_entry: Dictionary, _ids: Array, _next: int, _delta: float) -> int:

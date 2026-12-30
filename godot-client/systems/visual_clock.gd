@@ -38,11 +38,17 @@ static func whole_step(now: float, previous: float) -> int:
 	return int(fmod(now - previous, 4294967296.0)) & 0xffffffff
 
 # With no tick callback or model timers, keep the same fractional clock
-# and follow the host. Phase 2 cannot announce retirement.
-func advance_passive(delta: float, host: Node3D) -> bool:
-	if closed or not started or runtime == null or runtime.disposed or not runtime.passive_duration():
-		return false
+# and follow the host. The owner has already verified the native sound writer.
+func advance_passive(delta: float, host: Node3D, visual = null) -> bool:
+	if closed or not started or runtime == null or runtime.disposed: return false
 	var sound: Variant = runtime.state.sound118
+	var model_only: bool = runtime.state.programPhaseFa == 0
+	# Keep silent rows on the existing quiet clock and leave custom host
+	# reads on the ordered path. Never carry a binding across a callback.
+	if model_only and (sound == null or visual == null or visual.closed or not is_same(visual.phase, runtime) \
+			or not is_same(visual.state, runtime.state) or runtime.clock_host_position != visual._phase_host_position):
+		return false
+	if not runtime.passive_duration(model_only): return false
 	if sound != null and (not runtime.clock_sound_position.is_valid() or not runtime.clock_host_position.is_valid()):
 		return false
 	last_native_quiet = false

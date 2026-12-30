@@ -924,7 +924,7 @@ func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
 	if runtime == null or runtime.pending_geometry or not runtime._ordinary_phase_host_read or runtime._target_id != actor or runtime._target_token != 0:
 		return DurationStep.DECLINED
 	var state := runtime.state
-	if state.target54 != actor or state.programPhaseFa != 2 or not state.updateProgramD8 \
+	if state.target54 != actor or (state.programPhaseFa != 2 and state.programPhaseFa != 0) or not state.updateProgramD8 \
 			or not state.attached114 or is_instance_valid(state.proceduralB8):
 		return DurationStep.DECLINED
 	var received: Variant = world.desired.get(actor)
@@ -936,14 +936,14 @@ func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
 	var clock: EffectClock = runtime.clock
 	# 0x140972090 has exactly two ticking program types. A passive duration
 	# with no timer or observable selection still advances its own clock.
-	if runtime._duration_type != 5 and runtime._duration_type != 6:
+	if state.programPhaseFa == 0 or (runtime._duration_type != 5 and runtime._duration_type != 6):
 		# Never extend a shared admission past an arbitrary sound writer.
 		# Even an empty SoundDuration usually has a live +0x118 handle.
 		if state.sound118 != null and (not is_instance_valid(world_audio) \
 				or world_audio.get_script() != Runtime.NativeEffectAudio \
 				or runtime.phase.clock_sound_position != world_audio.move_visual_clock):
 			return DurationStep.DECLINED
-		if not clock.advance_passive(delta, pivot): return DurationStep.DECLINED
+		if not clock.advance_passive(delta, pivot, runtime): return DurationStep.DECLINED
 		if not cached.selection_candidates.is_empty() and _needs_selection(cached.selection_candidates, _selection_type(state)):
 			return DurationStep.UPDATED
 		return DurationStep.PASSIVE
@@ -1015,7 +1015,7 @@ func _passive_followers(first: Dictionary, ids: Array, next: int, delta: float) 
 		if state.sound118 != null and runtime.phase.clock_sound_position != sound_writer: break
 		if proven_type >= 0 and _selection_type(state) != proven_type: break
 		var clock: EffectClock = runtime.clock
-		if not clock.advance_passive(delta, pivot): break
+		if not clock.advance_passive(delta, pivot, runtime): break
 		index += 1
 	return index - next
 

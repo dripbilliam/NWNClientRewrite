@@ -76,8 +76,12 @@ The private 5135 trial used the original DensePerf module (`fec1d0e6`) with the 
 | Original crowd, 5f215af9cc and 6d5cecd868 | 4,558 | 60.034 | 75.92 | 13.17 | 135 | 2.855 ms |
 | Heavy baseline, 138f21f74b and 600fe00369 | 3,553 | 60.068 | 59.15 | 16.91 | 557 | 2.888 ms |
 | Heavy with clock reads by value, 0be0287130 and ea249b523b | 2,928 | 50.049 | 58.50 | 17.09 | 519 | 2.832 ms |
+| Heavy, same build between trials, 3d8aa2725a | 1,779 | 30.016 | 59.27 | 16.87 | 234 | 2.841 ms |
+| Heavy with retained effect bindings, 61402ea933 and b388ad6b86 | 3,201 | 50.052 | 63.95 | 15.64 | 278 | 2.754 ms |
 
 The new bridge returns the two floats supplied by `DbAnim.GetAnimation` as a value. Each query still reads the current CX owner, run and add-in chain. In nine alternating batches of 25,000 queries per interface against the same active add-in, median time per call was 0.324 µs with the value and 0.748 µs with the writable array. The live trials show no overall FPS improvement from this change alone. The actor callback, withdrawal, add-in, part pose, equipment clock and bound playback checks exercise the installed data.
+
+For effects with no program, NWNAnalog can use a still-valid actor binding when the sound writer and host reader are known and there are no timers or pending callbacks. Each clock and sound position still advances. The [duration check](../godot-client/tools/alloy/retained_duration_check.gd) covers expiry, sound, changes of actor during a callback and return to ordinary processing. Across the two runs surrounding the comparison, visual effect updates averaged 1.736 ms against 2.636 ms on the intervening run. The two optimized runs had no missing presents or intervals above 30 ms in the measured windows.
 
 **What changed in #22.** In `p3-rigdiag-ee5d0e9cd`, about 47 repeated base animation requests per walking frame took 2.91 ms. Finding equipment and dispatching the requests before the main body took 1.53 ms. An actor’s piece indices and attachment scopes are fixed for a given binding. NWNAnalog indexes the existing part records at successful admission and releases those lists at withdrawal. The robe, cloak, wielded items, tail, wings and body still receive their requests in the original order. CX still resolves add-ins and clips and runs its live queue and synchronous callbacks. Repeating a request can change playback, so none are suppressed.
 
