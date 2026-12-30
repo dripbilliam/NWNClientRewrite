@@ -61,6 +61,23 @@ func _verify_pick(actor: Actor) -> void:
 	var end := mesh.to_global(Vector3(0.2, -2, -0.2))
 	var point: Variant = Scene.mesh_hit(mesh, parts[0].data, mesh.global_transform, Scene.native(origin), Scene.native(end))
 	_check(point is Array and Scene.engine(point).is_equal_approx(target), "projectile triangle")
+	_check(mesh.mesh == null and mesh.layers == 0, "pick anchor must have no render surface")
+	_check(not mesh.is_transform_notification_enabled(), "empty anchor still submits transforms")
+	var initial := actor.transform
+	var local_pick := actor.global_transform.affine_inverse() * mesh.global_transform
+	var shown := mesh.visible
+	for step in 3:
+		mesh.visible = step != 1
+		actor.transform = Transform3D(Basis(Vector3.UP, 0.5 * step), Vector3(5 + step, 1, 2))
+		var expected := actor.global_transform * local_pick
+		_check(mesh.global_transform.is_equal_approx(expected), "moving pick anchor " + str(step))
+		var from := Scene.native(expected * Vector3(0.2, 2, -0.2))
+		var to := Scene.native(expected * Vector3(0.2, -2, -0.2))
+		var moved: Variant = Scene.mesh_hit(mesh, parts[0].data, mesh.global_transform, from, to)
+		_check(moved is Array and Scene.engine(moved).is_equal_approx(expected * Vector3(0.2, 0, -0.2)),
+			"moving projectile triangle " + str(step))
+	mesh.visible = shown
+	actor.transform = initial
 	var registry := Registry.new()
 	root.add_child(registry)
 	registry.bind_alloy_pointer(Callable())

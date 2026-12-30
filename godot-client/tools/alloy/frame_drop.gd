@@ -10,6 +10,10 @@ enum { TICK, PROTOCOL, SESSION, OBSERVATION, BEFORE_WORLD, WORLD, AFTER_WORLD,
 
 static var active := false
 
+# Observe real application draws only. A native present does not require one.
+static func before_draw() -> void:
+	mark(PRE_DRAW_TO_TICK)
+
 static func begin(in_world: bool) -> void:
 	active = in_world and ClassDB.class_call_static(&"NwnAlloy", &"frame_drop_stage", TICK, Engine.max_fps) == 1
 

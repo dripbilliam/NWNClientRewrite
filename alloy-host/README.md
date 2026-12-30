@@ -67,6 +67,32 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### December 30 application window redraws
+
+**The light walk improved from 70.93 to 93.94 FPS.** Frames taking at least 18 ms fell from 33.07% to 0.73%. The effect-heavy crowd moved from 66.78 to 67.47 FPS. The order of the runs affected that smaller difference. The crowd still needs about 6.3 ms less per frame to reach the [original matched 2× target](#december-30-normal-processor-count).
+
+**What changed.** CX presents the game before the engine submits its separate transparent application window. Even an identical follow FOV used to resend the camera projection, and moving CPU picking anchors with no mesh queued rendering transforms. The backend now avoids the identical FOV setter outside interpolation and suppresses renderer notifications only on these empty anchors. Their current global transforms remain available for picking. CX still receives the frame inputs and renders the world, effects, shadows and HUD.
+
+After a successful, aligned native presentation and the HUD callbacks, the engine can reuse an unchanged transparent surface. This uses the engine's own change and force-redraw checks with zero idle delay. It requires a single focused, drawable, uncapped window with VSync off. Resize, loss of focus, retirement, errors and shutdown cancel reuse. A scheduled preview, screenshot, draw listener, loading screen or options page keeps ordinary drawing. The private timing observer only records actual draws. The engine's prior idle policy is respected and normal drawing is restored at the next presenter tick. A refresh at least every 250 ms services deferred releases. No CX, quality, logging threshold, frame cap or saved setting changed.
+
+**Matched walks.** Both versions used the normal launcher processor count, 3440×1369 on the secondary monitor, four point shadow maps, four sun cascades and the same private DensePerf modules. Controls used [189ca461](https://github.com/dripbilliam/NWNClientRewrite/commit/189ca4613e83b613b552e870c0045fc1d6c83a72) with the application draw counter and a post-walk callback check. FPS uses the total focused intervals divided by their elapsed time. CX presents and application window draws cover the longer walks, including partial windows.
+
+| Walk | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | CX presents | Application draws |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Light, prior | 4,258 | 60.034 | 70.93 | 14.10 | 1,408 (33.07%) | 32.41 ms | 5,120 | 5,120 |
+| Light, updated | 5,639 | 60.030 | 93.94 | 10.65 | 41 (0.73%) | 33.44 ms | 6,701 | 283 |
+| Crowd, prior | 8,019 | 120.079 | 66.78 | 14.97 | 456 (5.69%) | 30.47 ms | 9,604 | 9,604 |
+| Crowd, updated | 8,102 | 120.085 | 67.47 | 14.82 | 446 (5.50%) | 24.80 ms | 9,708 | 658 |
+| Installed, stock | 2,479 | 30.030 | 82.55 | 12.11 | 24 (0.97%) | 33.18 ms | 2,970 | 176 |
+
+The light route held 21 actors, 352 animated pieces and no active effect models. Both updated walks exceeded 93 FPS. The light route's worst interval was 1.03 ms longer. A pre-draw marker now fires only when an application draw occurs, so marker frequency cannot measure game FPS.
+
+The crowd averaged 47.34 versus 48.20 actors, 800.3 versus 814.5 animated pieces and 95.57 versus 95.87 active effect models. In the first group, with the update first and last, the prior and updated versions measured 67.13 and 66.92 FPS. In the reverse order they measured 66.43 and 68.02 FPS. The combined change was about 1%. Updated main-thread CPU time averaged 14.71 ms. CX graphics time averaged 11.05 ms over the walks. These overlap, and both exceed the 8.50 ms target. The installed launcher used the stock route with 47.32 actors and zero active effect models.
+
+**Checks.** All 13 sessions passed the live presentation, draw callback, travel, disconnect and rejoin checks. The raw logs contained 39 complete ten-second windows with 28,497 focused intervals, no merged updates, texture retries or dropped records. Only generation one windows wholly inside the walk were counted. The callback check runs after timing and uses the same post-draw await as capture without reading or writing images. Earlier diagnostic assertions failed because a previous draw's deferred signal can already be queued, and because even an unchanged client can take two ticks to deliver a signal. Those attempts are excluded. The final check measures next-tick submission independently from callback arrival. Focused tests also covered caps, draw listeners, idle policy restoration, follow movement at constant and changing FOV, hidden and moving CPU hit geometry and rig inputs. Pixel output and physical input-to-display latency were not measured.
+
+Crowd trials in order were `a0ef9f8726`, `21dda27368`, `1048a052d1`, `968e1c3f63`, `00aeebc91b`, `5313d51d37`, `7fdb8d650b`, `6788f8ab5b`. Light trials were `57b1223a71`, `14d093388d`, `6aa05281c8`, `df2a3bfaa0`, with the update in the middle. The installed run was `e4c35d88f7`.
+
 ### December 30 normal processor count
 
 **The walking crowd improved from 58.82 to 65.43 FPS (1.11×).** The proportion of frames taking at least 18 ms fell from 15.71% to 6.41%, a relative reduction of 59.2%. Both pairs improved. The 2× target for this reference is 117.63 FPS or 8.50 ms per frame. The gap is still 6.78 ms.

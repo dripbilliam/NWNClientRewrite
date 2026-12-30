@@ -309,7 +309,10 @@ func apply_alloy_follow(value: Array) -> void:
 	_alloy_prepared = false
 	_alloy_solved = true
 	_alloy_cut_pending = false
-	camera.fov = value[14]
+	# Camera3D forces a new projection even for the same field of view.
+	# Preserve the notification when physics interpolation is active.
+	if camera.fov != value[14] or camera.is_physics_interpolated_and_enabled():
+		camera.fov = value[14]
 	_apply_follow_view(_follow_transform(), Vector3(value[15], value[17], -value[16]))
 
 func _follow_transform() -> Transform3D:

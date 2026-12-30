@@ -350,6 +350,9 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 	# Rig bindings and EntityRegistry keep a typed anchor, with only the
 	# shared CPU triangles. No draw surface, skeleton, material or caster.
 	mesh.layers = 0
+	# This anchor never has a Godot mesh. Keep its live global transform for
+	# CPU hits without queuing transform notifications for an empty draw RID.
+	mesh.set_notify_transform(false)
 	mesh.set_meta("native_pick_geometry", geometry)
 	mesh.set_meta("native_pick_bounds", geometry.bounds)
 	if not source_facts.is_empty(): provenance.back().pick_geometry = geometry

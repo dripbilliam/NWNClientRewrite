@@ -61,6 +61,7 @@ var frame_count: int:
 	get: return _frames
 var debug_selector
 var _root: Window
+var _redraw := preload("res://tools/alloy/application_redraw.gd").new()
 # Coalesce publication, placement and gameplay draw changes until the frame.
 # A full snapshot finishes installing its poses after its state signals.
 var _prop_dirty: Dictionary[int, bool] = {}
@@ -169,6 +170,8 @@ func configure(viewport: Window) -> String:
 	_profile = OS.get_cmdline_user_args().has("--alloy-live-check") and not functional_check
 	_root = viewport
 	_root.disable_3d = true
+	_root.focus_exited.connect(_redraw.cancel)
+	_root.size_changed.connect(_redraw.cancel)
 	process_priority = 999999
 	return ""
 
@@ -195,6 +198,7 @@ func _sync_software_pointer(owner: int) -> bool:
 func _accept(reply: Variant) -> bool:
 	if reply is String and reply.is_empty(): return true
 	if _fault.is_empty():
+		_redraw.cancel()
 		_fault = "Alloy failed • " + str(reply).left(1600)
 		printerr(_fault)
 		set_process(false)
@@ -2429,6 +2433,7 @@ func _sync_highlights(world, registry, camera: Camera3D, ui) -> bool:
 
 func retire(owner: Node = null) -> void:
 	if _owner_id == 0 or (owner != null and owner.get_instance_id() != _owner_id): return
+	_redraw.cancel()
 	if _loading_owner < 0: release_loading()
 	loading_covers_world = false
 	_release_level()
@@ -2511,6 +2516,7 @@ func retire(owner: Node = null) -> void:
 		_retired_observation.transparent_bg = _root.transparent_bg
 
 func _exit_tree() -> void:
+	_redraw.cancel()
 	_shutdown_renderer()
 	if cursor_window != null:
 		_accept(cursor_window.close())
@@ -2676,6 +2682,7 @@ func _loading_input(event: InputEventMouse) -> bool:
 	return true
 
 func _process(delta: float) -> void:
+	_redraw.restore()
 	DropTrace.mark(DropTrace.PRESENTER)
 	var session := get_tree()
 	if session.get("closing") or not _fault.is_empty(): return
@@ -2900,6 +2907,14 @@ func _area_frame(session, world, settings, delta: float) -> void:
 			checked_position = focus
 			checked_direction = Vector2(facing.x, facing.y)
 			checked_player = int(world.controlled_id)
+	# Revalidate after the synchronous UI callbacks. Only a fresh, aligned CX
+	# presentation can leave the application window in on-demand mode.
+	if not functional_check and not session.closing and session.world == world \
+			and is_instance_valid(ui) and not ui.closed and not ui.playing_options_active \
+			and (not session.preview_captured or session.report.has("diagnostic_preview")) \
+			and not session.screen_capture.pending and world_presented(world, submitted_generation) \
+			and local_input_ready():
+		_redraw.after_present(_root)
 
 func _hide_world() -> void:
 	_panel_image_size = Vector2i.ZERO

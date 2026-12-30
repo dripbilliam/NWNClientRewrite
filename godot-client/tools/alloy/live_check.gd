@@ -455,13 +455,14 @@ func _same_visit(world, visit: Dictionary) -> bool:
 		and world.generation == visit.epoch and world.area_id == visit.area_id \
 		and world.controlled_id == int(visit.controlled.id)
 
-# On the main thread, after synchronizing the previous render queue and
-# before submitting this window's draw. The next tick closes this stage.
-func _crowd_pre_draw() -> void:
-	DropTrace.mark(DropTrace.PRE_DRAW_TO_TICK)
-
 # Optional private trial. Keep the walkers and ordinary gameplay running
 # without polling renderer.stats each frame. The host log owns the timings.
+func _crowd_wait_for_draw(visit: Dictionary, tick: int, draws: int) -> void:
+	# A deferred completion from the preceding draw may already be queued.
+	while Engine.get_frames_drawn() == draws:
+		await RenderingServer.frame_post_draw
+	visit.crowdDrawWait = Engine.get_process_frames() - tick
+
 func _crowd_window(world, visit: Dictionary) -> bool:
 	var window: Window = session.root
 	var screen := window.current_screen
@@ -501,17 +502,36 @@ func _crowd_window(world, visit: Dictionary) -> bool:
 		if not state.get("timing") is Dictionary or state.timing.get("gpu_frames", -1) != state.frames:
 			issue = "Crowd sample lost native frame timing"
 			break
-		if i == 0 and RenderingServer.frame_pre_draw.connect(_crowd_pre_draw) != OK:
+		if i == 0 and RenderingServer.frame_pre_draw.connect(DropTrace.before_draw) != OK:
 			issue = "Could not observe the crowd window draw boundary"
 			break
 		samples.append({"frame":state.frames, "actors":state.actors, "poseOwners":state.poseOwners,
+				"appDraws":Engine.get_frames_drawn(),
 				"timing":state.timing, "gpuPassMs":state.gpuPassMs,
 				"atBudget":state.shadows.framesAtBudget, "sun":state.shadows.sunFrames,
 				"effects":state.effectModels, "width":state.width, "height":state.height, "shadows":state.shadows.currentBound})
-	if RenderingServer.frame_pre_draw.is_connected(_crowd_pre_draw):
-		RenderingServer.frame_pre_draw.disconnect(_crowd_pre_draw)
+	if RenderingServer.frame_pre_draw.is_connected(DropTrace.before_draw):
+		RenderingServer.frame_pre_draw.disconnect(DropTrace.before_draw)
 	if session.closing or not is_processing(): return false
 	visit.crowdWindow = samples
+	if issue.is_empty():
+		# Exercise the draw await used by screenshots after the timed walk.
+		# Do not read the viewport or save any images.
+		await get_tree().process_frame
+		if session.closing or not is_processing(): return false
+		var tick := Engine.get_process_frames()
+		var draws := Engine.get_frames_drawn()
+		_crowd_wait_for_draw(visit, tick, draws)
+		await get_tree().process_frame
+		if session.closing or not is_processing(): return false
+		visit.crowdWaitDraws = Engine.get_frames_drawn() - draws
+		if visit.crowdWaitDraws != 1:
+			issue = "Application draw waiter missed its frame"
+		# Completion can arrive later on the separate rendering thread.
+		# Keep the existing crowd window timeout while waiting for it.
+		while issue.is_empty() and not visit.has("crowdDrawWait"):
+			await get_tree().process_frame
+			if session.closing or not is_processing(): return false
 	if window.current_screen != screen or screen == DisplayServer.get_primary_screen():
 		_fail("Secondary display changed during the crowd sample")
 		return false
