@@ -8,7 +8,7 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 ## What remains
 
-**29 December 2026 · Phase 1, release verification.** The [function inventory](CX-FUNCTIONS.txt) tracks 63 entries. The v0.18.6 checks for #18 now cover ceiling and floor hatches. They also exposed a separate duplicate transform on dynamic placeables, which reopens #33. Finish the remaining release checks in inventory order before resuming Phase 2 at #39.
+**29 December 2026 · Phase 1, release verification.** The [function inventory](CX-FUNCTIONS.txt) tracks 63 entries. The updated #33 checks verified native dynamic placeable picks and unchanged gameplay collision. A live server join reopened #39 for loading-screen artwork from NWSync. Verify this resource handoff and its lifetime before resuming the functional checks.
 
 1. **Verify the v0.18.6 update.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. Both private DensePerf runs passed with streaming on and off. Across six area entries CX handled inventory tooltips, search, page changes, drag cancellation and Examine. The 16-slot preview and equipment restoration checks also passed. The two final connections are documented below. Recheck earlier results against the new pin in inventory order.
 2. **Resume functional checks at #39.** Verify gameplay, travel, disconnect and rejoin with the server. Resolve missing inputs, content and reported usability issues, including the translucent settings panel. Keep the exit timeout, a pending texture receipt on rejoin and a lost quickbar hover in the reliability checks. Recheck inventory search focus after the action menus. Private HUD trial projection-4e2691a77 selected the intended placeable, then failed to acquire the keyboard with Ctrl+F.
@@ -58,6 +58,16 @@ The equipment exercise in the same suite changes a moving character from [sword 
 The movement check exercises the installed actors through offscreen Alloy. Inspect the [turn](../.cache/alloy-host/pose-turning.png), [correction](../.cache/alloy-host/pose-correction.png), [teleport](../.cache/alloy-host/pose-teleport.png), [scale change](../.cache/alloy-host/pose-scaled.png) and [transfer of control](../.cache/alloy-host/pose-transferred.png). The checks cover selection, native draw records, visible movement, stale messages and release. Item 22 in [the ledger](HANDOFF.md) records the clock test and remaining live checks.
 
 The playback test uses a [running wizard](../.cache/alloy-host/playback-run-30.png) and a [moving strike](../.cache/alloy-host/playback-strike-30.png) at the same gait phase. Compare the [uninterrupted windup](../.cache/alloy-host/playback-strike-12.png) with [withdrawal](../.cache/alloy-host/playback-hidden-11.png), [reappearance](../.cache/alloy-host/playback-late-1.png) and [the resumed strike](../.cache/alloy-host/playback-continued-18.png). Both cameras follow the same path so CX has the same reflection history. Under the approved exception for item 23, only a new matching run receives its existing time, blend and transition duration. CX advances existing actors once per gameplay update even if the window or textures delay presentation.
+
+## Launch the installed client
+
+From the main project root, with `../FullDecomp/NwnRootInstall/data/nwn_base.key` available, run
+
+```powershell
+pwsh -File ./godot-client/join-native.ps1 -DetailedProfiling off
+```
+
+The ordinary launcher resolves the game installation relative to the checkout. A nested test checkout looks under a different parent. The 29 December main installation passed the full host checks and reached the menu and server browser on a secondary display.
 
 ## Build the v0.18.6 client
 
