@@ -29,13 +29,22 @@ static func _palette(palette: Variant, rows: PackedInt32Array) -> String:
 		rows.append(256 * ICON_BANKS[channel] + value)
 	return ""
 
+static func spell_revision(text) -> int:
+	return maxi(text.table_revision("iprp_spells"), text.table_revision("spells"))
+
+static func item_revision(text) -> int:
+	var revision: int = text.table_revision("baseitems")
+	for name in ["capart", "parts_robe", "cloakmodel", "iprp_spells"]:
+		revision = maxi(revision, text.table_revision(name))
+	return revision
+
 static func spell_tables(desktop, generation: int, owner: int, view: int) -> String:
 	var bar = desktop.quickbar
 	if generation != desktop.generation or view != bar.quickbar_id or owner != desktop.actor_id:
 		return "Stale CX quickbar spell source"
 	if not bar.has_meta(RECEIPTS): bar.set_meta(RECEIPTS, {})
 	var sent: Dictionary = bar.get_meta(RECEIPTS)
-	var key := [generation, owner, view, desktop.owner_ui.text.revision]
+	var key := [generation, owner, view, spell_revision(desktop.owner_ui.text)]
 	if sent.get("spells") == key: return ""
 	var rows := spell_columns(desktop.owner_ui.text.tables)
 	if rows.is_empty(): return "Missing CX quickbar spell tables"
@@ -72,7 +81,7 @@ static func custom_item(desktop, generation: int, owner: int, view: int, item_id
 	if not bar.has_meta(RECEIPTS): bar.set_meta(RECEIPTS, {})
 	var sent: Dictionary = bar.get_meta(RECEIPTS)
 	var gender := int(desktop.actor().get("appearance", {}).get("gender", 0))
-	var key := [generation, owner, view, gender, item]
+	var key := [generation, owner, view, gender, item_revision(ui.text), item]
 	var receipt := "item:%d" % item_id
 	if sent.get(receipt) == key: return ""
 	var error := publish_item(ui, generation, owner, view, item_id, item, gender, false)
@@ -196,7 +205,8 @@ static func sync(desktop, generation: int, owner: int, view: int, index: int, ro
 		binding = desktop.quick_bindings[index]
 		primary = desktop.quickbar_item(index)
 		offhand = desktop.quickbar_item(index, true)
-		key.append_array([ui.text.revision, binding, primary, offhand])
+		# The stock slot also gates the shared spell table publication below.
+		key.append_array([maxi(item_revision(ui.text), ui.text.table_revision("spells")), binding, primary, offhand])
 	if sent.get(index) == key: return ""
 	var error := ""
 	if not primary.is_empty():

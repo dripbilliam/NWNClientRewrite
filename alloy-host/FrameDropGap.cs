@@ -7,11 +7,13 @@ namespace NWNAnalog.AlloyHost;
 // The game thread supplies boundaries. All measurements use the host's clock.
 internal sealed class FrameDropGap
 {
-    // First 13 values match the stage identifiers in tools/alloy/frame_drop.gd.
+    // Values before AfterDraw match the identifiers in tools/alloy/frame_drop.gd.
     internal enum Stage
     {
         Tick, Protocol, Session, Observation, BeforeWorld, World, AfterWorld,
         Presenter, Environment, Actors, Effects, Hud, BetweenTicks,
+        Nui, Party, Actions, Inventory, Quickbar, Spellbook, SpellCatalog,
+        SpellReload, SpellPlayer, Interaction, Map, Panels, CustomToken, TlkOverrides,
         AfterDraw, AfterPresent, InDraw
     }
 
@@ -20,6 +22,11 @@ internal sealed class FrameDropGap
     private Stage _stage;
     private int _updates, _limit;
     private bool? _foreground;
+    internal bool WasFocused => _foreground == true;
+    internal int Tokens { get; private set; }
+    internal int Overrides { get; private set; }
+    internal int Catalogs { get; private set; }
+    internal int Reloads { get; private set; }
 
     [DllImport("kernel32.dll")]
     private static extern nint GetCurrentThread();
@@ -39,12 +46,17 @@ internal sealed class FrameDropGap
         _since = stamp;
         _foreground = foreground;
         _cpu = cpu;
-        _updates = 0;
+        _updates = Tokens = Overrides = Catalogs = Reloads = 0;
         _limit = -1;
     }
 
     internal void Move(Stage next, long now, int limit = -1)
     {
+        // Receipt counts are independent of which stage is processing input.
+        if (next == Stage.CustomToken) { ++Tokens; return; }
+        if (next == Stage.TlkOverrides) { ++Overrides; return; }
+        if (next == Stage.SpellCatalog) ++Catalogs;
+        if (next == Stage.SpellReload) ++Reloads;
         if (_stage != Stage.InDraw) _ticks[(int)_stage] += now - _since;
         if (next == Stage.Tick)
         {
@@ -63,6 +75,7 @@ internal sealed class FrameDropGap
         return new
         {
             previousFocused = _foreground, focused = foreground, engineUpdates = _updates,
+            customTokens = Tokens, tlkOverrides = Overrides,
             maxFps = _limit >= 0 ? _limit : (int?)null,
             threadCpuMs = _cpu < 0 || cpu < _cpu ? (double?)null : (cpu - _cpu) / (double)TimeSpan.TicksPerMillisecond,
             stagesMs = stages

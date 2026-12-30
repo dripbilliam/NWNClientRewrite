@@ -27,6 +27,7 @@ var creator
 var nui
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const TextOwner=preload("res://systems/native_data/talk_text.gd")
+const DropTrace=preload("res://tools/alloy/frame_drop.gd")
 const SpeechHeader=preload("res://systems/native_data/ordinary_speech_header_receipt.gd")
 const SpeechScope=preload("res://systems/native_data/overhead_speech_scope.gd")
 const ChatReply=preload("res://systems/native_data/chat_reply.gd")
@@ -624,14 +625,13 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 			examine_skin.receive(message)
 		return
 	if message.kind=="custom-token":
-		if int(message.id)>=0: text.custom_tokens[int(message.id)]=str(message.text)
-		text.mark_changed()
+		DropTrace.mark(DropTrace.CUSTOM_TOKEN)
+		text.publish_token(int(message.id),str(message.text))
 		floating_text_data_changed()
 		return
 	if message.kind=="tlk-overrides":
-		for row in message.entries:
-			text.set_native_override(int(row.strRef),str(row.text))
-		text.mark_changed()
+		DropTrace.mark(DropTrace.TLK_OVERRIDES)
+		text.publish_overrides(message.entries)
 		floating_text_data_changed()
 		return
 	if queue.size()>=512: stats.errors.append("Native UI protocol queue exceeds bound"); return

@@ -16,7 +16,13 @@ var native_override_bytes: Dictionary={}
 var named: Array=[]
 var named_ready:=false
 var diagnostics: Array=[]
+# Expanded text depends on tokens, raw TLK lookups and tables. Consumers of
+# physical rows or unexpanded labels can follow just their actual sources.
 var revision:=0
+var family_revision:=0
+var tables_revision:=0
+var _table_revisions: Dictionary={}
+signal override_changed(ref: int)
 var native_families: Dictionary={}
 var ruleset_owner:=RulesetCache.Owner.new()
 var ruleset_publication:=0
@@ -35,7 +41,25 @@ func stock_spell_level(id: int,class_id: int) -> Variant:
 
 func stock_spell_cell(id: int,column: String) -> Variant:
 	return SpellColumns.table_cell(tables.get("spells",{}),id,column)
-func mark_changed() -> void: revision+=1
+func mark_changed() -> void:
+	revision+=1
+	family_revision=revision
+func publish_token(id: int,value: String) -> void:
+	if id<0 or custom_tokens.get(id)==value:return
+	custom_tokens[id]=value
+	revision+=1
+func publish_overrides(entries: Array) -> void:
+	var changed:=false
+	for row in entries:
+		var ref:=int(row.strRef)
+		var value:=str(row.text)
+		if overrides.get(ref,"")==value:continue
+		set_native_override(ref,value)
+		changed=true
+		override_changed.emit(ref)
+	if changed:revision+=1
+func table_revision(name: String) -> int:
+	return _table_revisions.get(name,0)
 func publish_table(name: String,value: Dictionary) -> void:
 	if name=="stringtokens":named_ready=false
 	if name=="spells" and not _spell_scope.is_empty() and not value.has(SpellColumns.BINDING):
@@ -46,7 +70,9 @@ func publish_table(name: String,value: Dictionary) -> void:
 		var entry=ruleset_owner.prepare(value,[get_instance_id(),ruleset_publication])
 		tables[name]=entry.source_view(); tables[RulesetCache.SLOT]=entry
 	else: tables[name]=value
-	mark_changed()
+	revision+=1
+	tables_revision=revision
+	_table_revisions[name]=revision
 func warn(reason: String) -> void:
 	if not diagnostics.has(reason) and diagnostics.size()<100: diagnostics.append(reason)
 func fetch_reference(ref: int,gender: int=0) -> Dictionary:
@@ -483,6 +509,7 @@ func set_native_override(ref: int,value: String) -> void:
 	if encoded.get("ready",false):native_override_bytes[ref]={"text":value,"bytes":encoded.bytes}
 	else:native_override_bytes.erase(ref)
 func close() -> void:
+	_table_revisions.clear()
 	native_override_bytes.clear()
 	named_ready=false
 	native_families.clear()

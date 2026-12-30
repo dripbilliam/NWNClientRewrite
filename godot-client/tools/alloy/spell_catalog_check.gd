@@ -8,15 +8,90 @@ const BarCheck = preload("res://tools/alloy/quickbar_spell_check.gd")
 const Bar = preload("res://tools/alloy/quickbar_icons.gd")
 const Data = preload("res://tools/alloy/cx_spell_data.gd")
 
-func _spell_classes(desktop, catalog, parser, players: Array) -> Dictionary:
+# Exercise the real message receiver against the installed spell references.
+# Keep token expansion live without replacing the native spell table.
+func _check_sources(ui, desktop, data, actor: Dictionary) -> bool:
+	var text = ui.text
+	# Start at an admitted Wizard receipt. A redundant call into the native
+	# publisher would fail here because this fixture has no live CX window.
+	actor.merge({"id":81, "objectType":5, "areaId":2, "nativeLifetime":82, "clientKnownLifetime":83})
+	actor.replicated.position = [1.0, 2.0, 3.0]
+	ui.tables_ready = true
+	ui.generation = 1
+	ui.controlled_id = 81
+	desktop.owner_ui = ui
+	desktop.generation = 1
+	desktop.actor_id = 81
+	desktop.area_id = 2
+	desktop.objects[81] = actor
+	data._generation = 1
+	data._view = 3
+	data._player = 81
+	data._lifetime = Data.Lifetime.token(actor)
+	data._watch(text)
+	if not data._catalog_changed(text): return false
+	data._revision = text.revision
+	var cache: Dictionary = actor.clientAbilityCache
+	var stats: Dictionary = actor.replicated.stats
+	data._published = [stats.classes, stats.racialType, cache.base, cache.bonuses, [], [],
+			actor.playerState.spellbooks, cache.current, cache.get("dex")].duplicate(true)
+	var bar_revision := Bar.spell_revision(text)
+	var item_revision := Bar.item_revision(text)
+	var art_revision: int = text.table_revision("actions")
+	var before: int = text.revision
+	for i in 150:
+		ui.receive({"kind":"custom-token", "id":7654, "text":str(i)}, ui.generation)
+		if text.resolve("<CUSTOM7654>", 0) != str(i) or not data.sync(1, 3, actor).is_empty() \
+				or not data.ready or Bar.spell_revision(text) != bar_revision \
+				or text.table_revision("actions") != art_revision: return false
+	ui.receive({"kind":"custom-token", "id":7654, "text":"149"}, ui.generation)
+	if text.revision != before + 150: return false
+	var ref := -1
+	for key in data._spell_refs:
+		if not text.fetch_reference(key).text.is_empty():
+			ref = key
+			break
+	if ref < 0: return false
+	var original: String = text.fetch_reference(ref).text
+	for value in ["unrelated", ""]:
+		ui.receive({"kind":"tlk-overrides", "entries":[{"strRef":0x12345678, "text":value}]}, ui.generation)
+		if not data.sync(1, 3, actor).is_empty() or not data.ready: return false
+	for value in ["changed label", ""]:
+		ui.receive({"kind":"tlk-overrides", "entries":[{"strRef":ref, "text":value}]}, ui.generation)
+		if not data._catalog_changed(text) or Bar.spell_revision(text) != bar_revision: return false
+		if text.fetch_reference(ref).text != (original if value.is_empty() else value): return false
+		data._labels_changed = false
+		data._revision = text.revision
+		ui.receive({"kind":"tlk-overrides", "entries":[{"strRef":ref, "text":value}]}, ui.generation)
+		if data._catalog_changed(text) or text.revision != data._revision: return false
+	var class_ref: int = data._class_refs.keys()[0]
+	text.publish_overrides([{"strRef":class_ref, "text":"new class title"}])
+	if not data._published.is_empty() or data._catalog_changed(text): return false
+	text.publish_overrides([{"strRef":class_ref, "text":""}])
+	var gain := Data.Skills.table_name(text.tables.classes.orderedRows[int(stats.classes[0].id)], "SpellGainTable")
+	text.publish_table(gain, text.tables[gain])
+	if not data._player_tables_changed(text, actor) or data._catalog_changed(text): return false
+	text.publish_table("actions", {})
+	if data._catalog_changed(text) or text.table_revision("actions") == art_revision or Bar.item_revision(text) != item_revision: return false
+	text.publish_table("iprp_spells", text.tables.iprp_spells)
+	if data._catalog_changed(text) or Bar.spell_revision(text) == bar_revision or Bar.item_revision(text) == item_revision: return false
+	text.publish_table("spells", text.tables.spells)
+	if not data._catalog_changed(text): return false
+	data._revision = text.revision
+	text.mark_changed()
+	if not data._catalog_changed(text): return false
+	data.clear()
+	if text.override_changed.has_connections() or not data._spell_refs.is_empty(): return false
+	print("CX spell inputs retained across 150 token changes, refreshed for labels, families and spell rows")
+	return true
+
+func _spell_classes(desktop, catalog, parser, players: Array, data: Data) -> Dictionary:
 	var text = desktop.rules.text
 	desktop.ability_rules.rules = desktop.rules
 	desktop.spell_rules.rules = desktop.rules
 	desktop.spell_rules.abilities = desktop.ability_rules
-	var data := Data.new()
-	data.setup(desktop)
 	var packets := {}
-	for name in ["classes", "racialtypes", "ruleset"]:
+	for name in ["classes", "racialtypes", "ruleset", "domains"]:
 		text.publish_table(name, parser.parse(catalog.read_resource(name, 2017).get_string_from_ascii()))
 		if not parser.failure.is_empty(): return {}
 	var columns := Data.Columns.columns(text.tables.classes)
@@ -169,7 +244,11 @@ func _read(install: String, path: String) -> bool:
 	bar.stockArt = stock
 	var labels := []
 	var fields := PackedInt32Array()
-	var error := Data.spell_rows(text, labels, fields, true)
+	var desktop := preload("res://systems/native_game_desktop.gd").new()
+	desktop.rules = rules
+	var inputs := Data.new()
+	inputs.setup(desktop)
+	var error := Data.spell_rows(text, labels, fields, true, inputs._spell_refs)
 	if not error.is_empty():
 		push_error(error)
 		return false
@@ -182,12 +261,14 @@ func _read(install: String, path: String) -> bool:
 	for i in count:
 		for j in 15:
 			if old[i * 15 + j] != fields[i * 16 + j]: return false
-	var desktop := preload("res://systems/native_game_desktop.gd").new()
-	desktop.rules = rules
 	var actions := _target_actions(desktop, labels, count)
-	var classes := _spell_classes(desktop, catalog, parser, players)
+	var classes := _spell_classes(desktop, catalog, parser, players, inputs)
+	var receiver := preload("res://systems/native_gameplay_ui.gd").new()
+	receiver.text = text
+	var retained := not classes.is_empty() and _check_sources(receiver, desktop, inputs, players[0].spellSource.duplicate(true))
+	receiver.free()
 	desktop.free()
-	if actions.is_empty() or classes.is_empty(): return false
+	if actions.is_empty() or not retained: return false
 	var inventory_words := {}
 	for ref in preload("res://tools/alloy/cx_inventory.gd").WORDS:
 		var word: Dictionary = text.fetch_reference(ref)

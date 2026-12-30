@@ -2151,19 +2151,26 @@ func _sync_party_panel(ui, world) -> bool:
 	if not _sync_party_buttons(party, player) or not _sync_members(party, ui.desktop): return false
 	_party_card_id = party.cards[0].get_instance_id()
 	if not _accept(PartyScroll.sync(party, _generation)): return false
+	DropTrace.mark(DropTrace.ACTIONS)
 	if not _accept(queue.sync(_generation)): return false
 	if not _accept(ui.desktop.buffs.sync(_generation)): return false
+	DropTrace.mark(DropTrace.INVENTORY)
 	if not _accept(ui.inventory.alloy_inventory.sync(_generation)): return false
+	DropTrace.mark(DropTrace.QUICKBAR)
 	if not _accept(QuickbarPanel.sync(ui, world, _generation)): return false
+	DropTrace.mark(DropTrace.SPELLBOOK)
 	if not _accept(ui.desktop.alloy_spells.sync(_generation, get_tree())): return false
+	DropTrace.mark(DropTrace.INTERACTION)
 	if not _accept(ui.alloy_interact.sync(_generation)): return false
 	var shortcuts = ui.desktop.quickbar
 	if not _accept(ClassDB.class_call_static(BACKEND, &"hud_compass", _generation, player.id,
 			int(shortcuts.quickbar_id >= 0),
 			roundi(_root.get_visible_rect().size.x),
 			bar.dialog_font)): return false
+	DropTrace.mark(DropTrace.MAP)
 	ui.desktop.map_frame.alloy_pick = _pick_map
 	if not _accept(MapPanel.sync(ui, world, _generation, _hud_pixel)): return false
+	DropTrace.mark(DropTrace.PANELS)
 	if not _accept(ui.desktop.sheet_frame.alloy_header.sync(_generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.journal_frame.alloy_header.sync(_generation, _hud_pixel)): return false
 	if not _accept(ui.desktop.players_frame.alloy_header.sync(_generation, _hud_pixel)): return false
@@ -2692,8 +2699,10 @@ func _process(delta: float) -> void:
 	var valid: bool = is_instance_valid(world) and not world.retiring and not world.closed and world.generation == session.get("epoch")
 	if _device_connection >= 0 and is_instance_valid(session.gameplay_ui) and not session.gameplay_ui.closed \
 			and is_instance_valid(session.gameplay_ui.nui):
+		DropTrace.mark(DropTrace.NUI)
 		var can_reply: bool = valid and session.acknowledged == world.generation and world.ready_for_control()
 		if not _accept(session.gameplay_ui.nui.pump(_device_connection, can_reply, world.generation if valid else -1)): return
+		DropTrace.mark(DropTrace.PRESENTER)
 	if _owner_id and (not valid or _owner_id != world.get_instance_id() or _generation != world.generation):
 		retire()
 		if not _fault.is_empty(): return
@@ -2733,6 +2742,7 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	# before snapshot preparation starts. Publish nothing from a mixed pair.
 	if session.snapshot_transition_waiting(): return
 	if not _sync_desktop_notices(session.gameplay_ui, world): return
+	DropTrace.mark(DropTrace.PARTY)
 	if not _sync_party_panel(session.gameplay_ui, world): return
 	DropTrace.mark(DropTrace.ENVIRONMENT)
 	var atmosphere = session.environment

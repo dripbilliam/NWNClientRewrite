@@ -3,6 +3,7 @@ extends RefCounted
 # Received CNWCCreatureStats fields and physical rules rows. CX owns the class
 # and domain walks, spell aggregation, targeting and all spellbook controls.
 const BACKEND := &"NwnAlloy"
+const DropTrace = preload("res://tools/alloy/frame_drop.gd")
 const INVALID := 0x7f000000
 const ABSENT_BYTE := 255
 const Classes = preload("res://systems/native_data/creation_class_metadata.gd")
@@ -23,12 +24,22 @@ var _player := INVALID
 var _lifetime: Array = []
 var _revision := -1
 var _published: Array = []
+var _text
+var _spell_refs := {}
+var _class_refs := {}
+var _labels_changed := false
 
 func setup(desktop) -> void:
 	clear()
 	_desktop = desktop
 
 func clear() -> void:
+	if _text != null:
+		_text.override_changed.disconnect(_override_changed)
+		_text = null
+	_spell_refs.clear()
+	_class_refs.clear()
+	_labels_changed = false
 	ready = false
 	_generation = -1
 	_view = -1
@@ -37,6 +48,30 @@ func clear() -> void:
 	_revision = -1
 	_published.clear()
 	unassigned_known.clear()
+
+func _watch(text) -> void:
+	_text = text
+	text.override_changed.connect(_override_changed)
+
+func _override_changed(ref: int) -> void:
+	if _spell_refs.has(ref): _labels_changed = true
+	if _class_refs.has(ref): _published.clear()
+
+# A catalog replacement clears CX's native caches and retires its class array.
+# Its labels use fetch_reference, which never expands custom tokens.
+func _catalog_changed(text) -> bool:
+	if _labels_changed or text.family_revision > _revision: return true
+	if text.tables_revision <= _revision: return false
+	for name in ["spells", "classes", "domains", "ruleset"]:
+		if text.table_revision(name) > _revision: return true
+	return false
+
+func _player_tables_changed(text, actor: Dictionary) -> bool:
+	if text.tables_revision <= _revision: return false
+	if text.table_revision("racialtypes") > _revision: return true
+	for name in _desktop.spell_rules.dependencies(actor):
+		if text.table_revision(name) > _revision: return true
+	return false
 
 func sync(generation: int, view: int, actor: Dictionary) -> String:
 	ready = false
@@ -49,6 +84,7 @@ func sync(generation: int, view: int, actor: Dictionary) -> String:
 		return "Stale CX spellbook player"
 	if _generation != generation or _view != view:
 		clear()
+		_watch(ui.text)
 		_generation = generation
 		_view = view
 		_player = _desktop.actor_id
@@ -88,7 +124,9 @@ func sync(generation: int, view: int, actor: Dictionary) -> String:
 	var current: Variant = cache.get("current", abilities.get("current") if abilities is Dictionary else null)
 	var facts := [stats.classes, race, base, bonus, feats, extra, books]
 	if catalog: facts.append_array([current, cache.get("dex")])
-	if _revision == ui.text.revision and facts == _published:
+	var replace_catalog := _catalog_changed(ui.text)
+	if not replace_catalog and facts == _published and not _player_tables_changed(ui.text, actor):
+		_revision = ui.text.revision
 		ready = true
 		return ""
 	for id in feats + extra:
@@ -114,13 +152,17 @@ func sync(generation: int, view: int, actor: Dictionary) -> String:
 				return "Missing CX spellbook stat gains " + gain
 		break
 	var error := ""
-	if _revision != ui.text.revision:
+	if replace_catalog:
+		DropTrace.mark(DropTrace.SPELL_CATALOG if _revision < 0 else DropTrace.SPELL_RELOAD)
 		error = _table(ui.text)
 		if not error.is_empty(): return error
-		_revision = ui.text.revision
+		_labels_changed = false
+	_revision = ui.text.revision
+	DropTrace.mark(DropTrace.SPELL_PLAYER)
 	# The host starts a fresh class array. A failed refresh also invalidates
 	# the old receipt, even if the next player record matches it exactly.
 	_published.clear()
+	_class_refs.clear()
 	error = ClassDB.class_call_static(BACKEND, &"cx_spell_player", generation, view,
 			PackedInt32Array(feats), PackedInt32Array(extra), stats.classes.size())
 	if not error.is_empty(): return error
@@ -131,19 +173,24 @@ func sync(generation: int, view: int, actor: Dictionary) -> String:
 		error = publish_class(actor, index, stats.classes[index], book, class_columns, _send_class)
 		if not error.is_empty(): return "CX spellbook class index %d: %s" % [index, error]
 	_published = facts.duplicate(true)
+	DropTrace.mark(DropTrace.SPELLBOOK)
 	ready = true
 	return ""
 
 # Physical spell rows, including empty sub-radial slots. CX owns the
 # master and child checks. Retained builds consume the original 15 words.
-static func spell_rows(text, labels: Array, fields: PackedInt32Array, with_feats: bool) -> String:
+static func spell_rows(text, labels: Array, fields: PackedInt32Array, with_feats: bool, refs: Dictionary = {}) -> String:
 	var table: Dictionary = text.tables.spells
 	var lookup := Columns.columns(table)
 	for id in table.orderedRows.size():
 		for key in ["Name", "SpellDesc"]:
 			var ref := Columns.integer(table, id, key, lookup)
 			if not ref.ready: return "Unresolved spell %d %s" % [id, key]
-			labels.append(text.fetch_reference(int(ref.value) & 0xffffffff).text if ref.ok else "")
+			if ref.ok:
+				var strref := int(ref.value) & 0xffffffff
+				refs[strref] = true
+				labels.append(text.fetch_reference(strref).text)
+			else: labels.append("")
 		for key in ["IconResRef", "Range", "VS"]:
 			var cell := Columns.cell(table, id, key, lookup)
 			labels.append("" if cell.text == "****" else str(cell.text))
@@ -174,7 +221,8 @@ func _table(text) -> String:
 	var domains := PackedInt32Array()
 	var costs := PackedInt32Array()
 	var catalog := ClassDB.class_has_method(BACKEND, &"cx_spell_catalog")
-	var error := spell_rows(text, labels, fields, catalog)
+	_spell_refs.clear()
+	var error := spell_rows(text, labels, fields, catalog, _spell_refs)
 	if not error.is_empty(): return error
 	var table: Dictionary = text.tables.domains
 	var lookup := Columns.columns(table)
@@ -209,6 +257,7 @@ func publish_class(actor: Dictionary, index: int, cls: Dictionary, book: Diction
 	var player := Columns.integer(tables.classes, id, "PlayerClass", lookup)
 	var ref := Columns.integer(tables.classes, id, "Name", lookup)
 	if not caster.ready or not caster.ok or not player.ready or not ref.ready: return "Unresolved class metadata"
+	if ref.ok: _class_refs[int(ref.value) & 0xffffffff] = true
 	var title: String = text.fetch_reference(int(ref.value) & 0xffffffff).text if ref.ok else ""
 	var school: Variant = cls.get("school", ABSENT_BYTE)
 	var domains: Variant = cls.get("domains", [ABSENT_BYTE, ABSENT_BYTE])

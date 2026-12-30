@@ -1,8 +1,10 @@
 extends RefCounted
-## Only the live Alloy host decides whether markers are enabled. These are
-## boundary notifications, without clocks, history, measurements or file I/O.
+## Only the live Alloy host decides whether markers are enabled. Send only
+## boundaries and event kinds, without clocks, payloads, history or file I/O.
 enum { TICK, PROTOCOL, SESSION, OBSERVATION, BEFORE_WORLD, WORLD, AFTER_WORLD,
-	PRESENTER, ENVIRONMENT, ACTORS, EFFECTS, HUD, BETWEEN_TICKS }
+	PRESENTER, ENVIRONMENT, ACTORS, EFFECTS, HUD, BETWEEN_TICKS,
+	NUI, PARTY, ACTIONS, INVENTORY, QUICKBAR, SPELLBOOK, SPELL_CATALOG,
+	SPELL_RELOAD, SPELL_PLAYER, INTERACTION, MAP, PANELS, CUSTOM_TOKEN, TLK_OVERRIDES }
 
 static var active := false
 

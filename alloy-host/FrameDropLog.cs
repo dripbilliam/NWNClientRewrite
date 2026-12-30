@@ -25,6 +25,9 @@ internal sealed class FrameDropLog : IDisposable
     private readonly FrameDropGap _gap = new();
     private long _gapCpu;
     private int _over100;
+    private Coverage _all, _focused;
+    private long _lastFrame;
+    private DateTime _lastUtc;
     private Entry _worst;
     private bool _active;
     private volatile bool _failed;
@@ -89,6 +92,44 @@ internal sealed class FrameDropLog : IDisposable
     }
 
     private static double Ms(long ticks) => Math.Round(ticks * 1000.0 / Stopwatch.Frequency, 3);
+    private static bool Slow(long ticks) => ticks * 1000 >= 18 * Stopwatch.Frequency;
+    private static bool AtLeast100Ms(long ticks) => ticks * 10 >= Stopwatch.Frequency;
+
+    // Count even fast intervals so a run with no incidents still shows the
+    // workload it exercised. Only the periodic summary allocates a record.
+    private struct Coverage
+    {
+        internal long Ticks;
+        private long _worst;
+        private int _count, _slow, _long, _tokens, _overrides, _catalogs, _reloads;
+
+        internal void Add(long ticks, FrameDropGap gap)
+        {
+            Ticks += ticks;
+            _worst = Math.Max(_worst, ticks);
+            ++_count;
+            if (Slow(ticks)) ++_slow;
+            if (AtLeast100Ms(ticks)) ++_long;
+            _tokens += gap.Tokens;
+            _overrides += gap.Overrides;
+            _catalogs += gap.Catalogs;
+            _reloads += gap.Reloads;
+        }
+
+        internal readonly object Snapshot() => new
+        {
+            intervals = _count, elapsedMs = Ms(Ticks), slowFrames = _slow, atLeast100Ms = _long, worstMs = Ms(_worst),
+            customTokens = _tokens, tlkOverrides = _overrides, spellCatalogs = _catalogs, spellReloads = _reloads
+        };
+    }
+
+    private void FlushCoverage()
+    {
+        if (_all.Ticks == 0) return;
+        Enqueue(new(_lastUtc, _generation, _lastFrame, "coverage",
+            new { all = _all.Snapshot(), focused = _focused.Snapshot() }));
+        _all = _focused = default;
+    }
 
     // Keep the pause counter on the same boundary as the interval. PostPresent
     // callbacks and window validation are part of the next interval.
@@ -104,10 +145,10 @@ internal sealed class FrameDropLog : IDisposable
         var (end, pause, utc, cpu, focused) = stamp;
         long gap = end - _previous;
         if (_slow > 0 && end - _windowStart >= Stopwatch.Frequency) Flush();
-        if (_previous != 0 && gap * 1000 >= 18 * Stopwatch.Frequency)
+        if (_previous != 0 && Slow(gap))
         {
             if (_slow++ == 0) _windowStart = end;
-            if (gap * 10 >= Stopwatch.Frequency) _over100++;
+            if (AtLeast100Ms(gap)) _over100++;
             if (gap > _worstGap)
             {
                 _worstGap = gap;
@@ -125,6 +166,14 @@ internal sealed class FrameDropLog : IDisposable
                     props = area?.PropCount, poseOwners = area?.PoseOwners, effects = area?.EffectCount, lamps = area?.Lamps
                 });
             }
+        }
+        if (_previous != 0)
+        {
+            _lastFrame = frame;
+            _lastUtc = utc;
+            _all.Add(gap, _gap);
+            if (focused == true && _gap.WasFocused) _focused.Add(gap, _gap);
+            if (_all.Ticks >= 10 * Stopwatch.Frequency) FlushCoverage();
         }
         _gap.Start(end, cpu, focused);
         _previousGap = _previous == 0 ? 0 : gap;
@@ -160,6 +209,7 @@ internal sealed class FrameDropLog : IDisposable
     {
         if (!_active) return;
         Flush();
+        FlushCoverage();
         _active = false;
         _previous = _previousGap = _scene = _retryWork = 0;
         _retries = 0;

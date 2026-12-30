@@ -50,12 +50,14 @@ internal static class FrameDropCheck
                 log.Ui();
                 log.Present();
                 log.Presented(new(start + Stopwatch.Frequency * ms / 1000,
-                    ms >= 29 ? TimeSpan.TicksPerMillisecond : 0, utc.AddMilliseconds(ms)), number, null, null);
+                    ms >= 29 ? TimeSpan.TicksPerMillisecond : 0, utc.AddMilliseconds(ms), Focused: number != 4), number, null, null);
             }
 
             Frame(1, 1, 0);
+            log.Mark(FrameDropGap.Stage.CustomToken);
             Frame(1, 2, 9);
             Frame(1, 3, 29);
+            log.Mark(FrameDropGap.Stage.SpellReload);
             Frame(1, 4, 47);
             log.Observe("VulkanFrame: [vkgpu] 5.20 ms GPU per frame over 300 frames", 4);
             log.Observe("VulkanFrame: [vkgpu] translation by op", 4);
@@ -82,6 +84,17 @@ internal static class FrameDropCheck
         string trace = Directory.GetFiles(logs, "frame-drops-*.jsonl").Single();
         var rows = File.ReadLines(trace).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
         var drops = rows.Where(row => row.GetProperty("Kind").GetString() == "drop").ToArray();
+        var coverage = rows.Where(row => row.GetProperty("Kind").GetString() == "coverage")
+            .Select(row => row.GetProperty("Detail")).ToArray();
+        if (coverage.Length != 3 || coverage[0].GetProperty("all").GetProperty("intervals").GetInt32() != 3 ||
+            coverage[0].GetProperty("all").GetProperty("spellReloads").GetInt32() != 1 ||
+            coverage[0].GetProperty("focused").GetProperty("spellReloads").GetInt32() != 0 ||
+            coverage[0].GetProperty("focused").GetProperty("customTokens").GetInt32() != 1 ||
+            coverage[0].GetProperty("focused").GetProperty("slowFrames").GetInt32() != 1 ||
+            coverage[1].GetProperty("all").GetProperty("customTokens").GetInt32() != 0 ||
+            coverage[2].GetProperty("all").GetProperty("atLeast100Ms").GetInt32() != 2 ||
+            coverage[2].GetProperty("all").GetProperty("worstMs").GetDouble() != 127)
+            throw new InvalidOperationException($"Incorrect exposure or focus boundaries: {trace}");
         if (rows.Count(row => row.GetProperty("Kind").GetString() == "gpuAverage") != 1 ||
             drops.Length != 3 || drops[0].GetProperty("SlowFrames").GetInt32() != 2 ||
             drops[0].GetProperty("Frame").GetInt32() != 3 ||
@@ -106,15 +119,30 @@ internal static class FrameDropCheck
         gap.Move(FrameDropGap.Stage.BetweenTicks, 2 * ms);
         gap.Move(FrameDropGap.Stage.Tick, 117 * ms, 160);
         gap.Move(FrameDropGap.Stage.Protocol, 119 * ms);
+        gap.Move(FrameDropGap.Stage.CustomToken, 119 * ms);
+        gap.Move(FrameDropGap.Stage.CustomToken, 119 * ms);
+        gap.Move(FrameDropGap.Stage.TlkOverrides, 119 * ms);
         gap.Move(FrameDropGap.Stage.Tick, 120 * ms, 160);
-        gap.Move(FrameDropGap.Stage.InDraw, 123 * ms);
+        gap.Move(FrameDropGap.Stage.Spellbook, 123 * ms);
+        gap.Move(FrameDropGap.Stage.SpellReload, 124 * ms);
+        gap.Move(FrameDropGap.Stage.SpellPlayer, 229 * ms);
+        gap.Move(FrameDropGap.Stage.Spellbook, 231 * ms);
+        gap.Move(FrameDropGap.Stage.InDraw, 232 * ms);
         var sample = JsonSerializer.SerializeToElement(gap.Snapshot(7 * TimeSpan.TicksPerMillisecond, false));
         var stages = sample.GetProperty("stagesMs");
         if (sample.GetProperty("engineUpdates").GetInt32() != 2 || sample.GetProperty("maxFps").GetInt32() != 160 ||
             !sample.GetProperty("previousFocused").GetBoolean() || sample.GetProperty("focused").GetBoolean() ||
             sample.GetProperty("threadCpuMs").GetDouble() != 7 || stages.GetProperty("BetweenTicks").GetDouble() != 115 ||
-            stages.GetProperty("Tick").GetDouble() != 5 || stages.GetProperty("Protocol").GetDouble() != 1)
+            stages.GetProperty("Tick").GetDouble() != 5 || stages.GetProperty("Protocol").GetDouble() != 1 ||
+            stages.GetProperty("Spellbook").GetDouble() != 2 || stages.GetProperty("SpellReload").GetDouble() != 105 ||
+            stages.GetProperty("SpellPlayer").GetDouble() != 2 || sample.GetProperty("customTokens").GetInt32() != 2 ||
+            sample.GetProperty("tlkOverrides").GetInt32() != 1)
             throw new InvalidOperationException("Incorrect between-draw attribution.");
+        gap.Start(233 * ms, 0, true);
+        sample = JsonSerializer.SerializeToElement(gap.Snapshot(0, true));
+        if (sample.GetProperty("customTokens").GetInt32() != 0 || sample.GetProperty("tlkOverrides").GetInt32() != 0 ||
+            sample.GetProperty("stagesMs").TryGetProperty("SpellReload", out _))
+            throw new InvalidOperationException("Frame markers survived the presentation boundary.");
     }
 }
 #endif

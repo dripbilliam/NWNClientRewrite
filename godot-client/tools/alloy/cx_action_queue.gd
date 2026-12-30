@@ -78,7 +78,8 @@ func sync(generation: int) -> String:
 	# Supply the active HUD's static icon names when it opens. A later
 	# server action can still refer to a spell or feat icon of its own.
 	var text = desktop.rules.text
-	if hud_owner != desktop.actor_id or _art_revision != text.revision:
+	var art_revision: int = text.table_revision("actions")
+	if hud_owner != desktop.actor_id or _art_revision != art_revision:
 		var icons := {}
 		for row: Dictionary in text.tables.get("actions", {}).get("orderedRows", []):
 			var icon: String = desktop.rules.action_icon(row)
@@ -86,7 +87,7 @@ func sync(generation: int) -> String:
 		var reply: String = ClassDB.class_call_static(BACKEND, &"action_queue_art", generation, desktop.actor_id, icons.keys())
 		if not reply.is_empty(): return reply
 		hud_owner = desktop.actor_id
-		_art_revision = text.revision
+		_art_revision = art_revision
 	if rows.is_empty() or not _current(): return _release_view(generation)
 	if desktop.generation != generation or native_view >= 0 and (native_generation != generation or native_owner != desktop.actor_id):
 		return "Stale action queue owner"
