@@ -37,11 +37,18 @@ func set_alpha(value: float,model_indices: Array=[0],gob_flag18: bool=false,colo
 	if closed or not is_finite(value):return false
 	# Attachment propagation is explicit until native child+1c is mapped by the
 	# caller. Do not silently apply scope255 to every held/reference model.
-	var selected: Array=[]
-	for index in model_indices:
-		if not index is int or not models.has(index):return false
-		selected.append(models[index])
-	if selected.is_empty(): return true
+	if model_indices.is_empty(): return true
+	var selected: Array
+	# Only a complete roster in this exact order can take one values()
+	# snapshot. Nested writes can replace both the list and its models.
+	if model_indices is Array[int] and model_indices.size() == models.size() \
+			and model_indices == models.keys() and models.has_all(model_indices):
+		selected = models.values()
+	else:
+		selected = []
+		for index in model_indices:
+			if not index is int or not models.has(index): return false
+			selected.append(models[index])
 	var word := Alpha.word(value)
 	return _apply_alpha_word(selected, word, Alpha.scalar(word), gob_flag18, colour_shift)
 

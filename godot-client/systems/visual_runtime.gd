@@ -362,6 +362,23 @@ func _publish_program_color(value: Variant) -> void:
 	var token := _host_token(target)
 	manager.color_highlight_command(effect_id, target, token, value)
 
+func _canonical_alpha_state(alpha: Variant, delta_ms: int) -> bool:
+	var minimum: Variant = state.field104
+	var counter: Variant = state.programRemainingCc
+	var phase_value: Variant = state.get("alphaPhaseFb")
+	if not alpha is float or not minimum is float or not counter is int or not phase_value is int:
+		return false
+	if delta_ms < 0 or delta_ms > 0xffffffff or counter < 0 or counter > 0xffffffff or phase_value < 0 or phase_value > 255:
+		return false
+	# The old state copy round-trips these fields through f32. Keep it when
+	# either value would change or cannot be compared.
+	var canonical := Color(alpha, minimum, 0.0, 0.0)
+	return alpha == canonical.r and minimum == canonical.g
+
+func _publish_constant_alpha(alpha: float) -> void:
+	_alpha_apply({"available": true, "commands": [{"kind": "set_alpha", "scope": 255,
+		"alpha_word": AlphaProgram.word(alpha)}]}, AlphaPublication.UPDATE)
+
 func _constant_alpha_update(program: Dictionary, delta_ms: int) -> bool:
 	# A zero period republishes the existing alpha without changing the clock.
 	var parameters: Variant = program.get("integer")
@@ -374,24 +391,13 @@ func _constant_alpha_update(program: Dictionary, delta_ms: int) -> bool:
 	if not (value is int or value is float) or value != 0:
 		return false
 	var alpha: Variant = state.field100
-	var minimum: Variant = state.field104
-	var counter: Variant = state.programRemainingCc
-	var phase_value: Variant = state.get("alphaPhaseFb")
-	if not alpha is float or not minimum is float or not counter is int or not phase_value is int:
-		return false
-	if delta_ms < 0 or delta_ms > 0xffffffff or counter < 0 or counter > 0xffffffff or phase_value < 0 or phase_value > 255:
-		return false
-	# The old state copy round-trips these fields through f32. Keep it when
-	# either value would change or cannot be compared.
-	var canonical := Color(alpha, minimum, 0.0, 0.0)
-	if alpha != canonical.r or minimum != canonical.g:
+	if not _canonical_alpha_state(alpha, delta_ms):
 		return false
 	var target := int(state.target54)
 	if _host_token(target) != 0:
 		return false
 	if manager.host(target, 0) != null:
-		_alpha_apply({"available": true, "commands": [{"kind": "set_alpha", "scope": 255,
-			"alpha_word": AlphaProgram.word(alpha)}]},AlphaPublication.UPDATE)
+		_publish_constant_alpha(alpha)
 	return true
 
 func _update_program(_effect: Dictionary,id: int,delta_ms: int) -> void:
@@ -423,6 +429,11 @@ func update_bound_alpha(step: int) -> void:
 	# constants here, never a command, mutable clock or presentation result.
 	if _alpha_parameters.is_empty() or not state.alphaPhaseFb is int or state.alphaPhaseFb < 0 or state.alphaPhaseFb > 255:
 		_update_program(state, _duration_id, step)
+		return
+	# A constant still publishes every step. Skip the detached state copy
+	# only when its f32 and DWORD round trips would store the same fields.
+	if _alpha_parameters.period == 0 and _canonical_alpha_state(state.field100, step):
+		_publish_constant_alpha(state.field100)
 		return
 	var result: Dictionary = {"available":true}
 	var current := _alpha_state()
