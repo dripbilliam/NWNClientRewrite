@@ -68,6 +68,24 @@ func _initialize() -> void:
 	rig._alloy_object = ID
 	rig._bound_parts = Rigs.PlaybackParts.new(entry.models)
 	proxy.attach(ID, rig)
+	# Every query observes the live side map and current replacements.
+	# Keep the string conversion for non-string values in a clip map.
+	_check(rig.clip_name(ID, 2) == "walk", "default side fallback")
+	entry.side_maps["1"] = {"2":"walk1", "78":78}
+	_check(rig.clip_name(ID, 2, 1) == "walk1" and rig.clip_name(ID, 78, 1) == "78",
+		"side map and numeric name")
+	entry.side = 1
+	entry.animation_replacements = {"walk1":"changed"}
+	_check(rig.clip_name(ID, 2) == "changed", "late replacement")
+	entry.side_maps["1"]["2"] = "live"
+	_check(rig.clip_name(ID, 2) == "live" and rig.clip_name(ID, 1).is_empty(),
+		"in-place side edit and missing clip")
+	entry.animation_replacements["live"] = ""
+	_check(rig.clip_name(ID, 2).is_empty(), "explicit stop")
+	entry.erase("animation_replacements")
+	entry.side_maps.clear()
+	entry.side = 0
+	_check(rig.clip_name(ID, 2) == "walk", "released side map and replacements")
 	engine.clock_ms = func(): return 1000
 	engine.configure(proxy, {}, true)
 	engine.actors[ID] = actor

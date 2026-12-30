@@ -90,6 +90,27 @@ We checked 24 complete ten-second windows and 17,444 focused intervals against t
 
 Two isolated experiments tested whether repeated dictionary reads explained the protocol stalls. Each process replayed synthetic inputs for 48 owners with 264,624 observations. A remote batch updated five actors. A controlled batch included the observer and its visibility map. We compared medians of 24 measured batches per build and input type, with 384 updates per batch. Combining owner lookups and retaining decimal IDs saved 0.23 µs per remote update and 1.56 µs per controlled update. Holding the table during the lifetime scan and refreshing it after every removal saved 2.36 and 2.23 µs respectively. Neither experiment changed the production receiver. The measurements cover only the receiver and exclude decoding, drawing and live callbacks.
 
+### December 30 actor frame costs
+
+**Keep the current animation path.** A private change reduced the script work to look up clip names, check for replacements and decide when a pole overlay needs an owner check. It left every CX animation query and request in place. It saved 0.024 ms in the crowd pose stage, with no consistent FPS gain. Only the [additional clip-map cases](../godot-client/tools/alloy/pose_base_check.gd) are retained.
+
+**Where time goes.** Private probes in two reference walks (`f1d929497d` and `586fc22bf1`) counted 4,653 presentations, 222,857 actor updates, 221,269 animation requests and 295,741 animation time queries. Per presented frame, actor validity checks averaged 0.332 ms, pose submission 0.187 ms, motion 0.154 ms, colours and wind 0.039 ms, and scene and camera advancement 1.401 ms. The last figure included 1.323 ms in the native call. Inside pose preparation, base playback and movement cues cost 1.688 ms, including 0.656 ms in the playback setter. The request bridge accounted for 0.252 ms. These overlapping figures include timer overhead and are excluded from the comparison below.
+
+The corresponding instrumented candidate walks (`35072a97ce`, `f3dec1d30d`) measured 1.703 ms for base playback and movement cues. A synthetic test had suggested a larger saving. The median for 48 walking actors went from 0.512 to 0.477 ms, using test doubles for native queries and playback. Each process counted 69,168 queries and 69,168 requests. Both versions matched the 132 baseline callback and state records. The additional tests exercise late replacements, side changes, missing names, an explicit stop and non-string names.
+
+**Live comparison without probes.** All 12 sessions used the same uncapped 3440×1369 secondary window, default processor count, four point shadows and four sun cascades. Each passed travel, disconnect and rejoin. The raw logs contained 27,246 focused intervals in 36 complete windows, with no merged updates, texture retries or dropped records.
+
+| Walk | Intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Pose inputs |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Crowd, current | 8,019 | 120.130 | 66.75 | 14.98 | 464 (5.79%) | 24.02 ms | 2.618 ms |
+| Crowd, experiment | 7,987 | 120.093 | 66.51 | 15.04 | 433 (5.42%) | 25.42 ms | 2.594 ms |
+| Light, current | 5,626 | 60.031 | 93.72 | 10.67 | 55 (0.98%) | 31.78 ms | 1.278 ms |
+| Light, experiment | 5,614 | 60.046 | 93.50 | 10.70 | 60 (1.07%) | 31.78 ms | 1.279 ms |
+
+The crowd averaged 47.93 versus 47.96 actors and 95.77 versus 95.91 effect models. The experiment ran first and last in `5bacb15dfc`, `009510e9e3`, `0d0f7a3cdb`, `464bee6f1b`, then in the middle in `8a67bd07c1`, `1452e8de77`, `3bf212e59e`, `79d116bf05`. The last pair replaced `c1d656cadf` (66.39 FPS) and `18674bd38e` (66.96 FPS) because the latter ended at 45 actors, below the 46-actor cutoff. The light runs held 21 actors and zero active effect models. They were `45164e0e36`, `1a426d42c8`, `e4a4b0c753`, `695497f2a7`, with the experiment in the middle.
+
+**GPU lighting.** Across the four updated sessions in the [direct comparison](#december-30-sustained-fps-after-redraw-changes), each of eight visits reported 48 distinct placed lamps, one equipped light (program 302), zero invalid owners and four shadow cubes. Early CX period samples reported a mean of 32.6 light list entries walked per deferred pixel and a maximum of 49. These samples do not cover every frame. Across the longer walks the deferred point-light pass averaged 3.65 and 3.64 ms per presentation in the crowded sessions and 3.33 and 3.10 ms in the light sessions. We found no duplicated active lights. The original CX pass and settings remain unchanged.
+
 ### December 30 application window redraws
 
 **The light walk improved from 70.93 to 93.94 FPS.** Frames taking at least 18 ms fell from 33.07% to 0.73%. The effect-heavy crowd moved from 66.78 to 67.47 FPS. The order of the runs affected that smaller difference. The crowd still needs about 6.3 ms less per frame to reach the [original matched 2× target](#december-30-normal-processor-count).
