@@ -17,6 +17,7 @@ internal static class FrameDropCheck
             knob.EffectiveCategory != "General" || knob.EffectiveSubmenu != "Performance")
             throw new InvalidOperationException("Missing frame drop control.");
         var logs = Path.GetDirectoryName(Settings.Path)!;
+        CheckGap();
         KnobFile.BootEnded(null);
         var panel = new KnobPanel();
         panel.OpenAt(1280, 800, 16, null, null);
@@ -68,6 +69,10 @@ internal static class FrameDropCheck
             Frame(2, 2, 3017);
             log.Begin(2, 3, true)!.Retry();
             Frame(2, 3, 3042);
+            Frame(3, 1, 4000);
+            Frame(3, 2, 4121);
+            Frame(3, 3, 4248);
+            Frame(3, 4, 4268);
             // Shutdown must drain this last partial window.
         }
         panel.Close();
@@ -78,16 +83,38 @@ internal static class FrameDropCheck
         var rows = File.ReadLines(trace).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
         var drops = rows.Where(row => row.GetProperty("Kind").GetString() == "drop").ToArray();
         if (rows.Count(row => row.GetProperty("Kind").GetString() == "gpuAverage") != 1 ||
-            drops.Length != 2 || drops[0].GetProperty("SlowFrames").GetInt32() != 2 ||
+            drops.Length != 3 || drops[0].GetProperty("SlowFrames").GetInt32() != 2 ||
             drops[0].GetProperty("Frame").GetInt32() != 3 ||
             drops[0].GetProperty("Detail").GetProperty("intervalMs").GetDouble() != 20 ||
             drops[0].GetProperty("Detail").GetProperty("precedingMs").GetDouble() != 9 ||
             drops[0].GetProperty("Detail").GetProperty("gcPauseMs").GetDouble() != 1 ||
             drops[1].GetProperty("Generation").GetInt32() != 2 ||
             drops[1].GetProperty("SlowFrames").GetInt32() != 1 ||
-            drops[1].GetProperty("Detail").GetProperty("textureRetries").GetInt32() != 1)
+            drops[1].GetProperty("Detail").GetProperty("textureRetries").GetInt32() != 1 ||
+            drops[2].GetProperty("AtLeast100Ms").GetInt32() != 2 ||
+            drops[2].GetProperty("SlowFrames").GetInt32() != 3 ||
+            drops[2].GetProperty("Detail").GetProperty("intervalMs").GetDouble() != 127)
             throw new InvalidOperationException($"Unexpected frame drop trace: {trace}");
         return $"Alloy frame drop logging passed: {trace}";
+    }
+
+    private static void CheckGap()
+    {
+        var gap = new FrameDropGap();
+        long ms = Stopwatch.Frequency / 1000;
+        gap.Start(ms, 0, true);
+        gap.Move(FrameDropGap.Stage.BetweenTicks, 2 * ms);
+        gap.Move(FrameDropGap.Stage.Tick, 117 * ms, 160);
+        gap.Move(FrameDropGap.Stage.Protocol, 119 * ms);
+        gap.Move(FrameDropGap.Stage.Tick, 120 * ms, 160);
+        gap.Move(FrameDropGap.Stage.InDraw, 123 * ms);
+        var sample = JsonSerializer.SerializeToElement(gap.Snapshot(7 * TimeSpan.TicksPerMillisecond, false));
+        var stages = sample.GetProperty("stagesMs");
+        if (sample.GetProperty("engineUpdates").GetInt32() != 2 || sample.GetProperty("maxFps").GetInt32() != 160 ||
+            !sample.GetProperty("previousFocused").GetBoolean() || sample.GetProperty("focused").GetBoolean() ||
+            sample.GetProperty("threadCpuMs").GetDouble() != 7 || stages.GetProperty("BetweenTicks").GetDouble() != 115 ||
+            stages.GetProperty("Tick").GetDouble() != 5 || stages.GetProperty("Protocol").GetDouble() != 1)
+            throw new InvalidOperationException("Incorrect between-draw attribution.");
     }
 }
 #endif

@@ -5,6 +5,7 @@ const Catalog=preload("res://systems/native_data/resource_catalog.gd")
 const SessionCatalog=preload("res://systems/native_data/session_catalog.gd")
 const World=preload("res://systems/native_render/live_world_pending_appearances.gd")
 const Frames=preload("res://systems/bridge_frames.gd")
+const DropTrace=preload("res://tools/alloy/frame_drop.gd")
 const AreaEnvironment=preload("res://systems/area_environment.gd")
 const CameraController=preload("res://systems/camera_controller.gd")
 const CreatureFields=preload("res://systems/native_data/combat_actor.gd")
@@ -1434,8 +1435,10 @@ func flush_script_sounds() -> void:
 		elif generation==epoch and int(message.areaId)==world.area_id: world.effects.script_sounds.receive_raw(message)
 	pending_script_sounds=waiting
 func tick() -> void:
+	DropTrace.begin(not closing and is_instance_valid(_alloy_renderer) and is_instance_valid(world))
 	if is_instance_valid(frame_profile): frame_profile.start_frame()
 	var began:=FrameProfile.begin(); _profile_tick(); FrameProfile.finish("callback_root",began)
+	DropTrace.mark(DropTrace.BEFORE_WORLD)
 func frame_hitch_context() -> Dictionary:
 	return {
 		"area_id": world.area_id if is_instance_valid(world) else "",
@@ -1527,6 +1530,7 @@ func _profile_tick() -> void:
 	if closing:return
 	if creation_runtime.enabled:creation_runtime.begin_frame(creation_runtime_values())
 	phase_began = FrameProfile.begin()
+	DropTrace.mark(DropTrace.PROTOCOL)
 	var poll_error := peer.poll() if peer.get_status() == StreamPeerTCP.STATUS_CONNECTING else OK
 	creation_runtime_phase("frame:poll-after")
 	var status := peer.get_status()
@@ -1546,6 +1550,7 @@ func _profile_tick() -> void:
 		# an outstanding local launch owns a ticket until the first hello.
 		_protocol_disconnected(poll_error, "Local protocol peer is unavailable")
 		return
+	DropTrace.mark(DropTrace.SESSION)
 	if not _sync_camera_subject(): return
 	# Complete one admitted OS-key burst after protocol changes and before output.
 	if is_instance_valid(keyboard) and keyboard.frame_input_admission and keyboard.can_process():keyboard.flush_input_frame()
@@ -1635,6 +1640,7 @@ func _profile_tick() -> void:
 	FrameProfile.finish("root_gameplay_presentation_ms", phase_began)
 	var observation_now:=Time.get_ticks_msec()
 	if observation_now-observed_at>500:
+		DropTrace.mark(DropTrace.OBSERVATION)
 		observed_at=observation_now
 		var observation_mode := ObservationMode.FULL
 		var ready: bool = state.ready

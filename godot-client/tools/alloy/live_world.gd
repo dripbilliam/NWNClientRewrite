@@ -5,6 +5,7 @@ signal failed(reason: String)
 signal pregame_retired(view: int)
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
+const DropTrace := preload("res://tools/alloy/frame_drop.gd")
 const DirectorCapture := preload("res://tools/alloy/director_capture.gd")
 var _record_replay := OS.get_environment("NWNANALOG_DIRECTOR_REPLAY") == "1" and "--offline-replay=true" in OS.get_cmdline_user_args()
 var _replay_requested := false
@@ -2666,6 +2667,7 @@ func _loading_input(event: InputEventMouse) -> bool:
 	return true
 
 func _process(delta: float) -> void:
+	DropTrace.mark(DropTrace.PRESENTER)
 	var session := get_tree()
 	if session.get("closing") or not _fault.is_empty(): return
 	if not _device_events(session): return
@@ -2713,6 +2715,7 @@ func _process(delta: float) -> void:
 	_world_requested = false
 	_area_frame(session, world, settings, delta)
 	if not _world_requested and _loading_owner: _loading_frame(delta)
+	DropTrace.mark(DropTrace.BETWEEN_TICKS)
 
 func _area_frame(session, world, settings, delta: float) -> void:
 	if not _sync_weather_placement(session.acknowledged): return
@@ -2731,6 +2734,7 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	if session.snapshot_transition_waiting(): return
 	if not _sync_desktop_notices(session.gameplay_ui, world): return
 	if not _sync_party_panel(session.gameplay_ui, world): return
+	DropTrace.mark(DropTrace.ENVIRONMENT)
 	var atmosphere = session.environment
 	if is_instance_valid(atmosphere) and not atmosphere.source.is_empty():
 		if not _accept(atmosphere.advance_alloy_weather(world, _generation, delta, _request_weather)) or not _fault.is_empty(): return
@@ -2802,7 +2806,9 @@ func _area_frame(session, world, settings, delta: float) -> void:
 		if not _accept(ClassDB.class_call_static(BACKEND, &"area_wind", _generation, wind[0], wind[1], wind[2],
 				wind_source.parameters.deviation, wind_source.parameters.pitch)): return
 		_area_wind_signature = wind_source.area_signature.duplicate()
+	DropTrace.mark(DropTrace.ACTORS)
 	if not _sync_actors(world, delta, focus, settings.second_story_mode, session, settings.fov_degrees): return
+	DropTrace.mark(DropTrace.EFFECTS)
 	if is_instance_valid(world.effects) and not _accept(world.effects.sync_effect_models(_generation, self)): return
 	if is_instance_valid(world.targeting_feedback) and not _accept(world.targeting_feedback.publish(_generation, self)): return
 	if _free_camera.get("armed", false):
@@ -2819,6 +2825,7 @@ func _area_frame(session, world, settings, delta: float) -> void:
 		if not _accept(ClassDB.class_call_static(BACKEND, &"area_loaded", _generation)): return
 		_area_acknowledged = true
 	if not world.ready_for_control() or _root.mode == Window.MODE_MINIMIZED: return
+	DropTrace.mark(DropTrace.HUD)
 	if not _sync_highlights(world, session.registry, camera, session.gameplay_ui): return
 	# The phase (day, dusk, night, dawn) is not the millisecond counter used
 	# by CX's wave and motion shaders. Read this frame's existing snapshot.

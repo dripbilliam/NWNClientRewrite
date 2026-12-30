@@ -22,12 +22,15 @@ internal sealed class FrameDropLog : IDisposable
     private int _lost, _generation, _slow, _retries;
     private long _previous, _previousGap, _worstGap, _windowStart, _scene, _retryWork, _gcPause;
     private long _start, _textures, _prepare, _camera, _ui, _present;
+    private readonly FrameDropGap _gap = new();
+    private long _gapCpu;
+    private int _over100;
     private Entry _worst;
     private bool _active;
     private volatile bool _failed;
 
     private readonly record struct Entry(DateTime Utc, int Generation, long Frame, string Kind, object? Detail,
-        int SlowFrames = 0, int QueueLosses = 0);
+        int SlowFrames = 0, int QueueLosses = 0, int AtLeast100Ms = 0);
 
     internal FrameDropLog(string logs) => _path = Path.Combine(logs,
         $"frame-drops-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-{Environment.ProcessId}.jsonl");
@@ -44,13 +47,30 @@ internal sealed class FrameDropLog : IDisposable
             Enqueue(new(DateTime.UtcNow, generation, frame, "start", null));
         }
         _start = Stopwatch.GetTimestamp();
+        if (_previous != 0)
+        {
+            _gap.Move(FrameDropGap.Stage.InDraw, _start);
+            _gapCpu = FrameDropGap.ThreadTime();
+        }
         return this;
+    }
+
+    internal bool Mark(FrameDropGap.Stage stage, int limit = -1)
+    {
+        if (!_active || _previous == 0 || _enabled?.V != true) return false;
+        _gap.Move(stage, Stopwatch.GetTimestamp(), limit);
+        return true;
     }
 
     internal long SceneStart() => _active ? Stopwatch.GetTimestamp() : 0;
     internal void SceneEnd(long start) { if (start != 0) _scene += Stopwatch.GetTimestamp() - start; }
     internal void Textures() => _textures = Stopwatch.GetTimestamp();
-    internal void Retry() { _retries++; _retryWork += Stopwatch.GetTimestamp() - _start; }
+    internal void Retry()
+    {
+        _retries++;
+        _retryWork += Stopwatch.GetTimestamp() - _start;
+        Mark(FrameDropGap.Stage.AfterDraw);
+    }
     internal void Prepare() => _prepare = Stopwatch.GetTimestamp();
     internal void Camera() => _camera = Stopwatch.GetTimestamp();
     internal void Ui() => _ui = Stopwatch.GetTimestamp();
@@ -72,20 +92,22 @@ internal sealed class FrameDropLog : IDisposable
 
     // Keep the pause counter on the same boundary as the interval. PostPresent
     // callbacks and window validation are part of the next interval.
-    internal readonly record struct Stamp(long Tick, long PauseTicks, DateTime Utc)
+    internal readonly record struct Stamp(long Tick, long PauseTicks, DateTime Utc, long Cpu = -1, bool? Focused = null)
     {
-        internal static Stamp Now() => new(Stopwatch.GetTimestamp(), GC.GetTotalPauseDuration().Ticks, DateTime.UtcNow);
+        internal static Stamp Now(bool? focused) => new(Stopwatch.GetTimestamp(), GC.GetTotalPauseDuration().Ticks,
+            DateTime.UtcNow, FrameDropGap.ThreadTime(), focused);
     }
 
     internal void Presented(Stamp stamp, long frame, LiveArea? area, VkBackend? vk)
     {
         if (_enabled?.V != true) { Reset(); return; }
-        var (end, pause, utc) = stamp;
+        var (end, pause, utc, cpu, focused) = stamp;
         long gap = end - _previous;
         if (_slow > 0 && end - _windowStart >= Stopwatch.Frequency) Flush();
         if (_previous != 0 && gap * 1000 >= 18 * Stopwatch.Frequency)
         {
             if (_slow++ == 0) _windowStart = end;
+            if (gap * 10 >= Stopwatch.Frequency) _over100++;
             if (gap > _worstGap)
             {
                 _worstGap = gap;
@@ -93,6 +115,7 @@ internal sealed class FrameDropLog : IDisposable
                 {
                     intervalMs = Ms(gap), precedingMs = _previousGap == 0 ? (double?)null : Ms(_previousGap),
                     betweenDrawsMs = Ms(_start - _previous), sceneWithinGapMs = Ms(_scene),
+                    betweenDraws = _gap.Snapshot(_gapCpu, focused),
                     textureRetries = _retries, retryWorkWithinGapMs = Ms(_retryWork),
                     surfaceMs = Ms(_textures - _start), inputsAndTexturesMs = Ms(_prepare - _textures),
                     prepareMs = Ms(_camera - _prepare), cameraMs = Ms(_ui - _camera),
@@ -103,6 +126,7 @@ internal sealed class FrameDropLog : IDisposable
                 });
             }
         }
+        _gap.Start(end, cpu, focused);
         _previousGap = _previous == 0 ? 0 : gap;
         _previous = end;
         _gcPause = pause;
@@ -126,8 +150,8 @@ internal sealed class FrameDropLog : IDisposable
 
     private void Flush()
     {
-        if (_slow != 0) Enqueue(_worst with { SlowFrames = _slow });
-        _slow = 0;
+        if (_slow != 0) Enqueue(_worst with { SlowFrames = _slow, AtLeast100Ms = _over100 });
+        _slow = _over100 = 0;
         _worstGap = 0;
         _worst = default;
     }

@@ -1,4 +1,5 @@
 extends Node3D
+const DropTrace=preload("res://tools/alloy/frame_drop.gd")
 # Original protocol state in; original native resource loaders and private scene
 # owners out. No scene-transfer or renderer-prepared metadata is accepted.
 const DevelopmentActorInstance=preload("res://systems/native_render/actor_instance.gd")
@@ -1868,11 +1869,13 @@ func present_whirlwind_cue(row: Dictionary) -> void:
 		"improved":row.improved},generation)
 
 func _process(delta: float) -> void:
+	DropTrace.mark(DropTrace.WORLD)
 	if not _same_packet_shell_leases.is_empty():_discard_pending_same_packet_actor_shells()
 	var began:=FrameProfile.begin()
 	if not _stock_pending_path_repairs.is_empty(): _retry_stock_path_repairs()
 	_profile_process(delta)
 	FrameProfile.finish("callback_world",began)
+	DropTrace.mark(DropTrace.AFTER_WORLD)
 func _profile_process(delta: float) -> void:
 	FrameProfile.count("count_world_instances",instances.size()); FrameProfile.count("count_world_desired",desired.size()); FrameProfile.count("count_pending_batches",batches.size())
 	if closed or retiring: return

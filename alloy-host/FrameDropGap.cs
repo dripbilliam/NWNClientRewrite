@@ -1,0 +1,81 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace NWNAnalog.AlloyHost;
+
+// One timeline from the last world Present to the next DrawWithDrive.
+// The game thread supplies boundaries. All measurements use the host's clock.
+internal sealed class FrameDropGap
+{
+    // First 13 values match the stage identifiers in tools/alloy/frame_drop.gd.
+    internal enum Stage
+    {
+        Tick, Protocol, Session, Observation, BeforeWorld, World, AfterWorld,
+        Presenter, Environment, Actors, Effects, Hud, BetweenTicks,
+        AfterDraw, AfterPresent, InDraw
+    }
+
+    private readonly long[] _ticks = new long[(int)Stage.InDraw];
+    private long _since, _cpu;
+    private Stage _stage;
+    private int _updates, _limit;
+    private bool? _foreground;
+
+    [DllImport("kernel32.dll")]
+    private static extern nint GetCurrentThread();
+
+    [DllImport("kernel32.dll")]
+    private static extern int GetThreadTimes(nint thread, out long created, out long exited, out long kernel, out long user);
+
+    // A coarse OS counter. A long gap with very little thread CPU suggests a
+    // wait or descheduling. Do not infer an exact wait duration from this.
+    internal static long ThreadTime() =>
+        GetThreadTimes(GetCurrentThread(), out _, out _, out long kernel, out long user) != 0 ? kernel + user : -1;
+
+    internal void Start(long stamp, long cpu, bool? foreground)
+    {
+        Array.Clear(_ticks);
+        _stage = Stage.AfterPresent;
+        _since = stamp;
+        _foreground = foreground;
+        _cpu = cpu;
+        _updates = 0;
+        _limit = -1;
+    }
+
+    internal void Move(Stage next, long now, int limit = -1)
+    {
+        if (_stage != Stage.InDraw) _ticks[(int)_stage] += now - _since;
+        if (next == Stage.Tick)
+        {
+            _limit = limit;
+            ++_updates;
+        }
+        _stage = next;
+        _since = now;
+    }
+
+    internal object Snapshot(long cpu, bool? foreground)
+    {
+        var stages = new Dictionary<string, double>();
+        for (int i = 0; i < _ticks.Length; ++i)
+            if (_ticks[i] > 0) stages[((Stage)i).ToString()] = Math.Round(_ticks[i] * 1000.0 / Stopwatch.Frequency, 3);
+        return new
+        {
+            previousFocused = _foreground, focused = foreground, engineUpdates = _updates,
+            maxFps = _limit >= 0 ? _limit : (int?)null,
+            threadCpuMs = _cpu < 0 || cpu < _cpu ? (double?)null : (cpu - _cpu) / (double)TimeSpan.TicksPerMillisecond,
+            stagesMs = stages
+        };
+    }
+}
+
+public static unsafe partial class LiveClient
+{
+    [UnmanagedCallersOnly]
+    public static int FrameDropStage(int stage, int limit)
+    {
+        if (FrameDrops == null || (uint)stage >= (uint)FrameDropGap.Stage.AfterDraw) return 0;
+        return FrameDrops.Mark((FrameDropGap.Stage)stage, limit) ? 1 : 0;
+    }
+}

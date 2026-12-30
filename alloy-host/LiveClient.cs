@@ -573,7 +573,7 @@ public static unsafe partial class LiveClient
             long previous = vk.Presents;
             if (!ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
-            var presented = drops == null ? default : FrameDropLog.Stamp.Now();
+            var presented = drops == null ? default : FrameDropLog.Stamp.Now(_chat?.Foreground);
             try
             {
                 if (GobGlow.TexName(out bool final, out string glow) == 0 && final && glow.Length != 0)
@@ -618,6 +618,7 @@ public static unsafe partial class LiveClient
             timing?.Complete();
             if (++_frames == 1)
                 _file!.WriteLine($"Presented generation {area.Generation}, {area.Count} tiles, {AlloyRenderer.HostDraws} draws, {width}x{height}.");
+            drops?.Mark(FrameDropGap.Stage.AfterDraw);
             // A completed present counts even if the UI moved during it.
             return aligned ? 0 : 3;
         }

@@ -779,6 +779,7 @@ struct Client {
  int (*retire)();
  int (*shutdown)();
  using Output = int (*)(char*, int);
+ int (*frame_drop_stage)(int, int);
  Output stats, player_sample, last_error;
 };
 Client client{};
@@ -1404,6 +1405,7 @@ void bind_client() {
  bind("PartyBounds", api.party_bounds);
  bind("PickParty", api.pick_party);
  bind("DrawWithDrive", api.draw);
+ bind("FrameDropStage", api.frame_drop_stage);
  bind("HideWorld", api.hide_world);
  bind("Retire", api.retire);
  bind("Shutdown", api.shutdown);
@@ -3262,7 +3264,7 @@ enum class Op {
                 SheetBounds, SheetWindow, SheetPick, SheetClose,
                 HudTextInputs, MapPanel, MapBounds, SoftwarePointer, MapDrag, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, TriggerWalkPoint, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, DesktopNotices, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
-                BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
+                FrameDropStage, BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 EffectModel, EffectPrefetch, CheckEffectPixels, EffectCurves, EffectPose, EffectReference, EffectPlay, EffectInfo, EffectPart, EffectSetPart, EffectColour, EquipmentColour, EffectAdvance, EffectFades,
                 EffectResetTextures,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxFreeWindow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, ActorWind, AreaWind, CheckHighlightStyle, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
@@ -3870,6 +3872,7 @@ Method methods[] = {
  {Op::Retire, "retire", "", {}},
  {Op::Shutdown, "shutdown", "", {}},
  {Op::PlayerSample, "player_sample", "", {}},
+ {Op::FrameDropStage, "frame_drop_stage", "ii", {"stage", "frame_limit"}},
  {Op::Stats, "stats", "", {}}
 };
 
@@ -3893,7 +3896,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
      method.op != Op::ActorFootstep && method.op != Op::ActorPartPose)))
   return std::string("Alloy calls cannot reenter the managed host: ") + method.name + " during " + active->name;
  Invocation invocation(method.name);
- if (!invocation.outer && !reap_reads(method.op == Op::Retire || method.op == Op::Shutdown ||
+ if (!invocation.outer && method.op != Op::FrameDropStage && !reap_reads(method.op == Op::Retire || method.op == Op::Shutdown ||
                                       method.op == Op::PreMainClose))
   return "Godot could not finish the Alloy resource tasks";
  if (count != static_cast<GDExtensionInt>(std::strlen(method.signature))) return "Wrong Alloy argument count";
@@ -3966,6 +3969,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
 #endif
      method.op != Op::UiAudio) return "Isolated texture check only";
 #endif
+ // A timing marker must never start the client or process pending catalog work.
+ if (method.op == Op::FrameDropStage) {
+  result.emplace(static_cast<int64_t>(started ? client.frame_drop_stage(integers[0], integers[1]) : 0));
+  return {};
+ }
  if (method.op != Op::AreaClockVersion) bind_client();
  int rc;
  switch (method.op) {
