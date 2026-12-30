@@ -2363,6 +2363,14 @@ The proposed exception is limited to the external SQLite and Zstandard ABI input
 
 After verifying `origin/main` at `deeec122003f6c07acc87142bb951f39504e1fdf` and matching CX bundle `147b58a5f74d4f5fbcadc71520b550eec2e90d8d`, I authorize only those standard library inputs to CX's installed manifest reader in project `NwSyncReader.Bridge.cs`. Scope the typed exports to that partial class alone and forward the unrelated game allocator reference unchanged. The backend supplies the catalog's installed directory, active manifest and lifetime. Preserve the original game and both CX trees, CX's read and decode paths, and failure reporting.
 
+### 333. Send #39 inventory drag results through the active player connection
+
+The 29 December main v0.18.6 session live-47504 used the installed standalone inventory with the real player, backpack, loot panel and NWNAnalog session. The player could pick up an item through the separate gameplay action. Five Take actions, including an automatic 255,255 and four positioned drops, and three Move actions each reached the original InventoryService.OnAction. Every one immediately logged that there was no connection and the action was not sent. CX marked the item pending and the old position returned. A prior drag-cancellation test and a test with a window action observer never exercised these senders.
+
+The unmodified Drop and LootDrop choose Move, Take or Put for repositories, Equip for a worn slot and Merge for compatible stacks. OnAction checks ServerPolicy, computes the wire coordinates and chooses the destination. InventoryNative.Move, Equip and Merge call fixed RustHost exports. The first line of all three Rust senders in cx_host/src/services/hud/inventory.rs reads the same msg_ptr. The live failure proves that raw_message_ptr cannot obtain the original executable’s CNWCMessage from CClientExoApp here. Each sender also needs its matching game function. No item, pointer, server receipt or connection input on the existing standalone bridge supplies those game-only pointers. The fixed exports expose no outgoing callback. InventoryNative is not partial. Substituting an Act delegate would skip OnAction. Overriding the server route would change both the protocol and pending behavior. Neither is a valid connection.
+
+Proposed scope on the separate branch only, pending a verified checkpoint. Add a standalone output selector at each of InventoryNative.Move, Equip and Merge. Forward only their final arguments into the attached player’s input. Keep the external callbacks and lifetime checks in a separate NWNAnalog inventory bridge. Keep the original game senders intact. No changes to drop selection, policy, fitting, slot or stack rules, coordinates, pending behavior, original startup, Rust, shaders or pristine sources.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
