@@ -83,6 +83,12 @@ The private 5135 trial used the original DensePerf module (`fec1d0e6`) with the 
 | Heavy, timing breakdown, 2d02598d06 | 1,866 | 30.026 | 62.15 | 16.09 | 204 | 2.834 ms |
 | Original crowd, timing breakdown, c637489283 | 2,274 | 30.018 | 75.75 | 13.20 | 78 | 2.785 ms |
 | 20 walkers, timing breakdown, d00b7050e0 | 2,127 | 30.037 | 70.81 | 14.12 | 699 | 1.330 ms |
+| Heavy, control between playback trials, db8e975472 | 1,864 | 30.014 | 62.10 | 16.10 | 289 | 2.866 ms |
+| Heavy, single recipient and actor checks, 1c32cc8d90 and 02702b1953 | 3,798 | 60.037 | 63.26 | 15.81 | 339 | 2.730 ms |
+
+The [installed crowd check](../godot-client/tools/alloy/creature_pixels_check.gd) found one playback recipient on each of 48 walkers. NWNAnalog now takes the direct path for repeat requests when the binding proves all the other recipient lists are empty. The test verifies repeated CX starts, speed changes, rejected clips and separate garment routing on the Wizard. Actor admission reads the typed instance and rechecks ownership after removal. The measured change was small. Both arms averaged 96 effect models and about 48 actors, with complete presentation coverage. No measured interval reached 30 ms.
+
+The private 20-walker scheduling comparison kept both the CX scene and Godot UI active. The two runs with a separate UI render thread (`d00b7050e0`, `a1fba6a33a`) averaged 70.95 FPS, 14.09 ms per frame and 1,398 of 4,261 intervals at or above 18 ms. The two single-threaded `safe` runs (`79775f41df`, `a3f7d02261`) averaged 64.73 FPS, 15.45 ms per frame and 1,906 of 3,888 at or above 18 ms. The shorter post-present wait came with more time between pre-draw and the next tick. The launcher retains the separate render thread.
 
 The new bridge returns the two floats supplied by `DbAnim.GetAnimation` as a value. Each query still reads the current CX owner, run and add-in chain. In nine alternating batches of 25,000 queries per interface against the same active add-in, median time per call was 0.324 µs with the value and 0.748 µs with the writable array. The live trials show no overall FPS improvement from this change alone. The actor callback, withdrawal, add-in, part pose, equipment clock and bound playback checks exercise the installed data.
 

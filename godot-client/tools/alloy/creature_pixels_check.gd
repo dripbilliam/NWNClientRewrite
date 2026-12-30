@@ -83,6 +83,39 @@ func _before_close() -> void:
 	_actor.sync_creature_visual_scale(null)
 	if not _check(_actor.set_renderer_disclosure_opacity(1.0), "full disclosure"): return
 	_frame(42)
+	if not _failed and "--crowd" in OS.get_cmdline_user_args(): _check_primary_requests()
+
+func _check_primary_requests() -> void:
+	if not _check(not _actor.rigs._bound_parts.primary_only, "wizard lost garment playback"): return
+	for i in CROWD_COUNT:
+		var parts = _world.instances[CROWD_ID + i].rigs._bound_parts
+		if not _check(parts != null and parts.primary_only, "crowd playback recipients " + str(i)): return
+	var rigs = _world.instances[CROWD_ID].rigs
+	var clip: String = rigs.clip_name(CROWD_ID, 2, 0)
+	rigs.set_playback(CROWD_ID, 2, 1.0, true, false, 0, 0.25)
+	var before: Dictionary = rigs.playback_state(CROWD_ID, 0)
+	if not _check(before.clip == clip and before.time > 0.0, "initial crowd walk " + str(before)): return
+	var events := []
+	var listener := func(id: int, index: int, name: String, serial: int):
+		events.append([id, index, name.to_lower(), serial])
+	rigs.model_event.connect(listener)
+	# A retained CX run still emits Start on each of these requests.
+	for rate in [1.0, 1.0, 1.25]:
+		rigs.set_playback(CROWD_ID, 2, rate, true, false, 0)
+	var expected := [CROWD_ID, 0, "start" + clip.to_lower(), before.serial]
+	var runs: Variant = ClassDB.class_call_static(BACKEND, &"actor_runs", GENERATION, CROWD_ID, 0)
+	if not _check(events == [expected, expected, expected] and runs is Array and runs.size() == 1
+			and runs[0][0] == clip and runs[0][2] == 1.25 and runs[0][3] == before.time
+			and rigs.playback_state(CROWD_ID, 0) == before, "repeated crowd walk " + str([events, runs])): return
+	# The same numeric code must consult the live replacement map. A refused
+	# optional clip leaves the run and serial intact.
+	_world.combat.sync_animation_replacements(CROWD_ID, {"animationReplacements":[{"old":clip,"replacement":"auditmissing"}]})
+	rigs.set_playback(CROWD_ID, 2, 0.5, true, false, 0)
+	_world.combat.sync_animation_replacements(CROWD_ID, {"animationReplacements":[]})
+	rigs.model_event.disconnect(listener)
+	var after: Variant = ClassDB.class_call_static(BACKEND, &"actor_runs", GENERATION, CROWD_ID, 0)
+	_check(events.size() == 3 and after == runs and rigs.alloy_error.is_empty()
+			and rigs.playback_state(CROWD_ID, 0) == before, "missing crowd replacement changed CX playback")
 
 func _removed() -> void:
 	if _started:

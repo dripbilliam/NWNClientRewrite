@@ -34,6 +34,7 @@ class PlaybackParts:
 	var body := []
 	var wield := []
 	var garments := false
+	var primary_only := false
 	var tail_or_wing := false
 	var by_scope := {18: [], 243: [], 253: [], 252: []}
 
@@ -50,6 +51,8 @@ class PlaybackParts:
 				body.append(index)
 		garments = not by_scope[18].is_empty() or not by_scope[243].is_empty()
 		tail_or_wing = not by_scope[253].is_empty() or not by_scope[252].is_empty()
+		# Grafted parts can share a single playback recipient.
+		primary_only = body.size() == 1 and body[0] == 0 and wield.is_empty() and not garments and not tail_or_wing
 
 var _bound_parts: PlaybackParts
 
@@ -898,7 +901,8 @@ func _play_stock_body(id: int, model_index: int, animation: int, name: String, r
 	var entry: Dictionary = entities[id]
 	var model: Dictionary = entry.models[model_index]
 	if _actor_events_bound and id == _alloy_object:
-		if model.play_animation.call(name, rate, (0 if loop else 1) | (2 if immediate else 0), start_time) and _cue_actor_is_live(id, entry):
+		if model.play_animation.call(name, rate, (0 if loop else 1) | (2 if immediate else 0), start_time) \
+				and _cue_actor_is_live(id, entry) and (animation == 0 or model.has("pole_idle")):
 			_sync_pole_idle(entry, model, null, animation, immediate)
 		return true
 	if model.has("play_animation") and not model.has("stock_body_owner"): return false
@@ -1281,6 +1285,18 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 	var loop: bool = entry.loop_map.get(str(animation), animation not in [5, 6, 7, 8, 9]) if loop_override == null else bool(loop_override)
 	var bound := _alloy_generation >= 0 and id == _alloy_object
 	var pieces := _bound_parts if bound else null
+	# The attachment lists are fixed for this binding. Only skip walking
+	# empty lists. Resolve the clip and rate live and send every request,
+	# including repeats that can synchronously reenter through CX Start.
+	if pieces != null and pieces.primary_only and not restart and entry.get("animation") == animation \
+			and _actor_events_bound and entry.get("creature_playback", false):
+		var primary: Dictionary = entry.models[0]
+		if primary.part_source.get("body_playback_rate", false):
+			var body_rate := _body_playback_speed(entry, primary, animation, speed)
+			_play_stock_body(id, 0, animation, name, body_rate, loop, start_time, immediate)
+			if is_same(entities.get(id), entry) and pieces == _bound_parts:
+				entry.animation = animation
+			return
 	var animated: Array
 	if pieces != null:
 		animated = pieces.body

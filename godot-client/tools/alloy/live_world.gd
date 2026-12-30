@@ -1726,10 +1726,12 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 			continue
 		var owner: int = instance.get_instance_id()
 		var key: String = world.installed[id]
-		if _actors.has(id) and (_actors[id].owner != owner or _actors[id].key != key or _actors[id].rigs != instance.rigs):
+		var admitted: Variant = _actors.get(id)
+		if admitted != null and (admitted.owner != owner or admitted.key != key or admitted.rigs != instance.rigs):
 			if not _remove_actor(id): return false
+			admitted = _actors.get(id)
 		if not loose_item and id == world.controlled_id: controlled = id
-		if not _actors.has(id):
+		if admitted == null:
 			pending.append(id)
 			continue
 		if not _accept(instance.rigs.alloy_error): return false

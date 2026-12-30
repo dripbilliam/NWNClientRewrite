@@ -1248,19 +1248,25 @@ func _nonworld_alloy_item(object: Dictionary) -> bool:
 # The gameplay node and its parents need no Godot draw visibility.
 func alloy_placement_current(id: int, instance: Variant) -> bool:
 	if closed or retiring or hidden.has(id) or _same_packet_shell_leases.has(id) or not desired.has(id): return false
-	if not is_instance_valid(instance) or instances.get(id) != instance or not instance.is_inside_tree() or instance.is_queued_for_deletion() \
-			or instance.get("retired") == true or instance.get_meta(&"world_object_id", -1) != id: return false
+	if not is_instance_valid(instance) or instances.get(id) != instance or not instance.is_inside_tree() or instance.is_queued_for_deletion(): return false
+	var actor := instance as DevelopmentActorInstance
+	if (actor.retired if actor != null else instance.get(&"retired") == true) or instance.get_meta(&"world_object_id", -1) != id: return false
 	var wanted: Dictionary = desired[id]
 	var key: Variant = wanted.get("key")
 	if not key is String or key.is_empty() or installed.get(id) != key: return false
 	var source: Dictionary = wanted.object
 	if source.get("id") != id or source.get("areaId") != area_id \
 			or source.get("replicationRemoved", false) or source.get("destroyed", false): return false
-	if instance.has_method("presentation_draw_enabled") and not instance.presentation_draw_enabled(): return false
+	if actor != null:
+		if not actor.presentation_draw_enabled(): return false
+	elif instance.has_method(&"presentation_draw_enabled") and not instance.presentation_draw_enabled(): return false
 	var kind := int(source.objectType)
-	if kind == 9 and not instance is DevelopmentActorInstance: return true
-	return kind in [5, 6, 9, 10] and not _nonworld_alloy_item(source) and instance.get("object_id") == id and instance.get("failure") == "" \
-			and instance.get("installation_complete") == true and is_instance_valid(instance.get("rigs"))
+	if kind == 9 and actor == null: return true
+	if kind not in [5, 6, 9, 10] or _nonworld_alloy_item(source): return false
+	if actor != null:
+		return actor.object_id == id and actor.failure.is_empty() and actor.installation_complete and is_instance_valid(actor.rigs)
+	return instance.get(&"object_id") == id and instance.get(&"failure") == "" \
+			and instance.get(&"installation_complete") == true and is_instance_valid(instance.get(&"rigs"))
 
 func _emit_instance_ready(id: int,source: Dictionary,instance: Node3D) -> void:
 	var began:=FrameProfile.begin()
