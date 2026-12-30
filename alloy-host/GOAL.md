@@ -2353,6 +2353,14 @@ The proposed scope is to share the existing standalone sample registration and r
 
 After verifying `origin/main` at `8f23cdeb3f4eb5a6e5a2074180d7292ef1628b16` with its matching standalone bundle `147b58a5f74d4f5fbcadc71520b550eec2e90d8d`, I approve only the §99 sample binding and release for the dynamic type 9 root described above. Share §330's door binding in project `PlacementVisual.Bridge.cs` with the separate type check for each owner. Keep both unbound controls, the original CX composition and hit test, the authoritatively positioned PWK and the separate static placement path. No new CX modification.
 
+### 332. Supply the installed NWSync store to the #39 loading screen on v0.18.6
+
+On the ordinary main client the server accepted a character. The GUI loading model named ls_arelith and ls_loader. The catalog reported kind 5 for the installed assets, but CX logged that neither manifest hook was available and its reader stood down. TexRegistry.NwSyncWork refused the textures. LoadingBarBinding.ArtTexture then reported the failed LOAD_SCREEN bitmap, and the session ended. The installed metadata for the single manifest contains the DDS and TGA.
+
+I tested the unmodified NwSyncReader.Attach, Open with the actual installed directory and manifest, and TryRead on the actual ls_arelith DDS. In the separate store39negative run on 29 December, project 9bc64e5b plus the new StartupCheck probe and standalone 147b58a5, Open armed the reader. TryRead logged nosym, returned Closed with zero bytes and disarmed it. Both EngineFn.Sqlite3OpenV2 and EngineFn.ZstdDecompressDCtx were null. On Windows SymbolMap resolves the former from the original main executable and the latter from a matching game's build address. Loading a library alongside this client does not provide either route. The existing process-based helper builds SQLite without thread safety and cannot serve as the CX worker library. Reporting this store as a loose file would lose the original NWSync read, cache, retry and scheduling paths.
+
+The proposed exception is limited to the external SQLite and Zstandard ABI inputs on the existing partial NwSyncReader. Provide those standard functions directly from the project's libraries in a separate named NWNAnalog bridge with thread-safe SQLite. Keep the original game memory function and all other consumers unchanged. Use CX's own Attach, Open, Close, thread release and real catalog lifetime. No edit to CX, private-state assignment, substituted asset, new reader, lookup rule, game hook, failure suppression or change to LOAD_SCREEN.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

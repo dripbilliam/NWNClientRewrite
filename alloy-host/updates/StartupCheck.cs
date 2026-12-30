@@ -61,6 +61,30 @@ internal static class StartupCheck
 
         RustHost.RequireStandaloneRecords();
         Console.WriteLine("Standalone managed and native records available, no original executable selected.");
+        if (args is ["--nwsync-store", var directory, var manifest, var resource, var typeText])
+        {
+            unsafe
+            {
+                NwSyncReader.Attach(log);
+                try
+                {
+                    NwSyncReader.Open(manifest, directory);
+                    bool before = NwSyncReader.Armed;
+                    bool read = NwSyncReader.TryRead(System.Text.Encoding.ASCII.GetBytes(resource), ushort.Parse(typeText),
+                        out var data, out int bytes, out var status);
+                    Console.WriteLine($"CX store {resource} armed={before} read={read} status={status} bytes={bytes} " +
+                        $"sqlite={CX.Engine.EngineFn.Sqlite3OpenV2 != null} zstd={CX.Engine.EngineFn.ZstdDecompressDCtx != null} " +
+                        $"armedAfter={NwSyncReader.Armed}");
+                    if (!read || data == null || bytes <= 0) Environment.ExitCode = 2;
+                }
+                finally
+                {
+                    NwSyncReader.Close();
+                    NwSyncReader.CloseThread();
+                }
+            }
+            return;
+        }
         if (args is ["--trigger-picks", var exits])
         {
             TriggerPickCheck.Run(exits, log);
