@@ -13,6 +13,7 @@ public struct TextureFile
     public uint Table;
     public long Offset;
     public int Stored, Plain, Compressed, Type;
+    public int ManifestBytes, DirectoryBytes;
 }
 
 internal sealed unsafe partial class SessionCatalog
@@ -39,6 +40,16 @@ internal sealed unsafe partial class SessionCatalog
         if (length == 0) return default;
         if (length < 0 || length >= _path.Length || file.Type != type || file.Kind is < 1 or > 255)
             throw new InvalidDataException($"Cannot locate {name}:{type} in the active catalog.");
+#if NWNANALOG_STANDALONE
+        if (file.Kind == KindNwSync)
+        {
+            if (file.ManifestBytes != 40 || file.DirectoryBytes <= 0 ||
+                _path.Length - length - file.ManifestBytes < file.DirectoryBytes)
+                throw new InvalidDataException($"Invalid NWSync source for {name}:{type}.");
+            OpenStore(Encoding.ASCII.GetString(_path, length, file.ManifestBytes),
+                Encoding.UTF8.GetString(_path, length + file.ManifestBytes, file.DirectoryBytes));
+        }
+#endif
         var location = new TexLocation((byte)file.Kind, file.Table, Encoding.UTF8.GetString(_path, 0, length),
             file.Offset, file.Stored, file.Plain, file.Compressed != 0, type);
         // Successful location deliveries, including rechecks. CX owns the file reads.

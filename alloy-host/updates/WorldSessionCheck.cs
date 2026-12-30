@@ -62,6 +62,9 @@ internal static unsafe class WorldSessionCheck
         new ObjectSlots().Register(registry);
         registry.Owner = nameof(ObjectFns);
         new ObjectFns().Register(registry);
+        bool syncArt = Environment.GetEnvironmentVariable("NWNANALOG_CHECK_NWSYNC_ART") == "1";
+        string art = syncArt ? (reentry ? "ls_loader" : "ls_arelith") : "ls_load";
+        TexId panelImage = default;
         if (Facade.Built || registry.Refusals.Count != 0 || Facade.Build(registry, log, census: false) < 0)
             throw new InvalidDataException("Missing CX scene services.");
         try
@@ -80,7 +83,14 @@ internal static unsafe class WorldSessionCheck
                 throw new InvalidDataException("CX did not refuse the cancelled area.");
             LightmapBake.BeginAreaLoad();
             LoadingBarCheck.Run(source, registry, (gui, panel, bar, finish) =>
-                Draw(source, log, hooks, registry, reentry, gui, panel, bar, finishLoading: finish));
+                panelImage = Draw(source, log, hooks, registry, reentry, gui, panel, bar, finishLoading: finish, art: art));
+            // Verify after presentation so the assertion cannot open the store for the panel.
+            if (syncArt)
+            {
+                ushort type = TexLoad.CatalogRaster(source, art);
+                if (type != (reentry ? 3 : 2033) || source.FileLocation(art, type).Kind != TexLoadRead.KindNwSync)
+                    throw new InvalidDataException($"CX did not select the installed NWSync artwork {art}.");
+            }
             if (LightmapBake.LoadRefusals != refusals + 1)
                 throw new InvalidDataException("CX refused the successful load.");
             if (ShaderResource.FreshLooseOverride != null || VanillaShader.Winner.Content != null)
@@ -229,6 +239,12 @@ internal static unsafe class WorldSessionCheck
         if (SceneDb.Scenes.Live != 0 || SceneDb.Cameras.Live != 0 || SceneDb.Objects.Live != 0 ||
             SceneDb.Lights.Live != 0 || DbInputs.LightCount != 0 || ModelCache.Resident != 0 || TexRegistry.InFlight != 0 || ScreenOwner.Owned)
             throw new InvalidDataException("World session retained resources.");
+        if (syncArt)
+        {
+            if (panelImage.IsNull || TexRegistry.Valid(panelImage))
+                throw new InvalidDataException($"CX did not retire the NWSync loading image {art}.");
+            Console.WriteLine($"CX loading art NWSync {art} {(reentry ? "TGA" : "DDS")} resident=true presented=true retired=true");
+        }
     }
 
     internal static void WaitForCatalog()
@@ -286,8 +302,8 @@ internal static unsafe class WorldSessionCheck
             throw new InvalidDataException("No live installed tile with grass surfaces.");
     }
 
-    private static void Draw(SessionCatalog source, ExtenderLog log, HookService hooks, SeamRegistry registry, bool reentry, DbId gui, DbId panel, DbId bar, bool leaveDuringHold = false,
-        string? drive = null, Action? finishLoading = null)
+    private static TexId Draw(SessionCatalog source, ExtenderLog log, HookService hooks, SeamRegistry registry, bool reentry, DbId gui, DbId panel, DbId bar, bool leaveDuringHold = false,
+        string? drive = null, Action? finishLoading = null, string art = "ls_load")
     {
         var vk = AlloyDevice.VulkanMade ?? throw new InvalidOperationException("No device.");
         var frames = FrameRegistry.Global;
@@ -363,7 +379,7 @@ internal static unsafe class WorldSessionCheck
                 throw new InvalidDataException("CX missed the area acknowledgement.");
             EmitterSessionCheck.Scope(scene, gui);
             DayNightSessionCheck.Exercise(scene, gui);
-            if (leaveDuringHold) return;
+            if (leaveDuringHold) return default;
             shaft = BeamSessionCheck.Place(scene, world);
             using var cycle = new AreaDayNight(scene);
             var header = InstalledDayNightCheck.Prepare(cycle, scene, gui, reentry);
@@ -380,10 +396,10 @@ internal static unsafe class WorldSessionCheck
             DbCamera.SetViewPort(guiCamera, 0, 0, 640, 360);
             DbCamera.SetPosition(guiCamera, new(-320 * TextObjects.UnitPerPixel, -180 * TextObjects.UnitPerPixel, 10));
             DbAnim.ComposeFor(SceneDb.CamObj[guiCamera.Index]);
-            int replaced = ObjectTex.Replace(panel, "gui_replace01", "ls_load", kind: TexKind.Plain);
+            int replaced = ObjectTex.Replace(panel, "gui_replace01", art, kind: TexKind.Plain);
             if (replaced <= 0 || guiView == 0)
                 throw new InvalidDataException("Missing native loading view or installed artwork.");
-            var artwork = LoadingBarBinding.ArtTexture(panel, "ls_load", replaced);
+            var artwork = LoadingBarBinding.ArtTexture(panel, art, replaced);
             bool coverObserved = false;
             bool releasedOnFirstPresent = false, driveSent = false, driveReleased = false;
             int[] slots = new int[6];
@@ -398,7 +414,7 @@ internal static unsafe class WorldSessionCheck
                     throw new InvalidDataException("Loading-only view inherited work from a previous frame.");
                 var barShell = Facade.ObjectShell(bar);
                 ((delegate* unmanaged<nint, void>)CameraSlots.Table[3])(guiView);
-                LoadingBarBinding.Request(bar, barShell, panel, "ls_load", replaced, default);
+                LoadingBarBinding.Request(bar, barShell, panel, art, replaced, default);
                 frames.Run(FramePhase.PrePresent);
                 RustHost.LoadBarState(out bool covering, out bool skip, out _);
                 long queued = vk.Submits - panelSubmits;
@@ -485,12 +501,12 @@ internal static unsafe class WorldSessionCheck
                     }
                     catch (InvalidDataException e) when (e.Message.StartsWith("Unavailable LOAD_SCREEN bitmap gui_loadstatus")) { }
                 }
-                LoadingBarBinding.Request(bar, barShell, panel, "ls_load", replaced, default);
+                LoadingBarBinding.Request(bar, barShell, panel, art, replaced, default);
                 if (frame == 0)
                 {
                     try
                     {
-                        LoadingBarBinding.Request(bar, barShell, panel, "ls_load", replaced, default);
+                        LoadingBarBinding.Request(bar, barShell, panel, art, replaced, default);
                         throw new InvalidDataException("CX accepted two loading requests for the same view.");
                     }
                     catch (InvalidOperationException e) when (e.Message == "Stale or duplicate CX loading view.") { }
@@ -561,6 +577,14 @@ internal static unsafe class WorldSessionCheck
                     throw new InvalidDataException("CX did not sample the loading viewport.");
                 if (DbGui.LastWhy is not ('C' or 'd') || DbGui.LastIssued <= 0 || !TexRegistry.Resident(artwork))
                     throw new InvalidDataException("CX missed the installed loading art. " + DbGui.Stats());
+                if (frame == 0 && art != "ls_load")
+                {
+                    if (!TexRegistry.TryResident(artwork, out uint texture, out var handle) || handle == 0 ||
+                        !VkTextures.Resident(texture) || !vk.DescOf(VkTextures.Image((int)texture), out var image) ||
+                        image.W == 0 || image.H == 0 || TexRegistry.SourceChanged(artwork, art, TexKind.Plain))
+                        throw new InvalidDataException($"Missing or changed NWSync loading image {art}.");
+                    TexRegistry.CheckCatalogAccess();
+                }
                 if (covering)
                 {
                     float? statusPush = LoadingBarBinding.Delivered(bar, barShell);
@@ -865,6 +889,7 @@ internal static unsafe class WorldSessionCheck
                     (reentry ? faces != 0 || delivery.Cached != delivery.Landed : faces == 0 || delivery.Cached != 0))
                     throw new InvalidDataException("Incomplete CX lightmap delivery.");
             }
+            return artwork;
         }
         finally
         {

@@ -144,8 +144,9 @@ struct TextureFile {
  uint32_t table;
  int64_t offset;
  int stored, plain, compressed, res_type;
+ int manifest_bytes, directory_bytes;
 };
-static_assert(sizeof(TextureFile) == 32);
+static_assert(sizeof(TextureFile) == 40);
 using NameSink = int (*)(void*, const char*, int);
 using NamesFn = int (*)(int, void*, NameSink);
 using TextureFileFn = int (*)(const char*, int, TextureFile*, char*, int);

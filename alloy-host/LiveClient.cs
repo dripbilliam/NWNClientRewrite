@@ -341,6 +341,9 @@ public static unsafe partial class LiveClient
 
     private static void AttachCatalog(SessionCatalog catalog)
     {
+#if NWNANALOG_STANDALONE
+        catalog.StoreLog = _log;
+#endif
         TexRegistry.SessionSource = catalog;
         // Travel can replace the catalog between two in-module frame latches.
         // Give CX the same refresh event the original resource manager sends.

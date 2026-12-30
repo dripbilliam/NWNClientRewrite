@@ -204,12 +204,23 @@ try {
         "-p:RuntimeFolder=$native/runtime" "-p:NuiLibrary=$nui" `
         "-p:RestoreSources=$env:NUGET_PACKAGES" -p:UseSharedCompilation=false -p:NuGetAudit=false --verbosity quiet *> $log
     if($LASTEXITCODE){Get-Content -LiteralPath $log | Select-String -Pattern 'error ' | Select-Object -First 6; throw 'Startup build failed'}
+    $storeSource = @()
+    if ($env:NWNANALOG_CONTENT_SOURCE_ROOT) { $storeSource = @('-SourceRoot', $env:NWNANALOG_CONTENT_SOURCE_ROOT) }
+    & (Get-Process -Id $PID).Path -NoProfile -File "$root/scripts/build-content-reader.ps1" `
+        -IfNeeded -AlloyStore -OutputDirectory "$native/nwsync" @storeSource
+    if ($LASTEXITCODE) { throw 'NWSync store build failed.' }
+    foreach ($name in 'nwnsync_store.dll', 'zstd-LICENSE.txt') {
+        Copy-Item -LiteralPath "$native/nwsync/$name" -Destination "$run/bin" -Force
+        if ((Get-FileHash -LiteralPath "$run/bin/$name").Hash -ne (Get-FileHash -LiteralPath "$native/nwsync/$name").Hash) {
+            throw "Startup dependency differs from NWSync build: $name"
+        }
+    }
     if((Get-FileHash "$run/bin/cxrs.dll").Hash -ne (Get-FileHash "$native/check/cxrs.dll").Hash){throw 'Unexpected control runtime'}
     & $dotnet "$run/bin/StartupCheck.dll" --reject-unbound
     if($LASTEXITCODE){throw 'Unbound runtime control failed'}
     Copy-Item -LiteralPath $built -Destination "$run/bin/cxrs.dll" -Force
     if((Get-FileHash "$run/bin/cxrs.dll").Hash -ne (Get-FileHash $built).Hash){throw 'Mismatched startup runtime'}
-    foreach ($case in '--clock-only', '--weather-only', '--dialog-rows', '--radial-only', '--gate-only', '--gate-no-draw', '--gate-stats', '--photo-startup', '--server-receiver', '--login-original', '--login-standalone', '--check-server-link', '--check-inventory-focus') {
+    foreach ($case in '--clock-only', '--weather-only', '--dialog-rows', '--radial-only', '--gate-only', '--gate-no-draw', '--gate-stats', '--photo-startup', '--server-receiver', '--login-original', '--login-standalone', '--check-server-link', '--check-inventory-focus', '--check-nwsync-reader') {
         & $dotnet "$run/bin/StartupCheck.dll" $case
         if ($LASTEXITCODE) { throw "Startup input check failed for $case" }
     }

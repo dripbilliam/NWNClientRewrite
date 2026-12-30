@@ -275,6 +275,23 @@ func send_hand_inputs(catalog) -> bool:
 	OS.set_environment("NWNANALOG_CHECK_HANDS", JSON.stringify(hands))
 	return OS.has_environment("NWNANALOG_CHECK_HANDS")
 
+func mount_loading_art(catalog: ShaderCatalog, store: String) -> bool:
+	var manifest := OS.get_environment("NWNANALOG_CHECK_NWSYNC_MANIFEST")
+	var helper := OS.get_environment("NWNANALOG_CHECK_NWSYNC_HELPER")
+	var cache := OS.get_environment("NWNANALOG_CHECK_NWSYNC_CACHE")
+	if not check(not manifest.is_empty() and not helper.is_empty() and not cache.is_empty(),
+			"Missing installed NWSync artwork check inputs"): return false
+	# Preserve the BIF, archive and loose winners asserted by the rest of this fixture.
+	if not check(catalog.mount_nwsync(manifest, cache, store, helper, 0),
+			"Cannot mount the installed NWSync artwork catalog"): return false
+	for art in ["ls_arelith", "ls_loader"]:
+		var type := DDS if art == "ls_arelith" else 3
+		var loc: Variant = catalog.texture_location(art, type)
+		if not check(loc is Array and loc.size() == 10 and loc[0] == 5 and loc[2] == art and
+				loc[7] == type and loc[8] == manifest and str(loc[9]).simplify_path() == store.simplify_path(),
+				"Missing installed NWSync location for " + art): return false
+	return true
+
 func run(root: String, scratch: String) -> bool:
 	var session := OS.get_cmdline_user_args().size() == 2 and OS.get_cmdline_user_args()[1] in ["session", "session-model"]
 	var custom_weather := session and OS.get_cmdline_user_args()[1] == "session-model"
@@ -398,6 +415,9 @@ func run(root: String, scratch: String) -> bool:
 			if not check(portraits.size() == 1024, "Missing installed streaming portraits"): return false
 			var actions = preload("res://tools/alloy/menu_action_check.gd").new()
 			if not check(actions.install(catalog, root), "Missing installed item actions"): return false
+			var store := OS.get_environment("NWNANALOG_CHECK_NWSYNC_ROOT")
+			var sync_art := not store.is_empty() and not custom_weather and OS.get_environment("NWNANALOG_CHECK_MISSING_NOISE") != "1"
+			if sync_art and not mount_loading_art(catalog, store): return false
 			var target_source := preload("res://tools/alloy/cx_interact.gd").Source.new()
 			var cursor := preload("res://tools/alloy/cursor_window.gd").new()
 			var transitions: Array[bool] = []
@@ -409,7 +429,9 @@ func run(root: String, scratch: String) -> bool:
 			OS.set_environment("NWNANALOG_CHECK_ENV_MAPS", JSON.stringify(maps))
 			OS.set_environment("NWNANALOG_CHECK_NO_CHROME", "1" if custom_weather else "0")
 			OS.set_environment("NWNANALOG_CHECK_WALK_MASK", str(walk))
+			if sync_art: OS.set_environment("NWNANALOG_CHECK_NWSYNC_ART", "1")
 			result = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog_menu", catalog, actions)
+			if sync_art: OS.unset_environment("NWNANALOG_CHECK_NWSYNC_ART")
 			OS.unset_environment("NWNANALOG_CHECK_NO_CHROME")
 			OS.unset_environment("NWNANALOG_CHECK_ENV_MAPS")
 			OS.unset_environment("NWNANALOG_CHECK_WALK_MASK")

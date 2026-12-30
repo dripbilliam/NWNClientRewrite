@@ -59,6 +59,17 @@ $buildLog = Join-Path $fixture 'build.txt'
 if ($LASTEXITCODE) { Get-Content $buildLog -Tail 14; throw 'Texture session build failed.' }
 if ((Get-FileHash "$bin/nwnnui.dll").Hash -ne (Get-FileHash "$fixture/native/nwnnui.dll").Hash) { throw 'Wrong Kiwi library.' }
 if ((Get-FileHash "$bin/cxrs.dll").Hash -ne (Get-FileHash $RustLibrary).Hash) { throw 'Wrong Rust library.' }
+$storeSource = @()
+if ($env:NWNANALOG_CONTENT_SOURCE_ROOT) { $storeSource = @('-SourceRoot', $env:NWNANALOG_CONTENT_SOURCE_ROOT) }
+& (Get-Process -Id $PID).Path -NoProfile -File "$root/scripts/build-content-reader.ps1" `
+    -IfNeeded -AlloyStore -OutputDirectory "$native/nwsync" @storeSource
+if ($LASTEXITCODE) { throw 'NWSync store build failed.' }
+foreach ($name in 'nwnsync_store.dll', 'zstd-LICENSE.txt') {
+    Copy-Item -LiteralPath "$native/nwsync/$name" -Destination $bin -Force
+    if ((Get-FileHash -LiteralPath "$bin/$name").Hash -ne (Get-FileHash -LiteralPath "$native/nwsync/$name").Hash) {
+        throw "Texture session dependency differs from NWSync build: $name"
+    }
+}
 
 $headers = "$tools/packs/Microsoft.NETCore.App.Host.win-x64/10.0.16/runtimes/win-x64/native"
 Push-Location -LiteralPath $extension

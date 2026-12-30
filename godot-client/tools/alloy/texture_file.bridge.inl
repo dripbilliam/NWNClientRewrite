@@ -8,7 +8,7 @@ int texture_file(const char* name, int type_id, TextureFile* out, char* path, in
   Variant row(*catalog, "texture_location", args, 2);
   if (type_of(row.data) == GDEXTENSION_VARIANT_TYPE_NIL) return 0;
   if (type_of(row.data) == GDEXTENSION_VARIANT_TYPE_STRING) throw std::runtime_error(Text(row.data).bytes());
-  if (type_of(row.data) != GDEXTENSION_VARIANT_TYPE_ARRAY || Variant(row, "size", nullptr, 0).integer() != 8)
+  if (type_of(row.data) != GDEXTENSION_VARIANT_TYPE_ARRAY || Variant(row, "size", nullptr, 0).integer() < 8)
    throw std::runtime_error("Expected CX texture location fields");
   Variant kind(row, 0), table(row, 1), file(row, 2), offset(row, 3);
   Variant stored(row, 4), plain(row, 5), compressed(row, 6), resource_type(row, 7);
@@ -20,10 +20,31 @@ int texture_file(const char* name, int type_id, TextureFile* out, char* path, in
   const auto text = Text(file.data).bytes();
   if (text.empty() || text.size() >= static_cast<size_t>(capacity) || text.find('\0') != std::string::npos)
    throw std::runtime_error("Invalid CX texture path");
-  std::memcpy(path, text.c_str(), text.size() + 1);
+  const bool sync = kind.integer() == 5;
+  if (Variant(row, "size", nullptr, 0).integer() != (sync ? 10 : 8))
+   throw std::runtime_error("Unexpected CX texture source fields");
+  std::memcpy(path, text.data(), text.size());
+  int manifest_bytes = 0, directory_bytes = 0;
+  if (sync) {
+   // Only the session thread sees the catalog. Copy the real manifest
+   // and store path before handing the typed location to CX.
+   Variant manifest(row, 8), directory(row, 9);
+   if (type_of(manifest.data) != GDEXTENSION_VARIANT_TYPE_STRING ||
+       type_of(directory.data) != GDEXTENSION_VARIANT_TYPE_STRING)
+    throw std::runtime_error("Missing NWSync source identity");
+   const auto sha = Text(manifest.data).bytes();
+   const auto dir = Text(directory.data).bytes();
+   if (sha.size() != 40 || dir.empty() || dir.find('\0') != std::string::npos ||
+       text.size() + sha.size() + dir.size() > static_cast<size_t>(capacity))
+    throw std::runtime_error("Invalid installed NWSync source");
+   std::memcpy(path + text.size(), sha.data(), sha.size());
+   std::memcpy(path + text.size() + sha.size(), dir.data(), dir.size());
+   manifest_bytes = static_cast<int>(sha.size());
+   directory_bytes = static_cast<int>(dir.size());
+  }
   *out = {static_cast<int>(kind.integer()), static_cast<uint32_t>(table.integer()), offset.integer(),
           static_cast<int>(stored.integer()), static_cast<int>(plain.integer()), booleanize(compressed.data) ? 1 : 0,
-          type_id};
+          type_id, manifest_bytes, directory_bytes};
   return static_cast<int>(text.size());
  });
 }

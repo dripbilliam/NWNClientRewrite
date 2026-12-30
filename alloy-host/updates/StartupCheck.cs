@@ -18,6 +18,15 @@ internal static class StartupCheck
         bool movies = args is ["--movie-window", _, _, _];
         bool client = movies || window || args is ["--session-textures"] or ["--texture", ..] or ["--material", _] or ["--profile"] or ["--device-only"] or ["--caster-original"] or ["--nui-status-original"];
         string root = Directory.CreateTempSubdirectory("cx-startup-").FullName;
+        // Reuse only CX's own compiled shaders from an earlier isolated check.
+        // A cold compilation can outlast the stock test's weather arrival window.
+        if (args is ["--session-textures"] &&
+            Environment.GetEnvironmentVariable("NWNANALOG_CHECK_SHADER_CACHE") is { Length: > 0 } prior)
+        {
+            var target = Directory.CreateDirectory(Path.Combine(root, "cache", "cx", "shaders"));
+            foreach (string shader in Directory.EnumerateFiles(prior, "vk-*.spv"))
+                File.Copy(shader, Path.Combine(target.FullName, Path.GetFileName(shader)));
+        }
         string logs = NWNAnalog.AlloyHost.Program.ConfigureDirectories(profile: client ? Path.Combine(root, "settings") : null, dataRoot: root);
         ExtenderLog.MoveTo(logs);
         var log = new ExtenderLog();
@@ -61,6 +70,12 @@ internal static class StartupCheck
 
         RustHost.RequireStandaloneRecords();
         Console.WriteLine("Standalone managed and native records available, no original executable selected.");
+        if (args is ["--check-nwsync-reader"])
+        {
+            if (!NwSyncReader.SelfCheck(log))
+                throw new InvalidDataException("CX NWSync reader self-check failed.");
+            return;
+        }
         if (args is ["--nwsync-store", var directory, var manifest, var resource, var typeText])
         {
             unsafe
@@ -72,10 +87,14 @@ internal static class StartupCheck
                     bool before = NwSyncReader.Armed;
                     bool read = NwSyncReader.TryRead(System.Text.Encoding.ASCII.GetBytes(resource), ushort.Parse(typeText),
                         out var data, out int bytes, out var status);
-                    Console.WriteLine($"CX store {resource} armed={before} read={read} status={status} bytes={bytes} " +
-                        $"sqlite={CX.Engine.EngineFn.Sqlite3OpenV2 != null} zstd={CX.Engine.EngineFn.ZstdDecompressDCtx != null} " +
-                        $"armedAfter={NwSyncReader.Armed}");
-                    if (!read || data == null || bytes <= 0) Environment.ExitCode = 2;
+                    try
+                    {
+                        Console.WriteLine($"CX store {resource} armed={before} read={read} status={status} bytes={bytes} " +
+                            $"sqlite={CX.Engine.EngineFn.Sqlite3OpenV2 != null} zstd={CX.Engine.EngineFn.ZstdDecompressDCtx != null} " +
+                            $"armedAfter={NwSyncReader.Armed}");
+                        if (!read || data == null || bytes <= 0) Environment.ExitCode = 2;
+                    }
+                    finally { System.Runtime.InteropServices.NativeMemory.Free(data); }
                 }
                 finally
                 {

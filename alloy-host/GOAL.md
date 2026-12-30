@@ -2361,6 +2361,8 @@ I tested the unmodified NwSyncReader.Attach, Open with the actual installed dire
 
 The proposed exception is limited to the external SQLite and Zstandard ABI inputs on the existing partial NwSyncReader. Provide those standard functions directly from the project's libraries in a separate named NWNAnalog bridge with thread-safe SQLite. Keep the original game memory function and all other consumers unchanged. Use CX's own Attach, Open, Close, thread release and real catalog lifetime. No edit to CX, private-state assignment, substituted asset, new reader, lookup rule, game hook, failure suppression or change to LOAD_SCREEN.
 
+After verifying `origin/main` at `deeec122003f6c07acc87142bb951f39504e1fdf` and matching CX bundle `147b58a5f74d4f5fbcadc71520b550eec2e90d8d`, I authorize only those standard library inputs to CX's installed manifest reader in project `NwSyncReader.Bridge.cs`. Scope the typed exports to that partial class alone and forward the unrelated game allocator reference unchanged. The backend supplies the catalog's installed directory, active manifest and lifetime. Preserve the original game and both CX trees, CX's read and decode paths, and failure reporting.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

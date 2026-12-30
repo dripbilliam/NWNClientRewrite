@@ -18,6 +18,8 @@ internal static unsafe partial class TexRegistry
         {
 #if NWNANALOG_STANDALONE
             BindCatalog(value == null ? null : ReadSessionBytes, value as ITextureFiles);
+            if (!ReferenceEquals(value, _sessionSource) && _sessionSource is SessionCatalog previous)
+                previous.CloseStore();
 #else
             Catalog = value == null ? null : new StandaloneCatalog(ReadRasterResource, RasterWinner, value.StorageKind);
             ShaderResource.FreshLooseOverride = value == null ? null : value.Read;

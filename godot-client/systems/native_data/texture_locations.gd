@@ -28,7 +28,8 @@ static func find(catalog: RefCounted, name: String, type: int) -> Variant:
 			file.close()
 			return [LOOSE, table, ProjectSettings.globalize_path(entry.path), 0, -1, -1, false, type]
 		"nwsync":
-			return [NWSYNC, table, physical, 0, -1, -1, false, type]
+			return [NWSYNC, table, physical, 0, -1, -1, false, type,
+				layer.source_name, layer.store.native_directory]
 		"key", "erf":
 			var reader := Archive.new()
 			var source: Dictionary = catalog.archive_entry(layer, entry, type, reader)

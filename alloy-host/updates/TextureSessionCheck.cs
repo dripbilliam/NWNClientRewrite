@@ -209,6 +209,8 @@ public static unsafe partial class LiveClient
         var device = VkTextures.Device(log) ?? throw new InvalidDataException(VkTextures.Absent(log));
         var acquired = new List<TexId>();
         TexId noise;
+        source.StoreLog = log;
+        if (_nextFiles != null) _nextFiles.StoreLog = log;
         TexRegistry.SessionSource = source;
         try
         {

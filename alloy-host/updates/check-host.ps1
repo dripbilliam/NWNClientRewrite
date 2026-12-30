@@ -57,8 +57,16 @@ if ($LASTEXITCODE) { Get-Content $buildLog -Tail 14; throw 'Full host build fail
 & (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot/build-inventory-tooltip.ps1" -BuildRoot $stage -Output $native
 if ($LASTEXITCODE) { throw 'Inventory tooltip bridge build failed.' }
 Copy-Item -LiteralPath "$native/nwn_inventory_tooltip.dll" -Destination $bin -Force
+$storeSource = @()
+if ($env:NWNANALOG_CONTENT_SOURCE_ROOT) { $storeSource = @('-SourceRoot', $env:NWNANALOG_CONTENT_SOURCE_ROOT) }
+& (Get-Process -Id $PID).Path -NoProfile -File "$root/scripts/build-content-reader.ps1" `
+    -IfNeeded -AlloyStore -OutputDirectory "$native/nwsync" @storeSource
+if ($LASTEXITCODE) { throw 'NWSync store build failed.' }
+Copy-Item -LiteralPath "$native/nwsync/nwnsync_store.dll", "$native/nwsync/zstd-LICENSE.txt" -Destination $bin -Force
 $inputs = @{
     'nwn_inventory_tooltip.dll' = "$native/nwn_inventory_tooltip.dll"
+    'nwnsync_store.dll' = "$native/nwsync/nwnsync_store.dll"
+    'zstd-LICENSE.txt' = "$root/scripts/native/zstd-LICENSE.txt"
     'cxrs.dll' = $RustLibrary
     'cxatlas.dll' = "$native/cxatlas.dll"
     'cxmeshopt.dll' = "$native/cxmeshopt.dll"

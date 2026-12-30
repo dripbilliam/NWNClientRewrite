@@ -8,7 +8,9 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 ## What remains
 
-**29 December 2026 · Phase 1, release verification.** The [function inventory](CX-FUNCTIONS.txt) tracks 63 entries. The updated #33 checks verified native dynamic placeable picks and unchanged gameplay collision. A live server join reopened #39 for loading-screen artwork from NWSync. Verify this resource handoff and its lifetime before resuming the functional checks.
+**29 December 2026 · Phase 1, release verification.** The [function inventory](CX-FUNCTIONS.txt) tracks 63 entries. The #39 loading panel passed with the installed NWSync store. Verify the separate private download path under #43 before returning to Phase 2 at #39.
+
+**Loading screen on the main client.** The server accepted the character, then the client stopped because CX could not open its NWSync source. With [the installed store binding](SessionStore.Bridge.cs), CX loaded, presented and released `ls_arelith` on entry and `ls_loader` on readmission in the offline artSession39e run. The ordinary menu and browser also passed. These checks did not log in to an external server.
 
 1. **Verify the v0.18.6 update.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. Both private DensePerf runs passed with streaming on and off. Across six area entries CX handled inventory tooltips, search, page changes, drag cancellation and Examine. The 16-slot preview and equipment restoration checks also passed. The two final connections are documented below. Recheck earlier results against the new pin in inventory order.
 2. **Resume functional checks at #39.** Verify gameplay, travel, disconnect and rejoin with the server. Resolve missing inputs, content and reported usability issues, including the translucent settings panel. Keep the exit timeout, a pending texture receipt on rejoin and a lost quickbar hover in the reliability checks. Recheck inventory search focus after the action menus. Private HUD trial projection-4e2691a77 selected the intended placeable, then failed to acquire the keyboard with Ctrl+F.
@@ -82,6 +84,10 @@ From the project root, with the isolated sources and dependencies ready, supply 
 ```
 
 The first script builds the pristine Rust control. The second builds the standalone runtime and exercises the installed game content. Add `-CheckWindowWorld` for a functional window run on a secondary display with the staged DensePerf module. Only `-InstallClient` publishes the tested host and extension into this checkout. It excludes test profiles, logs and shader caches. The last command verifies the client without launching it. The ordinary graphical launcher repeats that verification. If a source, bundle, runtime file or extension changed, rebuild and repeat the checks before launch. The separate NUI fixture has its own build path.
+
+The build uses [build-content-reader.ps1](../scripts/build-content-reader.ps1) with `-AlloyStore` to supply thread-safe SQLite and Zstandard to CX. The sources are under `references/nwnxee-unified/NWNXLib/External/sqlite3` and `references/neverwinter.nim/neverwinter/private/zstd/lib`. If those directories are in a separate checkout, set `NWNANALOG_CONTENT_SOURCE_ROOT` to its project root for the build. The installed receipt covers `nwnsync_store.dll` and its license. The ordinary launcher needs no additional flags.
+
+To exercise the installed loading artwork in [check-texture-session.ps1](updates/check-texture-session.ps1), set `NWNANALOG_CHECK_NWSYNC_ROOT` to the installed NWSync directory, `NWNANALOG_CHECK_NWSYNC_MANIFEST` to the active manifest containing `ls_arelith` and `ls_loader`, `NWNANALOG_CHECK_NWSYNC_HELPER` to the content reader executable and `NWNANALOG_CHECK_NWSYNC_CACHE` to an isolated cache directory. A cold shader compilation can exceed the arrival window of the stock weather test. For that case, set `NWNANALOG_CHECK_SHADER_CACHE` to the previous isolated run’s `cache/cx/shaders` directory. Only CX’s compiled shader modules are reused. Profiles and baked lighting start fresh.
 
 ### Check DensePerf triggers
 
