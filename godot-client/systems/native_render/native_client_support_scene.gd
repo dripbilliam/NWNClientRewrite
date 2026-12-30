@@ -27,9 +27,9 @@ static func main_thread() -> bool:
 func configure(owner: Node,scope_guard: Callable,scene_ready: Callable,published_tile_reads_only: bool=false) -> bool:
 	if not main_thread() or _configured or _retired: return false
 	if not is_instance_valid(owner) or not scope_guard.is_valid() or not scene_ready.is_valid(): return false
-	if not owner.get("generation") is int or not owner.get("area_id") is int: return false
+	if not owner.get(&"generation") is int or not owner.get(&"area_id") is int: return false
 	_world=weakref(owner); _world_id=owner.get_instance_id()
-	_generation=int(owner.get("generation")); _area_id=int(owner.get("area_id"))
+	_generation=int(owner.get(&"generation")); _area_id=int(owner.get(&"area_id"))
 	_reuse_tile_witness=published_tile_reads_only or OS.get_cmdline_user_args().has("--client-support-reuse-tile-witness")
 	_project_providers={"available":true,"area_present":true,"scene_present":true,"tile":_tile,"trace":_trace}
 	_project_providers.make_read_only()
@@ -37,7 +37,7 @@ func configure(owner: Node,scope_guard: Callable,scene_ready: Callable,published
 	return true
 
 func _same_world(owner: Node) -> bool:
-	return not _retired and is_instance_valid(owner) and not owner.is_queued_for_deletion() and owner.get_instance_id()==_world_id and owner.get("generation")==_generation and owner.get("area_id")==_area_id and owner.get("closed")==false and owner.get("retiring")==false
+	return not _retired and is_instance_valid(owner) and not owner.is_queued_for_deletion() and owner.get_instance_id()==_world_id and owner.get(&"generation")==_generation and owner.get(&"area_id")==_area_id and owner.get(&"closed")==false and owner.get(&"retiring")==false
 
 func _checked_world(revision: int=-1) -> Node:
 	_stats.scope_checks+=1
@@ -78,10 +78,10 @@ func _tile(point: Vector3) -> Variant:
 		owner=_checked_world(_query_revision)
 	if owner==null: return _unavailable()
 	_stats.tile_queries+=1
-	var surface: Variant=owner.get("surface")
-	if not is_instance_valid(surface) or not surface.get("definition") is Dictionary:
+	var surface: Variant=owner.get(&"surface")
+	if not is_instance_valid(surface) or not surface.get(&"definition") is Dictionary:
 		_reason="Client support tile definition unavailable"; return _unavailable()
-	var definition: Dictionary=surface.get("definition")
+	var definition: Dictionary=surface.get(&"definition")
 	if not definition.get("width") is int or not definition.get("height") is int or not definition.get("tiles") is Array:
 		_reason="Malformed client support tile definition"; return _unavailable()
 	var width: int=definition.width
@@ -131,7 +131,7 @@ func query(candidate: Vector3,previous: float) -> Dictionary:
 	# The witness describes the scene actually published now, including any
 	# retained old instance during replacement. It need not wait for far assets
 	# or all desired entities. Missing owners are not a native null scene.
-	if not is_instance_valid(owner.get("terrain")) or not is_instance_valid(owner.get("surface")):
+	if not is_instance_valid(owner.get(&"terrain")) or not is_instance_valid(owner.get(&"surface")):
 		return _finish(Support.unavailable(candidate,previous,"Client support scene owners unavailable"))
 	var result: Dictionary=Support.project(candidate,previous,_project_providers)
 	if _checked_world(_query_revision)==null: result=Support.unavailable(candidate,previous,_reason)

@@ -8,6 +8,7 @@ var client_support_scene
 var client_support_revision:=0
 var _support_terrain_id:=0
 var _support_terrain_revision:=-1
+var _support_receipt: Dictionary = {}
 var _support_writer_depth:=0
 var _support_static_placements: Dictionary={}
 var _support_bsp_ready:=false
@@ -183,7 +184,12 @@ func _support_witness() -> Dictionary:
 	if index_id!=_support_terrain_id or revision!=_support_terrain_revision:
 		_support_terrain_id=index_id;_support_terrain_revision=revision
 		client_support_revision+=1
-	return {"available":true,"scope":"published-static-scene","revision":client_support_revision}
+	# Only share the immutable result of a successful check. A caller can hold
+	# an earlier revision across a trace, so never update that result in place.
+	if _support_receipt.get("revision") != client_support_revision:
+		_support_receipt = {"available":true,"scope":"published-static-scene","revision":client_support_revision}
+		_support_receipt.make_read_only()
+	return _support_receipt
 
 func receive(objects: Array,controlled: int) -> void:
 	_support_writer_depth+=1

@@ -575,7 +575,10 @@ static func facing_orientation_no_request(old: Vector3, target: Vector3, animati
 	# Keep every f32 rounding boundary and the original trig order.
 	var desired := normalized32(Vector3(target.x, target.y, 0))
 	var dot := f(f(f(old.y * desired.y) + f(old.x * desired.x)) + f(old.z * desired.z))
-	var sign := -1.0 if f(f(old.x * desired.y) - f(old.y * desired.x)) < 0 else 1.0
+	# cos(angle) cannot exceed one. Even a settled bearing still takes the
+	# final normalization, preserving signed zeros and f32 rounding.
+	if dot >= 1.0:
+		return normalized32(desired)
 	var speed := f(f(1 - dot) * 3)
 	if animation == 4:
 		speed = f(speed + speed)
@@ -583,6 +586,7 @@ static func facing_orientation_no_request(old: Vector3, target: Vector3, animati
 	var angle := f(f(f(f(float(dt)) * speed) * 4000) / f(1e6))
 	var next := desired
 	if dot < f(cos(angle)):
+		var sign := -1.0 if f(f(old.x * desired.y) - f(old.y * desired.x)) < 0 else 1.0
 		var signed := f(angle * sign)
 		var cosine := f(cos(signed))
 		var sine := f(sin(signed))
@@ -615,6 +619,8 @@ func update(seconds: float) -> void:
 	last_delta_frame=Engine.get_process_frames()
 	remainder_ms = elapsed - dt
 	var notify:=positions_changed.has_connections()
+	# Each update owns its triples (id, exact state, captured position).
+	# A support or facing callback can start a nested update before emission.
 	var pending: Variant=[] if notify else null
 	var notify_scope:=_position_scope
 	_position_update+=1
@@ -726,7 +732,10 @@ func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor:
 			state.script = 0
 			state.finished = true
 		if notify and state.position!=prior_position:
-			pending.append({"id":int(id),"state":state,"position":state.position})
+			var changes: Array = pending
+			changes.append(id)
+			changes.append(state)
+			changes.append(state.position)
 	elif int(state.correction) != 0:
 		state.render = correct(state, state.position, dt)
 	# Most creatures have no live facing target. The resolver returns
@@ -783,13 +792,13 @@ func _publish_positions(pending: Array,scope: int,revision: int) -> void:
 	if scope!=_position_scope or revision!=_position_update:return
 	var rows: Array=[]
 	var states: Dictionary={}
-	for change: Dictionary in pending:
-		var id: int=change.id
-		if not objects.has(id) or not is_same(objects[id],change.state):continue
-		var state: Dictionary=change.state
+	for offset in range(0, pending.size(), 3):
+		var id: int = pending[offset]
+		var state: Dictionary = pending[offset + 1]
+		if not is_same(objects.get(id), state): continue
 		var point: Variant=state.get("position")
 		var lifetime: Variant=state.get("lifetime")
-		if not point is Vector3 or not point.is_finite() or point!=change.position or not (lifetime is int or lifetime is float and is_finite(lifetime)):continue
+		if not point is Vector3 or not point.is_finite() or point!=pending[offset + 2] or not (lifetime is int or lifetime is float and is_finite(lifetime)):continue
 		rows.append({"id":id,"native_position":point,"lifetime":lifetime,"motion_lifetime":state._position_notification_lifetime,"motion_epoch":scope,"update":revision})
 		states[id]=state
 	if rows.is_empty():return
