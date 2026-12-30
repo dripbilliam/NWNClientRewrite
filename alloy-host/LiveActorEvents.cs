@@ -140,22 +140,45 @@ internal sealed partial class LiveArea
         }
     }
 
+    // CX's authored names fit in 64 bytes including the terminator. Take a private
+    // snapshot before callbacks can reenter or retire an owner. Never truncate a
+    // longer name supplied by a DLL, or reinterpret non-ASCII Latin-1 as UTF-8.
+    private const int ActorEventBufferSize = 64;
+    private static unsafe ReadOnlySpan<byte> SendActorEvent(int generation, Listener listener, nint name, Span<byte> buffer)
+    {
+        var raw = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)name);
+        ReadOnlySpan<byte> wire;
+        if (raw.Length < buffer.Length && System.Text.Ascii.IsValid(raw))
+        {
+            raw.CopyTo(buffer);
+            buffer[raw.Length] = 0; // Even an empty name must stay distinct from a null footfall pointer.
+            wire = buffer[..(raw.Length + 1)];
+        }
+        else
+        {
+            wire = Encoding.UTF8.GetBytes(Encoding.Latin1.GetString(raw) + "\0");
+        }
+        var send = (delegate* unmanaged<long, long, long, int, byte*, int>)listener.Receiver;
+        fixed (byte* text = wire)
+            if (send(generation, listener.Id, listener.Serial, listener.Model, text) != 1)
+                throw new InvalidOperationException($"Actor {listener.Id}/{listener.Model} rejected CX event '{Encoding.UTF8.GetString(wire[..^1])}'.");
+        return wire[..^1];
+    }
+
     internal unsafe void DeliverActorEvent(nint shell, nint name)
     {
         DbId obj = Facade.ObjectId(shell);
         if (EventFailure != null || !_listeners.TryGetValue(obj, out var listener) ||
             !_actors.TryGetValue(listener.Id, out var body) || body.AdmissionOpen ||
             body.Pieces[listener.Model] != obj || Facade.ObjectShell(obj) != shell) return;
-        var send = (delegate* unmanaged<long, long, long, int, byte*, int>)listener.Receiver;
-        var key = Encoding.Latin1.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)name));
-        fixed (byte* text = Encoding.UTF8.GetBytes(key + "\0"))
-            if (send(Generation, listener.Id, listener.Serial, listener.Model, text) != 1)
-                throw new InvalidOperationException($"Actor {listener.Id}/{listener.Model} rejected CX event '{key}'.");
+        Span<byte> buffer = stackalloc byte[ActorEventBufferSize];
+        var delivered = SendActorEvent(Generation, listener, name, buffer);
         ++ActorEventDeliveries;
         if (Director is { First: false } capture && Disclosed(body))
         {
             try
             {
+                string key = Encoding.UTF8.GetString(delivered);
                 if (key.Length <= 64 && key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or ' '))
                     capture.Event("animation.event", capture.Id("piece", obj), new { name = key });
                 else capture.Missing("unclassified_animation_events");

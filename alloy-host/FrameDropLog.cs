@@ -20,6 +20,9 @@ internal sealed class FrameDropLog : IDisposable
         { SingleReader = true, SingleWriter = true, AllowSynchronousContinuations = false });
     private Task? _worker;
     private int _lost, _generation, _slow, _retries;
+    internal enum TextureWait { Other, Program, NonWorld }
+    private TextureWait _wait;
+    private int _programWaits, _nonWorldWaits;
     private long _previous, _previousGap, _worstGap, _windowStart, _scene, _retryWork, _gcPause;
     private long _start, _textures, _prepare, _camera, _ui, _worldRequest, _present;
     private readonly FrameDropGap _gap = new();
@@ -35,6 +38,35 @@ internal sealed class FrameDropLog : IDisposable
     private readonly record struct Entry(DateTime Utc, int Generation, long Frame, string Kind, object? Detail,
         int SlowFrames = 0, int QueueLosses = 0, int AtLeast100Ms = 0);
 
+#if NWNANALOG_STANDALONE
+    private readonly bool _crowd = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_CROWD_SAMPLE") == "1";
+    private long _requestSegment, _requestFrames, _requestTicks;
+
+    // The standalone driver calls PrePresent, Present and PostPresent itself.
+    // It never calls UiHostService.FrameStats, so the CX thread row remains
+    // cumulative. Read it only on the existing stats boundaries. Do not fold,
+    // clear, sample or rebind CX's clocks. Compare two points in one segment
+    // on the same thread, with logged frame delta equal to presentation delta.
+    internal object? RequestSnapshot()
+    {
+        if (!_crowd || !_active || _failed || _enabled?.V != true) return null;
+        long frequency = Stopwatch.Frequency;
+        var zones = new Dictionary<string, double>(StringComparer.Ordinal);
+        for (int i = 0; i < (int)FrameZones.Zone.Count; ++i)
+        {
+            var zone = (FrameZones.Zone)i;
+            if (zone == FrameZones.Zone.Nested) continue;
+            zones.Add(zone.ToString(), FrameZones.Ticks(zone) * (1000.0 / frequency));
+        }
+        return new
+        {
+            generation = _generation, segment = _requestSegment, frames = _requestFrames,
+            thread = Environment.CurrentManagedThreadId, row = FrameZones.CurrentRow,
+            hz = frequency, request_ms = Ms(_requestTicks), zones_ms = zones
+        };
+    }
+#endif
+
     internal FrameDropLog(string logs) => _path = Path.Combine(logs,
         $"frame-drops-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-{Environment.ProcessId}.jsonl");
 
@@ -49,6 +81,7 @@ internal sealed class FrameDropLog : IDisposable
             _worker ??= Task.Run(WriteAsync);
             Enqueue(new(DateTime.UtcNow, generation, frame, "start", null));
         }
+        _wait = TextureWait.Other;
         _start = Stopwatch.GetTimestamp();
         if (_previous != 0)
         {
@@ -68,9 +101,14 @@ internal sealed class FrameDropLog : IDisposable
     internal long SceneStart() => _active ? Stopwatch.GetTimestamp() : 0;
     internal void SceneEnd(long start) { if (start != 0) _scene += Stopwatch.GetTimestamp() - start; }
     internal void Textures() => _textures = Stopwatch.GetTimestamp();
+    // Only the owner that actually blocked admission may label this attempt.
+    // A queue sample after the deferred pump would describe a different state.
+    internal void TextureBlocked(TextureWait wait) => _wait = wait;
     internal void Retry()
     {
         _retries++;
+        if (_wait == TextureWait.Program) ++_programWaits;
+        else if (_wait == TextureWait.NonWorld) ++_nonWorldWaits;
         _retryWork += Stopwatch.GetTimestamp() - _start;
         Mark(FrameDropGap.Stage.AfterDraw);
     }
@@ -106,6 +144,7 @@ internal sealed class FrameDropLog : IDisposable
         private readonly long[] _stages = new long[(int)FrameDropGap.Stage.InDraw];
         private long _thread, _request, _queue, _scene, _gc, _present, _poses, _models, _entries, _voices, _actors;
         private int _cpuSamples, _actorSamples, _multipleUpdates, _updates;
+        private int _retries, _programWaits, _nonWorldWaits;
 
         internal void Add(long ticks, FrameDropLog owner, long cpu, Stamp stamp, LiveArea? area)
         {
@@ -123,6 +162,9 @@ internal sealed class FrameDropLog : IDisposable
             _voices += gap.Voices;
             _updates += gap.Updates;
             if (gap.Updates > 1) ++_multipleUpdates;
+            _retries += owner._retries;
+            _programWaits += owner._programWaits;
+            _nonWorldWaits += owner._nonWorldWaits;
             if (cpu >= 0) { _thread += cpu; ++_cpuSamples; }
             _request += owner._present - owner._ui;
             _queue += owner._worldRequest - owner._ui;
@@ -149,6 +191,7 @@ internal sealed class FrameDropLog : IDisposable
             intervals = _count, elapsedMs = Ms(Ticks), slowFrames = _slow, atLeast100Ms = _long, worstMs = Ms(_worst),
             customTokens = _tokens, tlkOverrides = _overrides, spellCatalogs = _catalogs, spellReloads = _reloads,
             engineUpdates = _updates, multipleUpdates = _multipleUpdates,
+            textureRetries = _retries, programWaits = _programWaits, nonWorldWaits = _nonWorldWaits,
             actorSamples = _actorSamples, meanActors = _actorSamples == 0 ? (double?)null : Math.Round((double)_actors / _actorSamples, 2),
             meanPoseOwners = Mean(_poses), meanEffectModels = Mean(_models), meanEffectEntries = Mean(_entries), meanVoices = Mean(_voices),
             meanThreadCpuMs = _cpuSamples == 0 ? (double?)null : Math.Round(_thread / (double)TimeSpan.TicksPerMillisecond / _cpuSamples, 3),
@@ -166,6 +209,7 @@ internal sealed class FrameDropLog : IDisposable
             Ticks = _worst = _thread = _request = _present = _poses = _models = _entries = _voices = _actors = 0;
             _count = _slow = _long = _tokens = _overrides = _catalogs = _reloads = 0;
             _cpuSamples = _actorSamples = _multipleUpdates = _updates = 0;
+            _retries = _programWaits = _nonWorldWaits = 0;
         }
     }
 
@@ -189,6 +233,13 @@ internal sealed class FrameDropLog : IDisposable
     internal void Presented(Stamp stamp, long frame, LiveArea? area, VkBackend? vk)
     {
         if (_enabled?.V != true) { Reset(); return; }
+#if NWNANALOG_STANDALONE
+        if (_crowd)
+        {
+            ++_requestFrames;
+            _requestTicks += _present - _worldRequest;
+        }
+#endif
         var (end, pause, utc, cpu, focused) = stamp;
         long gap = end - _previous;
         if (_slow > 0 && end - _windowStart >= Stopwatch.Frequency) Flush();
@@ -205,6 +256,7 @@ internal sealed class FrameDropLog : IDisposable
                     betweenDrawsMs = Ms(_start - _previous), sceneWithinGapMs = Ms(_scene),
                     betweenDraws = _gap.Snapshot(_gapCpu, focused),
                     textureRetries = _retries, retryWorkWithinGapMs = Ms(_retryWork),
+                    programWaits = _programWaits, nonWorldWaits = _nonWorldWaits,
                     surfaceMs = Ms(_textures - _start), inputsAndTexturesMs = Ms(_prepare - _textures),
                     prepareMs = Ms(_camera - _prepare), cameraMs = Ms(_ui - _camera),
                     uiAndRequestMs = Ms(_present - _ui), presentMs = Ms(end - _present),
@@ -229,7 +281,7 @@ internal sealed class FrameDropLog : IDisposable
         _previousGap = _previous == 0 ? 0 : gap;
         _previous = end;
         _gcPause = pause;
-        _retries = 0;
+        _retries = _programWaits = _nonWorldWaits = 0;
         _retryWork = _scene = 0;
     }
 
@@ -260,9 +312,13 @@ internal sealed class FrameDropLog : IDisposable
         if (!_active) return;
         Flush();
         FlushCoverage();
+#if NWNANALOG_STANDALONE
+        ++_requestSegment;
+        _requestFrames = _requestTicks = 0;
+#endif
         _active = false;
         _previous = _previousGap = _scene = _retryWork = 0;
-        _retries = 0;
+        _retries = _programWaits = _nonWorldWaits = 0;
     }
 
     private void Enqueue(Entry entry)

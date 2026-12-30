@@ -206,13 +206,21 @@ internal sealed partial class LiveArea : IDisposable
     {
         var pending = default(WaitingForImage);
         foreach (var obj in ProgramTextures.Pending)
-            if (PartSlots.ForEach(obj, 0, grafts: true, ref pending) != 0) return false;
+            if (PartSlots.ForEach(obj, 0, grafts: true, ref pending) != 0)
+            {
+                LiveClient.FrameDrops?.TextureBlocked(FrameDropLog.TextureWait.Program);
+                return false;
+            }
         for (int s = 1; s < SceneDb.Scenes.High; ++s)
         {
             if (!SceneDb.Scenes.LiveAt(s) || SceneDb.SceneIsWorld[s] || SceneDb.SceneObjects[s] is not { } members)
                 continue;
             for (int k = 0; k < members.Count; ++k)
-                if (PartSlots.ForEach(members[k], 0, grafts: false, ref pending) != 0) return false;
+                if (PartSlots.ForEach(members[k], 0, grafts: false, ref pending) != 0)
+                {
+                    LiveClient.FrameDrops?.TextureBlocked(FrameDropLog.TextureWait.NonWorld);
+                    return false;
+                }
         }
         return true;
     }

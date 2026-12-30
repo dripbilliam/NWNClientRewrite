@@ -129,6 +129,40 @@ The private server's interior fixture (`9d254f9d`) changes only the area flag fr
 
 The two runs per arm used the same maximized 3440×1369 native viewport, 33 actors, 556 posed pieces, 28 active point maps and identical server scripts, in control, changed, changed, control order. All four completed travel and rejoin with no log losses or missed presentations inside the measured windows. Throughput rose about 1%. The repeatable saving is in record checks. The visual update cost stayed effectively unchanged.
 
+**Actor callbacks and missed presentations.** In the live player's log, 23 focused incident records after the first coverage window had at least 80 effect models. The eight longest intervals (32.96–55.85 ms) each included a texture retry and two engine updates. The retry work itself took 0.14–1.46 ms. These were the peaks saved by the logger, so they do not give the frequency of retries or identify the texture that blocked a frame.
+
+With **Log frame drops** enabled, the coverage summaries and the individual peaks now count texture retries. The existing world admission check records `programWaits` for programmed texture owners and `nonWorldWaits` for other scenes, including interface panels. A retry outside either check remains unclassified. The counts use the actual rejection before deferred upload work. No additional traversal, texture name or inventory content is collected. Sampler, residency and readiness checks remain unchanged.
+
+The animation callback now takes its own short ASCII snapshot on the stack. Longer and non-ASCII names keep the Latin-1 to UTF-8 conversion. In an isolated managed callback test, the 128 bytes allocated per short name fell to zero and median time moved from 0.215 to 0.192 µs. Those measurements exclude the game payload and Director capture. The [callback check](ActorEventCheck.cs) covers nested delivery, empty names, the 63/64 byte boundary, embedded terminators, longer input, non-ASCII names and rejection.
+
+Private crowd trials with logging enabled read CX’s existing cumulative frame counters. In a separate diagnostic run (`aa57b7d8aa`), 2,680 presentations and request samples on the same thread and generation averaged 2.984 ms per world request. The Alloy, Seam, Shadow and UI counters accounted for 1.773, 0.954, 0.165 and 0.055 ms respectively, leaving 0.037 ms. Emitter work is included in Seam. The animation counter also measures scene advancement outside the request and must not be added. This instrumented run is excluded from FPS comparisons.
+
+Across that entire private run, including loading, panel interactions and travel, 45 texture retries fell within 9,597 focused intervals. Twenty-six waits came from non-world slots, none came from the programmed texture check and 19 remain unclassified. No retries occurred inside the three steady interior coverage windows (2,228 intervals). The 34 build checks and six additional animation checks passed, including actor withdrawal and restoration and add-in animation playback.
+
+**Matched gameplay on December 30.** The reference uses the first sustained logger build (`93fbf893`, including the spell catalog fix). The updated build includes all subsequent optimizations through the callback change. Each private server fixture ran in reference, updated, updated, reference order. These are cumulative comparisons. They cannot isolate the effect of a single commit.
+
+Both clients used the verified native runtime on the secondary display at 3440×1369, native render scale, uncapped, with 28 active point-light shadow maps, 140 placed lights, 959 visible props at both boundaries and no sun cascades in this interior. The player's original capture used a different internal scale and a frame cap. These tests reproduce the load pattern with loopback gameplay, without replaying the player's session.
+
+The first room visit provided three complete ten-second coverage windows per trial. All intervals in the tables were focused. There were no lost log records or combined engine updates. All eight runs passed movement, UI, travel, return, rejoin and teardown. Startup, travel and the later DensePerf route are excluded from FPS.
+
+The spell fixture (`80721972`) ran 32 walkers plus the player, 556 animated pieces, 104 permanent visual requests and a heartbeat script that emits 13 impacts. Every trial had 197 effect starts and 78 retirements, with no failures, overflow or pending work at the end of the room sample. Mean active effect model counts were 107.60 and 107.38. Models and logical effects are counted separately.
+
+| Sustained spell effects | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Effect records and visuals |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Reference, `a98ca7ff82` and `23d239eaeb` | 3,633 | 60.044 | 60.51 | 16.53 | 412 (11.34%) | 24.52 ms | 2.596 ms |
+| Updated, `a34257ba51` and `b36809373f` | 4,030 | 60.046 | 67.12 | 14.90 | 114 (2.83%) | 23.30 ms | 1.804 ms |
+
+The spell-heavy ratio was 1.11×. Main-thread CPU time went from 16.38 to 14.81 ms, pose inputs from 2.13 to 1.97 ms and motion from 1.43 to 1.21 ms. Reaching 120 FPS here would require another 6.57 ms off the average interval.
+
+The light control (`c2ff32f5`) used 12 walkers and the player, 216 animated pieces, 16 permanent visual requests on four walkers, 18 accepted effects in the log and 12 active models.
+
+| Light interior | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Effect records and visuals |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Reference, `08509f00b8` and `be97ff56ef` | 6,231 | 60.036 | 103.79 | 9.63 | 59 (0.95%) | 20.52 ms | 0.363 ms |
+| Updated, `42cb418cae` and `50443e89b0` | 6,074 | 60.044 | 101.16 | 9.89 | 97 (1.60%) | 22.56 ms | 0.257 ms |
+
+**The light control showed a pacing regression.** The original trials ran at 105.70 and 101.87 FPS, the two updated trials at 101.53 and 100.79 FPS. Presentation intervals increased by 0.25 ms on average despite less main-thread CPU work (8.00 to 7.62 ms). The updated build logged 39 incident peaks across 97 slow intervals. Of those peaks, 37 included at least 5 ms between the previous update and pre-draw and 35 followed an interval under 8 ms. All had one engine update and zero texture retries. The private trial measured 7.69 and 7.66 ms of GPU work per frame at the two sets of sample boundaries. CPU, GPU and pacing intervals overlap. The cause of the longer wait remains open.
+
 **What changed in #22.** In `p3-rigdiag-ee5d0e9cd`, about 47 repeated base animation requests per walking frame took 2.91 ms. Finding equipment and dispatching the requests before the main body took 1.53 ms. An actor’s piece indices and attachment scopes are fixed for a given binding. NWNAnalog indexes the existing part records at successful admission and releases those lists at withdrawal. The robe, cloak, wielded items, tail, wings and body still receive their requests in the original order. CX still resolves add-ins and clips and runs its live queue and synchronous callbacks. Repeating a request can change playback, so none are suppressed.
 
 In the follow-up diagnostic `p3-afterdiag-da4004ced`, 47.6 repeated requests per walking frame took 1.27 ms. The equipment portion fell to 0.11 ms and total pose input time fell from 4.95 to 3.24 ms. These diagnostic figures include extra timing calls. The comparison below excludes both instrumented runs.

@@ -69,7 +69,11 @@ internal static class FrameDropCheck
             if (log.Begin(1, 7, false) != null) throw new InvalidOperationException("Collected during loading.");
             Frame(1, 8, 2000);
             Frame(2, 1, 3000);
+            log.Begin(2, 2, true)!.TextureBlocked(FrameDropLog.TextureWait.Program);
+            log.Retry();
             Frame(2, 2, 3017);
+            log.Begin(2, 3, true)!.TextureBlocked(FrameDropLog.TextureWait.NonWorld);
+            log.Retry();
             log.Begin(2, 3, true)!.Retry();
             Frame(2, 3, 3042);
             Frame(4, 1, 3100);
@@ -109,6 +113,10 @@ internal static class FrameDropCheck
             coverage[1].GetProperty("all").GetProperty("customTokens").GetInt32() != 0 ||
             coverage[2].GetProperty("focused").GetProperty("intervals").GetInt32() != 998 ||
             coverage[2].GetProperty("all").GetProperty("elapsedMs").GetDouble() != 10000 ||
+            coverage[1].GetProperty("focused").GetProperty("textureRetries").GetInt32() != 3 ||
+            coverage[1].GetProperty("focused").GetProperty("programWaits").GetInt32() != 1 ||
+            coverage[1].GetProperty("all").GetProperty("nonWorldWaits").GetInt32() != 1 ||
+            coverage[2].GetProperty("all").GetProperty("textureRetries").GetInt32() != 0 ||
             coverage[2].GetProperty("all").GetProperty("engineUpdates").GetInt32() != 1000 ||
             coverage[2].GetProperty("all").GetProperty("meanEffectEntries").GetDouble() != 37 ||
             coverage[2].GetProperty("all").GetProperty("slowFrames").GetInt32() != 0 ||
@@ -124,7 +132,9 @@ internal static class FrameDropCheck
             drops[0].GetProperty("Detail").GetProperty("gcPauseMs").GetDouble() != 1 ||
             drops[1].GetProperty("Generation").GetInt32() != 2 ||
             drops[1].GetProperty("SlowFrames").GetInt32() != 1 ||
-            drops[1].GetProperty("Detail").GetProperty("textureRetries").GetInt32() != 1 ||
+            drops[1].GetProperty("Detail").GetProperty("textureRetries").GetInt32() != 2 ||
+            drops[1].GetProperty("Detail").GetProperty("programWaits").GetInt32() != 0 ||
+            drops[1].GetProperty("Detail").GetProperty("nonWorldWaits").GetInt32() != 1 ||
             drops[2].GetProperty("AtLeast100Ms").GetInt32() != 2 ||
             drops[2].GetProperty("SlowFrames").GetInt32() != 3 ||
             drops[2].GetProperty("Detail").GetProperty("intervalMs").GetDouble() != 127)

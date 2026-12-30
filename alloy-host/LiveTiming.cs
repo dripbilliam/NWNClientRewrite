@@ -108,6 +108,7 @@ internal sealed class LiveTiming
         image_wait_ms = _imageWaitMs, vk_commands_ms = _commandsMs,
         vk_sets = _sets, vk_draws = _draws, vk_lists = _lists, vk_barriers = _barriers,
 #if NWNANALOG_STANDALONE
+        world_request = LiveClient.FrameDrops?.RequestSnapshot(),
         sleep_ms = _sleepMs,
 #endif
         gpu_graphics_ms = _graphicsMs, gpu_shadows_ms = _shadowMs,
