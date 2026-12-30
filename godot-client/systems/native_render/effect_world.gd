@@ -909,15 +909,16 @@ static func _effect_event_mentions_actor(event: Dictionary,id: int) -> bool:
 	return false
 
 func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
-	# The public owner already admitted every member of this lifetime. Check
-	# the current actor, disclosure and model once, before any effect callback.
+	# Pending public siblings are not admitted. Check the exact entry for
+	# partial owners, then the current actor, disclosure and model as usual.
 	if not indexed_membership or not reuse_selection_inputs: return DurationStep.DECLINED
 	var actor: int = entry.actor
 	var cached: Variant = phase_admissions.get(actor)
 	if cached == null or cached.selection_candidates == null:
 		return DurationStep.DECLINED
-	if removed_states.get(actor, false) or cached.selected.size() != actor_effects[actor][0].size():
-		return DurationStep.DECLINED
+	if removed_states.get(actor, false): return DurationStep.DECLINED
+	var partial: Variant = cached.get("partial_members")
+	if partial != null and not is_same(partial.get(entry.id), entry): return DurationStep.DECLINED
 	var pivot: Node3D = world.instances.get(actor)
 	if pivot == null or entry.binding != pivot: return DurationStep.DECLINED
 	var runtime := entry.runtime as Runtime
@@ -950,7 +951,7 @@ func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
 
 	var phase: EffectPhases = runtime.phase
 	if not clock.started or clock.closed or phase.disposed or not is_same(clock.runtime, phase) \
-			or not phase.clock_sound_position.is_valid() or not phase.clock_host_position.is_valid() \
+			or not phase.clock_sound_position.is_valid() or phase.clock_host_position != runtime._phase_host_position \
 			or (int(state.programsD0[1]) & 65535) != runtime._duration_id:
 		return DurationStep.DECLINED
 	# Commit exactly once. No fallback or replay after invoking a writer.
@@ -987,12 +988,13 @@ func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
 	return DurationStep.UPDATED
 
 func _passive_followers(first: Dictionary, ids: Array, next: int, delta: float) -> int:
-	# The owner and all its public members were admitted at the start of
-	# this run. Reuse that proof only until the next possible side effect.
+	# Reuse the lead's owner proof only until the next possible side effect.
+	# A partial admission still has to cover each follower individually.
 	# No reordering across actors, callbacks, status changes or phase edges.
 	var actor: int = first.actor
 	var cached: Variant = phase_admissions.get(actor)
 	if cached == null or cached.selection_candidates == null: return 0
+	var partial: Variant = cached.get("partial_members")
 	# An unrelated view-gated light need not split a run of passive
 	# effects. The lead already proved no action for its own live type.
 	# Other types need a new proof unless every candidate was settled.
@@ -1006,6 +1008,7 @@ func _passive_followers(first: Dictionary, ids: Array, next: int, delta: float) 
 		var entry: Variant = entries.get(ids[index])
 		if entry == null or entry.actor != actor or entry.privateToken != 0 or entry.removed \
 				or entry.transient or entry.areaVisual or entry.binding != pivot: break
+		if partial != null and not is_same(partial.get(entry.id), entry): break
 		var runtime := entry.runtime as Runtime
 		if runtime == null or runtime.pending_geometry or not runtime._ordinary_phase_host_read or runtime._target_id != actor or runtime._target_token != 0: break
 		var state := runtime.state
@@ -1056,6 +1059,14 @@ func _phase_admission(actor: int,token: int) -> Variant:
 	var selected:=_selection_entries(actor,token)
 	cached={"selected":selected,"states":_selection_states(selected),"lifetime":lifetime,"disclosure":disclosure,
 		"selection_candidates":_selection_candidates(selected)}
+	# Membership and runtime changes invalidate this admission. Only a
+	# partial public list needs an index of the exact selected references.
+	# Private aliases have their own token and do not count as siblings.
+	var tokens: Variant = actor_effects.get(actor)
+	if tokens != null and tokens.has(0) and selected.size() != tokens[0].size():
+		var partial := {}
+		for entry in selected: partial[entry.id] = entry
+		cached.partial_members = partial
 	phase_admissions[actor]=cached
 	return cached
 
@@ -1285,6 +1296,11 @@ func observe_source(id: int) -> void:
 
 # The record pass only prepares missing definitions, retires obsolete records
 # and detaches lost hosts. Runtime clocks and binding checks still run below.
+func _record_source_current(actor: int, source: Dictionary, cached: Dictionary) -> bool:
+	return known.get(actor) == int(source.get("nativeLifetime", 0)) \
+			and is_same(cached.lifetime, source.get("nativeLifetime")) \
+			and is_same(cached.disclosure, source.get("clientKnownLifetime", source.get("disclosureLifetime")))
+
 func _records_settled() -> bool:
 	if not reuse_selection_inputs or records.is_empty() or records.size() != entries.size() \
 			or get_script().resource_path != "res://systems/native_render/effect_world.gd":
@@ -1300,11 +1316,7 @@ func _records_settled() -> bool:
 		if received != null and is_instance_valid(world.instances.get(actor)):
 			if cached == null or cached.selection_candidates == null or cached.selected.size() != members.size():
 				return false
-			var source: Dictionary = received.object
-			if known.get(actor) != int(source.get("nativeLifetime", 0)) \
-					or not is_same(cached.lifetime, source.get("nativeLifetime")) \
-					or not is_same(cached.disclosure, source.get("clientKnownLifetime", source.get("disclosureLifetime"))):
-				return false
+			if not _record_source_current(actor, received.object, cached): return false
 		else:
 			# A waiting reservation cannot start before its host arrives. A
 			# previously active one must still visit detach_models in order.
@@ -1313,6 +1325,17 @@ func _records_settled() -> bool:
 					return false
 		admitted += members.size()
 	return admitted == records.size()
+
+# A private dummy or an unfinished definition can require the full record
+# pass even when another actor has a settled public binding. Borrow only
+# the contiguous part of that binding which cannot call out.
+func _prepared_owner(actor: int) -> Variant:
+	var cached: Variant = phase_admissions.get(actor)
+	if cached == null or cached.selection_candidates == null or removed_states.get(actor, false): return null
+	var received: Variant = world.desired.get(actor)
+	if received == null or not is_instance_valid(world.instances.get(actor)): return null
+	if not _record_source_current(actor, received.object, cached): return null
+	return cached
 
 func advance(delta: float) -> void:
 	if closed: return
@@ -1381,11 +1404,30 @@ func advance(delta: float) -> void:
 	const NO_RECORDS := []
 	var settled: bool = indexed_sources and _records_settled()
 	if settled and Timing.enabled: Timing.count("count_effect_prepared_records_reused", records.size())
+	var check_runs: bool = not settled and indexed_sources and reuse_selection_inputs and records.size() == entries.size() \
+			and get_script().resource_path == "res://systems/native_render/effect_world.gd"
+	var checked_actor: Variant
+	var partial: Variant
 	for effect_id in NO_RECORDS if settled else records.keys():
-		if not entries.has(effect_id):
+		var present: Variant = entries.get(effect_id)
+		if present == null:
+			checked_actor = null
 			records.erase(effect_id)
 			continue
-		var row: Dictionary=records[effect_id]; var entry: Dictionary=entries[effect_id]
+		var entry: Dictionary = present
+		if check_runs and entry.privateToken == 0 and entry.runtime != null and not entry.definition.is_empty():
+			var owner_id: int = entry.actor
+			if checked_actor != owner_id:
+				var proof: Variant = _prepared_owner(owner_id)
+				if proof != null:
+					checked_actor = owner_id
+					partial = proof.get("partial_members")
+			if checked_actor == owner_id and (partial == null or is_same(partial.get(effect_id), entry)):
+				continue
+		# Forget, detach, model preparation and private hosts may reenter.
+		checked_actor = null
+		partial = null
+		var row: Dictionary=records[effect_id]
 		if int(row.privateToken)==0 and row.has("presentation_lifetime") and world.desired.has(int(row.actor)) and not PresentationLifetime.matches(world.desired[int(row.actor)].object,row.presentation_lifetime):_forget(effect_id,"retired");continue
 		if int(row.privateToken)==0 and (removed_states.get(row.actor,false) or known.has(row.actor) and int(known[row.actor])!=int(row.lifetime)): _forget(effect_id,"retired"); continue
 		if int(row.privateToken)!=0 and not client_dummies.has(int(row.actor),int(row.privateToken)): _forget(effect_id,"retired"); continue

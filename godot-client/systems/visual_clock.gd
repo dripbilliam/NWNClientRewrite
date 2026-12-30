@@ -45,7 +45,8 @@ func advance_passive(delta: float, host: Node3D, visual = null) -> bool:
 	var model_only: bool = runtime.state.programPhaseFa == 0
 	# Keep silent rows on the existing quiet clock and leave custom host
 	# reads on the ordered path. Never carry a binding across a callback.
-	if model_only and (sound == null or visual == null or visual.closed or not is_same(visual.phase, runtime) \
+	if model_only and sound == null: return false
+	if sound != null and (visual == null or visual.closed or not is_same(visual.phase, runtime) \
 			or not is_same(visual.state, runtime.state) or runtime.clock_host_position != visual._phase_host_position):
 		return false
 	if not runtime.passive_duration(model_only): return false
