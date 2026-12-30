@@ -67,6 +67,59 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### December 30 morning results
+
+**The walking crowd went from 59.18 to 65.19 FPS, a 10.2% gain.** The share of intervals at or above 18 ms fell from 14.69% to 7.25%, a 50.7% relative reduction. Doubling the measured reference would require 118.36 FPS, or 8.45 ms per frame. The updated mean is still 6.89 ms above the time budget for 2×.
+
+The reference was `93fbf893`, the first sustained logger build on top of `50314926` with the spell catalog fix. The updated client was `03a6dad1`. We checked 2,311 reference and 2,327 updated source and project files against their commits in each fixture. All 12 private DensePerf sessions used native Alloy v0.18.6 with CX Rust, the secondary screen, 3440×1369 at native scale, uncapped, with four active point shadow maps and four sun cascades. Each session passed travel, disconnect and rejoin.
+
+We used complete ten-second coverage windows inside the first walking sample. All 22,918 recorded intervals were focused. No coverage records were lost, no interval combined multiple updates and no updated window reported a texture retry. Warmup, menus, loading, travel, diagnostic builds and the separate indoor stress fixtures are excluded. We calculated FPS from total presented intervals and elapsed seconds, including stalls.
+
+| Scene and build | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst frame | Main-thread CPU |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Crowd, reference | 7,109 | 120.129 | 59.18 | 16.90 | 1,044 (14.69%) | 28.65 ms | 16.78 ms |
+| Crowd, updated | 7,176 | 110.083 | 65.19 | 15.34 | 520 (7.25%) | 35.70 ms | 15.17 ms |
+| Light, reference | 4,309 | 60.103 | 71.69 | 13.95 | 1,421 (32.98%) | 34.33 ms | 8.34 ms |
+| Light, updated | 4,324 | 60.040 | 72.02 | 13.89 | 1,428 (33.02%) | 32.04 ms | 8.04 ms |
+
+The moving crowd averaged 47.88 and 47.83 actors with 96.00 and 95.52 active effect models. The corresponding animated piece counts were 809.2 and 807.2. A single effect can own several models. The lighter control kept 21 actors, 352 animated pieces and zero active effect models.
+
+Each build ran four times in the crowd. The second set reversed the test order. Reference sessions ranged from 58.39 to 59.91 FPS and updated sessions from 64.16 to 66.42 FPS. Only two complete ten-second windows fit inside run `201e2312c8`. The other seven runs had three. Using the first two windows from every run gave 59.04 and 64.97 FPS, a 10.0% gain.
+
+**Where the time went.** In the crowd, effect visuals went from 2.636 to 1.709 ms, pose inputs from 2.886 to 2.644 ms and motion from 1.554 to 1.351 ms. Actor publication and scene advance still took 2.062 ms. The protocol stage averaged 0.335 ms across all updated intervals. It exceeded 2 ms in 98 of 101 saved incident peaks. Peaks are selected and do not measure the rate across all frames.
+
+Across the complete walking samples on the updated build (9,430 presentations), CX reported 10.91 ms of elapsed graphics time per frame. This timing can include queue delays. The CPU world request averaged 2.912 ms, with 0.037 ms outside the measured CX zones. CPU and GPU times overlap. The largest reported GPU passes were `def walk` (3.58 ms), water (1.89 ms) and post-processing (1.42 ms). The measured GPU interval alone exceeds the 8.45 ms target. The CPU and graphics costs both need further work. These private runs cannot establish the speed of a specific player session.
+
+**Remaining stalls.** The worst updated crowd interval was 35.70 ms, longer than the 28.65 ms reference maximum. In `8640c36fa8` at frame 2414, 15.14 ms passed between updates and 5.46 ms went to protocol work. One update occurred, with no texture retry. The clocks do not explain what delayed the next update.
+
+Light-scene pacing remains unresolved. The new control averaged 3.61 ms between updates and 2.23 ms after presentation. Main-thread CPU time fell by 0.30 ms per frame and the slow-frame rate barely changed. All 117 saved control peaks across both builds included more than 4 ms combined after presentation and between updates. The earlier UI worker probes below found outstanding GPU work during long waits. They do not establish the cause of an individual wait in these trials.
+
+**Input checks.** The [perception test](../godot-client/tools/alloy/perception_witness_check.gd) now covers integer, floating-point and JSON lifetime values on both sides of 2⁵³. The original and updated receivers each passed all 71 assertions, including retirement of an actor whose disclosure lifetime changes by one.
+
+**Installed launcher.** Two additional runs (`ece9328052` and `0340212376`) used the workspace launcher, private profiles and the standard four-shadow DensePerf server at 3440×1369. Both passed area travel and rejoin. They averaged 47.75 actors with no active effect models, 77.21 FPS and 12.95 ms per frame across 4,635 focused intervals. The slow rate was 206 of 4,635 (4.44%), up from 135 of 4,558 (2.96%) in the two earlier launcher checks (`5f215af9cc` and `6d5cecd868`, 75.92 FPS). The runs were hours apart. This is a pacing concern that needs an interleaved check. In 38 of 47 updated incident peaks the combined time after presentation and between updates exceeded 4 ms. These launcher checks are separate from the matched trials.
+
+<details>
+<summary>Individual trials in run order</summary>
+
+Each ID is the suffix of a private Alloy report. Frame numbers are inclusive in the first visit. Counts use the original 18 ms threshold. The actor and model columns are averages.
+
+| Scene | Build | ID | Frames | Intervals | Seconds | FPS | ≥18 ms | Actors | Effect models | Worst ms |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Crowd | Updated | `8640c36fa8` | 1334–3259 | 1,926 | 30.017 | 64.16 | 161 | 47.91 | 96.00 | 35.70 |
+| Crowd | Reference | `480f3f6504` | 506–2286 | 1,781 | 30.033 | 59.30 | 254 | 48.13 | 96.00 | 26.75 |
+| Crowd | Reference | `b8bab31358` | 515–2313 | 1,799 | 30.028 | 59.91 | 249 | 47.93 | 96.00 | 24.96 |
+| Crowd | Updated | `690981a151` | 543–2537 | 1,995 | 30.037 | 66.42 | 112 | 47.90 | 96.00 | 23.21 |
+| Light | Reference | `64ee134507` | 747–2898 | 2,152 | 30.042 | 71.63 | 710 | 21.00 | 0.00 | 32.97 |
+| Light | Updated | `2839a4ea1c` | 2381–4536 | 2,156 | 30.016 | 71.83 | 711 | 21.00 | 0.00 | 32.04 |
+| Light | Updated | `7862482e1d` | 764–2931 | 2,168 | 30.023 | 72.21 | 717 | 21.00 | 0.00 | 31.92 |
+| Light | Reference | `f69c52a0f2` | 751–2907 | 2,157 | 30.061 | 71.75 | 711 | 21.00 | 0.00 | 34.33 |
+| Crowd | Reference | `7b250a42cc` | 495–2248 | 1,754 | 30.038 | 58.39 | 313 | 47.88 | 96.00 | 28.65 |
+| Crowd | Updated | `201e2312c8` | 1299–2588 | 1,290 | 20.013 | 64.46 | 108 | 48.07 | 95.17 | 24.97 |
+| Crowd | Updated | `d06ba1ed01` | 546–2510 | 1,965 | 30.017 | 65.46 | 139 | 47.52 | 94.80 | 23.63 |
+| Crowd | Reference | `6627358e15` | 465–2239 | 1,775 | 30.031 | 59.11 | 228 | 47.60 | 96.00 | 26.45 |
+
+</details>
+
 ### Full-width actor and effect trials, 30 December
 
 The private 5135 trial used the original DensePerf module (`fec1d0e6`) with the first area's 48 walkers. In an isolated copy, changing only the 32 nearest walkers' spawn scripts to the Settings Hub's existing `live_fx_walk` (`181402e1`) produced `fd0f9c79`. Each of those walkers requests effects 277, 224, 550 and 267 once. This yields about 96 effect models. All 48 braziers, walking heartbeats and the second area stay intact. Results use whole focused intervals in the first visit's maximized window at 3440×1369, native scale, four point maps and four sun cascades. Walking, interaction, travel and rejoin ran separately in the same sessions. The private desktop's one-frame zero GPU readings gave no usable GPU comparison.

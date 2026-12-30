@@ -89,6 +89,24 @@ func _sample(staged: bool) -> Array:
 	world.desired.erase(8)
 	receive.call([], 1)
 	_check(owner.snapshot().entries == 2, "Retire missing actors even on empty deltas")
+	# JSON numbers can round adjacent integers to the same float. Compare
+	# the actual decoded value and then replace it with a distinct integer.
+	const BOUNDARY := 1 << 53
+	for number: int in [BOUNDARY - 1, BOUNDARY, BOUNDARY + 1]:
+		for carrier in [number, float(number), JSON.parse_string(str(number))]:
+			a.clientKnownLifetime = carrier
+			receive.call([a], 1)
+			var admitted: int = owner.stats.retired
+			receive.call([], 1)
+			_check(owner.stats.retired == admitted and owner.snapshot().entries == 2,
+				"Retain the admitted carrier " + str(number))
+			a.clientKnownLifetime = int(carrier)
+			receive.call([], 1)
+			_check(owner.stats.retired == admitted, "Equivalent integer " + str(number))
+			a.clientKnownLifetime = int(carrier) + 1
+			receive.call([], 1)
+			_check(owner.stats.retired == admitted + 1 and owner.snapshot().entries == 1,
+				"Distinct adjacent integer " + str(number))
 	owner.close()
 	samples.append([owner.snapshot(), sink.events])
 	world.free()
