@@ -8,14 +8,14 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 ## What remains
 
-**29 December 2026 · Phase 2, functional checks at #39.** All 63 native entries in the [function inventory](CX-FUNCTIONS.txt) are verified on the updated client. Inventory search passed after the action menus. The next focused check is readability of the Alloy settings panel. Functional and performance acceptance remain open.
+**29 December 2026 · Phase 2, functional checks at #39.** All 63 native entries in the [function inventory](CX-FUNCTIONS.txt) are verified on the updated client. Inventory search and the settings panel passed. The next focused check is the moving strike below. Functional and performance acceptance remain open.
 
 **Loading screen on the main client.** The server accepted the character, then the client stopped because CX could not open its NWSync source. With [the installed store binding](SessionStore.Bridge.cs), CX loaded, presented and released `ls_arelith` on entry and `ls_loader` on readmission in the offline artSession39e run. The ordinary menu and browser also passed. These checks did not log in to an external server.
 
 **Private downloads.** The network client supplies verified NWSync data to CX in a session-owned SQLite store when required file resources are absent from the installed store. Installed databases stay read-only. In private43sessionA and private43sessionB, CX read two versions of the same TGA from separate downloads and released both through the normal module lifecycle. CX’s reader supports a single active manifest. The two catalogs were tested in sequence.
 
 1. **Updated to v0.18.6.** The v0.16.6 exercise is complete. The [four unreleased changes](updates/POST-RELEASE.md) were reviewed separately and remain outside the stable build. The updated Rust client passed installed-content, window and offline menu checks. Both private DensePerf runs passed with streaming on and off. Across six area entries CX handled inventory tooltips, search, page changes, drag cancellation and Examine. The 16-slot preview and equipment restoration checks also passed. The final connections are documented below. Recheck any functional evidence invalidated by the new pin in inventory order.
-2. **Continue functional checks at #39.** Check the translucent settings panel and the deferred moving strike below. Recheck remaining gameplay and equipment changes on the updated client. Keep the exit timeout, a pending texture receipt on rejoin and a lost quickbar hover in the reliability checks. Both private HUD trials below passed those checks.
+2. **Continue functional checks.** Recheck the moving strike in #23 and #62. Recheck remaining gameplay and equipment changes on the updated client. Keep the exit timeout, a pending texture receipt on rejoin and a lost quickbar hover in the reliability checks. Both private HUD trials below passed those checks.
 3. **Measure performance.** Investigate the walking slowdowns with matched Alloy measurements after the functional checks pass. Verify that improvements preserve gameplay and rendering.
 
 See [the full phase order](GOAL.md#2-mandatory-phase-order) and [the final acceptance criteria](GOAL.md#20-final-completion-conditions). The [baseline notes below](#direct-integration-status) describe earlier builds.
@@ -76,6 +76,10 @@ pwsh -File ./godot-client/join-native.ps1 -DetailedProfiling off
 ```
 
 The ordinary launcher resolves the game installation relative to the checkout. A nested test checkout looks under a different parent. The 29 December main installation passed the full host checks and reached the menu and server browser on a secondary display.
+
+**Settings readability.** The ordinary launcher uses the stock `nui_windowh.tga` from the game archive. To keep a loose replacement for one session, use `-StockWindowBackground:$false`. CX controls the panel opacity under **Interface → Windows & HUD → Settings panel opacity**. Its default is 0.97. The separate **See-through while dragging** setting applies during slider changes.
+
+In the v0.18.6 offline display check on 29 December, the two menu pages differed at 76 high-contrast sample points behind the settings panel. The stock background showed 0 of those changes (`alloy-panel39-41a85e8d9`). The loose replacement showed 69 (`alloy-panel39-0a11b7f43`). Both focused secondary-window tests retained the menu through catalog release and replacement with all 2,560 samples matching and no workers remaining at exit. In DensePerf `projection-d4fdabe0b`, all 21 open samples across entry, travel and rejoin used the archive source and the native frame. The in-game check verifies submission, input and release. The offline menu check measures the pixels.
 
 ## Build the v0.18.6 client
 
