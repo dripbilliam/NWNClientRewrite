@@ -2,6 +2,7 @@
 param(
  [ValidatePattern('^alloy-join-functional-gui39[a-z0-9-]{1,48}$')]
  [string]$Run,
+ [switch]$Transfer,
  [switch]$Players,
  [switch]$PlayerPeer,
  [switch]$Barter,
@@ -46,6 +47,9 @@ if($storeVariants){$Store=$true}
 $ErrorActionPreference='Stop'
 $client=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root=Split-Path $client -Parent
+if($Transfer -and ($env:NWNANALOG_TRANSFER_TRIAL -ceq '1' -or ($PSBoundParameters.Keys | Where-Object {$_ -notin 'Run','Transfer'}))){
+ throw 'Use the solo inventory transfer fixture separately.'
+}
 if($ServerNui -and ($PSBoundParameters.Keys | Where-Object {$_ -notin 'Run','ServerNui','ServerNuiItem','ServerNuiLook','ServerNuiModel','ServerNuiTravel'})){throw 'Run the solo server NUI fixture separately.'}
 if($CombatText -and ($PSBoundParameters.Keys | Where-Object {$_ -notin 'Run','CombatText'})){throw 'Run the solo combat text fixture separately.'}
 if($Conversation -and ($Journal -or $EffectIcons -or $Players -or $PlayerPeer -or $Invitations -or $Barter -or $Identify -or $Store)){
@@ -106,8 +110,8 @@ if($ServerNui){
  $fixture=Join-Path $root 'runtime-logs/native-playability-actions-server/modules/GodotQuick3.mod'
  $hash='B586C212C5F7C77A2D17ACCD3754CB3991EFCEB2CF523FAE7A3B9AF26007E490'
  $folder='associate-inventory-trials'
- $label='Associate Inventory'
- $prefix='associate-'
+ $label=if($Transfer){'Inventory Transfer'}else{'Associate Inventory'}
+ $prefix=if($Transfer){'transfer-'}else{'associate-'}
 }
 if(-not $PSBoundParameters.ContainsKey('Run')){$Run='alloy-join-functional-gui39'+$prefix+[guid]::NewGuid().ToString('N').Substring(0,10)}
 if($Run -cnotmatch '^alloy-join-functional-gui39[a-z0-9-]{1,48}$'){throw 'Use a unique lowercase HUD check run name.'}
@@ -238,6 +242,7 @@ enabled = false
 "@ | Set-Content -LiteralPath (Join-Path $trial 'settings.tml') -Encoding utf8
 
 $previous=@{}
+$previous.NWNANALOG_ALLOY_TRANSFER_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_TRANSFER_CHECK','Process')
 $previous.NWNANALOG_ALLOY_NUI_MODEL_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_NUI_MODEL_CHECK','Process')
 $previous.NWNANALOG_ALLOY_NUI_TRAVEL_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_NUI_TRAVEL_CHECK','Process')
 $previous.NWNANALOG_ALLOY_NUI_LOOK_CHECK=[Environment]::GetEnvironmentVariable('NWNANALOG_ALLOY_NUI_LOOK_CHECK','Process')
@@ -257,6 +262,7 @@ foreach($name in 'NWN_DO_NOT_NAT_PUNCH','NWNANALOG_ALLOY_PLAYERS_INVITE_CASE','N
 }
 $owned=$null
 try{
+ [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_TRANSFER_CHECK',$null,'Process')
  $env:NWNANALOG_ALLOY_STORE_STACK=if($StoreStack){'1'}else{'0'}
  $env:NWNANALOG_ALLOY_STORE_SPLIT=if($StoreSplit){'1'}else{'0'}
  $env:NWNANALOG_ALLOY_STORE_RESTRICTED=if($StoreRestricted){'1'}else{'0'}
@@ -271,7 +277,7 @@ try{
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_NUI_LOOK_CHECK',$null,'Process')
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_NUI_MODEL_CHECK',$null,'Process')
  [Environment]::SetEnvironmentVariable('NWNANALOG_ALLOY_NUI_TRAVEL_CHECK',$null,'Process')
- if($ServerNui -or $CombatText -or $EffectIcons -or $Journal -or $Identify -or $Players -or $Store -or $Conversation){
+ if($Transfer -or $ServerNui -or $CombatText -or $EffectIcons -or $Journal -or $Identify -or $Players -or $Store -or $Conversation){
   foreach($flag in @(Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK)){
    $previous[$flag.Name]=$flag.Value
    [Environment]::SetEnvironmentVariable($flag.Name,$null,'Process')
@@ -339,12 +345,18 @@ try{
  }
  elseif($CombatText){$env:NWNANALOG_ALLOY_COMBAT_TEXT_CHECK='1'}
  elseif($EffectIcons){$env:NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK='1'}
+ elseif($Transfer){$env:NWNANALOG_ALLOY_TRANSFER_CHECK='1'}
  else{$env:NWNANALOG_ALLOY_ASSOCIATE_CHECK='1'}
  Write-Output "Isolated $label check $Run"
  & (Join-Path $client 'join-native.ps1') -AlloyRenderer -AlloyLiveCheck -LocalOnly -Server 127.0.0.1:5135 -ShadowLights 4 -DetailedProfiling off -Run $Run
  if($LASTEXITCODE -ne 0){throw "The $label client failed for $Run."}
  $report=Get-Content -LiteralPath (Join-Path $client "reports/$Run.json") -Raw | ConvertFrom-Json -Depth 100
- if($ServerNui){
+ if($Transfer){
+  if($report.success -ne $true -or $report.sourceUnchanged -ne $true -or $report.publicConnections -ne 0 -or
+     $report.alloyTransferCheck.success -ne $true -or $report.transferWireVerified -ne $true){
+   throw 'Incomplete CX inventory move, chest transfer, restoration or release.'
+  }
+ }elseif($ServerNui){
   if($report.success -ne $true -or $report.serverNuiVerified -ne $true){throw 'Incomplete CX server NUI verification.'}
   if([bool]$report.serverNuiTravel -ne [bool]$ServerNuiTravel -or
      [bool]$report.serverNuiModelFixture -ne [bool]$ServerNuiModel -or

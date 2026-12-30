@@ -46,6 +46,7 @@ namespace CX.Services.Inventory
             ArgumentNullException.ThrowIfNull(input);
             if (_device != null || input.PlayerId != InventoryModel.Invalid ||
                 input.Word == null || input.SelectPanel == null || input.Status == null || input.Radial == null ||
+                input.Move == null || input.Equip == null || input.Merge == null ||
                 input.Unequip == null || input.Purchase == null || input.Sale == null || input.TargetItem == null ||
                 input.LootStep == null || input.HideContainer == null || input.WorldCommand == null)
                 throw new InvalidOperationException("Duplicate or incomplete inventory owner.");

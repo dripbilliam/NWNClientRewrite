@@ -315,6 +315,27 @@ namespace NWNAnalog.Upgrade
         {
             var bag = targets[input.Items.First(p => p.Value.RepoX >= 0).Key];
             uint worn = input.Items.Keys.Last(id => view.Model.SlotOf(id) >= 0);
+            // Transport check on the attached view. Preserve CX's argument order and
+            // auto-cell sentinel. Neither side of a withdrawn drop may be reused.
+            uint bagItem = input.Items.First(p => p.Value.RepoX >= 0).Key;
+            InventoryNative.Move(bagItem, InventoryWindow.AutoCell, InventoryWindow.AutoCell, InventoryModel.Invalid);
+            InventoryNative.Equip(bagItem, 0x10);
+            InventoryNative.Merge(worn, bagItem);
+            if (menus.Count != 3 ||
+                menus.Dequeue() is not { Kind: "Move", X: 255, Y: 255, Destination: InventoryModel.Invalid } move ||
+                move.Oid != bagItem || menus.Dequeue() is not { Kind: "Equip", Mask: 0x10 } equip ||
+                equip.Oid != bagItem || menus.Dequeue() is not { Kind: "Merge" } merge ||
+                merge.Oid != worn || merge.Other != bagItem)
+                throw new InvalidDataException("Lost native inventory sender arguments.");
+            InventoryNative.Merge(worn, bagItem);
+            InventoryNative.Merge(bagItem, worn);
+            InventoryNative.Move(worn, 2, 3, bagItem);
+            InventoryNative.Move(bagItem, 2, 3, input.PlayerId);
+            InventoryNative.Equip(bagItem, 0x10);
+            InventoryNative.Equip(worn, 0x10);
+            menus.RetireItemDrop(bagItem);
+            if (menus.Count != 1 || menus.Dequeue().Oid != worn)
+                throw new InvalidDataException("Withdrawn inventory output or unrelated drop lost.");
             var pos = targets[worn];
             view.Layout(Metrics.Scale * InventoryKnobs.Size.V, false, true, 1280, 800);
             try { input.PointerState(false, true, false, 0, false); throw new InvalidOperationException("Zero clicks accepted."); }
@@ -1540,6 +1561,7 @@ namespace NWNAnalog.Upgrade
                 TargetItem = menus.TargetItem,
                 WorldCommand = menus.WorldCommand,
                 Radial = menus.Radial,
+                Move = menus.Move, Equip = menus.Equip, Merge = menus.Merge,
                 Unequip = menus.Unequip
             };
             string prefix = InventoryKnobs.G.Name + ".";
@@ -1758,6 +1780,8 @@ namespace NWNAnalog.Upgrade
                     try { InventoryService.ToggleStandalone(true); throw new InvalidDataException("Toggled retired owner."); }
                     catch (InvalidOperationException e) when (e.Message.Contains("retired")) { }
                     Console.WriteLine("CX inventory toggle player=open familiar=refused,permitted show=kept key=close disabled=blocked retired=blocked");
+                    try { input.SendMove(equipped, 1, 2, retired); throw new InvalidDataException("Retired owner accepted a move."); }
+                    catch (InvalidOperationException e) when (e.Message.Contains("Retired inventory command")) { }
                     try { input.SendUnequip(equipped, 0, 0, input.PlayerId); throw new InvalidDataException("Retired owner accepted a command."); }
                     catch (InvalidOperationException e) when (e.Message.Contains("Retired inventory command")) { }
                     if (menus.Count != 0 || input.Modifiers != 0 || input.Clicks != 1 || input.Revealed || InventoryNative.Mods() != 0)

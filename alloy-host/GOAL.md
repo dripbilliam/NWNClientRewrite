@@ -2371,6 +2371,8 @@ The unmodified Drop and LootDrop choose Move, Take or Put for repositories, Equi
 
 Proposed scope on the separate branch only, pending a verified checkpoint. Add a standalone output selector at each of InventoryNative.Move, Equip and Merge. Forward only their final arguments into the attached player’s input. Keep the external callbacks and lifetime checks in a separate NWNAnalog inventory bridge. Keep the original game senders intact. No changes to drop selection, policy, fitting, slot or stack rules, coordinates, pending behavior, original startup, Rust, shaders or pristine sources.
 
+After verifying `origin/main` at `60f9b6676a564c53e05d366aab367a8c519865e1` and matching standalone bundle `147b58a5f74d4f5fbcadc71520b550eec2e90d8d`, I approve only the three standalone output selectors in InventoryNative.Move, Equip and Merge on `nwnanalog/update-v0186`. Bind the final arguments to the current NWNAnalog player connection through InventoryMove.Bridge.cs. Preserve CX's Drop, LootDrop, OnAction, policy and pending behavior, all original game senders and both pristine checkouts.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

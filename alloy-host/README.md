@@ -30,7 +30,7 @@ See [the full phase order](GOAL.md#2-mandatory-phase-order) and [the final accep
 
 ### Final Phase 1 connections on 29 December
 
-`main` now contains the 200 earlier Alloy commits and the tested v0.18.6 update at `2dfae72e`, including standalone CX `7e246fc4` at that checkpoint. The current [bundle](updates/v0.18.6.bundle) pins standalone CX `147b58a5` with the native font scale and chat channel inputs. Write project changes only on `main`. Before each new exception, verify the checkpoint on `origin/main` and its matching standalone bundle as specified in [section 4](GOAL.md#4-alloy-is-immutable).
+`main` now contains the 200 earlier Alloy commits and the tested v0.18.6 update at `2dfae72e`, including standalone CX `7e246fc4` at that checkpoint. The current [bundle](updates/v0.18.6.bundle) pins standalone CX `86a020f8` with the native font scale, chat channel inputs and inventory drag callbacks. Write project changes only on `main`. Before each new exception, verify the checkpoint on `origin/main` and its matching standalone bundle as specified in [section 4](GOAL.md#4-alloy-is-immutable).
 
 | Entry | Evidence | Next step |
 | --- | --- | --- |

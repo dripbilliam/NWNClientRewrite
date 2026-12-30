@@ -112,7 +112,12 @@ if($AlloyLiveCheck){
     $ShadowLights -ne 4 -or $DetailedProfiling -ne 'off' -or (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
        $_.Value -eq '1' -and $_.Name -notin $interactChecks
     }))){throw 'Interact state requires the isolated solo DensePerf fixture on 5135.'}
- $associateTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_ASSOCIATE_CHECK -ceq '1'
+ $transferTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_TRANSFER_CHECK -ceq '1'
+ if($transferTrial -and (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
+    $_.Value -eq '1' -and $_.Name -notin 'NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_TRANSFER_CHECK'
+ })){throw 'Use the inventory transfer fixture separately.'}
+ # Both solo trials use the same unchanged GodotQuick3 module and profile layout.
+ $associateTrial = $transferTrial -or ($AlloyLiveCheck -and $env:NWNANALOG_ALLOY_ASSOCIATE_CHECK -ceq '1')
  $effectTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK -ceq '1'
  $playersTrial = $AlloyLiveCheck -and $env:NWNANALOG_ALLOY_PLAYERS_CHECK -ceq '1'
  if($playersTrial -and (Get-ChildItem Env:NWNANALOG_ALLOY_*_CHECK | Where-Object {
@@ -237,6 +242,11 @@ if($AlloyLiveCheck){
    }
   }
   if($interactTrial -and $denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)'){throw 'Expected the isolated solo Interact trial.'}
+  if($transferTrial -and ($denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)' -or
+     $denseOwners[0].CommandLine -notmatch '(?:^|\s)-servervault\s+0(?:\s|$)' -or
+     $denseOwners[0].CommandLine -notmatch '(?:^|\s)-autosaveinterval\s+0(?:\s|$)')){
+   throw 'Expected the isolated solo inventory transfer trial.'
+  }
   if($storeTrial -and $denseOwners[0].CommandLine -notmatch '(?:^|\s)-maxclients\s+1(?:\s|$)'){
    throw 'Expected the isolated solo merchant trial.'
   }

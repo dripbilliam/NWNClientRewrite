@@ -166,6 +166,11 @@ if(flightTrial&&(!interactTrial||cameraAttachTrial||process.env.NWNANALOG_ALLOY_
  throw Error('Flight requires the isolated solo module and private free camera check');
 const chatTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CHAT_CHECK==='1';
 const associateTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_ASSOCIATE_CHECK==='1';
+const inventoryTransferTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_TRANSFER_CHECK==='1';
+if(inventoryTransferTrial&&(process.env.NWNANALOG_TRANSFER_TRIAL==='1'||Object.keys(process.env).some(key=>
+   /^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
+   !['NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_TRANSFER_CHECK'].includes(key))))
+ throw Error('Use the isolated inventory transfer trial by itself');
 const effectFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_EFFECT_FIXTURE_CHECK==='1';
 const journalFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_JOURNAL_CHECK==='1';
 const conversationFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CONVERSATION_CHECK==='1';
@@ -219,7 +224,7 @@ const combatTextFixture=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_COMBAT_TEXT_
 if(combatTextFixture&&Object.keys(process.env).some(key=>/^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
    !['NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK','NWNANALOG_ALLOY_COMBAT_TEXT_CHECK'].includes(key)))
  throw Error('Use the combat text fixture by itself');
-const hudFixture=associateTrial||effectFixture||journalModule||playersFixture||combatTextFixture||serverNuiFixture;
+const hudFixture=associateTrial||inventoryTransferTrial||effectFixture||journalModule||playersFixture||combatTextFixture||serverNuiFixture;
 if(storeFixture&&(process.env.NWNANALOG_ALLOY_JOURNAL_OVERFLOW==='1'||Object.keys(process.env).some(key=>
    /^NWNANALOG_ALLOY_.*_CHECK$/.test(key)&&process.env[key]==='1'&&
    !['NWNANALOG_ALLOY_STORE_CHECK','NWNANALOG_ALLOY_HUD_CHECK','NWNANALOG_ALLOY_FUNCTIONAL_CHECK'].includes(key))))
@@ -933,6 +938,47 @@ async function finish(reason){
        last.tiles!==0||last.faults!==0||report.failure||value.failure||!value.success||!value.clean_exit||
        !value.protocol_finish_ack||value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){
      report.success=false;report.failure??='Isolated effect animation, server updates or teardown incomplete';
+    }
+   }else if(process.env.NWNANALOG_ALLOY_TRANSFER_CHECK==='1'){
+    const trial=report.alloyTransferCheck=value.alloy_live_check??null,last=trial?.final;
+    const pack=trial?.playerMove,chest=trial?.chestMove,wire=report.transferWire??[],area=report.areas?.[0];
+    const moves=wire.flatMap((row,i)=>row.kind==='move'?[i]:[]);
+    const cell=xy=>Array.isArray(xy)&&xy.length===2&&xy.every(n=>Number.isInteger(n)&&n>=0&&n<255);
+    const matches=(row,xy)=>row?.x===xy[0]&&row.y===xy[1];
+    // Each real 12/9 must be acknowledged and independently disclosed in the
+    // new repository before another drag. An accepted client request is insufficient.
+    const moved=(n,from,to,source,destination)=>{
+     const action=trial.moves[n],start=moves[n],packet=wire[start],received=wire.slice(start+1,moves[n+1]);
+     const results=received.filter(row=>row.kind==='move-result');
+     return action?.item===pack.item&&action.owner===source&&action.destination===destination&&
+      action.channel===(source===trial.actor?'R':'C')&&Number.isSafeInteger(action.admission)&&action.admission>0&&
+      action.admission===packet.admission&&cell(action.from)&&cell(action.to)&&
+      matches(packet.source,action.from)&&matches(packet,action.to)&&
+      packet.item===pack.item&&packet.source?.owner===source&&matches(packet.source,from)&&
+      packet.destination===destination&&matches(packet,to)&&
+      (n<2||packet.chest===trial.chestId&&packet.receipt===chest.receipt)&&
+      results.length===1&&results[0].minor===9&&results[0].success===true&&!results[0].alternate&&
+      received.some(row=>row.kind==='placed'&&row.owner===destination&&matches(row,to)&&
+       row.channel===(destination===trial.actor?'R':'C')&&(n<2||row.receipt===chest.receipt));
+    };
+    report.transferWireVerified=!!(moves.length===4&&wire.length<64&&!report.transferCommandRejected&&
+     trial?.moves?.length===4&&report.areas?.length===1&&area.generation===trial.generation&&
+     Number.isInteger(trial.actor)&&trial.actor>0&&Number.isInteger(trial.chestId)&&trial.chestId>0&&trial.actor!==trial.chestId&&
+     pack?.restored===true&&chest?.restored===true&&Number.isInteger(chest.receipt)&&chest.receipt>0&&
+     Number.isInteger(pack.item)&&pack.item>0&&pack.item===chest.item&&
+     [pack.from,pack.to,chest.from,chest.to].every(cell)&&
+     (pack.from[0]!==pack.to[0]||pack.from[1]!==pack.to[1])&&pack.from.every((n,i)=>n===chest.from[i])&&
+     wire.every(row=>row.item===pack.item&&row.connection===area.connection&&row.generation===trial.generation)&&
+     moved(0,pack.from,pack.to,trial.actor,trial.actor)&&moved(1,pack.to,pack.from,trial.actor,trial.actor)&&
+     moved(2,chest.from,chest.to,trial.actor,trial.chestId)&&moved(3,chest.to,chest.from,trial.chestId,trial.actor));
+    if(!report.transferWireVerified||report.endpoint!=='127.0.0.1:5135'||report.publicConnections!==0||
+       trial.kind!=='inventory-transfer'||trial.endpoint!==report.endpoint||trial.functional_only!==true||
+       trial.step!=='disconnected'||trial.success!==true||trial.failure||trial.closed!==true||trial.legacyIdle!==true||
+       trial.fixtureRequests!==1||report.fixtureRequests!==1||!(trial.playerView>0)||
+       last?.generation!==-1||last.inventory!==null||last.faults!==0||last.actors!==0||last.tiles!==0||last.textures!==0||
+       report.failure||value.failure||value.success!==true||value.clean_exit!==true||value.protocol_finish_ack!==true||
+       value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){
+     report.success=false;report.failure??='Isolated pack and chest transfers, server receipts or teardown incomplete';
     }
    }else if(associateTrial){
     // This is a different original module. Never accept it as a DensePerf visit.
@@ -2330,9 +2376,10 @@ async function finish(reason){
   startup.userDirectory=path.join(fixtureHome,'client');
   startup.settingsDirectory=startup.userDirectory;
   startup.settings={...startup.settings,modsDirectory:path.join(startup.userDirectory,'workshop'),disabledMods:[]};
-  if(associateTrial){
+  if(associateTrial||inventoryTransferTrial){
    associateReader=(await import('../../src/native_message.js')).NativeMessageReader;
-   report.associateWire=[];
+   if(inventoryTransferTrial)report.transferWire=[];
+   else report.associateWire=[];
   }
  }
  if(preludeTrial){
@@ -2740,10 +2787,12 @@ async function finish(reason){
     return originalSend(bytes,...options);
    };
   }
-  if(associateTrial){
+  if(associateTrial||inventoryTransferTrial){
+   const wire=inventoryTransferTrial?report.transferWire:report.associateWire;
    const originalSend=current.peer.sendGameMessage.bind(current.peer);
    current.peer.sendGameMessage=async(bytes,...options)=>{
     const major=bytes[1],minor=bytes[2];
+    if(inventoryTransferTrial&&(major!==12||minor!==9))return originalSend(bytes,...options);
     if(bytes[0]===112&&major===30&&minor===2&&report.associateWire.some(row=>row.kind==='sheet'))
      report.associateWire.push({kind:'shortcut'});
     if(bytes[0]===112&&(major===6&&minor===27||major===13&&(minor===1||minor===2)||major===12&&minor===9||major===21&&minor===1)){
@@ -2754,14 +2803,16 @@ async function finish(reason){
       :major===6?{kind:'command',owner:reader.readObjectIdClient(),command:reader.readInt()}
       :minor===1?{kind:'window',open:reader.readBool()!==0,owner:reader.readObjectIdClient()}
       :{kind:'page',page:reader.readByte(),self:reader.readBool()!==0};
-     if(report.associateWire.length>=64||reader.messageReadOverflow()||reader.messageReadUnderflow())
-      throw Error('Invalid associate inventory wire evidence');
+     if(wire.length>=64||reader.messageReadOverflow()||reader.messageReadUnderflow())
+      throw Error('Invalid isolated inventory wire evidence');
      if(entry.kind==='move'){
       const object=current.world.registry.get(entry.item),loc=object?.inventoryLocation;
-      if(loc?.channel==='R'&&object.inventoryLocationStatus==='current')
+      if((loc?.channel==='R'||inventoryTransferTrial&&loc?.channel==='C')&&object.inventoryLocationStatus==='current')
        entry.source={owner:loc.ownerId,x:loc.x,y:loc.y};
+      if(inventoryTransferTrial)Object.assign(entry,{connection,generation:current.areaGeneration,admission:object?.inventoryAdmission,
+       chest:current.world.containers.get('C'),receipt:current.world.inventories.get('C')?.receipt});
      }
-     report.associateWire.push(entry);
+     wire.push(entry);
     }
     return originalSend(bytes,...options);
    };
@@ -2863,6 +2914,23 @@ async function finish(reason){
     (report.alloyJournalUpdates??=[]).push({connection,generation:areaGeneration,areaId:current.world.areaId,
      actorId:current.world.localObjectId,operation:message.operation,request:report.fixtureRequests??0,
      loaded:journal.loaded,entries:journal.entries.size,state:quest?.state??0,completed:!!quest?.completed,priority:quest?.priority});
+   }
+   if(inventoryTransferTrial){
+    const wire=report.transferWire,scope={connection,generation:areaGeneration};
+    if(message.kind==='inventory-result'&&message.operation==='move'&&wire.length<64)
+     wire.push({...scope,kind:'move-result',item:message.itemId,minor:message.minor,success:message.success,alternate:message.alternate});
+    if(message.kind==='object-updates'&&message.complete){
+     const move=wire.findLast(row=>row.kind==='move'),world=current.world;
+     if(move)for(const row of message.records??[]){
+      if(row.action!=='inventory'||row.id!==move.item||!['R','C'].includes(row.channel)||!['M','A'].includes(row.operation))continue;
+      const item=world.registry.get(row.id),loc=item?.inventoryLocation;
+      if(wire.length<64&&item?.inventoryLocationStatus==='current'&&loc?.channel===row.channel&&loc.x===row.x&&loc.y===row.y&&
+         world.inventories.get(row.channel)?.entries.some(cell=>cell.id===row.id&&cell.x===row.x&&cell.y===row.y)&&
+         !world.inventories.get(row.channel==='R'?'C':'R')?.entries.some(cell=>cell.id===row.id))
+       wire.push({...scope,kind:'placed',operation:row.operation,item:row.id,channel:row.channel,owner:loc.ownerId,
+        x:row.x,y:row.y,receipt:world.inventories.get('C')?.receipt});
+     }
+    }
    }
    if(associateTrial&&message.kind==='inventory-result'&&message.operation==='move'&&report.associateWire.length<64)
     report.associateWire.push({kind:'move-result',item:message.itemId,minor:message.minor,success:message.success,alternate:message.alternate});
@@ -4029,7 +4097,7 @@ async function finish(reason){
      void finish('Unexpected server NUI fixture recipient');return;
     }
     const commands=serverNuiFixture?[serverNui.command]:storeFixture?merchant.commands:identifyFixture?identify.commands:journalFixture?[1,2,3,0].map(n=>'-native-journal-'+n):
-     combatTextFixture?['-native-feedback']:effectFixture?['-native-buffs-start']:['-native-party-add','-native-party-remove'];
+     combatTextFixture?['-native-feedback']:effectFixture?['-native-buffs-start']:inventoryTransferTrial?['-native-chest']:['-native-party-add','-native-party-remove'];
     if(report.endpoint!=='127.0.0.1:5135'||session.world.players.size!==1||message.channel!==1||
        message.recipient!==undefined||message.craftingRequestId!==undefined||count>=commands.length||
        message.text!==commands[count]){
@@ -4128,6 +4196,8 @@ async function finish(reason){
    void finish('Rejected Players fixture command '+message.kind);
    return;
   }
+  if(inventoryTransferTrial&&['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))
+   report.transferCommandRejected={kind:message.kind,operation:message.operation,request:message.requestId};
   if(associateTrial&&['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))
    report.associateCommandRejected={kind:message.kind,operation:message.operation,request:message.requestId};
   if(actionCheck){report.commandErrors??=[];if(report.commandErrors.length>=32)report.commandErrors.shift();report.commandErrors.push({at:Date.now(),kind:message.kind,operation:message.operation,error:error.message});}if(['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:false,reason:error.message}});send({kind:'notice',generation:message.generation,text:error.message});lobby.error=error.message;lobby.emit();});

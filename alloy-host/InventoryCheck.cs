@@ -102,6 +102,27 @@ internal sealed partial class LiveArea
             && string.Equals(Path.GetFullPath(Settings.Path), Path.Combine(folder.FullName, Settings.FileName), StringComparison.OrdinalIgnoreCase);
     }
 
+    // Sample the clipped CX grid. Only CX hits on known cells can describe a one-cell transfer.
+    private static List<object> InventoryCells(InventoryWindow window, ItemGrid grid, InvHitKind kind,
+        int left, int top, int width, int height, int rows)
+    {
+        List<object> cells = new();
+        for (int row = 0; row < rows; row++)
+        for (int col = 0; col < grid.GridCols; col++)
+        {
+            int x = left + (int)((col + .5f) * width / grid.GridCols);
+            int y = top + (int)((row + .5f) * height / rows);
+            if (!InventoryService.StandaloneHit(x, y)) continue;
+            var hit = window.HitTest(x, y);
+            if (hit.Kind != kind || grid.Blank(hit.Y / grid.GridRows)) continue;
+            int at = grid.ItemAt(hit.X, hit.Y);
+            if (at >= 0 && grid.Items[at] is not { W: 1, H: 1, Ghost: false }) continue;
+            uint item = at < 0 ? InventoryModel.Invalid : grid.Items[at].Oid;
+            cells.Add(new { x, y, item, repoX = hit.X, repoY = ItemGrid.Flip(hit.Y, 1, grid.GridRows) });
+        }
+        return cells;
+    }
+
     private object? WindowStats(InventoryConnection? inv, object? associate = null)
     {
         if (inv == null) return null;
@@ -109,28 +130,22 @@ internal sealed partial class LiveArea
         var model = window.Model;
         window.BagView(out int firstPage, out int lastPage);
         List<object> icons = new();
-        List<object>? moveCells = null;
+        List<object>? moveCells = null, lootCells = null;
+        bool transfer = !inv.Associate && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_TRANSFER_CHECK") == "1";
         object? itemHover = null;
         if (window.Open && !inv.Associate && associate == null &&
-            (Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_ASSOCIATE_CHECK") == "1" ||
+            (transfer || Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_ASSOCIATE_CHECK") == "1" ||
              Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_STORE_CHECK") == "1" &&
              Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_STORE_DRAG") == "1"))
         {
-            // Only the isolated server check observes cell centres. CX supplies the visible grid,
-            // resolves every hit and exposes its own repository row for the one-cell round trip.
-            moveCells = new();
             window.GridClip(out int left, out int top, out int width, out int height);
-            for (int row = 0; row < InventoryWindow.ViewRows; row++)
-            for (int col = 0; col < InventoryModel.Cols; col++)
+            moveCells = InventoryCells(window, model, InvHitKind.Cell, left, top, width, height, InventoryWindow.ViewRows);
+            if (transfer && window.LootShown)
             {
-                int x = left + (int)((col + .5f) * width / InventoryModel.Cols);
-                int y = top + (int)((row + .5f) * height / InventoryWindow.ViewRows);
-                if (!InventoryService.StandaloneHit(x, y) ||
-                    window.HitTest(x, y) is not { Kind: InvHitKind.Cell } hit) continue;
-                int at = model.ItemAt(hit.X, hit.Y);
-                if (at >= 0 && model.Items[at] is not { W: 1, H: 1, Ghost: false }) continue;
-                uint item = at < 0 ? InventoryModel.Invalid : model.Items[at].Oid;
-                moveCells.Add(new { x, y, item, repoX = hit.X, repoY = InventoryModel.Flip(hit.Y, 1) });
+                window.LootClip(out int lx, out int ly, out int lw, out int lh);
+                // CX can show more than one page of square loot cells in its scissor.
+                int rows = lw > 0 ? (int)MathF.Round(lh * (float)LootModel.Cols / lw) : 0;
+                lootCells = InventoryCells(window, window.Loot, InvHitKind.LootCell, lx, ly, lw, lh, rows);
             }
         }
         if (window.Open && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_HUD_CHECK") == "1")
@@ -180,6 +195,8 @@ internal sealed partial class LiveArea
             page = window.Page, firstPage, lastPage, selected = model.Selected, awaiting = model.Awaiting,
             slots = model.Equipped.Count(it => it.Oid != InventoryModel.Invalid),
             rows = model.Count, disclosed = inv.Input.Items.Count, loot = window.Loot.Count,
+            lootOpen = transfer && window.LootShown, lootOwner = transfer ? window.Loot.Oid : InventoryModel.Invalid,
+            lootIsItem = transfer && window.Loot.IsItem, lootCells,
 #if NWNANALOG_STANDALONE
             skin = InventoryService.InventorySkin.Armed, skinMissing = InventoryService.InventorySkin.Missing,
 #else

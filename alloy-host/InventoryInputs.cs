@@ -213,6 +213,9 @@ public static unsafe partial class LiveClient
             HideContainer = (id, receipt) => CurrentInventory().Events.CloseContainer(id, receipt),
             SelectPanel = page => CurrentInventory().Emit("SelectPanel", x: page),
             Radial = (oid, x, y, flags) => CurrentInventory().Events.Radial(oid, x, y, flags),
+            Move = (oid, x, y, target) => CurrentInventory().Events.Move(oid, x, y, target),
+            Equip = (oid, mask) => CurrentInventory().Events.Equip(oid, mask),
+            Merge = (dst, src) => CurrentInventory().Events.Merge(dst, src),
             Unequip = (oid, x, y, target) => CurrentInventory().Events.Unequip(oid, x, y, target)
         });
 #else

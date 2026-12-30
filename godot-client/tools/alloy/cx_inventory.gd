@@ -699,18 +699,25 @@ func _action(event: Array) -> String:
 		"Use":
 			inventory.send_command({"kind":"item-use", "itemId":id})
 		"Equip":
+			if _released_cell(id).is_empty(): return ""
 			inventory.send_command({"kind":"item-action", "itemId":id, "operation":"equip", "slot":event[2]})
 		"Split":
 			inventory.send_command({"kind":"item-action", "itemId":id, "operation":"split", "amount":x})
 		"Merge":
+			if _released_cell(id).is_empty() or _released_cell(other).is_empty(): return ""
 			inventory.send_command({"kind":"item-action", "itemId":other, "operation":"merge", "targetItemId":id})
 		"Move", "Take", "Unequip", "Put":
 			var destination: int = event[14]
 			var command := {"kind":"item-action", "itemId":id, "operation":"unequip" if kind == "Unequip" else "move",
 					"x":x, "y":y, "destinationId":destination}
-			if kind == "Take": command.containerReceipt = inventory.inventories.get("C", {}).get("receipt", -1)
+			var released := _released_cell(id)
+			if released.is_empty(): return ""
+			# CX sends Move, Take and Put through the same native sender.
+			if released.channel == "C" and destination in [player, INVALID]:
+				command.containerReceipt = released.receipt
 			if destination != player and destination != INVALID and destination != inventory.active_container_id():
-				command.destinationCell = inventory._action_cell(destination)
+				command.destinationCell = _released_cell(destination)
+				if command.destinationCell.is_empty(): return ""
 			inventory.send_command(command)
 		"Buy", "sell":
 			if not inventory.store.get("open", false): return ""

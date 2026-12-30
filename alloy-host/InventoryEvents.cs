@@ -29,7 +29,11 @@ internal sealed class InventoryEvents : Queue<(string Kind, uint Oid, uint Mask,
         for (int left = Count; left > 0; --left)
         {
             var action = Dequeue();
-            if (action.Oid == item && (action.Kind is "quickbar" or "sell" || (action.Kind == "offer" && action.Amount == 0)))
+            if (action.Oid == item && (action.Kind is "quickbar" or "sell" or "Move" or "Unequip" or "Equip" or "Merge" ||
+                                       (action.Kind == "offer" && action.Amount == 0)))
+                continue;
+            if ((action.Kind == "Merge" && action.Other == item) ||
+                (action.Kind is "Move" or "Unequip" && action.Destination == item))
                 continue;
             Enqueue(action);
         }
@@ -52,6 +56,15 @@ internal sealed class InventoryEvents : Queue<(string Kind, uint Oid, uint Mask,
 
     internal void Radial(uint oid, int x, int y, int flags) =>
         Enqueue(("Radial", oid, 0, x, y, 0, "", "", default, 0, flags, -1, 0));
+
+    internal void Move(uint oid, int x, int y, uint target) =>
+        Enqueue(("Move", oid, 0, x, y, 0, "", "", default, target, 0, -1, 0));
+
+    internal void Equip(uint oid, uint mask) =>
+        Enqueue(("Equip", oid, mask, 0, 0, 0, "", "", default, 0, 0, -1, 0));
+
+    internal void Merge(uint dst, uint src) =>
+        Enqueue(("Merge", dst, 0, 0, 0, src, "", "", default, 0, 0, -1, 0));
 
     internal void Unequip(uint oid, int x, int y, uint target) =>
         Enqueue(("Unequip", oid, 0, x, y, 0, "", "", default, target, 0, -1, 0));
