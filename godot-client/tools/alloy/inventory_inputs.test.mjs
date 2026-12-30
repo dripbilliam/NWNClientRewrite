@@ -8,7 +8,7 @@ import {NetworkGameSession} from '../../../electron/network_game_session.mjs';
 import {groundItemModelPlan,itemDropSound} from '../../../src/item_model.js';
 import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPreparationClearRequest} from '../../../src/network_spell_input.js';
 import {quickbarAssignmentRequest} from '../../../src/network_quickbar.js';
-import {cancelActionRequest,doorActionRequest,dropItemRequest,examineRequest,inventoryPanelRequest,moveItemRequest,pickupItemRequest,splitItemRequest,walkToWaypointRequest} from '../../../src/network_player_requests.js';
+import {cancelActionRequest,doorActionRequest,dropItemRequest,equipItemRequest,examineRequest,inventoryPanelRequest,mergeItemRequest,moveItemRequest,pickupItemRequest,splitItemRequest,walkToWaypointRequest} from '../../../src/network_player_requests.js';
 import {applyPlayerState} from '../../../src/network_player_state_store.js';
 import {characterSheetRequest,effectIconGuiRequest} from '../../../src/network_hud_input.js';
 import {NativeMessageReader,NativeMessageWriter} from '../../../src/native_message.js';
@@ -1816,6 +1816,39 @@ test('CX alternate panel keeps lowercase receipts only under the active server w
  await status(other,false);
  await assert.rejects(s.inventoryPanel(replacement),/retired/);
  assert.deepEqual(sent,[0,1,0].map(panel=>[...inventoryPanelRequest({panel,self:false})]));
+});
+
+test('CX drops preserve equipment masks, merge order and admissions on both sides of a bag transfer',async t=>{
+ const {s,sent,deliver}=harness(),itemId=0x80000041,targetItemId=itemId+1,bag=itemId+2,chest=itemId+3;
+ t.after(()=>s.disconnect());
+ s.world.cxInventory=true;
+ s.objectRules.quickbarItemInfo=id=>({container:Number(id===62)});
+ const scope={areaId:AREA,areaGeneration:2,actorId:PC};
+ const update=(...records)=>deliver({kind:'object-updates',complete:true,records});
+ const add=(id,x,channel='R')=>({action:'inventory',operation:'A',id,x,y:1,channel,item:{baseItem:id===bag?62:1}});
+ const cell=id=>{
+  const row=s.world.registry.get(id),{channel,ownerId,x,y}=row.inventoryLocation;
+  return {channel,ownerId,x,y,stack:1,inventoryAdmission:row.inventoryAdmission,
+   ...(channel==='C'?{receipt:s.world.inventories.get('C').receipt}:{})};
+ };
+ await update(add(itemId,0),add(targetItemId,1),add(bag,2));
+ const sourceCell=cell(itemId),slot=0x10;
+ await s.itemAction({...scope,operation:'equip',itemId,slot,sourceCell});
+ await s.itemAction({...scope,operation:'merge',itemId,targetItemId,sourceCell,targetCell:cell(targetItemId)});
+ assert.deepEqual(sent,[[...equipItemRequest({itemId,destinationId:PC,slot})],[...mergeItemRequest({itemId,targetItemId})]]);
+ await deliver({kind:'container-status',primary:1,targetId:chest});
+ await update({action:'inventory',operation:'D',channel:'R',id:itemId},
+  {action:'inventory',operation:'P',channel:'C',pageCount:3},add(itemId,0,'C'));
+ const move={...scope,operation:'move',itemId,sourceCell:cell(itemId),destinationId:bag,destinationCell:cell(bag)};
+ await s.itemAction(move);
+ assert.deepEqual(sent[2],[...moveItemRequest({itemId,destinationId:bag})]);
+ await update({action:'inventory',operation:'D',channel:'R',id:bag},add(bag,2));
+ await assert.rejects(s.itemAction(move),/selection changed/);
+ const fresh={...move,destinationCell:cell(bag)};
+ await deliver({kind:'container-status',primary:1,targetId:chest});
+ await update({action:'inventory',operation:'P',channel:'C',pageCount:3},add(itemId,0,'C'));
+ await assert.rejects(s.itemAction(fresh),/selection changed|container changed/);
+ assert.equal(sent.length,3);
 });
 
 test('CX loot keeps disclosed pages only for the current opening and replaces the page on P',async t=>{

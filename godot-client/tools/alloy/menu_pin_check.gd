@@ -104,9 +104,10 @@ func inventory_actions(events: Array) -> int:
 	panel._player_lifetime = [null, int(trade.inventory.actorLifetime)]
 	for item in trade.inventory.items:
 		inventory.objects[int(item.id)] = item
-		if item.channel == "R":
+		# Include the actual worn admissions used by positioned unequip.
+		if item.channel in ["R", "I"]:
 			panel._published[int(item.id)] = [[item.get("nativeLifetime"), item.clientKnownLifetime, item.inventoryAdmission],
-					item.item, item.owner, item.channel, item.x, item.y, 0, 0, inventory._action_cell(int(item.id))]
+					item.item, item.owner, item.channel, item.get("x", -1), item.get("y", -1), 0, 0, inventory._action_cell(int(item.id))]
 	var sent := []
 	inventory.request.connect(func(message): sent.append(message))
 	var receipt := int(trade.inventory.loot.receipt)

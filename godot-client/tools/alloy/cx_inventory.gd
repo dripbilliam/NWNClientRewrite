@@ -318,7 +318,11 @@ func _publish(actor: Dictionary) -> String:
 	grid.fill(INVALID)
 	var gender := int(actor.get("appearance", {}).get("gender", -1))
 	var container_id := int(inventory.containers.get("C", INVALID))
-	inventory.container_page = int(inventory.inventories.get("c" if _associate else "C", {}).get("panel", 0))
+	var container: Dictionary = inventory.inventories.get("c" if _associate else "C", {})
+	inventory.container_page = int(container.get("panel", 0))
+	# The requested panel advances before its reply. A late add still updates
+	# the last grid the server sent. Keep passing the requested page separately.
+	var grid_page := int(container.get("arrivalPanel", inventory.container_page))
 	var channels := ["i", "r", "c"] if _associate else ["I", "R", "C", "A", "B"]
 	for channel in channels:
 		for cell in inventory.inventories.get(channel, {}).get("entries", []):
@@ -338,9 +342,8 @@ func _publish(actor: Dictionary) -> String:
 					boxes.append(int(where.slot))
 					boxes.append(_packed(id))
 				"C", "c":
-					# CX takes membership in the actually selected 7x5 repository.
-					# Each add supplies one cell, never a second footprint pass.
-					var row := int(where.y) - 5 * int(inventory.container_page)
+					# Each server add supplies one cell in the disclosed 7x5 repository.
+					var row := int(where.y) - 5 * grid_page
 					if row >= 0 and row < 5:
 						var column := int(where.x)
 						if column < 0 or column >= 7: return "Invalid CX loot column"

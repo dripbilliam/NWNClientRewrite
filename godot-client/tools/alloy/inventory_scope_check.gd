@@ -349,6 +349,13 @@ func _trade() -> void:
 	panel._published[ITEM][8] = inventory._action_cell(ITEM)
 	inventory.inventories.C.receipt += 1
 	_check(panel._action(shortcut).is_empty() and sent.size() == before, "shortcut followed a reopened bag")
+	var take := ["Move",ITEM,0,255,255,0,"","",0,0,0,0,0,0,0x7f000000,0,-1,0]
+	_check(panel._action(take).is_empty() and sent.size() == before, "CX take followed a reopened bag")
+	panel._published[ITEM][8] = inventory._action_cell(ITEM)
+	_check(panel._action(take).is_empty() and sent.size() == before + 1 and sent.back().operation == "move"
+			and sent.back().containerReceipt == 21 and sent.back().sourceCell == inventory._action_cell(ITEM)
+			and sent.back().destinationId == 0x7f000000 and sent.back().x == 255 and sent.back().y == 255,
+			"CX automatic take lost the opening or native auto cell")
 	inventory.inventories.erase("C")
 	ui.desktop = null
 	panel._published.erase(ITEM)

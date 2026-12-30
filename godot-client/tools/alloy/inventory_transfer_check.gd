@@ -168,6 +168,16 @@ func _chest_move(owner, inv: Dictionary) -> void:
 	var taking := step == "put in chest"
 	var bag := _hit(owner, inv, "R", EMPTY if taking else move.item, proof["from"])
 	var loot := _hit(owner, inv, "C", move.item if taking else EMPTY, proof.get("to", []))
+	var disclosure := {
+		"cell":owner._action_cell(move.item), "published":owner.alloy_inventory._released_cell(move.item),
+		"page":chest.get("panel"), "pages":chest.get("pageCount"), "serial":chest.get("pageSerial"),
+		"bagHit":not bag.is_empty(), "lootHit":not loot.is_empty(),
+		"chestHits":inv.lootCells.filter(func(c): return c.item == move.item or _coords(c) == proof.get("to", [])),
+		"chestRows":chest.get("entries", []).filter(func(r): return r.id == move.item).map(func(r): return [r.id,r.x,r.y]),
+	}
+	if disclosure != result.get("disclosure"):
+		result.disclosure = disclosure
+		_record()
 	if bag.is_empty() or loot.is_empty(): return
 	if step == "open chest":
 		proof.to = _coords(loot)
