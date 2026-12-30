@@ -29,7 +29,10 @@ func _gameplay_cue(id: int, name: String, serial: int) -> void:
 	_inside_listener = true
 	# Queries and playback can reenter. Deleting this actor in the middle
 	# of the scene step must be refused without damaging its active binding.
-	var clock: Array = _actor.rigs._alloy_animation(0, "walk")
+	var clock: Vector2 = _actor.rigs._alloy_animation(0, "walk")
+	var reference: Array[float] = [NAN, NAN]
+	var query: String = ClassDB.class_call_static(BACKEND, &"get_animation", GENERATION, id, 0, "walk", reference)
+	_check(query.is_empty() and clock.x == reference[0] and clock.y == reference[1], "nested CX clock mismatch")
 	var removal: String = ClassDB.class_call_static(BACKEND, &"remove_actor", GENERATION, id)
 	_check(clock[1] > 0.0 and removal.contains("reenter"), "unsafe callback reentry")
 	var accepted: bool = _actor.rigs.play_native(id, 0, "pausetrd", 1.0, FRESH, 0.0)

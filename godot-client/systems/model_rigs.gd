@@ -1319,7 +1319,8 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 		var rate := _body_playback_speed(entry, model, animation, speed)
 		if parts:
 			# The independent Wield and wing/tail players keep their own owners.
-			if model.get("part_source", {}).get("body_playback_rate", model.get("event_source", false)):
+			const EMPTY := {}
+			if model.get("part_source", EMPTY).get("body_playback_rate", model.get("event_source", false)):
 				var previous_serial := int(model.get("play_serial", 0))
 				if _play_stock_body(id, int(model_index), animation, name, rate, loop, start_time, immediate):
 					if not is_same(entities.get(id), entry) or (pieces != null and pieces != _bound_parts):
@@ -1339,13 +1340,15 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 
 # The two raw results have different meanings. An idle clip still has a
 # length. A live run can retain its source after an add-in is removed.
-func _alloy_animation(index: int, name: String) -> Array[float]:
-	var times: Array[float] = [-1.0, -1.0]
-	if not alloy_error.is_empty(): return times
-	alloy_error = ClassDB.class_call_static(&"NwnAlloy", &"get_animation", _alloy_generation,
-		_alloy_object, index, name, times)
-	if not alloy_error.is_empty() and _alloy_failure.is_valid(): _alloy_failure.call(alloy_error)
-	return times
+func _alloy_animation(index: int, name: String) -> Vector2:
+	const MISSING := Vector2(-1.0, -1.0)
+	if not alloy_error.is_empty(): return MISSING
+	var times: Variant = ClassDB.class_call_static(&"NwnAlloy", &"animation_times", _alloy_generation,
+		_alloy_object, index, name)
+	if times is Vector2: return times
+	alloy_error = times if times is String and not times.is_empty() else "Missing CX animation time and length"
+	if _alloy_failure.is_valid(): _alloy_failure.call(alloy_error)
+	return MISSING
 
 func clip_length(id: int, animation: int, side: int = -1) -> float:
 	if not entities.has(id):

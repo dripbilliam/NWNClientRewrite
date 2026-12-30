@@ -93,7 +93,7 @@ func configure(viewport: Window) -> String:
 			&"nui_receive", &"nui_event", &"nui_update", &"nui_debug", &"nui_pointer", &"nui_key",
 			&"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_material", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"action_marker", &"place", &"pose", &"placement_visual", &"placeable_point", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"replace_actor_texture", &"restore_actor_texture", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"advance_world_follow", &"cx_drive_begin", &"cx_drive_end", &"cx_free_window", &"begin_look_at", &"end_look_at", &"remove_actor",
-			&"actor_wind", &"area_wind",
+			&"animation_times", &"actor_wind", &"area_wind",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"shiny_water", &"particle_options", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"cx_plates_frame", &"cx_plate_object", &"cx_plate_line", &"cx_combat_text", &"cx_plate_note", &"cx_plate_withdraw", &"cx_plate_speakers",
 			&"loading_update", &"loading_draw", &"loading_pick", &"loading_art_ready", &"loading_close",

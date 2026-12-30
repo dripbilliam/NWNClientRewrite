@@ -212,7 +212,8 @@ func remove_instance(id: int, departure: Dictionary = {}) -> void:
 func apply_pose(id: int, publish_transform: bool=true) -> void:
 	# Static received pose changes happen at receive/adoption boundaries. The
 	# ordinary per-frame creature loop does not cause a static geometry scan.
-	var static_pose: bool=desired.get(id,{}).get("object",{}).has("staticState")
+	const EMPTY := {}
+	var static_pose: bool=desired.get(id,EMPTY).get("object",EMPTY).has("staticState")
 	if static_pose:
 		_support_writer_depth+=1
 		client_support_revision+=1

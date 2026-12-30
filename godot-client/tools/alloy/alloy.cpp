@@ -3264,7 +3264,7 @@ enum class Op {
                 SheetBounds, SheetWindow, SheetPick, SheetClose,
                 HudTextInputs, MapPanel, MapBounds, SoftwarePointer, MapDrag, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, TriggerWalkPoint, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, DesktopNotices, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
-                FrameDropStage, BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
+                FrameDropStage, BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep, AnimationTimes,
                 EffectModel, EffectPrefetch, CheckEffectPixels, EffectCurves, EffectPose, EffectReference, EffectPlay, EffectInfo, EffectPart, EffectSetPart, EffectColour, EquipmentColour, EffectAdvance, EffectFades,
                 EffectResetTextures,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxFreeWindow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, ActorWind, AreaWind, CheckHighlightStyle, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
@@ -3526,6 +3526,7 @@ Method methods[] = {
  {Op::EffectFades, "effect_fades", "i", {"generation"}},
  {Op::EffectResetTextures, "effect_reset_textures", "is", {"generation", "resource"}},
  {Op::ActorRuns, "actor_runs", "iui", {"generation", "id", "model_index"}},
+ {Op::AnimationTimes, "animation_times", "iuis", {"generation", "id", "index", "clip"}},
  {Op::GetAnimation, "get_animation", "iuisa", {"generation", "id", "index", "clip", "times"}},
  {Op::LoadAddInAnimations, "load_add_in_animations", "iuis", {"generation", "id", "index", "resref"}},
  {Op::RemoveAddInAnimations, "remove_add_in_animations", "iui", {"generation", "id", "index"}},
@@ -3892,7 +3893,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                    std::optional<Variant>& result) {
  if (GetCurrentThreadId() != owner_thread) return "Alloy must run on the scene thread";
  if (active && (!active->calling_rig || (method.op != Op::RequestAnimation &&
-     method.op != Op::PlayAnimation && method.op != Op::GetAnimation &&
+     method.op != Op::PlayAnimation && method.op != Op::GetAnimation && method.op != Op::AnimationTimes &&
      method.op != Op::ActorFootstep && method.op != Op::ActorPartPose)))
   return std::string("Alloy calls cannot reenter the managed host: ") + method.name + " during " + active->name;
  Invocation invocation(method.name);
@@ -4978,6 +4979,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
    rc = client.actor_runs(integers[0], id, integers[2], actor_run, &*result);
    break;
+  case Op::AnimationTimes: {
+   // Return both CX floats by value, including unresolved clips and inactive runs.
+   std::array<float, 2> times{};
+   rc = client.get_animation(integers[0], id, integers[2], text[0].c_str(), times.data());
+   if (!rc) result.emplace(times);
+   break;
+  }
   case Op::GetAnimation: {
    Variant output(args[4]);
    if (Variant(output, "size", nullptr, 0).integer() != 2 ||
@@ -6850,6 +6858,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
 #else
        method.op == Op::AreaPalette ||
 #endif
+       method.op == Op::AnimationTimes ||
        method.op == Op::CursorPixels || method.op == Op::ActorRuns || method.op == Op::ActorPartPose || method.op == Op::MeasureTooltip ||
        method.op == Op::EffectInfo || method.op == Op::EffectPart || method.op == Op::EffectFades ||
        method.op == Op::Highlight || method.op == Op::NoteBounds ||

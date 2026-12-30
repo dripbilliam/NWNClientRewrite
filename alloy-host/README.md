@@ -67,6 +67,18 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### Full-width actor and effect trials, 30 December
+
+The private 5135 trial used the original DensePerf module (`fec1d0e6`) with the first area's 48 walkers. In an isolated copy, changing only the 32 nearest walkers' spawn scripts to the Settings Hub's existing `live_fx_walk` (`181402e1`) produced `fd0f9c79`. Each of those walkers requests effects 277, 224, 550 and 267 once. This yields about 96 effect models. All 48 braziers, walking heartbeats and the second area stay intact. Results use whole focused intervals in the first visit's maximized window at 3440×1369, native scale, four point maps and four sun cascades. Walking, interaction, travel and rejoin ran separately in the same sessions. The private desktop's one-frame zero GPU readings gave no usable GPU comparison.
+
+| Workload and run suffixes | Intervals | Seconds | FPS | ms/frame | ≥18 ms | Pose inputs |
+|---|---:|---:|---:|---:|---:|---:|
+| Original crowd, 5f215af9cc and 6d5cecd868 | 4,558 | 60.034 | 75.92 | 13.17 | 135 | 2.855 ms |
+| Heavy baseline, 138f21f74b and 600fe00369 | 3,553 | 60.068 | 59.15 | 16.91 | 557 | 2.888 ms |
+| Heavy with clock reads by value, 0be0287130 and ea249b523b | 2,928 | 50.049 | 58.50 | 17.09 | 519 | 2.832 ms |
+
+The new bridge returns the two floats supplied by `DbAnim.GetAnimation` as a value. Each query still reads the current CX owner, run and add-in chain. In nine alternating batches of 25,000 queries per interface against the same active add-in, median time per call was 0.324 µs with the value and 0.748 µs with the writable array. The live trials show no overall FPS improvement from this change alone. The actor callback, withdrawal, add-in, part pose, equipment clock and bound playback checks exercise the installed data.
+
 **What changed in #22.** In `p3-rigdiag-ee5d0e9cd`, about 47 repeated base animation requests per walking frame took 2.91 ms. Finding equipment and dispatching the requests before the main body took 1.53 ms. An actor’s piece indices and attachment scopes are fixed for a given binding. NWNAnalog indexes the existing part records at successful admission and releases those lists at withdrawal. The robe, cloak, wielded items, tail, wings and body still receive their requests in the original order. CX still resolves add-ins and clips and runs its live queue and synchronous callbacks. Repeating a request can change playback, so none are suppressed.
 
 In the follow-up diagnostic `p3-afterdiag-da4004ced`, 47.6 repeated requests per walking frame took 1.27 ms. The equipment portion fell to 0.11 ms and total pose input time fell from 4.95 to 3.24 ms. These diagnostic figures include extra timing calls. The comparison below excludes both instrumented runs.

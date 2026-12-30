@@ -1747,12 +1747,13 @@ func _request_look(id: int, actor: DevelopmentActorInstance, state: Dictionary, 
 			actor.look_arcs, look_targets.range_limit)
 
 func apply_pose(id: int, publish_transform: bool=true) -> void:
+	const EMPTY := {}
 	if not instances.has(id) or not desired.has(id): return
 	var wanted: Dictionary=desired[id]
-	var object: Dictionary=wanted.object; var state: Dictionary=object.get("replicated",{}); var creature: bool=int(object.objectType)==5
-	var movement: Dictionary={}
+	var object: Dictionary=wanted.object; var state: Dictionary=object.get("replicated",EMPTY); var creature: bool=int(object.objectType)==5
+	var movement: Dictionary=EMPTY
 	if creature:
-		movement=motion.objects.get(id,{})
+		movement=motion.objects.get(id,EMPTY)
 		if movement.is_empty():return
 	var instance: Node3D=instances[id]
 	if publish_transform or not creature:
@@ -1803,7 +1804,7 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 			instance.sync_creature_visual_scale(transform_input)
 		var code:=int(movement.animation)
 		var playback_speed := 1.0
-		var gait: Dictionary = {}
+		var gait: Dictionary = EMPTY
 		if motion.stock_gait_presentation and Motion.path_animation(code) and (movement.active or movement.get("finished", false)) and is_instance_valid(combat) and combat.rigs.targets.has(id):
 			var rigs = instance.rigs
 			var measured := StockGaitPresentation.request(movement,

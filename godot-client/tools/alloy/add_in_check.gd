@@ -11,8 +11,13 @@ func _load_source(source: String, index := 0) -> bool:
 
 func _query(name: String, expected: float, index := 0, active := false) -> bool:
 	var rigs = _actor.rigs
-	var result: Array[float] = rigs._alloy_animation(index, name)
+	var result: Vector2 = rigs._alloy_animation(index, name)
 	if not _ok(rigs.alloy_error): return false
+	# Both reads must report the same two native floats before the next scene step.
+	var reference: Array[float] = [NAN, NAN]
+	if not _ok(ClassDB.class_call_static(BACKEND, &"get_animation", GENERATION, WIZARD_ID, index, name, reference)): return false
+	if not _check(PackedFloat32Array([result.x, result.y]).to_byte_array() == PackedFloat32Array(reference).to_byte_array(),
+			"CX clock mismatch %d %s %s" % [index, name, [result, reference]]): return false
 	if not _check(is_equal_approx(result[1], expected) and (result[0] >= 0.0 if active else result[0] == -1.0),
 			"query %d %s %s" % [index, name, result]): return false
 	if index == 0 and name.to_lower() == "pausetrd":
@@ -30,7 +35,9 @@ func _query(name: String, expected: float, index := 0, active := false) -> bool:
 func _reject_query(generation: int, index: int) -> bool:
 	var output: Array[float] = [72.0, 73.0]
 	var error: String = ClassDB.class_call_static(BACKEND, &"get_animation", generation, WIZARD_ID, index, "walk", output)
-	return _check(not error.is_empty() and output == [72.0,73.0], "invalid query published a result")
+	if not _check(not error.is_empty() and output == [72.0,73.0], "invalid query published a result"): return false
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"animation_times", generation, WIZARD_ID, index, "walk")
+	return _check(result is String and result.get_slice("\n", 0) == error.get_slice("\n", 0), "invalid CX clock diagnostic")
 
 func _sequence() -> void:
 	if not _open_pose(): return
@@ -40,6 +47,7 @@ func _sequence() -> void:
 	var model: Dictionary = rigs.entities[WIZARD_ID].models[0]
 	if not _inspect("a_ba", "pausetrd", 0) or not _inspect("", "plparrys", -1): return
 	if not _query("pausetrd",2.83333) or not _query("plparrys",-1.0): return
+	if not _query("", -1.0): return
 	if not _reject_query(GENERATION-1,0) or not _reject_query(GENERATION,-1): return
 	var frozen := [0.0, 0.0]
 	frozen.make_read_only()

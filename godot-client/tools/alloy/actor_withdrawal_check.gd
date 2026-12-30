@@ -8,6 +8,14 @@ var _members: Array[int] = [0]
 var _raw := []
 var _baseline := 0
 
+func _load() -> bool:
+	# The isolated project has no editor extension list. Load the same native
+	# body storage as a live actor before the wizard and robe create their rigs.
+	var kernel := preload("res://systems/native_render/particle_kernel.gd")
+	if not _check(kernel.enabled() and kernel.available()
+			and ClassDB.class_has_method(&"NwnModelPoseStorage", &"dispatch"), "native gameplay storage unavailable"): return false
+	return await super._load()
+
 func _stats() -> Dictionary:
 	return JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
 
