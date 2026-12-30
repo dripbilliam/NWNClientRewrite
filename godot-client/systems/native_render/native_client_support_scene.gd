@@ -18,6 +18,7 @@ var _busy:=false
 var _reuse_tile_witness:=false
 var _query_revision:=-1
 var _current_revision:=-1
+var _published_witness: Variant = null
 var _reason:="Unconfigured client support scene"
 var _stats:={"queries":0,"available":0,"unavailable":0,"scope_checks":0,"tile_queries":0,"rays":0,"last_branch":"","last_reason":""}
 
@@ -49,11 +50,15 @@ func _checked_world(revision: int=-1) -> Node:
 	if not current is bool or not current or not _same_world(owner): _reason="Client support connection/scope changed"; return null
 	var witness: Variant=_scene_ready.call()
 	if not _same_world(owner): _reason="Client support world changed during readiness"; return null
-	if not witness is Dictionary or not witness.get("available") is bool: _reason="Malformed client support readiness witness"; return null
-	if not witness.available: _reason=str(witness.get("reason","Client support geometry not prepared")); return null
-	if witness.get("scope")!="published-static-scene": _reason="Client support published-scene witness unavailable"; return null
-	if not witness.get("revision") is int or int(witness.revision)<0: _reason="Client support source revision unavailable"; return null
-	_current_revision=int(witness.revision)
+	# Recheck the owner and call the provider at every boundary. Only
+	# the same read-only success record can prove its fields unchanged.
+	if _published_witness == null or not is_same(witness, _published_witness):
+		if not witness is Dictionary or not witness.get("available") is bool: _reason="Malformed client support readiness witness"; return null
+		if not witness.available: _reason=str(witness.get("reason","Client support geometry not prepared")); return null
+		if witness.get("scope")!="published-static-scene": _reason="Client support published-scene witness unavailable"; return null
+		if not witness.get("revision") is int or int(witness.revision)<0: _reason="Client support source revision unavailable"; return null
+		_current_revision=int(witness.revision)
+		_published_witness = witness if witness.is_read_only() and witness.size() == 3 and witness.scope is String else null
 	if revision>=0 and revision!=_current_revision: _reason="Client support source changed during projection"; return null
 	_reason=""
 	return owner
@@ -149,6 +154,7 @@ func retire() -> bool:
 	if not main_thread(): return false
 	_retired=true; _world=null; _scope_guard=Callable(); _scene_ready=Callable()
 	_project_providers={}
+	_published_witness = null
 	_reason="Client support binding retired"
 	return true
 

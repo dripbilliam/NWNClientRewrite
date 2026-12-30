@@ -20,9 +20,10 @@ static func tile_probe(point: Vector3,provider: Callable) -> Dictionary:
 	return {"available":false,"reason":"Malformed client support tile result"}
 
 static func ray_pair(point: Vector3,low: float,high: float,provider: Callable) -> Dictionary:
-	var rays:=0
-	for window: Vector2 in [Vector2(high,low),Vector2(90.0,-9.0)]:
-		rays+=1
+	# Keep the native endpoint precision without allocating an array of
+	# both windows on every query. Most floor hits use the first ray.
+	for rays in range(1, 3):
+		var window := Vector2(high, low) if rays == 1 else Vector2(90.0, -9.0)
 		var result: Variant=provider.call(Vector3(point.x,point.y,window.x),Vector3(point.x,point.y,window.y))
 		if not result is Dictionary or not result.get("available") is bool:
 			return {"available":false,"reason":"Malformed client support ray result","rays":rays}
@@ -32,7 +33,7 @@ static func ray_pair(point: Vector3,low: float,high: float,provider: Callable) -
 		if not result.get("position") is Vector3 or not result.position.is_finite() or not result.get("normal") is Vector3 or not result.normal.is_finite():
 			return {"available":false,"reason":"Malformed client support hit geometry","rays":rays}
 		return {"available":true,"hit":true,"height":result.position.z,"normal":result.normal,"rays":rays}
-	return {"available":true,"hit":false,"rays":rays}
+	return {"available":true,"hit":false,"rays":2}
 
 static func project(candidate: Vector3,previous: float,providers: Dictionary) -> Dictionary:
 	# Unknown/unready provider state is distinct from a known native null
@@ -54,7 +55,7 @@ static func project(candidate: Vector3,previous: float,providers: Dictionary) ->
 	# The native parameter is float, while a GDScript float is double. Narrow
 	# at the ABI boundary before the two native scalar operations.
 	var reference:=f(previous)
-	var low:=f(reference-f(1.0)); var high:=f(reference+f(1.0))
+	var low:=f(reference-1.0); var high:=f(reference+1.0)
 	var selected: Dictionary=ray_pair(point,low,high,providers.trace)
 	var rays:=int(selected.rays)
 	if not selected.available: return unavailable(candidate,previous,selected.reason)

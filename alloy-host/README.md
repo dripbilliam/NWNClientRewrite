@@ -67,6 +67,24 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### December 30 movement checks
+
+On the outdoor route, the [movement controller](../godot-client/systems/native_data/native_client_support.gd) now constructs the second vertical ray only when the first misses. The endpoints keep the original precision. The [scene adapter](../godot-client/systems/native_render/native_client_support_scene.gd) continues to call the scope and readiness providers on each boundary. When the provider returns the same read-only three-field success record, the adapter reuses the validated revision. A replacement, a mutable record or a malformed response goes through validation. The expected revision and the world lifetime are always checked.
+
+The [new test](../godot-client/tools/alloy/support_receipt_check.gd) passed 20 checks including a revision change in place, a previous receipt returning after a replacement, a floating-point revision and a change of provider between the two windows. Before and after the change, the floor test produced the same callback and projection digest. The 629 motion checks, 38 controller checks, 27 scene checks, 28 part checks and 1,104 vertical comparisons passed on both versions. On synthetic geometry the medians for 15 floor queries fell from 357.56 and 354.47 µs to 329.06 and 331.77 µs in opposite test orders.
+
+**Live movement.** We sampled every 17th update in four private trials, using Alloy presentation numbers to select the first visit's complete focused windows. We discarded the preliminary probe `758c78af8b` because its engine counter included loading. The reference `e3ec3fa6` ran first and last (`c55bd15f6c`, `c9c4500915`). The change ran in the middle (`7bfe6cc92a`, `ed9786fe23`). The 7,882 focused intervals yielded 463 samples, 7,182 rays and 28,718 scene readiness checks. The last reference walk had fewer actors on average. We grouped samples by object count, support requests, rays, readiness and owner checks, positions sent and callback-free visibility results. Weighting by the smaller count in each of 38 shared groups gave 127 samples per build and 15.71 floor queries per sample.
+
+| Mean elapsed time per matched sample | Reference | Changed |
+|---|---:|---:|
+| Whole movement step | 1.474 ms | 1.453 ms |
+| Floor queries within movement | 0.720 ms | 0.692 ms |
+| Scene readiness within floor queries | 0.267 ms | 0.246 ms |
+| Physical traces within floor queries | 0.191 ms | 0.189 ms |
+| Position publication within movement | 0.395 ms | 0.398 ms |
+
+The individual pairs saved 0.024 and 0.033 ms on floor queries. The timing calls add overhead and the categories overlap. These diagnostic runs are excluded from the sustained FPS results. There are no extra timing calls in the shipped path.
+
 ### December 30 bridge timing
 
 **Reusing the local bridge's encoded rows, December 30.** The native sender already serialized every object to compare it with the acknowledged state. When a row changed, the framer used to serialize it again to find its size, then once more to send the chunk. [The native host](../godot-client/tools/native-session-host.cjs) now opts into the same owned-row path used by full snapshots. The header, row order, frame bounds and acknowledgement rules are unchanged.
