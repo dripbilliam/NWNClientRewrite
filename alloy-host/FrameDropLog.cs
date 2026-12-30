@@ -1,0 +1,180 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Threading.Channels;
+using CX.Framework;
+using CX.Graphics.Rhi;
+
+namespace NWNAnalog.AlloyHost;
+
+// Owner-thread measurements of successful world presents. Never take/reset CX's
+// GPU counters. The worker gets values and existing log strings, no engine objects.
+internal sealed class FrameDropLog : IDisposable
+{
+    private static Knob<bool>? _enabled;
+    internal static void Register() => _enabled ??= KnobGroup.Declare("framedrops", "General", "Performance",
+        master: "Log frame drops", masterDefault: true, order: 108, title: "Frame diagnostics",
+        masterHelp: "Log world frames taking 18 ms or longer to host-data/logs. Works during play without detailed profiling.").Master!;
+
+    private readonly string _path;
+    private readonly Channel<Entry> _queue = Channel.CreateBounded<Entry>(new BoundedChannelOptions(32)
+        { SingleReader = true, SingleWriter = true, AllowSynchronousContinuations = false });
+    private Task? _worker;
+    private int _lost, _generation, _slow, _retries;
+    private long _previous, _previousGap, _worstGap, _windowStart, _scene, _retryWork, _gcPause;
+    private long _start, _textures, _prepare, _camera, _ui, _present;
+    private Entry _worst;
+    private bool _active;
+    private volatile bool _failed;
+
+    private readonly record struct Entry(DateTime Utc, int Generation, long Frame, string Kind, object? Detail,
+        int SlowFrames = 0, int QueueLosses = 0);
+
+    internal FrameDropLog(string logs) => _path = Path.Combine(logs,
+        $"frame-drops-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-{Environment.ProcessId}.jsonl");
+
+    internal FrameDropLog? Begin(int generation, long frame, bool world)
+    {
+        if (!world || _failed || _enabled?.V != true) { Reset(); return null; }
+        if (generation != _generation) Reset();
+        if (!_active)
+        {
+            _active = true;
+            _generation = generation;
+            _worker ??= Task.Run(WriteAsync);
+            Enqueue(new(DateTime.UtcNow, generation, frame, "start", null));
+        }
+        _start = Stopwatch.GetTimestamp();
+        return this;
+    }
+
+    internal long SceneStart() => _active ? Stopwatch.GetTimestamp() : 0;
+    internal void SceneEnd(long start) { if (start != 0) _scene += Stopwatch.GetTimestamp() - start; }
+    internal void Textures() => _textures = Stopwatch.GetTimestamp();
+    internal void Retry() { _retries++; _retryWork += Stopwatch.GetTimestamp() - _start; }
+    internal void Prepare() => _prepare = Stopwatch.GetTimestamp();
+    internal void Camera() => _camera = Stopwatch.GetTimestamp();
+    internal void Ui() => _ui = Stopwatch.GetTimestamp();
+    internal void Present() => _present = Stopwatch.GetTimestamp();
+
+    internal void Observe(string message, long frame)
+    {
+        if (!_active || !message.StartsWith("VulkanFrame: [", StringComparison.Ordinal)) return;
+        // These are periodic multi-frame averages, sometimes covering a previous area.
+        if ((message.StartsWith("VulkanFrame: [vkgpu]", StringComparison.Ordinal) &&
+            message.Contains(" ms GPU per frame over ", StringComparison.Ordinal)) ||
+            message.StartsWith("VulkanFrame: [vkpass]", StringComparison.Ordinal))
+            Enqueue(new(DateTime.UtcNow, _generation, frame, "gpuAverage", message));
+        else if (message.StartsWith("VulkanFrame: [slow]", StringComparison.Ordinal))
+            Enqueue(new(DateTime.UtcNow, _generation, frame, "alloySlow", message));
+    }
+
+    private static double Ms(long ticks) => Math.Round(ticks * 1000.0 / Stopwatch.Frequency, 3);
+
+    // Keep the pause counter on the same boundary as the interval. PostPresent
+    // callbacks and window validation are part of the next interval.
+    internal readonly record struct Stamp(long Tick, long PauseTicks, DateTime Utc)
+    {
+        internal static Stamp Now() => new(Stopwatch.GetTimestamp(), GC.GetTotalPauseDuration().Ticks, DateTime.UtcNow);
+    }
+
+    internal void Presented(Stamp stamp, long frame, LiveArea? area, VkBackend? vk)
+    {
+        if (_enabled?.V != true) { Reset(); return; }
+        var (end, pause, utc) = stamp;
+        long gap = end - _previous;
+        if (_slow > 0 && end - _windowStart >= Stopwatch.Frequency) Flush();
+        if (_previous != 0 && gap * 1000 >= 18 * Stopwatch.Frequency)
+        {
+            if (_slow++ == 0) _windowStart = end;
+            if (gap > _worstGap)
+            {
+                _worstGap = gap;
+                _worst = new(utc, _generation, frame, "drop", new
+                {
+                    intervalMs = Ms(gap), precedingMs = _previousGap == 0 ? (double?)null : Ms(_previousGap),
+                    betweenDrawsMs = Ms(_start - _previous), sceneWithinGapMs = Ms(_scene),
+                    textureRetries = _retries, retryWorkWithinGapMs = Ms(_retryWork),
+                    surfaceMs = Ms(_textures - _start), inputsAndTexturesMs = Ms(_prepare - _textures),
+                    prepareMs = Ms(_camera - _prepare), cameraMs = Ms(_ui - _camera),
+                    uiAndRequestMs = Ms(_present - _ui), presentMs = Ms(end - _present),
+                    gcPauseMs = (pause - _gcPause) / (double)TimeSpan.TicksPerMillisecond,
+                    lastSubmitCpuMs = Submit(vk), presents = vk?.Presents,
+                    props = area?.PropCount, poseOwners = area?.PoseOwners, effects = area?.EffectCount, lamps = area?.Lamps
+                });
+            }
+        }
+        _previousGap = _previous == 0 ? 0 : gap;
+        _previous = end;
+        _gcPause = pause;
+        _retries = 0;
+        _retryWork = _scene = 0;
+    }
+
+    private static object? Submit(VkBackend? vk)
+    {
+#if NWNANALOG_STANDALONE
+        if (vk != null)
+        {
+            var t = vk.LastSubmitTicks;
+            return new { held = Ms(t.SubmitHeld), slot = Ms(t.Slot), swap = Ms(t.SwapOpt),
+                flush = Ms(t.Flush), beginOther = Ms(t.BeginOther), body = Ms(t.Body),
+                trim = Ms(t.Trim), finish = Ms(t.Finish) };
+        }
+#endif
+        return null;
+    }
+
+    private void Flush()
+    {
+        if (_slow != 0) Enqueue(_worst with { SlowFrames = _slow });
+        _slow = 0;
+        _worstGap = 0;
+        _worst = default;
+    }
+
+    internal void Reset()
+    {
+        if (!_active) return;
+        Flush();
+        _active = false;
+        _previous = _previousGap = _scene = _retryWork = 0;
+        _retries = 0;
+    }
+
+    private void Enqueue(Entry entry)
+    {
+        if (_queue.Writer.TryWrite(entry with { QueueLosses = _lost })) _lost = 0;
+        else _lost++;
+    }
+
+    private async Task WriteAsync()
+    {
+        try
+        {
+            await using var file = new FileStream(_path, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite);
+            await using var writer = new StreamWriter(file) { AutoFlush = true };
+            await foreach (var entry in _queue.Reader.ReadAllAsync())
+            {
+                if (file.Position >= 8 * 1024 * 1024)
+                {
+                    // Keep the latest segment of a very long session.
+                    file.SetLength(0);
+                    file.Position = 0;
+                }
+                await writer.WriteLineAsync(JsonSerializer.Serialize(entry));
+            }
+        }
+        catch (Exception error)
+        {
+            _failed = true;
+            Console.Error.WriteLine($"Frame drop logging stopped: {error.Message}");
+        }
+    }
+
+    public void Dispose()
+    {
+        Reset();
+        _queue.Writer.TryComplete();
+        _worker?.Wait(TimeSpan.FromSeconds(2));
+    }
+}

@@ -54,6 +54,7 @@ public static unsafe partial class LiveClient
             bool small = InputBit(compact), over = InputBit(hover), down = InputBit(pressed);
             if (_loading == null)
             {
+                FrameDrops?.Reset();
                 _levelShown = false;
                 SuspendDebug();
                 _nui?.Suspend();

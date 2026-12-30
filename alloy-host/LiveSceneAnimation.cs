@@ -49,6 +49,8 @@ internal sealed partial class LiveArea
             throw new ArgumentException("Invalid scene step or focus.");
         if (!SceneDb.Cameras.Valid(Camera) || SceneDb.CamScene[Camera.Index] != Scene)
             throw new InvalidOperationException("Expected the current CX world camera before scene animation.");
+        var drops = LiveClient.FrameDrops;
+        long start = drops?.SceneStart() ?? 0;
         RequireCompleteActors();
         nint scene = RequireSceneFacade();
         if (((delegate* unmanaged<nint, int, byte>)SceneSlots.Table[23])(scene, geometry) == 0)
@@ -59,6 +61,7 @@ internal sealed partial class LiveArea
         PrepareProps();
         if (!nativeFollow) FollowCameraTarget(controlled);
         StepScene(scene, delta);
+        drops?.SceneEnd(start);
     }
 
     private void StepScene(nint scene, float delta)

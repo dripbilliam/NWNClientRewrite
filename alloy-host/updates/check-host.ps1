@@ -262,6 +262,15 @@ try {
     Invoke-ModelCompilerCheck
     if ($CatalogOnly) { return }
 
+    # Isolated CX panel and synthetic intervals only. No display or live timing.
+    $traceCheck = Join-Path $run 'frame-drop-check.txt'
+    & $dotnet "$bin/NWNAnalog.AlloyHost.dll" --check-frame-drops *> $traceCheck
+    if ($LASTEXITCODE -or !(Select-String -LiteralPath $traceCheck -SimpleMatch 'Alloy frame drop logging passed' -Quiet)) {
+        Get-Content -LiteralPath $traceCheck -Tail 10
+        throw 'Alloy frame drop logging check failed.'
+    }
+    Write-Output 'Alloy frame drop logging passed'
+
     # The headless program_texture_check loads this extension before any window test.
     & "$source/tools/ensure-particle-kernel.ps1"
     $kernel = "$source/.cache/native-kernel/nwn-particle-kernel.dll"

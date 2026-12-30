@@ -30,6 +30,7 @@ public static unsafe partial class LiveClient
     private static SecondaryWindow? _window;
     private static MenuSettingsCheck? _menuSettingsCheck;
     private static LiveTiming? _timing;
+    internal static FrameDropLog? FrameDrops { get; private set; }
     private static int _frames, _retired;
     private static long _areaStart;
     private static double _pendingDelta, _textureWorkMs;
@@ -277,6 +278,7 @@ public static unsafe partial class LiveClient
             _log = new ExtenderLog { Tap = message =>
             {
                 if (functional && Program.FrameMeasurement(message)) return;
+                FrameDrops?.Observe(message, _frames + 1);
                 file.WriteLine(message);
             } };
 #if NWNANALOG_STANDALONE
@@ -287,6 +289,8 @@ public static unsafe partial class LiveClient
                 Settings.Load(_log);
                 KnobGroup.Log = _log;
             }
+            FrameDropLog.Register();
+            if (!offscreenCheck && !functional) FrameDrops = new FrameDropLog(logs);
             // A normal window inherits both shadow settings from the CX profile.
             if (offscreenCheck || shadowLights != -1) ConfigureShadows(shadowLights);
 #if NWNANALOG_STANDALONE
@@ -483,6 +487,7 @@ public static unsafe partial class LiveClient
 #endif
                 CX.Ui.UiInputService.OnWindowEvent(CX.Ui.UiInputService.SdlWindowHidden);
             }
+            FrameDrops?.Reset();
             _area.CameraPresented = false;
             _loadingShown = false;
             _levelShown = false;
@@ -509,13 +514,17 @@ public static unsafe partial class LiveClient
             if (area == null || area.Generation != generation || !area.Ready) throw new InvalidOperationException("The current area is stale or incomplete.");
             if (!double.IsFinite(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
             var vk = _vk!;
+            var drops = FrameDrops?.Begin(generation, _frames + 1,
+                _loading == null && optionsActive == 0 && GameGate.InWorld);
             AttachSurface(vk, width, height);
             if (!_window!.TryPlaceBelow(ref width, ref height, false))
             {
+                drops?.Reset();
                 if (_frames > 0) _pendingDelta += delta;
                 return 3;
             }
             long start = _timing == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
+            drops?.Textures();
             area.OptionsActive = InputBit(optionsActive);
             area.OptionsShown = InputBit(optionsShown);
             if (area.OptionsShown && !area.OptionsActive) throw new InvalidDataException("Options panel outside its menu.");
@@ -532,9 +541,11 @@ public static unsafe partial class LiveClient
             if (_timing != null) _textureWorkMs += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             if (!ready)
             {
+                drops?.Retry();
                 if (_frames > 0) _pendingDelta += delta;
                 return 2;
             }
+            drops?.Prepare();
             area.CheckPartyOwner(controlled);
             // Only presentation and glow accumulate waits. Actor clocks already
             // stepped with gameplay, including ticks without a drawable frame.
@@ -545,8 +556,10 @@ public static unsafe partial class LiveClient
             EnsureTarget(width, height);
             timing?.Animation();
             area.PreparePresentation(checked((uint)controlled), (float)delta);
+            drops?.Camera();
             timing?.Camera();
             area.PresentCamera(nowMs, new Vector3((float)windX, (float)windY, (float)windZ));
+            drops?.Ui();
             timing?.Fold();
             if (_config != null)
                 _config.Queue(width, height, _loading != null || area.OptionsShown || _loginPanel != null);
@@ -555,10 +568,12 @@ public static unsafe partial class LiveClient
             if (driveKeys == null && driveCount != 0) throw new InvalidDataException("Missing world drive keys.");
             AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, true, (float)delta, guiScale: (float)guiScale,
                 driveKeys: new ReadOnlySpan<int>(driveKeys, driveCount), driveWalk: driveWalk);
+            drops?.Present();
             timing?.Present();
             long previous = vk.Presents;
             if (!ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
+            var presented = drops == null ? default : FrameDropLog.Stamp.Now();
             try
             {
                 if (GobGlow.TexName(out bool final, out string glow) == 0 && final && glow.Length != 0)
@@ -594,6 +609,8 @@ public static unsafe partial class LiveClient
             bool aligned = _window.TryPlaceBelow(ref width, ref height, true);
             area.CameraPresented = aligned;
             area.WorldShown = aligned && _loading == null;
+            if (area.WorldShown) drops?.Presented(presented, _frames + 1, area, vk);
+            else drops?.Reset();
             if (area.WorldShown && area.Director != null) area.DirectorBoundary(width, height, delta, nowMs);
             _loadingShown = aligned && _loading != null;
             _loginShown = aligned && _loading == null && _loginPanel != null;
@@ -740,6 +757,7 @@ public static unsafe partial class LiveClient
         {
             Weather.ResetArea(awaitingPlacement: false);
             Weather.SetTileset(default);
+            FrameDrops?.Reset();
             _timing = null;
             _area = null;
             try
@@ -825,6 +843,8 @@ public static unsafe partial class LiveClient
             {
                 var file = _file;
                 if (_log != null) _log.Tap = null;
+                FrameDrops?.Dispose();
+                FrameDrops = null;
                 _file = null;
                 _log = null;
                 _ui = 0;
@@ -850,6 +870,10 @@ public static unsafe partial class LiveClient
                 ReleaseStartupStatus();
                 if (_preMain != null || _preBrowser != null || _preLoadingView > 0) ReleasePreMain();
                 else ReleaseArea();
+#if NWNANALOG_STANDALONE
+                // Honor a last-second settings edit before CX's normal debounce expires.
+                if (FrameDrops != null && Settings.Loaded) KnobFile.Flush();
+#endif
             }
             finally
             {

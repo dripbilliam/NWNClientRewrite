@@ -122,6 +122,18 @@ The ordinary launcher resolves the game installation relative to the checkout. A
 
 In the v0.18.6 offline display check on 29 December, the two menu pages differed at 76 high-contrast sample points behind the settings panel. The stock background showed 0 of those changes (`alloy-panel39-41a85e8d9`). The loose replacement showed 69 (`alloy-panel39-0a11b7f43`). Both focused secondary-window tests retained the menu through catalog release and replacement with all 2,560 samples matching and no workers remaining at exit. In DensePerf `projection-d4fdabe0b`, all 21 open samples across entry, travel and rejoin used the archive source and the native frame. The in-game check verifies submission, input and release. The offline menu check measures the pixels.
 
+### Log intermittent frame drops
+
+In **Alloy Settings → General → Performance**, use **Log frame drops**. It starts on and changes immediately. CX saves the choice as `framedrops.enabled` in the normal settings profile. The ordinary shortcut can keep detailed profiling off.
+
+After entering the world, look in `.cache/alloy-host/bin/NWNAnalog.AlloyHost/release_win-x64/host-data/logs/` for the latest `frame-drops-<UTC>-<PID>.jsonl`. Each line is a JSON record. The writer runs in the background, starts a new segment in the same file at 8 MiB and reports any skipped queue entries in `QueueLosses`. Turning logging off finishes the pending incident and stops sampling. Loading, a hidden or unaligned game window, the options menu and area changes reset the baseline. Offscreen and functional checks skip live collection.
+
+- A `drop` records a gap of at least 18 ms between successful world presentation returns. For comparison, 120 FPS is about 8.3 ms per frame and 50 FPS is 20 ms. Each one-second incident starts at the first slow frame, counts the slow frames in `SlowFrames` and keeps the longest interval. Use `Utc`, `Generation` and `Frame` to correlate records. A final incident can appear after a later frame or at shutdown.
+- `Detail.intervalMs` covers the gap before the next draw plus surface work, inputs and textures, preparation, camera, UI and world request, and presentation. Scene steps and texture retries are included in `betweenDrawsMs`. Garbage collection and the CPU costs of the last Vulkan submission can overlap these stages. The interval describes what the application submitted. It cannot establish the exact time the monitor displayed a frame.
+- `gpuAverage` preserves CX's periodic Vulkan queue and pass reports. Those averages cover multiple frames and can cross area boundaries. `alloySlow` carries a native slow-frame report when CX issues one. The logger leaves CX's GPU counters and FPS overlay alone.
+
+The host suite runs `--check-frame-drops` against the real CX settings panel in a temporary profile. It feeds synthetic intervals, checks both switch states and verifies incident grouping, retries, baseline resets, GPU report labeling and shutdown. It does not require a game window.
+
 ## Build the v0.18.6 client
 
 Work from `main` on Windows x64 with PowerShell 7.2 or newer. Use an isolated build directory. Keep project `8958ca73` and its v0.16.5 build in a separate checkout. The build root contains a clean `references/cx` at `d5083fdb8aa0116b9e72f11ae6988de428d88d2f` and an independent `references/cx-standalone-pose` on `nwnanalog/update-v0186` matching [the standalone bundle](updates/v0.18.6.bundle). The GPU control and standalone checks use the project's pinned local toolchain, including Rust 1.95, .NET 10, MSVC, the Windows SDK and the native GUI runtime.
