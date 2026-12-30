@@ -97,6 +97,17 @@ All 58 recorded light-scene peaks on the updated build spent over 4 ms combined 
 
 We independently recalculated the tables and latest launcher result from 27 complete ten-second windows in nine sessions. All 18,177 intervals were focused. No coverage records were lost and no intervals combined multiple updates. We excluded startup, unfocused frames, menus, loading, travel and incomplete windows from throughput. The session records verified both visits and the render settings. These checks do not establish visual parity in every scene.
 
+**Stock route follow-up.** To check the two single launcher results above, we alternated the stock DensePerf route before and after the movement change. Both versions used the same module bytes. The previous version (`e3ec3fa6`, 3,101 source, project and launch files checked) ran first and last. The current version used the installed launcher. We verified a further 12 complete windows and 9,091 focused intervals from the logs. These are separate from the nine sessions above.
+
+| Stock route, no active effect models | Focused intervals | Mean actors | FPS | ms/frame | ≥18 ms | Worst | Motion |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Before, `444b8b1499` and `0f39580158` | 4,520 | 47.45 | 75.29 | 13.28 | 315 (6.97%) | 32.86 ms | 1.355 ms |
+| Installed, `a8e72af857` and `0fa8dad8cc` | 4,571 | 47.80 | 76.15 | 13.13 | 275 (6.02%) | 33.20 ms | 1.283 ms |
+
+The earlier increase in slow intervals did not recur across the two pairs together. One pair improved and one worsened. Main-thread CPU time averaged 12.13 and 12.14 ms. Neither build reported a texture retry. This comparison does not establish a consistent pacing improvement.
+
+**Travel timeout.** An additional installed run (`dd724d622c`) timed out waiting for the second area after sending the exit command. It exited with a test failure and completed teardown. We excluded the whole run. The native report showed one area, zero rejected movement receipts, no stale movement records and no failed object admissions. Both installed retries sent the same trigger, destination and command sequence, reached the second area and completed disconnect and rejoin. The cause of the timeout is unresolved.
+
 ### December 30 movement checks
 
 On the outdoor route, the [movement controller](../godot-client/systems/native_data/native_client_support.gd) now constructs the second vertical ray only when the first misses. The endpoints keep the original precision. The [scene adapter](../godot-client/systems/native_render/native_client_support_scene.gd) continues to call the scope and readiness providers on each boundary. When the provider returns the same read-only three-field success record, the adapter reuses the validated revision. A replacement, a mutable record or a malformed response goes through validation. The expected revision and the world lifetime are always checked.
