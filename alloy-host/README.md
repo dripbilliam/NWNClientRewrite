@@ -67,6 +67,40 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### December 30 follow-up measurements
+
+**Walking crowd.** A fresh comparison of the first sustained logger build (`93fbf893`, based on `50314926`) with `3b8aa7e6` measured 59.59 and 65.39 FPS, a 9.7% improvement. The share of intervals at or above 18 ms fell by 50.4% relative to the reference. Doubling the reference would take 119.18 FPS. The updated mean is 6.90 ms above that frame budget. This repeat is separate from the morning result.
+
+The updated build ran first and last. The four trials used the same uncapped 3440×1369 DensePerf route on the secondary display with four active point shadow maps and four sun cascades. We checked 2,311 reference files and 2,330 updated files against their commits. Every session passed travel, disconnect and rejoin. We kept the complete ten-second coverage windows from the first walk. They contained 7,505 focused intervals, with no lost records or combined updates. The updated build reported no texture retries. The two builds averaged 47.28 and 47.80 actors, 799.1 and 807.6 animated pieces and 96.00 and 95.79 active effect models.
+
+| Outdoor walking crowd | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Pose inputs | Motion | Effect visuals |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Reference, `dad7b97a04` and `b5f812bcf8` | 3,579 | 60.061 | 59.59 | 16.78 | 476 (13.30%) | 26.73 ms | 2.879 ms | 1.552 ms | 2.565 ms |
+| Changed, `f709a43848` and `acb6ef8cec` | 3,926 | 60.037 | 65.39 | 15.29 | 259 (6.60%) | 24.72 ms | 2.612 ms | 1.310 ms | 1.729 ms |
+
+Main-thread CPU time averaged 16.72 and 15.14 ms per frame. Protocol work averaged 0.329 ms across all updated intervals and exceeded 2 ms in 51 of the 53 saved incident peaks. During the longer walks that include the partial windows, CX recorded 11.03 ms of elapsed graphics time per frame across 4,722 presentations. This overlaps CPU work. The `def walk`, water and post-processing labels averaged 3.63, 1.90 and 1.46 ms respectively.
+
+**Light control.** The comparison here starts at the morning build `03a6dad1`. This isolates the latest look, gait and visibility changes. All four sessions kept 21 actors, 352 animated pieces and zero active effect models. The first and last sessions used the morning build. The updated sessions used `3b8aa7e6`. The small difference in throughput is within the spread of the reference trials. The slow-frame rate is still about one in three.
+
+| Light control | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Between updates | After present |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Morning, `bc1661127f` and `b4d0a52468` | 4,276 | 60.070 | 71.18 | 14.05 | 1,415 (33.09%) | 33.91 ms | 3.705 ms | 2.270 ms |
+| Updated, `69371dae36` and `300f564953` | 4,290 | 60.043 | 71.45 | 14.00 | 1,416 (33.01%) | 34.64 ms | 3.707 ms | 2.303 ms |
+
+**Installed client.** The workspace launcher with the verified v0.18.6 release, native Rust library and updated scripts passed entry, travel, disconnect and rejoin (`65a5714885`). This route averaged 46.9 actors, 791.9 animated pieces and no active effect models. It ran at 75.87 FPS (13.18 ms per frame) across 2,278 focused intervals in 30.026 seconds, with 131 intervals of at least 18 ms (5.75%) and a worst interval of 29.93 ms. It is a different load from either comparison.
+
+**Where the light scene waits.** Private trial `2a48848bb0` placed worker callbacks around the normal UI draw and after the following game update. Each callback captured its time on the render thread. The probe used presentation counts, process frames, generation and thread IDs to pair all 2,142 focused intervals with the prior draw. The measured gap between updates matched all 29 saved incident peaks within 0.001 ms. The first attempt (`9be9a2a4da`) lacked the extra timestamps because the visit was already recorded. Both trials are excluded from the performance tables.
+
+A marker queued after the update took over 5 ms to reach the UI render thread 705 times. For these 705 waits the mean delay was 10.871 ms, including 10.866 ms inside the preceding draw. Of 704 delays with at least three more intervals to observe, 683 recurred three frames later (97.0%). None recurred one or two frames later. The three ten-second windows had 234, 237 and 234 long waits. Each count matched the number of intervals at or above 18 ms. The normal log retains selected peaks, so equal counts alone cannot identify every slow frame.
+
+At the 29 peaks the preceding post-present work averaged 7.107 ms and the gap between updates averaged 11.669 ms. These are separate delays. The markers establish when the earlier UI draw finishes, without identifying the blocking call inside it. The measurements preserve the existing draw order, UI and input processing, caps and quality.
+
+**Crowd timing diagnostic.** The same markers on the effect-heavy route (`7d5531516c`) covered 1,970 focused intervals. There was only one worker delay over 5 ms. In that interval, frame 1580, the previous UI draw covered 13.055 ms of a 13.060 ms delay. The ordinary Alloy log recorded 27.450 ms between presentations, 13.102 ms between updates and 0.015 ms of protocol work. The other two windows had no such waits. Protocol work exceeded 2 ms in 27 of the 30 saved peaks. This diagnostic is excluded from the comparison. Its 128 slow intervals show why the light-scene cadence alone cannot explain the crowded slowdown.
+
+**What CX times.** The `def walk` GPU label measures a full-viewport deferred point-light dispatch. The Rust code in `rust/cx_alloy/src/deferred/mod.rs` uses the frame width and height. At 3440×1369 the 16×16 shader runs 215×86 workgroups. The control reduces the actor count and keeps the same lighting and area. CX reported 3.627 ms for this label on the lighter diagnostic and 3.650 ms on the crowded one. The timestamps in `rust/cx_vk/src/device/timing.rs` span the top to the bottom of the graphics pipeline and can include waits. We found one dispatch and no duplicate list from NWNAnalog. We kept lighting and presentation unchanged.
+
+**Changes ruled out.** Two private tests compared a typed phase lookup and a move of passive-clock validation to the visual owner. The original and both variants passed the 10 retained-duration and 41 partial-duration checks. All six timed runs agreed on final clock, effect state and sound position after 130,560 updates each. The original follower medians were 6.72 and 6.81 µs. The phase lookup took 6.74 and 6.71 µs, and moving validation took 6.86 and 6.91 µs. Neither experiment showed a consistent saving on followers. Neither was shipped.
+
 ### December 30 morning results
 
 **The walking crowd went from 59.18 to 65.19 FPS, a 10.2% gain.** The share of intervals at or above 18 ms fell from 14.69% to 7.25%, a 50.7% relative reduction. Doubling the measured reference would require 118.36 FPS, or 8.45 ms per frame. The updated mean is still 6.89 ms above the time budget for 2×.
