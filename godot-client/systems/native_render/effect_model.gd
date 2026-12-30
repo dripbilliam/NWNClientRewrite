@@ -6,6 +6,8 @@ signal done_fade
 const Inputs = preload("res://systems/native_data/effect_transform.gd")
 const WorldParent := 0x7f000000
 const CX := &"NwnAlloy"
+const UNBOUND := [WorldParent, 0, 0, ""]
+const NO_RIG := {}
 
 var serial := 0
 var generation := -1
@@ -125,23 +127,25 @@ func _parent_part(node: Node3D, presenter) -> Array:
 	while owner != null and not owner.has_meta(&"world_object_id") and not owner.has_meta(&"visual_model_id"):
 		owner = owner.get_parent()
 	if owner == null or owner.is_queued_for_deletion(): return []
-	var part := str(node.get_meta(&"native_part_name", "root"))
 	if owner.has_meta(&"visual_model_id"):
 		var target := int(owner.get_meta(&"visual_model_id"))
 		if get_parent().model_for(target) != owner: return []
-		return [WorldParent, 0, target, part]
+		return [WorldParent, 0, target, str(node.get_meta(&"native_part_name", "root"))]
 	var id := int(owner.get_meta(&"world_object_id"))
 	if not presenter.owns_actor(id, owner) and not presenter.owns_prop(id, owner): return []
-	if owner != node and is_instance_valid(owner.get("rigs")):
-		var rig: Dictionary = owner.rigs.entities.get(id, {})
+	var rigs: Variant = owner.get(&"rigs") if owner != node else null
+	if is_instance_valid(rigs):
+		var rig: Dictionary = rigs.entities.get(id, NO_RIG)
 		if rig.is_empty(): return []
-		var index: int = rig.nodes.find(node)
+		var nodes: Array = rig.nodes
+		var index := nodes.find(node)
 		if index < 0: return []
-		for piece in rig.model_parts.size():
-			if rig.model_parts[piece].has(index):
+		var pieces: Array = rig.model_parts
+		for piece in pieces.size():
+			if pieces[piece].has(index):
 				return [id, piece, 0, str(rig.authored_names[index])]
 		return []
-	return [id, 0, 0, part]
+	return [id, 0, 0, str(node.get_meta(&"native_part_name", "root"))]
 
 func _publish_pose(target: Array, shown: bool, revision: int) -> String:
 	var p := position
@@ -159,12 +163,11 @@ func _publish_pose(target: Array, shown: bool, revision: int) -> String:
 
 func publish(presenter) -> String:
 	if retired or generation < 0: return ""
-	var unbound := [WorldParent, 0, 0, ""]
-	var target := _parent_part(anchor_node, presenter) if _attached else unbound
-	var end := _parent_part(_reference, presenter) if is_instance_valid(_reference) else unbound
+	var target := _parent_part(anchor_node, presenter) if _attached else UNBOUND
+	var end := _parent_part(_reference, presenter) if is_instance_valid(_reference) else UNBOUND
 	var shown := visible and not target.is_empty() and not end.is_empty()
 	var revision: int = presenter.placement_revision if _attached or is_instance_valid(_reference) else 0
-	var placement := _publish_pose(target if shown else unbound, shown, revision)
+	var placement := _publish_pose(target if shown else UNBOUND, shown, revision)
 	if not placement.is_empty(): return placement
 	if shown and not _reset_world.is_empty():
 		var error: String = ClassDB.class_call_static(CX, &"effect_set_part", generation, serial,
