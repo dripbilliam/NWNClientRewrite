@@ -23,6 +23,36 @@ static func _native_bar(desktop, bar) -> bool:
 				or button.get_parent() != bar or button.get_child_count(true) != 0: return false
 	return true
 
+# Follow the server's cast record. A new effect elsewhere in the scene
+# or the action queue icon alone cannot establish world placement.
+static func _observe_models(world, stats: Dictionary, proof: Dictionary) -> String:
+	var effects = world.effects
+	var actor: int = world.controlled_id
+	var cast: Dictionary = effects.casts.records.get(actor, {})
+	if cast.get("spellId") != proof.spell: return ""
+	if cast.lifetime != world.desired[actor].object.nativeLifetime:
+		return "Stale caster lifetime"
+	if stats.effectListeners != stats.effectModels or stats.effectVisible > stats.effectModels:
+		return "Inconsistent CX effect models or listeners"
+	for handle in cast.visuals.conjure + cast.visuals.cast:
+		if handle == null or not is_instance_valid(handle.model): continue
+		var model = handle.model
+		if model.serial <= proof.beforeModel: continue
+		if handle.actor != actor or handle.lifetime != cast.lifetime or handle.resource != model.resource_name \
+				or effects.model_for(model.serial) != model or model.generation != world.generation:
+			return "Stale spell effect model in this area"
+		var placement: Array = model._last_attachment
+		if not handle.attached or placement.is_empty() or not placement[1] or stats.effectVisible == 0: continue
+		if placement[0][0] != actor: return "Spell effect attached to a different actor"
+		var key := str(model.serial)
+		if not proof.models.has(key):
+			var pose: Variant = ClassDB.class_call_static(&"NwnAlloy", &"effect_part", model.generation, model.serial, "root", 1)
+			if not pose is Array or pose.size() != 7: return "Missing CX spell model root pose"
+			proof.models[key] = {"name":handle.resource, "part":placement[0][3], "first":stats.presents,
+				"actor":actor, "lifetime":cast.lifetime, "pose":pose, "listeners":stats.effectListeners}
+		proof.models[key].last = stats.presents
+	return ""
+
 static func _cast(desktop, world, spell: Dictionary) -> String:
 	var actor: int = world.controlled_id
 	var sent: Array[Dictionary] = []
@@ -103,6 +133,7 @@ static func run(check, world, visit: Dictionary) -> String:
 		return "Missing installed Haste icon or label"
 	var proof := {"success":false, "owner":actor, "generation":visit.epoch, "lifetime":source.clientKnownLifetime,
 		"spell":HASTE, "id":ICON, "usesBefore":spell.uses, "waiting":"server Haste and icon"}
+	proof.merge({"beforeModel":world.effects.next_model, "models":{}})
 	visit.effectBarCheck = proof
 	var issue := _cast(desktop, world, spell)
 	if not issue.is_empty(): return issue
@@ -116,12 +147,15 @@ static func run(check, world, visit: Dictionary) -> String:
 		var state: Dictionary = renderer.stats()
 		if state.generation != visit.epoch or state.faults != 0 or not state.has("effectBar"):
 			return "Missing effect panel statistics or changed native world"
+		issue = _observe_models(world, state, proof)
+		if not issue.is_empty(): return issue
 		var player: Dictionary = desktop.actor().get("playerState", {})
 		var icons: Dictionary = player.get("effectIcons", {})
 		var serials: Dictionary = player.get("effectIconSerials", {})
 		proof.usesAfter = desktop.rules.spell_uses(desktop.actor(), HASTE, 0)
 		proof.received = icons.duplicate()
 		if not icons.has(KEY) or proof.usesAfter != proof.usesBefore - 1: continue
+		if proof.models.is_empty(): return "No Haste model observed on the caster"
 		var serial := int(serials.get(KEY, -1))
 		if serial < first_serial: return "Stale Haste icon serial"
 		proof.waiting = "CX Haste presentation"
@@ -209,6 +243,7 @@ static func _expiry(check, world, visit: Dictionary, lifetime: Array, haste: Dic
 	var original: WeakRef = weakref(bar.buttons[ICON])
 	var armor: WeakRef
 	var proof := {"success":false, "spell":ARMOR_SPELL, "before":spell.uses, "waiting":"Mage Armor"}
+	proof.merge({"beforeModel":world.effects.next_model, "models":{}})
 	haste.expiry = proof
 	var issue := _cast(desktop, world, spell)
 	if not issue.is_empty(): return issue
@@ -226,9 +261,12 @@ static func _expiry(check, world, visit: Dictionary, lifetime: Array, haste: Dic
 		var active := icons.has(KEY)
 		var flashing := Rules.flag(icons.get(KEY, 0))
 		if armor == null:
+			issue = _observe_models(world, renderer.stats(), proof)
+			if not issue.is_empty(): return issue
 			proof.after = desktop.rules.spell_uses(desktop.actor(), ARMOR_SPELL, 0)
 			proof.received = icons.duplicate()
 			if not icons.has(ARMOR_KEY) or proof.after != proof.before - 1: continue
+			if proof.models.is_empty(): return "No Mage Armor model observed on the caster"
 		elif not icons.has(ARMOR_KEY) or serials.get(ARMOR_KEY) != proof.armorSerial or armor.get_ref() == null:
 			return "Mage Armor changed or vanished during Haste"
 		elif active:
@@ -269,6 +307,8 @@ static func _expiry(check, world, visit: Dictionary, lifetime: Array, haste: Dic
 					haste.owner, int(prior), int(haste.pixel[0]), int(haste.pixel[1]))
 			if not stale is String or not stale.contains("Stale player effect view"):
 				return "Expired player effect view accepted a pick"
+		for serial in haste.models.keys() + proof.models.keys():
+			if world.effects.model_for(int(serial)) != null: return "Cast model retained after Haste expiry"
 		proof.remaining = panel.buttons[0].duplicate()
 		proof.last = panel.view
 		proof.staleRejected = true
