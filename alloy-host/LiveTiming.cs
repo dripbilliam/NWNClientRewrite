@@ -12,7 +12,14 @@ internal sealed class LiveTiming
     private long _start, _animation, _camera, _fold, _present, _presented, _window;
     private long _animationTicks, _cameraTicks, _recordTicks, _presentTicks, _endTicks, _windowTicks;
     private double _shadowPrepareMs, _timelineWaitMs, _imageWaitMs, _commandsMs, _graphicsMs, _shadowMs;
+#if NWNANALOG_STANDALONE
+    private double _sleepMs;
+#endif
     private long _gpuFrames, _gpuIntervals, _shadowIntervals;
+    private long _draws, _sets, _lists, _barriers;
+    // Use the same read that supplies shadow bake. Stats serializes these
+    // totals synchronously on the owning thread, outside the frame loop.
+    internal Dictionary<string, double> PassTotals { get; } = new(StringComparer.Ordinal);
 
     internal LiveTiming(VkBackend vk)
     {
@@ -56,10 +63,20 @@ internal sealed class LiveTiming
 
         // These are subsets of CPU phases above, not additional frame time.
         _shadowPrepareMs += CasterPass.LastShadowMs;
+#if NWNANALOG_STANDALONE
+        // The same take also reports CX's post-present low-latency wait.
+        _vk.TakeWaitMs(out double timeline, out double image, out double sleep);
+        _sleepMs += sleep;
+#else
         _vk.TakeWaitMs(out double timeline, out double image);
+#endif
         _timelineWaitMs += timeline;
         _imageWaitMs += image;
-        _commandsMs += _vk.TakeTranslateMs(out _, out _, out _, out _, out _, out _);
+        _commandsMs += _vk.TakeTranslateMs(out var sets, out _, out _, out var draws, out var lists, out var barriers);
+        _sets += sets;
+        _draws += draws;
+        _lists += lists;
+        _barriers += barriers;
 
         // Query pairs arrive on slot reuse and can straddle area boundaries.
         // n counts FrameTimed calls, not completed pairs. A positive interval
@@ -72,7 +89,9 @@ internal sealed class LiveTiming
         }
         foreach (var pass in _vk.TakePassMs())
         {
-            if (pass.Label != "shadow bake" || pass.Ms <= 0) continue;
+            if (pass.Ms <= 0) continue;
+            PassTotals[pass.Label] = PassTotals.GetValueOrDefault(pass.Label) + pass.Ms;
+            if (pass.Label != "shadow bake") continue;
             _shadowMs += pass.Ms;
             ++_shadowIntervals;
         }
@@ -87,6 +106,10 @@ internal sealed class LiveTiming
         present_ms = Ms(_presentTicks), frame_end_ms = Ms(_endTicks), window_ms = Ms(_windowTicks),
         shadow_prepare_ms = _shadowPrepareMs, timeline_wait_ms = _timelineWaitMs,
         image_wait_ms = _imageWaitMs, vk_commands_ms = _commandsMs,
+        vk_sets = _sets, vk_draws = _draws, vk_lists = _lists, vk_barriers = _barriers,
+#if NWNANALOG_STANDALONE
+        sleep_ms = _sleepMs,
+#endif
         gpu_graphics_ms = _graphicsMs, gpu_shadows_ms = _shadowMs,
         gpu_frames = _gpuFrames, gpu_intervals = _gpuIntervals, gpu_shadow_intervals = _shadowIntervals
     };

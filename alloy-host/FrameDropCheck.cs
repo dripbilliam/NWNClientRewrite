@@ -48,6 +48,7 @@ internal static class FrameDropCheck
                 log.Prepare();
                 log.Camera();
                 log.Ui();
+                log.WorldRequest();
                 log.Present();
                 log.Presented(new(start + Stopwatch.Frequency * ms / 1000,
                     ms >= 29 ? TimeSpan.TicksPerMillisecond : 0, utc.AddMilliseconds(ms), Focused: number != 4), number, null, null);
@@ -99,6 +100,12 @@ internal static class FrameDropCheck
             coverage[0].GetProperty("focused").GetProperty("spellReloads").GetInt32() != 0 ||
             coverage[0].GetProperty("focused").GetProperty("customTokens").GetInt32() != 1 ||
             coverage[0].GetProperty("focused").GetProperty("slowFrames").GetInt32() != 1 ||
+            coverage[0].GetProperty("focused").GetProperty("meanGcPauseMs").GetDouble() != 0.5 ||
+            coverage[0].GetProperty("all").GetProperty("meanGcPauseMs").GetDouble() != 0.333 ||
+            coverage[1].GetProperty("all").GetProperty("meanGcPauseMs").GetDouble() != 0 ||
+            coverage[2].GetProperty("all").GetProperty("meanUiQueueMs").GetDouble() < 0 ||
+            coverage[2].GetProperty("all").GetProperty("meanWorldRequestMs").GetDouble() < 0 ||
+            coverage[2].GetProperty("all").GetProperty("meanSceneWithinGapMs").GetDouble() != 0 ||
             coverage[1].GetProperty("all").GetProperty("customTokens").GetInt32() != 0 ||
             coverage[2].GetProperty("focused").GetProperty("intervals").GetInt32() != 998 ||
             coverage[2].GetProperty("all").GetProperty("elapsedMs").GetDouble() != 10000 ||
@@ -131,6 +138,7 @@ internal static class FrameDropCheck
         long ms = Stopwatch.Frequency / 1000;
         gap.Start(ms, 0, true);
         gap.Move(FrameDropGap.Stage.BetweenTicks, 2 * ms);
+        gap.Move(FrameDropGap.Stage.PreDrawToTick, 93 * ms);
         gap.Move(FrameDropGap.Stage.Tick, 117 * ms, 160);
         gap.Move(FrameDropGap.Stage.Protocol, 119 * ms);
         gap.Move(FrameDropGap.Stage.CustomToken, 119 * ms);
@@ -146,7 +154,8 @@ internal static class FrameDropCheck
         var stages = sample.GetProperty("stagesMs");
         if (sample.GetProperty("engineUpdates").GetInt32() != 2 || sample.GetProperty("maxFps").GetInt32() != 160 ||
             !sample.GetProperty("previousFocused").GetBoolean() || sample.GetProperty("focused").GetBoolean() ||
-            sample.GetProperty("threadCpuMs").GetDouble() != 7 || stages.GetProperty("BetweenTicks").GetDouble() != 115 ||
+            sample.GetProperty("threadCpuMs").GetDouble() != 7 || stages.GetProperty("BetweenTicks").GetDouble() != 91 ||
+            stages.GetProperty("PreDrawToTick").GetDouble() != 24 ||
             stages.GetProperty("Tick").GetDouble() != 5 || stages.GetProperty("Protocol").GetDouble() != 1 ||
             stages.GetProperty("Spellbook").GetDouble() != 2 || stages.GetProperty("SpellReload").GetDouble() != 105 ||
             stages.GetProperty("SpellPlayer").GetDouble() != 2 || sample.GetProperty("customTokens").GetInt32() != 2 ||

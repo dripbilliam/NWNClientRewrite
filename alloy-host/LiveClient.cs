@@ -217,6 +217,7 @@ public static unsafe partial class LiveClient
                     refused = LightmapBake.LoadRefusals, loaded = area?.AreaAcknowledged == true },
                 placeableLights = area?.Lamps ?? 0, shadows = CasterPass.ShadowObservation.Stats(_timing != null),
                 timing = _timing?.Snapshot(),
+                gpuPassMs = _timing?.PassTotals,
                 lights = area == null ? 0 : FrameInputs.LightCount,
                 localLights = area == null ? 0 : FrameInputs.LocalLightCount,
                 localOwners = _ui != 0 && _modelCheck != null ? area?.LocalLightOwners() : null,
@@ -566,6 +567,7 @@ public static unsafe partial class LiveClient
             else
                 _nui?.QueueWindows(width, height, _loading == null && !area.OptionsActive && area.HudVisible, _debug);
             if (driveKeys == null && driveCount != 0) throw new InvalidDataException("Missing world drive keys.");
+            drops?.WorldRequest();
             AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, true, (float)delta, guiScale: (float)guiScale,
                 driveKeys: new ReadOnlySpan<int>(driveKeys, driveCount), driveWalk: driveWalk);
             drops?.Present();

@@ -16,7 +16,7 @@ internal sealed class FrameDropGap
         SpellReload, SpellPlayer, Interaction, Map, Panels, CustomToken, TlkOverrides,
         Motion, PoseInputs, Combat, FinishMotion, EffectEvents, EffectSources,
         EffectRecords, EffectVisuals, Projectiles, WorldAudio, AreaEnvironment, ModelReference,
-        AfterDraw, AfterPresent, InDraw
+        PreDrawToTick, AfterDraw, AfterPresent, InDraw
     }
 
     private readonly long[] _ticks = new long[(int)Stage.InDraw];

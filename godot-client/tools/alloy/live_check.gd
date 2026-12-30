@@ -6,6 +6,7 @@ const Rules = preload("res://systems/native_data/game_ui_rules.gd")
 const Descriptor = preload("res://systems/native_data/spell_targeting_descriptor.gd")
 const CameraLifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const Presenter = preload("res://tools/alloy/live_world.gd")
+const DropTrace = preload("res://tools/alloy/frame_drop.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
 const MapCheck = preload("res://tools/alloy/live_map_check.gd")
 const PartyMemberCheck = preload("res://tools/alloy/party_member_check.gd")
@@ -454,6 +455,11 @@ func _same_visit(world, visit: Dictionary) -> bool:
 		and world.generation == visit.epoch and world.area_id == visit.area_id \
 		and world.controlled_id == int(visit.controlled.id)
 
+# On the main thread, after synchronizing the previous render queue and
+# before submitting this window's draw. The next tick closes this stage.
+func _crowd_pre_draw() -> void:
+	DropTrace.mark(DropTrace.PRE_DRAW_TO_TICK)
+
 # Optional private trial. Keep the walkers and ordinary gameplay running
 # without polling renderer.stats each frame. The host log owns the timings.
 func _crowd_window(world, visit: Dictionary) -> bool:
@@ -476,7 +482,7 @@ func _crowd_window(world, visit: Dictionary) -> bool:
 	# two whole ten-second coverage windows free of resizing and loading.
 	for i in 13:
 		await get_tree().create_timer(3.0).timeout
-		if session.closing or not is_processing(): return false
+		if session.closing or not is_processing(): break
 		if not _same_visit(world, visit) or session._alloy_renderer != renderer or not renderer.world_presented(world, visit.epoch) \
 				or window.current_screen != screen or screen == DisplayServer.get_primary_screen() or window.mode != Window.MODE_MAXIMIZED \
 				or renderer.frame_count <= last or (i > 0 and window.size != Vector2i(samples[0].width, samples[0].height)):
@@ -492,9 +498,19 @@ func _crowd_window(world, visit: Dictionary) -> bool:
 				or Vector2i(state.renderWidth, state.renderHeight) != window.size:
 			issue = "Crowd sample lost the native viewport or shadow budget"
 			break
+		if not state.get("timing") is Dictionary or state.timing.get("gpu_frames", -1) != state.frames:
+			issue = "Crowd sample lost native frame timing"
+			break
+		if i == 0 and RenderingServer.frame_pre_draw.connect(_crowd_pre_draw) != OK:
+			issue = "Could not observe the crowd window draw boundary"
+			break
 		samples.append({"frame":state.frames, "actors":state.actors, "poseOwners":state.poseOwners,
+				"timing":state.timing, "gpuPassMs":state.gpuPassMs,
 				"atBudget":state.shadows.framesAtBudget, "sun":state.shadows.sunFrames,
 				"effects":state.effectModels, "width":state.width, "height":state.height, "shadows":state.shadows.currentBound})
+	if RenderingServer.frame_pre_draw.is_connected(_crowd_pre_draw):
+		RenderingServer.frame_pre_draw.disconnect(_crowd_pre_draw)
+	if session.closing or not is_processing(): return false
 	visit.crowdWindow = samples
 	if window.current_screen != screen or screen == DisplayServer.get_primary_screen():
 		_fail("Secondary display changed during the crowd sample")
