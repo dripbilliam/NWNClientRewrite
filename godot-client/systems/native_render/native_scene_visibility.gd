@@ -55,20 +55,8 @@ static func scope_value(value: Variant, read_only: bool = false) -> Dictionary:
 	for key in ["area_generation","area_id","controlled_id"]:
 		if not Tiles._integer(value.get(key),0,4294967295): return {}
 		result[key] = int(value[key])
-	var token: Variant = value.get("controlled_lifetime")
-	if not token is Array or token.size() != 2: return {}
 	var normalized: Array = []
-	for index in 2:
-		var row: Variant = token[index]
-		var key: String = ["nativeLifetime","disclosureLifetime"][index]
-		if not row is Array or row.size() != 3 or row[0] != key or not row[1] is bool: return {}
-		if row[1]:
-			if not Tiles._integer(row[2],0,4294967295): return {}
-			normalized.append([key,true,int(row[2])])
-		elif row[2] == null: normalized.append([key,false,null])
-		else: return {}
-	# Missing native identity is unavailable, never an invented lifetime0.
-	if not normalized[0][1]: return {}
+	if not valid_scope_token(value.get("controlled_lifetime"), normalized): return {}
 	result.controlled_lifetime = normalized
 	if read_only:
 		for row: Array in normalized:
@@ -76,6 +64,24 @@ static func scope_value(value: Variant, read_only: bool = false) -> Dictionary:
 		normalized.make_read_only()
 		result.make_read_only()
 	return result
+
+# Scope admission needs detached, normalized rows. A physical creature
+# checking a live token needs only the same validation, without a copy.
+static func valid_scope_token(token: Variant, normalized: Variant = null) -> bool:
+	const KEYS := ["nativeLifetime","disclosureLifetime"]
+	if not token is Array or token.size() != 2: return false
+	for index in 2:
+		var row: Variant = token[index]
+		var key: String = KEYS[index]
+		if not row is Array or row.size() != 3 or row[0] != key or not row[1] is bool: return false
+		if row[1]:
+			if not Tiles._integer(row[2],0,4294967295): return false
+			if normalized != null: normalized.append([key,true,int(row[2])])
+		elif row[2] == null:
+			if normalized != null: normalized.append([key,false,null])
+		else: return false
+	# Missing native identity is unavailable, never an invented lifetime0.
+	return token[0][1]
 
 static func wire_scope(frame: Variant) -> Dictionary:
 	if not frame is Dictionary or frame.get("kind") != "raw-tile-visibility" or not Tiles._integer(frame.get("connection"),0,4294967295): return {}

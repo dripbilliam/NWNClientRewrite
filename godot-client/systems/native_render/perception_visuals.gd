@@ -68,7 +68,17 @@ func receive(objects: Array,controlled: int) -> void:
 		for id in _entries.keys():_retire(int(id))
 		_controlled=controlled
 	for id in _entries.keys():
-		if not world.desired.has(id) or not Lifetime.matches(world.desired[id].object,_entries[id].lifetime):_retire(int(id))
+		if not world.desired.has(id):
+			_retire(int(id))
+			continue
+		# A removal callback may have changed any later owner, even when
+		# this ID is absent from the delta. Always read the live row here.
+		var source: Dictionary = world.desired[id].object
+		var entry: Dictionary = _entries[id]
+		if entry.has("numeric_known") and is_same(entry.numeric_native, source.get("nativeLifetime")) \
+				and is_same(entry.numeric_known, source.get("clientKnownLifetime")):
+			continue
+		if not Lifetime.matches(source, entry.lifetime): _retire(int(id))
 	var observer: Dictionary=world.desired.get(controlled,{}).get("object",{})
 	var visibility: Variant=observer.get("playerState",{}).get("visibility")
 	if not visibility is Dictionary:return # Absent state is not a draw command.
@@ -92,7 +102,14 @@ func _observe_candidate(world: Node,controlled: int,id: int,visibility: Dictiona
 	if flags==null:return
 	if not _entries.has(id):
 		var token:=Lifetime.token(source)
-		_entries[id]={"controller":Controller.new(),"lifetime":token,"scope_lifetime":str(token),"effect":0}
+		var created := {"controller":Controller.new(),"lifetime":token,"scope_lifetime":str(token),"effect":0}
+		# Only record exact numeric carriers already validated by token().
+		# Aliases, missing/invalid values and any type change retain the
+		# original normalized lifetime comparison on every subsequent scan.
+		if token[0][1] and token[1][1] and source.has("clientKnownLifetime") and source.clientKnownLifetime <= 9007199254740991:
+			created.numeric_native = lifetime
+			created.numeric_known = source.clientKnownLifetime
+		_entries[id] = created
 	var entry: Dictionary=_entries[id]
 	var world_id:=world.get_instance_id()
 	var generation: Variant=world.generation

@@ -244,6 +244,30 @@ The two devices submit independently. For each long wait we bounded the clock of
 
 With the viewport timestamps disabled and worker markers retained (`9e3da43dff`), 527 of 2,977 focused intervals still waited above 5 ms. The two trials recorded 67 and 71 intervals at least 18 ms. The counts varied with instrumentation, so these trials are excluded from the FPS comparison. We kept both windows, queues, same-frame input checks and presentation order unchanged.
 
+**Lifetime checks during network updates, December 30.** In the private outdoor trial `dbf379db9e`, 142 of 1,945 consecutive intervals spent over 2 ms in protocol work. Completing a world update took 2.89 ms on average within those 142 intervals. A second trial (`66e40abffa`) traced 1,982 intervals, including 145 over 2 ms in protocol. These showed 1.84 ms in world changes and 0.32 ms in scene visibility after the UI received its data.
+
+NWNAnalog still delivers both visibility observations. A physical creature now validates the two lifetime fields without constructing a dummy session dictionary or discarding a normalized copy. Scope admission still makes fresh rows and freezes them on request. Token creation builds both ordered rows directly and preserves the priority of an explicit null over an older alias. Perception checks both live lifetime fields on every pass. Only an exact match of the original numeric values and types can avoid normalization. Each removal callback can affect the next actor. The receiver reads the next live object after the callback.
+
+The [scope](../godot-client/tools/alloy/scope_token_check.gd), [perception](../godot-client/tools/alloy/perception_witness_check.gd) and [lifetime](../godot-client/tools/alloy/lifetime_token_check.gd) checks passed 314, 17 and 147 assertions. They cover detached data, malformed fields, JSON values, ID reuse, in-place edits, reentry and the original token byte trace. Four existing checks passed 72 further assertions on perception, JSON fields, reentry and disclosure. All seven ran with drawing disabled.
+
+We added temporary clocks to two private reference runs (`ab085e44dc`, `7a46ef3e74`) and two changed runs (`d302d2616c`, `ba3a9bd8f4`). We matched all 104 saved incident peaks with at least 0.6 ms of protocol work to their exact frame within 0.010 ms. The probes recorded 289 and 292 update intervals. We grouped by the number of completed messages, raw and accepted rows, bridge calls and controlled updates. To compare equal mixes we weighted each shared group by the smaller count across builds. This covered 271 and 273 observations in 29 groups with 239 total weight per build.
+
+| Mean times for matching update mixes | Perception | State visibility | Accepted rows | World completion | Movement messages | Total protocol |
+|---|---:|---:|---:|---:|---:|---:|
+| Before | 0.349 ms | 0.311 ms | 0.223 ms | 2.719 ms | 0.004 ms | 3.428 ms |
+| Changed | 0.317 ms | 0.287 ms | 0.203 ms | 2.633 ms | 0.240 ms | 3.586 ms |
+
+The three inner operations saved 0.075 ms together. The overall protocol time increased with more simultaneous movement messages. The outer timings include their children. None of the trials with extra timers enter the FPS comparison.
+
+**Outdoor check after removing the temporary clocks.** Both builds used the walking crowd, four point maps, four sun cascades and the native 3440×1369 viewport. The two reference runs of `526a3813` surrounded the updated runs. Every interval in the complete coverage windows was focused. All four runs completed travel and rejoin.
+
+| Outdoor walking crowd | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Pose inputs | Motion | Effect visuals |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Reference, `3ec80e3cfb` and `f28f5afee3` | 3,909 | 60.046 | 65.10 | 15.36 | 307 (7.85%) | 24.83 ms | 2.630 ms | 1.340 ms | 1.757 ms |
+| Changed, `debc371f5d` and `b2a451d1db` | 3,888 | 60.035 | 64.76 | 15.44 | 288 (7.41%) | 26.77 ms | 2.655 ms | 1.313 ms | 1.809 ms |
+
+Mean protocol time across all intervals fell from 0.349 to 0.343 ms. Of the 113 incident peaks, 110 spent at least 2 ms in protocol. None of these peaks had a missing presentation or a texture retry. The builds averaged 47.95 and 48.32 actors, each with 96 active effect models. Reference and changed main-thread CPU times were 15.226 and 15.223 ms. The mean world and UI request increased from 2.842 to 2.926 ms. The slow-frame rate decreased, but the change in lifetime handling did not produce a sustained FPS gain.
+
 **What changed in #22.** In `p3-rigdiag-ee5d0e9cd`, about 47 repeated base animation requests per walking frame took 2.91 ms. Finding equipment and dispatching the requests before the main body took 1.53 ms. An actor’s piece indices and attachment scopes are fixed for a given binding. NWNAnalog indexes the existing part records at successful admission and releases those lists at withdrawal. The robe, cloak, wielded items, tail, wings and body still receive their requests in the original order. CX still resolves add-ins and clips and runs its live queue and synchronous callbacks. Repeating a request can change playback, so none are suppressed.
 
 In the follow-up diagnostic `p3-afterdiag-da4004ced`, 47.6 repeated requests per walking frame took 1.27 ms. The equipment portion fell to 0.11 ms and total pose input time fell from 4.95 to 3.24 ms. These diagnostic figures include extra timing calls. The comparison below excludes both instrumented runs.

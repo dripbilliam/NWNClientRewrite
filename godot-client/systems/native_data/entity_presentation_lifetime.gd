@@ -2,16 +2,11 @@ extends RefCounted
 # A render job's identity includes the received lifetime, not just appearance.
 # No generated token or second entity store: absence stays explicitly absent.
 static func token(source: Dictionary) -> Array:
-	var result: Array=[]
-	for key in ["nativeLifetime","disclosureLifetime"]:
-		var value: Variant=source.get(key)
-		# NetworkWorld's existing transport owner calls this clientKnownLifetime.
-		# Keep the public token spelling stable for older captures/consumers.
-		# A present but unavailable canonical value must not revive a stale alias.
-		if key=="disclosureLifetime" and source.has("clientKnownLifetime"):value=source.clientKnownLifetime
-		var normalized: Variant=_normalized(value)
-		result.append([key,normalized!=null,normalized])
-	return result
+	var native: Variant = _normalized(source.get("nativeLifetime"))
+	# The wire name takes precedence even when explicitly null or malformed.
+	# Keep the original disclosure key in the detached presentation token.
+	var disclosure: Variant = _normalized(source.get("clientKnownLifetime", source.get("disclosureLifetime")))
+	return [["nativeLifetime", native != null, native], ["disclosureLifetime", disclosure != null, disclosure]]
 static func matches(source: Dictionary, expected: Variant) -> bool:
 	if not expected is Array or expected.size()!=2:return false
 	if not _matches_field(expected[0],"nativeLifetime",source.get("nativeLifetime")):return false
