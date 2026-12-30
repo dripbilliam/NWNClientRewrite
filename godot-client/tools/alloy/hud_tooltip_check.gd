@@ -530,10 +530,17 @@ static func run_inventory(check, world, visit: Dictionary) -> String:
 					return "Tooltip draw without the selected CX item input " + str(result)
 				result.vertices = inv.tips
 				result.waiting = "CX focus"
+				# CX checks TabTarget before the inventory. Its default F binding can
+				# consume Ctrl+F even when no editor or menu has focus.
+				result.searchInput = {
+					"window":window.has_focus(), "modal":ui.modal_order.has_live_top(),
+					"editor":is_instance_valid(window.gui_get_focus_owner()), "menu":inv.menu != null,
+					"blocked":cx.suppress_chords(), "tabActive":state.interact.tabActive
+				}
 				preload("res://tools/alloy/chat_check.gd")._key(window, KEY_F, 0, true)
 				var after_focus: Dictionary = check.session._alloy_renderer.stats().inventory
 				result.ctrlF = {"native": after_focus.keyboard, "received": cx.keyboard}
-				if not cx.keyboard or not after_focus.keyboard: return "CX did not accept Ctrl+F " + str(result.ctrlF)
+				if not cx.keyboard or not after_focus.keyboard: return "CX did not accept Ctrl+F %s %s" % [result.ctrlF, result.searchInput]
 			"CX focus":
 				if not inv.keyboard or not ui.key_bindings.blocked(): return "CX search does not own the keyboard"
 				result.initialSearch = inv.search
