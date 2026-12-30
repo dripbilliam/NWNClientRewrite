@@ -11,6 +11,7 @@ class World extends Node3D:
 class Sink extends RefCounted:
 	var events := []
 	var change_later: Dictionary = {}
+	var replace_world: World
 	var serial := 100
 	func apply(id: int, lifetime: int, visual: int) -> int:
 		serial += 1
@@ -18,6 +19,11 @@ class Sink extends RefCounted:
 		return serial
 	func remove(id: int, effect: int) -> void:
 		events.append(["remove", id, effect])
+		if id == 7 and is_instance_valid(replace_world):
+			var next := replace_world.desired.duplicate()
+			next.erase(8)
+			replace_world.desired = next
+			replace_world = null
 		if id == 7 and not change_later.is_empty():
 			change_later.clientKnownLifetime += 1
 			change_later = {}
@@ -107,6 +113,31 @@ func _sample(staged: bool) -> Array:
 			receive.call([], 1)
 			_check(owner.stats.retired == admitted + 1 and owner.snapshot().entries == 1,
 				"Distinct adjacent integer " + str(number))
+	# Only the canonical decimal string takes priority over a numeric key.
+	var visibility: Dictionary = {"007":[0,1,0], 7:[1,0,0], "7":null}
+	observer.playerState.visibility = visibility
+	a.clientKnownLifetime = 40
+	var count: int = owner.stats.observations
+	receive.call([observer], 1)
+	_check(owner.stats.observations == count, "Explicit null hides numeric flags")
+	visibility.erase("7")
+	receive.call([observer], 1)
+	_check(owner.stats.observations == count + 1 and sink.events.back()[0] == "apply",
+		"Noncanonical key must not replace numeric flags")
+	visibility["7"] = [0,1,0]
+	receive.call([a], 1)
+	_check(sink.events.back()[0] == "remove", "Canonical string overrides integer")
+	visibility["7"] = [1,0,0]
+	visibility["8"] = [1,0,0]
+	world.desired[8] = {"object":b}
+	receive.call([observer], 1)
+	var old := world.desired
+	sink.replace_world = world
+	a.nativeLifetime += 1
+	before = owner.stats.retired
+	receive.call([], 1)
+	_check(owner.stats.retired == before + 2 and old.has(8) and not world.desired.has(8),
+		"Earlier callback replaced all live owners")
 	owner.close()
 	samples.append([owner.snapshot(), sink.events])
 	world.free()

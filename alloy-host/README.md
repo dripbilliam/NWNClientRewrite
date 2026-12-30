@@ -86,6 +86,10 @@ Crowd effect processing fell from 2.624 to 1.671 ms, pose inputs from 2.899 to 2
 
 We checked 24 complete ten-second windows and 17,444 focused intervals against the raw logs and the trial start and end times. No merged updates or lost records were reported. Each session passed travel, disconnect and rejoin. The [installed launcher check](#december-30-application-window-redraws) used a separate stock route. The crowd run suffixes were `0240e6e8b9`, `e697e20135`, `2372e83bb9`, `c26c98834f`. The light suffixes were `11d5cff48b`, `392316615a`, `a4a665855e`, `e85f6f0da2`.
 
+**Perception checks.** The staged and immediate receivers passed 79 assertions, including replacement of the whole live owner table from a removal callback. They also agreed when a numeric key, its decimal string, a leading-zero string and explicit null were present together.
+
+Two isolated experiments tested whether repeated dictionary reads explained the protocol stalls. Each process replayed synthetic inputs for 48 owners with 264,624 observations. A remote batch updated five actors. A controlled batch included the observer and its visibility map. We compared medians of 24 measured batches per build and input type, with 384 updates per batch. Combining owner lookups and retaining decimal IDs saved 0.23 µs per remote update and 1.56 µs per controlled update. Holding the table during the lifetime scan and refreshing it after every removal saved 2.36 and 2.23 µs respectively. Neither experiment changed the production receiver. The measurements cover only the receiver and exclude decoding, drawing and live callbacks.
+
 ### December 30 application window redraws
 
 **The light walk improved from 70.93 to 93.94 FPS.** Frames taking at least 18 ms fell from 33.07% to 0.73%. The effect-heavy crowd moved from 66.78 to 67.47 FPS. The order of the runs affected that smaller difference. The crowd still needs about 6.3 ms less per frame to reach the [original matched 2× target](#december-30-normal-processor-count).
