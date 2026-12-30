@@ -1,5 +1,5 @@
 const stringify=value=>JSON.stringify(value,(_key,v)=>typeof v==='bigint'?{native64:String(v)}:v);
-const rawWorldObjectJson=Symbol('owned full world object JSON');
+const rawWorldObjectJson=Symbol('owned world object JSON');
 // Transport framing only: raw server objects remain opaque. Keep every frame
 // below Godot's wire bound without producing geometry, images or animation.
 function* rawWorldFrames({serial,generation,data,connection},maximum=1024*1024){
@@ -18,7 +18,8 @@ function* rawWorldFrames({serial,generation,data,connection},maximum=1024*1024){
    return prefix+rows.join(',')+suffix+'\n';
   };
   let batch=[],size=0,total=0;
-  for(const json of cached){
+  for(let index=0;index<cached.length;index++){
+   const json=cached[index]??stringify(objects[index]);
    const bytes=Buffer.byteLength(json);
    total+=bytes;
    if(total>64*1024*1024)throw Error('Raw world snapshot exceeds bound');

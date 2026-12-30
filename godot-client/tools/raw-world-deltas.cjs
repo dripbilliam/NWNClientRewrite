@@ -3,7 +3,7 @@ const {rawWorldObjectJson,stringify}=require('./raw-world-frames.cjs');
 class RawWorldDeltas{
  constructor(){this.reset();}
  reset(){this.base=null;this.pending=null;this.lastPlan=null;}
- plan({connection,generation,serial,data,reuseArea=false,source=null,clock=null,reuseFullObjectJson=false}){
+ plan({connection,generation,serial,data,reuseArea=false,source=null,clock=null,reuseFullObjectJson=false,reuseDeltaObjectJson=false}){
   if(this.pending)throw Error('Raw world update is awaiting acknowledgement');
   const {objects,...header}=data??{};
   const registry=source?.objects??null;
@@ -22,7 +22,10 @@ class RawWorldDeltas{
   const order=sparse?this.base.order:new Map();
   const patch=sparse?new Map():null;
   const upserts=[];
-  const frameJson=full&&source&&reuseFullObjectJson?[]:null;
+  // Only a producer that owns its projected rows through synchronous
+  // framing may reuse their comparison bytes. Other consumers can edit
+  // a row between planning and delivery.
+  const frameJson=source&&(full?reuseFullObjectJson:reuseDeltaObjectJson)?[]:null;
   const rows=sparse?[...source.changed].sort((a,b)=>order.get(a)-order.get(b)).map(id=>registry.get(id)):source?registry.values():objects;
   const timing=clock?{projectMs:0,encodeRowsMs:0,motionCompareMs:0,encodeHeaderMs:0}:null;
   let encodedRows=0;
@@ -49,7 +52,13 @@ class RawWorldDeltas{
       projection=source.acceptedMotion(object,encoded,previous);
       if(clock)timing.motionCompareMs+=clock()-compareStart;
      }
-     if(!projection?.suppressed)upserts.push(projection?.row??object);
+     if(!projection?.suppressed){
+      const replacement=projection?.row;
+      upserts.push(replacement??object);
+      // A motion receipt can annotate the outgoing row. Keep the original
+      // comparison bytes for ACK and let the framer encode the new row.
+      frameJson?.push(replacement==null?encoded:null);
+     }
     }
    }else{
     order.set(id,records.size);

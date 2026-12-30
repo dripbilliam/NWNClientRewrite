@@ -67,6 +67,34 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### December 30 bridge timing
+
+**Reusing the local bridge's encoded rows, December 30.** The native sender already serialized every object to compare it with the acknowledged state. When a row changed, the framer used to serialize it again to find its size, then once more to send the chunk. [The native host](../godot-client/tools/native-session-host.cjs) now opts into the same owned-row path used by full snapshots. The header, row order, frame bounds and acknowledgement rules are unchanged.
+
+[The planner](../godot-client/tools/raw-world-deltas.cjs) retains a slot only for an emitted row. A movement receipt can add a revision to the outgoing row. In that case [the framer](../godot-client/tools/raw-world-frames.cjs) encodes that row once, and the acknowledgement keeps the original unannotated bytes. Callers without the new opt-in retain mutable deltas. All 26 framing, delta and movement tests passed, including the [three new checks](../godot-client/tools/alloy/delta_framing_check.mjs) for byte identity, motion-only and mixed rows, and editing a planned delta.
+
+Private runs `c04874d73a`, `72687fa78d`, `8d8d369525` and `5128d4711e` alternated reference, changed, changed, reference. Host and receiver measurements matched by generation and serial for 586 updates in 7,870 focused intervals. The receiver timer agreed with all 104 saved peaks with protocol time of at least 0.6 ms within 9 µs. The timing probes stored counts and elapsed times. They are absent from the release and excluded from the FPS comparison.
+
+We kept the 572 updates with a complete begin, object list and end in one interval. We grouped them by emitted, motion-annotated and scanned row counts, sparse versus census planning and 4 KiB payload bands. The smaller count in each of the 32 shared groups gave equal weight to each build, 235 updates per build. Mean payloads were 24,012 and 24,007 bytes.
+
+| Per comparable update | Reference | Changed |
+|---|---:|---:|
+| Sender framing | 0.301 ms | 0.133 ms |
+| Sender from planning to socket enqueue, including framing | 1.055 ms | 0.888 ms |
+| Client decoding | 0.633 ms | 0.653 ms |
+| Client protocol stage, including decoding | 3.324 ms | 3.442 ms |
+
+The framing time fell by 55.8%. The two pairs separately saved 0.181 and 0.158 ms. The sender runs in a separate process, so those savings cannot be subtracted from client frame time. The client protocol stage was 0.117 ms slower on the matched sample.
+
+| Outdoor walking crowd | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Pose inputs | Motion | Effect visuals |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Reference, `a41685953c` and `541232bd9e` | 3,916 | 60.043 | 65.22 | 15.33 | 275 (7.02%) | 28.22 ms | 2.624 ms | 1.375 ms | 1.728 ms |
+| Changed, `d316e1b7de` and `f3c096dcea` | 3,928 | 60.044 | 65.42 | 15.29 | 255 (6.49%) | 25.94 ms | 2.618 ms | 1.344 ms | 1.670 ms |
+
+The comparison without extra timers used the uncapped 3440×1369 outdoor DensePerf route on the secondary display with four active point shadow maps and four sun cascades. We compared the sender with `08f2715b`. The changed build ran first and last. We repeated the second pair because the reference in `ad53e0ebc6` finished with 45 actors, below the minimum of 46. The excluded pair ran at 65.97 FPS for the reference and 66.34 FPS for the change (`11642ce9e1`).
+
+All 7,844 intervals in the table were focused. There were no lost records or combined updates. The two builds averaged 48.31 and 48.03 actors and 95.63 and 95.81 active effect models. Mean protocol time across these intervals was 0.328 and 0.326 ms. The two reference walks ran at 64.877 and 65.562 FPS. The changed walks ran at 64.705 and 66.132 FPS. Travel, disconnect and rejoin passed. The repeatable saving was in the sender. These runs do not establish a client throughput gain.
+
 ### December 30 follow-up measurements
 
 **Walking crowd.** A fresh comparison of the first sustained logger build (`93fbf893`, based on `50314926`) with `3b8aa7e6` measured 59.59 and 65.39 FPS, a 9.7% improvement. The share of intervals at or above 18 ms fell by 50.4% relative to the reference. Doubling the reference would take 119.18 FPS. The updated mean is 6.90 ms above that frame budget. This repeat is separate from the morning result.
