@@ -37,8 +37,11 @@ static func _request(movement: Dictionary, clip_seconds: Callable, retained_seco
 	var previous_animation := -1
 	var use_raw_walk_stride := false
 	var scripted := int(gait.script) != 0
-	var rate := Motion.f(float(gait.rate))
-	var acceleration := Motion.f(float(gait.acceleration))
+	# Motion.f stores its input in one Vector3 lane. Use two independent
+	# lanes here, without changing the order of provider calls or arithmetic.
+	var inputs := Vector3(float(gait.rate), float(gait.acceleration), 0.0)
+	var rate := inputs.x
+	var acceleration := inputs.y
 	# SetBaseAnimation writes secondary WALK only for the admitted ordinary RUN code.
 	# The alternate request changes the displayed clip without changing that stored code.
 	if not scripted and animation == RUN and int(gait.secondary_animation) == WALK:
@@ -65,7 +68,8 @@ static func _request(movement: Dictionary, clip_seconds: Callable, retained_seco
 	var effective_rate := Motion.f(rate * Motion.f(float(gait.factor))) if scripted else rate
 	var speed := 0.0
 	if rate_length > 0.0:
-		speed = Motion.f(Motion.f(effective_rate / 1000.0) / Motion.f(Motion.f(stride * 1000.0) / rate_length))
+		var units := Vector3(effective_rate / 1000.0, stride * 1000.0, 0.0)
+		speed = Motion.f(units.x / Motion.f(units.y / rate_length))
 		if not scripted:
 			speed = Motion.f(speed * acceleration)
 	if not is_finite(speed):
@@ -95,9 +99,10 @@ static func _scaled_stride(movement: Dictionary, source_animation: int, walk_dis
 	const WALK_STRIDE := [2, 3, 84, 85]
 	if source_animation in LATERAL:
 		return Motion.f(0.8)
-	var scale := Motion.f(Motion.f(float(movement.get("scale", 1.0))) * Motion.f(float(movement.get("scale2", 1.0))))
-	var distance := walk_distance if source_animation in WALK_STRIDE else Motion.f(float(movement.get("runDistance", 0.0)))
-	return Motion.f(scale * distance)
+	var input := Vector3(float(movement.get("scale", 1.0)), float(movement.get("scale2", 1.0)),
+		walk_distance if source_animation in WALK_STRIDE else float(movement.get("runDistance", 0.0)))
+	var scale := Motion.f(input.x * input.y)
+	return Motion.f(scale * input.z)
 
 static func _milliseconds(seconds: Variant) -> float:
 	if not (seconds is float or seconds is int) or not is_finite(float(seconds)):

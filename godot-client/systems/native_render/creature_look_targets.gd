@@ -209,6 +209,11 @@ func _nearest_player(world, actor: int, state: Dictionary, origin: Vector3, forw
 	var best := -1
 	var distance := 5.0
 	for index in _point_count:
+		# The five-metre limit is strict. Ties keep the earlier roster entry.
+		# Only a closer point can change the selection and needs visibility.
+		var length := origin.distance_to(_points[index])
+		if not (length < distance):
+			continue
 		if _creatures[index]:
 			if not has_records and not has_controlled:
 				continue
@@ -218,10 +223,8 @@ func _nearest_player(world, actor: int, state: Dictionary, origin: Vector3, forw
 					continue
 			elif id == controlled and has_controlled and not _visible(flags):
 				continue
-		var length := origin.distance_to(_points[index])
-		if length < distance:
-			distance = length
-			best = index
+		distance = length
+		best = index
 	if best < 0:
 		return END
 	var result := _admit(world, _point_ids[best], _points[best] - origin, forward, 5.0)

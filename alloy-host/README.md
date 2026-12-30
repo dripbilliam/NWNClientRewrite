@@ -342,6 +342,19 @@ The same four-shadow exterior crowd ran with the temporary markers removed at 34
 
 Effect visuals averaged 0.037 ms less per interval. Actors averaged 47.93 and 48.10, with 96.00 and 95.78 active effect models. The world and UI request averaged 2.851 and 2.934 ms. The mean frame time decreased by 0.027 ms and slow intervals fell from 313 to 290. The small FPS difference is within the variation between individual runs.
 
+**Look targets and gait inputs, December 30.** Private sampling on the walking crowd (`a8a8d20d1e`) recorded 2,896 roster candidates, 363 nearest eligible points and 269 look requests in 63 sampled updates. The roster scan now checks the original strict distance limit before looking up visibility for a candidate. Only a closer visible point can displace the current winner. CX continues to own head movement. The gait provider groups independent single-precision conversions and retains every clip query, rounding step and callback in order.
+
+The [target test](../godot-client/tools/alloy/pose_select_check.gd) matched all 13 cases, including a tie, the range boundary and a change to visibility during the same frame. The [gait test](../godot-client/tools/alloy/gait_rounding_check.gd) matched the reference trace over 972 requests with live provider changes. The original 80 gait cases and 132 playback rows also matched. A separate attempt to reuse rig lookups showed little benefit and was discarded.
+
+In four alternating data checks, the two reference medians for 48 target selections were 62.77 and 63.06 µs. The changed medians were 57.95 and 56.96 µs. The corresponding medians for 16 gait requests were 47.88 and 47.99 µs before, 45.80 and 44.95 µs after. These measurements cover input preparation in isolation.
+
+| Outdoor walking crowd | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Pose inputs | Motion | Effect visuals |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Reference, `0799711139` and `6b73f854dd` | 3,939 | 60.069 | 65.58 | 15.25 | 270 (6.86%) | 26.60 ms | 2.598 ms | 1.328 ms | 1.730 ms |
+| Changed, `d50f4d4a5a` and `5e5938d8e3` | 3,947 | 60.040 | 65.74 | 15.21 | 270 (6.84%) | 27.96 ms | 2.621 ms | 1.260 ms | 1.729 ms |
+
+The live order was reference, changed, changed, reference. Each session used the full-width four-shadow setup above and passed travel and rejoin. All 7,886 covered intervals were focused. Mean actor counts were 47.53 and 48.06, with 95.67 and 95.91 effect models. Pose inputs averaged 54.7 and 54.5 µs per actor. The difference in sustained FPS is within run-to-run variation. Both builds logged 270 intervals of at least 18 ms.
+
 **What changed in #22.** In `p3-rigdiag-ee5d0e9cd`, about 47 repeated base animation requests per walking frame took 2.91 ms. Finding equipment and dispatching the requests before the main body took 1.53 ms. An actor’s piece indices and attachment scopes are fixed for a given binding. NWNAnalog indexes the existing part records at successful admission and releases those lists at withdrawal. The robe, cloak, wielded items, tail, wings and body still receive their requests in the original order. CX still resolves add-ins and clips and runs its live queue and synchronous callbacks. Repeating a request can change playback, so none are suppressed.
 
 In the follow-up diagnostic `p3-afterdiag-da4004ced`, 47.6 repeated requests per walking frame took 1.27 ms. The equipment portion fell to 0.11 ms and total pose input time fell from 4.95 to 3.24 ms. These diagnostic figures include extra timing calls. The comparison below excludes both instrumented runs.
