@@ -67,6 +67,36 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### December 30 cumulative verification
+
+**Crowded gameplay averaged 58.42 FPS on the reference and 65.31 FPS on the update.** That is a 1.118× speedup. The share of intervals taking at least 18 ms fell by 11.59 percentage points, or 62.4% relative to the reference. Twice the reference speed would be 116.83 FPS, or 8.56 ms per frame. The measured 15.31 ms leaves 6.75 ms to remove. This confirms an improvement on the controlled route. It does not establish a twofold gain or predict the exact FPS in a live multiplayer session.
+
+We compared [the first sustained logger on the spell catalog baseline](https://github.com/dripbilliam/NWNClientRewrite/commit/93fbf8933fa4cb29fb36fa62a9e138297134719e) with [the latest movement and bridge changes](https://github.com/dripbilliam/NWNClientRewrite/commit/3c40cd45241af1646be2a12148ed02cffd9cdc56). Each private copy matched its commit across 3,082 reference or 3,102 updated source, project and launch files. All runs used native CX v0.18.6 with its Rust library, the same uncapped 3440×1369 secondary-monitor setup, four active point shadow maps and four sun cascades. The extra diagnostic timers used below were absent. Each trial ran in its own live DensePerf session on loopback. No player recording or replay was used.
+
+| Outdoor walking crowd | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Pose inputs | Motion | Effect visuals |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Reference, `0d596d1521` and `0b24bcb753` | 3,509 | 60.068 | 58.42 | 17.12 | 652 (18.58%) | 32.17 ms | 2.930 ms | 1.576 ms | 2.705 ms |
+| Changed, `b641968ddc` and `029e31199c` | 3,921 | 60.040 | 65.31 | 15.31 | 274 (6.99%) | 29.30 ms | 2.615 ms | 1.282 ms | 1.716 ms |
+
+The updated build ran first and last. Throughput improved in both pairs, from 58.68 to 65.24 FPS and from 58.15 to 65.37 FPS. We repeated the second pair because the updated walk ended at 45 actors, below the minimum of 46. The excluded pair measured 58.51 FPS (`d3134852cc`) and 66.90 FPS (`764466a2ac`). The accepted trials averaged 48.25 and 47.69 actors, 815.3 and 805.8 animated pieces, and 96.00 and 95.83 active effect models. Piece counts and model counts are separate from the number of actors or active spells.
+
+**Where the remaining time goes.** Main-thread CPU time fell from 16.97 to 15.16 ms. The largest measured reduction was in effect visuals, at 0.99 ms per frame. CX recorded 11.04 ms of elapsed graphics time across the 4,696 updated presentations in the longer walks, including partial coverage windows. The deferred point-light dispatch, water and post-processing accounted for 3.64, 1.91 and 1.46 ms respectively. CPU and GPU times overlap.
+
+Protocol work averaged 0.320 ms across the updated crowd intervals. It exceeded 2 ms in 54 of the 57 saved incident peaks. The worst interval, 29.30 ms at frame 2978 in `b641968ddc`, included 14.398 ms after presentation and 0.014 ms of protocol work. The incident logger saves selected peaks. The slow-frame counts in the tables come from the complete coverage windows.
+
+**Light control.** Each session held 21 actors, 352 animated pieces and zero active effect models. The reference ran first and last. CPU time fell by 0.40 ms but the share of slow intervals rose by 0.26 percentage points. The light-scene pacing issue remains open.
+
+| Light control | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Main-thread CPU |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Reference, `769772a73a` and `d2ef29b1a8` | 4,229 | 60.048 | 70.43 | 14.20 | 1,391 (32.89%) | 36.11 ms | 8.48 ms |
+| Changed, `c53cd3bda6` and `9cef915aa0` | 4,259 | 60.053 | 70.92 | 14.10 | 1,412 (33.15%) | 33.70 ms | 8.08 ms |
+
+All 58 recorded light-scene peaks on the updated build spent over 4 ms combined after presentation and between updates. Of those peaks, 56 took at least 25 ms and followed intervals under 9 ms. The updated averages across full coverage were 2.33 ms after presentation and 3.75 ms between updates.
+
+**Installed client.** The workspace launcher passed entry, area travel, disconnect and rejoin with a private profile and the verified v0.18.6 installation (`2a7c1468e6`). This stock route averaged 48.3 actors, 816.3 animated pieces and no active effect models. It ran at 75.26 FPS or 13.29 ms per frame over 2,259 focused intervals in 30.015 seconds. Of these, 154 took at least 18 ms (6.82%). The worst was 38.075 ms at frame 1395, including 23.643 ms between updates. Before the latest movement change the same launcher route (`10602fd573`) measured 75.88 FPS and 5.62% slow. These two single runs were about 40 minutes apart. They warrant continued pacing checks.
+
+We independently recalculated the tables and latest launcher result from 27 complete ten-second windows in nine sessions. All 18,177 intervals were focused. No coverage records were lost and no intervals combined multiple updates. We excluded startup, unfocused frames, menus, loading, travel and incomplete windows from throughput. The session records verified both visits and the render settings. These checks do not establish visual parity in every scene.
+
 ### December 30 movement checks
 
 On the outdoor route, the [movement controller](../godot-client/systems/native_data/native_client_support.gd) now constructs the second vertical ray only when the first misses. The endpoints keep the original precision. The [scene adapter](../godot-client/systems/native_render/native_client_support_scene.gd) continues to call the scope and readiness providers on each boundary. When the provider returns the same read-only three-field success record, the adapter reuses the validated revision. A replacement, a mutable record or a malformed response goes through validation. The expected revision and the world lifetime are always checked.
