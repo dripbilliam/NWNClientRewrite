@@ -67,6 +67,21 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### December 30 baseline recheck
+
+**Crowded walking improved from 59.26 to 65.18 FPS (1.10×).** The slow-frame rate fell by 56.1% relative to the reference. Doubling this reference would require 118.52 FPS or 8.44 ms per frame. The measured 15.34 ms leaves 6.90 ms to remove.
+
+We compared the [first sustained logger build](https://github.com/dripbilliam/NWNClientRewrite/commit/93fbf8933fa4cb29fb36fa62a9e138297134719e) directly with [the current runtime](https://github.com/dripbilliam/NWNClientRewrite/commit/128037f8114ba869db00ab5a5baa3d15f0d267c3). The original ran first and last. Both pairs improved, from 59.88 to 64.98 FPS and from 58.65 to 65.39 FPS. We checked 3,082 reference and 3,102 updated files against their commits. All four private DensePerf sessions used the same uncapped 3440×1369 secondary screen, four active point shadow maps and four sun cascades.
+
+| Walking crowd | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Main-thread CPU |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Reference, `cb0f5110ea` and `7f9bedee93` | 3,558 | 60.038 | 59.26 | 16.87 | 542 (15.23%) | 29.089 ms | 16.70 ms |
+| Updated, `b2e8f1e1bd` and `d785f27bd2` | 3,915 | 60.060 | 65.18 | 15.34 | 262 (6.69%) | 25.985 ms | 15.25 ms |
+
+Across the 12 complete ten-second windows, the reference and update averaged 48.03 and 48.20 actors, 811.3 and 813.9 animated pieces and 95.22 and 95.80 active effect models. All 7,473 intervals were focused. No records were lost and no updates were combined. All four sessions passed travel, disconnect and rejoin. We excluded startup, menus, travel, loading and partial windows.
+
+Effect processing fell from 2.605 to 1.789 ms, pose inputs from 2.908 to 2.618 ms and motion from 1.519 to 1.333 ms. Protocol work averaged 0.335 ms on the updated build and exceeded 2 ms in 50 of 56 saved peaks. Its worst frame (`d785f27bd2`, frame 841) spent 10.968 ms after presentation and 0.016 ms on protocol work. Over the longer walks, CX reported 11.04 ms of graphics time across 4,701 updated presentations. Graphics and CPU work overlap. These results cover the controlled route. The [light-scene waits](#december-30-ui-queue-measurements) and the gap to 2× remain open.
+
 ### December 30 effect clock measurements
 
 **The effect clock change reduced the cost of checking a model with no program.** In [the phase owner](../godot-client/systems/visual_phases.gd), a bound model can check the live array of three absent program IDs at once. This only applies to the original phase script. Derived readers keep their calls in order, including any change to a later slot. Other representations keep the original 16-bit conversions. The check never retains a previous frame's program list. The same clock, sound, model timers, retirement checks and CX renderer remain active.
