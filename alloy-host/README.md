@@ -67,6 +67,32 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### December 30 normal processor count
+
+**The walking crowd improved from 58.82 to 65.43 FPS (1.11×).** The proportion of frames taking at least 18 ms fell from 15.71% to 6.41%, a relative reduction of 59.2%. Both pairs improved. The 2× target for this reference is 117.63 FPS or 8.50 ms per frame. The gap is still 6.78 ms.
+
+**Launch conditions.** The [earlier comparison](#december-30-baseline-recheck) set `DOTNET_PROCESSOR_COUNT=4` on both builds. The normal launcher does not set that variable. It can affect CX worker counts, including the limit in `Core/StagePool.cs`. We ran this entire comparison without the override, checking that each launching process saw 24 logical processors. That count does not imply 24 rendering threads. No player settings changed. The results below use only the new sessions.
+
+We checked 3,082 files against the [first sustained logger](https://github.com/dripbilliam/NWNClientRewrite/commit/93fbf8933fa4cb29fb36fa62a9e138297134719e) and 3,103 against [the updated client](https://github.com/dripbilliam/NWNClientRewrite/commit/00a96262b46ccad0676cbb8a1fb5c43d9b9f36f3). Both routes ran original, updated, updated, original on the private loopback DensePerf server. Each used the uncapped 3440×1369 secondary display with four active point shadow maps and four sun cascades.
+
+| Route and build | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Main-thread CPU |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Crowd, original | 3,532 | 60.051 | 58.82 | 17.00 | 555 (15.71%) | 29.55 ms | 16.89 ms |
+| Crowd, updated | 3,930 | 60.063 | 65.43 | 15.28 | 252 (6.41%) | 30.10 ms | 15.16 ms |
+| Light, original | 4,238 | 60.078 | 70.54 | 14.18 | 1,397 (32.96%) | 33.38 ms | 8.37 ms |
+| Light, updated | 4,249 | 60.031 | 70.78 | 14.13 | 1,405 (33.07%) | 34.94 ms | 8.18 ms |
+| Installed launcher, stock | 2,260 | 30.020 | 75.28 | 13.28 | 168 (7.43%) | 32.36 ms | 12.29 ms |
+
+**Crowd.** The first pair measured 58.37 versus 64.63 FPS and the second 59.26 versus 66.23 FPS. The original averaged 47.61 actors, 804.1 animated pieces and 96 active effect models. The update averaged 47.77 actors, 806.9 pieces and 96 models. Mean effect processing went from 2.694 to 1.726 ms, pose inputs from 2.910 to 2.606 ms, actor publication and scene advance from 2.192 to 2.080 ms and motion from 1.539 to 1.299 ms.
+
+Protocol work averaged 0.325 ms on the update and took over 2 ms at 50 of 54 saved incident peaks. The worst interval (`741239f648`, frame 2316) included 14.441 ms after presentation but only 0.015 ms in protocol, no texture retry and no measured GC pause. CX recorded 11.08 ms of graphics time over 4,704 updated presentations spanning the longer walks. CPU and GPU work overlap. Both measured times are above the 8.50 ms target.
+
+**Light and installed checks.** The light route held 21 actors, 352 animated pieces and zero active effect models. The difference in throughput was small, and the [recurring UI wait](#december-30-ui-queue-measurements) persists. The installed client passed on a different route with 47.61 actors and zero active effect models.
+
+All nine sessions passed travel, disconnect and rejoin. We checked 27 complete ten-second windows with 18,209 focused intervals and no lost records or merged updates. Windows reused a process ID, so we matched every raw Alloy log to both its process ID and the interval between engine start and the trial report. Startup, partial windows, menus, travel and loading are excluded. The crowd runs in order were `2769ce2e60`, `b4ddcd6dff`, `741239f648`, `74ea95411c`. Light runs were `c1db0d1b29`, `8101f3cc5a`, `564ce4627d`, `b8df78d977`. The installed run was `4b33ebc787`.
+
+**Separate bridge experiment.** A private native extension measured the cost of passing the seven animation arguments and returning the clip name, with no CX animation or drawing involved. Godot's UTF-8 call returns the full byte count even when the buffer is smaller. Supplying 64 bytes on the first call avoided a second encoding for short names. Both versions passed 30 cases including non-ASCII text and the 131,072-byte limit. In four runs with the original first and last, the median over 48 batches of 32,000 calls per version fell from 0.364 to 0.325 µs per call. Even 200 such calls would save less than 0.008 ms. Neither probe nor change was installed.
+
 ### December 30 scenery updates
 
 **The world receiver spends less time on moving actors. The live walks show no clear FPS gain.** When no prepared metadata is active, only a placeable can contribute to the static scenery counts. The [world receiver](../godot-client/systems/native_render/live_world.gd) can give other types their usual zero contribution directly. It also avoids a progress scan when both the flags and reason are empty and avoids building a temporary record for an already stamped zero. It still removes any previous contribution for that ID, updates the streaming schedule and publishes the actual row. CX, movement, callback order and snapshot acknowledgments are unchanged.
