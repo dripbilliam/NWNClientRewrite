@@ -31,6 +31,7 @@ var container_serial:=0
 var view_serial:=0
 var request_serial:=0
 var pending: Dictionary={}
+var _container_steps: Array[Dictionary] = []
 var closed:=false
 var notice_text:=""
 var stats:={"commands":0,"rejected_results":0,"errors":[],"native_only":true}
@@ -65,6 +66,7 @@ func _alloy_visibility(phase: StringName) -> void:
 		if store.get("open",false):
 			ui.blocked_store_generation=int(store.generation)
 			if phase==&"close": send_command({"kind":"native-store","operation":"close","storeGeneration":int(store.generation)})
+		_container_steps.clear()
 		item_context.cancel()
 		stack_dialog.cancel()
 		_update_merchant()
@@ -81,6 +83,7 @@ func _reset_session() -> void:
 	item_context.cancel()
 	stack_dialog.cancel()
 	pending.clear()
+	_container_steps.clear()
 	page=0
 	container_page=0
 	notice_text=""
@@ -113,7 +116,9 @@ func update_inventory(raw: Dictionary) -> void:
 		alloy_inventory.observe_inventory()
 		return
 	var changed_container: bool=int(containers.get("C",INVALID))!=old_container or inventories.get("C",{}).get("receipt")!=old_inventories.get("C",{}).get("receipt")
-	if changed_container: container_serial+=1
+	if changed_container:
+		container_serial+=1
+		_container_steps.clear()
 	if int(containers.get("C",INVALID))!=old_container: container_page=0
 	if not ui.wanted and ((store.get("open",false) and int(store.generation)>ui.blocked_store_generation) or (changed_container and int(containers.get("C",INVALID))!=INVALID)):
 		ui.open()
@@ -165,7 +170,7 @@ func summary(actor: Dictionary) -> Dictionary:
 	return {"gold":combat.get("field898"),"weight":floorf(Vector3(float(weight)/10,0,0).x+0.5) if weight!=null else null,"capacity":int(Vector3(float(capacity)/10,0,0).x+0.5) if capacity!=null and str(capacity).is_valid_float() else null}
 func _update_merchant() -> void:
 	store_skin.observe_inventory()
-	set_process(not pending.is_empty())
+	set_process(not pending.is_empty() or not _container_steps.is_empty())
 
 func merchant_hover(id: int) -> void:
 	if window_role=="primary" and store.get("open",false):
@@ -174,7 +179,15 @@ func merchant_hover(id: int) -> void:
 func _process(_delta: float) -> void:
 	if closed: return
 	_settle_pending_items()
-	set_process(not pending.is_empty())
+	set_process(not pending.is_empty() or not _container_steps.is_empty())
+
+# A turn changes which repository the server publishes. Keep CX's ordered
+# turns behind an outstanding deposit into this opening until its reply and
+# source update. CX still chooses every turn, including wrap and refresh.
+func _deposit_in_flight(receipt: int) -> bool:
+	for action in pending.values():
+		if action.get("deposit") == receipt: return true
+	return false
 
 func _settle_pending_items() -> void:
 	for id in pending.keys():
@@ -195,6 +208,13 @@ func _settle_pending_items() -> void:
 				pending[id].operation="equip"; pending[id].at=Time.get_ticks_msec(); send_command({"kind":"item-action","itemId":id,"operation":"equip","slot":int(pending[id].slot)})
 		if Time.get_ticks_msec()-int(pending[id].at)>6000:
 			pending.erase(id); notice_text="The server has not confirmed that item action."
+
+	if _container_steps.is_empty() or _deposit_in_flight(_container_steps[0].containerReceipt): return
+	var turns := _container_steps
+	_container_steps = []
+	for turn in turns:
+		if turn.targetId == active_container_id() and turn.containerReceipt == inventories.get("C", {}).get("receipt"):
+			send_command(turn)
 
 func _source_departed(id: int, source: Dictionary) -> bool:
 	var item: Dictionary = objects.get(id, {})
@@ -252,6 +272,14 @@ func current_bag_source(cell: Dictionary) -> bool:
 			and bag.get("inventoryAdmission", 0) > 0 and bag.inventoryAdmission == open.get("ownerAdmission")
 
 func send_command(value: Dictionary) -> void:
+	if value.kind == "inventory-container":
+		if value.operation in ["close", "use"]:
+			_container_steps.clear()
+		elif value.operation in ["next", "previous"] and value.has("containerReceipt") \
+				and (not _container_steps.is_empty() or _deposit_in_flight(value.containerReceipt)):
+			_container_steps.append(value)
+			set_process(true)
+			return
 	# Confirmation, radial commands and CX drops share the same pending item.
 	# A positioned CX purchase already has its server coordinates from StoreCell.
 	var transaction: bool = value.get("kind") == "native-store" and value.get("operation") in ["buy", "sell", "identify"]
@@ -272,6 +300,12 @@ func send_command(value: Dictionary) -> void:
 		if value.has("targetItemId"): value.targetCell = _action_cell(int(value.targetItemId))
 		if value.has("destinationId") and int(value.destinationId) == int(containers.get("C", INVALID)) and int(value.destinationId) != INVALID:
 			value.destinationReceipt = inventories.get("C", {}).get("receipt", -1)
+			if value.destinationReceipt > 0 and value.get("operation") in ["move", "unequip"] and source.get("channel") in ["R", "I"]:
+				var deposit_id := int(value.itemId)
+				if pending.get(deposit_id, {}).has("request_id"): return
+				if not pending.has(deposit_id):
+					pending[deposit_id] = {"at":Time.get_ticks_msec(), "operation":value.operation}
+				pending[deposit_id].deposit = value.destinationReceipt
 	if window_role=="alternate":
 		if value.get("kind","") not in ["inventory-open","inventory-close","inventory-page"]:stats["rejected_alternate_commands"]=int(stats.get("rejected_alternate_commands",0))+1;return
 		value.merge({"inventoryRole":"alternate","ownerId":displayed_owner(),"windowSerial":window_serial,"inventoryReceipt":window_receipt},true)
@@ -286,7 +320,7 @@ func send_command(value: Dictionary) -> void:
 		# The server can accept a transfer before it publishes the changed
 		# repository row. Keep the old source disabled until both arrive.
 		if not cell.is_empty() and (action.operation == "drop" or
-				action.operation == "move" and (value.get("destinationId", controlled_id) != cell.ownerId or
+				action.operation in ["move", "unequip"] and (value.get("destinationId", controlled_id) != cell.ownerId or
 				value.get("y", 255) != 255 and (value.y != cell.y or value.get("x", 255) != cell.x))):
 			action.departing = cell
 	if not pending.is_empty(): set_process(true)
@@ -463,5 +497,6 @@ func close() -> void:
 	ui.reset()
 	if window_role=="alternate": objects={}
 	else: objects.clear()
+	_container_steps.clear()
 	inventories.clear(); containers.clear(); pending.clear()
 func _exit_tree() -> void: close()
