@@ -3,8 +3,6 @@ extends "res://tools/alloy/playback_gameplay_check.gd"
 var _wrist_trace: Array = []
 var _mismatches := {}
 var _stock_motion := "--stock-motion" in OS.get_cmdline_user_args()
-var _run_wrist := {}
-var _reach := 0.0
 var _spent_robe_ticks := 0
 var _shared_keys := 0
 
@@ -84,18 +82,15 @@ func _playback_tick(stage: String, delta: float) -> void:
 	_compare(stage + " wrist", rendered.is_finite(), draw.hand)
 	if stage == "strike" and int(draw.tick) in [18,22,26,30,38,46,54,60]:
 		_shared_keys += 1
-	var local := rendered - _actor.global_position
-	if stage == "run":
-		_run_wrist[int(draw.tick)] = local
-	if stage == "strike" and _run_wrist.has(int(draw.tick)):
-		_reach = maxf(_reach, local.distance_to(_run_wrist[int(draw.tick)]))
+	# PlaybackCheck compares wrist displacement and blade pixels on the
+	# same pair of CX phases, including the withdrawal and reentry check.
 
 func _playback_removed() -> void:
 	if _presenter == null: return
 	if not _failed:
 		print("Playback wrist trace ", JSON.stringify(_wrist_trace))
-		print("Playback frames ", _samples, " stock ", _stock_motion, " strike displacement ", _reach)
-		_check(_samples == 207 and _shared_keys == 8 and _mismatches.is_empty() and _reach > 0.1
+		print("Playback frames ", _samples, " stock ", _stock_motion)
+		_check(_samples == 207 and _shared_keys == 8 and _mismatches.is_empty()
 			and _presenter.actor_count() == 0, "playback mismatches or motion " + str(_mismatches.size()))
 		_draw_playback("removed", 0.0)
 	_close_playback()

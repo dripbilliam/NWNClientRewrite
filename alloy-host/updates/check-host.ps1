@@ -103,6 +103,7 @@ foreach ($relative in $files) {
 function Invoke-IntegratedHostCheck([string]$Name, [string[]]$Proof, [string[]]$Options = @()) {
     $log = Join-Path $run "$Name.txt"
     if ($Options -contains '--authored') { $log = Join-Path $run "$Name-authored.txt" }
+    if ($Options -contains '--churn') { $log = Join-Path $run "$Name-churn.txt" }
     $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = [guid]::NewGuid().ToString('N')
     if ($Options -contains '--sky-engine') {
         $profileDir = Join-Path $bin "host-data/profile-checks/$env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID"
@@ -283,6 +284,27 @@ try {
 
     Invoke-IntegratedHostCheck 'creation_bindings_check' @('Alloy bindings verified across 17 creation and 9 level-up panels, refusal, reopening and teardown')
     Invoke-IntegratedHostCheck 'wardrobe_pixels_check' @('Alloy remote equipment arrival verified', 'Installed equipment gameplay verified')
+    # Compare like disclosure histories. CX adjusts stride only while it owns
+    # the actor. The late case also verifies both clocks at readmission.
+    foreach ($scriptName in 'playback_pixels_check', 'playback_late_check') {
+        $marker = if ($scriptName -eq 'playback_pixels_check') { 'Alloy playback pixels verified' } else { 'Alloy late playback verified' }
+        $proof = @($marker, 'Installed actor playback gameplay verified')
+        Invoke-IntegratedHostCheck $scriptName $proof @('--', '--procedural')
+        Invoke-IntegratedHostCheck $scriptName $proof @('--', '--procedural', '--churn')
+        $comparison = Join-Path $run "$scriptName-churn.txt"
+        $removed = @(Select-String -LiteralPath $comparison -Pattern '^Withdrew animated door before frame (\d+)$')
+        if ($removed.Count -ne 16) { throw "Missing door removals in $scriptName." }
+        for ($i = 0; $i -lt $removed.Count; ++$i) {
+            if ([int]$removed[$i].Matches[0].Groups[1].Value -ne 5 + 2 * $i) { throw "Unexpected door removal in $scriptName." }
+        }
+        $traces = foreach ($path in (Join-Path $run "$scriptName.txt"), $comparison) {
+            $trace = @(Select-String -LiteralPath $path -Pattern '^Playback wrist trace (.*)$')
+            if ($trace.Count -ne 1) { throw "Missing wrist trace in $path." }
+            $trace[0].Matches[0].Groups[1].Value
+        }
+        $samples = $traces[0] | ConvertFrom-Json
+        if ($samples.Count -ne 67 -or $traces[0] -cne $traces[1]) { throw "Door removal changed $scriptName wrist output." }
+    }
     $crowdProof = @('Refused last weapon part after robe admission and rolled back',
         'Alloy installed creature pixels verified', 'Installed creature gameplay verified')
     Invoke-IntegratedHostCheck 'creature_pixels_check' $crowdProof @('--', '--crowd', '--skins')

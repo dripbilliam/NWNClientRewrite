@@ -12,6 +12,7 @@ const BACKEND := Presenter.BACKEND
 var _presenter: Presenter
 var _samples := 0
 var _churn := "--churn" in OS.get_cmdline_user_args()
+var _churn_tick := 0
 var _bound_check := "--bound" in OS.get_cmdline_user_args()
 var _procedural := _bound_check or "--procedural" in OS.get_cmdline_user_args()
 var _robe := -1
@@ -72,6 +73,16 @@ func _check_cold() -> bool:
 				"secondary animation player"): return false
 	return true
 
+# Keep the same removal order for the continuously visible and returning
+# actor. The latter counts wrist samples only after it returns.
+func _withdraw_doors() -> bool:
+	_churn_tick += 1
+	if _churn_tick >= 5 and _churn_tick <= 35 and _churn_tick % 2 == 1:
+		var index := (_churn_tick - 5) >> 1
+		if not _ok(ClassDB.class_call_static(BACKEND, &"remove", GENERATION, 103 + index)): return false
+		print("Withdrew animated door before frame ", _churn_tick)
+	return true
+
 func _publish_playback(stage: String, delta: float) -> bool:
 	if _failed: return false
 	if _presenter == null and not _open_playback(): return false
@@ -79,10 +90,7 @@ func _publish_playback(stage: String, delta: float) -> bool:
 		var stats := _playback_stats()
 		_draws_before = stats.draws
 		_listeners_before = stats.cxCallbacks
-	if _churn and _samples >= 4 and _samples < 36 and _samples % 2 == 0:
-		var index := (_samples - 4) >> 1
-		if not _ok(ClassDB.class_call_static(BACKEND, &"remove", GENERATION, 103 + index)): return false
-		print("Withdrew animated door before frame ", _samples + 1)
+	if _churn and not _withdraw_doors(): return false
 	if not _check(_presenter._sync_actors(_world, delta) and _presenter.owns_actor(WIZARD_ID, _actor),
 			"playback publication " + _presenter._fault): return false
 	if stage == "initial":
@@ -142,6 +150,7 @@ func _removed() -> void:
 	if not _failed: print("Installed actor playback gameplay verified")
 
 func _ticks(stage: String, frames: int) -> void:
+	var last_strike := 0.0
 	for frame in frames:
 		if _failed: return
 		if stage in ["run", "strike", "recover"]:
@@ -175,11 +184,18 @@ func _ticks(stage: String, frames: int) -> void:
 					var rate := 1.0
 					if _procedural and rows.size() == 2:
 						rate = float(rows[1][2]) / 1.2
+					# A returned actor brings a partial strike into CX. Its new rate
+					# applies to this advance, never to the undisclosed ticks. The
+					# attached robe can report a different rate at the same time.
+					var expected := (frame + 1) * STEP
+					if _procedural and bound:
+						expected = minf(1.0, last_strike + STEP * rate) if index == 0 else last_strike
 					if not _check(rows.size() == 2 and rows[0][0] == STRIKE and rows[0][1] == 9
 							and rows[1][0] == "run" and rows[1][1] == 0 and is_equal_approx(rows[0][5], 0.25)
 							and absf(rows[0][2] - rate) < 0.0001
-							and absf(rows[0][3] - minf(1.0, (frame + 1) * STEP * rate)) < (0.021 if _procedural else 0.0001),
-							"CX strike phase " + str([index,frame,rows])): return
+							and absf(rows[0][3] - expected) < 0.0001,
+							"CX strike phase " + str([index,frame,expected,rows])): return
+					if index == 0: last_strike = rows[0][3]
 			else:
 				for member in _members:
 					_check(member.has_only_overlay(STRIKE)
@@ -275,6 +291,9 @@ func _exercise() -> void:
 			"two running cycles"): return
 	_before_strike()
 	if _failed: return
+	# During a withdrawal the received gameplay clips continue at their
+	# requested rates. Only a disclosed CX actor has a paced stride.
+	var continuous: bool = _actor.rigs._actor_events_bound
 	_cues.clear()
 	# The target is undisclosed. Observe the attacker's actual authored Hit
 	# callbacks without creating a stand-in victim or synthesizing damage.
@@ -283,11 +302,11 @@ func _exercise() -> void:
 		"records":[{"type":1,"duration":1000,"ranged":0,"targetId":0x7f000000,
 			"result":0,"damage":0,"reaction":0,"weaponAttackType":1}]}]})
 	_ticks("strike", 60)
-	_check(_base("run", 1.2, 0.4, 0.063248) == run, "moving strike restarted run")
+	_check(_base("run", 1.2, 0.4, 0.063248 if continuous else 0.021372) == run, "moving strike restarted run")
 	# Allow the .25 s transition and final Done callback to retire
 	# before checking both owners.
 	_ticks("recover", 18)
-	_check(_base("run", 1.2, 0.76, 0.48123) == run, "strike recovery restarted run")
+	_check(_base("run", 1.2, 0.76, 0.481230 if continuous else 0.439354) == run, "strike recovery restarted run")
 	if _actor.rigs._actor_events_bound:
 		for index in [0, _robe]:
 			var rows := _native_runs(index)

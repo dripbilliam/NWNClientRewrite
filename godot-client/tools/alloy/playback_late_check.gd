@@ -37,17 +37,28 @@ func _check_sealed() -> bool:
 func _playback_tick(stage: String, delta: float) -> void:
 	if _failed: return
 	if _presenter == null and not _open_playback(): return
+	if _churn and not _withdraw_doors(): return
 	if stage == "run": _run_ticks += 1
 	if stage == "strike": _strike_ticks += 1
 	var reveal := stage == "strike" and _strike_ticks == REVEAL_TICK
-	if reveal and not _check(_actor.set_renderer_disclosure_opacity(1.0), "redisclosure"): return
+	var incoming := []
+	if reveal:
+		for owner in _members:
+			incoming.append([owner.retained_clip_time(STRIKE), owner.time])
+		if not _check(_actor.set_renderer_disclosure_opacity(1.0), "redisclosure"): return
 	if not _sync_disclosure(stage != "strike" or _strike_ticks >= REVEAL_TICK, delta): return
 	# A cold first draw has no environment probe. Match all 140 preceding
 	# frames so the blade and robe have the same reflection inputs.
 	if _strike_ticks < REVEAL_TICK:
 		if not _draw_playback("hidden" if stage == "strike" else stage, delta): return
 	if _strike_ticks < REVEAL_TICK: return
-	if reveal and not _check_sealed(): return
+	if reveal:
+		if not _check_sealed(): return
+		for i in incoming.size():
+			var rows := _native_runs(0 if i == 0 else _robe)
+			if not _check(rows.size() == 2 and absf(rows[0][3] - incoming[i][0]) < 0.0001
+					and absf(rows[1][3] - incoming[i][1]) < 0.0001,
+					"reentry clocks " + str([i, incoming[i], rows])): return
 	var label := "late" if reveal else "continued"
 	if not _draw_playback(label, delta): return
 	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))

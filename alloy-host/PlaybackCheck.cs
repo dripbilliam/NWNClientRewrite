@@ -34,8 +34,11 @@ internal sealed partial class LiveArea
     private int _phaseFrame;
     private int _fullWeightSamples;
     private float _maxSamplingError;
-    private float _runPhase;
-    private int _runBladePixels;
+    private float _maxFootOffset;
+    private readonly record struct BladeFrame(int Frame, float Phase, float Length, Vector3 Wrist, int Upright, int Side);
+    private List<BladeFrame>? _running;
+    private BladeFrame? _slash;
+    private float _slashTime;
     private bool _procedural;
     private string CapturePrefix => _procedural ? "playback-active" : "playback";
 
@@ -85,9 +88,20 @@ internal sealed partial class LiveArea
         {
             Require(_playbackHandles.Length == 15 && _playbackHandles.All(o => !SceneDb.Objects.Valid(o)) &&
                 ActorCount == 0 && ActorParts == 0 && vk.Faults == 0, "retained models or Vulkan faults");
+            VerifyBlade(log);
             PlaybackSample = null;
             Require(_playbackFrame == 207 && _fullWeightSamples > 100, "incomplete camera or pose samples");
+#if NWNANALOG_STANDALONE
+            if (_procedural)
+            {
+                var pose = RustHost.TakePoseCheck();
+                log.Info($"Playback 23 native pose {pose}, corrected foot {_maxFootOffset}, wrist {_maxSamplingError}");
+                Require(pose is { Steps: > 0, Strided: > 0, Followed: > 0, Tiles: > 0 }, "missing procedural pose work");
+                Require(_maxFootOffset > .005f, "no procedural change to the moving feet");
+            }
+#else
             if (_procedural) Require(_maxSamplingError > .005f, "expected CX to modify the raw pose");
+#endif
             log.Info($"Playback 23 retired after {_playbackFrame} frames, {_fullWeightSamples} full-weight samples, largest offset from authored wrist {_maxSamplingError}");
             return;
         }
@@ -107,6 +121,9 @@ internal sealed partial class LiveArea
             else if (stage == "procedural")
             {
                 _procedural = true;
+#if NWNANALOG_STANDALONE
+                RustHost.TakePoseCheck();
+#endif
                 stage = "initial";
                 Require(RustHost.AnimPoseArmed() && CX.Services.Anim.AnimKnobs.Stride.V &&
                     CX.Services.Anim.AnimKnobs.SyncAttach.V && CX.Services.Anim.AnimKnobs.FootIk.V,
@@ -179,34 +196,58 @@ internal sealed partial class LiveArea
         Require(DbAnim.RunCount(root) > 0, "empty body");
         int current = DbAnim.RunSlot(root, 0);
         var animation = DbAnim.RunAnim(current)!;
+        DbAnim.PoseWorld(hand, out var solved, out _);
+        Require(Vector3.Distance(wrist, solved) < .0002f, "stale corrected arm");
         if (DbAnim.RunBlend(current) == 1f && animation.Name is "walk" or "run" or "1hslasho")
         {
-            DbAnim.PoseWorld(hand, out var solved, out _);
-            Require(Vector3.Distance(wrist, solved) < .0002f, "stale corrected arm");
             var reference = DbAnim.SampledPos(hand, animation, DbAnim.RunTime(current), DbAnim.RunPosScale(current));
             float error = Vector3.Distance(wrist, Vector3.Transform(reference, SceneDb.ObjWorld[root.Index]));
             if (_procedural) Require(float.IsFinite(error), "invalid corrected wrist");
             else Require(error < .001f, $"CX wrist differs from its keyed arm by {error} in {animation.Name}");
             _maxSamplingError = Math.Max(_maxSamplingError, error);
+#if NWNANALOG_STANDALONE
+            // On level, straight motion CX need not deflect the wrist. Compare
+            // the planted feet against the same authored sample during gait.
+            if (_procedural && (animation.Name is "walk" or "run") && DbAnim.RunCount(root) == 1)
+            {
+                PoseService.Bones bones = default;
+                PoseRig.FindBones(root, RigMap.Stock, ref bones);
+                Require(bones.Legs, "missing leg chain");
+                foreach (var foot in new[] { bones.LFoot, bones.RFoot })
+                {
+                    int part = PoseRig.Index(foot);
+                    Require(SceneDb.Parts.LiveAt(part) && SceneDb.PartObj[part] == root, "missing foot");
+                    DbAnim.PoseWorld(part, out var placed, out _);
+                    Require(Vector3.Distance(placed, SceneDb.PartWorld[part].Translation) < .0002f, "stale foot");
+                    var keyed = DbAnim.SampledPos(part, animation, DbAnim.RunTime(current), DbAnim.RunPosScale(current));
+                    float offset = Vector3.Distance(placed, Vector3.Transform(keyed, SceneDb.ObjWorld[root.Index]));
+                    Require(float.IsFinite(offset), "invalid foot placement");
+                    _maxFootOffset = Math.Max(_maxFootOffset, offset);
+                }
+            }
+#endif
             ++_fullWeightSamples;
         }
-        if ((_phaseFrame == 30 && stage is "run" or "strike") || (_phaseFrame == 18 && stage == "continued"))
+        if (stage == "run" || ((stage is "strike" or "continued") && animation.Name == "1hslasho"))
         {
-            DbAnim.GetAnimation(root, "run", out var phase, out float length);
-            Require(length > 0 && phase > 0, "lost running base");
-            // At the same gait phase, the slash extends the blade across
-            // the right side of the view. During the run it is upright.
-            int side = BladePixels(pixels, 395, 172, 512, 226);
-            int upright = BladePixels(pixels, 312, 30, 367, 150);
-            log.Info($"Playback 23 blade {stage} phase={phase} upright={upright} side={side}");
-            if (stage == "run")
+            // Stride scales both clips. Choose the authored half-second slash
+            // by CX time, independently of the image and of when the actor reappeared.
+            float time = DbAnim.RunTime(current);
+            bool running = stage == "run";
+            if (running && _phaseFrame == 30) Require(animation.Name == "run" && DbAnim.RunBlend(current) == 1f, "incomplete running control");
+            if (DbAnim.RunBlend(current) == 1f && (running || _slash == null || Math.Abs(time - .5f) < Math.Abs(_slashTime - .5f)))
             {
-                Require(upright > 400 && side < 60, "missing upright blade");
-                _runPhase = phase;
-                _runBladePixels = side;
+                Require(DbAnim.GetAnimation(root, "run", out float phase, out float length) != 0 &&
+                    length > 0 && phase >= 0 && phase <= length, "lost running base");
+                var sample = new BladeFrame(_playbackFrame, phase, length, local,
+                    BladePixels(pixels, 312, 30, 367, 150), BladePixels(pixels, 395, 172, 512, 226));
+                if (running)
+                {
+                    if (_phaseFrame == 30) Require(sample.Upright > 400 && sample.Side < 60, "missing upright blade");
+                    (_running ??= []).Add(sample);
+                }
+                else { _slash = sample; _slashTime = time; }
             }
-            else Require(Math.Abs(phase - _runPhase) < (_procedural ? .02f : .0001f) && upright < 100 &&
-                side > _runBladePixels + 200, "no visible strike at matched phase");
         }
         int weapons = 0, skins = 0;
         for (int index = 11; index < body.Pieces.Count; ++index)
@@ -243,6 +284,24 @@ internal sealed partial class LiveArea
                 File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(typeof(LiveArea).Assembly.Location)!,
                     "host-data", $"{CapturePrefix}-{stage}-{_phaseFrame}.bgra"), pixels);
         }
+    }
+
+    private void VerifyBlade(ExtenderLog log)
+    {
+        if (_running is not { Count: > 0 } || _slash is not { } slash)
+            throw new InvalidDataException("Missing full-weight run or slash.");
+        float Gap(BladeFrame sample)
+        {
+            float gap = Math.Abs(sample.Phase - slash.Phase);
+            return Math.Min(gap, slash.Length - gap);
+        }
+        var run = _running.MinBy(Gap);
+        float reach = Vector3.Distance(slash.Wrist, run.Wrist);
+        log.Info($"Playback 23 blade time={_slashTime} gap={Gap(run)} reach={reach} run={run} strike={slash}");
+        float tolerance = _procedural ? .02f : .0001f;
+        if (run.Length != slash.Length || Math.Abs(_slashTime - .5f) >= tolerance || Gap(run) >= tolerance ||
+            run.Upright <= 400 || run.Side >= 60 || slash.Upright >= 100 || slash.Side <= run.Side + 200 || !(reach > .1f))
+            throw new InvalidDataException($"No visible strike at matched phase. Run {run}, strike {slash} at {_slashTime}, reach {reach}.");
     }
 
     private static int BladePixels(byte[] pixels, int x0, int y0, int x1, int y1)
