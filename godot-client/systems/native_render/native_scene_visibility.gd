@@ -456,13 +456,18 @@ const QUIET_MOTION := {"available":true, "accepted":true, &"_quiet_motion":true}
 
 func observe_object(source: Dictionary, native_position: Variant, instance: Node3D = null, reason: String = "position",
 		motion_position: bool = false, checked_motion_world: Node = null, quiet_receipt: bool = false) -> Dictionary:
-	var typed_motion := motion_position and reason == "position" and native_position is Vector3
-	# Bridge just checked the world, connection and controlled lifetime. Only
-	# its pure stock-grid producer can reuse that check before any callbacks.
-	if checked_motion_world != null and (not typed_motion or not _scope_current_is_pure or not _stock_tile_grid \
-			or _closed or _world == null or _world.get_ref() != checked_motion_world):
+	if checked_motion_world != null and not (motion_position and reason == "position" and native_position is Vector3):
 		checked_motion_world = null
-	if checked_motion_world == null and not _current(): return _issue("scope-retired")
+	return _observe_object(source, native_position, instance, reason, checked_motion_world, motion_position, quiet_receipt)
+
+# A stock bridge also checks the session immediately before a received
+# position. The wire observer still gets a full receipt and no setter flag.
+func _observe_object(source: Dictionary, native_position: Variant, instance: Node3D, reason: String,
+		checked_world: Node, motion_position := false, quiet_receipt := false) -> Dictionary:
+	if checked_world != null and (not _scope_current_is_pure or not _stock_tile_grid \
+			or _closed or _world == null or _world.get_ref() != checked_world):
+		checked_world = null
+	if checked_world == null and not _current(): return _issue("scope-retired")
 	if not Tiles._integer(source.get("id"),0,4294967295) or not Tiles._integer(source.get("nativeLifetime"),0,4294967295): return _issue("native-object-lifetime-unavailable")
 	var id := int(source.id)
 	if not Tiles._integer(source.get("areaId"),0,4294967295) or int(source.areaId) != int(_scope.area_id): return _issue("object-area-mismatch",id)
@@ -471,14 +476,13 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 	var kind := int(source.objectType)
 	if kind not in [5,6,9,10]: return {"available":true,"accepted":false,"reason":"native-object-type-not-in-tile-notifications"}
 	if reason not in ["create","area-entry","position","mode"]: return _issue("unproven-reveal-entry",id)
-	# A motion update normally keeps the same identity. Validate all carriers
-	# in place before reusing the saved token. A later lifetime still gets a
-	# freshly built token and follows the ordinary replacement path.
-	var current: Dictionary = _records.get(id,MISSING_RECORD) if checked_motion_world != null else MISSING_RECORD
+	# Recheck both the incoming lifetime and the currently disclosed row even
+	# when the session was checked already. A new lifetime gets a fresh token.
+	var current: Dictionary = _records.get(id,MISSING_RECORD) if checked_world != null else MISSING_RECORD
 	var token: Array = current.lifetime if not current.is_empty() and Lifetime.matches(source,current.lifetime) else Lifetime.token(source)
-	if not _source_current(id,token,checked_motion_world): return _issue("canonical-object-lifetime-changed",id)
+	if not _source_current(id,token,checked_world): return _issue("canonical-object-lifetime-changed",id)
 	var position: Array
-	if typed_motion:
+	if motion_position and reason == "position" and native_position is Vector3:
 		# Color stores independent binary32 channels even on a wide-real build.
 		# This keeps the original narrowing, finite check and signed-zero values.
 		var point: Vector3 = native_position
@@ -589,7 +593,7 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 	if recheck and not _record_current(id,record): return _issue("object-retired-during-native-entry",id)
 	# A retained creature with no reveal transition reached here using only
 	# direct fields and the stock tile query. Any setter re-enables recheck.
-	if quiet_receipt and checked_motion_world != null and kind == 5 and not recheck:
+	if quiet_receipt and checked_world != null and kind == 5 and not recheck:
 		return QUIET_MOTION
 	return {"available":true,"accepted":true,"id":id,"query":query,"reason":"native-existing-entry-boundary"}
 

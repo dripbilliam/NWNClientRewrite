@@ -496,12 +496,21 @@ func _observe(source: Dictionary, position_native: Variant, reason: String, moti
 	var id: Variant=source.get("id")
 	if not _uint(id):return _unavailable("object-id-unavailable")
 	var world := checked if checked != null else _current()
+	# Only the session's concrete world has plain instance fields. Custom
+	# instance getters or create/admission checks can change ownership.
+	var received: bool = not motion_position and reason == "position" and world != null \
+			and world.get_script() == SessionWorld and source.get("objectType") == 5
 	var instance: Node3D
 	if world!=null and world.get(&"instances") is Dictionary:instance=world.get(&"instances").get(int(id))
 	if instance != null and reason in ["create","area-entry"] and source.get("objectType") in [5,6,9,10]:
 		if not _installed_visual_current(world,int(id),instance): instance = null
 	if motion_position and world != null:
 		return _owner.observe_object(source,position_native,instance,reason,true,world,checked != null)
+	# Reuse _current for this observation only. A callback or another
+	# observation must validate the session and controlled lifetime anew.
+	if received and _scope_current_is_pure and _checked_scope.is_valid() \
+			and _owner.get_script() == Reveal and is_same(_scope, _owner._scope):
+		return _owner._observe_object(source, position_native, instance, reason, world)
 	return _owner.observe_object(source,position_native,instance,reason,motion_position)
 
 func can_seed_creature_departure(id: int, lifetime: Array, instance: Node3D) -> bool:
