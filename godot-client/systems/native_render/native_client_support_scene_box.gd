@@ -28,7 +28,8 @@ func trace_footstep_static_bsp(start: Vector3, finish: Vector3, tile_count: int,
 
 
 func _init() -> void:
-	_part_trace=BoxTrace.new()
+	_part_trace=BoxTrace.new(true)
+	_vector_provider_id = _part_trace.get_instance_id()
 
 func begin_stock_scene(topology: RefCounted) -> bool:
 	return not _retired and _part_trace.begin_stock_scene(topology)

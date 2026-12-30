@@ -55,9 +55,11 @@ func observe(object: Dictionary) -> void:
 	# With no equipment and no retained state, readiness cannot publish
 	# a held effect. Keep the exact path for all retained warm/active owners.
 	if _canonical_pose_observation and not records.has(id) and not warm.has(id):
-		var appearance: Variant = object.get("appearance", {})
+		const NO_APPEARANCE := {}
+		const NO_EQUIPMENT := []
+		var appearance: Variant = object.get("appearance", NO_APPEARANCE)
 		if appearance is Dictionary:
-			var equipment: Variant = appearance.get("equipment", [])
+			var equipment: Variant = appearance.get("equipment", NO_EQUIPMENT)
 			if equipment is Array and equipment.is_empty(): return
 	var host: Node3D = manager.host(id)
 	if not ready(id, object, host): return

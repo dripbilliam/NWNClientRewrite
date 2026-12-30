@@ -232,7 +232,8 @@ func publish(placement: int, parts: Array) -> bool:
 # An upright client-height segment inside the shell cannot cross any
 # of the grid's X/Y splits. Remember the leaf and its path length only.
 # The slots themselves are live, including after replacement or withdrawal.
-func trace_vectors(start: Vector3, limit: Vector3, hit_part: Callable) -> Dictionary:
+func trace_vectors(start: Vector3, limit: Vector3, hit_part: Callable,
+		direct_leaf: Callable = Callable()) -> Dictionary:
 	if _topology == null:
 		return {"available":false,"reason":"Stock scene BSP unavailable"}
 	var nodes := _topology._nodes
@@ -283,6 +284,9 @@ func trace_vectors(start: Vector3, limit: Vector3, hit_part: Callable) -> Dictio
 	var slot: Variant = _slots.get(route.x)
 	if slot == null: return MISS
 	slot_tests += 1
+	# This slot is the sole recipient. The ordered walker above retains its
+	# ordinary array result when it may need to shorten a later segment.
+	if direct_leaf.is_valid(): hit_part = direct_leaf
 	var result: Dictionary = hit_part.call(slot.parts,
 		Vector3(start.x, start.z, -start.y), Vector3(limit.x, limit.z, -limit.y))
 	return result if not result.available or result.hit else MISS

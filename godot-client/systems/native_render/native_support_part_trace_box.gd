@@ -18,7 +18,10 @@ var _use_native_fixed_support:=not OS.get_cmdline_user_args().has("--scene-geome
 var _last_candidate_build_frame:=-1
 var _profile_script_parts:=0
 
-func _init() -> void:
+var _direct_leaf: Callable
+
+func _init(vector_result := false) -> void:
+	if vector_result: _direct_leaf = _vertical_hit.bind(true)
 	for key in ["authored_box_queries","authored_box_misses","authored_box_unavailable","aabb_box_retained","tilefade_excluded","inverse_builds","inverse_reuses","world_box_builds","world_box_reuses","world_box_misses","world_box_fallbacks","retained_grid_builds","retained_grid_build_us","retained_grid_build_max_us","retained_grid_queries","retained_grid_parts_avoided","retained_grid_segment_changes","retained_grid_box_misses"]:stats[key]=0
 	stats.native_fixed_tile_queries=0
 	stats.native_fixed_tile_fallbacks=0
@@ -272,12 +275,12 @@ func trace_vectors(world,start: Vector3,end: Vector3) -> Dictionary:
 		return trace(world,[start.x,start.y,start.z],[end.x,end.y,end.z])
 	stats.rays += 1
 	if _vector_support and not _world_part_box and start.x == end.x and start.y == end.y:
-		return _stock_bsp.trace_vectors(start,end,_vertical_hit)
+		return _stock_bsp.trace_vectors(start,end,_vertical_hit,_direct_leaf)
 	return _stock_bsp.trace_vectors(start,end,_parts_hit)
 
 # A published floor slot holds a single AABB Part. Preserve the complete
 # admission and array walk for cold geometry, other subtypes and older kernels.
-func _vertical_hit(parts: Array, world_start: Vector3, world_limit: Vector3) -> Dictionary:
+func _vertical_hit(parts: Array, world_start: Vector3, world_limit: Vector3, as_vectors := false) -> Dictionary:
 	if parts.size() != 1 or not world_start.is_finite() or not world_limit.is_finite():
 		return _parts_hit(parts, world_start, world_limit)
 	var part: Dictionary = parts[0]
@@ -319,6 +322,9 @@ func _vertical_hit(parts: Array, world_start: Vector3, world_limit: Vector3) -> 
 	stats.compiled_queries += 1
 	if not hit.hit: return {"available":true, "hit":false, "position":null, "normal":[]}
 	var normal: Vector3 = inverse.basis.transposed() * hit.normal
+	if as_vectors:
+		return {"available":true, "hit":true, "position":Query.native_vector(pose * hit.position),
+			"normal":Query.native_vector(normal.normalized())}
 	return {"available":true, "hit":true, "position":Query.native(pose * hit.position),
 		"normal":Query.native(normal.normalized())}
 

@@ -99,6 +99,30 @@ func _return_actor(current: Dictionary) -> void:
 	_check(_world.publish_same_packet_actor_shell(shells[0]) and _owns(current),
 			"verified return did not recover its models")
 
+func _placement_kinds(current: Dictionary) -> void:
+	# Keep the same instance, key and row while the disclosure changes.
+	var wanted: Dictionary = _world.desired[ID]
+	var original: Dictionary = wanted.object
+	var source := original.duplicate()
+	wanted.object = source
+	source.objectType = 7
+	_check(not _owns(current), "unsupported world kind admitted")
+	source.objectType = 6
+	_check(_owns(current), "loose item rejected")
+	source.equipped = true
+	_check(not _owns(current), "equipped item admitted")
+	source.equipped = false
+	source.inventoryLocation = {"channel":"inventory"}
+	_check(not _owns(current), "contained item admitted")
+	source.inventoryLocation = null
+	_check(_owns(current), "returned loose item rejected")
+	source.objectType = 9
+	_check(_owns(current), "animated placeable rejected")
+	source.objectType = 10
+	_check(_owns(current), "door rejected")
+	wanted.object = original
+	_check(_owns(current), "restored actor rejected")
+
 func _exercise() -> void:
 	_world.receive_delta([_source(1)], [], 1)
 	var stale := _prepare("auditold")
@@ -109,6 +133,8 @@ func _exercise() -> void:
 	_world._profile_process(0.0)
 	if not _check(_owns(current) and stale.actor.retired and stale.stream.alloy_creature_models.is_empty()
 			and current.stream.alloy_creature_models.is_empty(), "overlapping stream ownership"): return
+	_placement_kinds(current)
+	if _failed: return
 	_return_actor(current)
 	if _failed: return
 	_world.receive_delta([], [ID], 1)

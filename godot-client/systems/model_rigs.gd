@@ -826,8 +826,9 @@ static func _remapped_animation_name(entry: Dictionary, name: String) -> String:
 	return replacements.get(name, name) if replacements is Dictionary else name
 
 static func _body_playback_speed(entry: Dictionary, model: Dictionary, animation: int, speed: float) -> float:
-	if entry.get("creature_playback", false) and animation in REVERSE_BODY_ANIMATIONS:
-		if model.get("part_source", {}).get("body_playback_rate", model.get("event_source", false)):
+	if animation in REVERSE_BODY_ANIMATIONS and entry.get("creature_playback", false):
+		const EMPTY_PART := {}
+		if model.get("part_source", EMPTY_PART).get("body_playback_rate", model.get("event_source", false)):
 			return -absf(speed)
 	return speed
 
@@ -880,7 +881,9 @@ func _sync_pole_idle(entry: Dictionary, model: Dictionary, owner: CreatureBodyPl
 	var clip: String = model.clip if bound else owner.clip
 	var loop: bool = model.loop if bound else owner.loop
 	var desired := ""
-	if animation == 0 and loop and clip == "pause1" and (int(entry.get("context", {}).get("fieldDD", 0)) & 0xff) in [7, 8]:
+	const EMPTY_CONTEXT := {}
+	const POLE_MODES := [7, 8]
+	if animation == 0 and loop and clip == "pause1" and (int(entry.get("context", EMPTY_CONTEXT).get("fieldDD", 0)) & 0xff) in POLE_MODES:
 		var name := _remapped_animation_name(entry, "plpause1")
 		if name not in ["", "null", "current", clip] and (model.has("play_animation") or model.names.has(name) or not _deferred_clip(model, name).is_empty()):
 			desired = name
@@ -1274,7 +1277,7 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 	if side >= 0:
 		entry.side = side
 	var name := clip_name(id, animation)
-	if name in ["", "null"]:
+	if name.is_empty() or name == "null":
 		if has_animation_stop_replacement(id, animation, side):
 			# Ordinary Parts playback clears robe and cloak before the body.
 			for index in _attack_overlay_models(entry):
@@ -1378,7 +1381,9 @@ func clip_length(id: int, animation: int, side: int = -1) -> float:
 	return 0.0
 
 func primary_clip_length(id: int, animation: int) -> float:
-	var models: Array = entities.get(id, {}).get("models", [])
+	const EMPTY_ENTRY := {}
+	const NO_MODELS := []
+	var models: Array = entities.get(id, EMPTY_ENTRY).get("models", NO_MODELS)
 	if models.is_empty():
 		return 0.0
 	# Stock gait lengths come from the primary Gob, even with animated equipment.

@@ -10,6 +10,7 @@ const MovementCue=preload("res://systems/native_data/movement_cue.gd")
 const RELEASE = {17: 250, 18: 251, 19: 252, 20: 253, 61: 261}
 const APPEARANCE_CUES := {63: 267, 95: 273}
 const NO_GAIT := {}
+const BASE_LOOP_KEYS := ["0", "1", "2", "3", "4"]
 const EMPTY_MODELS := []
 const GAITS = [2, 3, 4, 78, 79, 84, 85, 86, 87]
 const MOVING_MELEE_CLIPS := {
@@ -201,8 +202,13 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 	elif s.has("resting_stance_recheck"):
 		s.erase("resting_stance_recheck")
 	_publish_pivot_pose(id)
-	if actors[id].has("stock_admission") and _prime_appearance(id, s, animation, speed, gait):
-		return
+	# Read the current admission after pivot publication. Ordinary observations
+	# carry a spent receipt, with no appearance cue or numeric pose to replay.
+	var receipt: Dictionary = actors[id].get("stock_admission", EMPTY_ACTOR)
+	if not is_same(receipt, EMPTY_ACTOR):
+		var cue := int(receipt.appearance_cue)
+		if (cue >= 0 or receipt.has("appearance_numeric")) and _prime_appearance(id, s, animation, speed, gait, receipt, cue):
+			return
 	var gait_animation := animation
 	var gait_start := 0.0
 	if not gait.is_empty():
@@ -219,7 +225,8 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 			var loop := true if kind == 5 and animation >= 0 and animation <= 4 else base_loop(kind, animation)
 			var loop_map: Dictionary = rigs.entities[id].loop_map
 			if not loop_map.is_empty():
-				var rule: Variant = loop_map.get(str(animation))
+				var key: String = BASE_LOOP_KEYS[animation] if animation >= 0 and animation < BASE_LOOP_KEYS.size() else str(animation)
+				var rule: Variant = loop_map.get(key)
 				# A null rule uses the base behavior, like an absent rule.
 				if rule != null:
 					loop = bool(rule)
@@ -282,13 +289,10 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 	if s.current.is_empty() and s.queue.entries.is_empty():
 		play(id, animation, speed, base_loop(int(actors[id].objectType),animation), false)
 
-func _prime_appearance(id: int, state: Dictionary, animation: int, speed: float, gait: Dictionary) -> bool:
+func _prime_appearance(id: int, state: Dictionary, animation: int, speed: float, gait: Dictionary,
+		admission: Dictionary, code: int) -> bool:
 	var actor: Dictionary = actors[id]
-	var admission: Dictionary = actor.stock_admission
 	# A rebuilt body can carry a numeric pose even without an appearance cue.
-	var code := int(admission.appearance_cue)
-	if code < 0 and not admission.has("appearance_numeric"):
-		return false
 	var prior: Dictionary = admission.get("appearance_numeric", {})
 	admission.erase("appearance_numeric")
 	var same_observation := not prior.is_empty() and animation == int(prior.observed) and int(gait.get("animation", animation)) == animation and float(gait.get("start_seconds", 0.0)) == 0.0
@@ -424,7 +428,8 @@ static func _resting_stance_validated(animation: int, combat_mode: int) -> int:
 	return 1 if combat_mode == 2 or combat_mode == 3 or combat_mode == 14 else 0
 
 static func _valid_combat_mode(value: Variant) -> bool:
-	return (value is int or value is float) and value >= 0 and value <= 255 and value == floorf(float(value))
+	if value is int: return value >= 0 and value <= 255
+	return value is float and value >= 0 and value <= 255 and value == floorf(float(value))
 
 func motion_frame(id: int,remaining_path: Variant) -> void:
 	var s:=ensure(id)
@@ -497,9 +502,10 @@ func play(id: int, animation: int, speed: float, loop: bool, restart: bool = tru
 		_publish_weapon_effect(id, s, false)
 		if not is_same(states.get(id), s):
 			return false
-	if not immediate and not restart and start_time == 0.0 and actors[id].has("stock_admission"):
-		var admission: Dictionary = actors[id].stock_admission
-		if int(admission.word) > 0 and not APPEARANCE_CUES.has(int(admission.word)):
+	if not immediate and not restart and start_time == 0.0:
+		# Clip lookup and weapon callbacks may have replaced the admission.
+		var admission: Dictionary = actors[id].get("stock_admission", EMPTY_ACTOR)
+		if not is_same(admission, EMPTY_ACTOR) and int(admission.word) > 0 and not APPEARANCE_CUES.has(int(admission.word)):
 			# The normal base setter uses flags 2 while its Add latch is live.
 			immediate = true
 			admission.immediate_set = true

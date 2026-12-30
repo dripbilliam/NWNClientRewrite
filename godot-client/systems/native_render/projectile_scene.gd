@@ -5,7 +5,10 @@ const M=preload("res://systems/native_render/particle_math.gd")
 const Surface=preload("res://systems/native_data/tile_surface.gd")
 const Polygon=preload("res://systems/native_data/polygon_hit.gd")
 const Profile=preload("res://systems/native_render/frame_profile.gd")
-static func native(point: Vector3) -> Array: return [point.x,-point.z,point.y]
+static func native_vector(point: Vector3) -> Vector3: return Vector3(point.x, -point.z, point.y)
+static func native(point: Vector3) -> Array:
+	var value := native_vector(point)
+	return [value.x, value.y, value.z]
 static func engine(point: Array) -> Vector3: return Vector3(point[0],point[2],-point[1])
 static func tile_normal(n: Array,orientation: int) -> Array:
 	match orientation:

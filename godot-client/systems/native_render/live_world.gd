@@ -1262,7 +1262,10 @@ func alloy_placement_current(id: int, instance: Variant) -> bool:
 	elif instance.has_method(&"presentation_draw_enabled") and not instance.presentation_draw_enabled(): return false
 	var kind := int(source.objectType)
 	if kind == 9 and actor == null: return true
-	if kind not in [5, 6, 9, 10] or _nonworld_alloy_item(source): return false
+	# Check each current placement without allocating a kind list per actor.
+	if kind == 6:
+		if _nonworld_alloy_item(source): return false
+	elif kind != 5 and kind != 9 and kind != 10: return false
 	if actor != null:
 		return actor.object_id == id and actor.failure.is_empty() and actor.installation_complete and is_instance_valid(actor.rigs)
 	return instance.get(&"object_id") == id and instance.get(&"failure") == "" \
@@ -1768,10 +1771,12 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 		if creature:
 			# Forward the existing movement owner's change notification. A small
 			# accepted correction can be below the gameplay pivot's epsilon.
-			if instance is DevelopmentActorInstance and get_meta("alloy_world_output", false):
+			if instance is DevelopmentActorInstance and get_meta(&"alloy_world_output", false):
 				instance.alloy_pose_pending = true
-			position = Vector3(movement.render.x, movement.render.z, -movement.render.y)
-			rotation = -atan2(movement.orientation.x, movement.orientation.y)
+			var rendered: Variant = movement.render
+			var facing: Variant = movement.orientation
+			position = Vector3(rendered.x, rendered.z, -rendered.y)
+			rotation = -atan2(facing.x, facing.y)
 		else:
 			var native := bool(get_meta("alloy_world_output", false))
 			var pose: Dictionary
@@ -1792,7 +1797,7 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 			stats.static_pose_evaluations += 1
 		stats.pose_evaluations += 1
 		var moved := not instance.position.is_equal_approx(position)
-		if creature and movement.erase("display_snapped") and moved and get_meta("alloy_world_output", false):
+		if creature and movement.erase("display_snapped") and moved and get_meta(&"alloy_world_output", false):
 			instance.set_meta(&"alloy_camera_snap", true)
 		if moved or not is_equal_approx(instance.rotation.y, rotation):
 			instance.position = position
@@ -1804,7 +1809,7 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 	elif static_collision_index.entries.has(node_id): static_collision_index.erase(node_id)
 	if creature:
 		var transform_input: Variant = state.get("visualTransform")
-		if transform_input != null and get_meta("alloy_world_output", false):
+		if transform_input != null and get_meta(&"alloy_world_output", false):
 			instance.sync_creature_visual_scale(transform_input, null, _actor_visual_timer)
 		else:
 			instance.sync_creature_visual_scale(transform_input)
@@ -1813,9 +1818,14 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 		var gait: Dictionary = EMPTY
 		if motion.stock_gait_presentation and Motion.path_animation(code) and (movement.active or movement.get("finished", false)) and is_instance_valid(combat) and combat.rigs.targets.has(id):
 			var rigs = instance.rigs
-			var measured := StockGaitPresentation.request(movement,
-				func(animation: int) -> float: return rigs.primary_clip_length(id, animation),
-				func(animation: int) -> float: return rigs.retained_animation_time(id, animation))
+			const ActorRigs := preload("res://systems/model_rigs.gd")
+			var measured: Dictionary
+			if rigs is ActorRigs:
+				measured = StockGaitPresentation.request_rig(movement, rigs, id)
+			else:
+				measured = StockGaitPresentation.request(movement,
+					func(animation: int) -> float: return rigs.primary_clip_length(id, animation),
+					func(animation: int) -> float: return rigs.retained_animation_time(id, animation))
 			if measured.has_facts:
 				gait = measured
 				playback_speed = float(gait.speed)

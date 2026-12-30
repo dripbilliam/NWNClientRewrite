@@ -190,6 +190,60 @@ With spell effects, the trial still logged 38,572 scene changes and 740 emitter 
 
 **Live check.** Private DensePerf run `45fdcf703a` exercised the master switch, search, settings, Quickcast, the spell wheel, travel and rejoin. Both Wizard visits passed with no public connections. The test now scrolls until CX reports a hit on the Quickcast control. In v0.18.6 changing the widget preference retains the open bit. The test verifies that Quickcast submits no content and exposes no drawn spell icons while disabled, draws Light again when re-enabled, and closes through CX before checking pointer release. The full 34-check client build passed with the original fog path. This run measures functionality only.
 
+**Movement and animation inputs, December 30.** In the live actor path NWNAnalog supplies the current rig and actor ID for one gait request, keeping every length and retained-time query in its original order. Custom providers still use the callable interface. Animation admission reads live equipment and cue state across callbacks. The motion path keeps the original single-precision turn math and uses the compiled terrain hit directly for a single floor. The first query, multiple hits, unsupported shapes, custom providers and changed ownership or revision retain their original checks. CX still owns playback, poses and rendering.
+
+The pre-change build `ec9fc8b6` supplied the reference gait outputs and callback order. The [gait check](../godot-client/tools/alloy/pose_input_check.gd) repeated 40 combinations twice, including reverse handoffs and run-to-walk transitions. The [turn check](../godot-client/tools/alloy/motion_face_check.gd) matched 4,680 cases byte for byte. The [floor check](../godot-client/tools/alloy/motion_floor_check.gd) passed 20 checks including owner and revision changes. Other checks included 132 pose rows, 629 movement checks, 1,104 vertical support comparisons, equipment, actor withdrawal and restoration, loose items, playback and animation callbacks.
+
+In isolated tests the two original medians for 15 floor queries were 384.53 and 382.88 µs. With the change they were 354.97 and 359.08 µs. The corresponding medians for 15 moving turns went from 23.69 and 23.88 µs to 16.95 and 16.56 µs. The isolated 33-request gait check took 182.45 and 181.45 µs on the original build, 152.4 and 150.8 µs in the first comparison and 147.6 µs in the final check.
+
+**Outdoor movement check against `ec9fc8b6`.** Two runs of the previous client surrounded two runs of the changed client. Each used the same 48-walker DensePerf server fixture, spawn scripts, four point maps, four sun cascades, 3440×1369 viewport and native scale. Every timed interval was focused. All four runs passed travel and rejoin. No timed interval reached 30 ms.
+
+| Outdoor walking crowd | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Pose inputs | Motion | Effect visuals |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Reference, `e5485b0db5` and `f06e8aec79` | 3,851 | 60.032 | 64.15 | 15.59 | 295 (7.66%) | 27.04 ms | 2.712 ms | 1.379 ms | 1.828 ms |
+| Changed, `fb0aa252b5` and `c02eb31aeb` | 3,936 | 60.051 | 65.54 | 15.26 | 265 (6.73%) | 25.08 ms | 2.608 ms | 1.295 ms | 1.773 ms |
+
+Motion and pose inputs together fell from 4.091 to 3.903 ms. The live counts varied slightly with walker positions, averaging 47.97 actors and 96.00 effect models on the reference and 47.75 actors and 95.37 models on the changed build.
+
+Of the 112 incident peaks saved during this comparison, 103 spent more than 2 ms in the protocol stage. That stage averaged 4.458 ms across the peaks, with a 7.922 ms maximum. In the corresponding spell comparison, 67 of 82 peaks exceeded 2 ms in that stage. All 194 peaks had one engine update and no texture retries. The logger saves peaks selectively, so these counts do not give the frequency across all frames.
+
+**Cumulative outdoor check.** The first sustained logger build `93fbf893` and the movement candidate ran in changed, reference, reference, changed order, on the isolated `fd0f9c79` fixture at 3440×1369 and native scale. The reference copy matched 1,694 tracked source and project files checked against that commit. Through the first visit, all timed intervals were focused with no dropped records, combined updates or missing shadow submissions. The four point-light maps and four sun cascades stayed active. Both builds completed travel and rejoin.
+
+| Outdoor walking crowd | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Pose inputs | Motion | Effect visuals |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Reference, `bce0ccee4c` and `f954a9eca4` | 3,579 | 60.066 | 59.58 | 16.78 | 481 (13.44%) | 29.83 ms | 2.887 ms | 1.538 ms | 2.571 ms |
+| Changed, `36c1aafb10` and `deb1d666c5` | 3,806 | 60.056 | 63.37 | 15.78 | 363 (9.54%) | 27.56 ms | 2.680 ms | 1.361 ms | 1.848 ms |
+
+The cumulative ratio was 1.064×. Average actor counts were 47.75 and 48.08, with 95.96 and 95.76 active effect models. Main-thread CPU time went from 16.66 to 15.60 ms. The two changed trials averaged 11.03 ms of GPU graphics time per frame at their measurement boundaries. Wall-clock GPU timestamps include work queued elsewhere. CPU and GPU measurements overlap.
+
+**Four-shadow control.** The same cumulative builds also ran a lighter outdoor DensePerf fixture. It kept 20 walkers, the player, 352 animated pieces, zero active effect models, the 3440×1369 viewport at native scale, four point maps and four sun cascades. Two reference runs surrounded the two updated runs. All four completed travel and rejoin. The table includes every focused interval in complete coverage windows during the first crowd sample.
+
+| Outdoor control | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Main-thread CPU | Between updates |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Reference, `a0eb542cbc` and `988d884d51` | 4,286 | 60.044 | 71.38 | 14.01 | 1410 (32.90%) | 31.53 ms | 8.54 ms | 3.75 ms |
+| Changed, `c580f05c75` and `8367e143a7` | 4,326 | 60.069 | 72.02 | 13.88 | 1432 (33.10%) | 34.27 ms | 8.10 ms | 3.70 ms |
+
+On this control main-thread CPU time fell by 0.44 ms while the time between frames fell by only 0.12 ms. The share of intervals reaching 18 ms rose by 0.20 percentage points. The lighter scene still has a pacing problem. Time spent between updates and after presentation accounted for 5.85 ms per changed interval on average.
+
+**Supplemental stress tests with 28 point maps.** These earlier indoor runs use a different lighting budget and are excluded from the four-shadow comparisons. The four spell trials ran in original, changed, changed, original order. All received 124 deliveries, started 197 effects and retired 78 without failures, stale deliveries, overflow or pending starts at the measurement boundary. Every timed interval was focused. The viewport, lights, actor count, animated pieces and shadow maps matched the earlier spell fixture.
+
+| Sustained spell effects | Focused intervals | Seconds | FPS | ms/frame | ≥18 ms | Worst | Effect records and visuals |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Before, `59004ad3ae` and `6d268492b5` | 3,963 | 60.052 | 65.99 | 15.15 | 139 (3.51%) | 25.39 ms | 1.814 ms |
+| Movement, `dad788023e` and `aaf22e7925` | 3,931 | 60.041 | 65.47 | 15.27 | 209 (5.32%) | 29.29 ms | 1.835 ms |
+
+Motion and pose inputs together fell from 3.263 to 3.179 ms. The mean native request increased from 3.783 to 3.900 ms. CX emitter timing across the surrounding room window rose from 1.569 to 1.660 ms. This result did not show a sustained FPS gain and the slow-frame rate increased.
+
+A separate light-room sequence ended on a login timeout during rejoin in `f5e2a7b8c7`. The earlier successful runs `6084dfd221` and `6d4895ca86` do not make a complete comparison. The sequence is excluded. No changes were made to server authentication, timeouts or player settings.
+
+**Timing the UI render thread.** Private builds added callbacks immediately before and after the normal UI draw. They recorded scalar timestamps on the existing worker and paired them by generation, update, presentation and thread. The initial trial (`9a461b03d5`) had 629 waits above 5 ms in 3,029 focused intervals. The mean wait was 7.257 ms, including 7.252 ms inside the preceding draw.
+
+A second trial (`cef7a9289f`) read the UI viewport timestamps. The measurement matched the earlier draw by CPU timestamp containment for every one of the 2,986 focused intervals. The 21 logged incident peaks agreed with the probe within 0.002 ms. Of 626 waits above 5 ms, a mean 6.526 of 6.536 ms fell after the viewport CPU end marker and before the worker returned from drawing. The viewport content alone averaged 0.047 ms CPU and 0.009 ms GPU over these waits.
+
+The two devices submit independently. For each long wait we bounded the clock offset over 64 consecutive UI draws using viewport submission order and completion before frame-slot reuse. We used integer nanoseconds and required increasing timestamps, one frame of readback lag and a nonempty intersection narrower than 2 ms. All 626 windows passed. With a stable offset within each window, the bounds put the older viewport's GPU completion at least 5.972 ms into the wait on average. The mean uncertainty was 0.183 ms. Earlier GPU work remained outstanding. This does not identify the blocking call or establish the cost of rendering the UI.
+
+With the viewport timestamps disabled and worker markers retained (`9e3da43dff`), 527 of 2,977 focused intervals still waited above 5 ms. The two trials recorded 67 and 71 intervals at least 18 ms. The counts varied with instrumentation, so these trials are excluded from the FPS comparison. We kept both windows, queues, same-frame input checks and presentation order unchanged.
+
 **What changed in #22.** In `p3-rigdiag-ee5d0e9cd`, about 47 repeated base animation requests per walking frame took 2.91 ms. Finding equipment and dispatching the requests before the main body took 1.53 ms. An actor’s piece indices and attachment scopes are fixed for a given binding. NWNAnalog indexes the existing part records at successful admission and releases those lists at withdrawal. The robe, cloak, wielded items, tail, wings and body still receive their requests in the original order. CX still resolves add-ins and clips and runs its live queue and synchronous callbacks. Repeating a request can change playback, so none are suppressed.
 
 In the follow-up diagnostic `p3-afterdiag-da4004ced`, 47.6 repeated requests per walking frame took 1.27 ms. The equipment portion fell to 0.11 ms and total pose input time fell from 4.95 to 3.24 ms. These diagnostic figures include extra timing calls. The comparison below excludes both instrumented runs.

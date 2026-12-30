@@ -85,14 +85,18 @@ static func vector(value) -> Vector3:
 	return Vector3(float(value[0]), float(value[1]), float(value[2]) if value.size() > 2 else 0.0)
 
 static func length32(value: Vector3) -> float:
-	return f(sqrt(f(f(f(value.x * value.x) + f(value.y * value.y)) + f(value.z * value.z))))
+	# The component products already have the same precision as f().
+	# Keep both additions and the square root separately rounded.
+	var square := value * value
+	return f(sqrt(f(f(square.x + square.y) + square.z)))
 
 static func normalized32(value: Vector3) -> Vector3:
 	var size := length32(value)
 	return value / size if size > 0 else Vector3.ZERO
 
 static func path_animation(animation: int) -> bool:
-	return (animation & 65535) in [2, 3, 4, 78, 79, 84, 85, 86, 87]
+	const PATH_ANIMATIONS := [2, 3, 4, 78, 79, 84, 85, 86, 87]
+	return (animation & 65535) in PATH_ANIMATIONS
 
 static func facing(value) -> Vector3:
 	if value is Dictionary:
@@ -544,12 +548,22 @@ static func correct(state: Dictionary, position: Vector3, dt: int) -> Vector3:
 	var ratio := f(f(float(state.correction)) / f(float(dt + int(state.correction))))
 	return (state.render - position) * ratio + position
 
+const TURN_ANIMATIONS := [0, 1, 53, 54]
+
+static func _bearing_dot(old: Vector3, desired: Vector3) -> float:
+	var products := old * desired
+	return f(f(products.y + products.x) + products.z)
+
+static func _turn_sign(old: Vector3, desired: Vector3) -> float:
+	var cross := Vector2(old.x * desired.y, old.y * desired.x)
+	return -1.0 if f(cross.x - cross.y) < 0.0 else 1.0
+
 static func facing_step(old: Vector3, target: Vector3, animation: int, dt: int, options: Dictionary = {}) -> Dictionary:
 	var desired := normalized32(Vector3(target.x, target.y, 0))
-	var dot := f(f(f(old.y * desired.y) + f(old.x * desired.x)) + f(old.z * desired.z))
-	var sign := -1.0 if f(f(old.x * desired.y) - f(old.y * desired.x)) < 0 else 1.0
+	var dot := _bearing_dot(old, desired)
+	var sign := _turn_sign(old, desired)
 	var requests: Array = []
-	if dot < 1 and animation in [0, 1, 53, 54]:
+	if dot < 1 and animation in TURN_ANIMATIONS:
 		if dot >= f(0.99):
 			return {"orientation": old, "target": desired, "requests": requests}
 		var base := int(options.get("restored", 0)) if animation in [53, 54] else animation
@@ -557,40 +571,35 @@ static func facing_step(old: Vector3, target: Vector3, animation: int, dt: int, 
 			requests.append(80 if sign < 0 else 81)
 		elif base == 1:
 			requests.append(82 if sign < 0 else 83)
-	var speed := f(f(1 - dot) * 3)
-	if animation == 4:
-		speed = f(speed + speed)
-	speed = f(0.55) if speed <= f(0.55) else minf(f(1.55), speed)
-	var angle := f(f(f(f(float(dt)) * speed) * 4000) / f(1e6))
-	var next := desired
-	if dot < f(cos(angle)):
-		var signed := f(angle * sign)
-		var cosine := f(cos(signed))
-		var sine := f(sin(signed))
-		next = Vector3(f(f(old.x * cosine) - f(old.y * sine)), f(f(old.x * sine) + f(old.y * cosine)), 0)
-	return {"orientation": normalized32(next), "target": desired, "requests": requests}
+	return {"orientation": _turn(old, desired, dot, animation, dt, sign), "target": desired, "requests": requests}
 
 static func facing_orientation_no_request(old: Vector3, target: Vector3, animation: int, dt: int) -> Vector3:
 	# The caller has excluded the four animations that can request turns.
 	# Keep every f32 rounding boundary and the original trig order.
 	var desired := normalized32(Vector3(target.x, target.y, 0))
-	var dot := f(f(f(old.y * desired.y) + f(old.x * desired.x)) + f(old.z * desired.z))
+	var dot := _bearing_dot(old, desired)
 	# cos(angle) cannot exceed one. Even a settled bearing still takes the
 	# final normalization, preserving signed zeros and f32 rounding.
 	if dot >= 1.0:
 		return normalized32(desired)
+	return _turn(old, desired, dot, animation, dt)
+
+static func _turn(old: Vector3, desired: Vector3, dot: float, animation: int, dt: int, sign: float = 0.0) -> Vector3:
+	const SPEED_LIMITS := Vector2(0.55, 1.55)
 	var speed := f(f(1 - dot) * 3)
 	if animation == 4:
 		speed = f(speed + speed)
-	speed = f(0.55) if speed <= f(0.55) else minf(f(1.55), speed)
-	var angle := f(f(f(f(float(dt)) * speed) * 4000) / f(1e6))
+	speed = SPEED_LIMITS.x if speed <= SPEED_LIMITS.x else minf(SPEED_LIMITS.y, speed)
+	var angle := f(f(f(f(float(dt)) * speed) * 4000) / 1e6)
 	var next := desired
 	if dot < f(cos(angle)):
-		var sign := -1.0 if f(f(old.x * desired.y) - f(old.y * desired.x)) < 0 else 1.0
+		# Request-free movement only needs a turn direction on this branch.
+		if sign == 0.0: sign = _turn_sign(old, desired)
 		var signed := f(angle * sign)
-		var cosine := f(cos(signed))
-		var sine := f(sin(signed))
-		next = Vector3(f(f(old.x * cosine) - f(old.y * sine)), f(f(old.x * sine) + f(old.y * cosine)), 0)
+		var angle_cs := Vector2(cos(signed), sin(signed))
+		var first := angle_cs * old.x
+		var second := angle_cs * old.y
+		next = Vector3(first.x - second.y, first.y + second.x, 0)
 	return normalized32(next)
 
 func update_facing_target(id: int,state: Dictionary) -> void:
@@ -760,7 +769,7 @@ func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor:
 				_record_display_changes(id, state, previous_render, previous_facing)
 			return 1
 		var desired:=normalized32(Vector3(target.x,target.y,0))
-		var dot:=f(f(f(old.y*desired.y)+f(old.x*desired.x))+f(old.z*desired.z))
+		var dot := _bearing_dot(old, desired)
 		if dot==1.0:
 			state.orientation=normalized32(desired);state.facingTurn=null
 			if track_display_changes:
@@ -768,7 +777,7 @@ func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor:
 			return 2
 		# Preserve the original idle/turn deadband, including its deliberate
 		# unchanged old orientation rather than snapping to the target.
-		if dot<1.0 and dot>=f(0.99) and int(state.get("visualAnimation",state.animation)) in [0,1,53,54]:
+		if dot<1.0 and dot>=f(0.99) and int(state.get("visualAnimation",state.animation)) in TURN_ANIMATIONS:
 			state.facingTurn=null
 			if track_display_changes:
 				_record_display_changes(id, state, previous_render, previous_facing)
@@ -777,7 +786,7 @@ func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor:
 	if stock_gait_presentation and advances_path and int(state.animation) == 4 and visual_animation == 2:
 		# A secondary walk clip still turns with the stored run's coefficient.
 		visual_animation = 4
-	if visual_animation not in [0,1,53,54]:
+	if visual_animation not in TURN_ANIMATIONS:
 		state.orientation=facing_orientation_no_request(state.orientation,target,visual_animation,dt)
 		state.facingTurn=null
 	else:
