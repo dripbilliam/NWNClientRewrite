@@ -70,6 +70,32 @@ An expectation file is a list of `{"match":{"op":"fixture.target","source":751,"
 
 The recorder tests live under [trace-test](../../../../alloy-host/updates/trace-test/). Run the project with .NET 10. The default run checks counts, allocation, identity, filtering, worker ancestry, overflow and synthetic hitch triggers. `--keep <directory>` preserves fixtures. Use `--measure` only with other games closed. It reports the median and p95 cost of the producer and frame seal across nine sizes. It excludes writer shutdown and cannot establish a gameplay gain.
 
+### Expected versus observed ice lookups
+
+Run this from the repository root with a completed isolated host build. Its host and extension must match the installed client. The test uses two headless processes, new private profiles, Counters and Python 3.12. An older host-session directory needs the current test scripts staged.
+
+```powershell
+pwsh -File godot-client/tools/alloy/work_trace/check-ice.ps1 -BuildRoot $buildRoot -Install $gameRoot
+```
+
+The test compares a single texture publication per wizard with ordinary effect 465 startup. It runs both orders in fresh processes and restores both appearances between pairs. The cold pair is the first use of ice in the process. The warm pair shares CX's retained texture. Generated test source IDs 111/121 identify the control and 211/212/221/222 identify the first and second normal publications on the two owners. They are fixture labels. The original actor IDs and lifetimes remain on the work. The [fixture](../ice_lookup_check.gd) checks installed models and resource availability before issuing the first request.
+
+| Catalog operation for both actors | Cold single | Cold normal | Warm single | Warm normal |
+| --- | ---: | ---: | ---: | ---: |
+| MTR resolution | 1 | 1 | 0 | 0 |
+| TXI resolution | 1 | 51 | 0 | 50 |
+| Format probes | 4 | 204 | 0 | 200 |
+| TGA location | 1 | 51 | 0 | 50 |
+| **Total** | **7** | **307** | **0** | **300** |
+
+The observed totals matched these source-based predictions. On a cold start the first owner resolves the material, sidecar, four candidate image formats and one winning location. CX shares that texture with the next owner. Both single-publication controls passed the native texture and restoration checks.
+
+[VisualWorld._begin](../../../systems/visual_world.gd) starts the runtime and selects attachments. [VisualRuntime.place_models and attach_models](../../../systems/visual_runtime.gd) each publish the same type-1 program. The [presenter](../live_world.gd) forwards 15 model indices per owner each time. The host skips grafts that CX traverses itself. This leaves five and six independent roots. In v0.18.6, `Alloy/Seam/ObjectTex.cs` lines 71–77 and 141–155 walk eligible mesh slots, including the 11 non-rendering robe meshes in each model set. Each actor has 25 such slots including 14 renderable ones.
+
+When the same override is already present, CX checks whether the resource changed. See `Alloy/Db/TexRegistry.Load.cs` under `SourceChanged` and `LocateFor`, and `Alloy/TexLoad.cs` under `Winner`. Each unchanged slot causes one TXI request, four format probes and one TGA location. Two actors × 25 slots × 6 calls gives 300 extra catalog calls. Only the receipt side of a request is counted. No repeated uploads, physical file reads or frame-time savings are inferred. Independent startup and reattachment callbacks can be necessary in other states. This experiment leaves production behavior intact.
+
+Run `py -3.12 ice_lookup.py first.jsonl second.jsonl` in this folder to compare two saved trials. Unexpected order, lost events or a mismatch in any publication's predicted work fails the check.
+
 ## Optional NWNAnalog Tracy client
 
 From this directory run `pwsh -File ./build-tracy.ps1` with the pinned local Tracy 0.13.0 SDK and MSVC. The helper verifies the local source digest and writes only to `.cache/alloy-host/work-tracy`. Set `$env:NWNANALOG_WORK_TRACY='1'` in the launch shell before starting NWNAnalog and select a timed capture mode. A matching 0.13.0 collector can connect on loopback. The bridge emits zones, event IDs, object and source IDs, and frame marks. The local listener remains loaded until exit. Clear the variable for later launches. The JSONL recorder works independently when no DLL or collector is present. The installed NWN client uses its own 0.10 tools.

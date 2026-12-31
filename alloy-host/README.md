@@ -85,6 +85,8 @@ These counts include multiple model parts. A lookup is insufficient to establish
 
 The recorder tests exercised a late callback after object reuse, counters, privacy, entity filters, overflow, partial shutdown, thresholds, per-operation spikes and quiet windows. With pre-existing strings, 16,384 disabled managed instrumentation calls allocated zero bytes on the producer thread. The cold counter test submitted 1,020 operations grouped into 765 rows and allocated 194,144 producer bytes including nine seals. This does not measure Godot or bridge overhead. The 45 gameplay checks, motion and visibility checks, 15 offline tests and headless host suite passed. The optional local Tracy DLL built and exposed its four entry points. The offline importer read 265 archived stock zones. No connected Tracy session, matched stock v0.18.6 comparison or elapsed-time overhead run was collected while another game was open.
 
+**[Paired ice lookup experiment](../godot-client/tools/alloy/work_trace/README.md#expected-versus-observed-ice-lookups).** A single publication per owner produced the correct native texture and restored both actors with seven cold catalog calls or zero warm. Normal startup made 307 cold and 300 warm. The second publication revalidated 50 already-bound slots, each costing six catalog calls. Both trial orders matched the counts predicted from the installed meshes and CX source. This identifies a repeated submission at placement and attachment. No production behavior changed.
+
 ### December 31 actor worker scaling
 
 The live client already uses the C++ movement kernel. I tested a private
