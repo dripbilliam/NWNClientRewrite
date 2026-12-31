@@ -201,6 +201,8 @@ func begin_alloy_area(world_generation: int, profile: bool, original_area: bool 
 	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"begin_area", world_generation,
 		int(definition.width), int(definition.height), float(definition.transition), int(profile), assets.catalog)
 	if not error.is_empty(): return error
+	# Attach to the admitted area before its first catalog worker can run.
+	preload("res://tools/alloy/work_trace.gd").tick(true, world_generation)
 	# An empty GENERAL.EnvMap is a real SET input. CX owns map selection.
 	error = ClassDB.class_call_static(&"NwnAlloy", &"tileset_environment", world_generation, definition.tileset.env_map)
 	if not error.is_empty(): return error

@@ -4,6 +4,7 @@ extends Node3D
 # model of an effect has its own serial in the current CX scene.
 signal done_fade
 const Inputs = preload("res://systems/native_data/effect_transform.gd")
+const Trace := preload("res://tools/alloy/work_trace.gd")
 const WorldParent := 0x7f000000
 const CX := &"NwnAlloy"
 const UNBOUND := [WorldParent, 0, 0, ""]
@@ -147,18 +148,29 @@ func _parent_part(node: Node3D, presenter) -> Array:
 		return []
 	return [id, 0, 0, str(node.get_meta(&"native_part_name", "root"))]
 
-func _publish_pose(target: Array, shown: bool, revision: int) -> String:
+func _publish_pose(target: Array, shown: bool, revision: int, presenter = null) -> String:
 	var p := position
 	var q := quaternion
 	var s := scale.x
 	var attachment := [target, shown, anchor_flags, p, q, s, revision]
 	if _last_attachment != attachment:
+		var trace := 0
+		if Trace.active:
+			# Only a revision-only change proves the unrelated removal caused
+			# this submission. Never attribute a changed transform to it.
+			if presenter is Object and presenter.has_method("trace_effect_revision") and not _last_attachment.is_empty() \
+					and revision > _last_attachment[6] and _last_attachment.slice(0, 6) == attachment.slice(0, 6):
+				presenter.trace_effect_revision(_last_attachment[6], revision)
+			trace = Trace.begin("effect.pose", -1, -1, -1, -1, str(serial), "effect_model.gd:_publish_pose")
 		var error: String = ClassDB.class_call_static(CX, &"effect_pose", generation, serial,
 				p.x, -p.z, p.y, q.w, q.x, -q.z, q.y, s, int(shown),
 				target[0], target[1], target[2], target[3], anchor_flags)
+		if trace: Trace.end(trace, "submitted" if error.is_empty() else "failed")
 		if not error.is_empty(): return error
 		_last_attachment = attachment
 		if is_instance_valid(_reference): _reference_changed = true
+	elif Trace.active:
+		Trace.event("effect.pose", -1, -1, -1, -1, str(serial), "effect_model.gd:_publish_pose", "unchanged")
 	return ""
 
 func publish(presenter) -> String:
@@ -167,7 +179,7 @@ func publish(presenter) -> String:
 	var end := _parent_part(_reference, presenter) if is_instance_valid(_reference) else UNBOUND
 	var shown := visible and not target.is_empty() and not end.is_empty()
 	var revision: int = presenter.placement_revision if _attached or is_instance_valid(_reference) else 0
-	var placement := _publish_pose(target if shown else UNBOUND, shown, revision)
+	var placement := _publish_pose(target if shown else UNBOUND, shown, revision, presenter)
 	if not placement.is_empty(): return placement
 	if shown and not _reset_world.is_empty():
 		var error: String = ClassDB.class_call_static(CX, &"effect_set_part", generation, serial,

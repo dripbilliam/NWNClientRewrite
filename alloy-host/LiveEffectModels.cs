@@ -22,6 +22,10 @@ internal sealed partial class LiveArea
     internal void EffectModel(int serial, string model)
     {
         if (serial <= 0) throw new ArgumentOutOfRangeException(nameof(serial));
+        // An effect serial is local to this area. Keep the gameplay parent
+        // (when supplied by the caller) as the entity, not this serial.
+        using var effect = WorkTrace.Begin("render.effect.model", value: serial,
+            result: model.Length == 0 ? "remove" : "add");
         if (model.Length == 0)
         {
             if (!_effectModels.ContainsKey(serial)) return;

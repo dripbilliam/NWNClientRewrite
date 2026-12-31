@@ -1,0 +1,117 @@
+# Work diagnostics
+
+In the **Alloy settings** open **General → Performance → Work diagnostics** and choose **Work capture**. A mode change takes effect on the next live world tick. Selecting Off or leaving the area finishes that file. Neither the previous Godot timing logger nor a restart is required.
+
+| Mode | What is recorded |
+| --- | --- |
+| Off | Default. No capture file, writer, frame ring or Tracy startup. The client polls the mode. |
+| Counters | Per-operation counts and bytes grouped by thread, site, actor lifetime, immediate source, resource and outcome. The value field keeps the last observation in a bucket. No individual span times or parent IDs. |
+| Timing | Timed spans and renderer observations. Standalone instant notices outside the renderer are omitted. |
+| Entity | Enter a decimal or 0x hex object ID. Captures that ID, its direct effects as a source and selected descendants. Unknown IDs are -1. An invalid filter turns capture off. Filter by lifetime in the report. Ancestors outside the selection can be missing. |
+| Full | Timed spans, instant events and links across frames and jobs. Use a short capture for detailed attribution. |
+| Hitches | Full details around slow frames. The default threshold is 20 ms. Also triggers on a doubled rolling mean after warmup or a sudden total or per-operation count spike. |
+| Benchmark | Presentation, render call spans and renderer gauges. Gameplay markers and bridge spans are disabled. Use matching instrumentation for comparative runs. |
+
+From the repository root, this reads the most recently updated capture. Omit the two optional filters to see the entire scene.
+
+```powershell
+py -3 godot-client/tools/alloy/work_trace/report.py --source 751 --entity 757 --markdown .cache/cause.md
+```
+
+Each session writes `work-*.jsonl` in `.cache/alloy-host/bin/NWNAnalog.AlloyHost/release_win-x64/host-data/logs`. The background writer flushes every eight frames and on triggers. Live reports use complete lines only. A missing footer identifies an open or interrupted capture. In Hitches, a quiet file can contain only a header until a trigger. A completed quiet file has no frame records.
+
+## What to check first
+
+1. Use Counters to check how often a particular resource or function runs. **Units** count work. **Samples** count records. Filter by operation, outcome in the CSV, resource, entity and lifetime. Reported calls need not correspond to physical reads.
+2. Use Full or Entity to inspect a suspicious operation. A source is the actor or event responsible when known. The subject is the affected actor. The parent is the immediate calling scope or explicit scheduling request. Follow an example event with `--event` to see the causal chain.
+3. Check per-frame totals against a controlled fixture, including empty frames. Then inspect repeated calls, unchanged results, invalidations, queued work without an observed receipt and time between submission and completion. A missing parent can mean a capture started late or an older job outlived the retained history.
+4. Use Benchmark or a separate matched run for performance comparisons. Full capture adds formatting, synchronization, allocation and disk overhead. An intervention requires evidence of unnecessary work and a separate correctness check.
+
+## Coverage and limits
+
+- The live path covers wire decode, ordered dispatch, raw snapshot commit and continuation, paired JSON submission and join, movement, visibility, actor publication, combat, reaction queues, animation callbacks, effects, model and texture requests, bridge calls and CX world submission and present. A numeric token crosses deferred calls. Scope stacks stay on their own thread. No network message bodies, filenames from resource paths or scene references are retained by the recorder.
+- The OS thread ID, wall time, managed allocations, presenting thread CPU and process GC pause deltas are separate observations. The native catalog worker reports actual read scope and the owner records delivered bytes and waits. The paired JSON join measures caller delay. Godot worker internals, kernel-only movement, server and JavaScript execution, driver allocations and unexposed CX or Rust internals have no inferred cost.
+- Draw, scene, light, shadow, model cache and texture catalog statistics reuse available CX observations. Period totals may reset. Texture sharing, uploads and resident bytes are catalog-wide. Existing detailed profiling supplies delayed Vulkan waits, commands, GPU samples and passes when enabled. No additional query consumes them. A texture lookup, a replacement call, a cache miss and a GPU upload are different operations.
+- Events are grouped by completion between successful world presentations. Warmup and incomplete intervals stay out of frame-time summaries even with `--include-boundaries`. There is no invented frame for a job still in flight. Compare only closed captures with no drops.
+- The limits are 128 nested scopes per thread, 65,536 retained links, 8,192 rows per frame, 384 queued frames and 196,608 queued rows. Hitches retains up to two seconds before and after a trigger, with at most 300 frames or 98,304 preceding rows and a one-second cooldown. Sessions stop at the first frame crossing 512 MiB. Check loss counts and truncation before interpreting results. Toggle off and on for a new session.
+
+## Reports
+
+Run from this folder with Python 3.11+ and its standard library. The tools read v1 JSONL, index one frame at a time in a temporary SQLite database and leave the capture untouched.
+
+```powershell
+py -3 report.py work.jsonl --markdown report.md --json report.json --per-frame calls.csv
+py -3 report.py work.jsonl --generation 3 --entity 42 --life 11 --source 9 --source-life 8
+py -3 report.py work.jsonl --resource armor --frame 608 --top 50
+py -3 report.py work.jsonl --event 471 --chrome cause.json
+py -3 compare.py manifest.json --markdown comparison.md --json comparison.json
+py -3 -m unittest -v
+```
+
+Use an event ID from a candidate row with `--event` to show its ancestors and the entire causal root. Other filters are exact and combine with that root. `--op` selects a single operation. Chrome trace JSON opens in Perfetto and contains flows across threads and frames. Counters have no timestamps, so they appear as instant markers at frame start. The per-frame CSV includes all observed groups. Markdown shows ranked rows. JSON retains all frames, operations and target identities and caps detailed rankings at `--top` (default 25).
+
+## Reading the evidence
+
+- Frame metrics cover the selected frame numbers and generations. Entity and resource filters narrow work only. Warmup and partial frames are excluded unless `--include-boundaries` is set. Losses, discontinuities, trigger records and missing links describe the whole file. End losses are cumulative.
+- Samples count recorded rows. Units sum the producer's count, including coalesced counters. Rates divide by selected frames, including quiet ones. Gauge values are snapshots. Period and catalog totals can reset. Vulkan pass reports can arrive late.
+- Self time subtracts the union of contained, same-thread direct children before filtering. Inclusive spans overlap. Neither their sum nor thread totals are frame latency. Self allocations exclude known nested allocations. Unknown, overlapping or inconsistent allocation samples are omitted. Check timed and allocation sample coverage. `bytes` is producer-reported traffic.
+- Identity is area generation, entity and lifetime. A -1 field is unknown. Source IDs and root links are separate evidence. The deferred gap runs from parent end to child start. It can include other work.
+- Repeats share a frame, operation, site, owner, source, resource, result, value, count and byte size. Distinct inputs can still look identical. Missing receipts mean no observed applied, consumed, discarded, rejected or failed descendant of a submission or queue event. Uninstrumented consumers and window boundaries can hide work. These rankings alone establish neither waste nor savings.
+
+## Reproducible checks
+
+The isolated host suite runs `work_trace_host_check.gd` against the installed game catalog, with two simultaneous ice texture owners in a private profile. The fixture labels its synthetic cause and performs 0, 1, 2, 4, 8, 16, 32, 64 and 128 probes. The 255 probes run in addition to 44 normal checks. One intentional rejection tests missing texture handling. The fixture never presents a player frame.
+
+```powershell
+py -3 report.py $fixture --include-boundaries --expect ice-checks.json --markdown checks.md
+```
+
+An expectation file is a list of `{"match":{"op":"fixture.target","source":751,"entity":757},"units":1}` entries. The report checks the whole closed file independently of display filters. It exits with status 1 on count differences. The signed delta and an example event identify the first places to inspect. Omitted fields are unrestricted. The script rejects dropped or interrupted captures.
+
+The recorder tests live under [trace-test](../../../../alloy-host/updates/trace-test/). Run the project with .NET 10. The default run checks counts, allocation, identity, filtering, worker ancestry, overflow and synthetic hitch triggers. `--keep <directory>` preserves fixtures. Use `--measure` only with other games closed. It reports the median and p95 cost of the producer and frame seal across nine sizes. It excludes writer shutdown and cannot establish a gameplay gain.
+
+## Optional NWNAnalog Tracy client
+
+From this directory run `pwsh -File ./build-tracy.ps1` with the pinned local Tracy 0.13.0 SDK and MSVC. The helper verifies the local source digest and writes only to `.cache/alloy-host/work-tracy`. Set `$env:NWNANALOG_WORK_TRACY='1'` in the launch shell before starting NWNAnalog and select a timed capture mode. A matching 0.13.0 collector can connect on loopback. The bridge emits zones, event IDs, object and source IDs, and frame marks. The local listener remains loaded until exit. Clear the variable for later launches. The JSONL recorder works independently when no DLL or collector is present. The installed NWN client uses its own 0.10 tools.
+
+## Matched comparisons
+
+Create a manifest with one independently verified record per run. Paths are relative to the manifest. This example shows the shape of **one** record with illustrative values. Add the other records from their own evidence.
+
+```json
+{
+  "kind": "scaling",
+  "axis": "actors",
+  "runs": [{
+    "role": "analog", "path": "a.jsonl", "session": "header-session", "build": "header-build",
+    "live": true, "verified": true, "evidence": "trial-a-receipt", "lost": 0,
+    "frames": 300, "focusedFrames": 300, "shadowFrames": 300,
+    "conditions": {
+      "hardware": "test-machine", "scene": "room", "camera": "route-A",
+      "viewport": "1280x800", "renderSize": "1280x800", "quality": "preset-A",
+      "pointShadows": 4, "warmupFrames": 60, "measurement": "steady walk",
+      "counts": {"actors": 0, "effects": 0}
+    }
+  }]
+}
+```
+
+Provide only the measured window, or set `generation` and `firstFrame` on a work record to select exactly `frames` contiguous intervals. The reader checks header IDs, frame coverage, losses and end markers. Every work trace interval must show four bound cube lights. Synthetic, triggered, hitch and entity-filtered captures are ineligible. The live and verified flags attest to independent evidence of warmup, focus, workload, quality and other external facts. The tool cannot authenticate those assertions. All conditions must match, including extra fields.
+
+For scaling, vary only the named count on a single build and mode. Missing levels from 0, 1, 2, 4, 8, 16, 32, 64 and 128 are listed. Slopes use adjacent measured levels. Repeated trials have equal weight.
+
+For a stock pair, set `kind` to `stock`, replace `axis` with `"zones": {"analog.operation": "exact stock zone"}`, and use roles `analog` and `stock`. Map only equivalent units and scopes. Missing metrics stay unknown.
+
+### Stock Tracy export
+
+The installed NWN:EE client uses Tracy 0.10, protocol 64. Use its bundled collector and exporter. For a dedicated private fixture already listening on the selected loopback port, the [existing capture driver](../../native_parity/capture_rig_stock.ps1) uses the following collector arguments. Leave user sessions alone.
+
+```powershell
+$tools = 'Z:\FullDecomp\NwnRootInstall\bin\win32\tracy'
+& "$tools\capture.exe" -a 127.0.0.1 -p $port -s $seconds -o stock.tracy
+& "$tools\csvexport.exe" -s '|' stock.tracy | Set-Content -Encoding utf8 stock-zones.csv
+```
+
+For a saved trace, only the export command is needed. Use `"format": "tracy"` on the stock record with the inclusive summary. The parser also accepts 0.13 summaries from the corresponding exporter. Pipes or tabs avoid unquoted C++ commas. Distinguish duplicate names by source, for example `"GUI [libsource\\guiman\\guiman.cpp:1352]"` in JSON. Self-time exports can share the same header and are unsuitable here.
+
+The entire trace must match the independently verified measurement window. Summaries establish only calls and inclusive zone time. They cannot verify focus, shadows, build, losses or frame coverage. The archived `godot-client/.cache/crowd-cycle3/nativeZones.csv` is an import check only. It supplies no matched v0.18.6 evidence.

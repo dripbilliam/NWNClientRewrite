@@ -10,6 +10,8 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 ## Integration status
 
+**31 December 2026 · Work diagnostics (#57).** In Alloy, open **General → Performance → Work diagnostics**. Capture defaults to Off. Use Counters for repeated work, Entity for a single actor and the work it causes, Full for ancestry and timed spans, or Hitches for a rolling capture. The [capture and report guide](../godot-client/tools/alloy/work_trace/README.md) covers live reads, expected counts, overhead checks, Tracy and the conditions for a matched stock comparison.
+
 **29 December 2026 · All three phases complete.** The [function inventory](CX-FUNCTIONS.txt) records 63 verified native integrations. See the [functional checks](#focused-output-checks-on-v0186) and [matched measurements](#walking-measurements-on-v0186). The client uses the stable CX v0.18.6 renderer and native Rust. Godot still hosts the application, networking interface, gameplay state and input services. Only Alloy renders the client.
 
 **Loading screen on the main client.** The server accepted the character, then the client stopped because CX could not open its NWSync source. With [the installed store binding](SessionStore.Bridge.cs), CX loaded, presented and released `ls_arelith` on entry and `ls_loader` on readmission in the offline artSession39e run. The ordinary menu and browser also passed. These checks did not log in to an external server.
@@ -66,6 +68,22 @@ All seven installed pilot runs (`bladeG`) passed 207 frames each. The authored a
 The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with and without 16 animated door removals. Each pair must have identical 67-sample wrist traces. The old comparison of uninterrupted and returning actors by tick belongs to the v0.16.5 build. During the 12-tick withdrawal, gameplay continues at the requested rates and CX has no actor to pace. On v0.18.6 the returning slash starts at 0.200 seconds while the uninterrupted slash has reached 0.232 seconds. Comparing those two poses as if their clocks matched gave a peak wrist difference of 0.795 m.
 
 ## Walking measurements on v0.18.6
+
+### December 31 work diagnostics
+
+The NWNAnalog host registers live controls through CX KnobGroup. The existing settings owner handles persistence. The recorder tracks operations, immediate sources, entity lifetimes, resource keys, job parents, OS thread IDs, wall time and managed allocations. The Godot protocol and presentation markers and the native extension share the same host session. CX continues to handle animation, effects, caching, rendering and presentation. All renderer observations come from published state or the existing profiling consumer. There are no new CX or Rust source changes.
+
+The headless test used the real v0.18.6 client, an isolated profile, installed resources and two wizards. An explicitly labelled test trigger from object 751 applied ice to both actors. A concurrent effect on object 757 retained source 751 and both lifetimes. Counts for that trigger were reproducible across two builds.
+
+| Observation for vdu_tex_ice | Actor 751 | Actor 757 |
+| --- | ---: | ---: |
+| Object texture replacement calls | 10 | 12 |
+| Located texture file inputs | 25 | 25 |
+| Missing TXI lookups | 25 | 25 |
+
+These counts include multiple model parts. A lookup is insufficient to establish physical I/O, duplicate uploads or avoidable work. The wider fixture made 299 native texture checks, including 255 explicit probes across nine levels, and verified a single intentional refusal. After enabling the bridge immediately on area admission, all 27 model dispatches had matching catalog worker reads. The final run observed 24 worker thread IDs and zero lost rows. No player frames were sampled.
+
+The recorder tests exercised a late callback after object reuse, counters, privacy, entity filters, overflow, partial shutdown, thresholds, per-operation spikes and quiet windows. With pre-existing strings, 16,384 disabled managed instrumentation calls allocated zero bytes on the producer thread. The cold counter test submitted 1,020 operations grouped into 765 rows and allocated 194,144 producer bytes including nine seals. This does not measure Godot or bridge overhead. The 45 gameplay checks, motion and visibility checks, 15 offline tests and headless host suite passed. The optional local Tracy DLL built and exposed its four entry points. The offline importer read 265 archived stock zones. No connected Tracy session, matched stock v0.18.6 comparison or elapsed-time overhead run was collected while another game was open.
 
 ### December 31 actor worker scaling
 

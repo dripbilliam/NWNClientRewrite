@@ -9,6 +9,7 @@ const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime
 const GoreModel = preload("res://systems/native_render/actor_gore_model.gd")
 const Template = preload("res://systems/native_render/model_template.gd")
 const FrameProfile = preload("res://systems/native_render/frame_profile.gd")
+const Trace := preload("res://tools/alloy/work_trace.gd")
 const MAX_ENTITIES := 8192
 const MISSING_RECORD := {}
 signal tab_reveal_phase_changed(id: int,lifetime: Array,instance: Node3D,phase: int)
@@ -179,7 +180,10 @@ func _instance(record: Dictionary) -> Node3D:
 
 func _publish(id: int, record: Dictionary, command: Dictionary) -> bool:
 	if not _record_current(id,record): return false
+	var trace := Trace.begin("visibility.publish", id, record.lifetime[0][2], -1, -1,
+		str(command.get("kind", "")), "native_scene_visibility.gd:_publish") if Trace.active else 0
 	var accepted: Variant = _callbacks.publish.call(id,record.lifetime.duplicate(true),command.duplicate(true))
+	if trace: Trace.end(trace, "applied" if accepted == true else "rejected")
 	stats.publications += 1
 	if not accepted is bool or not accepted:
 		stats.publication_failures += 1
@@ -194,11 +198,16 @@ func _publish_alpha_word(id: int, record: Dictionary, word: int, checked: bool =
 	# object lifetime. Only local stores separate that fence from the setter.
 	var borrowed := checked and _publish_checked_alpha.is_valid()
 	var accepted: Variant
+	var trace := Trace.begin("visibility.publish", id, record.lifetime[0][2], -1, -1, "set_alpha",
+		"native_scene_visibility.gd:_publish_alpha_word") if Trace.active else 0
 	if borrowed:
 		accepted = _publish_checked_alpha.call(id,record.lifetime,word)
 	else:
-		if not _record_current(id,record): return false
+		if not _record_current(id,record):
+			if trace: Trace.end(trace, "invalidated")
+			return false
 		accepted = _publish_alpha.call(id,record.lifetime,word)
+	if trace: Trace.end(trace, "applied" if accepted == true else "rejected")
 	stats.publications += 1
 	if accepted != true:
 		stats.publication_failures += 1
@@ -573,6 +582,7 @@ func _observe_object(source: Dictionary, native_position: Variant, instance: Nod
 		var next := int(query.revealed)
 		var prior: int = record.prior_query230
 		if prior != next:
+			if Trace.active: Trace.event("visibility.reveal", id, int(source.nativeLifetime), -1, -1, str(next), "native_scene_visibility.gd:_observe_object", "changed")
 			recheck = true
 			_immediate(id,record,prior != 1,not awaiting_visual)
 			_set_target(id,record,prior != 1)
@@ -666,13 +676,22 @@ func set_native_gates(id: int, lifetime: Array, field104: Variant, field108: Var
 
 func _tile_objects(event: Dictionary, center: Array) -> void:
 	var candidates: Array = _buckets.get(int(event.tile_index),{}).keys()
+	var trace := Trace.begin("visibility.tile", -1, -1, _scope.controlled_id, _scope.controlled_lifetime[0][2],
+		str(event.tile_index), "native_scene_visibility.gd:_tile_objects") if Trace.active else 0
 	candidates.sort_custom(func(a,b):return int(_records[a].order) < int(_records[b].order))
 	for id in candidates:
 		var record: Dictionary = _records.get(id, MISSING_RECORD)
 		if record.is_empty() or not _source_current(id,record.lifetime): continue
 		if not Tiles.contains_native_xy(center,record.position).contains: continue
 		stats.object_notifications += 1
+		var notification := Trace.begin("visibility.target", id, record.lifetime[0][2], -1, -1,
+			str(event.tile_index), "native_scene_visibility.gd:_set_target") if trace else 0
+		var before: int = record.fade.desired if notification else -1
 		_set_target(id,record,bool(event.revealed))
+		if notification:
+			var result := "unchanged" if before == record.fade.desired else "changed"
+			Trace.end(notification, result if is_same(_records.get(id), record) else "invalidated")
+	if trace: Trace.end(trace, "checked")
 
 func receive(event: Dictionary) -> Dictionary:
 	if not _current(): return _issue("scope-retired")

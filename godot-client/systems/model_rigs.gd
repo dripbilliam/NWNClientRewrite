@@ -7,6 +7,7 @@ const REVERSE_BODY_ANIMATIONS := [3, 81, 83, 212, 238, 240, 256, 258]
 # clothing Gobs before continuing into the body dispatcher.
 const SKIP_GARMENT_ANIMATIONS := [0x1d, 0x1e, 0x22, 0x26, 0x27, 0x28, 0x29, 0x46, 0x47]
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
+const Trace := preload("res://tools/alloy/work_trace.gd")
 static var scalar_values:=preload("res://systems/native_data/scalar_representation.gd").configured()
 
 signal animation_event(id: int, name: String, serial: int)
@@ -62,7 +63,9 @@ func alloy_footfall(generation: int, id: int, binding: int) -> bool:
 		return true
 	var entry: Variant = entities.get(id)
 	if entry == null or not _cue_actor_is_live(id, entry): return true
+	var trace := Trace.begin("animation.footfall", id, -1, -1, -1, str(binding), "model_rigs.gd:alloy_footfall") if Trace.active else 0
 	footfall.emit(id)
+	if trace: Trace.end(trace, "consumed" if binding == _binding_serial and _actor_events_bound else "invalidated")
 	return binding != _binding_serial or alloy_error.is_empty()
 
 func fail_alloy_footfall(id: int, error: String) -> void:
@@ -72,6 +75,7 @@ func fail_alloy_footfall(id: int, error: String) -> void:
 
 func alloy_animation_event(generation: int, id: int, binding: int, index: int, event_name: String) -> bool:
 	if not _actor_events_bound or generation != _alloy_generation or id != _alloy_object or binding != _binding_serial:
+		if Trace.active: Trace.event("animation.callback", id, -1, -1, -1, "%d:%d:%d" % [generation, binding, index], "model_rigs.gd:alloy_animation_event", "discarded")
 		return true
 	var entry: Variant = entities.get(id)
 	if entry == null or not _cue_actor_is_live(id, entry): return true
@@ -81,19 +85,30 @@ func alloy_animation_event(generation: int, id: int, binding: int, index: int, e
 	# The model callback gets the original Gob event, including lifecycle
 	# notifications. Only the designated gameplay source owns combat/audio.
 	if model_event.has_connections():
+		var trace := Trace.begin("animation.callback", id, -1, -1, -1, "%d:%d:%s" % [binding, index, event_name],
+			"model_rigs.gd:model_event") if Trace.active else 0
 		model_event.emit(id, index, event_name, serial)
+		if trace: Trace.end(trace, "consumed" if binding == _binding_serial and _actor_events_bound else "invalidated")
 		if not _actor_events_bound or binding != _binding_serial or not _cue_actor_is_live(id, entry): return true
 	if not model.get("event_source", false): return true
 	var key := event_name.to_lower()
 	if key in CreatureBodyPlayback.WEAPON_COMPLETIONS or not (key.begins_with("start") or key.begins_with("loop") or key.begins_with("done")):
+		var trace := Trace.begin("animation.callback", id, -1, -1, -1, "%d:%d:%s" % [binding, index, event_name],
+			"model_rigs.gd:animation_event") if Trace.active else 0
 		animation_event.emit(id, event_name, serial)
+		if trace: Trace.end(trace, "consumed" if binding == _binding_serial and _actor_events_bound else "invalidated")
 	return true
 
 func _play_animation(clip: String, speed: float, flags: int, start: float, index: int, serial: int) -> bool:
 	if serial != _binding_serial or _alloy_generation < 0 or not alloy_error.is_empty(): return false
+	var trace := Trace.begin("animation.request", _alloy_object, -1, -1, -1, "%d:%d:%s" % [serial, index, clip],
+		"model_rigs.gd:_play_animation") if Trace.active else 0
 	var result: String = ClassDB.class_call_static(&"NwnAlloy", &"request_animation",
 		_alloy_generation, _alloy_object, index, clip, speed, flags, start)
-	if serial != _binding_serial or _alloy_generation < 0 or not alloy_error.is_empty(): return false
+	if serial != _binding_serial or _alloy_generation < 0 or not alloy_error.is_empty():
+		if trace: Trace.end(trace, "invalidated")
+		return false
+	if trace: Trace.end(trace, "submitted" if result.is_empty() else ("rejected" if result == "unplayed" else "failed"))
 	if result == "unplayed":
 		if not _binding_initial_runs: return false
 		result = "CX rejected initial clip %s on piece %d" % [clip,index]
@@ -1363,8 +1378,11 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 func _alloy_animation(index: int, name: String) -> Vector2:
 	const MISSING := Vector2(-1.0, -1.0)
 	if not alloy_error.is_empty(): return MISSING
+	var trace := Trace.begin("animation.times", _alloy_object, -1, -1, -1, "%d:%s" % [index, name],
+		"model_rigs.gd:_alloy_animation") if Trace.active else 0
 	var times: Variant = ClassDB.class_call_static(&"NwnAlloy", &"animation_times", _alloy_generation,
 		_alloy_object, index, name)
+	if trace: Trace.end(trace, "read" if times is Vector2 else "failed")
 	if times is Vector2: return times
 	alloy_error = times if times is String and not times.is_empty() else "Missing CX animation time and length"
 	if _alloy_failure.is_valid(): _alloy_failure.call(alloy_error)

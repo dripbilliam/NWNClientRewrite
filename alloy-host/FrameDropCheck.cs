@@ -17,6 +17,25 @@ internal static class FrameDropCheck
             knob.EffectiveCategory != "General" || knob.EffectiveSubmenu != "Performance")
             throw new InvalidOperationException("Missing frame drop control.");
         var logs = Path.GetDirectoryName(Settings.Path)!;
+        WorkTraceSettings.Register(logs, true);
+        WorkTraceSettings.Register(logs, true);
+        if (KnobGroup.Find("worktrace.mode") is not Knob<int> mode || mode.V != 0 ||
+            mode.EffectiveCategory != "General" || mode.EffectiveSubmenu != "Performance" ||
+            KnobGroup.Find("worktrace.entity") is not Knob<string> id ||
+            KnobGroup.Find("worktrace.threshold") is not Knob<int> threshold || threshold.V != 20)
+            throw new InvalidOperationException("Missing work capture controls.");
+        mode.SetTransient(3);
+        id.SetTransient("invalid");
+        WorkTraceSettings.Tick(1);
+        if (WorkTrace.Active) throw new InvalidOperationException("Invalid ID started capture.");
+        id.SetTransient("0x2a");
+        WorkTraceSettings.Tick(1);
+        if (!WorkTrace.Detailed) throw new InvalidOperationException("Entity mode did not start.");
+        WorkTrace.Event("test", 42);
+        mode.SetTransient(0);
+        id.SetTransient("");
+        WorkTraceSettings.Tick(1);
+        if (WorkTrace.Active) throw new InvalidOperationException("Work capture did not stop.");
         CheckGap();
         KnobFile.BootEnded(null);
         var panel = new KnobPanel();

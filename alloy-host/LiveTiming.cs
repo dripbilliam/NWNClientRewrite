@@ -67,12 +67,14 @@ internal sealed class LiveTiming
         // The same take also reports CX's post-present low-latency wait.
         _vk.TakeWaitMs(out double timeline, out double image, out double sleep);
         _sleepMs += sleep;
+        if (WorkTrace.Active) WorkTrace.Event("render.vulkan.sleepMs", value: sleep);
 #else
         _vk.TakeWaitMs(out double timeline, out double image);
 #endif
         _timelineWaitMs += timeline;
         _imageWaitMs += image;
-        _commandsMs += _vk.TakeTranslateMs(out var sets, out _, out _, out var draws, out var lists, out var barriers);
+        double commands = _vk.TakeTranslateMs(out var sets, out var made, out var retired, out var draws, out var lists, out var barriers);
+        _commandsMs += commands;
         _sets += sets;
         _draws += draws;
         _lists += lists;
@@ -82,6 +84,22 @@ internal sealed class LiveTiming
         // n counts FrameTimed calls, not completed pairs. A positive interval
         // may contain several submits. Async compute is outside this estimate.
         double graphics = _vk.TakeGpuMs(out int n) * n;
+        if (WorkTrace.Active)
+        {
+            // Reuse the detailed profiler's existing reads. Query intervals
+            // can cover multiple submits and include previous presentations.
+            WorkTrace.Event("render.vulkan.timelineMs", value: timeline);
+            WorkTrace.Event("render.vulkan.imageMs", value: image);
+            WorkTrace.Event("render.vulkan.commandsMs", value: commands);
+            WorkTrace.Event("render.vulkan.sets", value: sets);
+            WorkTrace.Event("render.vulkan.setsMade", value: made);
+            WorkTrace.Event("render.vulkan.poolsRetired", value: retired);
+            WorkTrace.Event("render.vulkan.draws", value: draws);
+            WorkTrace.Event("render.vulkan.lists", value: lists);
+            WorkTrace.Event("render.vulkan.barriers", value: barriers);
+            WorkTrace.Event("render.vulkan.timedFrames", value: n);
+            WorkTrace.Event("render.vulkan.graphicsMs", value: graphics);
+        }
         if (graphics > 0)
         {
             _graphicsMs += graphics;
@@ -90,6 +108,7 @@ internal sealed class LiveTiming
         foreach (var pass in _vk.TakePassMs())
         {
             if (pass.Ms <= 0) continue;
+            if (WorkTrace.Active) WorkTrace.Event("render.vulkan.passMs", result: pass.Label, value: pass.Ms);
             PassTotals[pass.Label] = PassTotals.GetValueOrDefault(pass.Label) + pass.Ms;
             if (pass.Label != "shadow bake") continue;
             _shadowMs += pass.Ms;

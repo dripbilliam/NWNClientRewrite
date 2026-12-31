@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using NWNAnalog.AlloyHost;
 using static CX.Alloy.TexLoadRead;
 
 namespace CX.Alloy.Db;
@@ -31,15 +32,23 @@ internal sealed unsafe partial class SessionCatalog
     {
         Span<byte> key = stackalloc byte[256];
         Name(name, key);
+        using var lookup = WorkTrace.Begin("resource.file.locate", resource: name, value: type);
         _path ??= new byte[32768 * 3 + 1];
         if (type == ShaderResource.ResTypeShd) ++ShaderLocations;
         TextureFile file = default;
         int length;
         fixed (byte* p = key, path = _path)
             length = _file(p, type, &file, path, _path.Length);
-        if (length == 0) return default;
+        if (length == 0)
+        {
+            WorkTrace.Event("resource.file.location", resource: name, value: type, result: "missing");
+            return default;
+        }
         if (length < 0 || length >= _path.Length || file.Type != type || file.Kind is < 1 or > 255)
+        {
+            WorkTrace.Event("resource.file.location", resource: name, value: type, result: "failed");
             throw new InvalidDataException($"Cannot locate {name}:{type} in the active catalog.");
+        }
 #if NWNANALOG_STANDALONE
         if (file.Kind == KindNwSync)
         {
@@ -55,6 +64,7 @@ internal sealed unsafe partial class SessionCatalog
         // Successful location deliveries, including rechecks. CX owns the file reads.
         if (type is 3 or 2033) ++RasterLocations;
         if (type == 6) ++PltLocations;
+        WorkTrace.Event("resource.file.location", resource: name, value: type, result: "found");
         return location;
     }
 

@@ -1,5 +1,6 @@
 extends RefCounted
 
+const WorkLog=preload("res://tools/alloy/work_trace.gd")
 const MAX_JSON := 1048576
 const MAX_BINARY := 8388608
 const PARALLEL_BYTES := 4096
@@ -103,11 +104,18 @@ func feed(bytes: PackedByteArray, allow_pair: bool = true) -> Array:
 					allow_pair = false
 					var first := JsonLine.new()
 					first.bytes = pending.slice(cursor, end)
+					var launch := WorkLog.begin("job.json.submit", -1, -1, -1, -1, "", "bridge_frames.feed") if WorkLog.active else 0
 					var task := WorkerThreadPool.add_task(first.decode, true, "World header JSON")
+					if launch: WorkLog.end(launch, "queued" if task >= 0 else "fallback", first.bytes.size())
 					decoded_next = JSON.parse_string(pending.slice(next, decoded_end).get_string_from_utf8())
+					var join := WorkLog.begin("job.json.join", -1, -1, -1, -1, "", "bridge_frames.feed", launch) if launch else 0
+					var ok := true
 					if task < 0:
 						first.decode()
-					elif WorkerThreadPool.wait_for_task_completion(task) != OK:
+					else:
+						ok = WorkerThreadPool.wait_for_task_completion(task) == OK
+					if join: WorkLog.end(join, "complete" if ok else "failed")
+					if not ok:
 						return reject("Could not decode parallel bridge frame")
 					value = first.value
 				else:

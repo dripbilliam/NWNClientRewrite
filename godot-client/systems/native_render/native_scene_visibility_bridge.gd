@@ -7,6 +7,7 @@ const Fade=preload("res://systems/native_render/visibility/reveal_fade.gd")
 const Perception=preload("res://systems/native_render/visibility/perception_latch.gd")
 const Alpha=preload("res://systems/native_render/visibility/alpha_program.gd")
 const Lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const Trace := preload("res://tools/alloy/work_trace.gd")
 const EFFECT_OWNER="res://systems/native_render/effect_world.gd"
 const LiveWorld = preload("res://systems/native_render/live_world.gd")
 const SessionWorld = preload("res://systems/native_render/live_world_pending_appearances.gd")
@@ -495,6 +496,8 @@ func _observe(source: Dictionary, position_native: Variant, reason: String, moti
 	if _closed or _owner==null:return _unavailable("visibility-bridge-not-configured")
 	var id: Variant=source.get("id")
 	if not _uint(id):return _unavailable("object-id-unavailable")
+	var trace := Trace.begin("visibility.observe", int(id), Lifetime.native_life(source), -1, -1,
+		"motion" if motion_position else reason, "native_scene_visibility_bridge.gd:_observe") if Trace.active else 0
 	var world := checked if checked != null else _current()
 	# Only the session's concrete world has plain instance fields. Custom
 	# instance getters or create/admission checks can change ownership.
@@ -504,14 +507,20 @@ func _observe(source: Dictionary, position_native: Variant, reason: String, moti
 	if world!=null and world.get(&"instances") is Dictionary:instance=world.get(&"instances").get(int(id))
 	if instance != null and reason in ["create","area-entry"] and source.get("objectType") in [5,6,9,10]:
 		if not _installed_visual_current(world,int(id),instance): instance = null
+	var receipt: Dictionary
 	if motion_position and world != null:
-		return _owner.observe_object(source,position_native,instance,reason,true,world,checked != null)
+		receipt = _owner.observe_object(source,position_native,instance,reason,true,world,checked != null)
 	# Reuse _current for this observation only. A callback or another
 	# observation must validate the session and controlled lifetime anew.
-	if received and _scope_current_is_pure and _checked_scope.is_valid() \
+	elif received and _scope_current_is_pure and _checked_scope.is_valid() \
 			and _owner.get_script() == Reveal and is_same(_scope, _owner._scope):
-		return _owner._observe_object(source, position_native, instance, reason, world)
-	return _owner.observe_object(source,position_native,instance,reason,motion_position)
+		receipt = _owner._observe_object(source, position_native, instance, reason, world)
+	else:
+		receipt = _owner.observe_object(source,position_native,instance,reason,motion_position)
+	if trace:
+		var result := "checked" if receipt.get("accepted", false) else "rejected"
+		Trace.end(trace, "unchanged" if receipt.has(&"_quiet_motion") else result)
+	return receipt
 
 func can_seed_creature_departure(id: int, lifetime: Array, instance: Node3D) -> bool:
 	return not _closed and _owner != null and _owner.can_seed_creature_departure(id,lifetime,instance)

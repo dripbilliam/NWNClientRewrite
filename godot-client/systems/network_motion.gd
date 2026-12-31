@@ -1,6 +1,8 @@
 extends RefCounted
 
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
+const Trace := preload("res://tools/alloy/work_trace.gd")
+const Lifetime := preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const CombatAnimation = preload("res://systems/combat_animation.gd")
 const NATIVE_MOTION := &"advance_world_motion"
 const NATIVE_MOTION_VALUES := &"advance_world_motion_values"
@@ -23,6 +25,12 @@ var height_query: Callable
 var support_query: Callable
 var support_stats:={"queries":0,"available":0,"unavailable":0,"malformed":0,"last_reason":""}
 var facing_target_query: Callable
+var trace_world: WeakRef
+
+func _trace_life(id: int) -> int:
+	var world: Variant = trace_world.get_ref() if trace_world != null else null
+	return Lifetime.native_life(world.desired.get(id, {}).get("object", {})) if is_instance_valid(world) else -1
+
 var _position_scope:=1
 var _position_update:=0
 var _position_next_token:=1
@@ -495,6 +503,7 @@ func _resolve_path_support(state: Dictionary,position: Vector3) -> Vector3:
 	if support_query.is_valid():
 		support_stats.queries+=1
 		var support_began:=FrameProfile.begin()
+		var trace := Trace.begin("motion.support", -1, -1, -1, -1, "", "network_motion.gd:_resolve_path_support") if Trace.active else 0
 		var support: Variant=support_query.call(position,state.position.z)
 		FrameProfile.finish("world_motion_support_scene_ms",support_began)
 		if support is Dictionary and support.get("available") is bool and support.available and support.get("position") is Vector3 and support.position.is_finite() and support.get("normal") is Vector3 and support.normal.is_finite():
@@ -504,6 +513,7 @@ func _resolve_path_support(state: Dictionary,position: Vector3) -> Vector3:
 			if support.normal != state.get("_shadow_support_normal", Vector3.BACK):
 				state._shadow_support_normal = support.normal
 			support_stats.available+=1; support_stats.last_reason=""
+			if trace: Trace.end(trace, "applied")
 		else:
 			# An unprepared/retired provider has not executed a native no-hit
 			# branch. Retain the previous displayed support instead of inventing
@@ -513,6 +523,7 @@ func _resolve_path_support(state: Dictionary,position: Vector3) -> Vector3:
 				support_stats.unavailable+=1; support_stats.last_reason=str(support.get("reason","Support projection unavailable"))
 			else:
 				support_stats.malformed+=1; support_stats.last_reason="Malformed client support projection"
+			if trace: Trace.end(trace, "rejected")
 	else:
 		var height_began:=FrameProfile.begin()
 		position.z = f(float(height_query.call(position, state.position.z))) if height_query.is_valid() else state.position.z
@@ -608,7 +619,9 @@ func update_facing_target(id: int,state: Dictionary) -> void:
 	# The ordinary path direction still wins while a movement path is active.
 	var target:=int(state.get("facingTarget",0x7f000000))
 	if target==0x7f000000 or target==id or not facing_target_query.is_valid(): return
+	var trace := Trace.begin("motion.facing", id, _trace_life(id), target, _trace_life(target), "", "network_motion.gd:update_facing_target") if Trace.active else 0
 	var point: Variant=facing_target_query.call(target)
+	if trace: Trace.end(trace, "read" if point is Vector3 and point.is_finite() else "miss")
 	if not point is Vector3 or not point.is_finite():
 		# Native failed lookup restores current facing through the orientation
 		# setter. Do not keep turning toward a removed/replaced area's position.
@@ -703,7 +716,7 @@ func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor:
 		acceleration: float,rate: float,position: Vector3,direction: Vector3,done: bool,dt: int,pending: Variant) -> int:
 	var previous_render: Vector3
 	var previous_facing: Vector3
-	if track_display_changes:
+	if track_display_changes or Trace.active:
 		previous_render = state.render
 		previous_facing = state.orientation
 	var facing_target:=int(state.get("facingTarget",0x7f000000))
@@ -711,6 +724,11 @@ func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor:
 	var notify: bool=pending!=null
 	var source_animation := int(state.animation)
 	var advances_path: bool = state.active and not state.path.is_empty() and path_animation(source_animation)
+	var trace := 0
+	if Trace.active:
+		var reason := "path" if advances_path else ("correction" if int(state.correction) != 0 else "facing")
+		trace = Trace.begin("motion.update", id, _trace_life(id), -1, -1,
+			"%s:row:%d" % [reason, state.get("_position_notification_lifetime", -1)], "network_motion.gd:_advance_row_values")
 	if advances_path:
 		var prior_position: Variant=state.position if notify else null
 		if has_native_path:
@@ -767,6 +785,7 @@ func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor:
 			state.orientation=Vector3(target.x,target.y,0);state.facingTurn=null
 			if track_display_changes:
 				_record_display_changes(id, state, previous_render, previous_facing)
+			if trace: _trace_motion_result(trace, id, state, previous_render, previous_facing)
 			return 1
 		var desired:=normalized32(Vector3(target.x,target.y,0))
 		var dot := _bearing_dot(old, desired)
@@ -774,6 +793,7 @@ func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor:
 			state.orientation=normalized32(desired);state.facingTurn=null
 			if track_display_changes:
 				_record_display_changes(id, state, previous_render, previous_facing)
+			if trace: _trace_motion_result(trace, id, state, previous_render, previous_facing)
 			return 2
 		# Preserve the original idle/turn deadband, including its deliberate
 		# unchanged old orientation rather than snapping to the target.
@@ -781,6 +801,7 @@ func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor:
 			state.facingTurn=null
 			if track_display_changes:
 				_record_display_changes(id, state, previous_render, previous_facing)
+			if trace: _trace_motion_result(trace, id, state, previous_render, previous_facing)
 			return 3
 	var visual_animation:=int(state.get("visualAnimation", state.animation))
 	if stock_gait_presentation and advances_path and int(state.animation) == 4 and visual_animation == 2:
@@ -795,7 +816,15 @@ func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor:
 		state.facingTurn = null if facing_result.requests.is_empty() else facing_result.requests[0]
 	if track_display_changes:
 		_record_display_changes(id, state, previous_render, previous_facing)
+	if trace: _trace_motion_result(trace, id, state, previous_render, previous_facing)
 	return 0
+
+func _trace_motion_result(trace: int, id: int, state: Dictionary, before: Vector3, facing_before: Vector3) -> void:
+	if not is_same(objects.get(id), state):
+		Trace.end(trace, "invalidated")
+	else:
+		var moved: bool = state.render != before or display_bearing_changed(facing_before, state.orientation)
+		Trace.end(trace, "changed" if moved else "unchanged")
 
 func _publish_positions(pending: Array,scope: int,revision: int) -> void:
 	if scope!=_position_scope or revision!=_position_update:return
@@ -816,7 +845,9 @@ func _publish_positions(pending: Array,scope: int,revision: int) -> void:
 	_position_emitting=true
 	_position_emission_states=states
 	var emit_began:=FrameProfile.begin()
+	var trace := Trace.begin("motion.positions", -1, -1, -1, -1, str(rows.size()), "network_motion.gd:_publish_positions") if Trace.active else 0
 	positions_changed.emit(rows)
+	if trace: Trace.end(trace, "submitted" if scope == _position_scope and revision == _position_update else "invalidated")
 	FrameProfile.finish("world_motion_position_signal_ms",emit_began)
 	_position_emission_states=prior_states
 	_position_emitting=prior_emitting

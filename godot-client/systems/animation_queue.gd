@@ -5,6 +5,9 @@ extends RefCounted
 var day_length := 7200000
 var entries: Array = []
 var next_identity := 0
+# Optional reaction provenance, scoped to this physical queue. The gameplay
+# entries and the cue handed to playback remain unchanged.
+var trace_sources: Dictionary[int, Array] = {}
 
 static func f(value: float) -> float:
 	return PackedFloat32Array([value])[0]
@@ -25,6 +28,7 @@ static func compare(a: Dictionary, b: Dictionary, length: int) -> int:
 
 func clear() -> void:
 	entries.clear()
+	trace_sources.clear()
 
 func discard_base_pose_transition() -> void:
 	for index in range(entries.size() - 1, -1, -1):
@@ -74,9 +78,11 @@ func next(now: Dictionary) -> Dictionary:
 func remove(identity: int = 0) -> void:
 	if identity == 0:
 		if not entries.is_empty():
+			if not trace_sources.is_empty(): trace_sources.erase(entries[0].identity)
 			entries.remove_at(0)
 		return
 	for index in entries.size():
 		if int(entries[index].identity) == identity:
+			if not trace_sources.is_empty(): trace_sources.erase(identity)
 			entries.remove_at(index)
 			return

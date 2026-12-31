@@ -5,6 +5,7 @@ const Catalog=preload("res://systems/native_data/resource_catalog.gd")
 const SessionCatalog=preload("res://systems/native_data/session_catalog.gd")
 const World=preload("res://systems/native_render/live_world_pending_appearances.gd")
 const Frames=preload("res://systems/bridge_frames.gd")
+const WorkLog=preload("res://tools/alloy/work_trace.gd")
 const DropTrace=preload("res://tools/alloy/frame_drop.gd")
 const AreaEnvironment=preload("res://systems/area_environment.gd")
 const CameraController=preload("res://systems/camera_controller.gd")
@@ -1435,7 +1436,9 @@ func flush_script_sounds() -> void:
 		elif generation==epoch and int(message.areaId)==world.area_id: world.effects.script_sounds.receive_raw(message)
 	pending_script_sounds=waiting
 func tick() -> void:
-	DropTrace.begin(not closing and is_instance_valid(_alloy_renderer) and is_instance_valid(world))
+	var in_world := not closing and is_instance_valid(_alloy_renderer) and is_instance_valid(world)
+	WorkLog.tick(in_world, epoch)
+	DropTrace.begin(in_world)
 	if is_instance_valid(frame_profile): frame_profile.start_frame()
 	var began:=FrameProfile.begin(); _profile_tick(); FrameProfile.finish("callback_root",began)
 	DropTrace.mark(DropTrace.BEFORE_WORLD)
@@ -1477,7 +1480,9 @@ func _receive_protocol_input(available: int, poll_error: int = OK) -> bool:
 	protocol_input_bytes += chunk[1].size()
 	# Keep startup and the bounded shutdown drain independent of worker scheduling.
 	var allow_pair: bool = not closing and initialized and is_instance_valid(gameplay_ui) and gameplay_ui.presentation_admitted
+	var work_read := WorkLog.begin("protocol.decode", -1, -1, -1, -1, "", "read_protocol") if WorkLog.active else 0
 	var messages := frames.feed(chunk[1], allow_pair)
+	if work_read: WorkLog.end(work_read, "decoded" if frames.failure.is_empty() else "error", chunk[1].size())
 	FrameProfile.finish("protocol_read_decode", began)
 	if not frames.failure.is_empty():
 		if not closing: fail(frames.failure)
@@ -1487,7 +1492,9 @@ func _receive_protocol_input(available: int, poll_error: int = OK) -> bool:
 		for message in messages: receive(message)
 	else:
 		began = FrameProfile.begin()
+		var work_apply := WorkLog.begin("protocol.dispatch", -1, -1, -1, -1, "", "read_protocol", work_read) if WorkLog.active else 0
 		dispatch_protocol_messages(messages, frames.last_frame_sizes)
+		if work_apply: WorkLog.end(work_apply)
 		FrameProfile.finish("protocol_apply", began)
 	return true
 

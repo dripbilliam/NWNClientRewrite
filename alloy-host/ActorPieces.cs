@@ -43,7 +43,24 @@ internal sealed partial class LiveArea
     {
         if (!SceneDb.Objects.Valid(obj))
             throw new InvalidOperationException($"Stale Alloy model object {obj.Value}.");
+        using var release = WorkTrace.Active ? WorkTrace.Begin("resource.model.destroy",
+            resource: SceneDb.ObjModel[obj.Index]?.Name, value: obj.Value) : default;
         ObjectSlots.DestroyRecord(obj);
+    }
+
+    // Read the owner's counters around one top-level CX operation. The object
+    // factory may also acquire LODs, references and supermodels. Only a single
+    // acquire can be assigned to the resolved model name without guessing.
+    private static (long Hits, long Misses) ModelCounts =>
+        WorkTrace.Active ? (ModelCache.Hits, ModelCache.Misses) : default;
+
+    private static void TraceModelCounts((long Hits, long Misses) before, string resolved)
+    {
+        if (!WorkTrace.Active) return;
+        long hits = ModelCache.Hits - before.Hits, misses = ModelCache.Misses - before.Misses;
+        string? resource = hits + misses == 1 ? resolved : null;
+        if (hits > 0) WorkTrace.Event("resource.model.cache", resource: resource, result: "hit", count: hits);
+        if (misses > 0) WorkTrace.Event("resource.model.cache", resource: resource, result: "miss", count: misses);
     }
 
     private static unsafe bool AppendPiece(NewAurObjectFn factory, Body body, long id, DbId scene, nint sceneShell,
@@ -86,6 +103,11 @@ internal sealed partial class LiveArea
             }
         }
         body.Pieces.EnsureCapacity(body.Pieces.Count + 1);
+        // The caller supplies the gameplay entity. Previews also use this
+        // factory with local row numbers that must never become entity IDs.
+        using var request = WorkTrace.Begin(graft ? "resource.model.graft" : "resource.model.piece",
+            resource: model, value: body.Pieces.Count);
+        var counts = ModelCounts;
         byte[] key = System.Text.Encoding.UTF8.GetBytes(model + "\0");
         DbId obj;
         nint shell;
@@ -125,6 +147,7 @@ internal sealed partial class LiveArea
                     SceneDb.ObjScene[o] != scene || !DbAnim.Grafted(o)))
                 throw new InvalidDataException($"Wrong CX graft owner for {model}.mdl.");
             var def = RequireActorModel(obj);
+            TraceModelCounts(counts, def.Name);
             // Resolve a .lod's primary before testing the physical graft.
             foreach (var previous in body.Pieces)
                 if (SceneDb.ObjAttachPart[previous.Index] == at &&
@@ -147,7 +170,11 @@ internal sealed partial class LiveArea
                 ObjectTex.InheritEnvMap(obj, root);
                 DbAnim.SetSynchronizeAnimations(obj, follow);
             }
-            if (envmap.Length != 0) ObjectTex.SetEnvMap(obj, envmap);
+            if (envmap.Length != 0)
+            {
+                using var environment = WorkTrace.Begin("resource.texture.environment", resource: envmap, value: obj.Value);
+                ObjectTex.SetEnvMap(obj, envmap);
+            }
             if (bitmap.Length != 0) ApplyBitmap(obj, bitmap, isPlt);
 #if !NWNANALOG_STANDALONE
             if (!graft) SceneDb.Touch(obj, Dirty.Created | Dirty.Tree | Dirty.Xform);
@@ -162,6 +189,9 @@ internal sealed partial class LiveArea
         if (root.IsNull) body.BaseScale = scale;
         body.Pieces.Add(obj);
         body.Dyed = false;
+        if (WorkTrace.Active)
+            WorkTrace.Event("resource.model.bound", resource: SceneDb.ObjModel[obj.Index]?.Name,
+                result: "created", value: obj.Value);
         return true;
     }
 
@@ -241,6 +271,7 @@ internal sealed partial class LiveArea
                 mesh.MaterialName.Length != 0 || mesh.Textures[slot].Length != 0 ||
                 SceneDb.PartMtrOverride[p] || SceneDb.PartMtr[p] != null || SceneDb.PartTexId[at] != 0)
                 return 0;
+            using var swap = WorkTrace.Begin("resource.texture.palette", resource: bitmap, value: owner.Value);
             TexId tex = TexRegistry.Swap(default, bitmap, TexKind.Plt);
             SceneDb.PartTexId[at] = (int)tex.Value;
             RequireBitmap(tex, bitmap, TexKind.Plt, p);
@@ -264,6 +295,8 @@ internal sealed partial class LiveArea
 
     internal static void ApplyBitmap(DbId obj, string bitmap, bool isPlt)
     {
+        using var request = WorkTrace.Begin("resource.texture.bitmap", resource: bitmap,
+            result: isPlt ? "plt" : "plain", value: obj.Value);
         TexKind kind = isPlt ? TexKind.Plt : TexKind.Plain;
         bool accepted = ObjectTex.Replace(obj, null, bitmap, kind: kind) != 0;
         int first = SceneDb.ObjPartFirst[obj.Index], end = first + SceneDb.ObjPartCount[obj.Index];

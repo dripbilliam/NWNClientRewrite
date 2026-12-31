@@ -781,10 +781,25 @@ struct Client {
  int (*shutdown)();
  using Output = int (*)(char*, int);
  int (*frame_drop_stage)(int, int);
+ int64_t (*work_marker)(int, const char*, int64_t, int64_t, int64_t, int64_t, const char*, const char*,
+                        const char*, int64_t, int64_t);
  Output stats, player_sample, last_error;
 };
 Client client{};
 bool started = false;
+bool tracing_work = false;
+struct TraceWork {
+ int64_t token = 0;
+ void begin(const char* name, int64_t entity, const char* resource = nullptr) {
+  if (tracing_work && started)
+   token = client.work_marker(6, name, entity, -1, -1, -1, resource, "alloy.cpp", nullptr, 0, 0);
+ }
+ void finish(const char* result) {
+  if (token) client.work_marker(2, nullptr, -1, -1, -1, -1, nullptr, nullptr, result, 0, token);
+  token = 0;
+ }
+ ~TraceWork() { if (token) finish("exception"); }
+};
 DWORD owner_thread;
 
 template<class T> T symbol(HMODULE module, const char* name) {
@@ -1408,6 +1423,7 @@ void bind_client() {
  bind("PickParty", api.pick_party);
  bind("DrawWithDrive", api.draw);
  bind("FrameDropStage", api.frame_drop_stage);
+ bind("WorkMarker", api.work_marker);
  bind("HideWorld", api.hide_world);
  bind("Retire", api.retire);
  bind("Shutdown", api.shutdown);
@@ -2920,6 +2936,8 @@ struct CatalogRead {
  int type_id;
  void* context;
  CompleteRead complete;
+ int64_t trace_parent = 0;
+ std::string trace_resource;
  int64_t task = -1;
  CatalogRead(Variant& source, Variant& key, int kind, void* ctx, CompleteRead callback)
   : reader(source, "fork", nullptr, 0), resource(key.data), type_id(kind), context(ctx), complete(callback) {
@@ -2938,6 +2956,12 @@ void read_on_worker(void* userdata) noexcept {
  std::optional<PackedBytes> storage;
  const uint8_t* data = nullptr;
  int count;
+ // Only immutable request data crosses the queue. The off switch and
+ // started flag belong to the scene thread. A worker never reads either.
+ TraceWork trace;
+ if (job.trace_parent)
+  trace.token = client.work_marker(1, "job.catalog.read", -1, -1, -1, -1, job.trace_resource.c_str(),
+                                   "alloy.cpp:read_on_worker", nullptr, 0, job.trace_parent);
  try {
   count = catalog_bytes(job.reader, job.resource, job.type_id, storage, &data);
  } catch (const std::exception& ex) {
@@ -2947,6 +2971,7 @@ void read_on_worker(void* userdata) noexcept {
   job.complete(job.context, nullptr, 0, "Alloy catalog worker failed");
   return;
  }
+ trace.finish(count ? "delivered" : "missing");
  job.complete(job.context, data, count, count ? nullptr : "Located Alloy resource disappeared");
 }
 
@@ -3033,8 +3058,12 @@ int actor_event(int64_t generation, int64_t id, int64_t serial, int model, const
    ~CallbackScope() { invocation.calling_rig = false; invocation.rig_id = -1; }
   } scope(*active);
   active->rig_id = id;
+  TraceWork trace;
+  trace.begin(name ? "callback.animation" : "callback.footfall", id);
   Variant accepted(it->second.rig, name ? "alloy_animation_event" : "alloy_footfall", args, name ? 5 : 3);
-  return type_of(accepted.data) == GDEXTENSION_VARIANT_TYPE_BOOL && booleanize(accepted.data) ? 1 : 0;
+  const bool ok = type_of(accepted.data) == GDEXTENSION_VARIANT_TYPE_BOOL && booleanize(accepted.data);
+  trace.finish(ok ? "accepted" : "rejected");
+  return ok ? 1 : 0;
  } catch (...) { return 0; }
 }
 
@@ -3169,6 +3198,10 @@ int64_t locate_resource(const char* name, int type_id, void* context, CompleteRe
   // release the node, and a positive stamp transfers exactly one completion.
   Text description("NWNAnalog catalog read");
   auto& job = reads.emplace_back(*catalog, resource, type_id, context, complete);
+  if (tracing_work) {
+   job.trace_parent = client.work_marker(4, nullptr, -1, -1, -1, -1, nullptr, nullptr, nullptr, 0, 0);
+   if (job.trace_parent && std::strlen(name) <= 128) job.trace_resource = name;
+  }
   job.task = add_task(worker_pool, read_on_worker, &job, 1, description.data);
   if (job.task < 0) {
    reads.pop_back();
@@ -3266,7 +3299,7 @@ enum class Op {
                 SheetBounds, SheetWindow, SheetPick, SheetClose,
                 HudTextInputs, MapPanel, MapBounds, SoftwarePointer, MapDrag, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, TriggerWalkPoint, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, DesktopNotices, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
-                FrameDropStage, BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep, AnimationTimes,
+                FrameDropStage, WorkMarker, BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep, AnimationTimes,
                 EffectModel, EffectPrefetch, CheckEffectPixels, EffectCurves, EffectPose, EffectReference, EffectPlay, EffectInfo, EffectPart, EffectSetPart, EffectColour, EquipmentColour, EffectAdvance, EffectFades,
                 EffectResetTextures,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ReplaceActorTexture, RestoreActorTexture, CheckProgramTexture, ProgrammedActorPart, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, AdvanceWorldFollow, CxFreeWindow, CxDriveBegin, CxDriveEnd, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, ActorWind, AreaWind, CheckHighlightStyle, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
@@ -3877,6 +3910,8 @@ Method methods[] = {
  {Op::Shutdown, "shutdown", "", {}},
  {Op::PlayerSample, "player_sample", "", {}},
  {Op::FrameDropStage, "frame_drop_stage", "ii", {"stage", "frame_limit"}},
+ {Op::WorkMarker, "work_trace", "isllllsssll",
+  {"action", "op", "entity", "life", "source", "source_life", "resource", "site", "result", "bytes", "token"}},
  {Op::Stats, "stats", "", {}}
 };
 
@@ -6773,7 +6808,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    chat_owner.reset();
    spell_owner.reset();
    interact_owner.reset();
-   if (!rc) { hud_key_source.reset(); started = false; }
+   if (!rc) { hud_key_source.reset(); tracing_work = false; started = false; }
    break;
   case Op::PlayerSample: return output(client.player_sample);
   case Op::Stats: return output(client.stats);
@@ -6809,6 +6844,29 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  return message.empty() ? "Alloy call failed " + std::to_string(rc) : message;
 }
 
+// Diagnostics can run inside an existing rig callback. They never dispatch a
+// game operation, reap jobs, alter Invocation or retain the supplied Variants.
+int64_t work_marker(const Method& method, const GDExtensionConstVariantPtr* args, GDExtensionInt count) {
+ if (GetCurrentThreadId() != owner_thread || !started || !client.work_marker || count != 11) return 0;
+ int64_t n[11]{};
+ for (int i = 0; i < 11; ++i) {
+  auto arg = const_cast<void*>(args[i]);
+  if (type_of(arg) != type(method.signature[i])) return 0;
+  if (method.signature[i] != 's') as_int(&n[i], arg);
+ }
+ if (!n[0]) {
+  tracing_work = client.work_marker(0, nullptr, n[2], -1, -1, -1, nullptr, nullptr, nullptr, 0, 0) == 1;
+  return tracing_work ? 1 : 0;
+ }
+ if (!tracing_work || n[0] < 1 || n[0] > 4) return 0;
+ if (n[0] == 2 || n[0] == 4)
+  return client.work_marker(static_cast<int>(n[0]), nullptr, -1, -1, -1, -1, nullptr, nullptr,
+                            Text(args[8]).bytes().c_str(), n[9], n[10]);
+ return client.work_marker(static_cast<int>(n[0]), Text(args[1]).bytes().c_str(), n[2], n[3], n[4], n[5],
+                           Text(args[6]).bytes().c_str(), Text(args[7]).bytes().c_str(),
+                           Text(args[8]).bytes().c_str(), n[9], n[10]);
+}
+
 void call(void* userdata, GDExtensionClassInstancePtr, const GDExtensionConstVariantPtr* args,
           GDExtensionInt count, GDExtensionVariantPtr result, GDExtensionCallError* error) {
  error->error = GDEXTENSION_CALL_OK;
@@ -6816,7 +6874,27 @@ void call(void* userdata, GDExtensionClassInstancePtr, const GDExtensionConstVar
  std::string message;
  try {
   std::optional<Variant> value;
+  if (method.op == Op::WorkMarker) {
+   int64_t id = work_marker(method, args, count);
+   from_int(result, &id);
+   return;
+  }
+  TraceWork trace;
+  if (GetCurrentThreadId() == owner_thread && tracing_work && started &&
+      method.op != Op::Draw && method.op != Op::Retire && method.op != Op::Shutdown &&
+      method.op != Op::FrameDropStage && count == static_cast<GDExtensionInt>(std::strlen(method.signature))) {
+   int64_t entity = -1;
+   if (count > 1 && method.signature[1] == 'u' && (!std::strcmp(method.args[1], "id") ||
+       !std::strcmp(method.args[1], "actor")) && type_of(args[1]) == GDEXTENSION_VARIANT_TYPE_INT)
+    as_int(&entity, const_cast<void*>(args[1]));
+   int index = method.op == Op::Piece ? 2 : method.op == Op::RequestAnimation ||
+               method.op == Op::PlayAnimation || method.op == Op::ActorPartPose ? 3 : -1;
+   if (index >= 0 && index < count && type_of(args[index]) == GDEXTENSION_VARIANT_TYPE_STRING)
+    trace.begin(method.name, entity, Text(args[index]).bytes().c_str());
+   else trace.begin(method.name, entity);
+  }
   message = invoke(method, args, count, value);
+  trace.finish(message.empty() ? "returned" : "error");
   if (value && message.empty()) { copy_variant(result, value->data); return; }
  } catch (const std::exception& ex) {
   message = ex.what();

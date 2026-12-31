@@ -291,6 +291,7 @@ public static unsafe partial class LiveClient
                 KnobGroup.Log = _log;
             }
             FrameDropLog.Register();
+            WorkTraceSettings.Register(logs, offscreenCheck ? checkProfile != null : !functional);
             if (!offscreenCheck && !functional) FrameDrops = new FrameDropLog(logs);
             // A normal window inherits both shadow settings from the CX profile.
             if (offscreenCheck || shadowLights != -1) ConfigureShadows(shadowLights);
@@ -400,6 +401,7 @@ public static unsafe partial class LiveClient
             _frames = 0;
             _pendingDelta = _textureWorkMs = 0;
             var timing = profile == 1 ? new LiveTiming(_vk) : null;
+            WorkTraceSettings.Tick(generation);
             _area = new LiveArea(catalog, generation, width, height, transition);
             _area.StartPoses(_log!);
 #if NWNANALOG_STANDALONE
@@ -568,12 +570,15 @@ public static unsafe partial class LiveClient
                 _nui?.QueueWindows(width, height, _loading == null && !area.OptionsActive && area.HudVisible, _debug);
             if (driveKeys == null && driveCount != 0) throw new InvalidDataException("Missing world drive keys.");
             drops?.WorldRequest();
-            AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, true, (float)delta, guiScale: (float)guiScale,
-                driveKeys: new ReadOnlySpan<int>(driveKeys, driveCount), driveWalk: driveWalk);
+            using (WorkTrace.Begin("render.request"))
+                AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, true, (float)delta, guiScale: (float)guiScale,
+                    driveKeys: new ReadOnlySpan<int>(driveKeys, driveCount), driveWalk: driveWalk);
             drops?.Present();
             timing?.Present();
             long previous = vk.Presents;
-            if (!ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
+            bool success;
+            using (WorkTrace.Begin("render.present")) success = ScreenOwner.Present(_window.Handle);
+            if (!success || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
             var presented = drops == null ? default : FrameDropLog.Stamp.Now(_chat?.Foreground);
             try
@@ -618,6 +623,11 @@ public static unsafe partial class LiveClient
             _loginShown = aligned && _loading == null && _loginPanel != null;
             _levelShown = aligned && LevelActive && !LevelCovered;
             timing?.Complete();
+            if (area.WorldShown && WorkTrace.Active)
+            {
+                WorkTraceRender.Census();
+                WorkTrace.Presented(_frames + 1, System.Diagnostics.Stopwatch.GetTimestamp(), FrameDropGap.ThreadTime());
+            }
             if (++_frames == 1)
                 _file!.WriteLine($"Presented generation {area.Generation}, {area.Count} tiles, {AlloyRenderer.HostDraws} draws, {width}x{height}.");
             drops?.Mark(FrameDropGap.Stage.AfterDraw);
@@ -797,6 +807,12 @@ public static unsafe partial class LiveClient
                 long evicted = ModelCache.Evictions - evictions;
                 var held = _modelCheck?.Held(out survivors);
                 long remaining = Math.Max(before - evicted, survivors);
+                if (WorkTrace.Active)
+                {
+                    WorkTrace.Event("resource.models.retire.before", value: before);
+                    WorkTrace.Event("resource.models.retire.evicted", value: evicted);
+                    WorkTrace.Event("resource.models.retire.remaining", value: remaining);
+                }
                 var scene = _modelCheck?.AfterModuleEdge(_resources);
                 _modelRetirement = new { before, evicted, remaining, indexed = ModelCache.Resident, observed, referenced, held, scene };
                 if (scene != null) _log?.Info("NWNAnalog ownership before source release " + System.Text.Json.JsonSerializer.Serialize(scene));
@@ -805,7 +821,10 @@ public static unsafe partial class LiveClient
             }
             finally
             {
-                DropCatalog();
+                // Include catalog retirement in the final partial frame, even
+                // if a module or source release fails on the way out.
+                try { DropCatalog(); }
+                finally { WorkTrace.Stop(); }
             }
             CasterPass.ShadowObservation.EndArea();
             // The module and catalog have both retired. Release any remaining pages now.
@@ -846,6 +865,7 @@ public static unsafe partial class LiveClient
             {
                 var file = _file;
                 if (_log != null) _log.Tap = null;
+                WorkTrace.Stop();
                 FrameDrops?.Dispose();
                 FrameDrops = null;
                 _file = null;

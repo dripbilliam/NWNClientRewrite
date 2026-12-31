@@ -105,6 +105,11 @@ function Invoke-IntegratedHostCheck([string]$Name, [string[]]$Proof, [string[]]$
     if ($Options -contains '--authored') { $log = Join-Path $run "$Name-authored.txt" }
     if ($Options -contains '--churn') { $log = Join-Path $run "$Name-churn.txt" }
     $env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID = [guid]::NewGuid().ToString('N')
+    if ($Name -eq 'work_trace_host_check') {
+        $profileDir = Join-Path $bin "host-data/profile-checks/$env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID"
+        [void][IO.Directory]::CreateDirectory($profileDir)
+        [IO.File]::WriteAllLines("$profileDir/cx.cfg", @('worktrace.mode=1'))
+    }
     if ($Options -contains '--sky-engine') {
         $profileDir = Join-Path $bin "host-data/profile-checks/$env:NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID"
         if (Test-Path -LiteralPath $profileDir) { throw 'Expected a new offscreen profile.' }
@@ -320,6 +325,35 @@ try {
     Invoke-IntegratedHostCheck 'creature_pixels_check' $crowdProof @('--', '--crowd', '--skins', '--authored')
     Invoke-IntegratedHostCheck 'equipment_pixels_check' @('Alloy equipment pixels verified', 'Installed equipment gameplay verified')
     Invoke-IntegratedHostCheck 'program_texture_check' @('CX actor texture ownership verified', 'Installed actor pose gameplay verified') @('--', '--skins')
+    $logPath = Join-Path $bin 'host-data/logs'
+    $previousWork = @(Get-ChildItem -LiteralPath $logPath -Filter 'work-*.jsonl' -Name)
+    Invoke-IntegratedHostCheck 'work_trace_host_check' @('Work capture verified two simultaneous ice owners and nine call counts',
+        'CX actor texture ownership verified', 'Installed actor pose gameplay verified') @('--', '--skins')
+    $freshWork = @(Get-ChildItem -LiteralPath $logPath -Filter 'work-*.jsonl' |
+        Where-Object { $_.Name -notin $previousWork })
+    if ($freshWork.Count -ne 1) { throw "Expected one offscreen counter file, got $($freshWork.Count)." }
+    $records = @(Get-Content -LiteralPath $freshWork[0].FullName | ForEach-Object { ConvertFrom-Json -InputObject $_ })
+    if ($records[0].mode -ne 'counters' -or $records[-1].kind -ne 'end' -or
+        $records[-1].lost -ne 0 -or $records[-1].truncated) { throw 'Incomplete offscreen work record.' }
+    $events = @($records | Where-Object kind -eq 'frame' | ForEach-Object { $_.events })
+    $targets = @($events | Where-Object { $_.op -eq 'fixture.target' -and $_.result -eq 'applied' })
+    $related = @($targets | Where-Object { $_.entity -ne $_.source -and $_.life -ge 0 -and $_.sourceLife -ge 0 })
+    if ($targets.Count -ne 2 -or $related.Count -ne 1) { throw 'Lost shared texture source or actor lifetime.' }
+    foreach ($level in 0,1,2,4,8,16,32,64,128) {
+        $checked = @($events | Where-Object { $_.op -eq 'fixture.checked' -and $_.resource -eq "$level" })
+        if ([int]($checked | Measure-Object -Property count -Sum).Sum -ne $level) { throw "Bad counter at $level checks." }
+    }
+    $calls = ($events | Where-Object op -eq 'bridge.check_program_texture' | Measure-Object -Property count -Sum).Sum
+    $ice = @($events | Where-Object { $_.op -eq 'resource.texture.program' -and $_.resource -eq 'vdu_tex_ice' } |
+        Select-Object -ExpandProperty entity -Unique)
+    # This pinned fixture makes 44 normal checks (including one deliberate
+    # missing-texture refusal) and 255 calls across the nine probe levels.
+    $failures = @($events | Where-Object { $_.op -eq 'bridge.check_program_texture' -and $_.result -eq 'error' })
+    if ($calls -ne 299 -or $failures.Count -ne 1 -or $failures[0].count -ne 1 -or
+        $ice -notcontains $related[0].entity -or $ice -notcontains $related[0].source) {
+        throw 'Missing native checks or per-owner ice requests.'
+    }
+    Write-Output "Work capture counters passed ($calls native checks, 255 scheduled probes, $($ice.Count) ice owners)."
     Invoke-IntegratedHostCheck 'door_picking_check' @(
         'CX door fade and pick threshold verified',
         'CX placeable raw PWK, timed picks, reset and release verified',

@@ -6,6 +6,7 @@ signal pregame_retired(view: int)
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
 const DropTrace := preload("res://tools/alloy/frame_drop.gd")
+const Trace := preload("res://tools/alloy/work_trace.gd")
 const DirectorCapture := preload("res://tools/alloy/director_capture.gd")
 var _record_replay := OS.get_environment("NWNANALOG_DIRECTOR_REPLAY") == "1" and "--offline-replay=true" in OS.get_cmdline_user_args()
 var _replay_requested := false
@@ -69,6 +70,13 @@ var _placement_declarations: Dictionary[int, PackedByteArray] = {}
 var _placed: Dictionary[int, int] = {}
 # A withdrawn CX parent can be readmitted with the same node and network ID.
 var placement_revision := 0
+# Removing an unrelated parent can force every attached effect to republish.
+# Keep only numbers for tracing. The desired row may already be a replacement
+# when a previous physical owner is released.
+var _trace_lifetimes: Dictionary[int, int] = {}
+var _trace_revision := -1
+var _trace_removed := -1
+var _trace_removed_life := -1
 # CreatureStream delivers both creature rigs (5) and ground items (6).
 var _creatures: Dictionary[int, int] = {}
 var _actors: Dictionary[int, Dictionary] = {}
@@ -1244,8 +1252,25 @@ func withdraw_camera_follow(world) -> bool:
 	_follow_receipt = {}
 	return _fault.is_empty()
 
+func _trace_withdrawal(id: int, owner: int, life: int, site: String) -> void:
+	_trace_lifetimes.erase(owner)
+	if not Trace.active: return
+	_trace_revision = placement_revision
+	_trace_removed = id
+	_trace_removed_life = life
+	Trace.event("placement.invalidate", id, life, id, life, str(placement_revision), site, "invalidated")
+
+func trace_effect_revision(previous: int, revision: int) -> void:
+	# Multiple withdrawals may share a frame. Preserve the exact range and
+	# only name a direct source if this effect crossed a single withdrawal.
+	var unique := revision == previous + 1 and revision == _trace_revision
+	Trace.event("effect.revision", -1, -1, _trace_removed if unique else -1, _trace_removed_life if unique else -1,
+		"%d..%d" % [previous + 1, revision], "effect_model.gd:_publish_pose", "invalidated")
+
 func _unplace(id: int) -> bool:
 	if not _placed.has(id): return true
+	var owner: int = _placed[id]
+	var life: int = _trace_lifetimes.get(owner, -1) if Trace.active else -1
 	_invalidate_follow(id)
 	_unbind_prop(id)
 	if not _accept(_placeable_lights.detach_alloy(_generation, id)): return false
@@ -1254,6 +1279,7 @@ func _unplace(id: int) -> bool:
 	_placed.erase(id)
 	_placement_declarations.erase(id)
 	placement_revision += 1
+	if Trace.active or not _trace_lifetimes.is_empty(): _trace_withdrawal(id, owner, life, "live_world.gd:_unplace")
 	return true
 
 func _admitted(world, id: int, instance: Variant) -> bool:
@@ -1261,6 +1287,9 @@ func _admitted(world, id: int, instance: Variant) -> bool:
 
 func _remove_actor(id: int, resume_gameplay := false) -> bool:
 	if not _actors.has(id): return true
+	var owner: int = _actors[id].owner
+	var life: int = _trace_lifetimes.get(owner, -1) if Trace.active else -1
+	var trace := Trace.begin("actor.remove", id, life, -1, -1, "instance:%d" % owner, "live_world.gd:_remove_actor") if Trace.active else 0
 	_invalidate_follow(id)
 	var actor := instance_from_id(_actors[id].owner)
 	if is_instance_valid(actor) and actor.has_meta(&"native_nameplate_height"):
@@ -1275,9 +1304,11 @@ func _remove_actor(id: int, resume_gameplay := false) -> bool:
 	_highlight_inputs.erase(id)
 	_actors.erase(id)
 	placement_revision += 1
+	if Trace.active or not _trace_lifetimes.is_empty(): _trace_withdrawal(id, owner, life, "live_world.gd:_remove_actor")
 	var world = instance_from_id(_owner_id)
 	if is_instance_valid(world) and is_instance_valid(world.get("targeting_feedback")):
 		world.targeting_feedback.forget_actor(id)
+	if trace: Trace.end(trace, "released" if result.is_empty() and pending.is_empty() else "failed")
 	if not pending.is_empty() and not result.is_empty():
 		return _accept(pending.left(750) + "\nAlloy actor removal failed for " + str(id) + " — " + result)
 	return _accept(result if pending.is_empty() else pending)
@@ -1377,12 +1408,14 @@ static func _publish_item_pose(generation: int, id: int, instance: AnimatedModel
 	return _publish_model_pose(generation, id, instance, pose.point, pose.yaw)
 
 static func _publish_model_pose(generation: int, id: int, instance: AnimatedModel, point: Vector3, yaw: float) -> String:
+	var trace := Trace.begin("pose.publish", id, -1, -1, -1, "", "live_world.gd:_publish_model_pose") if Trace.active else 0
 	var opacity := instance.renderer_disclosure_opacity()
 	var scale_value := instance.renderer_visual_scale()
 	# The native scene already owns the previous pose and dirties only changes.
 	var error: String = ClassDB.class_call_static(BACKEND, &"actor_pose", generation, id,
 		point.x, point.y, point.z, yaw, scale_value, opacity)
 	if error.is_empty(): instance.alloy_pose_pending = false
+	if trace: Trace.end(trace, "submitted" if error.is_empty() else "failed")
 	return error
 
 const MOTION_FIELDS := ["walkRate", "runRate", "script", "newPath", "factor", "acceleration", "correction"]
@@ -1739,16 +1772,31 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 			pending.append(id)
 			continue
 		if not _accept(instance.rigs.alloy_error): return false
+		var trace := 0
+		if Trace.active:
+			var life := Lifetime.native_life(world.desired[id].object)
+			_trace_lifetimes[owner] = life
+			trace = Trace.begin("actor.publish", id, life, -1, -1, "instance:%d" % owner, "live_world.gd:_sync_actors")
+			if not instance.alloy_pose_pending:
+				Trace.event("pose.publish", id, life, -1, -1, "", "live_world.gd:_sync_actors", "skipped")
 		if loose_item:
-			if instance.alloy_pose_pending and not _accept(_publish_item_pose(_generation, id, instance, world.desired[id].get("model_pose", {}))): return false
+			var placed: bool = not instance.alloy_pose_pending or _accept(_publish_item_pose(_generation, id, instance, world.desired[id].get("model_pose", {})))
+			if trace: Trace.end(trace, "checked" if placed else "failed")
+			if not placed: return false
 			continue
 		var movement: Dictionary = world.motion.objects[id]
-		if instance.alloy_pose_pending and not _accept(publish_actor_pose(_generation, id, instance, movement)): return false
+		if instance.alloy_pose_pending and not _accept(publish_actor_pose(_generation, id, instance, movement)):
+			if trace: Trace.end(trace, "failed")
+			return false
 		# Animation, drive and path facts can change without a transform update.
-		if not _accept(publish_actor_motion(_generation, id, movement,
-				int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms)): return false
-		if not _accept(instance.publish_equipment_colours(_generation)): return false
-		if not _sync_actor_wind(world, id, instance): return false
+		var motion_trace := Trace.begin("motion.publish", id, -1, -1, -1, "", "live_world.gd:publish_actor_motion") if trace else 0
+		var sent := _accept(publish_actor_motion(_generation, id, movement,
+				int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms))
+		if motion_trace: Trace.end(motion_trace, "submitted" if sent else "failed")
+		if sent: sent = _accept(instance.publish_equipment_colours(_generation))
+		if sent: sent = _sync_actor_wind(world, id, instance)
+		if trace: Trace.end(trace, "submitted" if sent else "failed")
+		if not sent: return false
 	# Advance existing queues exactly once. New actors already carry the
 	# current gameplay sample, even when the previous draw had to wait.
 	if session != null:
@@ -1758,13 +1806,20 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 	for id in pending:
 		var instance: AnimatedModel = world.instances[id]
 		var plan: Array = world.alloy_creature_models.get(id, [])
+		var life := Lifetime.native_life(world.desired[id].object) if Trace.active else -1
+		var trace := Trace.begin("actor.admit", id, life, -1, -1,
+			"instance:%d" % instance.get_instance_id(), "live_world.gd:_sync_actors") if Trace.active else 0
+		var accepted: bool
 		if _creatures[id] == 6:
-			if not _accept(_admit_item(_generation, id, instance, plan, world.desired[id].get("model_pose", {}))): return false
+			accepted = _accept(_admit_item(_generation, id, instance, plan, world.desired[id].get("model_pose", {})))
 		else:
 			var movement: Dictionary = world.motion.objects[id]
-			if not _accept(admit_actor(_generation, id, instance, plan, movement,
-					int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms)): return false
+			accepted = _accept(admit_actor(_generation, id, instance, plan, movement,
+					int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms))
+		if trace: Trace.end(trace, "created" if accepted else "failed")
+		if not accepted: return false
 		_actors[id] = {"owner": instance.get_instance_id(), "key": world.installed[id], "rigs": instance.rigs}
+		if Trace.active: _trace_lifetimes[_actors[id].owner] = life
 		if _creatures[id] == 5 and not _sync_actor_wind(world, id, instance): return false
 		if _creatures[id] == 5 and not _plate_height(id, 5, instance, float(plan[0].get("scale", 1.0))): return false
 		if _creatures[id] == 5 and not _accept(instance.publish_equipment_colours(_generation, true)): return false
@@ -1901,7 +1956,9 @@ func _sync_props(world) -> bool:
 			continue
 		if _placed.has(id) and _placed[id] != instance.get_instance_id() and not _unplace(id): return false
 		var initial := not _placed.has(id)
+		var life := Lifetime.native_life(world.desired[id].object) if Trace.active else -1
 		if not _publish_prop(id, world.desired[id], instance): return false
+		if Trace.active and owns_prop(id, instance): _trace_lifetimes[instance.get_instance_id()] = life
 		if initial and owns_prop(id, instance) and not _resume_program_texture(world, id, instance): return false
 	return true
 
@@ -2492,6 +2549,8 @@ func retire(owner: Node = null) -> void:
 	_placeable_lights = null
 	for id in _placed: _unbind_prop(id)
 	_placed.clear()
+	_trace_lifetimes.clear()
+	_trace_revision = -1
 	_placement_declarations.clear()
 	_highlight_inputs.clear()
 	_area_wind_signature.clear()

@@ -67,6 +67,8 @@ internal sealed partial class LiveArea : IDisposable
     {
         if (TileBuild.At(scene, pos) < 0)
             throw new InvalidDataException("Tile texture targets an unplaced cell.");
+        using var request = WorkTrace.Begin("resource.texture.tile", resource: texture.Length == 0 ? null : texture,
+            result: texture.Length == 0 ? "clear" : "replace");
         TileBuild.ReplaceTileTexture(scene, pos, texture, TileBuild.ReplaceSlot);
     }
 
@@ -85,6 +87,7 @@ internal sealed partial class LiveArea : IDisposable
 
         Vector3 pos = TileBuild.CellPos(x, y, elevation);
         if (!float.IsFinite(pos.Z)) throw new InvalidDataException($"Invalid elevation for tile {index}.");
+        using var cell = WorkTrace.Begin("render.tile.place", resource: resref, value: index);
         var model = AcquireModel(resref);
         try
         {
@@ -132,13 +135,17 @@ internal sealed partial class LiveArea : IDisposable
     // the entire supermodel chain. A partial chain cannot animate correctly.
     private static ModelDef AcquireModel(string name)
     {
+        using var request = WorkTrace.Begin("resource.model.acquire", resource: name);
+        var counts = ModelCounts;
         ModelDef model = ModelCache.Acquire(name, out string? why)
             ?? throw new InvalidDataException($"Alloy refused {name}.mdl. {why}");
         try
         {
+            TraceModelCounts(counts, model.Name);
             for (var current = model; current != null; current = current.Super)
             {
                 RequireSupermodel(current);
+                using var material = WorkTrace.Begin("resource.material.warm", resource: current.Name);
                 MtrFeed.Warm(current);
             }
             return model;
@@ -196,7 +203,11 @@ internal sealed partial class LiveArea : IDisposable
         public int At(int part, int slot)
         {
             var id = SceneDb.PartTex(part, slot);
-            return !id.IsNull && TexRegistry.StateOf(id) == TexState.Loading ? 1 : 0;
+            if (id.IsNull || TexRegistry.StateOf(id) != TexState.Loading) return 0;
+            if (WorkTrace.Active)
+                WorkTrace.Event("resource.texture.pending", resource: TexRegistry.ResrefOf(id),
+                    value: SceneDb.PartObj[part].Value);
+            return 1;
         }
 
         public void Done(DbId obj, int changed) { }

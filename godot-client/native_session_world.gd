@@ -531,10 +531,23 @@ func keyboard_context() -> Dictionary:
 	return {} if snapshot_transition_waiting() or (gameplay_ui is GameplayUi and gameplay_ui.playing_options_active) else super.keyboard_context()
 func player_command(value: Dictionary) -> void:
 	if not snapshot_transition_waiting():super.player_command(value)
-func deliver_snapshot_wire_message(message: Dictionary) -> void:
+var _trace_raw_parent := 0
+var _trace_entry_parent := 0
+
+func deliver_snapshot_wire_message(message: Dictionary, wire_bytes: int = 0, queued: int = 0) -> void:
+	var token := 0
+	if WorkLog.active:
+		var kind: String = str(message.get("kind",""))
+		if kind not in ["raw-world-begin", "raw-world-chunk", "raw-world-end", "raw-visual-events", "raw-combat-events",
+				"movement", "raw-creature-reentry", "audio-stream", "particle-stream", "session-reset"]:
+			kind = "other"
+		var parent := _trace_raw_parent if kind in ["raw-world-chunk", "raw-world-end"] else queued
+		token = WorkLog.begin("protocol." + kind, -1, -1, -1, -1, "", "deliver_snapshot_wire_message", parent)
+		if kind == "raw-world-begin": _trace_raw_parent = token
 	snapshot_wire_depth+=1
 	receive(message)
 	snapshot_wire_depth-=1
+	if token: WorkLog.end(token, "delivered", wire_bytes)
 func snapshot_interrupt(message: Dictionary) -> bool:
 	var incoming: Variant=message.get("connection")
 	if not (incoming is int or incoming is float) or not is_finite(float(incoming)) or float(incoming)!=floor(float(incoming)) or float(incoming)<0:return true
@@ -552,11 +565,13 @@ func dispatch_protocol_messages(messages: Array,wire_sizes: PackedInt32Array) ->
 		var message: Dictionary=messages[index]
 		if (not pending_prepared_snapshot.is_empty() or not entry_snapshot_commit.is_empty()) and snapshot_interrupt(message):
 			cancel_snapshot_preparation()
-			deliver_snapshot_wire_message(message)
+			deliver_snapshot_wire_message(message, int(wire_sizes[index]))
 		elif not pending_prepared_snapshot.is_empty() or not entry_snapshot_commit.is_empty() or snapshot_backlog.size()>0:
-			if not snapshot_backlog.push(message,int(wire_sizes[index])):
+			var enqueued := WorkLog.begin("protocol.enqueue", -1, -1, -1, -1, "", "dispatch_protocol_messages") if WorkLog.active else 0
+			if enqueued: WorkLog.end(enqueued, "backlog", int(wire_sizes[index]))
+			if not snapshot_backlog.push(message,int(wire_sizes[index]),enqueued):
 				fail("Native snapshot preparation exceeded its bounded protocol backlog");return
-		else:deliver_snapshot_wire_message(message)
+		else:deliver_snapshot_wire_message(message, int(wire_sizes[index]))
 func poll_snapshot_preparation() -> void:
 	if not snapshot_preparation.active and snapshot_preparation.running.is_empty() and snapshot_preparation.retired.is_empty() and pending_prepared_snapshot.is_empty() and snapshot_backlog.size()==0 and entry_snapshot_commit.is_empty():return
 	var began:=FrameProfile.begin()
@@ -571,12 +586,14 @@ func poll_snapshot_preparation() -> void:
 			var metadata: Dictionary=snapshot_preparation.take(scope)
 			if not metadata.is_empty():
 				pending_prepared_snapshot={}
-				commit_raw_snapshot(snapshot,metadata)
+				commit_raw_snapshot(snapshot,metadata,_trace_raw_parent)
 	while not closing and pending_prepared_snapshot.is_empty() and entry_snapshot_commit.is_empty() and snapshot_backlog.size()>0:
 		var entry: Dictionary=snapshot_backlog.pop()
-		deliver_snapshot_wire_message(entry.message)
+		deliver_snapshot_wire_message(entry.message, int(entry.bytes), int(entry.get("trace", 0)))
 	FrameProfile.finish("snapshot_metadata_poll_ms",began)
 func cancel_snapshot_preparation(discard_messages: bool=true) -> void:
+	_trace_raw_parent = 0
+	_trace_entry_parent = 0
 	var borrowed_raw: Dictionary=raw_world if snapshot_preparation.active else {}
 	var discarded:={"snapshot":pending_prepared_snapshot,"raw":borrowed_raw,"entry":entry_snapshot_commit,"messages":snapshot_backlog.detach() if discard_messages else []}
 	entry_snapshot_commit={};cancel_native_entry_snapshot()
@@ -1784,7 +1801,10 @@ func receive_profiled(message: Dictionary) -> void:
 			if snapshot_preparation.active:
 				if not snapshot_preparation.seal():fail("Native snapshot metadata count mismatch");return
 				metadata=snapshot_preparation.take(snapshot_preparation_scope(snapshot))
-				if metadata.is_empty():pending_prepared_snapshot=snapshot;return
+				if metadata.is_empty():
+					_trace_raw_parent = WorkLog.current() if WorkLog.active else 0
+					pending_prepared_snapshot=snapshot
+					return
 			commit_raw_snapshot(snapshot,metadata)
 		"browser-open":
 			server_browser.open()
@@ -2495,7 +2515,14 @@ func request_disconnect(save_character: bool) -> void:
 	reset_session()
 	send({"kind":"lobby-cancel-join" if cancel else "lobby-disconnect","saveCharacter":save_character})
 
-func commit_raw_snapshot(snapshot: Dictionary,metadata: Dictionary={}) -> void:
+func commit_raw_snapshot(snapshot: Dictionary,metadata: Dictionary={}, parent: int=0) -> void:
+	var token := WorkLog.begin("protocol.commit", -1, -1, -1, -1, "", "commit_raw_snapshot", parent) if WorkLog.active else 0
+	_trace_raw_parent = 0
+	_trace_entry_parent = token
+	_commit_raw_snapshot(snapshot,metadata)
+	if token: WorkLog.end(token, "complete" if entry_snapshot_commit.is_empty() else "staged")
+
+func _commit_raw_snapshot(snapshot: Dictionary,metadata: Dictionary) -> void:
 	# Workers have completed and released all borrowed rows before this boundary.
 	# The original authority/visibility/API/ACK body remains synchronous.
 	if closing or int(snapshot.get("connection",session_connection))!=session_connection or session_connection==cancelled_connection:return
@@ -2553,6 +2580,11 @@ func entry_snapshot_commit_current(state: Dictionary) -> bool:
 func entry_snapshot_next(state: Dictionary,phase: String) -> void:
 	if entry_snapshot_commit_current(state):state.phase=phase
 func advance_entry_snapshot_commit() -> void:
+	var token := WorkLog.begin("protocol.entry", -1, -1, -1, -1, "", "advance_entry_snapshot_commit", _trace_entry_parent) if WorkLog.active else 0
+	_advance_entry_snapshot_commit()
+	if token: WorkLog.end(token, "complete" if entry_snapshot_commit.is_empty() else "yield")
+
+func _advance_entry_snapshot_commit() -> void:
 	if entry_snapshot_commit.is_empty():return
 	var frame:=Engine.get_process_frames()
 	if int(entry_snapshot_commit.get("blocked_frame",-1))==frame:return

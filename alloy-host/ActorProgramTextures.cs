@@ -19,6 +19,7 @@ internal sealed class ActorProgramTextures
         // CX traverses the grafts of the original Gob itself. A material
         // may reserve slot zero, so only CX can decide which parts change.
         if (DbAnim.Grafted(obj.Index)) return 0;
+        using var request = WorkTrace.Begin("resource.texture.program", resource: resref, value: obj.Value);
         int count = ObjectTex.Replace(obj, null, resref);
         TexRegistry.CheckCatalogAccess();
         if (count > 0) _pending.Add(obj);
@@ -32,7 +33,11 @@ internal sealed class ActorProgramTextures
             throw new InvalidDataException("Missing appearance palette.");
         // Restore resets to the mesh defaults. Replay the character's own
         // appearance inputs in admission order, including graft bitmaps.
-        if (!DbAnim.Grafted(obj.Index)) ObjectTex.Restore(obj);
+        if (!DbAnim.Grafted(obj.Index))
+        {
+            using var restore = WorkTrace.Begin("resource.texture.restore", value: obj.Value);
+            ObjectTex.Restore(obj);
+        }
         if (appearance.Length != 0) LiveArea.ApplyBitmap(obj, appearance, plt);
         if (!string.IsNullOrEmpty(itemPalette)) LiveArea.ItemPaletteSlots(obj, itemPalette);
         TexRegistry.CheckCatalogAccess();

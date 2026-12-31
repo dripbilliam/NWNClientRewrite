@@ -1,4 +1,5 @@
 using System.Text;
+using NWNAnalog.AlloyHost;
 
 namespace CX.Alloy.Db;
 
@@ -55,9 +56,15 @@ internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposab
             throw new InvalidOperationException("Model and walkmesh reads require CX ModelCache.");
         if (type == MtrFeed.MtrResType) ++MaterialRequests;
         if (type == ShaderResource.ResTypeShd) ++ShaderRequests;
+        using var request = WorkTrace.Begin("resource.catalog.read", resource: name, value: type);
         byte* data = null;
         int length;
         fixed (byte* p = key) length = _read(p, type, &data);
+        // A catalog delivery can come from a cache. It is not proof of disk I/O.
+        if (WorkTrace.Active)
+            WorkTrace.Event("resource.catalog.delivery", resource: name, value: type,
+                result: length == 0 ? "missing" : length < 0 || data == null ? "failed" : "read",
+                bytes: length > 0 && data != null ? length : 0);
         if (length == 0) return null;
         if (length < 0 || data == null)
             throw new InvalidDataException($"Cannot read {name}:{type} from the active catalog.");
@@ -84,7 +91,12 @@ internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposab
     {
         Span<byte> key = stackalloc byte[256];
         Name(name, key);
-        fixed (byte* p = key) return _kind(p, type);
+        int kind;
+        fixed (byte* p = key) kind = _kind(p, type);
+        if (WorkTrace.Active)
+            WorkTrace.Event("resource.catalog.kind", resource: name, value: type,
+                result: kind < 0 ? "failed" : kind == 0 ? "missing" : "found");
+        return kind;
     }
 
     internal object Stats => new

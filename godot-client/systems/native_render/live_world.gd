@@ -1,5 +1,6 @@
 extends Node3D
 const DropTrace=preload("res://tools/alloy/frame_drop.gd")
+const Trace := preload("res://tools/alloy/work_trace.gd")
 # Original protocol state in; original native resource loaders and private scene
 # owners out. No scene-transfer or renderer-prepared metadata is accepted.
 const DevelopmentActorInstance=preload("res://systems/native_render/actor_instance.gd")
@@ -1003,9 +1004,13 @@ func observe_movement(records: Array, accepted: Array = []) -> Array:
 		# A first-ever create has no prior owner and can still arrive early.
 		if known_lifetime != null and row.get("clientKnownLifetime") != known_lifetime:
 			stats.stale_movement_records += 1
+			if Trace.active: Trace.event("motion.receive", id, EntityLifetime.native_life(row), -1, -1, "disclosure", "live_world.gd:observe_movement", "discarded")
 			continue
 		if revision<=int(motion_revisions.get(id,-1)):
+			if Trace.active: Trace.event("motion.receive", id, EntityLifetime.native_life(source), -1, -1, "revision", "live_world.gd:observe_movement", "discarded")
 			stats.stale_movement_records+=1; continue
+		var trace := Trace.begin("motion.receive", id, EntityLifetime.native_life(source), -1, -1,
+			"path" if row.changes.has("path") else "state", "live_world.gd:observe_movement") if Trace.active else 0
 		motion_revisions[id]=revision
 		accepted.append(row)
 		var state: Dictionary=motion.objects.get(id,{})
@@ -1066,6 +1071,9 @@ func observe_movement(records: Array, accepted: Array = []) -> Array:
 			var current_render: Vector3 = current_state.get("render", previous_render)
 			if created or not is_same(state, current_state) or current_render.x != previous_render.x or current_render.y != previous_render.y:
 				drive_collision.sync_motion_id(id)
+		if trace:
+			var current: bool = is_same(motion.objects.get(id), current_state) and revision == motion_revisions.get(id)
+			Trace.end(trace, "applied" if current else "invalidated")
 	return mirrored
 
 func receive_delta(objects: Array,removed: Array,controlled: int) -> void:
@@ -1715,6 +1723,9 @@ func apply_poses(include_statics: bool=false, dirty_transforms_only: bool=false)
 
 func _request_look(id: int, actor: DevelopmentActorInstance, state: Dictionary, movement: Dictionary) -> void:
 	var selected := look_targets.select(self, id, state, movement)
+	if Trace.active and selected != LookTargets.END and selected != LookTargets.KEEP:
+		Trace.event("look.target", id, -1, selected, EntityLifetime.native_life(desired[selected].object),
+			"", "live_world.gd:_request_look", "read")
 	if selected == LookTargets.END:
 		if actor.look_requested:
 			actor.rigs.end_look(id)
@@ -1765,6 +1776,9 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 		movement=motion.objects.get(id,EMPTY)
 		if movement.is_empty():return
 	var instance: Node3D=instances[id]
+	var trace := Trace.begin("pose.apply", id, EntityLifetime.native_life(object), -1, -1,
+		"instance:%d" % instance.get_instance_id(), "live_world.gd:apply_pose") if Trace.active else 0
+	var pose_result := "skipped"
 	if publish_transform or not creature:
 		var position: Vector3
 		var rotation: float
@@ -1791,7 +1805,9 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 				wanted.model_pose = pose.get("model", {})
 			else:
 				pose = object_pose(object)
-			if pose.is_empty():return
+			if pose.is_empty():
+				if trace: Trace.end(trace, "rejected")
+				return
 			position = pose.position
 			rotation = float(pose.rotation)
 			stats.static_pose_evaluations += 1
@@ -1803,6 +1819,8 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 			instance.position = position
 			instance.rotation.y = rotation
 			stats.pose_updates += 1
+			if trace: pose_result = "changed"
+		elif trace: pose_result = "unchanged"
 	var node_id:=instance.get_instance_id()
 	if object.has("staticState"):
 		if not static_collision_index.entries.has(node_id) or static_collision_index.entries[node_id].pose!=instance.global_transform: static_collision_index.put(instance)
@@ -1820,6 +1838,7 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 			var rigs = instance.rigs
 			const ActorRigs := preload("res://systems/model_rigs.gd")
 			var measured: Dictionary
+			var gait_trace := Trace.begin("animation.gait", id, -1, -1, -1, str(code), "live_world.gd:apply_pose") if trace else 0
 			if rigs is ActorRigs:
 				measured = StockGaitPresentation.request_rig(movement, rigs, id)
 			else:
@@ -1829,12 +1848,15 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 			if measured.has_facts:
 				gait = measured
 				playback_speed = float(gait.speed)
+			if gait_trace: Trace.end(gait_trace, "read" if measured.has_facts else "miss")
 		if gait.is_empty() and movement.active and Motion.path_animation(code) and movement.has("gait"):
 			playback_speed = motion.gait_speed(id, instance.rigs.clip_length(id, code))
 		var speed: float = playback_speed * float(state.get("animationSpeed", 1.0))
 		var previous: Variant=animations.get(id)
-		if not (previous is Array and previous.size()==2 and previous[0]==code and previous[1]==speed):
+		var same_input: bool = previous is Array and previous.size()==2 and previous[0]==code and previous[1]==speed
+		if not same_input:
 			animations[id]=[code,speed]; stats.animation_changes+=1
+		var animation_trace := Trace.begin("animation.base", id, -1, -1, -1, str(code), "live_world.gd:apply_pose") if trace else 0
 		if is_instance_valid(combat):
 			combat.base_frame(id, code, speed, CombatMotion.remaining_path(movement), state.get("field8D6") if code==0 or code==1 or code==9 else null, gait, bool(movement.get("finished", false)))
 			# Original movement/turn requests enter private playback; they must not
@@ -1843,8 +1865,13 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 			elif movement.get("facingTurn")!=null and not movement.active: combat.movement_cue(id,{"animation":int(movement.facingTurn)})
 			movement.visualAnimation=combat.visual_animation(id,code)
 		else: instance.set_animation(code,speed)
+		if animation_trace:
+			var result := "unchanged" if same_input else "changed"
+			Trace.end(animation_trace, result if is_same(instances.get(id), instance) else "invalidated")
 		if look_enabled and instance is DevelopmentActorInstance and instance.look_enabled and not instance.retired:
+			var look_trace := Trace.begin("look.select", id, -1, -1, -1, "", "live_world.gd:_request_look") if trace else 0
 			_request_look(id, instance, state, movement)
+			if look_trace: Trace.end(look_trace, "checked")
 		if is_instance_valid(effects) and effects.casts!=null: effects.casts.observe(object,code)
 		if is_instance_valid(effects) and effects.special_attacks!=null:
 			var special: Variant=effects.special_attacks
@@ -1857,6 +1884,10 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 		instance.observe_door(state)
 	elif int(object.objectType)==9 and instance.has_method("observe_placeable"):
 		instance.observe_placeable(state)
+	if trace:
+		var retained: bool = is_same(instances.get(id), instance) and is_same(desired.get(id), wanted)
+		Trace.end(trace, pose_result if retained else "invalidated")
+
 func receive_combat(message: Dictionary) -> void:
 	if not closed and not retiring and int(message.get("generation",-1))==generation and int(message.get("areaId",-1))==area_id and is_instance_valid(combat):
 		if is_instance_valid(effects) and effects.casts!=null:
@@ -1899,6 +1930,7 @@ func _profile_process(delta: float) -> void:
 	var phase_began:=FrameProfile.begin()
 	motion.collect_diagnostics=FrameProfile.enabled
 	DropTrace.mark(DropTrace.MOTION)
+	if Trace.active and motion.trace_world == null: motion.trace_world = weakref(self)
 	motion.update(delta); stats.simulated_motion_frames+=1
 	FrameProfile.finish("world_motion_update_ms",phase_began)
 	if FrameProfile.enabled:

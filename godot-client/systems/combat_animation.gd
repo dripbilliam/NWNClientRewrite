@@ -4,6 +4,7 @@ signal presentation_event(value: Dictionary)
 signal attack_sound_requested(id: int, record: Dictionary, phase: int, source_animation: int, target_animation: int)
 signal whirlwind_cue(row: Dictionary)
 const Queue = preload("res://systems/animation_queue.gd")
+const Trace := preload("res://tools/alloy/work_trace.gd")
 const AnimationLookup = preload("res://systems/native_data/animation_lookup.gd")
 const Selector = preload("res://systems/attack_animation.gd")
 const MovementCue=preload("res://systems/native_data/movement_cue.gd")
@@ -261,6 +262,7 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 			# The playback owner can prove this request would have no effect
 			# even after an external player write or a follower replacement.
 			if _can_check_playback and int(s.visual) == gait_animation and float(s.speed) == effective_speed and rigs.has_current_playback(id, gait_animation, speed, loop, int(s.context.get("fieldE0", 0))):
+				if Trace.active: Trace.event("animation.playback", id, int(s.lifetime), -1, -1, str(gait_animation), "combat_animation.gd:base_frame", "skipped")
 				if base_profile != null: base_profile.count("count_rig_base_reused", 1)
 				return
 			if base_profile == null:
@@ -516,6 +518,7 @@ func _play_ensured(s: Dictionary, id: int, animation: int, speed: float, loop: b
 		queued_base_pose or rigs.clip_length(id, animation, side) > 0 or
 		(rigs.has_method("has_animation_stop_replacement") and rigs.has_animation_stop_replacement(id, animation, side)))
 	if not can_play:
+		if Trace.active: Trace.event("animation.playback", id, int(s.lifetime), -1, -1, str(animation), "combat_animation.gd:_play_ensured", "rejected")
 		failure(id, "Original clip/speed unavailable for animation %s" % animation)
 		return false
 	var changed := int(s.visual) != animation or restart
@@ -537,6 +540,11 @@ func _play_ensured(s: Dictionary, id: int, animation: int, speed: float, loop: b
 				admission.immediate_set = false
 	# Stock publishes the numeric pose before calling the model. That call can
 	# synchronously finish a weapon effect or admit a different animation.
+	var trace := 0
+	if Trace.active:
+		var reason := "restart" if restart else ("clip" if changed else ("repeat" if s.speed == speed else "rate"))
+		trace = Trace.begin("animation.playback", id, int(s.lifetime), -1, -1, "%d:%s" % [animation, reason],
+			"combat_animation.gd:_play_ensured")
 	s.visual = animation
 	s.speed = speed
 	if zero_base and rigs.has_method("set_zero_base"):
@@ -548,7 +556,9 @@ func _play_ensured(s: Dictionary, id: int, animation: int, speed: float, loop: b
 	else:
 		rigs.set_playback(id, animation, speed, loop, restart, side)
 	if not is_same(states.get(id), s) or int(s.visual) != animation or float(s.speed) != speed:
+		if trace: Trace.end(trace, "invalidated")
 		return false
+	if trace: Trace.end(trace, "applied")
 	if changed:
 		stats.plays += 1
 		event("play", id, {"animation": animation, "clip": rigs.clip_name(id, animation), "speed": speed, "loop": loop})
@@ -575,12 +585,18 @@ func movement_cue(id: int,request: Dictionary) -> bool:
 	insert(id,cue); stats.movement_cues+=1
 	event("movement-cue",id,{"animation":code,"type":int(request.get("type",0)),"duration":cue.duration,"speed":cue.speed})
 	return true
-func insert(id: int, cue: Dictionary, age: int = 0) -> void:
+func insert(id: int, cue: Dictionary, age: int = 0, source: int = -1, source_life: int = -1) -> void:
 	var s := ensure(id)
 	if s.is_empty():
 		return
 	cue.side = int(s.context.get("fieldE0", 0))
-	if not s.queue.insert(cue, clock(now() - age)) and s.queue.entries.size() >= 255:
+	var trace := Trace.begin("animation.cue", id, int(s.lifetime), source, source_life, str(cue.animation),
+		"combat_animation.gd:insert") if Trace.active else 0
+	var accepted: bool = s.queue.insert(cue, clock(now() - age))
+	if trace:
+		if accepted: s.queue.trace_sources[s.queue.next_identity] = [source, source_life, trace]
+		Trace.end(trace, "queued" if accepted else "rejected")
+	if not accepted and s.queue.entries.size() >= 255:
 		failure(id, "Native animation queue rejected a cue")
 
 func attack(id: int, record: Dictionary, age: int = 0) -> void:
@@ -614,18 +630,21 @@ func attack(id: int, record: Dictionary, age: int = 0) -> void:
 	stats.attacks += 1
 	if selector.random() % 3 == 0:
 		event("bark", id, {"code": 11 + selector.random() % 3})
-	queue_attack_reaction(record, age)
+	queue_attack_reaction(record, age, id, int(s.lifetime) if Trace.active else -1)
 
-func queue_attack_reaction(record: Dictionary, age: int) -> void:
+func queue_attack_reaction(record: Dictionary, age: int, source: int = -1, source_life: int = -1) -> void:
 	var target := int(record.targetId)
 	var ts := ensure(target)
 	if ts.is_empty() or bit(0x4ab, int(record.result)) or int(ts.visual) not in [0, 1] or int(record.reaction) < 2:
 		return
+	var trace := Trace.begin("combat.reaction", target, int(ts.lifetime), source, source_life,
+		str(record.reaction), "combat_animation.gd:queue_attack_reaction") if Trace.active else 0
 	var reaction_length: float = Queue.f(rigs.clip_length(target, int(record.reaction)) * 1000)
 	var divisor := Queue.f(float(record.reactionDuration) + (Queue.f(float(record.reactionDelay)) if int(record.reaction) == 262 else 0.0))
 	if reaction_length > 0 and divisor > 0:
-		insert(target, {"animation": int(record.reaction), "duration": int(record.reactionDuration), "speed": Queue.f(reaction_length / divisor), "record": null, "delay": 0}, age)
+		insert(target, {"animation": int(record.reaction), "duration": int(record.reactionDuration), "speed": Queue.f(reaction_length / divisor), "record": null, "delay": 0}, age, source, source_life)
 		stats.reactions += 1
+	if trace: Trace.end(trace, "checked" if is_same(states.get(target), ts) else "invalidated")
 
 func whirlwind_reaction(row: Dictionary, age: int) -> void:
 	var source_id := int(row.sourceId)
@@ -636,7 +655,7 @@ func whirlwind_reaction(row: Dictionary, age: int) -> void:
 		# Stock mode 0x5c runs the same melee selection and reaction remapping.
 		# This message discards its attacker clip and only queues the victim.
 		selector.select(source, record)
-	queue_attack_reaction(record, age)
+	queue_attack_reaction(record, age, source_id, int(row.sourceLifetime) if Trace.active and row.sourceLifetime != null else -1)
 
 static func bit(mask: int, result: int) -> bool:
 	return result < 11 and result >= 0 and bool((mask >> result) & 1)
@@ -654,14 +673,14 @@ func end(id: int) -> void:
 		play(id, base, float(actors[id].get("animationSpeed", 1.0)), loop, false)
 	s.visual = base
 
-func reaction(id: int, animation: int) -> void:
+func reaction(id: int, animation: int, source: int = -1, source_life: int = -1) -> void:
 	var s := ensure(id)
 	if s.is_empty():
 		return
 	var speed := 1.0 if int(actors[id].objectType) == 9 else float(actors[id].get("animationSpeed", 1.0))
 	var length: float = Queue.f(rigs.clip_length(id, animation) * 1000)
 	if length > 0:
-		insert(id, {"animation": animation, "duration": int(length if speed == 0 else length / absf(speed)), "speed": speed, "record": null, "delay": 0})
+		insert(id, {"animation": animation, "duration": int(length if speed == 0 else length / absf(speed)), "speed": speed, "record": null, "delay": 0}, 0, source, source_life)
 		stats.reactions += 1
 
 func _publish_weapon_effect(id: int, state: Dictionary, enabled: bool, values: Dictionary = {}) -> void:
@@ -700,9 +719,9 @@ func model_event(id: int, name: String, _serial: int) -> void:
 			_publish_attack_sound(id, record, 0)
 			if int(actors[target].objectType) != 5 or ts.is_empty() or int(ts.visual) not in [0, 1]:
 				if int(actors[target].objectType) in [9, 10] and int(record.reaction) > 1:
-					reaction(target, int(record.reaction))
+					reaction(target, int(record.reaction), id, int(s.lifetime) if Trace.active else -1)
 			elif record.get("next") == null and int(record.reaction) > 1:
-				reaction(target, int(record.reaction))
+				reaction(target, int(record.reaction), id, int(s.lifetime) if Trace.active else -1)
 			if int(actors[target].objectType) == 5:
 				var hp: Variant = actors[target].get("hitPoints")
 				if hp == null:
@@ -729,7 +748,10 @@ func model_event(id: int, name: String, _serial: int) -> void:
 		if signed_damage & 32768:
 			signed_damage -= 65536
 		if bit(0x4aa, int(record.result)) and signed_damage > 0 and int(actors[target].objectType) == 5:
+			var trace := Trace.begin("combat.impact", target, int(actors[target].lifetime), id, int(s.lifetime),
+				"", "combat_animation.gd:model_event") if Trace.active else 0
 			event("impact", target, {"sourceId": id, "record": record.duplicate(true)})
+			if trace: Trace.end(trace, "consumed")
 	if record.get("next") != null and is_same(states.get(id), s):
 		end(id)
 		if not is_same(states.get(id), s):
@@ -806,7 +828,10 @@ func update(_delta: float = 0.0, now_ms: int = -1) -> void:
 				waiting.append(item)
 				continue
 			var age := int(row.get("ageMs", 0)) + maxi(0, now_ms - int(item.received))
+			var trace := Trace.begin("combat.receive", id, int(s.lifetime), -1, -1, str(row.action),
+				"combat_animation.gd:_apply_received_cue") if Trace.active else 0
 			_apply_received_cue(id, s, row, age)
+			if trace: Trace.end(trace, "consumed" if is_same(states.get(id), s) else "invalidated")
 		pending = waiting
 	for id in states.keys():
 		var s := ensure(id)
@@ -839,12 +864,19 @@ func update(_delta: float = 0.0, now_ms: int = -1) -> void:
 				if cue.record != null and (int(cue.record.type) == 4 or int(cue.animation) in [200, 201, 202, 203, 204, 205, 263, 264, 265]):
 					s.action = cue.record
 				s.context.fieldE0 = int(cue.side)
+				var trace := 0
+				if Trace.active:
+					var cause: Array = s.queue.trace_sources.get(cue.identity, [-1, -1, 0])
+					trace = Trace.begin("animation.cue", id, int(s.lifetime), cause[0], cause[1], str(cue.animation),
+						"combat_animation.gd:update", cause[2])
 				var played := play(id, int(cue.animation), float(cue.speed), false, true, 0.0, false, cue.base_pose_transition)
 				if not is_same(states.get(id), s):
+					if trace: Trace.end(trace, "invalidated")
 					continue
 				if played:
 					s.current = {"remaining": Queue.signed(int(cue.duration))}
 				s.queue.remove(int(cue.identity))
+				if trace: Trace.end(trace, "consumed" if played else "rejected")
 		# Stock 0x1407fd04b checks for a due cue before 0x1407fd361 checks
 		# the combat byte against the resulting current animation.
 		if s.has("resting_stance_recheck") and s.current.is_empty() and int(s.visual) in [0, 1]:

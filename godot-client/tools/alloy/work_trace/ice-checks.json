@@ -1,0 +1,16 @@
+[
+  {"match":{"op":"fixture.trigger","entity":751},"units":1},
+  {"match":{"op":"fixture.target","source":751,"entity":757,"resource":"465","result":"applied"},"units":1},
+  {"match":{"op":"fixture.target","source":751,"entity":751,"resource":"465","result":"applied"},"units":1},
+  {"match":{"op":"bridge.check_program_texture","result":"returned"},"units":298},
+  {"match":{"op":"bridge.check_program_texture","result":"error"},"units":1},
+  {"match":{"op":"fixture.checked","resource":"0"},"units":0},
+  {"match":{"op":"fixture.checked","resource":"1"},"units":1},
+  {"match":{"op":"fixture.checked","resource":"2"},"units":2},
+  {"match":{"op":"fixture.checked","resource":"4"},"units":4},
+  {"match":{"op":"fixture.checked","resource":"8"},"units":8},
+  {"match":{"op":"fixture.checked","resource":"16"},"units":16},
+  {"match":{"op":"fixture.checked","resource":"32"},"units":32},
+  {"match":{"op":"fixture.checked","resource":"64"},"units":64},
+  {"match":{"op":"fixture.checked","resource":"128"},"units":128}
+]

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
+using NWNAnalog.AlloyHost;
 
 namespace CX.Alloy.Db;
 
@@ -22,12 +23,15 @@ internal sealed unsafe partial class SessionCatalog : IModelSource
     }
 
     private readonly record struct Location(SessionCatalog Source, string Name, ushort Type, long Stamp,
-                                           Task<(byte[]? Bytes, string? Error)> Read);
+                                           Task<(byte[]? Bytes, string? Error)> Read, long TraceParent);
 
     // The native worker owns this handle from successful submission until
     // completion, even when the corresponding CX job is cancelled on travel.
-    private sealed class ReadJob(SessionCatalog source, ushort type)
+    private sealed class ReadJob(SessionCatalog source, ushort type, string? name = null)
     {
+        // The callback and CX parse can run on different threads after Locate returns.
+        // Retain the request ID, never a thread-bound scope or a native path.
+        internal readonly long TraceParent = name == null ? 0 : WorkTrace.CurrentId;
         internal readonly TaskCompletionSource<(byte[]? Bytes, string? Error)> Receipt =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -37,6 +41,9 @@ internal sealed unsafe partial class SessionCatalog : IModelSource
             {
                 if (error != null || data == null || length <= 0 || length > TexLoadRead.MaxBytes)
                 {
+                    if (TraceParent != 0)
+                        WorkTrace.Event("resource.model.delivery", resource: name, value: type,
+                            result: "failed", parent: TraceParent);
                     Receipt.SetResult((null, Marshal.PtrToStringUTF8((nint)error) ?? $"Invalid resource size {length}."));
                     return;
                 }
@@ -44,6 +51,9 @@ internal sealed unsafe partial class SessionCatalog : IModelSource
                 Interlocked.Add(ref source._bytes, length);
                 if (type == 2016) Interlocked.Increment(ref source._walkmeshes);
                 else Interlocked.Increment(ref source._models);
+                if (TraceParent != 0)
+                    WorkTrace.Event("resource.model.delivery", resource: name, value: type,
+                        result: "read", bytes: length, parent: TraceParent);
                 Receipt.SetResult((bytes, null));
             }
             catch (Exception ex) { Receipt.TrySetResult((null, ex.Message)); }
@@ -65,7 +75,14 @@ internal sealed unsafe partial class SessionCatalog : IModelSource
         Name(name, key);
         fixed (byte* p = key)
         {
-            if (job == null) return _locate(p, type, 0, null);
+            if (job == null)
+            {
+                long stamp = _locate(p, type, 0, null);
+                if (WorkTrace.Active)
+                    WorkTrace.Event("resource.catalog.probe", resource: name, value: type,
+                        result: stamp > 0 ? "found" : stamp == 0 ? "missing" : "failed");
+                return stamp;
+            }
             var handle = GCHandle.Alloc(job);
             long result = _locate(p, type, GCHandle.ToIntPtr(handle), &Complete);
             if (result <= 0) handle.Free();
@@ -78,11 +95,15 @@ internal sealed unsafe partial class SessionCatalog : IModelSource
         bool wok = resref.EndsWith(ModelFeed.WokSuffix, StringComparison.OrdinalIgnoreCase);
         string name = wok ? resref[..^ModelFeed.WokSuffix.Length] : resref;
         ushort type = wok ? (ushort)2016 : (ushort)2002;
-        var job = new ReadJob(this, type);
+        using var request = WorkTrace.Begin("resource.model.locate", resource: name, value: type);
+        var job = new ReadJob(this, type, name);
         long stamp = Locate(name, type, job);
+        if (job.TraceParent != 0)
+            WorkTrace.Event("resource.model.dispatch", resource: name, value: type,
+                result: stamp > 0 ? "queued" : stamp == 0 ? "missing" : "failed");
         why = stamp == 0 ? $"Missing {resref} in the session catalog." :
             stamp < 0 ? $"Could not request {resref} from the session catalog." : null;
-        return stamp > 0 ? new Location(this, name, type, stamp, job.Receipt.Task) : null;
+        return stamp > 0 ? new Location(this, name, type, stamp, job.Receipt.Task, job.TraceParent) : null;
     }
 
     ModelDef? IModelSource.Parse(object token, out string? why)
@@ -93,10 +114,22 @@ internal sealed unsafe partial class SessionCatalog : IModelSource
             why = "CX model read outside its worker or catalog generation.";
             return null;
         }
-        var (bytes, error) = location.Read.GetAwaiter().GetResult();
+        (byte[]? bytes, string? error) delivery;
+        using (location.TraceParent == 0 ? default : WorkTrace.Begin("resource.model.wait",
+            resource: location.Name, value: location.Type, parent: location.TraceParent))
+            delivery = location.Read.GetAwaiter().GetResult();
+        var (bytes, error) = delivery;
         if (bytes == null) { why = error; return null; }
         Interlocked.Increment(ref _modelParses);
-        var result = MdlParser.Parse(bytes, location.Name, out why);
+        ModelDef? result;
+        using (location.TraceParent == 0 ? default : WorkTrace.Begin("resource.model.decode",
+            resource: location.Name, value: location.Type, parent: location.TraceParent))
+        {
+            result = MdlParser.Parse(bytes, location.Name, out why);
+            if (location.TraceParent != 0)
+                WorkTrace.Event("resource.model.decoded", resource: location.Name, value: location.Type,
+                    result: result == null ? "failed" : result.Refusals > 0 ? "refused" : "ok");
+        }
         if (result is { Refusals: 0 }) ObserveParsedModel?.Invoke(result);
         if (result is not { Refusals: > 0 }) return result;
         why = $"Incomplete {location.Name}. {result.RefusalNote}";
@@ -106,12 +139,17 @@ internal sealed unsafe partial class SessionCatalog : IModelSource
     bool IModelSource.StillValid(object token, out string? why)
     {
         var location = (Location)token;
+        // Publish can drain a previous request during an unrelated object's admission.
+        using var binding = location.TraceParent == 0 ? default : WorkTrace.Begin("resource.model.recheck",
+            resource: location.Name, value: location.Type, parent: location.TraceParent);
         if (ReferenceEquals(location.Source, this) && ReferenceEquals(TexRegistry.SessionSource, this) &&
             location.Stamp == Locate(location.Name, location.Type))
         {
             why = null;
             return true;
         }
+        if (location.TraceParent != 0)
+            WorkTrace.Event("resource.model.binding", resource: location.Name, value: location.Type, result: "stale");
         why = $"Stale catalog binding for {location.Name}:{location.Type}.";
         return false;
     }

@@ -49,6 +49,7 @@ internal sealed partial class LiveArea
             !float.IsFinite(point.LengthSquared()) || !float.IsFinite(turn.LengthSquared()) ||
             MathF.Abs(turn.LengthSquared() - 1) > .001f)
             throw new InvalidDataException($"Invalid or duplicate ClientArea static placement {id}.");
+        using var placement = WorkTrace.Begin("render.scenery.place", entity: id, resource: name);
         int tile = TileBuild.At(Scene, point);
         int index = SceneryReferenceOwner(point, tile);
         if (index == ExteriorReferences) _hasExteriorStatics = true;

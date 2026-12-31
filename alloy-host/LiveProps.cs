@@ -66,6 +66,7 @@ internal sealed partial class LiveArea
     {
         if (kind is not (9 or 10) || string.IsNullOrWhiteSpace(resref) || _props.ContainsKey(id) || _actors.ContainsKey(id))
             throw new InvalidDataException($"Invalid or duplicate placement {id}, type {kind}, model '{resref}'.");
+        using var placement = WorkTrace.Begin("render.prop.place", entity: id, value: kind);
         var obj = NewModelObject(resref);
         try
         {
@@ -153,6 +154,7 @@ internal sealed partial class LiveArea
             throw new InvalidDataException($"Removal for missing Alloy object {id}.");
         if (_lamps.TryGetValue(id, out var lamp) && SceneDb.Objects.Valid(lamp) && SceneDb.ObjAttachTo[lamp.Index] == obj)
             throw new InvalidOperationException($"Detach the light before removing Alloy object {id}.");
+        using var removal = WorkTrace.Begin("render.prop.withdraw", entity: id, value: obj.Value);
         ClearHighlight(obj);
         // A gameplay instance can be withdrawn or replaced while the
         // terrain cell keeps its original ClientArea placement.
@@ -182,8 +184,9 @@ internal sealed partial class LiveArea
 
     private void ClearProps()
     {
-        foreach (var obj in _props.Values)
+        foreach (var (id, obj) in _props)
         {
+            using var removal = WorkTrace.Begin("render.prop.clear", entity: id, value: obj.Value);
             if (!SceneDb.HitObjStatic[obj.Index]) FreeProp(obj);
             else
             {

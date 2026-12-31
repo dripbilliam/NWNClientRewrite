@@ -29,6 +29,13 @@ static func _normalized(value: Variant) -> Variant:
 	if value is int:return value if value>=0 else null
 	if value is float and is_finite(value) and value>=0 and value==floor(value):return int(value)
 	return null
+
+# Diagnostics need the actual native identity even when the disclosure is
+# absent. Neither a local motion token nor a Node ID is a wire lifetime.
+static func native_life(source: Dictionary) -> int:
+	var value: Variant = _normalized(source.get("nativeLifetime"))
+	return value if value != null else -1
+
 static func changed(previous: Dictionary,current: Dictionary) -> bool:
 	# Acquiring an explicit scope after a legacy/unscoped row also retires the
 	# presentation. A missing delta must not fabricate another lifetime.

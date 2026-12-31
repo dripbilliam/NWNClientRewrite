@@ -14,6 +14,7 @@ public static unsafe partial class LiveClient
         {
             var area = CurrentArea(generation, id);
             var obj = area.AnimationOwner((uint)id, index);
+            using var change = WorkTrace.Begin("actor.texture.replace", entity: id, value: index);
             area.ReplaceWorldTexture(obj, Text(name));
             return 0;
         }
@@ -61,6 +62,7 @@ internal sealed partial class LiveArea
     internal void RestoreActorTexture(uint id, int index, string bitmap, bool isPlt)
     {
         var obj = AnimationOwner(id, index, out var body);
+        using var change = WorkTrace.Begin("actor.texture.restore", entity: id, value: index);
         RestoreWorldTexture(obj, bitmap, isPlt, body?.ItemPalettes?.GetValueOrDefault(obj));
     }
 

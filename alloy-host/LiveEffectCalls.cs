@@ -15,7 +15,9 @@ public static unsafe partial class LiveClient
         try
         {
             CurrentArea(generation, 0);
-            ModelCache.Prefetch(Text(model));
+            string name = Text(model);
+            using var prefetch = WorkTrace.Begin("resource.model.prefetch", resource: name);
+            ModelCache.Prefetch(name);
             return 0;
         }
         catch (Exception e) { return Fail(e); }
@@ -175,6 +177,7 @@ public static unsafe partial class LiveClient
             CurrentArea(generation, 0);
             string name = Text(resource);
             if (string.IsNullOrWhiteSpace(name)) throw new InvalidDataException("Missing texture name.");
+            using var reset = WorkTrace.Begin("resource.texture.reset", resource: name);
             OwnedTextures.InvalidateWarm([name]);
 #if NWNANALOG_STANDALONE
             AreaLightInputs.ResetTexture(name);

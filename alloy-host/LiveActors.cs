@@ -114,8 +114,11 @@ internal sealed partial class LiveArea
 
     internal void Piece(uint id, string model, string anchor, float scale, bool follow,
                         string bitmap, bool isPlt, string envmap, int parentIndex, bool graft)
-        => AppendPiece(BodyOf(id), id, Scene, RequireSceneFacade(), model, anchor, scale, follow,
-                       bitmap, isPlt, envmap, parentIndex, graft);
+    {
+        using var piece = WorkTrace.Begin("actor.piece", entity: id);
+        AppendPiece(BodyOf(id), id, Scene, RequireSceneFacade(), model, anchor, scale, follow,
+                    bitmap, isPlt, envmap, parentIndex, graft);
+    }
 
     // The in-panel creation model has its own scene and body, with no world object.
     private static unsafe bool AppendPiece(Body body, long id, DbId scene, nint sceneShell,
@@ -130,6 +133,7 @@ internal sealed partial class LiveArea
         if (body.Posed || body.Pieces.Count == 0 || body.Dyed || string.IsNullOrWhiteSpace(bitmap))
             throw new InvalidDataException($"Invalid item palette request for {id}.");
         var piece = body.Pieces[^1];
+        using var palette = WorkTrace.Begin("actor.itemPalette", entity: id, resource: bitmap);
         if (ItemPaletteSlots(piece, bitmap) > 0)
             (body.ItemPalettes ??= new())[piece] = bitmap;
     }
@@ -347,11 +351,12 @@ internal sealed partial class LiveArea
             WorldShaderInputs.ReleaseHostCamera(Camera);
         }
         ClearHighlight(body.Root);
-        FreeBody(body);
+        FreeBody(id, body);
     }
 
-    private void FreeBody(Body body)
+    private void FreeBody(uint id, Body body)
     {
+        using var retire = WorkTrace.Begin("actor.retire", entity: id, value: body.Pieces.Count);
         foreach (DbId piece in body.Pieces) ReleaseEffectAnchor(piece);
         ReleaseNuiEquipment(body);
         StopActorEvents(body);
@@ -367,7 +372,7 @@ internal sealed partial class LiveArea
     private void ClearActors()
     {
         SweepNuiEquipmentIcons(release: true);
-        foreach (var body in _actors.Values) FreeBody(body);
+        foreach (var (id, body) in _actors) FreeBody(id, body);
         _actors.Clear();
         _incompleteActors.Clear();
     }

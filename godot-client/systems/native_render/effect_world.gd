@@ -41,6 +41,8 @@ var _pending_textures := {}
 var _resources: Dictionary = {}
 var _weapon_events: Array[Dictionary] = []
 var records: Dictionary={}
+var _trace_source_lives: Dictionary[int, int] = {}
+var _trace_reservations: Dictionary[int, int] = {}
 var queue: Array=[]
 var last_serial:=-1
 var known: Dictionary={}
@@ -908,6 +910,45 @@ static func _effect_event_mentions_actor(event: Dictionary,id: int) -> bool:
 		return packet.get("sourceId") == id or packet.get("targetId") == id
 	return false
 
+func _trace_effect(op: String, id: int, site: String, resource := "") -> int:
+	var row: Dictionary = records.get(id, {})
+	var entry: Dictionary = entries.get(id, {})
+	var actor := int(row.get("actor", entry.get("actor", -1)))
+	var private_token := int(row.get("privateToken", 0))
+	var life := int(row.get("lifetime", -1)) if private_token == 0 else -1
+	var source := int(row.get("record", {}).get("sourceId", -1))
+	if source == 0x7f000000: source = -1
+	var key := "fx:%d:v:%d" % [id, entry.get("visual", -1)]
+	if private_token: key += ":private:%d" % private_token
+	if not resource.is_empty(): key += ":" + resource
+	# Keep the reservation as a causal parent through admission or cancellation,
+	# without routing later unrelated clock ticks back to an expired event.
+	var parent := 0
+	if _trace_reservations.has(id):
+		if entry.get("runtime") != null:
+			_trace_reservations.erase(id)
+		elif op != "effect.duration":
+			parent = _trace_reservations[id]
+	return Trace.begin(op, actor, life, source, _trace_source_lives.get(id, -1), key, site, parent)
+
+func _trace_reserve(id: int, source_life := -1) -> void:
+	if source_life > 0: _trace_source_lives[id] = source_life
+	var token := _trace_effect("effect.reserve", id, "effect_world.gd:reserve")
+	if token:
+		_trace_reservations[id] = token
+		Trace.end(token, "queued")
+
+func _trace_model(op: String, record: Dictionary, site: String) -> int:
+	# Casts, projectiles and equipped weapons also use create_model. Their
+	# numeric keys can collide with a physical effect, so prove membership.
+	var model: Variant = record.model
+	var runtime: Variant = entries.get(record.effect, {}).get("runtime")
+	var resource := "model:%d:%s" % [model.serial, record.resource]
+	if is_instance_valid(runtime) and ((runtime is Runtime and runtime.models.get(model.get_instance_id()) == model) \
+			or (runtime is AreaRuntime and runtime.state.get("model") == model)):
+		return _trace_effect(op, record.effect, site, resource)
+	return Trace.begin(op, -1, -1, -1, -1, resource, site)
+
 func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
 	# Pending public siblings are not admitted. Check the exact entry for
 	# partial owners, then the current actor, disclosure and model as usual.
@@ -1018,7 +1059,10 @@ func _passive_followers(first: Dictionary, ids: Array, next: int, delta: float) 
 		if state.sound118 != null and runtime.phase.clock_sound_position != sound_writer: break
 		if proven_type >= 0 and _selection_type(state) != proven_type: break
 		var clock: EffectClock = runtime.clock
-		if not clock.advance_passive(delta, pivot, runtime): break
+		var trace := _trace_effect("effect.passive", entry.id, "effect_world.gd:_passive_followers") if Trace.active else 0
+		var advanced := clock.advance_passive(delta, pivot, runtime)
+		if trace: Trace.end(trace, "applied" if advanced else "skipped")
+		if not advanced: break
 		index += 1
 	return index - next
 
@@ -1116,13 +1160,14 @@ func descriptor(id: int,token: int=0) -> Dictionary:
 		for node in instance.get("parts") if instance.get("parts") is Array else []: parts.append(str(node.get_meta("native_part_name","")))
 		name=str(instance.get_meta("native_model_name",""))
 	return {"type":int(object.objectType),"parts":parts,"loadedName":name}
-func reserve(actor_id: int,lifetime: int,record: Dictionary,transient: bool,token: int=0,body_parts_receipt: Dictionary={}) -> void:
+func reserve(actor_id: int,lifetime: int,record: Dictionary,transient: bool,token: int=0,body_parts_receipt: Dictionary={},trace_source_life: int=-1) -> void:
 	if entries.size()>=512: delivery.overflow+=1; diagnose("visual.capacity","Native physical effect list reached its admission bound",0); return
 	next_effect+=1
 	super.receive({"kind":"visual-reserve","effectId":next_effect,"actorId":actor_id,"privateToken":token,"visualId":record.visualId,"transient":transient})
 	records[next_effect]={"actor":actor_id,"lifetime":lifetime,"privateToken":token,"area":false,"record":record,"definition":{}}
 	if token==0 and world.desired.has(actor_id):records[next_effect].presentation_lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd").token(world.desired[actor_id].object)
 	if token==0 and not body_parts_receipt.is_empty():records[next_effect].bodyPartsReceipt=body_parts_receipt
+	if Trace.active: _trace_reserve(next_effect, trace_source_life)
 	if not transient: record_player_effect(next_effect, "reserved")
 var next_effect:=0
 func object(id: int) -> Variant: return world.desired[id].object if world.desired.has(id) else null
@@ -1213,9 +1258,14 @@ func sync_effect_models(ticket: int, presenter) -> String:
 	if not finished is Array: return str(finished)
 	for id: int in finished:
 		var instance = model_for(id)
-		if instance != null: instance.done_fade.emit()
+		if instance != null:
+			var fade_trace := _trace_model("effect.done_fade", models[id], "effect_world.gd:sync_effect_models") if Trace.active else 0
+			instance.done_fade.emit()
+			if fade_trace: Trace.end(fade_trace, "consumed")
 	for record in models.values():
+		var trace := _trace_model("effect.publish", record, "effect_world.gd:sync_effect_models") if Trace.active else 0
 		var error: String = record.model.publish(presenter)
+		if trace: Trace.end(trace, "checked" if error.is_empty() else "failed")
 		if not error.is_empty(): return "%s/%d • %s" % [record.resource, record.effect, error]
 	return ""
 
@@ -1255,8 +1305,11 @@ func route(event: Dictionary) -> bool:
 		if special and int(event.get("sourceLifetime",0))>0 and int(world.desired[source].object.get("nativeLifetime",0))!=int(event.sourceLifetime): delivery.stale+=1; return true
 		var needs_dummy: bool=(not special and target==0x7f000000) or special and (not Routing.valid(object(source)) or not Routing.valid(object(target)))
 		if needs_dummy and not ensure_models({"c_dummy":true}): return false
+		# Only these packets carry a validated source lifetime. Never consult
+		# the current roster for the source of a retained effect.
+		var source_life := int(event.get("sourceLifetime", 0)) if Trace.active and special else -1
 		Routing.deliver(packet,{"visualType":func(id):return Definition.query(tables.visualeffects,id,"Type_FD","string"),"object":object,"renderObject":func(actor):return actor,"createDummy":client_dummies.create,
-			"add":func(actor,record):reserve(int(actor.id),int(event.lifetime),record,true,int(actor.get("privateToken",0)),receipt)})
+			"add":func(actor,record):reserve(int(actor.id),int(event.lifetime),record,true,int(actor.get("privateToken",0)),receipt,source_life)})
 	elif event.kind=="area":
 		create_area_visual(event.message)
 	return true
@@ -1283,6 +1336,7 @@ func _reserve_area_visual(definition: Dictionary) -> int:
 	next_effect += 1
 	super.receive({"kind":"visual-reserve","effectId":next_effect,"actorId":allocation.id,"privateToken":allocation.token,"areaVisual":true,"visualId":definition.state.visual180,"transient":true})
 	records[next_effect]={"actor":allocation.id,"privateToken":allocation.token,"lifetime":0,"area":true,"definition":definition,"record":{}}
+	if Trace.active: _trace_reserve(next_effect)
 	return next_effect
 func _process(delta: float) -> void:
 	DropTrace.mark(DropTrace.EFFECT_EVENTS)
@@ -1412,6 +1466,8 @@ func advance(delta: float) -> void:
 		var present: Variant = entries.get(effect_id)
 		if present == null:
 			checked_actor = null
+			_trace_reservations.erase(effect_id)
+			_trace_source_lives.erase(effect_id)
 			records.erase(effect_id)
 			continue
 		var entry: Dictionary = present
@@ -1442,7 +1498,9 @@ func advance(delta: float) -> void:
 			if not hosts.has(int(row.actor)): continue
 			var actor: Dictionary=client_dummies.entries[row.actor].object if int(row.privateToken)!=0 else world.desired[row.actor].object
 			var violence: int=blood.gore() if is_instance_valid(blood) else 2
+			var trace := _trace_effect("effect.prepare", effect_id, "effect_world.gd:advance") if Trace.active else 0
 			row.definition=_visual_loader.prepare(actor,row.record,tables,hosts,{"quality64":int(high_quality_visuals),"violence40":violence,"alloy":world.get_meta(&"alloy_world_output",false) and int(row.privateToken)==0})
+			if trace: Trace.end(trace, "failed" if row.definition.is_empty() else "created")
 			if row.definition.is_empty(): diagnose("visual.native-definition-unavailable",_visual_loader.failure,effect_id); _forget(effect_id,"failed"); continue
 		if not ensure_models(row.definition.resources): continue
 		if started>=2: continue
@@ -1481,13 +1539,20 @@ func _forget(id: int,reason: String) -> void:
 				blocked_effect_owners.erase(actor)
 	if entries.has(id) and reason=="failed": stats.failed+=1
 	if records.has(id) and records[id].area and is_instance_valid(client_dummies): client_dummies.remove(int(records[id].actor))
+	var trace := _trace_effect("effect.release", id, "effect_world.gd:_forget", reason) if Trace.active else 0
+	_trace_reservations.erase(id)
+	_trace_source_lives.erase(id)
 	records.erase(id); super._forget(id,reason)
+	if trace: Trace.end(trace, "released")
 
 func create_model(effect_id: int, resource: String):
 	if closed or _model_generation < 0 or _model_generation != world.generation: return null
 	next_model += 1
 	var instance := NativeModel.new()
+	var trace := Trace.begin("effect.model", -1, -1, -1, -1,
+		"model:%d:%s" % [next_model, resource], "effect_world.gd:create_model") if Trace.active else 0
 	var error := instance.admit(_model_generation, next_model, resource)
+	if trace: Trace.end(trace, "created" if error.is_empty() else "failed")
 	if not error.is_empty():
 		diagnose("visual.native-model-failed", error, effect_id)
 		instance.free()
@@ -1498,8 +1563,10 @@ func create_model(effect_id: int, resource: String):
 
 func release_model(model) -> void:
 	if not is_instance_valid(model) or model_for(model.serial) != model: return
+	var trace := _trace_model("effect.model", models[model.serial], "effect_world.gd:release_model") if Trace.active else 0
 	models.erase(model.serial)
 	model.retire()
+	if trace: Trace.end(trace, "released")
 
 func sample() -> Dictionary:
 	return {"stats":stats.duplicate(true),"delivery":delivery.duplicate(),"entries":entries.size(),"models":models.size(),"pending":queue.size(),"jobs":jobs.size(),"resources":_resources.keys(),"persistent_area_visuals":persistent_area_visuals.snapshot(),"history":history.duplicate(true),"player_effect_history":player_effect_history.duplicate(true),"diagnostics":diagnostics.keys(),"dummies":client_dummies.sample() if is_instance_valid(client_dummies) else {},"projectiles":projectiles.snapshot() if is_instance_valid(projectiles) else {},"casts":casts.snapshot() if casts!=null else {},"blood":blood.snapshot() if blood!=null else {},"parries":parries.snapshot() if parries!=null else {},"special_attacks":special_attacks.snapshot() if special_attacks!=null else {},"equipped_attacks":equipped_attacks.snapshot() if equipped_attacks!=null else {},"attack_sounds":attack_sounds.snapshot() if attack_sounds!=null else {},"creature_voices":creature_voices.snapshot() if creature_voices!=null else {},"script_sounds":script_sounds.snapshot() if script_sounds!=null else {},"audio":world_audio.snapshot() if is_instance_valid(world_audio) else {}}
@@ -1545,6 +1612,8 @@ func close() -> void:
 	if is_instance_valid(world) and world.has_signal("instance_removed") and world.instance_removed.is_connected(retire_actor_gore_profile):
 		world.instance_removed.disconnect(retire_actor_gore_profile)
 	var began:=Timing.begin(); super.close(); Timing.finish("retirement_effect_models",began)
+	_trace_reservations.clear()
+	_trace_source_lives.clear()
 	close_controller(client_dummies,"dummies"); close_controller(world_audio,"audio"); close_controller(assets,"assets")
 	began=Timing.begin()
 	_clear_visual_tables()

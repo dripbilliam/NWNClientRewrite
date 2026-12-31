@@ -37,6 +37,7 @@ internal sealed partial class LiveArea
             try
             {
                 RequireChildSlot(owner);
+                using var request = WorkTrace.Begin("resource.model.reference", resource: name, value: owner.Value);
                 _create(owner, part, name);
                 var child = SceneDb.PartRefObj[part];
                 if (!SceneDb.Objects.Valid(child))
@@ -65,7 +66,9 @@ internal sealed partial class LiveArea
     {
         if (LiveClient.NewAurObject == null) throw new InvalidOperationException("Missing CX object factory.");
         if (name.Contains('\0')) throw new InvalidDataException("Invalid model resref.");
+        using var request = WorkTrace.Begin("resource.model.object", resource: name);
         using var references = new ReferenceAdmission();
+        var counts = ModelCounts;
         nint shell;
         fixed (byte* key = Encoding.UTF8.GetBytes(name + "\0"))
             shell = LiveClient.NewAurObject((nint)key, 0, 0);
@@ -80,8 +83,10 @@ internal sealed partial class LiveArea
             // membership until the pose or tile slot actually places it.
             ObjectSlots.JoinScene(obj, shell, Scene, RequireSceneFacade());
             references.Check();
-            RequireActorModel(obj);
+            var model = RequireActorModel(obj);
+            TraceModelCounts(counts, model.Name);
             ObjectSlots.JoinScene(obj, shell, default, 0);
+            WorkTrace.Event("resource.model.bound", resource: model.Name, result: "created", value: obj.Value);
             return obj;
         }
         catch

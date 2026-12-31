@@ -11,9 +11,10 @@ var bytes:=0
 var peak_messages:=0
 var peak_bytes:=0
 func size() -> int:return entries.size()-head
-func push(message: Dictionary,wire_bytes: int) -> bool:
+func push(message: Dictionary,wire_bytes: int,trace: int=0) -> bool:
 	if wire_bytes<=0 or size()>=MAX_MESSAGES or wire_bytes>MAX_BYTES-bytes:return false
 	entries.append({"message":message,"bytes":wire_bytes});bytes+=wire_bytes
+	if trace:entries.back().trace=trace
 	peak_messages=maxi(peak_messages,size());peak_bytes=maxi(peak_bytes,bytes)
 	return true
 func pop() -> Dictionary:

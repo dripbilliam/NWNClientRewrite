@@ -9,6 +9,7 @@ internal static class TextureRetirement
     internal static bool LeaveModule()
     {
         if (!CX.Framework.GameGate.InModule) return false;
+        using var leave = WorkTrace.Begin("resource.texture.leaveModule");
 #if NWNANALOG_STANDALONE
         LiveClient.ReleaseReadoutArt();
         WindowInputs.ReleaseSession();
@@ -22,6 +23,7 @@ internal static class TextureRetirement
     // an arrival until its final owner releases it. Never service such a slot here.
     internal static void Complete()
     {
+        using var retirement = WorkTrace.Begin("resource.texture.retirement");
         TexRegistry.RequireRetiredTable();
         long deadline = Environment.TickCount64 + 10000;
         // Keep the old source alive. CX checks generations, recycles decoder output,

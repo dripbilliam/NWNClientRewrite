@@ -5,6 +5,7 @@ const Runtime = preload("res://systems/visual_runtime.gd")
 const AreaRuntime = preload("res://systems/area_visual_runtime.gd")
 const Selection = preload("res://systems/visual_selection.gd")
 const SelectionTiming=preload("res://systems/native_render/frame_profile.gd")
+const Trace := preload("res://tools/alloy/work_trace.gd")
 var client
 var entries: Dictionary = {}
 var actor_effects: Dictionary = {}
@@ -343,6 +344,11 @@ static func _duration_status_current(entry: Dictionary, state: Dictionary) -> bo
 func _passive_followers(_entry: Dictionary, _ids: Array, _next: int, _delta: float) -> int:
 	return 0
 
+# The live owner can join the physical ID to its reserved actor and source.
+func _trace_effect(op: String, id: int, site: String, resource := "") -> int:
+	return Trace.begin(op, entries.get(id, {}).get("actor", -1), -1, -1, -1,
+		"fx:%d:%s" % [id, resource], site)
+
 func _process(delta: float) -> void:
 	if closed or entries.is_empty(): return
 	var profiling := SelectionTiming.enabled
@@ -372,11 +378,14 @@ func _process(delta: float) -> void:
 			if pass_index >= 0 and retiring != (pass_index == 1): continue
 			var phase_started := SelectionTiming.begin() if profiling else 0
 			if entry.areaVisual:
+				var area_trace := _trace_effect("effect.area", id, "visual_world.gd:_process") if Trace.active else 0
 				_begin(entry)
 				if profiling:
 					SelectionTiming.finish("effect_visual_bindings_ms", phase_started)
 					phase_started = SelectionTiming.begin()
-				if entry.runtime == null: continue
+				if entry.runtime == null:
+					if area_trace: Trace.end(area_trace, "skipped")
+					continue
 				entry.runtime.advance()
 				if profiling:
 					SelectionTiming.finish("effect_visual_clock_ms", phase_started)
@@ -385,6 +394,7 @@ func _process(delta: float) -> void:
 				_status(entry, "phase")
 				if profiling: SelectionTiming.finish("effect_visual_status_ms", phase_started)
 				if entry.runtime.state.destroyed: _forget(id,"retired")
+				if area_trace: Trace.end(area_trace, "applied" if is_same(entries.get(id), entry) else "released")
 				continue
 			if type_scoped and entry.privateToken == 0:
 				if previous_owner != entry.actor:
@@ -395,12 +405,18 @@ func _process(delta: float) -> void:
 						block_at_entry[previous_owner] = not blocked_effect_owners.is_empty() and _effect_owner_blocked(previous_owner)
 					suppressed = block_at_entry[previous_owner]
 				if suppressed:
+					var blocked_trace := _trace_effect("effect.blocked", id, "visual_world.gd:_process") if Trace.active else 0
 					if entry.runtime == null and not entry.definition.is_empty(): _begin(entry)
+					if blocked_trace: Trace.end(blocked_trace, "skipped")
 					continue
 			var runtime = entry.runtime
 			var duration: int = DurationStep.DECLINED
 			if durations and not retiring and not entry.transient and entry.privateToken == 0:
+				var bound_trace := _trace_effect("effect.duration", id, "visual_world.gd:_advance_bound_duration") if Trace.active else 0
 				duration = _advance_bound_duration(entry, delta)
+				if bound_trace:
+					var outcome := "skipped" if duration == DurationStep.DECLINED else "applied"
+					Trace.end(bound_trace, outcome if is_same(entries.get(id), entry) and is_same(entry.runtime, runtime) else "invalidated")
 			if duration == DurationStep.PASSIVE:
 				var followers := 0
 				var unchanged := _duration_status_current(entry, runtime.state)
@@ -423,7 +439,11 @@ func _process(delta: float) -> void:
 					_forget(id, "retired")
 					continue
 				if runtime == null:
+					var begin_trace := _trace_effect("effect.start", id, "visual_world.gd:_begin") if Trace.active else 0
 					_begin(entry)
+					if begin_trace:
+						var outcome := "created" if entry.runtime != null else "skipped"
+						Trace.end(begin_trace, outcome if is_same(entries.get(id), entry) else "invalidated")
 					if not is_same(entries.get(id), entry): continue
 					runtime = entry.runtime
 					if runtime == null:
@@ -431,6 +451,7 @@ func _process(delta: float) -> void:
 						continue
 				var current_host := host(entry.actor,entry.privateToken)
 				if entry.binding != current_host:
+					if Trace.active: Trace.event("effect.host", entry.actor, -1, -1, -1, str(id), "visual_world.gd:_process", "changed")
 					entry.binding = current_host
 					# 0x140763ce0..0x140763cf5 rebinds unfinished, placed effects.
 					# Losing the old host may already have cleared attached114.
@@ -442,11 +463,14 @@ func _process(delta: float) -> void:
 					elif runtime.state.attached114: runtime.attach_models()
 					if not is_same(entries.get(id), entry) or not is_same(entry.runtime, runtime): continue
 					stats.rebound += 1
+				var advance_trace := _trace_effect("effect.advance", id, "visual_world.gd:_process") if Trace.active else 0
 				runtime.refresh_bindings()
 				if profiling:
 					SelectionTiming.finish("effect_visual_bindings_ms", phase_started)
 					phase_started = SelectionTiming.begin()
 				runtime.clock.advance(delta)
+				if advance_trace:
+					Trace.end(advance_trace, "applied" if is_same(entries.get(id), entry) and is_same(entry.runtime, runtime) else "invalidated")
 			elif profiling:
 				SelectionTiming.count("count_effect_duration_steps", 1)
 			if profiling:
@@ -468,7 +492,9 @@ func _process(delta: float) -> void:
 				continue
 			if type_scoped:
 				var selection_started := SelectionTiming.begin()
+				var selection_trace := _trace_effect("effect.select", id, "visual_world.gd:_select_actor") if Trace.active else 0
 				_select_actor(entry.actor,entry.privateToken,_selection_type(runtime.state))
+				if selection_trace: Trace.end(selection_trace, "checked")
 				SelectionTiming.finish("effect_selection_total",selection_started)
 			else:
 				select_actor(entry.actor,entry.privateToken)
