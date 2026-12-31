@@ -67,6 +67,67 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### December 31 actor worker scaling
+
+The live client already uses the C++ movement kernel. I tested a private
+version that sends path arithmetic to persistent workers. Each worker
+gets only numbers and waypoints. The gameplay thread checks the result
+against the current inputs before accepting it. A terrain or facing
+callback can replace another actor or start a nested update.
+
+The [movement regression](../godot-client/tools/alloy/scaling_motion_check.gd)
+checks 15 and 48 moving actors in a 48-actor scene. It covers replacements,
+nested movement, signed zeros, corrections, crossing waypoints and finishing
+a path. All variants matched the original state and notification trace.
+In the callback tests, 57 of 795 calculations had to be redone after an
+input changed. The extra work also includes copying, waiting and validation.
+
+| 48 moving actors | Median µs per update |
+| --- | ---: |
+| Original kernel | 317.6 |
+| Serial with refactored calculation | 320.2 |
+| 4 workers | 374.3 |
+| 8 workers | 403.2 |
+| 12 workers | 413.6 |
+| 16 workers | 431.1 |
+
+Each row is the median of three headless runs with 64 warmup updates and
+12 blocks of 64 measured updates. Each run delivered 39,936 notifications.
+This isolates movement without scene or terrain queries. The optional
+`--motion-bench` flag also checks the final state of each block.
+
+The fastest worker configuration completed 118,274 live path calculations
+in 8,207 batches. All results were accepted. The movement stage averaged
+1.293 ms on main and 1.316 ms with four workers. Frame times across the
+two map states were 15.075 vs 14.944 ms over 3,983 vs 4,017 focused
+intervals. Those sessions were `7579da0946` and `9132ee20ac`. Other stages
+varied. The isolated slowdown and lack of a live movement gain ruled out
+shipping the worker pool.
+
+These tests used the same live DensePerf fixture, secondary display at
+3440×1369, four point shadows and sunlight. CX v0.18.6 and Rust were
+unchanged. Live terrain queries, actor callbacks and sound writes still
+require ordered access to current owners.
+
+A separate version passed a resolved clip name through a single repeated
+playback request. It retained the live CX read, callback and binding
+checks. Across six sessions in original, changed, changed, original,
+original, changed order, pose inputs averaged 2.537 vs 2.524 ms. The
+changed version took longer in all three closed-map comparisons.
+
+| Build | Focused intervals | Frame ms | FPS | ≥18 ms | P95 closed / open, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original | 12,169 | 14.803 | 67.55 | 4.63% | 17.74 / 17.63 |
+| Changed | 12,100 | 14.887 | 67.17 | 5.77% | 17.91 / 17.78 |
+
+Each map state had three ten-second focused windows per session. P95
+uses the wider 42-second observation windows. Sessions were `7579da0946`,
+`1e892f26b7`, `605bf18b1a`, `7c3b603f3a`, `623afdf418`, `ff8007a28a`.
+The first session also served as the movement control. All passed travel,
+rejoin and shutdown with zero position error and no lost log records.
+Neither experiment showed a repeatable frame-time gain. Main retains
+the original playback, movement, CX and Rust binaries.
+
 ### December 31 world updates and actor input
 
 `raw-world-end` commits a received world update. On 277 updates per build
