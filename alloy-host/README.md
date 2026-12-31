@@ -10,7 +10,7 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 ## Integration status
 
-**31 December 2026 · Work diagnostics (#57).** In Alloy, open **General → Performance → Work diagnostics**. Capture defaults to Off. Use Counters for repeated work, Entity for a single actor and the work it causes, Full for ancestry and timed spans, or Hitches for a rolling capture. The [capture and report guide](../godot-client/tools/alloy/work_trace/README.md) covers live reads, expected counts, overhead checks, Tracy and the conditions for a matched stock comparison.
+**31 December 2026 · Work diagnostics (#57).** In Alloy, open **General → Performance → Work diagnostics**. Capture defaults to Off. Use Counters for repeated work, Entity for a single actor and the work it causes, Full for ancestry and timed spans, or Hitches for a rolling capture. The [capture and report guide](../godot-client/tools/alloy/work_trace/README.md) covers live reads, expected counts, overhead checks, Tracy and the conditions for a matched stock comparison. See [effect pose and program counts](#december-31-effect-poses-and-active-programs) for the latest controlled checks.
 
 **29 December 2026 · All three phases complete.** The [function inventory](CX-FUNCTIONS.txt) records 63 verified native integrations. See the [functional checks](#focused-output-checks-on-v0186) and [matched measurements](#walking-measurements-on-v0186). The client uses the stable CX v0.18.6 renderer and native Rust. Godot still hosts the application, networking interface, gameplay state and input services. Only Alloy renders the client.
 
@@ -157,6 +157,28 @@ CX `DbAnim.GetAnimation` still resolves the primary length. The immediate base r
 For each visibility case, two observers share two positions across 16 updates. One is out of range. Numeric keys take precedence even when null. A missing numeric key permits one text lookup. The 160 selections, 160 position reads and 320 distance checks were unchanged. The visibility table is optional and these cases do not estimate its frequency in live play. CX retains head movement and fade.
 
 The existing actor checks passed, including 972 gait requests, 80 provider comparisons, 132 playback rows, 13 target cases, native movement, equipment and footfalls. These tests establish functional counts. No live performance comparison ran while the user's game was open.
+
+### December 31 effect poses and active programs
+
+The [77-stage check](../godot-client/tools/alloy/work_trace/README.md#effect-and-lighting-counts) adds three shield updates and three program runs. The earlier capture at `745f71ac57` had 867 constant opacity publications across 62 samples, each covering 17 models. That observation guided the fixture. The figures below are operation counts from the isolated v0.18.6 client.
+
+| Operation | Instrumented control | Expected | Observed |
+| --- | ---: | ---: | ---: |
+| Attachment snapshots across all shield and beam stages | 332 | 29 | 29 |
+| Of those, eight stationary shields over 32 updates | 256 | 0 | 0 |
+| Of those, moving one shield and restoring it | 16 | 2 | 2 |
+| CX pose calls / beam reference calls | 29 / 3 | 29 / 3 | 29 / 3 |
+| Failed passive attempts on active programs | 96 | 0 | 0 |
+| Clock advances / voice positions checked | 384 / 384 | 384 / 384 | 384 / 384 |
+| Constant opacity command encodes / decodes | 32 / 32 | 0 / 0 | 0 / 0 |
+| Pulse command decodes | 32 | 32 | 32 |
+| Accepted constant / pulse / colour writes | 32 / 32 / 32 | 32 / 32 / 32 | 32 / 32 / 32 |
+
+[Effect models](../godot-client/systems/native_render/effect_model.gd) compare the live target, visibility, anchor flags, transform and revision against the last accepted pose before building a snapshot. CX receives the same placements. [The effect list](../godot-client/systems/native_render/effect_world.gd) ends a passive run at an ordinary active program whose clock cannot accept it. The ordered list still visits that program and rechecks the next owner after the callback.
+
+[Constant opacity](../godot-client/systems/visual_runtime.gd) now passes the already exact float directly through the existing ordered publication loop. The model owner still validates the current roster and applies its usual precision rules. A nested write of 0.75 during model selection preserved the outer signed zero on all 17 parts. Pulse state, stop commands and custom managers retain their existing command paths.
+
+The three program runs use an isolated actor and a controlled colour callback. The shield and beam tests use installed models and count actual CX submissions. No CX source changed. No live timing or FPS comparison ran while the user's game was open.
 
 ### December 31 actor callback and floor checks
 

@@ -1,5 +1,6 @@
 extends Node
 
+const Trace := preload("res://tools/alloy/work_trace.gd")
 const Phases = preload("res://systems/visual_phases.gd")
 const Definition = preload("res://systems/native_data/visual_definition.gd")
 const Clock = preload("res://systems/visual_clock.gd")
@@ -378,6 +379,15 @@ func _canonical_alpha_state(alpha: Variant, delta_ms: int) -> bool:
 	return alpha == canonical.r and minimum == canonical.g
 
 func _publish_constant_alpha(alpha: float) -> void:
+	if _ordinary_phase_host_read:
+		var target := int(state.target54)
+		var published: Dictionary = manager.update_constant_alpha(effect_id, target, _host_token(target), alpha)
+		if not published.get("available", false):
+			_diagnose("visual.alpha-renderer-unavailable", str(published.get("reason", "unknown")))
+		return
+	if Trace.active:
+		Trace.event("effect.alpha_word", int(state.target54), -1, -1, -1, str(effect_id),
+				"visual_runtime.gd:_publish_constant_alpha", "encoded")
 	_alpha_apply({"available": true, "commands": [{"kind": "set_alpha", "scope": 255,
 		"alpha_word": AlphaProgram.word(alpha)}]}, AlphaPublication.UPDATE)
 

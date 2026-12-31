@@ -464,6 +464,13 @@ func alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> 
 func update_alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> Dictionary:
 	return _publish_alpha_commands(effect_id,actor_id,token,commands,false,true)
 
+# A canonical constant is already exactly representable as a float32.
+# The immutable instruction has no value or target to leak across callbacks.
+const _CONSTANT_ALPHA := [{"kind":"set_alpha", "scope":255}]
+
+func update_constant_alpha(effect_id: int, actor_id: int, token: int, alpha: float) -> Dictionary:
+	return _publish_alpha_commands(effect_id, actor_id, token, _CONSTANT_ALPHA, false, true, alpha)
+
 func stop_alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> Dictionary:
 	var entry: Variant=entries.get(effect_id)
 	var lease: Variant=entry.get("alpha_lease") if entry is Dictionary else null
@@ -494,7 +501,7 @@ func _record_type5_stop_receipt(entry: Dictionary,lease: Dictionary,result: Dict
 		"presentation_lifetime":lifetime.duplicate(true)
 	})
 
-func _publish_alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array,stopping: bool,updating: bool=false) -> Dictionary:
+func _publish_alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array,stopping: bool,updating: bool=false,constant_alpha: Variant=null) -> Dictionary:
 	var target:=_effect_renderer_target(effect_id,actor_id,token,stopping or updating)
 	if not target.available:return target
 	var instance: Node3D=target.instance
@@ -506,7 +513,19 @@ func _publish_alpha_commands(effect_id: int,actor_id: int,token: int,commands: A
 		match str(command.kind):
 			"set_alpha":
 				_mark_actor_program_touched(instance)
-				accepted=instance.has_method("set_renderer_alpha") and instance.call("set_renderer_alpha",preload("res://systems/native_render/visibility/alpha_program.gd").scalar(int(command.alpha_word)),model_indices)
+				accepted=instance.has_method("set_renderer_alpha")
+				if accepted:
+					var alpha: float
+					if constant_alpha == null:
+						alpha = preload("res://systems/native_render/visibility/alpha_program.gd").scalar(int(command.alpha_word))
+						if Trace.active:
+							var decode := _trace_effect("effect.alpha_word", effect_id, "effect_world.gd:_publish_alpha_commands")
+							Trace.end(decode, "decoded")
+					else:
+						alpha = constant_alpha
+					var trace := _trace_effect("effect.alpha_write", effect_id, "effect_world.gd:_publish_alpha_commands") if Trace.active else 0
+					accepted=instance.call("set_renderer_alpha",alpha,model_indices)
+					if trace: Trace.end(trace, "accepted" if accepted else "rejected")
 			"set_vector_channel":
 				_mark_actor_program_touched(instance)
 				var vector: Array=[]
@@ -1064,6 +1083,13 @@ func _passive_followers(first: Dictionary, ids: Array, next: int, delta: float) 
 		if partial != null and not is_same(partial.get(entry.id), entry): break
 		var runtime := entry.runtime as Runtime
 		if runtime == null or runtime.pending_geometry or not runtime._ordinary_phase_host_read or runtime._target_id != actor or runtime._target_token != 0: break
+		# Active opacity and colour programs have their own ordered callbacks.
+		# Leave them for the next main-list step before testing a passive clock.
+		if runtime._duration_type == 5 or runtime._duration_type == 6:
+			var active_clock := runtime.clock as EffectClock
+			if active_clock != null and active_clock.get_script() == EffectClock \
+					and active_clock.runtime is EffectPhases and active_clock.runtime.get_script() == EffectPhases \
+					and active_clock.runtime.passive_duration_id < 0: break
 		var state := runtime.state
 		if state.target54 != actor or not state.attached114 \
 				or not state.updateProgramD8 or is_instance_valid(state.proceduralB8) \
@@ -1089,7 +1115,9 @@ func _publish_duration_color(id: int, actor: int, pivot: Node3D, received: Dicti
 	elif pivot.get("retired") == true:
 		result = {"available":false, "reason":"Effect renderer is retired"}
 	else:
+		var trace := _trace_effect("effect.color_write", id, "effect_world.gd:_publish_duration_color") if Trace.active else 0
 		result = _write_effect_highlight(actor, pivot, rgb)
+		if trace: Trace.end(trace, "accepted" if result.available else "rejected")
 	Timing.finish("effect_color_highlight_publish_ms", started)
 	if not result.available: diagnose("visual.color-renderer-unavailable", str(result.reason), id)
 

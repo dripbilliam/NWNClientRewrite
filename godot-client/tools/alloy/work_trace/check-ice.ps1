@@ -33,6 +33,8 @@ if ($WindowAreas) {
     $areas = (Resolve-Path -LiteralPath $WindowAreas).Path
     $cases += 'publication_count_check','light_publication_check'
     $scripts += 'tools/alloy/publication_count_check.gd','tools/alloy/light_publication_check.gd','tools/alloy/blind_lights_check.gd'
+    $scripts += 'tools/alloy/retained_duration_check.gd','tools/alloy/bound_alpha_check.gd'
+    $scripts += 'systems/visual_clock.gd','systems/visual_phases.gd'
     $scripts += 'systems/model_rigs.gd','systems/native_render/projectile_world.gd'
     $scripts += 'systems/combat_animation.gd','systems/native_data/stock_gait_presentation.gd'
     $scripts += 'systems/native_render/combat_presentation.gd','systems/native_render/creature_look_targets.gd'

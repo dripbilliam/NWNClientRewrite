@@ -158,8 +158,13 @@ func _publish_pose(target: Array, shown: bool, revision: int, presenter = null) 
 	var p := position
 	var q := quaternion
 	var s := scale.x
-	var attachment := [target, shown, anchor_flags, p, q, s, revision]
-	if _last_attachment != attachment:
+	# The last accepted pose belongs to this model. Compare its fields
+	# before allocating the next snapshot, including the full target tuple.
+	if _last_attachment.is_empty() or _last_attachment[6] != revision or _last_attachment[1] != shown \
+			or _last_attachment[2] != anchor_flags or _last_attachment[3] != p or _last_attachment[4] != q \
+			or _last_attachment[5] != s or _last_attachment[0] != target:
+		if Trace.active: Trace.event("effect.attachment", -1, -1, -1, -1, str(serial), "effect_model.gd:_publish_pose", "built")
+		var attachment := [target, shown, anchor_flags, p, q, s, revision]
 		var trace := 0
 		if Trace.active:
 			# Never attribute a changed transform to an owner withdrawal.

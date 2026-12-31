@@ -6,17 +6,19 @@ from pathlib import Path
 from capture import capture, require
 
 
-def predictions(baseline):
+def predictions(baseline, effect_checks=False, control=False):
     # Four shields per wizard followed by one beam. Only a new anchor or
     # changed pose requires placement. The far endpoint can change alone.
     first, second = set(range(1, 5)), set(range(5, 9))
     both = first | second
-    poses = {"initial": both, "steady": set(), "unrelated-chest": set(),
+    poses = {"initial": both, "steady": set(), "shields-idle": set(), "unrelated-chest": set(),
              "first-wizard": first, "second-and-chest": second,
-             "both-wizards": both, "one-scale": {1},
+             "both-wizards": both, "one-scale": {1}, "shields-shift": {2}, "shields-back": {2},
              "beam-initial": {9}, "beam-742": set(), "beam-757": set(), "beam-751": {9}}
     effects = {}
     for name, changed in poses.items():
+        if name.startswith("shields-") and not effect_checks:
+            continue
         beam = name.startswith("beam-")
         serials = {9} if beam else both
         if baseline and name != "steady":
@@ -29,7 +31,11 @@ def predictions(baseline):
         counts["bridge.effect_pose", "", "returned"] = len(changed)
         if beam and (baseline or name != "beam-742"):
             counts["bridge.effect_reference", "", "returned"] = 1
-        effects[name] = +counts
+        if effect_checks:
+            snapshots = serials if control else changed
+            counts.update(("effect.attachment", str(i), "built") for i in snapshots)
+        repeats = 32 if name == "shields-idle" else 1
+        effects[name] = +Counter({key: n * repeats for key, n in counts.items()})
 
     # One installed appearance, 48 distinct placements, one switch.
     lamps = range(10000, 10048)
@@ -398,8 +404,34 @@ def actor_predictions(effects, before):
     effects["floor-shared"] = counts
 
 
+PROGRAM_STAGES = ("alpha-steady", "alpha-pulse", "color-cycle")
+
+
+def program_predictions(effects, control):
+    # Four simultaneous durations. The first two share the passive path,
+    # the third is a callback boundary, and the fourth needs a new proof.
+    active = "1/fx:3:v:2"
+    for name in PROGRAM_STAGES:
+        counts = Counter()
+        for i in (1, 3, 4):
+            counts["effect.duration", f"1/fx:{i}:v:{i-1}", "applied"] = 32
+        counts["effect.passive", "1/fx:2:v:1", "applied"] = 32
+        if control:
+            counts["effect.passive", active, "skipped"] = 32
+        write = "effect.color_write" if name == "color-cycle" else "effect.alpha_write"
+        counts[write, active, "accepted"] = 32
+        if name == "alpha-pulse" or (name == "alpha-steady" and control):
+            counts["effect.alpha_word", active, "decoded"] = 32
+        if name == "alpha-steady" and control:
+            counts["effect.alpha_word", active, "encoded"] = 32
+        effects[name] = counts
+
+
 def extra_counts(db, name, label, actor_checks):
-    if name.startswith("bow-"):
+    if name in PROGRAM_STAGES:
+        ops = ("effect.duration", "effect.passive", "effect.alpha_word", "effect.alpha_write",
+               "effect.color_write", "effect.advance", "effect.start", "effect.release")
+    elif name.startswith("bow-"):
         ops = ("fixture.bow.tick", "projectile.prefetch", "effect.hint", "resource.model.prefetch", "bridge.effect_prefetch")
     elif name.startswith("motion-"):
         ops = ("motion.input", "motion.field", "motion.publish", "bridge.actor_motion", "bridge.actor_pose",
@@ -441,7 +473,9 @@ def extra_counts(db, name, label, actor_checks):
         if op not in ops:
             continue
         key = str(entity)
-        if op in ("effect.hint", "resource.model.prefetch"):
+        if name in PROGRAM_STAGES:
+            key += "/" + resource
+        elif op in ("effect.hint", "resource.model.prefetch"):
             key = resource
         elif op in ("bridge.advance_world_scene", "actor.advance", "fixture.header", "lamp.area"):
             key = ""
@@ -474,7 +508,7 @@ def verify(path, expected):
             observed = extra_counts(db, name, label, "floor-shared" in expected)
             for op, entity, resource, result, count in db.execute("""
                 SELECT op,entity,resource,result,count FROM events WHERE (entity=? OR source=?)
-                AND op IN ('effect.pose','effect.anchor_scan','bridge.effect_pose','bridge.effect_reference','lamp.definition',
+                AND op IN ('effect.pose','effect.attachment','effect.anchor_scan','bridge.effect_pose','bridge.effect_reference','lamp.definition',
                            'lamp.plan','bridge.light','bridge.unlight','fixture.light.sync','bridge.view_light',
                            'bridge.blind_lights','bridge.remove_view_light')""", (label, label)):
                 key = str(entity) if op in ("lamp.plan", "bridge.light", "bridge.unlight", "bridge.view_light") else resource
@@ -501,10 +535,15 @@ def main():
     version.add_argument("--before-delta", action="store_true", help="check the expanded fixture before delta optimizations")
     version.add_argument("--before-actors", action="store_true", help="check the instrumented actor and floor control")
     version.add_argument("--before-poses", action="store_true", help="check the 61 updates at 6fbf3018")
+    version.add_argument("--before-effects", action="store_true", help="check the 71 updates at 0a3ab797")
+    version.add_argument("--effect-control", action="store_true", help="check the instrumented shield and program control")
     args = parser.parse_args()
     print("| Controlled update | Verified calls |\n| --- | --- |")
     try:
-        effects, lights = predictions(args.baseline)
+        effect_checks = not (args.baseline or args.original or args.before_expansion or args.before_walk
+                             or args.prior or args.before_delta or args.before_actors or args.before_poses
+                             or args.before_effects)
+        effects, lights = predictions(args.baseline, effect_checks, args.effect_control)
         if not args.baseline and not args.original:
             effects = {**bow_predictions(), **effects, **motion_predictions(not args.before_expansion)}
             if not args.before_expansion:
@@ -516,6 +555,8 @@ def main():
                     effects.update(delta_predictions(args.before_delta))
                     if not args.before_delta and not args.before_poses:
                         actor_predictions(effects, args.before_actors)
+        if effect_checks:
+            program_predictions(effects, args.effect_control)
         verify(args.effects, effects)
         verify(args.lights, lights)
     except (OSError, ValueError) as exc:

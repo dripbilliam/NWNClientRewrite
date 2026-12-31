@@ -34,15 +34,18 @@ func _initialize() -> void:
 func _check(valid: bool, reason: String) -> void:
 	if not valid: failures.append(reason)
 
-func _place(world: World, point: Vector3) -> void:
+static func _place(world: World, point: Vector3) -> void:
 	var actor := Node3D.new()
 	world.add_child(actor)
 	world.instances[1] = actor
 	actor.position = point
 
 func _setup(retain: bool):
+	return duration_fixture(root, retain, _publish)
+
+static func duration_fixture(tree_root: Node, retain: bool, publish: Callable):
 	var world := World.new()
-	root.add_child(world)
+	tree_root.add_child(world)
 	_place(world, Vector3.ZERO)
 	var fx := Effects.new()
 	world.add_child(fx)
@@ -61,7 +64,7 @@ func _setup(retain: bool):
 		fx.set(field, Inactive.new())
 	# Three unprogrammed durations and a synchronous colour callback between
 	# the second and third. A replacement must affect the third immediately.
-	fx.configure_effect_highlight_writer(_publish.bind(world))
+	fx.configure_effect_highlight_writer(publish.bind(world))
 	fx.tables = {"visualeffects":{"orderedRows":[{}, {}, {"ProgFX_Duration":"0"}, {}]},
 			"progfx":{"orderedRows":[{"Type":"6", "param1":"0.3", "param2":"0.5", "param3":"1",
 					"param4":"1", "param5":"0.2", "param6":"0.1", "param7":"317"}]},

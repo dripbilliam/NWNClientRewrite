@@ -7,13 +7,20 @@ const Alpha := preload("res://systems/native_render/visibility/alpha_program.gd"
 class Body extends "res://systems/native_render/actor_instance.gd":
 	var publications := 0
 	var on_write: Callable
+	var on_snapshot: Callable
+	func renderer_alpha_model_indices() -> Array[int]:
+		if on_snapshot.is_valid(): on_snapshot.call()
+		return super.renderer_alpha_model_indices()
 	func set_renderer_alpha(value: float, indices: Array = [0], flags: bool = false, shift: bool = true) -> bool:
 		publications += 1
 		if on_write.is_valid(): on_write.call()
 		return super.set_renderer_alpha(value, indices, flags, shift)
 
 func _case(period: int):
-	var fx = _setup(true)
+	return alpha_fixture(root, period, _publish)
+
+static func alpha_fixture(tree_root: Node, period: int, publish: Callable):
+	var fx = duration_fixture(tree_root, true, publish)
 	fx.tables.progfx.orderedRows[0] = {"Type":"5", "param1":"0.25", "param2":"-1",
 		"param5":str(period), "param6":"0.75"}
 	fx.world.instances[1].free()
@@ -56,6 +63,22 @@ func _exercise_alpha(period: int) -> void:
 	_check(live.state.programRemainingCc == (218 if period else 201) and live.state.field100 == 0.125,
 		"publish before live counter update")
 	body.on_write = Callable()
+	if period == 0:
+		# Reenter before the outer call reads its command. The nested
+		# publication must never replace the outer scalar or reset live state.
+		live.state.field100 = -0.0
+		live.state.field104 = 0.25
+		live.state.alphaPhaseFb = 0
+		var start := body.publications
+		body.on_snapshot = func():
+			body.on_snapshot = Callable()
+			live.state.field100 = 0.75
+			live.update_bound_alpha(17)
+			_check(body.actor_alpha.models[0].alpha_word == Alpha.word(0.75), "inner alpha")
+		live.update_bound_alpha(17)
+		_check(body.publications == start + 2 and live.state.field100 == 0.75, "nested alpha publication")
+		for index in 17:
+			_check(body.actor_alpha.models[index].alpha_word == Alpha.word(-0.0), "outer signed zero")
 	var scene: Node = fx.world
 	fx.close()
 	scene.free()

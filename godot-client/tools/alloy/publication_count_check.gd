@@ -8,9 +8,13 @@ func _stage(name: String, source: int = -1) -> int:
 	_phase_id += 1
 	return Recorder.begin("fixture.update", _phase_id, 1, source, life, name, "publication_count_check")
 
-func _sync_shields(name: String, source: int = -1) -> bool:
+func _sync_shields(name: String, source: int = -1, repeats := 1) -> bool:
 	var token := _stage(name, source)
-	var ok := _ok(_fx.sync_effect_models(GENERATION, _presenter))
+	var ok := true
+	for i in repeats:
+		if not _ok(_fx.sync_effect_models(GENERATION, _presenter)):
+			ok = false
+			break
 	Recorder.end(token, "checked" if ok else "failed")
 	if not ok: return false
 	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
@@ -36,12 +40,18 @@ func _shields() -> bool:
 			if not _check(is_instance_valid(model) and model.attach_to(hand), "shield anchor"): return false
 			shields.append(model)
 	if not _sync_shields("initial") or not _sync_shields("steady"): return false
+	if not _sync_shields("shields-idle", -1, 32): return false
 	if not _cycle_prop(CHEST) or not _sync_shields("unrelated-chest", CHEST): return false
 	if not _cycle_actor(WIZARD_ID) or not _sync_shields("first-wizard", WIZARD_ID): return false
 	if not _cycle_actor(TRANSFER_ID) or not _cycle_prop(CHEST) or not _sync_shields("second-and-chest"): return false
 	if not _cycle_actor(WIZARD_ID) or not _cycle_actor(TRANSFER_ID) or not _sync_shields("both-wizards"): return false
 	shields[0].scale = Vector3.ONE * 1.1
 	if not _cycle_prop(CHEST) or not _sync_shields("one-scale", CHEST): return false
+	var at: Vector3 = shields[1].position
+	shields[1].position = at + Vector3(0.125, 0, 0)
+	if not _sync_shields("shields-shift"): return false
+	shields[1].position = at
+	if not _sync_shields("shields-back"): return false
 	for i in shields.size():
 		var id := WIZARD_ID if i < 4 else TRANSFER_ID
 		var hand: Array = ClassDB.class_call_static(BACKEND, &"actor_part_pose", GENERATION, id, 0, "rhand")
@@ -413,6 +423,48 @@ func _floor_controls() -> bool:
 	owner.free()
 	return _check(ok, "First and second ray with shared floor")
 
+func _program_ticks(name: String, period := -1) -> bool:
+	const Fixture = preload("res://tools/alloy/bound_alpha_check.gd")
+	var colors := []
+	var publish := func(id, pivot, rgb, world):
+		if id != 1 or pivot != world.instances[1] or not rgb is Vector3: return false
+		colors.append(rgb)
+		return true
+	var fx
+	if period < 0:
+		fx = Fixture.duration_fixture(root, true, publish)
+		for i in 4: fx.advance(0.016)
+		colors.clear()
+	else:
+		fx = Fixture.alpha_fixture(root, period, publish)
+	var owner: Node = fx.world
+	var body = owner.instances[1]
+	var entry = fx.entries[3].runtime
+	var before: int = body.publications if period >= 0 else 0
+	var frames := []
+	for id in 4: frames.append(fx.entries[id + 1].runtime.clock.frames)
+	var token := _stage(name)
+	var ok := true
+	for tick in 32:
+		body.position = Vector3(tick, 1, 2)
+		fx.advance(0.016)
+		if period >= 0:
+			var word := Fixture.Alpha.word(entry.state.field100)
+			for index in 17:
+				if body.actor_alpha.models[index].alpha_word != word: ok = false
+		elif colors.size() != tick + 1:
+			ok = false
+		for id in 4:
+			var runtime = fx.entries[id + 1].runtime
+			if runtime.clock.frames != frames[id] + tick + 1: ok = false
+			if fx.world_audio.voices[runtime.state.sound118].position != [float(tick), -2.0, 1.0]: ok = false
+	if period >= 0: ok = ok and body.publications == before + 32 and colors.is_empty()
+	else: ok = ok and colors.size() == 32 and colors.front() != colors.back()
+	Recorder.end(token, "checked" if ok else "failed")
+	fx.close()
+	owner.free()
+	return _check(ok, name + " model words, publications, clocks or sound")
+
 func _retained_scenery() -> bool:
 	# Match the two installed tiles in pose_pixels_check for any footfall
 	# delivered during the longer motion sequence.
@@ -429,5 +481,7 @@ func _retained_scenery() -> bool:
 	if not _roster() or not _walk_handoff(): return false
 	if not _delta_updates() or not _callback_controls() or not _wind_controls(): return false
 	if not _floor_controls(): return false
+	if not _program_ticks("alpha-steady", 0) or not _program_ticks("alpha-pulse", 111): return false
+	if not _program_ticks("color-cycle"): return false
 	print("Publication counts verified")
 	return true
